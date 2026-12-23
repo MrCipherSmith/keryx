@@ -113,7 +113,7 @@ Type `@` in the message field. The list shows your projects, the requests that w
 - A project or a session inserts its `@handle`. A request opens its details.
 - A handle is the project's name in lowercase, or `parent/name` when two projects share a name.
 - The list comes from the project address book: every keryx project on this machine, meaning a folder that holds `.metaproject/index.md` and that keryx or Desktop knows. `keryx assistant projects` prints it, and `keryx assistant projects --refresh` builds it again.
-- A new session in a project opens only after you confirm a card, in every permission mode.
+- A new session in a project opens after you confirm a card. The exception is work you ask for in Telegram yourself with the chat in **trust** or **auto**: your message is the instruction, and the session opens without one. Once the chat has read outside text in that turn, the card is back.
 
 The address book is on by default. Turn it off under [Features](#features).
 
@@ -123,9 +123,9 @@ When the chat sends text to a project session with `project_session_send`, Deskt
 
 #### One card when a session finishes
 
-With **One Telegram card when a session finishes** on ([Features](#features), off by default), the end of such a turn is one Telegram message instead of the chat's own words: a card in the session's topic (the machine topic when it has none).
+With **One Telegram card when a session finishes** on ([Features](#features), off by default), the end of such a turn is a card in the session's topic (the machine topic when it has none). For work you started in Desktop it stands in for the chat's own words in Telegram. For work you asked for in Telegram the assistant also answers you, in the assistant's topic where you asked.
 
-- **What it says.** How the turn ended (Done, Failed, Stopped, Closed before it answered), the project and session, and the first 500 characters of the session's final message. Links in it are made unclickable and secrets are masked, as in schedule notifications, and the project and home folders are written short. The chat in Keryx Desktop still gets the reply and comments on it there.
+- **What it says.** How the turn ended (Done, Failed, Stopped, Closed before it answered), the project and what the session was asked to do, and the first 500 characters of the session's final message, with its formatting and line breaks. Links in it are made unclickable and secrets are masked, as in schedule notifications, and the project and home folders are written short. The chat in Keryx Desktop still gets the reply and comments on it there.
 - **Continue** puts a fixed line into the assistant chat, which then sends "Continue." to that session. Nothing of the session's message goes into it. If the chat is not open, the card says so and stays open. The text can reach only that session: when the project shows another one in Keryx Desktop, nothing is sent, and the card changes from "Continued" to "Not continued" with the name of the session that is open. A Keryx Desktop that cannot check this is sent nothing either.
 - **Dismiss** closes the card and does nothing else.
 - **Where to answer.** The same card shows in the assistant chat in Keryx Desktop; the first answer wins, and the Telegram message then says what was chosen and where. A second press is refused with that text. In Desktop, **Decline** only hides the card there.
@@ -135,7 +135,7 @@ A card written while the background assistant is off is posted when it starts, u
 
 ### Sessions the assistant drives
 
-- **Mode.** A new session the chat opens with `project_session_send` starts in the chat's own mode: **trust** by default, **ask** when you switched the chat to ask. A session that is already open keeps its own mode; the chat never changes it.
+- **Mode.** A new session the chat opens with `project_session_send` starts in the chat's own mode: **trust** by default, **ask** when you switched the chat to ask. Work you ask for in Telegram gets **trust** at most, also from a chat in auto. The chat that runs in the background keeps the mode you chose last over a restart. A session that is already open keeps its own mode; the chat never changes it.
 - **Model.** A new session runs on a model the chat names in the call (`model`, for example `openai-codex/gpt-6.1-terra`). Without one it runs on the saved default model, the provider and model a project session's model menu (or `keryx shell`'s `/model`) last saved, so a project you keep on a local model stays on it. Only when no default is saved does it run on the chat's own model. keryx has no per-project model setting: that saved default is one for all projects. This switch is for that session only: the default for the sessions you open yourself does not change. If the project cannot run that model (its provider is not connected there, for example), the session runs on the project's default model, the text is still sent, and the chat is told which model the session runs on and why. A session that is already open keeps its own model.
 - **Asking a busy session.** To learn what a project session is doing, the chat calls `project_session_ask` instead of sending a text that would only wait in the session's queue. The session's Side path answers it at once, from that session's recent conversation, with no tools; the session's turn goes on, nothing is queued, and an idle session answers too. The result also carries the session's state: whether a turn runs and for how long, the last tool it called, how many messages wait in its queue and whether the queue is paused, and whether it waits on a card. Only a project already open in Keryx Desktop can be asked: Desktop does not open or bring forward a project for it. The answer is the session's model's text, so the chat treats it as data. A send that ends up queued says so and points the chat at this tool and the next.
 - **Stopping a session.** `project_session_stop` stops a project session's running turn. Without a text it is Desktop's Stop: the turn ends and the session's queue is paused until you resume it. With `thenSend` it is Send now: the turn ends and the text goes next, before anything already queued; a queue you paused stays paused, so only that text goes and the rest keeps waiting for your resume. The card always names the session: the one the assistant gives, or, when it gives none, the only session of that project it sent work to (with none or several it must name one). Every stop shows you a card first, in every permission mode and in Telegram too; nothing is stopped until you confirm it, and only the project, session and text on the card are acted on. A session with no turn running is not stopped (its text, if any, is sent as a send would be). The result says whether a turn was stopped and how the queue is left. Like an ask, it reaches only a project open in Desktop.
@@ -262,7 +262,7 @@ What you write to the assistant in Telegram yourself is your own instruction. Th
 | What the work does | In Ask | In Trust or Auto |
 | --- | --- | --- |
 | Reads, searches, side questions | No card | No card |
-| Ordinary source and test edits, tests, lint, build, and any other command keryx can read and finds no risk in | A card, which the assistant may answer where it [may](#reading-a-project) | No card |
+| Ordinary source and test edits, tests, lint, build, and any other command keryx can read and finds no risk in | No card: the session asks the assistant, which answers | No card |
 | Deletes or overwrites files; pushes to git, rewrites history, publishes, releases or deploys | A card, only you | A card, only you |
 | Deletes data from a database (`DROP`, `TRUNCATE`, a `DELETE` without `WHERE`, `prisma migrate reset`, `FLUSHALL`), or sends a file to another machine | A card, only you | A card, only you |
 | Adds, updates or removes a dependency, in any package manager. Installing what the lockfile or manifest already names is ordinary work | A card, only you | A card, only you |
@@ -272,6 +272,8 @@ What you write to the assistant in Telegram yourself is your own instruction. Th
 | Runs, resumes or makes a schedule | A card, only you; in trust or auto it says that the run will not ask | The same |
 | A command keryx cannot read: decoded or downloaded text that is run, a command name built from a variable | A card, only you | A card, only you |
 
+- **In Ask the assistant answers first.** When a session it drives for you asks to do something that risks nothing, the assistant decides it and tells you in a line. You get the card when it leaves the request open, or after a minute (a third of the session's own wait when that is shorter), or at once when no assistant chat is running. Two things keep such requests with you: a rights file that names the class `never` or `suggest-only`, and the capabilities switch. Opening the session takes a card in Ask.
+- **One card, no words beside it.** When a request comes to you as a card, the chat does not also write that something is waiting.
 - **It is the same on every route:** the assistant's own calls and its subagents, a project session (new, open, or with the text waiting in its queue), a text that follows a stop, an errand, **Continue** and **Raise its limit**, what follows a project's reply, and the child agents the work starts.
 - **The card says why:** "It deletes files", "It pushes to git". It shows in Desktop and in Telegram. The assistant cannot answer it, whatever [rights](#rights) it has. It waits five minutes by default and is then denied.
 - **The stricter setting wins.** A rights file that sets project commands or edits to `never`, or one that cannot be read, or the capabilities switch, brings those to you as well. A preference in your own words ("always ask me before running commands") is something the assistant follows, not a rule keryx enforces.
@@ -346,7 +348,7 @@ Five parts of the assistant can be turned on and off. A change applies after the
 
 | Switch | Default | What it does |
 | --- | --- | --- |
-| **Project address book** (`switches.addressBook`) | on | The chat knows every keryx project on this machine; type `@` to name one, or one of its live sessions. A new session in a project then opens only after you confirm a card, in every permission mode. |
+| **Project address book** (`switches.addressBook`) | on | The chat knows every keryx project on this machine; type `@` to name one, or one of its live sessions. A new session in a project then opens after you confirm a card, unless you asked for it in Telegram yourself with the chat in trust or auto. |
 | **Run the chat in the background** (`switches.service`) | on | The chat runs in the background assistant and keeps answering in Telegram when the app is closed. The assistant has to be running. |
 | **Ask me for every shell command and edit** (`switches.capabilities`) | off | Commands and edits in the project sessions the assistant drives always come to you. |
 | **One Telegram card when a session finishes** (`switches.doneCard`) | off | A project session that finishes what the chat asked is one card in Telegram, with **Continue** and **Dismiss** (see [One card when a session finishes](#one-card-when-a-session-finishes)). |
@@ -523,6 +525,7 @@ Limits worth knowing: an unattended turn waits 5 minutes for you (`KERYX_ASSISTA
 - The automated tests of the Telegram path use a fake Bot API. Real Telegram is checked by hand before a release, in five steps; the result is in that release's notes.
 - The chat in the background sends work to projects only while Keryx Desktop is open (see [Run the chat in the background](#run-the-chat-in-the-background)).
 - The background assistant does not answer on its own. `answer` in the rights file is loaded and checked, but it acts as `suggest-only`. Only the assistant chat answers, and only the requests of sessions it drives, within the limits above.
+- In work you ask for in Telegram the chat answers first, and you get a card only for what it leaves open (see [Work that starts from Telegram](#work-that-starts-from-telegram)). A class the rights file names as `suggest-only` or `never` stays yours there too. The file's `default` alone does not change this, because every file has one.
 - Pending requests come to the assistant chat only while the background assistant relays them (see "Sessions the assistant drives").
 - The model does not see the late-delivery system note. It goes to you and to the log only.
 - If the owner view shows the chat while a send is delivered, the text still goes to the project session behind it. Desktop does not switch the view.

@@ -971,6 +971,8 @@ export interface EscalationDeps {
   onEvent?: TelegramEventSink;
   /** The `approvalCard` switch (switches.ts): Approve / Reject / Ask, and what an edit changes. */
   approvalCard?: boolean;
+  /** Whether the assistant answers `row` first, so its card waits (assistant-hold.ts). `deadlineMs`: how long its session waits. */
+  heldForAssistant?: (row: AssistantRequest, deadlineMs: number, now: number) => boolean;
   /** Test seam: the home folder a card shows as `~`. */
   home?: string;
 }
@@ -1083,6 +1085,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
 
     // A post that failed transiently waits for its next try, and keeps the suggestion it was made with.
     const retry = readSendRetry(row.id, deps.dir);
+    if (retry === undefined && deps.heldForAssistant?.(row, deadlineMs, now()) === true) continue;
     if (retry !== undefined && retry.nextAt > now()) {
       report.retrying.push(row.id);
       continue;

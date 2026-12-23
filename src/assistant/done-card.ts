@@ -23,7 +23,7 @@ import { readdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
-import { escapeHtml, isNotModified } from "../remote/format-html";
+import { checkTelegramHtml, escapeHtml, isNotModified, renderTelegramHtml } from "../remote/format-html";
 import { type BotApi, type InlineKeyboard, isBotApiError } from "../remote/types";
 import { redactSensitiveText } from "../security/service";
 import { RUN_REPORT_BLOCK_REASON_MAX, RUN_REPORT_SUMMARY_MAX, sanitiseNotifyText } from "../trigger/run-report";
@@ -50,6 +50,7 @@ const MAX_CLOSE_ATTEMPTS = 5;
 const RETRY_BASE_MS = 5_000;
 const RETRY_MAX_MS = 10 * 60_000;
 const LABEL_MAX = 160;
+const TASK_MAX = 100;
 /** How long a continued card is kept after the press, for the word that its send was refused after all. */
 export const CONTINUE_WATCH_MS = 60 * 60_000;
 
@@ -67,6 +68,8 @@ export interface DoneCardInput {
   readonly chatSession: string;
   /** The session's final message, as it came. */
   readonly text: string;
+  /** What the session was asked to do: the card's title. */
+  readonly task?: string;
   /** Why there is no answer, as Keryx Desktop said it. */
   readonly reason?: string;
   /** The card is not posted before this time, ms, unless it is released first (`releaseDoneCard`). */
@@ -90,8 +93,10 @@ export interface DoneCard {
   readonly project: string;
   readonly sessionId?: string;
   readonly chatSession: string;
-  /** Sanitised before it reached the disk. */
+  /** Sanitised before it reached the disk, its line breaks kept. */
   readonly summary: string;
+  /** What the session was asked to do, sanitised too. */
+  readonly task?: string;
   readonly reason?: string;
   /** Absent until the card is in Telegram. */
   readonly message?: DoneMessage;
@@ -113,6 +118,15 @@ const CHOICE_DONE: Readonly<Record<DoneChoice, string>> = { continue: "continued
 const cardsDir = (dir: string | undefined): string => path.join(assistantDirPath(dir), DONE_CARDS_DIRNAME);
 const cardFile = (dir: string | undefined, id: string): string => path.join(cardsDir(dir), `${id}.json`);
 const clean = (text: string, max: number): string => sanitiseNotifyText(text, max, redactSensitiveText);
+
+/** As `clean`, with the line breaks kept. Redacted whole first: a secret may run over several lines. */
+function cleanLines(text: string, max: number): string {
+  const lines = redactSensitiveText(text)
+    .split(/\r?\n/)
+    .map((line) => `${/^[ \t]*/.exec(line)?.[0] ?? ""}${clean(line, max)}`.trimEnd());
+  const points = Array.from(lines.join("\n").replace(/\n{3,}/g, "\n\n").trim());
+  return points.length <= max ? points.join("") : `${points.slice(0, max - 1).join("")}…`;
+}
 
 export function isDoneRecord(record: Pick<RequestRecord, "source">): boolean {
   return record.source.kind === "telegram-escalation";
@@ -170,7 +184,7 @@ function parseMessage(value: unknown): DoneMessage | undefined {
 
 function parseCard(id: string, value: unknown): DoneCard | undefined {
   if (!isRecord(value)) return undefined;
-  const { at, status, project, sessionId, chatSession, summary, reason } = value;
+  const { at, status, project, sessionId, chatSession, summary, task, reason } = value;
   if (typeof at !== "string" || typeof project !== "string" || typeof chatSession !== "string" || typeof summary !== "string") return undefined;
   if (typeof status !== "string" || !Object.hasOwn(OUTCOME, status)) return undefined;
   const message = parseMessage(value["message"]);
@@ -182,6 +196,7 @@ function parseCard(id: string, value: unknown): DoneCard | undefined {
     chatSession,
     summary,
     ...(typeof sessionId === "string" ? { sessionId } : {}),
+    ...(typeof task === "string" ? { task } : {}),
     ...(typeof reason === "string" ? { reason } : {}),
     ...(message === undefined ? {} : { message }),
     ...(value["closed"] === true ? { closed: true as const } : {}),
@@ -224,6 +239,7 @@ export function queueDoneCard(dir: string | undefined, input: DoneCardInput, now
   // An absolute path names the owner's account, so it leaves the machine as the digest writes it.
   const short = (text: string): string => shortenFolders(text, { projects: [input.project], home: os.homedir() });
   const reason = input.reason === undefined ? "" : clean(short(input.reason), RUN_REPORT_BLOCK_REASON_MAX);
+  const task = input.task === undefined ? "" : clean(short(input.task), TASK_MAX);
   const card: DoneCard = {
     id: `done-${String(now).padStart(15, "0")}-${randomBytes(4).toString("hex")}`,
     at: new Date(now).toISOString(),
@@ -231,7 +247,8 @@ export function queueDoneCard(dir: string | undefined, input: DoneCardInput, now
     project: input.project,
     ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
     chatSession: input.chatSession,
-    summary: clean(short(input.text), RUN_REPORT_SUMMARY_MAX),
+    summary: cleanLines(short(input.text), RUN_REPORT_SUMMARY_MAX),
+    ...(task === "" ? {} : { task }),
     ...(reason === "" ? {} : { reason }),
   };
   // Before the card: the assistant process must never see it without its hold.
@@ -259,19 +276,29 @@ export function releaseDoneCard(dir: string | undefined, id: string, drop: boole
   if (card !== undefined && card.message === undefined) writeHold(dir, id, DROPPED);
 }
 
-/** "<project> · <session>": the session's topic name, else the project folder and the start of the session id. */
-function cardLabel(card: Pick<DoneCard, "project" | "sessionId">, topicName: string | undefined): string {
+/**
+ * "<project> · <what was asked>", else the start of the session id. Never the session's title: that is what its first
+ * message was about, which may be days old.
+ */
+function cardLabel(card: Pick<DoneCard, "project" | "sessionId" | "task">): string {
   const folder = path.basename(card.project) || card.project;
-  return clean(topicName ?? `${folder} · ${card.sessionId?.slice(0, 8) ?? "session"}`, LABEL_MAX);
+  return clean(`${folder} · ${card.task ?? card.sessionId?.slice(0, 8) ?? "session"}`, LABEL_MAX);
+}
+
+/** The session's message as a reply is shown: folded in a quote, unless it holds code or a quote, which cannot nest there. */
+function summaryHtml(summary: string): string {
+  const html = renderTelegramHtml(summary);
+  const shown = /<pre|<blockquote/.test(html) ? html : `<blockquote>${html}</blockquote>`;
+  return checkTelegramHtml(shown).ok ? shown : `<blockquote>${escapeHtml(summary)}</blockquote>`;
 }
 
 /** The card's text as Telegram HTML. */
-export function renderDoneCard(card: DoneCard, topicName?: string): string {
+export function renderDoneCard(card: DoneCard): string {
   const { icon, word } = OUTCOME[card.status];
   return [
-    `${icon} <b>${word}</b> · ${escapeHtml(cardLabel(card, topicName))}`,
+    `${icon} <b>${word}</b> · ${escapeHtml(cardLabel(card))}`,
     ...(card.reason === undefined ? [] : [`<i>${escapeHtml(card.reason)}</i>`]),
-    card.summary === "" ? "<i>The session left no final message.</i>" : `<blockquote>${escapeHtml(card.summary)}</blockquote>`,
+    card.summary === "" ? "<i>The session left no final message.</i>" : summaryHtml(card.summary),
   ].join("\n");
 }
 
@@ -282,13 +309,13 @@ function keyboard(card: DoneCard): InlineKeyboard {
 }
 
 /** The record's question: keryx's own words and the card's label, never the session's message. */
-function openRecord(registry: RequestRegistry, card: DoneCard, topicName: string | undefined): RequestRecord {
+function openRecord(registry: RequestRegistry, card: DoneCard): RequestRecord {
   return registry.open({
     id: card.id,
     source: { kind: "telegram-escalation", sessionId: card.sessionId ?? "unknown", project: card.project },
     kind: "question",
     question: {
-      text: `${cardLabel(card, topicName)}: ${OUTCOME[card.status].word.toLowerCase()}. ${card.sessionId === undefined ? "Dismiss this?" : "Continue this session?"}`,
+      text: `${cardLabel(card)}: ${OUTCOME[card.status].word.toLowerCase()}. ${card.sessionId === undefined ? "Dismiss this?" : "Continue this session?"}`,
       options: choicesOf(card).map((choice) => ({ id: choice, label: CHOICE_LABEL[choice] })),
     },
     by: "keryx",
@@ -460,7 +487,6 @@ export function createDoneCardPublisher(disk: { write: typeof writeCard; remove:
   /** False when Telegram could not take the message now: the later cards wait too, so they keep their order. */
   const post = async (deps: DoneFlushDeps, card: DoneCard, now: number): Promise<boolean> => {
     const { dir, registry, telegram } = deps;
-    const topic = card.sessionId === undefined ? undefined : readSessionTopic(dir, card.sessionId, telegram.chatId);
     registry.refresh();
     let record = registry.get(card.id);
     if (record === undefined) {
@@ -469,9 +495,9 @@ export function createDoneCardPublisher(disk: { write: typeof writeCard; remove:
         if (card.sessionId === undefined || !isDoneRecord(older) || older.source.sessionId !== card.sessionId) continue;
         registry.settle(older.id, "withdrawn", { by: "keryx", where: "keryx", reason: "the session has a newer result" });
       }
-      record = openRecord(registry, card, topic?.name);
+      record = openRecord(registry, card);
     }
-    const text = renderDoneCard(card, topic?.name);
+    const text = renderDoneCard(card);
     const open = record.state === "open";
     let sent: { messageId: number; threadId: number };
     try {

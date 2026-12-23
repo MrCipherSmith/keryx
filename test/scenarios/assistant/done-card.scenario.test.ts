@@ -1,5 +1,5 @@
 // AV-5.2 and AV-5.4 (Continue): a project session the assistant drives finishes. The owner gets one card in that session's
-// Telegram topic and nothing else about it; Continue sends the session on; its next end, a failure, is one card again.
+// Telegram topic, and the assistant's answer where they asked; Continue sends the session on; its next end, a failure, is one card again.
 
 import { afterEach, expect, test } from "bun:test";
 import { KERYX_ACP_EXTENSION_METHODS } from "../../../src/acp/profile";
@@ -18,7 +18,7 @@ afterEach(async () => {
 const SEND = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;
 const REPLY = KERYX_ACP_EXTENSION_METHODS.assistantProjectReply;
 
-test("answered, continued from Telegram, then failed: one card per end, in the session's topic, and no other message about it", async () => {
+test("answered, continued from Telegram, then failed: one card per end, in the session's topic, and the assistant's answer in its own", async () => {
   world = await startWorld({ scenario: "done-card", askUser: true, projects: true, doneCard: true });
   const { chat, api, sessionId, dir } = world;
   const finished = (): number => updates(chat.frames, KERYX_ASSISTANT_PROJECT_TURN_UPDATE).filter((u) => u["phase"] === "finished").length;
@@ -52,7 +52,8 @@ test("answered, continued from Telegram, then failed: one card per end, in the s
   await until(() => finished() === 1, "the follow-up turn");
   const card = cards("Done")[0]!;
   expect(card.messageThreadId).toBe(topic);
-  expect(card.text).toContain("alpha · test run");
+  // What was asked, not the session's title.
+  expect(card.text).toContain("alpha · run the tests");
   expect(card.text).toContain("All 42 tests pass.");
   expect(card.text).not.toContain("https://");
   // The chat in Desktop still hears of it, in the assistant's words, and shows the card's question.
@@ -88,8 +89,9 @@ test("answered, continued from Telegram, then failed: one card per end, in the s
   await world.turnEnded(continued);
   await until(() => api.sent.some((message) => message.text.includes("Told alpha to go on.")), "the chat's reply to Continue");
 
-  // Messages leave in order, so by now anything the first end's follow-up had queued would be here: there is only the card.
-  expect(besidesReplies(before)).toEqual([card.text]);
+  // Messages leave in order, so by now anything the first end's follow-up had queued would be here: there is the card, and the assistant's answer.
+  expect(besidesReplies(before).sort()).toEqual(["Alpha's tests pass.", card.text].sort());
+  expect(api.sent.filter((message) => message.text.includes("Alpha's tests pass.")).map((message) => message.messageThreadId)).toEqual([world.threadId]);
 
   // This time the session fails.
   const beforeFailure = api.sent.length;
@@ -103,7 +105,7 @@ test("answered, continued from Telegram, then failed: one card per end, in the s
   const { promptId: last } = await world.ownerSaysInTelegram("thanks");
   await world.turnEnded(last);
   await until(() => api.sent.some((message) => message.text.includes("You're welcome.")), "the last reply");
-  expect(besidesReplies(beforeFailure)).toEqual([cards("Failed")[0]!.text]);
+  expect(besidesReplies(beforeFailure).sort()).toEqual(["Alpha failed: its model provider is unreachable.", cards("Failed")[0]!.text].sort());
 }, 30_000);
 
 test("Continue while the project shows another session: nothing is sent, and the card names the open session instead of Continued", async () => {

@@ -194,6 +194,7 @@ export function createDoneCards(options: DoneCardsOptions): DoneCards {
           project: wait.project,
           chatSession: wait.sessionId,
           text: reply.text,
+          ...(followUp.task === undefined ? {} : { task: followUp.task }),
           // An id of any other shape is free text from the client: it goes nowhere, and the card offers no Continue.
           ...(sessionId !== undefined && isPlainId(sessionId) ? { sessionId } : {}),
           ...(reply.reason === undefined ? {} : { reason: reply.reason }),

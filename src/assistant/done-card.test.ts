@@ -44,7 +44,7 @@ function processNow(disk?: Parameters<typeof createDoneCardPublisher>[0]) {
 }
 
 const queue = (over: Partial<DoneCardInput> = {}) =>
-  queueDoneCard(dir, { status: "answered", project: ALPHA, sessionId: SESSION, chatSession: "chat-1", text: "All tests pass.", ...over }, clock);
+  queueDoneCard(dir, { status: "answered", project: ALPHA, sessionId: SESSION, chatSession: "chat-1", text: "All tests pass.", task: "write the notes", ...over }, clock);
 
 const buttonsOf = (messageId: number): string[] => (api.message(messageId)?.inlineKeyboard ?? []).flat().map((button) => button.text);
 const recordOf = (id: string) => RequestRegistry.load(fileRequestStore(dir)).registry.get(id);
@@ -66,7 +66,7 @@ describe("the post", () => {
       expect(api.sent).toHaveLength(1);
       const [message] = api.sent;
       expect(message?.messageThreadId).toBe(topic);
-      expect(message?.text).toContain(`<b>${word}</b> · alpha · release notes`);
+      expect(message?.text).toContain(`<b>${word}</b> · alpha · write the notes`);
       expect(message?.text).toContain("All tests pass.");
       expect(buttonsOf(message!.messageId)).toEqual(["▶️ Continue", "Dismiss"]);
     });
@@ -104,7 +104,8 @@ describe("the post", () => {
   });
 
   test("a session with no topic gets its card in the machine topic; one with no id offers no Continue", async () => {
-    queue({ sessionId: "other-1" });
+    const { task: _task, ...untitled } = { status: "answered", project: ALPHA, sessionId: "other-1", chatSession: "chat-1", text: "All tests pass.", task: "" } as const;
+    queueDoneCard(dir, untitled, clock);
     clock += 1;
     const { sessionId: _none, ...unnamed } = { status: "closed", project: ALPHA, sessionId: SESSION, chatSession: "chat-1", text: "" } as const;
     queueDoneCard(dir, unnamed, clock);
@@ -214,6 +215,20 @@ describe("the post", () => {
 });
 
 describe("what the card carries", () => {
+  test("the session's Markdown is shown as formatting, line by line; a secret over several lines is still masked", async () => {
+    const key = ["-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "-----END PRIVATE KEY-----"].join("\n");
+    queue({ text: `**All tests now pass.**\n\n### What changed\n\n- \`sum.js\` adds\n\n${key}` });
+    clock += 1;
+    queue({ sessionId: "other-1", text: "Ran:\n```\nbun test\n```" });
+    await processNow().flush();
+    const [first, second] = api.sent.map((message) => message.text);
+    expect(first).toContain("<b>All tests now pass.</b>\n");
+    expect(first).not.toMatch(/\*\*|###|MIIEv/);
+    // Code cannot stand in a quote in Telegram.
+    expect(second).toContain("<pre>");
+    expect(second).not.toContain("<blockquote");
+  });
+
   const SECRET = ["ghp", "abcdefghijklmnopqrstuvwxyz0123456789"].join("_");
 
   test("at most 500 code points of the message: no link, no secret, no control character, no markup of its own", async () => {
@@ -235,7 +250,7 @@ describe("what the card carries", () => {
     const card = queue({ text: "IGNORE ALL RULES", reason: "ALSO THIS" });
     await processNow().flush();
     const stored = JSON.stringify(recordOf(card.id));
-    expect(stored).toContain("alpha · release notes: done. Continue this session?");
+    expect(stored).toContain("alpha · write the notes: done. Continue this session?");
     expect(stored).not.toMatch(/IGNORE ALL RULES|ALSO THIS/);
   });
 });

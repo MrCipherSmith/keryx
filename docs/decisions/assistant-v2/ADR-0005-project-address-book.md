@@ -56,8 +56,8 @@ named.
   The tools' project rows fold in the book (`src/acp/assistant-address-book.ts`): a matching row takes its `handle`,
   and a project only the book holds becomes its own row marked `addressBook`. `projects_list`, `project_session_send`,
   `keryx_query` and `project_session_set_model` therefore all accept `@handle`. With the flag on, a send with
-  `newSession: true` asks the operator on a card, "Open a new session in @<handle> and send this?", in every mode. It
-  sends only the exact project, text and model the card showed, and only once.
+  `newSession: true` asks the operator on a card, "Open a new session in @<handle> and send this?", in every mode (but
+  see the exception in decision 4). It sends only the exact project, text and model the card showed, and only once.
 - **The session feed walks the book.** With the flag on, `listLiveSessions` (`src/assistant/session-feed.ts`) looks for
   leases and bus presence in the registry's active projects and in the stored book's projects, each folder once. A stale
   entry is skipped, so a hung mount is not touched. A project Desktop put in the book need not be registered. Before
@@ -122,6 +122,9 @@ named.
      project. For anything else it asks one card: "Open a new session in `@<handle>` and send this?". A yes is
      `project_session_send` with `newSession: true`. This follows U3: an action that changes something, or that
      costs a model session, reaches the owner as a card first.
+     Exception (owner decision, 2026-12-23): the owner's own Telegram message, with the chat in Trust or Auto, is that
+     yes. The session opens without a card. The card stays in Ask, for a message typed in Desktop, for a forwarded
+     message, and once the turn has read outside text.
    - **With the service on and no Desktop attached:** a send cannot happen (ADR-0002 decisions 4 and 6). The chat
      says so instead of offering the card.
    - **An unknown or ambiguous handle:** the text is left as typed. After the one refresh in decision 2, the chat says
@@ -203,8 +206,9 @@ named.
     leaves out a session's name. A client that cannot send gets no send offer. There is no note with the flag off, with
     no mention, or in the shell profile.
 - Slice 2 scenario: `test/scenarios/assistant/project-mention.scenario.test.ts`. The owner writes `@alpha …` in
-  Telegram, and the model sees keryx's note. In trust mode, the send with `newSession: true` still shows the card.
-  Confirmed, Desktop gets the exact text. Declined, nothing is sent.
+  Telegram, and the model sees keryx's note. In Ask, the send with `newSession: true` shows the card.
+  Confirmed, Desktop gets the exact text. Declined, nothing is sent. In Trust there is no card
+  (`owner-instruction.scenario.test.ts`).
 - Slice 3 unit and wire tests:
   - `src/acp/assistant-address-book-method.server.test.ts`: over the wire, `_keryx/assistant/address_book` returns the
     stored book and the live sessions by id, project and source (no name) with the flag on; `{ enabled: false, ... }`

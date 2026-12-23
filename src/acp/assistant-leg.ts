@@ -221,6 +221,8 @@ export interface ApprovalLegContext {
   meta?: ApprovalMeta;
   /** The call belongs to work that began with a message from outside: only the operator answers it. */
   operatorOnly?: true;
+  /** The call belongs to work the owner asked the assistant for with their own Telegram message. */
+  ownerAsked?: true;
   reason: string;
   stateRef: string;
   /** Registry on (ADR-0001): the record of the session's own request for this call; the row is linked to it. */
@@ -474,6 +476,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           ...(context.meta?.card !== undefined && context.meta.cardChoice !== undefined ? { cardChoice: context.meta.cardChoice } : {}),
           ...(context.meta?.untrustedOrigin === true ? { untrustedOrigin: true as const } : {}),
           ...(context.operatorOnly === true ? { operatorOnly: true as const } : {}),
+          ...(context.ownerAsked === true ? { ownerAsked: true as const } : {}),
           ...sessionNameField(context.sessionName),
           ...sessionTaskField(context.sessionTask),
           ...askerField,

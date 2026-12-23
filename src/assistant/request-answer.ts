@@ -53,7 +53,7 @@ import { effectiveClass } from "./answer-provider";
 import { resolveRequest, requestStatus } from "./broker";
 import { askArgsOf, fullRequestText, isAskRow, markHidden, matchAskText, requestHasHiddenChars, requestSummary, type AskRowArgs, type AskRowOption } from "./escalation";
 import { journalAssistantAnswer, journalOperatorAnswer } from "./journal";
-import { effectiveRight, loadRights, type LoadRightsResult } from "./rights";
+import { effectiveRight, loadRights, namedSuggestOnly, type LoadRightsResult } from "./rights";
 import { isOrphaned } from "./stale";
 import { readRequest } from "./store";
 import { editTargets, readPaths, sensitiveEditPath } from "./edit-paths";
@@ -207,7 +207,9 @@ export function assistantMayAnswer(
   } else if (request.tool === "shell_exec" || cls === "project-shell") {
     const command = commandOfRequest(request);
     if (command === undefined) return { ok: false, reason: "the command cannot be read; the operator answers it" };
-    const verdict = shellAnswerable(command, shell ?? projectShellContext(request.project));
+    // Work the owner asked for: the judgement above is the rule, as it is in a session in Trust. For the rest, only commands
+    // keryx knows to be ordinary work.
+    const verdict = request.ownerAsked === true ? ({ ok: true } as const) : shellAnswerable(command, shell ?? projectShellContext(request.project));
     if (!verdict.ok) return { ok: false, reason: `${verdict.reason}; the operator answers it` };
   }
   if (cls === "read-only-tool") {
@@ -232,6 +234,9 @@ export function assistantMayAnswer(
   if (!loaded.ok) return { ok: false, reason: `the rights file cannot be used (${loaded.reason}); the operator answers it` };
   if (effectiveRight(loaded.rights, cls, request.project) === "never") {
     return { ok: false, reason: `the rights file says the assistant never answers ${cls} requests` };
+  }
+  if (request.ownerAsked === true && !isAskRow(request) && namedSuggestOnly(loaded.rights, cls, request.project)) {
+    return { ok: false, reason: `the rights file keeps ${cls} requests for the operator (suggest-only)` };
   }
   const cut = requestCut(request);
   return cut === undefined ? { ok: true } : { ok: true, denyOnly: cut };

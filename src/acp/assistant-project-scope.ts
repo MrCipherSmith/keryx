@@ -118,10 +118,10 @@ export function projectScopedTool(sample: InteractiveTool, build: (root: string)
     };
   }
   if (sample.confirmationApplies !== undefined) {
-    scoped.confirmationApplies = (input) => {
+    scoped.confirmationApplies = (input, untrusted) => {
       const where = resolveNow(input);
       // Unknown project: the card path, whose confirmation refuses it.
-      return !where.ok || (toolFor(where.value.root).confirmationApplies?.(withoutProject(input)) ?? true);
+      return !where.ok || (toolFor(where.value.root).confirmationApplies?.(withoutProject(input), untrusted) ?? true);
     };
   }
   return scoped;

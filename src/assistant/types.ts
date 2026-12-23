@@ -155,6 +155,11 @@ export interface AssistantRequest {
    * operator answers it, so its card and buttons stay live for them. Absent otherwise.
    */
   operatorOnly?: true;
+  /**
+   * The request belongs to work the owner asked the assistant for with their own Telegram message (work-origin.ts
+   * `assistant`): what risks nothing the assistant answers itself, before the owner is shown a card (assistant-hold.ts).
+   */
+  ownerAsked?: true;
   /** What the call risks, as a verb phrase ("deletes files"): the reason only the operator answers it (owner-risk.ts). */
   ownerRisk?: string;
   /**

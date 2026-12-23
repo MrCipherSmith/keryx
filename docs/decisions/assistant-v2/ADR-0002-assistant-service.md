@@ -246,7 +246,8 @@ project app: answer, later _keryx/assistant/project_reply ─► service (only f
       It runs `keryx assistant attach` and never `keryx acp`, so it starts no chat, and a chat Desktop runs itself is left
       alone. With the background chat off nothing is mounted.
     - Attaching opens the hosted session and starts no turn. The view is not shown and takes no focus. The chat's
-      permission mode is left as it is; Desktop's saved mode is applied when the owner opens the view, as before.
+      permission mode is left as it is; Desktop's saved mode is applied when the owner opens the view, as before. The
+      hosted chat keeps the mode the owner chose last in the assistant folder, so a restart does not put it back in Ask.
     - When the window that has the chat closes, another one attaches.
 
 ### What the assistant says without Desktop
