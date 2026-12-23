@@ -655,6 +655,16 @@ short), the session retries inside the same turn for about five minutes; you do
 not need to send "continue". **Stop** ends the wait. See
 [Interactive shell recovery](shell-recovery.md).
 
+When the model call still fails, or you stop the turn before the agent replied
+or ran a tool, your message shows **No reply** with a **Retry** button. Retry
+sends the same message again, attachments included, as a new message at the end
+of the chat; the older copy loses its mark. The mark is still there after you
+reopen the session. After a failed call the agent does not act on the
+unanswered message when you send something else, unless you repeat it, build on
+it or ask it to continue. There is no Retry while a turn runs, on a message
+whose attachments the saved history does not keep, or on a review request:
+start the review again instead.
+
 An ordinary agent question (`ask_user`) appears above the message box the same
 way, after any pending approval. You can use the built-in browser or switch
 sessions without answering first. Pick an option or, when offered, type your own answer.

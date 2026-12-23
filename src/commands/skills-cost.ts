@@ -2,12 +2,10 @@
 // Everything printed is a number or a name from a checked-in list; no path and no
 // text from a transcript, the user's flags and the catalogue apart.
 
-import { homedir } from "node:os";
-import path from "node:path";
 import { BUNDLED_GDSKILLS } from "../gdskills/catalog";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { resolveMainCheckoutRoot } from "../lib/git-worktrees";
-import { createClaudeAdapter } from "../metrics/skill-runs/claude-transcript";
+import { claudeConfigDir, createClaudeAdapter } from "../metrics/skill-runs/claude-transcript";
 import { WEIGHTS } from "../metrics/skill-runs/pricing";
 import { ACTIVE_WINDOW_MS, collectSkillCost, type Group, type SkillCost } from "../metrics/skill-runs/report";
 
@@ -104,7 +102,7 @@ export async function skillsCostCommand(args: string[], deps: SkillsCostDeps = {
   let cost: SkillCost;
   try {
     const cwd = deps.cwd ?? process.cwd();
-    const configDir = deps.configDir ?? (process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude"));
+    const configDir = deps.configDir ?? claudeConfigDir();
     cost = await collectSkillCost({
       adapter: createClaudeAdapter(configDir),
       projectRoot: (await resolveMainCheckoutRoot(cwd)) ?? cwd,

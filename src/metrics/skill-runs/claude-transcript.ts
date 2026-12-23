@@ -5,6 +5,7 @@
 
 import { createReadStream } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import { readArguments } from "./shell-commands";
 import type {
@@ -43,9 +44,19 @@ export function projectSlug(projectRoot: string): string {
   return projectRoot.replace(/[^a-zA-Z0-9]/g, "-");
 }
 
+/** Where Claude Code keeps its files: `CLAUDE_CONFIG_DIR`, else `~/.claude`; an empty variable counts as unset. */
+export function claudeConfigDir(env: Readonly<Record<string, string | undefined>> = process.env, home: string = homedir()): string {
+  return env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
+}
+
+export const claudeProjectsDir = (configDir: string): string => path.join(configDir, "projects");
+
+export const mainTranscriptPath = (projectsDir: string, folder: string, sessionId: string): string =>
+  path.join(projectsDir, folder, `${sessionId}.jsonl`);
+
 export function createClaudeAdapter(configDir: string): TranscriptAdapter {
   return {
-    listSessions: (projectRoot, sinceMs) => listSessions(path.join(configDir, "projects"), projectSlug(projectRoot), sinceMs),
+    listSessions: (projectRoot, sinceMs) => listSessions(claudeProjectsDir(configDir), projectSlug(projectRoot), sinceMs),
     read: readTranscript,
   };
 }
@@ -251,6 +262,12 @@ export function parseEntry(line: string): Json | undefined {
   }
 }
 
+/** The message of a model turn; nothing for any other line, the host's own `<synthetic>` ones included. */
+export function modelTurnMessage(entry: Json): Json | undefined {
+  const message = entry.type === "assistant" ? asObject(entry.message) : undefined;
+  return message?.model === "<synthetic>" ? undefined : message;
+}
+
 class TraceBuilder {
   private readonly turns = new Map<string, RawTurn>();
   private readonly results = new Map<string, number>();
@@ -270,15 +287,13 @@ class TraceBuilder {
     const stamp = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
     const at = Number.isNaN(stamp) ? undefined : stamp;
     this.startedAt ??= at;
-    const message = asObject(entry.message);
-    if (message === undefined) return;
-    if (entry.type === "assistant") this.addAssistant(entry, message, at);
-    else if (entry.type === "user") this.addUser(message.content);
+    const turn = modelTurnMessage(entry);
+    if (turn !== undefined) this.addAssistant(entry, turn, at);
+    else if (entry.type === "user") this.addUser(asObject(entry.message)?.content);
   }
 
   /** One message can span several lines with the same id: usage counts once (last wins), tool calls accumulate. */
   private addAssistant(entry: Json, message: Json, at: number | undefined): void {
-    if (message.model === "<synthetic>") return; // written by the host, not a model turn
     const id = typeof message.id === "string" ? message.id : String(entry.uuid ?? this.turns.size);
     let turn = this.turns.get(id);
     if (turn === undefined) {

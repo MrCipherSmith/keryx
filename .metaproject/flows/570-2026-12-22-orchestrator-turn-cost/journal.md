@@ -104,3 +104,34 @@
 - One sentence, `BATCH_LOOKUPS`, goes into every reviewer prompt: the keryx shell wave, the Desktop plan and the hand-written brief in `review-orchestrator`. `task-implementer` has its own wording at the start of its research phase.
 - The reviewers' own skill files are unchanged: the prompt reaches all of them, and each extra line there would be read by every run.
 - Not verified: no test was run locally, and no round has been run with the new text. A round has to be compared on findings as well as spend.
+
+## 2026-12-23 S2 trial round, and fixes of its findings
+- The owner asked for one round with a lightweight reviewer type ("запусти пробу S2 на одном раунде"). Range `132b2d8bd..b1ef41ba7` (pull requests 1751 and 1754, already merged), 16 trial dispatches and 6 controls of type `general-purpose`, same model. Figures are in `subagents.md`, "S2 trial".
+- Result: 29% less spend over the six pairs, but the lightweight `review-logic` missed the round's only major in both waves, and the control found it in both. S2 is not adopted.
+- The round's verdict: one major (reported three times), 22 minor, some of them the same defect; the mutation pass was not run and the round is not closed. One minor (S1 shipped before its effect was measured) is held for the owner.
+- The major was in the T9 step: `review-orchestrator` also runs inside a flow or a job, and "a new session" would have stopped that caller. The owner asked to fix the major and all minors ("Да, исправляй").
+- Fixed: the step is now Preflight 2a, after the check that can end the round; it never asks when a flow, a job or another skill runs the round; "here" holds for the whole session. Refusals repeat no argument. The native agents of `--hierarchical` get the batching sentence too, and the sentence no longer tells a reviewer to read what is already attached. The transcript format has one reader. Tests were tightened as the round asked.
+- Also changed, reported only as info: the target is quoted in the step's command.
+- Checked: typecheck, lint, the command by hand on hostile input, and the same `skills cost` figures before and after the reader change. Not verified: no test was run locally, and the new step has not been tried in a live flow.
+- 2026-12-23T07:49:49.330Z - task-attempt: T10: started (attempt 1) — inline, main session
+
+## 2026-12-23 T10, candidate A for flow-orchestrator
+- The owner asked to go on with `flow-orchestrator` ("Да, начинай"), the same candidate A as in T9. Pull request 1721 is merged, so its skill file is free.
+- Measured before the design (one-off script, 19 main sessions of the last 21 days that ran a flow with this skill, 9,723 turns): 77% of turns ran over 250k tokens. Median context at `flow start` 257k, at a task's `started` attempt 411k, at a review round's start 499k.
+- Simulated: a new session at a boundary over the limit, its start charged at 130k tokens (208k before a review round), and in a second run at 175k / 230k.
+
+| Boundary | Limit | Spend saved | Restarts in 19 sessions |
+|---|---|---|---|
+| after `flow start` | 250k | 5-6% | 11 |
+| before a review round | 250k | 11-13% | 58-61 |
+| before a task | 250k | 18-23% | 66-79 |
+| before a task and a review round, `flow start` included | 250k | 20-25% | 93-107 |
+| the same | 400k | 19-22% | 51-53 |
+
+- Decision: check before a task's first attempt and before every review round, limit 400k. It keeps about nine tenths of the saving and asks about half as often. The new session uses the resume path the skill already has; before it, the old one writes the next step and the unrecorded answers to `journal.md`.
+- The figures are the upper side: they assume a yes at every question, and "here" ends the questions for the session. The subagents' own spend is not in them.
+- Not asked in a dispatched or unattended run, or when another skill runs this one inline: the lesson of the S2 round.
+- `keryx review session-context` got `--flow <id>`: its own default limit and a prompt that resumes the flow. No gate changed.
+- The mechanical steps (`flow task`, `git`, `gh`) were not merged: `keryx flow task` and `keryx flow ac` together are about 0.2% of removable spend.
+- Checked: typecheck, lint, the command by hand. Not verified: no test was run locally, and the question has not been tried in a live flow. The gain is an estimate until real flows are measured (AC10).
+- 2026-12-23T07:49:50.016Z - task-done: T10: flow-orchestrator: approved steps (AC9)
