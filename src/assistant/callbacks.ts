@@ -57,13 +57,13 @@ import { processIsAlive } from "./telegram-runtime";
 import { loadAssistantConfig } from "./config";
 import {
   askAllowTarget,
-  askArgsOf,
   closedElsewhere,
   editCardMessages,
   finalText,
   isAskRow,
   listEscalatedIds,
   matchAskText,
+  telegramAskArgsOf,
   offeredVerbs,
   parseCallbackData,
   pressedOption,
@@ -996,7 +996,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     if (isAskRow(read.request)) {
       // The session can use only an option or, when the question takes one, an own answer. Anything else
       // is refused here, so nothing is recorded as answered that the session would ignore.
-      const args = askArgsOf(read.request);
+      const args = telegramAskArgsOf(read.request);
       if (args === undefined || matchAskText(args, answerText).kind === "refused") {
         event("other-refused", waiting.requestId);
         try {
