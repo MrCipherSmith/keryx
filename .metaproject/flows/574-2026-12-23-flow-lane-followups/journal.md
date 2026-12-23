@@ -26,3 +26,72 @@
 ## 2026-12-23 Plan accepted
 - Owner, question tool in the trial session: asked to accept the plan of six lane tasks and the mode (a draft pull request per task, merged into `fix/flow-lane-followups`, nothing further). Answer: «Accept the plan (Recommended)». The option said that `review start --flow` is refused and not bound.
 - Execution statistics are collected: the task that started this flow orders it (AC11 of flow 571).
+- 2026-12-23T14:49:36.183Z - task-attempt: T5: started (attempt 1) — 574-T5
+- 2026-12-23T14:49:36.958Z - task-lane-set: T5: fix/flow-lane-followups-t5
+- 2026-12-23T14:49:58.344Z - task-attempt: T6: started (attempt 1) — 574-T6
+- 2026-12-23T14:49:59.591Z - task-lane-set: T6: fix/flow-lane-followups-t6
+- 2026-12-23T14:50:15.688Z - task-attempt: T8: started (attempt 1) — 574-T8
+- 2026-12-23T14:50:16.398Z - task-lane-set: T8: fix/flow-lane-followups-t8
+- 2026-12-23T14:52:24.324Z - task-planned: T5: tier standard, 4 file(s)
+- 2026-12-23T14:53:23.784Z - task-planned: T8: tier deep, 8 file(s)
+
+## 2026-12-23 T5 and T8: files added on the way
+- T5 asked for `src/flow/lane.ts`, T8 for `src/flow/resume-handoff.test.ts` (it pins the old number). No other lane held them; both granted by a re-plan.
+- T8 marked `resume.attempts` of `flow next --json` as a question for the operator (tries or log entries). Not asked: the accepted AC4 says `flow next` shows tries.
+- 2026-12-23T14:53:49.495Z - task-attempt: T9: started (attempt 1) — 574-T9
+- 2026-12-23T14:53:50.258Z - task-lane-set: T9: fix/flow-lane-followups-t9
+- 2026-12-23T14:54:32.775Z - task-lane-set: T5: fix/flow-lane-followups-t5 -> https://github.com/MrCipherSmith/keryx/pull/1785
+- 2026-12-23T14:55:01.365Z - task-lane-set: T6: fix/flow-lane-followups-t6 -> https://github.com/MrCipherSmith/keryx/pull/1786
+- 2026-12-23T14:55:15.628Z - task-lane-set: T8: fix/flow-lane-followups-t8 -> https://github.com/MrCipherSmith/keryx/pull/1787
+- 2026-12-23T14:57:40.622Z - task-lane-set: T9: fix/flow-lane-followups-t9 -> https://github.com/MrCipherSmith/keryx/pull/1788
+- 2026-12-23T14:58:40.890Z - task-attempt: T5: failed (attempt 2) — Review round 1 on cc7ad55cb: 2 minor findings (refusal reason; two tests masked by the new guard)
+- 2026-12-23T14:58:41.877Z - task-planned: T5: tier deep, 4 file(s)
+- 2026-12-23T14:58:42.435Z - task-attempt: T5: started (attempt 3) — Fix round 1 in the same lane
+- 2026-12-23T15:02:00.471Z - task-attempt: T6: failed (attempt 2) — Review round 1 on 43bf3086d: 1 minor finding (review-help.test.ts still lists --flow for start)
+- 2026-12-23T15:02:01.271Z - task-planned: T6: tier deep, 3 file(s)
+- 2026-12-23T15:02:01.764Z - task-attempt: T6: started (attempt 3) — Fix round 1 in the same lane
+- 2026-12-23T15:05:05.851Z - task-planned: T9: tier standard, 5 file(s)
+
+## 2026-12-23 Every lane is red on one repository test
+- `src/flow/verify-exec-files.test.ts` requires each test file named in a `[verify: exec]` criterion to exist. AC2, AC3 and AC5 name files that three different lanes create, so no lane can be green alone.
+- Decision: use the list that test keeps for this (`KNOWN_MISSING`, as flow 543 did). T9 adds the two files of T6 and T7 to it and lands first; T6 and T7 each remove their own line. T9, T6 and T7 are re-planned with that file. The list is empty for this flow once T7 lands.
+- 2026-12-23T15:08:58.800Z - task-attempt: T8: failed (attempt 2) — Review round 1 on 815d7044e: 1 major (Desktop shows the stored count), 4 minor
+- 2026-12-23T15:08:59.785Z - task-planned: T8: tier deep, 8 file(s)
+- 2026-12-23T15:09:00.293Z - task-attempt: T8: started (attempt 3) — Fix round 1 in the same lane
+
+## 2026-12-23 T8 review round 1: where each finding goes
+- Fixed in T8: a damaged record (stored count above the log) shows different numbers in `flow status` and `flow next`; overlapping sessions are counted by an unstated rule; the open-retry count has no test.
+- Desktop (`apps/desktop/src-tauri/src/flows/parse.rs`, `apps/desktop/dev/bridge.ts`) still shows the stored count. AC4 does not name it and it is not in the accepted plan: T8 narrows its wording to the CLI and the dispatcher; Desktop is a follow-up for the owner.
+- Help text and comment in `src/commands/review.ts`: T6 holds the file, T7 corrects them. `docs/docs/guides/review-with-a-record.md`: T10.
+- T8 merge is on hold: the Desktop finding is an open `major`, and merging with it is an exception only the owner can grant. The parent session is asking the owner. Fixes and rounds of T8 go on; T7 depends on T8 and waits with it.
+- 2026-12-23T15:10:24.818Z - task-attempt: T9: failed (attempt 2) — Review round 1 on 4fd2428cb: 1 major (src/cli.test.ts pins the old help line)
+- 2026-12-23T15:10:25.594Z - task-planned: T9: tier deep, 6 file(s)
+- 2026-12-23T15:10:26.093Z - task-attempt: T9: started (attempt 3) — Fix round 1 in the same lane
+- Changed: the `review loop` help text in `src/commands/review.ts` is an open `minor` of T8, so passing it to T7 would also merge T8 with an open finding. T8 corrects it itself after T6 has landed and released the file.
+- 2026-12-23T15:13:05.947Z - task-attempt: T8: failed (attempt 4) — Review round 2 on f2432e226: nothing new; still open: Desktop major (owner decides), review.ts help minor (after T6 lands)
+
+## 2026-12-23 Owner decision: the Desktop finding of T8 is deferred
+- Question (asked by the parent session, answer relayed by it at about 15:15Z): may T8 merge while the Desktop `major` is open?
+- The owner, word for word: «Отложить, влить T8 (Recommended)». The option read: the finding stays open and is recorded as a separate task for later; T8 merges into the flow branch once its other findings are fixed.
+- Accepted follow-up, not part of this flow: `parse_task` in `apps/desktop/src-tauri/src/flows/parse.rs` and `apps/desktop/dev/bridge.ts` show the stored `attempts.count`; they should count tries by the rule of `taskAttemptCount` in `src/flow/machine.ts` (review finding T8-R1-01, reported twice).
+- The exception covers this finding only. The `review loop` help text still has to be fixed in T8, with a round and green CI after it.
+- 2026-12-23T15:29:56.566Z - task-attempt: T9: failed (attempt 4) — CI on 3181223c8: src/lib/import-policy.live.test.ts, flow-ready.ts imports task-workers past the flow facade
+- 2026-12-23T15:29:57.375Z - task-planned: T9: tier deep, 7 file(s)
+- 2026-12-23T15:29:57.883Z - task-attempt: T9: started (attempt 5) — Fix after red CI, same lane
+- T9 gets `src/flow/service.ts` (one re-export), a file T8 also holds. Allowed because T8 is not running and lands after T9; T8 merges the flow branch before its next push.
+
+## 2026-12-23 `review loop --task T9` escalated on T8 findings
+- After the clean third round of T9 (head 563d5a6c3) the command reported ESCALATE, 2 repetition signals across 9 rounds. Both are T8 findings on pull request 1787; one is deferred by the owner, the other waits for T6 to land.
+- Not treated as a stop for T9: none of its own findings repeats. This is the defect of AC3, which T7 fixes.
+- 2026-12-23T15:46:07.171Z - task-lane-set: T9: fix/flow-lane-followups-t9 -> https://github.com/MrCipherSmith/keryx/pull/1788
+- 2026-12-23T15:46:13.118Z - task-done: T9: flow next --ready reports flow.max_task_workers
+
+## 2026-12-23 Lane landed: T9 (AC5)
+- Pull request https://github.com/MrCipherSmith/keryx/pull/1788, merge commit 851cdf51f, 15:46:11Z.
+- Tier and model: started standard/sonnet, raised to deep/opus on the first fix.
+- Rounds: 3. Round 1: one major (pinned help line in `src/cli.test.ts`), one info. Round 2: nothing new. Round 3, on the facade fix: clean.
+- CI found one defect no reviewer saw: `flow-ready.ts` imported past the flow facade (`src/lib/import-policy.live.test.ts`, 151 over 150).
+- Not run in any round: mutation pass, local tests. Rounds 2 and 3 used only one reviewer each, not the computed roster of 8.
+- Commits without a round: none.
+- The review packages (about 6.6 MB each) stay local and are not committed.
+- 2026-12-23T15:46:43.912Z - task-planned: T6: tier deep, 4 file(s)
