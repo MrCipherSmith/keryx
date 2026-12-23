@@ -22,6 +22,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- `keryx serve` no longer exits when a Team Hub heartbeat meets a connection that is closing or a full send buffer. The error left the timer and ended the process, and the `daemon.lock` it left behind kept the machine offline with `machine-busy`. The machine now reconnects on its own.
 - A review that is still open no longer ends on a "paused" summary. A reply without tool calls is checked by the review gate first: if the review is not complete, it stays an interim message and keryx's reminder follows. A blocked plan item no longer stops the plan while the review is open. When a card Auto mode leaves to you is not confirmed, or nobody answers a review card, the review stays open and the turn ends with what is missing, without a reminder.
 - A permission request in Keryx Desktop no longer waits forever: after 30 minutes it is withdrawn and the call denied (`KERYX_ACP_PERMISSION_TIMEOUT_MS`), the cards Auto mode leaves to you included. The agent is told that nobody answered, not that you refused. The time a subagent's deadline is paused on your answers is capped at 60 minutes (`KERYX_SUBAGENT_MAX_PAUSED_MS`, `0` for no cap).
 - A review published from Desktop is now recorded in the pull request's `review.json`, once per round and head. A post that returned no URL counts as published on the Desktop board too.
