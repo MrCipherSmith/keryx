@@ -919,6 +919,8 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       stopListening?.();
       clearTimeout(busyTimer);
       clearTimeout(limitTimer);
+      // Before the apps' sockets close: from here on nobody hears how a request of the chat ended.
+      projectApps.serviceStopping();
       if (listener !== undefined) {
         const closing = listener;
         await new Promise<void>((resolve) => {

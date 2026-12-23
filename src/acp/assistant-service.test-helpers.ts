@@ -8,7 +8,7 @@ import type { SessionFeedDeps } from "../assistant/session-feed";
 import type { ProviderPort } from "../harness/provider/types";
 import { until } from "../remote/remote.test-helpers";
 import type { AssistantService, ChatConnection, ServiceFrame } from "./assistant-service";
-import { ACP_AGENT_METHODS, ACP_PROTOCOL_VERSION } from "./protocol";
+import { ACP_AGENT_METHODS, ACP_CLIENT_METHODS, ACP_PROTOCOL_VERSION } from "./protocol";
 import { runAcpServer, type AcpServerOptions } from "./server";
 
 export const NO_FEED: SessionFeedDeps = { remote: () => [], leases: () => [], presence: () => [] };
@@ -190,7 +190,7 @@ export function attachApp(service: AssistantService) {
     return received.find((frame) => frame.id === id && frame.method === undefined) as ServiceFrame;
   };
   const updates = (): Array<{ sessionUpdate?: string; content?: { text?: string }; _meta?: { keryx?: { replay?: boolean } } }> =>
-    received.filter((frame) => frame.method === "session/update").map((frame) => frame.params?.["update"] as never);
+    received.filter((frame) => frame.method === ACP_CLIENT_METHODS.sessionUpdate).map((frame) => frame.params?.["update"] as never);
   const texts = (kind: string): string => updates().filter((u) => u.sessionUpdate === kind).map((u) => u.content?.text ?? "").join("");
   const requests = (method: string): ServiceFrame[] => received.filter((frame) => frame.method === method && frame.id !== undefined);
   return { received, attachment, request, updates, texts, requests };
@@ -198,6 +198,6 @@ export function attachApp(service: AssistantService) {
 
 /** Open the hosted chat as Desktop does: `session/new` names it, `session/load` shows it. */
 export async function openChat(app: ReturnType<typeof attachApp>) {
-  const named = await app.request("session/new", { cwd: "~", mcpServers: [] });
-  return app.request("session/load", { sessionId: (named.result as { sessionId: string }).sessionId, cwd: "~", mcpServers: [] });
+  const named = await app.request(ACP_AGENT_METHODS.sessionNew, { cwd: "~", mcpServers: [] });
+  return app.request(ACP_AGENT_METHODS.sessionLoad, { sessionId: (named.result as { sessionId: string }).sessionId, cwd: "~", mcpServers: [] });
 }
