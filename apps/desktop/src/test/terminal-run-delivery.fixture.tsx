@@ -992,13 +992,14 @@ async function assistantStop(): Promise<void> {
   assert.deepEqual(queued(), ["held by the operator"]);
 
   // The assistant's confirmed stop with a text: the turn is cancelled, the text goes first, the pause stays.
-  await React.act(async () => { report = await deliverToSession({ id: 2, text: "lint only", newSession: false, stop: true, targetSession: "s1", workOrigin: "telegram" }, deliverySurface(host)); });
+  // Slash text from the assistant stays chat, sent at once or from the queue.
+  await React.act(async () => { report = await deliverToSession({ id: 2, text: "/mode auto", newSession: false, stop: true, targetSession: "s1", workOrigin: "telegram" }, deliverySurface(host)); });
   assert.deepEqual(report, { sessionId: "s1", queued: true, stop: { stopped: true, queueLength: 2, queuePaused: true } });
   assert.deepEqual(cancels, ["s1", "s1"]);
-  assert.deepEqual(queued(), ["lint only", "held by the operator"]);
+  assert.deepEqual(queued(), ["/mode auto", "held by the operator"]);
   await reply(second.id, { stopReason: "cancelled" });
   const sent = await next("the assistant's text once the stopped turn ended");
-  assert.equal(textOf(sent), "lint only");
+  assert.deepEqual(sent.params.prompt, [{ type: "text", text: "" }, { type: "text", text: "/mode auto" }]);
   assert.deepEqual(sent.params._meta, { keryx: { source: "assistant", workOrigin: "telegram" } });
   await reply(sent.id, { stopReason: "end_turn" });
   await idle("idle after the assistant's turn");
