@@ -74,6 +74,18 @@ test("both reads of prStatus are limited when the caller names no limit", async 
   }
 });
 
+test("only GitHub's own answer that there is no such pull request reads as missing", async () => {
+  for (const [stderr, missing] of [
+    ["GraphQL: Could not resolve to a PullRequest with the number of 9. (repository.pullRequest)", true],
+    ["GraphQL: Could not resolve to a Repository with the name 'acme/app'. (repository)", true],
+    ["error connecting to api.github.com: could not resolve host", false],
+    ["HTTP 401: Bad credentials", false],
+  ] as const) {
+    const { result } = await withGh(`echo "${stderr}" >&2; exit 1`, () => githubAdapter.prStatus("u"));
+    expect(result).toMatchObject({ exists: false, error: stderr, missing });
+  }
+});
+
 test("the cause of a failed read is cut to 300 characters", async () => {
   const { result } = await withGh(`printf '%0400d' 0 >&2; exit 1`, () => githubAdapter.prStatus("u"));
   expect(result.error).toBe("0".repeat(300));

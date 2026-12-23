@@ -266,7 +266,7 @@ type PrObservation =
   | { kind: "merged-commit" }
   | { kind: "tracker-unavailable" }
   | { kind: "unevaluable" }
-  | { kind: "observed"; exists: boolean; state: string | null; error?: string | undefined };
+  | { kind: "observed"; exists: boolean; state: string | null; unread?: string | undefined };
 
 type CompletionGateEvaluation = {
   gates: GateOutcome[];
@@ -295,7 +295,7 @@ function prMergeState(pr: PrObservation, gates: readonly GateOutcome[]): PrMerge
     case "unevaluable":
       return { state: "unknown", detail: "the tracker call failed" };
     case "observed": {
-      if (!pr.exists && pr.error) return { state: "unknown", detail: `the PR could not be read: ${pr.error}` };
+      if (pr.unread) return { state: "unknown", detail: `the PR could not be read: ${pr.unread}` };
       if (!pr.exists) return { state: "not-found", detail: "the tracker found no such PR" };
       const state = pr.state?.toUpperCase();
       if (state === "MERGED") return { state: "merged", detail: "PR merged" };
@@ -621,7 +621,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       try {
         if (deps.tracker && (await deps.tracker.detect())) {
           const status = await deps.tracker.prStatus(flow.pr.url);
-          pr = { kind: "observed", exists: status.exists, state: status.state ?? null, error: status.error };
+          const unread = status.exists || status.missing ? undefined : status.error;
+          pr = { kind: "observed", exists: status.exists, state: status.state ?? null, unread };
           if (typeof status.headSha === "string" && status.headSha !== "") {
             evaluatedHeadCommit ??= status.headSha;
           }
@@ -631,9 +632,11 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
               : {
                   name: "pull-request",
                   status: "fail",
+                  // Fixed texts: a gate detail is stored in flow.json, and an operator's yes is bound to it word
+                  // for word. The reader's own cause goes to the merge reading, which is only printed.
                   detail: !status.exists
-                    ? status.error
-                      ? `PR could not be read: ${status.error}`
+                    ? unread
+                      ? "PR could not be read"
                       : "PR not found"
                     : status.checksGreen === null
                       ? "PR checks could not be read"

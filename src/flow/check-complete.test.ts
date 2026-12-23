@@ -183,23 +183,33 @@ test("flow 571: a PR or checks that could not be read are reported as unread, an
   let current: TrackerAdapter = fakeTracker();
   const service = await fresh({ tracker: { ...fakeTracker(), prStatus: (url) => current.prStatus(url) } });
   const { id } = await readyFlow(service);
+  // What the real reader returns when it has no pull request to describe.
+  const none = { exists: false, isDraft: false, checksGreen: null, headSha: null, baseRefName: null, state: null };
+  const missing = "GraphQL: Could not resolve to a PullRequest with the number of 9. (repository.pullRequest)";
   for (const [status, detail, merge] of [
-    [{ exists: false, state: null, error: "gh was stopped" }, "PR could not be read: gh was stopped", "unknown"],
-    [{ exists: false, state: null }, "PR not found", "not-found"],
-    [{ checksGreen: null }, "PR checks could not be read", "merged"],
-    [{ checksGreen: false }, "PR checks not green", "merged"],
+    // The gate's text is fixed: it is stored, and an operator's yes is bound to it. Only the merge reading has the cause.
+    [{ ...none, error: "gh was stopped" }, "PR could not be read", { state: "unknown", detail: "the PR could not be read: gh was stopped" }],
+    [{ ...none, error: "HTTP 401", missing: false }, "PR could not be read", { state: "unknown", detail: "the PR could not be read: HTTP 401" }],
+    [{ ...none, error: missing, missing: true }, "PR not found", { state: "not-found", detail: "the tracker found no such PR" }],
+    [none, "PR not found", { state: "not-found", detail: "the tracker found no such PR" }],
+    [{ checksGreen: null }, "PR checks could not be read", { state: "merged", detail: "PR merged" }],
+    [{ checksGreen: false }, "PR checks not green", { state: "merged", detail: "PR merged" }],
   ] as const) {
     current = fakeTracker(status);
     const check = await service.checkComplete({ cwd: ROOT, id });
     expect(check.gates.find((gate) => gate.name === "pull-request")).toEqual({ name: "pull-request", status: "fail", detail });
-    expect(check.merge.state).toBe(merge);
+    expect(check.merge).toEqual(merge);
   }
 });
 
 test("flow 571: `flow implemented` names why the PR could not be read", async () => {
-  const service = await fresh({ tracker: fakeTracker({ exists: false, error: "gh: no token" }) });
+  let status: Partial<PrStatus> = { exists: false, error: "gh: no token" };
+  const service = await fresh({ tracker: { ...fakeTracker(), prStatus: () => fakeTracker(status).prStatus(PR) } });
   const { id } = await readyFlow(service, { implemented: false });
-  await expect(service.implemented({ cwd: ROOT, id, prUrl: "https://github.com/acme/app/pull/9" })).rejects.toThrow("(gh: no token)");
+  const refused = () => service.implemented({ cwd: ROOT, id, prUrl: PR }).then(() => "accepted", (error: Error) => error.message);
+  expect(await refused()).toBe(`PR not found or inaccessible: ${PR} (gh: no token)`);
+  status = { exists: false };
+  expect(await refused()).toBe(`PR not found or inaccessible: ${PR}`);
 });
 
 test("AC4: `keryx flow check-complete --json` prints the check and exits by whether complete would pass", async () => {

@@ -83,6 +83,7 @@ export const githubAdapter: TrackerAdapter = {
     state: string | null;
     headRefName?: string | null;
     error?: string;
+    missing?: boolean;
   }> {
     const unread = (error: string) => ({
       exists: false,
@@ -103,7 +104,8 @@ export const githubAdapter: TrackerAdapter = {
       // flow recorded, and both sides of that comparison are names.
       const view = await gh(["pr", "view", "--json", "isDraft,state,headRefOid,baseRefName,headRefName", "--", url], timeoutMs);
       if (view.exitCode !== 0) {
-        return unread(firstLine(view.stderr) || `gh exited ${view.exitCode}`);
+        const cause = firstLine(view.stderr) || `gh exited ${view.exitCode}`;
+        return { ...unread(cause), missing: /could not resolve to a (?:PullRequest|Repository)\b/i.test(cause) };
       }
       const parsed = JSON.parse(view.stdout) as {
         isDraft?: boolean;

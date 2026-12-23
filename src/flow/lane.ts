@@ -138,9 +138,13 @@ export function hasLaneToLand(flow: Pick<FlowState, "delivery">, task: Pick<Flow
   return readDelivery(flow) === "task-prs" && task.lane !== undefined;
 }
 
+function isCompleted(task: FlowTask): boolean {
+  return task.status === "done" && (task.disposition ?? "completed") === "completed";
+}
+
 /** A completed task keeps its lane: it is the record of where its work landed. */
 function refuseCompleted(task: FlowTask, command: string): void {
-  if (task.status === "done" && (task.disposition ?? "completed") === "completed") {
+  if (isCompleted(task)) {
     throw new Error(`${command}: ${task.id} is already done, so its lane is fixed.`);
   }
 }
@@ -181,8 +185,10 @@ export async function resolveLane(
   const holder = flow.tasks.find((other) => other !== task && other.lane?.branch === branch);
   if (holder) {
     throw new Error(
-      `${command}: "${branch}" is already the lane of ${holder.id}; a lane needs a branch of its own. ` +
-        `If it was recorded there by mistake: keryx flow task lane ${flow.id} ${holder.id} --clear --reason "<why>".`,
+      `${command}: "${branch}" is already the lane of ${holder.id}; a lane needs a branch of its own.` +
+        (isCompleted(holder)
+          ? ""
+          : ` If it was recorded there by mistake: keryx flow task lane ${flow.id} ${holder.id} --clear --reason "<why>".`),
     );
   }
   if (input.pr !== undefined) {

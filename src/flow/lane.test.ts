@@ -317,6 +317,13 @@ describe("flow task lane (AC6)", () => {
     await s.service.taskLane({ cwd: s.root, id: s.id, taskId: "T2", clear: "it is T3's" });
     await other(PR);
     expect((await s.flow()).tasks.find((task) => task.id === "T3")?.lane).toEqual({ branch: LANE, pr: PR });
+
+    // A completed task keeps its lane, so the refusal does not send anyone to `--clear`.
+    s.reads(() => MERGED);
+    await done(s, { taskId: "T3" });
+    const message = await refusal(lane(s));
+    expect(message).toContain(`"${LANE}" is already the lane of T3`);
+    expect(message).not.toContain("--clear");
   });
 
   test("the case of the task id does not matter, before the lock or under it", async () => {
