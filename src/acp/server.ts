@@ -84,6 +84,7 @@ import type { WorkCall } from "../assistant/errand-limit";
 import { errandsEnabled, releaseLimitPauses } from "../assistant/errands";
 import { spendLedgerOn } from "../assistant/spend-ledger";
 import { type ChatErrands, createErrandLinks, type RestoredErrandSession } from "./assistant-errands";
+import { modeBlock } from "../assistant/mode-block";
 import { preferencesBlock, preferencesEnabled, type PreferenceDeps } from "../assistant/preferences";
 import { rebindReviewDispatch } from "../harness/tool/builtin/review-dispatch-tool";
 import { fileShellAuditStore, ShellAuditJournal, type ShellAuditStore } from "../assistant/shell-audit";
@@ -2201,6 +2202,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const withPreferences = (instruction: string): string => {
     const block = ownerPreferences === undefined ? undefined : preferencesBlock(ownerPreferences);
     return block === undefined ? instruction : `${instruction}\n\n${block}`;
+  };
+
+  /**
+   * `instruction` with the assistant chat's permission mode after it, for a turn that began at `origin`. It comes last, so
+   * a changed mode leaves the text before it as it was.
+   */
+  const withMode = (instruction: string, sessionId: string, origin: WorkOrigin): string => {
+    if (profile !== "assistant") return instruction;
+    const chosen = modeOf(sessionId);
+    return `${instruction}\n\n${modeBlock(modeForOrigin(origin, chosen), chosen)}`;
   };
 
   /** The rebuild in flight for the `@` popup; opening it again joins that one. */
@@ -4875,7 +4886,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       providerId,
       modelId,
       tools,
-      systemInstruction: withPreferences(buildAgentSystemInstruction(undefined, {
+      systemInstruction: withMode(withPreferences(buildAgentSystemInstruction(undefined, {
         providerId,
         modelId,
         toolNames,
@@ -4883,7 +4894,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // Flow 523: the desktop's Run button and the result note that comes back from it — for a client
         // that returns Run results, and never on a Telegram turn, whose operator has no Run button.
         ...(shellProfile && telegram === undefined && clientTakesTerminalResults(state.clientCapabilities) ? { clientReturnsRunResults: true } : {}),
-      })),
+      })), sessionId, turn.origin?.() ?? "session"),
       controlNonce: controlNonceFor(sessionId),
       idSeq,
       // keryx-external-child-channel §6.1: the first inbox an ACP turn drains (turn start for origin

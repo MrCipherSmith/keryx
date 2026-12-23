@@ -1066,6 +1066,24 @@ test("r1 F-067: a request seen live and again in the start answer raises one car
   expect(document.body.querySelector(".permission-card")).toBeNull();
 });
 
+test("cards the service sends again once the reopened chat is ready are not raised twice", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  const card = (question: string) => fake.request("_keryx/ask_user", {
+    sessionId: "chat-1", question, options: [{ label: "Continue", description: "" }, { label: "Dismiss", description: "" }], multiSelect: false, _meta: { keryx: { standing: true } },
+  });
+  const ids = ["one: done. Continue this session?", "two: stopped. Continue this session?", "three: done. Continue this session?"].map(card);
+  await waitFor(() => text(a.el).includes("2 more waiting"));
+  const b = await mount(fake, "project-2");
+  await waitFor(ready(b));
+  // The service answers the load first and sends its open cards after it, when the start answer has raised them already.
+  await React.act(async () => { for (const id of ids) fake.views.get("project-2")!.onMessage(fake.pendingLine(id)); });
+  await settle();
+  expect(text(b.el)).toContain("2 more waiting");
+  expect(fake.answers).toEqual([]);
+});
+
 test("r1 F-072: the warning that Restart could not stop keryx first survives the reconnect", async () => {
   const fake = new FakeAssistant();
   const a = await mount(fake, "project-1");

@@ -429,10 +429,11 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     if (keptOnDisk(turn)) chat.running = turn.text;
     persist();
     const sessionId = chat.sessionId;
-    // The apps that did not type it are shown the line that began the turn.
+    // The apps that did not type it are shown the line that began the turn. The mark says so: an app takes a live user
+    // line without it for the echo of its own and drops it, and the reply then runs on from the previous one.
     if (turn.text !== "") {
       toApps(
-        { method: ACP_CLIENT_METHODS.sessionUpdate, params: { sessionId, update: { sessionUpdate: "user_message_chunk", messageId: randomUUID(), content: { type: "text", text: turn.text } } } },
+        { method: ACP_CLIENT_METHODS.sessionUpdate, params: { sessionId, update: { sessionUpdate: "user_message_chunk", messageId: randomUUID(), content: { type: "text", text: turn.text }, _meta: { keryx: { typedElsewhere: true } } } } },
         (app) => app.no !== turn.from?.app,
       );
     }

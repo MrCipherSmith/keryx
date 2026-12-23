@@ -89,6 +89,8 @@ test("an app's prompt joins the queue and is answered to it; the other apps see 
   // The app that typed it is not echoed its own line; the other app is shown it.
   expect(typing.texts("user_message_chunk")).not.toContain("from the desktop");
   expect(other.texts("user_message_chunk")).toContain("from the desktop");
+  // Marked, so that the app does not take it for the echo of a line of its own.
+  expect(other.updates().find((u) => u.sessionUpdate === "user_message_chunk")?._meta?.keryx).toMatchObject({ typedElsewhere: true });
   expect(other.texts("agent_message_chunk")).toContain("Answer for the app.");
   // Not a Telegram turn: nothing is mirrored, and an app cannot mark its own turn unwatched.
   expect(JSON.stringify(model.requests[0]?.messages)).toContain("from the desktop");
