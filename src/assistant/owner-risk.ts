@@ -42,13 +42,13 @@ import {
   touchesHumanConfirmation,
   type SimpleCommandRead,
 } from "../lib/command-risk";
-import { credentialUse, expandsSecret, isCredentialPath, wordNamesCredential } from "../lib/credential-access";
+import { credentialUse, expandsSecret, isCredentialPath, isSecretVariable, wordNamesCredential } from "../lib/credential-access";
 import { databaseRisk, inlineCodeOf, inlineCodeRisk, isSqlClient, losesData } from "../lib/inline-code-risk";
 import { commandTouchesOwnerFiles, pathsTouchOwnerFiles } from "../lib/owner-files";
 import { extractPatchText, parsePatchTargets } from "../lib/patch-risk";
 import { redirectionsOf } from "../lib/shell-syntax";
 import { editTargets, readPaths, sensitiveEditPath } from "./edit-paths";
-import { type Heredoc, heredocsOf, READ_OUTPUT, readLine } from "./owner-risk-line";
+import { type Heredoc, heredocsOf, READ_OUTPUT, readLine, withoutHeredocs } from "./owner-risk-line";
 import { dependencyRisk, managerCallOf, runnerOf, scriptsOnDisk, workspacesOf } from "./owner-risk-packages";
 import { withoutPlainReads } from "./shell-answerable";
 
@@ -255,7 +255,7 @@ const PUBLISHES: readonly (readonly [command: string, operand?: RegExp])[] = [
   ["kubectl", /^(apply|create|delete|replace|patch|scale|rollout|set|edit|drain|cordon|run|expose|annotate|label)$/], ["oc", /^(apply|create|delete|replace|patch)$/],
   ["terraform", /^(apply|destroy|import|taint|state)$/], ["tofu", /^(apply|destroy|import|state)$/], ["pulumi", /^(up|destroy|import)$/], ["cdk", /^(deploy|destroy)$/], ["sam", /^deploy$/], ["serverless", /^(deploy|remove)$/], ["sls", /^(deploy|remove)$/],
   ["vercel", /^(?!(ls|list|logs|inspect|dev|whoami|build|link|help)$)/], ["netlify", /^deploy$/], ["wrangler", /^(deploy|publish|delete)$/], ["fly", /^(deploy|launch|destroy|scale)$/], ["flyctl", /^(deploy|launch|destroy|scale)$/], ["firebase", /^deploy$/], ["gcloud", /^(deploy|delete)$/], ["eas", /^(submit|update)$/], ["fastlane"], ["railway", /^(up|deploy)$/],
-  ["semantic-release"], ["release-it"], ["np"], ["goreleaser", /^release$/], ["ansible-playbook"], ["cap"],
+  ["semantic-release"], ["release-it"], ["np"], ["gh-pages"], ["goreleaser", /^release$/], ["ansible-playbook"], ["cap"],
   ["xcrun", /^(altool|notarytool)$/],
 ];
 const DEPLOY_WORD = /(^|[^a-z])(deploy|release|publish)(?![a-z])/i;
@@ -397,6 +397,34 @@ function sendRisk(words: readonly string[], input: Input): Risk | undefined {
   if (!sends) return undefined;
   const hosts = [...operands.filter((word) => /^[a-z]+:\/\//i.test(word) || LOCAL_HOST.test(word)), ...optionValues(args, "--url")];
   return hosts.length > 0 && hosts.every((host) => LOCAL_HOST.test(host)) ? undefined : SENDS;
+}
+
+const PRINTS_A_FILE = /\$\(\s*(cat\s|<)|`\s*cat\s/;
+
+/** `curl -d "$(cat file)"` sends the file as `-d @file` does. Read before substitutions are folded away. */
+function substitutedSendRisks(command: string): Risk[] {
+  if (!/\b(curl|wget)\b/.test(command) || !PRINTS_A_FILE.test(command)) return [];
+  const sends = readSimpleCommands(withoutHeredocs(command)).some(({ words, expanded }) => {
+    if (base(words[0]) !== "curl" && base(words[0]) !== "wget") return false;
+    const body = words.some((word, i) => {
+      if (expanded[i] !== true || !PRINTS_A_FILE.test(word)) return false;
+      return /^(-[A-Za-z]*[dF]|--data[\w-]*|--form[\w-]*|--json|--post-data|--body-data)$/.test(words[i - 1] ?? "") || /^(-[dF]|--(data[\w-]*|form|json|post-data|body-data)=)/.test(word);
+    });
+    const hosts = words.filter((word) => /^[a-z]+:\/\//i.test(word) || LOCAL_HOST.test(word));
+    return body && !(hosts.length > 0 && hosts.every((host) => LOCAL_HOST.test(host)));
+  });
+  return sends ? [SENDS] : [];
+}
+
+/** `psql -f file`: the statements are in a file keryx has not read. */
+function sqlFileRisk(words: readonly string[]): Risk | undefined {
+  const file = base(words[0]) === "psql" && words.slice(1).some((word) => /^(-[qAtXaebxw1]*f|--file(=|$))/.test(word));
+  return file ? { kind: "unreadable", reason: "runs an SQL file keryx has not read" } : undefined;
+}
+
+/** An unquoted heredoc puts `${GITHUB_TOKEN}` itself into its text. */
+function heredocSecret(raw: string, line: Line): boolean {
+  return heredocsOf(raw, line.bodies).some(({ body, quoted }) => !quoted && [...body.matchAll(/(?<!\\)\$\{?([A-Za-z_]\w*)/g)].some((match) => isSecretVariable(match[1]!)));
 }
 
 function fileRisk(words: readonly string[], folders: readonly string[], context: OwnerRiskContext): Risk | undefined {
@@ -652,6 +680,7 @@ function wordsRisk(words: readonly string[], folders: readonly string[], line: L
     publishRisk(words),
     fileRisk(words, folders, line),
     sendRisk(words, input),
+    sqlFileRisk(words),
     database === undefined ? undefined : { kind: "delete", reason: database },
     dependencies === undefined ? undefined : { kind: "runs", reason: dependencies },
     codeRisk(words, folders, line, depth, input),
@@ -678,12 +707,20 @@ function splitByEnv(rawWords: readonly string[]): string | undefined {
   return [rawWords[option]!.replace(/^(-[A-Za-z]*S|--split-string=?)/, ""), ...rawWords.slice(option + 1)].join(" ");
 }
 
+/** The command line `exec -l -c 'cmd args'` is given as one word. */
+function splitByExec(rawWords: readonly string[]): string | undefined {
+  if (base(rawWords[0]) !== "exec") return undefined;
+  const at = rawWords.findIndex((word, i) => i > 0 && !word.startsWith("-"));
+  return at > 1 && rawWords.slice(1, at).every((word) => /^-[cl]+$/.test(word)) && /\s/.test(rawWords[at]!) ? rawWords.slice(at).join(" ") : undefined;
+}
+
 function simpleRisks(read: SimpleCommandRead, folders: readonly string[], line: Line, depth: number): Risk[] {
   const { words, rawWords, raw } = read;
   const found: (Risk | undefined)[] = [];
-  const split = splitByEnv(rawWords);
+  const split = splitByEnv(rawWords) ?? splitByExec(rawWords);
   const credentials = split === undefined ? credentialUse(words, rawWords) : undefined;
   if (credentials !== undefined || expandsSecret(raw)) found.push({ kind: "credentials", reason: credentials ?? "uses a variable that holds a secret" });
+  if (heredocSecret(raw, line)) found.push({ kind: "credentials", reason: "uses a variable that holds a secret" });
   for (const { operator, target } of redirectionsOf(raw)) {
     if (operator.startsWith("<<")) continue;
     if (wordNamesCredential(target)) found.push({ kind: "credentials", reason: "touches credentials" });
@@ -735,7 +772,7 @@ function shellBodyRisks(words: readonly string[], folders: readonly string[], li
 
 function commandRisks(command: string, from: readonly string[], line: Line, depth: number): Risk[] {
   const { variants, inner } = readLine(command, line.bodies);
-  const found = variants.flatMap((variant) => variantRisks(variant, from, line, depth));
+  const found = [...substitutedSendRisks(command), ...variants.flatMap((variant) => variantRisks(variant, from, line, depth))];
   if (inner.length > 0 && depth >= SCRIPT_DEPTH_MAX) return [...found, { kind: "unreadable", reason: UNREADABLE }];
   return [...found, ...inner.flatMap((one) => commandRisks(one, from, line, depth + 1))];
 }

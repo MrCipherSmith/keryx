@@ -844,7 +844,7 @@ const SCHEDULE_VERBS: ReadonlySet<string> = new Set(["add", "remove", "pause", "
 
 /** Command words that run the rest of the line as another command. `spawn` is expect's, inside its script. */
 const WRAPPER_COMMANDS: ReadonlySet<string> = new Set([
-  "env", "sudo", "doas", "nice", "nohup", "command", "exec", "time", "timeout", "stdbuf", "ionice", "setsid", "chrt", "caffeinate", "xargs", "builtin", "spawn",
+  "env", "sudo", "doas", "nice", "nohup", "command", "exec", "time", "timeout", "gtimeout", "stdbuf", "ionice", "setsid", "chrt", "caffeinate", "xargs", "builtin", "spawn",
 ]);
 
 /** Wrapper flags that consume the next word (`env -u NAME`, `sudo -u user`, `nice -n 5`, `env -C dir`). */
@@ -970,7 +970,7 @@ function peelWrappers(input: readonly string[]): Peeled {
         continue;
       }
       // `timeout 30 cmd`, `nice 5 cmd` (rare): a bare number before the command.
-      if ((cmd === "timeout" || cmd === "nice") && /^[0-9.]+[smhd]?$/.test(w)) {
+      if ((cmd === "timeout" || cmd === "gtimeout" || cmd === "nice") && /^[0-9.]+[smhd]?$/.test(w)) {
         i++;
         continue;
       }

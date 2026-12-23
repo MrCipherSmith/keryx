@@ -18,6 +18,14 @@ const CODE_OPTION: Readonly<Record<string, RegExp>> = {
   lua: /^-e$/,
 };
 
+/** Options in front of the code that take the next word: `python3 -W ignore -c`, `node -r x -e`. */
+const BEFORE_CODE: Readonly<Record<string, RegExp>> = {
+  python: /^(-[A-Za-z]*[WX]|--check-hash-based-pycs)$/,
+  node: /^(-r|--require|--import|--loader|--experimental-loader|-C|--conditions|--env-file|--title|--input-type)$/,
+  tsx: /^(-r|--require|--import|--loader|--env-file|--tsconfig)$/,
+  bun: /^(-r|--preload|--require|--import|--env-file|--cwd|--config)$/,
+};
+
 const familyOf = (name: string): string => (/^python[\d.]*$/.test(name) ? "python" : name);
 
 /** The code `words` hands an interpreter on the command line, or undefined. Only up to the script file: `python x.py -c y` hands `-c` to the script. */
@@ -26,18 +34,24 @@ export function inlineCodeOf(words: readonly string[]): string | undefined {
   if (name === "deno") return words[1] === "eval" ? words.slice(2).filter((word) => !word.startsWith("-")).join(" ") : undefined;
   const option = Object.hasOwn(CODE_OPTION, name) ? CODE_OPTION[name] : undefined;
   if (option === undefined) return undefined;
-  for (let i = 1; i < words.length && words[i]!.startsWith("-"); i += 1) {
+  for (let i = 1; i < words.length && words[i]!.startsWith("-"); i += BEFORE_CODE[name]?.test(words[i]!) === true ? 2 : 1) {
     if (option.test(words[i]!)) return words[i]!.startsWith("--") && words[i]!.includes("=") ? words[i]!.slice(words[i]!.indexOf("=") + 1) : (words[i + 1] ?? "");
   }
   return undefined;
 }
 
 const JS: readonly RegExp[] = [
-  /child_process|\bexec(File)?(Sync)?\s*\(|\bspawn(Sync)?\s*\(|\bfork\s*\(|Bun\.(\$|spawn|write|file\([^)]*\)\.(delete|write))|\bDeno\.(run|Command|remove|write|rename|copy|truncate)/,
+  // `.exec(` is a regular expression's far more often than a process's: child_process is named where it is one.
+  /child_process|(?<![.\w])exec(File)?(Sync)?\s*\(|\.exec(File|Sync|FileSync)\s*\(|\bspawn(Sync)?\s*\(|\bfork\s*\(|Bun\.(\$|spawn|write|file\([^)]*\)\.(delete|write))|\bDeno\.(run|Command|remove|write|rename|copy|truncate)/,
   /\b(unlink|rm|rmdir|rename|truncate|writeFile|appendFile|copyFile|cp|symlink|chmod|chown)(Sync)?\s*\(|createWriteStream|\bopenSync\s*\([^)]*['"][wa]/,
   /(^|[\s;(=])\$`/,
   /\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\bimport\s*\(\s*['"]https?:|\batob\s*\(|fromCharCode|,\s*['"]base64['"]|\bvm\b.*\brun/,
   /\bmethod\s*:|\bsendBeacon\b|\bhttps?\.request\b|require\(\s*['"](node:)?(net|dgram|tls|repl)['"]\s*\)|process\.kill\s*\(/,
+  // Packages that delete or start programs, and fs-extra's own deleters.
+  /(\brequire\s*\(\s*|\bfrom\s+|\bimport\s*\(\s*|\bimport\s+)['"](rimraf|execa|shelljs)['"]/,
+  /fs-extra['"][\s\S]*\b(remove|emptyDir)(Sync)?\s*\(|\b(fs|fse|fsExtra)\.(remove|emptyDir)(Sync)?\s*\(|\bemptyDir(Sync)?\s*\(/,
+  // A body posted by axios to a host that is not this machine.
+  /\baxios(['"]\s*\))?(\.default)?\.(post|put|patch)(Form)?\s*\(\s*(?!['"`]https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])[:/'"`])[^,()]*(\([^()]*\))?[^,()]*,/,
 ];
 const PYTHON: readonly RegExp[] = [
   /\bos\.(system|popen|exec\w*|spawn\w*|remove|unlink|rmdir|removedirs|rename|renames|replace|truncate|kill|killpg|chmod|chown|symlink|link|putenv)\b|\bsubprocess\b|\bshutil\b|\bpty\b|\bctypes\b|\bsend2trash\b/,
@@ -51,16 +65,27 @@ const OTHER: readonly RegExp[] = [
 
 const RUNS_CODE = "runs code written on the command line that can change files, start programs or send data";
 
+/** Python's `import os as o`: its calls are read as `os.` calls. */
+function withoutOsAlias(code: string): string {
+  const aliases = [...code.matchAll(/\bimport\s+(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*os\s+as\s+(\w+)/g)].map((match) => match[1]!);
+  return aliases.reduce((read, alias) => read.replace(new RegExp(`(?<![.\\w])${alias}\\.`, "g"), "os."), code);
+}
+
+/** `sqlite3.connect(...).execute("DROP TABLE x")`: any DROP or DELETE handed to it. */
+const sqliteLoses = (code: string): boolean => /\bsqlite3?\b/.test(code) && /\.(execute(many|script)?|exec)\s*\(/.test(code) && /\b(drop\s+(table|database|view|index|trigger|column)|delete\s+from)\b/i.test(code);
+
 /** Why code run by interpreter `interpreter` asks the owner, or undefined when no known risky call is in it. */
-export function inlineCodeRisk(interpreter: string, code: string): { readonly kind: "credentials" | "unreadable"; readonly reason: string } | undefined {
+export function inlineCodeRisk(interpreter: string, code: string): { readonly kind: "credentials" | "unreadable" | "delete"; readonly reason: string } | undefined {
   const family = familyOf(base(interpreter));
   if (family === "osascript") return { kind: "unreadable", reason: "runs a script that controls other apps" };
   for (const [, , text] of code.matchAll(/(['"`])((?:(?!\1).)*)\1/g)) if (isCredentialPath(text!)) return { kind: "credentials", reason: "touches credentials" };
   const named = [...code.matchAll(/(?:\benv\.|\benv\[\s*['"]|environ\[\s*['"]|environ\.get\(\s*['"]|getenv\(\s*['"]|\bENV\[\s*['"])(\w+)/g)].map((match) => match[1]!);
   const wholeEnvironment = /\bprocess\.env\b(?!\s*(\.|\?\.|\[))|\bos\.environ\b(?!\s*(\[|\.get\())/.test(code);
   if (wholeEnvironment || named.some(isSecretVariable)) return { kind: "credentials", reason: "reads the environment, which can hold keys" };
+  if (sqliteLoses(code)) return { kind: "delete", reason: DROPS };
+  const read = family === "python" ? withoutOsAlias(code) : code;
   const risky = family === "python" ? PYTHON : ["node", "bun", "deno", "tsx"].includes(family) ? JS : OTHER;
-  return risky.some((pattern) => pattern.test(code)) ? { kind: "unreadable", reason: RUNS_CODE } : undefined;
+  return risky.some((pattern) => pattern.test(read)) ? { kind: "unreadable", reason: RUNS_CODE } : undefined;
 }
 
 // ---- databases -------------------------------------------------------------------------------------------------------
