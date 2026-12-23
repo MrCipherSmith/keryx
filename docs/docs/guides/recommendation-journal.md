@@ -169,7 +169,7 @@ To say why you picked an option, highlight it and press **Tab** instead of Enter
 (the dock's hint line says `Tab = pick + reason`). The same input opens with the
 option fixed, and what you type is stored as the reason for that choice. The
 deviation question ("why did you not take the recommendation?") also takes typed
-text. In Telegram the question has a **`✍ Свой ответ`** button: press it, then
+text. In Telegram the question has a **`✍ Other answer`** button: press it, then
 reply to the message it posts (see
 [Drive keryx remotely](drive-keryx-remotely.md)). Approvals (Allow, Deny, modes,
 grants) have none of this: typed text never approves anything.

@@ -52,11 +52,34 @@ test("what only the Desktop operator decides, and what cannot be shown whole, st
   expect(why({ options: options(`sk-ant-api03-${"a1B2".repeat(12)}`, "Right") })).toBe("It may hold a secret.");
 });
 
-test("a question about a credential stays in Desktop, in English and in Russian", () => {
-  for (const question of ["Paste the API key", "What is the DB password?", "Which access tokens do we rotate?", "Enter the one-time code", "Введите пароль от базы", "Пришли токен бота"]) {
-    expect([question, why({ question })]).toEqual([question, "It is about credentials."]);
-  }
+const CREDENTIALS = [
+  "Paste the API key", "What is the DB password?", "Which access tokens do we rotate?", "Enter the one-time code", "Введите пароль от базы", "Пришли токен бота",
+  "What should DB_PASSWORD be?", "Paste the value of OPENAI_API_KEY", "Paste your GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "What is dbPassword set to?", "Set apiKey?", "Set APIKey?",
+  "Enter the verification code from the SMS", "What is the PIN?", "What passwd should I use?", "Paste the connection string for the database", "Введите код из СМС", "Какой ПИН-код?",
+];
+/** Not a named credential, but the answer could be one: closed only where it may be typed. */
+const MAYBE = ["What is your OpenAI key?", "Paste STRIPE_KEY", "Paste the code you received", "Enter the value of FOO", "What is the code?", "Дай ключ OpenAI", "Пришлите код"];
+const ORDINARY = [
+  "How many tokens may a turn use?", "Which token limit?", "Raise MAX_TOKEN_LIMIT?", "Which key binding?", "Which key binding opens the list?", "Which primary key?", "What is the key difference?",
+  "Which code path first?", "Which code style?", "Should I pin the dependency?", "Which value is the default?", "Is the keyboard layout right?", "Какой ключевой экран первым?", "Какой лимит токенов?", "Какой стиль кода?",
+];
+
+test("a question about a credential stays in Desktop, in English and in Russian, also when only options answer it", () => {
+  for (const question of CREDENTIALS) for (const allowFreeform of [true, false]) expect([question, why({ question, allowFreeform })]).toEqual([question, "It is about credentials."]);
   expect(why({ options: options("Use the .env secret", "Right") })).toBe("It is about credentials.");
-  // Words that only look alike.
-  for (const question of ["How many tokens may a turn use?", "Which key binding opens the list?", "Какой ключевой экран первым?"]) expect([question, why({ question })]).toEqual([question, "shown"]);
+});
+
+test("a question that asks for a key, a code or a bare value is never answered with typed text in the topic", () => {
+  for (const question of MAYBE) {
+    expect([question, why({ question, allowFreeform: true })]).toEqual([question, "It is about credentials."]);
+    const shown = ask({ question });
+    expect([question, shown.kind === "card" && shown.own]).toEqual([question, false]);
+    expect([question, shown.kind]).toEqual([question, "card"]);
+  }
+});
+
+test("ordinary questions about keys, tokens and code are shown", () => {
+  for (const question of ORDINARY) expect([question, why({ question, allowFreeform: true })]).toEqual([question, "shown"]);
+  // An ordinary phrase beside a credential hides nothing.
+  expect(why({ question: "Key bindings done. Which key name holds the password?" })).toBe("It is about credentials.");
 });

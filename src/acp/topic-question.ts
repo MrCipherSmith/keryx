@@ -11,6 +11,7 @@ import type { AskUserRequest } from "../lib/ask-user-contract";
 import { asCodeBlock } from "../remote/code-block";
 import { MAX_APPROVAL_PROMPT_CHARS, MAX_BUTTON_TEXT_CHARS, MAX_KEYBOARD_ROWS, OWN_ANSWER_BUTTON_LABEL } from "../remote/protocol";
 import { redactSensitiveText } from "../security/service";
+import { asksForCredential } from "./credential-question";
 
 export interface TopicQuestionCard {
   readonly text: string;
@@ -22,8 +23,6 @@ export interface TopicQuestionCard {
 
 /** `desktop`: the question is answered only there; the sentence says why. */
 export type TopicQuestion = ({ readonly kind: "card" } & TopicQuestionCard) | { readonly kind: "desktop"; readonly why: string };
-
-const CREDENTIAL = /\b(?:passwords?|passphrase|passcode|credentials?|secrets?|(?:api|access|private|ssh|signing)[ _-]?keys?|(?:api|access|auth|bearer|bot|refresh)[ _-]?tokens?|token|one[- ]time code|otp|2fa|pin code|seed phrase)\b|парол|секрет|токен|(?:приватн|api|апи)\S*[ -]ключ|ключ\S* api|код\S* подтверждения/iu;
 
 const desktop = (why: string): TopicQuestion => ({ kind: "desktop", why });
 
@@ -47,7 +46,7 @@ export function topicQuestion(request: AskUserRequest): TopicQuestion {
     return `${index + 1}. ${oneLine(option.label)}${option.recommended === true ? " (recommended)" : ""}${description === "" ? "" : ` - ${description}`}`;
   });
   const asked = [question.trim(), "", ...listed].join("\n");
-  if (CREDENTIAL.test(asked)) return desktop("It is about credentials.");
+  if (asksForCredential(asked, own)) return desktop("It is about credentials.");
   if (hasHiddenChars(asked)) return desktop("It holds hidden characters.");
   const text = [
     asCodeBlock(asked),
