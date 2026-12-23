@@ -16,11 +16,12 @@ import { callerSessionEnv } from "../lib/caller-session";
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { basename, resolve as resolvePath } from "node:path";
-import { RemoteClient } from "../remote/client";
+import { RemoteClient, type ChoiceClaim } from "../remote/client";
 import { MAX_APPROVAL_TIMEOUT_MS, MIN_APPROVAL_TIMEOUT_MS } from "../remote/protocol";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
 import { topicApproval, type TopicApproval, type TopicCard } from "./topic-approval";
+import { topicQuestion } from "./topic-question";
 import { createChatBridge } from "./assistant-chat-bridge";
 import { createDoneCards } from "./assistant-done-cards";
 import { createLimitCards, followUpStoppedNote, type ToolLimit, turnLimit, turnLimitMark, withSpendLimit } from "./assistant-limits";
@@ -34,7 +35,6 @@ import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
 import { addRestoreOriginNote, isRestoreOriginNoteLine } from "../session/sync/restore-note";
-import { ProjectedDecision } from "./telegram-decision";
 import { redactSensitiveText } from "../security/service";
 import { ACP_TELEGRAM_SESSION_METHOD, modelFailureNotice, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
 import {
@@ -180,7 +180,7 @@ import type { JsonRpcId } from "./jsonrpc";
 import type { McpToolBinding } from "../commands/interactive-agent-tools";
 import { DEFAULT_PERMISSION_MODE, isPermissionMode, type PermissionMode } from "../commands/permission-mode";
 import { createDefaultSearchProviderController, type SearchProviderController } from "../harness/search";
-import { ASK_USER_CANCEL, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
+import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import { ASK_USER_ALREADY_SHOWN } from "../lib/ask-user-contract";
 import { createJobRegistry, type JobRegistry } from "../harness/tool/builtin/background-job-registry";
 import type { NormalizedUsage } from "../harness/provider/types";
@@ -487,8 +487,6 @@ const KERYX_MCP_RUNTIME: AcpKeryxMcpSource = {
  */
 const SHUTDOWN_TURN_GRACE_MS = 2_000;
 
-/** Registry on: how a vetted question's Desktop answer the projected decision could not use is recorded. */
-const VETTED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the question was settled; it was not used" } as const;
 /** `raceProjectedApproval`'s Desktop answer that its claim could not use (slice 5): the record follows what the tool got. */
 const RACED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the decision was settled; it was not used" } as const;
 /** Shown in the chat when the decision journal failed; the journal's own message can name local paths, so it is not passed on. */
@@ -647,8 +645,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return handlers;
   };
 
-  const telegramQuestions = new Map<string, { sessionId: string; project: () => boolean; revoke: () => void }>();
-
   // This integration is not advertised and defaults closed until delegated turns,
   // permissions and question projection have their own trusted execution boundary.
   const telegramBindings = new TelegramSessionBindings({
@@ -679,7 +675,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       return "accepted";
     },
     onState: (state) => {
-      if (state.state !== "active" && state.state !== "attaching") for (const pending of telegramQuestions.values()) if (pending.sessionId === state.sessionId) pending.revoke();
       writeMessage(notificationMessage(ACP_CLIENT_METHODS.sessionUpdate, { sessionId: state.sessionId, update: { sessionUpdate: "_keryx/telegram/session", telegram: state } }));
     },
   });
@@ -1430,18 +1425,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return keryxMcpRuntimes.get(root);
   };
 
-  // Only this exact, non-sensitive presentation question is eligible; free-form,
-  // model-supplied action/policy flags and every other question remain Desktop-only.
-  // The decision journal's arm may reorder the two options, so they are matched by label; the Telegram poll always
-  // shows them in this order, and its index names the label here, never the option at that position.
-  const VETTED_FORMAT_LABELS = ["Concise", "Detailed"] as const;
-  function vettedFormatQuestion(request: Parameters<AskUserFn>[0]): boolean {
-    return request.question === "Which response format do you prefer?" && request.options.length === 2 &&
-      VETTED_FORMAT_LABELS.every((label) => request.options.some((option) => option.label === label)) &&
-      request.options.every((option) => /^[A-Za-z0-9_-]{1,64}$/.test(option.id)) && request.options[0]?.id !== request.options[1]?.id &&
-      !request.allowFreeform && !request.irreversible && !request.untrustedContent && request.action === undefined && request.policy === undefined && request.source === undefined;
-  }
-
   /** How keryx closes a request it raised: the record's one transition and who made it. */
   type RequestClose = BridgeSettleActor & { readonly to: SettledState };
 
@@ -1578,76 +1561,41 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return profile === "assistant" ? undefined : registry.get(sessionId)?.resolvedRoot;
   }
 
-  async function askVettedQuestion(sessionId: string, request: Parameters<AskUserFn>[0], turn: AcpActiveTurn, generation: string): Promise<import("../lib/ask-user-contract").AskUserAnswer> {
+  /**
+   * Asks `request` in the session's topic beside the app's card, or tells the topic that it waits in Desktop and why. An
+   * answer there is recorded first, as an approval's is, which withdraws the app's card; `answer` then holds it. `close`
+   * ends the topic's copy and says where the question was answered; it does nothing after an answer given there.
+   */
+  function askInTopic(sessionId: string, request: Parameters<AskUserFn>[0], turn: AcpActiveTurn | undefined, requestId: () => string | undefined): { answer?: AskUserAnswer; readonly close: (by: "desktop" | "assistant" | "cancelled") => void } {
     const projection = new AbortController();
-    let requestId: string | undefined;
-    let projected = false;
-    const decision = new ProjectedDecision<string>({
-      deadline: Date.now() + 300_000,
-      current: (source) => !turn.cancelled && activeTurns.get(sessionId) === turn && registry.canPersist(sessionId) && (source === "desktop" || telegramBindings.isCurrent(sessionId, generation)),
-      validate: (answer): answer is string => typeof answer === "string" && request.options.some((option) => option.id === answer),
-      // The record takes the answer before the decision does: an answer it refuses is not the tool's answer (review r2).
-      admit: (source) =>
-        requestId === undefined ||
-        requestBridge.answer(requestId, { by: "owner", where: source }, source === "desktop" ? undefined : "the question was settled elsewhere").kind === "recorded",
-      onSettled: (outcome) => {
-        if (outcome.kind !== "answered" || outcome.source !== "telegram") projection.abort(outcome.kind === "answered" ? "shell" : "cancelled");
-        if (requestId !== undefined && (outcome.kind !== "answered" || outcome.source !== "desktop")) {
-          closeRequest(requestId, "the question was settled elsewhere", registrySettledAs(outcome.kind === "answered" ? outcome.source : undefined, outcome.kind, turn.controller.signal.aborted));
-        }
-      },
-    });
-    const cancel = (): void => decision.cancel();
-    turn.controller.signal.addEventListener("abort", cancel, { once: true });
-    const params = askUserParams(sessionId, request);
-    const keryx = params._meta?.["keryx"];
-    const projectedParams = { ...params, _meta: { ...params._meta, keryx: { ...(typeof keryx === "object" && keryx !== null ? keryx : {}), telegramProjectable: true } } };
-    const desktop = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, projectedParams, (id) => {
-      requestId = id;
-      turn.permissionRequestIds.add(id);
-      requestBridge.opened(sessionId, id, request, registryProjectOf(sessionId));
-      telegramQuestions.set(id, { sessionId, revoke: () => projection.abort("cancelled"), project: () => {
-        if (projected || projection.signal.aborted || !telegramBindings.isCurrent(sessionId, generation)) return false;
-        projected = telegramBindings.projectChoice(sessionId, generation, projection.signal, (index, actor) => {
-          if (!Number.isSafeInteger(actor) || actor <= 0 || (index !== 0 && index !== 1)) return false;
-          const option = request.options.find((candidate) => candidate.label === VETTED_FORMAT_LABELS[index]);
-          return option !== undefined && decision.claim("telegram", option.id);
-        });
-        return projected;
-      } });
-    });
-    void desktop.then((outcome) => {
-      const used = outcome.kind === "result" && decision.claim("desktop", askUserAnswerFromResult(outcome.result, request));
-      if (!used) decision.cancel();
-      // A used answer was recorded by the claim (`admit`); one the decision could not use (it settled or went stale
-      // first, or the record refused it) is not the tool's answer, so the record does not say answered (slice 3).
-      if (requestId !== undefined) requestBridge.settleFromOutcome(requestId, outcome, used ? undefined : VETTED_ANSWER_UNUSED);
-    }, () => decision.cancel());
-    if (turn.controller.signal.aborted) decision.cancel();
-    const result = await decision.result;
-    turn.controller.signal.removeEventListener("abort", cancel);
-    if (requestId !== undefined) { telegramQuestions.delete(requestId); turn.permissionRequestIds.delete(requestId); }
-    return result.kind === "answered" ? result.value : ASK_USER_CANCEL;
-  }
-
-  function handleProjectTelegramQuestion(params: unknown): { projected: boolean } {
-    requireInitialized("_keryx/telegram/project-question");
-    refuseIfStopping("_keryx/telegram/project-question");
-    const value = requireObjectParams(params, "_keryx/telegram/project-question");
-    const sessionId = requireStringField(value, "sessionId", "_keryx/telegram/project-question");
-    const requestId = requireStringField(value, "requestId", "_keryx/telegram/project-question");
-    if (Object.keys(value).some((key) => key !== "sessionId" && key !== "requestId") || !telegramControlEnabled() || !registry.canPersist(sessionId)) return { projected: false };
-    const pending = telegramQuestions.get(requestId);
-    return { projected: pending?.sessionId === sessionId && pending.project() };
+    const asked: ReturnType<typeof askInTopic> = { close: (by) => { if (asked.answer === undefined) projection.abort(by); } };
+    const generation = telegramBindings.currentGeneration(sessionId);
+    if (generation === undefined) return asked;
+    const shown = topicQuestion(request);
+    if (shown.kind === "desktop") {
+      sayWaits("question", sessionId, generation, shown.why);
+      return asked;
+    }
+    const undelivered = (): void => sayWaits("question", sessionId, generation, "It could not be shown here.");
+    const claim: ChoiceClaim = (given) => {
+      const id = requestId();
+      if (projection.signal.aborted || asked.answer !== undefined || id === undefined || !requestBridge.tracks(id)) return false;
+      if (turn !== undefined && (turn.cancelled || activeTurns.get(sessionId) !== turn)) return false;
+      if (!registry.canPersist(sessionId) || !telegramBindings.isCurrent(sessionId, generation)) return false;
+      const answer = given.kind === "index" ? request.options[given.index]?.id : shown.own ? { kind: "own" as const, text: given.text } : undefined;
+      if (answer === undefined) return false;
+      if (requestBridge.answer(id, { by: "owner", where: "telegram" }, "the question was answered in Telegram").kind !== "recorded") return false;
+      asked.answer = answer;
+      return true;
+    };
+    if (!telegramBindings.projectQuestion(sessionId, generation, shown, { ...topicButtonsLife(turn), signal: projection.signal, claim, undelivered })) undelivered();
+    return asked;
   }
 
   /** `_keryx/ask_user` for one session; every non-answer is a declined question. */
   const askClientFor = (sessionId: string): AskUserFn => async (request) => {
     const turn = activeTurns.get(sessionId);
     if (turn?.cancelled === true) return ASK_USER_CANCEL;
-    const generation = telegramBindings.currentGeneration(sessionId);
-    if (generation !== undefined && turn !== undefined && telegramControlEnabled() && vettedFormatQuestion(request)) return askVettedQuestion(sessionId, request, turn, generation);
-    if (generation !== undefined) void telegramBindings.send(sessionId, generation, "Waiting for the Desktop operator to answer a question.").catch(() => false);
     const wait = turn?.permissionWait;
     if (wait === undefined) return askClientOnce(sessionId, request, turn, {});
     // A turn nobody watches in the app: the question waits as long as a permission does, then counts as declined.
@@ -1674,7 +1622,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     request: Parameters<AskUserFn>[0],
     turn: AcpActiveTurn | undefined,
     own: { requestId?: string },
-  ): Promise<import("../lib/ask-user-contract").AskUserAnswer> => {
+  ): Promise<AskUserAnswer> => {
     let requestId: string | undefined;
     const desktopAsk = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, askUserParams(sessionId, request), (id) => {
       requestId = id;
@@ -1683,6 +1631,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       turn?.permissionRequestIds.add(id);
       requestBridge.opened(sessionId, id, request, registryProjectOf(sessionId));
     });
+    const topic = askInTopic(sessionId, request, turn, () => requestId);
     // An opted-in session also lets the operator answer through the assistant (flow 540); without it this is the plain await.
     let viaBroker: RegistryAnswerActor | undefined;
     /** The record refused the answer given through the assistant (review r3): the question counts as declined. */
@@ -1699,7 +1648,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const raced = assistantAsk === undefined ? undefined : await raceWithAssistant({
       desktop: desktopAsk,
       assistant: assistantAsk,
-      desktopAnswered: (outcome) => desktopAskAnswered(outcome, request),
+      desktopAnswered: (outcome) => topic.answer !== undefined ? undefined : desktopAskAnswered(outcome, request),
       // Like the sibling sites: the client is told, so the card it raised for this question closes.
       // The record takes the answer first: one it refuses (settled elsewhere, its journal unreadable) is not used.
       cancelDesktop: () => {
@@ -1709,8 +1658,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
     const desktopOutcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
     if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
+    if (topic.answer !== undefined) return topic.answer;
     // An answer the registry refuses (settled elsewhere first) comes back `closed`: the question counts as declined.
     const outcome = requestId !== undefined && desktopOutcome !== undefined ? requestBridge.settleFromOutcome(requestId, desktopOutcome) : desktopOutcome;
+    topic.close(outcome === undefined ? (assistantRefused ? "cancelled" : "assistant") : desktopAskAnswered(outcome, request) ? "desktop" : "cancelled");
     if (outcome === undefined) return raced?.from === "assistant" && !assistantRefused ? raced.answer : ASK_USER_CANCEL;
     if (outcome.kind === "error") {
       options.logError(
@@ -2636,9 +2587,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     );
   }
 
-  /** Tells the topic that a request waits in Desktop and why it has no buttons there; never what the request holds. */
-  function sayRequestWaits(sessionId: string, generation: string, why: string): void {
-    void telegramBindings.send(sessionId, generation, `A permission request waits in Keryx Desktop. ${why}`).catch(() => false);
+  /** Tells the topic that a request or a question waits in Desktop and why it has no buttons there; never what it holds. */
+  function sayWaits(what: "permission request" | "question", sessionId: string, generation: string, why: string): void {
+    void telegramBindings.send(sessionId, generation, `A ${what} waits in Keryx Desktop. ${why}`).catch(() => false);
+  }
+
+  /** Buttons in the topic expire with the request, or before it (`outlives`): it waits in Desktop as long as it would without a topic. */
+  function topicButtonsLife(turn: AcpActiveTurn | undefined): { timeoutMs: number; outlives: boolean } {
+    const limit = turn?.permissionWait?.ms ?? Number.POSITIVE_INFINITY;
+    const timeoutMs = Math.min(MAX_APPROVAL_TIMEOUT_MS, Math.max(MIN_APPROVAL_TIMEOUT_MS, limit));
+    return { timeoutMs, outlives: limit > timeoutMs };
   }
 
   /** The question the session's topic gets for a request, or undefined once the topic was told that it waits in Desktop. */
@@ -2649,7 +2607,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const why = shown.kind === "desktop" ? shown.why
       : telegramBindings.canAskApproval(sessionId, generation) ? undefined
       : "Update the Keryx background service to answer requests here.";
-    if (why !== undefined) sayRequestWaits(sessionId, generation, why);
+    if (why !== undefined) sayWaits("permission request", sessionId, generation, why);
     return why === undefined && shown.kind === "card" ? shown : undefined;
   }
 
@@ -2744,13 +2702,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             desktopSettled: (outcome, used) => {
               if (requestId !== undefined) requestBridge.settleFromOutcome(requestId, outcome, used ? undefined : RACED_ANSWER_UNUSED);
             },
-            // The buttons expire with the request, or before it: it waits in Desktop as long as it would without a topic.
             ...(generation === undefined || topicCard === undefined ? {} : {
               project: (signal, claim) => {
-                const undelivered = (): void => sayRequestWaits(sessionId, generation, "It could not be shown here.");
-                const limit = turn.permissionWait?.ms ?? Number.POSITIVE_INFINITY;
-                const timeoutMs = Math.min(MAX_APPROVAL_TIMEOUT_MS, Math.max(MIN_APPROVAL_TIMEOUT_MS, limit));
-                if (!telegramBindings.projectApproval(sessionId, generation, topicCard, { timeoutMs, outlives: limit > timeoutMs, signal, claim, undelivered })) undelivered();
+                const undelivered = (): void => sayWaits("permission request", sessionId, generation, "It could not be shown here.");
+                if (!telegramBindings.projectApproval(sessionId, generation, topicCard, { ...topicButtonsLife(turn), signal, claim, undelivered })) undelivered();
               },
             }),
             // One ask can reach the session's topic, the assistant's topic and the Hub at once: the race holds for any
@@ -5891,7 +5846,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               [SIDE_QUESTION_METHOD]: handleSideQuestion,
               [KERYX_ACP_EXTENSION_METHODS.command]: (params: unknown) => handleKeryxCommand(params),
               [ACP_TELEGRAM_SESSION_METHOD]: (params: unknown) => handleTelegramSession(params),
-              ["_keryx/telegram/project-question"]: (params: unknown) => handleProjectTelegramQuestion(params),
               ...(profile === "assistant" ? { [KERYX_ACP_EXTENSION_METHODS.assistantAddressBook]: () => handleAddressBook() } : {}),
               ...(providers?.requests ?? {}),
               ...createRoutingHandlers({

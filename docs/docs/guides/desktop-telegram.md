@@ -69,7 +69,7 @@ You can attach several sessions in the same project. Each session gets a separat
 | Send `/stop` in the topic | Request cancellation of that topic's current Telegram-origin turn. A turn started in Desktop stays under Desktop control, and so do a child agent and the turn that reads its answer: stop those in Desktop. |
 | Answer an approval request | Choose **Allow** or **Deny** under the request in the topic, or answer it in Desktop. See [Approve from the topic](#approve-from-the-topic). |
 | Send another command, such as `/history` | The topic refuses it and says why. The bot has one command menu for all its topics, and `/history` works only in the topic of a `keryx shell` session. |
-| Answer a question | For a question with **Send to Telegram**, you can explicitly send the offered choices to the topic. The first valid answer settles the question. |
+| Answer a question | Press an option under the question in the topic, or answer it in Desktop. For your own words, press **✍ Свой ответ** where the question offers it, and reply to the message that follows. See [Answer questions from the topic](#answer-questions-from-the-topic). |
 | Choose **Detach** in Desktop | Detach this session and close its topic for new work. Existing Telegram messages remain readable. To resume from Telegram, attach the session again. |
 
 The integration sends final answers and limited progress messages. When a model call fails, for example because the provider account has no credit, the topic gets one short line with the reason. Tool results, internal reasoning and earlier history stay out of the topic. **The text of a command or a change does reach Telegram when it needs your approval,** and everyone in the forum can read it. Keep the forum private and grant access to people who can read the session's replies. Telegram turns use Ask mode and remain subject to project policies and Desktop confirmations.
@@ -86,6 +86,14 @@ When the session, a subagent or a child agent asks for approval, the topic gets 
 - **A request that follows outside text,** such as a web page or a child agent's own request, says so. Check it with care.
 
 The background service must be at least as new as Desktop. With an older one, the topic says that a request waits in Desktop.
+
+### Answer questions from the topic
+
+When the session asks you a question, the topic gets it with one button per option. The rules are those of an approval: only the paired account answers, the first answer counts, and the other copies close and say where it was given.
+
+- **Your own words.** A question that takes them has the button **✍ Свой ответ**. Press it, then reply to the message that follows within five minutes. An ordinary message in the topic does not answer the question.
+- **Some questions stay in Desktop.** The topic then says that a question waits and why, without its text: a question about something that cannot be undone, about credentials, that may hold a secret, holds hidden characters, or is too long (about 3,000 characters). Never send a password or a key to the topic.
+- **The buttons expire** as approval buttons do, and a question with no limit of its own stays open in Desktop.
 
 ### What a Telegram message leads to
 

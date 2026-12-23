@@ -24,7 +24,7 @@ const unavailableMessages: Record<string, string> = {
 };
 
 /** What leaves this machine for the topic, said before and while a session is shared. */
-const SHARED_NOTICE = "Replies and approval requests go to the topic. A request shows the full command or change, and everyone in the group can read it. Only the paired account can answer.";
+const SHARED_NOTICE = "Replies, questions and approval requests go to the topic. A request shows the full command or change, and everyone in the group can read it. Only the paired account can answer.";
 
 export function TelegramSessionDialog({ supported, attachment, onControl, onSettings, onClose }: Props) {
   const [busy, setBusy] = useState(false);

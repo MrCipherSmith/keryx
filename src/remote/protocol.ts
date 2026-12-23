@@ -509,6 +509,8 @@ export interface PromptBody {
    * and counts it against the button limit. Absent: the prompt is exactly what it was.
    */
   own?: boolean;
+  /** Desktop only: the question stays open in Keryx Desktop when these buttons go, and the message says so. An older serve ignores it. */
+  openInDesktop?: true;
 }
 
 /** The shell closes a prompt it no longer needs (flow 401): the answer came from the dock, or the turn stopped. */

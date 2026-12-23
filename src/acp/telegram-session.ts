@@ -1,5 +1,5 @@
 import { redactSensitiveText } from "../security/service";
-import type { ApprovalAnswer, ChoiceAnswer, ClientStatus, InboundMeta, PressedApproval } from "../remote/client";
+import type { ApprovalAnswer, ChoiceAnswer, ChoiceClaim, ClientStatus, InboundMeta, PressedApproval } from "../remote/client";
 /** Desktop Telegram session-control contract. The server must not advertise this
  * capability until delegated actor, turn, and decision handling are implemented. */
 export const ACP_TELEGRAM_SESSION_METHOD = "_keryx/telegram/session";
@@ -54,7 +54,7 @@ export interface TelegramBindingClient {
   askApproval?(prompt: string, timeoutMs: number, options: { denyOnly?: boolean; openInDesktop?: boolean; signal: AbortSignal; claim: (answer: PressedApproval) => boolean }): Promise<ApprovalAnswer>;
   /** The background service can show a Desktop session's approval questions; an older one cannot. */
   readonly desktopApprovals?: boolean;
-  askChoice?(text: string, rows: string[][], timeoutMs: number, options: { signal: AbortSignal; claim: (index: number, fromId: number) => boolean }): Promise<ChoiceAnswer>;
+  askChoice?(text: string, rows: string[][], timeoutMs: number, options: { own?: boolean; openInDesktop?: boolean; signal: AbortSignal; claim: ChoiceClaim }): Promise<ChoiceAnswer>;
 }
 
 export interface TelegramBindingDependencies {
@@ -169,10 +169,20 @@ export class TelegramSessionBindings {
     }
   }
 
-  projectChoice(sessionId: string, generation: string, signal: AbortSignal, claim: (index: number, fromId: number) => boolean): boolean {
-    const binding = this.bindings.get(sessionId);
-    if (binding === undefined || !this.isCurrent(sessionId, generation) || binding.client.askChoice === undefined) return false;
-    void binding.client.askChoice("Which response format do you prefer?", [["Concise"], ["Detailed"]], 300_000, { signal, claim }).catch(() => undefined);
+  /** Asks `card` in the topic; the options are those of `projectApproval`. False when the topic cannot take it. */
+  projectQuestion(
+    sessionId: string,
+    generation: string,
+    card: { readonly text: string; readonly rows: string[][]; readonly own: boolean },
+    options: { timeoutMs: number; outlives: boolean; signal: AbortSignal; claim: ChoiceClaim; undelivered: () => void },
+  ): boolean {
+    const client = this.bindings.get(sessionId)?.client;
+    if (client?.askChoice === undefined || !this.isCurrent(sessionId, generation)) return false;
+    const { signal, claim, undelivered } = options;
+    void client.askChoice(card.text, card.rows, options.timeoutMs, { ...(card.own ? { own: true } : {}), ...(options.outlives ? { openInDesktop: true } : {}), signal, claim }).then(
+      (answer) => { if (answer.refusal !== undefined && !signal.aborted) undelivered(); },
+      () => { if (!signal.aborted) undelivered(); },
+    );
     return true;
   }
 
