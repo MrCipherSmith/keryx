@@ -153,7 +153,7 @@ describe("TUI wiring (source audit)", () => {
   });
 
   test("startup prompts and agent messages skip TUI slash routing while typed operator lines route", () => {
-    expect(tui).toMatch(/skipSlashRouting = false,\n\s+draft = line,\n\s+\): void => \{/);
+    expect(tui).toMatch(/skipSlashRouting = false,\n\s+draft = line,\n(?:\s+\/\/[^\n]*\n)*\s+fromQueue = false,\n\s+\): void => \{/);
     expect(tui.includes('if (!skipSlashRouting && !agentShaped && line.startsWith("/")) {')).toBe(true);
     expect(tui.includes('const command = skipSlashRouting || agentShaped ? undefined : findAgentCommand(line, "agent");')).toBe(true);
     // Typed operator lines and menu selections keep slash routing and pass the untrimmed draft.
@@ -162,7 +162,10 @@ describe("TUI wiring (source audit)", () => {
     const routes = tui.split('line.startsWith("/")').length - 1;
     const guarded = tui.split('!skipSlashRouting && !agentShaped && line.startsWith("/")').length - 1;
     expect(guarded).toBe(2);
-    expect(routes).toBe(2);
+    // The "Not saved" notice reads the line the same way without routing it, and skips the startup prompt too.
+    const notice = tui.split('isShellCommand: !skipSlashRouting && line.startsWith("/")').length - 1;
+    expect(notice).toBe(1);
+    expect(routes).toBe(guarded + notice);
   });
 
   test("a prompt that starts with `/` is a model turn in the readline REPL: only the first line, equal to the prompt", () => {

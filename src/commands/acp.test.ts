@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { FakeProvider } from "../harness/provider/fake-provider";
+import { createCallDiagnostics } from "../lib/call-diagnostics";
 import { acpModelChoice } from "../acp/models";
 import { OllamaProvider } from "../harness/provider/ollama/ollama-provider";
 import type { ProviderPort } from "../harness/provider/types";
@@ -31,6 +32,7 @@ import {
   shellGrantRefresh,
   shellModelSource,
   type ResolveAcpProviderDeps,
+  startAcpDiagnostics,
 } from "./acp";
 import type { DetectedProvider } from "./select";
 import { resolveTuiStartup } from "./shell";
@@ -636,5 +638,24 @@ describe("the profile-dependent options acpCommand hands the server (review r2 F
     writeFileSync(file, "{ not json");
     expect(() => rememberModelFor("assistant", { assistantDir: dir })(acpModelChoice("openai", "gpt-x"))).toThrow();
     expect(readFileSync(file, "utf8")).toBe("{ not json");
+  });
+});
+
+describe("startAcpDiagnostics", () => {
+  test("a Desktop process journals its turns like keryx shell", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "acp-diag-"));
+    const diagnostics = createCallDiagnostics();
+    const stop = startAcpDiagnostics({ diagnostics, configDir: dir, sessionId: "acp-test" });
+    try {
+      const turn = diagnostics.turnBegin("turn-desktop");
+      diagnostics.turnPhase(turn, "batch.spawn.wait", { batchId: "r1" });
+      diagnostics.turnEnd(turn, "completed");
+      const file = diagnostics.journalPath() as string;
+      const kinds = readFileSync(file, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { kind: string }).kind);
+      expect(kinds).toEqual(["session.start", "turn.begin", "turn.phase", "turn.end"]);
+    } finally {
+      stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

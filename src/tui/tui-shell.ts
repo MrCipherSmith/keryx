@@ -478,7 +478,8 @@ import {
   type SessionHandle,
 } from "../session";
 import { REWIND_LEASE_REFUSAL } from "../rewind/history";
-import { LOST_LEASE_COMPACT_REFUSAL, openLeasedSession, SessionLeasedError, switchPreservedSession, whilePersisting } from "../session/lease";
+import { callDiagnostics } from "../lib/call-diagnostics";
+import { LOST_LEASE_COMPACT_REFUSAL, LOST_LEASE_INPUT_NOTICE, needsLostLeaseNotice, openLeasedSession, SessionLeasedError, switchPreservedSession, whilePersisting } from "../session/lease";
 import { SessionSwitchOwner, assertSessionSwitchActive } from "./session-switch";
 import { describeSkippedSession } from "../session/lease-choice";
 import {
@@ -6464,7 +6465,7 @@ export async function launchTuiAgentShell(opts: {
       },
       paint: () => paintMainQueue(),
       say: (text) => io.onSystem?.(text),
-      runLine: (line, origin, source) => runLine(line, origin, source),
+      runLine: (line, origin, source) => runLine(line, origin, source, false, line, true),
       turnWorkInFlight: () => foregroundOperation.isDisposed || chrome.isBusy() || foregroundOperation.isActive || forceHandoff.isAwaitingSettlement,
       onSettle: () => busWakeController?.onSettle(),
       onDetachedFailure: (error) => {
@@ -8448,6 +8449,8 @@ export async function launchTuiAgentShell(opts: {
     // nothing more is written here, the slate ref is dropped (so tools record
     // no slate touches into the session), and the operator is told once.
     sessionLease.onLost((message) => {
+      // The loss itself is journaled by the lease watcher; whether a turn was running is ring context.
+      callDiagnostics.record(`session lease lost turn_active=${foregroundOperation.isActive}`);
       foregroundOperation.cancel("session lease lost");
       // Flow 271 R3-1: detach the ref itself, not only this variable. A turn or
       // a `/goal --auto` loop that is already running holds the same object,
@@ -8463,6 +8466,7 @@ export async function launchTuiAgentShell(opts: {
     });
     const saveSession = (paint = true): void => {
       if (!sessionLease.canPersist()) {
+        sessionLease.noteSaveRefused();
         return;
       }
       liveSession = persistHistory(liveSession, history, {
@@ -10208,6 +10212,8 @@ export async function launchTuiAgentShell(opts: {
       source?: typeof TG_SOURCE | "hub",
       skipSlashRouting = false,
       draft = line,
+      // The main queue is handing back a line that was typed, and answered, while main was busy.
+      fromQueue = false,
     ): void => {
       if (line.length === 0 && origin === "operator") {
         return;
@@ -10223,6 +10229,17 @@ export async function launchTuiAgentShell(opts: {
           io.onSystem?.(`${sessionTransferNotice}\n`);
         }
         return;
+      }
+      // An operator line in a shell that lost the session lease still runs, but nothing of it is
+      // saved. Say so at the moment it is sent, not only once when the lease was lost. A shell
+      // command (any "/" line, as the router below reads it) is not a message (and `/new` is the way out), so it gets no notice.
+      if (needsLostLeaseNotice({
+        fromOperator: origin === "operator" && source === undefined && !looksLikeHcMessage(line),
+        isShellCommand: !skipSlashRouting && line.startsWith("/"),
+        fromQueue,
+        canPersist: () => sessionLease.canPersist(),
+      })) {
+        io.onSystem?.(LOST_LEASE_INPUT_NOTICE);
       }
       // AC14 (flow 268): a new turn supersedes the previous next-step suggestion.
       // Typing only hides a shown suggestion (it returns when the composer is emptied); a turn is what retires it.

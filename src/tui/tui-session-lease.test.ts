@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import { runLeasedChatShell } from "../commands/shell";
 import type { ShellDeps, ShellIO, ShellSessionOpts } from "../commands/shell-types";
 import {
@@ -107,6 +108,22 @@ function listFiles(dir: string): Record<string, string> {
   }
   return out;
 }
+
+describe("the lease holder of the full-screen shell", () => {
+  test("journals the first save refused after the lease was lost", () => {
+    const refused = (): number => callDiagnostics.snapshot("test").metrics.events["session.save_refused"] ?? 0;
+    const holder = createTuiLeaseHolder();
+    const opened = open();
+    holder.hold(opened.lease);
+    rmSync(opened.lease.lockPath, { recursive: true, force: true });
+    plantHolder(opened.handle.summary.id);
+    expect(holder.canPersist()).toBe(false);
+    const before = refused();
+    holder.noteSaveRefused();
+    holder.noteSaveRefused();
+    expect(refused() - before).toBe(1);
+  });
+});
 
 describe("AC3 (TUI) — the held-session choice", () => {
   test("a live holder offers fork (recommended), view and cancel; never take over", () => {

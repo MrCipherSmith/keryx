@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import { randomUUID } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
@@ -15,7 +16,7 @@ import type { BusClient } from "../bus/client";
 import { openLeasedSession, type SessionLeaseHandle, type SessionLeaseOwner } from "../session/lease";
 import { acquireLeaseSync } from "../lib/fs";
 import { resolveBusRoot } from "../bus/paths";
-import { createPauseLease } from "../bus/pause";
+import { createPauseLease, resumePauseLease } from "../bus/pause";
 import { CI_ENV_VARS } from "../capability/external-agents";
 import { loadShellPermissions } from "../lib/shell-permissions";
 import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools";
@@ -358,7 +359,7 @@ function fakeJobRegistry(): { registry: JobRegistry; fire: () => void; drained: 
 }
 
 /** Drives the real REPL over a queue the test can keep pushing to, with a REAL bus join (`sessionOpts.enabled: true`). */
-function runningRepl(opts: { deps: AgentDeps; configDir?: string }): {
+function runningRepl(opts: { deps: AgentDeps; configDir?: string; leaseBox?: { current: SessionLeaseHandle | undefined } }): {
   push: (line: string) => void;
   output: () => string;
   prompts: () => number;
@@ -374,7 +375,7 @@ function runningRepl(opts: { deps: AgentDeps; configDir?: string }): {
     { printPrompt: () => { prompts += 1; }, safeBoundary: undefined, write: (s) => out.push(s) },
     opts.deps,
     fakePort(),
-    { cwd, enabled: true, busBox },
+    { cwd, enabled: true, busBox, ...(opts.leaseBox !== undefined ? { leaseBox: opts.leaseBox } : {}) },
     undefined,
     undefined,
     undefined,
@@ -439,6 +440,44 @@ describe("flow 275 T8/F3 — held-turn wiring, the completion-wake held gate, an
     expect(adapted.appliesToMe("git-publish")).toBe(true);
     expect(adapted.appliesToMe("turns")).toBe(false);
     expect(adapted.heldBy?.("git-publish")).toEqual({ name: "alice", reason: "cutting the release" });
+  });
+
+  test("a line held after the lease was lost is answered as not saved once, when it is typed", async () => {
+    const exitCode = process.exitCode;
+    const leaseBox: { current: SessionLeaseHandle | undefined } = { current: undefined };
+    const session = runningRepl({
+      deps: fakeDeps({ provider: textOnlyProvider("ran it").provider, tools: [], idSeq: () => randomUUID() }),
+      leaseBox,
+    });
+    await waitUntil(() => session.busBox.current !== undefined, "the bus join to settle");
+    const { leaseId, busRoot } = await holdLease("turns", "cutting a release");
+    await session.busBox.current?.leaseView().refresh();
+    const lease = leaseBox.current;
+    if (lease === undefined) throw new Error("expected initial lease");
+    rmSync(lease.lockPath, { recursive: true, force: true });
+    const at = new Date().toISOString();
+    const rival = acquireLeaseSync(lease.lockPath, {
+      schemaVersion: 1, token: randomUUID(), pid: process.pid, host: hostname(),
+      instanceId: randomUUID(), name: null, acquiredAt: at, heartbeatAt: at,
+    } satisfies SessionLeaseOwner, { staleMs: 60_000 });
+    if (!rival.ok) throw new Error("expected successor lease");
+    const notices = (): number => session.output().split("Not saved: another shell took this session over").length - 1;
+    try {
+      session.push("held question");
+      await waitUntil(() => notices() === 1, `the notice for the held line\n${session.output()}`);
+      expect(session.output()).not.toContain("ran it");
+      await resumePauseLease(busRoot, { leaseId, by: { instanceId: randomUUID(), name: "peer", origin: "cli" } });
+      await session.busBox.current?.leaseView().refresh();
+      session.push("");
+      await waitUntil(() => session.output().includes("ran it"), `the held line to run\n${session.output()}`);
+      expect(notices()).toBe(1);
+      session.push("/exit");
+      await session.done;
+    } finally {
+      rival.handle.release();
+      // A shell that lost its lease reports a failed shutdown; that is not this test run's result.
+      process.exitCode = exitCode ?? 0;
+    }
   });
 
   test("a real bus join threads busLeases onto deps: a git-publish lease from ANOTHER peer reaches the approval prompt", async () => {
@@ -1564,6 +1603,41 @@ describe("flow 415 — agent /new preservation barriers", () => {
       expect(snapshot(path.dirname(previous!.lockPath))).toEqual(before!);
       expect(readFileSync(path.join(previous!.lockPath, "owner.json"), "utf8")).toContain(owner.token);
       expect(process.exitCode ?? 0).toBe(savedExitCode ?? 0);
+    } finally { releaseRival?.(); }
+  });
+  test("a message sent after lease loss is answered as not saved, and the refused save is journaled", async () => {
+    const leaseBox: { current: SessionLeaseHandle | undefined } = { current: undefined };
+    const at = new Date().toISOString();
+    const owner: SessionLeaseOwner = {
+      schemaVersion: 1, token: randomUUID(), pid: process.pid, host: hostname(),
+      instanceId: randomUUID(), name: null, acquiredAt: at, heartbeatAt: at,
+    };
+    const refused = (): number => callDiagnostics.snapshot("test").metrics.events["session.save_refused"] ?? 0;
+    const refusedBefore = refused();
+    const output: string[] = [];
+    let releaseRival: (() => void) | undefined;
+    let sessionDir = "";
+    try {
+      await runAgentRepl((async function* () {
+        yield "saved question";
+        const lease = leaseBox.current;
+        if (lease === undefined) throw new Error("expected initial lease");
+        sessionDir = path.dirname(lease.lockPath);
+        rmSync(lease.lockPath, { recursive: true, force: true });
+        const rival = acquireLeaseSync(lease.lockPath, owner, { staleMs: 60_000 });
+        if (!rival.ok) throw new Error("expected successor lease");
+        releaseRival = () => rival.handle.release();
+        yield "lost question";
+        yield '<hc from="peer">an agent, not the operator</hc>';
+        yield "/exit";
+      })(), { printPrompt: () => {}, safeBoundary: undefined, write: (s) => output.push(s) },
+      fakeDeps({ provider: textOnlyProvider("ok").provider, tools: [], idSeq: () => randomUUID() }), fakePort(),
+      { cwd, enabled: true, leaseBox }, undefined, undefined, undefined, path.join(root, "config"));
+      expect(output.join("").split("Not saved: another shell took this session over")).toHaveLength(2);
+      expect(refused() - refusedBefore).toBe(1);
+      const stored = readFileSync(path.join(sessionDir, "context.jsonl"), "utf8");
+      expect(stored).toContain("saved question");
+      expect(stored).not.toContain("lost question");
     } finally { releaseRival?.(); }
   });
   test("shutdown during /new waits for switch rollback before releasing ownership", async () => {
