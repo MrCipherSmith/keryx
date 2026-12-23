@@ -380,9 +380,9 @@ No change to the registry was needed. What the record needs elsewhere:
   (`continueTargetOf`), Desktop refuses the text when it shows another one (`assistantSendTargetSession`), and the chat's
   process leaves the correction beside the card, which the daemon keeps for an hour after a Continue. The record stays
   `continued`: it says what the owner chose, the card says what became of it.
-- **A restart of the chat's process loses the card of a turn still running.** The wait for a driven turn's reply is in
-  memory, and Desktop drops the replies meant for a keryx process that was replaced. Persisting the wait alone would not
-  bring the reply back, so this is a documented limit.
+- **A restart of the chat's process keeps the card of a turn still running** (changed 2026-12-23; it was a documented
+  limit). Desktop drops the replies meant for a keryx process that was replaced, so the wait is kept on disk and the next
+  process reads the reply from the project session's own files (ADR-0002, decision 19).
 
 ### Next slices
 

@@ -8,7 +8,7 @@
 // Each request goes to that app only and once. An app that leaves before it answers leaves the outcome unknown: it is
 // answered so, and never sent again. A withdrawn request stays with its app until it is answered, so a late answer is
 // reported. A project's reply counts only from the app that took the text; when that app leaves first, the chat hears
-// that no reply will come.
+// that this app brings none, and looks for it in the session's own files (`assistant-reply-recovery.ts`).
 
 import path from "node:path";
 import { sanitizeForDisplay } from "../lib/project-registry";
@@ -237,7 +237,8 @@ export class ProjectApps {
       if (request.orphan === true) this.tellOwner(request, "unknown");
       else this.port.toChild({ id, error: { code: OUTCOME_UNKNOWN_CODE, message: APP_LEFT } });
     }
-    for (const [requestId, { app, projectSessionId }] of this.awaited) {
+    // While the service stops every app is let go: the sessions work on, and the next chat process looks for their replies.
+    for (const [requestId, { app, projectSessionId }] of this.stopped ? [] : this.awaited) {
       if (app !== no) continue;
       this.awaited.delete(requestId);
       const params = { requestId, status: "closed", reason: REPLY_APP_LEFT, ...(projectSessionId === undefined ? {} : { projectSessionId }) };

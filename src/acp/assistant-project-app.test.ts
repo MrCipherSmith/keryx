@@ -177,6 +177,18 @@ test("a reply counts from the app that took the text; when that app leaves first
   expect(s.replies().slice(1)).toEqual([{ requestId: "send-2", status: "closed", reason: "Keryx Desktop, which ran the session, was closed first", projectSessionId: "a-1" }]);
 }, T);
 
+test("a stop of the service lets every app go and tells the chat nothing about its sessions: they work on", async () => {
+  const s = await scripted();
+  const app = await desktop(DESKTOP);
+  s.ask("send-1");
+  await until(() => sends(app).length === 1, "the request");
+  answer(app, "send-1", { opened: true, sessionId: "a-1" });
+  const stopping = service!.stop();
+  app.attachment.detach();
+  await stopping;
+  expect(s.replies()).toEqual([]);
+}, T);
+
 test("a reply that overtakes its answer is passed on, and is not awaited again", async () => {
   const s = await scripted();
   const app = await desktop(DESKTOP);

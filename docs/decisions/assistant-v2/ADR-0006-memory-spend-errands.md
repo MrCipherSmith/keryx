@@ -128,6 +128,8 @@ memory view. No existing store changes shape.
 - **Surviving a restart.** On start the service loads active and paused errands, re-adds their linked sessions to
   `DrivenSessions` (today that list lives only in memory), and sends any report still `pending`. A turn interrupted by
   the restart follows ADR-0002 decision 1: it is dropped, and the owner is told.
+  A linked session's turn that ends during or after the restart still brings its reply (ADR-0002, decision 19), and its
+  link is not marked ended before.
 - **Progress on request.** `errand_status { id? }` (`read`) and `keryx assistant errands [show <id>]`: state, linked
   work and its state, notes, and spend against the limit (from the ledger: linked sessions since `linkedAt`, linked
   external runs, and assistant-chat turns started by those sessions' replies).

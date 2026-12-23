@@ -338,6 +338,8 @@ export interface ErrandLinks {
   sent(send: ErrandSent): string | undefined;
   /** The turn send `requestId` started ended. Returns the errand that made that send, unless it has ended: the turn it starts is that errand's, a paused one's too. */
   replied(requestId: string, status: string): ErrandRef | undefined;
+  /** Errand `id`, unless it has ended. */
+  ref(id: string | undefined): ErrandRef | undefined;
   /** The open errand whose send started the turn of `projectSessionId` that raised a request with `task`. */
   ofRequest(projectSessionId: string, task: string | undefined): ErrandRef | undefined;
   /** What chat turn `turnId` costs is errand `errandId`'s: one of its sessions started it, or it sent for it. */
@@ -404,6 +406,11 @@ export function createErrandLinks(store: ErrandDeps, logError: (message: string)
         if (errand === undefined) return undefined;
         said(`${errand.id}: the end of a turn was not kept`, settleErrandSend(errand.id, requestId, status, store));
         return refOf(errand);
+      }, undefined),
+    ref: (id) =>
+      quietly("lookup", () => {
+        const read = id === undefined ? undefined : readErrand(id, store.dir);
+        return read?.ok === true ? refOf(read.value) : undefined;
       }, undefined),
     ofRequest: (projectSessionId, task) =>
       quietly("lookup", () => {

@@ -230,9 +230,19 @@ project app: answer, later _keryx/assistant/project_reply ─► service (only f
     text arrived, the turn stopped, or the model changed. When the service itself stops with a request open, the note
     says that the outcome is unknown.
 19. **A reply is taken only from the app that took the text.** When that app leaves first, the service sends the child a
-    `project_reply` with `status: "closed"` and the reason that Desktop left, so the chat tells the owner. The service
-    keeps this record across a child restart, so an errand's reply still arrives. A restart of the service itself loses
-    it: that turn's result is then only in the project's session.
+    `project_reply` with `status: "closed"` and the reason that Desktop left. The service keeps this record across a child
+    restart. When the service itself stops it says nothing about these sessions: they work on.
+
+    The chat's process keeps each awaited reply in `assistant/awaited-replies.json` (changed 2026-12-23) until its turn
+    about the reply is over. After a restart, and when Desktop says `closed`, it looks for the reply in the project
+    session's files: the mark of a running turn, the lease of the process that holds the session, and the history, which
+    has a text marked `source: "assistant"` once its turn is over. The turn is known by its whole text; only a text that
+    was cut when it was kept is known by its beginning. A turn that answered one send is written down for the others of the
+    same text, whoever brought its reply, so no later process gives it to them. A running turn is waited for. A session whose process
+    is gone ends the wait as `closed`, as does a text that a living session has not shown within a day. Desktop's own
+    report counts too; the first of the two is taken. A turn about a reply that this process's end cut short is started
+    again, at most three times, and its done card is not written twice. After that the chat and its topic say to look
+    in that session.
 20. **Requests of project sessions do not need the app.** They go through the broker's files, so `project_requests_list`
     and `project_request_answer` keep working while Desktop is briefly away.
 21. **The project list follows the project app.** The service keeps each app's last `_keryx/assistant/desktop_projects`
