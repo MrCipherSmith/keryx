@@ -41,7 +41,7 @@ export function inlineCodeOf(words: readonly string[]): string | undefined {
 }
 
 const JS: readonly RegExp[] = [
-  // `.exec(` is a regular expression's far more often than a process's: child_process is named where it is one.
+  // A bare `exec(`; one on an object is judged by `execsOnSomething`.
   /child_process|(?<![.\w])exec(File)?(Sync)?\s*\(|\.exec(File|Sync|FileSync)\s*\(|\bspawn(Sync)?\s*\(|\bfork\s*\(|Bun\.(\$|spawn|write|file\([^)]*\)\.(delete|write))|\bDeno\.(run|Command|remove|write|rename|copy|truncate)/,
   /\b(unlink|rm|rmdir|rename|truncate|writeFile|appendFile|copyFile|cp|symlink|chmod|chown)(Sync)?\s*\(|createWriteStream|\bopenSync\s*\([^)]*['"][wa]/,
   /(^|[\s;(=])\$`/,
@@ -51,7 +51,7 @@ const JS: readonly RegExp[] = [
   /(\brequire\s*\(\s*|\bfrom\s+|\bimport\s*\(\s*|\bimport\s+)['"](rimraf|execa|shelljs)['"]/,
   /fs-extra['"][\s\S]*\b(remove|emptyDir)(Sync)?\s*\(|\b(fs|fse|fsExtra)\.(remove|emptyDir)(Sync)?\s*\(|\bemptyDir(Sync)?\s*\(/,
   // A body posted by axios to a host that is not this machine.
-  /\baxios(['"]\s*\))?(\.default)?\.(post|put|patch)(Form)?\s*\(\s*(?!['"`]https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])[:/'"`])[^,()]*(\([^()]*\))?[^,()]*,/,
+  /\baxios(['"]\s*\))?(\.default)?\.(post|put|patch)(Form)?\s*\(\s*(?!['"`]https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])[:/'"`])[^,()]{0,2000}(\([^()]{0,500}\)[^,()]{0,500})?,/,
 ];
 const PYTHON: readonly RegExp[] = [
   /\bos\.(system|popen|exec\w*|spawn\w*|remove|unlink|rmdir|removedirs|rename|renames|replace|truncate|kill|killpg|chmod|chown|symlink|link|putenv)\b|\bsubprocess\b|\bshutil\b|\bpty\b|\bctypes\b|\bsend2trash\b/,
@@ -71,8 +71,42 @@ function withoutOsAlias(code: string): string {
   return aliases.reduce((read, alias) => read.replace(new RegExp(`(?<![.\\w])${alias}\\.`, "g"), "os."), code);
 }
 
-/** `sqlite3.connect(...).execute("DROP TABLE x")`: any DROP or DELETE handed to it. */
-const sqliteLoses = (code: string): boolean => /\bsqlite3?\b/.test(code) && /\.(execute(many|script)?|exec)\s*\(/.test(code) && /\b(drop\s+(table|database|view|index|trigger|column)|delete\s+from)\b/i.test(code);
+const STRING_LITERAL = /("""|''')([\s\S]*?)\1|(["'`])((?:\\.|(?!\3)[^\\])*)\3/g;
+
+/**
+ * SQL handed to SQLite that loses data, judged as `psql -c` is: a DROP, or a DELETE that names no rows. Only a string
+ * that is a statement counts, not one that holds such words.
+ */
+function sqliteLoses(code: string): boolean {
+  if (!/\bsqlite3?\b/.test(code) || !/\.(execute(many|script)?|exec)\s*\(/.test(code)) return false;
+  return [...code.matchAll(STRING_LITERAL)].some((match) =>
+    (match[2] ?? match[4] ?? "")
+      .replace(/'[^']*'|"[^"]*"/g, "''")
+      .split(";")
+      .some((statement) => /^\s*(drop|delete|truncate|with)\b/i.test(statement) && losesData(statement)),
+  );
+}
+
+/** A regular expression literal, its class brackets and escapes included. */
+const REGEX_LITERAL = String.raw`\/(?![*\/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^\/\\\[\n])+\/[a-z]*`;
+/** `RegExp(…)`, with one level of parentheses inside. */
+const REGEXP_CALL = String.raw`(?:new\s+)?RegExp\s*\((?:[^()]|\([^()]{0,200}\)){0,500}\)`;
+const ENDS_IN_REGEX = new RegExp(String.raw`(?:(?:^|[(\[=,:;!&|?{}+\s])${REGEX_LITERAL}|(?<![.\w$])${REGEXP_CALL})\s*\)*\s*$`);
+
+/**
+ * `.exec(` on anything that is not plainly a regular expression: an SSH or database connection, a container. A regex
+ * literal, `RegExp(…)`, or a name assigned from one is one.
+ */
+function execsOnSomething(code: string): boolean {
+  return [...code.matchAll(/\??\.\s*exec\s*(?:\?\.)?\(/g)].some((call) => {
+    const before = code.slice(Math.max(0, call.index - 600), call.index);
+    if (ENDS_IN_REGEX.test(before)) return false;
+    const name = /(?<![.\w$])([A-Za-z_$][\w$]*)\s*$/.exec(before)?.[1];
+    if (name === undefined) return true;
+    const assigned = new RegExp(String.raw`(?<![.\w$])${name.replace(/\$/g, "\\$")}\s*=\s*(?:${REGEX_LITERAL}|${REGEXP_CALL})`);
+    return !assigned.test(code);
+  });
+}
 
 /** Why code run by interpreter `interpreter` asks the owner, or undefined when no known risky call is in it. */
 export function inlineCodeRisk(interpreter: string, code: string): { readonly kind: "credentials" | "unreadable" | "delete"; readonly reason: string } | undefined {
@@ -85,7 +119,7 @@ export function inlineCodeRisk(interpreter: string, code: string): { readonly ki
   if (sqliteLoses(code)) return { kind: "delete", reason: DROPS };
   const read = family === "python" ? withoutOsAlias(code) : code;
   const risky = family === "python" ? PYTHON : ["node", "bun", "deno", "tsx"].includes(family) ? JS : OTHER;
-  return risky.some((pattern) => pattern.test(read)) ? { kind: "unreadable", reason: RUNS_CODE } : undefined;
+  return risky.some((pattern) => pattern.test(read)) || (risky === JS && execsOnSomething(code)) ? { kind: "unreadable", reason: RUNS_CODE } : undefined;
 }
 
 // ---- databases -------------------------------------------------------------------------------------------------------

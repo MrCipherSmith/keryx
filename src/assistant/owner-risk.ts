@@ -416,11 +416,17 @@ function substitutedSendRisks(command: string): Risk[] {
   return sends ? [SENDS] : [];
 }
 
-/** `psql -f file`: the statements are in a file keryx has not read. */
-function sqlFileRisk(words: readonly string[]): Risk | undefined {
-  const file = base(words[0]) === "psql" && words.slice(1).some((word) => /^(-[qAtXaebxw1]*f|--file(=|$))/.test(word));
-  return file ? { kind: "unreadable", reason: "runs an SQL file keryx has not read" } : undefined;
+const SQL_FILE: Risk = { kind: "unreadable", reason: "runs an SQL file keryx has not read" };
+
+/** `psql -f file` and `psql < file`: the statements are in a file keryx has not read. */
+function sqlFileRisk(words: readonly string[], input: Input): Risk | undefined {
+  if (base(words[0]) !== "psql") return undefined;
+  const named = words.slice(1).some((word) => /^(-[qAtXaebxw1]*f|--file(=|$))/.test(word));
+  return named || (input.file !== undefined && !HARMLESS_TARGET.test(input.file)) ? SQL_FILE : undefined;
 }
+
+/** `cat file | psql` is the same. */
+const pipesFileToPsql = (text: string): boolean => /\bcat\s+[^|;&<\n]+\|\s*(?:(?:docker|docker-compose|kubectl)\s[^|;&\n]*\s)?psql\b/.test(text);
 
 /** An unquoted heredoc puts `${GITHUB_TOKEN}` itself into its text. */
 function heredocSecret(raw: string, line: Line): boolean {
@@ -680,7 +686,7 @@ function wordsRisk(words: readonly string[], folders: readonly string[], line: L
     publishRisk(words),
     fileRisk(words, folders, line),
     sendRisk(words, input),
-    sqlFileRisk(words),
+    sqlFileRisk(words, input),
     database === undefined ? undefined : { kind: "delete", reason: database },
     dependencies === undefined ? undefined : { kind: "runs", reason: dependencies },
     codeRisk(words, folders, line, depth, input),
@@ -801,6 +807,7 @@ function variantRisks(text: string, from: readonly string[], line: Line, depth: 
   // What one command of a pipe hands to the next: SQL to a database client, anything to a network one.
   const said = reads.flatMap((read) => (["echo", "printf"].includes(base(read.words[0])) ? [read.words.slice(1).join(" ")] : base(read.words[0]) === "cat" ? inputOf(read, line).texts : []));
   if (reads.some(({ words }) => words.some(isSqlClient)) && said.some(losesData)) found.push({ kind: "delete", reason: "deletes data from a database" });
+  if (pipesFileToPsql(text)) found.push(SQL_FILE);
   const listened = /\|\s*(nc|ncat|netcat)\s/.test(text) ? reads.filter(({ words }) => /^(nc|ncat|netcat)$/.test(base(words[0]))) : [];
   for (const { words } of listened) found.push(...[sendRisk(words, { texts: [], file: "-" })].filter((risk) => risk !== undefined));
   return found;
