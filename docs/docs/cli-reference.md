@@ -5225,8 +5225,10 @@ number above zero, else 3. The list is not cut to the limit.
 
 Each task held back gets a line with the cause: `waiting on T5`,
 `an attempt has no recorded end`, `its lane is open`,
-`may share a file with work in flight: T5`, or
-`records no files, so it starts alone, not beside T5`. When nothing can start the
+`may share a file with work in flight: T5`,
+`records no files, so it starts alone, not beside T5`, or, for a task with files
+behind a first task that records none,
+`waits for T5, which records no files and so starts alone`. When nothing can start the
 heading is `Nothing can start until work in flight ends`, or
 `Blocked: N task(s) remain and none can start` (exit `1`), and a dependency cycle
 is named as `Blocked by a dependency cycle: …`. `--json` gives `kind` (`ready`,

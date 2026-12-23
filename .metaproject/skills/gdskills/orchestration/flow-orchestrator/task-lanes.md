@@ -10,7 +10,7 @@ Only the operator chooses the mode. In an interactive session they say so in the
 
 Record the mode before the first attempt, after which it is fixed: `keryx flow init … --delivery task-prs`, or `keryx flow delivery set <id> task-prs --reason '<why>'`.
 
-`keryx flow start` records the checkout's branch as the flow branch, so create the flow's own branch from the base and switch to it first. keryx refuses only the recorded base. Read `branch:` in `keryx flow status <id>` before the first lane: when it is missing (the mode was set after the start), is the repository's default branch, or is a branch this flow did not create, correct it with `keryx flow branch set <id> --branch <branch> --reason '<why>'`.
+`keryx flow start` records the checkout's branch as the flow branch, so create the flow's own branch from the base and switch to it first. keryx refuses the recorded base and the repository's default branch. Read `branch:` in `keryx flow status <id>` before the first lane: when it is missing (the mode was set after the start), is the repository's default branch, or is a branch this flow did not create, correct it with `keryx flow branch set <id> --branch <branch> --reason '<why>'`.
 
 Choosing the mode is the ask for pushing the flow branch (the one the flow created and recorded) and the lane branches, opening draft pull requests into the flow branch and merging them there. It is not an ask to merge into the base branch or the repository's default branch, to release, or to push to a branch the flow did not create: each of those waits for the operator's own ask (Phase 4, `rules/process/agent-conduct.mdc` rule 2).
 
@@ -33,7 +33,7 @@ A task that changes no files (context, verify, review) has no lane. It runs in t
 
 ## Loop
 
-Ask `keryx flow next <id> --ready --json` at the start and after every landing, and keep up to three workers running at once. The number is `flow.max_task_workers` in `.metaproject/tasks.config.json`; absent, or not a whole number above zero, means three.
+Ask `keryx flow next <id> --ready --json` at the start and after every landing, and keep up to three workers running at once. The number is `flow.max_task_workers` in `.metaproject/tasks.config.json`; absent, or not a whole number above zero, means three. `flow next --ready` prints the number in force (`maxWorkers` in `--json`) and does not cut its list to it.
 
 | `kind` | Do |
 |---|---|
@@ -70,9 +70,9 @@ keryx flow task lane <id> <Tn> --branch <lane-branch> --pr <url>
 
 Each pull request goes through `SKILL.md` "PR review/fix loop", one review round at a time across the lanes while the other workers keep going. Its exit is unchanged: green checks, no open finding of `minor` or above, at most five attempts, `keryx review loop --flow <id> --task <Tn>` before each. In a lane:
 
-- Record every round with `keryx review ingest --flow <id> --review-id <id of the package review start opened> …`. That is what links a lane's round to the flow: `review start` does not, `--flow` or not, and the repetition check sees only linked rounds. `rounds_seen` below the rounds you ran means the check did not run, not that it passed.
-- The check reads the rounds of all lanes together; `--task` only picks the attempt count it prints. Another lane's round in between hides two identical ones, so compare this lane's last two reports yourself.
-- `attempts.count` counts log entries, and one try is two of them: `started`, then the `failed` that ends it. Count the five by the `failed` entries of review rounds in `attempts.log`.
+- Record every round with `keryx review ingest --flow <id> --review-id <id of the package review start opened> …`. That is what links a lane's round to the flow: `review start` does not and refuses `--flow`, and the repetition check sees only linked rounds. `rounds_seen` below the rounds you ran means the check did not run, not that it passed.
+- With `--task` the check reads only this lane's linked rounds and prints this lane's attempt count. Without it the rounds of all lanes are read together, and another lane's round in between hides two identical ones.
+- Count the five by the attempt count `flow status`, `flow next` and `review loop --task` print: it counts tries. The stored `attempts.count` in `flow.json` counts log entries, about two per try, so do not read the five from it.
 - Record an unclean round as `failed`. Before the fix dispatch run `flow task plan` again with the same files, since a retry can raise the tier; then record `started` and dispatch into the same lane.
 - Size the round to the task's diff, keep a fix to its findings, and recheck it with the reviewers whose findings it answers: whatever else a fix changes comes back as new findings.
 

@@ -307,6 +307,13 @@ describe("keryx flow next --ready", () => {
     expect(result.stdout).toContain("records no files, so it starts alone, not beside T1, T2");
   }, 90_000);
 
+  test("a task with files behind a first task without any is not said to record none", async () => {
+    const { root } = await flowWith([task("T1"), task("T2", { files: ["a.ts"] }), task("T3")]);
+    const result = await keryx(root, "flow", "next", "001", "--ready");
+    expect(result.stdout).toContain("waits for T1, which records no files and so starts alone");
+    expect(result.stdout).toContain("records no files, so it starts alone, not beside T1");
+  }, 90_000);
+
   test("every task done", async () => {
     const { root } = await flowWith([task("T1", { status: "done" })]);
     expect((await keryx(root, "flow", "next", "001", "--ready")).stdout).toContain("Every task is done.");

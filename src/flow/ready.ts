@@ -19,7 +19,10 @@ export type HeldTask = { task: FlowTask; with: string[] } & (
   | { reason: "lane-open" }
   /** It may share a file with work in flight: an open lane, or an open attempt. */
   | { reason: "files-held" }
-  /** It records no files, so it starts only alone: `with` is what it would run beside. */
+  /**
+   * A task without recorded files starts only alone. Either this task records none and `with` is what it would run
+   * beside, or the first task in line records none and this one, files or not, waits for it: `with` names that task.
+   */
   | { reason: "runs-alone" }
 );
 
