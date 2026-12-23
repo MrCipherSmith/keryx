@@ -69,6 +69,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { type CredentialVerdict, judgeCredential } from "../acp/credential-question";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { CARD_CHOICE_LABEL_MAX } from "../lib/operator-card";
 import { escapeHtml } from "../remote/format-html";
@@ -164,6 +165,64 @@ export function askArgsOf(request: Pick<AssistantRequest, "kind" | "tool" | "arg
     });
   }
   return { question, options: parsed, allowFreeform: allowFreeform === true, truncated: request.args.truncated === true };
+}
+
+/** What `judgeCredential` says of an ask row's question and options. */
+export function credentialVerdictOf(args: AskRowArgs): CredentialVerdict {
+  return judgeCredential(args.question, args.options.map((option) => `${option.label}\n${option.description}`).join("\n"));
+}
+
+/**
+ * The ask row as Telegram may answer it: a typed answer only where it cannot be a secret. Keryx Desktop reads the row
+ * with `askArgsOf`, and takes what the question takes.
+ */
+export function telegramAskArgsOf(request: Pick<AssistantRequest, "kind" | "tool" | "args">): AskRowArgs | undefined {
+  const args = askArgsOf(request);
+  return args === undefined ? undefined : { ...args, allowFreeform: args.allowFreeform && credentialVerdictOf(args) === "ordinary" };
+}
+
+/** A question that clearly asks for a credential gets no Telegram card: it waits in Keryx Desktop. */
+function waitsInDesktop(request: AssistantRequest): boolean {
+  const args = askArgsOf(request);
+  return args !== undefined && credentialVerdictOf(args) === "credential";
+}
+
+/**
+ * Tell the topic, once for each row, that a credential question waits: the project, never the question. The mark is
+ * written first, so a restart does not send it again. A transient failure takes it back and is tried again as a card's
+ * post is (`SendRetryState`); a refusal, or the cap, keeps it.
+ */
+async function tellCredentialQuestionWaits(row: AssistantRequest, deps: EscalationDeps): Promise<void> {
+  const now = deps.now ?? Date.now;
+  const mark = path.join(assistantInboxDir(deps.dir), `${row.id}.notice.json`);
+  if (existsSync(mark)) return;
+  const retry = readSendRetry(row.id, deps.dir);
+  if (retry !== undefined && retry.nextAt > now()) return;
+  try {
+    ensureAssistantDir(deps.dir, INBOX_DIRNAME);
+    writeOwnerOnlyFileAtomic(mark, "{}\n");
+    await sendToTopics(
+      { bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram },
+      { text: `A question in ${projectTitle(row)} is about credentials, answer it in Keryx Desktop.` },
+      isAssistantChatRequest(row) ? undefined : row.sessionId,
+    );
+    clearSendRetry(row.id, deps.dir);
+  } catch (error) {
+    deps.onEvent?.("send-failed", `${row.id}: ${describeError(error)}`);
+    const attempts = (retry?.attempts ?? 0) + 1;
+    const firstFailedAt = retry?.firstFailedAt ?? now();
+    const transient = !(isBotApiError(error) && error.kind === "rejected");
+    if (transient && attempts < MAX_SEND_ATTEMPTS && now() - firstFailedAt < SEND_RETRY_WINDOW_MS) {
+      try {
+        writeSendRetry(row.id, { attempts, firstFailedAt, nextAt: sendRetryAt(error, attempts, now()), reason: "credential-notice", model: null }, deps.dir);
+        unlinkSync(mark);
+        return;
+      } catch {
+        // Without a kept count the cap could not hold: it is not tried again.
+      }
+    }
+    clearSendRetry(row.id, deps.dir);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -838,7 +897,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   const hiddenChars = requestHasHiddenChars(request);
   const shownText = (text: string): string => markHidden(redactSensitiveText(isAskRow(request) ? plainSpaces(text) : text));
   const full = shownText(raw);
-  const askArgs = askArgsOf(request);
+  const askArgs = telegramAskArgsOf(request);
   // A row the session leg cut is not shown in full however short it is now (logic F-001, SEC-R2-001).
   const cutBySession = askArgs?.truncated === true;
   const askBody = askArgs === undefined ? undefined : renderAskBody(askArgs, shownText);
@@ -1114,6 +1173,11 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
     };
     if (endsAt <= now()) {
       expire("deadline passed before the request was posted");
+      continue;
+    }
+    // Not posted as a card and not closed: the session's own card in Keryx Desktop answers it.
+    if (waitsInDesktop(row)) {
+      await tellCredentialQuestionWaits(row, deps);
       continue;
     }
 

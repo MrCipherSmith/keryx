@@ -27,8 +27,8 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { listPending } from "../assistant/broker";
-import { assistantMayAnswer, requestCut, requestDetailView } from "../assistant/request-answer";
-import { askArgsOf, type AskRowOption } from "../assistant/escalation";
+import { assistantMayAnswer, chatTakesText, requestCut, requestDetailView } from "../assistant/request-answer";
+import { askArgsOf, credentialVerdictOf, type AskRowOption } from "../assistant/escalation";
 import type { AskUserRequest } from "../lib/ask-user-contract";
 import { redactSensitiveText } from "../security/service";
 import type { AssistantAnswer } from "../assistant/types";
@@ -358,11 +358,24 @@ function wordOverlap(a: string, b: string): number {
 export function relayedQuestionNotice(driven: DrivenSessions, rows: readonly AssistantRequest[], assistantSessionId: string, asked: Pick<AskUserRequest, "question" | "options">): string | undefined {
   const request = driven.handedQuestionLike(rows, assistantSessionId, asked);
   if (request === undefined) return undefined;
+  if (isCredentialQuestion(request)) {
+    return (
+      `This question is already in front of the operator in Keryx Desktop: the project session ${isPlainId(request.sessionId) ? request.sessionId : "(id not shown)"} in ${projectName(request.project)} ` +
+      `asked it (requestId: ${request.id}). It is about credentials, so Telegram shows only that it waits. No second card was opened. ` +
+      "Do not ask it again, and do not ask for the answer in this chat."
+    );
+  }
   return (
     `This question is already in front of the operator: the project session ${isPlainId(request.sessionId) ? request.sessionId : "(id not shown)"} in ${projectName(request.project)} ` +
     `asked it (requestId: ${request.id}) and they see it with its options in Keryx Desktop and Telegram. No second card was opened. ` +
     "Answer it with project_request_answer only if you already know the answer from the task you gave; otherwise wait for the operator and do not ask it again."
   );
+}
+
+/** A question that only Keryx Desktop answers: nothing about its answer belongs in the chat or in Telegram. */
+function isCredentialQuestion(request: AssistantRequest): boolean {
+  const args = askArgsOf(request);
+  return args !== undefined && credentialVerdictOf(args) === "credential";
 }
 
 /** The pending inbox rows, read for the watch; an unreadable inbox reads as none. */
@@ -417,7 +430,7 @@ export function projectRequestPrompt(wait: ProjectReplyWait, notice: ProjectRequ
   const question = view.requestKind === "question";
   const how = question
     ? "call project_request_answer with this requestId, verb `answer` and `option` (an option id, its exact label or its number from the attached list)" +
-      (view.allowFreeform === true ? ", or `text` with your own words (this question takes them)" : "") +
+      (chatTakesText(request) ? ", or `text` with your own words (this question takes them)" : "") +
       ", or verb `deny` to cancel the question"
     : "call project_request_answer with this requestId and verb `allow` (once) or `deny`";
   const decide =
@@ -433,7 +446,10 @@ export function projectRequestPrompt(wait: ProjectReplyWait, notice: ProjectRequ
       ? `You decide it, for the task you gave: ${how}. Allow only what that task needs and keeps inside the project; deny anything else. ` +
         `${decide} The operator sees the request too (Keryx Desktop's Status ` +
         "panel, Telegram) and may answer first; the first answer counts. Tell the operator in one sentence what you answered and why."
-      : "You may not answer it yourself; why is attached with it. " +
+      : isCredentialQuestion(request)
+        ? "You may not answer it: it is about credentials. Tell the operator in one sentence that a question waits and that they answer it in " +
+          "Keryx Desktop (the session's card or the Assistant Status panel); Telegram shows only that it waits. Do not ask for the answer in this chat, do not relay one, and do not investigate it."
+        : "You may not answer it yourself; why is attached with it. " +
         "Tell the operator in one or two sentences what is waiting, with its options, " +
         "and that they answer it in Keryx Desktop (the session's card or the Assistant Status panel) or in Telegram. The operator already sees it " +
         "with its options, so do not raise it again with ask_user; wait for them. When the operator " +
@@ -446,7 +462,7 @@ export function projectRequestPrompt(wait: ProjectReplyWait, notice: ProjectRequ
     "",
     view.detail,
   ];
-  if (question && view.allowFreeform === true) lines.push("", "An own answer is accepted.");
+  if (question && chatTakesText(request)) lines.push("", "An own answer is accepted.");
   // The reason quotes the session's command, so it goes inside the boundary, never into keryx's own framing (AV-4.4).
   if (!mayAnswer.ok) lines.push("", `Why the operator answers it: ${mayAnswer.reason}`);
   return [
@@ -510,7 +526,7 @@ export function projectRequestRow(request: AssistantRequest, owner: RequestOwner
             ...(option.description.length > 0 ? { description: option.description } : {}),
           })),
         }),
-    ...(view.allowFreeform === undefined ? {} : { allowFreeform: view.allowFreeform }),
+    ...(view.allowFreeform === undefined ? {} : { allowFreeform: chatTakesText(request) }),
     mayAnswer: may.ok,
     ...(may.ok ? {} : { reason: may.reason }),
   };

@@ -12,9 +12,12 @@ let link: unknown = LINK;
 const actions: Array<Record<string, unknown>> = [];
 const opened: string[] = [];
 let statusCalls = 0;
-mockIPC((command, args) => {
+let statusAnswered = 0;
+/** The service answers late: a test that waits for the request, not for the shown result, fails. */
+const STATUS_DELAY_MS = 20;
+mockIPC(async (command, args) => {
   if (command === "plugin:opener|open_url") { opened.push((args as { url: string }).url); return; }
-  if (command === "telegram_channel_status") { statusCalls += 1; return { ok: true, value: { capabilities: { desktopTelegram: 1 }, revision: telegram.state === "not-connected" ? null : 3, telegram } }; }
+  if (command === "telegram_channel_status") { statusCalls += 1; const value = { ok: true, value: { capabilities: { desktopTelegram: 1 }, revision: telegram.state === "not-connected" ? null : 3, telegram } }; await new Promise((resolve) => setTimeout(resolve, STATUS_DELAY_MS)); statusAnswered += 1; return value; }
   if (command === "telegram_channel_action") {
     const { request } = args as { request: Record<string, unknown> };
     actions.push(request);
@@ -36,18 +39,25 @@ const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("
 const tokenField = () => host.querySelector<HTMLInputElement>('input[type="password"]');
 const badge = () => host.querySelector(".badge")?.textContent;
 const text = () => host.textContent ?? "";
-const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
-/** The status answer arrives through an asynchronous call: wait for it by its effect, not for a fixed time (a slow runner needs more than 5 ms). */
-async function untilStatusAsked(before: number) {
-  for (let waited = 0; statusCalls === before && waited < 5000; waited += 5) await settle();
+const tick5 = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+/** A pause, and then until every status request has been answered and shown. */
+async function settle() {
+  await tick5();
+  for (let waited = 0; statusCalls !== statusAnswered && waited < 5000; waited += 5) await tick5();
+  if (statusCalls !== statusAnswered) throw new Error("a status answer never arrived");
+  await tick5();
+}
+/** The status answer arrives late through an asynchronous call: wait for it, and for what it shows, not for a fixed time. */
+async function untilAnswered(before: number, shown: () => unknown = () => true) {
+  for (let waited = 0; (statusAnswered === before || !shown()) && waited < 5000; waited += 5) await settle();
   await settle();
 }
 async function show(next: Record<string, unknown>) {
   telegram = next;
   await act(() => root.render(null));
-  const before = statusCalls;
+  const before = statusAnswered;
   await act(() => root.render(<TelegramBotSettings />));
-  await untilStatusAsked(before);
+  await untilAnswered(before, () => host.querySelector(".badge") ?? tokenField());
 }
 /** Every repeating timer of the component, run by hand. */
 const intervals = new Map<number, () => void>();
@@ -55,9 +65,9 @@ let intervalId = 0;
 window.setInterval = ((fn: () => void) => { intervals.set(++intervalId, fn); return intervalId; }) as typeof window.setInterval;
 window.clearInterval = ((id: number) => { intervals.delete(id); }) as typeof window.clearInterval;
 async function tick() {
-  const before = statusCalls;
+  const before = statusAnswered;
   await act(() => { for (const fn of [...intervals.values()]) fn(); });
-  await untilStatusAsked(before);
+  await untilAnswered(before);
 }
 async function click(label: string) {
   const target = button(label);

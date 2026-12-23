@@ -270,7 +270,7 @@ What you write to the assistant in Telegram yourself is your own instruction. Th
 | Edits a file that decides what runs (`.git`, hooks, `package.json`, CI workflows, agent and editor configuration), or changes keryx's own rights, preferences and limits | A card, only you | A card, only you |
 | Starts another agent, managed or from a command (`claude`, `codex`, `keryx shell`) | A card, only you, or a refusal where Ask mode does not start one | A card, only you |
 | Runs, resumes or makes a schedule | A card, only you; in trust or auto it says that the run will not ask | The same |
-| A command keryx cannot read: decoded or downloaded text that is run, a command name built from a variable | A card, only you | A card, only you |
+| A command keryx cannot read: decoded or downloaded text that is run, a command name built from a variable, SQL from a file (`psql -f`, `psql < a.sql`, `cat a.sql \| psql`) | A card, only you | A card, only you |
 
 - **It is the same on every route:** the assistant's own calls and its subagents, a project session (new, open, or with the text waiting in its queue), a text that follows a stop, an errand, **Continue** and **Raise its limit**, what follows a project's reply, and the child agents the work starts.
 - **The card says why:** "It deletes files", "It pushes to git". It shows in Desktop and in Telegram. The assistant cannot answer it, whatever [rights](#rights) it has. It waits five minutes by default and is then denied.
@@ -290,6 +290,10 @@ What you write to the assistant in Telegram yourself is your own instruction. Th
 - It does not see what a script file, a test or a build does when it runs, unless the same command line wrote or downloaded the file. A `Makefile` or a script the assistant edits as part of the task is an ordinary edit, so running it afterwards shows no card.
 - A build, test or lint script from `package.json` may clean up after itself and write files. A push, a publish, credentials or another agent inside it still ask.
 - `docker compose down` passes; with `-v` or `--rmi`, which delete volumes or images, it asks.
+- Inline code also asks when it loads `rimraf`, `execa` or `shelljs`, deletes with `fs-extra`, posts a body with `axios` to another machine, or hands SQLite a `DROP` or a `DELETE` without `WHERE`. `.exec(` asks unless it is plainly a regular expression's: a literal, `RegExp(…)`, or a name assigned from one.
+- `gh-pages` publishes, `curl -d "$(cat file)"` sends a file, and an unquoted heredoc that fills in a secret variable such as `${GITHUB_TOKEN}` touches credentials. `gtimeout`, `exec -l -c` and `env -S` do not hide the command they run.
+
+**Questions.** A question of the chat or of a session it drives that clearly asks for a credential gets no card in Telegram: the topic gets one line that it waits, without its text, and you answer it in Keryx Desktop. The assistant cannot answer it or pass your answer on; it can only be denied from the chat. A question that asks you to hand something over, or only may ask for a secret, is posted with its option buttons and no typed answer, and the chat sends it only an option.
 
 A message you type in the assistant chat in Desktop follows the session's mode, as before. A message in a session's own [topic](desktop-telegram.md), where there is no assistant, asks before every change. When Keryx cannot tell where a text began, as when Keryx Desktop or the background service is older than the other, the session asks for everything too. The daily digest only posts a message and starts no work.
 
