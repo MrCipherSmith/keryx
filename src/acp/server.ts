@@ -16,23 +16,28 @@ import { callerSessionEnv } from "../lib/caller-session";
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { basename, resolve as resolvePath } from "node:path";
-import { RemoteClient } from "../remote/client";
+import { RemoteClient, type ChoiceClaim } from "../remote/client";
+import { MAX_APPROVAL_TIMEOUT_MS, MIN_APPROVAL_TIMEOUT_MS } from "../remote/protocol";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
+import { topicApproval, type TopicApproval, type TopicCard } from "./topic-approval";
+import { topicQuestion } from "./topic-question";
 import { createChatBridge } from "./assistant-chat-bridge";
-import { answerRequest, checkAnswer, type AnswerInput } from "../assistant/request-answer";
+import { createDoneCards } from "./assistant-done-cards";
+import { createLimitCards, followUpStoppedNote, type ToolLimit, turnLimit, turnLimitMark, withSpendLimit } from "./assistant-limits";
+import type { JudgedCall } from "../assistant/owner-risk";
+import { answerRequest, checkAnswer, ownerMustAnswer, type AnswerInput } from "../assistant/request-answer";
 import { readRequest } from "../assistant/store";
 import { listPending } from "../assistant/broker";
 import { sanitizeForDisplay } from "../lib/project-registry";
 import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, operatorRelayCard, pendingRequestsOfProject, relayedQuestionNotice, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
-import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, sessionTaskField, stateRefOf, type AcpAssistantOptions, type RegistryAnswerActor } from "./assistant-leg";
+import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, sessionTaskClipped, sessionTaskField, stateRefOf, type AcpAssistantOptions, type ApprovalLegContext, type RegistryAnswerActor } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
 import { addRestoreOriginNote, isRestoreOriginNoteLine } from "../session/sync/restore-note";
-import { ProjectedDecision } from "./telegram-decision";
-import { redactSensitiveText } from "../security/service";
-import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
+import { redactSensitiveLines, redactSensitiveText } from "../security/service";
+import { ACP_TELEGRAM_SESSION_METHOD, modelFailureNotice, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
 import {
   agentContextWindow,
   buildAgentSystemInstruction,
@@ -52,7 +57,7 @@ import { resolveReferenceFolders, type InteractiveTool } from "../harness/tool/b
 import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
 import { isInjectedUserMessage, listedTitle, listSessions, persistHistory, renameSession, requestFromPrompt, resolveProjectRoot, titleFromPrompt } from "../session";
 import type { SessionRecordedModel } from "../session/store";
-import { describeLeaseHolder, describeLeaseLoss, journalSaveRefused, SessionLeasedError } from "../session/lease";
+import { describeLeaseHolder, describeLeaseLoss, journalSaveRefused, resolveSessionLeaseTiming, SessionLeasedError, sessionLeaseState } from "../session/lease";
 import {
   readSessionFlags,
   setSessionFlagsAsync,
@@ -74,6 +79,12 @@ import { selfAnsweredLine } from "../lib/terminal-safe";
 import { sessionTurnMarker } from "../lib/session-turn-mark";
 import { AcpPermissionUnanswered, createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } from "./agent-io";
 import { createShellAuditTap, withSubagentToolObserver } from "./assistant-shell-audit";
+import { errandStops } from "../assistant/errand-book";
+import type { WorkCall } from "../assistant/errand-limit";
+import { errandsEnabled, releaseLimitPauses } from "../assistant/errands";
+import { spendLedgerOn } from "../assistant/spend-ledger";
+import { type ChatErrands, createErrandLinks, type RestoredErrandSession } from "./assistant-errands";
+import { preferencesBlock, preferencesEnabled, type PreferenceDeps } from "../assistant/preferences";
 import { rebindReviewDispatch } from "../harness/tool/builtin/review-dispatch-tool";
 import { fileShellAuditStore, ShellAuditJournal, type ShellAuditStore } from "../assistant/shell-audit";
 import type { AcpFsReader } from "./capability-tools";
@@ -150,7 +161,8 @@ import {
   KERYX_REQUESTS_METHOD,
   type AcpRequestsResult,
 } from "./protocol";
-import { REQUEST_QUERY_MAX_IDS, requestRegistryEnabled, startClientRequestBridge } from "./request-registry";
+import { REQUEST_QUERY_MAX_IDS, startClientRequestBridge, type BridgeSettleActor } from "./request-registry";
+import type { SettledState } from "../assistant/request-registry";
 import { acceptIssueTurn, issuePreparationIncomplete, issuePreparationPrompt, issueTurnWorking, startIssueSessionActivity, answerIssueQuestion, issueContextForSession, issueQuestionsToRestore, finishIssueQuestionRecovery, rememberIssueQuestion, settleIssueTurn } from "../session/issues/runtime";
 import { renderAcpPrompt } from "./prompt-content";
 import { AcpSessionRegistry, AcpSessionTranscriptUnreadableError, syncAcpArchive, type AcpSessionState } from "./session";
@@ -170,7 +182,7 @@ import type { JsonRpcId } from "./jsonrpc";
 import type { McpToolBinding } from "../commands/interactive-agent-tools";
 import { DEFAULT_PERMISSION_MODE, isPermissionMode, type PermissionMode } from "../commands/permission-mode";
 import { createDefaultSearchProviderController, type SearchProviderController } from "../harness/search";
-import { ASK_USER_CANCEL, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
+import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import { ASK_USER_ALREADY_SHOWN } from "../lib/ask-user-contract";
 import { createJobRegistry, type JobRegistry } from "../harness/tool/builtin/background-job-registry";
 import type { NormalizedUsage } from "../harness/provider/types";
@@ -194,14 +206,18 @@ import { ensureAssistantWorkspace } from "./assistant-workspace";
 import {
   clientSendsToProject,
   clientSetsSessionModel,
+  clientTargetsSession,
   lateSendToProjectNote,
   sendToProjectWaitMs,
   type AcpAssistantToolsInput,
   type NewSessionModel,
   type ProjectRequestRoute,
   type ProjectRequestsPort,
+  type ProjectClient,
   type SendToProjectFn,
+  unknownAsClosed,
   type SetSessionModelFn,
+  resolveProject,
 } from "./assistant-tools";
 import { loadShellConfig } from "../lib/shell-config";
 import {
@@ -212,7 +228,11 @@ import {
   projectFollowUpPrompt,
   ProjectReplyWaits,
   type ProjectFollowUp,
+  type ProjectReply,
+  projectName,
 } from "./assistant-project-replies";
+import { type AnsweredTurn, ReplyRecovery, REPLY_RECOVERY_POLL_MS, sessionHolder, startedBy } from "./assistant-reply-recovery";
+import { AWAITED_REPLY_TRIES_MAX, type AwaitedReply, dropAwaitedReply, excludeAnsweredTurn, keepAwaitedReply, takeAwaitedReplies, updateAwaitedReply } from "../assistant/awaited-replies";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
 import { lastKnownAssistantProjects, listAssistantProjects, type AssistantProject, type ProjectRefreshSeams } from "./assistant-project-refresh";
 import { ADDRESS_BOOK_CHAT_WAIT_MS, type AddressBook, addressBookDue, addressBookEnabled, readAddressBook, refreshAddressBook, storeDesktopProjects } from "../assistant/address-book";
@@ -220,7 +240,8 @@ import { findMentions, isMentionNote, mentionNote, resolveMention, type MentionR
 import { withAddressBook } from "./assistant-address-book";
 import { parseDesktopProjects, type DesktopProject } from "./assistant-projects";
 import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
-import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
+import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, withWorkOrigin, type AcpShellRosterInput } from "./shell-roster";
+import { alwaysAsks, beganInTelegram, beganOutside, joinOrigins, modeForOrigin, storedOrigin, type WorkOrigin, type WorkOriginRef } from "../harness/tool/builtin/work-origin";
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
 import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
@@ -241,12 +262,23 @@ import { hostedReviewForTurn, readHostedSessionReview, reviewLaunchOptions, writ
 import { hasReadySoloReview, resumeSessionReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
-import { ChildChannel, clientManagesChildren, managedStartModeRefusal, type ChildChannelDeps } from "./child-channel";
-import { createChildPermissionGate } from "./child-channel-gate";
+import { briefRefusal, ChildChannel, clientManagesChildren, refusalText, type ChildChannelDeps } from "./child-channel";
+import { childEditPatch } from "./child-edit-patch";
+import { hcAgentLaunchesOf } from "../lib/command-risk";
+import { childCommandArgs, createChildPermissionGate, type ChildGateContext, type ChildPermissionRequest } from "./child-channel-gate";
+import { assistantAnswersFirst, releaseToOwner } from "../assistant/assistant-hold";
+import { readChatMode, writeChatMode } from "../assistant/chat-mode";
+import { continueTargetOf } from "../assistant/done-card";
+import { type LimitDeps, limitsOn } from "../assistant/limits";
+import { assistantProcessIsAlive, runningPid } from "../assistant/telegram-runtime";
+import { forwardedReplayText, splitForwarded } from "../assistant/forwarded-message";
+import { markOutsideText } from "./assistant-outside-text";
 import { childChannelTools } from "./child-channel-tools";
 import { ChildWakeController } from "./child-channel-wake";
-import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
+import { clientRunsTerminal, createSessionExternalRuns, externalRunOriginRefusal, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
 import { answerSideQuestion, SideQuestions } from "./side-question";
+import { createAcpSpend, type AcpSpendSession } from "./spend-tap";
+import { clientControlsSessions, type AskProjectFn, type StopProjectFn } from "./assistant-session-control";
 import { MAX_SIDE_QUESTION_LENGTH, SIDE_QUESTION_METHOD } from "./side-question-contract";
 import { capResultText, delegateResultNote, parseDelegateNote } from "./delegate-turn-hook";
 import {
@@ -475,8 +507,6 @@ const SHUTDOWN_TURN_GRACE_MS = 2_000;
 /** Retries of one model round before a provider failure ends a Desktop turn: with the capped backoff, five to seven minutes. */
 const DESKTOP_RECOVERY_MAX_RETRIES = 12;
 
-/** Registry on: how a vetted question's Desktop answer the projected decision could not use is recorded. */
-const VETTED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the question was settled; it was not used" } as const;
 /** `raceProjectedApproval`'s Desktop answer that its claim could not use (slice 5): the record follows what the tool got. */
 const RACED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the decision was settled; it was not used" } as const;
 /** Shown in the chat when the decision journal failed; the journal's own message can name local paths, so it is not passed on. */
@@ -635,8 +665,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return handlers;
   };
 
-  const telegramQuestions = new Map<string, { sessionId: string; project: () => boolean; revoke: () => void }>();
-
   // This integration is not advertised and defaults closed until delegated turns,
   // permissions and question projection have their own trusted execution boundary.
   const telegramBindings = new TelegramSessionBindings({
@@ -667,7 +695,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       return "accepted";
     },
     onState: (state) => {
-      if (state.state !== "active" && state.state !== "attaching") for (const pending of telegramQuestions.values()) if (pending.sessionId === state.sessionId) pending.revoke();
       writeMessage(notificationMessage(ACP_CLIENT_METHODS.sessionUpdate, { sessionId: state.sessionId, update: { sessionUpdate: "_keryx/telegram/session", telegram: state } }));
     },
   });
@@ -691,14 +718,19 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       return { sessionId: request.sessionId, state: "unavailable", reason: "lease-lost" };
     }
     if (!telegramControlEnabled()) return unavailableTelegramSession(request.sessionId);
-    if (request.operation === "attach" && options.telegramBindingTestOnly === undefined) {
+    const current = telegramBindings.status(request.sessionId);
+    // A session that is not shared says already in its status what sharing it needs, not only once somebody tries.
+    const checks = request.operation === "attach" || (request.operation === "status" && current.state === "detached" && current.reason === undefined);
+    if (checks && options.telegramBindingTestOnly === undefined) {
       const status = await new ChannelsClient({ dir: options.shellConfigDir }).status();
       if (!status.ok) return { sessionId: request.sessionId, state: "unavailable", reason: "serve-unavailable" };
       const capability = (status.value as unknown as { capabilities?: { desktopTelegram?: unknown } }).capabilities?.desktopTelegram;
       if (capability !== 1) return unavailableTelegramSession(request.sessionId);
-      if (status.value.telegram.state !== "connected") return { sessionId: request.sessionId, state: "unavailable", reason: "pairing-required" };
+      const bot = status.value.telegram.state;
+      if (bot !== "connected") return { sessionId: request.sessionId, state: "unavailable", reason: bot === "off" ? "bot-not-running" : "pairing-required" };
       if (registry.get(request.sessionId) !== state || !registry.canPersist(request.sessionId)) return { sessionId: request.sessionId, state: "unavailable", reason: "lease-lost" };
     }
+    // Read again: the check above waited.
     if (request.operation === "status") return telegramBindings.status(request.sessionId);
     if (request.operation === "detach") return telegramBindings.detach(request.sessionId);
     return telegramBindings.attach(request.sessionId, request.topicName);
@@ -755,6 +787,20 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    */
   const servesAssistantService = (): boolean =>
     profile === "assistant" && (clientCapabilities?._meta?.["keryx"] as { assistantService?: unknown } | undefined)?.assistantService === true;
+  /** Behind the assistant service: what the one attached app that does project work declared, as the service last said. */
+  let attachedProjectClient: AcpClientCapabilities | undefined;
+  /** The capabilities project sends go by: the attached app's behind the service, else the session's own client's. */
+  const projectCapabilities = (sessionId: string): AcpClientCapabilities | undefined =>
+    servesAssistantService() ? attachedProjectClient : registry.get(sessionId)?.clientCapabilities;
+  /** `_keryx/assistant/project_client`: taken only from the assistant service, which speaks for the apps attached to it. */
+  function handleProjectClient(params: unknown): void {
+    if (!servesAssistantService()) {
+      options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectClient} ignored: the client is not the assistant service`);
+      return;
+    }
+    const flags = typeof params === "object" && params !== null ? (params as { capabilities?: unknown }).capabilities : undefined;
+    attachedProjectClient = typeof flags === "object" && flags !== null && !Array.isArray(flags) ? { _meta: { keryx: flags as Record<string, unknown> } } : undefined;
+  }
   /** The running turn of a session, as an app attaching mid-turn is shown it: where history stood, and what it streamed. */
   const turnCaptures = new Map<string, { historyLength: number; updates: AcpSessionUpdate[]; dropped: number }>();
   /** Set while a reload replays: the updates sent are marked `_meta.keryx.replay` for the service to route. */
@@ -784,19 +830,46 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   });
 
   /**
-   * Assistant v2 P2 (`request-registry.ts`): unless `KERYX_REQUEST_REGISTRY=0`, every `_keryx/ask_user` and
-   * `session/request_permission` this connection raises opens, settles and closes through the request registry: the
-   * assistant chat's own (slice 1) and a project session's (slice 2). Undefined with `0`: the v1 paths, unchanged.
+   * Assistant v2 P2 (`request-registry.ts`, ADR-0001): every `_keryx/ask_user` and `session/request_permission` this
+   * connection raises opens, settles and closes through the request registry: the assistant chat's own and a project
+   * session's alike. There is no other close path (AV-2.6): the registry's `settled` event is what reaches the client.
    */
-  const requestBridge = requestRegistryEnabled(options.assistant?.env ?? process.env)
-    ? startClientRequestBridge({
-        ...(options.assistant?.dir !== undefined ? { dir: options.assistant.dir } : {}),
-        sourceKind: profile === "assistant" ? "assistant-chat" : "project-session",
+  const requestBridge = startClientRequestBridge({
+    ...(options.assistant?.dir !== undefined ? { dir: options.assistant.dir } : {}),
+    sourceKind: profile === "assistant" ? "assistant-chat" : "project-session",
+    sendUpdate,
+    refused: (sessionId, message) => {
+      sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${message}\n`), _meta: SYSTEM_NOTE_META });
+      options.logError(`acp: session ${sessionId}: ${message}`);
+    },
+    // A record settled by another process withdraws the client request it raised here (ACP's `$/cancel_request`).
+    withdraw: (requestId, reason, late) => clientRequests.withdraw(requestId, reason, late),
+    logError: (message) => options.logError(`acp: ${message}`),
+  });
+  /** Assistant profile (assistant v2 P5): the "done" card of each driven turn that ends, in Telegram and in the chat. */
+  const doneCards = profile === "assistant"
+    ? createDoneCards({
+        ...(options.assistant === undefined ? {} : { assistant: options.assistant }),
+        registry: requestBridge.registry,
+        canAsk: (sessionId) => !stopping && registry.canPersist(sessionId) && clientAnswersAskUser(registry.get(sessionId)?.clientCapabilities),
+        ask: (params, onId) => clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, params, onId),
+        withdraw: (requestId, reason, late) => clientRequests.withdraw(requestId, reason, late),
         sendUpdate,
-        refused: (sessionId, message) => {
-          sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${message}\n`), _meta: SYSTEM_NOTE_META });
-          options.logError(`acp: session ${sessionId}: ${message}`);
-        },
+        refused: (sessionId, message) => sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${message}\n`), _meta: SYSTEM_NOTE_META }),
+        logError: (message) => options.logError(`acp: ${message}`),
+      })
+    : undefined;
+
+  /** Assistant profile: where the daily spend limit (ADR-0006 §3) is read, and its card in the chat. */
+  const limitDeps: LimitDeps = { dir: options.assistant?.dir, dataDir: options.dataDir ?? options.shellConfigDir, env: options.assistant?.env ?? process.env };
+  const limitCards = profile === "assistant"
+    ? createLimitCards({
+        registry: requestBridge.registry,
+        canAsk: (sessionId) => !stopping && registry.canPersist(sessionId) && clientAnswersAskUser(registry.get(sessionId)?.clientCapabilities),
+        ask: (params, onId) => clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, params, onId),
+        withdraw: (requestId, reason, late) => clientRequests.withdraw(requestId, reason, late),
+        sendUpdate,
+        refused: (sessionId, message) => sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${message}\n`), _meta: SYSTEM_NOTE_META }),
         logError: (message) => options.logError(`acp: ${message}`),
       })
     : undefined;
@@ -811,6 +884,54 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         onError: (message) => options.logError(`acp: ${message}`),
       })
     : undefined;
+
+  /** The spend ledger (ADR-0006 S1, `KERYX_SPEND_LEDGER=1`): one line per model call of this connection's sessions. */
+  const spend = createAcpSpend({
+    assistant: profile === "assistant",
+    env: options.assistant?.env ?? process.env,
+    brokerDir: options.assistant?.dir,
+    dataDir: options.dataDir,
+    configDir: options.shellConfigDir,
+    onError: (message) => options.logError(`acp: ${message}`),
+  });
+  /** The assistant chat's errands (ADR-0006 S4): undefined with the flag off, and then nothing reads or writes any. */
+  const errandStore = profile === "assistant" && errandsEnabled(options.assistant?.env ?? process.env)
+    ? { dir: options.assistant?.dir, dataDir: options.dataDir, env: options.assistant?.env ?? process.env }
+    : undefined;
+  const errandLinks = errandStore === undefined ? undefined : createErrandLinks(errandStore, (message) => options.logError(`acp: ${message}`));
+  /** Why an errand's own limit stops work (ADR-0006 S5); undefined with errands or limits off. */
+  const errandLimit = errandStore === undefined ? undefined : errandStops(errandStore);
+  // Limits are off, and no assistant process is there to take the pauses back: a running one does it itself, or checks the limits.
+  if (errandStore !== undefined && !limitsOn(errandStore.env) && runningPid(errandStore.dir, options.assistant?.processIsAlive ?? assistantProcessIsAlive) === null) releaseLimitPauses(errandStore);
+  /** What the turn costs is the errand's too: the ledger knows the turn by its id. A turn counts for one errand, the first. */
+  const countTurnFor = (turn: AcpActiveTurn, errandId: string): void => {
+    if (turn.hubTurnId === undefined || turn.countedFor !== undefined || !spendLedgerOn(options.assistant?.env ?? process.env)) return;
+    turn.countedFor = errandId;
+    errandLinks?.turn(errandId, turn.hubTurnId);
+  };
+  /** Where a call that puts work into a project session goes, as far as it says. A new session is no errand's yet. */
+  const workCallOf = (sessionId: string, tool: string, input: Record<string, unknown>): WorkCall => {
+    const turn = activeTurns.get(sessionId);
+    const about: WorkCall = { turnErrand: turn?.errandId };
+    if (!tool.startsWith("project_session_")) return about;
+    const text = (key: string): string | undefined => (typeof input[key] === "string" ? input[key].trim() : undefined);
+    const named = tool === "project_session_send" ? text("errand") : undefined;
+    if (tool === "project_session_send" && input["newSession"] === true) return { ...about, named };
+    const resolved = resolveProject(withStoredBook(lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, () => undefined)), text("project") ?? "");
+    return {
+      ...about,
+      named,
+      sessionId: tool === "project_session_ask" ? undefined : text("sessionId") ?? (tool === "project_session_send" ? continueTargetOf(turn?.task)?.sessionId : undefined),
+      project: resolved.ok ? resolved.value.path : undefined,
+    };
+  };
+  const chatErrandsFor = (sessionId: string): { errands?: ChatErrands } =>
+    errandStore === undefined ? {} : { errands: { store: errandStore, finished: (id) => void activeTurns.get(sessionId)?.finishedErrands?.add(id) } };
+  /** The session a call outside the turn loop belongs to, with the turn that is running, if any. */
+  const spendSession = (sessionId: string, projectRoot: string): AcpSpendSession => {
+    const turnId = activeTurns.get(sessionId)?.hubTurnId;
+    return { sessionId, projectRoot, ...(turnId === undefined ? {} : { turnId }) };
+  };
 
   /**
    * Set false the first time this client proves it cannot answer a permission
@@ -852,8 +973,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     operatorStopped?: boolean;
     readonly permissionRequestIds: Set<string>;
     readonly telegramGeneration?: string;
-    /** The user prompt this turn is working on, for the assistant card's context. Display only. */
+    /** The user prompt this turn is working on: the assistant card's context, and the session a Continue is held to. */
     readonly task?: string;
+    /** A Continue's turn: its send was tried, and what became of it is on the card. */
+    continueReported?: true;
     readonly managedReview?: NonNullable<ReturnType<typeof managedReviewTarget>>;
     /** A model turn's id for a shared Hub session (its Stop names it). Absent on a command's slot. */
     readonly hubTurnId?: string;
@@ -861,6 +984,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     hubPreview?: string;
     /** What started the turn, when the server knows better than the share: a wake from a child agent is nobody's. */
     readonly hubTurnOrigin?: "automatic";
+    /** Assistant profile: the errands this turn finished; each one's report is the message about it. */
+    readonly finishedErrands?: Set<string>;
+    /** Assistant profile: the errand of the project follow-up that started this turn. */
+    readonly errandId?: string;
+    /** Assistant profile: the errand whose spend this turn's calls are. */
+    countedFor?: string;
+    /** Assistant profile: the owner allowed this one turn over the daily spend limit. */
+    readonly overLimit?: boolean;
+    /** Where the turn's work began, as its own asks are held to it (`work-origin.ts`). Absent: the turn asks by the session's mode. */
+    origin?: () => WorkOrigin;
+    /** Its asks go to the app and the session's own topic only: not to the assistant's inbox, not to a shared Hub session. */
+    readonly topicOnly?: true;
     /**
      * Assistant profile, a turn a driven project session's request started: a permission ask waits at most `ms`, then
      * is denied and `timedOut` tells the operator, so one unanswered ask does not hold the chat for hours.
@@ -969,12 +1104,25 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const permissionModeDefault = options.permissionModeDefault ?? ((root: string) => getProjectPermissionMode(root));
   const initialModeFor = (root: string): PermissionMode => {
     try {
-      return permissionModeDefault(root) ?? DEFAULT_PERMISSION_MODE;
+      // The background chat runs in the mode its owner chose last, over a restart of its process (chat-mode.ts).
+      return (servesAssistantService() ? readChatMode(options.assistant?.dir) : undefined) ?? permissionModeDefault(root) ?? DEFAULT_PERMISSION_MODE;
     } catch {
       return DEFAULT_PERMISSION_MODE;
     }
   };
   const modeOf = (sessionId: string): PermissionMode => sessionModes.get(sessionId) ?? DEFAULT_PERMISSION_MODE;
+  /** The owner chose `mode` for the session. */
+  const chooseMode = (sessionId: string, mode: PermissionMode): void => {
+    sessionModes.set(sessionId, mode);
+    if (!servesAssistantService()) return;
+    try {
+      writeChatMode(options.assistant?.dir, mode);
+    } catch (error) {
+      options.logError(`acp: the assistant chat's mode was not kept for its next start: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  /** The turn of assistant chat `sessionId` is work the owner asked for with their own Telegram message. */
+  const ownerAskedTurn = (sessionId: string): boolean => activeTurns.get(sessionId)?.origin?.() === "assistant";
 
   /**
    * One shell-task supervisor per ACP session, kept across `session/load` of the
@@ -1081,6 +1229,67 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const drivenSessions = new DrivenSessions();
   const brokerDir = options.assistant?.dir;
   let drivenPoll: ReturnType<typeof setInterval> | undefined;
+  /** Assistant profile: the awaited replies as the disk has them (`assistant/awaited-replies.ts`), those of chats open here. */
+  const awaitedReplies = new Map<string, AwaitedReply>();
+  /** The disk may refuse a write: the chat goes on, and only a restart would lose what was not kept. */
+  const onAwaited = (what: string, run: () => void): void => {
+    try {
+      run();
+    } catch (error) {
+      options.logError(`acp: an awaited reply was not ${what}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  let awaitedDamaged = false;
+  /** Said once: the damage stays until a write replaces the file, and the file is read again and again until then. */
+  const damagedAwaited = (): void => {
+    if (awaitedDamaged) return;
+    awaitedDamaged = true;
+    options.logError("acp: awaited-replies.json in the assistant folder is damaged; replies it kept may not be told, and the next write drops what cannot be read");
+  };
+  /** The replies Desktop will not bring any more, looked for in the project sessions' own files. */
+  const replyRecovery = new ReplyRecovery({ dataDir: options.dataDir, found: (reply, turn) => settleProjectReply(reply, turn), logError: (message) => options.logError(`acp: ${message}`) });
+  let recoveryPoll: ReturnType<typeof setInterval> | undefined;
+  const recoverReply = (wait: AwaitedReply, closed?: ProjectReply): void => {
+    replyRecovery.watch(wait, closed);
+    recoveryPoll ??= setInterval(() => {
+      if (!stopping && !inputEnded) replyRecovery.look();
+      if (!stopping && replyRecovery.watching()) return;
+      clearInterval(recoveryPoll);
+      recoveryPoll = undefined;
+    }, REPLY_RECOVERY_POLL_MS);
+    recoveryPoll.unref?.();
+  };
+  /** The chat's turn about this reply is over, or it will have none: nothing brings it again. */
+  const replyDone = (requestId: string | undefined): void => {
+    if (requestId === undefined || !awaitedReplies.delete(requestId)) return;
+    onAwaited("removed", () => dropAwaitedReply(brokerDir, requestId));
+  };
+  /** Chat `sessionId` is not open here any more. What it waits on stays on disk for the process that opens it next. */
+  const leaveReplies = (sessionId: string): void => {
+    for (const [requestId, { chatSession }] of awaitedReplies) {
+      if (chatSession !== sessionId) continue;
+      awaitedReplies.delete(requestId);
+      replyRecovery.forget(requestId);
+    }
+  };
+  /** A follow-up that will have no turn: the done card that waited for it goes out. */
+  const followUpDropped = (followUp: ProjectFollowUp): void => {
+    options.logError(`acp: session ${followUp.wait.sessionId}: too many project follow-ups waiting; the oldest was dropped`);
+    doneCards?.followUpEnded(followUp, false);
+    replyDone(followUp.reply?.requestId);
+    requestToOwner(followUp);
+  };
+  /** The chat will not answer (any more) what `followUp` handed it: a request still open goes to the owner now, not after its hold. */
+  const requestToOwner = (followUp: ProjectFollowUp): boolean => {
+    const request = followUp.request?.request;
+    if (request === undefined || !assistantAnswersFirst(request, brokerDir) || !projectRequestStillPending(request.id)) return false;
+    try {
+      releaseToOwner(brokerDir, request.id);
+    } catch (error) {
+      options.logError(`acp: request ${request.id} waits for its hold to run out: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return true;
+  };
   /** Hand every new request of a driven session to its assistant session, as a follow-up turn. */
   const pollDriven = (): void => {
     if (stopping || !drivenSessions.watching()) {
@@ -1089,8 +1298,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       return;
     }
     for (const { wait, request } of drivenSessions.collect(readPendingRows(brokerDir))) {
-      const dropped = projectReplies.hold({ wait, request: projectRequestNotice(request, brokerDir) });
-      if (dropped !== undefined) options.logError(`acp: session ${dropped.wait.sessionId}: too many project follow-ups waiting; the oldest was dropped`);
+      const errand = errandLinks?.ofRequest(request.sessionId, request.sessionTask);
+      const dropped = projectReplies.hold({ wait, request: projectRequestNotice(request, brokerDir), ...(errand === undefined ? {} : { errand }) });
+      if (dropped !== undefined) followUpDropped(dropped);
       followUpArrived(wait.sessionId);
     }
   };
@@ -1120,8 +1330,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const state = registry.get(sessionId);
     if (state === undefined || !registry.canPersist(sessionId)) {
       drivenSessions.dropAssistantSession(sessionId);
+      leaveReplies(sessionId);
       const dropped = projectReplies.dropSession(sessionId);
-      if (dropped > 0) options.logError(`acp: session ${sessionId}: ${dropped} project repl${dropped === 1 ? "y" : "ies"} dropped: the session is not held here`);
+      for (const followUp of dropped) {
+        doneCards?.followUpEnded(followUp, false);
+        requestToOwner(followUp);
+      }
+      if (dropped.length > 0) options.logError(`acp: session ${sessionId}: ${dropped.length} project repl${dropped.length === 1 ? "y" : "ies"} dropped: the session is not held here`);
       return;
     }
     if (activeTurns.has(sessionId)) return;
@@ -1142,14 +1357,119 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       followUp = projectReplies.next(sessionId);
     }
     if (followUp === undefined) return;
+    const awaited = awaitedReplies.get(followUp.reply?.requestId ?? "");
+    if (awaited !== undefined) onAwaited("updated", () => updateAwaitedReply(brokerDir, awaited.requestId, { tries: (awaited.tries ?? 0) + 1 }));
     // The prologue up to the turn's slot runs synchronously: the client hears the turn start before any later line.
     void handleSessionPrompt({ sessionId, prompt: projectFollowUpPrompt(followUp) }, { source: "project-reply", followUp }).catch((error: unknown) => {
+      // Refused before it was a turn; one that ran has told the card already.
+      doneCards?.followUpEnded(followUp, false);
+      requestToOwner(followUp);
       options.logError(`acp: session ${sessionId}: the project reply turn failed: ${error instanceof Error ? error.message : String(error)}`);
     });
   };
 
+  /** The chats open here that may drive errands, and the ones elsewhere that looked gone at the last look. */
+  const errandChats = new Set<string>();
+  let agedChats: ReadonlySet<string> = new Set();
+  let errandTakeOver: ReturnType<typeof setInterval> | undefined;
+  const leaseStaleMs = resolveSessionLeaseTiming().staleMs;
+  /**
+   * Whether another chat still drives what it linked: two chats must not both answer one session. `aged`: its process
+   * may live, but its lease was not renewed in time, or carries a time still to come, which no renewal gave it.
+   */
+  const chatHold = (root: string, chat: string): "held" | "aged" | "gone" => {
+    if (registry.get(chat) !== undefined) return "held";
+    const { state, holder } = sessionLeaseState(root, chat, options.dataDir);
+    if (state === "free") return "gone";
+    if (state === "stale" || (state === "live" && holder !== undefined && Date.parse(holder.heartbeatAt) - Date.now() > leaseStaleMs)) return "aged";
+    return "held";
+  };
+  /**
+   * Chat `sessionId` drives again what it drove before a restart: the sessions of its open errands, and those whose reply
+   * it awaits. The process that heard from Desktop is gone, so each reply is looked for on disk; one that Desktop, or the
+   * assistant service for it, still brings counts as well, whichever is first.
+   */
+  const driveAgain = (sessionId: string, errandSessions: readonly RestoredErrandSession[], kept: readonly AwaitedReply[]): void => {
+    const sessions = new Map(errandSessions.map((session) => [session.projectSessionId, session]));
+    const waits = new Map(kept.map((wait) => [wait.requestId, wait]));
+    for (const { projectSessionId, project, sends } of errandSessions) {
+      // An errand's send that has no record of its own: an earlier version made it.
+      for (const send of sends) if (!waits.has(send.requestId)) waits.set(send.requestId, { ...send, chatSession: sessionId, projectSessionId, project });
+    }
+    for (const wait of kept) {
+      const { projectSessionId, project, requestId, at, task, origin } = wait;
+      const known = sessions.get(projectSessionId) ?? { projectSessionId, project, linkedAt: Date.parse(at), sends: [] };
+      const send = { requestId, at, ...(task === undefined ? {} : { task }), ...(origin === undefined ? {} : { origin }) };
+      sessions.set(projectSessionId, { ...known, linkedAt: Math.min(known.linkedAt, Date.parse(at)), sends: [...known.sends.filter((other) => other.requestId !== requestId), send] });
+    }
+    for (const { projectSessionId, project, linkedAt, sends } of sessions.values()) drivenSessions.restore(projectSessionId, { sessionId, project }, linkedAt, sends);
+    for (const wait of waits.values()) {
+      if (awaitedReplies.has(wait.requestId)) continue;
+      awaitedReplies.set(wait.requestId, wait);
+      if ((wait.tries ?? 0) >= AWAITED_REPLY_TRIES_MAX) {
+        options.logError(`acp: session ${sessionId}: the reply of session ${wait.projectSessionId} ended the chat's process ${wait.tries} times; it is not told again`);
+        const note = `The chat was stopped ${wait.tries} times while telling you what came of the work it sent to ${projectName(wait.project)}. It will not try again: look in that session.`;
+        sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
+        chatBridge?.followUpStarted(undefined, true).note(`⚠️ ${note}`);
+        drivenSessions.release(wait.requestId);
+        replyDone(wait.requestId);
+        continue;
+      }
+      projectReplies.expect(wait.requestId, { sessionId, project: wait.project, origin: storedOrigin(wait.origin) });
+      recoverReply(wait);
+    }
+    if (sessions.size > 0) watchDriven();
+  };
+  const awaitedBy = (sessionId: string, held: (chat: string) => boolean): readonly AwaitedReply[] => {
+    let kept: readonly AwaitedReply[] = [];
+    onAwaited("read", () => (kept = takeAwaitedReplies(brokerDir, sessionId, held, damagedAwaited)));
+    return kept;
+  };
+  /**
+   * A chat that was killed keeps its lease until it ages out, and one may go while this one is open: looked for again
+   * at every lease age. A live process that slept looks aged until its next renewal, so `aged` must hold for two looks.
+   */
+  const takeOverErrands = (): void => {
+    for (const chat of errandChats) if (!registry.canPersist(chat)) errandChats.delete(chat);
+    if (stopping || errandChats.size === 0) {
+      clearInterval(errandTakeOver);
+      errandTakeOver = undefined;
+      return;
+    }
+    const before = agedChats;
+    const aged = new Set<string>();
+    for (const sessionId of [...errandChats].reverse()) {
+      const root = registry.get(sessionId)?.resolvedRoot;
+      if (root === undefined) continue;
+      const held = (chat: string): boolean => {
+        const hold = chatHold(root, chat);
+        if (hold === "aged") aged.add(chat);
+        return hold === "held" || (hold === "aged" && !before.has(chat));
+      };
+      driveAgain(sessionId, errandLinks?.takeOver(sessionId, held) ?? [], awaitedBy(sessionId, held));
+    }
+    agedChats = aged;
+  };
+  /**
+   * The chat's session opened: the sessions it drove before a restart are driven again, so what they ask still reaches
+   * it, and so does the reply to each text sent before the restart.
+   */
+  const restoreDriven = (sessionId: string): void => {
+    const state = registry.get(sessionId);
+    if (profile !== "assistant" || state === undefined) return;
+    const held = (chat: string): boolean => chatHold(state.resolvedRoot, chat) === "held";
+    driveAgain(sessionId, [...(errandLinks?.restore(sessionId) ?? []), ...(errandLinks?.takeOver(sessionId, held) ?? [])], awaitedBy(sessionId, held));
+    errandChats.delete(sessionId);
+    errandChats.add(sessionId);
+    errandTakeOver ??= setInterval(takeOverErrands, leaseStaleMs);
+    errandTakeOver.unref?.();
+  };
+
   /** The session finished opening: its held follow-up, if any, starts right after the open's answer is written. */
   const followUpAfterOpen = (sessionId: string): void => {
+    doneCards?.reopened(sessionId);
+    restoreDriven(sessionId);
+    limitCards?.reopened(sessionId);
     if (!projectReplies.holds(sessionId)) return;
     const pending = followUpRetries.get(sessionId);
     if (pending !== undefined) clearTimeout(pending);
@@ -1203,16 +1523,39 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectReply} ignored: ${reply.invalid}`);
       return;
     }
+    const awaited = awaitedReplies.get(reply.requestId);
+    if (reply.status === "closed" && awaited !== undefined && projectReplies.awaits(reply.requestId)) {
+      // Desktop only stopped watching: the session may work on, or have answered. Its files say which.
+      recoverReply(awaited, { ...reply, projectSessionId: awaited.projectSessionId });
+      return;
+    }
+    settleProjectReply(reply, awaited !== undefined && projectReplies.awaits(reply.requestId) ? replyRecovery.answeredElsewhere(awaited) : undefined);
+  }
+
+  /** How the turn of a send ended, from Desktop or from the session's files: taken once, whichever comes first. `turn`: the one in the session's history, when it is there. */
+  function settleProjectReply(reply: ProjectReply, turn?: AnsweredTurn): void {
+    replyRecovery.forget(reply.requestId);
     // A request the session raised just before its turn ended is handed over before the reply, then the watch ends.
     if (drivenPoll !== undefined) pollDriven();
+    // A view that closed or reloaded no longer knows which session it was; the send's own answer named it.
+    const drivenId = drivenSessions.sessionOf(reply.requestId);
+    const task = drivenSessions.taskOf(reply.requestId);
     drivenSessions.release(reply.requestId);
-    const followUp = projectReplies.settle(reply);
+    const settled = projectReplies.settle(reply.projectSessionId === undefined && drivenId !== undefined ? { ...reply, projectSessionId: drivenId } : reply);
+    // The send names the errand: a session may work for two.
+    const awaited = awaitedReplies.get(reply.requestId);
+    const errand = settled === undefined ? undefined : (errandLinks?.replied(reply.requestId, reply.status) ?? errandLinks?.ref(awaited?.errand));
+    const followUp = settled === undefined ? undefined : { ...settled, ...(errand === undefined ? {} : { errand }), ...(task === undefined ? {} : { task }) };
     if (followUp === undefined) {
       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectReply} ignored: no send ${reply.requestId} waits for a reply`);
       return;
     }
+    // Before the chat's turn: a process that starts after this one must not give this turn to another send of the same text.
+    if (awaited !== undefined && turn !== undefined) onAwaited("updated", () => excludeAnsweredTurn(brokerDir, awaited, turn.at, (other) => startedBy(turn.content, other)));
+    const card = doneCards?.ended(followUp, awaited?.card);
+    if (card !== undefined && awaited !== undefined) onAwaited("updated", () => updateAwaitedReply(brokerDir, awaited.requestId, { card }));
     const dropped = projectReplies.hold(followUp);
-    if (dropped !== undefined) options.logError(`acp: session ${dropped.wait.sessionId}: too many project replies waiting; the oldest was dropped`);
+    if (dropped !== undefined) followUpDropped(dropped);
     followUpArrived(followUp.wait.sessionId);
   }
 
@@ -1248,41 +1591,25 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return keryxMcpRuntimes.get(root);
   };
 
-  // Only this exact, non-sensitive presentation question is eligible; free-form,
-  // model-supplied action/policy flags and every other question remain Desktop-only.
-  // The decision journal's arm may reorder the two options, so they are matched by label; the Telegram poll always
-  // shows them in this order, and its index names the label here, never the option at that position.
-  const VETTED_FORMAT_LABELS = ["Concise", "Detailed"] as const;
-  function vettedFormatQuestion(request: Parameters<AskUserFn>[0]): boolean {
-    return request.question === "Which response format do you prefer?" && request.options.length === 2 &&
-      VETTED_FORMAT_LABELS.every((label) => request.options.some((option) => option.label === label)) &&
-      request.options.every((option) => /^[A-Za-z0-9_-]{1,64}$/.test(option.id)) && request.options[0]?.id !== request.options[1]?.id &&
-      !request.allowFreeform && !request.irreversible && !request.untrustedContent && request.action === undefined && request.policy === undefined && request.source === undefined;
-  }
+  /** How keryx closes a request it raised: the record's one transition and who made it. */
+  type RequestClose = BridgeSettleActor & { readonly to: SettledState };
 
   /**
    * Closes one outstanding client request this server raised (a question or a permission card) because it was settled
-   * elsewhere or its wait ran out. The client hears it twice: ACP's own `$/cancel_request` (which every client that
-   * shows a dialog for the request understands) and the `closed` decision update the session view keys its card on.
-   * Returns false, and tells nobody, when the request is no longer pending.
+   * elsewhere, its wait ran out or its turn stopped. Through the registry only (AV-2.6): the client request is withdrawn
+   * (ACP's `$/cancel_request`) and the record takes its one transition, whose `_keryx/request` update closes the card on
+   * every view. False when nothing open is tracked under `requestId` or it is no longer pending.
    */
-  function closeClientRequest(sessionId: string, requestId: string, reason: string, settledAs?: { to: "answered" | "withdrawn" | "expired"; by: string; where: string; reason?: string; optionId?: string }): boolean {
-    // A request the registry tracks: the registry's `settled` event is the one word to the client (after ACP's cancel).
-    if (requestBridge?.tracks(requestId) === true) {
-      if (!clientRequests.withdraw(requestId, reason, requestBridge.lateAnswer(requestId))) return false;
-      requestBridge.settle(requestId, settledAs?.to ?? "withdrawn", settledAs ?? { by: "keryx", where: "keryx", reason });
-      return true;
-    }
-    if (!clientRequests.withdraw(requestId, reason)) return false;
-    sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
-    return true;
+  function closeRequest(requestId: string, reason: string, settled: RequestClose = { to: "withdrawn", by: "keryx", where: "keryx", reason }): boolean {
+    const { to, ...actor } = settled;
+    return requestBridge.close(requestId, to, actor, reason);
   }
 
   /**
    * How a request closed by a projected decision is recorded (registry only): answered by the owner where they gave the
    * answer (Telegram, the Hub), or by the assistant; with no answer, withdrawn by keryx, naming whether the wait ran out.
    */
-  function registrySettledAs(source: string | undefined, kind: "answered" | "expired" | "cancelled", turnCancelled = false, viaBroker?: RegistryAnswerActor, optionId?: string): Parameters<typeof closeClientRequest>[3] {
+  function registrySettledAs(source: string | undefined, kind: "answered" | "expired" | "cancelled", turnCancelled = false, viaBroker?: RegistryAnswerActor, optionId?: string): RequestClose {
     // The option a remote permission answer picked: the record names the decision it made (slice 5).
     const picked = optionId === undefined ? {} : { optionId };
     // An answer that came through the assistant's broker names where it was given (Telegram, Desktop, the chat).
@@ -1293,14 +1620,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   }
 
   /** A wait that ran out (slice 3): the record expires at its deadline, so every surface closes it as expired. */
-  function deadlineSettled(reason: string): NonNullable<Parameters<typeof closeClientRequest>[3]> {
+  function deadlineSettled(reason: string): RequestClose {
     return { to: "expired", by: "keryx", where: "deadline", reason };
   }
 
   /** Registry only: one open record for the `session/request_permission` `requestId` raised for `toolCall`. */
   function openPermissionRecord(sessionId: string, requestId: string, request: Pick<AcpRequestPermissionRequest, "toolCall" | "options">): void {
     const { toolCall } = request;
-    requestBridge?.openedPermission(sessionId, requestId, toolCall.title ?? toolCall.name ?? "a tool call", registryProjectOf(sessionId), request.options);
+    requestBridge.openedPermission(sessionId, requestId, toolCall.title ?? toolCall.name ?? "a tool call", registryProjectOf(sessionId), request.options);
   }
 
   /**
@@ -1314,31 +1641,96 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       openPermissionRecord(sessionId, id, request);
       onSent?.(id);
     });
-    if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
-    return outcome;
+    // An answer the registry refuses (settled elsewhere first) comes back `closed`: the child's call is denied.
+    return requestId !== undefined ? requestBridge.settleFromOutcome(requestId, outcome) : outcome;
   }
+
+  /**
+   * A question of a managed child whose work began with a message from outside: asked the way that turn's own questions
+   * are (the app's card, the session's topic, the assistant's Telegram topic, a shared Hub session), though no turn may be
+   * running any more. The first valid answer wins; past the wait it is denied and the chat and the topic are told.
+   * For work started in the app (`topicOnly`) it reaches the app and the session's topic, and nothing else.
+   */
+  async function askForRemoteChild(
+    sessionId: string,
+    params: AcpRequestPermissionRequest,
+    request: ChildPermissionRequest,
+    context: ChildGateContext,
+    risk: { readonly destructive: boolean; readonly credentials: boolean; readonly hcAgentLaunch: boolean; readonly ownerRisk?: string },
+    topicOnly = false,
+  ): Promise<AcpRequestPermissionResponse | "expired" | undefined> {
+    // Its edit is read off the same card as keryx's own, so it goes to the assistant's broker as one.
+    const patch = childEditPatch(request, context.worktree);
+    const asking: AcpActiveTurn = {
+      controller: new AbortController(),
+      cancelled: false,
+      permissionRequestIds: new Set(),
+      task: `@${context.name}, a child agent`,
+      ...(topicOnly ? { topicOnly: true as const } : {}),
+      permissionWait: {
+        ms: Math.max(1, context.approvalTimeoutMs),
+        timedOut: (subject) => {
+          const note = `Permission for ${subject} was not answered within ${permissionWaitText(context.approvalTimeoutMs)}, so it was denied.`;
+          sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
+          options.logError(`acp: session ${sessionId}: ${note}`);
+          const generation = telegramBindings.currentGeneration(sessionId);
+          if (generation !== undefined) void telegramBindings.send(sessionId, generation, "A child agent's permission request was not answered in time, so it was denied.").catch(() => false);
+        },
+      },
+    };
+    const stop = (): void => cancelTurn(asking);
+    context.signal.addEventListener("abort", stop, { once: true });
+    try {
+      const answer = await askPermissionFor(sessionId, asking, undefined, () => !context.signal.aborted && !stopping)({
+        toolCall: params.toolCall,
+        options: params.options,
+        child: `@${context.name}`,
+        approval: {
+          tool: request.kind === "execute" ? "shell_exec" : patch !== undefined ? "apply_patch" : request.tool,
+          ...(request.kind === "edit" ? { kind: "edit" as const } : {}),
+          input: JSON.stringify(patch !== undefined ? { patch } : request.kind === "execute" && request.command !== undefined ? childCommandArgs(request, context.worktree) : request.paths.length > 0 ? { paths: request.paths, request: request.input } : request.input),
+          // A child's request is its own text: only the operator answers it, whatever the assistant may answer itself.
+          meta: { fingerprint: params.toolCall.toolCallId, destructive: risk.destructive, ...(risk.credentials ? { credentials: true } : {}), ...(risk.hcAgentLaunch ? { hcLaunch: hcAgentLaunchesOf(request.command ?? "").join(", ") } : {}), ...(risk.ownerRisk === undefined ? {} : { ownerRisk: risk.ownerRisk }), untrustedOrigin: true, subagent: true, subagentId: context.runId },
+        },
+      });
+      return answer instanceof AcpPermissionUnanswered ? "expired" : answer;
+    } finally {
+      context.signal.removeEventListener("abort", stop);
+    }
+  }
+
+  /** What asks the owner in every mode for work they asked the assistant for from Telegram, for this session and all it starts. */
+  function ownerRiskFor(sessionId: string): (call: JudgedCall, folder: string, cwd?: string) => string | undefined {
+    const settings = {
+      project: registry.get(sessionId)?.resolvedRoot ?? "",
+      ...(options.assistant?.dir === undefined ? {} : { dir: options.assistant.dir }),
+      ...(options.assistant?.env === undefined ? {} : { env: options.assistant.env }),
+    };
+    return (call, folder, cwd) => ownerMustAnswer(call, { root: folder, ...(cwd === undefined ? {} : { cwd }) }, settings);
+  }
+
+  /** A session's name on its cards. The assistant chat has none: its title is its first message, which may be days old. */
+  const cardSessionName = (sessionId: string): string | undefined => (profile === "assistant" ? undefined : registry.get(sessionId)?.handle.summary.title);
 
   /** Closes a child's permission request: through the registry when it tracks it, else as `fallback` did before. */
   function withdrawChildPermission(requestId: string, reason: string, fallback: "withdraw" | "cancel"): void {
-    if (requestBridge?.tracks(requestId) === true) closeClientRequest("", requestId, reason);
+    if (requestBridge.tracks(requestId)) closeRequest(requestId, reason);
     else if (fallback === "withdraw") clientRequests.withdraw(requestId, reason);
     else clientRequests.cancel(requestId, reason);
   }
 
   /**
-   * Registry on: links the broker row an assistant leg posts to the record of the client request `requestId()` names
-   * (one record per owner question, ADR-0001 slice 3), and hears where a broker answer was given. Nothing otherwise.
+   * Links the broker row an assistant leg posts to the record of the client request `requestId()` names (one record per
+   * owner question, ADR-0001 slice 3), and hears where a broker answer was given.
    */
   function registryLink(
     requestId: () => string | undefined,
     onAnswered: (actor: RegistryAnswerActor) => void,
   ): { registryId?: () => string | undefined; onAnswered?: (actor: RegistryAnswerActor) => void } {
-    const bridge = requestBridge;
-    if (bridge === undefined) return {};
     return {
       registryId: () => {
         const id = requestId();
-        return id === undefined ? undefined : bridge.recordIdOf(id);
+        return id === undefined ? undefined : requestBridge.recordIdOf(id);
       },
       onAnswered,
     };
@@ -1349,72 +1741,41 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return profile === "assistant" ? undefined : registry.get(sessionId)?.resolvedRoot;
   }
 
-  async function askVettedQuestion(sessionId: string, request: Parameters<AskUserFn>[0], turn: AcpActiveTurn, generation: string): Promise<import("../lib/ask-user-contract").AskUserAnswer> {
+  /**
+   * Asks `request` in the session's topic beside the app's card, or tells the topic that it waits in Desktop and why. An
+   * answer there is recorded first, as an approval's is, which withdraws the app's card; `answer` then holds it. `close`
+   * ends the topic's copy and says where the question was answered; it does nothing after an answer given there.
+   */
+  function askInTopic(sessionId: string, request: Parameters<AskUserFn>[0], turn: AcpActiveTurn | undefined, requestId: () => string | undefined): { answer?: AskUserAnswer; readonly close: (by: "desktop" | "assistant" | "cancelled") => void } {
     const projection = new AbortController();
-    let requestId: string | undefined;
-    let projected = false;
-    const decision = new ProjectedDecision<string>({
-      deadline: Date.now() + 300_000,
-      current: (source) => !turn.cancelled && activeTurns.get(sessionId) === turn && registry.canPersist(sessionId) && (source === "desktop" || telegramBindings.isCurrent(sessionId, generation)),
-      validate: (answer): answer is string => typeof answer === "string" && request.options.some((option) => option.id === answer),
-      onSettled: (outcome) => {
-        if (outcome.kind !== "answered" || outcome.source !== "telegram") projection.abort(outcome.kind === "answered" ? "shell" : "cancelled");
-        if (requestId !== undefined && (outcome.kind !== "answered" || outcome.source !== "desktop")) {
-          closeClientRequest(sessionId, requestId, "the question was settled elsewhere", registrySettledAs(outcome.kind === "answered" ? outcome.source : undefined, outcome.kind, turn.controller.signal.aborted));
-        }
-      },
-    });
-    const cancel = (): void => decision.cancel();
-    turn.controller.signal.addEventListener("abort", cancel, { once: true });
-    const params = askUserParams(sessionId, request);
-    const keryx = params._meta?.["keryx"];
-    const projectedParams = { ...params, _meta: { ...params._meta, keryx: { ...(typeof keryx === "object" && keryx !== null ? keryx : {}), telegramProjectable: true } } };
-    const desktop = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, projectedParams, (id) => {
-      requestId = id;
-      turn.permissionRequestIds.add(id);
-      requestBridge?.opened(sessionId, id, request, registryProjectOf(sessionId));
-      telegramQuestions.set(id, { sessionId, revoke: () => projection.abort("cancelled"), project: () => {
-        if (projected || projection.signal.aborted || !telegramBindings.isCurrent(sessionId, generation)) return false;
-        projected = telegramBindings.projectChoice(sessionId, generation, projection.signal, (index, actor) => {
-          if (!Number.isSafeInteger(actor) || actor <= 0 || (index !== 0 && index !== 1)) return false;
-          const option = request.options.find((candidate) => candidate.label === VETTED_FORMAT_LABELS[index]);
-          return option !== undefined && decision.claim("telegram", option.id);
-        });
-        return projected;
-      } });
-    });
-    void desktop.then((outcome) => {
-      const used = outcome.kind === "result" && decision.claim("desktop", askUserAnswerFromResult(outcome.result, request));
-      if (!used) decision.cancel();
-      // Recorded after the claim: a Desktop answer the decision could not use (it settled or went stale first) is
-      // not the tool's answer, so the record does not say answered (ADR-0001, slice 3).
-      if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome, used ? undefined : VETTED_ANSWER_UNUSED);
-    }, () => decision.cancel());
-    if (turn.controller.signal.aborted) decision.cancel();
-    const result = await decision.result;
-    turn.controller.signal.removeEventListener("abort", cancel);
-    if (requestId !== undefined) { telegramQuestions.delete(requestId); turn.permissionRequestIds.delete(requestId); }
-    return result.kind === "answered" ? result.value : ASK_USER_CANCEL;
-  }
-
-  function handleProjectTelegramQuestion(params: unknown): { projected: boolean } {
-    requireInitialized("_keryx/telegram/project-question");
-    refuseIfStopping("_keryx/telegram/project-question");
-    const value = requireObjectParams(params, "_keryx/telegram/project-question");
-    const sessionId = requireStringField(value, "sessionId", "_keryx/telegram/project-question");
-    const requestId = requireStringField(value, "requestId", "_keryx/telegram/project-question");
-    if (Object.keys(value).some((key) => key !== "sessionId" && key !== "requestId") || !telegramControlEnabled() || !registry.canPersist(sessionId)) return { projected: false };
-    const pending = telegramQuestions.get(requestId);
-    return { projected: pending?.sessionId === sessionId && pending.project() };
+    const asked: ReturnType<typeof askInTopic> = { close: (by) => { if (asked.answer === undefined) projection.abort(by); } };
+    const generation = telegramBindings.currentGeneration(sessionId);
+    if (generation === undefined) return asked;
+    const shown = topicQuestion(request);
+    if (shown.kind === "desktop") {
+      sayWaits("question", sessionId, generation, shown.why);
+      return asked;
+    }
+    const undelivered = (): void => sayWaits("question", sessionId, generation, "It could not be shown here.");
+    const claim: ChoiceClaim = (given) => {
+      const id = requestId();
+      if (projection.signal.aborted || asked.answer !== undefined || id === undefined || !requestBridge.tracks(id)) return false;
+      if (turn !== undefined && (turn.cancelled || activeTurns.get(sessionId) !== turn)) return false;
+      if (!registry.canPersist(sessionId) || !telegramBindings.isCurrent(sessionId, generation)) return false;
+      const answer = given.kind === "index" ? request.options[given.index]?.id : shown.own ? { kind: "own" as const, text: given.text } : undefined;
+      if (answer === undefined) return false;
+      if (requestBridge.answer(id, { by: "owner", where: "telegram" }, "the question was answered in Telegram").kind !== "recorded") return false;
+      asked.answer = answer;
+      return true;
+    };
+    if (!telegramBindings.projectQuestion(sessionId, generation, shown, { ...topicButtonsLife(turn, Number.POSITIVE_INFINITY), signal: projection.signal, claim, undelivered })) undelivered();
+    return asked;
   }
 
   /** `_keryx/ask_user` for one session; every non-answer is a declined question. */
   const askClientFor = (sessionId: string): AskUserFn => async (request) => {
     const turn = activeTurns.get(sessionId);
     if (turn?.cancelled === true) return ASK_USER_CANCEL;
-    const generation = telegramBindings.currentGeneration(sessionId);
-    if (generation !== undefined && turn !== undefined && telegramControlEnabled() && vettedFormatQuestion(request)) return askVettedQuestion(sessionId, request, turn, generation);
-    if (generation !== undefined) void telegramBindings.send(sessionId, generation, "Waiting for the Desktop operator to answer a question.").catch(() => false);
     const wait = turn?.permissionWait;
     if (wait === undefined) return askClientOnce(sessionId, request, turn, {});
     // A turn nobody watches in the app: the question waits as long as a permission does, then counts as declined.
@@ -1422,7 +1783,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ms: wait.ms,
       ask: (own) => askClientOnce(sessionId, request, turn, own),
       closeOwn: (id) => {
-        closeClientRequest(sessionId, id, "the question wait timed out", deadlineSettled("the question wait timed out"));
+        closeRequest(id, "the question wait timed out", deadlineSettled("the question wait timed out"));
       },
       timedOut: () => wait.timedOut(questionLabel(request.question), "question"),
     });
@@ -1441,21 +1802,24 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     request: Parameters<AskUserFn>[0],
     turn: AcpActiveTurn | undefined,
     own: { requestId?: string },
-  ): Promise<import("../lib/ask-user-contract").AskUserAnswer> => {
+  ): Promise<AskUserAnswer> => {
     let requestId: string | undefined;
     const desktopAsk = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, askUserParams(sessionId, request), (id) => {
       requestId = id;
       own.requestId = id;
       // Settled by `session/cancel` exactly like a pending permission ask.
       turn?.permissionRequestIds.add(id);
-      requestBridge?.opened(sessionId, id, request, registryProjectOf(sessionId));
+      requestBridge.opened(sessionId, id, request, registryProjectOf(sessionId));
     });
+    const topic = askInTopic(sessionId, request, turn, () => requestId);
     // An opted-in session also lets the operator answer through the assistant (flow 540); without it this is the plain await.
     let viaBroker: RegistryAnswerActor | undefined;
+    /** The record refused the answer given through the assistant (review r3): the question counts as declined. */
+    let assistantRefused = false;
     const assistantAsk = assistant?.askLeg({
       sessionId,
       project: registry.get(sessionId)?.resolvedRoot ?? "",
-      sessionName: registry.get(sessionId)?.handle.summary.title,
+      sessionName: cardSessionName(sessionId),
       sessionTask: turn?.task,
       request,
       stateRef: stateRefOf(sessionId, turn),
@@ -1464,16 +1828,21 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const raced = assistantAsk === undefined ? undefined : await raceWithAssistant({
       desktop: desktopAsk,
       assistant: assistantAsk,
-      desktopAnswered: (outcome) => desktopAskAnswered(outcome, request),
+      desktopAnswered: (outcome) => topic.answer !== undefined ? undefined : desktopAskAnswered(outcome, request),
       // Like the sibling sites: the client is told, so the card it raised for this question closes.
+      // The record takes the answer first: one it refuses (settled elsewhere, its journal unreadable) is not used.
       cancelDesktop: () => {
-        if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the question was answered through the assistant", { to: "answered", ...(viaBroker ?? { by: "assistant", where: "assistant" }) });
+        if (requestId === undefined) return;
+        assistantRefused = requestBridge.answer(requestId, viaBroker ?? { by: "assistant", where: "assistant" }, "the question was answered through the assistant").kind === "refused";
       },
     });
-    const outcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
+    const desktopOutcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
     if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
-    if (requestId !== undefined && outcome !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
-    if (outcome === undefined) return raced?.from === "assistant" ? raced.answer : ASK_USER_CANCEL;
+    if (topic.answer !== undefined) return topic.answer;
+    // An answer the registry refuses (settled elsewhere first) comes back `closed`: the question counts as declined.
+    const outcome = requestId !== undefined && desktopOutcome !== undefined ? requestBridge.settleFromOutcome(requestId, desktopOutcome) : desktopOutcome;
+    topic.close(outcome === undefined ? (assistantRefused ? "cancelled" : "assistant") : desktopAskAnswered(outcome, request) ? "desktop" : "cancelled");
+    if (outcome === undefined) return raced?.from === "assistant" && !assistantRefused ? raced.answer : ASK_USER_CANCEL;
     if (outcome.kind === "error") {
       options.logError(
         `acp: ${KERYX_ACP_EXTENSION_METHODS.askUser} refused by the client (${outcome.error.code}: ${outcome.error.message}); ` +
@@ -1557,20 +1926,22 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * delivered the text before the withdrawal reached it: its late answer is reported in this session's thread and on
    * stderr, never dropped (owner decision 2026-12-16, review r1 F-034).
    */
-  const sendToProjectFor = (sessionId: string): SendToProjectFn => async (request, signal) => {
+  const sendToProjectFor = (sessionId: string): SendToProjectFn => async (request, signal, errandId) => {
     const turn = activeTurns.get(sessionId);
     let requestId: string | undefined;
+    const sentAt = new Date();
     // Only what the note needs: the listener lives as long as the withdrawn entry, and must not hold the sent text.
-    const { project, newSession } = request;
+    const { project, newSession, workOrigin } = request;
     // What a request raised in the turn this text starts carries as its task: only those are handed to this chat.
     const sentTask = sessionTaskField(request.text).sessionTask;
     // A client that returns the project session's reply: keryx waits on it from the moment the request has an id, so
     // a reply cannot overtake the answer. Forgotten again when the send came to nothing.
-    const repliesFollow = clientReturnsProjectReplies(registry.get(sessionId)?.clientCapabilities);
+    const repliesFollow = clientReturnsProjectReplies(projectCapabilities(sessionId));
     const settleWait = (outcome: AcpClientRequestOutcome): void => {
       if (requestId === undefined) return;
       const answer = outcome.kind === "result" && typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : undefined;
-      if (outcome.kind === "error" || (outcome.kind === "result" && answer?.["opened"] !== true)) {
+      // `sent: false`: a stop's text that the session did not take (review r1 m1): nothing to wait on or to drive.
+      if (outcome.kind === "error" || (outcome.kind === "result" && (answer?.["opened"] !== true || answer?.["sent"] === false))) {
         if (repliesFollow) projectReplies.forget(requestId);
         return;
       }
@@ -1579,11 +1950,29 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // a queued text is sent belongs to the turn it waits behind: its task tells them apart (`DrivenSessions.ownerOf`).
       const projectSessionId = answer?.["sessionId"];
       if (outcome.kind !== "result" || typeof projectSessionId !== "string") return;
-      const wait = { sessionId, project };
+      const wait = { sessionId, project, origin: workOrigin };
+      const awaited = repliesFollow && projectReplies.awaits(requestId);
+      // Before anything the session raises is handed over: its errand is read from this link.
+      const errand = errandLinks?.sent({ errandId, turnErrand: turn?.errandId, chatSession: sessionId, projectSessionId, project, at: sentAt, ...(awaited ? { requestId, task: sentTask, origin: workOrigin } : {}) });
+      spend.driven(sentAt, projectSessionId, project, errand);
+      if (errand !== undefined && turn !== undefined) countTurnFor(turn, errand);
       // The session gets a Telegram topic of its own, which gets a copy of everything about it.
       const title = typeof answer?.["title"] === "string" ? answer["title"] : undefined;
       chatBridge?.drivenSession({ sessionId: projectSessionId, project, ...(title === undefined ? {} : { title }) });
-      if (repliesFollow && projectReplies.awaits(requestId)) {
+      if (awaited) {
+        const holder = sessionHolder(project, projectSessionId, options.dataDir);
+        // Turns answered while Desktop took this text: another send's.
+        const notTurns = replyRecovery.answeredSince(projectSessionId, sentAt.getTime());
+        const kept: AwaitedReply = {
+          requestId, chatSession: sessionId, projectSessionId, project, at: sentAt.toISOString(),
+          ...(sentTask === undefined ? {} : { task: sentTask, clipped: sessionTaskClipped(request.text) }),
+          ...(notTurns.length === 0 ? {} : { notTurns }),
+          ...(workOrigin === undefined ? {} : { origin: workOrigin }),
+          ...(errand === undefined ? {} : { errand }),
+          ...(holder === undefined ? {} : { holder }),
+        };
+        awaitedReplies.set(requestId, kept);
+        onAwaited("kept", () => keepAwaitedReply(brokerDir, kept, damagedAwaited));
         drivenSessions.drive(projectSessionId, requestId, wait, sentTask);
         watchDriven();
       } else {
@@ -1599,20 +1988,21 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const withdraw = (): void => {
       if (requestId !== undefined) clientRequests.withdraw(requestId, "the send to the project was withdrawn", reportLate);
     };
-    // The chat's permission mode travels with the send: Keryx Desktop starts a new session in it (owner decision 2026-12-18).
+    // The chat's permission mode travels with the send: Keryx Desktop starts a new session in it (owner decision 2026-12-18),
+    // for work the owner asked for in Telegram never past Trust.
     // The new session's model is already in the request (`newSessionModelFor`).
-    const params = { sessionId, ...request, mode: modeOf(sessionId) };
+    const params = { sessionId, ...request, mode: workOrigin === "assistant" ? modeForOrigin(workOrigin, modeOf(sessionId)) : modeOf(sessionId) };
     const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, params, (id) => {
       requestId = id;
       turn?.permissionRequestIds.add(id);
-      if (repliesFollow) projectReplies.expect(id, { sessionId, project });
+      if (repliesFollow) projectReplies.expect(id, { sessionId, project, origin: workOrigin });
     });
     if (signal.aborted) withdraw();
     else signal.addEventListener("abort", withdraw, { once: true });
     try {
       const outcome = await pending;
       settleWait(outcome);
-      return outcome;
+      return unknownAsClosed(outcome);
     } finally {
       signal.removeEventListener("abort", withdraw);
       if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
@@ -1650,12 +2040,64 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (signal.aborted) withdraw();
     else signal.addEventListener("abort", withdraw, { once: true });
     try {
-      return await pending;
+      return unknownAsClosed(await pending);
     } finally {
       signal.removeEventListener("abort", withdraw);
       if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
     }
   };
+
+  /**
+   * `project_session_ask` and `project_session_stop` without a text for one assistant session: the same agent → client
+   * request as a send (`_keryx/assistant/send_to_project`), marked `ask` or `stop`, with no text. Keryx Desktop answers
+   * it from the project's open view (`assistant-session-control.ts`); nothing is watched and no reply follows. An aborted
+   * `signal` withdraws it; a late answer is logged and noted in the chat.
+   */
+  const sessionControlFor = (sessionId: string, what: "ask" | "stop", params: Record<string, unknown>, signal: AbortSignal): Promise<AcpClientRequestOutcome> => {
+    const turn = activeTurns.get(sessionId);
+    let requestId: string | undefined;
+    const reportLate: LateAnswerListener = (late) => {
+      // No answer to a question that touched nothing: there is nothing to add to what the tool said.
+      if (what === "ask" && late.kind === "error") return;
+      const answer = late.kind === "result" && typeof late.result === "object" && late.result !== null ? (late.result as Record<string, unknown>) : {};
+      const name = basename(String(params["project"])) || String(params["project"]);
+      const stopped = what === "stop" && (answer["stop"] as Record<string, unknown> | undefined)?.["stopped"] === true;
+      const note =
+        what === "ask"
+          ? `[warning] The question to ${name} was answered after keryx stopped waiting; ask again if you still need it.`
+          : stopped
+            ? `[warning] The stop for ${name} took effect after keryx stopped waiting: its running turn was stopped.`
+            : `[warning] The stop for ${name} got a late answer; its turn may still be running.`;
+      options.logError(`acp: session ${sessionId}: ${note}`);
+      sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
+    };
+    const withdraw = (): void => {
+      if (requestId !== undefined) clientRequests.withdraw(requestId, `the ${what} was withdrawn`, reportLate);
+    };
+    const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, { sessionId, text: "", newSession: false, ...params, [what]: true }, (id) => {
+      requestId = id;
+      turn?.permissionRequestIds.add(id);
+    });
+    if (signal.aborted) withdraw();
+    else signal.addEventListener("abort", withdraw, { once: true });
+    return pending.then(unknownAsClosed).finally(() => {
+      signal.removeEventListener("abort", withdraw);
+      if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
+    });
+  };
+  const askProjectFor = (sessionId: string): AskProjectFn => (request, signal) =>
+    sessionControlFor(sessionId, "ask", { project: request.project, question: request.question }, signal);
+  /**
+   * A stop with `thenSend` is a send too (Send now): it goes as one, so the text's turn is watched and its reply
+   * follows like any other send's; a plain stop carries no text.
+   */
+  const stopProjectFor = (sessionId: string): StopProjectFn => (request, signal) =>
+    request.thenSend !== undefined
+      ? sendToProjectFor(sessionId)(
+          { project: request.project, text: request.thenSend, newSession: false, workOrigin: request.workOrigin, stop: true, projectSessionId: request.projectSessionId },
+          signal,
+        )
+      : sessionControlFor(sessionId, "stop", { project: request.project, projectSessionId: request.projectSessionId }, signal);
 
   /**
    * Keryx Desktop's local projects, as the assistant chat's client last stated them (`_keryx/assistant/desktop_projects`):
@@ -1731,7 +2173,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return mentionNote({
       resolutions,
       liveSessions: (entry) => live.filter((row) => resolvePath(row.project) === resolvePath(entry.path)).map((row) => ({ sessionId: row.sessionId, source: row.source })),
-      canSend: clientSendsToProject(state.clientCapabilities),
+      canSend: clientSendsToProject(projectCapabilities(sessionId)),
+      opensUnasked: ownerAskedTurn(sessionId) && modeOf(sessionId) !== "ask",
     });
   }
 
@@ -1746,6 +2189,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       desktop: () => desktopProjects,
       ...options.assistantSessionFeed,
     });
+  };
+
+  /** Where the owner's preferences are kept (ADR-0006 S2): the assistant chat with the flag on only. */
+  const preferencesEnv = options.assistant?.env ?? process.env;
+  const ownerPreferences: PreferenceDeps | undefined = profile === "assistant" && preferencesEnabled(preferencesEnv)
+    ? { env: preferencesEnv, ...(options.assistant?.dir === undefined ? {} : { dir: options.assistant.dir }) }
+    : undefined;
+
+  /** `instruction` with the owner's confirmed preferences after it, read for each turn; unchanged when there are none. */
+  const withPreferences = (instruction: string): string => {
+    const block = ownerPreferences === undefined ? undefined : preferencesBlock(ownerPreferences);
+    return block === undefined ? instruction : `${instruction}\n\n${block}`;
   };
 
   /** The rebuild in flight for the `@` popup; opening it again joins that one. */
@@ -1811,25 +2266,46 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   /** The assistant tools' sources for one session; the send only for a client that advertised it. */
   const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
+    ...(ownerPreferences === undefined ? {} : { preferences: ownerPreferences }),
+    ...chatErrandsFor(sessionId),
     listProjects: (onWarn) => withStoredBook(lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, onWarn)),
     refreshProjects: async (onWarn) => withStoredBook(await listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh)),
-    ...(addressBookEnabled() ? { addressBook: true } : {}),
+    ...(addressBookEnabled() ? { addressBook: true, opensUnasked: () => ownerAskedTurn(sessionId) && modeOf(sessionId) !== "ask" } : {}),
     listSessions: liveSessionFeed,
-    // The wait comes from the answer bound the client stated at `initialize` (review r1 F-034).
-    ...(clientSendsToProject(state.clientCapabilities)
+    // A turn a done card's Continue started sends to that card's session only.
+    continueTarget: () => continueTargetOf(activeTurns.get(sessionId)?.task),
+    continueSent: (target, refusal) => {
+      const turn = activeTurns.get(sessionId);
+      if (turn !== undefined) turn.continueReported = true;
+      doneCards?.continueSent(sessionId, target.cardId, refusal);
+    },
+    // Files of the broker and this chat's own record: they need no app, so they stay while Desktop is away.
+    ...(servesAssistantService() || clientSendsToProject(state.clientCapabilities)
       ? {
-          sendToProject: sendToProjectFor(sessionId),
           newSessionModel: () => newSessionModelFor(sessionId),
-          sendTimeoutMs: sendToProjectWaitMs(state.clientCapabilities),
           projectRequests: projectRequestsFor(sessionId),
-          // The switch rides the send method, so only a client that says it understands it gets it (an older one would
-          // take it for an empty send).
-          ...(clientSetsSessionModel(state.clientCapabilities) ? { setSessionModel: setSessionModelFor(sessionId) } : { setSessionModelTooOld: true }),
           drivenSessionsOf: (project: string) => drivenSessions.sessionsSentTo(sessionId, project),
-          ...(clientReturnsProjectReplies(state.clientCapabilities) ? { repliesFollow: true } : {}),
         }
       : {}),
+    projectClient: () => projectClientFor(sessionId),
   });
+
+  /** What the client that opens project sessions can do for this session now ({@link projectCapabilities}). */
+  const projectClientFor = (sessionId: string): ProjectClient => {
+    const capabilities = projectCapabilities(sessionId);
+    if (!clientSendsToProject(capabilities)) return servesAssistantService() ? { noDesktop: true } : {};
+    return {
+      sendToProject: sendToProjectFor(sessionId),
+      ...(clientTargetsSession(capabilities) ? { sendTargetsSession: true } : {}),
+      // The wait comes from the answer bound the client stated at `initialize` (review r1 F-034).
+      sendTimeoutMs: sendToProjectWaitMs(capabilities),
+      // The switch rides the send method, so only a client that says it understands it gets it (an older one would
+      // take it for an empty send).
+      ...(clientSetsSessionModel(capabilities) ? { setSessionModel: setSessionModelFor(sessionId) } : { setSessionModelTooOld: true }),
+      ...(clientControlsSessions(capabilities) ? { askProject: askProjectFor(sessionId), stopProject: stopProjectFor(sessionId) } : {}),
+      ...(clientReturnsProjectReplies(capabilities) ? { repliesFollow: true } : {}),
+    };
+  };
 
   /**
    * The model a new project session the call names none for starts on (owner decision 2026-12-18): the project's saved
@@ -1862,7 +2338,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const asOperator = checkAnswer(requestId, input, "operator-via-chat", deps);
       if (!asOperator.ok) return asOperator;
       const asAssistant = owner === "chat" ? checkAnswer(requestId, input, "assistant", deps) : undefined;
-      if (asAssistant?.ok === true) return { ok: true, by: "assistant" };
+      if (asAssistant?.ok === true) return { ok: true, by: "assistant", ...(read.request.ownerAsked === true && ownerAskedTurn(sessionId) ? { ownerAsked: true as const } : {}) };
       // The operator's card shows the request whole and the answer resolved; a request cut before it reached keryx is
       // not confirmed here except as a deny (the Telegram card refuses Allow on it too).
       const card = operatorRelayCard(read.request, asOperator);
@@ -2142,6 +2618,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // The chat no longer runs here: the project sessions it drove are not watched for it, and the requests handed to it
     // can no longer be answered by it (review m3).
     drivenSessions.dropAssistantSession(sessionId);
+    leaveReplies(sessionId);
     lastUsed.delete(sessionId);
     for (const [dir, owner] of planDirSessions) {
       if (owner === sessionId) planDirSessions.delete(dir);
@@ -2210,7 +2687,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   /** Switch a session's mode (`session/set_mode` or `/mode`) and tell the client. */
   function setSessionMode(sessionId: string, mode: PermissionMode): void {
-    sessionModes.set(sessionId, mode);
+    chooseMode(sessionId, mode);
     sendUpdate(sessionId, { sessionUpdate: "current_mode_update", currentModeId: mode });
   }
 
@@ -2318,6 +2795,33 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     );
   }
 
+  /** Tells the topic that a request or a question waits in Desktop and why it has no buttons there; never what it holds. */
+  function sayWaits(what: "permission request" | "question", sessionId: string, generation: string, why: string): void {
+    void telegramBindings.send(sessionId, generation, `A ${what} waits in Keryx Desktop. ${why}`).catch(() => false);
+  }
+
+  /**
+   * Buttons in the topic expire with the request, or before it (`outlives`): it waits in Desktop as long as it would without a
+   * topic. `unboundedMs` is that wait in a turn the app watches: the Desktop cap for a permission, no limit for a question.
+   */
+  function topicButtonsLife(turn: AcpActiveTurn | undefined, unboundedMs: number): { timeoutMs: number; outlives: boolean } {
+    const limit = turn?.permissionWait?.ms ?? unboundedMs;
+    const timeoutMs = Math.min(MAX_APPROVAL_TIMEOUT_MS, Math.max(MIN_APPROVAL_TIMEOUT_MS, limit));
+    return { timeoutMs, outlives: limit > timeoutMs };
+  }
+
+  /** The question the session's topic gets for a request, or undefined once the topic was told that it waits in Desktop. */
+  function topicCardFor(sessionId: string, generation: string, context: ApprovalLegContext | undefined, ask: Parameters<AcpPermissionAsker>[0]): TopicCard | undefined {
+    const shown: TopicApproval = context === undefined
+      ? { kind: "desktop", why: "It cannot be shown here." }
+      : topicApproval({ context, options: ask.options, child: ask.child });
+    const why = shown.kind === "desktop" ? shown.why
+      : telegramBindings.canAskApproval(sessionId, generation) ? undefined
+      : "Update the Keryx background service to answer requests here.";
+    if (why !== undefined) sayWaits("permission request", sessionId, generation, why);
+    return why === undefined && shown.kind === "card" ? shown : undefined;
+  }
+
   const desktopPermissionTimeoutMs = resolveAcpPermissionTimeoutMs(options.permissionTimeoutMs);
   /** The permission wait of a watched turn: the Desktop cap, with the operator told why the call was denied. */
   const desktopPermissionWait = (sessionId: string): NonNullable<AcpActiveTurn["permissionWait"]> => ({
@@ -2329,9 +2833,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     },
   });
 
-  /** Shapes, sends and interprets one `session/request_permission`. `undefined` = could not be asked. */
-  /** `cardRaised` hears the client request id of every card this asker raises (the shell audit links it, ADR-0003). */
-  const askPermissionFor = (sessionId: string, turn: AcpActiveTurn, cardRaised?: (tool: string, input: string, requestId: string) => void): AcpPermissionAsker => {
+  /**
+   * Shapes, sends and interprets one `session/request_permission`. `undefined` = could not be asked.
+   * `cardRaised` hears the client request id of every card this asker raises (the shell audit links it, ADR-0003).
+   * `live`: whether an answer can still be used; by default, while `turn` holds the session's slot.
+   */
+  const askPermissionFor = (
+    sessionId: string,
+    turn: AcpActiveTurn,
+    cardRaised?: (tool: string, input: string, requestId: string) => void,
+    live: () => boolean = () => activeTurns.get(sessionId) === turn,
+  ): AcpPermissionAsker => {
     /** `own.requestId` is this ask's own client request id, once minted: the permission wait closes that one only. */
     const askClient = async (ask: Parameters<AcpPermissionAsker>[0], hub: ReturnType<AcpHubShares["present"]>, own: { requestId?: string } = {}): Promise<AcpRequestPermissionResponse | undefined> => {
       // Flow 306 (W6, T15): wiring a real `HookRuntime` into `AgentDeps.hooks`
@@ -2362,61 +2874,77 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         options: [...ask.options],
       };
       let requestId: string | undefined;
-      const currentGeneration = telegramBindings.currentGeneration(sessionId);
-      const generation = ask.telegramPrompt === undefined ? undefined : currentGeneration;
-      if (generation === undefined && currentGeneration !== undefined) void telegramBindings.send(sessionId, currentGeneration, "Waiting for the Desktop operator to review a permission request.").catch(() => false);
-      const telegramPrompt = generation === undefined ? undefined : ask.telegramPrompt;
       /** Registry on: where the answer that came through the assistant's broker was given. */
       let viaBroker: RegistryAnswerActor | undefined;
-      const assistantLeg = assistant === undefined || ask.approval === undefined ? undefined : assistant.approvalLeg({
+      const approval: ApprovalLegContext | undefined = ask.approval === undefined ? undefined : {
         sessionId,
         project: registry.get(sessionId)?.resolvedRoot ?? "",
-        sessionName: registry.get(sessionId)?.handle.summary.title,
+        sessionName: cardSessionName(sessionId),
         sessionTask: turn.task,
         tool: ask.approval.tool,
+        ...(ask.approval.kind === undefined ? {} : { kind: ask.approval.kind }),
         input: ask.approval.input,
         ...(ask.approval.meta === undefined ? {} : { meta: ask.approval.meta }),
         reason: ask.toolCall.title ?? ask.approval.tool,
         stateRef: stateRefOf(sessionId, turn),
+        // Work from outside asks its owner: the assistant that may have passed it on does not answer for them.
+        // So does what the owner is asked in every mode.
+        ...(alwaysAsks(turn.origin?.() ?? "session") || ask.approval.meta?.ownerRisk !== undefined ? { operatorOnly: true } : {}),
+        // A call made after outside text was read is not covered by the owner's message.
+        ...(profile !== "assistant" && turn.origin?.() === "assistant" && ask.approval.meta?.untrustedOrigin !== true ? { ownerAsked: true } : {}),
         ...registryLink(() => requestId, (actor) => { viaBroker = actor; }),
-      });
-      if (telegramPrompt !== undefined || hub?.answerable === true || assistantLeg !== undefined) {
+      };
+      const assistantLeg = assistant === undefined || approval === undefined || turn.topicOnly === true ? undefined : assistant.approvalLeg(approval);
+      const generation = telegramBindings.currentGeneration(sessionId);
+      const topicCard = generation === undefined ? undefined : topicCardFor(sessionId, generation, approval, ask);
+      if (topicCard !== undefined || hub?.answerable === true || assistantLeg !== undefined) {
         try {
           return await raceProjectedApproval({
             desktop: async () => {
               const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, params, (id) => { requestId = id; own.requestId = id; turn.permissionRequestIds.add(id); openPermissionRecord(sessionId, id, params); });
               // The record is written once the race has claimed (or refused) this outcome: `desktopSettled` below.
               // Shared with the Hub only: a client that cannot be asked latches as it does for an unshared ask.
-              if (outcome.kind === "error" && telegramPrompt === undefined) {
+              if (outcome.kind === "error" && topicCard === undefined) {
                 clientAnswersPermissions = false;
                 options.logError(`acp: ${ACP_CLIENT_METHODS.sessionRequestPermission} refused by the client (${outcome.error.code}: ${outcome.error.message}); the call is denied`);
               }
               return outcome;
             },
             cancelDesktop: (settledBy, kind, optionId) => {
-              if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the decision was settled elsewhere", registrySettledAs(settledBy, kind, turn.controller.signal.aborted, viaBroker, optionId));
+              if (requestId !== undefined) closeRequest(requestId, "the decision was settled elsewhere", registrySettledAs(settledBy, kind, turn.controller.signal.aborted, viaBroker, optionId));
+            },
+            // Before the claim (review r2): an answer the record refuses (another process settled it first, its journal
+            // could not be read) does not become the decision, so the tool never runs on it. A remote answer
+            // withdraws the Desktop request first, as `cancelDesktop` would have.
+            admit: (source, response) => {
+              if (requestId === undefined) return true;
+              const picked = response.outcome.outcome === "selected" ? response.outcome.optionId : undefined;
+              if (source === "desktop") return picked === undefined || requestBridge.answer(requestId, { by: "owner", where: "desktop", optionId: picked }).kind === "recorded";
+              const settled = registrySettledAs(source, "answered", turn.controller.signal.aborted, viaBroker, picked);
+              return requestBridge.answer(requestId, { by: settled.by, where: settled.where, ...(picked === undefined ? {} : { optionId: picked }) }, "the decision was settled elsewhere").kind === "recorded";
             },
             // After the claim (slice 5): a Desktop answer the decision could not use is not recorded as the answer.
             desktopSettled: (outcome, used) => {
-              if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome, used ? undefined : RACED_ANSWER_UNUSED);
+              if (requestId !== undefined) requestBridge.settleFromOutcome(requestId, outcome, used ? undefined : RACED_ANSWER_UNUSED);
             },
-            ...(generation !== undefined && telegramPrompt !== undefined
-              ? { project: (signal, claim) => telegramBindings.projectApproval(sessionId, generation, telegramPrompt, 300_000, signal, claim), timeoutMs: 300_000 }
-              : {}),
-            // A Telegram prompt exists for the routine root listing only (`routineRootListing`, agent-io.ts), and
-            // the Hub may answer a patch or a shell command only (`exactSummary`, hub-share.ts). The assistant leg
-            // (flow 540) joins every ask of an opted-in session, so one ask can reach the session topic and the
-            // assistant topic at once; the race holds for any mix of legs, and only the first valid claim settles.
+            ...(generation === undefined || topicCard === undefined ? {} : {
+              project: (signal, claim) => {
+                const undelivered = (): void => sayWaits("permission request", sessionId, generation, "It could not be shown here.");
+                if (!telegramBindings.projectApproval(sessionId, generation, topicCard, { ...topicButtonsLife(turn, desktopPermissionTimeoutMs), signal, claim, undelivered })) undelivered();
+              },
+            }),
+            // One ask can reach the session's topic, the assistant's topic and the Hub at once: the race holds for any
+            // mix of legs, and only the first valid claim settles.
             ...(hub?.answerable === true ? { projectHub: hub.project } : {}),
             ...(assistantLeg === undefined ? {} : { assistant: assistantLeg }),
-            current: (source) => !turn.cancelled && activeTurns.get(sessionId) === turn && registry.canPersist(sessionId) &&
+            current: (source) => !turn.cancelled && live() && registry.canPersist(sessionId) &&
               (source !== "telegram" || (generation !== undefined && telegramBindings.isCurrent(sessionId, generation))),
             turnSignal: turn.controller.signal,
             choices: ask.options,
           });
         } finally { if (requestId !== undefined) turn.permissionRequestIds.delete(requestId); }
       }
-      const outcome = await clientRequests.request(
+      const answered = await clientRequests.request(
         ACP_CLIENT_METHODS.sessionRequestPermission,
         params,
         (id) => {
@@ -2426,7 +2954,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           openPermissionRecord(sessionId, id, params);
         },
       );
-      if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
+      // An allow the registry refuses (another process recorded the request first, or its journal could not be read)
+      // comes back `closed`: the call is denied, never run on an answer the record does not hold.
+      const outcome = requestId !== undefined ? requestBridge.settleFromOutcome(requestId, answered) : answered;
       if (requestId !== undefined) {
         // Settled one way or another (answered, errored, closed, or — F-14 —
         // cancelled out from under it by `handleSessionCancel`): it is no
@@ -2465,7 +2995,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     };
     // While the session is shared, every pending ask is visible to the Hub; it may answer only an eligible one.
     return async (ask): Promise<AcpRequestPermissionResponse | AcpPermissionUnanswered | undefined> => {
-      const hub = turn.cancelled || !clientAnswersPermissions || ask.approval === undefined
+      const hub = turn.cancelled || !clientAnswersPermissions || ask.approval === undefined || turn.topicOnly === true
         ? undefined
         : hubShares.present(sessionId, turn, { ...ask.approval, options: ask.options });
       let own: { requestId?: string } = {};
@@ -2483,7 +3013,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             return askClient(ask, hub, waitOwn);
           },
           closeOwn: (id) => {
-            closeClientRequest(sessionId, id, "the permission wait timed out", deadlineSettled("the permission wait timed out"));
+            closeRequest(id, "the permission wait timed out", deadlineSettled("the permission wait timed out"));
           },
           timedOut: () => {
             unanswered = new AcpPermissionUnanswered(permissionWaitText(wait.ms));
@@ -2493,6 +3023,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         return unanswered ?? answer;
       } finally {
         hub?.close();
+        if (own.requestId !== undefined && ask.cardAnswered !== undefined) {
+          // The registry record names the card and where it was answered.
+          const record = requestBridge.states(sessionId, [own.requestId])[0]?.request;
+          const where = record?.settled?.where;
+          ask.cardAnswered({ requestId: record?.id ?? own.requestId, ...(where === undefined ? {} : { where }) });
+        }
         if (cardRaised !== undefined && own.requestId !== undefined && ask.approval !== undefined) cardRaised(ask.approval.tool, ask.approval.input, own.requestId);
       }
     };
@@ -3218,6 +3754,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     initialized = true;
     clientCapabilities = capabilities;
+    // The service states its app here too, so a restarted chat process knows it before it loads the session.
+    attachedProjectClient = capabilities;
     if ((capabilities?._meta?.keryx as { assistantIncoming?: unknown } | undefined)?.assistantIncoming === true) {
       chatBridge?.listen((message, attempt) => {
         let requestId: string | undefined;
@@ -3259,7 +3797,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (!Array.isArray(ids) || ids.length > REQUEST_QUERY_MAX_IDS || ids.some((id) => typeof id !== "string" || id.length === 0 || id.length > 200)) {
       refuse(invalidParams(`${method}: requestIds must be at most ${REQUEST_QUERY_MAX_IDS} non-empty strings`));
     }
-    return { requests: requestBridge?.states(sessionId, ids as string[]) ?? [] };
+    return { requests: [...requestBridge.states(sessionId, ids as string[]), ...(doneCards?.states(sessionId, ids as string[]) ?? []), ...(limitCards?.states(sessionId, ids as string[]) ?? [])] };
   }
 
   /** `_keryx/info` (any profile): what a client checks before it relies on a keryx extension. */
@@ -3288,7 +3826,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       refuse(invalidParams(`${method}: unknown mode "${modeId}"; choose one of: ask, trust, auto`, { modeId }));
     }
     // Applied now — the next gated call reads it — and announced once the reply is out.
-    sessionModes.set(sessionId, modeId);
+    chooseMode(sessionId, modeId);
     touch(sessionId);
     onReplied(requestId, () => {
       sendUpdate(sessionId, { sessionUpdate: "current_mode_update", currentModeId: modeId });
@@ -3410,19 +3948,26 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       return { providerId: binding.providerId, modelId: binding.modelId, ...(choice.baseUrl !== undefined ? { baseUrl: choice.baseUrl } : {}) };
     };
     const hooks = shellHooksBySession.get(sessionId)?.runtime;
+    const projectRoot = registry.get(sessionId)?.resolvedRoot ?? "";
     return {
       // keryx-external-child-channel §5.1: `runtime.managed: true` goes to the session's channel, which refuses it
       // by name for a client without `managedChildren` (§7.1). No terminal capability is needed.
       startManagedChild: async (request) => {
         const state = registry.get(sessionId);
         if (state === undefined) return { status: "Error", isError: true, output: `Unknown ACP session: ${sessionId}` };
-        const started = await childChannelFor(sessionId, state).start(request);
+        const started = await childChannelFor(sessionId, state).start({ ...request, workOrigin: request.workOrigin ?? "unknown" });
         return started.ok
           ? { status: "Completed", isError: false, output: started.output }
-          : { status: "Denied", isError: true, output: started.errors === undefined ? started.message : `${started.message}\n${started.errors.join("\n")}` };
+          : { status: "Denied", isError: true, output: refusalText(started) };
       },
       // D-11, before the approval: in `ask` the start is refused without asking the operator to approve it first.
-      managedStartRefusal: () => managedStartModeRefusal(modeOf(sessionId))?.message,
+      // A turn that must ask before every action is also refused an agent that cannot ask.
+      managedStartRefusal: ({ runtime, workOrigin }) => {
+        const state = registry.get(sessionId);
+        return state === undefined ? undefined : childChannelFor(sessionId, state).startRefusal(runtime, workOrigin ?? "unknown")?.message;
+      },
+      managedBriefRefusal: briefRefusal,
+      externalStartRefusal: externalRunOriginRefusal,
       getParentModel: parent,
       getSessionReview: () => sessionReviewOf(sessionId),
       providerFactory: (providerId, modelId, baseUrl) => {
@@ -3449,6 +3994,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       onFleetEvent: (event) => {
         if (!stopping) writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.subagent, { sessionId, event }));
       },
+      onChildCall: (call) => spend.subagent(spendSession(sessionId, projectRoot), call),
       // Only the roster the session keeps owns the turn's budget; the throwaway `/status` builds none.
       onLedgerReady: (controls) => {
         if (ownsBudget) subagentBudgetResets.set(sessionId, controls.resetBudget);
@@ -3483,7 +4029,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
                 writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.delegateTerminal, { sessionId, ...launch }));
               }
             },
-            permissionMode: () => modeOf(sessionId),
+            permissionMode: (ctx) => (beganOutside(ctx?.workOrigin?.current() ?? "unknown") ? "ask" : modeOf(sessionId)),
           }
         : {}),
       // Read through the registry, not captured: `persistHistory` replaces the handle.
@@ -3512,7 +4058,20 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (clientManagesChildren(state.clientCapabilities)) {
       tools.push(...childChannelTools(() => childChannelFor(sessionId, state), () => loadExternalAgentsConfig(options.shellConfigDir).defaultTimeoutMs));
     }
-    return tools;
+    // AV-4.4, last, so nothing added above escapes it: what the assistant chat's tools read back is somebody else's text
+    // unless `assistant-outside-text.ts` says not.
+    if (assistantWorkspace === undefined) return tools;
+    const limit: ToolLimit = {
+      deps: limitDeps,
+      allowed: () => activeTurns.get(sessionId)?.overLimit === true,
+      ...(errandLimit === undefined ? {} : { errand: (tool: string, input: Record<string, unknown>) => errandLimit.call(workCallOf(sessionId, tool, input)) }),
+      // The done card whose Continue asked for the send says it was not continued.
+      sendRefused: () => {
+        const target = continueTargetOf(activeTurns.get(sessionId)?.task);
+        if (target !== undefined) doneCards?.continueSent(sessionId, target.cardId, { why: "not-taken" });
+      },
+    };
+    return tools.map((tool) => markOutsideText(withSpendLimit(tool, limit)));
   }
 
   /**
@@ -3830,10 +4389,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         cwd: state.resolvedRoot,
         sessionDir: () => registry.get(sessionId)?.handle.dir,
         permissionMode: () => modeOf(sessionId),
+        // As long as a question of the Telegram turn itself waits.
+        approvalWaitMs: (origin) => (beganInTelegram(origin) ? permissionWaitMsOf(options.assistant) : undefined),
         clientShowsChildren: () => clientManagesChildren(state.clientCapabilities),
         emitFleet: (event) => {
           if (!stopping) writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.subagent, { sessionId, event }));
         },
+        onTurnSpend: (turn) => spend.external(spendSession(sessionId, state.resolvedRoot), turn),
         // Lane 3C (§6.3): an escalated envelope entered the inbox. A running turn's drains deliver it; an idle
         // session gets a wake turn of origin `child-message`, below the cap of consecutive wakes.
         onInboxMessage: (pending) => {
@@ -3848,8 +4410,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // human is a `session/request_permission` naming the child, withdrawn when the child is stopped.
         permissions: createChildPermissionGate({
           sessionId,
-          ask: async (request, onSent) => {
+          ownerRisk: ownerRiskFor(sessionId),
+          keepsTime: (context) => beganOutside(context.origin ?? "session") || telegramBindings.currentGeneration(sessionId) !== undefined,
+          ask: async (request, onSent, asked) => {
             if (!clientAnswersPermissions || stopping) return undefined;
+            const outside = beganOutside(asked.context.origin ?? "session");
+            // An attached topic hears of a child of the app's own work as well, as it does of the session's other requests.
+            if (outside || telegramBindings.currentGeneration(sessionId) !== undefined) return askForRemoteChild(sessionId, request, asked.request, asked.context, asked.classification, !outside);
             const outcome = await requestChildPermission(sessionId, request, onSent);
             if (outcome.kind !== "result") return undefined;
             const result = outcome.result;
@@ -3935,6 +4502,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       openTerminal: (launch) => {
         if (!stopping) writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.delegateTerminal, { sessionId, ...launch }));
       },
+      onRunSpend: (run) => spend.external(spendSession(sessionId, state.resolvedRoot), run),
       onHookError: (message) => options.logError(`acp: ${message}`),
       gateEnv: options.externalGateEnv,
       makeRunExternal: options.makeRunExternal,
@@ -4103,14 +4671,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       refuse(invalidParams(`${method}: question must have 1–${MAX_SIDE_QUESTION_LENGTH} characters`));
     }
     const state = registry.get(sessionId);
-    if (!state || !registry.canPersist(sessionId) || !activeTurns.has(sessionId)) {
-      refuse(invalidRequest({ reason: "Side requires a running session held by this client", method, sessionId }));
+    // A held session answers whether a turn runs or not: the assistant's `project_session_ask` asks an idle session
+    // too (owner decision 2026-12-22). The answer never touches the session's history and never starts a turn.
+    if (!state || !registry.canPersist(sessionId)) {
+      refuse(invalidRequest({ reason: "Side requires a session held by this client", method, sessionId }));
     }
     const { provider, providerId, modelId } = sessionModel(sessionId, method).binding;
     const recentHistory = state.history.slice(-10);
+    const phase = activeTurns.has(sessionId) ? "main turn running" : "idle: no turn is running; the last turn ended";
     const answer = await withSessionWork(sessionId, () => sideQuestions.enqueue(sessionId, (signal) =>
       answerSideQuestion({ provider, providerId, modelId, recentHistory, signal, question, requestId: idSeq(),
-        snapshot: { phase: "main turn running" },
+        snapshot: { phase }, onModelCall: (call) => spend.call(spendSession(sessionId, state.resolvedRoot), call),
       })));
     return { answer };
   }
@@ -4148,6 +4719,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const serviceTurn = profile === "assistant" && origin === undefined && wake === undefined &&
       (clientCapabilities?._meta?.["keryx"] as { assistantService?: unknown } | undefined)?.assistantService === true &&
       (obj["_meta"] as { keryx?: { unwatched?: unknown } } | undefined)?.keryx?.unwatched === true;
+    // The service's queue checked the daily limit for this turn, or the owner allowed it over the limit. Any other client's
+    // word on that is ignored, and its turn is checked like one the queue never saw.
+    const limitMark = origin === undefined && wake === undefined && servesAssistantService()
+      ? turnLimitMark((obj["_meta"] as { keryx?: { limit?: unknown } } | undefined)?.keryx?.limit)
+      : undefined;
     const deadline = (obj["_meta"] as { keryx?: { reviewDeadline?: unknown } } | undefined)?.keryx?.reviewDeadline;
     if (deadline !== undefined && (!shellProfile || typeof deadline !== "number" || !Number.isSafeInteger(deadline)
       || deadline <= Date.now() || deadline - Date.now() > 2_147_483_647)) {
@@ -4238,8 +4814,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // turn slot while it runs, like a turn: `/model` builds a provider, and a
     // prompt slipping in beside it would race the switch. A terminal-results prompt's text is the
     // client's display text, never read: it is not a command either.
-    // A Hub message is literal input, as in the terminal: a remote line never runs a command.
-    const command = terminalResults === undefined && !resumePreparation && hubText === undefined && projectReply === undefined ? parseAcpSlashPrompt(promptField) : undefined;
+    // A Hub message is literal input, as in the terminal: a remote line never runs a command. Nor does a text the assistant
+    // chat sent: `/mode auto` from it would change what this session asks about, and an older Desktop sends it as typed.
+    const command = terminalResults === undefined && !resumePreparation && !fromAssistant && hubText === undefined && projectReply === undefined ? parseAcpSlashPrompt(promptField) : undefined;
     if (command !== undefined) {
       const slot: AcpActiveTurn = { controller: new AbortController(), cancelled: false, permissionRequestIds: new Set() };
       activeTurns.set(sessionId, slot);
@@ -4270,7 +4847,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       "Continue the existing issue Flow from its saved work. Inspect current artifacts before proposing any edits.",
       "Fresh approval is needed for any gated action. Never assume an earlier request was approved.",
       issuePreparationPrompt(bound),
-    ].join("\n"))] : promptField;
+    ].join("\n"))] : shellProfile ? splitForwarded(promptField) : promptField;
     const includeSource = bound && (launchId !== undefined || resumePreparation || !state.history.some(message => message.role === "user" && !message.injected));
     // A terminal-results turn's user line is keryx's own continuation sentence, untrusted from its start
     // (the existing untrusted-prompt floor below), with no operator text in it.
@@ -4298,7 +4875,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       providerId,
       modelId,
       tools,
-      systemInstruction: buildAgentSystemInstruction(undefined, {
+      systemInstruction: withPreferences(buildAgentSystemInstruction(undefined, {
         providerId,
         modelId,
         toolNames,
@@ -4306,12 +4883,24 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // Flow 523: the desktop's Run button and the result note that comes back from it — for a client
         // that returns Run results, and never on a Telegram turn, whose operator has no Run button.
         ...(shellProfile && telegram === undefined && clientTakesTerminalResults(state.clientCapabilities) ? { clientReturnsRunResults: true } : {}),
-      }),
+      })),
       controlNonce: controlNonceFor(sessionId),
       idSeq,
       // keryx-external-child-channel §6.1: the first inbox an ACP turn drains (turn start for origin
       // `child-message`, round boundary, after a plain-text answer).
-      ...(shellProfile ? { childInbox: { drain: () => sessionChildChannels.get(sessionId)?.drain() } } : {}),
+      ...(shellProfile
+        ? {
+            childInbox: {
+              drain: () => {
+                const children = sessionChildChannels.get(sessionId);
+                if (children === undefined) return undefined;
+                // Before the messages are taken: a turn started for the answer to a Telegram message asks as that message's did.
+                workOrigin.join(children.pendingOrigin());
+                return children.drain();
+              },
+            },
+          }
+        : {}),
       // keryx-external-child-channel §2.6 (lane 3B): while unreviewed child work is merged into the session's branch,
       // a publish command asks in every mode. The channel is built on demand: its record is read from the session.
       ...(shellProfile ? { publishFloor: () => childChannelFor(sessionId, state).publishFloor() } : {}),
@@ -4360,8 +4949,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // client starts by itself to hand back the results of commands the operator ran, and a project's reply.
       ...(wake !== undefined || terminalResults !== undefined || projectReply !== undefined ? { hubTurnOrigin: "automatic" as const } : {}),
       hubTurnId,
+      ...(errandLinks === undefined ? {} : { finishedErrands: new Set<string>() }),
+      ...(projectReply?.errand === undefined ? {} : { errandId: projectReply.errand.id }),
+      overLimit: limitMark === "allowed",
     };
     activeTurns.set(sessionId, turn);
+    if (turn.errandId !== undefined) countTurnFor(turn, turn.errandId);
     // A client's own prompt is not echoed (its app shows what it typed); an app attaching to the service mid-turn is
     // shown the line that began it with the rest of the turn.
     if (telegram === undefined && hubText === undefined && projectReply === undefined) {
@@ -4395,16 +4988,26 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     let finishIssueActivity: (() => void) | undefined;
     // The assistant chat only: a turn the operator started, from the app or from the Telegram topic, or a project's
     // reply, which is answered in the topic the send came from.
+    //
+    // What the owner asked for in the assistant's topic is answered there, in the assistant's words: a done card, which is in
+    // the session's own topic, does not stand in for that answer, and a request whose card the owner gets anyway needs no
+    // words beside it.
+    const askedByOwner = projectReply?.wait.origin === "assistant";
+    const cardTells = projectReply !== undefined && doneCards?.carried(projectReply) === true;
     const chatTurn = projectReply !== undefined
-      ? chatBridge?.followUpStarted(projectReply.reply?.projectSessionId ?? projectReply.request?.request.sessionId)
+      ? askedByOwner && cardTells
+        ? chatBridge?.followUpStarted(undefined, "status")
+        : chatBridge?.followUpStarted(
+            projectReply.reply?.projectSessionId ?? projectReply.request?.request.sessionId,
+            cardTells || (askedByOwner && projectReply.request?.mayAnswer.ok === false) || (projectReply.request?.request.ownerAsked === true ? "status" : false),
+          )
       : wake === undefined && terminalResults === undefined && !resumePreparation
         ? chatBridge?.turnStarted(renderAcpPrompt(promptField).text, sessionId)
         : undefined;
     // A turn nobody watches in the app (a project's reply or request, a Telegram line) never holds the chat for hours on
     // a permission or a question: past the wait it is denied (or declined) and the chat told. A turn typed in the app
     // waits for its operator, who is there, up to the Desktop permission cap (`desktopPermissionWait`).
-    const unwatchedBy = projectReply?.request !== undefined ? "A project session's request" : projectReply !== undefined ? "A project's reply" : telegram !== undefined ? "A turn started from Telegram" : serviceTurn ? "A turn the assistant service started" : undefined;
-    if (unwatchedBy !== undefined) {
+    const boundWait = (unwatchedBy: string): void => {
       const ms = permissionWaitMsOf(options.assistant);
       turn.permissionWait = {
         ms,
@@ -4416,7 +5019,38 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           chatTurn?.note(`⏱ ${note}`);
         },
       };
-    }
+    };
+    // A text the assistant passed on: the assistant's keryx says where it began, and one that does not say asks.
+    const promptMeta = (obj["_meta"] as { keryx?: { workOrigin?: unknown; incomingId?: unknown } } | undefined)?.keryx;
+    const passedOn: WorkOrigin | undefined = fromAssistant ? storedOrigin(promptMeta?.workOrigin) : undefined;
+    const unwatchedBy = projectReply?.request !== undefined ? "A project session's request" : projectReply !== undefined ? "A project's reply" : telegram !== undefined ? "A turn started from Telegram" : serviceTurn ? "A turn the assistant service started" : passedOn !== undefined && beganInTelegram(passedOn) ? "Work the assistant passed on from Telegram" : undefined;
+    if (unwatchedBy !== undefined) boundWait(unwatchedBy);
+    // Where this turn's work began. It belongs to the turn: a turn typed in the app keeps the session's mode whatever runs
+    // beside it, and a turn keryx starts for its children takes the origin of what they answer.
+    let began: WorkOrigin = telegram !== undefined ? "telegram" : hubText !== undefined ? "hub" : (passedOn ?? "session");
+    turn.origin = () => began;
+    /**
+     * The assistant chat only: where its turn began. A message an allowed user writes in its topic is the owner's own
+     * instruction (`assistant`); one that holds text they forwarded is held to asking, as text from outside.
+     */
+    const chatPromptOrigin = (): WorkOrigin => {
+      if (projectReply !== undefined) return projectReply.wait.origin;
+      if (wake !== undefined || terminalResults !== undefined || telegram !== undefined || hubText !== undefined) return "session";
+      const incomingId = typeof promptMeta?.incomingId === "string" ? promptMeta.incomingId : undefined;
+      const fromTopic = chatBridge?.startedByTopic(renderAcpPrompt(promptField).text, incomingId) ?? incomingId !== undefined;
+      const origin: WorkOrigin = serviceTurn ? storedOrigin(promptMeta?.workOrigin) : fromTopic ? "assistant" : "session";
+      return origin === "assistant" && splitForwarded(promptField).length > promptField.length ? "telegram" : origin;
+    };
+    if (profile === "assistant") began = joinOrigins(began, chatPromptOrigin());
+    const workOrigin: WorkOriginRef = {
+      current: () => began,
+      join: (origin) => {
+        // Only a turn nobody typed: a wake turn, or the one that takes the result of a Run.
+        if (wake === undefined && terminalResults === undefined) return;
+        began = joinOrigins(began, origin);
+        if (beganInTelegram(began) && turn.permissionWait === undefined) boundWait("A turn that goes on with work started from Telegram");
+      },
+    };
     // Hub-session-sync 5.2: the session's files are written during the turn, so a sync reader in this or another
     // process must not copy them until the turn has settled. Open from here to after the turn's last write in the
     // `finally` below, on every exit path; not at all once another instance holds the lease (the files are not ours).
@@ -4424,6 +5058,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     turnMark.open(registry.canPersist(sessionId) ? state.handle.dir : undefined);
     /** Whether the turn came back without an error: the chat mirror's status says failed otherwise. */
     let turnReturned = false;
+    /** What the chat said when a spend limit ended this turn. */
+    let limitStopText: string | undefined;
     try {
       // The operator continues a review that a Stop or a turn end left paused: it is in progress again, in review.json
       // and in the Reviews list. Best effort; a round this session does not own is left as it is.
@@ -4459,7 +5095,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       let progressSent = false;
       const mirror = (text: string, final = false): void => {
         if (outputGeneration === undefined) return;
-        const safe = redactSensitiveText(text).trim();
+        const safe = redactSensitiveLines(text).trim();
         if (safe.length === 0) return;
         void telegramBindings.enqueueMirror(sessionId, outputGeneration, safe).then((accepted) => {
           if (final && !accepted && !stopping && registry.get(sessionId)?.lease === state.lease && registry.canPersist(sessionId)) {
@@ -4493,7 +5129,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             sessionId,
             turnId: hubTurnId,
             cwd: () => deps.tools.find((tool) => tool.definition.name === "shell_exec")?.workingDirectory ?? state.resolvedRoot,
-            cardRecord: (requestId) => requestBridge?.states(sessionId, [requestId])[0]?.request,
+            cardRecord: (requestId) => requestBridge.states(sessionId, [requestId])[0]?.request,
           });
       const io = createAcpAgentIo(
         sessionId,
@@ -4502,15 +5138,24 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // The shell's own gate semantics (`resolveApprovalDecision`, read fresh
         // per call by `executeCall`) — the mode is the only thing ACP supplies.
         // Every ask also says why it is asked (`_meta.keryx.reasons`).
-        // A turn a remote surface started always asks: the mode is a grant the desktop operator gave their own prompts.
-        shellProfile ? { permissionMode: () => telegram === undefined && hubText === undefined ? modeOf(sessionId) : "ask", permissionReasons: true } : {},
+        // Work a remote surface started always asks: the mode is a grant the desktop operator gave their own prompts. What
+        // the owner asked the assistant for keeps the mode, up to Trust, and asks them about what risks something.
+        shellProfile ? { permissionMode: () => modeForOrigin(began, modeOf(sessionId)), permissionReasons: true, workOrigin: () => began } : {},
       );
       shellTap?.attach(io);
+      // A model call that failed half way is made again: what it had said is in no history, so no mirror repeats it.
+      // A stopped turn keeps what the operator saw.
+      io.onAttemptInterrupted = (discarded) => {
+        if (discarded === undefined || discarded === "" || turn.cancelled) return;
+        finalText = finalText.slice(0, Math.max(0, finalText.length - discarded.length));
+        chatTurn?.retract(discarded.length);
+        trackHubPreview(turn, hubShares.state(sessionId) !== "off", { boundary: true });
+      };
       if (shellProfile) {
         // `spawn_subagent` links its subagents to THIS call: the id the client was shown is minted by
         // the turn's IO, so the tool gets it through its context (`InteractiveToolContext.toolCallId`).
         deps.tools = deps.tools.map((tool) =>
-          tool.definition.name === "spawn_subagent" ? withHostToolCallId(tool, io.toolCallIdFor) : tool,
+          withWorkOrigin(tool.definition.name === "spawn_subagent" ? withHostToolCallId(tool, io.toolCallIdFor) : tool, workOrigin),
         );
         // A subagent under the chat's gate reports its own calls to the turn's audit tap (ADR-0003, P4 slice 2).
         if (shellTap !== undefined) {
@@ -4525,6 +5170,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         subagentBudgetResets.get(sessionId)?.();
         // `/plan on`: read fresh by every gated call, as the readline shell's own flag is.
         io.readOnly = () => sessionReadOnly.get(sessionId) === true;
+        const risk = ownerRiskFor(sessionId);
+        io.ownerRisk = (tool, input, folder) => (began === "assistant" ? risk({ tool, kind: toolKindFor(tool), input }, folder ?? state.resolvedRoot) : undefined);
         // The client's MCP servers: trust grants for the session, and the first-party ones
         // (the desktop side panel, D-13) exempt from the untrusted-content floor per tool.
         const clientMcpSet = sessionMcp.get(sessionId)?.mcp;
@@ -4573,6 +5220,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           });
         };
       }
+      spend.tap(io, { sessionId, projectRoot: state.resolvedRoot, turnId: hubTurnId });
+      const turnErrand = turn.errandId;
+      const limited = profile === "assistant" ? turnLimit(limitMark, limitDeps, turnErrand === undefined || errandLimit === undefined ? undefined : () => errandLimit.turn(turnErrand)) : undefined;
+      if (limited !== undefined) io.haltBeforeModelCall = (first) => (limitStopText = limited(first));
       // Flow 387 review r1 F-001 / r2 F-021: `persistHistory` without an archive writes the
       // CONTEXT as the archive, so this host keeps the originals itself (`state.archive`). It is
       // synced on every history change (the shells' `onHistoryChange` contract) and its cursor is
@@ -4632,7 +5283,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // ADR-0005 slice 2: the operator's @handles, resolved by keryx, as a note before their line. Their own words only:
       // a wake, a project's reply and a Hub line are not resolved.
       if (profile === "assistant" && addressBookEnabled() && wake === undefined && terminalResults === undefined && projectReply === undefined && hubText === undefined) {
-        const note = await projectMentionNote(sessionId, state, renderAcpPrompt(promptField).text);
+        const note = await projectMentionNote(sessionId, state, rendered.trustedText);
         if (note !== undefined && !turn.cancelled) appendInjectedNotes(sessionId, [note], ACP_AGENT_METHODS.sessionPrompt, "project mentions");
       }
       if (typeof deadline === "number" && Date.now() >= deadline) expire();
@@ -4688,6 +5339,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       registry.updateHandle(sessionId, updatedHandle);
       if (shellProfile) emitSessionSyncSignal({ type: "turn-completed", handle: updatedHandle, surface: "desktop", interactive: true });
       if (!turn.cancelled && finalText.trim()) mirror(finalText, true);
+      if (!turn.cancelled && result.providerError !== undefined) mirror(modelFailureNotice(result.providerError.message), true);
       if (bound?.launch.flow) settleIssueTurn(state.handle.dir);
       const pendingIssuePreparation = bound && (launchId !== undefined || resumePreparation)
         ? !issueQuestionsToRestore(state.handle.dir).length && await issuePreparationIncomplete(state.handle.dir, bound)
@@ -4716,6 +5368,21 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         } } } : storedAnswer),
       };
     } finally {
+      if (projectReply !== undefined) {
+        const errandFinished = projectReply.errand !== undefined && turn.finishedErrands?.has(projectReply.errand.id) === true;
+        // The errand's report tells Telegram of this end: the turn's own words stay in the chat.
+        if (errandFinished) chatTurn?.reported();
+        // Telegram has the session's done card only, which reads as if the chat went on from there.
+        else if (limitStopText !== undefined && cardTells && !askedByOwner) chatTurn?.note(followUpStoppedNote(limitStopText));
+        doneCards?.followUpEnded(projectReply, errandFinished);
+        // A turn cut short because this process ends told nobody: the next process starts it again.
+        if ((turnReturned && !turn.cancelled) || (!stopping && !inputEnded)) replyDone(projectReply.reply?.requestId);
+        // The chat left the request open: the owner's card comes now, and says what the turn's words would.
+        if (requestToOwner(projectReply)) chatTurn?.reported();
+      }
+      // A Continue whose turn ends with no send (held back by a waiting card, declined, never tried) is not "Continued".
+      const unsent = turn.continueReported === true ? undefined : continueTargetOf(turn.task);
+      if (unsent !== undefined) doneCards?.continueSent(sessionId, unsent.cardId, { why: "not-taken" });
       chatTurn?.finish(turn.cancelled, !turnReturned);
       clearTimeout(timer);
       if (registry.canPersist(sessionId)) finishIssueActivity?.();
@@ -4833,9 +5500,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     turn.cancelled = true;
     turn.controller.abort();
     for (const requestId of turn.permissionRequestIds) {
-      // Registry only: a tracked request is withdrawn (the client hears ACP's cancel, a crossing answer is refused) and
-      // recorded once; every other request is settled locally as before.
-      if (requestBridge?.tracks(requestId) === true) closeClientRequest("", requestId, "the turn was cancelled");
+      // A tracked request is withdrawn (the client hears ACP's cancel, a crossing answer is refused) and recorded once;
+      // a request that is not a record (a send to the project, a model switch) is settled locally.
+      if (requestBridge.tracks(requestId)) closeRequest(requestId, "the turn was cancelled");
       else clientRequests.cancel(requestId, "the turn was cancelled");
     }
     turn.permissionRequestIds.clear();
@@ -5118,7 +5785,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           continue;
         }
         // A project's reply replays as the line the live turn showed, never keryx's prompt with the reply inside it.
-        const shown = message.source === "project" ? projectFollowUpReplayHeadline(message.content) : message.content;
+        const shown = message.source === "project" ? projectFollowUpReplayHeadline(message.content) : shellProfile ? forwardedReplayText(message.content) : message.content;
         // An id of its own: a message that got no reply is followed by the next one, and a client joins
         // neighbouring chunks that carry no id into one message.
           sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", messageId: randomUUID(), content: textBlock(shown),
@@ -5309,6 +5976,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const configOptions = await configOptionsFor(sessionId, method);
       const recovery = await recoveryMeta(state);
       refuseIfStopping(method);
+      // The view that showed the session's open done cards may be gone; this one is asked.
+      onReplied(requestId, () => {
+        doneCards?.reopened(sessionId);
+        limitCards?.reopened(sessionId);
+      });
       return { modes: acpModeState(modeOf(sessionId)), configOptions, ...recovery };
     });
   }
@@ -5437,8 +6109,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         [ACP_AGENT_METHODS.sessionLoad]: (params, context) => handleSessionLoad(params, context.id),
         [ACP_AGENT_METHODS.sessionSetConfigOption]: (params) => handleSetConfigOption(params),
         [KERYX_ACP_EXTENSION_METHODS.info]: () => handleKeryxInfo(),
-        // Registry on only: with it off the method is unknown (-32601) and a client goes by the live updates alone.
-        ...(requestBridge !== undefined ? { [KERYX_REQUESTS_METHOD]: (params: unknown) => handleRequestStates(params) } : {}),
+        // Every profile serves it (slice 7 removed the switch). A keryx older than 0.6.10 answers -32601, and a client then
+        // goes by the live updates alone.
+        [KERYX_REQUESTS_METHOD]: (params: unknown) => handleRequestStates(params),
         // Shell profile only: the editor profile keeps refusing it with -32601.
         ...(shellProfile
           ? {
@@ -5446,7 +6119,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               [SIDE_QUESTION_METHOD]: handleSideQuestion,
               [KERYX_ACP_EXTENSION_METHODS.command]: (params: unknown) => handleKeryxCommand(params),
               [ACP_TELEGRAM_SESSION_METHOD]: (params: unknown) => handleTelegramSession(params),
-              ["_keryx/telegram/project-question"]: (params: unknown) => handleProjectTelegramQuestion(params),
               ...(profile === "assistant" ? { [KERYX_ACP_EXTENSION_METHODS.assistantAddressBook]: () => handleAddressBook() } : {}),
               ...(providers?.requests ?? {}),
               ...createRoutingHandlers({
@@ -5474,6 +6146,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
                 onUsage: (sessionId, usage) => {
                   sessionUsage.set(sessionId, addUsage(sessionUsage.get(sessionId) ?? NO_TOKENS, usage));
                 },
+                onModelCall: (sessionId, call) => spend.call(spendSession(sessionId, registry.get(sessionId)?.resolvedRoot ?? ""), call),
                 ...(options.voiceRecapTimeoutMs === undefined ? {} : { timeoutMs: options.voiceRecapTimeoutMs }),
               })).requests,
               [SESSION_REVIEWS_METHOD]: handleSessionReviews,
@@ -5505,6 +6178,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
                       if (typeof id === "string") chatBridge?.undelivered(id);
                     },
                     [KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects]: (params: unknown) => handleDesktopProjects(params),
+                    [KERYX_ACP_EXTENSION_METHODS.assistantProjectClient]: (params: unknown) => handleProjectClient(params),
                   }
                 : {}),
             }
@@ -5675,6 +6349,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     sideQuestions.close();
     providers?.close();
     chatBridge?.close();
+    // Stops tailing the request journal; the records stay in the journal for the next process.
+    doneCards?.dispose();
+    limitCards?.dispose();
+    requestBridge.dispose();
     // Flow 306 (W6, T15): ACP advertises no `session/close` (see the
     // `SharedMcpSet` doc comment above) — the connection itself is the only
     // boundary every session this process created actually has. The same

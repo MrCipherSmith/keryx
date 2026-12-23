@@ -12,7 +12,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { FakeSentMessage } from "./fake-bot-api";
 import { formatReply } from "./format";
 import { checkTelegramHtml, renderTelegramHtml } from "./format-html";
-import { asCodeBlock } from "./http-surface";
+import { asCodeBlock } from "./code-block";
 import { approvalCallbackData, parseApprovalCallback } from "./protocol";
 import { call, makeRig, type Rig } from "./remote.http.test-helpers";
 import { OWNER_ID, settle, STRANGER_ID, until } from "./remote.test-helpers";
@@ -71,7 +71,7 @@ describe("approval through the topic", () => {
     press(threadId, buttons.allow, OWNER_ID, buttons.message.messageId);
     expect(await decision).toBe("allow");
     // The question itself is edited into its result; there is no separate follow-up message.
-    await until(() => (rig.api.message(buttons.message.messageId)?.text ?? "").includes("Allowed by user"), "the question edited");
+    await until(() => (rig.api.message(buttons.message.messageId)?.text ?? "").includes("Allowed by you"), "the question edited");
     expect(rig.api.message(buttons.message.messageId)?.inlineKeyboard).toBeUndefined();
     expect(textsIn(threadId)).not.toContain("Approval granted.");
     // The press was answered to Telegram, so the button stops spinning.
@@ -144,7 +144,7 @@ describe("approval through the topic", () => {
     const buttons = await untilButtons(threadId);
     press(threadId, buttons.deny);
     expect(await decision).toBe("deny");
-    await until(() => (rig.api.message(buttons.message.messageId)?.text ?? "").includes("Denied by user"), "the question edited");
+    await until(() => (rig.api.message(buttons.message.messageId)?.text ?? "").includes("Denied by you"), "the question edited");
     expect(rig.api.message(buttons.message.messageId)?.inlineKeyboard).toBeUndefined();
     expect(textsIn(threadId)).not.toContain("Approval denied.");
   });
@@ -213,7 +213,7 @@ describe("approval through the topic", () => {
     const buttons = await untilButtons(threadId);
     press(threadId, buttons.allow);
     expect(await decision).toBe("allow");
-    await until(() => (rig.api.message(buttons.message.messageId)?.text ?? "").includes("Allowed by user"), "first edit");
+    await until(() => (rig.api.message(buttons.message.messageId)?.text ?? "").includes("Allowed by you"), "first edit");
     const after = textsIn(threadId).length;
     press(threadId, buttons.allow);
     press(threadId, buttons.deny);
@@ -221,8 +221,8 @@ describe("approval through the topic", () => {
     await settle();
     // Nothing new is sent, and the message still shows the first answer.
     expect(textsIn(threadId)).toHaveLength(after);
-    expect(rig.api.message(buttons.message.messageId)?.text).toContain("Allowed by user");
-    expect(rig.api.message(buttons.message.messageId)?.text).not.toContain("Denied by user");
+    expect(rig.api.message(buttons.message.messageId)?.text).toContain("Allowed by you");
+    expect(rig.api.message(buttons.message.messageId)?.text).not.toContain("Denied by you");
   });
 
   test("a button for an id the server never issued is dropped", async () => {

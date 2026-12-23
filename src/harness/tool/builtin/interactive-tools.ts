@@ -16,7 +16,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import type { NormalizedToolDefinition } from "../../provider/types";
 import type { AgentDeps, AgentIO } from "../../../commands/agent";
+import type { CardChoice, ConfirmedCard } from "../../../lib/operator-card";
 import { resolveSpillReadable } from "../output-spill";
+import type { WorkOriginRef } from "./work-origin";
 
 /** The content-returning result of an interactive tool invocation. */
 export interface InteractiveToolResult {
@@ -96,6 +98,10 @@ export interface InteractiveToolContext {
   /** Flow 464 (AC1): the Telegram user id that pressed the remote card, and when. Set only with `confirmationVia: "remote"`. */
   confirmationPressedBy?: number;
   confirmationPressedAt?: string;
+  /** The operator pressed the card's second yes: the id of the `choice` its `confirmation` returned. Absent: the plain yes. */
+  confirmationChoice?: string;
+  /** The card the operator answered, as the host recorded it: its request id and the surface it was answered on. */
+  confirmationCard?: ConfirmedCard;
   /**
    * Flow 425: untrusted external content was read earlier in this turn. `ask_user` copies it onto the question, so
    * the review arbiter can tell a question that may have been shaped by that content and never decide it.
@@ -108,12 +114,20 @@ export interface InteractiveToolContext {
    * Absent in `keryx shell`; every other tool ignores it.
    */
   toolCallId?: string;
+  /** `review_dispatch` only: the host's own `spawn_subagent`, wrapped for this turn, that starts its reviewers. */
+  reviewerSpawnTool?: InteractiveTool;
+  /**
+   * Where the turn this call runs in began (`keryx acp`, `work-origin.ts`): a tool that starts work outliving the call
+   * (a managed child, a message to one, a nested shell, a text for a project's session) hands it on, so that work asks as its turn does.
+   */
+  workOrigin?: WorkOriginRef;
   /**
    * `spawn_subagent` only: the parent turn's own gate — its approver, permission mode, plan posture and
    * auto-approval notice, read live. A `general` child answers its mutating calls through exactly these,
-   * so it has the parent's permissions and no more. Every other tool ignores it.
+   * so it has the parent's permissions and no more. `review_dispatch` gets `ownerRisk` alone,
+   * for the reviewers it spawns. Every other tool ignores it.
    */
-  parentGate?: Pick<AgentIO, "requestApproval" | "permissionMode" | "readOnly" | "onAutoApproved" | "beforeMutation"> & {
+  parentGate?: Pick<AgentIO, "requestApproval" | "permissionMode" | "readOnly" | "onAutoApproved" | "beforeMutation" | "ownerRisk"> & {
     /** The parent's publish-lease view, so a child's `git push` meets the same floor as the parent's. */
     busLeases?: AgentDeps["busLeases"];
     /**
@@ -149,7 +163,7 @@ export interface InteractiveTool {
   definition: NormalizedToolDefinition;
   invoke: (input: Record<string, unknown>, ctx?: InteractiveToolContext) => Promise<InteractiveToolResult>;
   /**
-   * Flow 441 AC6: the directory a shell tool runs its commands in. The trust routine table judges a command
+   * Flow 441 AC6: the directory a shell tool runs its commands in, or `apply_patch` applies its patch in. The trust routine table judges a command
    * (`bun test`, a review command's path flags) from here, not from the process working directory; absent, the
    * process working directory stands in.
    */
@@ -163,23 +177,36 @@ export interface InteractiveTool {
    */
   confirmation?: (
     input: Record<string, unknown>,
+    ctx?: Pick<InteractiveToolContext, "workOrigin">,
   ) => Promise<
     | {
         readonly card: readonly string[];
         readonly token?: string;
         /** Flow 456: the question the dialog asks (`ApprovalMeta.cardTitle`). Absent: the schedule wording. */
         readonly title?: string;
+        /** A second yes (`ApprovalMeta.cardChoice`): a surface that cannot show it offers the plain yes only. */
+        readonly choice?: CardChoice;
         /** Why Auto mode may not answer this card although the tool has `autoModeGrant`: the operator is asked instead. */
         readonly autoModeRefusal?: string;
       }
-    | { readonly error: string }
+    | {
+        readonly error: string;
+        /** The error carries text from outside (a project session's words, a project's state): the refusal is marked as a result would be. */
+        readonly untrusted?: true;
+      }
   >;
   /**
    * Whether THIS call needs the `confirmation` card. Absent: every call does. False: the call goes through the ordinary
    * gate of its risk and mode (the assistant's `project_request_answer` on a request it may answer itself; a request it
-   * may not answer always takes the card). Synchronous, with no side effect.
+   * may not answer always takes the card). `untrusted`: outside text was read before this call. Synchronous, with no side
+   * effect.
    */
-  confirmationApplies?: (input: Record<string, unknown>) => boolean;
+  confirmationApplies?: (input: Record<string, unknown>, untrusted?: boolean) => boolean;
+  /**
+   * The owner's own message already covers THIS write, so a session in Ask runs it as one in Trust does. Only for a call
+   * whose own check decided so in code; outside text read before it, a card, a risk and a hook still ask.
+   */
+  coveredByOwner?: (input: Record<string, unknown>) => boolean;
   /** Flow 295 (F8): called with the confirmation's token when the operator declined, so the tool drops its draft. */
   confirmationDeclined?: (token: string) => void;
   /**
@@ -195,7 +222,15 @@ export interface InteractiveTool {
    * keryx-external-child-channel D-11) and a `write`-risk tool (the assistant's `project_session_send` to a
    * project the registry does not hold, flow 541); synchronous, with no side effect.
    */
-  refuseBeforeApproval?: (input: Record<string, unknown>) => InteractiveToolResult | undefined;
+  refuseBeforeApproval?: (
+    input: Record<string, unknown>,
+    ctx?: Pick<InteractiveToolContext, "workOrigin">,
+  ) => InteractiveToolResult | undefined;
+  /**
+   * As `refuseBeforeApproval`, for a check of the input that has to wait (a schema read from disk). Asked after it, and
+   * read only for a `delegate`-risk tool (`spawn_subagent`'s brief of a managed child). No side effect.
+   */
+  validateBeforeApproval?: (input: Record<string, unknown>) => Promise<InteractiveToolResult | undefined>;
   /**
    * One line, in keryx's words, saying what a `write`-risk call acts on, shown on its approval (`ApprovalMeta.summary`):
    * the assistant's `project_request_answer` names the request it answers. Synchronous, with no side effect.

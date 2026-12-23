@@ -22,6 +22,7 @@ import {
   createLazyRunExternal,
   createRunExternal,
   type CreateRunExternalOptions,
+  type ExternalRunSpend,
   type RunExternalRequest,
 } from "./run-external-factory";
 
@@ -665,5 +666,31 @@ describe("flow 373 AC5: the lazy hook names the fix and does not cache a refusal
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("onRunSpend hears each run whose agent came up, once", () => {
+  const spendOf = async (over: Partial<CreateRunExternalOptions>, asked: Partial<RunExternalRequest> = {}): Promise<ExternalRunSpend[]> => {
+    const runs: ExternalRunSpend[] = [];
+    const hook = await createRunExternal(options({ ...over, onRunSpend: (run) => runs.push(run) }));
+    await hook!(request(asked));
+    return runs;
+  };
+
+  test("with the cost the agent reported", async () => {
+    const claude = { runtime: { kind: "external", agent: "claude-cli", sandbox: "read-only" } };
+    const runs = await spendOf({ spawn: fakeSpawn(transcript("claude-cli", "success.stdout.jsonl")).port }, claude);
+    expect(runs).toMatchObject([{ agent: "claude-cli", model: undefined, usage: { cost: { currency: "USD" } } }]);
+    expect(runs[0]!.usage!.cost!.amount).toBeGreaterThan(0);
+  });
+
+  test("without usage when it died before it reported any", async () => {
+    expect(await spendOf({ spawn: fakeSpawn([], 1).port })).toEqual([{ agent: "codex-cli", model: undefined, usage: undefined }]);
+  });
+
+  test("not one whose process never came up, nor one that was refused", async () => {
+    const broken: ExternalSpawnPort = { spawn: () => { throw new Error("ENOENT"); } };
+    expect(await spendOf({ spawn: broken })).toEqual([]);
+    expect(await spendOf({}, { runtime: { kind: "keryx" } })).toEqual([]);
   });
 });

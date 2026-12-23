@@ -16,7 +16,10 @@ export function createDiagnosticsJournal(opts: {
     write(row) {
       try {
         const line = JSON.stringify(row);
-        if (line === undefined || Buffer.byteLength(line) + 1 > cap) return { ok: false, error: "ROW_TOO_LARGE" };
+        if (line === undefined) return { ok: false, error: "ROW_TOO_LARGE" };
+        // With the newline `appendPrivateRecord` puts on each side.
+        const added = Buffer.byteLength(line) + 2;
+        if (added > cap) return { ok: false, error: "ROW_TOO_LARGE" };
         ensureKeryxSubdir(["diagnostics"], opts.configDir);
         let size = 0;
         try {
@@ -26,7 +29,7 @@ export function createDiagnosticsJournal(opts: {
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         }
-        if (size + Buffer.byteLength(line) + 1 > cap) renameSync(file, `${file}.1`);
+        if (size + added > cap) renameSync(file, `${file}.1`);
         appendPrivateRecord(file, line);
         return { ok: true };
       } catch (error) {

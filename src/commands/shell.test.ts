@@ -107,6 +107,7 @@
 // expected RED as `select.test.ts`'s missing-module import (a documented gap
 // for T6 to fill, not a test bug).
 
+import { spendLinesOf } from "../assistant/spend.test-helpers";
 import { readFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
@@ -1754,4 +1755,17 @@ describe("flow 468 AC10 — the TUI shell wires /setup's Run, Copy and detection
     expect(openSetupCall).toMatch(/isRunning\b/);
     expect(openSetupCall).not.toMatch(/external\.delegate|externalAgents|\bdelegate\b|runLine/);
   });
+});
+
+test("each reply of the plain chat mode is a line of the spend ledger, also without usage (ADR-0006)", async () => {
+  const provider: ProviderPort = {
+    describe: () => ({ capabilities: NO_CAPS, descriptor: { providerId: "fake-provider" } }),
+    stream: async function* () {
+      yield { kind: "text_delta", text: "hi", sequence: 0, attemptId: "a" } as NormalizedEvent;
+      yield { kind: "model_end", sequence: 1, attemptId: "a" } as NormalizedEvent;
+    },
+  };
+  const lines = await spendLinesOf(() =>
+    runShell({ lines: linesFrom("Hello", "/exit"), write: () => {} }, { makeProvider: () => provider, clock: fixedClock(), idSeq: fixedIdSeq(), initial: { provider: "fake", model: "fixture-model" } }));
+  expect(lines).toMatchObject([{ surface: "shell", provider: "fake", model: "fixture-model", tokens: null, costUsd: null }]);
 });

@@ -725,7 +725,7 @@ export async function acpCommand(args: string[]): Promise<void> {
       agentInfo: { name: "keryx", version: packageJson.version },
       profile,
       ...(serviceOwned ? { assistant: { env: { ...process.env, [ASSISTANT_ENV_FLAG]: "0" } } } : {}),
-      ...(profile === "shell" && process.env.KERYX_DESKTOP_TELEGRAM_PREVIEW === "1" ? { telegramSessionEnabled: true } : {}),
+      ...(profile === "shell" ? { telegramSessionEnabled: true } : {}),
       // The shell profile's `spawn_subagent` builds a child's provider the way `keryx shell` does.
       makeProvider: realMakeProvider(() => {}),
       ...(parsed.dataDir !== undefined ? { dataDir: parsed.dataDir } : {}),

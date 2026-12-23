@@ -40,15 +40,18 @@ import type { ApprovalMeta } from "../commands/agent";
 import { ASSISTANT_MAY_NOT_ANSWER, askViaAssistant, type AskViaAssistantResult } from "../assistant/answer-provider";
 import { resolveRequest } from "../assistant/broker";
 import { classifyRequest } from "../assistant/classifier";
-import { askAllowTarget, askArgsOf, matchAskText } from "../assistant/escalation";
+import { summarizeEdit } from "../assistant/diff-summary";
+import { askAllowTarget, askArgsOf, hasHiddenChars, matchAskText } from "../assistant/escalation";
 import { loadAssistantConfig } from "../assistant/config";
 import { journalDropped } from "../assistant/journal";
 import { editTargets } from "../assistant/edit-paths";
 import { redactSensitiveText } from "../security/service";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
-import { ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, ASSISTANT_CHAT_ASKER, CLOSED_UNANSWERED_REASON, REQUEST_ARGS_MAX, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
+import { ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, ASSISTANT_CHAT_ASKER, CLOSED_UNANSWERED_REASON, REQUEST_ARGS_MAX, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest, type EditSummary } from "../assistant/types";
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
+import { switchIsOn } from "../lib/switch-value";
 import { toolKindFor } from "./agent-io";
+import type { AcpToolKind } from "./protocol";
 import type { AcpProfile } from "./profile";
 
 export const ASSISTANT_ENV_FLAG = "KERYX_ASSISTANT";
@@ -69,6 +72,8 @@ export interface AcpAssistantOptions {
   /** Test seam: how long a leg waits. The assistant's configured deadline otherwise. */
   readonly deadlineMs?: number;
   readonly pollMs?: number;
+  /** Test seam: whether the pid in `assistant.pid` is a running assistant process. */
+  readonly processIsAlive?: (pid: number) => boolean;
   /**
    * Set by the server for the `assistant` profile only (`assistantSeamOptionsFor`): the session is the
    * assistant's own chat. Builds the relay seam without the flag; every row carries this asker.
@@ -180,8 +185,7 @@ export function assistantSeamOptionsFor(profile: AcpProfile, options: AcpAssista
 }
 
 export function assistantOptedIn(env: Record<string, string | undefined>): boolean {
-  const value = env[ASSISTANT_ENV_FLAG]?.trim().toLowerCase();
-  return value === "1" || value === "true" || value === "on";
+  return switchIsOn(env[ASSISTANT_ENV_FLAG]);
 }
 
 /** `KERYX_ASSISTANT=0`: this process relays nothing, whatever the setting says. */
@@ -211,8 +215,14 @@ export interface ApprovalLegContext {
   /** What the session's current turn was asked to do; display only. */
   sessionTask?: string | undefined;
   tool: string;
+  /** What kind of call it is, for a `tool` that is not one of keryx's own (a child agent's). */
+  kind?: AcpToolKind;
   input: string;
   meta?: ApprovalMeta;
+  /** The call belongs to work that began with a message from outside: only the operator answers it. */
+  operatorOnly?: true;
+  /** The call belongs to work the owner asked the assistant for with their own Telegram message. */
+  ownerAsked?: true;
   reason: string;
   stateRef: string;
   /** Registry on (ADR-0001): the record of the session's own request for this call; the row is linked to it. */
@@ -221,7 +231,8 @@ export interface ApprovalLegContext {
   onAnswered?: (actor: RegistryAnswerActor) => void;
 }
 
-export type ApprovalLeg = (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny" }) => boolean) => void;
+/** `choice`: the operator pressed the card's second yes (`ApprovalMeta.cardChoice`). */
+export type ApprovalLeg = (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny"; choice?: true }) => boolean) => void;
 
 export interface AskLegContext {
   sessionId: string;
@@ -279,8 +290,16 @@ function sessionNameField(title: string | undefined): { sessionName?: string } {
   return UNNAMED_TITLES.has(name) || redactSensitiveText(name) !== name ? {} : { sessionName: name };
 }
 
+/** Longest {@link AssistantRequest.ownerRisk} a row carries, in characters. */
+const OWNER_RISK_MAX = 300;
+
 /** Longest task text a card carries, in characters. */
-const SESSION_TASK_MAX = 280;
+export const SESSION_TASK_MAX = 280;
+
+const taskLine = (task: string | undefined): string => redactSensitiveText(task ?? "").replace(/\s+/g, " ").trim();
+
+/** Whether `sessionTaskField` cuts `task`: the field alone cannot tell, since a text may end with an ellipsis of its own. */
+export const sessionTaskClipped = (task: string): boolean => taskLine(task).length > SESSION_TASK_MAX;
 
 /**
  * The turn's prompt as a short "working on" line: redacted, whitespace collapsed, clipped with an ellipsis.
@@ -288,7 +307,7 @@ const SESSION_TASK_MAX = 280;
  */
 /** The `sessionTask` a row raised in a turn started by `task` carries (exported: the assistant chat matches it). */
 export function sessionTaskField(task: string | undefined): { sessionTask?: string } {
-  const text = redactSensitiveText(task ?? "").replace(/\s+/g, " ").trim();
+  const text = taskLine(task);
   if (text.length === 0) return {};
   return { sessionTask: text.length > SESSION_TASK_MAX ? `${text.slice(0, SESSION_TASK_MAX - 1).trimEnd()}…` : text };
 }
@@ -309,10 +328,24 @@ export function editPathsField(input: string): { paths?: string[] } {
  * the operator answering in Telegram confirms the same text as on Desktop, not a bare `{"requestId":…,"option":"2"}`.
  * A row that no longer parses as the call's input fails closed in every check that reads it (`assistantMayAnswer`).
  */
+/**
+ * Tools whose card already shows every argument whole (ADR-0006): the call's JSON would only repeat them, and could push
+ * a card that fits a message over its limit, which takes Allow away.
+ */
+const CARD_SHOWS_CALL: ReadonlySet<string> = new Set(["preference_save", "preference_remove", "errand_start"]);
+
 function relayedArgs(context: ApprovalLegContext): string {
   const card = context.meta?.card;
   if (card === undefined || card.length === 0) return context.input;
+  if (CARD_SHOWS_CALL.has(context.tool)) return card.join("\n");
   return [...card, "", `Call: ${context.tool} ${context.input}`].join("\n");
+}
+
+/** A patch too long for the row is summarised here, where it is still whole; a row that holds all of it needs no copy. */
+function editSummaryField(context: ApprovalLegContext): { edit?: EditSummary } {
+  if (relayedArgs(context).length <= REQUEST_ARGS_MAX) return {};
+  const edit = summarizeEdit(context.tool, context.input, hasHiddenChars);
+  return edit === undefined ? {} : { edit };
 }
 
 /**
@@ -337,6 +370,42 @@ function clip(text: string, max: number): string {
 function desktopRelayOn(dir: string | undefined): boolean {
   const loaded = loadAssistantConfig(dir);
   return loaded.ok && loaded.config.relayDesktopSessions;
+}
+
+/** The row a permission request is to the assistant: its class, and what a card may show of it. */
+export function approvalRow(context: ApprovalLegContext, asker?: AssistantAsker): AssistantRequest {
+  const askerField = asker === undefined ? {} : { asker };
+  const kind = context.kind ?? toolKindFor(context.tool);
+  return {
+    id: newRequestId(),
+    sessionId: context.sessionId,
+    project: context.project,
+    class: classifyRequest({
+      tool: context.tool,
+      kind,
+      project: context.project,
+      ...(context.meta === undefined ? {} : { meta: context.meta }),
+      ...(context.tool === "shell_exec" ? { command: context.input } : {}),
+      ...(kind === "edit" ? editPathsField(context.input) : {}),
+      ...askerField,
+    }),
+    kind,
+    tool: context.tool,
+    args: clip(relayedArgs(context), REQUEST_ARGS_MAX),
+    ...editSummaryField(context),
+    reason: clip(context.meta?.card !== undefined ? context.meta.cardTitle ?? context.reason : context.reason, 1_000),
+    ...(context.meta?.ownerRisk === undefined ? {} : { ownerRisk: clip(context.meta.ownerRisk, OWNER_RISK_MAX) }),
+    raisedAt: new Date().toISOString(),
+    sessionStateRef: context.stateRef,
+    ...(context.meta?.card !== undefined && context.meta.cardChoice !== undefined ? { cardChoice: context.meta.cardChoice } : {}),
+    ...(context.meta?.untrustedOrigin === true ? { untrustedOrigin: true as const } : {}),
+    ...(context.operatorOnly === true ? { operatorOnly: true as const } : {}),
+    ...(context.ownerAsked === true ? { ownerAsked: true as const } : {}),
+    ...sessionNameField(context.sessionName),
+    ...sessionTaskField(context.sessionTask),
+    ...askerField,
+    ...registryField(context.registryId),
+  };
 }
 
 /**
@@ -423,38 +492,17 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
     approvalLeg(context) {
       return (signal, claim) => {
         if (relayUnavailable()) return;
-        const kind = toolKindFor(context.tool);
-        const request: AssistantRequest = {
-          id: newRequestId(),
-          sessionId: context.sessionId,
-          project: context.project,
-          class: classifyRequest({
-            tool: context.tool,
-            kind,
-            project: context.project,
-            ...(context.meta === undefined ? {} : { meta: context.meta }),
-            ...(context.tool === "shell_exec" ? { command: context.input } : {}),
-            ...(kind === "edit" ? editPathsField(context.input) : {}),
-            ...askerField,
-          }),
-          kind,
-          tool: context.tool,
-          args: clip(relayedArgs(context), REQUEST_ARGS_MAX),
-          reason: clip(context.meta?.card !== undefined ? context.meta.cardTitle ?? context.reason : context.reason, 1_000),
-          raisedAt: new Date().toISOString(),
-          sessionStateRef: context.stateRef,
-          ...sessionNameField(context.sessionName),
-          ...sessionTaskField(context.sessionTask),
-          ...askerField,
-          ...registryField(context.registryId),
-        };
+        const request = approvalRow(context, asker);
         void relay(request, signal).then((result) => {
           if (result.kind !== "answered" || signal.aborted) return;
-          const decision = result.answer.decision;
-          if (decision !== "allow" && decision !== "deny") return;
+          const { answer } = result;
+          if (answer.decision !== "allow" && answer.decision !== "deny") return;
           context.onAnswered?.(brokerAnswerActor(result));
+          // Only the choice this row offered is the second yes; one it did not offer claims nothing below.
+          const second = answer.decision === "allow" && answer.choice !== undefined;
+          const known = !second || answer.choice === request.cardChoice?.id;
           // The race settled elsewhere first: the row's answer did not decide the call, and the journal says so.
-          if (!claim({ decision })) journalSuperseded(request);
+          if (!known || !claim({ decision: answer.decision, ...(second ? { choice: true as const } : {}) })) journalSuperseded(request);
         }).catch(() => undefined);
       };
     },
@@ -540,8 +588,11 @@ export async function raceWithAssistant<D>(options: {
   desktop: Promise<D>;
   assistant: (signal: AbortSignal) => Promise<AskUserAnswer | undefined>;
   cancelDesktop: () => void;
-  /** Whether the desktop's outcome is an answer (not a cancel or an error); the leg is told so (`DESKTOP_ANSWERED`). */
-  desktopAnswered?: (value: D) => boolean;
+  /**
+   * Whether the desktop's outcome is an answer (not a cancel or an error); the leg is told so (`DESKTOP_ANSWERED`).
+   * Undefined: the question was answered elsewhere, and the desktop's request ended because of that.
+   */
+  desktopAnswered?: (value: D) => boolean | undefined;
 }): Promise<AssistantRace<D>> {
   const controller = new AbortController();
   let settledBy: string | undefined;
@@ -556,7 +607,8 @@ export async function raceWithAssistant<D>(options: {
       // The desktop request settles as cancelled; its late result is dropped.
       void desktop.catch(() => undefined);
     } else if (options.desktopAnswered !== undefined) {
-      settledBy = options.desktopAnswered(first.value) ? DESKTOP_ANSWERED : DESKTOP_UNANSWERED;
+      const answered = options.desktopAnswered(first.value);
+      settledBy = answered === undefined ? undefined : answered ? DESKTOP_ANSWERED : DESKTOP_UNANSWERED;
     }
     return first;
   } finally {

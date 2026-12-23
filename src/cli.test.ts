@@ -297,8 +297,16 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
     // Assistant v2 P4 (ADR-0003): the chat's shell audit journal; slice 2 adds its subagents' commands and --from.
     "  keryx assistant audit [--since <iso|duration>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]\n",
     "                                               Shell commands of the assistant chat and its subagents: who, mode, result\n",
+    // Assistant v2 P5 (ADR-0006 S1): the spend ledger's report.
+    "  keryx assistant spend [--since <iso|duration>|--day <date>|--days <n>] [--by project|session|day] [--json]\n",
+    "                                               What the assistant, the sessions it drives and your own sessions spent\n",
+    // Assistant v2 P5 (ADR-0006 S3): the daily spend limit.
+    "  keryx assistant limits show [--json]|set --daily <usd>|clear\n",
+    "                                               The assistant's daily spend limit in dollars: show, set or remove it\n",
     // Assistant v2 P4 (ADR-0004): the capability inventory.
     "  keryx assistant capabilities [--json]        What each assistant action is: read, change-with-card or never\n",
+    // Assistant v2 P5 (AV-5.3): the daily digest.
+    "  keryx assistant digest [--now] [--send]      Print the daily digest (what ran, waits, failed); --send posts it to Telegram\n",
     // Flow 541: set-users and set-topic join the telegram line; config set/show and rights are new lines; the
     // chat's own provider and model (review r1 F-064) are written as a pair by config set-chat-model (flow 542).
     "  keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>\n",

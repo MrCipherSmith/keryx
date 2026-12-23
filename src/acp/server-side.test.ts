@@ -35,7 +35,11 @@ test("Side answers while main is in flight with no tools or main transcript chan
     const prompt = (text: string) => h.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
     const side = (question: string) => h.request("_keryx/side_question", { sessionId, question });
     expect(JSON.stringify(init.result)).toContain("_keryx/side_question");
-    expect((await reply(side("Not busy"))).error).toBeDefined();
+    // An idle held session answers too (the assistant's project_session_ask), and starts no turn.
+    expect((await reply(side("Not busy"))).result).toEqual({ answer: "Main reply" });
+    expect(calls).toEqual(["Not busy"]);
+    calls.length = 0;
+    expect((await reply(h.request("_keryx/side_question", { sessionId: "no-such-session", question: "Hi?" }))).error).toBeDefined();
     const primary = prompt("Main work");
     await started.promise;
     const first = side("First?");

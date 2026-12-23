@@ -25,7 +25,9 @@
 //
 // Determinism: pure string analysis. No clock, RNG, filesystem, env, or network.
 
+import { inlineCodeRisk } from "./inline-code-risk";
 import { optionValues } from "./args";
+import { switchIsOn } from "./switch-value";
 import { commandWord, splitSegments, splitWords, stripAssignments, stripHeredocBodies, structuralCommands, withoutRedirections } from "./shell-syntax";
 import type { Segment } from "./shell-syntax";
 
@@ -95,7 +97,7 @@ function hasRecursive(words: readonly string[]): boolean {
 const PRIVILEGE: ReadonlySet<string> = new Set(["sudo", "doas", "su", "pkexec", "runas"]);
 
 /** Command words that execute arbitrary script from stdin. */
-const INTERPRETERS: ReadonlySet<string> = new Set([
+export const INTERPRETERS: ReadonlySet<string> = new Set([
   "sh", "bash", "zsh", "ksh", "dash", "fish",
   "python", "python2", "python3", "perl", "ruby", "node", "bun", "deno", "php", "lua",
 ]);
@@ -184,7 +186,7 @@ const ruleContainerEscape: Rule = (v) => {
 };
 
 /** git's own options (before the subcommand, git.c `handle_options`) that take the next word as their value. */
-const GIT_GLOBAL_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+export const GIT_GLOBAL_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source",
 ]);
 /** git's own options that take no value; `--exec-path` and `--list-cmds` take one only glued with `=`. */
@@ -201,7 +203,7 @@ const GIT_GLOBAL_FLAGS: ReadonlySet<string> = new Set([
  * is read through its alias: if the alias names `push`, the line is classified as a push (a false positive); every
  * command a rule here keys on (`push`, `config`, `remote`) is listed.
  */
-const GIT_COMMANDS: ReadonlySet<string> = new Set([
+export const GIT_COMMANDS: ReadonlySet<string> = new Set([
   "add", "am", "annotate", "apply", "archimport", "archive", "backfill", "bisect", "blame", "branch", "bugreport",
   "bundle", "cat-file", "check-attr", "check-ignore", "check-mailmap", "check-ref-format", "checkout", "checkout--worker",
   "checkout-index", "cherry", "cherry-pick", "clean", "clone", "column", "commit", "commit-graph", "commit-tree", "config",
@@ -564,6 +566,18 @@ function classifySegment(seg: Segment, configRelocated: boolean): boolean {
 }
 
 /**
+ * Whether this interpreter runs a program the line itself holds, so what is piped in is data: python's JSON printer, or
+ * `python3 -c`, `node -e` code with no known risky call (`curl … | python3 -c 'import json, sys; …'`).
+ */
+function readsInputAsData(words: readonly string[]): boolean {
+  const name = head(words);
+  const [option, program = ""] = words.slice(1).map(unescapeWord);
+  if (/^python[23]?$/.test(name) && option === "-m") return program === "json.tool";
+  const inline = /^python[23]?$/.test(name) ? option === "-c" : (name === "node" || name === "bun") && (option === "-e" || option === "-p");
+  return inline && program.length > 0 && inlineCodeRisk(name, program) === undefined && !/exec|eval|compile|import\s*\(|__import__|Function|\bvm\b|\$|system|popen|subprocess|child_process|spawn|pickle|marshal/.test(program);
+}
+
+/**
  * Classify a full command line. `destructive` when ANY simple command in the
  * chain is destructive, or when remote content is piped into an interpreter.
  * Pure and deterministic.
@@ -584,6 +598,7 @@ export function classifyCommand(command: string): CommandRiskClass {
     const seg = segments[i]!;
     if (seg.precededBy !== "|") continue;
     if (!INTERPRETERS.has(head(seg.words))) continue;
+    if (readsInputAsData(seg.words)) continue;
     const upstream = segments.slice(0, i);
     if (upstream.some((s) => DOWNLOADERS.has(head(s.words)))) return "destructive";
   }
@@ -629,8 +644,18 @@ const CREDENTIAL_MARKERS: readonly string[] = [
  * must catch. Pure string analysis, same posture as the rest of this module:
  * incomplete by construction, meant to widen a prompt, never to grant one.
  */
+/** The first word after git's own options: `git -C stash push` is a push. */
+function gitSubcommand(args: readonly string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    if (!args[i]!.startsWith("-")) return args[i];
+    if (GIT_GLOBAL_VALUE_OPTIONS.has(args[i]!)) i++;
+  }
+  return undefined;
+}
+
 function isGitPushSegment(v: SegmentView): boolean {
-  return v.cmd === "git" && v.positionals.includes("push");
+  // `git stash push` puts changes away; nothing leaves the machine.
+  return v.cmd === "git" && v.positionals.includes("push") && gitSubcommand(v.args) !== "stash";
 }
 
 function isGhReleaseSegment(v: SegmentView): boolean {
@@ -646,7 +671,8 @@ function isNpmPublishSegment(v: SegmentView): boolean {
 }
 
 function isBunPublishSegment(v: SegmentView): boolean {
-  return v.cmd === "bun" && v.positionals.includes("publish");
+  // `bun test publish` runs the tests of that name.
+  return v.cmd === "bun" && v.positionals.includes("publish") && v.args[0] !== "test";
 }
 
 const PUBLISH_RULES: readonly Rule[] = [
@@ -818,16 +844,16 @@ const SYSTEMCTL_CONTROL_VERBS: ReadonlySet<string> = new Set([
 /** `keryx schedule <verb>` verbs that create, change or run a schedule. */
 const SCHEDULE_VERBS: ReadonlySet<string> = new Set(["add", "remove", "pause", "resume", "run"]);
 
-/** Command words that run the rest of the line as another command. */
+/** Command words that run the rest of the line as another command. `spawn` is expect's, inside its script. */
 const WRAPPER_COMMANDS: ReadonlySet<string> = new Set([
-  "env", "sudo", "doas", "nice", "nohup", "command", "exec", "time", "timeout", "stdbuf", "ionice", "setsid", "chrt", "caffeinate", "xargs", "builtin",
+  "env", "sudo", "doas", "nice", "nohup", "command", "exec", "time", "timeout", "gtimeout", "stdbuf", "ionice", "setsid", "chrt", "caffeinate", "xargs", "builtin", "spawn",
 ]);
 
 /** Wrapper flags that consume the next word (`env -u NAME`, `sudo -u user`, `nice -n 5`, `env -C dir`). */
 const WRAPPER_FLAGS_WITH_VALUE: ReadonlySet<string> = new Set(["-u", "-g", "-n", "-C", "-p", "-U", "-h", "--unset", "--user", "--group", "--chdir", "-s", "-k", "-o", "-e", "-i0"]);
 
 /** Shells whose `-c '<script>'` argument is another command line to inspect. */
-const SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "busybox"]);
+export const SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "busybox"]);
 
 /** Directories the OS scheduler reads units from; a write into one installs a timer. */
 const UNIT_DIR_MARKERS: readonly string[] = ["systemd/user", "config/systemd", "launchagents"];
@@ -895,11 +921,28 @@ function unescapeWord(word: string): string {
   return word.replace(/\\(.)/g, "$1");
 }
 
+interface Peeled {
+  readonly words: string[];
+  /** The script of `sh|bash -c '<script>'` or `eval`. */
+  readonly inner?: string;
+}
+
+/** Whether a wrapper's option consumes the next word. `env` has options of its own, and takes them in a cluster (`-vu NAME`). */
+function takesNextWord(wrapper: string, option: string): boolean {
+  if (WRAPPER_FLAGS_WITH_VALUE.has(option)) return true;
+  return wrapper === "env" ? /^-[iv0]*[uCPa]$/.test(option) : wrapper === "exec" && option === "-a";
+}
+
+/** `env` takes any word with a `=` for an assignment (`a.b=1`); the shell and the other wrappers only a variable's. */
+function isWrapperAssignment(wrapper: string, word: string): boolean {
+  return wrapper === "env" ? /^[^=\s]+=/.test(word) : /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(word);
+}
+
 /**
  * Peel wrappers off a word list (`env -u X VAR=1 sudo -u me nice -n 5 <cmd …>`), returning
  * the real command's words, or the inner script when the command is `sh|bash -c '<script>'`.
  */
-function peelWrappers(input: readonly string[]): { words: string[]; inner?: string } {
+function peelWrappers(input: readonly string[]): Peeled {
   let words = stripAssignments(input.map(unescapeWord));
   for (let guard = 0; guard < 16 && words.length > 0; guard++) {
     const cmd = (words[0]!.split("/").pop() ?? "").toLowerCase();
@@ -916,18 +959,20 @@ function peelWrappers(input: readonly string[]): { words: string[]; inner?: stri
       const w = words[i]!;
       if (w === "--") {
         i++;
+        // `env -- NAME=value cmd`: the options end there, the assignments do not.
+        while (i < words.length && isWrapperAssignment(cmd, words[i]!)) i++;
         break;
       }
       if (w.startsWith("-")) {
-        i += WRAPPER_FLAGS_WITH_VALUE.has(w) ? 2 : 1;
+        i += takesNextWord(cmd, w) ? 2 : 1;
         continue;
       }
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) {
+      if (isWrapperAssignment(cmd, w)) {
         i++;
         continue;
       }
       // `timeout 30 cmd`, `nice 5 cmd` (rare): a bare number before the command.
-      if ((cmd === "timeout" || cmd === "nice") && /^[0-9.]+[smhd]?$/.test(w)) {
+      if ((cmd === "timeout" || cmd === "gtimeout" || cmd === "nice") && /^[0-9.]+[smhd]?$/.test(w)) {
         i++;
         continue;
       }
@@ -1323,7 +1368,7 @@ const MAX_SHELL_NESTING = 4;
  * The arguments after the keryx entry of a simple command, or undefined when the command is not keryx. A head the
  * shell has yet to expand (`$K review complete`) counts as keryx: it may be.
  */
-function keryxArgs(words: readonly string[]): string[] | undefined {
+export function keryxArgs(words: readonly string[]): string[] | undefined {
   if (words.length === 0) return undefined;
   if (wordIsOpaque(words[0]!)) return words.slice(1);
   let at = 0;
@@ -1426,6 +1471,11 @@ function wordExpansions(raw: string): WordExpansion[] {
  * it open would lose.
  */
 function walkedSegments(raw: string): Segment[] {
+  return walkedSegmentsWhole(raw).map(segmentWithoutRedirections);
+}
+
+/** {@link walkedSegments} before the redirections are dropped. */
+function walkedSegmentsWhole(raw: string): Segment[] {
   const segments = segmentsOfBothSpellings(raw);
   const seen = new Set(segments.map((seg) => seg.raw));
   const command = joinContinuations(raw);
@@ -1434,7 +1484,40 @@ function walkedSegments(raw: string): Segment[] {
     seen.add(piece);
     segments.push(...splitSegments(piece));
   }
-  return segments.map(segmentWithoutRedirections);
+  return segments;
+}
+
+/** One simple command of a line, as {@link anySimpleCommand} reads it, for a caller that judges it by more than its words. */
+export interface SimpleCommandRead {
+  /** Its text, redirections included. */
+  readonly raw: string;
+  /** Its words with wrappers (`env`, `nice`, `xargs`) and assignments peeled off, redirections dropped. */
+  readonly words: readonly string[];
+  /** Which of `words` the shell has yet to rewrite (`$…`, a backtick, a brace list). */
+  readonly expanded: readonly boolean[];
+  /** Its words before peeling. */
+  readonly rawWords: readonly string[];
+  /** The body of `sh -c '<body>'` or `eval`. */
+  readonly inner?: string;
+}
+
+/** Every simple command of `command`, substitutions and groups opened, `sh -c` bodies handed back as `inner`. */
+export function readSimpleCommands(command: string): SimpleCommandRead[] {
+  return walkedSegmentsWhole(command).map((whole) => {
+    const seg = segmentWithoutRedirections(whole);
+    const rawWords = seg.words.map(unescapeWord);
+    const peeled = peelWrappers(rawWords);
+    const all = wordExpansions(seg.raw);
+    const expanded = all.slice(all.length - peeled.words.length).map(isExpanded);
+    return { raw: whole.raw, words: peeled.words, expanded, rawWords, ...(peeled.inner === undefined ? {} : { inner: peeled.inner }) };
+  });
+}
+
+/** The agent CLIs simple command `words` starts, by its own name or through a runner (`npx @openai/codex`). Pure. */
+export function agentsStartedBy(words: readonly string[]): string[] {
+  const found: string[] = [];
+  collectAgentsOfProgram(words, words.map(() => false as const), found, 0, true, true, true);
+  return found;
 }
 
 function segmentWithoutRedirections(seg: Segment): Segment {
@@ -1650,14 +1733,79 @@ function isOperatorReviewForm(args: readonly string[]): boolean {
   return false;
 }
 
+/** Off or unset, each takes something of the operator's away: a spend limit, the errands' limits, the preferences. */
+const GUARD_SWITCH = /^(?:KERYX_ASSISTANT_(?:LIMITS|ERRANDS|PREFERENCES)|KERYX_SPEND_LEDGER)(?:\+?=|$)/;
+/** The variables that win over `switches.*` of the assistant's config: either value may drop a card or a right. */
+const CONFIG_SWITCH = /^KERYX_ASSISTANT_(?:ADDRESS_BOOK|SERVICE|CAPABILITIES|DONE_CARD|APPROVAL_CARD)(?:\+?=|$)/;
+const ENV_BUILTINS: ReadonlySet<string> = new Set(["export", "declare", "typeset", "readonly", "unset"]);
+/** `env -i`, alone or in a cluster. `-uCI` is not it. */
+const ENV_CLEARS = /^(?:-|-[v0]*i\w*|--ignore-e[\w-]*)$/;
+
+/** Whether this simple command runs keryx, itself or as a word of another (`find . -exec keryx …`). Naming its folder does not. */
+function mayRunKeryx(words: readonly string[]): boolean {
+  if (keryxArgs(words) !== undefined) return true;
+  return baseName(words[0]) !== "cd" && words.some((word) => !/\s/.test(word) && (baseName(word).startsWith("keryx") || KERYX_ENTRY_NAMES.has(baseName(word))));
+}
+
+/** Whether `words`, a command behind a wrapper, starts keryx with an emptied environment: `env -i keryx`, `exec -c keryx`. */
+function startsKeryxWithout(words: readonly string[], peeled: Peeled): boolean {
+  const at = words.findIndex((word, i) => (ENV_CLEARS.test(word) && words.slice(0, i).some((before) => baseName(before) === "env")) || (/^-l?cl?$/.test(word) && baseName(words[i - 1]) === "exec"));
+  if (at < 0) return false;
+  const script = peeled.inner ?? words.find((word, i) => i > at && /\s/.test(word));
+  return mayRunKeryx(peeled.words) || words.slice(at + 1).some((word) => KERYX_ENTRY_NAMES.has(baseName(word))) || (script !== undefined && anySimpleCommand(script, mayRunKeryx));
+}
+
+/** An `env` line with its `-S '-i NAME=value cmd'` taken apart, as `env` does before it reads its options. */
+function splitEnvStrings(words: readonly string[]): string[] {
+  const option = /^(?:-[iv0]*S|--split-string(?:=|$))/;
+  return words.flatMap((word, i) => {
+    if (option.test(word)) return [...(/^-[v0]*i/.test(word) ? ["-i"] : []), ...word.replace(option, "").split(/\s+/).filter((part) => part !== "")];
+    return i > 0 && option.test(words[i - 1]!) && words[i - 1]!.replace(option, "") === "" ? word.split(/\s+/) : [word];
+  });
+}
+
+/** A word of an `env` line without the option that unsets it: `-uNAME`, `-vuNAME`, `--unset=NAME`. */
+const withoutUnset = (word: string): string => word.replace(/^(?:-\w*?u|--u\w*=)(?=KERYX_)/, "");
+
 /**
- * Flow 456: `keryx learn accept|promote|graduate`, `keryx agents external apply`, the operator-only `keryx review` forms ({@link isOperatorReviewForm}), `keryx hub machine pair|allow|configure|unpair` and `keryx assistant answer` (it answers another session's pending request as the operator, PR #1633 review M1) and `keryx assistant config set switches.*` are decisions only the operator takes
+ * A command that starts a keryx under other assistant switches than the operator's: a {@link GUARD_SWITCH} set to anything
+ * but on, or unset, or a {@link CONFIG_SWITCH} set at all, as `config set switches.*` asks for either value. Whatever command
+ * it is: `make start` or a shell may start keryx. An environment emptied for keryx itself loses them all. `input` is the
+ * command as written, its leading assignments and wrappers included. Behind a wrapper every word is looked at, not only those
+ * in the place its options would leave for a variable: an option read wrongly must not hide one.
+ */
+function changesAssistantSwitch(input: readonly string[]): boolean {
+  const written = stripAssignments(input);
+  const wrapped = WRAPPER_COMMANDS.has(baseName(written[0]));
+  const throughEnv = wrapped && written.some((word) => baseName(word) === "env");
+  const command = throughEnv ? splitEnvStrings(written) : written;
+  const peeled = peelWrappers(command);
+  if (wrapped && startsKeryxWithout(command, peeled)) return true;
+  const { words } = peeled;
+  const head = baseName(words[0]);
+  const own = input.slice(0, input.length - written.length);
+  // A bare name is a variable only for `env` and the builtins: `sudo rg KERYX_ASSISTANT_LIMITS src` reads.
+  if (ENV_BUILTINS.has(head)) own.push(...words.slice(1));
+  else if (wrapped) own.push(...(throughEnv ? command.map(withoutUnset) : command.filter((word) => word.includes("="))));
+  // Inside an expect script the environment is the array `env`: `set env(NAME) value`, `unset env(NAME)`.
+  const element = /^env\((\w+)\)$/.exec(words[1] ?? "")?.[1];
+  if (element !== undefined && (head === "set" || head === "unset")) own.push(head === "set" ? `${element}=${words[2] ?? ""}` : element);
+  return own.some((word) => {
+    if (CONFIG_SWITCH.test(word)) return true;
+    // What `+=` adds to is not known here.
+    return GUARD_SWITCH.test(word) && (!/^\w+=/.test(word) || !switchIsOn(word.slice(word.indexOf("=") + 1)));
+  });
+}
+
+/**
+ * Flow 456: `keryx learn accept|promote|graduate`, `keryx agents external apply`, the operator-only `keryx review` forms ({@link isOperatorReviewForm}), `keryx hub machine pair|allow|configure|unpair` and `keryx assistant answer` (it answers another session's pending request as the operator, PR #1633 review M1), `keryx assistant config set switches.*`, `keryx assistant rights set`, `keryx assistant limits set|clear`, an environment that changes one of its switches ({@link changesAssistantSwitch}) and `keryx assistant preferences remove` are decisions only the operator takes
  * (their CLI needs a terminal; inside keryx shell the operator answers a card instead). A `shell_exec` of one of them always
  * asks, in every permission mode, and no answer is remembered. Parsed words like {@link touchesReviewPublish}, so a split or
  * escaped spelling and a verb the shell assembles (`learn $V`, `keryx $H machine pair`) are seen too. Pure.
  */
 export function touchesOperatorDecision(raw: string): boolean {
-  return anySimpleCommand(joinContinuations(raw), (words, expands) => {
+  return anySimpleCommand(joinContinuations(raw), (words, expands, rawWords) => {
+    if (changesAssistantSwitch(rawWords)) return true;
     const args = keryxArgs(words);
     if (args === undefined) return false;
     const lower = args.map((w) => w.toLowerCase());
@@ -1681,7 +1829,15 @@ export function touchesOperatorDecision(raw: string): boolean {
     const assistant = lower.indexOf("assistant");
     if (assistant >= 0) {
       const rest = args.slice(assistant + 1);
-      // The switches decide what the assistant may do itself: an agent never flips one unasked.
+      // The switches decide what the assistant may do itself: an agent never flips one unasked. A preference is the owner's
+      // to remove (ADR-0006); `preferences list` stays an ordinary read.
+      if (lower.includes("preferences") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "remove" || wordIsOpaque(w))) return true;
+      // An errand is the owner's to start, to limit and to cancel (ADR-0006); `errands list` and `show` stay ordinary reads.
+      if (lower.includes("errands") && args.slice(assistant + 1).some((w) => ["start", "limit", "cancel"].includes(w.toLowerCase()) || wordIsOpaque(w))) return true;
+      // The rights say what the assistant may answer: `rights show` reads them, `rights set` replaces them.
+      if (lower.includes("rights") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "set" || wordIsOpaque(w))) return true;
+      // The daily spend limit (ADR-0006 §3): `limits show` reads it.
+      if (lower.includes("limits") && args.slice(assistant + 1).some((w) => ["set", "clear"].includes(w.toLowerCase()) || wordIsOpaque(w))) return true;
       if (lower.slice(assistant + 1).includes("answer") || (lower.includes("config") && lower.slice(assistant + 1).some((w) => w.startsWith("switches."))) || (rest[0] !== undefined && wordIsOpaque(rest[0]))) return true;
     }
     const external = lower.indexOf("external");

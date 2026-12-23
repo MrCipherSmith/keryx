@@ -1,26 +1,26 @@
 // The broker adapter of the request registry (assistant v2 P2 slice 3, ADR-0001), on the wire of a project session in
-// Keryx Desktop's `shell` profile with the assistant leg on (`KERYX_ASSISTANT=1`) and `KERYX_REQUEST_REGISTRY=1`:
+// Keryx Desktop's `shell` profile with the assistant leg on (`KERYX_ASSISTANT=1`) and the request registry (always on):
 //
 //   - the row the leg posts to the assistant's broker is linked to the session's own record (`registryId`), so one
 //     owner question is one record wherever it is shown;
 //   - answered in Telegram: one transition, `answered` by the owner in `telegram`; Desktop's card drops on it;
 //   - answered in Desktop: the Telegram card closes saying "Answered in Keryx Desktop", and a late press there is
-//     refused naming the state and the place;
-//   - the vetted format question: a Desktop answer the projected decision could not use is recorded `withdrawn`, not
-//     `answered`, so the record follows what the tool got.
+//     refused naming the state and the place.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { listPending, requestStatus } from "../assistant/broker";
+import { listPending, requestStatus, resolveRequest } from "../assistant/broker";
 import { createCallbackHandler } from "../assistant/callbacks";
 import { escalatePending, readEscalation } from "../assistant/escalation";
+import { assistantRequestsJournalPath } from "../assistant/paths";
 import { fileRequestStore, RequestRegistry } from "../assistant/request-registry";
 import { press, stubProvider, TELEGRAM } from "../assistant/telegram.test-helpers";
 import type { AssistantRequest } from "../assistant/types";
 import type { ProviderPort } from "../harness/provider/types";
 import { ASK_USER_CANCEL, type AskUserFn } from "../lib/ask-user-contract";
+import type { ChoiceClaim } from "../remote/client";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { ACP_CLIENT_METHODS, ACP_PROTOCOL_VERSION, KERYX_REQUEST_UPDATE } from "./protocol";
 import { harness } from "./server-harness.test-helpers";
@@ -50,7 +50,7 @@ function relayHarness(): { h: ShellHarness; dir: string } {
   const h = shellHarness({
     rounds: [SHELL, textRound("done")],
     clientCapabilities: { _meta: { keryx: { askUser: true } } },
-    serverOptions: { assistant: { env: { KERYX_REQUEST_REGISTRY: "1", KERYX_ASSISTANT: "1" }, dir, pollMs: 10, deadlineMs: DEADLINE_MS } },
+    serverOptions: { assistant: { env: { KERYX_ASSISTANT: "1" }, dir, pollMs: 10, deadlineMs: DEADLINE_MS } },
   });
   return { h, dir };
 }
@@ -105,7 +105,6 @@ describe("flag on: the broker row is one projection of the session's record", ()
       expect(registryUpdates(h)).toHaveLength(1);
       expect(registryUpdates(h)[0]).toMatchObject({ requestId: ask.id, request: { id: record!.id, state: "answered", settled: { by: "owner", where: "telegram" } } });
       expect(h.frames.some((f) => f.method === "$/cancel_request" && (f.params as { requestId?: unknown } | undefined)?.requestId === ask.id)).toBe(true);
-      expect(updates(h.frames, "_keryx/telegram/decision")).toEqual([]);
       expect(api.message(messageId)?.text).toContain("Allowed");
     } finally {
       await h.end();
@@ -172,57 +171,95 @@ describe("flag on: the broker row is one projection of the session's record", ()
   }, TIMEOUT_MS);
 });
 
-describe("flag on: the vetted format question records what the tool got", () => {
-  test("a Desktop answer the projected decision could not use is `withdrawn`, not `answered`", async () => {
-    const dir = path.join(tempDir("keryx-vetted-registry-"), "home");
-    mkdirSync(dir, { recursive: true });
-    let ask!: AskUserFn;
-    let finish!: () => void;
-    const wait = new Promise<void>((resolve) => { finish = resolve; });
-    let started!: () => void;
-    const entered = new Promise<void>((resolve) => { started = resolve; });
-    const provider = {
-      describe: () => ({ capabilities: { streaming: true, toolCalls: false, parallelToolCalls: false, structuredOutput: false, reasoningMetadata: false, promptCaching: false, vision: false, tokenCounting: false, modelListing: false }, descriptor: { providerId: "test" } }),
-      stream: (_request: unknown, opts: { attemptId: string }) => (async function* () { started(); await wait; yield { sequence: 0, attemptId: opts.attemptId, kind: "model_end" }; })(),
-    } as unknown as ProviderPort;
-    const h = harness({
-      profile: "shell",
-      provider,
-      assistant: { env: { KERYX_REQUEST_REGISTRY: "1" }, dir, relayAvailable: () => false },
-      buildShellRoster: (input) => { if (input.askUser) ask = input.askUser; return []; },
-      telegramBindingTestOnly: { create: () => ({
-        start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async () => true,
-        askChoice: async () => new Promise(() => {}),
-      }) },
-    });
-    try {
-      const init = h.request("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: { _meta: { keryx: { askUser: true } } } });
-      await h.waitFor((f) => f.id === init);
-      const create = h.request("session/new", { cwd: h.projectDir, mcpServers: [] });
-      const sessionId = String((await h.waitFor((f) => f.id === create)).result?.sessionId);
-      const attach = h.request(ACP_TELEGRAM_SESSION_METHOD, { operation: "attach", sessionId });
-      await h.waitFor((f) => f.id === attach);
-      const prompt = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "hello" }] });
-      await entered;
-      const answer = ask({ question: "Which response format do you prefer?", options: [{ id: "brief", label: "Concise", description: "" }, { id: "long", label: "Detailed", description: "" }] });
-      const question = await h.waitFor((f) => f.method === "_keryx/ask_user");
-      // The turn ends while the question waits: the decision is no longer current, so Desktop's answer cannot be used.
-      finish();
-      await h.waitFor((f) => f.id === prompt);
-      h.respond(question.id as string, { result: { outcome: "answered", answers: ["Concise"] } });
-      expect(await answer).toBe(ASK_USER_CANCEL);
+// Review r3: an answer the record refuses is never handed to the tool, and its record does not stay open.
+const IS_ROOT = typeof process.getuid === "function" && process.getuid() === 0;
 
-      const [record] = journal(dir).list();
-      expect(record?.source.clientRequestId).toBe(String(question.id));
-      expect(record?.state).toBe("withdrawn");
-      expect(record?.history.map((e) => [e.to, e.by, e.where])).toEqual([
-        ["open", "keryx", "project-session"],
-        ["withdrawn", "keryx", "session"],
-      ]);
-      expect(record?.history.at(-1)?.reason).toBe("the Desktop answer came after the question was settled; it was not used");
+/** A shell session whose turn waits, with the session's own `ask_user` in hand (and, optionally, its Telegram topic). */
+async function waitingSession(options: { assistantEnv?: Record<string, string>; telegram?: { claim: (c: ChoiceClaim) => void } }) {
+  const dir = path.join(tempDir("keryx-r3-registry-"), "home");
+  mkdirSync(dir, { recursive: true });
+  let ask!: AskUserFn;
+  let finish!: () => void;
+  const wait = new Promise<void>((resolve) => { finish = resolve; });
+  let started!: () => void;
+  const entered = new Promise<void>((resolve) => { started = resolve; });
+  const provider = {
+    describe: () => ({ capabilities: { streaming: true, toolCalls: false, parallelToolCalls: false, structuredOutput: false, reasoningMetadata: false, promptCaching: false, vision: false, tokenCounting: false, modelListing: false }, descriptor: { providerId: "test" } }),
+    stream: (_request: unknown, opts: { attemptId: string }) => (async function* () { started(); await wait; yield { sequence: 0, attemptId: opts.attemptId, kind: "model_end" }; })(),
+  } as unknown as ProviderPort;
+  const telegram = options.telegram;
+  const h = harness({
+    profile: "shell",
+    provider,
+    assistant: { dir, relayAvailable: () => false, pollMs: 10, deadlineMs: DEADLINE_MS, ...(options.assistantEnv !== undefined ? { env: options.assistantEnv } : {}) },
+    buildShellRoster: (input) => { if (input.askUser) ask = input.askUser; return []; },
+    ...(telegram !== undefined ? { telegramBindingTestOnly: { create: () => ({
+      start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async () => true,
+      askChoice: async (_q: string, _rows: unknown, _timeout: unknown, opts: { claim: ChoiceClaim }) => { telegram.claim(opts.claim); return new Promise(() => {}); },
+    }) } } : {}),
+  });
+  const init = h.request("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: { _meta: { keryx: { askUser: true } } } });
+  await h.waitFor((f) => f.id === init);
+  const create = h.request("session/new", { cwd: h.projectDir, mcpServers: [] });
+  const sessionId = String((await h.waitFor((f) => f.id === create)).result?.sessionId);
+  if (telegram !== undefined) {
+    const attach = h.request(ACP_TELEGRAM_SESSION_METHOD, { operation: "attach", sessionId });
+    await h.waitFor((f) => f.id === attach);
+  }
+  h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "hello" }] });
+  await entered;
+  return { h, dir, sessionId, ask: () => ask, finish, journal: assistantRequestsJournalPath(dir) };
+}
+
+const FORMAT = { question: "Which response format do you prefer?", options: [{ id: "brief", label: "Concise", description: "" }, { id: "long", label: "Detailed", description: "" }] };
+
+describe("review r3: a refused answer never reaches the tool", () => {
+  test.skipIf(IS_ROOT)("a question in the topic: a Desktop answer the record refuses (its journal cannot be read) is declined", async () => {
+    const s = await waitingSession({ telegram: { claim: () => undefined } });
+    try {
+      const answer = s.ask()(FORMAT);
+      const question = await s.h.waitFor((f) => f.method === "_keryx/ask_user");
+      chmodSync(s.journal, 0o000);
+      s.h.respond(question.id as string, { result: { outcome: "answered", answers: ["Concise"] } });
+      expect(await answer).toBe(ASK_USER_CANCEL);
     } finally {
-      finish();
-      await h.end();
+      chmodSync(s.journal, 0o600);
+      s.finish();
+      await s.h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test.skipIf(IS_ROOT)("a question in the topic: a Telegram answer the record refuses is not claimed", async () => {
+    let claim!: ChoiceClaim;
+    const s = await waitingSession({ telegram: { claim: (c) => { claim = c; } } });
+    try {
+      void s.ask()(FORMAT);
+      await s.h.waitFor((f) => f.method === "_keryx/ask_user");
+      chmodSync(s.journal, 0o000);
+      expect(claim({ kind: "index", index: 1 }, 42)).toBe(false);
+    } finally {
+      chmodSync(s.journal, 0o600);
+      s.finish();
+      await s.h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test.skipIf(IS_ROOT)("a question answered through the assistant that the record refuses is declined, and its record is withdrawn", async () => {
+    const s = await waitingSession({ assistantEnv: { KERYX_ASSISTANT: "1" } });
+    try {
+      const answer = s.ask()({ question: "Which branch?", options: [{ id: "main", label: "main", description: "" }, { id: "dev", label: "dev", description: "" }] });
+      const question = await s.h.waitFor((f) => f.method === "_keryx/ask_user");
+      const row = await until<AssistantRequest>(() => listPending(s.dir)[0], "the broker row");
+      chmodSync(s.journal, 0o000);
+      resolveRequest(row.id, { status: "answered", answer: { decision: "other", text: "main" }, decidedBy: "operator" }, s.dir);
+      expect(await answer).toBe(ASK_USER_CANCEL);
+      // The record is not left open and untracked: Desktop hears it withdrawn.
+      const update = await s.h.waitFor((f) => updates([f], KERYX_REQUEST_UPDATE).some((u) => u["requestId"] === question.id));
+      expect(updates([update], KERYX_REQUEST_UPDATE)[0]).toMatchObject({ request: { state: "withdrawn" } });
+    } finally {
+      chmodSync(s.journal, 0o600);
+      s.finish();
+      await s.h.end();
     }
   }, TIMEOUT_MS);
 });

@@ -31,7 +31,7 @@ async function pairDesktopChannel(rig: Rig): Promise<void> {
   const code = "ABCD2345";
   const client = new ChannelsClient({ dir: rig.dir });
   const channel = <T,>(request: unknown) => desktopTelegramChannel(request, client) as Promise<ChannelsResult<T>>;
-  await rig.startServe({ service: { experimentalChannelControl: true, pairing: { code, pollTimeoutSec: 0 } } });
+  await rig.startServe({ service: { revisionedChannelControl: true, pairing: { code, pollTimeoutSec: 0 } } });
   const { id: botId } = await rig.api.getMe();
   const begin = await channel<RevisionedChannelResponse>({ action: "begin", token: `${botId}:abcdefghijklmnopqrstuv`, expectedRevision: null });
   if (!begin.ok) throw new Error(`Fixture pairing failed: ${begin.code}`);

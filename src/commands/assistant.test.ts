@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,12 +11,18 @@ import { submitRequest } from "../assistant/broker";
 import { buildPendingView, buildStatusView, type AssistantStatusView, type PendingView } from "../assistant/display";
 import { journalOperatorAnswer, listDecisions } from "../assistant/journal";
 import { loadAssistantConfig } from "../assistant/config";
+import { newPreferenceId, savePreference } from "../assistant/preferences";
+import { pauseErrand, readErrands } from "../assistant/errands";
 import { assistantBotTokenPath, assistantConfigPath, ensureAssistantDir } from "../assistant/paths";
 import type { RunAssistantOptions, RunAssistantResult } from "../assistant/process";
 import type { AssistantRequest } from "../assistant/types";
 import { projectIdentity, projectRegistryPath, registerProject } from "../lib/project-registry";
 import { fileShellAuditStore, ShellAuditJournal, type ShellAuditApproval } from "../assistant/shell-audit";
+import { readSpend, spendWords, type SpendReport } from "../assistant/spend";
+import { localDay, recordSpend, SPEND_KEEP_DAYS, spendDirPath, type SpendCall } from "../assistant/spend-ledger";
 import { addressBookPath, storeDesktopProjects } from "../assistant/address-book";
+import { digestStatePath } from "../assistant/digest-clock";
+import { FakeBotApi } from "../remote/fake-bot-api";
 import { assistantCommand } from "./assistant";
 
 let dir: string;
@@ -82,6 +88,7 @@ describe("help and usage errors", () => {
       "pending",
       "revoke",
       "audit",
+      "spend",
       "autostart",
       "capabilities",
       "telegram set-token",
@@ -935,12 +942,13 @@ describe("config show", () => {
     config: {
       deadlineSeconds: number;
       relayDesktopSessions: boolean;
-      switches: { addressBook: boolean; service: boolean; capabilities: boolean };
+      switches: { addressBook: boolean; service: boolean; capabilities: boolean; doneCard: boolean; approvalCard: boolean };
       switchesFromEnv: Record<string, boolean>;
       tiers: { triage: string; judgement: string };
       breaker: { consecutive: number; flood: number };
       telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
       chat: { provider: string | null; model: string | null };
+      digest: { enabled: boolean; time: string };
     };
   }
 
@@ -955,12 +963,13 @@ describe("config show", () => {
       config: {
         deadlineSeconds: 0,
         relayDesktopSessions: true,
-        switches: { addressBook: true, service: false, capabilities: false },
+        switches: { addressBook: true, service: true, capabilities: false, doneCard: false, approvalCard: false },
         switchesFromEnv: {},
         tiers: { triage: "light", judgement: "standard" },
         breaker: { consecutive: 3, flood: 20 },
         telegram: { chatId: null, allowedUserIds: [], topicName: null },
         chat: { provider: null, model: null },
+        digest: { enabled: true, time: "09:00" },
       },
     });
     expect(process.exitCode ?? 0).toBe(0);
@@ -979,12 +988,13 @@ describe("config show", () => {
     expect(view.config).toEqual({
       deadlineSeconds: 300,
       relayDesktopSessions: true,
-      switches: { addressBook: true, service: false, capabilities: false },
+      switches: { addressBook: true, service: true, capabilities: false, doneCard: false, approvalCard: false },
       switchesFromEnv: {},
       tiers: { triage: "standard", judgement: "standard" },
       breaker: { consecutive: 3, flood: 20 },
       telegram: { chatId: -100123, allowedUserIds: [4242, 4343], topicName: "Studio assistant" },
       chat: { provider: null, model: null },
+      digest: { enabled: true, time: "09:00" },
     });
     expect(printed()).not.toContain(FAKE_TOKEN);
     expect(printed()).not.toContain("FAKE_TEST_VALUE");
@@ -999,7 +1009,7 @@ describe("config show", () => {
     expect(text).toContain("deadlineSeconds: 0 (no deadline)");
     expect(text).toContain("relayDesktopSessions: true");
     expect(text).toContain("switches.addressBook: true");
-    expect(text).toContain("switches.service: false");
+    expect(text).toContain("switches.service: true");
     expect(text).toContain("tiers.triage: light");
     expect(text).toContain("tiers.judgement: standard");
     expect(text).toContain("telegram.chatId: (not set)");
@@ -1007,6 +1017,7 @@ describe("config show", () => {
     expect(text).toContain("telegram.topicName: (default)");
     expect(text).toContain("chat.provider: (not chosen)");
     expect(text).toContain("chat.model: (not chosen)");
+    expect(text).toContain("digest.time: 09:00 (local time)");
     expect(text).not.toContain(FAKE_TOKEN);
     expect(process.exitCode ?? 0).toBe(0);
   });
@@ -1136,6 +1147,111 @@ describe("audit (assistant v2 P4, ADR-0003)", () => {
   });
 });
 
+describe("spend (the spend ledger, ADR-0006)", () => {
+  const HOUR = 3_600_000;
+  /** One call `hoursAgo` hours ago that cost `usd`, or that nobody can price. */
+  function spent(hoursAgo: number, usd: number | undefined, over: Partial<SpendCall> = {}): void {
+    recordSpend(
+      { sessionId: "s1", projectRoot: "/work/alpha", surface: "acp", provider: "p", model: "m", ...over, usage: { inputTokens: 1200, outputTokens: 34, ...(usd === undefined ? {} : { cost: { amount: usd, currency: "USD" } }) } },
+      { env: { KERYX_SPEND_LEDGER: "1" }, dataDir: dir, configDir: dir, now: () => new Date(Date.now() - hoursAgo * HOUR), onError: (message) => { throw new Error(message); } },
+    );
+  }
+  const chat = { sessionId: "chat", projectRoot: "/home/me/.keryx/assistant", surface: "assistant-chat" } as const;
+
+  test("--since 24h gives what readSpend gives for that window; an unpriced call is said, not $0", async () => {
+    spent(30, 100, chat);
+    spent(2, 0.5, chat);
+    spent(1, undefined, chat);
+    spent(1, 3);
+    await assistantCommand(["spend", "--since", "24h", "--json", "--dir", dir], { env: { KERYX_SPEND_LEDGER: "1" } });
+    const { recording, ...view } = JSON.parse(printed()) as SpendReport & { recording: boolean };
+    expect(recording).toBe(true);
+    expect(view.assistantTotal).toMatchObject({ calls: 2, usd: 0.5, unpricedCalls: 1 });
+    // The daily digest asks the same reader for the same window.
+    const read = await readSpend({ since: new Date(view.since), until: new Date(view.until) }, { dir });
+    expect(view).toEqual(JSON.parse(JSON.stringify(read)));
+    expect(Date.parse(view.until) - Date.parse(view.since)).toBe(24 * HOUR);
+
+    out.length = 0;
+    await assistantCommand(["spend", "--since", "24h", "--dir", dir], { env: { KERYX_SPEND_LEDGER: "1" } });
+    const words = spendWords(read.assistantTotal);
+    expect(words).toBe("$0.50 (2 calls), plus 1 call unpriced (1.2K in, 34 out tokens)");
+    expect(printed()).toContain(`Assistant total: ${words}`);
+    expect(printed()).toContain("your own sessions: $3.00 (1 call)");
+    expect(printed()).not.toContain("the spend ledger is off");
+  });
+
+  test("the digest's spend line is the total `spend --since 24h` prints, and says when it is incomplete", async () => {
+    const line = async (args: string[], start: string): Promise<string | undefined> => {
+      out.length = 0;
+      await assistantCommand([...args, "--dir", dir], { env: {} });
+      return printed().split("\n").find((text) => text.startsWith(start))?.slice(start.length);
+    };
+    const both = async (): Promise<string> => {
+      const total = await line(["spend", "--since", "24h"], "Assistant total: ");
+      expect(await line(["digest"], "spend: ")).toBe(total as string);
+      return total as string;
+    };
+    spent(30, 100, chat);
+    spent(2, 0.5, chat);
+    spent(1, undefined, chat);
+    spent(1, 3);
+    expect(await both()).toBe("$0.50 (2 calls), plus 1 call unpriced (1.2K in, 34 out tokens)");
+    appendFileSync(path.join(spendDirPath(dir), `${localDay(new Date(Date.now() - HOUR))}.jsonl`), '{"v":1,"at":"20');
+    expect(await both()).toBe("$0.50 (2 calls), plus 1 call unpriced (1.2K in, 34 out tokens), incomplete");
+  });
+
+  test("--by lists projects (the default), sessions or days", async () => {
+    // A little ago: the window ends now, and leaves out a call made in this very millisecond.
+    spent(0.0001, 1);
+    spent(0.0001, 2, { sessionId: "s2", projectRoot: "/work/beta" });
+    const run = async (...args: string[]): Promise<string> => {
+      out.length = 0;
+      await assistantCommand(["spend", "--days", "2", ...args, "--dir", dir], { env: {} });
+      return printed();
+    };
+    expect(await run()).toContain("  /work/beta: $2.00 (1 call)\n  /work/alpha: $1.00 (1 call)");
+    expect(await run("--by", "session")).toContain("  s2 (your own sessions, /work/beta): $2.00 (1 call)");
+    expect(await run("--by", "day")).toContain(`  ${localDay(new Date())}: $3.00 (2 calls)`);
+    // Nothing is being recorded by this shell, and it says so.
+    expect(printed()).toContain("the spend ledger is off in this shell");
+  });
+
+  test("a day file that cannot be read is named and is not $0", async () => {
+    mkdirSync(path.join(spendDirPath(dir), `${localDay(new Date())}.jsonl`), { recursive: true });
+    await assistantCommand(["spend", "--day", localDay(new Date()), "--dir", dir], { env: {} });
+    expect(printed()).toContain("Assistant total: unknown");
+    expect(printed()).toContain(`warning: spend/${localDay(new Date())}.jsonl could not be read`);
+    expect(printed()).not.toContain("$0");
+  });
+
+  test("a window or grouping it cannot read is refused", async () => {
+    for (const [args, said] of [
+      [["--since", "yesterday"], "--since takes"],
+      [["--day", "2026-02-30"], "--day takes a date"],
+      [["--days", "0"], "--days takes a whole number from 1 to 90"],
+      [["--by", "errand"], "--by takes project, session, day"],
+      [["--day", "2026-12-20", "--days", "2"], "Give one of --since, --day and --days"],
+    ] as const) {
+      err.length = 0;
+      process.exitCode = 0;
+      await assistantCommand(["spend", ...args, "--dir", dir]);
+      expect(err.join("\n")).toContain(said);
+      expect(process.exitCode).toBe(1);
+    }
+    expect(out).toEqual([]);
+    await expect(assistantCommand(["spend", "--bogus"])).rejects.toThrow("Unknown option for `keryx assistant spend`: --bogus");
+  });
+
+  test("the assistant process deletes day files past their time when it starts", async () => {
+    spent(24 * (SPEND_KEEP_DAYS + 2), 1);
+    spent(1, 2);
+    expect(readdirSync(spendDirPath(dir))).toHaveLength(2);
+    await assistantCommand(["run", "--dir", dir], { run: async () => ({ ok: true, ticks: 1 }), signalTarget: new EventEmitter() });
+    expect(readdirSync(spendDirPath(dir))).toEqual([`${localDay(new Date(Date.now() - HOUR))}.jsonl`]);
+  });
+});
+
 describe("projects (the address book, ADR-0005)", () => {
   function keryxProject(name: string): string {
     const folder = path.join(dir, "work", name);
@@ -1187,6 +1303,61 @@ describe("projects (the address book, ADR-0005)", () => {
   });
 });
 
+describe("digest", () => {
+  const setUp = async (): Promise<FakeBotApi> => {
+    const bot = new FakeBotApi();
+    await assistantCommand(["telegram", "set-chat", String(bot.chatId), "4242", "--dir", dir]);
+    out.length = 0;
+    return bot;
+  };
+
+  test("a day with nothing to report says only that; --now prints the digest anyway", async () => {
+    await assistantCommand(["digest", "--dir", dir]);
+    expect(printed()).toContain("Nothing to report for the last 24 hours");
+    expect(printed()).not.toContain("Daily digest");
+    out.length = 0;
+    await assistantCommand(["digest", "--now", "--dir", dir]);
+    expect(printed()).toContain("Daily digest");
+    expect(printed()).toContain("spend: not tracked yet");
+  });
+
+  test("it prints what waits and sends nothing without --send", async () => {
+    const bot = await setUp();
+    submitRequest(request("r1"), dir);
+    await assistantCommand(["digest", "--dir", dir], { bot });
+    await assistantCommand(["digest", "--now", "--dir", dir], { bot });
+    expect(printed()).toContain("Waiting on you (1)");
+    expect(bot.calls).toEqual([]);
+  });
+
+  test("--send posts what it printed to the assistant's topic, and does not count as the day's digest", async () => {
+    const bot = await setUp();
+    submitRequest(request("r1"), dir);
+    await assistantCommand(["digest", "--send", "--dir", dir], { bot });
+    expect(bot.sent.map((message) => message.text)).toEqual([out[0] as string]);
+    expect(bot.topics()).toHaveLength(1);
+    expect(existsSync(digestStatePath(dir))).toBe(false);
+  });
+
+  test("--send without a Telegram setup, or refused by it, fails and says so", async () => {
+    await assistantCommand(["digest", "--now", "--send", "--dir", dir]);
+    expect(err.join("\n")).toContain("Not sent");
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+    const bot = await setUp();
+    bot.setDown(true);
+    await assistantCommand(["digest", "--now", "--send", "--dir", dir], { bot });
+    expect(process.exitCode).toBe(1);
+    expect(printed()).not.toContain("Sent to");
+  });
+
+  test("an unknown flag or a word is refused", async () => {
+    await expect(assistantCommand(["digest", "--all", "--dir", dir])).rejects.toThrow();
+    await assistantCommand(["digest", "now", "--dir", dir]);
+    expect(process.exitCode).toBe(1);
+  });
+});
+
 describe("autostart", () => {
   const host = (dir: string, code = 0) => ({
     platform: "darwin",
@@ -1210,5 +1381,115 @@ describe("autostart", () => {
       process.exitCode = 0;
       rmSync(base, { recursive: true, force: true });
     }
+  });
+});
+
+describe("assistant preferences (ADR-0006)", () => {
+  const env = () => ({ KERYX_HOME: path.join(dir, "home") });
+  const run = (...args: string[]) => assistantCommand(["preferences", ...args, "--dir", dir], { env: env() });
+  async function save(text: string): Promise<string> {
+    const saved = await savePreference({ id: newPreferenceId(), text, why: "said so", confirmation: { requestId: "req-1", where: "telegram" } }, { dir, env: env() });
+    if (!saved.ok) throw new Error(saved.error);
+    return saved.value.id;
+  }
+
+  test("list shows each preference with its source, for a person and for a program", async () => {
+    await run("list");
+    expect(out.join("\n")).toContain("No preferences are saved.");
+    const id = await save("Use bun.");
+    out.length = 0;
+    await run("list");
+    expect(out.join("\n")).toContain(`${id}  Use bun.`);
+    expect(out.join("\n")).toContain("on telegram (card req-1)");
+    expect(out.join("\n")).toContain("KERYX_ASSISTANT_PREFERENCES=1 is not set");
+    out.length = 0;
+    await run("list", "--json");
+    expect(JSON.parse(out.join("\n"))).toMatchObject({ enabled: false, preferences: [{ id, text: "Use bun.", source: { confirmedBy: "owner", card: "req-1", where: "telegram" } }], unused: [] });
+  });
+
+  test("remove takes one out of use and refuses an unknown id", async () => {
+    const id = await save("Use bun.");
+    await run("remove", id);
+    expect(out.join("\n")).toContain(`Removed ${id}.`);
+    out.length = 0;
+    await run("list", "--json");
+    expect(JSON.parse(out.join("\n"))).toMatchObject({ preferences: [] });
+    expect(process.exitCode ?? 0).toBe(0);
+    await run("remove", id);
+    expect(err.join("\n")).toContain("Nothing was removed");
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("there is no verb that saves one", async () => {
+    await run("save", "Use bun.");
+    expect(err.join("\n")).toContain("Usage: keryx assistant preferences list");
+  });
+});
+
+describe("assistant errands (ADR-0006)", () => {
+  const run = (args: string[], options: { on?: boolean; terminal?: boolean } = {}) =>
+    assistantCommand(["errands", ...args, "--dir", dir], { env: options.on === false ? {} : { KERYX_ASSISTANT_ERRANDS: "1" }, isTerminal: options.terminal ?? true });
+
+  test("the owner starts one, reads it and cancels it once", async () => {
+    await run(["start", "Release notes", "Write the notes for 1.2"]);
+    const id = /e-\d{8}-[a-p]{4}/.exec(out.join("\n"))?.[0] ?? "";
+    expect(readErrands(dir).errands).toMatchObject([{ id, name: "Release notes", goal: "Write the notes for 1.2", state: "active", createdFrom: { surface: "cli" } }]);
+    out.length = 0;
+    await run([]);
+    expect(out.join("\n")).toContain(`${id}  active  Release notes`);
+    out.length = 0;
+    await run(["cancel", id, "--reason", "not needed"]);
+    await run(["show", id, "--json"]);
+    expect(JSON.parse(out.at(-1) ?? "")).toMatchObject({ id, state: "cancelled", end: { by: "owner", summary: "Cancelled by you on the command line. not needed" }, report: "pending", spend: "not tracked" });
+    await run(["cancel", id]);
+    expect(err.join("\n")).toContain("was already cancelled");
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("the owner limits one, reads the limit, and lets a paused one go on; an agent without a terminal does not", async () => {
+    const env = { KERYX_ASSISTANT_ERRANDS: "1", KERYX_ASSISTANT_LIMITS: "1", KERYX_SPEND_LEDGER: "1" };
+    const limited = (args: string[], isTerminal = true) => assistantCommand(["errands", ...args, "--dir", dir], { env, isTerminal });
+    await assistantCommand(["limits", "set", "--per-errand", "2", "--dir", dir], { env });
+    await limited(["start", "Notes", "Write them"]);
+    await limited(["start", "Docs", "Write those", "--limit", "7.5"]);
+    expect(readErrands(dir).errands.map((errand) => errand.limitUsd).sort()).toEqual([2, 7.5]);
+    expect(out.join("\n")).toContain("spend limit: $7.50");
+    const id = readErrands(dir).errands.find((errand) => errand.limitUsd === 2)?.id ?? "";
+    const one = () => readErrands(dir).errands.find((errand) => errand.id === id);
+    pauseErrand(id, "its limit of $2.00 is reached ($2.10 spent)", { dir });
+    out.length = 0;
+    await limited([]);
+    expect(out.join("\n")).toContain("paused: its limit of $2.00 is reached ($2.10 spent)");
+    await limited(["limit", id, "4"], false);
+    for (const bad of ["0", "-1", "lots", "1e9"]) await limited(["limit", id, bad]);
+    expect(one()).toMatchObject({ state: "paused", limitUsd: 2 });
+    await limited(["limit", id, "4"]);
+    expect(one()).toMatchObject({ state: "active", limitUsd: 4 });
+    expect(out.join("\n")).toContain("its spend limit is $4.00. Spent so far: $0.00 (no calls).");
+    expect(out.join("\n")).toContain("It is no longer paused. Tell the assistant chat to go on with it.");
+    // Limits switched off while it was paused: the way out is still there.
+    pauseErrand(id, "its limit is reached", { dir });
+    await run(["limit", id, "none"]);
+    expect(one()).toMatchObject({ state: "active" });
+    expect(one()).not.toHaveProperty("limitUsd");
+    const before = readErrands(dir).errands.length;
+    await run(["start", "More", "Write more", "--limit", "5"]);
+    expect(readErrands(dir).errands).toHaveLength(before);
+    expect(err.join("\n")).toContain("KERYX_ASSISTANT_LIMITS");
+  });
+
+  test("without a terminal or the flag nothing starts, and no file is written", async () => {
+    await run(["start", "Release notes", "Write them"], { terminal: false });
+    await run(["start", "Release notes", "Write them"], { on: false });
+    expect(err.join("\n")).toContain("runs only at a terminal");
+    expect(err.join("\n")).toContain("KERYX_ASSISTANT_ERRANDS=1 is not set");
+    expect(existsSync(path.join(dir, "assistant", "errands"))).toBe(false);
+  });
+
+  test("a damaged errand file is named in the list", async () => {
+    mkdirSync(path.join(dir, "assistant", "errands"), { recursive: true });
+    writeFileSync(path.join(dir, "assistant", "errands", "e-20261222-abcd.json"), "{");
+    await run(["list"]);
+    expect(err.join("\n")).toContain("errands/e-20261222-abcd.json is damaged");
   });
 });

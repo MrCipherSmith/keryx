@@ -89,6 +89,8 @@ export interface NormalizedError {
   detail?: {
     pendingToolCallId?: string;
     incompleteStream?: boolean;
+    /** The model may have run, and been charged, although the attempt failed: it timed out, or ended unfinished. */
+    maybeBilled?: boolean;
     /** Exact OpenAI HTTP 403 overload response; interactive recovery is bounded. */
     transientOverload403?: boolean;
     /** Confirmed HTTP/provider model-not-found response; safe routing may choose another pair. */

@@ -1,8 +1,17 @@
-import type { ApprovalAnswer, ChoiceAnswer, ClientStatus, InboundMeta, PressedApproval } from "../remote/client";
+import { redactSensitiveText } from "../security/service";
+import type { ApprovalAnswer, ChoiceAnswer, ChoiceClaim, ClientStatus, InboundMeta, PressedApproval } from "../remote/client";
 /** Desktop Telegram session-control contract. The server must not advertise this
  * capability until delegated actor, turn, and decision handling are implemented. */
 export const ACP_TELEGRAM_SESSION_METHOD = "_keryx/telegram/session";
 const MAX_PENDING_MIRROR_REPLIES = 16;
+const FAILURE_DETAIL_MAX = 200;
+
+/** What the topic is told when the turn's model call failed: one short line, with anything secret-shaped taken out. */
+export function modelFailureNotice(message: string): string {
+  const detail = redactSensitiveText(message).replace(/\s+/g, " ").trim();
+  const short = detail.length > FAILURE_DETAIL_MAX ? `${detail.slice(0, FAILURE_DETAIL_MAX - 1).trimEnd()}…` : detail;
+  return `The turn stopped: the model call failed.${short === "" ? "" : ` ${short}`}`;
+}
 
 export type TelegramSessionRequest =
   | { operation: "status"; sessionId: string }
@@ -10,7 +19,7 @@ export type TelegramSessionRequest =
   | { operation: "attach"; sessionId: string; topicName?: string };
 
 export type TelegramSessionReason =
-  | "serve-unavailable" | "connection-lost" | "pairing-required" | "capability-unavailable"
+  | "serve-unavailable" | "connection-lost" | "pairing-required" | "bot-not-running" | "capability-unavailable"
   | "lease-lost" | "topic-archived" | "operation-failed";
 
 export type TelegramSessionState =
@@ -42,8 +51,10 @@ export interface TelegramBindingClient {
   start(): Promise<{ ok: true; threadId: number; topicUrl?: string } | { ok: false; message: string }>;
   close(): Promise<void>;
   reply(text: string): Promise<boolean>;
-  askApproval?(prompt: string, timeoutMs: number, options: { signal: AbortSignal; claim: (answer: PressedApproval) => boolean }): Promise<ApprovalAnswer>;
-  askChoice?(text: string, rows: string[][], timeoutMs: number, options: { signal: AbortSignal; claim: (index: number, fromId: number) => boolean }): Promise<ChoiceAnswer>;
+  askApproval?(prompt: string, timeoutMs: number, options: { denyOnly?: boolean; openInDesktop?: boolean; inDesktop?: boolean; signal: AbortSignal; claim: (answer: PressedApproval) => boolean }): Promise<ApprovalAnswer>;
+  /** The background service can show a Desktop session's approval questions; an older one cannot. */
+  readonly desktopApprovals?: boolean;
+  askChoice?(text: string, rows: string[][], timeoutMs: number, options: { own?: boolean; openInDesktop?: boolean; inDesktop?: boolean; signal: AbortSignal; claim: ChoiceClaim }): Promise<ChoiceAnswer>;
 }
 
 export interface TelegramBindingDependencies {
@@ -158,17 +169,48 @@ export class TelegramSessionBindings {
     }
   }
 
-  projectChoice(sessionId: string, generation: string, signal: AbortSignal, claim: (index: number, fromId: number) => boolean): boolean {
-    const binding = this.bindings.get(sessionId);
-    if (binding === undefined || !this.isCurrent(sessionId, generation) || binding.client.askChoice === undefined) return false;
-    void binding.client.askChoice("Which response format do you prefer?", [["Concise"], ["Detailed"]], 300_000, { signal, claim }).catch(() => undefined);
+  /** Asks `card` in the topic; the options are those of `projectApproval`. False when the topic cannot take it. */
+  projectQuestion(
+    sessionId: string,
+    generation: string,
+    card: { readonly text: string; readonly rows: string[][]; readonly own: boolean },
+    options: { timeoutMs: number; outlives: boolean; signal: AbortSignal; claim: ChoiceClaim; undelivered: () => void },
+  ): boolean {
+    const client = this.bindings.get(sessionId)?.client;
+    if (client?.askChoice === undefined || !this.isCurrent(sessionId, generation)) return false;
+    const { signal, claim, undelivered } = options;
+    void client.askChoice(card.text, card.rows, options.timeoutMs, { inDesktop: true, ...(card.own ? { own: true } : {}), ...(options.outlives ? { openInDesktop: true } : {}), signal, claim }).then(
+      (answer) => { if (answer.refusal !== undefined && !signal.aborted) undelivered(); },
+      () => { if (!signal.aborted) undelivered(); },
+    );
     return true;
   }
 
-  projectApproval(sessionId: string, generation: string, prompt: string, timeoutMs: number, signal: AbortSignal, claim: (answer: PressedApproval) => boolean): boolean {
-    const binding = this.bindings.get(sessionId);
-    if (binding === undefined || !this.isCurrent(sessionId, generation) || binding.client.askApproval === undefined) return false;
-    void binding.client.askApproval(prompt, timeoutMs, { signal, claim }).catch(() => undefined);
+  /** Whether the topic of this attachment can show an approval question. */
+  canAskApproval(sessionId: string, generation: string): boolean {
+    const client = this.bindings.get(sessionId)?.client;
+    return this.isCurrent(sessionId, generation) && client?.askApproval !== undefined && client.desktopApprovals === true;
+  }
+
+  /**
+   * Asks `card` in the topic. The buttons live for `timeoutMs`; `outlives`: the request stays open in Desktop after that.
+   * `undelivered` hears that the topic never got it.
+   */
+  projectApproval(
+    sessionId: string,
+    generation: string,
+    card: { readonly prompt: string; readonly denyOnly: boolean },
+    options: { timeoutMs: number; outlives: boolean; signal: AbortSignal; claim: (answer: PressedApproval) => boolean; undelivered: () => void },
+  ): boolean {
+    const client = this.bindings.get(sessionId)?.client;
+    if (client?.askApproval === undefined || !this.canAskApproval(sessionId, generation)) return false;
+    const { signal, undelivered } = options;
+    // A card with only Deny takes no Allow, whatever the service passes on.
+    const claim = (answer: PressedApproval): boolean => !(card.denyOnly && answer.decision !== "deny") && options.claim(answer);
+    void client.askApproval(card.prompt, options.timeoutMs, { inDesktop: true, ...(options.outlives ? { openInDesktop: true } : {}), ...(card.denyOnly ? { denyOnly: true } : {}), signal, claim }).then(
+      (answer) => { if (answer.undelivered === true && !signal.aborted) undelivered(); },
+      () => { if (!signal.aborted) undelivered(); },
+    );
     return true;
   }
 
@@ -227,7 +269,12 @@ export class TelegramSessionBindings {
       await binding.client.reply(stopped ? "Stopping the Telegram turn." : "No Telegram turn is running for this attachment.");
       return;
     }
-    const result = text.trimStart().startsWith("/") ? "refused" : await this.deps.onInput({ sessionId, generation, text, actorId: meta.fromId, updateId: meta.updateId });
+    if (text.trimStart().startsWith("/")) {
+      const history = /^\/history(?:\s|$)/.test(command);
+      await binding.client.reply(`${history ? "/history works only for a session of keryx shell. Read this session's history in Keryx Desktop." : "Keryx Desktop does not take commands from here."} In this topic you can send /status, /stop or a message.`);
+      return;
+    }
+    const result = await this.deps.onInput({ sessionId, generation, text, actorId: meta.fromId, updateId: meta.updateId });
     if (result !== "accepted" && this.bindings.get(sessionId) === binding && this.deps.owns(sessionId, binding.lease)) {
       await binding.client.reply(result === "busy" ? "Input refused: this session is busy." : "Input refused.");
     }

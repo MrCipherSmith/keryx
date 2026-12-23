@@ -45,6 +45,7 @@ async function open(initial: TelegramAttachment, operations: string[]) {
       {open && <TelegramSessionDialog supported attachment={attachment}
         onClose={() => setOpen(false)} onSettings={() => {}}
         onControl={async operation => {
+          if (operation === "status") return true;
           operations.push(operation);
           setAttachment(operation === "attach" ? shared : { state: "detached" });
           return true;
@@ -63,6 +64,34 @@ test("the modal overlay is mounted outside the session pane", async () => {
   const layer = document.querySelector('[role="dialog"]')?.parentElement;
   expect(layer?.parentElement === document.body).toBe(true);
   expect(layer?.classList.contains("telegram-session-overlay")).toBe(true);
+});
+
+for (const [name, attachment] of [["before", { state: "detached" }], ["while", shared]] as const) {
+  test(`the dialog says ${name} sharing that commands reach the group and who can answer`, async () => {
+    await open(attachment as typeof shared, []);
+    const text = document.querySelector('[role="dialog"]')?.textContent ?? "";
+    expect(text).toContain("A request shows the full command or change, and everyone in the group can read it.");
+    expect(text).toContain("Only the paired account can answer.");
+  });
+}
+
+test("with no bot the dialog says to connect one in Settings, and names no version", async () => {
+  let settings = 0;
+  const asked: string[] = [];
+  function Session() {
+    const [attachment, setAttachment] = useState<TelegramAttachment>({ state: "detached" });
+    return <TelegramSessionDialog supported attachment={attachment} onClose={() => {}} onSettings={() => { settings += 1; }}
+      onControl={async operation => { asked.push(operation); setAttachment({ state: "unavailable", reason: "pairing-required" }); return true; }} />;
+  }
+  await act(async () => root.render(createElement(Session)));
+  // Asked when it opens, so what it says is not from when the session was opened.
+  expect(asked).toEqual(["status"]);
+  const text = document.querySelector('[role="dialog"]')?.textContent ?? "";
+  expect(text).toContain("No Telegram bot is connected. Connect one in Settings → Integrations");
+  expect(text).not.toMatch(/version|update/i);
+  expect(document.querySelector("form")).toBeNull();
+  await act(() => button("Open Integrations").click());
+  expect(settings).toBe(1);
 });
 
 test("Close and Open Integrations dismiss the unsupported Desktop-sessions dialog", async () => {

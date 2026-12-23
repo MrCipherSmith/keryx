@@ -1,13 +1,12 @@
 // The assistant chat's own `ask_user` through the request registry (assistant v2 P2 slice 1, ADR-0001), on the wire:
 //
-//   - flag on: the Desktop answer is one `answered` transition, journaled, and reaches the client as `_keryx/request`;
-//   - flag on: the permission wait running out is one `withdrawn` transition; the client hears ACP's cancel and the
-//     registry event, not the v1 `_keryx/telegram/decision`; a late answer is refused with the state and the place;
-//   - flag on: a chat question left open by a process that ended is expired at start;
-//   - flag off: no registry update and no journal, the v1 close as before.
+//   - the Desktop answer is one `answered` transition, journaled, and reaches the client as `_keryx/request`;
+//   - the permission wait running out is one `withdrawn` transition; the client hears ACP's cancel and the registry
+//     event; a late answer is refused with the state and the place;
+//   - a chat question left open by a process that ended is expired at start.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { assistantRequestsJournalPath } from "../assistant/paths";
@@ -18,7 +17,7 @@ import { ASSISTANT_PROJECT_REPLIES_CAPABILITY } from "./assistant-project-replie
 import { ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "./assistant-tools";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import { KERYX_ASSISTANT_PROJECT_TURN_UPDATE, KERYX_REQUEST_UPDATE, type AcpSessionUpdate } from "./protocol";
-import { ClientRequestBridge, ownerProcessAlive, requestRegistryEnabled, startClientRequestBridge } from "./request-registry";
+import { ClientRequestBridge, ownerProcessAlive, startClientRequestBridge } from "./request-registry";
 import { recordingProvider, removeFixtureFiles, shellHarness, textRound, toolRound, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
 
 const TIMEOUT_MS = 60_000;
@@ -38,7 +37,7 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-function harnessFor(rounds: readonly Round[], options: { registry: boolean; permissionWaitMs?: number; dir?: string }) {
+function harnessFor(rounds: readonly Round[], options: { permissionWaitMs?: number; dir?: string } = {}) {
   const base = tempDir("keryx-request-registry-");
   const configDir = path.join(base, "config");
   const alpha = path.join(base, "alpha");
@@ -59,7 +58,6 @@ function harnessFor(rounds: readonly Round[], options: { registry: boolean; perm
       shellConfigDir: configDir,
       assistantSessionFeed: NO_FEED,
       assistant: {
-        env: { KERYX_REQUEST_REGISTRY: options.registry ? "1" : "0" },
         dir: assistantDir,
         relayAvailable: () => false,
         followUpGraceMs: 0,
@@ -80,7 +78,7 @@ const ASK = toolRound("q1", "ask_user", { question: "Which format?", options: [{
 
 describe("flag on: the chat's ask_user settles through the registry", () => {
   test("open → answered in Desktop: one journaled transition, one `_keryx/request` update, no v1 close", async () => {
-    const { h, assistantDir } = harnessFor([ASK, textRound("ok")], { registry: true });
+    const { h, assistantDir } = harnessFor([ASK, textRound("ok")]);
     try {
       await h.initialize();
       const { sessionId } = await h.newSession();
@@ -98,7 +96,6 @@ describe("flag on: the chat's ask_user settles through the registry", () => {
       const settled = journal(assistantDir).get(open[0]!.id)!;
       expect(settled.state).toBe("answered");
       expect(settled.history.map((e) => e.to)).toEqual(["open", "answered"]);
-      expect(updates(h.frames, "_keryx/telegram/decision")).toEqual([]);
     } finally {
       await h.end();
     }
@@ -112,7 +109,7 @@ describe("flag on: the chat's ask_user settles through the registry", () => {
         toolRound("q1", "ask_user", { question: "Push the fix to main?", options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] }),
         textRound("No answer came."),
       ],
-      { registry: true, permissionWaitMs: 150 },
+      { permissionWaitMs: 150 },
     );
     try {
       await h.initialize();
@@ -133,7 +130,6 @@ describe("flag on: the chat's ask_user settles through the registry", () => {
       expect(registryUpdates(h)).toHaveLength(1);
       expect(registryUpdates(h)[0]).toMatchObject({ requestId: ask.id, request: { state: "expired", settled: { to: "expired", by: "keryx", where: "deadline", reason: "the question wait timed out" } } });
       // The registry event replaces the v1 surface close for this request.
-      expect(updates(h.frames, "_keryx/telegram/decision")).toEqual([]);
 
       // Desktop's answer crossed the withdrawal: refused by the registry, told in the chat, never handed to the tool.
       h.respond(ask.id as string, { result: { outcome: "answered", answers: ["Yes"] } });
@@ -154,7 +150,7 @@ describe("flag on: the chat's ask_user settles through the registry", () => {
     const dir = tempDir("keryx-request-registry-home-");
     const stale = RequestRegistry.load(fileRequestStore(dir), { owner: "999999999/gone" }).registry;
     const orphan = stale.open({ source: { kind: "assistant-chat", sessionId: "old", clientRequestId: "acp-agent-1" }, kind: "question", question: { text: "Old?", options: [] } });
-    const { h } = harnessFor([textRound("hi")], { registry: true, dir });
+    const { h } = harnessFor([textRound("hi")], { dir });
     try {
       await h.initialize();
       const record = journal(dir).get(orphan.id)!;
@@ -162,24 +158,6 @@ describe("flag on: the chat's ask_user settles through the registry", () => {
       expect(record.history.at(-1)).toMatchObject({ by: "keryx", where: "restart" });
       // Nothing is sent for a session this process never had.
       expect(registryUpdates(h)).toEqual([]);
-    } finally {
-      await h.end();
-    }
-  }, TIMEOUT_MS);
-});
-
-describe("flag off: v1 unchanged", () => {
-  test("the Desktop answer and the turn behave as before: no registry update, no journal", async () => {
-    const { h, assistantDir } = harnessFor([ASK, textRound("ok")], { registry: false });
-    try {
-      await h.initialize();
-      const { sessionId } = await h.newSession();
-      const turn = h.prompt(sessionId, "ask me");
-      const ask = await h.waitFor((f) => f.method === "_keryx/ask_user");
-      h.respond(ask.id as string, { result: { outcome: "answered", answers: ["A"] } });
-      await h.waitFor((f) => f.id === turn);
-      expect(registryUpdates(h)).toEqual([]);
-      expect(existsSync(assistantRequestsJournalPath(assistantDir))).toBe(false);
     } finally {
       await h.end();
     }
@@ -195,15 +173,6 @@ describe("the bridge", () => {
     const b = startClientRequestBridge({ store: memoryRequestStore(), sendUpdate: (sessionId, update) => sent.push({ sessionId, update }), refused: (_s, m) => refused.push(m), logError: () => undefined });
     return { b, sent, refused };
   }
-
-  test("the registry is on unless the switch is exactly 0", () => {
-    expect(requestRegistryEnabled({ KERYX_REQUEST_REGISTRY: "1" })).toBe(true);
-    expect(requestRegistryEnabled({ KERYX_REQUEST_REGISTRY: " 1 " })).toBe(true);
-    expect(requestRegistryEnabled({ KERYX_REQUEST_REGISTRY: "0" })).toBe(false);
-    expect(requestRegistryEnabled({ KERYX_REQUEST_REGISTRY: " 0 " })).toBe(false);
-    expect(requestRegistryEnabled({ KERYX_REQUEST_REGISTRY: "true" })).toBe(true);
-    expect(requestRegistryEnabled({})).toBe(true);
-  });
 
   test("each client outcome is one transition; a settled request is no longer tracked", () => {
     const { b, sent } = bridge();
@@ -249,6 +218,106 @@ describe("the bridge", () => {
     b.registry.settle(b.registry.list({ state: "open" })[0]!.id, "answered", { by: "owner", where: "desktop" });
     expect(sent).toEqual([]);
     expect(b).toBeInstanceOf(ClientRequestBridge);
+  });
+
+  test("a record another process settles (read from the shared journal) withdraws the client request it raised here and closes the card", () => {
+    const store = memoryRequestStore();
+    const sent: AcpSessionUpdate[] = [];
+    const refused: string[] = [];
+    const withdrawn: { id: string; reason: string; late: boolean }[] = [];
+    const b = startClientRequestBridge({
+      store,
+      sendUpdate: (_s, u) => sent.push(u),
+      refused: (_s, m) => refused.push(m),
+      withdraw: (id, reason, late) => {
+        withdrawn.push({ id, reason, late: late !== undefined });
+        late?.({ kind: "result", result: { outcome: "answered", answers: ["Yes"] } });
+        return true;
+      },
+      logError: () => undefined,
+    });
+    b.opened("s", "r1", request);
+    const recordId = b.recordIdOf("r1")!;
+    // Another process (the service, a daemon) loaded the same journal and settles the record there.
+    const elsewhere = RequestRegistry.load(store, { owner: "999999/elsewhere" }).registry;
+    expect(elsewhere.settle(recordId, "answered", { by: "owner", where: "telegram", reason: "pressed in Telegram" }).ok).toBe(true);
+    expect(withdrawn).toEqual([{ id: "r1", reason: "pressed in Telegram", late: true }]);
+    expect(b.tracks("r1")).toBe(false);
+    expect(sent).toEqual([{ sessionUpdate: KERYX_REQUEST_UPDATE, requestId: "r1", request: expect.objectContaining({ state: "answered", settled: expect.objectContaining({ where: "telegram" }) }) }]);
+    // A Desktop answer crossing the withdrawal is refused with the record's state and place; it changes nothing.
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toContain("it was answered in telegram by owner");
+    expect(b.close("r1", "withdrawn", { by: "keryx", where: "keryx" }, "late")).toBe(false);
+    b.dispose();
+  });
+
+  test("a Desktop allow the registry refuses (another process recorded a deny first) comes back closed, so the call is denied", () => {
+    const store = memoryRequestStore();
+    const refused: string[] = [];
+    const b = startClientRequestBridge({ store, sourceKind: "project-session", sendUpdate: () => undefined, refused: (_s, m) => refused.push(m), logError: () => undefined });
+    b.openedPermission("s", "p1", "git push", undefined, [{ optionId: "allow", kind: "allow_once" }, { optionId: "reject", kind: "reject_once" }]);
+    const recordId = b.recordIdOf("p1")!;
+    // Another process (a second writer, P5) denied it; its line is in the journal and this bridge has not read it yet.
+    store.lines.push(JSON.stringify({ v: 1, type: "settle", id: recordId, entry: { to: "answered", by: "owner", where: "telegram", at: "2026-12-22T10:00:00.000Z", decision: "deny" }, n: "other" }));
+    const allow = { kind: "result", result: { outcome: { outcome: "selected", optionId: "allow" } } } as const;
+    const outcome = b.settleFromOutcome("p1", allow);
+    expect(outcome.kind).toBe("closed");
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toContain("it was answered in telegram by owner");
+    expect(b.registry.get(recordId)?.history.at(-1)?.decision).toBe("deny");
+    // Nothing tracked any more: an outcome for it passes through unchanged.
+    expect(b.settleFromOutcome("p1", allow)).toEqual(allow);
+    b.dispose();
+  });
+
+  test("a data folder where the journal cannot be created does not stop the connection (every ACP profile starts the bridge)", () => {
+    const dir = tempDir("keryx-request-registry-ro-");
+    writeFileSync(path.join(dir, "assistant"), "");
+    const errors: string[] = [];
+    let b: ClientRequestBridge | undefined;
+    expect(() => {
+      b = startClientRequestBridge({ dir, sendUpdate: () => undefined, refused: () => undefined, logError: (m) => errors.push(m) });
+    }).not.toThrow();
+    b?.dispose();
+    expect(errors.some((m) => m.includes("checked every"))).toBe(true);
+  });
+
+  test.skipIf(typeof process.getuid === "function" && process.getuid() === 0)("a Desktop answer refused because the journal cannot be read is declined, and its record is withdrawn and announced (review r3)", () => {
+    const dir = tempDir("keryx-request-registry-unreadable-");
+    const sent: unknown[] = [];
+    const refused: string[] = [];
+    const b = startClientRequestBridge({ dir, sendUpdate: (_s, update) => sent.push(update), refused: (_s, m) => refused.push(m), logError: () => undefined });
+    b.openedPermission("s", "p1", "git push", undefined, [{ optionId: "allow", kind: "allow_once" }]);
+    const recordId = b.recordIdOf("p1")!;
+    const file = assistantRequestsJournalPath(dir);
+    chmodSync(file, 0o000);
+    try {
+      const outcome = b.settleFromOutcome("p1", { kind: "result", result: { outcome: { outcome: "selected", optionId: "allow" } } });
+      expect(outcome.kind).toBe("closed");
+      expect(refused[0]).toContain(file);
+      // Not left open and untracked: the record is withdrawn here and every view hears it.
+      expect(b.tracks("p1")).toBe(false);
+      expect(b.registry.get(recordId)?.state).toBe("withdrawn");
+      expect(sent.at(-1)).toMatchObject({ sessionUpdate: "_keryx/request", requestId: "p1", request: { state: "withdrawn" } });
+    } finally {
+      chmodSync(file, 0o600);
+      b.dispose();
+    }
+  });
+
+  test("close withdraws the client request first; a request no longer pending is left to its outcome", () => {
+    const withdrawable = new Set(["r1"]);
+    const sent: AcpSessionUpdate[] = [];
+    const b = startClientRequestBridge({ store: memoryRequestStore(), sendUpdate: (_s, u) => sent.push(u), refused: () => undefined, withdraw: (id) => withdrawable.delete(id), logError: () => undefined });
+    b.opened("s", "r1", request);
+    b.opened("s", "r2", request);
+    expect(b.close("r1", "expired", { by: "keryx", where: "deadline", reason: "the question wait timed out" }, "the question wait timed out")).toBe(true);
+    // r2's answer is already on its way: nothing is recorded here, the outcome records it.
+    expect(b.close("r2", "withdrawn", { by: "keryx", where: "keryx" }, "cancelled")).toBe(false);
+    expect(b.tracks("r2")).toBe(true);
+    b.settleFromOutcome("r2", { kind: "result", result: { outcome: "answered", answers: ["No"] } });
+    expect(sent.map((u) => (u.sessionUpdate === KERYX_REQUEST_UPDATE ? [u.requestId, u.request.state] : []))).toEqual([["r1", "expired"], ["r2", "answered"]]);
+    b.dispose();
   });
 
   test("permission requests: a selected option (allow or reject) is an answer, `cancelled` is not; a late allow is refused", () => {

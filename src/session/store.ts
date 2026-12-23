@@ -948,7 +948,8 @@ export function createSession(opts: {
 }
 
 /** List sessions for a project only (isolation). Newest updated first. */
-export function listSessions(cwd: string, dataDir?: string): SessionSummary[] {
+/** `onUnreadable` is told the folder name (the session id) of each session left out because its summary cannot be read. */
+export function listSessions(cwd: string, dataDir?: string, onUnreadable?: (id: string) => void): SessionSummary[] {
   const projectPath = resolveProjectRoot(cwd);
   const root = projectSessionsDir(projectPath, dataDir);
   if (!existsSync(root)) {
@@ -961,6 +962,7 @@ export function listSessions(cwd: string, dataDir?: string): SessionSummary[] {
     }
     const summary = readSummaryFile(path.join(root, name, "summary.json"));
     if (summary === undefined) {
+      onUnreadable?.(name);
       continue;
     }
     if (path.resolve(summary.projectPath) !== path.resolve(projectPath)) {

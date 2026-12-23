@@ -1,6 +1,8 @@
 # ADR-0001: One request registry for owner-facing questions and approvals
 
-- **Status:** Accepted for slices 1 (2026-12-19), 2, 3 and 5 (2026-12-20); on by default since slice 4 (2026-12-20), `KERYX_REQUEST_REGISTRY=0` turns it off
+- **Status:** Accepted for slices 1 (2026-12-19), 2, 3 and 5 (2026-12-20); on by default since slice 4 (2026-12-20); slice 6
+  (2026-12-22) follows the journal across processes; slice 7 (2026-12-22, AV-2.6) removes the v1 close paths and the
+  `KERYX_REQUEST_REGISTRY` switch
 - **Scope:** `src/assistant/request-registry.ts`, `src/acp/request-registry.ts`, `src/acp/server.ts` (`askClientOnce`,
   `askVettedQuestion`, `askPermissionFor`, `cancelTurn`, `closeClientRequest`), `src/acp/telegram-approval.ts`,
   `apps/desktop/src/assistant/useAssistantChat.ts`, `apps/desktop/src/session/useAcpSession.ts`; slice 3: `src/acp/assistant-leg.ts`,
@@ -104,7 +106,7 @@ restart and remain answerable.
 
 ## Migration
 
-`KERYX_REQUEST_REGISTRY` (read from the assistant options' env, else `process.env`) switches the registry for the
+Historical since slice 7, which removed the switch. `KERYX_REQUEST_REGISTRY` (read from the assistant options' env, else `process.env`) switched the registry for the
 `assistant` profile (slice 1) and every other profile (slice 2). Slices 1–3 shipped it off unless the value was `1`.
 Since slice 4 it is **on by default**: only the exact value `0` turns it off, and with it off nothing is constructed and
 every v1 path is byte-identical. `0` is the way back while both paths live side by side; AV-2.6 removes the v1 close
@@ -205,7 +207,7 @@ is written: "Already answered in Keryx Desktop (10:01 UTC). Your answer was not 
 where the session settled the record and has not yet closed the row; nothing is written, and the session's own close
 follows.
 
-**The vetted question race (fixed).** `askVettedQuestion` now records after the claim: a Desktop answer the projected
+**The vetted question race (fixed; the path was removed later: every question of a shared session now goes to its topic through `askInTopic`, which records the answer the same way).** `askVettedQuestion` now records after the claim: a Desktop answer the projected
 decision could not use (settled elsewhere, past its deadline, turn gone) is `withdrawn` (keryx, session, "the Desktop
 answer came after the question was settled; it was not used"), via `settleFromOutcome(..., unused)`; the tool's decline
 and the record agree.
@@ -239,8 +241,8 @@ pending requests *after* the load, so a replay would arrive before the card it s
 
 Only records this process opened answer (`owner` is the registry's own): a client request id (`acp-agent-7`) is per
 process, so the same id in an earlier process's record is another request. Unknown ids are left out, and an open record
-is answered as `open`, so the view can tell the two apart. The ids are capped at 200 per call. With the registry off the
-method is not served (-32601), and the view keeps its cards and goes by live updates, as before; it is not advertised in
+is answered as `open`, so the view can tell the two apart. The ids are capped at 200 per call. With the registry off (until
+slice 7 removed the switch) the method was not served (-32601), and the view keeps its cards and goes by live updates, as before; it is not advertised in
 `initialize._meta.keryx.extensions` because it depends on the switch, and Desktop treats -32601 as "no catch-up".
 
 **The decision on the record (decision).** An `answered` permission's history entry carries `decision: "allow" | "deny"`,
@@ -263,16 +265,135 @@ memory: a daemon restarted in that window leaves the card as the press wrote it.
 use (the turn ended between the answer and the claim) is `withdrawn` (keryx, session, "the Desktop answer came after the
 decision was settled; it was not used"), as `askVettedQuestion` does since slice 3.
 
+### Slice 6: one journal, followed by every process
+
+**Events across processes (decision): the journal is the bus.** Every process that keeps a registry (each Desktop
+`shell` connection, the assistant chat, the daemon, the P3 service) already appends to the same `requests.jsonl`, so the
+journal carries the events too; no second channel can disagree with it. `RequestRegistry.follow()` tails it: the store's
+`watch` (an `fs.watch` on the journal folder, plus a size check every `FOLLOW_CHECK_MS` = 1 s for file systems that drop
+events) calls `refresh()`, which reads the whole lines appended since the last read (`readSince`, byte cursor, a line
+still being written is left for the next read, a shorter file is read again from the top) and applies them. A record it
+did not hold is announced `opened`, an open one another process settled is announced `settled`: the same events a
+process's own writes give, so a subscriber cannot tell where the transition happened except from the record. A process
+reading its own lines back changes nothing (memory is updated before the write). Rejected: the agent bus. It is not
+running in every process that holds a record (the daemon, a headless chat), and a second channel next to the journal
+would need its own rule for which one is right after a restart.
+
+**A settle reads the journal first (decision).** `settle` calls `refresh()` before it looks at the record, so a copy
+that went stale in memory (a process that loaded the journal while the record was open and has not followed since)
+refuses a transition another process already wrote, with that record's state and place (AV-2.4), and writes nothing.
+The read is incremental (only the bytes after the cursor), so it costs one `fstat` and a short read per press. Two
+processes expiring the same dead owner's records at start (`expireOrphans`) now record one `expired`, not two.
+
+**Two processes settling at once: the first line wins (decision, review r1).** A read and an append are not one step, so
+two processes can both read a record open and both append a settle. A settle line carries a nonce (`n`); after its
+append the writer reads the journal again, and the transition is its own only when the first settle line for the record
+carries its nonce. Otherwise it returns the winner's refusal (`not-open`, with the winner's state and place) and
+announces nothing of its own; every reader replays the same first line, so all processes agree. Rejected: a lock file,
+which needs stale-lock recovery across a crashed owner for no gain over the journal's own order. The ACP bridge returns
+the settle result: `settleFromOutcome` turns a refused allow into a `closed` outcome, so a permission another process
+denied is denied here too, and the refusal reaches the surface that answered.
+
+**A raced ask records an answer before it uses it (decision, review r2).** Where a Desktop card races the Hub,
+Telegram or the assistant leg (`raceProjectedApproval`, the vetted question), the decision's claim first asks the
+record (`ProjectedDecision`'s `admit`, the bridge's `answer`): only an answer the record took settles the decision. A
+remote answer withdraws the Desktop request first, as its close did; an answer the record refuses (another process
+settled it first, the journal could not be read) is rejected where it was given and told to the session, and the call
+is denied. Rejected: recording after the claim, as slice 5 did, which let a refused allow run the tool. The plain
+(unraced) ask and a question answered through the assistant leg go through the same `answer` (review r3): a refused
+answer is declined, and a record the journal could not take is withdrawn here, so no view keeps its card.
+
+**Settling with a journal that cannot be read (review r2).** Only `answered` is refused (code `unreadable`, naming the
+journal file, since every answer is refused until it is fixed); `withdrawn` and `expired` grant nothing, so they are
+written and applied here anyway and a timeout still closes its card. If the journal cannot be read back after the settle
+line was written, an `answered` is refused too (another process's deny may be first); the line stays in the journal, so
+a later reader may see it answered, but nothing ran on it. A settle line that ran into a crashed writer's unfinished last
+line is written once more on a line of its own.
+
+**A journal that cannot be read does not grant (decision, review r1).** A settle that cannot read the journal (any
+failure but "no file yet": `EACCES`, `EMFILE`) refuses with code `unreadable` and writes nothing, instead of deciding
+from memory. A load that fails keeps cursor 0, so `refresh()` reads the journal once it can be read, without a restart.
+The cursor counts bytes of the file, not of decoded text, so a byte that is not UTF-8 cannot shift it. `follow()` never
+throws: a journal folder that cannot be created or watched is reported (`onJournalError`) and the 1 s check follows
+alone, so `keryx acp` starts on a read-only data folder.
+
+Wired:
+
+| Process | What follows the journal | What an event from another process does |
+|---|---|---|
+| ACP (`startClientRequestBridge`, every profile) | the bridge's registry, stopped on connection end | a record of this process settled elsewhere withdraws the client request it raised (`$/cancel_request`, a crossing answer refused with the record's words) and sends its `_keryx/request` update |
+| Daemon (`runAssistant`) | one read-only registry | a `settled` event ends the pause between polls (`createWakeableSleep`), so the sweep closes the card at once instead of on the next poll; `linkedRecord` reads from this registry after a `refresh()` instead of loading the whole journal on each press and closing pass |
+
+The grace (`REGISTRY_SETTLE_GRACE_MS`) and the press watch stay: they now end on the wake that follows the settle line,
+not on the next poll, and still bound the case where the record never settles.
+
+### Slice 7: the v1 close paths removed (AV-2.6)
+
+The registry shipped on by default in 0.6.10 and has stayed on through 0.7.0, so the way back is removed with the paths
+it led to:
+
+- **No switch.** `KERYX_REQUEST_REGISTRY` and `requestRegistryEnabled` are gone; every ACP connection starts the bridge.
+  The variable is ignored if set, and `keryx assistant autostart on` no longer copies it into the service file.
+- **One close in the server.** `closeClientRequest` and its v1 branch (`clientRequests.withdraw` plus
+  `_keryx/telegram/decision {phase:"closed"}`) are replaced by `closeRequest(requestId, reason, settled)`, which only
+  calls `ClientRequestBridge.close`: the client request is withdrawn (ACP's `$/cancel_request`, the late-answer listener
+  armed) and the record takes its one transition, whose `_keryx/request` update is the one word to the client. The five
+  close sites (the vetted question settled elsewhere, the question wait, the assistant-leg answer, the projected
+  decision, the permission wait) and the two closes of a turn or a child (`cancelTurn`, `withdrawChildPermission`) all
+  go through it. `_keryx/requests` is always served.
+- **One close in Desktop.** The project view (`useAcpSession.ts`) and the assistant chat (`useAssistantChat.ts`) no
+  longer read `_keryx/telegram/decision`; both call `dropSettledCard` (`apps/desktop/src/acp/requestRegistry.ts`) for
+  every session update. ACP's `$/cancel_request` still drops the dialog a withdrawn request raised; that covers the
+  agent → client requests that are not records (the send to the project, the model switch).
+- **Protocol.** The `_keryx/telegram/decision` variant is removed from `AcpSessionUpdate`; keryx no longer sends it.
+
+Compatibility: a Desktop from this release with a keryx older than 0.6.10 (or one run with `KERYX_REQUEST_REGISTRY=0`)
+no longer drops a card on the v1 update; ACP's `$/cancel_request`, which that keryx sends with every close, still drops
+it. Desktop ships its own keryx, but two cases still pair it with another one: a custom keryx path, and a remote
+session (`useAcpSession` with `sshHost`), which runs whatever keryx the SSH host has installed. Both keep working on
+`$/cancel_request`; neither gets the `_keryx/request` catch-up (-32601, read as "no catch-up").
+
+Tests that pinned v1 are gone (the flag-off suites, the `desktop-answer` and `question-timeout` scenarios, which
+`request-registry` covers with the registry); tests that asserted the v1 update now assert the `_keryx/request` one.
+
+### The done card: a record the daemon opens (P5 slice A, AV-5.2)
+
+The card a driven session's end posts (`src/assistant/done-card.ts`) is a `telegram-escalation` record, the first one
+the daemon opens. Whether a process that did not open a record may settle it was the open point: it may. `settle` has
+never looked at `owner`, and since slice 6 every process follows the journal and the first settle line wins, so Desktop's
+answer (settled in the chat's process) and a Telegram press (settled in the daemon) are arbitrated like any other two.
+No change to the registry was needed. What the record needs elsewhere:
+
+- **Rendering.** The ACP bridge shows only its own records. `src/acp/assistant-done-cards.ts` shows this kind: it hears
+  `opened` from the journal and asks the client `_keryx/ask_user` with `_meta.keryx.standing: true`. No turn waits on the
+  question, so Desktop keeps it when a turn ends and puts it after the questions a turn does wait on. An older Desktop
+  drops it with the next turn's end; the card then lives in Telegram, and loading the chat shows it again.
+- **Desktop's decline** still cannot be told from a dropped view, so here it settles nothing (open question 1).
+- **Restart.** `expireOrphans` names the in-process kinds only, so the record outlives the daemon that opened it. The
+  daemon expires it after a day.
+- **Words.** The record's `reason` is `continued` or `dismissed`, and `registry-closure.ts` closes the card with it:
+  "Continued in Telegram". No field was added.
+- **Only the winner acts.** Continue queues its chat message after its own settle returned `ok`. A crash between the two
+  loses the Continue; the reverse order could send it twice.
+- **Only the card's session is continued.** The settle comes before the send, so the send can still be refused: the
+  project may show another session by then. The turn a Continue starts is held to the card's session
+  (`continueTargetOf`), Desktop refuses the text when it shows another one (`assistantSendTargetSession`), and the chat's
+  process leaves the correction beside the card, which the daemon keeps for an hour after a Continue. The record stays
+  `continued`: it says what the owner chose, the card says what became of it.
+- **A restart of the chat's process keeps the card of a turn still running** (changed 2026-12-23; it was a documented
+  limit). Desktop drops the replies meant for a keryx process that was replaced, so the wait is kept on disk and the next
+  process reads the reply from the project session's own files (ADR-0002, decision 19).
+
 ### Next slices
 
 1. ~~Project-session `ask_user` and `session/request_permission`~~ (slice 2).
 2. ~~Broker adapter and the Telegram card from the record~~ (slice 3).
 3. Desktop card queue (`dialogQueue.ts`) renders from `_keryx/request`. ~~Reconnect catch-up~~ (slice 5, by query; a
    cross-process catch-up from the journal waits for P3).
-4. Cross-process events (daemon ↔ ACP ↔ Desktop) when P3 makes the assistant one service, replacing the journal reads
-   and the grace above.
-5. Remove the v1 paths (AV-2.6): `_keryx/telegram/decision {closed}`, per-surface close handling, the five close
-   sites, and the row-only closing words in `escalation.ts`.
+4. ~~Cross-process events (daemon ↔ ACP ↔ Desktop)~~ (slice 6, by following the journal).
+5. ~~Remove the v1 paths (AV-2.6)~~ (slice 7): `_keryx/telegram/decision {closed}`, per-surface close handling and the
+   five close sites. Still open: the row-only closing words in `escalation.ts` (a row with no linked record, raised by a
+   keryx older than 0.6.10, still closes in them).
 
 ## Open questions (conservative choice taken)
 
@@ -306,11 +427,13 @@ decision was settled; it was not used"), as `askVettedQuestion` does since slice
 - **Telegram's decision detail for questions.** An answered question records no `decision`; the card says "Answered in
   …" as before. Naming the option picked on the card would need the record to keep the answer text, which the journal
   deliberately does not (it keeps the question only, redacted).
-- **The daemon reads the journal per press and per closed row.** Fine at today's sizes; with the 64 MiB bound and no
-  compaction it is the next cost to watch (P3 replaces it with events).
+- **The daemon reads the journal per press and per closed row.** Since slice 6 it reads only the lines appended since
+  its last read (its registry follows the journal); the whole journal is loaded once, at start.
 - **Daemon-side flag.** The daemon follows the row: a row carries `registryId` only when its session ran with the flag,
   so the daemon needs no flag of its own. Should a daemon with the flag off ignore links? Kept simple: no.
 - **Many processes, one journal.** Desktop runs several `shell` connections and one assistant connection, all
-  appending to the same journal; each process holds only the records it loaded at start plus its own. That is enough
-  for exactly-once per request (only the owning process settles it) and for slice 5's in-process catch-up, not for a
-  cross-process one (P3).
+  appending to the same journal. Since slice 6 each follows it and holds every process's records. The catch-up query
+  still answers only this process's records: a client request id is per process. Two processes settling the same
+  record at the same instant both append; the first line wins on every other reader and on reload, while the second
+  process keeps its own transition in memory until it restarts (it announced a transition the journal does not keep). Only the owning process settles a
+  record today, so this needs a second writer (P3) to happen.

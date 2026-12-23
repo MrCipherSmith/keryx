@@ -27,6 +27,32 @@ export function editTargets(input: string): string[] {
   return paths;
 }
 
+/** Argument names that hold a path a read or search reaches. */
+const PATH_KEYS = ["path", "file_path", "filePath", "file", "files", "paths", "dir", "directory", "cwd", "root", "glob", "pattern_path"];
+
+/** The paths a read or search request names, as far as its arguments show them; undefined when they cannot be read. */
+export function readPaths(input: unknown): string[] | undefined {
+  let args: unknown = input;
+  if (typeof args === "string") {
+    const text = args.trim();
+    if (!text.startsWith("{")) return text.length === 0 ? [] : [text];
+    try {
+      args = JSON.parse(text);
+    } catch {
+      return undefined;
+    }
+  }
+  if (typeof args !== "object" || args === null || Array.isArray(args)) return [];
+  const record = args as Record<string, unknown>;
+  const found: string[] = [];
+  for (const key of PATH_KEYS) {
+    const value = record[key];
+    if (typeof value === "string") found.push(value);
+    else if (Array.isArray(value)) for (const entry of value) if (typeof entry === "string") found.push(entry);
+  }
+  return found;
+}
+
 /** Folders whose files decide what git or a hook manager runs. */
 const RUN_FOLDERS: ReadonlySet<string> = new Set([".git", ".husky", ".githooks"]);
 
@@ -35,6 +61,10 @@ const RUN_FOLDERS: ReadonlySet<string> = new Set([".git", ".husky", ".githooks"]
  * (review SEC-02). Any file in them is the operator's.
  */
 const AGENT_FOLDERS: ReadonlySet<string> = new Set([".claude", ".codex", ".cursor"]);
+
+/** What a CI service runs, with the repository's own keys: whole folders, and single files. */
+const CI_FOLDERS: ReadonlySet<string> = new Set([".circleci", ".buildkite", ".woodpecker"]);
+const CI_FILES: ReadonlySet<string> = new Set([".gitlab-ci.yml", ".travis.yml", ".drone.yml", "azure-pipelines.yml", "bitbucket-pipelines.yml", "jenkinsfile"]);
 
 /** Files that decide what a package manager, build or test runner runs. */
 const RUN_FILES: ReadonlySet<string> = new Set([
@@ -65,6 +95,8 @@ function sensitiveParts(parts: readonly string[], target: string): string | unde
   const base = parts[parts.length - 1] ?? "";
   if (parts.some((part) => RUN_FOLDERS.has(part))) return `it edits \`${target}\`, which decides what git runs`;
   if (RUN_FILES.has(base)) return `it edits \`${target}\`, which decides what a package manager, build or hook runs`;
+  const github = parts.indexOf(".github");
+  if (CI_FILES.has(base) || parts.some((part) => CI_FOLDERS.has(part)) || (github >= 0 && ["workflows", "actions"].includes(parts[github + 1] ?? ""))) return `it edits \`${target}\`, which decides what CI runs`;
   if (parts.includes(".cargo") && base.startsWith("config")) return `it edits \`${target}\`, which decides what cargo runs`;
   if (parts.some((part) => AGENT_FOLDERS.has(part))) return `it edits \`${target}\`, an agent's hooks, permissions or settings`;
   if (AGENT_FILES.has(base)) return `it edits \`${target}\`, which decides what an agent runs or is told`;

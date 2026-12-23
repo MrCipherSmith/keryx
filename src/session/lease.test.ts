@@ -484,7 +484,7 @@ describe("a lost lease (review F1)", () => {
       takeOverOnDisk(opened.handle.summary.id);
       expect(watch.canPersist()).toBe(false);
       watch.saveRefused();
-      const rows = readFileSync(callDiagnostics.journalPath() as string, "utf8").trim().split("\n")
+      const rows = readFileSync(callDiagnostics.journalPath() as string, "utf8").split("\n").filter((line) => line !== "")
         .map((line) => JSON.parse(line) as { kind: string; sessionId?: string })
         .filter((row) => row.kind.startsWith("session.") && row.kind !== "session.start");
       expect(rows.map((row) => [row.kind, row.sessionId])).toEqual([

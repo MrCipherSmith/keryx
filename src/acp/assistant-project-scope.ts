@@ -74,10 +74,10 @@ export function projectScopedTool(sample: InteractiveTool, build: (root: string)
       inputSchema: scopedSchema(sample.definition.inputSchema as Record<string, unknown>),
     },
     ...(sample.autoModeGrant === true ? { autoModeGrant: true } : {}),
-    refuseBeforeApproval: (input) => {
+    refuseBeforeApproval: (input, ctx) => {
       const where = resolveNow(input);
       if (!where.ok) return refusal(where.error);
-      return toolFor(where.value.root).refuseBeforeApproval?.(withoutProject(input));
+      return toolFor(where.value.root).refuseBeforeApproval?.(withoutProject(input), ctx);
     },
     approvalSummary: (input) => {
       const where = resolveNow(input);
@@ -100,12 +100,12 @@ export function projectScopedTool(sample: InteractiveTool, build: (root: string)
     },
   };
   if (sample.confirmation !== undefined) {
-    scoped.confirmation = async (input) => {
+    scoped.confirmation = async (input, ctx) => {
       const where = await resolveFresh(input);
       if (!where.ok) return { error: where.error };
       const inner = toolFor(where.value.root).confirmation;
       if (inner === undefined) return { error: `${name}: nothing to confirm` };
-      const card = await inner(withoutProject(input));
+      const card = await inner(withoutProject(input), ctx);
       if ("error" in card) return card;
       const project = `Project: ${sanitizeForDisplay(where.value.root)}`;
       const [title, ...lines] = card.card;
@@ -118,10 +118,10 @@ export function projectScopedTool(sample: InteractiveTool, build: (root: string)
     };
   }
   if (sample.confirmationApplies !== undefined) {
-    scoped.confirmationApplies = (input) => {
+    scoped.confirmationApplies = (input, untrusted) => {
       const where = resolveNow(input);
       // Unknown project: the card path, whose confirmation refuses it.
-      return !where.ok || (toolFor(where.value.root).confirmationApplies?.(withoutProject(input)) ?? true);
+      return !where.ok || (toolFor(where.value.root).confirmationApplies?.(withoutProject(input), untrusted) ?? true);
     };
   }
   return scoped;

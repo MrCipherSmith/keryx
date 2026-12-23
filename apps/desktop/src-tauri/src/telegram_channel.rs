@@ -17,6 +17,7 @@ pub enum ChannelRequest {
     Confirm { #[serde(rename = "operationId")] operation_id: String, #[serde(rename = "expectedRevision", deserialize_with = "deserialize_revision")] expected_revision: Option<u64> },
     ConfirmAccount { #[serde(rename = "operationId")] operation_id: String, #[serde(rename = "expectedRevision", deserialize_with = "deserialize_revision")] expected_revision: Option<u64> },
     Test { #[serde(rename = "expectedRevision", deserialize_with = "deserialize_revision")] expected_revision: Option<u64> },
+    GroupLink { #[serde(rename = "expectedRevision", deserialize_with = "deserialize_revision")] expected_revision: Option<u64> },
     Disconnect { #[serde(rename = "expectedRevision", deserialize_with = "deserialize_revision")] expected_revision: Option<u64> },
 }
 
@@ -76,5 +77,7 @@ mod tests {
         assert_eq!(payload["expectedRevision"], Value::Null);
         assert!(serde_json::from_str::<ChannelRequest>(r#"{"action":"begin","token":"sample","expectedRevision":null,"extra":1}"#).is_err());
         assert!(serde_json::from_str::<ChannelRequest>(r#"{"action":"begin","token":"sample"}"#).is_err());
+        let link: ChannelRequest = serde_json::from_str(r#"{"action":"group-link","expectedRevision":2}"#).unwrap();
+        assert_eq!(serde_json::to_value(link).unwrap(), serde_json::json!({ "action": "group-link", "expectedRevision": 2 }));
     }
 }

@@ -6,8 +6,10 @@ import { randomUUID } from "node:crypto";
 import type { AgentIO, ApprovalMeta, ApprovalResponse } from "../commands/agent";
 import type { PermissionMode } from "../commands/permission-mode";
 import type { InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
-import { acpOperatorCard,
-  acpPermissionReasons, approvalFromPermissionResponse, permissionIsEscalated, permissionOptionsFor } from "./permission";
+import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
+import type { ConfirmedCard } from "../lib/operator-card";
+import { acpOperatorCard, CARD_CHOICE_OPTION_ID,
+  acpPermissionReasons, approvalFromPermissionResponse, permissionOptionsFor } from "./permission";
 import {
   SYSTEM_NOTE_META,
   textBlock,
@@ -26,10 +28,12 @@ export interface AcpPermissionRequest {
   /** The call being authorised, carrying the id the client was already shown (F-3). */
   readonly toolCall: AcpToolCallUpdate;
   readonly options: readonly AcpPermissionOption[];
-  /** Trusted host classification, never sent to the ACP client. */
-  readonly telegramPrompt?: string;
+  /** The child agent that asks, by name; for the question in the session's topic. Never sent to the ACP client. */
+  readonly child?: string;
   /** The gate's own view of the call, for a host-side projection of the ask. Never sent to the ACP client. */
-  readonly approval?: { readonly tool: string; readonly input: string; readonly meta?: ApprovalMeta };
+  readonly approval?: { readonly tool: string; /** When `tool` is not one of keryx's own. */ readonly kind?: AcpToolKind; readonly input: string; readonly meta?: ApprovalMeta };
+  /** Told once a card ask ended, with the request it was and where it was answered. Never sent to the ACP client. */
+  readonly cardAnswered?: (card: ConfirmedCard) => void;
 }
 
 /**
@@ -134,6 +138,18 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   project_request_answer: "other",
   // Switches another project session's model: it reads, edits and runs nothing itself.
   project_session_set_model: "other",
+  // Asks or stops another project's session through Keryx Desktop: neither reads a file nor runs a command here.
+  project_session_ask: "other",
+  project_session_stop: "other",
+  // The owner's preferences for the assistant (ADR-0006): kept in their memory, listed and taken out of use.
+  preferences_list: "read",
+  preference_save: "edit",
+  preference_remove: "edit",
+  // The assistant's errands (ADR-0006): its own records.
+  errand_status: "read",
+  errand_start: "edit",
+  errand_note: "edit",
+  errand_finish: "edit",
 };
 
 /**
@@ -149,8 +165,16 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
  *                           reads, edits and runs nothing itself.
  *   `project_session_set_model` switches the model of a project session the assistant
  *                           chat drives (owner decision 2026-12-18), through Keryx Desktop.
+ *   `project_session_ask` / `project_session_stop` ask a project session a Side question, or stop its turn, through
+ *                           Keryx Desktop (owner decisions 2026-12-22).
  */
-export const ACP_TOOL_KIND_OTHER_EXCEPTIONS: ReadonlySet<string> = new Set<string>(["project_session_send", "project_request_answer", "project_session_set_model"]);
+export const ACP_TOOL_KIND_OTHER_EXCEPTIONS: ReadonlySet<string> = new Set<string>([
+  "project_session_send",
+  "project_request_answer",
+  "project_session_set_model",
+  "project_session_ask",
+  "project_session_stop",
+]);
 
 /**
  * The ACP `kind` for a tool by name, for a `tool_call`/`tool_call_update`.
@@ -221,6 +245,8 @@ export interface AcpAgentIoOptions {
    * unchanged.
    */
   readonly permissionReasons?: boolean;
+  /** Where the turn's work began, for those reasons. Read per ask: a turn can take over other work. */
+  readonly workOrigin?: () => WorkOrigin;
 }
 
 /** The `AgentIO` of one turn, plus the id the client was shown for a call (see {@link AcpAgentIo.toolCallIdFor}). */
@@ -351,14 +377,9 @@ export function createAcpAgentIo(
     const pending = subagent ? undefined : pendingByName.get(tool)?.find((entry) => entry.input === input);
     const toolCallId = pending?.toolCallId ?? openToolCall(tool, input, false);
     const options = permissionOptionsFor(meta);
-    // The only projected execution ask is a non-escalated, read-only listing of the project root.
-    // Paths, shell commands, writes, credentials, grants and policy floors stay on Desktop.
-    const parsedInput = tryParseJson(input);
-    const routineRootListing = tool === "list_dir" && meta?.risk === "read" && meta.cause === "mode-ask" && !permissionIsEscalated(meta) &&
-      meta.card === undefined && !meta.mcpTrustAvailable && typeof parsedInput === "object" && parsedInput !== null && !Array.isArray(parsedInput) &&
-      Object.keys(parsedInput).every((key) => key === "path") && ((parsedInput as Record<string, unknown>).path === "." || (parsedInput as Record<string, unknown>).path === undefined);
+    let card: ConfirmedCard | undefined;
     const response = await askPermission({
-      ...(routineRootListing ? { telegramPrompt: "Allow listing the project root directory once?" } : {}),
+      ...(meta?.card !== undefined ? { cardAnswered: (answered: ConfirmedCard) => { card = answered; } } : {}),
       approval: { tool, input, ...(meta !== undefined ? { meta } : {}) },
       toolCall: {
         toolCallId,
@@ -373,7 +394,7 @@ export function createAcpAgentIo(
         // What the call acts on, in keryx's words (`ApprovalMeta.summary`): shown on the card above the raw input.
         ...(meta?.summary !== undefined ? { content: [{ type: "content", content: { type: "text", text: meta.summary } }] } : {}),
         ...(ioOptions.permissionReasons === true
-          ? { _meta: { keryx: { reasons: acpPermissionReasons(meta), ...(meta?.card !== undefined ? { card: acpOperatorCard(meta.card, meta.cardTitle) } : {}) } } }
+          ? { _meta: { keryx: { reasons: acpPermissionReasons(meta, ioOptions.workOrigin?.()), ...(meta?.card !== undefined ? { card: acpOperatorCard(meta.card, meta.cardTitle) } : {}) } } }
           : {}),
       },
       options,
@@ -392,6 +413,13 @@ export function createAcpAgentIo(
     // "allow_always" shape carries a fingerprint for the allowlist match
     // elsewhere) — `closePseudoToolCall` only needs the plain outcome.
     closePseudoToolCall(tool, toolCallId, typeof approved === "boolean" ? approved : approved.approved, subagent);
+    if (approved === true && meta?.card !== undefined) {
+      const picked = response.outcome.outcome === "selected" && response.outcome.optionId === CARD_CHOICE_OPTION_ID;
+      const choice = picked ? meta.cardChoice?.id : undefined;
+      if (choice !== undefined || card !== undefined) {
+        return { approved: true, fingerprint: meta.fingerprint, ...(choice === undefined ? {} : { choice }), ...(card === undefined ? {} : { card }) };
+      }
+    }
     return approved;
   };
 

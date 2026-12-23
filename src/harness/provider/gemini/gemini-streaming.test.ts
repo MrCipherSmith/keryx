@@ -259,3 +259,13 @@ describe("AC2 — opts.signal aborted mid-drain still yields exactly one cancell
     expect(trailing.error?.retryable).toBe(false);
   });
 });
+
+test("thinking tokens count as output and cached ones as part of the input, so a call is priced on all it is billed for", async () => {
+  const stream = controlledStream();
+  stream.enqueue(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: "hi" }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 20, thoughtsTokenCount: 300, cachedContentTokenCount: 600 } })}\n\n`);
+  stream.close();
+  const provider = new GeminiProvider({ fetch: (async () => stream.response) as unknown as typeof fetch, grant: validGrant() });
+  const events: NormalizedEvent[] = [];
+  for await (const event of provider.stream(buildRequest("usage"), { attemptId: "a" })) events.push(event);
+  expect(events.find((event) => event.kind === "usage_update")?.usage).toEqual({ exact: true, inputTokens: 1000, outputTokens: 320, totalTokens: 1320, cacheReadTokens: 600 });
+});

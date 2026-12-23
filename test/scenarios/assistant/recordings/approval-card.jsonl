@@ -1,0 +1,2 @@
+[{"kind":"tool_call_start","toolCallId":"a1","toolName":"project_session_ask"},{"kind":"tool_call_end","toolCallId":"a1","input":"{\"project\": \"alpha\", \"question\": \"What does your pending edit do, and why do you need it?\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"It sets the cart total to zero at the start. The request is still open."},{"kind":"model_end"}]

@@ -4,6 +4,8 @@ import { detectSecrets } from "./detect/secrets";
 import { detectPii } from "./detect/pii";
 import { detectExfil } from "./detect/exfil";
 import { detectEntropy } from "./detect/entropy";
+import { callsInCode, labelledValues } from "./detect/labelled-lines";
+import { detectPasswordArguments } from "./detect/password-arguments";
 
 export function maskFor(match: DetectorMatch): string {
   return `[REDACTED:${match.mask ?? "sensitive"}]`;
@@ -43,20 +45,36 @@ export function applyRedaction(content: string, matches: DetectorMatch[]): strin
 }
 
 export function redactDisplayText(text: string, includeEntropy = true): string {
-  if (text.length === 0) {
-    return text;
+  const matches = displayMatches(text, includeEntropy);
+  return matches.length === 0 ? text : applyRedaction(text, matches);
+}
+
+/**
+ * As {@link redactDisplayText}, for Markdown shown with its line breaks: a secret on the line after its label, in code or
+ * in a code block under it, is masked too. In a code block the name of a called function stays.
+ */
+export function redactDisplayLines(text: string, includeEntropy = true): string {
+  const matches = displayMatches(text, includeEntropy);
+  for (const { line, offset, start } of labelledValues(text)) {
+    for (const match of displayMatches(line, includeEntropy)) {
+      if (match.category === "secret" && match.start >= offset) matches.push({ ...match, start: match.start - offset + start, end: match.end - offset + start });
+    }
   }
-  const matches = [
+  const isCall = callsInCode(text);
+  const secrets = matches.filter((match) => match.mask !== "entropy" || !isCall(match.start, match.end));
+  return secrets.length === 0 ? text : applyRedaction(text, secrets);
+}
+
+function displayMatches(text: string, includeEntropy: boolean): DetectorMatch[] {
+  if (text.length === 0) return [];
+  return [
     ...detectSecrets(text),
     ...detectPii(text),
     ...detectExfil(text),
+    ...detectPasswordArguments(text),
     // F-REG-F3 (flow 355 review round): honours `backends.entropy.enabled`,
     // the same gate `keryx security scan` already applies — see
     // `entropy-gate.ts`'s header for why this is a cache, not a config load.
     ...(includeEntropy ? detectEntropy(text) : []),
   ];
-  if (matches.length === 0) {
-    return text;
-  }
-  return applyRedaction(text, matches);
 }

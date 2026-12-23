@@ -976,7 +976,6 @@ export type AcpSessionUpdate =
   | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_TURN_UPDATE; readonly phase: "started" | "finished"; readonly turnId: string }
   | { readonly sessionUpdate: typeof KERYX_ASSISTANT_PROJECT_TURN_UPDATE; readonly phase: "started" | "finished"; readonly turnId: string }
   | { readonly sessionUpdate: typeof KERYX_SESSION_SYNC_UPDATE; readonly sessionSync: AcpSessionSyncState }
-  | { readonly sessionUpdate: "_keryx/telegram/decision"; readonly requestId: string; readonly phase: "closed" }
   | { readonly sessionUpdate: "_keryx/telegram/delivery"; readonly status: "unconfirmed" }
   | { readonly sessionUpdate: "_keryx/telegram/turn"; readonly source: "telegram"; readonly phase: "started" | "finished"; readonly actorId: number; readonly updateId: number; readonly generation: string }
   | { readonly sessionUpdate: "_keryx/telegram/session"; readonly telegram: import("./telegram-session").TelegramSessionState }

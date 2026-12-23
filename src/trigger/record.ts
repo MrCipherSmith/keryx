@@ -364,7 +364,13 @@ export async function appendTriggerRunRecord(
 export type TriggerRunsRead =
   | { readonly state: "absent"; readonly path: string }
   | { readonly state: "present"; readonly path: string; readonly records: readonly TriggerRunRecord[] }
-  | { readonly state: "unreadable"; readonly path: string; readonly reason: string };
+  | {
+      readonly state: "unreadable";
+      readonly path: string;
+      readonly reason: string;
+      /** When only some lines do not parse: the records of the ones that do, never to be shown as the whole history. */
+      readonly remainder?: { readonly records: readonly TriggerRunRecord[]; readonly damagedLines: readonly string[] };
+    };
 
 /**
  * Read every fired-trigger record. A line that will not parse makes the whole
@@ -399,14 +405,15 @@ export async function readTriggerRuns(projectRoot: string): Promise<TriggerRunsR
   }
 
   const records: TriggerRunRecord[] = [];
-  let damaged = 0;
+  const damagedLines: string[] = [];
   for (const line of content.split("\n")) {
     const trimmed = line.trim();
     if (trimmed.length === 0) continue;
     const parsed = parseRecord(trimmed);
     if (parsed) records.push(parsed);
-    else damaged += 1;
+    else damagedLines.push(trimmed);
   }
+  const damaged = damagedLines.length;
   if (damaged > 0) {
     return {
       state: "unreadable",
@@ -414,6 +421,7 @@ export async function readTriggerRuns(projectRoot: string): Promise<TriggerRunsR
       reason:
         `the trigger run record holds ${damaged} line${damaged === 1 ? "" : "s"} that could not be parsed. ` +
         "The readable remainder is not reported as the whole history.",
+      remainder: { records, damagedLines },
     };
   }
   return { state: "present", path: file, records };

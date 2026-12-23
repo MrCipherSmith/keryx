@@ -71,13 +71,18 @@ export type ChoiceAnswer =
   | { kind: "own"; text: string; refusal?: undefined }
   | { kind: "none"; refusal?: string };
 
+/** Takes an answer from the topic, or refuses it because the question was settled elsewhere. */
+export type ChoiceClaim = (answer: Exclude<ChoiceAnswer, { kind: "none" }>, fromId: number) => boolean;
+
 /** Read at the call: an earlier check on the same signal must not narrow it to "not aborted". */
 function isAborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
-function closeByFor(signal: AbortSignal | undefined): "shell" | "cancelled" {
-  return signal?.reason === "cancelled" ? "cancelled" : "shell";
+function closeByFor(signal: AbortSignal | undefined): Pick<PromptCloseBody, "by" | "where"> {
+  const reason: unknown = signal?.reason;
+  if (reason === "cancelled") return { by: "cancelled" };
+  return reason === "desktop" || reason === "assistant" || reason === "hub" ? { by: "shell", where: reason } : { by: "shell" };
 }
 
 export interface InboundMeta {
@@ -311,7 +316,7 @@ export class RemoteClient {
   /** Decision frames received whose ack has not gone through (approval id to when it arrived). Bounded and aged out. */
   private readonly unackedApprovals = new Map<string, number>();
   private readonly lingerTimers = new Set<ReturnType<typeof setTimeout>>();
-  private readonly choiceWaiters = new Map<string, { resolve: (answer: ChoiceAnswer) => void; timer: ReturnType<typeof setTimeout>; claim?: (index: number, fromId: number) => boolean }>();
+  private readonly choiceWaiters = new Map<string, { resolve: (answer: ChoiceAnswer) => void; timer: ReturnType<typeof setTimeout>; claim?: ChoiceClaim }>();
   private readonly earlyChoices = new Map<string, { answer: ChoiceAnswer; fromId: number }>();
   /** Prompts this side ended (the dock answered first, the turn stopped): a frame for one is dropped, never parked as early. */
   private readonly closedChoices = new Set<string>();
@@ -323,6 +328,8 @@ export class RemoteClient {
   /** How long a run started from Telegram may take; learned at registration. */
   runTimeoutMs: number | undefined;
   topicUrl: string | undefined;
+  /** Serve can ask a Desktop session's approval questions in the topic; an older one cannot. */
+  desktopApprovals = false;
   /**
    * What serve says a Telegram-started turn starts under, and how long an approval waits (flow 396).
    * Undefined when the serve that answered is older than this client: the shell then keeps today's
@@ -459,7 +466,7 @@ export class RemoteClient {
    * approval and the Telegram user who pressed, so the shell can audit it and report what became of an
    * "Always" press with {@link reportApprovalResult}. Same fail-closed rule: no press is a deny.
    */
-  async askApproval(prompt: string, timeoutMs: number, options: { remember?: string; signal?: AbortSignal; claim?: (answer: PressedApproval) => boolean } = {}): Promise<ApprovalAnswer> {
+  async askApproval(prompt: string, timeoutMs: number, options: { remember?: string; denyOnly?: boolean; openInDesktop?: boolean; inDesktop?: boolean; signal?: AbortSignal; claim?: (answer: PressedApproval) => boolean } = {}): Promise<ApprovalAnswer> {
     if (!this.connected || options.signal?.aborted === true) {
       return { decision: "deny", undelivered: true };
     }
@@ -468,6 +475,9 @@ export class RemoteClient {
       prompt,
       timeoutMs,
       ...(options.remember === undefined ? {} : { remember: options.remember }),
+      ...(options.denyOnly === true ? { denyOnly: true } : {}),
+      ...(options.openInDesktop === true ? { openInDesktop: true } : {}),
+      ...(options.inDesktop === true ? { inDesktop: true } : {}),
     };
     let approvalId: string;
     try {
@@ -563,7 +573,7 @@ export class RemoteClient {
     text: string,
     rows: string[][],
     timeoutMs: number,
-    options: { forUserId?: number; own?: boolean; signal?: AbortSignal; claim?: (index: number, fromId: number) => boolean } = {},
+    options: { forUserId?: number; own?: boolean; openInDesktop?: boolean; inDesktop?: boolean; signal?: AbortSignal; claim?: ChoiceClaim } = {},
   ): Promise<ChoiceAnswer> {
     const none: ChoiceAnswer = { kind: "none" };
     if (!this.connected) {
@@ -579,6 +589,8 @@ export class RemoteClient {
       timeoutMs,
       ...(options.forUserId === undefined ? {} : { forUserId: options.forUserId }),
       ...(options.own === true ? { own: true } : {}),
+      ...(options.openInDesktop === true ? { openInDesktop: true } : {}),
+      ...(options.inDesktop === true ? { inDesktop: true } : {}),
     };
     let promptId: string;
     try {
@@ -599,7 +611,7 @@ export class RemoteClient {
     const early = this.earlyChoices.get(promptId);
     if (early !== undefined) {
       this.earlyChoices.delete(promptId);
-      return this.claimChoice(options.claim, early.answer, early.fromId);
+      return this.claimChoice(promptId, options.claim, early.answer, early.fromId);
     }
     if (!this.connected) {
       return none;
@@ -634,9 +646,9 @@ export class RemoteClient {
   }
 
   /** Best effort: serve ends a prompt the shell no longer needs. A failure leaves the topic message to expire by itself. */
-  private async closePrompt(promptId: string, by: "shell" | "cancelled" = "cancelled"): Promise<void> {
+  private async closePrompt(promptId: string, close: Pick<PromptCloseBody, "by" | "where"> = { by: "cancelled" }): Promise<void> {
     try {
-      await this.post("prompt-close", { sessionId: this.options.sessionId, promptId, by });
+      await this.post("prompt-close", { sessionId: this.options.sessionId, promptId, ...close });
     } catch {
       // The prompt expires on its own.
     }
@@ -927,6 +939,7 @@ export class RemoteClient {
       this.name = result.name;
       this.threadId = result.threadId;
       const topicMatch = typeof result.topicUrl === "string" ? /^https:\/\/t\.me\/c\/[0-9]+\/([1-9][0-9]*)$/.exec(result.topicUrl) : null;
+      this.desktopApprovals = result.desktopApprovals === 1;
       this.topicUrl = topicMatch !== null && Number(topicMatch[1]) === result.threadId ? result.topicUrl : undefined;
       this.runTimeoutMs = result.runTimeoutMs;
       this.permissionMode = result.permissionMode;
@@ -1192,13 +1205,17 @@ export class RemoteClient {
     }
     clearTimeout(waiter.timer);
     this.choiceWaiters.delete(promptId);
-    waiter.resolve(this.claimChoice(waiter.claim, answer, fromId));
+    waiter.resolve(this.claimChoice(promptId, waiter.claim, answer, fromId));
   }
 
-  private claimChoice(claim: ((index: number, fromId: number) => boolean) | undefined, answer: ChoiceAnswer, fromId: number): ChoiceAnswer {
-    if (claim === undefined) return answer;
-    if (answer.kind !== "index" || !Number.isSafeInteger(fromId) || fromId <= 0) return { kind: "none" };
-    try { return claim(answer.index, fromId) ? answer : { kind: "none" }; } catch { return { kind: "none" }; }
+  private claimChoice(promptId: string, claim: ChoiceClaim | undefined, answer: ChoiceAnswer, fromId: number): ChoiceAnswer {
+    if (claim === undefined || answer.kind === "none") return answer;
+    let taken = false;
+    try { taken = Number.isSafeInteger(fromId) && fromId > 0 && claim(answer, fromId); } catch { /* Not taken. */ }
+    if (taken) return answer;
+    // Serve already wrote the answer on the message: it is told that nobody used it.
+    void this.closePrompt(promptId);
+    return { kind: "none" };
   }
 
   private markChoiceClosed(promptId: string): void {

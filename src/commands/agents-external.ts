@@ -79,11 +79,12 @@ import { runExternalWriteChild, type ExternalWriteRunRecord, type ExternalWriteR
 import { discardWriteRun, landWriteRun, viewWriteRun, writeRunLandBlock, type WriteRunView } from "../harness/external/write-land";
 import type { ExternalSpawnPort } from "../harness/external/supervise";
 import type { AcpChildOptions } from "../harness/external/acp-run";
-import { DEFAULT_MAX_EXTERNAL_DEPTH } from "../harness/run-external-factory";
+import { DEFAULT_MAX_EXTERNAL_DEPTH, watchSpawn } from "../harness/run-external-factory";
 import type { AgentIO } from "./agent";
 import { VERSION } from "../cli-registry";
 import { getProjectPermissionMode } from "../lib/permission-mode-config";
 import { optionValue } from "../lib/args";
+import { externalRunCall, recordSpend } from "../assistant/spend-ledger";
 import { saveFullResult } from "../harness/external/run-result-store";
 import { TerminalSafeTracker, terminalSafe, terminalSafeBlock } from "../lib/terminal-safe";
 import { helpOptions, helpTitle, helpUsage, style } from "../lib/ui";
@@ -571,12 +572,22 @@ async function runCommand(args: string[], deps: AgentsExternalDeps, log: (line: 
     depth: readExternalDepth(env) + 1,
     projectRoot: cwd,
   };
+  const watched = watchSpawn(seams.spawn ?? createBunSpawnPort());
   const runDeps = {
-    spawn: seams.spawn ?? createBunSpawnPort(),
+    spawn: watched.spawn,
     capability: () => ({ enabled: true }),
     ...(detect === undefined ? {} : { detect }),
     maxExternalDepth: DEFAULT_MAX_EXTERNAL_DEPTH,
     onWarning: (warning: string) => console.error(`warning: ${plain(warning)}`),
+  };
+
+  /** The spend ledger's line of a run that reached the agent (a process that never came up spent nothing). */
+  const recordRunSpend = (outcome: ExternalChildOutcome): void => {
+    if (!watched.started()) return;
+    recordSpend(
+      { sessionId: null, projectRoot: cwd, surface: "external", ...externalRunCall({ agent: id, model: perAgent.model ?? undefined, usage: outcome.usage }) },
+      { env, dataDir: seams.dataDir, onError: (message) => console.error(`warning: ${plain(message)}`) },
+    );
   };
 
   // A claude or codex write run owns its worktree: the diff is captured just before the
@@ -614,6 +625,7 @@ async function runCommand(args: string[], deps: AgentsExternalDeps, log: (line: 
     } finally {
       process.off("SIGINT", onSigint);
     }
+    recordRunSpend(result.outcome);
     seams.onOutcome?.(result.outcome);
     if (json) {
       log(JSON.stringify({ ...result.outcome, write: result.run }, null, 2));
@@ -640,6 +652,7 @@ async function runCommand(args: string[], deps: AgentsExternalDeps, log: (line: 
       ...(requestApproval === undefined ? {} : { requestApproval }),
     },
   });
+  recordRunSpend(outcome);
   seams.onOutcome?.(outcome);
 
   if (json) {

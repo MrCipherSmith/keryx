@@ -55,6 +55,10 @@ import { buildExternalChildEnv, ENV_EXTERNAL_DEPTH } from "../harness/external/e
 import { canonicalExternalAgentId, getExternalAgent } from "../harness/external/registry";
 import type { ExternalRunHandle, ExternalSpawnPort } from "../harness/external/supervise";
 import type { ExternalEvent } from "../harness/external/types";
+import type { NormalizedUsage } from "../harness/provider/types";
+import type { ExternalRunSpend } from "../harness/run-external-factory";
+import { TurnLimit } from "../harness/external/turn-limit";
+import { beganOutside, joinOrigins, modeForOrigin, storedOrigin, type WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { redactSensitiveText } from "../security/service";
 import {
   boundedStderrTail,
@@ -63,6 +67,7 @@ import {
   type AdapterPermissionPort,
   type AdapterTurnResult,
   type ChildAdapter,
+  type ChildTierName,
 } from "./child-channel-adapters";
 import type { ChildPermissionGate } from "./child-channel-gate";
 import {
@@ -77,6 +82,9 @@ import {
 import { ChildReviewFloor, type ReviewedRangeSource, type ReviewGitRunner } from "./child-channel-review";
 import { ChildStore, type ChildRecordLine, type ChildState, type StoredChild } from "./child-channel-store";
 import { logEntryFor } from "./shell-delegate";
+
+/** The most time, over one turn, a child's time limit stands still for questions; one question may take its whole wait. */
+const QUESTIONS_WAIT_PER_TURN_MS = 60 * 60_000;
 
 // ---------------------------------------------------------------------------
 // Refusals (§9)
@@ -98,7 +106,9 @@ export type ChildRefusal =
   /** §9: `child_resume_command` for a stopped child whose clean worktree was removed at its end (§2.5). */
   | "worktree-removed"
   /** §9: the existing capability, per-agent and vendor gates refused a managed start (§4, §5.1). */
-  | "external-agent-refused";
+  | "external-agent-refused"
+  /** A `restricted` agent acts without asking, so it cannot do work that must ask ({@link agentOriginRefusal}). */
+  | "agent-cannot-ask";
 
 export interface Refused {
   readonly refused: ChildRefusal;
@@ -120,6 +130,16 @@ const refused = (code: ChildRefusal, message: string, errors?: readonly string[]
 export function managedStartModeRefusal(mode: PermissionMode): Refused | undefined {
   return mode === "ask"
     ? refused("external-runtime-not-authorized", "a managed child may be started only in trust or auto mode (D-11); the session is in ask mode")
+    : undefined;
+}
+
+/**
+ * A `restricted` adapter has no request path: its agent edits unasked. Work that must ask is refused to it. The refusal
+ * for an agent of `tier`, or undefined. Read, like {@link managedStartModeRefusal}, before the approval too.
+ */
+export function agentOriginRefusal(agentId: string, tier: ChildTierName | undefined, origin: WorkOrigin): Refused | undefined {
+  return tier === "restricted" && beganOutside(origin)
+    ? refused("agent-cannot-ask", `${agentId} has no way to ask for permission, and work that began with a Telegram or Team Hub message, or whose beginning is not recorded, has to ask its owner; start a claude-cli or codex-cli child for it`)
     : undefined;
 }
 
@@ -199,9 +219,13 @@ export interface ChildChannelHost {
   /** The session's own directory, where `children/` is kept. */
   readonly sessionDir: () => string | undefined;
   readonly permissionMode: () => PermissionMode;
+  /** How long a question of a turn of `origin` waits, when that is not `externalAgents.managed.approvalTimeoutMs`. */
+  readonly approvalWaitMs?: (origin: WorkOrigin) => number | undefined;
   /** `initialize.clientCapabilities._meta.keryx.managedChildren` (§7.1). */
   readonly clientShowsChildren: () => boolean;
   readonly emitFleet: (event: ChildFleetEvent) => void;
+  /** A child's turn ended: the tokens and cost its agent reported, if any (the spend ledger). Must not throw. */
+  readonly onTurnSpend?: (turn: ExternalRunSpend) => void;
   /** Seam of the idle wake (lane 3C): an escalated envelope entered the inbox; `pending` is the inbox size. */
   readonly onInboxMessage?: (pending: number) => void;
   /** Shell-config directory override (tests). */
@@ -246,6 +270,8 @@ export interface InboxItem {
   readonly name: string;
   readonly runId: string;
   readonly envelope: ChildEnvelope;
+  /** Where the work it answers began: the turn keryx starts for it asks when that work did. */
+  readonly origin: WorkOrigin;
 }
 
 function escapeAttribute(value: string): string {
@@ -312,11 +338,19 @@ export function sanitizeChildText(text: string): string {
 // The channel
 // ---------------------------------------------------------------------------
 
+/** A message waiting for the child's turn to end, with the origin of the turn that sent it. */
+interface QueuedMessage {
+  readonly message: ChildMessage;
+  readonly origin: WorkOrigin;
+}
+
 interface LiveChild {
   readonly record: StoredChild;
   readonly adapter: ChildAdapter | undefined;
   readonly envelopes: ChildEnvelope[];
-  readonly queue: ChildMessage[];
+  readonly queue: QueuedMessage[];
+  /** Where the running (or last) turn's work began. */
+  turnOrigin?: WorkOrigin;
   /** The running turn loop, if any. */
   loop?: Promise<void>;
   handle?: ExternalRunHandle;
@@ -330,6 +364,8 @@ interface LiveChild {
   turnAbort?: AbortController;
   /** Permission questions of the running turn now waiting for a human (§2.3 `approval`). */
   humanWaits?: number;
+  /** The running turn's time limit, which stands still while `humanWaits` is above 0. */
+  turnLimit?: TurnLimit;
 }
 
 export interface ManagedStartRequest {
@@ -337,6 +373,8 @@ export interface ManagedStartRequest {
   readonly brief: unknown;
   readonly workerId: string;
   readonly parentToolCallId?: string;
+  /** Where the turn that starts the child began. */
+  readonly workOrigin: WorkOrigin;
 }
 
 export type ManagedStartResult =
@@ -366,13 +404,25 @@ export interface ChildListEntry {
 }
 
 export type WaitResult =
-  | { readonly text: string; readonly names: readonly string[] }
+  | { readonly text: string; readonly names: readonly string[]; readonly origin: WorkOrigin }
   | { readonly timedOut: true; readonly children: readonly ChildListEntry[] }
   | { readonly nothingToWaitFor: true; readonly children: readonly ChildListEntry[] }
   | { readonly stopped: true };
 
 const LIVE: ReadonlySet<ChildState> = new Set(["starting", "working", "approval", "idle"]);
 const BUSY: ReadonlySet<ChildState> = new Set(["starting", "working", "approval"]);
+
+const invalidBrief = (errors: readonly string[]): Refused => refused("invalid-brief", "the brief does not validate against child-task.schema.json", errors);
+
+/** A refusal as the model reads it, its errors one per line. */
+export const refusalText = (refusal: Pick<Refused, "message" | "errors">): string =>
+  refusal.errors === undefined ? refusal.message : `${refusal.message}\n${refusal.errors.join("\n")}`;
+
+/** Why `brief` cannot start a managed child: what `start` would refuse it with, for a check before the call's approval. */
+export async function briefRefusal(brief: unknown): Promise<string | undefined> {
+  const checked = await validateBrief(brief);
+  return checked.ok ? undefined : refusalText(invalidBrief(checked.errors));
+}
 
 export class ChildChannel {
   private readonly children = new Map<string, LiveChild>();
@@ -460,7 +510,12 @@ export class ChildChannel {
         if (line.t === "envelope") envelopes.push(line.envelope);
       }
       const child: LiveChild = {
-        record: { ...record, criteria: [...record.criteria] },
+        record: {
+          ...record,
+          criteria: [...record.criteria],
+          startedFrom: storedOrigin(record.startedFrom),
+          ...(record.unfinishedFrom !== undefined ? { unfinishedFrom: storedOrigin(record.unfinishedFrom) } : {}),
+        },
         adapter: this.adapterFor(record.agent),
         envelopes,
         queue: [],
@@ -480,6 +535,12 @@ export class ChildChannel {
 
   // ---- managed start (§5.1) -------------------------------------------------
 
+  /** Why a start from a turn of `origin` would be refused as the session is now; read before the call's approval. */
+  startRefusal(runtime: Readonly<Record<string, unknown>>, origin: WorkOrigin): Refused | undefined {
+    const agentId = canonicalExternalAgentId(typeof runtime["agent"] === "string" ? runtime["agent"] : "");
+    return managedStartModeRefusal(this.host.permissionMode()) ?? agentOriginRefusal(agentId, this.adapterFor(agentId)?.tier, origin);
+  }
+
   async start(request: ManagedStartRequest): Promise<ManagedStartResult> {
     await this.restore();
     const fail = (r: Refused): ManagedStartResult => ({ ok: false, ...r });
@@ -489,7 +550,7 @@ export class ChildChannel {
       return fail(refused("client-cannot-show-children", "this client did not declare managedChildren, so nobody could see the child's work"));
     }
     const brief = await validateBrief(request.brief);
-    if (!brief.ok) return fail(refused("invalid-brief", "the brief does not validate against child-task.schema.json", brief.errors));
+    if (!brief.ok) return fail(invalidBrief(brief.errors));
 
     const rawAgent = typeof request.runtime["agent"] === "string" ? request.runtime["agent"] : undefined;
     if (rawAgent === undefined) return fail(refused("agent-not-resumable", "runtime.agent is required for a managed child"));
@@ -504,6 +565,8 @@ export class ChildChannel {
     const notAdapted = managedAdapterRefusal(agentId);
     const adapter = notAdapted === undefined ? this.adapterFor(agentId) : undefined;
     if (adapter === undefined) return fail(refused("agent-not-resumable", notAdapted ?? `${agentId} has no managed-child adapter`));
+    const cannotAsk = agentOriginRefusal(agentId, adapter.tier, request.workOrigin);
+    if (cannotAsk !== undefined) return fail(cannotAsk);
     // Counted and named with no await in between, so starts in one parent turn cannot share a name or a slot.
     const live = [...this.children.values()].filter((c) => LIVE.has(c.record.state)).length + this.starting;
     if (live >= managed.maxChildren) {
@@ -609,6 +672,7 @@ export class ChildChannel {
       criteria: [...stamped.acceptance_criteria],
       ...(agentConfig(gate.config, agentId).model ? { model: agentConfig(gate.config, agentId).model as string } : {}),
       ...(prepared !== undefined ? { prepared } : {}),
+      startedFrom: request.workOrigin,
     };
     const child: LiveChild = {
       record,
@@ -622,7 +686,7 @@ export class ChildChannel {
     await this.store.append(runId, { t: "message", turn: 1, at: this.stamp(), message: { brief: stamped.title } });
 
     // D-03: the start does not wait for the first turn.
-    this.launchLoop(child, { kind: "brief" }, gate.config, managed);
+    this.launchLoop(child, { kind: "brief", origin: request.workOrigin }, gate.config, managed);
 
     const where = branch === null ? `in the session's directory (isolation: shared)` : `on branch ${branch}`;
     const output = [
@@ -687,7 +751,7 @@ export class ChildChannel {
           child.loop === undefined && child.record.state === "idle" && child.stopReason === undefined && child.released !== true
             ? child.queue.shift()
             : undefined;
-        if (queued !== undefined) this.launchLoop(child, { kind: "message", message: queued }, config, managed);
+        if (queued !== undefined) this.launchLoop(child, { kind: "message", ...queued }, config, managed);
         // `idle` is announced only here, once the loop is released: a client that answers the upsert at once then
         // finds a child that takes its message now (`started`), not one whose loop is still persisting (`queued`).
         else if (child.loop === undefined && child.record.state === "idle") this.emitUpsert(child);
@@ -716,6 +780,11 @@ export class ChildChannel {
     record.turns += 1;
     const turn = record.turns;
     record.state = "working";
+    // Any part of the work that must ask makes the turn ask: the child began that way, this message did, or the turn goes
+    // on with work that did and was never answered. Kept in the registry until the answer, so a restart does not lose it.
+    const origin = joinOrigins(startedFrom(record), start.origin, record.unfinishedFrom ?? "session");
+    child.turnOrigin = origin;
+    if (beganOutside(origin)) record.unfinishedFrom = origin;
     this.emitUpsert(child);
     await this.persist();
 
@@ -738,30 +807,45 @@ export class ChildChannel {
     const reportSchema = JSON.stringify(deriveReportSchema(await loadChildSchema("child-report"), adapter.schemaCli));
     const turnAbort = new AbortController();
     child.turnAbort = turnAbort;
-    const permissions = adapter.tier === "gated" ? this.permissionsFor(child, managed, turnAbort.signal) : undefined;
-    const result: AdapterTurnResult = await adapter.runTurn(
-      {
-        cwd: record.worktree,
-        prompt,
-        sessionRef: record.sessionRef,
-        ...(assigned !== undefined ? { assignedSessionRef: assigned } : {}),
-        reportSchema,
-        timeoutMs: config.defaultTimeoutMs,
-        ...(record.model !== undefined ? { model: record.model } : {}),
-        env: this.childEnv(record.agent),
-      },
-      {
-        spawn: this.spawn,
-        onEvent: (event) => this.onEvent(child, turn, event),
-        onSpawned: (handle) => {
-          child.handle = handle;
-          if (child.stopReason !== undefined || child.released === true) handle.kill();
+    const permissions = adapter.tier === "gated" ? this.permissionsFor(child, managed, turnAbort.signal, origin) : undefined;
+    const turnLimit = new TurnLimit(config.defaultTimeoutMs, Math.max(QUESTIONS_WAIT_PER_TURN_MS, this.approvalWait(managed, origin)));
+    child.turnLimit = turnLimit;
+    let processStarted = false;
+    let usage: NormalizedUsage | undefined;
+    let result: AdapterTurnResult;
+    try {
+      result = await adapter.runTurn(
+        {
+          cwd: record.worktree,
+          prompt,
+          sessionRef: record.sessionRef,
+          ...(assigned !== undefined ? { assignedSessionRef: assigned } : {}),
+          reportSchema,
+          timeoutMs: config.defaultTimeoutMs,
+          limit: turnLimit,
+          ...(record.model !== undefined ? { model: record.model } : {}),
+          env: this.childEnv(record.agent),
+          ...(beganOutside(origin) ? { asksForEdits: true } : {}),
         },
-        ...(permissions !== undefined ? { permissions } : {}),
-      },
-    );
+        {
+          spawn: this.spawn,
+          onEvent: (event) => this.onEvent(child, turn, event),
+          onSpawned: (handle) => {
+            processStarted = true;
+            child.handle = handle;
+            if (child.stopReason !== undefined || child.released === true) handle.kill();
+          },
+          ...(permissions !== undefined ? { permissions } : {}),
+        },
+      );
+      usage = result.costUsd === null ? result.tokens : { ...result.tokens, cost: { amount: result.costUsd, currency: "USD" } };
+    } finally {
+      // Also for a turn that threw half way. One whose agent never came up spent nothing: it is no call at all.
+      if (processStarted) this.host.onTurnSpend?.({ agent: record.agent, model: record.model, usage });
+    }
     delete child.handle;
     delete child.turnAbort;
+    delete child.turnLimit;
     child.humanWaits = 0;
     const durationMs = this.now().getTime() - startedAt;
     if (result.sessionRef !== null) record.sessionRef = result.sessionRef;
@@ -909,13 +993,18 @@ export class ChildChannel {
       return undefined;
     }
     record.state = "idle";
+    // Reported done: what comes next is new work, unless a queued message that must ask has already changed the criteria.
+    // Any other end (a question, a block, a failure, an unreadable report) leaves the work open, so what continues it asks.
+    const done = outcome.kind === "turn" && report?.valid === true && (report.report.status === "DONE" || report.report.status === "DONE_WITH_CONCERNS");
+    const criteriaWait = child.queue.some((queued) => beganOutside(queued.origin) && queued.message.acceptance_criteria !== undefined);
+    if (done && !criteriaWait) delete record.unfinishedFrom;
     switch (decision.next.action) {
       case "repair":
       case "continue":
-        return { kind: "message", message: decision.next.message };
+        return { kind: "message", message: decision.next.message, origin };
       case "send_queued": {
         const queued = child.queue.shift();
-        return queued === undefined ? this.settleIdle(child) : { kind: "message", message: queued };
+        return queued === undefined ? this.settleIdle(child) : { kind: "message", ...queued };
       }
       case "wait":
         return this.settleIdle(child);
@@ -924,11 +1013,11 @@ export class ChildChannel {
 
   /**
    * The gate bound to one turn of one child (§2.4): the session's mode is read
-   * when each request arrives; a question to a human puts the child in
+   * when each request arrives, unless the turn's origin always asks; a question to a human puts the child in
    * `approval` until it is settled; every decision is noted in the child's
    * record, redacted.
    */
-  private permissionsFor(child: LiveChild, managed: ManagedChildrenConfig, signal: AbortSignal): AdapterPermissionPort | undefined {
+  private permissionsFor(child: LiveChild, managed: ManagedChildrenConfig, signal: AbortSignal, origin: WorkOrigin): AdapterPermissionPort | undefined {
     const gate = this.deps.permissions;
     if (gate === undefined) return undefined;
     const record = child.record;
@@ -939,8 +1028,9 @@ export class ChildChannel {
           runId: record.runId,
           agent: record.agent,
           worktree: record.worktree,
-          mode: this.host.permissionMode(),
-          approvalTimeoutMs: managed.approvalTimeoutMs,
+          mode: modeForOrigin(origin, this.host.permissionMode()),
+          origin,
+          approvalTimeoutMs: this.approvalWait(managed, origin),
           signal,
           onHumanWait: (waiting) => this.humanWait(child, waiting),
         });
@@ -951,9 +1041,14 @@ export class ChildChannel {
     };
   }
 
+  private approvalWait(managed: ManagedChildrenConfig, origin: WorkOrigin): number {
+    return this.host.approvalWaitMs?.(origin) ?? managed.approvalTimeoutMs;
+  }
+
   /** §2.3: `approval` while a question of the running turn waits for a human, `working` again when none does. */
   private humanWait(child: LiveChild, waiting: boolean): void {
     child.humanWaits = Math.max(0, (child.humanWaits ?? 0) + (waiting ? 1 : -1));
+    child.turnLimit?.setWaiting(child.humanWaits > 0);
     const state = child.record.state;
     if (state !== "working" && state !== "approval") return;
     const next: ChildState = child.humanWaits > 0 ? "approval" : "working";
@@ -993,8 +1088,8 @@ export class ChildChannel {
     if (entry !== undefined) this.emitLog(child, entry, seq);
   }
 
-  private deliver(child: LiveChild, envelope: ChildEnvelope): void {
-    this.inbox.push({ name: child.record.name, runId: child.record.runId, envelope });
+  private deliver(child: LiveChild, envelope: ChildEnvelope, origin = joinOrigins(startedFrom(child.record), child.turnOrigin ?? "session")): void {
+    this.inbox.push({ name: child.record.name, runId: child.record.runId, envelope, origin });
     this.wakeWaiters();
     try {
       this.host.onInboxMessage?.(this.inbox.length);
@@ -1020,6 +1115,7 @@ export class ChildChannel {
     const record = child.record;
     if (child.queue.length > 0 && record.state === "failed") {
       const count = child.queue.length;
+      const origin = joinOrigins(startedFrom(record), child.turnOrigin ?? "session", ...child.queue.map((queued) => queued.origin));
       child.queue.length = 0;
       const ahead = this.ahead.get(record.runId);
       const draft = buildEnvelope({
@@ -1045,7 +1141,7 @@ export class ChildChannel {
       });
       const envelope = finalizeEnvelope(draft, decision.escalation);
       await this.recordEnvelope(child, envelope);
-      this.deliver(child, envelope);
+      this.deliver(child, envelope, origin);
     }
     child.queue.length = 0;
     if (record.isolation === "worktree" && record.worktreeName !== null && record.base !== null && record.worktreeKept === undefined) {
@@ -1103,14 +1199,17 @@ export class ChildChannel {
 
   /**
    * Deliver a message to a child: a new turn now when it is idle, else the
-   * queue. The message is validated, then redacted field by field.
+   * queue. The message is validated, then redacted field by field. `workOrigin`
+   * is where the turn that sends it began, whoever writes it (`origin`).
    */
-  async send(to: string, value: unknown, origin: "parent" | "operator"): Promise<SendResult> {
+  async send(to: string, value: unknown, origin: "parent" | "operator", workOrigin: WorkOrigin): Promise<SendResult> {
     await this.restore();
     const child = this.find(to);
     if (child === undefined) return refused("unknown-child", `no child ${to} in this session`);
     const record = child.record;
     if (record.state === "stopped" || record.state === "failed") return refused("child-ended", `@${record.name} is ${record.state}`);
+    const cannotAsk = agentOriginRefusal(record.agent, record.tier, joinOrigins(startedFrom(record), workOrigin));
+    if (cannotAsk !== undefined) return cannotAsk;
     const checked = await validateChildMessage(value, { origin, criteria: record.criteria });
     if (!checked.ok) return refused("invalid-message", "the message does not validate against child-message.schema.json", checked.errors);
     const message = redactMessage(checked.value);
@@ -1122,7 +1221,12 @@ export class ChildChannel {
         return refused("queue-full", `${child.queue.length} message(s) already wait for @${record.name}; externalAgents.managed.maxQueuedPerChild is ${managed.maxQueuedPerChild}`);
       }
       this.applyCriteria(child, message);
-      child.queue.push(message);
+      child.queue.push({ message, origin: workOrigin });
+      // The criteria are the child's from now on, so a turn that starts before this message is sent already works on them.
+      if (beganOutside(workOrigin) && message.acceptance_criteria !== undefined) {
+        record.unfinishedFrom = joinOrigins(record.unfinishedFrom ?? "session", workOrigin);
+        void this.persist();
+      }
       this.emitUpsert(child);
       return { queued: true, position: child.queue.length };
     };
@@ -1137,13 +1241,13 @@ export class ChildChannel {
     if (busy()) return enqueue(managedChildrenConfig(gate.config));
     this.applyCriteria(child, message);
     const turn = record.turns + 1;
-    this.launchLoop(child, { kind: "message", message }, gate.config, managedChildrenConfig(gate.config));
+    this.launchLoop(child, { kind: "message", message, origin: workOrigin }, gate.config, managedChildrenConfig(gate.config));
     return { started: true, turn };
   }
 
   /** The operator's text from the client (`_keryx/child_send`) as a `continue` message of origin `operator`. */
   sendOperatorText(runId: string, text: string): Promise<SendResult> {
-    return this.send(runId, { contract_version: CHILD_CONTRACT_VERSION, kind: "continue", body: text }, "operator");
+    return this.send(runId, { contract_version: CHILD_CONTRACT_VERSION, kind: "continue", body: text }, "operator", "session");
   }
 
   private applyCriteria(child: LiveChild, message: ChildMessage): void {
@@ -1189,6 +1293,11 @@ export class ChildChannel {
     return this.inbox.length;
   }
 
+  /** Where the work the waiting envelopes answer began; read before {@link drain} takes them. */
+  pendingOrigin(): WorkOrigin {
+    return joinOrigins(...this.inbox.map((item) => item.origin));
+  }
+
   /** The drain at a turn's three points: every waiting message, once, as one history text; undefined when empty. */
   drain(): string | undefined {
     if (this.inbox.length === 0) return undefined;
@@ -1216,7 +1325,7 @@ export class ChildChannel {
       const items = this.inbox.filter(matches);
       if (items.length === 0) return undefined;
       for (const item of items) this.inbox.splice(this.inbox.indexOf(item), 1);
-      return { text: renderChildMessages(items), names: items.map((i) => i.name) };
+      return { text: renderChildMessages(items), names: items.map((i) => i.name), origin: joinOrigins(...items.map((i) => i.origin)) };
     };
     const canStillProduce = (): boolean =>
       [...this.children.values()].some(
@@ -1408,7 +1517,13 @@ async function readReport(text: string, cli: ReportSchemaCli, expect: ReportExpe
   return found === undefined ? parseReportText(text, expect) : validateCliReport(found, cli, expect, text);
 }
 
-type TurnStart = { readonly kind: "brief" } | { readonly kind: "message"; readonly message: ChildMessage };
+/** What starts a turn, and where that began. */
+type TurnStart = { readonly origin: WorkOrigin } & ({ readonly kind: "brief" } | { readonly kind: "message"; readonly message: ChildMessage });
+
+/** A record that does not say where the child began is held to asking. */
+function startedFrom(record: StoredChild): WorkOrigin {
+  return record.startedFrom ?? "unknown";
+}
 
 function sessionShortId(sessionId: string): string {
   const cleaned = sessionId.replace(/[^A-Za-z0-9]/g, "");

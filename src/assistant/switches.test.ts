@@ -15,18 +15,34 @@ const fresh = () => path.join(base, `start-${count++}`);
 beforeEach(() => { base = mkdtempSync(path.join(tmpdir(), "keryx-switches-")); });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
-test("with nothing saved the address book is on, the service and capabilities are off", () => {
+test("with nothing saved the address book and the service are on, capabilities are off", () => {
   const dir = fresh();
-  expect([assistantSwitchOn("addressBook", {}, dir), assistantSwitchOn("service", {}, dir), assistantSwitchOn("capabilities", {}, dir)]).toEqual([true, false, false]);
+  expect([assistantSwitchOn("addressBook", {}, dir), assistantSwitchOn("service", {}, dir), assistantSwitchOn("capabilities", {}, dir)]).toEqual([true, true, false]);
+});
+
+test("the done card is off until it is turned on, by setting or environment", () => {
+  expect(assistantSwitchOn("doneCard", {}, fresh())).toBe(false);
+  expect(assistantSwitchOn("doneCard", { KERYX_ASSISTANT_DONE_CARD: "1" }, fresh())).toBe(true);
+  const dir = fresh();
+  expect(setAssistantConfigValue("switches.doneCard", "on", dir, "false").ok).toBe(true);
+  expect(assistantSwitchOn("doneCard", {}, dir)).toBe(true);
+});
+
+test("the approval card is off until it is turned on, by setting or environment", () => {
+  expect(assistantSwitchOn("approvalCard", {}, fresh())).toBe(false);
+  expect(assistantSwitchOn("approvalCard", { KERYX_ASSISTANT_APPROVAL_CARD: "1" }, fresh())).toBe(true);
+  const dir = fresh();
+  expect(setAssistantConfigValue("switches.approvalCard", "on", dir, "false").ok).toBe(true);
+  expect(assistantSwitchOn("approvalCard", {}, dir)).toBe(true);
 });
 
 test("a saved switch applies at the next start, not in the process that already read it", () => {
   const dir = fresh();
-  expect(setAssistantConfigValue("switches.service", "on", dir).ok).toBe(true);
-  expect(assistantSwitchOn("service", {}, dir)).toBe(true);
-  expect(setAssistantConfigValue("switches.service", "off", dir, "true").ok).toBe(true);
-  expect(loadAssistantConfig(dir)).toMatchObject({ ok: true, config: { switches: { addressBook: true, service: false } } });
-  expect(assistantSwitchOn("service", {}, dir)).toBe(true);
+  expect(setAssistantConfigValue("switches.service", "off", dir).ok).toBe(true);
+  expect(assistantSwitchOn("service", {}, dir)).toBe(false);
+  expect(setAssistantConfigValue("switches.service", "on", dir, "false").ok).toBe(true);
+  expect(loadAssistantConfig(dir)).toMatchObject({ ok: true, config: { switches: { addressBook: true, service: true } } });
+  expect(assistantSwitchOn("service", {}, dir)).toBe(false);
 });
 
 test("the environment wins with 1 and 0; anything else leaves it to the setting", () => {

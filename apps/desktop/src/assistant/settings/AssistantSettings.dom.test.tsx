@@ -88,6 +88,8 @@ function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: 
     // Desktop's own launch switch (AutostartSection.dom.test.tsx tests it): not a keryx verb, so not in the call log.
     autostart: async () => false,
     setAutostart: async (on) => on,
+  loginStatus: async () => ({ backend: "launchd", file: "/home/LaunchAgents/com.keryx.assistant.plist", installed: false, loaded: false, programFound: false }),
+  setLogin: async () => ({ ok: true, exitCode: 0, stdout: "", stderr: "" }),
     configShow: () => verb("configShow", [], () => initial.configView ?? {
       schemaVersion: 1 as const, outcome: "ok" as const, path: "/data/assistant/config.json", source: "file" as const, config: structuredClone(state.config),
     }),
@@ -1188,4 +1190,19 @@ test("a switch an environment variable decides shows that value and cannot be ch
   await React.act(() => root.render(null));
   await mount(fakeCli({ config: older }));
   expect(featureBox("Project address book")).toBeNull();
+});
+
+for (const [name, label] of [
+  ["doneCard", "One Telegram card when a session finishes"],
+  ["approvalCard", "Show what an edit changes in Telegram"],
+] as const) test(`the ${name} switch is shown and saved with a keryx that has it, and left out with one that does not know it`, async () => {
+  await mount(fakeCli());
+  expect(featureBox("Project address book")).not.toBeNull();
+  expect(featureBox(label)).toBeNull();
+  await React.act(() => root.render(null));
+  const cli = fakeCli({ config: { ...defaultConfig(), switches: { addressBook: true, service: false, capabilities: false, [name]: false } } });
+  await mount(cli);
+  await React.act(async () => { featureBox(label)!.click(); });
+  await settle();
+  expect(cli.calls.filter(([name]) => name === "configSet")).toEqual([["configSet", `switches.${name}`, "true", "false"]]);
 });

@@ -34,7 +34,8 @@ import { ACP_CANCEL_REQUEST_METHOD } from "./protocol";
 export type AcpClientRequestOutcome =
   | { readonly kind: "result"; readonly result: unknown }
   | { readonly kind: "error"; readonly error: JsonRpcErrorObject }
-  | { readonly kind: "closed"; readonly reason: string };
+  /** No answer. `final`: none will come later either. */
+  | { readonly kind: "closed"; readonly reason: string; readonly final?: true };
 
 export interface AcpClientRequestsOptions {
   /** Writes one framed request to the client. */

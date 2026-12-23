@@ -27,11 +27,17 @@ export const CLAUDE_GATED_PERMISSION_FLAGS: readonly string[] = ["--permission-p
  * The argv of one gated claude turn: a launch with `--session-id` when
  * `resume` is null, a resume with `--resume` otherwise. No positional prompt:
  * on the streaming argv the prompt is the first stdin line, and a positional
- * one would be ignored (`buildClaudeStreamingArgv`). Pure.
+ * one would be ignored (`buildClaudeStreamingArgv`). `asksForEdits` drops `acceptEdits`, so claude sends its edits
+ * inside the worktree too instead of deciding them. Pure.
  */
-export function buildGatedClaudeArgv(run: ExternalRunInput, resume: string | null): string[] {
+export function buildGatedClaudeArgv(run: ExternalRunInput, resume: string | null, asksForEdits = false): string[] {
   const { sessionId, ...rest } = run;
   const argv = [...buildClaudeStreamingArgv({ ...rest, sandbox: "worktree-write" })];
+  const mode = argv.indexOf("--permission-mode");
+  if (asksForEdits) {
+    if (mode >= 0) argv[mode + 1] = "default";
+    else argv.push("--permission-mode", "default");
+  }
   const prompts = argv.indexOf("--permission-prompts");
   if (prompts >= 0) argv[prompts + 1] = "host";
   else argv.push("--permission-prompts", "host");

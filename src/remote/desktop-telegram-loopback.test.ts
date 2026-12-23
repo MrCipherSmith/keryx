@@ -13,7 +13,7 @@ test("Desktop control pairs over real loopback and mirrors only its attached ACP
   const client = new ChannelsClient({ dir: rig.dir });
   const channel = <T,>(request: unknown) => desktopTelegramChannel(request, client) as Promise<ChannelsResult<T>>;
   try {
-    await rig.startServe({ service: { experimentalChannelControl: true, pairing: { code, pollTimeoutSec: 0 } } });
+    await rig.startServe({ service: { revisionedChannelControl: true, pairing: { code, pollTimeoutSec: 0 } } });
     expect(await channel({ action: "status" })).toMatchObject({ ok: true, value: { capabilities: { desktopTelegram: 1 }, revision: null } });
     const { id: botId } = await rig.api.getMe();
     const begin = await channel<RevisionedChannelResponse>({ action: "begin", token: `${botId}:abcdefghijklmnopqrstuv`, expectedRevision: null });

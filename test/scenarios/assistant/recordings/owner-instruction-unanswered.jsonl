@@ -1,0 +1,4 @@
+[{"kind":"tool_call_start","toolCallId":"o1","toolName":"project_session_send"},{"kind":"tool_call_end","toolCallId":"o1","input":"{\"project\": \"alpha\", \"text\": \"Fix the failing test, then run the tests and say what changed.\", \"newSession\": true}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"Started a session in alpha."},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"I am not sure about this one."},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"alpha is fixed: sum.js added the numbers wrong, and its 1 test passes now."},{"kind":"model_end"}]

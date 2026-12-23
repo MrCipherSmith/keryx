@@ -549,8 +549,8 @@ const READ_EXEMPTIONS: ReadonlyArray<Exemption> = [
   {
     file: "lib/config-dir.ts",
     reason:
-      "defines the sanctioned bounded readers; it is the one place allowed to call readFileSync directly, and the stat-before-read that makes the bound work lives there",
-    calls: ["readFileSync("],
+      "defines the sanctioned bounded readers; it is the one place allowed to call readFileSync (and readTurnFileFrom's readSync of an append-only tail) directly, and the stat-before-read that makes the bound work lives there",
+    calls: ["readFileSync(", "readSync("],
   },
   {
     file: "session/store.ts",
@@ -562,6 +562,12 @@ const READ_EXEMPTIONS: ReadonlyArray<Exemption> = [
     file: "lib/serve-turn-store.ts",
     reason:
       "listTurnIds' readdirSync enumerates turn directories and reads no file contents, so no bound applies to it; every file read in this module is NOT excused and goes through the bounded helpers",
+    calls: ["readdirSync("],
+  },
+  {
+    file: "assistant/spend-ledger.ts",
+    reason:
+      "pruneSpendLedger's readdirSync enumerates the ledger's day files by name to delete the old ones and reads no file contents, so no bound applies to it; the ledger is read in assistant/spend.ts through readTurnFileFrom",
     calls: ["readdirSync("],
   },
   {

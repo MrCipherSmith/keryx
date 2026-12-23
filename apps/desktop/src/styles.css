@@ -796,6 +796,17 @@ button { font: inherit; }
 .field-row { display: flex; align-items: flex-end; gap: var(--sp-2); }
 .field-row .field { margin: 0; }
 .settings-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-3); }
+.telegram-bot-settings { display: grid; gap: var(--sp-3); }
+.telegram-bot-settings > form { display: grid; gap: var(--sp-3); }
+.telegram-bot-settings > *, .telegram-bot-settings > form > * { min-width: 0; margin-block: 0; }
+/* The bot's and the group's names come from Telegram: any length, any script. */
+.telegram-bot-names, .telegram-test-result { overflow-wrap: anywhere; unicode-bidi: isolate; }
+/* The text block is tall, so the state and the button stay beside the name. */
+.telegram-bot-settings .settings-row { align-items: flex-start; }
+.telegram-bot-names { display: grid; gap: var(--sp-1); }
+.telegram-bot-names p { margin: 0; }
+.telegram-test-result { flex: 1 1 200px; min-width: 0; font-size: var(--fs-sm); }
+.telegram-bot-disconnect { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border); }
 /* A checkbox with its word, inline among buttons. */
 .check-list { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin: var(--sp-2) 0 0; padding: 0; border: 0; }
 .check-row { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-md); white-space: nowrap; }

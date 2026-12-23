@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "567",
+  "slug": "assistant-ask-stop",
+  "title": "Assistant: project_session_ask and project_session_stop",
+  "status": "in-progress",
+  "createdAt": "2026-12-22T09:47:23.130Z",
+  "updatedAt": "2026-12-22T10:06:58.952Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "feat/assistant-v2-rest",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-22T09:47:23.130Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-22T09:47:51.201Z",
+      "event": "frozen",
+      "detail": "4 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-22T09:47:51.568Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-22T10:06:58.952Z",
+      "event": "ac-updated",
+      "detail": "AC3: \"Keryx Desktop carries ask and stop to an already open project view and returns the view's result unchanged to keryx [verify: exec `cd apps/desktop && bunx vitest run src/assistant/sendToProject.test.ts && cargo test --manifest-path src-tauri/Cargo.toml assistant`]\" -> \"Keryx Desktop carries ask and stop to an already open project view and returns the view's result unchanged to keryx [verify: exec `cd apps/desktop && bun test src/assistant/sessionControl.test.ts src/assistant/sendToProject.test.ts && cargo test --locked --manifest-path src-tauri/Cargo.toml assistant_`]\" (Desktop tests run on bun test, not vitest; the Rust filter names the assistant tests)"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/acp/assistant-session-control.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/acp/assistant-session-control.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/assistant/sessionControl.test.ts src/assistant/sendToProject.test.ts && cargo test --locked --manifest-path src-tauri/Cargo.toml assistant_"
+    },
+    "AC4": {
+      "kind": "judged"
+    }
+  }
+}

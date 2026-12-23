@@ -3,10 +3,11 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { assistantRequestsJournalPath } from "../assistant/paths";
 import type { ApprovalMeta } from "../commands/agent";
 import type { PermissionMode } from "../commands/permission-mode";
 import type { NormalizedEvent, ProviderPort } from "../harness/provider/types";
@@ -137,7 +138,7 @@ interface Shared {
 }
 
 /** A shell-profile connection whose project is enrolled with the fake Hub, with one new session. */
-async function sharedSession(options: { rounds?: readonly Round[]; provider?: ProviderPort; enroll?: boolean; profile?: "editor" | "shell"; storedMode?: PermissionMode; trashHome?: string } = {}): Promise<Shared> {
+async function sharedSession(options: { rounds?: readonly Round[]; provider?: ProviderPort; enroll?: boolean; profile?: "editor" | "shell"; storedMode?: PermissionMode; trashHome?: string; assistantDir?: string } = {}): Promise<Shared> {
   const hub = fakeHub();
   const root = mkdtempSync(path.join(tmpdir(), "keryx-acp-hub-share-"));
   const configDir = path.join(root, "config");
@@ -150,6 +151,7 @@ async function sharedSession(options: { rounds?: readonly Round[]; provider?: Pr
       ...(options.trashHome !== undefined ? { trash: { home: options.trashHome, platform: "darwin" as const } } : {}),
       shellConfigDir: configDir,
       hubSharePollMsTestOnly: POLL_MS,
+      ...(options.assistantDir !== undefined ? { assistant: { dir: options.assistantDir, relayAvailable: () => false } } : {}),
       ...(options.provider !== undefined ? { provider: options.provider } : {}),
     },
   });
@@ -673,8 +675,8 @@ describe("the preview text of a turn", () => {
 
 describe("AC3 — one decision between the desktop and the Hub", () => {
   /** A shared session whose turn is waiting on the counted shell command, shown to both sides. */
-  async function pendingAsk(command = COUNTED_COMMAND): Promise<{ s: Shared; ask: Frame; promptId: number }> {
-    const s = await sharedSession({ rounds: [toolRound("c1", "shell_exec", { command }), textRound("done")] });
+  async function pendingAsk(command = COUNTED_COMMAND, assistantDir?: string): Promise<{ s: Shared; ask: Frame; promptId: number }> {
+    const s = await sharedSession({ rounds: [toolRound("c1", "shell_exec", { command }), textRound("done")], ...(assistantDir !== undefined ? { assistantDir } : {}) });
     await shareOn(s);
     const promptId = s.h.prompt(s.sessionId, "go");
     const ask = await s.h.waitFor(isAsk);
@@ -743,12 +745,52 @@ describe("AC3 — one decision between the desktop and the Hub", () => {
       expect(ackOf(s.hub, id)?.status).toBe("rejected");
       expect(approvalOf(s.hub)).toBeUndefined();
       expect(existsSync(runLog(s))).toBe(false);
-      expect(updates(s.h.frames, "_keryx/telegram/decision")).toEqual([]);
       // One record, settled once, where the answer was given; the late Hub answer adds no transition.
       expect(updates(s.h.frames, "_keryx/request").filter((update) => update["requestId"] === ask.id).map((update) => update["request"]))
         .toMatchObject([{ kind: "permission", state: "answered", settled: { to: "answered", by: "owner", where: "desktop" } }]);
     } finally {
       await s.close();
+    }
+  }, TIMEOUT_MS);
+
+  // Review r2: the race takes an answer only once the request's record took it, so a refused answer never runs the call.
+  const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+  const notesOf = (s: Shared): string => updates(s.h.frames, "agent_message_chunk").map((u) => (u["content"] as { text?: string } | undefined)?.text ?? "").join("");
+
+  test.skipIf(isRoot)("a desktop allow the record refuses (its journal cannot be read) is not the decision: the command never runs", async () => {
+    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-acp-hub-registry-")));
+    const { s, ask, promptId } = await pendingAsk(COUNTED_COMMAND, dir);
+    const journal = assistantRequestsJournalPath(dir);
+    try {
+      chmodSync(journal, 0o000);
+      s.h.respond(ask.id, answer(ACP_PERMISSION_OPTION_IDS.allowOnce));
+      await s.h.waitFor((f) => f.id === promptId && f.method === undefined);
+      expect(existsSync(runLog(s))).toBe(false);
+      // Every allow is refused until the journal is fixed, so the note names it.
+      expect(notesOf(s)).toContain(journal);
+    } finally {
+      chmodSync(journal, 0o600);
+      await s.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, TIMEOUT_MS);
+
+  test.skipIf(isRoot)("a Hub allow the record refuses is rejected, not the decision: the command never runs", async () => {
+    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-acp-hub-registry-")));
+    const { s, promptId } = await pendingAsk(COUNTED_COMMAND, dir);
+    const journal = assistantRequestsJournalPath(dir);
+    try {
+      chmodSync(journal, 0o000);
+      const id = operationId();
+      s.hub.send({ id, kind: "answer-approval", approvalId: approvalOf(s.hub)?.id ?? "", decision: "allow" });
+      await s.h.waitFor((f) => f.id === promptId && f.method === undefined);
+      expect(existsSync(runLog(s))).toBe(false);
+      await s.hub.until(() => ackOf(s.hub, id) !== undefined);
+      expect(ackOf(s.hub, id)?.status).toBe("rejected");
+    } finally {
+      chmodSync(journal, 0o600);
+      await s.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   }, TIMEOUT_MS);
 

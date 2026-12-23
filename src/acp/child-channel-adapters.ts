@@ -41,6 +41,9 @@ import {
   type SpawnedProcess,
   type SupervisedOutcome,
 } from "../harness/external/supervise";
+import { externalReceipt } from "../harness/external/runtime";
+import type { TurnLimit } from "../harness/external/turn-limit";
+import type { NormalizedUsage } from "../harness/provider/types";
 import type { ExternalAgentCodec, ExternalEvent, ExternalRunInput } from "../harness/external/types";
 import { redactSensitiveText } from "../security/service";
 import type { ChildGateVerdict, ChildPermissionRequest } from "./child-channel-gate";
@@ -63,8 +66,12 @@ export interface AdapterTurnInput {
   readonly reportSchema: string;
   /** `defaultTimeoutMs` of `externalAgents`: the limit of one turn. */
   readonly timeoutMs: number;
+  /** The same limit, standing still while a question of the turn waits for a person; only a gated adapter asks any. */
+  readonly limit?: TurnLimit;
   readonly model?: string;
   readonly env: Record<string, string>;
+  /** The turn must ask before every action: a CLI that decides its own edits otherwise sends them to the gate too. */
+  readonly asksForEdits?: boolean;
 }
 
 /** How a turn ended, as the adapter reads it. The channel maps it onto an envelope kind (§6.1). */
@@ -103,6 +110,8 @@ export interface AdapterTurnResult {
   readonly permissionDenials: number;
   /** USD, or null when the agent reported none. Never 0 for unknown. */
   readonly costUsd: number | null;
+  /** The turn's tokens, when the agent reported them. */
+  readonly tokens?: NormalizedUsage;
 }
 
 /**
@@ -295,7 +304,8 @@ export function readTurn(codec: ExternalAgentCodec, outcome: SupervisedOutcome, 
   }
   if (sessionRef === null && input.assignedSessionRef !== undefined) sessionRef = input.assignedSessionRef;
   const partial = texts.length > 0 ? texts.join("\n") : undefined;
-  const base = { sessionRef, toolCalls, costUsd: cost };
+  const { usage: tokens } = externalReceipt(events);
+  const base = { sessionRef, toolCalls, costUsd: cost, ...(tokens === undefined ? {} : { tokens }) };
 
   if (outcome.timedOut) {
     return { ...base, permissionRequests: denials, permissionDenials: denials, end: { kind: "timeout", ...(partial !== undefined ? { partialText: partial } : {}) } };
@@ -381,7 +391,7 @@ function gatedClaudeAdapter(): ChildAdapter {
     ...(input.sessionRef === null && input.assignedSessionRef !== undefined ? { sessionId: input.assignedSessionRef } : {}),
     resultSchema: input.reportSchema,
   });
-  const argvFor = (input: AdapterTurnInput): readonly string[] => buildGatedClaudeArgv(run(input), input.sessionRef);
+  const argvFor = (input: AdapterTurnInput): readonly string[] => buildGatedClaudeArgv(run(input), input.sessionRef, input.asksForEdits);
   return {
     agent,
     tier: "gated",
@@ -415,6 +425,7 @@ function gatedClaudeAdapter(): ChildAdapter {
           env: input.env,
           prompt: input.prompt,
           timeoutMs: input.timeoutMs,
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
           stdin: "pipe",
           initialStdin: [encodeClaudeStdinMessage(input.prompt)],
         },
@@ -505,6 +516,7 @@ function codexAdapter(options: ChildAdapterOptions): ChildAdapter {
           threadId: input.sessionRef,
           outputSchema: input.reportSchema,
           timeoutMs: input.timeoutMs,
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
           env: input.env,
           sandbox,
           ...(input.model !== undefined ? { model: input.model } : {}),
@@ -523,6 +535,7 @@ function codexAdapter(options: ChildAdapterOptions): ChildAdapter {
         permissionRequests: result.permissionRequests,
         permissionDenials: result.permissionDenials,
         costUsd: null,
+        ...(result.tokens === undefined ? {} : { tokens: result.tokens }),
       };
     },
   };

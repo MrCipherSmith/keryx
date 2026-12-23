@@ -13,6 +13,11 @@
 //
 // The same request marked `setModel: true` carries no text: `project_session_set_model` switches held session
 // `projectSessionId` to `model`, for that session only and only between turns (`switchSessionModel`).
+//
+// Marked `ask: true` it carries a `question` and no text: `project_session_ask` asks the shown session on its Side path
+// and hears its status (`askSession`). Marked `stop: true` it stops the running turn of `projectSessionId` (the shown
+// session when absent) as Stop does, or, with a text, as Send now does (`stopSession`). Neither opens a project: the
+// host answers both only from a view that already shows it.
 
 import { NO_REPLY } from "../acp/client";
 import { errMessage } from "../lib/format";
@@ -28,6 +33,8 @@ import {
   type ModelOutcome,
   type ModelSwitch,
   type RequestId,
+  type SessionControl,
+  type SessionStatusReport,
   type SendToProjectAnswer,
 } from "../platform/assistant";
 
@@ -37,9 +44,10 @@ export const SEND_TO_PROJECT_METHOD = "_keryx/assistant/send_to_project";
  * The `initialize` `clientCapabilities._meta.keryx` flags: keryx may send `send_to_project` to this client, and this
  * client returns the project session's reply to it (`_keryx/assistant/project_reply`, sent by the host once the turn
  * the text started ends: see `watchedTurnOutcome`). `assistantSetSessionModel`: keryx may pass `setModel` on a send to
- * a project, which Desktop applies, and gates `project_session_set_model` on this flag.
+ * a project, which Desktop applies, and gates `project_session_set_model` on this flag. `assistantSendTargetSession`: a
+ * text may name the one session it is for (`projectSessionId`), and is refused when the project shows another.
  */
-export const ASSISTANT_CLIENT_META = { assistantSendToProject: true, assistantProjectReplies: true, assistantSetSessionModel: true } as const;
+export const ASSISTANT_CLIENT_META = { assistantSendToProject: true, assistantProjectReplies: true, assistantSetSessionModel: true, assistantSessionControl: true, assistantSendTargetSession: true } as const;
 
 /**
  * The `_meta.keryx` key under which this client states the host's answer bound for a send, in milliseconds (review r1
@@ -65,8 +73,22 @@ export interface SendToProjectParams {
   model?: string;
   /** A model switch, not a text (`project_session_set_model`): held session `projectSessionId` goes onto `model`. */
   setModel?: true;
+  /** The held session a switch or stop is for; on a plain text, the only session that may take it (else it is refused). */
   projectSessionId?: string;
+  /** A question for the shown session's Side path (`project_session_ask`): no text. */
+  ask?: true;
+  question?: string;
+  /** Stop `projectSessionId`'s (or the shown session's) turn; `text`, when not empty, goes next (`project_session_stop`). */
+  stop?: true;
+  /**
+   * Where the work of `text` began, in keryx's word (`telegram`, `session`): it goes to the project's keryx with the
+   * prompt, which decides by it whether the turn asks before every action. Absent from an older keryx: that turn asks.
+   */
+  workOrigin?: string;
 }
+
+/** The longest question the Side path takes; keryx's own bound. */
+export const QUESTION_MAX = 4_000;
 
 /** The session modes a send may carry (keryx's `session/set_mode` ids). */
 export const SESSION_MODES = ["ask", "trust", "auto"] as const;
@@ -84,11 +106,15 @@ export type Forward = (
   mode?: SessionMode,
   model?: string,
   switchModel?: ModelSwitch,
+  control?: SessionControl,
 ) => Promise<boolean>;
 
 // A C0 or C1 control character, or DEL.
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** keryx's words for where work began are short names; anything else is not passed on, and the project's session then asks. */
+const originField = (value: unknown): { workOrigin?: string } => (typeof value === "string" && /^[a-z]{1,20}$/.test(value) ? { workOrigin: value } : {});
 
 /** A model value a session can be switched to: a short plain string. */
 function modelValue(value: unknown): string | undefined {
@@ -97,11 +123,26 @@ function modelValue(value: unknown): string | undefined {
   return trimmed && trimmed.length <= MODEL_VALUE_MAX && !CONTROL.test(trimmed) ? trimmed : undefined;
 }
 
+const isSessionId = (value: unknown): value is string => typeof value === "string" && value.trim() !== "" && value.length <= 200 && !CONTROL.test(value);
+
 /** The request's params, or what is wrong with them. */
 export function parseSendToProject(params: unknown): SendToProjectParams | { invalid: string } {
   if (typeof params !== "object" || params === null || Array.isArray(params)) return { invalid: "the params are not an object" };
   const p = params as Record<string, unknown>;
   if (typeof p.project !== "string" || !p.project.trim()) return { invalid: "`project` is missing" };
+  const sessionId = typeof p.sessionId === "string" ? p.sessionId : "";
+  if (p.ask === true) {
+    if (typeof p.question !== "string" || !p.question.trim()) return { invalid: "`question` is missing" };
+    if (p.question.trim().length > QUESTION_MAX) return { invalid: `\`question\` is longer than ${QUESTION_MAX} characters` };
+    return { sessionId, project: p.project, text: "", newSession: false, ask: true, question: p.question.trim() };
+  }
+  if (p.stop === true) {
+    const target = p.projectSessionId;
+    if (target !== undefined && !isSessionId(target)) return { invalid: "`projectSessionId` is not a session id" };
+    if (p.text !== undefined && typeof p.text !== "string") return { invalid: "`text` is not a string" };
+    const text = typeof p.text === "string" && p.text.trim() ? p.text : "";
+    return { sessionId, project: p.project, text, newSession: false, stop: true, ...originField(p.workOrigin), ...(typeof target === "string" ? { projectSessionId: target.trim() } : {}) };
+  }
   if (p.setModel === true) {
     // A model switch carries no text; its model and session are required, never dropped.
     const model = modelValue(p.model);
@@ -123,14 +164,19 @@ export function parseSendToProject(params: unknown): SendToProjectParams | { inv
   const mode = SESSION_MODES.find((known) => known === p.mode);
   // A model is for a new session only; a value that is not a plain short string is dropped likewise.
   const newSession = p.newSession === true;
+  // A text for one session is never sent on without it: a malformed id is refused, not dropped.
+  const target = p.projectSessionId;
+  if (target !== undefined && (newSession || !isSessionId(target))) return { invalid: "`projectSessionId` is not an open session's id" };
   const model = newSession ? modelValue(p.model) : undefined;
   return {
     sessionId: typeof p.sessionId === "string" ? p.sessionId : "",
     project: p.project,
     text: p.text,
     newSession,
+    ...originField(p.workOrigin),
     ...(mode ? { mode } : {}),
     ...(model ? { model } : {}),
+    ...(target !== undefined ? { projectSessionId: target.trim() } : {}),
   };
 }
 
@@ -143,10 +189,19 @@ export function parseSendToProject(params: unknown): SendToProjectParams | { inv
 export async function answerSendToProject(params: unknown, id: RequestId, forward: Forward = assistantSendToProject): Promise<SendToProjectAnswer | typeof NO_REPLY> {
   const parsed = parseSendToProject(params);
   if ("invalid" in parsed) return { opened: false, reason: `invalid: ${parsed.invalid}` };
+  const began: SessionControl = parsed.workOrigin !== undefined ? { workOrigin: parsed.workOrigin } : {};
   try {
-    if (parsed.setModel && parsed.projectSessionId !== undefined) {
+    if (parsed.ask) {
+      await forward(parsed.project, "", false, id, undefined, undefined, undefined, { ask: parsed.question ?? "" });
+    } else if (parsed.stop) {
+      const control: SessionControl = { ...began, stop: true, ...(parsed.projectSessionId !== undefined ? { projectSessionId: parsed.projectSessionId } : {}) };
+      await forward(parsed.project, parsed.text, false, id, undefined, undefined, undefined, control);
+    } else if (parsed.setModel && parsed.projectSessionId !== undefined) {
       await forward(parsed.project, "", false, id, undefined, parsed.model, { projectSessionId: parsed.projectSessionId });
-    } else if (parsed.model !== undefined) await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode, parsed.model);
+    } else if (parsed.projectSessionId !== undefined) {
+      await forward(parsed.project, parsed.text, false, id, parsed.mode, undefined, undefined, { ...began, projectSessionId: parsed.projectSessionId });
+    } else if (parsed.workOrigin !== undefined) await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode, parsed.model, undefined, began);
+    else if (parsed.model !== undefined) await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode, parsed.model);
     else if (parsed.mode !== undefined) await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode);
     else await forward(parsed.project, parsed.text, parsed.newSession, id);
     return NO_REPLY;
@@ -189,15 +244,26 @@ export interface DeliverySurface {
   waitingOnOperator?(sessionId: string): boolean;
   /** How many prompts wait in the session's queue. Absent: none known. */
   queuedPrompts?(sessionId: string): number;
+  /** The held session's state, for an ask's or a stop's report; null when this window does not hold it. Absent: not known. */
+  sessionStatus?(sessionId: string): SessionStatusReport | null;
+  /** Asks held session `sessionId` `question` on its Side path; rejects with why it could not. Absent: asks are refused. */
+  askSide?(sessionId: string, question: string): Promise<string>;
+  /** Stops held session `sessionId`'s turn (`pauseQueue`: as Stop; not: as Send now); false when not held. Absent: stops are refused. */
+  interrupt?(sessionId: string, pauseQueue: boolean): boolean;
+  /** Puts `text` first in the session's queue and unpauses it (Send now); false when not held. */
+  queueFirst?(text: string, sessionId: string, workOrigin?: string): boolean;
   /**
    * The session's turn slot is free: held here, no turn running, no keryx command in flight (/compact and /rewind
    * hold the slot) and no load holding it for its caller's own turn. A prompt sent otherwise is refused by keryx.
    */
   canStartTurn(sessionId: string): boolean;
-  /** Starts a turn; false when the session cannot take a prompt now (a turn is running, or it is not held). */
-  sendPrompt(text: string, sessionId: string): boolean;
+  /**
+   * Starts a turn; false when the session cannot take a prompt now (a turn is running, or it is not held). `workOrigin`,
+   * here and below: the delivery's, sent to keryx with the prompt.
+   */
+  sendPrompt(text: string, sessionId: string, workOrigin?: string): boolean;
   /** Puts the text in the session's queue (the composer's): sent once when its turn ends. False when not held. */
-  queuePrompt(text: string, sessionId: string): boolean;
+  queuePrompt(text: string, sessionId: string, workOrigin?: string): boolean;
   /** The session's queue is paused: a text put in it waits until the operator resumes the queue, not the turn's end. */
   queuePaused(sessionId: string): boolean;
   /** Delivery `id` is still wanted: false once the assistant chat that sent it ended (exited, stopped, restarted). */
@@ -259,17 +325,24 @@ export function refusalFor(readiness: DeliveryReadiness, delivery: AssistantDeli
  * that queue is paused: then it waits until the operator resumes it). A prompt is sent only when the slot is free, so
  * "sent" is never said of a turn keryx then refuses. Just before the text goes anywhere the host is asked whether it is
  * still wanted, so a text whose assistant chat ended meanwhile is not submitted. The answer is final: a queued text
- * dropped later (the view or session closed first) is not reported again.
+ * dropped later (the view or session closed first) is not reported again. A delivery that names its session
+ * (`targetSession`) goes to that one only: when the view shows another, nothing is sent and the report names the open one
+ * (keryx reads the id out of the `other-session:` reason).
  */
 export async function deliverToSession(delivery: AssistantDelivery, surface: DeliverySurface): Promise<AssistantDeliveryReport> {
   const ended = { error: "cancelled: the assistant chat that sent the text ended before it was submitted; nothing was sent" };
   if (delivery.setModel) return switchSessionModel(delivery, surface);
+  if (delivery.ask) return askSession(delivery, surface);
+  if (delivery.stop) return stopSession(delivery, surface);
   if (delivery.newSession) return deliverToNewSession(delivery, surface, ended);
   const sessionId = surface.shownSessionId();
   if (!sessionId) return { error: "not-ready: the project has no open session; nothing was sent" };
+  if (delivery.targetSession !== undefined && delivery.targetSession !== sessionId) {
+    return { error: `other-session: ${sessionId} is the session open in this project; nothing was sent` };
+  }
   if (!(await surface.stillWanted(delivery.id))) return ended;
-  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) return { sessionId };
-  if (surface.queuePrompt(delivery.text, sessionId)) {
+  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId, delivery.workOrigin)) return { sessionId };
+  if (surface.queuePrompt(delivery.text, sessionId, delivery.workOrigin)) {
     return surface.queuePaused(sessionId) ? { sessionId, queued: true, paused: true } : { sessionId, queued: true };
   }
   return { error: "not-ready: the project's session cannot take or queue the text; nothing was sent" };
@@ -293,7 +366,7 @@ async function deliverToNewSession(delivery: AssistantDelivery, surface: Deliver
       const model = await startIn(surface, sessionId, delivery, () => reservation.untouched());
       if (model !== "touched") {
         if (!(await surface.stillWanted(delivery.id))) return ended;
-        if (reservation.untouched() && surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) {
+        if (reservation.untouched() && surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId, delivery.workOrigin)) {
           return { sessionId, ...(model ? { model } : {}) };
         }
       }
@@ -311,9 +384,9 @@ async function deliverToNewSession(delivery: AssistantDelivery, surface: Deliver
   const model = await startIn(surface, sessionId, delivery);
   if (!(await surface.stillWanted(delivery.id))) return ended;
   const withModel = model && model !== "touched" ? { model } : {};
-  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) return { sessionId, ...withModel };
+  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId, delivery.workOrigin)) return { sessionId, ...withModel };
   // A new session that refused the prompt with its slot free will not take it later either.
-  if (!surface.canStartTurn(sessionId) && surface.queuePrompt(delivery.text, sessionId)) {
+  if (!surface.canStartTurn(sessionId) && surface.queuePrompt(delivery.text, sessionId, delivery.workOrigin)) {
     return surface.queuePaused(sessionId) ? { sessionId, queued: true, paused: true, ...withModel } : { sessionId, queued: true, ...withModel };
   }
   return { error: "not-ready: the new session did not take the text; nothing was sent" };
@@ -365,6 +438,67 @@ async function switchSessionModel(delivery: AssistantDelivery, surface: Delivery
   }
 }
 
+/**
+ * `project_session_ask`: the shown session answers `question` on its Side path, which never interrupts or starts a
+ * turn; nothing is sent or queued. The report carries the answer, or why there is none, and the session's state as it
+ * is when the answer comes.
+ */
+async function askSession(delivery: AssistantDelivery, surface: DeliverySurface): Promise<AssistantDeliveryReport> {
+  const sessionId = surface.shownSessionId();
+  const question = delivery.question?.trim() ?? "";
+  if (!sessionId) return { error: "not-ready: the project has no open session; nothing was asked" };
+  if (!question) return { error: "invalid: an ask needs a question; nothing was asked" };
+  if (!(await surface.stillWanted(delivery.id))) return { error: "cancelled: the assistant chat that asked ended; nothing was asked" };
+  const status = (): SessionStatusReport | null => surface.sessionStatus?.(sessionId) ?? null;
+  const before = status();
+  if (!before) return { error: "not-ready: the project's session is not open in this window; nothing was asked" };
+  if (!surface.askSide) return { sessionId, ask: { error: "this Keryx Desktop cannot ask a session", status: before } };
+  try {
+    const answer = await surface.askSide(sessionId, question);
+    return { sessionId, ask: { answer, status: status() ?? before } };
+  } catch (error) {
+    return { sessionId, ask: { error: errMessage(error) || "the session could not answer", status: status() ?? before } };
+  }
+}
+
+/**
+ * `project_session_stop`, which the operator confirmed on its card: stop session `targetSession`'s (or the shown
+ * session's) running turn. Without a text it is Stop: the turn ends and a non-empty queue is paused. With a text it is
+ * Send now: the turn ends and the text goes first into the queue, which sends it next; a queue the operator paused
+ * stays paused, so only that text goes out (`skipsPause`). A
+ * session with no turn running is not stopped; its text, if any, is delivered as a send would be.
+ */
+async function stopSession(delivery: AssistantDelivery, surface: DeliverySurface): Promise<AssistantDeliveryReport> {
+  const sessionId = delivery.targetSession ?? surface.shownSessionId();
+  if (!sessionId) return { error: "not-ready: the project has no open session; nothing was stopped" };
+  if (!(await surface.stillWanted(delivery.id))) return { error: "cancelled: the assistant chat that asked for the stop ended; nothing was stopped" };
+  const status = surface.sessionStatus?.(sessionId) ?? null;
+  if (!status) return { error: "not-ready: that session is not open in this window; nothing was stopped" };
+  if (!surface.interrupt) return { error: "not-ready: this Keryx Desktop cannot stop a session for the assistant; nothing was stopped" };
+  const text = delivery.text;
+  if (!status.busy) {
+    const idle = { stopped: false, queueLength: status.queueLength, queuePaused: status.queuePaused };
+    if (!text.trim()) return { sessionId, stop: idle };
+    if (surface.canStartTurn(sessionId) && surface.sendPrompt(text, sessionId, delivery.workOrigin)) return { sessionId, stop: idle };
+    if (surface.queuePrompt(text, sessionId, delivery.workOrigin)) {
+      const after = { ...idle, queueLength: idle.queueLength + 1 };
+      return surface.queuePaused(sessionId) ? { sessionId, queued: true, paused: true, stop: after } : { sessionId, queued: true, stop: after };
+    }
+    return { sessionId, stop: idle, sent: false, sendReason: "the session cannot take or queue the text" };
+  }
+  if (text.trim()) {
+    // Send now: the stop first (the turn ends only when keryx says so, so nothing drains in between), then the text
+    // goes first in the queue. A queue the operator paused stays paused: only this text goes out, the rest waits.
+    if (!surface.interrupt(sessionId, false)) return { error: "not-ready: that session is not held by this window; nothing was stopped" };
+    const stopped = { stopped: true, queueLength: status.queueLength, queuePaused: status.queuePaused };
+    if (!surface.queueFirst?.(text, sessionId, delivery.workOrigin)) return { sessionId, stop: stopped, sent: false, sendReason: "the session could not queue the text" };
+    return { sessionId, queued: true, stop: { ...stopped, queueLength: status.queueLength + 1 } };
+  }
+  if (!surface.interrupt(sessionId, true)) return { error: "not-ready: that session is not held by this window; nothing was stopped" };
+  // Stop pauses a queue that holds anything (useAcpSession's `interruptSession`).
+  return { sessionId, stop: { stopped: true, queueLength: status.queueLength, queuePaused: status.queueLength > 0 } };
+}
+
 /** Switches `sessionId` to `value` and says whether it runs on it now. */
 async function applyModel(surface: DeliverySurface, sessionId: string, value: string, switched?: string): Promise<ModelOutcome> {
   if (!surface.setSessionModel) return { value, applied: false, reason: "this Keryx Desktop cannot switch a session's model" };
@@ -408,13 +542,17 @@ function bounded(text: string): string {
   return text.length <= PROJECT_REPLY_TEXT_MAX ? text : `${text.slice(0, PROJECT_REPLY_TEXT_MAX - 1)}…`;
 }
 
+const isInterruptedNote = (item: Item | undefined): boolean => item?.kind === "notice" && item.system?.tag === "interrupted output";
+
 const opensTurn = (item: Item): boolean => item.kind === "user" || (item.kind === "block" && item.role === "user");
 
 /**
  * The session's final message in a turn's items: the agent text after its last tool call, or, when the turn ended on
- * a tool call, the last agent text it wrote. Thoughts and notices are never part of it.
+ * a tool call, the last agent text it wrote. Thoughts and notices are never part of it, and neither is what a model call
+ * wrote before it failed and was made again: keryx's `[interrupted output]` note follows that text.
  */
-function finalMessage(items: readonly Item[]): string {
+function finalMessage(turn: readonly Item[]): string {
+  const items = turn.filter((item, i) => item.kind !== "agent" || !isInterruptedNote(turn[i + 1]));
   const tail: string[] = [];
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!;

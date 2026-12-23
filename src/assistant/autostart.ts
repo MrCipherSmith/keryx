@@ -14,13 +14,18 @@ import { keryxConfigDir, readConfigFile } from "../lib/config-dir";
 import { isNotFound, writeFileAtomic } from "../lib/fs";
 import { launchAgentsDir, lingerStatus, runner, systemdUserUnitDir, xml, type ScheduleHost } from "../trigger/install";
 import { invocationArgv, resolveKeryxInvocation, systemdValue } from "../trigger/schedule";
+import { ERRANDS_ENV } from "./errands";
+import { LIMITS_ENV } from "./limits";
 import { assistantLogPath, openAssistantLog } from "./log-file";
+import { PREFERENCES_ENV } from "./preferences";
+import { SPEND_LEDGER_ENV } from "./spend-ledger";
+import { SWITCH_ENV } from "./switches";
 
 export const LAUNCHD_LABEL = "com.keryx.assistant";
 export const SYSTEMD_UNIT = "keryx-assistant.service";
 
 /** The assistant's own switches: kept in the unit as they are set when autostart is turned on. */
-const SWITCHES = /^KERYX_(?:ASSISTANT|ASSISTANT_SERVICE|ASSISTANT_CAPABILITIES|ASSISTANT_ADDRESS_BOOK|REQUEST_REGISTRY)$/;
+const SWITCHES: ReadonlySet<string> = new Set(["KERYX_ASSISTANT", ...Object.values(SWITCH_ENV), PREFERENCES_ENV, ERRANDS_ENV, LIMITS_ENV, SPEND_LEDGER_ENV]);
 const FOLDERS = ["KERYX_DATA_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "GH_CONFIG_DIR"] as const;
 const SECRET_NAME = /(?:_API_KEY|_TOKEN|_SECRET)$/;
 
@@ -134,7 +139,7 @@ export async function autostartState(options: AutostartOptions = {}): Promise<Au
 
 function unitEnvironment(env: Env): Record<string, string> {
   const kept: Record<string, string> = {};
-  for (const [name, value] of Object.entries(env)) if (value !== undefined && SWITCHES.test(name)) kept[name] = value;
+  for (const [name, value] of Object.entries(env)) if (value !== undefined && SWITCHES.has(name)) kept[name] = value;
   for (const name of FOLDERS) if (env[name]) kept[name] = path.resolve(env[name]);
   if (env["PATH"]) kept["PATH"] = env["PATH"];
   return kept;
@@ -224,7 +229,7 @@ export async function turnAutostartOn(options: AutostartOptions = {}): Promise<A
   }
   return {
     state: await autostartState(options),
-    switches: Object.entries(kept).filter(([name]) => SWITCHES.test(name)).map(([name, value]) => `${name}=${value}`),
+    switches: Object.entries(kept).filter(([name]) => SWITCHES.has(name)).map(([name, value]) => `${name}=${value}`),
     leftOutKeys: Object.keys(env).filter((name) => env[name] && SECRET_NAME.test(name)).sort(),
     ...(backend === "systemd" ? { linger: await lingerStatus(host) } : {}),
   };

@@ -23,7 +23,9 @@ import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+import { isEditSummary } from "./diff-summary";
 import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
+import { isCardChoice } from "../lib/operator-card";
 import { isAssistantAsker, isRequestClass, REGISTRY_ID_PATTERN, type AssistantAnswer, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
 
 /** A request id is at most 40 bytes of `[A-Za-z0-9_-]`, so `ast:<verb>:<id>` fits a 64 byte callback. */
@@ -64,6 +66,8 @@ export function requestProblems(value: unknown): string[] {
   if (value.sessionTask !== undefined && typeof value.sessionTask !== "string") problems.push("sessionTask is not a string");
   if (value.asker !== undefined && !isAssistantAsker(value.asker)) problems.push("asker is not a known asker");
   if (value.operatorOnly !== undefined && value.operatorOnly !== true) problems.push("operatorOnly is not true");
+  if (value.ownerAsked !== undefined && value.ownerAsked !== true) problems.push("ownerAsked is not true");
+  if (value.ownerRisk !== undefined && typeof value.ownerRisk !== "string") problems.push("ownerRisk is not text");
   if (typeof value.raisedAt === "string" && Number.isNaN(Date.parse(value.raisedAt))) problems.push("raisedAt is not a date");
   if (value.deadlineMs !== undefined && (typeof value.deadlineMs !== "number" || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs <= 0)) {
     problems.push("deadlineMs is not a positive whole number");
@@ -71,14 +75,18 @@ export function requestProblems(value: unknown): string[] {
   if (value.registryId !== undefined && (typeof value.registryId !== "string" || !REGISTRY_ID_PATTERN.test(value.registryId))) {
     problems.push("registryId is not a registry id");
   }
+  if (value.edit !== undefined && !isEditSummary(value.edit)) problems.push("edit is not an edit summary");
   if (value.askerPid !== undefined && (typeof value.askerPid !== "number" || !Number.isSafeInteger(value.askerPid) || value.askerPid <= 0)) {
     problems.push("askerPid is not a process id");
   }
+  if (value.cardChoice !== undefined && !isCardChoice(value.cardChoice)) problems.push("cardChoice is not a card choice");
+  if (value.untrustedOrigin !== undefined && value.untrustedOrigin !== true) problems.push("untrustedOrigin is not true");
   return problems;
 }
 
 function answerValid(value: unknown): value is AssistantAnswer {
   if (!isRecord(value)) return false;
+  if (value.decision === "allow" && value.choice !== undefined) return typeof value.choice === "string" && Object.keys(value).length === 2;
   if (value.decision === "allow" || value.decision === "deny") return Object.keys(value).length === 1;
   return value.decision === "other" && typeof value.text === "string" && Object.keys(value).length === 2;
 }

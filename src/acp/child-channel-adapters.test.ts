@@ -63,6 +63,8 @@ describe("child channel adapters: the contract suite (AC20)", () => {
     // The recorded session id is what the next turn resumes.
     expect(first.sessionRef).toBe("ae28d6fa-f0e2-45d3-a05a-8939ede38906");
     expect(first.costUsd).not.toBeNull();
+    expect(first.tokens?.inputTokens).toBeGreaterThan(0);
+    expect(first.tokens?.outputTokens).toBeGreaterThan(0);
     const second = await adapter.runTurn(await input(adapter, { sessionRef: first.sessionRef, prompt: "continue" }), { spawn });
     const resumeArgv = spawn.calls[1]!.argv;
     expect(resumeArgv[resumeArgv.indexOf("--resume") + 1]).toBe("ae28d6fa-f0e2-45d3-a05a-8939ede38906");

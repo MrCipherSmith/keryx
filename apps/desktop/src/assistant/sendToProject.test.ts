@@ -46,6 +46,47 @@ describe("answerSendToProject (the assistant chat's side)", () => {
     expect(calls[1]).toEqual(["/work/app", "again", false, 7]);
   });
 
+  test("a text for one session goes to the host with that session; a malformed id is refused, never dropped", async () => {
+    const calls: unknown[][] = [];
+    const forward: Forward = async (...args) => {
+      calls.push(args);
+      return true;
+    };
+    await answerSendToProject({ project: "/work/app", text: "Continue.", newSession: false, projectSessionId: "s-7" }, 1, forward);
+    expect(calls).toEqual([["/work/app", "Continue.", false, 1, undefined, undefined, undefined, { projectSessionId: "s-7" }]]);
+    for (const bad of [{ projectSessionId: "" }, { projectSessionId: 7 }, { projectSessionId: "a\u0007" }, { projectSessionId: "s-7", newSession: true }]) {
+      expect(own(await answerSendToProject({ project: "/work/app", text: "Continue.", ...bad }, 2, forward)).opened).toBe(false);
+    }
+    expect(calls).toHaveLength(1);
+  });
+
+  test("where the work began goes to the host with every text, and a word that is none of keryx's shape is dropped", async () => {
+    const calls: unknown[][] = [];
+    const forward: Forward = async (...args) => {
+      calls.push(args);
+      return true;
+    };
+    const send = { project: "/p", text: "go", workOrigin: "telegram" };
+    await answerSendToProject(send, 1, forward);
+    await answerSendToProject({ ...send, newSession: true, mode: "trust", model: "a/b" }, 2, forward);
+    await answerSendToProject({ ...send, projectSessionId: "s-7" }, 3, forward);
+    await answerSendToProject({ ...send, stop: true, projectSessionId: "s-7" }, 4, forward);
+    expect(calls.map((args) => (args[7] as { workOrigin?: string }).workOrigin)).toEqual(["telegram", "telegram", "telegram", "telegram"]);
+    expect(calls[1]).toEqual(["/p", "go", true, 2, "trust", "a/b", undefined, { workOrigin: "telegram" }]);
+    for (const workOrigin of [7, "", "Telegram", "a b", "x".repeat(21)]) expect("workOrigin" in parseSendToProject({ ...send, workOrigin })).toBe(false);
+  });
+
+  test("a text sent at once, to a new session or behind a turn says where its work began", async () => {
+    const said: unknown[] = [];
+    const take = (_text: string, _sessionId: string, workOrigin?: string): boolean => (said.push(workOrigin), true);
+    const delivery = { id: 1, text: "go", newSession: false, workOrigin: "telegram" };
+    await deliverToSession(delivery, surface({ sendPrompt: take }));
+    await deliverToSession({ ...delivery, newSession: true }, surface({ sendPrompt: take }));
+    await deliverToSession(delivery, surface({ canStartTurn: () => false, queuePrompt: take }));
+    await deliverToSession({ ...delivery, newSession: true }, surface({ canStartTurn: () => false, queuePrompt: take }));
+    expect(said).toEqual(["telegram", "telegram", "telegram", "telegram"]);
+  });
+
   test("a host error before it took the request becomes opened: false naming it, never a rejection", async () => {
     const answer = own(await answerSendToProject({ project: "/work/app", text: "x" }, 1, async () => {
       throw "The assistant chat is open in another view";
@@ -525,6 +566,21 @@ describe("a text whose assistant chat ended after the view took it", () => {
 });
 
 // Review r1 F-051: Desktop spells keryx's method and capability flag by hand; nothing else says when they drift apart.
+describe("a text for one named session", () => {
+  test("goes to it when it is shown; when another is, nothing is sent or queued and the report names the open one", async () => {
+    const same = surface();
+    expect(await deliverToSession({ id: 1, text: "Continue.", newSession: false, targetSession: "shown" }, same)).toMatchObject({ sessionId: "shown" });
+    expect(same.sent).toHaveLength(1);
+    for (const canStartTurn of [true, false]) {
+      const other = surface({ shownSessionId: () => "s2", canStartTurn: () => canStartTurn });
+      expect(await deliverToSession({ id: 2, text: "Continue.", newSession: false, targetSession: "s1" }, other)).toEqual({
+        error: "other-session: s2 is the session open in this project; nothing was sent",
+      });
+      expect(other.sent).toEqual([]);
+    }
+  });
+});
+
 describe("a model switch (project_session_set_model)", () => {
   test("the chat side forwards it with no text, its model and its session; one without either is refused", async () => {
     const calls: unknown[][] = [];

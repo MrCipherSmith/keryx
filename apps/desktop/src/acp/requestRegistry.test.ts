@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { RpcError } from "./client";
-import { REQUEST_REGISTRY_QUERY, settledFromQuery, settledRegistryRequest, settledRequestsAfterAttach } from "./requestRegistry";
+import { dropSettledCard, REQUEST_REGISTRY_QUERY, settledFromQuery, settledRegistryRequest, settledRequestsAfterAttach } from "./requestRegistry";
 import type { SessionUpdate } from "./types";
 
 const entry = (requestId: unknown, state: unknown) => ({ requestId, request: { id: "reg", kind: "permission", state } });
@@ -14,6 +14,19 @@ describe("settledRegistryRequest", () => {
     expect(settledRegistryRequest({ sessionUpdate: "_keryx/request", ...entry("r1", "open") } as SessionUpdate)).toBeNull();
     expect(settledRegistryRequest({ sessionUpdate: "_keryx/request", ...entry(1, "expired") } as SessionUpdate)).toBeNull();
     expect(settledRegistryRequest({ sessionUpdate: "agent_message_chunk" } as SessionUpdate)).toBeNull();
+  });
+});
+
+describe("dropSettledCard (AV-2.6: the one close both views act on)", () => {
+  test("a settled registry update drops its card; an open one, another update or the v1 decision update drops nothing", () => {
+    const dropped: [string, string][] = [];
+    const dialogs = { dropRequest: (sessionId: string, requestId: string) => void dropped.push([sessionId, requestId]) };
+    const registry = (requestId: string, state: string) => ({ sessionUpdate: "_keryx/request", requestId, request: { id: "r", kind: "question", state } }) as unknown as SessionUpdate;
+    dropSettledCard(dialogs, "s1", registry("a", "answered"));
+    dropSettledCard(dialogs, "s1", registry("b", "open"));
+    dropSettledCard(dialogs, "s1", { sessionUpdate: "_keryx/telegram/decision", requestId: "c", phase: "closed" } as unknown as SessionUpdate);
+    dropSettledCard(dialogs, "s2", registry("d", "expired"));
+    expect(dropped).toEqual([["s1", "a"], ["s2", "d"]]);
   });
 });
 

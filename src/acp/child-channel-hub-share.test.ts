@@ -8,6 +8,8 @@
 //     session is, and starts nothing;
 //   - the rule that a turn the Hub started always asks holds after a wake turn, whatever the session's mode.
 
+import type { ExternalSpawnPort } from "../harness/external/supervise";
+import { claudeAnswers, claudeAsking, interactiveClaude } from "./child-channel-gate.test-helpers";
 import { afterEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -100,14 +102,14 @@ const hubShareStateIs = (wanted: string) => (frame: Frame): boolean =>
  * shared to it. Its managed child answers NEEDS_CONTEXT (escalated), held until `child.open()`; the wake turn's
  * first model call (the third of the connection) is held until `wake.open()`.
  */
-async function sharedSessionWithChild(rounds: readonly Round[]) {
+async function sharedSessionWithChild(rounds: readonly Round[], ownSpawn?: ExternalSpawnPort) {
   const hub = fakeHub();
   const root = mkdtempSync(path.join(tmpdir(), "keryx-acp-child-hub-share-"));
   const configDir = path.join(root, "config");
   mkdirSync(configDir, { mode: 0o700 });
   const child = gate();
   const wake = gate();
-  const spawn = scriptedSpawn((call, n) =>
+  const spawn = ownSpawn ?? scriptedSpawn((call, n) =>
     claudeTurn(claudeSessionOf(call.argv) ?? "s", JSON.stringify(report("NEEDS_CONTEXT")), n === 0 ? { hold: child.promise } : {}),
   );
   const { provider, requests } = heldProvider(rounds, root, { call: 2, until: wake.promise });
@@ -226,4 +228,32 @@ test("after a wake turn, a turn the Hub starts in the same trust-mode session st
   expect(turn[0]?.["turnId"]).not.toBe(wakeTurnId);
   await s.hub.until(() => s.hub.ack(accepted) !== undefined);
   expect(s.hub.ack(accepted)?.status).toBe("applied");
+}, TIMEOUT_MS);
+
+test("a child the Hub's message starts asks for its command, and so does the turn that answers it, in a trust-mode session", async () => {
+  const childProcess = interactiveClaude((call) => ({ lines: claudeAsking(claudeSessionOf(call.argv) ?? "s", ["touch by-child"], JSON.stringify(report("DONE"))) }));
+  const s = await sharedSessionWithChild([
+    toolRound("c1", "spawn_subagent", managedStart), textRound("started"),
+    toolRound("x1", "shell_exec", { command: "git status --short" }), textRound("read it"),
+  ], childProcess);
+  s.wake.open();
+  s.hub.send({ id: operationId(), kind: "message", text: "start a child" });
+  const title = (frame: Frame): unknown => (frame.params as { toolCall?: { title?: unknown } } | undefined)?.toolCall?.title;
+  const allow = (frame: Frame): void => s.h.respond(frame.id, { result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
+  allow(await s.h.waitFor(isAsk));
+  await s.h.waitFor(hubTurn(s.h, "finished"));
+
+  const childAsk = await s.h.waitFor((frame) => isAsk(frame) && title(frame) === "@claude-1: run touch by-child");
+  // The Hub sees that something waits, not what, and cannot answer it: a child's request is answered in Desktop.
+  await s.hub.until(() => s.hub.last()?.context?.approval !== undefined);
+  expect(s.hub.last()?.context?.approval).toMatchObject({ canAnswer: false });
+  expect(JSON.stringify(s.hub.posts)).not.toContain("by-child");
+  expect(claudeAnswers(childProcess.calls[0]!).size).toBe(0);
+  allow(childAsk);
+
+  const wakeAsk = await s.h.waitFor((frame) => isAsk(frame) && frame !== childAsk && JSON.stringify(frame.params).includes("git status --short"));
+  expect(claudeAnswers(childProcess.calls[0]!).get("request-0")?.behavior).toBe("allow");
+  allow(wakeAsk);
+  await s.h.waitFor(wakeFinished(s.h));
+  expect(s.h.frames.filter(isAsk)).toHaveLength(3);
 }, TIMEOUT_MS);

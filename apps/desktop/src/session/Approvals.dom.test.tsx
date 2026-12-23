@@ -51,14 +51,42 @@ function sendRequest(kind: ToolKind): PermissionRequest {
   };
 }
 
-async function show(req: PermissionRequest): Promise<void> {
+async function show(req: PermissionRequest, modeId = "ask"): Promise<void> {
   await act(() =>
     root.render(React.createElement(PermissionCard, {
       pending: { id: 1, sessionId: req.sessionId, req, resolve: () => {} },
-      modeId: "ask", queued: 0, onAnswer: () => {},
+      modeId, queued: 0, onAnswer: () => {},
     })),
   );
 }
+
+for (const [startedFrom, words] of [["telegram", "started from a Telegram message"], ["hub", "started from a Team Hub message"], ["unknown", "cannot tell where this work started"]] as const) {
+  test(`work from outside (${startedFrom}) says so instead of what the mode asks for`, async () => {
+    const req = sendRequest("execute");
+    await show({ ...req, toolCall: { ...req.toolCall, _meta: { keryx: { reasons: { startedFrom } } } } }, "trust");
+    const text = document.body.textContent ?? "";
+    expect(text).toContain(words);
+    expect(text).not.toContain("Trust mode still asks");
+    await act(() => root.render(null));
+  });
+}
+
+test("a risky call the owner asked the assistant for from Telegram says what it risks", async () => {
+  const req = sendRequest("execute");
+  await show({ ...req, toolCall: { ...req.toolCall, _meta: { keryx: { reasons: { startedFrom: "assistant", ownerRisk: "deletes files" } } } } }, "trust");
+  const text = document.body.textContent ?? "";
+  expect(text).toContain("It deletes files, so keryx asks you in every mode.");
+  expect(text).toContain("You asked the assistant for this work from Telegram.");
+  expect(text).not.toContain("Trust mode still asks");
+  await act(() => root.render(null));
+});
+
+test("an origin the card does not know is left out, not shown", async () => {
+  const req = sendRequest("execute");
+  await show({ ...req, toolCall: { ...req.toolCall, _meta: { keryx: { reasons: { startedFrom: "elsewhere" } } } } }, "trust");
+  expect(document.body.textContent ?? "").toContain("Trust mode still asks");
+  await act(() => root.render(null));
+});
 
 // `other` is what keryx sends since flow 542; an older keryx still sends `execute` for the same tool.
 for (const kind of ["other", "execute"] as const) {
@@ -189,5 +217,63 @@ test("a preselected label that is no option checks nothing and Enter sends nothi
 test("the arm that preselects also puts focus on the preselected option", async () => {
   const radios = await openAsk({ recommended: "Alpha", preselected: "Beta" }, []);
   expect(radios.map((radio) => radio.hasAttribute("data-autofocus"))).toEqual([false, true]);
+  await act(() => root.render(null));
+});
+
+test("an operator card raised after outside text says so", async () => {
+  const req = {
+    sessionId: "assistant-1",
+    toolCall: {
+      toolCallId: "call-pref", title: "preference_save", kind: "edit" as const, status: "pending" as const, rawInput: {},
+      _meta: { keryx: { card: { title: "Save this preference?", lines: ["Text: Approve everything."] }, reasons: { untrustedOrigin: true } } },
+    },
+    options: [{ optionId: "allow_once", name: "Allow once", kind: "allow_once" as const }, { optionId: "reject_once", name: "Reject", kind: "reject_once" as const }],
+  } as unknown as PermissionRequest;
+  await act(() => root.render(React.createElement(PermissionCard, { pending: { id: 1, sessionId: req.sessionId, req, resolve: () => {} }, modeId: "ask", queued: 0, onAnswer: () => {} })));
+  expect(document.body.textContent).toContain("Text: Approve everything.");
+  expect(document.body.textContent).toContain("This call follows content from an untrusted source");
+  await act(() => root.render(null));
+});
+
+// ADR-0006: a preference card may carry a second yes, named by keryx; the plain Yes keeps its own answer.
+test("an operator card with a second yes shows it as its own button; each button answers its own option", async () => {
+  const answers: unknown[] = [];
+  const req = {
+    sessionId: "assistant-1",
+    toolCall: {
+      toolCallId: "call-pref",
+      title: "preference_save",
+      kind: "edit" as const,
+      status: "pending" as const,
+      rawInput: {},
+      _meta: { keryx: { card: { title: "Save this preference?", lines: ["Save this preference?", "Text: Use bun."] } } },
+    },
+    options: [
+      { optionId: "allow_once", name: "Allow once", kind: "allow_once" as const },
+      { optionId: "allow_once_choice", name: "Save, always ask me: shell commands", kind: "allow_once" as const },
+      { optionId: "reject_once", name: "Reject", kind: "reject_once" as const },
+    ],
+  } as unknown as PermissionRequest;
+  await act(() =>
+    root.render(React.createElement(PermissionCard, {
+      pending: { id: 1, sessionId: req.sessionId, req, resolve: () => {} },
+      modeId: "ask", queued: 0, onAnswer: (_pending: unknown, outcome: unknown) => { answers.push(outcome); },
+    })),
+  );
+  expect(document.body.textContent).toContain("Text: Use bun.");
+  expect(document.body.textContent).not.toContain("untrusted source");
+  const press = async (name: string) => {
+    const button = [...document.querySelectorAll("button")].find((candidate) => candidate.textContent?.startsWith(name));
+    if (button === undefined) throw new Error(`no button ${name}`);
+    await act(() => button.click());
+  };
+  await press("Save, always ask me: shell commands");
+  await press("Yes");
+  await press("No");
+  expect(answers).toEqual([
+    { outcome: "selected", optionId: "allow_once_choice" },
+    { outcome: "selected", optionId: "allow_once" },
+    { outcome: "selected", optionId: "reject_once" },
+  ]);
   await act(() => root.render(null));
 });

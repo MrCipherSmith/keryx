@@ -18,5 +18,8 @@ test("a projected choice claims the verified sender before resolving", async () 
     rig.api.pushCallback({ fromId: OWNER_ID, threadId: started.threadId, messageId: message.messageId, data });
     expect(await answer).toEqual({ kind: "none" });
     expect(observed).toBe(OWNER_ID);
+    // The topic does not go on saying that the refused answer was chosen.
+    await until(() => (rig.api.message(message.messageId)?.text ?? "").includes("the choice made here was not used"));
+    expect(rig.api.message(message.messageId)?.text).not.toContain("Chosen:");
   } finally { await rig.cleanup(); }
 });

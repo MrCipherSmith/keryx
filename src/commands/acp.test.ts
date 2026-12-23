@@ -669,7 +669,7 @@ describe("startAcpDiagnostics", () => {
       diagnostics.turnPhase(turn, "batch.spawn.wait", { batchId: "r1" });
       diagnostics.turnEnd(turn, "completed");
       const file = diagnostics.journalPath() as string;
-      const kinds = readFileSync(file, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { kind: string }).kind);
+      const kinds = readFileSync(file, "utf8").split("\n").filter((line) => line !== "").map((line) => (JSON.parse(line) as { kind: string }).kind);
       expect(kinds).toEqual(["session.start", "turn.begin", "turn.phase", "turn.end"]);
     } finally {
       stop();

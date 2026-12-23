@@ -4,6 +4,7 @@ import type { PressedApproval } from "../remote/client";
 import type { LiveShellDecision } from "../remote-control/live-shell";
 import { ProjectedDecision, type DecisionSource } from "./telegram-decision";
 import { DESKTOP_ANSWERED } from "./assistant-leg";
+import { CARD_CHOICE_OPTION_ID } from "./permission";
 
 /**
  * Race projections of the same host-vetted, one-shot permission request: the desktop's own request, and
@@ -23,16 +24,22 @@ export async function raceProjectedApproval(options: {
    * the decision settled (elsewhere, past its deadline, the turn gone) is not used.
    */
   desktopSettled?: (outcome: AcpClientRequestOutcome, used: boolean) => void;
+  /**
+   * Records an answer before it becomes the decision (ADR-0001, review r2): false refuses it, so an answer the request
+   * registry did not take (another process settled the record first, the journal could not be read) never runs the tool.
+   */
+  admit?: (source: DecisionSource, response: AcpRequestPermissionResponse) => boolean;
   /** Telegram projection. Its signal aborts when the decision settles any other way. */
-  project?: (signal: AbortSignal, claim: (answer: PressedApproval) => boolean) => boolean;
+  project?: (signal: AbortSignal, claim: (answer: PressedApproval) => boolean) => void;
   /** Hub projection. Its signal aborts as soon as the decision settles, whoever settled it. */
   projectHub?: (signal: AbortSignal, claim: (decision: LiveShellDecision) => boolean) => void;
   /**
    * Assistant leg (flow 540): present only for a session that opted in. The operator's answer arrives through the
-   * assistant's broker and may claim only `allow_once` or `reject_once`, like any other remote answer. Its signal
-   * aborts as soon as the decision settles, whoever settled it.
+   * assistant's broker and may claim only `allow_once` or `reject_once`, like any other remote answer; `choice` marks
+   * an allow given with the card's second yes, an `allow_once` of its own. Its signal aborts as soon as the decision
+   * settles, whoever settled it.
    */
-  assistant?: (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny" }) => boolean) => void;
+  assistant?: (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny"; choice?: true }) => boolean) => void;
   current: (source: DecisionSource) => boolean;
   turnSignal: AbortSignal;
   choices: readonly AcpPermissionOption[];
@@ -57,22 +64,15 @@ export async function raceProjectedApproval(options: {
     now,
     current: options.current,
     validate: isResponse,
+    ...(options.admit === undefined ? {} : { admit: options.admit }),
     onSettled: (outcome) => {
       hubProjection.abort();
       // The assistant leg is told when the desktop's card selected an option (flow 541: "answered in the chat").
       const desktopSelected = outcome.kind === "answered" && outcome.source === "desktop" && outcome.value.outcome.outcome === "selected";
       assistantProjection.abort(desktopSelected ? DESKTOP_ANSWERED : undefined);
       if (outcome.kind !== "answered" || outcome.source !== "telegram") {
-        // "shell" is what the topic is told for an answer given at the desktop, and it says so in the topic.
-        // An answer the operator gave through the assistant (flow 540) was also given elsewhere, not cancelled:
-        // its reason is "assistant". remote/client.ts closeByFor knows only "cancelled" and "shell" and turns any
-        // other reason into "shell", so the session topic closes it with "Answered in the shell at <time>." (the
-        // close text in src/remote/http-surface.ts), not with a text of its own for the assistant.
-        // An answer given in the Hub was not given there: its close is the plain one, which claims no origin.
-        // The Hub and the session topic never project the same tool (server.ts, the call of this race), but the
-        // assistant leg can run beside the session topic for the same ask.
-        const source = outcome.kind === "answered" ? outcome.source : undefined;
-        projection.abort(source === "desktop" ? "shell" : source === "assistant" ? "assistant" : "cancelled");
+        // The topic says where it was answered (remote/client.ts `closeByFor`); nobody's answer is "cancelled".
+        projection.abort(outcome.kind === "answered" ? outcome.source : "cancelled");
       }
       if (outcome.kind !== "answered") options.cancelDesktop(undefined, outcome.kind);
       else if (outcome.source !== "desktop") {
@@ -111,7 +111,12 @@ export async function raceProjectedApproval(options: {
   });
   options.assistant?.(assistantProjection.signal, (answer) => {
     if (answer.decision !== "allow" && answer.decision !== "deny") return false;
-    const response = remoteChoice(answer.decision === "allow");
+    const second = answer.decision === "allow" && answer.choice === true;
+    // A second yes the ask does not offer claims nothing: it is never taken for the plain one.
+    if (second && !options.choices.some((item) => item.optionId === CARD_CHOICE_OPTION_ID && item.kind === "allow_once")) return false;
+    const response: AcpRequestPermissionResponse | undefined = second
+      ? { outcome: { outcome: "selected", optionId: CARD_CHOICE_OPTION_ID } }
+      : remoteChoice(answer.decision === "allow");
     return response !== undefined && decision.claim("assistant", response);
   });
   const result = await decision.result;

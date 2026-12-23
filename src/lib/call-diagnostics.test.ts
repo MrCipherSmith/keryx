@@ -469,7 +469,7 @@ describe("turn tracking", () => {
       clock.advance(10 * MIN);
       diag.tick();
       diag.turnEnd(key, "completed");
-      const rows = readFileSync(diag.journalPath() as string, "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+      const rows = readFileSync(diag.journalPath() as string, "utf8").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Record<string, unknown>);
       const of = (kind: string): Record<string, unknown>[] => rows.filter((row) => row.kind === kind).map(({ ts: _ts, ...row }) => row);
       expect(of("turn.phase")).toEqual([{ kind: "turn.phase", turnId: "t1", sessionId: "chat-1", phase: "batch.end", batchId: "r1", callId: "old" }]);
       expect(of("call.begin")).toEqual([{ kind: "call.begin", id: "c1", name: "bash", turnId: "t1" }]);
@@ -517,7 +517,7 @@ describe("turn tracking", () => {
       diag.event("session.save_refused", "ring only", { sessionId: "chat-1", turnId: key });
       diag.turnEnd(key, "interrupted");
       const text = readFileSync(diag.journalPath() as string, "utf8");
-      const rows = text.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>).slice(1);
+      const rows = text.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Record<string, unknown>).slice(1);
       expect(rows.map((row) => row.phase ?? row.kind)).toEqual([
         "turn.begin", "batch.spawn.wait", "batch.spawn.settled", "batch.end", "session.save_refused", "turn.end",
       ]);

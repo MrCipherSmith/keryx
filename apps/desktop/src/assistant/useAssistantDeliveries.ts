@@ -7,6 +7,7 @@ import {
   onAssistantDelivery,
   type AssistantDelivery,
   type AssistantDeliveryReport,
+  type SessionStatusReport,
 } from "../platform/assistant";
 import type { AssistantReservation, ConvState } from "../session/reducer";
 import {
@@ -38,11 +39,42 @@ export interface DeliveryHost {
   /** The operator typed or attached something for `sessionId` in the composer (App's composer handle). */
   hasComposerDraft?(sessionId: string): boolean;
   canStartTurn(sessionId: string): boolean;
-  sendPrompt(text: string, target?: string): boolean;
-  queuePrompt(text: string, sessionId: string): boolean;
+  sendPrompt(text: string, target?: string, workOrigin?: string): boolean;
+  queuePrompt(text: string, sessionId: string, workOrigin?: string): boolean;
   queuePaused(sessionId: string): boolean;
   /** Every session the view has, by id: the turn a delivered text starts is watched here, so its reply goes back. */
   convs?: Readonly<Record<string, ConvState>>;
+  /** Asks a held session on its Side path (useAcpSession's `askSideFor`); rejects with why it could not. */
+  askSideFor?(sessionId: string, question: string): Promise<string>;
+  /** Stops a held session's turn (useAcpSession's `interruptSession`): `pauseQueue` as Stop does; false when not held. */
+  interruptForAssistant?(sessionId: string, pauseQueue: boolean): boolean;
+  /** Puts an assistant text first in a held session's queue, unpaused (useAcpSession's `queueAssistantFirst`). */
+  queueAssistantFirst?(text: string, sessionId: string, workOrigin?: string): boolean;
+}
+
+/** A held session's state for the assistant's ask or stop, from the view's own state; null when the view does not hold it. */
+export function statusOf(host: DeliveryHost, sessionId: string, now: number = Date.now()): SessionStatusReport | null {
+  const conv = host.convs?.[sessionId];
+  if (!conv || !conv.held) return null;
+  const busy = conv.busy || Boolean(conv.remoteTurn) || Boolean(conv.childWake);
+  // The last tool the running turn called: the tools after its last user message.
+  let lastTool: string | undefined;
+  for (let i = conv.items.length - 1; i >= 0 && busy; i--) {
+    const item = conv.items[i]!;
+    if (item.kind === "user") break;
+    if (item.kind === "tool") {
+      lastTool = item.title;
+      break;
+    }
+  }
+  return {
+    busy,
+    ...(busy && conv.turnStartedAt !== null ? { turnRunningMs: Math.max(0, now - conv.turnStartedAt) } : {}),
+    ...(lastTool ? { lastTool } : {}),
+    queueLength: conv.queue.length,
+    queuePaused: conv.queue.length > 0 && Boolean(conv.queuePaused),
+    waitingOnCard: host.marks?.[sessionId]?.waiting === true,
+  };
 }
 
 /** Only the host's own `false` withdraws a delivery: a host that gives no answer leaves it as it was. */
@@ -79,9 +111,16 @@ export function deliverySurface(host: () => DeliveryHost, wanted: (id: number) =
       "this project view cannot switch a session's model",
     waitingOnOperator: (sessionId) => host().marks?.[sessionId]?.waiting === true,
     queuedPrompts: (sessionId) => host().convs?.[sessionId]?.queue.length ?? 0,
+    sessionStatus: (sessionId) => statusOf(host(), sessionId),
+    askSide: (sessionId, question) => {
+      const ask = host().askSideFor;
+      return ask ? ask(sessionId, question) : Promise.reject(new Error("this project view cannot ask its session"));
+    },
+    interrupt: (sessionId, pauseQueue) => host().interruptForAssistant?.(sessionId, pauseQueue) ?? false,
+    queueFirst: (text, sessionId, workOrigin) => host().queueAssistantFirst?.(text, sessionId, workOrigin) ?? false,
     canStartTurn: (sessionId) => host().canStartTurn(sessionId),
-    sendPrompt: (text, sessionId) => host().sendPrompt(text, sessionId),
-    queuePrompt: (text, sessionId) => host().queuePrompt(text, sessionId),
+    sendPrompt: (text, sessionId, workOrigin) => host().sendPrompt(text, sessionId, workOrigin),
+    queuePrompt: (text, sessionId, workOrigin) => host().queuePrompt(text, sessionId, workOrigin),
     queuePaused: (sessionId) => host().queuePaused(sessionId),
     stillWanted: wanted,
   };
@@ -211,12 +250,14 @@ export function useAssistantDeliveries(host: DeliveryHost, options: DeliveryOpti
         if (!delivery) return;
         const refusal = refusalFor(readiness, delivery);
         // Items numbered from here on are newer than this delivery (a new session starts numbering afresh).
-        const shown = latest.current.state.sessionId;
+        const shown = delivery.targetSession ?? latest.current.state.sessionId;
         const afterId = delivery.newSession || !shown ? 0 : (latest.current.convs?.[shown]?.nextId ?? 0);
         const report = refusal !== null ? { error: refusal } : await deliverToSession(delivery, deliverySurface(() => latest.current, channel.wanted));
         await reportUntilReached(channel, delivery.id, report, retryDelaysMs);
-        // A model switch starts no turn: there is no reply to return.
-        if (watching && "sessionId" in report && !delivery.setModel) {
+        // A model switch, an ask and a bare stop start no turn: there is no reply to return. A stop's text that was not
+        // taken starts none either.
+        const startsTurn = !delivery.setModel && !delivery.ask && (!delivery.stop || (delivery.text.trim() !== "" && "sessionId" in report && report.sent !== false));
+        if (watching && "sessionId" in report && startsTurn) {
           watches.current = [...watches.current, { id: delivery.id, sessionId: report.sessionId, text: delivery.text, afterId }];
           setWatchAdded((n) => n + 1);
         }

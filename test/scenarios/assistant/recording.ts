@@ -97,6 +97,8 @@ export interface ReplayOptions {
   /** The recorded fingerprint; absent for a recording made by hand. */
   readonly expected?: Fingerprint | undefined;
   readonly scrub?: readonly string[];
+  /** Fills what a recording cannot know (an id made in this run) into a tool call's input, just before it is replayed. */
+  readonly fill?: (input: string) => string;
   /** Where the replay reports what it saw of the first request (for the fingerprint writer). */
   readonly onFirstRequest?: (fingerprint: Fingerprint) => void;
 }
@@ -164,7 +166,10 @@ export function replayProvider(options: ReplayOptions): Replay {
           return;
         }
         let sequence = 0;
-        for (const partial of rounds[index] ?? []) yield { sequence: sequence++, attemptId: opts.attemptId, ...partial } as NormalizedEvent;
+        for (const partial of rounds[index] ?? []) {
+          const filled = options.fill !== undefined && "input" in partial && typeof partial.input === "string" ? { input: options.fill(partial.input) } : {};
+          yield { sequence: sequence++, attemptId: opts.attemptId, ...partial, ...filled } as NormalizedEvent;
+        }
       })();
     },
   };

@@ -4,6 +4,7 @@ import { Badge } from "../components/Status";
 import { Dialog } from "../components/ui";
 import { absoluteTime, relativeTime } from "../lib/format";
 import type { PendingView } from "../platform/assistant";
+import { UntrustedOriginBanner } from "../session/Approvals";
 import { kindLabel, projectFolder, verbsOf, type PendingDecision } from "./pendingRequest";
 
 export interface PendingRequestDialogProps {
@@ -50,6 +51,7 @@ export function PendingRequestDialog({ request: p, session, busy, gone, error, o
           <Badge tone={question ? "info" : "warn"}>{kindLabel(p)}</Badge> {projectFolder(p.project)} · {session} · {p.tool} ·{" "}
           <time dateTime={p.raisedAt} title={absoluteTime(p.raisedAt)}>{relativeTime(p.raisedAt)}</time>
         </p>
+        {p.untrustedOrigin === true ? <UntrustedOriginBanner /> : null}
         <pre className="assistant-pending-detail">{body}</pre>
         {options.length > 0 ? (
           <ul className="assistant-pending-options" aria-label="Options">

@@ -15,6 +15,8 @@ export const SWITCH_ENV: Readonly<Record<AssistantSwitch, string>> = {
   addressBook: "KERYX_ASSISTANT_ADDRESS_BOOK",
   service: "KERYX_ASSISTANT_SERVICE",
   capabilities: "KERYX_ASSISTANT_CAPABILITIES",
+  doneCard: "KERYX_ASSISTANT_DONE_CARD",
+  approvalCard: "KERYX_ASSISTANT_APPROVAL_CARD",
 };
 
 const readOnce = new Map<string, AssistantSwitches>();

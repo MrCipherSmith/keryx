@@ -23,6 +23,7 @@
 import { randomUUID } from "node:crypto";
 import { loadOrRefreshProviderCatalog, catalogToFlatPickerProviders } from "../harness/provider-catalog";
 import type { NormalizedUsage } from "../harness/provider/types";
+import type { ModelCallListener } from "../harness/provider/model-call-meter";
 import { hasCredential, runModelTurn, type ModelTurnInput } from "../harness/provider/single-turn";
 import { routingDigest, type NormalizedRoutingConfig } from "../harness/routing/config";
 import type { ModelClass, ModelRef } from "../harness/routing/model-class";
@@ -146,6 +147,8 @@ export interface ProposeInput {
   user: string;
   maxOutputTokens?: number;
   signal?: AbortSignal;
+  /** The model call this makes, however it ends (the spend ledger). */
+  onModelCall?: ModelCallListener;
 }
 
 export interface ProposeDeps {
@@ -177,6 +180,7 @@ export async function proposeWithModel(input: ProposeInput, deps: ProposeDeps = 
       requestId: `assistant-${input.tier}`,
       ...(input.maxOutputTokens === undefined ? {} : { maxOutputTokens: input.maxOutputTokens }),
       ...(input.signal === undefined ? {} : { signal: input.signal }),
+      ...(input.onModelCall === undefined ? {} : { onModelCall: input.onModelCall }),
       ...(deps.providerFactory === undefined ? {} : { providerFactory: deps.providerFactory }),
       ...(deps.env === undefined ? {} : { env: deps.env }),
       ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),

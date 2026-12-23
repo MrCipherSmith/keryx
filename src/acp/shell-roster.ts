@@ -49,18 +49,21 @@ import type { SearchProviderController } from "../harness/search";
 import type { AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import type { JobRegistry } from "../harness/tool/builtin/background-job-registry";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+import type { WorkOriginRef } from "../harness/tool/builtin/work-origin";
 import { createSpawnSubagentTool, type SpawnSubagentToolDeps } from "../harness/tool/builtin/spawn-subagent-tool";
 import { buildSessionSpawnDeps, type SessionSpawnDepsInput } from "../commands/spawn-deps";
 import type { ScheduleToolBinding } from "../commands/schedule-tools";
 import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import { assistantTools, type AcpAssistantToolsInput } from "./assistant-tools";
+import { errandTools } from "./assistant-errands";
+import { preferenceTools } from "./assistant-preferences";
+import { sessionControlTools } from "./assistant-session-control";
 import { scopeAssistantTools } from "./assistant-project-scope";
 import { acpAwareReadFileTool, type AcpFsReader } from "./capability-tools";
 import { prepareReviewTool, type RequestReviewDraft } from "./prepare-review";
 import type { AcpClientCapabilities } from "./protocol";
-import type { PermissionMode } from "../commands/permission-mode";
-import { withInteractiveKeryxShellPromotion, type TerminalChildLaunch } from "./terminal-child-shell";
+import { withInteractiveKeryxShellPromotion, type TerminalChildLaunch, type TerminalChildShellDeps } from "./terminal-child-shell";
 
 /**
  * What `spawn_subagent` needs from the ACP host, per session. `nativeOnly` and `runExternal` are not here: a
@@ -112,10 +115,10 @@ export interface AcpShellRosterInput {
    */
   readonly promoteInteractiveKeryxShell?: (launch: TerminalChildLaunch) => void;
   /**
-   * Parent session permission mode for a promoted nested shell. Required with
+   * The calling turn's permission mode for a promoted nested shell. Required with
    * `promoteInteractiveKeryxShell` so the child inherits ask/trust/auto.
    */
-  readonly permissionMode?: () => PermissionMode;
+  readonly permissionMode?: TerminalChildShellDeps["permissionMode"];
 }
 
 /**
@@ -160,7 +163,9 @@ export function buildAcpShellSessionTools(input: AcpShellRosterInput): Interacti
   });
   if (input.requestReviewDraft) tools.push(prepareReviewTool(input.requestReviewDraft));
   if (input.sessionReviews) tools.push(input.sessionReviews);
-  if (input.assistant !== undefined) tools.push(...assistantTools(input.assistant));
+  if (input.assistant !== undefined) tools.push(...assistantTools(input.assistant), ...sessionControlTools(input.assistant));
+  if (input.assistant?.preferences !== undefined) tools.push(...preferenceTools(input.assistant.preferences, input.assistant.now));
+  if (input.assistant?.errands !== undefined) tools.push(...errandTools(input.assistant.errands, input.assistant, input.assistant.now));
   // The assistant chat runs in its own workspace: its project tools take a `project` instead (`assistant-project-scope.ts`).
   const roster =
     input.assistant === undefined
@@ -196,5 +201,31 @@ export function withHostToolCallId(
       const toolCallId = idFor(tool.definition.name, input);
       return tool.invoke(input, toolCallId === undefined ? ctx : { ...ctx, toolCallId });
     },
+  };
+}
+
+/** Tools whose work outlives the call or brings back a child's: they are told where the turn began. */
+const CARRIES_ORIGIN: ReadonlySet<string> = new Set([
+  "spawn_subagent",
+  "shell_exec",
+  "child_send",
+  "child_wait",
+  // The assistant's: a text it passes on makes a project's session work, and that work asks as this turn's sender must be asked.
+  "project_session_send",
+  "project_session_stop",
+  // An unattended run cannot ask at all.
+  "schedule_create",
+  "schedule_run",
+]);
+
+/** `tool` with its turn's origin passed as `InteractiveToolContext.workOrigin`: bound to the turn, so a call that outlives it still says the same. */
+export function withWorkOrigin(tool: InteractiveTool, workOrigin: WorkOriginRef): InteractiveTool {
+  if (!CARRIES_ORIGIN.has(tool.definition.name)) return tool;
+  const { refuseBeforeApproval, confirmation } = tool;
+  return {
+    ...tool,
+    invoke: (input, ctx) => tool.invoke(input, { ...ctx, workOrigin }),
+    ...(confirmation === undefined ? {} : { confirmation: (input) => confirmation(input, { workOrigin }) }),
+    ...(refuseBeforeApproval === undefined ? {} : { refuseBeforeApproval: (input) => refuseBeforeApproval(input, { workOrigin }) }),
   };
 }

@@ -162,7 +162,7 @@ test("a session opened from disk reports its lost lease once, by name, even when
     holdByAnotherInstance(h, sessionId);
     const promptId = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "new question" }] });
     expect((await h.waitFor((f) => f.id === promptId)).error?.data?.["reason"]).toBe("session-lease-lost");
-    const rows = readFileSync(callDiagnostics.journalPath() as string, "utf8").trim().split("\n")
+    const rows = readFileSync(callDiagnostics.journalPath() as string, "utf8").split("\n").filter((line) => line !== "")
       .map((line) => JSON.parse(line) as { kind: string; sessionId?: string });
     const named = (kind: string): (string | undefined)[] => rows.filter((row) => row.kind === kind).map((row) => row.sessionId);
     expect(named("session.lease_lost")).toEqual([sessionId]);

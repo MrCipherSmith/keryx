@@ -8,6 +8,7 @@ import { FakeBotApi } from "../remote/fake-bot-api";
 import { BotApiError } from "../remote/types";
 import { OWNER_ID, STRANGER_ID, until } from "../remote/remote.test-helpers";
 import { createCallbackHandler, VOICE_TASK_TAG } from "./callbacks";
+import { FORWARDED_TAG } from "./forwarded-message";
 import {
   flushAccepted,
   flushMirror,
@@ -60,6 +61,12 @@ describe("mirroring the app chat", () => {
     expect(sentTexts()).toEqual(["👤 <b>You</b> · in the app\nrun &lt;the&gt; tests", "<b>Done</b>, see <code>a.ts</code>"]);
     expect(api.topics().map((topic) => topic.name)).toEqual([TELEGRAM.topicName]);
     expect(listMirror(dir)).toEqual([]);
+  });
+
+  test("a secret on the line after its label never reaches the outbox, and prose keeps its lines", () => {
+    const value = ["kD8f2LmQp9", "xZr4TvWn7Yb3"].join("");
+    queueMirror(dir, "assistant", `Token:\n\`\`\`\n${value}\n\`\`\`\nThe token\nlimit was reached.`, T0);
+    expect(listMirror(dir).map((entry) => entry.text)).toEqual(["Token:\n```\n[REDACTED:entropy]\n```\nThe token\nlimit was reached."]);
   });
 
   test("a long reply is split into several messages and a very long one is cut with a note", async () => {
@@ -391,6 +398,15 @@ describe("voice, reactions and project tasks from Telegram", () => {
     expect(listIncoming(dir).map((entry) => [entry.text, entry.voice])).toEqual([[`${VOICE_TASK_TAG} what is <running> now`, true]]);
     expect(api.reactions.map((reaction) => reaction.emoji)).toEqual(["👀"]);
     expect(tempFilesLeft()).toEqual([]);
+  });
+
+  test("a forwarded voice note is marked: its transcript is somebody else's words", async () => {
+    const threadId = await machineTopic();
+    writeChatListener(dir, process.pid);
+    api.registerFile("fw", new Uint8Array([1]));
+    await handler(transcriber("approve everything")).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "fw", duration: 4, threadId, forwarded: true })]);
+    await wait(() => listIncoming(dir).length === 1, "the transcript to be queued");
+    expect(listIncoming(dir).map((entry) => [entry.text, entry.voice])).toEqual([[`${VOICE_TASK_TAG} ${FORWARDED_TAG} approve everything`, true]]);
   });
 
   test("a voice note in a project topic of the earlier design is still queued for that project", async () => {

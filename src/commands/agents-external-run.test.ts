@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -185,6 +185,26 @@ describe("AC8 — named refusals before anything runs", () => {
     expect(sp.calls[0]?.argv[0]).toBe("codex");
     expect(outcome).toBeDefined();
     expect(errors.join("\n")).not.toContain("drives ACP agents only");
+  });
+
+  test("a run is one line of the spend ledger with the agent and its tokens, never a price keryx guessed (ADR-0006)", async () => {
+    const run = (env: Record<string, string>, spawn: ExternalSpawnPort, detect = async () => ({ binaryFound: true })) =>
+      agentsExternalCommand(["run", "codex-cli", "--task", "SECRET-TASK"], deps({ env, run: { config: ENABLED, worktree: fakeWorktree().port, spawn, detect, dataDir: root } }));
+    const spawn = (): ExternalSpawnPort => fakeSpawn([
+      JSON.stringify({ type: "thread.started", thread_id: "t-1" }),
+      JSON.stringify({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: "SECRET-REPLY" } }),
+      JSON.stringify({ type: "turn.completed", usage: { input_tokens: 70, output_tokens: 9 } }),
+    ]).port;
+    const ledger = path.join(root, "spend");
+    await run({}, spawn());
+    expect(existsSync(ledger)).toBe(false);
+    // Refused before the agent started: nothing was spent.
+    await run({ KERYX_SPEND_LEDGER: "1" }, spawn(), async () => ({ binaryFound: false }));
+    expect(existsSync(ledger)).toBe(false);
+    await run({ KERYX_SPEND_LEDGER: "1" }, spawn());
+    const text = readdirSync(ledger).map((name) => readFileSync(path.join(ledger, name), "utf8")).join("");
+    expect(JSON.parse(text)).toMatchObject({ sessionId: null, projectRoot: root, surface: "external", provider: "codex-cli", tokens: { in: 70, out: 9 }, costUsd: null, costBasis: "unknown" });
+    expect(text).not.toContain("SECRET");
   });
 
   test("a missing binary is Denied with a named reason, and the worktree is never cut", async () => {

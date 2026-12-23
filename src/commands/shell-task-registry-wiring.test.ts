@@ -9,6 +9,8 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
+const SOURCE = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
+
 /** Returns the balanced `{ … }` argument text of every `buildInteractiveAgentTools({` CALL (not doc mentions). */
 function callArguments(source: string): string[] {
   const calls: string[] = [];
@@ -35,10 +37,15 @@ function callArguments(source: string): string[] {
 }
 
 test("AC7: both production buildInteractiveAgentTools call sites in shell.ts pass a jobRegistry", () => {
-  const source = readFileSync(new URL("./shell.ts", import.meta.url), "utf8");
-  const calls = callArguments(source);
+  const calls = callArguments(SOURCE);
   expect(calls).toHaveLength(2);
   for (const args of calls) {
     expect(args).toMatch(/\bjobRegistry\b/);
   }
+});
+
+test("both shells record their subagents' calls, and the TUI's external agents, as children in the spend ledger", () => {
+  const recorded = (hook: string): number => SOURCE.split("\n").filter((line) => line.trim().startsWith(hook) && line.includes("recordSpend({") && line.includes('surface: "child", parentSurface: "shell" })')).length;
+  expect(recorded("onChildCall: (call) =>")).toBe(2);
+  expect(recorded("onRunSpend: (run) =>")).toBe(1);
 });

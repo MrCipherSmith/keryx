@@ -1385,7 +1385,7 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
     summary:
       "Record the human's choice (one of the options) for an opened decision. Prints the recommendation (the reveal), the time to answer, and whether " +
       "the human should be asked for an optional reason (once; this command does not wait for it). A second answer for the same id is kept as a changed answer. " +
-      "With --other the choice is the human's own typed text (kept up to 2000 characters, redacted); in the keryx shell that is the last row \"Свой ответ…\" of the question, and in Telegram the \"✍ Свой ответ\" button and a reply to the box it posts.",
+      "With --other the choice is the human's own typed text (kept up to 2000 characters, redacted); in the keryx shell that is the last row \"Свой ответ…\" of the question, and in Telegram the \"✍ Other answer\" button and a reply to the box it posts.",
     intent: ["decisions answer", "record the human's choice", "записать выбор человека"],
     args: [
       { name: "<id>", type: "string", required: true, desc: "the decision id printed by `decisions open`" },

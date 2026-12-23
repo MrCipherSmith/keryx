@@ -158,6 +158,8 @@ pub fn run() {
             assistant::assistant_history,
             assistant::assistant_settings,
             assistant_chat::assistant_acp_start,
+            assistant_chat::assistant_acp_release,
+            assistant_chat::assistant_background_available,
             assistant_chat::assistant_acp_send,
             assistant_chat::assistant_acp_stop,
             assistant_chat::assistant_send_to_project,

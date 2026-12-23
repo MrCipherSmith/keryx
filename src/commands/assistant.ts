@@ -11,8 +11,16 @@
 //   config set <key> <value> [--expected <value>] | config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
 //   config show [--json]
 //   rights show [--json] | rights set [--expected-revision <n>] (JSON on stdin)
+//   preferences list [--json] | preferences remove <id>   (the owner's preferences for the chat, ADR-0006)
+//   errands [list] [--json] | errands show <id> [--json]   (the errands the chat pursues for the owner, ADR-0006)
+//   errands start <name> <goal> [--limit <usd>] | errands limit <id> <usd>|none | errands cancel <id> [--reason <why>]   (the owner only)
 //   audit [--since <iso|30m|24h|7d|2w>] [--project <path|name>] [--from chat|subagent|<label>] [--json]
 //         (the assistant chat's shell_exec and its subagents', ADR-0003)
+//   spend [--since <iso|30m|24h|7d|2w>|--day <date>|--days <n>] [--by project|session|day] [--json]
+//         (what the assistant, the sessions it drives and the operator's own sessions spent, ADR-0006)
+//   limits show [--json] | limits set --daily <usd> | limits set --per-errand <usd> | limits clear [--per-errand]
+//         (the daily spend limit and the one an errand starts with, ADR-0006 §3)
+//   digest [--now] [--send] (the daily digest of the last 24 hours, AV-5.3)
 //   run (hidden, foreground loop the detached child executes)
 //
 // `status --json` and `pending --json` print the view shapes of src/assistant/display.ts exactly, the
@@ -22,8 +30,7 @@
 // at all, so a token typed on the command line is refused without being echoed.
 //
 // The write verbs (flow 541, task T9, AC7, AC8) go through the same validators the loaders use:
-// config.json through config-write.ts, rights.json through rights-write.ts (the operator-side writer;
-// the assistant process never imports it).
+// config.json through config-write.ts, rights.json through rights-write.ts (the operator-side writer).
 //
 // There is no `reset-breaker` verb: the breaker is phase A2.
 
@@ -32,11 +39,19 @@ import { readHiddenLine } from "../lib/hidden-input";
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
 import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { buildHistoryView, renderHistoryText } from "../assistant/history";
+import { dayWindow, lastDaysWindow, readSpend, renderSpendText, SPEND_BY, type SpendBy } from "../assistant/spend";
+import { isLimitUsd, LIMIT_COUNTS, LIMITS_ENV, limitsOn, limitVerdict, loadLimits, readLimitState, stopHolds, usd } from "../assistant/limits";
+import { clearDailyLimit, setDailyLimit, setErrandLimit } from "../assistant/limits-write";
+import { localDay, pruneSpendLedger, SPEND_KEEP_DAYS, SPEND_LEDGER_ENV, spendLedgerOn } from "../assistant/spend-ledger";
 import { fileShellAuditStore, listShellAudit, parseSince, readShellAudit, renderShellAuditText } from "../assistant/shell-audit";
 import { revokeDecision } from "../assistant/journal";
 import { answerRequest, ANSWER_VERBS, type AnswerInput, type AnswerVerb } from "../assistant/request-answer";
 import { loadAssistantConfig } from "../assistant/config";
-import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
+import { assistantConfigPath, assistantLimitsPath, assistantRightsPath } from "../assistant/paths";
+import { preferencesEnabled, PREFERENCES_ENV, readPreferences, removePreference, type PreferenceDeps } from "../assistant/preferences";
+import { checkErrand, ERRANDS_ENV, errandsEnabled, errandSpend, type ErrandDeps, finishErrand, limitErrand, readErrand, readErrands, startErrand, startLimit } from "../assistant/errands";
+import { errandView } from "../acp/assistant-errands";
+import { createErrandBook } from "../assistant/errand-book";
 import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
 import { ASSISTANT_SWITCHES, FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
@@ -54,7 +69,12 @@ import { assistantWorkspaceDir } from "../lib/keryx-home";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { selfEntryArgs } from "../lib/self-invocation";
 import path from "node:path";
-import { saveAssistantBotToken } from "../assistant/telegram-config";
+import { loadAssistantBot, saveAssistantBotToken } from "../assistant/telegram-config";
+import { readLiveTelegram } from "../assistant/callbacks";
+import { digestWindow } from "../assistant/digest-clock";
+import { readDigest } from "../assistant/digest-sources";
+import { sendToAssistantTopic } from "../assistant/telegram-topic";
+import type { BotApi } from "../remote/types";
 import { addressBookEnabled, addressBookPath, readAddressBook, refreshAddressBook, type AddressBook } from "../assistant/address-book";
 
 const HIDDEN_DIR_FLAG = "--dir";
@@ -81,6 +101,8 @@ export interface AssistantCommandDeps {
   isTerminal?: boolean;
   /** The environment `answer` reads its caller from. Default: `process.env`. */
   env?: Readonly<Record<string, string | undefined>>;
+  /** The Bot API `digest --send` posts through. Default: the assistant's own bot. */
+  bot?: BotApi;
   /** The launchd or systemd `autostart` talks to. Default: this machine's. */
   scheduleHost?: ScheduleHost;
 }
@@ -156,6 +178,34 @@ async function runProjects(args: string[]): Promise<void> {
     return;
   }
   console.log(renderAddressBookText(stored.book, addressBookPath(dir), addressBookEnabled(process.env, dir)).trimEnd());
+}
+
+/**
+ * `digest`: the daily digest of the last 24 hours, printed. It never counts as the day's digest, and it sends nothing
+ * without `--send`. On a day with nothing to report it says so, as the timer would stay silent; `--now` prints it anyway.
+ */
+async function runDigest(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  const flags = ["--now", "--send", HIDDEN_DIR_FLAG];
+  rejectUnknownFlags(args, flags, "assistant digest", { valueFlags: [HIDDEN_DIR_FLAG] });
+  if (positionals(args, [HIDDEN_DIR_FLAG]).length > 0) return fail("Usage: keryx assistant digest [--now] [--send]");
+  const dir = dirOf(args);
+  const seam = dir === undefined ? {} : { dir };
+  const digest = await readDigest({ ...digestWindow(undefined, new Date()), ...seam, ...(errandsEnabled() ? { errands: createErrandBook(seam) } : {}) });
+  if (digest.quiet && !args.includes("--now")) {
+    console.log("Nothing to report for the last 24 hours, so no digest would be sent. Print it anyway: keryx assistant digest --now");
+    return;
+  }
+  console.log(digest.text);
+  if (!args.includes("--send")) return;
+  const telegram = readLiveTelegram(dir);
+  const bot = loadAssistantBot(dir, deps.bot === undefined ? {} : { api: deps.bot });
+  if (!bot.ok || telegram === undefined) return fail(`\nNot sent: ${bot.ok ? "the assistant's Telegram chat is not set up" : bot.detail}.`);
+  try {
+    await sendToAssistantTopic({ bot: bot.bot, telegram, ...seam }, { text: digest.text });
+    console.log("\nSent to the assistant's Telegram topic.");
+  } catch (error) {
+    fail(`\nNot sent: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 async function runStart(args: string[]): Promise<void> {
@@ -302,6 +352,112 @@ function runAudit(args: string[]): void {
   console.log(renderShellAuditText(listed, problems).trimEnd());
 }
 
+const SPEND_WINDOW_FLAGS = ["--since", "--day", "--days"] as const;
+
+/** `spend`: what was spent per project, session or day, from the spend ledger (ADR-0006 S1). */
+async function runSpend(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  const valueFlags = [...SPEND_WINDOW_FLAGS, "--by", HIDDEN_DIR_FLAG];
+  rejectUnknownFlags(args, ["--json", ...valueFlags], "assistant spend", { valueFlags });
+  const by = optionValue(args, "--by") ?? "project";
+  if (!(SPEND_BY as readonly string[]).includes(by)) return fail(`--by takes ${SPEND_BY.join(", ")}, not "${by}".`);
+  const [since, day, days] = SPEND_WINDOW_FLAGS.map((flag) => optionValue(args, flag));
+  if ([since, day, days].filter((value) => value !== undefined).length > 1) return fail("Give one of --since, --day and --days.");
+  const now = new Date();
+  let window = lastDaysWindow(1, now);
+  if (since !== undefined) {
+    const from = parseSince(since, now);
+    if (from === undefined) return fail(`--since takes an ISO date or time (2026-12-20, 2026-12-20T10:00:00Z) or a duration (30m, 24h, 7d, 2w), not "${since}".`);
+    window = { since: from, until: now };
+  } else if (day !== undefined) {
+    const of = dayWindow(day);
+    if (of === undefined) return fail(`--day takes a date (2026-12-20), not "${day}".`);
+    window = of;
+  } else if (days !== undefined) {
+    const count = /^\d+$/.test(days) ? Number(days) : 0;
+    if (count < 1 || count > SPEND_KEEP_DAYS) return fail(`--days takes a whole number from 1 to ${SPEND_KEEP_DAYS} (older days are deleted), not "${days}".`);
+    window = lastDaysWindow(count, now);
+  }
+  const report = await readSpend(window, { dir: dirOf(args) });
+  const recording = spendLedgerOn(deps.env ?? process.env);
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({ recording, ...report }));
+    return;
+  }
+  console.log(renderSpendText(report, by as SpendBy).trimEnd());
+  if (!recording) console.log(`note: the spend ledger is off in this shell. Only a keryx started with ${SPEND_LEDGER_ENV}=1 records what it spends.`);
+}
+
+/** `limits`: the owner's daily spend limit (ADR-0006 §3). */
+/** A plain number of dollars; 0, which no limit can be, for anything else. */
+const dollarsOf = (text: string): number => (/^\d+(?:\.\d+)?$/.test(text) ? Number(text) : 0);
+
+function runLimits(args: string[], deps: AssistantCommandDeps): void {
+  const [verb, ...rest] = args;
+  const dir = dirOf(rest);
+  const env = deps.env ?? process.env;
+  if (verb === "show") {
+    rejectUnknownFlags(rest, JSON_FLAGS, "assistant limits show", { valueFlags: [HIDDEN_DIR_FLAG] });
+    return showLimits(rest.includes("--json"), dir, env);
+  }
+  if (verb === "set") {
+    const flags = ["--daily", "--per-errand", HIDDEN_DIR_FLAG];
+    rejectUnknownFlags(rest, flags, "assistant limits set", { valueFlags: flags });
+    const forErrands = optionValue(rest, "--per-errand");
+    if (forErrands !== undefined && optionValue(rest, "--daily") !== undefined) return fail("Set one limit at a time: --daily or --per-errand.");
+    const flag = forErrands === undefined ? "--daily" : "--per-errand";
+    const text = forErrands ?? optionValue(rest, "--daily") ?? "";
+    const amount = dollarsOf(text);
+    if (!isLimitUsd(amount)) return fail(`${flag} takes a number of dollars above 0, not "${text}". To have no limit, run keryx assistant limits clear${flag === "--daily" ? "" : " --per-errand"}.`);
+    const written = forErrands === undefined ? setDailyLimit(amount, dir) : setErrandLimit(amount, dir);
+    if (!written.ok) return fail(`The limit was not saved: ${written.detail}.`);
+    if (forErrands !== undefined) {
+      console.log(`Limit of an errand: ${usd(amount)}, for errands started from now on.`);
+      return noteLimitsOff(env);
+    }
+    console.log(`Daily limit: ${usd(amount)}. ${LIMIT_COUNTS}`);
+    const today = limitVerdict({ dir, env });
+    const state = readLimitState(dir);
+    // The stop is the owner's own answer: only a higher limit, or Resume on its card, takes it back.
+    if (today.kind !== "off" && stopHolds(state, today)) console.log(`The assistant stays stopped for today: you pressed "Stop for today" at ${usd(state.stopped?.limitUsd ?? 0)}. Press Resume on its card, or set a limit above that.`);
+    return noteLimitsOff(env);
+  }
+  if (verb === "clear") {
+    rejectUnknownFlags(rest, ["--per-errand", HIDDEN_DIR_FLAG], "assistant limits clear", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const forErrands = rest.includes("--per-errand");
+    const written = forErrands ? setErrandLimit(undefined, dir) : clearDailyLimit(dir);
+    if (!written.ok) return fail(`The limit was not removed: ${written.detail}.`);
+    console.log(forErrands ? "Errands started from now on have no limit of their own." : "No daily limit is set.");
+    return;
+  }
+  fail("Usage: keryx assistant limits show [--json] | set --daily <usd> | set --per-errand <usd> | clear [--per-errand]");
+}
+
+function showLimits(json: boolean, dir: string | undefined, env: Readonly<Record<string, string | undefined>>): void {
+  const file = loadLimits(dir);
+  const today = limitVerdict({ dir, env });
+  if (file.kind === "refused") process.exitCode = 1;
+  if (json) {
+    console.log(JSON.stringify({ schemaVersion: 1, enabled: limitsOn(env), path: assistantLimitsPath(dir), file, today }));
+    return;
+  }
+  if (file.kind === "refused") {
+    console.error(`The limit file cannot be used, so the assistant's work waits: ${file.why}`);
+    return;
+  }
+  const limits = file.kind === "ok" ? file.limits : undefined;
+  if (limits?.dailyUsd === undefined) console.log("No daily limit is set. Set one with keryx assistant limits set --daily <usd>.");
+  else console.log(`Daily limit: ${usd(limits.dailyUsd)}, with a warning at ${Math.round(limits.warnAt * 100)} %. ${LIMIT_COUNTS}`);
+  if (limits?.perErrandUsd !== undefined) console.log(`An errand starts with a limit of ${usd(limits.perErrandUsd)}.`);
+  if (limits?.today?.day === localDay(new Date())) console.log(`Raised for today: ${usd(limits.today.usd)}`);
+  if (today.kind === "unknown") console.log(`Today's spend is unknown: ${today.why}`);
+  if (today.kind === "under" || today.kind === "over") console.log(`Spent today: ${usd(today.spentUsd)}${today.unpriced === 0 ? "" : `, plus ${today.unpricedText}, not counted in dollars`}`);
+  noteLimitsOff(env);
+}
+
+function noteLimitsOff(env: Readonly<Record<string, string | undefined>>): void {
+  if (!limitsOn(env)) console.log(`note: limits are off in this shell. Only an assistant started with ${LIMITS_ENV}=1 and ${SPEND_LEDGER_ENV}=1 keeps to them.`);
+}
+
 /**
  * `capabilities`: what each action of the assistant is (`read`, `change-with-card`, `never`): the chat's tools, its
  * operator cards, the keryx verbs `keryx_query` runs and the project-session requests it may answer (ADR-0004).
@@ -321,6 +477,119 @@ async function runCapabilities(args: string[]): Promise<void> {
     return;
   }
   console.log(renderCapabilityInventory(rows, enabled).trimEnd());
+}
+
+/** `preferences list | remove <id>`: the owner's preferences for the assistant chat (ADR-0006). Saving one needs its card. */
+async function runPreferences(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  const verb = args[0];
+  const rest = args.slice(1);
+  const env = deps.env ?? process.env;
+  const dir = dirOf(rest);
+  const store: PreferenceDeps = { env, ...(dir === undefined ? {} : { dir }) };
+  if (verb === "list") {
+    rejectUnknownFlags(rest, JSON_FLAGS, "assistant preferences list", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const { preferences, unused, problem } = readPreferences(store);
+    if (problem !== undefined) return fail(`The preferences cannot be read: ${problem}`);
+    const enabled = preferencesEnabled(env);
+    if (rest.includes("--json")) {
+      const rows = preferences.map(({ id, text, why, requestId, where, confirmedAt }) => ({ id, text, why, source: { confirmedBy: "owner", card: requestId, where, at: confirmedAt } }));
+      console.log(JSON.stringify({ enabled, preferences: rows, unused }));
+      return;
+    }
+    if (preferences.length === 0) console.log("No preferences are saved. The assistant chat proposes one on a card; you confirm it there.");
+    for (const { id, text, why, requestId, where, confirmedAt } of preferences) {
+      console.log(`${id}  ${text}\n  why: ${why}\n  confirmed ${confirmedAt} on ${where} (card ${requestId})`);
+    }
+    for (const entry of unused) console.log(`${entry.id}  not used: ${entry.why}`);
+    if (!enabled) console.log(`The assistant chat does not use preferences: ${PREFERENCES_ENV}=1 is not set here.`);
+    return;
+  }
+  if (verb === "remove") {
+    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant preferences remove", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const [id, ...extra] = positionals(rest, [HIDDEN_DIR_FLAG]);
+    if (id === undefined || extra.length > 0) return fail("Name one preference: keryx assistant preferences remove <id> (keryx assistant preferences list shows the ids).");
+    const removed = await removePreference(id, "cli", store);
+    if (!removed.ok) return fail(`Nothing was removed: ${removed.error}.`);
+    console.log(`Removed ${removed.value.id}. The assistant stops reading it from its next turn; its memory entry stays, marked deprecated.`);
+    if (removed.value.warning !== undefined) console.error(`Warning: ${removed.value.warning}`);
+    return;
+  }
+  fail("Usage: keryx assistant preferences list [--json] | keryx assistant preferences remove <id>");
+}
+
+const ERRANDS_USAGE =
+  'Usage: keryx assistant errands [list|show <id>] [--json] | keryx assistant errands start "<name>" "<goal>" [--limit <usd>] | keryx assistant errands limit <id> <usd>|none | keryx assistant errands cancel <id> [--reason "<why>"]';
+
+/** `errands [list] | show <id> | start <name> <goal> | limit <id> <usd>|none | cancel <id>`: the assistant chat's errands (ADR-0006). */
+async function runErrands(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  const named = args[0] !== undefined && !args[0].startsWith("--");
+  const verb = named ? args[0] : "list";
+  const rest = named ? args.slice(1) : args;
+  const env = deps.env ?? process.env;
+  const dir = dirOf(rest);
+  const store: ErrandDeps = { env, dir };
+  const off = `The assistant chat pursues no errands: ${ERRANDS_ENV}=1 is not set here.`;
+  if (verb === "list") {
+    rejectUnknownFlags(rest, JSON_FLAGS, "assistant errands list", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const { errands, problems } = readErrands(dir);
+    if (rest.includes("--json")) {
+      console.log(JSON.stringify({ enabled: errandsEnabled(env), errands: errands.map((errand) => errandView(errand, store)), problems }));
+      return;
+    }
+    if (errands.length === 0) console.log("There are no errands.");
+    for (const { id, state, name, goal, links, activityAt, limitUsd, paused } of errands) console.log(`${id}  ${state}  ${name}\n  goal: ${goal}\n${limitUsd === undefined ? "" : `  spend limit: ${usd(limitUsd)}\n`}${paused === undefined ? "" : `  paused: ${paused.reason}\n`}  sessions: ${links.sessions.length}, last activity ${activityAt}`);
+    for (const problem of problems) console.error(`Not shown: ${problem}`);
+    if (!errandsEnabled(env)) console.log(off);
+    return;
+  }
+  if (verb === "show") {
+    rejectUnknownFlags(rest, JSON_FLAGS, "assistant errands show", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const [id, ...extra] = positionals(rest, [HIDDEN_DIR_FLAG]);
+    if (id === undefined || extra.length > 0) return fail(ERRANDS_USAGE);
+    const read = readErrand(id, dir);
+    if (!read.ok) return fail(`The errand cannot be shown: ${read.error}.`);
+    console.log(JSON.stringify(errandView(read.value, store), null, rest.includes("--json") ? 0 : 2));
+    return;
+  }
+  if (verb !== "start" && verb !== "limit" && verb !== "cancel") return fail(ERRANDS_USAGE);
+  // All are the owner's word: an agent's shell has no terminal, and its shell_exec of them always asks (command-risk.ts).
+  if (!(deps.isTerminal ?? process.stdout.isTTY === true)) return fail(`Nothing was changed: errands ${verb} acts as you, so it runs only at a terminal.`);
+  if (verb === "start") {
+    const flags = ["--limit", HIDDEN_DIR_FLAG];
+    rejectUnknownFlags(rest, flags, "assistant errands start", { valueFlags: flags });
+    const [name, goal, ...extra] = positionals(rest, flags);
+    const asked = optionValue(rest, "--limit");
+    if (name === undefined || goal === undefined || extra.length > 0) return fail(ERRANDS_USAGE);
+    if (!errandsEnabled(env)) return fail(`Nothing was started. ${off}`);
+    const checked = checkErrand(name, goal);
+    const limit = startLimit(asked === undefined ? undefined : dollarsOf(asked), store);
+    if (!limit.ok) return fail(`Nothing was started: ${limit.error}.`);
+    const started = checked.ok ? startErrand({ ...checked.value, limitUsd: limit.value, createdFrom: { surface: "cli", requestId: "cli" } }, store) : checked;
+    if (!started.ok) return fail(`Nothing was started: ${started.error}.`);
+    const { limitUsd } = started.value;
+    console.log(`Started ${started.value.id}: ${started.value.name}\n  goal: ${started.value.goal}${limitUsd === undefined ? "" : `\n  spend limit: ${usd(limitUsd)}`}\nTell the assistant chat to work on it; it sees the errand from its next turn.`);
+    return;
+  }
+  if (verb === "limit") {
+    rejectUnknownFlags(rest, [HIDDEN_DIR_FLAG], "assistant errands limit", { valueFlags: [HIDDEN_DIR_FLAG] });
+    const [id, amount, ...extra] = positionals(rest, [HIDDEN_DIR_FLAG]);
+    if (id === undefined || amount === undefined || extra.length > 0) return fail(ERRANDS_USAGE);
+    const before = readErrand(id, dir);
+    const limited = limitErrand(id, amount === "none" ? undefined : dollarsOf(amount), store);
+    if (!limited.ok) return fail(`Nothing was changed: ${limited.error}.`);
+    const { limitUsd } = limited.value;
+    console.log(`${id}: ${limitUsd === undefined ? "no limit of its own" : `its spend limit is ${usd(limitUsd)}`}. Spent so far: ${errandSpend(limited.value, store).words}.`);
+    if (before.ok && before.value.state === "paused") console.log("It is no longer paused. Tell the assistant chat to go on with it.");
+    if (limitUsd !== undefined) noteLimitsOff(env);
+    return;
+  }
+  rejectUnknownFlags(rest, ["--reason", HIDDEN_DIR_FLAG], "assistant errands cancel", { valueFlags: ["--reason", HIDDEN_DIR_FLAG] });
+  const [id, ...extra] = positionals(rest, ["--reason", HIDDEN_DIR_FLAG]);
+  if (id === undefined || extra.length > 0) return fail(ERRANDS_USAGE);
+  const reason = optionValue(rest, "--reason")?.trim();
+  const cancelled = await finishErrand(id, { outcome: "cancelled", summary: `Cancelled by you on the command line.${reason === undefined || reason === "" ? "" : ` ${reason}`}`, by: "owner" }, store);
+  if (!cancelled.ok) return fail(`Nothing was cancelled: ${cancelled.error}.`);
+  console.log(`Cancelled ${id}. The running assistant sends its report; sessions still working for it are not stopped.`);
 }
 
 const REVOKE_REFUSALS: Record<string, string> = {
@@ -639,6 +908,8 @@ export type ConfigShowView =
         telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
         /** The assistant chat's own provider and model (review r1 F-064); `null`: not chosen. */
         chat: { provider: string | null; model: string | null };
+        /** The daily digest: whether it goes out, and its local time. */
+        digest: AssistantConfig["digest"];
       };
     }
   | { schemaVersion: 1; outcome: "invalid" | "unreadable"; path: string; detail: string };
@@ -668,6 +939,7 @@ function configShowView(dir: string | undefined): ConfigShowView {
         topicName: config.telegram.topicName ?? null,
       },
       chat: { provider: config.chat.provider, model: config.chat.model },
+      digest: { ...config.digest },
     },
   };
 }
@@ -691,6 +963,8 @@ function renderConfigText(view: Extract<ConfigShowView, { outcome: "ok" }>): str
     `telegram.topicName: ${config.telegram.topicName ?? "(default)"}`,
     `chat.provider: ${config.chat.provider ?? "(not chosen)"}`,
     `chat.model: ${config.chat.model ?? "(not chosen)"}`,
+    `digest.enabled: ${config.digest.enabled}`,
+    `digest.time: ${config.digest.time} (local time)`,
   ].join("\n");
 }
 
@@ -769,9 +1043,14 @@ function classLines(entries: Record<string, string>, indent: string): string[] {
   return keys.length === 0 ? [`${indent}(none)`] : keys.map((key) => `${indent}${key}: ${entries[key]}`);
 }
 
+/** What the rights leave to the assistant in work its owner asked for (assistant-hold.ts), whether a file exists or not. */
+const ASKED_IN_TELEGRAM =
+  "Work you ask the assistant for in Telegram: it answers that work's permission requests itself, unless the class is named here as never or suggest-only, is a floor class, or the request risks something.";
+
 function renderRightsText(view: Extract<RightsShowView, { outcome: "ok" }>): string {
   const lines = [
     view.source === "file" ? `Rights file: ${view.path} (revision ${view.revision ?? "none"})` : `Rights file: none at ${view.path}; every class is suggest-only.`,
+    ASKED_IN_TELEGRAM,
     `default: ${view.rights.default}`,
     "classes:",
     ...classLines(view.rights.classes, "  "),
@@ -891,8 +1170,9 @@ export function assistantServiceHost(
     childEnv["XDG_DATA_HOME"] = path.dirname(dir);
   }
   const argv = [process.execPath, ...selfEntryArgs(process.argv[1], SAFE_BUN_SPAWN_ARGS), "acp", "--profile", "assistant"];
-  return () =>
+  return (limits) =>
     startAssistantService({
+      limits,
       ...(dir === undefined ? {} : { dir }),
       cwd: assistantWorkspaceDir(),
       // Slice 2: apps attach here (`keryx assistant attach`).
@@ -964,6 +1244,7 @@ async function runForeground(args: string[], deps: AssistantCommandDeps): Promis
   rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant run", { valueFlags: [HIDDEN_DIR_FLAG] });
   const dir = dirOf(args);
   trimAssistantLog(dir);
+  pruneSpendLedger({ dataDir: dir });
   const chatHost = assistantServiceHost(dir, deps.env ?? process.env);
   const controller = new AbortController();
   const target = deps.signalTarget ?? process;
@@ -997,14 +1278,19 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "history") return runHistory(rest);
   if (command === "revoke") return runRevoke(rest);
   if (command === "audit") return runAudit(rest);
+  if (command === "spend") return runSpend(rest, deps);
+  if (command === "limits") return runLimits(rest, deps);
   if (command === "capabilities") return runCapabilities(rest);
   if (command === "answer") return runAnswer(rest, deps);
   if (command === "telegram") return runTelegram(rest, deps);
   if (command === "config") return runConfig(rest);
   if (command === "rights") return runRights(rest, deps);
+  if (command === "preferences") return runPreferences(rest, deps);
+  if (command === "errands") return runErrands(rest, deps);
   if (command === "run") return runForeground(rest, deps);
   if (command === "attach") return runAttach(rest);
   if (command === "projects") return runProjects(rest);
+  if (command === "digest") return runDigest(rest, deps);
   console.error(`Unknown assistant subcommand: ${command}`);
   printHelp();
   process.exitCode = 1;
@@ -1027,6 +1313,10 @@ Usage:
   keryx assistant history [--json]
   keryx assistant revoke <request-id> --reason "<why>"
   keryx assistant audit [--since <iso|30m|24h|7d|2w>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]
+  keryx assistant spend [--since <iso|30m|24h|7d|2w>|--day <date>|--days <n>] [--by project|session|day] [--json]
+  keryx assistant limits show [--json]
+  keryx assistant limits set --daily <usd> | --per-errand <usd>
+  keryx assistant limits clear [--per-errand]
   keryx assistant capabilities [--json]
   keryx assistant answer <request-id> allow|deny|answer [--json]   (answer: the text on stdin)
   keryx assistant telegram set-token
@@ -1038,8 +1328,15 @@ Usage:
   keryx assistant config show [--json]
   keryx assistant rights show [--json]
   keryx assistant rights set [--expected-revision <n>] < rights.json
+  keryx assistant preferences list [--json]
+  keryx assistant preferences remove <id>
+  keryx assistant errands [list|show <id>] [--json]
+  keryx assistant errands start "<name>" "<goal>" [--limit <usd>]
+  keryx assistant errands limit <id> <usd>|none
+  keryx assistant errands cancel <id> [--reason "<why>"]
   keryx assistant attach
   keryx assistant projects [--refresh] [--json]
+  keryx assistant digest [--now] [--send]
 
 The assistant watches the requests that opted-in sessions hand it (desktop app sessions do by
 default, see relayDesktopSessions; set KERYX_ASSISTANT=1 for
@@ -1082,6 +1379,30 @@ folder (a path) or a project of that name; --from keeps the chat's own (chat), e
 (subagent) or one subagent's (its label or id). --json prints the records with the output's byte
 count and its redacted tail. The journal is <config dir>/assistant/journal/shell-audit.jsonl.
 
+spend adds up the model calls recorded in the spend ledger: the assistant chat's (with what the assistant
+spends on judging a session's requests), the project sessions'
+it drives (from its first send to a session on), and your own sessions', which are only shown. The window
+is today, or --since (as in audit), one local --day, or the last --days days; --by lists it per project
+(the default), session or day. A call whose price keryx does not know is counted as unpriced with its
+tokens (or as "tokens unknown" when it was cancelled or its provider reports none), never as $0, and a
+ledger file that cannot be read is named. Not in it: external agents you run in a terminal tab, review and
+wiki workers, digests, the model router and one-off keryx commands. Unattended runs keep their own ledger
+and are listed apart. A keryx records only when it was started with ${SPEND_LEDGER_ENV}=1; the files are
+<data dir>/spend/<date>.jsonl, kept ${SPEND_KEEP_DAYS} days, with no prompt, reply or key in them.
+
+limits set puts a daily limit in dollars on what the assistant chat and the project sessions it drives
+spend (the assistant's part of keryx assistant spend); limits clear removes it, and with no limit nothing
+is checked. At 80 % the chat warns once a day, and once a day of calls with no known price, which are not
+counted in dollars. At the limit the next message waits in the queue and a card
+offers to allow one turn, to raise the limit for today or to stop for today; a turn that is running ends
+before its next model call, and the chat sends nothing to project sessions. When today's spend cannot be
+read, the card says so and work waits the same way. It works only in an assistant started with
+${LIMITS_ENV}=1 and ${SPEND_LEDGER_ENV}=1 (both off by default). An agent's shell_exec of limits set or
+clear always asks you. The file is <config dir>/assistant/limits.json.
+limits set --per-errand is the limit an errand started from then on begins with; its card shows it. You are
+warned once at 80 % of it. At the limit that errand is paused, the rest goes on, and a card offers to raise
+its limit, to finish the errand or to cancel it.
+
 telegram set-token reads the bot token from standard input (pipe it) or asks for it without
 echo, and stores it in an owner-only file. The token is never printed. telegram set-chat saves
 the supergroup id and the Telegram user ids whose button presses count; nobody else can answer.
@@ -1107,6 +1428,20 @@ it), and writes the file read-only with its revision one above the previous file
 --expected-revision <n> (the revision you read; 0 for no file) it refuses with "(stale)" and writes
 nothing when the file is at another revision. The running assistant reads it on its next request.
 
+preferences list prints your preferences for the assistant chat, each with the card you confirmed it on
+(--json: the same, for a program). The chat proposes one on a card with its exact text, and nothing is saved until
+you say yes; the text is kept in your memory (~/.keryx/memory/decisions). preferences remove takes one out of use
+from the chat's next turn; its memory entry stays, marked deprecated. The chat uses preferences only with
+KERYX_ASSISTANT_PREFERENCES=1 (off by default). An agent's shell_exec of preferences remove always asks you.
+
+errands lists the errands: small goals the assistant chat pursues for you with the project sessions it drives,
+kept across restarts. show prints one with its sessions, flows, notes and spend. The chat proposes an errand on a
+card with its exact goal, and nothing starts until you say yes; errands start starts one yourself. An errand gives the
+chat no new right. When one ends you get one report in Telegram; errands cancel ends one at any time. An errand
+starts with the limit of limits set --per-errand, or its own with --limit; errands limit gives an open one another
+limit or none, and one its limit had paused goes on. start, limit and cancel run only at a terminal, and an agent's shell_exec of them always asks you. Errands need
+${ERRANDS_ENV}=1 for the assistant (off by default).
+
 attach connects standard input and output to the assistant chat the assistant service runs
 (switches.service), speaking ACP as keryx acp --profile assistant does; Keryx Desktop runs it
 while the service is on. Ending it leaves the chat running. It fails when no service runs.
@@ -1117,5 +1452,11 @@ registry and the roots in <config dir>/assistant/projects.json, each with the @h
 by. Two projects with the same name get handles with their parent folder (goodea/keryx); an alias in
 projects.json pins one. --refresh rebuilds the book here and now, without the assistant; with
 switches.addressBook on (the default) the running assistant keeps it up to date. --json prints the stored book.
+
+digest prints the daily digest of the last 24 hours: what waits on you, what failed, what could not be
+read, what ran and the spend. It sends nothing without --send, which also posts it to the assistant's
+Telegram topic. A day with nothing to report says only that; --now prints the digest anyway. The running
+assistant sends one by itself each day at digest.time (local, 09:00 by default; config set digest.time 08:30),
+nothing on a day with nothing to report, and none with digest.enabled false. Yours never replaces it.
 `);
 }

@@ -38,7 +38,7 @@ const { emit } = await import("@tauri-apps/api/event");
 const { mockIPC, mockWindows, clearMocks } = await import("@tauri-apps/api/mocks");
 
 type Json = Record<string, unknown>;
-const SCENARIOS = ["delivery", "no-results", "refusals", "load-order", "review-hold", "lost-connection", "ssh-review-resume", "local-review-resume", "assistant-delivery", "assistant-new-session"] as const;
+const SCENARIOS = ["delivery", "no-results", "refusals", "load-order", "review-hold", "lost-connection", "ssh-review-resume", "local-review-resume", "assistant-delivery", "assistant-new-session", "assistant-stop"] as const;
 type Scenario = (typeof SCENARIOS)[number];
 // No argument is `delivery`; a name this fixture does not know fails instead of running `delivery` in its place.
 const requested = process.argv[2];
@@ -46,6 +46,8 @@ const scenario: Scenario = requested === undefined ? "delivery" : (SCENARIOS.fin
 const cwd = "/fixture/runs";
 const prompts: Array<{ id: number; params: Json }> = [];
 const initializes: Json[] = [];
+/** `session/cancel` notifications: the session each one stopped. */
+const cancels: unknown[] = [];
 /** `_keryx/command` requests, answered by the script. */
 const commandsHeld: Array<{ id: number; params: Json }> = [];
 /** `session/load` requests; answered with `loadAnswer` at once, or by the script while `holdLoads` is set. */
@@ -110,6 +112,7 @@ mockIPC(
     }
     if (cmd !== "acp_send") return null;
     const { method, params, id } = JSON.parse(String(a.message)) as { method?: string; params: Json; id?: number };
+    if (method === "session/cancel") cancels.push(params.sessionId);
     if (id === undefined || method === undefined) return null;
     if (method === "session/list" && dropSessionList) {
       sessionListDropped++;
@@ -914,7 +917,7 @@ async function assistantDelivery(): Promise<void> {
   none();
 
   let report: unknown = null;
-  await React.act(async () => { report = await deliverToSession({ id: 1, text: "run the tests", newSession: false }, deliverySurface(host)); });
+  await React.act(async () => { report = await deliverToSession({ id: 1, text: "run the tests", newSession: false, workOrigin: "telegram" }, deliverySurface(host)); });
   assert.deepEqual(report, { sessionId: "s1", queued: true });
   await waitFor(() => session.state.queue.length === 1, "the delivered text in the queue");
   assert.equal(session.state.queue[0]?.source, "assistant", "the queued text keeps the assistant's mark");
@@ -928,7 +931,7 @@ async function assistantDelivery(): Promise<void> {
   });
   const sent = await next("the delivered text once /compact ended");
   assert.equal(textOf(sent), "run the tests");
-  assert.deepEqual(sent.params._meta, { keryx: { source: "assistant" } }, "keryx is told the queued text is the assistant's");
+  assert.deepEqual(sent.params._meta, { keryx: { source: "assistant", workOrigin: "telegram" } }, "keryx is told the queued text is the assistant's, and where its work began");
   assert.equal(session.state.queue.length, 0);
   await reply(sent.id, { stopReason: "end_turn" });
   await idle("idle after the delivered turn");
@@ -937,10 +940,10 @@ async function assistantDelivery(): Promise<void> {
   assert.equal(session.canStartTurn("s1"), true);
 
   // A free slot takes the next text at once, marked the same way; the operator's own message is not marked.
-  await React.act(async () => { report = await deliverToSession({ id: 2, text: "and report back", newSession: false }, deliverySurface(host)); });
+  await React.act(async () => { report = await deliverToSession({ id: 2, text: "and report back", newSession: false, workOrigin: "session" }, deliverySurface(host)); });
   assert.deepEqual(report, { sessionId: "s1" });
   const direct = await next("the delivered text sent at once");
-  assert.deepEqual(direct.params._meta, { keryx: { source: "assistant" } });
+  assert.deepEqual(direct.params._meta, { keryx: { source: "assistant", workOrigin: "session" } });
   await reply(direct.id, { stopReason: "end_turn" });
   await idle("idle after the second delivered turn");
   await React.act(async () => { session.sendPrompt("typed by the operator"); });
@@ -953,6 +956,60 @@ async function assistantDelivery(): Promise<void> {
   none();
 }
 
+/**
+ * project_session_stop over the real hook (review r1 M1, m2): the assistant's confirmed stop with a text ends the
+ * running turn and sends only that text next. A queue the operator paused stays paused, so what they held keeps waiting.
+ */
+async function assistantStop(): Promise<void> {
+  const { deliverToSession } = await import("../assistant/sendToProject");
+  const { deliverySurface } = await import("../assistant/useAssistantDeliveries");
+  const { assistantDeliveryHost } = await import("../session/useAcpSession");
+  const host = () => assistantDeliveryHost(session);
+  const queued = () => session.state.queue.map((q) => q.text);
+
+  // The operator queues a text behind a turn, then presses Stop: the turn ends and the queue is paused.
+  await React.act(async () => { session.sendPrompt("first job"); });
+  const first = await next("the operator's first turn");
+  await React.act(async () => { session.queuePrompt("held by the operator", "s1"); });
+  await waitFor(() => queued().length === 1, "the operator's queued text");
+  await React.act(async () => { session.cancel(); });
+  assert.deepEqual(cancels, ["s1"]);
+  await reply(first.id, { stopReason: "cancelled" });
+  await idle("idle after the operator's Stop");
+  assert.equal(session.state.queuePaused, true, "Stop paused the queue");
+  await settle();
+  none();
+
+  // A new turn of the operator's own, while the held text waits in the paused queue.
+  await React.act(async () => { session.sendPrompt("second job"); });
+  const second = await next("the operator's second turn");
+
+  // A session nobody holds: nothing is stopped and nothing is queued (review r1 m2).
+  let report: unknown = null;
+  await React.act(async () => { report = await deliverToSession({ id: 1, text: "lint only", newSession: false, stop: true, targetSession: "s9" }, deliverySurface(host)); });
+  assert.ok(typeof report === "object" && report !== null && "error" in report, "a stop of a session the window does not hold fails");
+  assert.deepEqual(cancels, ["s1"]);
+  assert.deepEqual(queued(), ["held by the operator"]);
+
+  // The assistant's confirmed stop with a text: the turn is cancelled, the text goes first, the pause stays.
+  // Slash text from the assistant stays chat, sent at once or from the queue.
+  await React.act(async () => { report = await deliverToSession({ id: 2, text: "/mode auto", newSession: false, stop: true, targetSession: "s1", workOrigin: "telegram" }, deliverySurface(host)); });
+  assert.deepEqual(report, { sessionId: "s1", queued: true, stop: { stopped: true, queueLength: 2, queuePaused: true } });
+  assert.deepEqual(cancels, ["s1", "s1"]);
+  assert.deepEqual(queued(), ["/mode auto", "held by the operator"]);
+  await reply(second.id, { stopReason: "cancelled" });
+  const sent = await next("the assistant's text once the stopped turn ended");
+  assert.deepEqual(sent.params.prompt, [{ type: "text", text: "" }, { type: "text", text: "/mode auto" }]);
+  assert.deepEqual(sent.params._meta, { keryx: { source: "assistant", workOrigin: "telegram" } });
+  await reply(sent.id, { stopReason: "end_turn" });
+  await idle("idle after the assistant's turn");
+  await settle();
+  await settle();
+  none();
+  assert.deepEqual(queued(), ["held by the operator"], "the operator's held text keeps waiting");
+  assert.equal(session.state.queuePaused, true, "the operator's pause holds");
+}
+
 async function assistantNewSession(): Promise<void> {
   const { deliverToSession } = await import("../assistant/sendToProject");
   const { deliverySurface } = await import("../assistant/useAssistantDeliveries");
@@ -961,7 +1018,7 @@ async function assistantNewSession(): Promise<void> {
   const opened = nextSession;
   let report: unknown = null;
   await React.act(async () => {
-    report = await deliverToSession({ id: 1, text: "run the tests", newSession: true, model: "openai-codex/gpt-6.1-terra" }, deliverySurface(host));
+    report = await deliverToSession({ id: 1, text: "run the tests", newSession: true, model: "openai-codex/gpt-6.1-terra", mode: "trust", workOrigin: "telegram" }, deliverySurface(host));
   });
   assert.deepEqual(report, { sessionId: "s1", model: { value: "openai-codex/gpt-6.1-terra", applied: true } });
   assert.equal(nextSession, opened, "the empty session the view opened takes the text: no second session");
@@ -972,6 +1029,7 @@ async function assistantNewSession(): Promise<void> {
     _meta: { keryx: { rememberModel: false } },
   }, "the model is set for this session only");
   const first = await next("the delivered text in the reused session");
+  assert.deepEqual(first.params._meta, { keryx: { source: "assistant", workOrigin: "telegram" } }, "a new session is told where the work began");
   assert.equal(first.params.sessionId, "s1");
   await reply(first.id, { stopReason: "end_turn" });
   await idle("idle after the delivered turn");
@@ -979,11 +1037,12 @@ async function assistantNewSession(): Promise<void> {
   // s1 is in use now: the next new-session text opens a session of its own; a model it cannot run leaves it on its
   // default and the report says why.
   await React.act(async () => {
-    report = await deliverToSession({ id: 2, text: "and again", newSession: true, model: "unrunnable/x" }, deliverySurface(host));
+    report = await deliverToSession({ id: 2, text: "and again", newSession: true, model: "unrunnable/x", workOrigin: "telegram" }, deliverySurface(host));
   });
   assert.equal(nextSession, opened + 1, "a used session is not taken: a new one opened");
   assert.deepEqual(report, { sessionId: "s2", model: { value: "unrunnable/x", applied: false, reason: "provider unrunnable is not connected" } });
   const second = await next("the delivered text in the new session");
+  assert.deepEqual(second.params._meta, { keryx: { source: "assistant", workOrigin: "telegram" } });
   assert.equal(second.params.sessionId, "s2");
   await reply(second.id, { stopReason: "end_turn" });
   await idle("idle after the second delivered turn");
@@ -1057,6 +1116,7 @@ try {
   else if (scenario === "ssh-review-resume" || scenario === "local-review-resume") await reviewResume(scenario === "ssh-review-resume");
   else if (scenario === "assistant-delivery") await assistantDelivery();
   else if (scenario === "assistant-new-session") await assistantNewSession();
+  else if (scenario === "assistant-stop") await assistantStop();
   else await lostConnection();
 } finally {
   offRuns();

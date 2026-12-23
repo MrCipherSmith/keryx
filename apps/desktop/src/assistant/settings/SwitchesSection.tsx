@@ -19,11 +19,21 @@ const SWITCHES: ReadonlyArray<{ name: SwitchName; label: string; help: string }>
     label: "Ask me for every shell command and edit",
     help: "Commands and edits in the project sessions the assistant drives always come to you. When off, it answers the safe ones itself.",
   },
+  {
+    name: "doneCard",
+    label: "One Telegram card when a session finishes",
+    help: "When a project session finishes what the chat asked, Telegram gets one card with the result and the buttons Continue and Dismiss, instead of the chat's own message about it.",
+  },
+  {
+    name: "approvalCard",
+    label: "Show what an edit changes in Telegram",
+    help: "A Telegram card for an edit lists the files, the lines added and removed, and the diff. Approval cards get the buttons Approve, Reject and Ask; Ask has the assistant chat find out what the request does.",
+  },
 ];
 
 /**
  * `switches.*` (`keryx assistant config set`): saved on the click, only over the value this tab read, and read by keryx
- * at its next start. Hidden with a keryx that has no switches.
+ * at its next start. Hidden with a keryx that has no switches, and a switch this keryx does not know is left out.
  */
 export function SwitchesSection({ api, config, readConfig }: {
   api: AssistantSettingsApi;
@@ -55,7 +65,7 @@ export function SwitchesSection({ api, config, readConfig }: {
   return (
     <section className="settings-group" aria-labelledby={heading}>
       <h2 id={heading}>Features</h2>
-      {SWITCHES.map(({ name, label, help }) => {
+      {SWITCHES.filter(({ name }) => values[name] !== undefined).map(({ name, label, help }) => {
         const env = config?.switchesFromEnv?.[name];
         return (
           <label className="settings-row" key={name}>

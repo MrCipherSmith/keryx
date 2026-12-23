@@ -18,6 +18,7 @@ import { SAFE_BUN_SPAWN_ARGS } from "../../../src/lib/safe-exec";
 import { textRound, toolRound, type Round } from "../../../src/acp/shell-profile.test-helpers";
 import { saveAssistantTelegramConfig } from "../../../src/assistant/config-write";
 import { runAssistant } from "../../../src/assistant/process";
+import type { VoiceDeps } from "../../../src/assistant/voice";
 import { readServiceState, serviceChatPath, serviceSocketPath } from "../../../src/assistant/service-state";
 import { cardsSent, stubProvider } from "../../../src/assistant/telegram.test-helpers";
 import { FakeBotApi } from "../../../src/remote/fake-bot-api";
@@ -53,7 +54,7 @@ interface Daemon {
 
 /** One run of the assistant daemon with the service on; child N (from 0 over all runs of this machine) replays `children[N]`. */
 let spawnedOnMachine = 0;
-async function startDaemon(machine: Machine, children: readonly Round[][], backoffMs: readonly number[] = [200], waitSec = "1"): Promise<Daemon> {
+async function startDaemon(machine: Machine, children: readonly Round[][], backoffMs: readonly number[] = [200], waitSec = "1", voice?: VoiceDeps): Promise<Daemon> {
   const stop = new AbortController();
   let service: AssistantService | undefined;
   const daemon = runAssistant({
@@ -63,6 +64,7 @@ async function startDaemon(machine: Machine, children: readonly Round[][], backo
     pollMs: 10,
     telegramTimeoutSec: 1,
     signal: stop.signal,
+    ...(voice === undefined ? {} : { voice }),
     chatHost: () => {
       service = startAssistantService({
         dir: machine.dir,
@@ -80,7 +82,7 @@ async function startDaemon(machine: Machine, children: readonly Round[][], backo
             // reaches only the outer process while the chat ends cleanly and gives its session back.
             argv: [process.execPath, ...SAFE_BUN_SPAWN_ARGS, ACP_CLI, "acp", "--profile", "assistant", "--fixture", fixture, "--data-dir", machine.dataDir],
             cwd: machine.base,
-            env: { ...process.env, XDG_DATA_HOME: machine.base, APPDATA: machine.base, KERYX_ASSISTANT_PERMISSION_WAIT_SEC: waitSec, KERYX_SESSION_LEASE_STALE_MS: "4000" },
+            env: { ...process.env, KERYX_HOME: machine.base, XDG_DATA_HOME: machine.base, APPDATA: machine.base, KERYX_ASSISTANT_PERMISSION_WAIT_SEC: waitSec, KERYX_SESSION_LEASE_STALE_MS: "4000" },
           });
         },
       });
@@ -343,3 +345,28 @@ test("attaching and detaching end nothing: the chat answers Telegram before, dur
   await until(() => topicTexts(machine!, daemon!.threadId).some((t) => t.includes("After the app left.")), "the answer after the app left", 20_000);
   expect(daemon.service().status().restarts).toBe(0);
 }, 90_000);
+
+test("a voice note is transcribed by the daemon, answered by the service's chat process, and the recap of the answer is spoken", async () => {
+  machine = newMachine();
+  const spoken: string[] = [];
+  const run = async (args: readonly string[], options: { stdin?: string }): Promise<string> => {
+    if (args[0] === "say") {
+      spoken.push(options.stdin ?? "");
+      writeFileSync(args[args.indexOf("--out") + 1] as string, new Uint8Array([9, 9, 9]));
+      return "";
+    }
+    return "how many tests fail?\n[lang: en, confidence: 1.00]\n";
+  };
+  daemon = await startDaemon(machine, [[textRound("Two tests fail in the cart module."), textRound("Two cart tests fail.")]], [200], "1", { run });
+  machine.api.registerFile("voice-1", new Uint8Array([1, 2, 3]));
+  machine.api.pushVoice({ fromId: OWNER_ID, fileId: "voice-1", duration: 3, threadId: daemon.threadId, mimeType: "audio/ogg" });
+
+  await until(() => machine!.api.sentVoices.length >= 1, "the spoken recap", 30_000);
+  const texts = topicTexts(machine, daemon.threadId);
+  const echo = texts.findIndex((t) => t.includes("how many tests fail?"));
+  const reply = texts.findIndex((t) => t.includes("Two tests fail in the cart module."));
+  expect(echo).toBeGreaterThanOrEqual(0);
+  expect(reply).toBeGreaterThan(echo);
+  expect(spoken).toEqual(["Two cart tests fail."]);
+  expect(machine.api.sentVoices).toHaveLength(1);
+}, 60_000);
