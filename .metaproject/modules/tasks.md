@@ -14,6 +14,11 @@ tracker reporting.
 - `keryx flow list | status <id>`
 - `keryx flow freeze <id>` / `flow start <id>`
 - `keryx flow task add|done ...`
+- Task lanes, delivery `task-prs` (each code task lands through its own pull request into the flow branch):
+  `keryx flow delivery set <id> single-pr|task-prs --reason "<why>"` (or `flow init --delivery`),
+  `keryx flow branch set`, `keryx flow task plan <id> <Tn> --files <a,b>` (tier and model),
+  `keryx flow next <id> --ready` (what can start now), `keryx flow task lane <id> <Tn>`; `task done`
+  refuses a task with a lane until its pull request is merged. The default is `single-pr`
 - `keryx flow owner set <id> --owner "<name>" --reason "<why>"`
 - `keryx flow ac confirm|update ...` (`ac update` also takes `--criterion ACn
   --text "<criterion>"` to rewrite/append one line)

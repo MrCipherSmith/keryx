@@ -241,6 +241,8 @@ const MATCHING: ReadonlyArray<readonly [kinds: ReadonlyArray<ManagedReviewTarget
     ],
   ],
   [["branch", "report"], ["feat/flow-t1", "refs/heads/feat/flow-t1"]],
+  // A report's ref may be a sentence that names the pull request.
+  [["report"], ["Review of https://<host>/acme/app/pull/11, round 2"]],
 ];
 const OTHER: typeof MATCHING = [
   [
@@ -254,6 +256,7 @@ const OTHER: typeof MATCHING = [
       "12",
     ],
   ],
+  [["report"], ["Review of https://<host>/acme/app/pull/111, round 2"]],
   [["branch"], ["11", "feat/flow-t11"]],
   [["issue", "path"], ["https://<host>/acme/app/pull/11", "acme/app#11", "11", "feat/flow-t1"]],
 ];

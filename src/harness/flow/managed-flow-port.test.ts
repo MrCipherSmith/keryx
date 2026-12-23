@@ -267,6 +267,7 @@ function makeSpyService(
     taskDepends: notImplemented("taskDepends", calls),
     taskDone,
     taskAttempt: notImplemented("taskAttempt", calls),
+    taskClaim: notImplemented("taskClaim", calls),
     taskLane: notImplemented("taskLane", calls),
     next: notImplemented("next", calls),
     ownerSet: notImplemented("ownerSet", calls),

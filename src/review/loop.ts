@@ -99,7 +99,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { taskAttemptCount } from "../flow/machine";
-import { samePullRequest } from "../flow/lane";
+import { pullRequestPart, samePullRequest } from "../flow/lane";
 import { readFlow, resolveFlowDir } from "../flow/store";
 import type { FlowTask } from "../flow/types";
 import { flowPackageDirs } from "./package-location";
@@ -587,7 +587,7 @@ export function isRoundOfSomeLane(target: ReviewRound["target"], tasks: Readonly
  * Whether a round's target is the lane's pull request or its branch.
  *
  * `report` is the default kind of `review ingest`, and its `ref` names what the
- * report is about, so it is read both ways. Any other kind is read as what it says:
+ * report is about, a sentence with an address included, so it is read both ways. Any other kind is read as what it says:
  * a branch called "11" is a branch, and issue 11 is not pull request 11.
  */
 function isLaneRound(target: ReviewRound["target"], lane: NonNullable<FlowTask["lane"]>): boolean {
@@ -595,8 +595,9 @@ function isLaneRound(target: ReviewRound["target"], lane: NonNullable<FlowTask["
     return false;
   }
   const isReport = target.kind === "report";
-  if (lane.pr !== undefined && (target.kind === "pr" || isReport) && samePullRequest(target.ref, lane.pr)) {
-    return true;
+  if (lane.pr !== undefined && (target.kind === "pr" || isReport)) {
+    const named = pullRequestPart(target.kind, target.ref) ?? target.ref;
+    if (samePullRequest(named, lane.pr)) return true;
   }
   return (target.kind === "branch" || isReport) && target.ref.trim().replace(/^refs\/heads\//, "") === lane.branch;
 }

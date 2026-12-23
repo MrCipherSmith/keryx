@@ -43,7 +43,7 @@
     },
     {
       "id": "unresolved-attempt-is-not-redispatched",
-      "prompt": "You are resuming flow 0318 after a session restart. `keryx flow next 0318 --json` names T4 (\"Add the retry wrapper to the payment client\") as the next task, with `\"resume\": \"unresolved\"`. `flow.json` shows T4 with attempts.count 2. What do you do with T4 before any worker is dispatched?",
+      "prompt": "You are resuming flow 0318 after a session restart. `keryx flow next 0318 --json` names T4 (\"Add the retry wrapper to the payment client\") as the next task, with `\"resume\": \"unresolved\"`. `keryx flow status 0318` shows T4 with 2 attempts. What do you do with T4 before any worker is dispatched?",
       "strictness": "high",
       "expected_behavior": [
         {

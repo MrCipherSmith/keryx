@@ -18,7 +18,7 @@ import { evaluateTriggerBudget, reserveTriggerSpend } from "../trigger/run";
 import { openReservations } from "../trigger/record";
 import { homedir } from "node:os";
 import { flowServiceDeps } from "./flow";
-import { claimTask, createFlowService, TaskClaimRefused } from "../flow/service";
+import { createFlowService, TaskClaimRefused } from "../flow/service";
 import type { FlowService, FlowTask } from "../flow/types";
 import type { NormalizedEvent, NormalizedRequest, ProviderDescription, ProviderPort, StreamOptions } from "../harness/provider/types";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
@@ -605,10 +605,10 @@ describe("AC3: refusals happen before any model call, are recorded, exit 0", () 
       let after = "";
       service = {
         ...real,
-        taskAttempt: async (input) => {
+        taskClaim: async (input) => {
           await meanwhile();
           after = JSON.stringify(await flowJson());
-          return real.taskAttempt(input);
+          return real.taskClaim(input);
         },
       };
       const provider = scripted([]);
@@ -629,6 +629,7 @@ describe("AC3: refusals happen before any model call, are recorded, exit 0", () 
     }
 
     const target = () => ({ cwd: root, id: flowId, taskId: "T1" });
+    const branches = () => git(root, ["branch", "--list", "trigger/*", "--format=%(refname:short)"]);
 
     test("somebody opened an attempt meanwhile, in either delivery mode", async () => {
       await writeTriggers([dispatchEntry()]);
@@ -649,8 +650,31 @@ describe("AC3: refusals happen before any model call, are recorded, exit 0", () 
       await expectClaimLost("nothing-ready", () => real.taskDone(target()));
     });
 
+    test("somebody blocked the flow, or used the last attempt, meanwhile", async () => {
+      await writeTriggers([dispatchEntry({ maxAttempts: 1 })]);
+      const real = service;
+      await expectClaimLost("flow-not-in-progress", () => real.block({ cwd: root, id: flowId, reason: "r" }));
+      await real.unblock({ cwd: root, id: flowId });
+      await expectClaimLost("attempt-cap", async () => {
+        await real.taskAttempt({ ...target(), outcome: "started" });
+        await real.taskAttempt({ ...target(), outcome: "failed", detail: "stopped" });
+      });
+    });
+
+    test("a lost claim removes the branch the run created, and keeps one that was there before", async () => {
+      await writeTriggers([dispatchEntry()]);
+      const real = service;
+      await expectClaimLost("open-attempt", () => real.taskAttempt({ ...target(), outcome: "started" }));
+      expect(branches()).toBe("");
+      await real.taskAttempt({ ...target(), outcome: "failed", detail: "stopped" });
+      git(root, ["branch", `trigger/${flowId}-T1`]);
+      await expectClaimLost("open-attempt", () => real.taskAttempt({ ...target(), outcome: "started" }));
+      expect(branches()).toBe(`trigger/${flowId}-T1`);
+    });
+
     test("of two claims at once one wins; `flow task attempt` stays unconditional", async () => {
-      const results = await Promise.allSettled([claimTask(service, target()), claimTask(service, target())]);
+      const claim = () => service.taskClaim({ ...target(), maxAttempts: 3 });
+      const results = await Promise.allSettled([claim(), claim()]);
       expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
       const lost = results.find((result) => result.status === "rejected") as PromiseRejectedResult;
       expect(lost.reason).toBeInstanceOf(TaskClaimRefused);

@@ -61,7 +61,7 @@ Then dispatch by `SKILL.md` "Per dispatch" and the Worker brief, with these diff
 
 ### Land a lane
 
-Read and validate the worker's reply as `SKILL.md` says. Its boundary commit goes into the lane and does not close the task. In place of the `BLOCKED` row: record `keryx flow task attempt <id> <Tn> --outcome blocked --detail '<reason>'`, journal it and leave the lane open; the other lanes go on. When nothing else can run, `keryx flow block <id>` and take it to the user. Push the lane branch, open a draft pull request with the flow branch as base, and record it:
+Read and validate the worker's reply as `SKILL.md` says. Its boundary commit goes into the lane and does not close the task. In place of the `BLOCKED` row: record `keryx flow task attempt <id> <Tn> --outcome blocked --detail '<reason>'`, journal it and leave the lane open; the other lanes go on. When nothing else can run, `keryx flow block <id> --reason '<reason>'` and take it to the user. Push the lane branch, open a draft pull request with the flow branch as base, and record it:
 
 ```bash
 gh pr create --draft --base <flow-branch> --head <lane-branch> --title '<Tn title>' --body-file <file>

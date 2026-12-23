@@ -9,6 +9,7 @@ import { readClaudeSubagentAliasesConfig } from "../agents/service";
 import { MODEL_TIERS, normaliseModelId, parseModelTier, type DiscoveredProvider, type ModelTier, type SessionModelContext } from "../gdskills/model-tier";
 import { resolveTaskTierModel, TASK_TIER_HOSTS, type TaskTierHost, type TaskTierModel } from "../gdskills/task-tier-model";
 import { isFreeVariantModelId, isModelDerivable, isNonChatModelId, loadModelProfiles, rankHintsWithOperatorTiers, type ModelProfile } from "../harness/routing/model-profile";
+import type { FlatPickerProvider } from "../harness/routing/table";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { resolveCallerSession } from "../lib/caller-session";
 import { detectReviewHost } from "../review/host-profile";
@@ -32,6 +33,8 @@ export interface TaskTierModelHereInput {
   /** Reads the catalogue; live provider detection by default. */
   readonly discover?: (session: SessionModelContext) => Promise<readonly DiscoveredProvider[]>;
   readonly configDir?: string;
+  /** Reads the shared catalogue again when the rows at hand are too old to switch models on (keryx shell only). */
+  readonly reload?: () => Promise<readonly FlatPickerProvider[]>;
 }
 
 export interface TaskTierModelHere {
@@ -115,7 +118,7 @@ export async function taskTierModelHere(input: TaskTierModelHereInput): Promise<
   if (host !== "keryx-shell" || session.providerId === "" || session.modelId === "") return { record, notes: [] };
   // The shell's dispatcher, not the tier, has the last word on the worker's model: record what it will use.
   const cwd = input.cwd ?? process.cwd();
-  return { record: await routeTaskTierModel(record, { cwd, session, catalog, env, configDir: input.configDir }), notes: [] };
+  return routeTaskTierModel(record, { cwd, session, catalog, env, configDir: input.configDir, reload: input.reload });
 }
 
 export function printTierModelHelp(): void {

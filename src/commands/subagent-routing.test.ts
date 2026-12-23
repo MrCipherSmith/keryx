@@ -14,6 +14,8 @@ import { setModelProfileField } from "../harness/routing/model-profile";
 import { replaceRoutingLayer } from "../harness/routing/settings";
 import type { FlatPickerProvider } from "../harness/routing/table";
 import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-tool";
+import { externalProvidersConfigPath } from "../lib/external-providers";
+import { writeProjectExternalSetting } from "../lib/external-switch";
 import * as routingProviders from "./routing-providers";
 import { taskTierModelHere } from "./skills-tier-model";
 import { TIER_MODEL_CLASS } from "./subagent-routing";
@@ -124,6 +126,16 @@ const CASES: Array<[string, RoutingConfigLayer | undefined, Record<ModelTier, st
     { schemaVersion: 2, categories: { subagents: { mode: "model", target: { providerId: "ollama", modelId: "acme-gone-1" } } } },
     { light: null, standard: null, deep: null },
   ],
+  [
+    "default routing with a class for a failed classification",
+    { schemaVersion: 2, classes, categories: { subagents: { mode: "baseline", fallbackClass: "light" } } },
+    { light: "acme-mini-2", standard: "acme-mini-2", deep: "acme-mini-2" },
+  ],
+  [
+    "a cost limit the session's model has no price for: refused",
+    { schemaVersion: 2, execution: { maxAttempts: 3, selectionTimeoutMs: 3_000, maxEstimatedCostUsd: 1, unknownCost: "deny" } },
+    { light: null, standard: null, deep: null },
+  ],
 ];
 
 test.each(CASES)("the recorded model is the one the worker runs on: %s", async (_name, settings, expected) => {
@@ -137,6 +149,39 @@ test.each(CASES)("the recorded model is the one the worker runs on: %s", async (
   }
 });
 
+test("a session's model behind the external switch is refused by both", async () => {
+  const { cwd, configDir, plan, dispatch } = await project();
+  await writeFile(
+    externalProvidersConfigPath(configDir),
+    JSON.stringify({ version: 1, providers: [{ id: "ollama", label: "Ollama" }], modelPatterns: [], notes: [] }),
+    "utf8",
+  );
+  await writeProjectExternalSetting(cwd, "off");
+  expect(await plan("deep")).toMatchObject({ model: null, inherit: false, reason_id: "routing-refused" });
+  expect(await dispatch()).toBeUndefined();
+});
+
+test("a catalogue nobody could read is not a refusal: the session's model stays and the record says why", async () => {
+  const { cwd, configDir } = await project({
+    schemaVersion: 2,
+    categories: { subagents: { mode: "model", target: { providerId: "ollama", modelId: "acme-large-5" } } },
+  });
+  const input = { tier: "deep" as const, cwd, configDir, host: "keryx-shell" as const, session: SESSION };
+  const offline = async (): Promise<never> => {
+    throw new Error("offline");
+  };
+  const unread = { model: SESSION.modelId, inherit: true, reason_id: "discovery-failed" };
+  expect((await taskTierModelHere({ ...input, env: {}, discover: offline })).record).toMatchObject(unread);
+  expect((await taskTierModelHere({ ...input, env: {}, discover: async () => [] })).record).toMatchObject({ ...unread, reason_id: "no-models" });
+
+  // The shell handed over undated rows, and the shared catalogue does not answer either.
+  const handed = path.join(cwd, "handed.json");
+  await writeFile(handed, JSON.stringify([{ name: "ollama" }]), "utf8");
+  const aged = { ...input, env: { KERYX_SESSION_CATALOG: handed }, discover: async () => [{ name: "ollama", models: MODELS }] };
+  expect((await taskTierModelHere({ ...aged, reload: offline })).record).toMatchObject(unread);
+  expect((await taskTierModelHere({ ...aged, reload: async () => [] })).record).toMatchObject(unread);
+});
+
 test("a record the routing changed keeps the tier's own model in sight and says how to use it", async () => {
   const { plan } = await project();
   const record = await plan("deep");
@@ -146,9 +191,15 @@ test("a record the routing changed keeps the tier's own model in sight and says 
 });
 
 test("settings that cannot be read are recorded as a refusal, as the dispatcher answers them", async () => {
-  const { cwd, plan, dispatch } = await project();
+  const { cwd, configDir, plan, dispatch } = await project();
   await writeFile(path.join(cwd, "routing.config.json"), JSON.stringify({ modelRouting: { schemaVersion: 99 } }), "utf8");
-  expect(await plan("deep")).toMatchObject({ model: null, inherit: false, source: "routing", reason_id: "routing-invalid" });
+  const record = await plan("deep");
+  expect(record).toMatchObject({ model: null, inherit: false, source: "routing", reason_id: "routing-invalid" });
+  // The record is stored in the tracked flow.json; the settings' own error, which may name local paths, is a note.
+  expect(JSON.stringify(record)).not.toContain(cwd);
+  expect(record.reason).not.toContain("schemaVersion");
+  const { notes } = await taskTierModelHere({ tier: "deep", cwd, configDir, env: {}, host: "keryx-shell", session: SESSION, discover: async () => [] });
+  expect(notes.join("\n")).toContain("the routing settings are invalid: ");
   expect(await dispatch("frontier")).toBeUndefined();
 });
 

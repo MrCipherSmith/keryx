@@ -400,6 +400,7 @@ describe("no duplicate coordinator — completeFromGate calls exactly one state-
       taskDepends: notImplemented("taskDepends", calls),
       taskDone,
       taskAttempt: notImplemented("taskAttempt", calls),
+      taskClaim: notImplemented("taskClaim", calls),
       taskLane: notImplemented("taskLane", calls),
       next: notImplemented("next", calls),
       ownerSet: notImplemented("ownerSet", calls),

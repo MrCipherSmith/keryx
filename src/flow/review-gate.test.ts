@@ -1077,7 +1077,11 @@ const LANE_PR = "https://github.com/acme/app/pull/11";
 const LANE_HEAD = "c0ffee1234567890c0ffee1234567890c0ffee12";
 
 /** A flow whose own pull request is clean and whose T2 landed through {@link LANE_PR}. `gate` may be asked again: it changes nothing. */
-async function withLane(over: Partial<FlowServiceDeps> = {}, delivery: "task-prs" | "single-pr" = "task-prs") {
+async function withLane(
+  over: Partial<FlowServiceDeps> = {},
+  delivery: "task-prs" | "single-pr" = "task-prs",
+  { lanePr = LANE_PR, flowPr }: { lanePr?: string; flowPr?: null } = {},
+) {
   await fresh();
   const asked: string[] = [];
   const service = createFlowService(
@@ -1086,7 +1090,7 @@ async function withLane(over: Partial<FlowServiceDeps> = {}, delivery: "task-prs
         ...fakeTracker(),
         prStatus: async (url) => {
           asked.push(url);
-          return { exists: true, isDraft: false, checksGreen: true, headSha: url === LANE_PR ? LANE_HEAD : HEAD };
+          return { exists: true, isDraft: false, checksGreen: true, headSha: url === lanePr ? LANE_HEAD : HEAD };
         },
       },
       ...over,
@@ -1097,7 +1101,8 @@ async function withLane(over: Partial<FlowServiceDeps> = {}, delivery: "task-prs
   const file = path.join(ROOT, ".metaproject", "flows", dir, "flow.json");
   const flow = JSON.parse(await readFile(file, "utf8")) as FlowState;
   flow.delivery = delivery;
-  for (const task of flow.tasks) if (task.id === "T2") task.lane = { branch: "feat/x-t2", pr: LANE_PR };
+  for (const task of flow.tasks) if (task.id === "T2") task.lane = { branch: "feat/x-t2", pr: lanePr };
+  if (flowPr === null) flow.pr.url = null;
   await writeFile(file, JSON.stringify(flow), "utf8");
   asked.length = 0;
   return { dir, asked, gate: async () => reviewOf((await service.checkComplete({ cwd: ROOT, id })).gates) };
@@ -1145,6 +1150,47 @@ test("lanes — an injected collector is asked about the lane too", async () => 
   });
   expect(conditionDetail(await gate(), "external-comments")).toContain(`T2 (${LANE_PR})`);
   expect(urls).toEqual([PR_URL, LANE_PR]);
+});
+
+test("lanes — a lane's pull request on another host has a comment record of its own", async () => {
+  const lanePr = "https://git.example.test/Acme/app/pull/11";
+  const { gate } = await withLane({}, "task-prs", { lanePr });
+  expect(conditionDetail(await gate(), "external-comments")).toContain("--repo Acme/app --pr 11");
+  await writePrCommentFixtureState({ cwd: ROOT, prUrl: lanePr, collectedSha: LANE_HEAD });
+  expect((await gate()).status).toBe("pass");
+});
+
+test("lanes — a flow without a pull request of its own still answers for its lanes", async () => {
+  const { gate } = await withLane({}, "task-prs", { flowPr: null });
+  await writePrCommentFixtureState({ cwd: ROOT, prUrl: LANE_PR, collectedSha: LANE_HEAD, unanswered: [{ id: "5", author: "alice" }] });
+  expect(conditionDetail(await gate(), "external-comments")).toContain(`T2 (${LANE_PR}): 1 collected comment(s) have no reply: alice`);
+});
+
+test("lanes — a tracker that is not available leaves the lane unobserved, and nobody asks it", async () => {
+  const asked: string[] = [];
+  const tracker = {
+    ...fakeTracker(),
+    detect: async () => false,
+    prStatus: async (url: string) => {
+      asked.push(url);
+      return { exists: true, isDraft: false, checksGreen: true, headSha: LANE_HEAD };
+    },
+  };
+  const { gate } = await withLane({ tracker });
+  asked.length = 0;
+  await writePrCommentFixtureState({ cwd: ROOT, prUrl: LANE_PR, collectedSha: LANE_HEAD });
+  const outcome = await gate();
+  expect(outcome.status).toBe("fail");
+  expect(asked).not.toContain(LANE_PR);
+});
+
+test("lanes — a collector with no answer for the lane is unobserved, not clean", async () => {
+  const { gate } = await withLane({
+    externalCommentsGate: async ({ flow }) => (flow.pr.url === LANE_PR ? null : { collected: true, unanswered: [] }),
+  });
+  const detail = conditionDetail(await gate(), "external-comments");
+  expect(detail).toContain("external-comments (unobserved)");
+  expect(detail).toContain(`T2 (${LANE_PR})`);
 });
 
 test("lanes — a single-pr flow never asks about a lane's pull request", async () => {

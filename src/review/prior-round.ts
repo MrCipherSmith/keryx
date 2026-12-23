@@ -39,7 +39,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { samePullRequest } from "../flow/lane";
+import { pullRequestPart, samePullRequest } from "../flow/lane";
 import { readReviewRounds, type ReviewRoundRecord } from "../flow/review-gate";
 import { flowsRoot } from "../flow/store";
 import { defaultGitRunner, emptyRangeWarning, mergeBaseOf, resolveBase, type GitResult, type GitRunner } from "./git-base";
@@ -186,18 +186,6 @@ export function pullRequestOf(ref: string): { repo: string; number: number } | u
   if (match !== null) return { repo: match[1]!.toLowerCase(), number: Number(match[2]) };
   const bare = PR_BARE.exec(value);
   return bare === null ? undefined : { repo: "", number: Number(bare[1]) };
-}
-
-/** A pull request address on any host, also inside other text: a report's ref may be a sentence. */
-const PR_ADDRESS = /(?:https?:\/\/[^\s/]+|github\.com)\/[^/\s]+\/[^/\s#?]+\/pull\/\d+/i;
-
-/**
- * The part of a target's ref that names a pull request, or undefined when it names none. Only a target that says it is a
- * pull request may name one by a bare number or an address without a scheme: a branch called "7" is a branch.
- */
-function pullRequestPart(kind: string | undefined, ref: string): string | undefined {
-  const value = ref.trim();
-  return PR_ADDRESS.exec(value)?.[0] ?? (kind === "pr" || PR_SHORT.test(value) ? value : undefined);
 }
 
 /** Whether a recorded target is this target: the same ref, or the same pull request however it was written. */

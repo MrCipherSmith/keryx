@@ -124,7 +124,7 @@ describe("AC8: the mode file names every part of the mode", () => {
     const land = section("### Land a lane");
     expect(land).toContain("In place of the `BLOCKED` row");
     expect(land).toContain("--outcome blocked");
-    expect(land).toContain("the other lanes go on. When nothing else can run, `keryx flow block <id>`");
+    expect(land).toContain("the other lanes go on. When nothing else can run, `keryx flow block <id> --reason '<reason>'`");
   });
 
   test("the five attempts are read from the printed count, not the stored one", () => {
@@ -224,6 +224,7 @@ describe("AC9: a dispatched run takes the mode from the typed field", () => {
       "delivery = lanes",
       " delivery: lanes",
       "flow delivery: lanes",
+      "FLOW DELIVERY: lanes",
       "use TASK-PRS",
       "use Single-PR",
       "mode: task_prs",

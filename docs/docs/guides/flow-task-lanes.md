@@ -30,8 +30,8 @@ It costs more than it saves when:
   time anyway;
 - review is slow or expensive compared with the work itself.
 
-The default, `single-pr`, is one branch and one pull request. Nothing changes for
-a flow that does not choose the mode.
+The default, `single-pr`, is one branch and one pull request. A flow that does not
+choose the mode keeps working that way and gets no lanes.
 
 ## Turn it on
 

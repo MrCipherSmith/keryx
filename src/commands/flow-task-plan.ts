@@ -3,6 +3,7 @@ import { style, symbols } from "../lib/ui";
 import type { FlowService, FlowTask } from "../flow/types";
 import type { ModelTier } from "../gdskills/model-tier";
 import type { TaskTierModel } from "../gdskills/task-tier-model";
+import { loadRoutingProviders } from "./routing-providers";
 import { discoverSessionCatalogue } from "./session-catalogue";
 import { taskTierModelHere, type TaskTierModelHereInput } from "./skills-tier-model";
 
@@ -45,7 +46,8 @@ function parsePlan(args: string[]): { positionals: string[]; values: Map<string,
 
 /**
  * The resolver `flow task plan` runs with: every tier for this session and host,
- * reading the provider catalogue once. A caller inside the keryx shell process
+ * reading the provider catalogue once, and at most once more when its rows are
+ * too old. A caller inside the keryx shell process
  * passes `host: "keryx-shell"`; commands the shell runs are detected.
  */
 export async function taskModelsHere(
@@ -56,8 +58,16 @@ export async function taskModelsHere(
     options.discover ??
     ((session) => discoverSessionCatalogue(session, { env: options.env ?? process.env, configDir: options.configDir }));
   let catalogue: ReturnType<typeof read> | undefined;
+  const readAgain = options.reload ?? (() => loadRoutingProviders(false));
+  let reloaded: ReturnType<typeof readAgain> | undefined;
   const at = (tier: ModelTier) =>
-    taskTierModelHere({ ...options, tier, cwd, discover: (session) => (catalogue ??= read(session)) });
+    taskTierModelHere({
+      ...options,
+      tier,
+      cwd,
+      discover: (session) => (catalogue ??= read(session)),
+      reload: () => (reloaded ??= readAgain()),
+    });
   const light = await at("light");
   const standard = await at("standard");
   const deep = await at("deep");

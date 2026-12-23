@@ -701,7 +701,12 @@ Grouped by what you are trying to do, not by internal module layout.
   terminal-minted **confirmation token** (`flow init --require-confirmation`,
   `flow confirm`) that no agent tool can mint. It adds friction for an agent
   but does not prove a person was present. `flow recover` returns a flow left
-  in `completing` by an interrupted run. See
+  in `completing` by an interrupted run. A flow with several independent code
+  tasks can choose the **`task-prs`** delivery mode: tasks that share no file run
+  side by side, each on a model picked by its difficulty, and each lands through
+  its own reviewed pull request into the flow branch — see
+  [task lanes](docs/docs/guides/flow-task-lanes.md). For the owner and
+  confirmation records, see
   [TM-02](docs/decisions/keryx-harness/TM-02-flow-owner-and-signed-completion.md)
   and [TM-03](docs/decisions/keryx-harness/TM-03-terminal-confirmation-token.md).
 - **triggers** — declared automation over `.metaproject/triggers.json` (a

@@ -1133,9 +1133,12 @@ export const EXTERNAL_COMMENT_COVERAGE_REVIEWERS: readonly string[] = [
   "review-comment-collector",
 ];
 
-/** `https://github.com/<owner>/<repo>/pull/<n>` -> the key the collector files under. */
+/**
+ * `https://<host>/<owner>/<repo>/pull/<n>` -> the key the collector files under. The repository keeps its case: file
+ * names are made from it as written.
+ */
 export function parsePrRef(url: string): { repo: string; number: number } | null {
-  const match = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(url);
+  const match = /(?:^|\/)[\w.-]+(?::\d+)?\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(url);
   const repo = match?.[1];
   const number = match?.[2];
   return repo === undefined || number === undefined ? null : { repo, number: Number(number) };
@@ -1214,7 +1217,7 @@ export const durableExternalCommentsGate: ExternalCommentsGate = async (input) =
     return {
       collected: false,
       unanswered: [],
-      detail: `the recorded PR (${url}) is not a GitHub pull request URL, so no comment record can be located`,
+      detail: `the recorded PR (${url}) is not a pull request URL, so no comment record can be located`,
     };
   }
   const file = prCommentsStatePath(input.cwd, ref.repo, ref.number);

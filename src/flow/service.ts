@@ -415,18 +415,45 @@ function recordAttempt(
 
 /** Why an unattended run may not take a task now. The codes are the dispatcher's refusal codes. */
 export type UnattendedHold = {
-  code: "nothing-ready" | "open-attempt" | "task-has-lane" | "task-needs-lane" | "files-held";
+  code:
+    | "flow-not-in-progress"
+    | "nothing-ready"
+    | "blocked"
+    | "open-attempt"
+    | "task-has-lane"
+    | "task-needs-lane"
+    | "files-held"
+    | "attempt-cap";
   why: string;
 };
 
+/** An unattended run only works a started flow: not one that is blocked, implemented or not started yet. */
+export function flowNotInProgress(flow: Pick<FlowState, "id" | "status">): UnattendedHold | undefined {
+  return flow.status === "in-progress"
+    ? undefined
+    : {
+        code: "flow-not-in-progress",
+        why: `flow ${flow.id} is "${flow.status}", not "in-progress" — an unattended run only works a started flow.`,
+      };
+}
+
 /**
- * Whether an unattended run may take `task` as the flow is now. The dispatcher
- * asks when it picks the task, and `claimTask` asks again under the flow lock.
+ * Whether an unattended run may take `task` as the flow is now, at most
+ * `maxAttempts` attempts in all. The dispatcher asks when it picks the task, and
+ * `taskClaim` asks again under the flow lock: the whole question, because anything
+ * may have changed while the run was being prepared.
  *
  * In a `task-prs` flow a run can neither open nor merge a lane, so it takes no
  * task that lands code, and other tasks only when `flow next --ready` lists them.
  */
-export function unattendedHold(flow: FlowState, task: FlowTask): UnattendedHold | undefined {
+export function unattendedHold(flow: FlowState, task: FlowTask, maxAttempts: number): UnattendedHold | undefined {
+  const notStarted = flowNotInProgress(flow);
+  if (notStarted !== undefined) return notStarted;
+  return taskHold(flow, task) ?? deliveryHold(flow, task) ?? attemptCapHold(task, maxAttempts);
+}
+
+/** The task itself: done, waiting for another task, or being worked. */
+function taskHold(flow: FlowState, task: FlowTask): UnattendedHold | undefined {
   const resume = taskResumeState(task);
   if (resume.kind === "done") return { code: "nothing-ready", why: `task ${task.id} is already done.` };
   if (resume.kind === "unresolved") {
@@ -437,6 +464,25 @@ export function unattendedHold(flow: FlowState, task: FlowTask): UnattendedHold 
         "Resolve it (`keryx flow task attempt … --outcome failed|blocked` or `task done`) before an unattended run touches it.",
     };
   }
+  const waitingOn = (task.dependsOn ?? []).filter((id) => flow.tasks.find((other) => other.id === id)?.status !== "done");
+  if (waitingOn.length === 0) return undefined;
+  return { code: "blocked", why: `task ${task.id} waits on ${waitingOn.join(", ")}.` };
+}
+
+/** One attempt is one run, however many lines its log holds. */
+function attemptCapHold(task: FlowTask, maxAttempts: number): UnattendedHold | undefined {
+  const attempts = taskAttemptCount(task);
+  if (attempts < maxAttempts) return undefined;
+  return {
+    code: "attempt-cap",
+    why:
+      `task ${task.id} already has ${attempts} attempt(s), at the cap of ${maxAttempts} (dispatch.maxAttempts) — ` +
+      "not dispatching it again unattended.",
+  };
+}
+
+/** How the flow delivers: a lane, or files that work in flight holds. */
+function deliveryHold(flow: FlowState, task: FlowTask): UnattendedHold | undefined {
   if (hasLaneToLand(flow, task)) {
     return {
       code: "task-has-lane",
@@ -464,26 +510,12 @@ export function unattendedHold(flow: FlowState, task: FlowTask): UnattendedHold 
   };
 }
 
-type TaskAttemptInput = Parameters<FlowService["taskAttempt"]>[0];
-/** `ifFree`: record the attempt only when `unattendedHold` finds nothing under the flow lock. */
-type TaskClaimInput = TaskAttemptInput & { ifFree?: true };
-
 /** A claim that lost: somebody took or changed the task first. Nothing was written. */
 export class TaskClaimRefused extends Error {
   constructor(readonly hold: UnattendedHold) {
     super(hold.why);
     this.name = "TaskClaimRefused";
   }
-}
-
-/**
- * Open an attempt for an unattended run, or throw `TaskClaimRefused`. The check
- * and the write share one hold of the flow lock. `flow task attempt`, which a
- * person or an orchestrator runs, stays unconditional.
- */
-export function claimTask(service: FlowService, input: Omit<TaskAttemptInput, "outcome">): Promise<FlowState> {
-  const claim: TaskClaimInput = { ...input, outcome: "started", ifFree: true };
-  return service.taskAttempt(claim);
 }
 
 /**
@@ -851,6 +883,30 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
     return withFileLock(flowLockPath(cwd, dir), async () => {
       const flow = await readFlow(cwd, dir);
       return run({ dir, flow });
+    });
+  }
+
+  /** Record an attempt. `claim` may refuse it by throwing: it sees the flow as it is under the lock, whatever its status. */
+  async function recordTaskAttempt(
+    { cwd, id, taskId, outcome, detail }: Parameters<FlowService["taskAttempt"]>[0],
+    claim?: (flow: FlowState, task: FlowTask) => void,
+  ): Promise<FlowState> {
+    return mutate(cwd, id, async ({ dir, flow }) => {
+      if (claim === undefined) refuse(closedFlowRefusal("flow task attempt", flow));
+      await assertAcIntact(cwd, dir, flow);
+      const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
+      if (!task) {
+        throw new Error(`Task not found: ${taskId}. Known: ${flow.tasks.map((t) => t.id).join(", ")}`);
+      }
+      claim?.(flow, task);
+      recordAttempt(task, outcome, now(), detail);
+      return save(
+        cwd,
+        dir,
+        flow,
+        "task-attempt",
+        `${task.id}: ${outcome} (attempt ${taskAttemptCount(task)})${detail?.trim() ? ` — ${detail.trim()}` : ""}`,
+      );
     });
   }
 
@@ -1494,40 +1550,20 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
           delete task.lane;
           return save(cwd, dir, flow, "task-lane-cleared", `${task.id}: ${branch}${pr ? ` -> ${pr}` : ""} (${change.clear.trim()})`);
         }
-        // Whatever its outcome: `flow next --ready` reads a done task as finished, so its lane would hold no files.
-        if (task.status === "done") {
-          const outcome = task.disposition ?? "completed";
-          throw new Error(
-            outcome === "completed"
-              ? `flow task lane: ${task.id} is already done, so its lane is fixed.`
-              : `flow task lane: ${task.id} is already done (${outcome}), and only an open task takes a lane. ` +
-                `To do the work again, add a task for it: keryx flow task add ${flow.id} --title "<title>" --kind ${task.kind}.`,
-          );
-        }
         const lane = await resolveLane(cwd, flow, task, change, reading);
         task.lane = lane;
         return save(cwd, dir, flow, "task-lane-set", `${task.id}: ${lane.branch}${lane.pr ? ` -> ${lane.pr}` : ""}`);
       });
     },
 
-    async taskAttempt({ cwd, id, taskId, outcome, detail, ifFree }: TaskClaimInput): Promise<FlowState> {
-      return mutate(cwd, id, async ({ dir, flow }) => {
-        refuse(closedFlowRefusal("flow task attempt", flow));
-        await assertAcIntact(cwd, dir, flow);
-        const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
-        if (!task) {
-          throw new Error(`Task not found: ${taskId}. Known: ${flow.tasks.map((t) => t.id).join(", ")}`);
-        }
-        const hold = ifFree === true ? unattendedHold(flow, task) : undefined;
+    async taskAttempt(input): Promise<FlowState> {
+      return recordTaskAttempt(input);
+    },
+
+    async taskClaim({ maxAttempts, ...input }): Promise<FlowState> {
+      return recordTaskAttempt({ ...input, outcome: "started" }, (flow, task) => {
+        const hold = unattendedHold(flow, task, maxAttempts);
         if (hold !== undefined) throw new TaskClaimRefused(hold);
-        recordAttempt(task, outcome, now(), detail);
-        return save(
-          cwd,
-          dir,
-          flow,
-          "task-attempt",
-          `${task.id}: ${outcome} (attempt ${taskAttemptCount(task)})${detail?.trim() ? ` — ${detail.trim()}` : ""}`,
-        );
       });
     },
 

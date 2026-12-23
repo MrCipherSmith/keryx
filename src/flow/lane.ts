@@ -51,6 +51,18 @@ export function samePullRequest(a: string, b: string): boolean {
   return left.number === right.number && agree(left.repo, right.repo) && agree(left.host, right.host);
 }
 
+/** A pull request address on any host, also inside other text: a report's ref may be a sentence. */
+const PR_ADDRESS = /(?:https?:\/\/[^\s/]+|github\.com)\/[^/\s]+\/[^/\s#?]+\/pull\/\d+/i;
+
+/**
+ * The part of a review target's ref that names a pull request, or undefined when it names none. Only a target that says
+ * it is a pull request may name one by a bare number or an address without a scheme: a branch called "7" is a branch.
+ */
+export function pullRequestPart(kind: string | undefined, ref: string): string | undefined {
+  const value = ref.trim();
+  return PR_ADDRESS.exec(value)?.[0] ?? (kind === "pr" || /^[^/\s]+\/[^/\s#]+#\d+$/.test(value) ? value : undefined);
+}
+
 /** Host and `owner/name` of a remote URL. */
 function parseRemoteUrl(raw: string): { host: string; repo: string; ssh: boolean } | undefined {
   const web = /^https?:\/\/(?:[^/@]*@)?([^/:]+)(?::\d+)?\/([^/]+\/[^/]+?)(?:\.git)?\/?$/.exec(raw);
@@ -203,6 +215,13 @@ export async function resolveLane(
   }
   if (flow.branch === undefined) throw new Error(noFlowBranch(flow, command));
   refuseCompleted(task, command);
+  // Whatever its outcome: `flow next --ready` reads a done task as finished, so its lane would hold no files.
+  if (task.status === "done") {
+    throw new Error(
+      `${command}: ${task.id} is already done (${task.disposition}), and only an open task takes a lane. ` +
+        `To do the work again, add a task for it: keryx flow task add ${flow.id} --title "<title>" --kind ${task.kind}.`,
+    );
+  }
   const branch = await localBranchName(cwd, input.branch, command);
   const conflict = await branchConflict(cwd, flow, "lane", [branch], task);
   if (conflict !== undefined && conflict.with !== "lane") {

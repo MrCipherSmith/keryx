@@ -81,7 +81,7 @@ import { ensureLocksDir, keryxLocksDir } from "../lib/maintenance-lock";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { envWithSavedApiKeys, loadShellConfig } from "../lib/shell-config";
 import { spendFromTokens } from "../review/caps";
-import { claimTask, closedFlowNextText, taskAttemptCount, TaskClaimRefused, unattendedHold } from "../flow/service";
+import { closedFlowNextText, flowNotInProgress, taskAttemptCount, TaskClaimRefused, unattendedHold } from "../flow/service";
 import type { FlowService, FlowTask } from "../flow/types";
 import type { TriggerDispatch, TriggerEntry } from "../trigger/config";
 import type {
@@ -179,6 +179,11 @@ async function git(cwd: string, args: string[], env?: Record<string, string>): P
     maxBuffer: 16 * 1024 * 1024,
   });
   return stdout.trim();
+}
+
+/** Delete a branch only while it still points at `tip`; git compares and deletes in one step. A failure leaves it. */
+async function deleteUnmovedBranch(root: string, branch: string, tip: string): Promise<void> {
+  await git(root, ["update-ref", "-d", `refs/heads/${branch}`, tip]).catch(() => {});
 }
 
 async function branchExists(root: string, branch: string): Promise<boolean> {
@@ -657,9 +662,8 @@ async function dispatchLocked(
 
   // --- 2. flow checks (AC3) — all before any model call -----------------------
   const state = await service.get({ cwd: projectRoot, id: flow });
-  if (state.status !== "in-progress") {
-    return refusal(runId, flow, "flow-not-in-progress", `flow ${flow} is "${state.status}", not "in-progress" — an unattended run only works a started flow.`);
-  }
+  const notStarted = flowNotInProgress(state);
+  if (notStarted !== undefined) return refusal(runId, flow, notStarted.code, notStarted.why);
   if (state.acChecksum === null) {
     return refusal(runId, flow, "flow-not-frozen", `flow ${flow}'s acceptance criteria are not frozen — an unattended run never works a flow whose criteria an operator has not fixed.`);
   }
@@ -678,18 +682,9 @@ async function dispatchLocked(
   const task = decision.task;
   // Refused here, not at `task done`: there the run is already paid for, and its passing work would read as failed.
   // The claim at step 7 asks the same question again.
-  const hold = unattendedHold(state, task);
+  const hold = unattendedHold(state, task, dispatch.maxAttempts);
   if (hold !== undefined) return refusal(runId, flow, hold.code, hold.why, task);
   const attemptsSoFar = taskAttemptCount(task);
-  if (attemptsSoFar >= dispatch.maxAttempts) {
-    return refusal(
-      runId,
-      flow,
-      "attempt-cap",
-      `task ${task.id} already has ${attemptsSoFar} attempt(s), at the cap of ${dispatch.maxAttempts} (dispatch.maxAttempts) — not dispatching it again unattended.`,
-      task,
-    );
-  }
 
   // Flow 457 (security review B1): a review task takes the same path as every other task below: containment,
   // spend reservation and attempt record first. It is NOT handed to the autonomous review runner, which would run
@@ -864,6 +859,7 @@ async function dispatchLocked(
     if (!recovery.ok) {
       return { ...refusal(runId, flow, "worktree-conflict", recovery.reason, task), cost: costNow() };
     }
+    const branchWasThere = await branchExists(projectRoot, branch);
     let preparedBy: Awaited<ReturnType<typeof createWorktree>>["prepare"] | undefined;
     try {
       // Created and prepared through `src/worktree` (spec §8): an existing branch is
@@ -874,7 +870,7 @@ async function dispatchLocked(
         branch,
         path: worktree,
         base: "HEAD",
-        existingBranch: await branchExists(projectRoot, branch),
+        existingBranch: branchWasThere,
         // `metaproject`: the run works by the project's Metaproject like any other worktree. In a
         // project that keeps it out of git the step copies the main checkout's in, and the commit
         // below leaves that copy out (`copiedMetaproject`).
@@ -922,16 +918,19 @@ async function dispatchLocked(
     // --- 7. attempt started, BEFORE the model (AC2) ----------------------------
     let attemptNumber = attemptsSoFar + 1;
     try {
-      const after = await claimTask(service, {
+      const after = await service.taskClaim({
         cwd: projectRoot,
         id: flow,
         taskId: task.id,
+        maxAttempts: dispatch.maxAttempts,
         detail: `trigger ${triggerName} run ${runId} on branch ${branch}`,
       });
       const updated = after.tasks.find((t) => t.id === task.id);
       attemptNumber = updated === undefined ? attemptNumber : taskAttemptCount(updated);
     } catch (error) {
       await cleanup();
+      // Nothing ran. A branch left here would be reused, and the next run would start from this old commit.
+      if (!branchWasThere) await deleteUnmovedBranch(projectRoot, branch, startTip);
       if (error instanceof TaskClaimRefused) {
         const why = `the task changed while the run was being prepared: ${error.message}`;
         return { ...refusal(runId, flow, error.hold.code, why, task), cost: costNow() };

@@ -3047,7 +3047,10 @@ nobody present, and records what happened.
    [`flow next --ready`](#next---ready-what-can-start-now) holds it back, since
    it may touch the files of work in flight. Only the task `flow next` names is
    looked at: a refused code task at the front keeps later tasks, also those that
-   land no code, from being dispatched.
+   land no code, from being dispatched. The same checks run once more under the
+   flow's lock just before the model starts. If the flow or the task changed
+   meanwhile, the run is refused with the same causes, and its worktree and the
+   branch it created are removed.
 3. Containment: `trust` refuses (`sandbox-unavailable`, exit `0`, reason
    recorded) unless the hardened sandbox below can be built — no launcher, a
    launcher that cannot create namespaces (Linux) or apply a profile (macOS, e.g.
@@ -5355,7 +5358,7 @@ flow branch and come from the lane's branch. Without `--pr` the recorded one
 stays while the branch is the same. It prints
 `✓ T5 lane: <branch> → <url>` (`→ no pull request yet` without one).
 `--clear --reason "<why>"` removes a lane, journals it and prints
-`✓ T6 lane: cleared`; a done task keeps its lane.
+`✓ T6 lane: cleared`; a task done as completed keeps its lane.
 
 In a `task-prs` flow `task done` refuses a task with a lane until that pull
 request is merged into the flow branch, whatever the disposition, except

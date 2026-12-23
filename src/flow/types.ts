@@ -855,6 +855,20 @@ export interface FlowService {
     detail?: string | undefined;
   }): Promise<FlowState>;
   /**
+   * Open an attempt for an unattended run, only if the run may take the task now
+   * (`unattendedHold`); throws `TaskClaimRefused` otherwise and writes nothing.
+   * The check and the write share one hold of the flow lock. `taskAttempt`, which
+   * a person or an orchestrator runs, stays unconditional.
+   */
+  taskClaim(input: {
+    cwd: string;
+    id: string;
+    taskId: string;
+    /** The most attempts the task may have in all, this one included. */
+    maxAttempts: number;
+    detail?: string | undefined;
+  }): Promise<FlowState>;
+  /**
    * Which task to work on next: the first that is not done and whose declared
    * `dependsOn` are all done (flow 209, AC6).
    *

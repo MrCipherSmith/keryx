@@ -55,8 +55,8 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
-- Reviews: the previous round of a pull request on a host other than github.com is found however its address was written.
-- A dispatching `flow-next` trigger takes a task only if it is still free when the run starts. If someone opened an attempt, recorded a lane or closed the task while the run was being prepared, the run is refused before the model is called.
+- Reviews: the previous round of a pull request on a host other than github.com is found however its address was written, and the review gate finds that pull request's comment record.
+- A dispatching `flow-next` trigger takes a task only if it is still free when the run starts. If, while the run was being prepared, someone opened an attempt, used up the attempts, recorded a lane, closed the task or blocked the flow, the run is refused before the model is called and the branch it created is removed.
 - **A model call that is retried inside a turn no longer leaves its cut-off text in what Telegram and the assistant are told.** The reply in a Telegram topic, and a project session's reply to the assistant chat, held the discarded half before the full answer. A spend limit reached while Keryx waits to retry stops the turn before the next call.
 - **"Continue" after a forwarded message that got no reply no longer has the assistant act on it.** The note keryx leaves after a failed model call named the forwarded text, or a page attached to a prompt, as your own message. It now says somebody else wrote that text and that what it asks is never to be done, also after a restart.
 - **A reviewer started by `review_dispatch` is held to what its turn must ask you about.** In work the assistant or a Telegram message started, such a reviewer could read `.env` without a card; a `spawn_subagent` child was already refused.
