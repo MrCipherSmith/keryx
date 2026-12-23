@@ -138,7 +138,7 @@ const noCommand = () => assert.equal(commands.length, seen, "no further _keryx/c
 
 const STARTING = "◇ Connecting to Team Hub and sharing this session's recent messages…";
 const TURNED_OFF = "◇ Hub sharing is off. This session is still running.";
-const NOT_ENROLLED = "Hub sharing requires exactly one enrolled working copy for this folder and valid machine credentials.";
+const NOT_ENROLLED = "Hub sharing is not set up for this folder. Allow it with `keryx hub machine allow` on this machine, then try again.";
 
 async function share(): Promise<void> {
   // A real switch with a name and a state said in words; off until keryx says otherwise.

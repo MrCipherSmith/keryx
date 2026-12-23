@@ -131,6 +131,7 @@ import {
   isRemoteControlCommand,
   commandEchoText,
   hubShareMessages,
+  hubShareOpenFailure,
   hubShareUsage,
   labelTelegramLine,
   mountRemotePanel,
@@ -12449,8 +12450,8 @@ export async function launchTuiAgentShell(opts: {
         hubShare = share;
         share.start();
         notice(hubText.starting);
-      } catch {
-        if (!pending.signal.aborted) notice(hubText.notEnrolled);
+      } catch (cause) {
+        if (!pending.signal.aborted) notice(hubShareOpenFailure(hubText, cause));
       } finally {
         if (startingHubShare === pending) startingHubShare = undefined;
       }

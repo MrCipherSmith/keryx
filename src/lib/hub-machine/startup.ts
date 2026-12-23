@@ -49,7 +49,7 @@ export async function startConfiguredMachineBridges(options: {
             options.onNotice?.(machineFailure(cause).code);
         }
     }
-    // Recovery stays unavailable rather than replacing an existing endpoint; the bridges themselves are unaffected.
+    // Recovery stays unavailable rather than replacing an endpoint that may have an owner; the bridges themselves are unaffected.
     let owner: { stop(): Promise<void> } | undefined;
     if (bridges.length > 0) {
         try {

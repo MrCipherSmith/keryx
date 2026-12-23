@@ -31,7 +31,7 @@ So with a session that stays busy, first make sure that the machine is connected
 - One socket serves the whole installation. Each request names an exact Hub identity (`hubId`) and reaches only the live bridge enrolled for that Hub. A request for any other Hub is refused with `scope-denied`.
 - The request carries no bearer, cookie or machine secret, and extra fields are refused before anything runs. Being able to open the socket as its owning user is the whole authorization.
 - The socket path must fit the Unix limit of 103 bytes. A longer config path reports `local-control-path-too-long`; the bridges keep running without the channel.
-- If `serve` finds an existing file at the socket path, it reports `local-control-busy` and does not replace it. After a crash, first confirm that no `serve` process for this config directory is still running, then remove the stale `owner-control.sock` yourself and restart `serve`. The per-Hub daemon lock a crash leaves is released by an explicit command instead, see [After a serve crash](#after-a-serve-crash).
+- A `serve` that was killed leaves its socket behind, and the next one replaces it: only when it is a private socket of your user and connecting to it is refused, so no process listens. A socket that somebody answers on, or that gives no clear answer, is reported as `local-control-busy`; a file that is not such a socket, as `unsafe-local-control`. Both are left alone and the bridges keep running without the channel. The per-Hub daemon lock is taken over on its own proof, see [After a serve crash](#after-a-serve-crash).
 - On shutdown `serve` closes the owner channel first, waits for an in-flight recovery to finish, then stops the bridges. It removes only the socket it created: if the path now points to a different file, that file is left alone.
 
 ## Inspect
@@ -133,7 +133,7 @@ No command clears an unknown expired-idle claim or unlocks a session left `recov
 
 ## After a serve crash
 
-When `serve` dies mid-run (for example `SIGKILL`, a power loss or an out-of-memory kill), the run's Hub record stays non-terminal and three local fences stay in place: the run's capacity reservation, the session's checkout lease and the launch tombstone in the ledger. Supervised tool processes may still be running in their own process groups. Nothing below releases any of them automatically. A run here is a message turn or a workspace command, and the steps are the same once it had taken its capacity, whether it had begun or not. If the crash came earlier, the new `serve` refuses the command and Hub shows the run `rejected`: steps 2 to 4 do not apply, and the checkout lease stays, as it does when `serve` crashes with an idle session.
+When `serve` dies mid-run (for example `SIGKILL`, a power loss or an out-of-memory kill), the run's Hub record stays non-terminal and three local fences stay in place: the run's capacity reservation, the session's checkout lease and the launch tombstone in the ledger. Supervised tool processes may still be running in their own process groups. None of the three is released automatically. A run here is a message turn or a workspace command, and the steps are the same once it had taken its capacity, whether it had begun or not. If the crash came earlier, the new `serve` refuses the command and Hub shows the run `rejected`: steps 2 to 4 do not apply, and the checkout lease stays, as it does when `serve` crashes with an idle session.
 
 A crash can also land while `serve` applies a session command that starts no run: a queued message, a controller claim or renewal, a config or queue change. Hub may already show its effect (the queued item, the new controller), but the ledger never recorded the command's outcome. That command stays unresolved, and while it does, every re-host of a session on the same checkout is refused (`rehost-uncertain-local-work` in the ledger diagnostics), even after steps 1 to 4. Step 5 settles it.
 
@@ -143,15 +143,17 @@ A crash can also land while `serve` applies a session command that starts no run
 - Every owned process spawn first records an intent, then the process identity (PID, process group, start time) once the process exists. A crash between the two leaves the intent, which keeps the run uncertain.
 - A process counts as gone only on that identity: the recorded PID no longer runs a process with the recorded start time and, for a process-group leader, no member of the recorded group exists. A PID alone, a lock's age or a missing heartbeat never count. A reused PID while the group still exists stays uncertain.
 
-### 1. Release the stale daemon lock
+### 1. Restart serve
 
-After the crash, `serve` cannot start the bridge for that Hub (`machine-busy`): the crashed daemon's lock is still there.
+The crashed daemon's lock is still there. The next `serve` removes it by itself when the crashed daemon is proven gone, and connects. A lock whose daemon still lives is reported as `machine-busy`. When nothing proves the daemon gone, `serve` reports `daemon-lock-unproven` and starts no bridge for that Hub.
+
+The same release is available as a command, for example to see why it is refused:
 
 ```sh
 keryx hub machine recover --hub <hub-id> --action release-stale-daemon
 ```
 
-This runs offline, on the protected files only. It removes the lock only when the ledger holds the identity bound to that exact lock nonce and that daemon process is proven gone. It prints `{"kind":"daemon-lock","state":"released","daemonId":"..."}`, or `"state":"absent"` when there is no lock. A live daemon is refused with `daemon-live`; a lock without a recorded identity, or uncertain evidence, with `recovery-required`. It touches no run, lease or tombstone. Then restart `serve` (and remove a stale `owner-control.sock` as described above, if needed).
+This runs offline, on the protected files only. It removes the lock only when the ledger holds the identity bound to that exact lock nonce and that daemon process is proven gone. It prints `{"kind":"daemon-lock","state":"released","daemonId":"..."}`, or `"state":"absent"` when there is no lock. A live daemon is refused with `daemon-live`; a lock without a recorded identity, or uncertain evidence, with `recovery-required`. It touches no run, lease or tombstone.
 
 ### 2. Confirm the absence of the run's processes
 

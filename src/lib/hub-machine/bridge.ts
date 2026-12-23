@@ -10,7 +10,7 @@ import type { NativeTurnObservation, SessionHostPort, SessionHostOptions, Sessio
 import type { SessionLeaseOwner } from '../../session/lease';
 import { redactSensitiveText } from '../../security/redact';
 import { hiddenInCard } from '../card-safe';
-import { acquireMachineDaemon, loadEnrollment, machineStateDir, readMachineSecret, type MachineEnrollment, type CheckoutMapping } from './config';
+import { loadEnrollment, machineStateDir, readMachineSecret, type MachineEnrollment, type CheckoutMapping } from './config';
 import { captureBaseline, verifyBaseline, acquireCheckoutLease, currentCheckoutHead, observeCheckout, releaseRecoveredCheckoutLease } from './checkout-lease';
 import { MachineConnection, readSessionSelectionAuthority, readSessionInspectionAuthority, readSessionActionAuthority, readScopedHubFlows, verifyScopedFlowAssociation, type GrantApplication } from './client';
 import { createOwnedWorkspace, validateOwnedEffectPaths, type OwnedWorkspace } from './workspace';
@@ -22,6 +22,7 @@ import { MachineLedger, targetRun, UNDECIDED_PAGE } from './ledger';
 import { MachineError, machineFailure, machineNoticeCode, type MachineResult } from './errors';
 import { resolveProductionMachineProfile, type MachineProfile } from './production';
 import { validLocalOwnerResult, type CrashedCommandOutcome, type LocalCrashedCommandTarget, type LocalOwnerRequest, type LocalOwnerResult, type LocalOwnerValue, type LocalRecoveryTarget } from './local-control';
+import { acquireServeDaemon } from './daemon-lock';
 import { currentProcessIdentity, processPresence, readProcessIdentity, type ProcessPresence } from './process-identity';
 import type { DaemonRecord } from './ledger';
 import type { NativeOwnedProcessEvent } from '../../session/native-runtime';
@@ -79,7 +80,7 @@ export class MachineBridge {
     private pool: MachineExecutionPool | undefined;
     private ledger: MachineLedger | undefined;
     private connection: MachineConnection | undefined;
-    private lock: ReturnType<typeof acquireMachineDaemon> | undefined;
+    private lock: ReturnType<typeof acquireServeDaemon> | undefined;
     private readonly selectionAuthority = new Map<string, MachineSelectionScope>();
     private readonly lifecycleAuthority = new Map<string, {
         application: GrantApplication;
@@ -155,7 +156,7 @@ export class MachineBridge {
         const checked = validateControl('LocalMachinePolicy', this.options.policy);
         if (!checked.ok || checked.value.hubId !== e.hubId || !checked.value.enabled)
             throw new MachineError('local-policy');
-        this.lock = acquireMachineDaemon(this.options.configDir, e.hubId);
+        this.lock = acquireServeDaemon(this.options.configDir, e.hubId);
         try {
             const current = loadEnrollment(this.options.configDir, e.hubId);
             if (canonicalDigest(current) !== canonicalDigest(e))

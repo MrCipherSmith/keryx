@@ -36,6 +36,7 @@ import { bootstrapDesktopServe } from "../lib/desktop-serve-bootstrap";
 import { desktopServeStatus } from "../remote/desktop-serve-status";
 import { desktopTelegramChannel, readDesktopChannelRequest } from "../remote/desktop-telegram-channel";
 import { remoteAllowedUserIds } from "../remote/channel-record";
+import { machineNoticeText } from "../lib/hub-machine/notice";
 import { formatPolicyDuration, loadPosture } from "./remote-policy-command";
 import { sanitizeForDisplay } from "../lib/project-registry";
 import {
@@ -397,7 +398,7 @@ async function runServe(args: string[]): Promise<void> {
       machineBridges = import("../lib/hub-machine/startup")
         .then(async ({ startConfiguredMachineBridges }) => {
           const bridges = await startConfiguredMachineBridges({
-            onNotice: (code) => console.log(`  ${style.yellow(symbols.bullet)} Hub machine: ${sanitizeForDisplay(code)}`),
+            onNotice: (code) => console.log(`  ${style.yellow(symbols.bullet)} Hub machine: ${sanitizeForDisplay(machineNoticeText(code))}`),
           });
           // The bridges connect after the listening line, so say when they are up (nothing is printed without an enrolled Hub).
           if (bridges.count > 0) console.log(`    ${style.dim(`machine bridges started: ${bridges.count}`)}`);
