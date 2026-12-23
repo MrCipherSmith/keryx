@@ -1704,6 +1704,24 @@ test("background attempts that keep failing get rarer, and opening the view star
   expect(fake.owner).toBe("project-1");
 });
 
+test("on the welcome screen the background chat is turned off after Back: opening Assistant again starts the chat", async () => {
+  const fake = hostedByService();
+  const a = await mount(fake, "main", { visible: false, chatOptions: { ...FAST_BACKGROUND, everyVisitFirst: true } });
+  await waitFor(() => fake.loadOutcomes.length === 1);
+  await a.render(true);
+  await waitFor(ready(a));
+  await a.render(false);
+  fake.serviceListens = false;
+  await React.act(async () => fake.exit(0));
+  await pause(30);
+  // Hidden, it starts nothing of its own.
+  expect(fake.processes).toBe(0);
+  await a.render(true);
+  await waitFor(ready(a));
+  expect(fake.processes).toBe(1);
+  expect(button(a.el, "Restart")).toBeUndefined();
+});
+
 test("with the background chat off a chat that ended waits for Restart, as before", async () => {
   const fake = new FakeAssistant();
   const a = await mount(fake, "project-1", { chatOptions: FAST_BACKGROUND });

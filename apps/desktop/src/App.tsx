@@ -228,6 +228,8 @@ function PathPrompt({ title, onDone }: { title: string; onDone: (v: string | nul
   );
 }
 
+const WELCOME_CHAT = { everyVisitFirst: true } as const;
+
 /** The welcome screen's assistant chat: there while it is shown, and hidden while this window is attached to the background chat. */
 function WelcomeAssistant({ shown, onBack }: { shown: boolean; onBack: () => void }) {
   const attached = useBackgroundAttach();
@@ -235,7 +237,7 @@ function WelcomeAssistant({ shown, onBack }: { shown: boolean; onBack: () => voi
   return (
     <div className="standalone assistant-no-run" hidden={!shown}>
       <div className="welcome-drag" data-tauri-drag-region />
-      <AssistantView visible={shown} actions={<Button size="sm" onClick={onBack}>Back</Button>} />
+      <AssistantView visible={shown} chatOptions={WELCOME_CHAT} actions={<Button size="sm" onClick={onBack}>Back</Button>} />
     </div>
   );
 }

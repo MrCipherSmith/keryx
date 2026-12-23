@@ -102,6 +102,8 @@ export interface AssistantChatOptions {
    * chat can give work to projects before anybody opens it here.
    */
   visible?: boolean;
+  /** Opening the view after it was hidden is a first visit again: a chat that ended meanwhile starts, without Restart. */
+  everyVisitFirst?: boolean;
   /** How often a chat that ended here looks whether it can attach to the assistant service again. */
   backgroundPollMs?: number;
   /** How long to wait before loading the chat's session again while a turn another view started still runs. */
@@ -583,11 +585,17 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     }
   }, [host, connect, drop]);
 
+  // The welcome screen's view is kept only while the background holds it: each opening is a first visit there.
+  const everyVisitFirst = options.everyVisitFirst ?? false;
+  useEffect(() => {
+    if (!visible && everyVisitFirst) unseen.current = true;
+  }, [visible, everyVisitFirst]);
+
   // The first visit to a view the background attached: what the background could not do, or left alone, is done now.
   useEffect(() => {
     if (!visible) return;
     const l = live.current;
-    if (unseen.current && status.kind === "exited") {
+    if (unseen.current && (status.kind === "exited" || status.kind === "tooOld")) {
       void connect();
       return;
     }

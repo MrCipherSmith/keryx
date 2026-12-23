@@ -680,14 +680,17 @@ impl ChatInner {
         if let Some(owner) = self.owner.as_ref().filter(|_| start < self.owner_start) {
             return Attach::Superseded { owner: owner.clone() };
         }
-        self.owner_start = start;
+        // Never back: with no owner an older start may come late, and it must not make a newer one look still under way.
+        self.owner_start = self.owner_start.max(start);
         Attach::Owner { previous: self.owner.replace(label.to_string()).filter(|previous| previous != label) }
     }
 
-    /// Whether view `label` may take the chat without the operator asking: no other view has it, and the process, when
-    /// one is `running`, is the attachment to the service and not a chat of the app's own.
+    /// Whether view `label` may take the chat without the operator asking: no other view has it or is about to (its
+    /// start is noted, and its worker has not attached yet), and the process, when one is `running`, is the attachment
+    /// to the service and not a chat of the app's own.
     fn free_for_background(&self, label: &str, running: bool) -> bool {
-        self.owner.as_deref().map_or(true, |owner| owner == label) && (!running || self.via_service)
+        let coming = self.view_start.iter().any(|(view, start)| view != label && *start > self.owner_start);
+        !coming && self.owner.as_deref().map_or(true, |owner| owner == label) && (!running || self.via_service)
     }
 
     /// View `label` left the chat but stays open: another view may attach on its own. A chat of the app's own keeps its
@@ -1897,6 +1900,33 @@ mod tests {
         assert!(inner.free_for_background("b", true));
         inner.attach("b", 3);
         inner.view_closed("b");
+        assert!(inner.free_for_background("a", true));
+    }
+
+    /// Between the numbering of an operator's start in one view and its worker's attach, no other view attaches by itself:
+    /// its newer number would take the chat from the view the operator just opened.
+    #[test]
+    fn assistant_background_start_does_not_overtake_a_view_the_operator_is_opening() {
+        let mut inner = ChatInner::default();
+        inner.note_start("b", 1);
+        assert!(!inner.free_for_background("a", false));
+        assert!(inner.free_for_background("b", false), "its own start does not hold the view back");
+        inner.attach("b", 1);
+        inner.via_service = true;
+        inner.release("b");
+        assert!(inner.free_for_background("a", true));
+        // The window that was opening it closed first.
+        inner.note_start("b", 2);
+        assert!(!inner.free_for_background("a", true));
+        inner.view_closed("b");
+        assert!(inner.free_for_background("a", true));
+        // A late older start, after the newer one's view left, does not make that newer one look under way for ever.
+        inner.note_start("c", 3);
+        inner.note_start("d", 4);
+        inner.attach("d", 4);
+        inner.release("d");
+        inner.attach("c", 3);
+        inner.release("c");
         assert!(inner.free_for_background("a", true));
     }
 
