@@ -394,6 +394,13 @@ describe("a Continue whose send was refused", () => {
     expect(readdirSync(path.join(dir, "assistant", "done-cards"))).toEqual([]);
   });
 
+  test("with no Desktop attached to the background chat the card says to open it", async () => {
+    const { card, flush } = await continued();
+    noteNotContinued(dir, card.id, { why: "no-desktop" });
+    await flush();
+    expect(api.sent[0]?.text).toContain("Not continued: no Keryx Desktop with the assistant chat open is attached. Open Keryx Desktop, open Assistant there once, and write to the session again.");
+  });
+
   test("a session with no topic is named by the start of its id; a second try that was taken takes the correction back", async () => {
     const { card, flush } = await continued();
     expect(noteNotContinued(dir, card.id, { why: "other-session", open: OTHER })).toContain("session 5f0c1a2b.");
