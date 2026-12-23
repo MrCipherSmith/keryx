@@ -253,6 +253,7 @@ describe("flow task plan", () => {
 
       const noGraph = await keryx(root, "flow", "task", "plan", id, task, "--files", "src/used.ts");
       expect(noGraph.code).toBe(0);
+      expect(noGraph.out).toContain("model: sonnet (anthropic)");
       expect((await lastTask(dir)).tier?.reasons).toContain("dependants:absent (code graph missing)");
 
       expect((await keryx(root, "gdgraph", "build")).code).toBe(0);
