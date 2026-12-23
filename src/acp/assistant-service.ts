@@ -266,7 +266,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
   const keptOnDisk = (turn: Turn): boolean => turn.from === undefined || (turn.held === true && turn.text.trim() !== "");
   // An app's own prompt was typed in it, unless the app says it is a Telegram message it was handed.
   const originOf = (turn: Turn): WorkOrigin =>
-    turn.from === undefined ? (turn.origin ?? "unknown") : incomingIdOf(turn.from.params) === undefined ? "session" : "telegram";
+    turn.from === undefined ? (turn.origin ?? "unknown") : incomingIdOf(turn.from.params) === undefined ? "session" : "assistant";
   const persist = (): void => {
     const kept = queue.filter(keptOnDisk);
     chat.queue = kept.map((turn) => turn.text);
@@ -521,7 +521,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     if (isRequest(frame)) {
       if (frame.method === KERYX_ACP_EXTENSION_METHODS.assistantIncoming) {
         send({ id: frame.id, result: { accepted: true } });
-        enqueue({ text: typeof frame.params?.["text"] === "string" ? frame.params["text"] : "", origin: "telegram" });
+        enqueue({ text: typeof frame.params?.["text"] === "string" ? frame.params["text"] : "", origin: "assistant" });
         return;
       }
       if (frame.method === KERYX_ACP_EXTENSION_METHODS.assistantSendToProject) {

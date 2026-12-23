@@ -71,6 +71,16 @@ for (const [startedFrom, words] of [["telegram", "started from a Telegram messag
   });
 }
 
+test("a risky call the owner asked the assistant for from Telegram says what it risks", async () => {
+  const req = sendRequest("execute");
+  await show({ ...req, toolCall: { ...req.toolCall, _meta: { keryx: { reasons: { startedFrom: "assistant", ownerRisk: "deletes files" } } } } }, "trust");
+  const text = document.body.textContent ?? "";
+  expect(text).toContain("It deletes files, so keryx asks you in every mode.");
+  expect(text).toContain("You asked the assistant for this work from Telegram.");
+  expect(text).not.toContain("Trust mode still asks");
+  await act(() => root.render(null));
+});
+
 test("an origin the card does not know is left out, not shown", async () => {
   const req = sendRequest("execute");
   await show({ ...req, toolCall: { ...req.toolCall, _meta: { keryx: { reasons: { startedFrom: "elsewhere" } } } } }, "trust");
