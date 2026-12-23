@@ -70,3 +70,5 @@
 - Added task T13: wire `taskTierModelHere` into `resolveTaskModel` of `flow task plan`, in its own lane with its own review.
 - For T11: document `flow task lane` and empty `AWAITING_DOCS` in `src/cli-reference-coverage.test.ts`; add `task-has-lane` to the refusal codes in `docs/docs/cli-reference.md`.
 - Follow-ups outside this flow, not fixed: `flow implemented --pr` and the flow's own pull request URL reach `gh` unchecked for the repository; `flow complete` and `flow check-complete` read the same pull request twice; a `gh` timeout leaves the process lingering about 25 s; `flow base set` accepts a branch that is a task's lane; the macOS terminal test "switching sessions restores the full context" timed out once and passed twice.
+- 2026-12-23T12:11:27.587Z - task-attempt: T10: started (attempt 1) — 571-T10, lane session
+- 2026-12-23T12:11:28.322Z - task-attempt: T13: started (attempt 1) — 571-T13, lane session
