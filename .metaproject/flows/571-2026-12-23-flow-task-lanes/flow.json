@@ -11,7 +11,7 @@
   "title": "Flow task lanes: parallel tasks, a pull request per task into the flow branch, a model per task",
   "status": "in-progress",
   "createdAt": "2026-12-23T08:01:55.509Z",
-  "updatedAt": "2026-12-23T13:12:04.362Z",
+  "updatedAt": "2026-12-23T14:51:29.102Z",
   "source": {
     "type": "description",
     "ref": null
@@ -243,7 +243,7 @@
       "id": "T11",
       "title": "CHANGELOG, CLI reference, guide, CI (AC12)",
       "kind": "docs",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T10"
       ],
@@ -259,7 +259,9 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "PR 1783 merged into feat/flow-task-lanes as e2794cbcf, all checks green"
     },
     {
       "id": "T12",
@@ -270,8 +272,14 @@
         "T10"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-23T13:19:08.035Z",
+            "outcome": "started",
+            "detail": "trial flow in worktree flow-lane-followups, branch fix/flow-lane-followups, own session"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -456,6 +464,16 @@
       "at": "2026-12-23T13:12:04.362Z",
       "event": "task-attempt",
       "detail": "T11: started (attempt 1) — 571-T11, lane session"
+    },
+    {
+      "at": "2026-12-23T13:19:08.035Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — trial flow in worktree flow-lane-followups, branch fix/flow-lane-followups, own session"
+    },
+    {
+      "at": "2026-12-23T14:51:29.102Z",
+      "event": "task-done",
+      "detail": "T11: CHANGELOG, CLI reference, guide, CI (AC12)"
     }
   ],
   "acKinds": {
