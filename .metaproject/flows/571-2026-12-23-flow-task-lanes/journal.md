@@ -1,0 +1,27 @@
+# Flow Journal
+
+- 2026-12-23T08:01:55.509Z - flow created
+- 2026-12-23T08:03:41.634Z - task-done: T1: Collect remaining context
+- 2026-12-23T08:03:42.304Z - task-done: T2: Implement per plan
+- 2026-12-23T08:03:42.866Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-23T08:03:43.402Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-23T08:03:43.921Z - task-added: T5: Delivery mode and flow branch in the flow state (AC1)
+- 2026-12-23T08:03:44.442Z - task-added: T6: flow task plan: files, tier signals, override, status (AC2, AC10)
+- 2026-12-23T08:03:45.025Z - task-added: T7: Model per task: tier resolution, Claude Code aliases, named fallback (AC3, AC4)
+- 2026-12-23T08:03:45.565Z - task-added: T8: flow next --ready with the file-overlap rule (AC5)
+- 2026-12-23T08:03:46.256Z - task-added: T9: flow task lane and the task done gate (AC6, AC7)
+- 2026-12-23T08:03:46.818Z - task-added: T10: Skill mode file, input contract, conduct rule, evals (AC8, AC9)
+- 2026-12-23T08:03:47.341Z - task-added: T11: CHANGELOG, CLI reference, guide, CI (AC12)
+- 2026-12-23T08:03:47.862Z - task-added: T12: One real flow run in task-prs mode, measured (AC11)
+
+## 2026-12-23 Plan accepted, execution set up
+- The owner accepted the plan and asked the orchestrator to run the tasks in parallel sub-sessions that land through pull requests into the flow branch, on the model classes it picks. The three open decisions are recorded in `plan.md`.
+- Scaffold tasks T1-T4 are closed as skipped: T5-T12 replace them.
+- Execution metrics not collected. Tests are not run locally (owner's rule): CI is the signal.
+- Lane sessions do not edit the flow package: two lanes writing `flow.json` would conflict in the flow branch. The orchestrator records attempts and closes tasks after each merge.
+- Each lane session runs the review round of its own pull request on its own model, so a lane on the middle class is reviewed by that class. The final pull request into `main` gets a full round.
+- Known overlap: open pull requests 1073 and 1022 touch `flow-orchestrator/SKILL.md` or `src/commands/flow.ts`; whether they are still alive was not checked.
+- 2026-12-23T08:07:15.901Z - frozen: 12 criteria; checksum recorded
+- 2026-12-23T08:07:16.469Z - started
+- 2026-12-23T08:07:17.022Z - task-attempt: T5: started (attempt 1) — 571-T5, lane session
+- 2026-12-23T08:07:17.572Z - task-attempt: T7: started (attempt 1) — 571-T7, lane session
