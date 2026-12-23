@@ -108,6 +108,10 @@ export type FlowTask = {
    * accused of carrying one.
    */
   origin?: "scaffold" | undefined;
+  /** Flow 571: the paths the plan gives this task. */
+  files?: string[] | undefined;
+  /** Flow 571: the branch, and pull request, this task is delivered through. */
+  lane?: { branch: string; pr?: string | undefined } | undefined;
 };
 
 export type FlowSource = {
