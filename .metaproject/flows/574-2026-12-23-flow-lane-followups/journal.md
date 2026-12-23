@@ -116,3 +116,22 @@
 - Not run in any round: mutation pass, local tests.
 - 2026-12-23T16:03:46.895Z - task-planned: T8: tier deep, 9 file(s)
 - 2026-12-23T16:03:47.430Z - task-attempt: T8: started (attempt 5) — Help text of review loop, after T6 landed; same lane
+- 2026-12-23T16:07:20.504Z - task-attempt: T8: failed (attempt 6) — Review round 3 on 52c3603f4: help text closed; pull request text stale (minor, three reviewers); Desktop deferred by the owner
+- 2026-12-23T16:07:21.356Z - task-planned: T8: tier deep, 9 file(s)
+- 2026-12-23T16:07:21.885Z - task-attempt: T8: started (attempt 7) — Pull request text corrected by the orchestrator, no commit; recheck on the same head
+- 2026-12-23T16:19:24.657Z - task-lane-set: T8: fix/flow-lane-followups-t8 -> https://github.com/MrCipherSmith/keryx/pull/1787
+- 2026-12-23T16:19:30.471Z - task-done: T8: Count tries, not log entries, wherever attempts are shown or capped
+
+## 2026-12-23 Lane landed: T8 (AC4)
+- Pull request https://github.com/MrCipherSmith/keryx/pull/1787, merge commit 2b6774fdf, 16:19:28Z.
+- Tier and model: deep/opus.
+- Rounds: 4. Round 1 unclean (8 reviewers). Round 2 nothing new, two defects open. Round 3 closed the help text and found the pull request text stale. Round 4, same head, closed that.
+- Merged with one `major` open, by the owner's decision above: Desktop shows the stored count (T8-R1-01).
+- Commits without a round: ec1e67307, a conflict-free merge of the flow branch.
+- Not run in any round: mutation pass, local tests.
+- 2026-12-23T16:19:46.428Z - task-planned: T7: tier standard, 4 file(s)
+- 2026-12-23T16:19:56.650Z - task-planned: T7: tier deep, 4 file(s)
+
+## 2026-12-23 T7: tier depends on a fresh graph
+- The first re-plan after T8 landed gave T7 standard/sonnet, because the code graph was stale. After `gdgraph build` the same command gave deep/opus (68 dependants), as accepted. T7 runs on opus.
+- `src/flow/verify-exec-files.test.ts` is added to its files: T7 removes the last entry of flow 574 there.

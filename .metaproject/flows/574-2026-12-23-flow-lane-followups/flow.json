@@ -11,7 +11,7 @@
   "title": "Flow lane follow-ups: five defects the lanes of flow 571 found",
   "status": "in-progress",
   "createdAt": "2026-12-23T13:21:42.191Z",
-  "updatedAt": "2026-12-23T16:03:47.430Z",
+  "updatedAt": "2026-12-23T16:19:56.650Z",
   "source": {
     "type": "description",
     "ref": null
@@ -251,6 +251,7 @@
       "budget": {},
       "files": [
         "src/commands/review.ts",
+        "src/flow/verify-exec-files.test.ts",
         "src/review/loop-task.test.ts",
         "src/review/loop.ts"
       ],
@@ -258,8 +259,8 @@
         "value": "deep",
         "reasons": [
           "kind:implement",
-          "files:3",
-          "dependants:67 (1 file(s) not in the graph)",
+          "files:4",
+          "dependants:68 (1 file(s) not in the graph)",
           "criteria:none-sensitive",
           "attempt:1",
           "base:standard",
@@ -283,10 +284,10 @@
       "id": "T8",
       "title": "Count tries, not log entries, wherever attempts are shown or capped",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 5,
+        "count": 7,
         "log": [
           {
             "at": "2026-12-23T14:50:15.688Z",
@@ -312,6 +313,16 @@
             "at": "2026-12-23T16:03:47.430Z",
             "outcome": "started",
             "detail": "Help text of review loop, after T6 landed; same lane"
+          },
+          {
+            "at": "2026-12-23T16:07:20.504Z",
+            "outcome": "failed",
+            "detail": "Review round 3 on 52c3603f4: help text closed; pull request text stale (minor, three reviewers); Desktop deferred by the owner"
+          },
+          {
+            "at": "2026-12-23T16:07:21.885Z",
+            "outcome": "started",
+            "detail": "Pull request text corrected by the orchestrator, no commit; recheck on the same head"
           }
         ]
       },
@@ -338,7 +349,7 @@
           "files:9",
           "dependants:absent (code graph stale)",
           "criteria:none-sensitive",
-          "attempt:3",
+          "attempt:4",
           "base:standard",
           "floor:blast-radius",
           "raise:fix-attempt-capped"
@@ -359,7 +370,8 @@
       "lane": {
         "branch": "fix/flow-lane-followups-t8",
         "pr": "https://github.com/MrCipherSmith/keryx/pull/1787"
-      }
+      },
+      "disposition": "completed"
     },
     {
       "id": "T9",
@@ -844,6 +856,41 @@
       "at": "2026-12-23T16:03:47.430Z",
       "event": "task-attempt",
       "detail": "T8: started (attempt 5) — Help text of review loop, after T6 landed; same lane"
+    },
+    {
+      "at": "2026-12-23T16:07:20.504Z",
+      "event": "task-attempt",
+      "detail": "T8: failed (attempt 6) — Review round 3 on 52c3603f4: help text closed; pull request text stale (minor, three reviewers); Desktop deferred by the owner"
+    },
+    {
+      "at": "2026-12-23T16:07:21.356Z",
+      "event": "task-planned",
+      "detail": "T8: tier deep, 9 file(s)"
+    },
+    {
+      "at": "2026-12-23T16:07:21.885Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 7) — Pull request text corrected by the orchestrator, no commit; recheck on the same head"
+    },
+    {
+      "at": "2026-12-23T16:19:24.657Z",
+      "event": "task-lane-set",
+      "detail": "T8: fix/flow-lane-followups-t8 -> https://github.com/MrCipherSmith/keryx/pull/1787"
+    },
+    {
+      "at": "2026-12-23T16:19:30.471Z",
+      "event": "task-done",
+      "detail": "T8: Count tries, not log entries, wherever attempts are shown or capped"
+    },
+    {
+      "at": "2026-12-23T16:19:46.428Z",
+      "event": "task-planned",
+      "detail": "T7: tier standard, 4 file(s)"
+    },
+    {
+      "at": "2026-12-23T16:19:56.650Z",
+      "event": "task-planned",
+      "detail": "T7: tier deep, 4 file(s)"
     }
   ],
   "acKinds": {
