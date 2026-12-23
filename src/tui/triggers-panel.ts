@@ -67,6 +67,8 @@ export function outcomeRole(outcome: TriggerRunOutcomeKind): TextRole {
   if (outcome === "lock-refused" || outcome === "budget-refused" || outcome === "dispatch-refused") return "attention";
   // A gate that never ran (credentials expired) or failed with no fallback does no work on every fire.
   if (outcome === "gate-unreachable" || outcome === "gate-failed") return "attention";
+  // The run left its attempt open: someone has to end it once the flow is reopened.
+  if (outcome === "flow-closed") return "attention";
   return "muted";
 }
 

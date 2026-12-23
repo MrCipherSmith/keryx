@@ -15,9 +15,13 @@ const { emit } = await import("@tauri-apps/api/event");
 const cwd = "/dev/fix-findings";
 const pr = (number: number) => `https://github.com/org/project/pull/${number}`;
 const prSubjectOf = (number: number) => ({ kind: "pr", repo: "org/project", number, url: pr(number) });
-let flowDirs = ["500-existing", "520-pr-sixteen"];
-/** Flow #520 names PR #16 by its prUrl; the others name no PR. */
-const flowPr: Record<string, string> = { "520-pr-sixteen": pr(16) };
+let flowDirs = ["500-existing", "520-pr-sixteen", "525-dropped-sixteen", "526-dropped-fourteen"];
+/**
+ * Flow #520 names PR #16 by its prUrl. So does #525, closed and updated later: closing stamps `updatedAt`. PR #14 is named
+ * by the closed #526 only. The others name no PR.
+ */
+const flowPr: Record<string, string> = { "520-pr-sixteen": pr(16), "525-dropped-sixteen": pr(16), "526-dropped-fourteen": pr(14) };
+const closedDirs = new Set(["525-dropped-sixteen", "526-dropped-fourteen"]);
 const flagWrites: Array<{ sessionId: string; flow?: string; subject?: number }> = [];
 const calls: string[] = [];
 const sentPrompts: Array<{ id: number; sessionId: string; prompt: { type: string; text: string }[]; _meta?: { keryx?: { managedReview?: unknown } } }> = [];
@@ -48,7 +52,8 @@ mockIPC(async (cmd, args) => {
     case "window_initial_cwd": return cwd;
     case "settings_get": return { recentProjects: [] };
     case "projects_state": return [];
-    case "flows_list": return flowDirs.map(dir => ({ id: dir.slice(0, 3), idValid: true, dir, title: "Flow " + dir, status: "initializing", prUrl: flowPr[dir] ?? null }));
+    case "flows_list": return flowDirs.map(dir => ({ id: dir.slice(0, 3), idValid: true, dir, title: "Flow " + dir, prUrl: flowPr[dir] ?? null,
+      ...(closedDirs.has(dir) ? { status: "closed", updatedAt: "2026-12-02T00:00:00Z" } : { status: "initializing", updatedAt: "2026-12-01T00:00:00Z" }) }));
     case "acp_start": return { keryxPath: "/fixture/keryx" };
     case "version_check": return { ok: true };
     case "github_accounts": {
@@ -200,13 +205,25 @@ try {
   await waitFor("#12 shows the linked Flow", () => slot(12, "flow") === "Flow #511 · Initializing");
   assert.deepEqual(flowWrites(), [{ sessionId: "pr12-session", flow: "511-fix-twelve" }]);
 
-  // A PR without a bound session: a new session is opened, bound to the PR, with the findings prompt.
+  // A PR without a bound session: a new session is opened, bound to the PR, with the findings prompt. Its only Flow is
+  // closed, so the press takes the Create Flow path and the new session is not linked to that Flow.
   const beforeNew = newSessions();
   await fixFindings(14);
   await waitFor("#14's new session holds the findings prompt", () => shownComposer()?.value === promptFor(reviews[1]!));
   await waitFor("#14's new session is bound", () => flagWrites.some(write => write.subject === 14));
   assert.equal(newSessions(), beforeNew + 1, "One new bound session");
   assert.ok(!calls.includes("session/prompt"), "The findings prompt is not sent");
+  assert.ok(!flagWrites.some(write => write.flow === "526-dropped-fourteen"), "The new session is not linked to the closed Flow");
+
+  // The work row names the closed Flow with its stage until the new package appears, then offers that one.
+  await openBoard("Pull requests");
+  await waitFor("#14 shows its closed Flow", () => slot(14, "flow") === "Flow #526 · Closed");
+  assert.equal(slot(16, "flow"), "Flow #520 · Initializing", "#16 shows its open Flow, not the newer closed #525");
+  flowDirs = [...flowDirs, "527-fix-fourteen"];
+  await React.act(async () => { window.dispatchEvent(new Event("focus")); });
+  await waitFor("#14 offers Flow #527", () => offers(14, "527-fix-fourteen"));
+  await React.act(() => namedButton(`Dismiss ${offerName("527-fix-fourteen")} for #14`).click());
+  await waitFor("#14 shows its closed Flow again", () => slot(14, "flow") === "Flow #526 · Closed");
 
   // A PR whose bound session already works on a Flow (#12, linked to #511 above): that session opens with a prompt
   // for a fix round of that Flow, not sent, and no pending link is registered.
@@ -219,7 +236,7 @@ try {
   assert.ok(!calls.includes("session/prompt"), "The fix-round prompt is not sent");
 
   // A PR whose Flow names it by prUrl and that has no bound session: a new session working on that Flow, bound to
-  // the PR, gets the fix-round prompt.
+  // the PR, gets the fix-round prompt. The PR's newer closed Flow #525 is passed over.
   await fixFindings(16);
   const fixRound16 = promptFor(reviews[2]!, { id: "520", dir: "520-pr-sixteen" });
   await waitFor("#16's new session holds the fix-round prompt for Flow #520", () => shownComposer()?.value === fixRound16);

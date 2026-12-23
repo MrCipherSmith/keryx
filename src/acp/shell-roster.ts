@@ -27,8 +27,8 @@
 //                           uses — with native children only (`nativeOnly`) unless the client runs terminals (`runExternal`); the session's own
 //                           fleet-event closure, hook runtime and live parent model (`spawn`)
 //   operatorCards           every decision only the operator takes (the review cards, `flow_confirm`,
-//                           `flow_complete_exceptions`, `external_apply`, `learn_*`, `schedule_*`), as cards
-//                           the client shows; only for a client that declared `_meta.keryx.operatorCards`
+//                           `flow_complete_exceptions`, `flow_close`, `flow_reopen`, `external_apply`,
+//                           `learn_*`, `schedule_*`), as cards the client shows; only for a client that declared `_meta.keryx.operatorCards`
 //                           (TM-04 §6c)
 //   bus, reviewAgents       M2: omitted, so the factory never builds them
 //   assistant               `--profile assistant` only (flow 541): the registry, the live-session feed and the

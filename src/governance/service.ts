@@ -27,6 +27,9 @@ export {
   type BuildGovernanceReportOptions,
 } from "./report";
 
+// Flow 565: closed-flow counts per kind, shown by the TUI's Flows tab.
+export { closedCountsByKind } from "./report";
+
 // Flow 364: the TUI's Flows tab renders the same effect and summary lines the report prints.
 export { renderEffectLine, renderSummaryLine } from "./flow-narrative";
 

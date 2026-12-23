@@ -281,6 +281,8 @@ function makeSpyService(
     confirmMint: notImplemented("confirmMint", calls),
     recover: notImplemented("recover", calls),
     block: notImplemented("block", calls),
+    close: notImplemented("close", calls),
+    reopen: notImplemented("reopen", calls),
     unblock: notImplemented("unblock", calls),
     check: notImplemented("check", calls),
     renumber: notImplemented("renumber", calls),

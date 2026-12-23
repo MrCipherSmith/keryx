@@ -15,6 +15,11 @@ export interface BoundIssue {
   /** Persisted before dispatch so retries survive title, login and issue URL changes or a client upgrade. */
   preparationPrompt?: string;
   flowSourceUrl?: string;
+  /**
+   * Set when this launch took the discussion over from a closed Flow (flow 565). A record in the session that names no
+   * launch was written by an earlier version for the discussion's first launch, so it is not this one's.
+   */
+  relaunched?: true;
 }
 
 export function issueBindingFile(viewer: IssueViewer, project: IssueProjectRef, issue: IssueDetail["ref"], dataDir?: string): string {
@@ -38,6 +43,11 @@ export function issueContextForSession(dir: string, dataDir?: string): BoundIssu
   if (!id || !/^[0-9a-f]{64}$/.test(id)) return undefined;
   const binding = privateJson<BoundIssue>(path.join(keryxDataDir(dataDir), "issue-sessions", id + ".json"));
   return binding?.launch.sessionId === path.basename(dir) && binding.launch.version === 1 ? binding : undefined;
+}
+
+/** The binding of a session known only by its directory, `<data dir>/sessions/<project>/<session>` (`session/paths.ts`). */
+export function issueBindingOfDir(dir: string): BoundIssue | undefined {
+  return issueContextForSession(dir, path.resolve(dir, "..", "..", ".."));
 }
 
 /**

@@ -80,6 +80,22 @@ export { githubAdapter, githubPostReview, githubPrFiles } from "./tracker/github
 export { acPath, assertAcIntact, readFlow, resolveFlowDir } from "./store";
 // Flow 403: the intake ports append the take card's journal line and locate the flows root.
 export { appendJournal, flowsRoot, listFlowDirs } from "./store";
+// Flow 565: the local-package-storage probe and the close/reopen vocabulary, reached by the CLI
+// and the operator card through this facade (import policy, rule 2).
+export { readPackageStorage } from "./package-storage";
+export {
+  closeContext,
+  closeDetails,
+  closeQuestion,
+  closeRefusal,
+  parseCloseArguments,
+  parseReopenReason,
+  readClosurePr,
+  reopenRefusal,
+  workingTreeHead,
+  type CloseArguments,
+} from "./closure";
+export { closedFlowNextText, isTerminalFlowStatus } from "./machine";
 // The closed-flow "uncommitted state" note, reached through this facade by the CLI.
 export { uncommittedFlowStateNote, uncommittedFlowStateNotes } from "./uncommitted-state";
 // Acceptance layer W0: the verification-kind vocabulary, re-exported so the CLI,
@@ -177,6 +193,7 @@ import {
   resolveAllocationScope,
 } from "./allocation";
 import { flowFoldersInHead } from "./folder-committed";
+import { isFlowFolderIgnored, readPackageStorage } from "./package-storage";
 import { flowNumberOfDir, knownRemoteFlowDirs, remoteFlowNumbers, safeDirName } from "./remote-flows";
 import {
   renderAcceptanceCriteria,
@@ -186,9 +203,28 @@ import {
   renderTasksDoc,
 } from "./templates";
 import type { NextTaskDecision } from "./machine";
+import {
+  closeQuestion,
+  closeRefusal,
+  closedFlowRefusal,
+  confirmedHostQuestion,
+  failingGatesText,
+  parseCloseArguments,
+  parseReopenReason,
+  parseSignedBy,
+  readClosurePr,
+  reopenDetail,
+  reopenQuestion,
+  reopenRefusal,
+  reopenStatus,
+  workingTreeHead,
+} from "./closure";
 import { checkTaskProjectContext } from "./task-project-context";
 import type {
   FlowCheckResult,
+  FlowCloseInput,
+  FlowClosure,
+  FlowReopenInput,
   FlowCompleteResult,
   FlowCompletionCheck,
   PrMergeReading,
@@ -271,6 +307,10 @@ const UNCONFIRMED_PREFIX = "unconfirmed: ";
 const NO_PR_DETAIL = "no PR recorded";
 /** Start of the folder-committed gate's failure detail; `completionFixHint` reads the folder name back through it. */
 const FOLDER_UNCOMMITTED_PREFIX = "flow folder ";
+/** Flow 565: the folder-committed gate's detail for a package that is local by project setting. */
+const FOLDER_LOCAL_DETAIL = "flow packages are local in this project (tasks.config.json flow.package_storage: local)";
+/** Flow 565: what follows the folder name in the detail of an ignored flow folder in `committed` mode. */
+const FOLDER_IGNORED_MARKER = " is ignored by git";
 
 /**
  * Whether `complete` can start from this status (flow 364, review A-001): the
@@ -311,6 +351,13 @@ export function completionFixHint(gate: GateOutcome, flowId: string): string | u
     case "confirmation":
       return `keryx flow confirm ${flowId} (in a terminal)`;
     case "folder-committed": {
+      // Flow 565: an ignored folder cannot be committed, so `git add` is no fix.
+      if (gate.detail.includes(FOLDER_IGNORED_MARKER)) {
+        return (
+          'set { "flow": { "package_storage": "local" } } in .metaproject/tasks.config.json, ' +
+          `or close the flow: keryx flow close ${flowId} --kind <landed|abandoned|superseded> --reason "<why>"`
+        );
+      }
       // The gate's own detail names the folder; a gate that could not be
       // evaluated says something else and has no one-command fix.
       const dir = gate.detail.startsWith(FOLDER_UNCOMMITTED_PREFIX)
@@ -721,6 +768,47 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
     return save(cwd, dir, flow, event, detail);
   }
 
+  /**
+   * The read-only completion check (flow 364, AC4) over an already-loaded flow:
+   * `checkComplete()` calls it without a lock, `close()` under the flow lock
+   * (flow 565), so both report one answer.
+   */
+  async function completionCheck(
+    cwd: string,
+    dir: string,
+    flow: FlowState,
+    mergedCommit: string | undefined,
+    confirmToken: string | undefined,
+  ): Promise<FlowCompletionCheck> {
+    const merged = Boolean(mergedCommit);
+    const allowed = completionAdmitted(flow.status, merged);
+    const transition = allowed
+      ? { allowed, detail: `${flow.status} → completing` }
+      : {
+          allowed,
+          detail:
+            flow.status === "done"
+              ? "already done"
+              : flow.status === "in-progress"
+                ? `in-progress: record the PR first (\`keryx flow implemented ${flow.id} --pr <url>\`), or pass a merged commit`
+                : `"${flow.status}" cannot move to completing; complete runs from "implemented" (or "in-progress" with a merged commit)`,
+        };
+    const evaluation = await evaluateCompletionGates(cwd, dir, flow, mergedCommit ?? undefined, confirmToken);
+    return {
+      id: flow.id,
+      status: flow.status,
+      updatedAt: flow.updatedAt,
+      checkedAt: now(),
+      transition,
+      merge: prMergeState(evaluation.pr, evaluation.gates),
+      gates: evaluation.gates,
+      passed: allowed && evaluation.gates.every((gate) => gate.status !== "fail"),
+      confirmationRequired: flow.gates?.confirmation === true,
+      exceptionContext: { head: evaluation.evaluatedHeadCommit ?? null, acChecksum: flow.acChecksum,
+        prUrl: flow.pr.url, baseBranch: flow.baseBranch ?? null, mergedCommit: mergedCommit ?? null },
+    };
+  }
+
   return {
     async init(input: FlowInitInput): Promise<FlowInitResult> {
       if (!input.title && !input.issue) {
@@ -788,7 +876,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       return withFileLock(scope.lockPath, async () => {
         const source = input.issue && issueSourceUrl(input.issue);
         if (source && !input.separateIssueFlow) {
-          const existing = await findIssueFlows(input.cwd, new Set([source]));
+          // Flow 565: a closed flow takes no more work, so it never stands in for a new one.
+          const existing = (await findIssueFlows(input.cwd, new Set([source]))).filter(({ flow }) => flow.status !== "closed");
           if (existing.length > 1) throw new Error("Several Flows match this issue. Select a package in Issues, or use --new for separate work.");
           if (existing[0]) {
             const { flow, dir, cwd } = existing[0];
@@ -803,6 +892,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
           ...(await reservedIds(scope)),
           ...(await remoteFlowNumbers(input.cwd)),
         ]);
+        const packageLocal = (await readPackageStorage(input.cwd)) === "local";
         const date = now().slice(0, 10);
         const slug = slugify(input.slug ?? title);
         const dir = `${id}-${date}-${slug}`;
@@ -832,7 +922,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
             tasks: true,
             review: true,
             owner: true,
-            folderCommitted: true,
+            // Flow 565: `false` means "created local" (the project keeps packages out of git).
+            folderCommitted: !packageLocal,
             ...(input.requireConfirmation === true || (await readRequireConfirmationDefault(input.cwd))
               ? { confirmation: true }
               : {}),
@@ -886,7 +977,9 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         await writeFileAtomic(path.join(absolute, "acceptance-criteria.md"), renderAcceptanceCriteria());
         await writeFileAtomic(path.join(absolute, "journal.md"), renderJournal(createdAt));
         await writeFlow(input.cwd, dir, flow);
+        // Right after the package becomes valid: a local package is git-ignored, so the ledger is all a sibling worktree sees.
         if (!source) await recordAllocation(scope, allocation);
+        if (packageLocal) await appendJournal(input.cwd, dir, createdAt, "package storage: local");
 
         return {
           flow,
@@ -916,6 +1009,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
             tasksTotal: flow.tasks.length,
             ...(flow.status === "done" && completion?.cleanCompletion !== undefined ? { cleanCompletion: completion.cleanCompletion } : {}),
             ...(flow.status === "done" && completion?.exceptions ? { exceptions: completion.exceptions } : {}),
+            ...(flow.status === "closed" && flow.closure ? { closure: flow.closure } : {}),
           });
         } catch {
           // surfaced by `flow check`
@@ -950,7 +1044,10 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
      * rather than re-derived by a model from prose.
      */
     async next({ cwd, id }): Promise<NextTaskDecision> {
-      return nextTask((await load(cwd, id)).flow.tasks);
+      const { flow } = await load(cwd, id);
+      // Flow 565: a closed flow hands out no work, whatever its tasks say.
+      if (flow.status === "closed") return { kind: "closed", unresolved: [] };
+      return nextTask(flow.tasks);
     },
 
     /**
@@ -1089,6 +1186,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
 
     async taskAdd(input): Promise<FlowState> {
       return mutate(input.cwd, input.id, async ({ dir, flow }) => {
+      refuse(closedFlowRefusal("flow task add", flow));
       await assertAcIntact(input.cwd, dir, flow);
       const nextNumber =
         flow.tasks.reduce((acc, task) => Math.max(acc, Number(task.id.slice(1)) || 0), 0) + 1;
@@ -1130,6 +1228,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         throw new Error('flow task depends requires --reason "<why the dependencies changed>"');
       }
       return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow task depends", flow));
         await assertAcIntact(cwd, dir, flow);
         const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
         if (!task) {
@@ -1175,6 +1274,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
 
     async taskDone({ cwd, id, taskId, disposition, reason, acRefs, evidenceRefs, runLink, projectContext }): Promise<FlowState> {
       return mutate(cwd, id, async ({ dir, flow }) => {
+      refuse(closedFlowRefusal("flow task done", flow));
       await assertAcIntact(cwd, dir, flow);
       const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
       if (!task) {
@@ -1254,6 +1354,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
 
     async taskAttempt({ cwd, id, taskId, outcome, detail }): Promise<FlowState> {
       return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow task attempt", flow));
         await assertAcIntact(cwd, dir, flow);
         const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
         if (!task) {
@@ -1272,6 +1373,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
 
     async acConfirm({ cwd, id, criterion, note, signedBy, signedByEnv, gitIdentity }): Promise<FlowState> {
       return mutate(cwd, id, async ({ dir, flow }) => {
+      refuse(closedFlowRefusal("flow ac confirm", flow));
       await assertAcIntact(cwd, dir, flow);
       const known = await readAcCriteria(cwd, dir);
       const target = criterion.toUpperCase();
@@ -1327,6 +1429,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       const normalizedCriterion = criterion !== undefined ? validateCriterionName(criterion) : undefined;
       const normalizedText = text !== undefined ? validateCriterionText(text) : undefined;
       return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow ac update", flow));
         let detail = reason.trim();
         if (normalizedCriterion !== undefined && normalizedText !== undefined) {
           const known = await readAcCriteria(cwd, dir);
@@ -1390,6 +1493,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       }
       validateSingleLineReason(reason);
       return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow ac reseal", flow));
         if (!flow.acChecksum) {
           throw new Error("flow ac reseal: the criteria are not frozen yet, so there is no checksum to re-seal.");
         }
@@ -1421,6 +1525,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         throw new Error("flow base set requires --base <branch> and a non-empty single-line --reason");
       }
       return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow base set", flow));
         await assertAcIntact(cwd, dir, flow);
         const previous = flow.baseBranch ?? "not set";
         flow.baseBranch = base.trim();
@@ -1477,33 +1582,83 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       // running at the same moment can make this read stale, which is what
       // `updatedAt` on the result is for.
       const { dir, flow } = await load(cwd, id);
-      const merged = Boolean(mergedCommit);
-      const allowed = completionAdmitted(flow.status, merged);
-      const transition = allowed
-        ? { allowed, detail: `${flow.status} → completing` }
-        : {
-            allowed,
-            detail:
-              flow.status === "done"
-                ? "already done"
-                : flow.status === "in-progress"
-                  ? `in-progress: record the PR first (\`keryx flow implemented ${flow.id} --pr <url>\`), or pass a merged commit`
-                  : `"${flow.status}" cannot move to completing; complete runs from "implemented" (or "in-progress" with a merged commit)`,
-          };
-      const evaluation = await evaluateCompletionGates(cwd, dir, flow, mergedCommit ?? undefined, confirmToken);
-      return {
-        id: flow.id,
-        status: flow.status,
-        updatedAt: flow.updatedAt,
-        checkedAt: now(),
-        transition,
-        merge: prMergeState(evaluation.pr, evaluation.gates),
-        gates: evaluation.gates,
-        passed: allowed && evaluation.gates.every((gate) => gate.status !== "fail"),
-        confirmationRequired: flow.gates?.confirmation === true,
-        exceptionContext: { head: evaluation.evaluatedHeadCommit ?? null, acChecksum: flow.acChecksum,
-          prUrl: flow.pr.url, baseBranch: flow.baseBranch ?? null, mergedCommit: mergedCommit ?? null },
-      };
+      return completionCheck(cwd, dir, flow, mergedCommit ?? undefined, confirmToken);
+    },
+
+    async close(input: FlowCloseInput): Promise<FlowState> {
+      // Refusal 1: the arguments, before the flow is read or the operator asked.
+      const args = parseCloseArguments(input);
+      return mutate(input.cwd, input.id, async ({ dir, flow }) => {
+        // Refusal 2: terminal statuses, before any gate runs.
+        refuse(closeRefusal(flow));
+        // Refusal 3: a flow that can complete normally is completed, not closed.
+        const check = await completionCheck(input.cwd, dir, flow, undefined, undefined);
+        refuse(closeRefusal(flow, check));
+        const [head, pr] = await Promise.all([
+          workingTreeHead(input.cwd),
+          args.pr === undefined ? Promise.resolve(undefined) : readClosurePr(deps.tracker, args.pr),
+        ]);
+        // Refusal 4: no operator yes. A throwing callback (no operator to ask) propagates as is.
+        const question = closeQuestion({
+          id: flow.id, kind: args.kind, reason: args.reason, gates: check.gates, transition: check.transition,
+          head, pr: args.pr ?? null, supersededBy: args.supersededBy, signedBy: args.signedBy,
+        });
+        const answer = await input.confirm(question, { check, head, pr, tasks: flow.tasks });
+        if (!answer) {
+          throw new Error(`flow close: the operator did not confirm closing flow ${flow.id}; nothing was written.`);
+        }
+        const hostQuestion = confirmedHostQuestion("flow close", flow, answer);
+        const fromStatus = flow.status;
+        const closure: FlowClosure = {
+          kind: args.kind,
+          reason: args.reason,
+          closedAt: now(),
+          closedBy: resolveSignerIdentity({ stated: args.signedBy, env: input.signedByEnv, gitIdentity: input.gitIdentity }),
+          confirmedVia: answer.confirmedVia,
+          operatorWords: answer.operatorWords,
+          ...(hostQuestion ? { hostQuestion } : {}),
+          fromStatus,
+          ...(fromStatus === "blocked" && flow.previousStatus ? { fromPreviousStatus: flow.previousStatus } : {}),
+          head,
+          ...(pr ? { pr } : {}),
+          ...(args.supersededBy !== undefined ? { supersededBy: args.supersededBy } : {}),
+          gates: check.gates,
+          transition: { allowed: check.transition.allowed, detail: check.transition.detail },
+        };
+        // Set directly, like `unblock`: no machine edge leads to `closed`.
+        flow.status = "closed";
+        flow.closure = closure;
+        // Desktop reads the top-level field, so a closed flow must not carry it.
+        delete flow.previousStatus;
+        const detail =
+          `${closure.kind} via ${closure.confirmedVia}: ${closure.reason} ` +
+          `(from ${fromStatus}; failing gates: ${failingGatesText(closure.gates)}; transition: ${closure.transition.detail})`;
+        return save(input.cwd, dir, flow, "closed", detail);
+      });
+    },
+
+    async reopen(input: FlowReopenInput): Promise<FlowState> {
+      const reason = parseReopenReason(input.reason);
+      const signedBy = parseSignedBy("flow reopen", input.signedBy);
+      return mutate(input.cwd, input.id, async ({ dir, flow }) => {
+        refuse(reopenRefusal(flow));
+        const closure = flow.closure as FlowClosure; // present: `reopenRefusal` refuses a closed flow without one
+        const head = await workingTreeHead(input.cwd);
+        const answer = await input.confirm(reopenQuestion({ id: flow.id, closure, reason, head, signedBy }), closure);
+        if (!answer) {
+          throw new Error(`flow reopen: the operator did not confirm reopening flow ${flow.id}; nothing was written.`);
+        }
+        const hostQuestion = confirmedHostQuestion("flow reopen", flow, answer);
+        const restored = reopenStatus(closure);
+        flow.closureHistory = [...(flow.closureHistory ?? []), { ...closure, ...(hostQuestion ? { reopenHostQuestion: hostQuestion } : {}) }];
+        delete flow.closure;
+        flow.status = restored;
+        if (restored === "blocked" && closure.fromPreviousStatus) {
+          flow.previousStatus = closure.fromPreviousStatus;
+        }
+        const by = resolveSignerIdentity({ stated: signedBy, env: input.signedByEnv, gitIdentity: input.gitIdentity });
+        return save(input.cwd, dir, flow, "reopened", reopenDetail({ restored, reason, by, answer, hostQuestion }));
+      });
     },
 
     async complete({
@@ -1982,10 +2137,14 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       }
       // Flow 384: a folder that is not in HEAD is a warning, never a failure: it
       // is the state every flow is in between `flow init` and its first commit.
-      const inHead = await flowFoldersInHead(cwd, allDirs).catch(() => {
-        // HEAD could not be read: say nothing rather than call every folder untracked.
-        return null;
-      });
+      // Flow 565: in `local` mode no folder is meant to be in HEAD, so none is untracked.
+      const inHead =
+        (await readPackageStorage(cwd)) === "local"
+          ? null
+          : await flowFoldersInHead(cwd, allDirs).catch(() => {
+              // HEAD could not be read: say nothing rather than call every folder untracked.
+              return null;
+            });
       if (inHead !== null) {
         for (const dir of allDirs) {
           if (!inHead.has(dir)) {
@@ -2379,7 +2538,9 @@ function ownerGate(flow: FlowState): GateOutcome {
  * read.
  */
 async function folderCommittedGate(cwd: string, dir: string, flow: FlowState): Promise<GateOutcome> {
-  if (!flow.gates?.folderCommitted) {
+  const folderCommitted = flow.gates?.folderCommitted;
+  // 1. No flag: a package older than the gate.
+  if (folderCommitted === undefined) {
     return {
       name: "folder-committed",
       status: "skipped",
@@ -2388,20 +2549,47 @@ async function folderCommittedGate(cwd: string, dir: string, flow: FlowState): P
         "flows created by this keryx version opt in automatically",
     };
   }
+  // 2. Flag `false` (flow 565): the package was created local; nothing to commit.
+  if (folderCommitted === false) {
+    return { name: "folder-committed", status: "skipped", detail: FOLDER_LOCAL_DETAIL };
+  }
+  // 3. Not a git repository: there is no HEAD to read.
   const committed = await flowFoldersInHead(cwd, [dir]);
   if (committed === null) {
     return { name: "folder-committed", status: "skipped", detail: "not a git repository; nothing to compare the flow folder with" };
   }
-  if (!committed.has(dir)) {
+  // 4. Committed.
+  if (committed.has(dir)) {
+    return { name: "folder-committed", status: "pass", detail: `${dir} is committed in HEAD` };
+  }
+  const ignored = await isFlowFolderIgnored(cwd, dir);
+  const local = (await readPackageStorage(cwd)) === "local";
+  // 5. Local mode now, and git confirms the folder is ignored: a package from before the switch.
+  if (local && ignored) {
+    return {
+      name: "folder-committed",
+      status: "skipped",
+      detail: `${FOLDER_LOCAL_DETAIL} (package created before local mode)`,
+    };
+  }
+  // 6. Ignored in committed mode: `git add` would be refused, so name the real ways out.
+  if (ignored && !local) {
     return {
       name: "folder-committed",
       status: "fail",
       detail:
-        `${FOLDER_UNCOMMITTED_PREFIX}${dir} is not committed. Commit it (git add .metaproject/flows/${dir} && git commit) ` +
-        "in the PR that carries the code, then run flow complete again",
+        `${dir}${FOLDER_IGNORED_MARKER}, so it cannot be committed. Either set flow.package_storage to "local" ` +
+        "in .metaproject/tasks.config.json, or close the flow with keryx flow close",
     };
   }
-  return { name: "folder-committed", status: "pass", detail: `${dir} is committed in HEAD` };
+  // 7. Not ignored and not committed.
+  return {
+    name: "folder-committed",
+    status: "fail",
+    detail:
+      `${FOLDER_UNCOMMITTED_PREFIX}${dir} is not committed. Commit it (git add .metaproject/flows/${dir} && git commit) ` +
+      "in the PR that carries the code, then run flow complete again",
+  };
 }
 
 /**
@@ -2432,6 +2620,11 @@ export function confirmPreconditionError(
     return `flow confirm: flow ${flow.id}'s acceptance criteria are not frozen, so there is nothing fixed to confirm.`;
   }
   return undefined;
+}
+
+/** Throws a refusal that a pure check returned; does nothing when there is none. */
+function refuse(refusal: string | undefined): void {
+  if (refusal !== undefined) throw new Error(refusal);
 }
 
 /** The criteria-changed message, or undefined when the file still matches its checksum. */

@@ -171,6 +171,9 @@ The columns of the pull request board follow the GitHub state of the pull reques
 work is shown on each card, list row and PR panel in a work row:
 
 - **Flow.** **Flow #N · stage** opens the Flow linked to the pull request.
+  When several are linked, an open one is shown before a done one, and a closed
+  one last. A closed Flow is never picked for work: a new session of the pull
+  request is not linked to it, and a review does not preselect it.
   Without one, the slot reads **Create Flow**: it opens the PR's session with
   an unsent prompt to create a Flow for this pull request. When a new Flow
   package appears within 15 minutes, the work row asks **Link Flow #N** or
@@ -367,9 +370,9 @@ session with an unsent prompt that names the reviewed round and commits, the
 number of open blocker, major and minor findings, and the command that reads
 them. Info findings are left out. Read and edit the prompt, then send it.
 
-- Without a linked Flow, the prompt asks the agent to create a fix Flow, and
+- Without a linked Flow, or when every linked Flow is closed, the prompt asks the agent to create a fix Flow, and
   the work row then offers **Link Flow #N**, as with **Create Flow**.
-- With a linked Flow, the prompt asks for a fix round in that Flow, and no
+- With a linked Flow that is not closed, the prompt asks for a fix round in that Flow, and no
   new Flow is linked.
 
 ### Watch PRs while Desktop is closed
@@ -995,7 +998,7 @@ follows macOS appearance and applies the palette saved for the current mode.
   when nothing waits. The **Needs you** filter in the toolbar narrows the board
   to the blocked flows or to the flows waiting for your next step;
 - one lane per status (Initializing, Ready, In progress, Implemented,
-  Completing, Done; Done is collapsed); a blocked flow stays in its lane with a
+  Completing, Done, Closed; Done and Closed are collapsed); a blocked flow stays in its lane with a
   red badge. Click the badge to see why the flow is blocked (or that the reason could not be read) and to unblock it;
 - cards show tasks done/total, confirmed criteria, owner and PR;
 - ⌘F searches by title or id; there is a board and a list view;
@@ -1010,6 +1013,14 @@ stays off until the criteria are frozen). Adding a task, recording an attempt an
 are in the Tasks tab. Commands with their own gates (`complete`, `confirm`,
 `recover`, `implemented`, `ac update`, `ac reseal`) are offered as "copy
 command" for a terminal.
+
+A `closed` flow sits in the Closed lane with its closure kind and is not counted
+as done. It is read-only: actions are disabled, there is no **Work on this flow**
+button, and the only copy command is `keryx flow reopen`.
+
+A flow whose `flow.json` cannot be read, or names no status, takes no state or
+task action either, because it may be closed. The panel says so; repair the file
+first.
 
 **Work on this flow** opens a new session linked to the flow and fills its
 composer with a prompt to continue it; nothing is sent until you press

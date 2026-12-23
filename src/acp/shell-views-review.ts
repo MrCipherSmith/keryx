@@ -10,6 +10,7 @@ import { armsText, decisionsFollowup, parseDecisionsCommand } from "../tui/decis
 import { reportText } from "../decisions/service";
 import { loadCiTriageList } from "../tui/ci-triage-source";
 import { loadConformSetup } from "../tui/conform-source";
+import { isTerminalFlowStatus } from "../flow/service";
 import { loadInspectorCatchUp, catchUpItems, loadInspectorFlows, loadInspectorSlates, loadInspectorWorkspace } from "../tui/inspector-sources";
 import { loadOpenReport } from "../product/service";
 import { formatProductHeaderLines, formatProductRowLines } from "../tui/product-open-surface";
@@ -197,7 +198,7 @@ async function acView(host: ShellCommandHost): Promise<ShellView> {
     return { title: "Acceptance criteria", rows: [], body: `ac: ${errorText(error)}` };
   }
   const rows = flows
-    .filter((flow) => flow.status !== "done" || flow.acMarkers !== undefined)
+    .filter((flow) => !isTerminalFlowStatus(flow.status) || flow.acMarkers !== undefined)
     .map((flow) => {
       const frozen = flow.acFrozen !== false;
       const markers = flow.acMarkers;

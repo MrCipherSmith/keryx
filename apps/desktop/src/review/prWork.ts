@@ -1,7 +1,7 @@
 import type { DeskReviewOptions } from "../../../../src/review/desk-run-options";
 import type { ManagedReviewTarget } from "../../../../src/review/review-state-id";
 import { boundSessionIndex, boundSessions, sessionFlags, subjectKey, type SessionInfo, type SessionSubject } from "../acp/types";
-import { byUpdatedDesc, STATUS_LABEL } from "../flows/model";
+import { byUpdatedDesc, STATUS_LABEL, takesWork } from "../flows/model";
 import type { FlowCard } from "../platform/commands";
 import type { ReviewSessionMode } from "../session/useAcpSession";
 import { REVIEW_SESSION_BUSY } from "./reviewTurn";
@@ -44,7 +44,8 @@ export type PrFlowLookup = (card: Pick<ReviewCard, "url">, bound: readonly Sessi
 
 /**
  * The one rule for "which Flows belong to this PR", indexed once per Flow list: a Flow whose `prUrl` is the
- * PR (no trailing slash, no case), or the Flow of a session bound to it. Newest first.
+ * PR (no trailing slash, no case), or the Flow of a session bound to it. Open Flows first, then done, then closed
+ * ones, each newest first: closing stamps `updatedAt`, so by date alone a closed Flow would hide the open one.
  */
 export function prFlowIndex(flows: readonly FlowCard[]): PrFlowLookup {
   const byUrl = new Map<string, FlowCard[]>();
@@ -64,13 +65,24 @@ export function prFlowIndex(flows: readonly FlowCard[]): PrFlowLookup {
       const flow = dir === undefined ? undefined : byDir.get(dir);
       if (flow) found.add(flow);
     }
-    return [...found].sort(byUpdatedDesc);
+    return [...found].sort((a, b) => settledRank(a) - settledRank(b) || byUpdatedDesc(a, b));
   };
 }
 
-/** The Flows of a PR: a Flow whose `prUrl` is the PR, or the Flow of a session bound to it. Newest first. */
+/** 0 for a Flow still open, 1 for a done or unreadable one, 2 for a closed one. */
+function settledRank(flow: FlowCard): number {
+  if (!takesWork(flow)) return 2;
+  return flow.status === "done" || flow.error ? 1 : 0;
+}
+
+/** The Flows of a PR: a Flow whose `prUrl` is the PR, or the Flow of a session bound to it, in `prFlowIndex` order. */
 export function prFlows(card: Pick<ReviewCard, "url">, flows: readonly FlowCard[], bound: readonly SessionInfo[]): FlowCard[] {
   return prFlowIndex(flows)(card, bound);
+}
+
+/** The one rule for "which Flow to work on for this PR": the first of `prFlows` that is not closed, or none. */
+export function prWorkFlow(card: Pick<ReviewCard, "url">, flows: readonly FlowCard[], bound: readonly SessionInfo[]): FlowCard | undefined {
+  return prFlows(card, flows, bound).find(takesWork);
 }
 
 /** What the PR work rows look up, built once per sessions and Flows change instead of once per card. */

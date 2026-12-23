@@ -766,11 +766,13 @@ function parsedSacReview(command: string): boolean {
  * states this. The floor is friction for a cooperating agent. It is not a
  * barrier against one working around it.
  */
-const FLOW_CONFIRM_MARKER = /\bflow\s+confirm\b/i;
+const FLOW_CONFIRM_MARKER = /\bflow\s+(?:confirm|close|reopen)\b/i;
 
 /**
- * True when `command` mentions `keryx flow confirm`. Pure. Word-bounded, so
- * `workflow confirmation` or `overflow confirmed` does not match. Accepted
+ * True when `command` mentions `keryx flow confirm`, or (flow 565, AC4)
+ * `keryx flow close` / `keryx flow reopen`, which only the operator confirms.
+ * Pure. Word-bounded, so `workflow confirmation`, `overflow confirmed` or
+ * `workflow closed` does not match. Accepted
  * false positive: a command that merely quotes the words, such as
  * `grep "flow confirm" docs`, still asks.
  */

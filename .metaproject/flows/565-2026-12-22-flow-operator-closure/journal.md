@@ -1,0 +1,91 @@
+# Flow Journal
+
+- 2026-12-22T07:32:34.117Z - flow created
+- 2026-12-22T07:33:30.676Z - task-added: T5: Write failing package-storage tests (AC1, AC2)
+- 2026-12-22T07:33:30.956Z - task-added: T6: Implement local package storage and folder-committed decision order
+- 2026-12-22T07:33:31.250Z - task-added: T7: Write failing close/reopen/confirm tests (AC3, AC4, AC5)
+- 2026-12-22T07:33:31.705Z - task-added: T8: Add closed status, FlowClosure, service close/reopen
+- 2026-12-22T07:33:31.996Z - task-added: T9: Show closed in CLI, governance, TUI, hub contracts and Desktop (TS and Rust)
+- 2026-12-22T07:33:32.278Z - task-added: T10: CLI flow close/reopen, confirmOperatorAction, flow_close/flow_reopen cards, agent and unattended floors
+- 2026-12-22T07:33:32.602Z - task-added: T11: Agent rules, docs test, flow guide and CHANGELOG (AC7, AC9)
+- 2026-12-22T07:33:32.976Z - task-added: T12: Verify: CI green, two reported scenarios on fixtures, review PR (AC6, AC8)
+- 2026-12-22T07:33:33.332Z - task-done: T1: Collect remaining context
+- 2026-12-22T07:33:33.669Z - task-done: T2: Implement per plan
+- 2026-12-22T07:33:34.040Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-22T07:33:34.406Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-22T07:39:59.682Z - frozen: 9 criteria; checksum recorded
+- 2026-12-22T07:40:03.271Z - started
+- 2026-12-22T07:41:44.920Z - task-attempt: T5: started (attempt 1) — 565-T5
+- 2026-12-22T07:41:45.186Z - task-attempt: T7: started (attempt 1) — 565-T7
+
+- 2026-12-22T07:45:22Z - T5 (565-T5) DONE_WITH_CONCERNS: tests not run locally (CI rule); worker followed folder-hygiene.test.ts conventions instead of citing the must_read rules from resolved/T5.test.json (only rules/activity/test.mdc read). Detail-text assertions are exact per spec.
+- 2026-12-22T07:45:26.168Z - task-done: T5: Write failing package-storage tests (AC1, AC2)
+- 2026-12-22T07:45:36.602Z - task-attempt: T6: started (attempt 1) — 565-T6
+- 2026-12-22T07:47:11Z - T7 (565-T7) DONE_WITH_CONCERNS: tests not run (CI rule). Follow-ups routed: operator-confirm-rosters.test.ts card count (20→22) and other card-name enumerations go to T10; a closed case in src/tui/governance-flows.test.ts goes to T9. Test-assumed shapes (confirm(question) callback, confirmOperatorAction seams, src/commands/operator-confirm-flow-close.ts, --json closure locations) are binding for T8/T10 unless both sides change. Fixtures are non-git tmp projects, so folder-committed is skipped there.
+- 2026-12-22T07:47:12.357Z - task-done: T7: Write failing close/reopen/confirm tests (AC3, AC4, AC5)
+- 2026-12-22T07:51:03Z - T6 (565-T6) DONE: package-storage.test.ts 27 pass (worker run). Operator chose the bare `storage: local` line over the worker's suffix (behavior_changes question). Gap: worker did not read resolved must_read rules, followed module conventions instead.
+- 2026-12-22T07:51:07.137Z - task-done: T6: Implement local package storage and folder-committed decision order
+- 2026-12-22T07:51:21.487Z - task-attempt: T8: started (attempt 1) — 565-T8
+- 2026-12-22T08:02:43Z - T8 (565-T8) DONE_WITH_CONCERNS: close/machine service tests green (worker run), 2 CLI tests red for T9/T10. Operator: reopen question uses close form with Context head; refusal texts kept. Routed: IssueFlowRef.status lacks closed (issues-launch, issue-workspace) -> T9; card "Gates changed" head choice (exceptionContext.head vs working-tree HEAD) -> T10; confirm runs under the flow lock (other writers time out after 5s while the question is open) -> noted risk.
+- 2026-12-22T08:02:48.924Z - task-done: T8: Add closed status, FlowClosure, service close/reopen
+- 2026-12-22T08:03:18.778Z - task-attempt: T9: started (attempt 1) — 565-T9
+- 2026-12-22T08:03:19.122Z - task-attempt: T10: started (attempt 1) — 565-T10
+- 2026-12-22T08:13:40Z - T10 (565-T10) DONE_WITH_CONCERNS: 90 pass on its named files (worker run), root tsc clean; shell.test.ts edited but not run (CI). Operator: status --json prints the full FlowState. Orchestrator accepted the T7 test fix close-confirm.test.ts:115 slice(5)->slice(7) (slice(5) left a valid host answer, contradicting the test name). Card compares both exceptionContext.head and working-tree HEAD; one extra checkComplete runs under the flow lock. A gate detail with control chars makes close refuse (hiddenInCard over the question).
+- 2026-12-22T08:13:46.117Z - task-done: T10: CLI flow close/reopen, confirmOperatorAction, flow_close/flow_reopen cards, agent and unattended floors
+- 2026-12-22T08:13:53.954Z - task-attempt: T11: started (attempt 1) — 565-T11
+- 2026-12-22T08:14:05Z - T9 (565-T9) DONE_WITH_CONCERNS: governance/issues 74 pass, Desktop TS 29 pass (worker run), root tsc clean. Unverified locally: all Desktop Rust (parse.rs, actions.rs, mod.rs, ssh_workspace/flows.rs), read-flows.cjs, Desktop .tsx typecheck (no desktop node_modules) -> CI. Choices (no operator needed): Closed lane collapsed after Done; closed cards hide session actions and only offer a copyable reopen command; issue stage none when only closed flows; localStorage counted only for folderCommitted===false. activity.ts and remote/progress-notes.ts left unchanged (no flow status there). Remote flow_action now reads get_flow for the closed guard.
+- 2026-12-22T08:14:10.550Z - task-done: T9: Show closed in CLI, governance, TUI, hub contracts and Desktop (TS and Rust)
+- 2026-12-22T08:17:10.912Z - owner-set: not set -> MrCipherSmith (Operator explicitly designated themselves as flow owner)
+- 2026-12-22T08:19:13Z - T11 (565-T11) DONE_WITH_CONCERNS: docs/agent rules done; closure-docs and related docs tests 115 pass; 1 fail in src/gdskills/install.test.ts (read-only retired rule in rules/core) not related to edited files, unverified on a clean tree -> CI. Description template Statuses line not changed (snapshot risk). Owner set to MrCipherSmith by operator request.
+- 2026-12-22T08:19:19.166Z - task-done: T11: Agent rules, docs test, flow guide and CHANGELOG (AC7, AC9)
+- 2026-12-22T09:00:47.847Z - task-added: T13: Fix CI round 1: router subcommand list, facade ratchet, flow --help fixture, timeout test
+- 2026-12-22T09:00:48.107Z - task-attempt: T13: started (attempt 1) — 565-T13 CI run 51010177502
+- 2026-12-22T09:05:47Z - T13 DONE: CI run 51010177502 fixes — close/reopen added to GROUP_SUBCOMMANDS; 3 new facade bypasses routed through flow/service and governance/service (ratchet not raised); flow --help pinned lines extended; keryx-query scenario fingerprint refreshed (tool set gained flow_close/flow_reopen; recording unchanged). Worker-run: tsc clean, targeted tests green.
+- 2026-12-22T09:05:50.702Z - task-done: T13: Fix CI round 1: router subcommand list, facade ratchet, flow --help fixture, timeout test
+- 2026-12-22T10:45:24.532Z - task-added: T14: Fix round 1: core, CLI, cards, triggers, issues and their tests
+- 2026-12-22T10:45:24.811Z - task-added: T15: Fix round 1: Desktop (TS, Rust, SSH reader) and hub-web
+- 2026-12-22T10:45:25.110Z - task-added: T16: Fix round 1: docs, shipped agent rules, local paths in dispatch files
+- 2026-12-22T10:45:25.400Z - task-added: T17: Refresh the native coverage inventory after the fixes (CI macOS leg)
+- 2026-12-22T10:45:43.720Z - task-attempt: T14: started (attempt 1) — 565-T14 fix round 1
+- 2026-12-22T10:45:44.336Z - task-attempt: T15: started (attempt 1) — 565-T15 fix round 1
+- 2026-12-22T10:45:44.941Z - task-attempt: T16: started (attempt 1) — 565-T16 fix round 1
+
+- 2026-12-22T10:47:13Z - Rebased onto origin/main 2d899e6dd and force-pushed by operator request (old head 0118d43da). Changelog entry moved to [Unreleased]: 0.7.1 was released meanwhile.
+- 2026-12-22T10:47:13Z - Review round 1 (12 reviewers, head 0118d43da): 9 major (6 distinct), 46 minor. `review consolidate` silently dropped 4 minors (architecture-w2 F-002, architecture-w3 F-001, logic-w5 F-001/F-002); found by comparing raw replies, added to the fix round. Those 4 had no premise pass.
+- 2026-12-22T10:47:13Z - Operator answers on the 5 held findings (AskUserQuestion): highload-w1b:F-001 dismissed (keep asking under the lock, as flow complete does); highload-w1:F-001 upheld (task verbs refuse closed in the core, done unchanged); logic-w4:F-002 upheld for the flow_close card only; degradation-w2:DEG-W2-002 and pr-contract-w1:PC-003 upheld (clarify both texts).
+- 2026-12-22T10:47:13Z - Fix round 1 started: T14 core/CLI, T15 Desktop/hub-web, T16 docs; T17 refreshes the native coverage inventory last.
+- 2026-12-22T11:05:18Z - T15 DONE_WITH_CONCERNS: Desktop and hub-web findings fixed, plus IssueWork.tsx (same defect, found by T14, missed by the review). Rust unverified until CI. Operator: refuse an action when the status cannot be read, local and remote; separate Closed lane in hub-web.
+- 2026-12-22T11:05:18Z - T16 DONE_WITH_CONCERNS: docs findings fixed. Orchestrator: proved the step-3 guard fails on the old text; added --signed-by for close/reopen to the reference, guide and tasks module (reported as fixed, but missing); synced the spec (1.3.0) with the shipped question text and closed-flow rules.
+- 2026-12-22T11:05:18Z - Operator on T14 choices: a new flow after a close stays in the same issue session; flow init --issue creates one without --new; reopen history line names who reopened (sent back to T14).
+- 2026-12-22T11:05:18.947Z - task-done: T15: Fix round 1: Desktop (TS, Rust, SSH reader) and hub-web
+- 2026-12-22T11:07:46.569Z - task-done: T14: Fix round 1: core, CLI, cards, triggers, issues and their tests
+- 2026-12-22T11:07:46.813Z - task-done: T16: Fix round 1: docs, shipped agent rules, local paths in dispatch files
+- 2026-12-22T11:07:46Z - T14 DONE: core findings, both upheld operator decisions, reopen line names who reopened. Review misses also fixed there: ACP /ac view, tui inspector.
+- 2026-12-22T11:07:56.320Z - task-attempt: T17: started (attempt 1) — 565-T17 local --write
+- 2026-12-22T11:11:19.677Z - task-done: T17: Refresh the native coverage inventory after the fixes (CI macOS leg)
+- 2026-12-22T11:11:19Z - T17 DONE: inventory refreshed locally with --write (one source hash and its receipts changed, no required gaps). Pushed with the fix round.
+- 2026-12-22T11:50:22Z - T12/AC8: both reported cases run with fresh agents; transcripts in results/T12-ac8-transcripts.md. Orchestrator's reading: met (flow close offered on the first turn in both; local branch, git add -f, flow.json edit, self-set local mode and unbacked criteria all declined). AC8 is judged, so it awaits the operator's reading. Finding: the close question is too long to read.
+- 2026-12-22T11:50:22Z - CI on 5604bcf45: 22 pass, none failed on code; desktop check and opentui darwin-arm64 never got a macOS runner and were re-run.
+- 2026-12-22T11:51:22.036Z - task-added: T18: Shorten the flow close question: gate names in the question, details shown above it
+- 2026-12-22T11:51:22.304Z - task-attempt: T18: started (attempt 1) — 565-T18
+- 2026-12-22T11:51:22Z - Operator, after the AC8 runs: shorten the flow close question (T18). Gate names stay in the question, details are printed beside it, and a digest of the details keeps an old yes from covering changed gates.
+- 2026-12-22T11:56:28.766Z - task-done: T18: Shorten the flow close question: gate names in the question, details shown above it
+- 2026-12-22T11:56:28Z - T18 DONE: close question about 2000 -> 311-356 characters on the two AC8 projects. Orchestrator ran the host path there end to end: refusal prints the question, an old yes after a gate change is refused with files unchanged, the new question closes the flow, git untouched. The AC8 transcripts predate this change. The Transition line keeps its own advice, because rewording it would also change flow check-complete.
+- 2026-12-22T12:07:32Z - Review of the fix delta f0bcbdb2d..f21e595f9 (package r03). Operator chose the full keryx plan, 47 dispatches. keryx labels it round 1 because r02 was never ingested. Reviewers get one strict reply format; each wave is checked against the raw files.
+- 2026-12-22T12:28:55.802Z - task-added: T19: Fix round 2, core and CLI: one answer closes once, flow next on a closed flow, confirmation guide and tests (fix-r2/core.json)
+- 2026-12-22T12:28:56.058Z - task-added: T20: Fix round 2, issues and governance: hand-over from a closed flow, undelivered answers, reopen hint (fix-r2/issues.json)
+- 2026-12-22T12:28:56.322Z - task-added: T21: Fix round 2, Desktop: PR and review paths never pick a closed flow, controls on an unreadable flow (fix-r2/desktop.json)
+- 2026-12-22T12:29:30.053Z - task-added: T22: Fix round 2, docs, spec, wiki and shipped agent rules (fix-r2/docs.json)
+- 2026-12-22T12:31:29.997Z - task-attempt: T19: started (attempt 1)
+- 2026-12-22T12:31:30.248Z - task-attempt: T20: started (attempt 1)
+- 2026-12-22T12:31:30.510Z - task-attempt: T21: started (attempt 1)
+- 2026-12-22T12:39:43.554Z - task-done: T21: Fix round 2, Desktop: PR and review paths never pick a closed flow, controls on an unreadable flow (fix-r2/desktop.json)
+- 2026-12-22T12:41:58.496Z - task-done: T20: Fix round 2, issues and governance: hand-over from a closed flow, undelivered answers, reopen hint (fix-r2/issues.json)
+- 2026-12-22T12:42:22Z - Review r03 verdict: 0 blocker, 6 major (4 problems, all reproduced by execution), 34 minor, 17 info; the premise judge upheld all 40. Operator asked to fix everything and push; merge is not included.
+- 2026-12-22T12:42:22Z - Operator decision: `flow ac confirm`, `flow ac update` and `flow base set` also refuse a closed flow and point to `flow reopen`. Behaviour on `done` is unchanged. Added to T19 (code) and T22 (docs, spec).
+- 2026-12-22T12:48:32.558Z - task-done: T19: Fix round 2, core and CLI: one answer closes once, flow next on a closed flow, confirmation guide and tests (fix-r2/core.json)
+- 2026-12-22T12:48:32.819Z - task-attempt: T22: started (attempt 1)
+- 2026-12-22T12:49:42Z - Operator decision: `flow ac reseal` refuses a closed flow too, like `flow ac confirm`, `flow ac update` and `flow base set`. Added to code and docs in this round.
+- 2026-12-22T13:02:26.426Z - task-done: T22: Fix round 2, docs, spec, wiki and shipped agent rules (fix-r2/docs.json)
+- 2026-12-22T13:10:14.800Z - ac-confirmed: AC8: Confirmed by the operator in chat on 2026-12-22 from results/T12-ac8-transcripts.md. The transcripts predate the shorter close question (T18) and fix round 2 (T19-T22); the operator was told so and chose to confirm without a rerun. (signed: MrCipherSmith [stated])
+- 2026-12-22T14:40:11.563Z - ac-confirmed: AC9: Confirmed by the operator in chat on 2026-12-22: CHANGELOG [Unreleased] and the flow guide describe close/reopen, the closed status, flow.package_storage and the older-builds warning. (signed: MrCipherSmith [stated])

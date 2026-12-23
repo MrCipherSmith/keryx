@@ -10,11 +10,28 @@ const TRANSITIONS: Record<FlowStatus, FlowStatus[]> = {
   completing: ["done", "in-progress", "blocked"],
   blocked: [], // unblock restores previousStatus explicitly
   done: [],
+  // Flow 565: terminal. No list here names `closed` either, so `transition()`
+  // can neither enter nor leave it: only `close()` and `reopen()` do, directly.
+  closed: [],
 };
+
+/**
+ * A flow that is over: `done` through its gates, or `closed` by the operator (flow 565).
+ * The one answer to "is this flow still open?". Takes a string because the read
+ * models that ask (governance, Hub, triggers) carry the status as plain text.
+ */
+export function isTerminalFlowStatus(status: string): boolean {
+  return status === "done" || status === "closed";
+}
+
+/** `blocked` is reachable from every status except the terminal ones and itself. */
+function canBlockFrom(from: FlowStatus): boolean {
+  return from !== "blocked" && !isTerminalFlowStatus(from);
+}
 
 export function canTransition(from: FlowStatus, to: FlowStatus): boolean {
   if (to === "blocked") {
-    return from !== "done" && from !== "blocked";
+    return canBlockFrom(from);
   }
   return TRANSITIONS[from]?.includes(to) ?? false;
 }
@@ -24,7 +41,7 @@ export function assertTransition(from: FlowStatus, to: FlowStatus): void {
     throw new Error(
       `Invalid flow transition: ${from} -> ${to}. Allowed from ${from}: ${[
         ...(TRANSITIONS[from] ?? []),
-        ...(from !== "done" && from !== "blocked" ? ["blocked"] : []),
+        ...(canBlockFrom(from) ? ["blocked"] : []),
       ].join(", ") || "(none)"}`,
     );
   }
@@ -268,7 +285,7 @@ export function taskResumeState(task: FlowTask): TaskResumeState {
 }
 
 /**
- * What `keryx flow next` answers. Exactly one of the three shapes.
+ * What `keryx flow next` answers. Exactly one of the four shapes.
  *
  * `ready` carries the resume state as well as the task, because the two
  * together are the answer to "what do I do next" and the task alone is not:
@@ -279,12 +296,23 @@ export function taskResumeState(task: FlowTask): TaskResumeState {
  * `unresolved` lists EVERY not-done task carrying an open attempt, not just the
  * ready one. A flow can have several tasks dispatched in parallel; reporting
  * only the first would hide the rest behind it until it closed.
+ *
+ * `closed` (flow 565) is the flow's answer, not the tasks': an operator closed
+ * it, so it hands out no work whatever its tasks say. `none` would read as
+ * "every task is done". Its `unresolved` is empty: no attempt can be ended
+ * until the flow is reopened. `nextTask` never returns it; the service does.
  */
 export type NextTaskDecision = (
   | { kind: "ready"; task: FlowTask; resume: TaskResumeState }
   | { kind: "blocked"; blocked: Array<{ task: FlowTask; waitingOn: string[] }> }
   | { kind: "none" }
+  | { kind: "closed" }
 ) & { unresolved: Array<{ task: FlowTask; resume: TaskResumeState }> };
+
+/** What every reader of a `closed` decision says. `flowId` is the flow as the caller named it. */
+export function closedFlowNextText(flowId: string): string {
+  return `flow ${flowId} is closed; it hands out no task. Reopen it with: keryx flow reopen ${flowId} --reason "<why>"`;
+}
 
 /** A task is satisfied for ordering purposes once it is `done`, however it ended. */
 function isSatisfied(task: FlowTask | undefined): boolean {

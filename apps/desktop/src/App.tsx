@@ -56,12 +56,12 @@ import { useIssueWork } from "./issues/IssueWork";
 import { FlowsBoard, type FlowFilters } from "./flows/FlowsBoard";
 import type { LinkedSession } from "./flows/FlowDetail";
 import { boundSessions, sessionFlags, type SessionSubject } from "./acp/types";
-import { flowPrompt, prFlows, prSubject, reviewLaunchTarget, sendReviewTurn, subjectOpener, withPendingSubjects, type PrFlowOffer, type ReviewTurnTarget, type SubjectSessionTarget } from "./review/prWork";
+import { flowPrompt, prSubject, prWorkFlow, reviewLaunchTarget, sendReviewTurn, subjectOpener, withPendingSubjects, type PrFlowOffer, type ReviewTurnTarget, type SubjectSessionTarget } from "./review/prWork";
 import { usePendingFlowLinks } from "./review/usePendingFlowLinks";
 import type { ReviewCard } from "./review/types";
 import { SessionSubjectLinks } from "./session/SessionSubjectLinks";
 import type { FlowCard } from "./platform/commands";
-import { laneOf, workPrompt } from "./flows/model";
+import { isTerminal, workPrompt } from "./flows/model";
 import { useFlows } from "./flows/useFlows";
 import { AskUserDialog, FatalDialog, shownPermissionCard } from "./session/Approvals";
 import type { ComposerHandle } from "./session/Composer";
@@ -575,11 +575,11 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const openPrSession = useCallback((card: ReviewCard, target: SubjectSessionTarget, subject: SessionSubject, prompt: string, prefillExisting = false) => {
     showView("session");
     const s = acp.current;
-    const flow = prFlows(card, flowCards.current, boundSessions(subjectSessionsRef.current, subject))[0];
+    const flow = prWorkFlow(card, flowCards.current, boundSessions(subjectSessionsRef.current, subject));
     return openSubject({
       sessions: () => subjectSessionsRef.current,
       loadSession: async id => { await s.loadSession(id); },
-      // The PR's Flow (one naming it, or one a bound session works on) is linked to the new session.
+      // The PR's Flow (one naming it, or one a bound session works on; never a closed one) is linked to the new session.
       newSession: () => flow ? s.workOnFlow(flow.dir, "new") : s.newSession(),
       bind: (id, value) => void s.bindSubject(id, value),
       fill: fillComposer,
@@ -590,7 +590,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   /**
    * "Create Flow": the PR's session with a flow prompt. The one package that then appears is offered on the
    * PR's work row ("Link Flow #<id>?"); only Link writes the session's `flow` flag. "Fix findings" on the Reviews
-   * tab takes the same path with its own prompt on a PR without a Flow.
+   * tab takes the same path with its own prompt on a PR without a Flow, or with closed ones only.
    */
   const flowLinks = usePendingFlowLinks(flows.cards, flows.refreshedAt !== null, state.sessions, (id, dir) => acp.current.linkFlow(id, dir));
   const flowLinkActions = flowLinks.actions;
@@ -615,12 +615,13 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const createFlowFromBoard = useCallback((card: ReviewCard, subject: SessionSubject) => void createPrFlow(card, subject), [createPrFlow]);
   /**
    * "Fix findings" on the Reviews tab. On a PR with a Flow (by the work row's rule: its prUrl, or a bound session's flow
-   * flag) the Flow's session gets a fix-round prompt for that Flow and no link is expected; otherwise Create Flow's path.
+   * flag) the Flow's session gets a fix-round prompt for that Flow and no link is expected; otherwise, and when every Flow
+   * of the PR is closed, Create Flow's path.
    */
   const fixFindingsFromReviews = useCallback((card: ReviewCard, repository: { repo: string; repositoryId: string }, prompt: string,
     fixRoundPrompt: (flow: FixFindingsFlow) => string) => {
     const subject = prSubject(card, repository.repo, repository.repositoryId);
-    const flow = prFlows(card, flowCards.current, boundSessions(subjectSessionsRef.current, subject))[0];
+    const flow = prWorkFlow(card, flowCards.current, boundSessions(subjectSessionsRef.current, subject));
     // openPrSession opens the bound session, else a new one working on this same Flow.
     if (flow) void openPrSession(card, "latest", subject, fixRoundPrompt(flow), true);
     else void createPrFlow(card, subject, prompt);
@@ -669,7 +670,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     return () => window.removeEventListener("keydown", onKey);
   }, [go, openFolder, s, state.phase]);
 
-  const flowsActive = useMemo(() => flows.cards.filter((c) => laneOf(c) !== "done").length, [flows.cards]);
+  const flowsActive = useMemo(() => flows.cards.filter((c) => !isTerminal(c)).length, [flows.cards]);
 
   const status = useMemo<Status>(() => {
     if (s.fatal?.kind === "incompatible" || s.fatal?.kind === "noShell") {

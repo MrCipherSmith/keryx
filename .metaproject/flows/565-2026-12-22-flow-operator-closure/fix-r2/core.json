@@ -1,0 +1,276 @@
+{
+  "round": "r03",
+  "head": "f21e595f9",
+  "findings": [
+    {
+      "id": "review-architecture-w1:F-001",
+      "severity": "info",
+      "file": "apps/desktop/src/issues/IssueWork.tsx",
+      "problem": "The rule for which Flows can be prepared (closed ones are no candidates unless named) is now computed in the Desktop hook and again in the core's issueWorkspace. The hook also drops a closed launch Flow before the request, so the core comment 'Desktop names the session's own Flow; when every Flow of the issue is closed, that asks for a new one' no longer describes the prepare path that starts from a session; that core branch is now reached from Desktop only through a named or origin Flow.",
+      "impact": "No wrong behaviour found: the core still validates the request, and the two rules agree today. The mirroring is stated in the hook's comment, so it is a deliberate choice.",
+      "evidence": "IssueWork.tsx run(): live, candidates, launchFlow, flowDir. src/session/issues/issues-launch.ts issueWorkspace: isClosed, live, requested. For prepare-flow, candidates equals live, so launchFlow is undefined for a closed launch Flow and flowDir is sent undefined.",
+      "quote": "    const live = workspace.flows.filter(f => f.status !== \"closed\");",
+      "suggested_fix": "None needed in this PR. When either side next changes, correct the core comment, or let the workspace answer carry the candidate Flows so the hook does not derive them."
+    },
+    {
+      "id": "review-architecture-w1:F-002",
+      "severity": "info",
+      "file": "apps/desktop/src/flows/model.ts",
+      "problem": "The terminal-status rule exists in the core as isTerminalFlowStatus (src/flow/machine.ts, documented as the one answer to 'is this flow still open?') and is restated in Desktop's isTerminal and inline in hub-web's project-overview.tsx. Both apps already import other modules from the root src/.",
+      "impact": "The copies agree. Another terminal status would have to be added in three places. No named layer or boundary rule is violated.",
+      "evidence": "src/flow/machine.ts isTerminalFlowStatus; apps/desktop/src/flows/model.ts isTerminal; apps/hub-web/src/features/project-overview.tsx `flow.status !== \"done\" && flow.status !== \"closed\"`. A search for isTerminalFlowStatus in apps/desktop/src and apps/hub-web/src found no use.",
+      "quote": "  return card.status === \"done\" || card.status === \"closed\";",
+      "suggested_fix": "None needed in this PR. If the rule is shared later, import it from src/flow/machine.ts after checking that the module stays free of Node dependencies."
+    },
+    {
+      "id": "review-architecture-w4:F-001",
+      "severity": "info",
+      "file": "src/flow/closure.ts",
+      "problem": "closeDetails removes the fix instruction from a gate's detail with regular expressions over sentences written in service.ts (the owner, folder-committed and tasks gates) and confirm-token.ts. GateOutcome has no separate field for the fix, so the wording of four gates is an implicit contract between these files.",
+      "impact": "No wrong behaviour today. If a gate is reworded, the pattern stops matching and the operator sees the full detail, which is the documented fallback. close.test.ts checks the patterns against the real service for all four gates, except the tasks text for skips without a reason.",
+      "evidence": "src/flow/closure.ts:149-154 against src/flow/service.ts:2468, 2479, 2485, 2519, 2574, 2583 and src/flow/confirm-token.ts:245. The specification (line 136) describes the removal as intended.",
+      "quote": "const FIX_TEXT: Partial<Record<GateOutcome[\"name\"], RegExp>> = {",
+      "suggested_fix": "None needed now. If more gates need this, let the gate return the cause and the fix as separate fields and join them where the full detail is printed."
+    },
+    {
+      "id": "review-architecture-w4:F-002",
+      "severity": "info",
+      "file": "src/flow/service.ts",
+      "problem": "The closed-flow rule is applied verb by verb, to the four task verbs only. `flow ac confirm`, `flow ac update` and `flow base set` have no status check, so they still write to a closed flow: a confirmation adds a signature, an update replaces the criteria checksum and clears the confirmations.",
+      "impact": "The closure keeps its own gate snapshot, so the record of the close is not altered, and these verbs have no status check for a done flow either. The specification lists only the task verbs, so this matches the design; it is a question about its boundary, not a defect.",
+      "evidence": "Read src/flow/service.ts:1372-1398 (acConfirm), 1415-1464 (acUpdate) and 1518-1528 (baseSet): no status check. Task verbs are guarded at 1187, 1229, 1275 and 1355. specification.md:166 names only the task verbs.",
+      "quote": "refuse(closedTaskRefusal(\"add\", flow));",
+      "suggested_fix": "If a closed flow should be frozen for these verbs too, add the same refusal to them and list them in the specification. Otherwise state there that they stay allowed."
+    },
+    {
+      "id": "review-degradation-w1:F-001",
+      "severity": "info",
+      "file": "apps/desktop/src/issues/IssueWork.tsx",
+      "problem": "\"Open Flow\" pressed from a session whose own Flow is closed no longer opens that Flow when the issue has an open one. launchFlow becomes undefined because the closed Flow is not a candidate, so with one open Flow that other Flow opens, and with several the chooser omits the closed one. On the base the session's own Flow opened.",
+      "impact": "The user lands on a different Flow than the session's, with no message. Opening is read-only and the closed Flow stays reachable on the Flows board, so nothing is lost. The code comment states the rule (a closed Flow is opened only when named or when there is no other), so this is an observation about the session-origin case, not a defect.",
+      "evidence": "base-diff, read not run. Base: flowDir = selectedFlow ?? (originSession ? workspace.launch?.flow?.flowDir : undefined), then showFlow(flow.flowDir). Head: IssueWork.tsx:74-87 filters closed Flows out of candidates and drops launchDir when it is not a candidate. Reachable: IssueOriginDetail.tsx:76-77 offers Open Flow for a session origin when the issue stage is not none, and issues-launch.ts:164-174 gives a non-none stage from another open Flow. Refute: the comment at IssueWork.tsx:72-73 gives a reason that covers it, hence info. IssueWork.dom.test.tsx covers a session origin only for prepare-flow.",
+      "quote": "const candidates = intent.action === \"open-flow\" && live.length === 0 ? workspace.flows : live;",
+      "suggested_fix": "No change required. If the session's own Flow should count as named, use launchDir directly for open-flow with a session origin, and add that case to IssueWork.dom.test.tsx."
+    },
+    {
+      "id": "review-degradation-w3:DEG-R3-W3-001",
+      "severity": "minor",
+      "file": "src/commands/flow-completion-confirm.ts",
+      "problem": "The new ask guide is added to every `noOperator` refusal, including runs that are unattended or autonomous (`KERYX_UNATTENDED=1`, an autonomous answers file, or run profile `unattended`). There it says to ask the operator and \"run the same command again with their answer added: --answered-by ...\". `flowHostAnswer` refuses exactly that retry in the same environments. The guide's only qualifier is \"Outside keryx shell\", which does not exclude an unattended run in another host. On base the refusal was one line with no retry instructions.",
+      "impact": "An agent in an unattended run is given a procedure that cannot succeed, for an operator who is not there. The retry is refused and nothing is written, so the cost is a wasted step and misleading text, not a wrong close.",
+      "evidence": "base-diff, read not run. Base (slice-04 removed line): `noOperator: `${label} needs the operator's terminal, a host question or the ... card; nothing was written.`` Head: the same text plus `\\n${guide}`. `noOperatorTerminal` (flow-completion-confirm.ts:56-61) returns true for the unattended and autonomous shapes as well as no TTY, and all of them throw this one text. `flowHostAnswer` (review-operator.ts, first check) throws \"refused in a nested agent shell or unattended run\" for the same shapes. Refute: specification.md:138 names only no terminal and an agent tool call as the cases that print the guide, not unattended runs. close-confirm.test.ts:51-65 covers the unattended shapes with a bare `toThrow()`, and :87-98 checks the guide only for `KERYX_TOOL_CALL` and no TTY. The unattended floor in src/trigger/unattended.ts refuses the command earlier inside keryx's own unattended tool runs, so this text is reached from other hosts and direct shells.",
+      "quote": "    noOperator: `${label} needs the operator's terminal, a host question or the ${label.replace(/\\s+/g, \"_\")} card; nothing was written.${guide === undefined ? \"\" : `\\n${guide}`}`,",
+      "suggested_fix": "Add the guide only when the host channel could accept an answer later: leave it out when `KERYX_UNATTENDED=1`, `isAutonomousEnv(env)` or the run profile is unattended, and say that an operator must run the command. Keep it for no TTY and for `KERYX_TOOL_CALL`, as the specification describes. In close-confirm.test.ts, assert that the unattended and autonomous refusals do not contain `--answered-by`."
+    },
+    {
+      "id": "review-degradation-w4:F-001",
+      "severity": "minor",
+      "file": "src/flow/service.ts",
+      "problem": "The refusal of task verbs on a closed flow also hits the unattended dispatcher's own closing write. `dispatchLocked` checks `in-progress` once, records the attempt as `started`, then runs the model for up to `maxSeconds`. If the operator closes the flow in that time, both `taskDone` and the fallback `taskAttempt(failed)` are now refused, so the attempt stays open. On base both writes succeeded on a closed flow. The refusal itself is settled; this is about the one caller that already holds an open attempt.",
+      "impact": "A run whose commit passed its health gate is recorded as `failed`, and its branch and commit are not written to the task. After `flow reopen`, the next dispatch of that task is refused with `open-attempt` until someone closes the attempt by hand. Minor because it needs a close during a run, the run record states the cause, and the later refusal names the command that resolves it.",
+      "evidence": "consumer-trace, read not run: trigger-dispatch.ts:676 (only status check), :943-949 (attempt `started`), :1150-1168 (taskDone or taskAttempt), :1170-1186 (fallback taskAttempt, then `the attempt stays open`), :691-699 (`open-attempt` refusal on the next dispatch). Base: the slice diff shows the `refuse(closedTaskRefusal(...))` lines as additions in taskDone and taskAttempt, with no status check there before. Refute: looked for a re-check of the flow status before the closing write or a special case for closed flows in dispatchLocked, found none; `keryx ctx rg closed src/commands/trigger-dispatch.test.ts` shows no test of a flow closed during a run.",
+      "quote": "refuse(closedTaskRefusal(\"attempt\", flow));",
+      "suggested_fix": "Let the attempt that is already open be closed on a closed flow: for example, allow `taskAttempt` with outcome `failed` or `blocked` when the task's last attempt is `started`. Or have `flow close` name or refuse open attempts. Add a trigger-dispatch test that closes the flow between the started attempt and the closing write."
+    },
+    {
+      "id": "review-degradation-w4:F-002",
+      "severity": "info",
+      "file": "src/flow/templates.ts",
+      "problem": "On base the shipped guidance told an agent outside keryx shell to give the operator the terminal command. It now tells the agent to run `flow close` itself once, and says the command writes nothing and prints the question. That holds only where the agent's shell has no TTY or sets KERYX_TOOL_CALL. In an agent shell with a pseudo-terminal, the command opens /dev/tty and waits for a yes that the agent's own input could give. If true: major, a close recorded as confirmed by the operator at the terminal, or a command that hangs.",
+      "impact": "Depends on whether a supported host gives its agent shell a pseudo-terminal, which this repository does not show.",
+      "evidence": "base-diff, read not run: base `.metaproject/skills/flow/complete.md` says `elsewhere give the operator the exact terminal command`; head templates.ts says `Elsewhere run it once yourself`. flow-completion-confirm.ts:56-61 decides by KERYX_TOOL_CALL, KERYX_UNATTENDED, autonomous or unattended mode, and isTTY; :24-38 reads the answer from /dev/tty. Refute: the text still says only the operator's yes closes the flow, and a shell without a TTY is refused as described; neither covers a shell that has one.",
+      "quote": "card. Elsewhere run",
+      "suggested_fix": "Check: in each supported host, run `test -t 0 && test -t 1 && echo tty` through the agent's shell tool. If any prints `tty`, add a way to print the question without asking (for example a `--print-question` flag) and name it in the guidance."
+    },
+    {
+      "id": "review-frontend-w3:F-001",
+      "severity": "minor",
+      "file": "src/commands/flow-completion-confirm.ts",
+      "problem": "The same guide is printed when no host answer was given and when the given --question-text is out of date. In the second case the command already carries --answered-by, --answer-text and --question-text, and the guide says to run 'the same command again with their answer added'. Followed literally, that appends a second set of flags. optionValue returns the first occurrence of a flag, so the old --question-text is read again.",
+      "impact": "Trigger: a host answer whose question went stale (HEAD, a gate detail or the transition changed), after which the agent appends the printed flags to the same command. The close or reopen is refused again with the same message although the new question and answer are correct. Nothing is written, and replacing the old flags works.",
+      "evidence": "src/commands/flow-completion-confirm.ts askGuide is passed as `guide` to flowHostAnswer, and src/commands/review-operator.ts prints it on `questionText !== expected`. flowHostAnswer reads the flags with optionValue; src/lib/args.ts:18-24 uses args.indexOf(name), so the first occurrence wins. Found by reading, not run.",
+      "quote": "    \"Then run the same command again with their answer added:\",",
+      "suggested_fix": "Word the stale-question case as a replacement, for example 'Then run the command again with these in place of any earlier --answered-by, --answer-text and --question-text:'. That wording is also correct when no host flags were given."
+    },
+    {
+      "id": "review-frontend-w3:F-002",
+      "severity": "info",
+      "file": "src/flow/closure.ts",
+      "problem": "For a flow with status `closed` and no `closure` record, the shared reopenRefusal says the flow is \"closed\", not \"closed\". The wording predates this round; the fix moved it into one helper used by the service and the card.",
+      "impact": "Only a flow.json that was not written by `flow close` (for example a hand edit) reaches it. The refusal is right; its text does not name the missing record.",
+      "evidence": "src/flow/closure.ts:113-117 joins both conditions in one ternary. service.close always sets status and closure together (src/flow/service.ts:1623-1624).",
+      "quote": "    : `flow reopen: flow ${flow.id} is \"${flow.status}\", not \"closed\"; only a closed flow reopens.`;",
+      "suggested_fix": "No change required. If the helper is touched again, give the missing-closure case its own sentence."
+    },
+    {
+      "id": "review-highload-w4:F-001",
+      "severity": "major",
+      "file": "src/flow/closure.ts",
+      "problem": "Idempotency G (non-idempotent operation retried with no used-answer check). A host-question yes to `flow close` or `flow reopen` can be applied more than once. confirmedHostQuestion only checks that the record is complete, and flowHostAnswer only compares the text with the current question. Neither checks whether this source:ref was already used on the flow, and neither question names the closure cycle it belongs to: the close Context holds head, pr and the gate digest, the reopen Context holds only head. After close -> reopen (or reopen -> close) with the same HEAD, gates, kind and reason, the question text is byte-identical, so the old answer matches again. The fix for review-highload-w3:F-001 bound only the flow_reopen card to the shown closure; the host channel is still unbound. `flow complete` already refuses this case ('Host question is missing or already used; ask a fresh question.').",
+      "impact": "Trigger: an agent closes flow N with --answered-by codex:q1, the operator reopens it, and the agent (or a second session holding the same command line) runs the same command again at the same HEAD with unchanged gates. The flow is closed again and the operator's reopen is undone, with nobody asked. The new closure records confirmedVia host-question for a yes given before the reopen. The mirror case holds for reopen: a saved reopen command undoes a later close that has the same kind, reason, fromStatus and HEAD. No data is lost and the state can be restored, so this is not a blocker.",
+      "evidence": "src/flow/closure.ts:131 confirmedHostQuestion checks isHostQuestion only; closeContext and reopenQuestion build the Context without closedAt or a cycle marker. src/flow/service.ts:1596-1604 (close) and 1640-1646 (reopen) call them and never read closureHistory for a used ref. src/commands/review-operator.ts:561-593 (flowHostAnswer) compares questionText with expected only. Contrast: src/flow/service.ts:1713-1717 (complete) refuses a source and ref already in completionAttempts, and src/commands/review-operator.ts:382-388 (refuseRepeat) does so for the review verbs. src/commands/operator-confirm-flow-close.ts:214 compares the whole closure, closedAt included, for the card only. The gap was already present at the round's base; the fix for review-highload-w3:F-001 left it open. Found by reading; not executed.",
+      "quote": "    `Context: ${JSON.stringify({ head: input.head })}`",
+      "suggested_fix": "Under the flow lock, before writing: (1) in close(), refuse a host question whose source and ref match one in flow.closureHistory[].hostQuestion, with the wording flow complete uses; (2) in reopenQuestion, add the closure's closedAt to Context, so an answer about an earlier closure stops matching (a reopen's host question is kept only in a history line, so there is no structured record to compare). Add tests: close with codex:q1, reopen, then the same close is refused and flow.json is unchanged; and reopen, close again with the same kind and reason, then the old reopen answer is refused."
+    },
+    {
+      "id": "review-layout-w1:LY-001",
+      "severity": "info",
+      "file": "apps/hub-web/src/styles.css",
+      "problem": "UNVERIFIED (static, not measured). The Hub flow board goes from 6 to 7 columns, but the breakpoint that drops it to 3 columns stays at 1200px, so every lane is about 15% narrower just above that breakpoint. The cards use overflow-wrap: anywhere, so a narrower card should break long words in flow titles instead of overflowing.",
+      "impact": "Board view, viewport from 1201px, sidebar expanded: long title words may break mid-word more often. No clipping or sideways scroll is expected, because tracks are minmax(0, 1fr) and sections have min-width: 0. No change is requested.",
+      "evidence": "Arithmetic from styles.css, not a measurement: sidebar 196px, .workspace-main padding 20px per side, 8px gaps, 40px of lane and card padding and borders. Track at 1201px: (965-40)/6 = 154px before, (965-48)/7 = 131px now; card text about 114px before, 91px now. At 1366px: about 142px before, 115px now. No browser run: exec_budget_s is 0 and no measurements were supplied.",
+      "quote": ".flow-board-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }",
+      "suggested_fix": "None required. To settle it, open the board in a real browser at 1201px and 1366px, EN and RU, with a long title, and read the card content width and document scrollWidth. If titles read badly, raise the 3-column breakpoint to about 1366px, where 7 lanes are as wide as 6 were at 1201px."
+    },
+    {
+      "id": "review-logic-w2:F-002",
+      "severity": "info",
+      "file": "src/review/managed.ts",
+      "problem": "The core has the same pattern: without --flow, findRelatedFlow binds a review package to the first flow directory whose PR matches, whatever its status.",
+      "impact": "With two flows on one PR, an attach or ingest without --flow can file the round under the older, closed flow, where the live flow's review gate does not list it. This predates the change: the same flow, left open, was picked in the same way.",
+      "evidence": "Read, not run. src/review/managed.ts:289-295 and 1333-1347; src/review/package-location.ts flowPackageDirs. The file is not in this delta.",
+      "quote": "if (matchesTarget(flow, dir, input.target.kind, input.target.ref)) {",
+      "suggested_fix": "No change needed in this PR. A follow-up could prefer a non-closed match."
+    },
+    {
+      "id": "review-logic-w4:F-001",
+      "severity": "major",
+      "file": "src/commands/flow.ts",
+      "problem": "FlowService.next returns { kind: \"none\", unresolved: [] } for a closed flow, whatever its tasks say. Two readers still take `none` to mean that all tasks are done. `keryx flow next <id>` prints a green \"Every task is done.\", and a report-only `flow-next` trigger prints and records \"flow <id> has no undone task — nothing to report.\" with outcome ok.",
+      "impact": "Trigger: close a flow that has open tasks (for example a blocked or abandoned one), then run `keryx flow next <id>` or let a report-only flow-next trigger fire. The operator or agent is told that the work is finished, and the trigger run record stores that false statement. The PR's rule is that closed is never read as done. `flow next --json` has the same gap: its answer is identical to that of a finished flow. No flow state is damaged.",
+      "evidence": "Read, not run. src/flow/service.ts:1047 returns kind none for closed before nextTask reads the tasks. src/commands/flow.ts:898-901 prints the line for every none. src/commands/trigger.ts:532-535 records describeNextTaskDecision, whose fallthrough at line 610 says there is no undone task. git blame puts service.ts:1047 in bea6f71ba, an ancestor of this round's base. cli-reference.md:4925 documents only that a closed flow hands out no work, not this wording.",
+      "quote": "console.log(`  ${style.green(symbols.ok)} Every task is done.`);",
+      "suggested_fix": "Make the closed case distinct in the decision, for example `{ kind: \"none\", unresolved: [], closed: true }`, and have both readers say \"flow <id> is closed; no task is handed out. Reopen it with: keryx flow reopen <id> --reason \\\"<why>\\\"\". Add a test for each reader on a closed flow with an open task."
+    },
+    {
+      "id": "review-logic-w5:F-001",
+      "severity": "info",
+      "file": "src/flow/service.ts",
+      "problem": "close() reads the PR state before it asks, but passes only { check, head } to confirm. Neither the question nor closeDetails shows the state, and the flow_close card shows only the PR URL. With `--kind landed --pr <url>` on a PR the tracker reports as open, the operator is not told so before saying yes, and the CLI success output does not print it either.",
+      "impact": "The closure can record kind landed beside pr.state open without the operator having seen the mismatch. The record itself is accurate and flow reopen undoes the close. The specification does not ask for the state to be shown, so this is a design question, not a defect.",
+      "evidence": "src/flow/service.ts close(): readClosurePr runs in the Promise.all before confirm, and confirm gets { check, head }. src/flow/closure.ts closeDetails: failing gates and transition only. src/commands/operator-confirm-flow-close.ts buildCard: `PR: ${args.pr}`. src/commands/flow.ts runClose prints failing gates and the undo hint. specification.md, flow close, steps 2 and 3.",
+      "quote": "const answer = await input.confirm(question, { check, head });",
+      "suggested_fix": "If wanted, add pr to FlowCloseSnapshot and print a `PR: <url> (<state>)` line in the details. The card would need to read the state in buildCard."
+    },
+    {
+      "id": "review-security-code-w2:F-001",
+      "severity": "minor",
+      "file": "src/flow/closure.ts",
+      "problem": "The fix for review-security-code-w3:F-001 added supersededBy to the close question, but --signed-by, which this round documents for flow close and flow reopen, is still recorded without being shown. Neither closeQuestion, closeDetails nor reopenQuestion names the signer, so the terminal and host channels do not bind it. The value is also not checked with hiddenInCard, unlike --reason, --pr and --superseded-by.",
+      "impact": "An agent that relays a host question can add --signed-by with another person's name. The operator's yes then produces a closure (or a reopen history line) naming a signer the operator never saw, with basis stated. Control characters in the name are stored too. No gate or status effect. identity.ts says a signer identity is not proof of a human, so this is hardening of the audit record, not a bypass.",
+      "evidence": "src/commands/flow.ts runClose and runReopen pass signerIdentityArgs(cwd, optionValue(args, '--signed-by')) to the service, and the confirm callback receives only the question and the gate check. src/flow/service.ts:1596-1610 builds the question without the signer, then records closedBy from it. src/flow/identity.ts:46-50 only trims the value; reopenDetail only collapses whitespace. src/lib/card-safe.ts states the project rule: every field a yes stores or posts is tested with hiddenInCard. Documented in docs/docs/cli-reference.md, the close and reopen rows. Read, not run.",
+      "quote": "(input.supersededBy === undefined ? \"\" : `Superseded by: ${input.supersededBy}. `) +",
+      "suggested_fix": "When --signed-by is given, show it in the close and reopen questions (for example `Signed by: <name>.`) so the host channel compares it verbatim, and pass it through the same singleLine check as the other flags. Otherwise state in the CLI reference that the signer is not part of what the operator confirms."
+    },
+    {
+      "id": "review-security-code-w2:F-003",
+      "severity": "info",
+      "file": "src/flow/tracker/github.ts",
+      "problem": "githubPrFiles still passes the PR reference to gh with no `--` before it. The fix for review-security-code-w4:F-001 changed the two calls in prStatus only.",
+      "impact": "None shown. Whether a value starting with `-` can reach this call from the review commands was not traced. That trace would settle it.",
+      "evidence": "src/flow/tracker/github.ts:79 and :90 use `--`; :134 does not. It is used by the review readiness check (src/commands/review.ts, src/commands/operator-confirm-review.ts).",
+      "quote": "const result = await gh([\"pr\", \"view\", url, \"--json\", \"files\", \"--jq\", \".files[].path\"]);",
+      "suggested_fix": "Move the URL to the end after `--`, as prStatus now does."
+    },
+    {
+      "id": "review-security-code-w4:F-001",
+      "severity": "info",
+      "file": "src/flow/tracker/github.ts",
+      "problem": "The option-injection fix in this file covers prStatus only. githubPostReview, the writing call in the same file, still passes its ref before the flags with no `--`. It is reached when the ref is not a github.com pull request URL (githubPostPullReview falls back to it). Pre-existing, and a sibling of the already reported githubPrFiles note.",
+      "impact": "None shown: no path was traced on which a ref starting with `-` gets this far, so no attack vector is claimed. Tracing the ref from the review publish command and the review card to this call would settle it.",
+      "evidence": "src/flow/tracker/github.ts:148 githubPostReview; src/review/session-publish-github.ts:61 `if (pr === undefined) return gh === runGh ? githubPostReview(ref, event, body) : ...`.",
+      "quote": "const proc = Bun.spawn([\"gh\", \"pr\", \"review\", url, flag, \"--body-file\", \"-\"]",
+      "suggested_fix": "When this file is next touched, use [\"gh\", \"pr\", \"review\", flag, \"--body-file\", \"-\", \"--\", url], together with githubPrFiles."
+    },
+    {
+      "id": "review-testing-practices-w2:F-001",
+      "severity": "minor",
+      "file": "src/commands/operator-confirm-flow-close.ts",
+      "problem": "applyUnlessStale turns only a StaleCardError into the 'call flow_close again' result and rethrows every other error, so operatorConfirmTool can tell the agent not to retry. Only the stale half is tested. No card test makes close() or reopen() throw anything else, so the instanceof condition is unpinned. It was added in answer to review-logic-w4:F-001.",
+      "impact": "If the condition is widened to every error, a permanent refusal (for example, the flow was finished in another session after the card was shown) would tell the agent to show the operator the same card again, and no test would fail.",
+      "evidence": "operator-confirm-flow-close.ts applyUnlessStale; operator-confirm-tools.ts:252-256 (the wrapper's do-not-retry text). cardService in close-confirm.test.ts:194-218 has no throwing path of its own. `keryx ctx rg --all 'flowCloseSpec|flowReopenSpec' src --glob '*.test.ts'` finds no other test file that uses the specs. Mutant M01, not run.",
+      "quote": "if (error instanceof StaleCardError) return { output: `${error.message} ${retry}`, isError: true };",
+      "suggested_fix": "In close-confirm.test.ts, add one case per card where the fake service's close/reopen rejects with a plain Error before calling confirm. Assert that spec.apply rejects with that message and does not return a 'call flow_close again' / 'call flow_reopen again' result."
+    },
+    {
+      "id": "review-testing-practices-w2:F-002",
+      "severity": "minor",
+      "file": "src/commands/operator-confirm-flow-close.ts",
+      "problem": "No test checks what the rewritten apply functions hand to the service apart from the signer and the confirm answer. The fake records closeInput and reopenInput, but id, kind, reason, pr and supersededBy are never asserted. No successful card is built with pr or superseded_by either, so the card's `PR:` and `Superseded by:` lines and the pr in its Context line are also unpinned.",
+      "impact": "Dropping `pr` in apply would close the flow without the PR the operator saw on the card. Dropping `supersededBy` would make every superseded card fail after the yes. No card test looks at either value.",
+      "evidence": "close-confirm.test.ts:232 CLOSE_INPUT has only flow_id, kind and reason. closeInput is asserted only at :311-312 and reopenInput only at :399-402, all signer fields. The only superseded_by input (:266) is a refusal. The CLI success test in close.test.ts goes through runClose, not the card. Mutants M02-M05, not run.",
+      "quote": "supersededBy: prepared.args.supersededBy,",
+      "suggested_fix": "Add a card case with kind superseded, pr and superseded_by. Assert the `PR:`, `Superseded by:` and Context lines, then assert after apply that calls.closeInput matches { id, kind, reason, pr, supersededBy }. In the reopen apply test, assert calls.reopenInput matches { id, reason }."
+    },
+    {
+      "id": "review-testing-practices-w2:F-003",
+      "severity": "minor",
+      "file": "src/commands/flow-completion-confirm.ts",
+      "problem": "The refusal prints a command line for the agent to run, with the question shell-quoted. No test covers a question that needs escaping on that line. The unit test's QUESTION has no apostrophe, so it cannot tell shellQuote from plain surrounding quotes. The CLI test does use the reason `it's \"over\"`, but it reads the unquoted question line and passes it as an argv element, so it never checks the printed flags line.",
+      "impact": "If shellQuote were replaced by bare single quotes, no assertion would see it, while a reason with an apostrophe would give the agent a broken or differently parsed shell command.",
+      "evidence": "close-confirm.test.ts:25 (QUESTION) and :93 (the flags-line assertion); close.test.ts 'a refused close or reopen prints the question to ask…' takes the line starting with 'Close flow'; its reopen part only checks that the three flag names appear. src/lib/shell-quote.ts:2-4 is the escaping. Mutant M06, not run.",
+      "quote": "--question-text ${shellQuote(question)}`,",
+      "suggested_fix": "Add a confirmOperatorAction case whose question contains an apostrophe, and assert that the last line of the refusal ends with `--question-text ` plus the escaped form ('\\''), written out literally rather than computed with shellQuote."
+    },
+    {
+      "id": "review-testing-practices-w2:F-004",
+      "severity": "minor",
+      "file": "src/commands/flow-completion-confirm.ts",
+      "problem": "The test 'a detail with hidden characters is refused on every channel, and never offered as a question' does not cover one case, and the code breaks the rule there. With a hidden character in a detail, guide is undefined. If the host answer carries an outdated question, flowHostAnswer throws before the hidden-text check, and its no-guide branch prints `Ask the current flow close question verbatim: <question>`. The test's host case uses only the current question.",
+      "impact": "The agent is told to ask the operator a question whose answer is then refused for hidden characters, which costs one wasted operator round. Nothing is written.",
+      "evidence": "flow-completion-confirm.ts:133-141 (guide omitted when text is hidden; the hidden check runs after flowHostAnswer returns); review-operator.ts, the `questionText !== expected` branch with `refusals.guide === undefined`; close-confirm.test.ts:108-119 calls hostArgs() with no argument. Found by reading; not executed.",
+      "quote": "const guide = shown.some(hiddenInCard) ? undefined : askGuide(question, details);",
+      "suggested_fix": "Add the outdated-question case to that test and assert that the refusal does not contain QUESTION. To make it pass, check `shown.some(hiddenInCard)` before a mismatch can print the expected text, while keeping the unattended refusal first."
+    },
+    {
+      "id": "review-testing-practices-w2:F-005",
+      "severity": "minor",
+      "file": "src/acp/shell-views-ops.ts",
+      "problem": "The /governance view now adds the closed-per-kind summary to its body, but the new ACP test asserts only the rows and never reads view.body. closedSummaryLine is tested as a function, not through this view.",
+      "impact": "Removing the summary from the ACP body would go unnoticed, although it was added to answer review-frontend-w2:F-001.",
+      "evidence": "shell-command-views.test.ts, test 'flow 565: governance shows why a flow was closed…', asserts only row(...) fields. src/tui/governance-flows.ts:171 and src/governance/report.ts:217 show the two different wordings. Mutant M07, not run.",
+      "quote": "closedSummaryLine(entries.flows), markdown]",
+      "suggested_fix": "In the flow 565 governance test, assert that view.body contains `closed (not done): abandoned 1`. That wording is specific to closedSummaryLine: the stored markdown has a total and a dash after the colon."
+    },
+    {
+      "id": "review-testing-practices-w2:F-006",
+      "severity": "info",
+      "file": "src/commands/trigger.test.ts",
+      "problem": "The closed-flow fixtures in trigger.test.ts and flow-status-uncommitted.test.ts only overwrite `status`, so they have no `closure`. `flow close` always writes one.",
+      "impact": "No effect today, because both code paths read only the status. The fixtures do not represent a package that `flow close` produced.",
+      "evidence": "trigger.test.ts flow 565 test; flow-status-uncommitted.test.ts seedFlow (`raw[\"status\"] = status`); service close() writes status and closure together.",
+      "quote": "status: \"closed\" }), \"utf8\");",
+      "suggested_fix": "Optional: close the flow through service.close with a confirming callback, or add a complete closure to the fixture."
+    },
+    {
+      "id": "review-testing-practices-w3:F-001",
+      "severity": "minor",
+      "file": "src/flow/close-confirm.test.ts",
+      "problem": "The case for a hidden character in the operator's answer never reaches the hidden-character gate. Its fixture is `да` plus a zero-width space (U+200B). String.trim() does not remove U+200B, so the plain-yes check in flowHostAnswer refuses first. The rewritten assertion accepts either refusal (`/plain yes|hidden or control/`), so it hides which gate answered. `hiddenInCard(answerText)` is therefore unpinned.",
+      "impact": "The gate is live: trim() does remove a trailing newline and U+FEFF, so \"yes\\n\" or \"да\\uFEFF\" passes the plain-yes check and only hiddenInCard(answerText) refuses it. Deleting that operand would let such an answer be stored as operatorWords and answerText with no failing test.",
+      "evidence": "src/commands/review-operator.ts flowHostAnswer: `/^(yes|y|да)$/iu.test(answerText.trim())` runs before `hiddenInCard(questionText) || hiddenInCard(answerText) || hiddenInCard(by.ref)`. src/lib/card-safe.ts hiddenInCard matches \\p{Cf} and rewrites newlines. The other suite that drives this function, src/commands/flow-completion-question.test.ts, has no hidden-character case (searched hidden|ufeff|u200b|u202e: 0 hits). Read, not run: mutant M01.",
+      "quote": "/plain yes|hidden or control/);",
+      "suggested_fix": "Use answers that pass the plain-yes check, for example \"да\\ufeff\" and \"yes\\n\", and expect only /hidden or control characters/. Keep the U+200B case separately and expect /plain yes/."
+    },
+    {
+      "id": "review-testing-practices-w3:F-002",
+      "severity": "minor",
+      "file": "src/flow/closure.ts",
+      "problem": "Two branches in the new closure helpers have no fixture that reaches them. (a) FIX_TEXT.tasks has three alternatives; the tests drive `nothing closes these on a timer` and `a blocked task did not get done`, but never `use: keryx flow task done`, which the task gate prints for a task skipped without a reason. (b) reopenRefusal's `&& flow.closure` conjunct: every closed fixture in close.test.ts and close-confirm.test.ts carries a closure.",
+      "impact": "(a) If the task gate rewords that hint, or the alternative is dropped, the operator again sees a fix command beside the close question. (b) Both callers cast `flow.closure as FlowClosure` with a comment that relies on this conjunct; without it a closed package that has no closure fails with a TypeError instead of the refusal. Neither change would turn a test red.",
+      "evidence": "src/flow/service.ts taskGate builds the `(use: keryx flow task done ...)` text for verdict.unreasonedSkips; src/flow/default-tasks.test.ts:311 shows that state is reachable. A search for `use: keryx flow task done|closeDetails` in src/**/*.test.ts finds closeDetails only in close.test.ts and the `use:` text nowhere. cardService sets `closure: status === \"closed\" ? CLOSURE : undefined`. Read, not run: mutants M02 and M03.",
+      "quote": "tasks: / \\((?:nothing closes these on a timer|use: keryx flow task done|a blocked task did not get done)[^)]*\\)/g,",
+      "suggested_fix": "(a) In 'the details name each failing gate of a real flow', also close one task with disposition `skipped` and no reason, then expect `skipped without a recorded reason: <Tn>` and no `keryx flow` in the line. (b) Add a service and a card case for a flow with status `closed` and no closure, and expect the `flow reopen:` refusal with nothing written."
+    },
+    {
+      "id": "review-testing-practices-w3:F-003",
+      "severity": "minor",
+      "file": "src/flow/close-confirm.test.ts",
+      "problem": "CHECK, the base fixture of every flow_close card test, pins a state the producer cannot emit. For an `in-progress` flow checked without a merged commit, completionCheck returns `allowed: false` and the detail `in-progress: record the PR first (...)`. The card never passes a merged commit. The added 'passing', 'skipping' and 'tokenless' refusal cases inherit this fixture, so they show an in-progress flow being refused as completable. The added 'blocked' case has a blocked transition but status `in-progress`.",
+      "impact": "The next author reads these cases as proof that the card refuses an in-progress flow whose gates pass; the real card allows that close. The status that is really refused, `implemented`, has no card case. The predicates themselves are covered correctly at service level in close.test.ts.",
+      "evidence": "src/flow/service.ts completionCheck: `const allowed = completionAdmitted(flow.status, merged)`, with the in-progress detail text in the not-allowed arm and `${flow.status} → completing` in the allowed arm. src/commands/operator-confirm-flow-close.ts calls `checkComplete({ cwd, id })` with no mergedCommit. src/tui/governance-flows.test.ts:35 uses the real `implemented → completing` shape.",
+      "quote": "transition: { allowed: true, detail: \"in-progress -> completing\" },",
+      "suggested_fix": "Give CHECK status `implemented` and detail `implemented → completing`, and pass `implemented` as the cardService default. Build the blocked case with status `blocked` and the producer's detail. Change the drift row 'the transition's detail' to a different real detail."
+    }
+  ]
+}

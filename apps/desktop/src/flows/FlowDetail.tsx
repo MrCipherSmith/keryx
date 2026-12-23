@@ -19,7 +19,7 @@ import { Menu, type MenuItem } from "../components/Menu";
 import { useToast } from "../components/Toasts";
 import { StatusPill } from "./FlowsBoard";
 import { useFlowAction } from "./useFlowAction";
-import { criteriaCountOf, flowRef, nextStepHint, readCompletionReadiness, stateActions, terminalCommands, validateArg, type GateView, type StateActionId } from "./model";
+import { closureLine, criteriaCountOf, flowRef, isTerminal, isUnreadable, nextStepHint, readCompletionReadiness, stateActions, terminalCommands, validateArg, type GateView, type StateActionId } from "./model";
 
 const ACTION_ICON: Record<StateActionId, IconName> = {
   freeze: "snowflake",
@@ -190,7 +190,7 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
               <Icon name={ACTION_ICON[primary.id]} size={14} /> {primary.label.replace(/…$/, "")}
             </Button>
           ) : null}
-          <Button
+          {c.status === "closed" ? null : <Button
             ref={workBtn} variant={primary ? undefined : "primary"} onClick={() => (linked.length === 0 ? onWorkOn("new") : setWorkMenu((m) => !m))}
             aria-haspopup={linked.length > 0 ? "menu" : undefined}
             aria-expanded={linked.length > 0 ? workMenu : undefined}
@@ -198,7 +198,7 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
 >
             <Icon name="chat" size={14} /> Work on this flow
             {linked.length > 0 ? <Icon name="chevronDown" size={12} /> : null}
-          </Button>
+          </Button>}
           {workMenu ? (
             <Menu
               anchor={workBtn.current}
@@ -245,6 +245,7 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
             />
           ) : null}
         </div>
+        {closureLine(c) ? <p className="flow-next-step" role="status">{closureLine(c)}{c.closedAt ? ` · ${absoluteTime(c.closedAt)}` : ""}</p> : null}
         {step ? <p className="flow-next-step">{step}</p> : null}
       </header>
 
@@ -273,11 +274,11 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
             <Button size="sm" onClick={() => void load()}>Try again</Button>
           </Banner>
         ) : null}
-        {c.error ? (
+        {isUnreadable(c) ? (
           <Banner tone="danger">
             <Icon name="alert" size={14} />
             <span>
-              <code>flow.json</code> could not be read: {c.error}
+              <code>flow.json</code> could not be read, so this flow takes no action until the file is repaired: {c.error ?? "it names no status"}
             </span>
           </Banner>
         ) : null}
@@ -581,10 +582,10 @@ function Tasks({
   onDone: (t: FlowTaskRow) => void;
   onAttempt: (t: FlowTaskRow) => void;
 }) {
-  const closed = d.card.status === "done";
+  const readOnly = isTerminal(d.card) || isUnreadable(d.card);
   return (
     <div className="tasks">
-      {!closed ? (
+      {!readOnly ? (
         <div className="tasks-toolbar">
           <Button size="sm" onClick={onAdd}>
             <Icon name="plus" size={13} /> Add task
@@ -622,7 +623,7 @@ function Tasks({
                 </div>
                 {t.dispositionReason ? <div className="task-reason">{t.dispositionReason}</div> : null}
               </div>
-              {t.status !== "done" && !closed ? (
+              {t.status !== "done" && !readOnly ? (
                 <div className="task-actions">
                   <Button size="sm" variant="ghost" onClick={() => onAttempt(t)} disabled={busy !== null}>
                     Attempt…
@@ -730,7 +731,7 @@ function Gates({ d, cwd }: { d: FlowDetail; cwd: string }) {
   const [check, setCheck] = useState<ReturnType<typeof readCompletionReadiness> | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
-  const { dir, status, updatedAt } = d.card;
+  const { dir, updatedAt } = d.card;
   const current = check?.updatedAt === updatedAt ? check : null;
   async function checkReadiness() {
     setChecking(true);
@@ -747,7 +748,7 @@ function Gates({ d, cwd }: { d: FlowDetail; cwd: string }) {
 
   return (
     <div className="gates">
-      {status !== "done" ? (
+      {!isTerminal(d.card) && !isUnreadable(d.card) ? (
         <section>
           <div className="gate-readiness-heading">
             <h3 className="section-title">Completion readiness</h3>

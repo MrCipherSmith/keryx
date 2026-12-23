@@ -69,17 +69,23 @@ export function useIssueWork(host: Host, request = requestIssues) {
       return;
     }
     const originFlow = sourceFlow !== undefined && sourceFlow === selectedFlow;
-    const flowDir = selectedFlow ?? (originSession ? workspace.launch?.flow?.flowDir : undefined);
-    if (intent.action !== "open-session" && !flowDir && workspace.flows.length > 1) {
-      setChoice({signal, intent, checkout, flows:workspace.flows});
+    // Flow 565: a closed Flow takes no more work, so it is no candidate unless it was named (as in the core's prepare-flow).
+    // It can still be opened to read when the issue has no other.
+    const live = workspace.flows.filter(f => f.status !== "closed");
+    const candidates = intent.action === "open-flow" && live.length === 0 ? workspace.flows : live;
+    const launchDir = workspace.launch?.flow?.flowDir;
+    const launchFlow = workspace.flows.some(f => f.flowDir === launchDir && !candidates.includes(f)) ? undefined : launchDir;
+    const flowDir = selectedFlow ?? (originSession ? launchFlow : undefined);
+    if (intent.action !== "open-session" && !flowDir && candidates.length > 1) {
+      setChoice({signal, intent, checkout, flows:candidates});
       return;
     }
-    const linked = workspace.flows.find(f => f.flowDir === (flowDir ?? workspace.launch?.flow?.flowDir)
+    const linked = workspace.flows.find(f => f.flowDir === (flowDir ?? launchFlow)
       && (!originFlow || f.cwd === checkout));
     if (originFlow && intent.action !== "open-session" && !linked)
       throw new Error("The originating Flow is unavailable in this checkout. Reopen it from Flows.");
-    const flow = linked ?? (!flowDir && workspace.flows.length === 1 ? workspace.flows[0] : undefined);
-    if (intent.action === "prepare-flow" && flow && flow.cwd !== checkout) {
+    const flow = linked ?? (!flowDir && candidates.length === 1 ? candidates[0] : undefined);
+    if (intent.action === "prepare-flow" && flow && flow.status !== "closed" && flow.cwd !== checkout) {
       await transfer(flow.cwd, {...intent, origin: undefined, flowDir: flow.flowDir});
       return;
     }

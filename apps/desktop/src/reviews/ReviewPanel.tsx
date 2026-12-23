@@ -12,6 +12,7 @@ import { openReviewLink, ReviewBrowserLink } from "../review/ReviewBrowserLink";
 import { PanelResizer } from "../review/PanelResizer";
 import type { ReviewLaunchModel } from "../review/ReviewLaunchDialog";
 import { ReviewPublishDialog, type reviewPublish } from "../review/ReviewPublishDialog";
+import { prFlows } from "../review/prWork";
 import type { ReviewCard } from "../review/types";
 import { SavedReviewFacts } from "../review/ReviewOutcome";
 import { attemptPrRound, unavailableReviewModelMessage, unavailableReviewModels } from "../review/reviewTurn";
@@ -171,7 +172,7 @@ export function ReviewPanel({ cwd, target, review, reviewIntent, flows, reviewMo
       if (mounted.current) setResuming(false);
     }
   }
-  const flow = card ? flows?.find(item => item.prUrl?.replace(/\/$/, "").toLowerCase() === card.url.toLowerCase()) : undefined;
+  const flow = useMemo(() => card && flows ? prFlows(card, flows, [])[0] : undefined, [card, flows]);
   const { attempt: current, findings, state } = reviewDisplayFacts(review);
   const missingModels = unavailableReviewModels(current?.pendingModels ?? [], reviewModels);
   const publication = publicationLabel(review);

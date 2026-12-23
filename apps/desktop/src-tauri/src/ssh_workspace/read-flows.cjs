@@ -68,7 +68,9 @@ function load() {
         const keys = value => Object.fromEntries(Object.keys(value ?? {}).map(key => [key, null]));
         const exceptions = rows => Array.isArray(rows) && rows.some(row => row?.exceptions?.length)
           ? [{exceptions:[true]}] : [];
-        summary = {id, title, status, previousStatus, owner, source, pr, baseBranch, updatedAt,
+        const closure = flow.status === 'closed' && flow.closure && typeof flow.closure === 'object'
+          ? {kind: flow.closure.kind, reason: flow.closure.reason, closedAt: flow.closure.closedAt} : undefined;
+        summary = {id, title, status, previousStatus, owner, source, pr, baseBranch, updatedAt, closure,
           tasks: Array.isArray(flow.tasks) ? flow.tasks.map(task => ({status:task?.status})) : [],
           acKinds:keys(flow.acKinds), acConfirmed:keys(flow.acConfirmed),
           signatures:exceptions(flow.signatures), completionAttempts:exceptions(flow.completionAttempts)};
@@ -79,7 +81,12 @@ function load() {
     return result;
   }
   const dir = packageDir(resolved, name);
-  if (operation === 'exists') return true;
+  if (operation === 'exists') {
+    // The status gates the action that follows; null when flow.json or the field cannot be read.
+    let status;
+    try { status = JSON.parse(read(dir, 'flow.json'))?.status; } catch { /* Reported as null. */ }
+    return {status: typeof status === 'string' ? status : null};
+  }
   if (operation !== 'detail') throw Error('Unknown flow operation');
   const files = {};
   for (const file of ['flow.json','acceptance-criteria.md','journal.md','description.md','plan.md','context.md']) files[file] = read(dir, file);

@@ -86,7 +86,11 @@ mockIPC(async (cmd, args) => {
     case "project_request_close":
       closeRequests.push((args as { work: (typeof closeRequests)[number] }).work);
       return;
-    case "flows_list": return [{ id: "505", idValid: true, dir: "505-review", title: "Review flow", prUrl }];
+    case "flows_list": return [
+      { id: "505", idValid: true, dir: "505-review", title: "Review flow", prUrl },
+      { id: "506", idValid: true, dir: "506-done", title: "Done flow", status: "done", prUrl: null },
+      { id: "507", idValid: true, dir: "507-closed", title: "Closed flow", status: "closed", closureKind: "abandoned", prUrl: null },
+    ];
     case "pr_info": return { url: prUrl, number: 12 };
     case "acp_start": return { keryxPath: "/fixture/keryx" };
     case "version_check": return { ok: true };
@@ -584,6 +588,7 @@ try {
   assert.equal(host.querySelector('.side-panel [role="tab"][aria-selected="true"]')?.textContent, "Pull requests");
   await go("Flows");
   assert.equal(pullsIndicator(), "attention", "Flows keeps the project notice");
+  assert.ok(host.querySelector('main nav button[aria-current="page"]')?.textContent?.endsWith(", 1 active flows"), "Done and closed flows are not counted as active");
   offline = true;
   await openPullRequests();
   assert.equal(currentView(), "Flows", "The board opens over Flows");

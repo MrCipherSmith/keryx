@@ -5,6 +5,7 @@ import type { DeskReviewOptions } from "../../../../src/review/desk-run-options"
 import { DESK_RUN_SCOPE, type DeskRun, type DeskRunSnapshot } from "../../../../src/review/desk-run-types";
 import type { ReviewAttemptSummary, ReviewSummary } from "../../../../src/review/review-entity";
 import type { ReviewRunAction, reviewRun } from "../platform/reviewRuns";
+import type { FlowCard } from "../platform/commands";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { ReviewPanel } from "./ReviewPanel";
 import type { PublicationRequest, PublicationSettings, PublicationState } from "../../../../src/review/desk-publication-types";
@@ -60,6 +61,31 @@ function btn(text: string) {
   return b;
 }
 const click = (name: string) => act(async () => btn(name).click());
+
+test("a closed Flow of the PR is neither shown before an open one nor preselected in the launch form", async () => {
+  const flow = (id: string, status: string, day: string): FlowCard => ({
+    id, dir: id + "-work", idValid: true, commandRef: null, title: "Work " + id, status, previousStatus: null, blocked: false,
+    owner: null, prUrl: pr.url, baseBranch: null, tasksDone: 0, tasksTotal: 0, acTotal: 0, acConfirmed: 0,
+    updatedAt: `2026-12-${day}T00:00:00Z`, completionExceptions: false, error: null,
+  });
+  const [closed, open] = [flow("010", "closed", "02"), flow("020", "in-progress", "01")];
+  /** The Flow the panel links, and the one its launch form starts with. `ran` is the Flow of the last attempt on this range. */
+  const launch = async (flows: FlowCard[], ran?: string) => {
+    const runs: DeskRun[] = ran ? [{ ...running, state: "failed", finishedAt: time, options: { mode: "auto", adaptive: true,
+      modelPools: { strong: [], middle: [], light: [] }, flowId: ran } }] : [];
+    await act(() => root.render(null));
+    await renderComponent({ cwd: "/project", target, review: summary(pr), flows, reviewModels: [{ provider: "p", model: "m", label: "M" }],
+      runCommand: async () => ({ version: 1, runs }), onRefresh() {}, onClose() {}, onOpenFlow() {} });
+    await click(ran ? "Retry review" : "Start review");
+    const select = [...document.querySelectorAll("label")].find(l => l.textContent?.startsWith("Associated Flow"))!.querySelector("select")!;
+    return [document.querySelector(".review-associated-flow")?.textContent, select.value];
+  };
+  expect(await launch([closed, open])).toEqual(["Flow #020 · Work 020", "020"]);
+  expect(await launch([closed])).toEqual(["Flow #010 · Work 010", ""]);
+  // The last attempt ran with the Flow that has been closed since: a new start takes the open one.
+  expect(await launch([closed, open], "010")).toEqual(["Flow #010 · Work 010", "020"]);
+  await act(() => root.render(null));
+});
 
 test("completion pre-fills the coordinator reason and requires an explicit exception", async () => {
   let attempt: DeskRun = { ...running, state: "partial", finishedAt: time };

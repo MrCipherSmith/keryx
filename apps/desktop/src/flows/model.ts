@@ -46,6 +46,7 @@ export const LANES = [
   { id: "implemented", label: "Implemented" },
   { id: "completing", label: "Completing" },
   { id: "done", label: "Done" },
+  { id: "closed", label: "Closed" },
 ] as const;
 
 export type LaneId = (typeof LANES)[number]["id"] | "other";
@@ -57,10 +58,26 @@ export const STATUS_LABEL: Record<string, string> = {
   implemented: "Implemented",
   completing: "Completing",
   done: "Done",
+  closed: "Closed",
   blocked: "Blocked",
 };
 
 const LANE_IDS = new Set<string>(LANES.map((l) => l.id));
+
+/** Done and closed: the flow is over, so its tasks and gates take no action and it is not counted as active. */
+export function isTerminal(card: Pick<FlowCard, "status">): boolean {
+  return card.status === "done" || card.status === "closed";
+}
+
+/** False for a closed flow: the core refuses its task verbs, so it is never picked for a session or a review on its own. */
+export function takesWork(flow: Pick<FlowCard, "status">): boolean {
+  return flow.status !== "closed";
+}
+
+/** The core could not read the flow's status (no readable flow.json, or no status in it), so it refuses every action. */
+export function isUnreadable(card: Pick<FlowCard, "status"> & Partial<Pick<FlowCard, "error">>): boolean {
+  return !!card.error || card.status === "unknown";
+}
 
 /** Blocked flows sit in the lane they were blocked from. */
 export function laneOf(card: FlowCard): LaneId {
@@ -94,10 +111,22 @@ export interface StateAction {
  * The flow's state buttons, in lifecycle order, with keryx's own transition rules
  * (`src/flow/machine.ts`): freeze moves initializing → ready (it needs at least one
  * real criterion), start moves ready → in-progress, a blocked flow takes only
- * unblock, and a done flow takes nothing. Every button is listed; the ones keryx
+ * unblock, and a done, closed or unreadable flow takes nothing. Every button is listed; the ones keryx
  * would refuse are off and say why, so the next step is visible.
  */
-export function stateActions(card: Pick<FlowCard, "status" | "blocked">, criteriaCount: number): StateAction[] {
+export function stateActions(card: Pick<FlowCard, "status" | "blocked"> & Partial<Pick<FlowCard, "error">>, criteriaCount: number): StateAction[] {
+  // Flow 565: a closed flow takes no action. Reopening needs the operator's confirmation in a terminal or an agent session.
+  // A flow whose status cannot be read may be closed, so the core refuses it too.
+  if (card.status === "closed" || isUnreadable(card)) {
+    const hint = card.status === "closed" ? "The flow is closed. Reopen it in a terminal or an agent session first."
+      : "The flow's status could not be read. Repair its flow.json first.";
+    return [
+      { id: "freeze", label: "Freeze criteria…", enabled: false, hint, primary: false },
+      { id: "start", label: "Start", enabled: false, hint, primary: false },
+      { id: "block", label: "Block…", enabled: false, hint, primary: false },
+      { id: "next", label: "Next task", enabled: false, hint, primary: false },
+    ];
+  }
   const blocked = card.blocked || card.status === "blocked";
   const done = card.status === "done";
   const initializing = card.status === "initializing";
@@ -173,6 +202,13 @@ export function criteriaCountOf(card: Pick<FlowCard, "acTotal">): number {
   return card.acTotal;
 }
 
+/** Flow 565: how a closed card reads: the kind and the reason, or null for any other card. */
+export function closureLine(card: Pick<FlowCard, "status" | "closureKind" | "closureReason">): string | null {
+  if (card.status !== "closed") return null;
+  const kind = card.closureKind ?? "unknown";
+  return card.closureReason ? `Closed (${kind}): ${card.closureReason}` : `Closed (${kind})`;
+}
+
 /** Free-text CLI argument rules (the Rust core refuses the same). */
 export function validateArg(label: string, v: string): string | null {
   if (v.trim() === "") return `${label} is required.`;
@@ -203,6 +239,8 @@ export function flowRef(card: FlowCard): string | null {
 export function terminalCommands(card: FlowCard): Array<{ label: string; command: string }> {
   const ref = flowRef(card);
   if (ref === null) return [];
+  // Flow 565: the one thing a closed flow takes is a reopen, which the operator confirms in a terminal.
+  if (card.status === "closed") return [{ label: "Reopen", command: `keryx flow reopen ${ref} --reason <why>` }];
   return [
     { label: "Mark implemented", command: `keryx flow implemented ${ref} --pr <draft-PR-url>` },
     { label: "Confirm a criterion", command: `keryx flow ac confirm ${ref} <ACn> --note <evidence>` },

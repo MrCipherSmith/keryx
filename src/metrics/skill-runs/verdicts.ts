@@ -51,9 +51,9 @@ export const KERYX_VERDICTS: Readonly<Record<string, Decisions>> = {
     // Records or reports flow state. `implemented` and `complete` can ask Jev for advice on the criteria
     // when that check is turned on: an opt-in, so they stay here.
     ...decide("code", [
-      "ac", "base", "block", "check", "check-complete", "complete", "confirm", "freeze", "implemented", "init", "list",
-      "next", "origin", "outcome", "owner", "recover", "renumber", "repair-reviews", "schema", "start", "status", "task",
-      "unblock",
+      "ac", "base", "block", "check", "check-complete", "close", "complete", "confirm", "freeze", "implemented", "init",
+      "list", "next", "origin", "outcome", "owner", "recover", "renumber", "reopen", "repair-reviews", "schema", "start",
+      "status", "task", "unblock",
     ]),
     // `plan` asks a model to write the plan; `check-ac` is the question to Jev itself.
     ...decide("ai", ["check-ac", "plan"]),

@@ -275,6 +275,7 @@ function targetWithHead(target: ManagedReviewTarget, head: string | null): Manag
   return head === null ? target : { ...target, head };
 }
 
+/** The flow a review belongs to: the named one, else the first that matches the target. A closed flow is taken only when no other matches. */
 export async function findRelatedFlow(input: {
   cwd: string;
   flowId?: string | undefined;
@@ -287,14 +288,16 @@ export async function findRelatedFlow(input: {
   }
 
   const dirs = await listFlowDirs(input.cwd);
+  let closed: FlowMatchResult | null = null;
   for (const dir of dirs) {
     const flow = await readFlow(input.cwd, dir);
-    if (matchesTarget(flow, dir, input.target.kind, input.target.ref)) {
-      return { id: flow.id, dir, reason: matchReason(flow, dir, input.target.kind, input.target.ref) };
-    }
+    if (!matchesTarget(flow, dir, input.target.kind, input.target.ref)) continue;
+    const match = { id: flow.id, dir, reason: matchReason(flow, dir, input.target.kind, input.target.ref) };
+    if (flow.status !== "closed") return match;
+    closed ??= match;
   }
 
-  return null;
+  return closed;
 }
 
 /**

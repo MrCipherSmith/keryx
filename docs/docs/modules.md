@@ -675,7 +675,7 @@ deterministic mechanics; cognitive work is layered on by gdskills subagents
 |---|---|
 | `init (--issue <url> \| --title "<t>") [--slug <s>] [--owner "<name>"]` | scaffold a flow package |
 | `list` | list all flows with status + task counts |
-| `status <id>` | one flow: status, source, AC state, PR, owner, latest signature, tasks, last 5 history events |
+| `status <id> [--json]` | one flow (with the closure of a `closed` one, and `storage: local`): status, source, AC state, PR, owner, latest signature, tasks, last 5 history events |
 | `freeze <id>` | record AC checksum, `initializing → ready` |
 | `start <id>` | `ready → in-progress` |
 | `task add <id> --title "<t>" [--kind context\|implement\|test\|review\|docs]` | append a task |
@@ -685,7 +685,9 @@ deterministic mechanics; cognitive work is layered on by gdskills subagents
 | `ac update <id> --reason "<why>"` \| `ac update <id> --criterion ACn --text "<criterion>" --reason "<why>"` | re-freeze AC checksum, void prior confirmations; the `--criterion`/`--text` form (flow 293) additionally rewrites or appends that one criterion's line |
 | `implemented <id> --pr <url>` | `in-progress → implemented`, record draft PR |
 | `complete <id> [--comment] [--merged <commit>] [--signed-by "<name>"]` | run completion gates; pass → `done` (appends a completion signature and records the attempt's gate outcomes), fail → `in-progress` |
-| `block <id> --reason "<why>"` | `* → blocked` (saves previous status) |
+| `close <id> --kind landed\|abandoned\|superseded --reason "<why>"` | operator-confirmed `→ closed`, recording why and a snapshot of the gates; refused on `done`, `closed`, and a flow that could complete normally or lacks only its confirmation token |
+| `reopen <id> --reason "<why>"` | operator-confirmed; `closed` back to the status it was closed from; a host answer closes or reopens a flow once |
+| `block <id> --reason "<why>"` | `→ blocked` (saves previous status); refused on `done`, `closed`, `blocked` |
 | `unblock <id>` | restore `previousStatus` |
 | `check` | consistency audit across all flows |
 
@@ -701,7 +703,9 @@ checksums), `flow/context.ts` (deterministic context collection), `flow/types.ts
 **How it works.** The state machine (`machine.ts`) runs
 `initializing → ready → in-progress → implemented → completing → done`, with
 `blocked` reachable from any non-terminal state and `unblock` restoring the saved
-`previousStatus`. **AC freeze:** `acChecksum` normalizes the criteria file and
+`previousStatus`. `closed` is a second terminal status beside `done`, set only by
+`flow close` and left only by `flow reopen`; a closed flow is never counted as done. It takes no work: `flow next` answers `closed`,
+and the task verbs, `ac confirm`, `ac update`, `ac reseal` and `base set` refuse it. **AC freeze:** `acChecksum` normalizes the criteria file and
 sha256s it; `freeze` refuses if there are zero real criteria; `assertAcIntact`
 recomputes the checksum before most mutations and throws (directing to `ac update`)
 if the file was edited outside the CLI. **Completion gates** (`complete`, evaluated in this order in
@@ -717,17 +721,19 @@ older packages report `skipped`), (4) owner — **opt-in per package**
 unset, (5) folder-committed — **opt-in per
 package** (`gates.folderCommitted`, written by `flow init` from 0.3.53; older packages
 report it `skipped`, as does a non-git directory) — fails while the flow folder is not in
-`HEAD`, (6) review — **opt-in per package** (`gates.review`, reads the review
+`HEAD`; a package created with `flow.package_storage: "local"` is skipped, even if the
+setting changes later, and under that setting an older one that is not in `HEAD` is
+skipped only when git ignores its folder, (6) review — **opt-in per package** (`gates.review`, reads the review
 records), (7) health (`deps.healthGate(cwd)`), and (8) security — omitted
 entirely when the security module is disabled; advisory mode reports pass,
 enforced/ci mode may fail. The flow folder is committed in the same PR as the code; the commit at closing
-is a rule to follow, and the gate requires only that `flow.json` is in `HEAD` before
-closing. `flow init` and `flow renumber` avoid numbers used on known remote branches
+is a rule to follow, and the gate, where it applies, requires only that `flow.json` is in
+`HEAD` before closing. `flow init` and `flow renumber` avoid numbers used on known remote branches
 (`src/flow/remote-flows.ts`: up to 500 remote-tracking refs, no network; a never-fetched
 ref is invisible and the repair is `flow renumber`), and `flow check`
 reports a clash with the default branch as `duplicate-id` (a clash with any other remote
 branch is a non-failing `branch-duplicate-id` warning) and an uncommitted folder as a
-non-failing `untracked` warning. `passed = gates.every(g
+non-failing `untracked` warning (not emitted in local mode). `passed = gates.every(g
 => g.status !== "fail")` — **skipped gates do not block**. `ac confirm` and
 `complete` each append a signature (who, when, what was signed, and the identity's
 basis — `stated`/`derived`/`unknown`; flow 289), and `complete` persists every
@@ -789,7 +795,8 @@ it never writes a trigger unattended, and every entry it creates is one
 
 **How it works.** Actions: `reconcile` runs `keryx sync --apply`; `rebuild`
 runs `keryx gdgraph build`; `open-flow` opens a flow from `action.template`
-(`skipIfOpen` avoids a second one while an equivalent flow is open); `flow-next`
+(`skipIfOpen` avoids a second one while an equivalent flow is neither `done` nor
+`closed`); `flow-next`
 without a `dispatch` block only reports `action.flow`'s next task, and with one
 dispatches a keryx agent to work that task unattended, in a throwaway git
 worktree on branch `trigger/<flow>-<task>` (committed, never pushed) —
@@ -900,7 +907,7 @@ and lifecycle status.
 |---|---|
 | `attach --flow <id> --target <kind> --ref <ref>` | create a package linked to an existing flow |
 | `start --target <kind> --ref <ref>` | create a standalone managed review package |
-| `ingest --report <path> [--flow <id>] --ref <ref>` | seed a package from a report |
+| `ingest --report <path> [--flow <id>] --ref <ref>` | seed a package from a report; without `--flow` it attaches to a flow that matches the target, a `closed` one only when no other matches |
 | `status <review-id-or-path>` | print lifecycle, target, flow, and coverage state |
 | `complete <review-id-or-path>` | validate required artifacts and mark complete |
 | `lightweight` | report-only mode; persist no managed review artifacts |

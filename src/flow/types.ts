@@ -16,7 +16,13 @@ export type FlowStatus =
   | "implemented"
   | "completing"
   | "done"
-  | "blocked";
+  | "blocked"
+  /**
+   * Flow 565: ended by the operator without completing (`flow close`). Terminal
+   * like `done`, entered and left only by `close()`/`reopen()`, never by the
+   * state machine. Never counted as `done`.
+   */
+  | "closed";
 
 /** `verify` is a first-class quality-gate task, distinct from test authoring. */
 export type TaskKind = "context" | "implement" | "test" | "verify" | "review" | "docs";
@@ -153,6 +159,12 @@ export type FlowGates = {
    * packages, where the gate reports `skipped` and never fails a completion —
    * the same opt-in shape as `tasks`/`review`/`owner`: flow folders that were
    * never committed are history this gate must not retroactively fail.
+   *
+   * Flow 565: `false` means the package was created in `local` package-storage
+   * mode (`tasks.config.json` `flow.package_storage: "local"`): the folder is not
+   * meant to be committed and the gate reports `skipped` with the local reason.
+   * `true` in `local` mode (a package from before the switch) is skipped only
+   * while git confirms the folder is ignored.
    */
   folderCommitted?: boolean | undefined;
   /**
@@ -228,6 +240,69 @@ export type FlowSignature = {
    * token (flow 299, AC3). Additive: `identity` is unchanged beside it.
    */
   confirmation?: SignatureConfirmation | undefined;
+};
+
+/** Flow 565: why a flow was closed without completing. */
+export type FlowClosureKind = "landed" | "abandoned" | "superseded";
+
+/** Flow 565: the channel an operator's yes to `flow close`/`flow reopen` arrived through. */
+export type OperatorConfirmChannel = "terminal" | "host-question" | "shell-card" | "desktop-card";
+
+/**
+ * Flow 565: what an operator confirmation returns; `undefined` from the callback is a no.
+ * `hostQuestion` is checked by the service (`isHostQuestion`) before it is stored,
+ * so it arrives here unnarrowed.
+ */
+export type OperatorConfirmation = {
+  operatorWords: string;
+  confirmedVia: OperatorConfirmChannel;
+  hostQuestion?: { source: string; ref: string; questionText: string; answerText: string; time: string } | undefined;
+};
+
+/**
+ * Flow 565: asks the operator `question` (the exact text, the same on every
+ * channel) and returns their answer, or `undefined` for anything but a yes.
+ * Throws when no operator can be asked.
+ */
+export type OperatorConfirm = (question: string) => Promise<OperatorConfirmation | undefined>;
+
+/**
+ * Flow 565: the record `flow close` writes. Everything the operator was shown
+ * when they said yes, so a closed flow can be read later without re-running a
+ * gate.
+ */
+export type FlowClosure = {
+  kind: FlowClosureKind;
+  /** One line, non-empty, no control characters. */
+  reason: string;
+  closedAt: string;
+  /** The same resolver as signatures (`resolveSignerIdentity`). */
+  closedBy: Identity;
+  confirmedVia: OperatorConfirmChannel;
+  /** The operator's answer, verbatim. */
+  operatorWords: string;
+  /** Only with `confirmedVia: "host-question"`. */
+  hostQuestion?: import("../review/types").HostQuestion | undefined;
+  /**
+   * The host question whose yes reopened the flow. Only in `closureHistory`, and only when the reopen came through a
+   * host question; absent on closures reopened before this field existed. With `hostQuestion` it is what tells a used
+   * answer from a fresh one.
+   */
+  reopenHostQuestion?: import("../review/types").HostQuestion | undefined;
+  /** The status before closing, `blocked` included. */
+  fromStatus: FlowStatus;
+  /** `flow.previousStatus`, moved here when `fromStatus` is `blocked`. */
+  fromPreviousStatus?: FlowStatus | undefined;
+  /** The working tree's HEAD at closing, or null when it could not be read. */
+  head: string | null;
+  /** Only when `--pr` was given; `unverified` whenever the tracker did not say. */
+  pr?: { url: string; state: "merged" | "open" | "closed" | "unverified" } | undefined;
+  /** A flow id or URL; only for kind `superseded`. */
+  supersededBy?: string | undefined;
+  /** The full `checkComplete` gate snapshot at closing. */
+  gates: GateOutcome[];
+  /** Whether `complete` could have started at closing, as `checkComplete` said. */
+  transition: { allowed: boolean; detail: string };
 };
 
 export type FlowState = {
@@ -332,6 +407,10 @@ export type FlowState = {
    * and never as `none`. Nothing gates on it.
    */
   acKinds?: Record<string, AcKindRecord> | undefined;
+  /** Flow 565: the current closure, present only while `status` is `closed`. */
+  closure?: FlowClosure | undefined;
+  /** Flow 565: closures undone by `flow reopen`, oldest first. Append-only. */
+  closureHistory?: FlowClosure[] | undefined;
   tasks: FlowTask[];
   history: FlowHistoryEvent[];
 };
@@ -354,6 +433,8 @@ export type FlowSummary = {
    * "no collision" and "did not look" would arrive as the same `undefined`.
    */
   duplicateId: boolean;
+  /** Flow 565: present only on a `closed` flow. */
+  closure?: FlowClosure | undefined;
 };
 
 // --- Tracker adapter (D5) ---
@@ -522,6 +603,50 @@ export type FlowTaskAddInput = {
   kind?: TaskKind | undefined;
   // v2: optional task dependencies (IDs of tasks this one depends on).
   dependsOn?: string[] | undefined;
+};
+
+/** Flow 565: what `flow close` read under the lock: what it will record, and the tasks it leaves as they are. */
+export type FlowCloseSnapshot = {
+  check: FlowCompletionCheck;
+  head: string | null;
+  /** Only when `--pr` was given. */
+  pr?: FlowClosure["pr"];
+  tasks: readonly FlowTask[];
+};
+
+/**
+ * Flow 565: `flow close`. `kind`, `reason`, `pr` and `supersededBy` are the raw
+ * flag values; the service validates them before it reads the flow.
+ */
+export type FlowCloseInput = {
+  cwd: string;
+  id: string;
+  kind?: string | undefined;
+  reason?: string | undefined;
+  pr?: string | undefined;
+  supersededBy?: string | undefined;
+  /**
+   * Called under the flow lock after every refusal. `snapshot` is the very check and HEAD the closure will record,
+   * so a caller that showed the operator an earlier reading can compare without evaluating the gates again.
+   */
+  confirm: (question: string, snapshot: FlowCloseSnapshot) => ReturnType<OperatorConfirm>;
+  /** Identity inputs for `closure.closedBy`. See `resolveSignerIdentity`. A stated `signedBy` is part of the question. */
+  signedBy?: string | undefined;
+  signedByEnv?: string | undefined;
+  gitIdentity?: string | undefined;
+};
+
+/** Flow 565: `flow reopen`. */
+export type FlowReopenInput = {
+  cwd: string;
+  id: string;
+  reason?: string | undefined;
+  /** Called under the flow lock with the closure that would be undone. */
+  confirm: (question: string, closure: FlowClosure) => ReturnType<OperatorConfirm>;
+  /** Identity inputs for who reopened, named in the history line. See `resolveSignerIdentity`. A stated `signedBy` is part of the question. */
+  signedBy?: string | undefined;
+  signedByEnv?: string | undefined;
+  gitIdentity?: string | undefined;
 };
 
 export type FlowCompleteResult = {
@@ -818,6 +943,14 @@ export interface FlowService {
    */
   recover(input: { cwd: string; id: string; reason: string }): Promise<FlowState>;
   block(input: { cwd: string; id: string; reason: string }): Promise<FlowState>;
+  /**
+   * Close a flow without completing it (flow 565). Refuses, writing nothing, on
+   * bad arguments, a `done` or `closed` flow, a flow that passes its gates, or
+   * no operator yes. Sets `status` directly, never through the state machine.
+   */
+  close(input: FlowCloseInput): Promise<FlowState>;
+  /** Undo a `close` (flow 565): the closure moves to `closureHistory` and the original status comes back. */
+  reopen(input: FlowReopenInput): Promise<FlowState>;
   unblock(input: { cwd: string; id: string }): Promise<FlowState>;
   check(input: { cwd: string }): Promise<FlowCheckResult>;
   /**

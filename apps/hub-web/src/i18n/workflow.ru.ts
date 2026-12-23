@@ -181,6 +181,7 @@ export default {
   statusImplemented: "На приёмке",
   statusCompleting: "Завершение",
   statusDone: "Готово",
+  statusClosed: "Закрыт",
   reload: "Обновить",
   cancel: "Отмена",
   saved: "Сохранено",
