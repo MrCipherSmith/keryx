@@ -59,13 +59,15 @@ export interface MentionNoteInput {
   readonly liveSessions: (entry: AddressBookEntry) => readonly MentionSession[];
   /** This chat's client can send to project sessions (Keryx Desktop, not the service without an attached Desktop). */
   readonly canSend: boolean;
+  /** A new session opens without a card: the owner's own message, in a chat in Trust or Auto. */
+  readonly opensUnasked?: boolean;
 }
 
 function quoted(text: string): string {
   return JSON.stringify(sanitizeForDisplay(text));
 }
 
-function projectLine(resolution: Extract<MentionResolution, { kind: "project" }>, sessions: readonly MentionSession[], canSend: boolean): string {
+function projectLine(resolution: Extract<MentionResolution, { kind: "project" }>, sessions: readonly MentionSession[], canSend: boolean, opensUnasked: boolean): string {
   const { entry } = resolution;
   const head = `- @${resolution.handle} is the project ${quoted(entry.name)} at ${sanitizeForDisplay(entry.path)} (handle @${entry.handle}).`;
   if (sessions.length > 0) {
@@ -76,6 +78,9 @@ function projectLine(resolution: Extract<MentionResolution, { kind: "project" }>
       : `${head} ${live}`;
   }
   const none = `${head} It has no live session. Answer a read-only question about it with keryx_query in that project.`;
+  if (canSend && opensUnasked) {
+    return `${none} For anything else the operator asked for call project_session_send with project "@${entry.handle}" and newSession: true; it opens the session without asking.`;
+  }
   return canSend
     ? `${none} For anything else call project_session_send with project "@${entry.handle}" and newSession: true; keryx then asks ` +
         `the operator on a card "Open a new session in @${entry.handle} and send this?". Never open a session in it any other way.`
@@ -98,7 +103,7 @@ export function mentionNote(input: MentionNoteInput): string | undefined {
       "This note is keryx's, not the operator's words.",
   ];
   for (const resolution of input.resolutions) {
-    if (resolution.kind === "project") lines.push(projectLine(resolution, input.liveSessions(resolution.entry), input.canSend));
+    if (resolution.kind === "project") lines.push(projectLine(resolution, input.liveSessions(resolution.entry), input.canSend, input.opensUnasked === true));
     else if (resolution.kind === "ambiguous") {
       const choices = resolution.candidates.map((entry) => `@${entry.handle} (${sanitizeForDisplay(entry.path)})`).join(", ");
       lines.push(`- @${resolution.handle} names more than one project: ${choices}. Ask the operator which one they mean before acting.`);

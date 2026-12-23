@@ -21,10 +21,6 @@ test("a session started on one model is switched to another between turns, and D
 
   // Turn 1: start a session in alpha on the chosen model.
   const first = await world.ownerSaysInTelegram("start alpha on sonnet and run the tests");
-  // The address book is on, so a new session opens only on the operator's card, in trust too (ADR-0005 decision 4).
-  const card = await chat.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
-  expect(chat.frames.some((f) => f.method === KERYX_ACP_EXTENSION_METHODS.assistantSendToProject)).toBe(false);
-  chat.respond(card.id, { result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
   const start = await chat.waitFor((f) => f.method === KERYX_ACP_EXTENSION_METHODS.assistantSendToProject);
   expect(start.params).toMatchObject({ project: alpha, newSession: true, model: "anthropic/claude-sonnet-5-5" });
   expect(start.params).not.toHaveProperty("setModel");
@@ -39,6 +35,8 @@ test("a session started on one model is switched to another between turns, and D
   chat.respond(switched.id, { result: { opened: true, sessionId: "alpha-s1", model: { value: "anthropic/claude-opus-5-5", applied: true } } });
   await world.turnEnded(second.promptId);
 
+  // The owner's own message in Trust opens the session without a card.
+  expect(chat.frames.some((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission)).toBe(false);
   // The owner reads the outcome where they asked; Desktop got the start and the switch, nothing else.
   await until(() => world!.telegramMessages().some((message) => message.text.includes("now runs on anthropic/claude-opus-5-5")), "the second answer in Telegram");
   expect(world.chatReply()).toContain("now runs on anthropic/claude-opus-5-5");

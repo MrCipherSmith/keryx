@@ -33,6 +33,7 @@ import { readLiveTelegram, startTelegramPoller } from "./callbacks";
 import { currentDeadlineMs, loadAssistantConfig } from "./config";
 import { createDigestClock, type DigestClock, type DigestClockOptions } from "./digest-clock";
 import { chatListening, flushAccepted, flushDrivenSessions, flushMirror, flushVoice } from "./chat-mailbox";
+import { heldForAssistant } from "./assistant-hold";
 import { createDoneCardPublisher } from "./done-card";
 import { createErrandBook } from "./errand-book";
 import { createErrandPublisher } from "./errand-publisher";
@@ -468,6 +469,9 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
                   deadlineMs: liveDeadlineMs(),
                   isStopped: aborted,
                   isAlive,
+                  // Only while there is a chat to answer; its turn, or the hold running out, brings the card.
+                  heldForAssistant: (row, deadlineMs, now) =>
+                    (options.chatHost !== undefined || chatListening(options.dir)) && heldForAssistant(row, { deadlineMs, now, ...(options.dir === undefined ? {} : { dir: options.dir }) }),
                   approvalCard: assistantSwitchOn("approvalCard", process.env, options.dir),
                   ...(options.dir === undefined ? {} : { dir: options.dir }),
                   ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),

@@ -7300,7 +7300,7 @@ async function executeCallUnbounded(
     let cardTitle: string | undefined;
     let cardChoice: CardChoice | undefined;
     let autoModeRefusal: string | undefined;
-    if (tool.confirmation !== undefined && tool.confirmationApplies?.(input) !== false) {
+    if (tool.confirmation !== undefined && tool.confirmationApplies?.(input, untrustedOrigin) !== false) {
       const confirmation = await tool.confirmation(input);
       if ("error" in confirmation) {
         return { output: `${call.name} refused: ${confirmation.error}`, isError: true, ...(confirmation.untrusted === true ? { untrusted: true } : {}) };
@@ -7313,7 +7313,7 @@ async function executeCallUnbounded(
       if (mode === "auto" && autoModeRefusal !== undefined) card = [...card, `Auto mode leaves this to you: ${autoModeRefusal}`];
     }
     const rawDecision = resolveApprovalDecision({
-      mode,
+      mode: mode === "ask" && tool.coveredByOwner?.(input) === true ? "trust" : mode,
       risk,
       destructive,
       credentials: credentials || card !== undefined,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { redactSensitiveText } from "./redact";
+import { redactSensitiveLines, redactSensitiveText } from "./redact";
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "./entropy-gate";
 
 // F3: tool output is scrubbed before it enters provider-bound agent history, so a
@@ -395,4 +395,52 @@ test.each([
   "Send the Authorization header with each request.",
 ])("an Authorization header with no credential in it stays as it is: %s", (line) => {
   expect(redactSensitiveText(line)).toBe(line);
+});
+
+describe("redactSensitiveLines: a secret parted from its label by a line break or Markdown", () => {
+  afterEach(() => resetEntropyGateForTests());
+  /** Made up, and put together here so that no scanner reads one in the file. */
+  const value = ["kD8f2LmQp9", "xZr4TvWn7Yb3"].join("");
+  const fence = "```";
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+
+  for (const text of [
+    `password:\n${value}`, `API key:\n\n${value}`, `token\n  ${value}`, `Authorization: Bearer\n${value}`, `password:\r\n${value}\r\nnext`,
+    `**Password:** \`${value}\``, `**Password:**\n\`${value}\``, `__Token:__\n- ${value}`, `> token:\n> ${value}`, `the password is\n${value}`,
+    `API key:\n${fence}text\n${value}\n${fence}\nUse it today.`, `| Token | ${value} |`, `API key:\n${value} is the new one`, `token:\n${sha}`, `password=\n${value}`,
+    `The password for the database is:\n${value}`, `Admin password for staging:\n${value}`, `**Password (new):**\n\n\`${value}\``, `API key for the staging server:\n${fence}\n${value}\n${fence}`,
+  ]) {
+    test(`only the value is masked: ${JSON.stringify(text.replace(value, "<value>"))}`, () => {
+      const shown = redactSensitiveLines(text);
+      expect(shown).toBe(text.replace(/kD8f\w+|0123\w+/, /\[REDACTED:\w+\]/.exec(shown)?.[0] ?? "nothing was masked"));
+    });
+  }
+
+  for (const text of [
+    "the token\nlimit was reached", "**Token:** expires in 24 hours", "**API_KEY:** required", "secret:\n\n- one\n- two",
+    "## API\n\n`createDoneCardPublisherV2ForSession`", "Renamed the token\n`parseTokenV2FromHeader`", `## Auth\n- ${sha} fix`, `Commits for auth:\n- ${sha}`, `I removed the token\n\n${sha}`, `The token was removed in these commits:\n- ${sha}`, "The password is checked in these files:\n- src/login2.ts\n- `checkPasswordV2`",
+    "Files for the token:\n- src/assistant/done-card-2.test.ts\n- docs/2026-12-23-handover-v2.md", "password:\nsrc/security/detect/entropy2.ts",
+    `${fence}ts\nconst token =\n  readTokenFromConfigV2Something(a);\nconst apiKey = buildApiKeyFromParts7Of9(b);\n${fence}`, `${fence}diff\n@@ -1,2 +1,2 @@\n-const token =\n-  readTokenFromConfigV2Something(a);\n+const token = readTokenFromConfigV3Something(a);\n${fence}`,
+    `${fence}ts\nconst apiKey: string =\n  settings.key;\n${fence}`, "| key | value |\n|---|---|\n| retries | 3 |", "The key\n\n1. run `bun test src/security/redact2.test.ts`",
+  ]) {
+    test(`unchanged: ${JSON.stringify(text)}`, () => expect(redactSensitiveLines(text)).toBe(text));
+  }
+
+  test("a secret in a code block is masked, whatever stands beside it", () => {
+    const shown = redactSensitiveLines(`${fence}ts\nconst token =\n  "${value}";\nlogin(password = ${value});\n${fence}\ntoken: ${value}(new)`);
+    expect(shown).not.toContain(value);
+    expect(shown).toContain("const token =\n");
+  });
+
+  test("it masks what redactSensitiveText masks, honours the entropy switch, and stays fast on hostile text", () => {
+    expect(redactSensitiveLines(`password: ${value}`)).toBe(redactSensitiveText(`password: ${value}`));
+    setEntropyBackendEnabledForTests(false);
+    expect(redactSensitiveLines(`password:\n${value}`)).toBe(`password:\n${value}`);
+    setEntropyBackendEnabledForTests(true);
+    const started = performance.now();
+    redactSensitiveLines(`${"token\n```\n".repeat(20_000)}${"-key".repeat(20_000)}token${" ".repeat(200_000)}`);
+    redactSensitiveLines(`password:\nx${".".repeat(200_000)}y`);
+    redactSensitiveLines(`password${" a".repeat(100_000)}\n${"password for the ".repeat(10_000)}`);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
 });

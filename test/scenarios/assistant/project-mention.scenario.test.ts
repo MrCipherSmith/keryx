@@ -1,6 +1,7 @@
 // Scenario (ADR-0005, slice 2): the owner mentions a project as @alpha in Telegram. keryx resolves the handle against the
 // address book and tells the model, in its own note, that alpha has no live session; the model sends with
-// newSession: true, and keryx asks the owner on a card "Open a new session in @alpha and send this?" even in trust mode.
+// newSession: true. In Ask keryx asks the owner on a card "Open a new session in @alpha and send this?"; in Trust the owner's
+// own message is enough (owner-instruction.scenario.test.ts).
 // Confirmed, Desktop opens the session with the exact text; declined, nothing is sent.
 
 import { afterEach, expect, test } from "bun:test";
@@ -37,8 +38,7 @@ async function ownerMentionsAlpha(): Promise<{ card: { id: number; params: unkno
     const read = readAddressBook(dir);
     return read.ok && read.book.projects.some((entry) => entry.handle === "alpha");
   }, "the daemon to put alpha in the address book", 10_000);
-  // Trust mode: a plain send would go without asking; opening a session still takes the card.
-  const mode = chat.request("session/set_mode", { sessionId, modeId: "trust" });
+  const mode = chat.request("session/set_mode", { sessionId, modeId: "ask" });
   await chat.waitFor((f) => f.id === mode);
 
   const { promptId } = await world.ownerSaysInTelegram("@alpha run the tests and tell me what fails");

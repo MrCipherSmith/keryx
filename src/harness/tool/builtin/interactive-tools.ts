@@ -198,9 +198,15 @@ export interface InteractiveTool {
   /**
    * Whether THIS call needs the `confirmation` card. Absent: every call does. False: the call goes through the ordinary
    * gate of its risk and mode (the assistant's `project_request_answer` on a request it may answer itself; a request it
-   * may not answer always takes the card). Synchronous, with no side effect.
+   * may not answer always takes the card). `untrusted`: outside text was read before this call. Synchronous, with no side
+   * effect.
    */
-  confirmationApplies?: (input: Record<string, unknown>) => boolean;
+  confirmationApplies?: (input: Record<string, unknown>, untrusted?: boolean) => boolean;
+  /**
+   * The owner's own message already covers THIS write, so a session in Ask runs it as one in Trust does. Only for a call
+   * whose own check decided so in code; outside text read before it, a card, a risk and a hook still ask.
+   */
+  coveredByOwner?: (input: Record<string, unknown>) => boolean;
   /** Flow 295 (F8): called with the confirmation's token when the operator declined, so the tool drops its draft. */
   confirmationDeclined?: (token: string) => void;
   /**

@@ -36,7 +36,7 @@ import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
 import { addRestoreOriginNote, isRestoreOriginNoteLine } from "../session/sync/restore-note";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines, redactSensitiveText } from "../security/service";
 import { ACP_TELEGRAM_SESSION_METHOD, modelFailureNotice, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
 import {
   agentContextWindow,
@@ -262,6 +262,8 @@ import { briefRefusal, ChildChannel, clientManagesChildren, refusalText, type Ch
 import { childEditPatch } from "./child-edit-patch";
 import { hcAgentLaunchesOf } from "../lib/command-risk";
 import { childCommandArgs, createChildPermissionGate, type ChildGateContext, type ChildPermissionRequest } from "./child-channel-gate";
+import { assistantAnswersFirst, releaseToOwner } from "../assistant/assistant-hold";
+import { readChatMode, writeChatMode } from "../assistant/chat-mode";
 import { continueTargetOf } from "../assistant/done-card";
 import { type LimitDeps, limitsOn } from "../assistant/limits";
 import { assistantProcessIsAlive, runningPid } from "../assistant/telegram-runtime";
@@ -1098,12 +1100,25 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const permissionModeDefault = options.permissionModeDefault ?? ((root: string) => getProjectPermissionMode(root));
   const initialModeFor = (root: string): PermissionMode => {
     try {
-      return permissionModeDefault(root) ?? DEFAULT_PERMISSION_MODE;
+      // The background chat runs in the mode its owner chose last, over a restart of its process (chat-mode.ts).
+      return (servesAssistantService() ? readChatMode(options.assistant?.dir) : undefined) ?? permissionModeDefault(root) ?? DEFAULT_PERMISSION_MODE;
     } catch {
       return DEFAULT_PERMISSION_MODE;
     }
   };
   const modeOf = (sessionId: string): PermissionMode => sessionModes.get(sessionId) ?? DEFAULT_PERMISSION_MODE;
+  /** The owner chose `mode` for the session. */
+  const chooseMode = (sessionId: string, mode: PermissionMode): void => {
+    sessionModes.set(sessionId, mode);
+    if (!servesAssistantService()) return;
+    try {
+      writeChatMode(options.assistant?.dir, mode);
+    } catch (error) {
+      options.logError(`acp: the assistant chat's mode was not kept for its next start: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  /** The turn of assistant chat `sessionId` is work the owner asked for with their own Telegram message. */
+  const ownerAskedTurn = (sessionId: string): boolean => activeTurns.get(sessionId)?.origin?.() === "assistant";
 
   /**
    * One shell-task supervisor per ACP session, kept across `session/load` of the
@@ -1214,6 +1229,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const followUpDropped = (followUp: ProjectFollowUp): void => {
     options.logError(`acp: session ${followUp.wait.sessionId}: too many project follow-ups waiting; the oldest was dropped`);
     doneCards?.followUpEnded(followUp, false);
+    requestToOwner(followUp);
+  };
+  /** The chat will not answer (any more) what `followUp` handed it: a request still open goes to the owner now, not after its hold. */
+  const requestToOwner = (followUp: ProjectFollowUp): boolean => {
+    const request = followUp.request?.request;
+    if (request === undefined || !assistantAnswersFirst(request, brokerDir) || !projectRequestStillPending(request.id)) return false;
+    try {
+      releaseToOwner(brokerDir, request.id);
+    } catch (error) {
+      options.logError(`acp: request ${request.id} waits for its hold to run out: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return true;
   };
   /** Hand every new request of a driven session to its assistant session, as a follow-up turn. */
   const pollDriven = (): void => {
@@ -1256,7 +1283,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (state === undefined || !registry.canPersist(sessionId)) {
       drivenSessions.dropAssistantSession(sessionId);
       const dropped = projectReplies.dropSession(sessionId);
-      for (const followUp of dropped) doneCards?.followUpEnded(followUp, false);
+      for (const followUp of dropped) {
+        doneCards?.followUpEnded(followUp, false);
+        requestToOwner(followUp);
+      }
       if (dropped.length > 0) options.logError(`acp: session ${sessionId}: ${dropped.length} project repl${dropped.length === 1 ? "y" : "ies"} dropped: the session is not held here`);
       return;
     }
@@ -1282,6 +1312,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     void handleSessionPrompt({ sessionId, prompt: projectFollowUpPrompt(followUp) }, { source: "project-reply", followUp }).catch((error: unknown) => {
       // Refused before it was a turn; one that ran has told the card already.
       doneCards?.followUpEnded(followUp, false);
+      requestToOwner(followUp);
       options.logError(`acp: session ${sessionId}: the project reply turn failed: ${error instanceof Error ? error.message : String(error)}`);
     });
   };
@@ -1414,11 +1445,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (drivenPoll !== undefined) pollDriven();
     // A view that closed or reloaded no longer knows which session it was; the send's own answer named it.
     const drivenId = drivenSessions.sessionOf(reply.requestId);
+    const task = drivenSessions.taskOf(reply.requestId);
     drivenSessions.release(reply.requestId);
     const settled = projectReplies.settle(reply.projectSessionId === undefined && drivenId !== undefined ? { ...reply, projectSessionId: drivenId } : reply);
     // The send names the errand: a session may work for two.
     const errand = settled === undefined ? undefined : errandLinks?.replied(reply.requestId, reply.status);
-    const followUp = settled === undefined || errand === undefined ? settled : { ...settled, errand };
+    const followUp = settled === undefined ? undefined : { ...settled, ...(errand === undefined ? {} : { errand }), ...(task === undefined ? {} : { task }) };
     if (followUp === undefined) {
       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectReply} ignored: no send ${reply.requestId} waits for a reply`);
       return;
@@ -1579,6 +1611,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return (call, folder, cwd) => ownerMustAnswer(call, { root: folder, ...(cwd === undefined ? {} : { cwd }) }, settings);
   }
 
+  /** A session's name on its cards. The assistant chat has none: its title is its first message, which may be days old. */
+  const cardSessionName = (sessionId: string): string | undefined => (profile === "assistant" ? undefined : registry.get(sessionId)?.handle.summary.title);
+
   /** Closes a child's permission request: through the registry when it tracks it, else as `fallback` did before. */
   function withdrawChildPermission(requestId: string, reason: string, fallback: "withdraw" | "cancel"): void {
     if (requestBridge.tracks(requestId)) closeRequest(requestId, reason);
@@ -1686,7 +1721,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const assistantAsk = assistant?.askLeg({
       sessionId,
       project: registry.get(sessionId)?.resolvedRoot ?? "",
-      sessionName: registry.get(sessionId)?.handle.summary.title,
+      sessionName: cardSessionName(sessionId),
       sessionTask: turn?.task,
       request,
       stateRef: stateRefOf(sessionId, turn),
@@ -1842,9 +1877,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const withdraw = (): void => {
       if (requestId !== undefined) clientRequests.withdraw(requestId, "the send to the project was withdrawn", reportLate);
     };
-    // The chat's permission mode travels with the send: Keryx Desktop starts a new session in it (owner decision 2026-12-18).
+    // The chat's permission mode travels with the send: Keryx Desktop starts a new session in it (owner decision 2026-12-18),
+    // for work the owner asked for in Telegram never past Trust.
     // The new session's model is already in the request (`newSessionModelFor`).
-    const params = { sessionId, ...request, mode: modeOf(sessionId) };
+    const params = { sessionId, ...request, mode: workOrigin === "assistant" ? modeForOrigin(workOrigin, modeOf(sessionId)) : modeOf(sessionId) };
     const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, params, (id) => {
       requestId = id;
       turn?.permissionRequestIds.add(id);
@@ -2027,6 +2063,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       resolutions,
       liveSessions: (entry) => live.filter((row) => resolvePath(row.project) === resolvePath(entry.path)).map((row) => ({ sessionId: row.sessionId, source: row.source })),
       canSend: clientSendsToProject(projectCapabilities(sessionId)),
+      opensUnasked: ownerAskedTurn(sessionId) && modeOf(sessionId) !== "ask",
     });
   }
 
@@ -2122,7 +2159,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     ...chatErrandsFor(sessionId),
     listProjects: (onWarn) => withStoredBook(lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, onWarn)),
     refreshProjects: async (onWarn) => withStoredBook(await listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh)),
-    ...(addressBookEnabled() ? { addressBook: true } : {}),
+    ...(addressBookEnabled() ? { addressBook: true, opensUnasked: () => ownerAskedTurn(sessionId) && modeOf(sessionId) !== "ask" } : {}),
     listSessions: liveSessionFeed,
     // A turn a done card's Continue started sends to that card's session only.
     continueTarget: () => continueTargetOf(activeTurns.get(sessionId)?.task),
@@ -2190,7 +2227,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const asOperator = checkAnswer(requestId, input, "operator-via-chat", deps);
       if (!asOperator.ok) return asOperator;
       const asAssistant = owner === "chat" ? checkAnswer(requestId, input, "assistant", deps) : undefined;
-      if (asAssistant?.ok === true) return { ok: true, by: "assistant" };
+      if (asAssistant?.ok === true) return { ok: true, by: "assistant", ...(read.request.ownerAsked === true && ownerAskedTurn(sessionId) ? { ownerAsked: true as const } : {}) };
       // The operator's card shows the request whole and the answer resolved; a request cut before it reached keryx is
       // not confirmed here except as a deny (the Telegram card refuses Allow on it too).
       const card = operatorRelayCard(read.request, asOperator);
@@ -2538,7 +2575,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   /** Switch a session's mode (`session/set_mode` or `/mode`) and tell the client. */
   function setSessionMode(sessionId: string, mode: PermissionMode): void {
-    sessionModes.set(sessionId, mode);
+    chooseMode(sessionId, mode);
     sendUpdate(sessionId, { sessionUpdate: "current_mode_update", currentModeId: mode });
   }
 
@@ -2730,7 +2767,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const approval: ApprovalLegContext | undefined = ask.approval === undefined ? undefined : {
         sessionId,
         project: registry.get(sessionId)?.resolvedRoot ?? "",
-        sessionName: registry.get(sessionId)?.handle.summary.title,
+        sessionName: cardSessionName(sessionId),
         sessionTask: turn.task,
         tool: ask.approval.tool,
         ...(ask.approval.kind === undefined ? {} : { kind: ask.approval.kind }),
@@ -2741,6 +2778,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // Work from outside asks its owner: the assistant that may have passed it on does not answer for them.
         // So does what the owner is asked in every mode.
         ...(alwaysAsks(turn.origin?.() ?? "session") || ask.approval.meta?.ownerRisk !== undefined ? { operatorOnly: true } : {}),
+        // A call made after outside text was read is not covered by the owner's message.
+        ...(profile !== "assistant" && turn.origin?.() === "assistant" && ask.approval.meta?.untrustedOrigin !== true ? { ownerAsked: true } : {}),
         ...registryLink(() => requestId, (actor) => { viaBroker = actor; }),
       };
       const assistantLeg = assistant === undefined || approval === undefined || turn.topicOnly === true ? undefined : assistant.approvalLeg(approval);
@@ -3675,7 +3714,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       refuse(invalidParams(`${method}: unknown mode "${modeId}"; choose one of: ask, trust, auto`, { modeId }));
     }
     // Applied now — the next gated call reads it — and announced once the reply is out.
-    sessionModes.set(sessionId, modeId);
+    chooseMode(sessionId, modeId);
     touch(sessionId);
     onReplied(requestId, () => {
       sendUpdate(sessionId, { sessionUpdate: "current_mode_update", currentModeId: modeId });
@@ -4837,8 +4876,19 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     let finishIssueActivity: (() => void) | undefined;
     // The assistant chat only: a turn the operator started, from the app or from the Telegram topic, or a project's
     // reply, which is answered in the topic the send came from.
+    //
+    // What the owner asked for in the assistant's topic is answered there, in the assistant's words: a done card, which is in
+    // the session's own topic, does not stand in for that answer, and a request whose card the owner gets anyway needs no
+    // words beside it.
+    const askedByOwner = projectReply?.wait.origin === "assistant";
+    const cardTells = projectReply !== undefined && doneCards?.carried(projectReply) === true;
     const chatTurn = projectReply !== undefined
-      ? chatBridge?.followUpStarted(projectReply.reply?.projectSessionId ?? projectReply.request?.request.sessionId, doneCards?.carried(projectReply))
+      ? askedByOwner && cardTells
+        ? chatBridge?.followUpStarted(undefined, "status")
+        : chatBridge?.followUpStarted(
+            projectReply.reply?.projectSessionId ?? projectReply.request?.request.sessionId,
+            cardTells || (askedByOwner && projectReply.request?.mayAnswer.ok === false) || (projectReply.request?.request.ownerAsked === true ? "status" : false),
+          )
       : wake === undefined && terminalResults === undefined && !resumePreparation
         ? chatBridge?.turnStarted(renderAcpPrompt(promptField).text, sessionId)
         : undefined;
@@ -4933,7 +4983,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       let progressSent = false;
       const mirror = (text: string, final = false): void => {
         if (outputGeneration === undefined) return;
-        const safe = redactSensitiveText(text).trim();
+        const safe = redactSensitiveLines(text).trim();
         if (safe.length === 0) return;
         void telegramBindings.enqueueMirror(sessionId, outputGeneration, safe).then((accepted) => {
           if (final && !accepted && !stopping && registry.get(sessionId)?.lease === state.lease && registry.canPersist(sessionId)) {
@@ -5211,8 +5261,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // The errand's report tells Telegram of this end: the turn's own words stay in the chat.
         if (errandFinished) chatTurn?.reported();
         // Telegram has the session's done card only, which reads as if the chat went on from there.
-        else if (limitStopText !== undefined && doneCards?.carried(projectReply) === true) chatTurn?.note(followUpStoppedNote(limitStopText));
+        else if (limitStopText !== undefined && cardTells && !askedByOwner) chatTurn?.note(followUpStoppedNote(limitStopText));
         doneCards?.followUpEnded(projectReply, errandFinished);
+        // The chat left the request open: the owner's card comes now, and says what the turn's words would.
+        if (requestToOwner(projectReply)) chatTurn?.reported();
       }
       // A Continue whose turn ends with no send (held back by a waiting card, declined, never tried) is not "Continued".
       const unsent = turn.continueReported === true ? undefined : continueTargetOf(turn.task);

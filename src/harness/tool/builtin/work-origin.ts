@@ -22,12 +22,15 @@ export interface WorkOriginRef {
   join(origin: WorkOrigin): void;
 }
 
-/** From weakest to strongest: telling where asking work came from matters for how long its questions wait. */
-const RANK: readonly WorkOrigin[] = ["session", "assistant", "unknown", "hub", "telegram"];
+/**
+ * From weakest to strongest: telling where asking work came from matters for how long its questions wait. Keryx Desktop
+ * keeps the same list (`assistant_chat.rs`) and passes no other word on.
+ */
+export const WORK_ORIGINS: readonly WorkOrigin[] = ["session", "assistant", "unknown", "hub", "telegram"];
 
 /** The origin of work with several: any that asks makes the whole ask. */
 export function joinOrigins(...origins: readonly WorkOrigin[]): WorkOrigin {
-  return origins.reduce<WorkOrigin>((held, next) => (RANK.indexOf(next) > RANK.indexOf(held) ? next : held), "session");
+  return origins.reduce<WorkOrigin>((held, next) => (WORK_ORIGINS.indexOf(next) > WORK_ORIGINS.indexOf(held) ? next : held), "session");
 }
 
 /** Whether work of `origin` asks before every gated action instead of using the session's permission mode. */
@@ -74,5 +77,5 @@ export function unattendedOriginNote(origin: WorkOrigin | undefined, mode: strin
 
 /** An origin read back from a file; anything not understood is `unknown`. */
 export function storedOrigin(value: unknown): WorkOrigin {
-  return RANK.find((origin) => origin === value) ?? "unknown";
+  return WORK_ORIGINS.find((origin) => origin === value) ?? "unknown";
 }

@@ -13,11 +13,12 @@ import { FAKE_CHAT_ID, OWNER_ID, STRANGER_ID } from "../remote/remote.test-helpe
 import { BotApiError } from "../remote/types";
 import { awaitResolution, requestStatus, resolveRequest, submitRequest } from "./broker";
 import { createCallbackHandler, DEFAULT_OTHER_WAIT_MS, readLiveTelegram } from "./callbacks";
-import { listIncoming, writeChatListener } from "./chat-mailbox";
+import { flushMirror, listIncoming, listMirror, MAILBOX_TTL_MS, REQUEST_NOTE_TTL_MS, writeChatListener } from "./chat-mailbox";
 import { buildPendingView } from "./display";
 import { escalatePending, MAX_SEND_ATTEMPTS, offeredVerbs, readEscalation, SEND_RETRY_BASE_MS, writeEscalation } from "./escalation";
 import { listDecisions } from "./journal";
 import { assistantConfigPath, assistantInboxDir } from "./paths";
+import { fileRequestStore, RequestRegistry } from "./request-registry";
 import { acquireTelegramLock } from "./telegram-lock";
 import { saveAssistantTelegramConfig } from "./config-write";
 import { isAllowedPress } from "./telegram-config";
@@ -379,6 +380,77 @@ describe("a send failure or a timeout", () => {
     expect(requestStatus("r1", dir)).toMatchObject({ status: "undelivered" });
     expect(listDecisions(dir)).toMatchObject([{ outcome: "undelivered", decidedBy: "assistant" }]);
     expect(api.callCount("sendMessage")).toBe(MAX_SEND_ATTEMPTS);
+  });
+
+  describe("the note for a card that never got there", () => {
+    const refused = () => new BotApiError("rejected", "sendMessage: 400 Bad Request", { status: 400 });
+    const flush = () => flushMirror({ bot: api, telegram: TELEGRAM, dir, now: () => clock });
+    const registry = () => RequestRegistry.load(fileRequestStore(dir)).registry;
+    const NOTE = "ℹ️ <i>A request in project waits in Keryx Desktop. Its card could not be delivered here.</i>";
+
+    test("is posted once, without the request's text, and not again after a restart", async () => {
+      submitRequest(request("r1", { project: "/work/project", tool: "shell_exec", args: "deploy the-private-thing" }), dir);
+      api.failNext("sendMessage", refused());
+      await escalate();
+      await flush();
+      // A process that starts now has only the disk.
+      await escalate();
+      await flush();
+      expect(api.sent.map((message) => message.text)).toEqual([NOTE]);
+      expect(listMirror(dir)).toEqual([]);
+    });
+
+    test("is queued only when the retries are over, and waits out a failing Telegram", async () => {
+      submitRequest(request("r1", { project: "/work/project" }), dir);
+      for (let attempt = 1; attempt <= MAX_SEND_ATTEMPTS; attempt += 1) {
+        expect(listMirror(dir)).toEqual([]);
+        api.failNext("sendMessage", new BotApiError("network", "sendMessage: request failed"));
+        await escalate(stubProvider(), 3_600_000);
+        clock += SEND_RETRY_BASE_MS * 2 ** attempt;
+      }
+      expect(listMirror(dir)).toHaveLength(1);
+      api.failNext("sendMessage", new BotApiError("network", "sendMessage: request failed"));
+      await flush();
+      expect(api.sent).toEqual([]);
+      await flush();
+      expect(api.sent.map((message) => message.text)).toEqual([NOTE]);
+    });
+
+    test("is not queued when the request was answered while the card was on its way", async () => {
+      submitRequest(request("r1"), dir);
+      api.failNext("sendMessage", refused());
+      const answering = stubProvider();
+      const send = api.sendMessage.bind(api);
+      api.sendMessage = async (input) => {
+        resolveRequest("r1", { status: "answered", answer: { decision: "allow" }, decidedBy: "operator", reason: ANSWERED_IN_DESKTOP_REASON }, dir);
+        return send(input);
+      };
+      expect(await escalate(answering)).toMatchObject({ failed: [], sent: [] });
+      expect(listMirror(dir)).toEqual([]);
+    });
+
+    test("is dropped when the request was answered in Desktop before it could be posted; an open one outlives the mailbox's limit", async () => {
+      const opened = ["s1", "s2", "s3"].map((sessionId) => registry().open({ source: { kind: "project-session", sessionId }, kind: "permission", permission: { title: "x" } }));
+      for (const [i, record] of opened.entries()) {
+        submitRequest(request(`r${i}`, { project: `/work/p${i}`, registryId: record.id }), dir);
+        api.failNext("sendMessage", refused());
+      }
+      await escalate();
+      expect(listMirror(dir)).toHaveLength(3);
+      expect(registry().settle(opened[0]!.id, "answered", { by: "owner", where: "desktop" }).ok).toBe(true);
+      clock += MAILBOX_TTL_MS + 60_000;
+      api.failNext("sendMessage", refused());
+      // The second note is refused, so it is given up; the third is posted.
+      await flush();
+      expect(api.sent.map((message) => message.text)).toEqual([NOTE.replace("project", "p2")]);
+      expect(listMirror(dir)).toEqual([]);
+      submitRequest(request("r9", { registryId: opened[1]!.id, raisedAt: new Date(clock).toISOString() }), dir);
+      api.failNext("sendMessage", refused());
+      await escalate();
+      clock += REQUEST_NOTE_TTL_MS + 1;
+      await flush();
+      expect(api.sent).toHaveLength(1);
+    });
   });
 
   test("a topic that cannot be created is retried too, not given up at once", async () => {

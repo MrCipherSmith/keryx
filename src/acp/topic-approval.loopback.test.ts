@@ -96,7 +96,7 @@ test("Allow in the topic runs the command once and closes the Desktop card; nobo
   await turn;
   expect(await Bun.file(path.join(c.h.projectDir, "pressed.txt")).text()).toBe("x\n");
   expect(c.withdrawn(ask)).toBe(true);
-  await until(() => c.textOf(card).includes("Allowed by user"), "the outcome on the card");
+  await until(() => c.textOf(card).includes("Allowed by you"), "the outcome on the card");
 
   const settled = c.textOf(card);
   const answers = c.rig.api.answeredCallbacks.length;

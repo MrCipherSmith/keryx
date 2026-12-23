@@ -30,9 +30,9 @@ const isAsk = (frame: Frame): boolean => frame.method === ACP_CLIENT_METHODS.ses
 const passedOn = (frames: readonly Frame[]) =>
   frames.filter((f) => f.method === M.assistantSendToProject).map((f) => { const p = f.params as Record<string, unknown>; return [p["text"], p["workOrigin"]]; });
 
-/** A Trust chat with project `alpha`; `service`: its client is the assistant service. Every card is allowed. */
-async function chat(rounds: readonly Round[], options: { service?: boolean; inbox?: boolean; answer?: "allow_once" | "reject_once" } = {}) {
-  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-assistant-origin-")));
+/** A Trust chat with project `alpha`; `service`: its client is the assistant service; `base`: an earlier chat's folders. Every card is allowed. */
+async function chat(rounds: readonly Round[], options: { service?: boolean; inbox?: boolean; answer?: "allow_once" | "reject_once"; base?: string } = {}) {
+  const base = options.base ?? realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-assistant-origin-")));
   const configDir = path.join(base, "config");
   const dir = path.join(base, "keryx");
   const alpha = path.join(base, "alpha");
@@ -74,7 +74,7 @@ async function chat(rounds: readonly Round[], options: { service?: boolean; inbo
   };
   let turns = 0;
   return {
-    h, dir, sessionId,
+    h, base, dir, sessionId,
     prompt: async (text: string, keryx?: Record<string, unknown>): Promise<void> => {
       const id = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text }], ...(keryx === undefined ? {} : { _meta: { keryx } }) });
       await until((f) => f.id === id && f.method === undefined);
@@ -92,12 +92,44 @@ async function chat(rounds: readonly Round[], options: { service?: boolean; inbo
 }
 
 test("a Telegram message's text to a project says so, a new session's too, and the assistant's own read raises no question", async () => {
-  const c = await chat([toolRound("own", "shell_exec", { command: "ls" }), send("a", "run the tests"), send("b", "start over", { newSession: true }), textRound("Sent.")]);
+  const c = await chat([toolRound("list", "projects_list", {}), send("a", "run the tests"), send("b", "start over", { newSession: true }), toolRound("own", "shell_exec", { command: "ls" }), textRound("Sent.")]);
   await c.prompt("run alpha's tests", { incomingId: "in-1" });
   expect(passedOn(c.h.frames)).toEqual([["run the tests", "assistant"], ["start over", "assistant"]]);
   expect(callsOf(c.h.frames, "shell_exec").updates.at(-1)?.status).toBe("completed");
-  // Only the new session's own card, which the operator has in every mode.
-  expect(c.asks().map((ask) => JSON.stringify(ask.params)).filter((ask) => ask.includes('"ls"'))).toEqual([]);
+  // Opening the new session raises none either, also after the projects were looked up: the owner's own message, in Trust.
+  expect(c.asks()).toEqual([]);
+}, T);
+
+test("a new session still takes its card in Ask, for a message typed in the app, and after outside text was read", async () => {
+  const open = (id: string) => send(id, "start over", { newSession: true });
+  const c = await chat([open("a"), textRound("Sent."), send("b", "run the tests"), textRound("Sent."), open("c"), textRound("Sent."), open("d"), textRound("Sent.")]);
+  await c.prompt("typed in the app");
+  expect(c.asks()).toHaveLength(1);
+  await c.prompt("run alpha's tests", { incomingId: "in-1" });
+  // Alpha's reply is outside text: what it leads to is not what the owner wrote.
+  await c.reply(1);
+  expect(c.asks()).toHaveLength(2);
+  const mode = c.h.request("session/set_mode", { sessionId: c.sessionId, modeId: "ask" });
+  await c.h.waitFor((f) => f.id === mode);
+  await c.prompt("a new one, please", { incomingId: "in-2" });
+  expect(c.asks()).toHaveLength(3);
+}, T);
+
+test("the background chat keeps the mode its owner chose over a restart, and Telegram's work gets Trust at most", async () => {
+  const modes = (frames: readonly Frame[]) => frames.filter((f) => f.method === M.assistantSendToProject).map((f) => (f.params as { mode?: string }).mode);
+  const first = await chat([], { service: true });
+  const set = first.h.request("session/set_mode", { sessionId: first.sessionId, modeId: "auto" });
+  await first.h.waitFor((f) => f.id === set);
+  await first.h.end();
+  const c = await chat([send("a", "one"), textRound("ok"), send("b", "two"), textRound("ok")], { service: true, base: first.base });
+  await c.prompt("from the topic", { unwatched: true, workOrigin: "assistant" });
+  await c.prompt("typed before its app left", { unwatched: true, workOrigin: "session" });
+  expect(modes(c.h.frames)).toEqual(["trust", "auto"]);
+  await c.h.end();
+  // A chat Desktop runs itself gets its mode from Desktop.
+  const own = await chat([send("a", "one"), textRound("ok")], { base: first.base });
+  await own.prompt("typed");
+  expect(modes(own.h.frames)).toEqual(["trust"]);
 }, T);
 
 test("a message typed in the app keeps today's word, and so does what follows it", async () => {

@@ -63,6 +63,12 @@ describe("mirroring the app chat", () => {
     expect(listMirror(dir)).toEqual([]);
   });
 
+  test("a secret on the line after its label never reaches the outbox, and prose keeps its lines", () => {
+    const value = ["kD8f2LmQp9", "xZr4TvWn7Yb3"].join("");
+    queueMirror(dir, "assistant", `Token:\n\`\`\`\n${value}\n\`\`\`\nThe token\nlimit was reached.`, T0);
+    expect(listMirror(dir).map((entry) => entry.text)).toEqual(["Token:\n```\n[REDACTED:entropy]\n```\nThe token\nlimit was reached."]);
+  });
+
   test("a long reply is split into several messages and a very long one is cut with a note", async () => {
     queueMirror(dir, "assistant", "line of text\n\n".repeat(700), T0);
     await flush();

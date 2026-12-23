@@ -1043,9 +1043,14 @@ function classLines(entries: Record<string, string>, indent: string): string[] {
   return keys.length === 0 ? [`${indent}(none)`] : keys.map((key) => `${indent}${key}: ${entries[key]}`);
 }
 
+/** What the rights leave to the assistant in work its owner asked for (assistant-hold.ts), whether a file exists or not. */
+const ASKED_IN_TELEGRAM =
+  "Work you ask the assistant for in Telegram: it answers that work's permission requests itself, unless the class is named here as never or suggest-only, is a floor class, or the request risks something.";
+
 function renderRightsText(view: Extract<RightsShowView, { outcome: "ok" }>): string {
   const lines = [
     view.source === "file" ? `Rights file: ${view.path} (revision ${view.revision ?? "none"})` : `Rights file: none at ${view.path}; every class is suggest-only.`,
+    ASKED_IN_TELEGRAM,
     `default: ${view.rights.default}`,
     "classes:",
     ...classLines(view.rights.classes, "  "),

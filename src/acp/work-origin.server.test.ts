@@ -455,6 +455,8 @@ test("in a session set to ask, work the assistant passed on asks as typed work d
   await until(() => listPending(c.dir).length === 1);
   const row = listPending(c.dir)[0]!;
   expect(row.operatorOnly).toBeUndefined();
+  // The assistant answers it before the owner is shown a card (assistant-hold.ts).
+  expect(row.ownerAsked).toBe(true);
   expect(assistantMayAnswer(row, undefined, c.dir)).toEqual({ ok: true });
   c.answer(ask, "reject_once");
   await turn.done;

@@ -63,6 +63,8 @@ export type ProjectFollowUp = (
 ) & {
   /** The active errand whose send this answers or is about (ADR-0006). Its name is the one the operator confirmed. */
   readonly errand?: { readonly id: string; readonly name: string };
+  /** What the send asked for, redacted and clipped (`sessionTaskField`): the title of its done card. */
+  readonly task?: string;
 };
 
 function keryxMeta(capabilities: AcpClientCapabilities | undefined): Record<string, unknown> | undefined {

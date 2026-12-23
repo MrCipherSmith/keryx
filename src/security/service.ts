@@ -52,7 +52,7 @@ import { filterSourceMatches } from "./source-context";
  */
 // Digest report locators inspect PII spans and apply selective fixed-width
 // masks through this facade, without importing security internals.
-export { redactSensitiveText, applyRedaction } from "./redact";
+export { redactSensitiveText, redactSensitiveLines, applyRedaction } from "./redact";
 export { detectPii } from "./detect/pii";
 
 /**

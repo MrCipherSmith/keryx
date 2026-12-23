@@ -418,10 +418,10 @@ export class FakeBotApi implements BotApi {
   }
 
   /** Simulate a press on an inline button. */
-  pushCallback(input: { fromId: number; data: string; threadId?: number; chatId?: number; messageId?: number }): BotUpdate {
+  pushCallback(input: { fromId: number; firstName?: string; data: string; threadId?: number; chatId?: number; messageId?: number }): BotUpdate {
     const query: BotCallbackQuery = {
       id: `cb-${this.callbackSeq++}`,
-      from: { id: input.fromId },
+      from: { id: input.fromId, ...(input.firstName === undefined ? {} : { first_name: input.firstName }) },
       data: input.data,
       message: {
         message_id: input.messageId ?? this.messageSeq,
