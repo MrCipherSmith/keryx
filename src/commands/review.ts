@@ -263,7 +263,7 @@ import {
 import {
   detectReviewLoop,
   readFlowReviewRounds,
-  readTaskAttemptCount,
+  readTaskReviewRounds,
   renderLoopDetectionMarkdown,
 } from "../review/loop";
 import {
@@ -431,6 +431,9 @@ export const CREATE_FLAGS = [
   // keeps that round's number instead of counting the next round. A Desktop worker gets the same from KERYX_DESK_REVIEW_PASS.
   "--pass",
 ] as const;
+
+/** What `start` accepts: the package flags without `--flow`, which only `attach` and `ingest` can bind (flow 574). */
+export const START_FLAGS: readonly string[] = CREATE_FLAGS.filter((flag) => flag !== "--flow");
 
 const BUDGET_FLAGS = ["--spent", "--ceiling", "--parallel", "--outstanding", "--reviewers", "--full"] as const;
 
@@ -1304,7 +1307,10 @@ async function tickSessionReviewStage(command: string, args: string[]): Promise<
 }
 
 async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: ReviewCommandSeams = {}): Promise<void> {
-  rejectReviewFlags(args, CREATE_FLAGS, mode === "ingest" ? "ingest" : mode === "review-flow" ? "start" : "attach");
+  if (mode === "review-flow" && flagTokens(args).some((token) => token.name === "--flow")) {
+    throw new Error("--flow does not go with `keryx review start`: a round that has just been opened has no result to link to a flow. Link it when its report is recorded: `keryx review ingest --flow <id> --review-id <id>`. Refused rather than ignored.");
+  }
+  rejectReviewFlags(args, mode === "review-flow" ? START_FLAGS : CREATE_FLAGS, mode === "ingest" ? "ingest" : mode === "review-flow" ? "start" : "attach");
   if (mode !== "review-flow" && (args.includes("--style") || flagTokens(args).some((token) => token.name === "--with-role"))) {
     throw new Error(`--style and --with-role belong to \`keryx review start\`, which records the roles a round runs; \`${mode === "ingest" ? "ingest" : "attach"}\` takes a round already run. Refused rather than ignored.`);
   }
@@ -4015,9 +4021,11 @@ function counts(state: PrCommentState, selection: LearningSelection): Record<str
 /**
  * `keryx review loop` — detection, not counting (AC9).
  *
- * Reads the review packages a flow already has on disk and the flow's persisted
- * `attempts.count`, never this session's memory. Exits non-zero when it
- * escalates, and the escalation does not consult the remaining round budget.
+ * Reads the review packages a flow already has on disk and the attempts recorded
+ * for the task in `flow.json` (tries, not log entries), never this session's
+ * memory. With `--task` on a task that has a lane, only that lane's rounds are
+ * compared. Exits non-zero when it escalates, and the escalation does not consult
+ * the remaining round budget.
  */
 async function runLoop(args: string[]): Promise<void> {
   rejectReviewFlags(args, LOOP_FLAGS, "loop --flow <id>");
@@ -4026,9 +4034,12 @@ async function runLoop(args: string[]): Promise<void> {
     throw new Error("Usage: keryx review loop --flow <flow-id> [--task <Tn>]");
   }
   const taskId = optionValue(args, "--task");
-  const rounds = await readFlowReviewRounds(process.cwd(), flowRef);
-  const attempts = taskId === undefined ? undefined : await readTaskAttemptCount(process.cwd(), flowRef, taskId);
-  const detection = detectReviewLoop({ rounds, attempts });
+  const cwd = process.cwd();
+  const detection = detectReviewLoop(
+    taskId === undefined
+      ? { rounds: await readFlowReviewRounds(cwd, flowRef) }
+      : await readTaskReviewRounds({ cwd, flowRef, taskId }),
+  );
   console.log(renderLoopDetectionMarkdown(detection));
   if (detection.escalate) {
     console.error(
@@ -5760,7 +5771,10 @@ prior_findings.json. --no-prior-round: round 1 without searching. --prior: use t
 (default: attended). --host: the agent host (default: detected). Both go to <package>/run-profile.json, with the
 caller token \`start\` prints; a package created before run-profile.json keeps the earlier operator-quote rules.
 
-Starts a managed review package for a flow. Also accepted: ${CREATE_FLAGS.join(" ")} (--ref is an accepted alias of --target-ref and prints one notice).
+--flow is refused here: a round is linked to a flow when its report is recorded, with
+\`keryx review ingest --flow <id> --review-id <id>\`.
+
+Starts a managed review package. Also accepted: ${START_FLAGS.join(" ")} (--ref is an accepted alias of --target-ref and prints one notice).
 ${GRAPH_TIMEOUT_HELP}`);
 }
 
@@ -6216,6 +6230,11 @@ ${COMMENTS_USAGE}
   keryx review learn --pr <n> [--dry-run] [--json]
   keryx review learn --reviewer <id> [--dry-run] [--json]
   keryx review loop --flow <flow-id> [--task <Tn>]
+                        Exits 1 when a finding repeats across review rounds, or two rounds in
+                        a row are identical. --task adds the task's attempts and, when the task
+                        has a lane, compares only the rounds of that lane's pull request or
+                        branch and prints how many rounds were left out. A task without a lane
+                        compares every round of the flow; an unknown task id is refused.
   keryx review stack [--json]
   keryx review reviewers [--json]
   keryx review import --from <package-dir|tree> [--only <glob>]... [--dry-run] [--force] [--json]
@@ -6506,9 +6525,10 @@ loop:
   Loop DETECTION, not counting. Escalates (exit non-zero) when the same finding
   recurs in two rounds, or two consecutive rounds produce identical output —
   regardless of the remaining round budget, which it deliberately never reads.
-  It reads the flow's review packages on disk and the persisted
-  \`tasks[].attempts.count\`, never a session's own memory: a resumed session
-  starts at zero while the real count does not.
+  It reads the flow's review packages on disk and the attempts recorded for the
+  task in \`flow.json\`, never a session's own memory: a resumed session starts
+  at zero while the real count does not. It counts tries, not log entries: a
+  start and the end that closes it are one attempt.
 
 stack:
   Deterministic stack scoping, no model call. Reads package.json once and every

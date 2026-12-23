@@ -239,12 +239,12 @@ test("`flow status` separates an open attempt from a closed one, not just by cou
   expect(open.stdout).toContain("1 attempt(s)");
   expect(open.stdout).toContain("outcome UNKNOWN");
 
-  // Closing the attempt is the act that resolves it. The count goes UP — so a
-  // reader keying on the count alone would see the situation get worse.
+  // Closing the attempt is the act that resolves it. It is still the same one
+  // attempt, so a reader keying on the count alone would see no difference.
   expect((await keryx(root, ["flow", "task", "attempt", "001", "T1", "--outcome", "failed", "--detail", "checked the tree; redoing"])).code).toBe(0);
 
   const closed = await keryx(root, ["flow", "status", "001"]);
-  expect(closed.stdout).toContain("2 attempt(s)");
+  expect(closed.stdout).toContain("1 attempt(s)");
   expect(closed.stdout).not.toContain("UNKNOWN");
 }, REAL_PROCESS_TEST_TIMEOUT_MS);
 

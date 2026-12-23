@@ -396,12 +396,12 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
       // Flow 571: the delivery mode, the flow's own branch and a task's plan.
       '  keryx flow task plan <id> <taskId> --files <a,b,…> [--ac AC1,AC2] [--security] [--tier light|standard|deep|auto --reason "<why>"]   (record the task\'s files and compute its tier; --tier overrides it, `auto` drops the override)\n',
       '  keryx flow delivery set <id> single-pr|task-prs --reason "<why>"   (how code tasks land; `flow init --delivery task-prs` sets it at creation; refused once a task has an attempt or a lane, or a code task is done)\n',
-      '  keryx flow branch set <id> --branch <branch> --reason "<why>"   (record or repair the flow branch of a task-prs flow; never the base branch)\n',
+      '  keryx flow branch set <id> --branch <branch> --reason "<why>"   (record or repair the flow branch of a task-prs flow; never the base or the default branch)\n',
       // Flow 571: a task's lane.
       "  keryx flow task lane <id> <taskId> --branch <branch> [--pr <url>]   (task-prs flows: the task's own branch and its pull request into the flow branch; `task done` then waits for that merge)\n",
       '  keryx flow task lane <id> <taskId> --clear --reason "<why>"   (take off a lane recorded by mistake; journaled)\n',
       // Flow 571: every task that can start now.
-      '  keryx flow next <id> --ready [--json]   (every task that can start now: dependencies done, no open attempt, no file shared with work in flight; a task without recorded files is listed alone)\n',
+      '  keryx flow next <id> --ready [--json]   (every task that can start now: dependencies done, no open attempt, no file shared with work in flight; a task without recorded files is listed alone; states the worker limit flow.max_task_workers and does not cut the list to it)\n',
       // Flow 469: only these additions and the declared implemented-line change are allowed.
       '  keryx flow base set <id> --base <branch> --reason "<why>"\n',
       '    [--accept-gate <gate|review:condition>]... --reason "<why>" [--answered-by <host:ref>] (fresh operator approval; no blanket --force)\n',

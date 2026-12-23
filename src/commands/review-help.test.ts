@@ -6,7 +6,7 @@
 // flags the parsers accept.
 
 import { afterEach, expect, test } from "bun:test";
-import { DEFAULT_GRAPH_TIMEOUT_SECONDS, COMMENTS_COLLECT_FLAGS, COMMENTS_REPLY_FLAGS, CREATE_FLAGS, VERDICT_FLAGS, printReviewHelpFor } from "./review";
+import { DEFAULT_GRAPH_TIMEOUT_SECONDS, COMMENTS_COLLECT_FLAGS, COMMENTS_REPLY_FLAGS, CREATE_FLAGS, START_FLAGS, VERDICT_FLAGS, printReviewHelpFor } from "./review";
 
 const realLog = console.log;
 
@@ -114,7 +114,7 @@ test("required and estimate list every flag their parsers accept, in both helps"
 });
 
 const SUBCOMMAND_FLAGS: Record<string, readonly string[]> = {
-  start: CREATE_FLAGS,
+  start: START_FLAGS,
   ingest: CREATE_FLAGS,
   required: ["--mode", "--scope", "--operator-quote", "--blast-radius", "--pr-context", "--depth", "--diff-lines", "--all", "--gating", "--style", "--with-role", "--package", "--json"],
   mutate: ["--worktree", "--spec", "--test", "--package", "--timeout-ms", "--cap", "--scratch", "--json"],

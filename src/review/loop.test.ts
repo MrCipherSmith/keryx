@@ -7,7 +7,7 @@ import {
   findingIdentities,
   normalizeReviewOutput,
   readFlowReviewRounds,
-  readTaskAttemptCount,
+  readTaskReviewRounds,
   renderLoopDetectionMarkdown,
   type ReviewRound,
 } from "./loop";
@@ -330,7 +330,9 @@ test("AC10: a negative is not claimed for a comparison that never ran", () => {
 // Reading REAL persisted state (flow 201's attempt counter, packages on disk)
 // ---------------------------------------------------------------------------
 
-async function fixtureFlow(): Promise<{ cwd: string; flowDir: string }> {
+async function fixtureFlow(
+  attempts: { count: number; log: Array<{ at: string; outcome: string }> } = { count: 5, log: [] },
+): Promise<{ cwd: string; flowDir: string }> {
   const cwd = await mkdtemp(path.join(tmpdir(), "keryx-loop-"));
   const flowDir = "203-2026-08-30-loop-fixture";
   const root = path.join(cwd, ".metaproject", "flows", flowDir);
@@ -349,7 +351,7 @@ async function fixtureFlow(): Promise<{ cwd: string; flowDir: string }> {
       acChecksum: null,
       acConfirmed: {},
       pr: { url: null },
-      tasks: [{ id: "T1", title: "fix", kind: "implement", status: "todo", attempts: { count: 5, log: [] } }],
+      tasks: [{ id: "T1", title: "fix", kind: "implement", status: "todo", attempts }],
       history: [],
     }),
   );
@@ -382,6 +384,11 @@ test("AC9: rounds are read from the packages on disk, oldest first", async () =>
   expect(detectReviewLoop({ rounds }).escalate).toBe(true);
 });
 
+/** The attempts of T1 as `review loop --task T1` reads them. */
+async function attemptsOfT1(cwd: string): Promise<number | undefined> {
+  return (await readTaskReviewRounds({ cwd, flowRef: "203", taskId: "T1" })).attempts;
+}
+
 /**
  * The state that survives a session restart. A resumed orchestrator's own
  * context starts at zero while `attempts.count` does not, which is why flow 201
@@ -390,8 +397,21 @@ test("AC9: rounds are read from the packages on disk, oldest first", async () =>
 test("AC9: the attempt count is read from flow.json, not from a session", async () => {
   const { cwd } = await fixtureFlow();
 
-  expect(await readTaskAttemptCount(cwd, "203", "T1")).toBe(5);
-  expect(await readTaskAttemptCount(cwd, "203", "T9")).toBeUndefined();
+  expect(await attemptsOfT1(cwd)).toBe(5);
+});
+
+test("574 AC4: attempts are tries, not log entries", async () => {
+  const at = "2026-08-30T00:00:00.000Z";
+  const log = ["started", "failed", "started", "failed"].map((outcome) => ({ at, outcome }));
+  const { cwd } = await fixtureFlow({ count: log.length, log });
+
+  expect(await attemptsOfT1(cwd)).toBe(2);
+});
+
+test("574 AC4: a log shorter than the stored count does not lower the number", async () => {
+  const { cwd } = await fixtureFlow({ count: 5, log: [{ at: "2026-08-30T00:00:00.000Z", outcome: "failed" }] });
+
+  expect(await attemptsOfT1(cwd)).toBe(5);
 });
 
 test("a flow with no reviews directory yields no rounds rather than throwing", async () => {
