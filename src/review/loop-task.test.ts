@@ -288,8 +288,10 @@ test("574 AC3: a task without a lane reads every round, and nothing about lanes 
 });
 
 test("574 AC3: an unknown task id is refused with the known ids", async () => {
-  await expect(loop("--task", "T99")).rejects.toThrow("Task not found: T99. Known: T1, T2, T3, T4, T5");
-  expect(logs).toEqual([]);
+  const { out, exitCode } = await loop("--task", "T99");
+  expect(exitCode).toBe(1);
+  expect(errors.join("\n")).toContain("Task not found: T99. Known: T1, T2, T3, T4, T5");
+  expect(out).toBe("");
 });
 
 test("574 AC3: the help says what --task does", () => {
