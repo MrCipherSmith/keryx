@@ -12,7 +12,7 @@ import { statSync } from "node:fs";
 import path from "node:path";
 import type { AwaitedReply } from "../assistant/awaited-replies";
 import type { NormalizedMessage } from "../harness/provider/types";
-import { sessionTurnOpen, sessionTurnWatch } from "../lib/session-turn-mark";
+import { sessionTurnWatch } from "../lib/session-turn-mark";
 import { isInjectedUserMessage, loadArchive, resolveProjectRoot } from "../session";
 import { resolveSessionLeaseTiming, sessionLeaseState } from "../session/lease";
 import { sessionDir } from "../session/paths";
@@ -25,6 +25,7 @@ export const REPLY_RECOVERY_MAX_MS = 24 * 60 * 60_000;
 
 export const REPLY_SESSION_GONE = "the session was closed before the message was answered; what it had done by then is in the project";
 const REPLY_NOT_FOUND = "the session never showed the message within a day; it may have been taken out of the session's queue";
+const REPLY_UNREADABLE = "the session's history could not be read; if it answered, the answer is only in the session";
 const REPLY_NO_WORDS = "its turn ended without a final message: it was stopped or it failed";
 
 const squeezed = (text: string): string => text.replace(/\s+/g, " ").trim();
@@ -54,15 +55,6 @@ export function sessionHolder(project: string, sessionId: string, dataDir?: stri
   }
 }
 
-/** Whether the session has a turn running: Desktop may have stopped watching one that goes on. */
-export function sessionWorks(project: string, sessionId: string, dataDir?: string): boolean {
-  try {
-    return sessionTurnOpen(sessionDir(resolveProjectRoot(project), sessionId, dataDir));
-  } catch {
-    return false;
-  }
-}
-
 interface Watched {
   readonly wait: AwaitedReply;
   /** What Desktop said when it stopped watching: the reply when nothing better is found. */
@@ -71,6 +63,8 @@ interface Watched {
   lostSince?: number;
   /** The history file as it was read last: one that did not change is not read again. */
   stamp?: string;
+  /** The history as it is now cannot be read. */
+  unreadable?: boolean;
 }
 
 export interface ReplyRecoveryOptions {
@@ -114,7 +108,7 @@ export class ReplyRecovery {
         reply = this.replyTo(entry);
       } catch (error) {
         // A file read while it is written, or a damaged one: looked at again until the wait is too old.
-        this.options.logError(`the reply of session ${entry.wait.projectSessionId}: ${error instanceof Error ? error.message : String(error)}`);
+        this.logFailure(entry, error);
         reply = this.tooOld(entry);
       }
       if (reply === undefined) continue;
@@ -126,6 +120,10 @@ export class ReplyRecovery {
   private reply({ wait }: Watched, fields: { status: ProjectReply["status"]; text?: string; reason?: string }): ProjectReply {
     const checked = parseProjectReply({ requestId: wait.requestId, projectSessionId: wait.projectSessionId, ...fields });
     return "invalid" in checked ? { requestId: wait.requestId, status: "closed", text: "" } : checked;
+  }
+
+  private logFailure({ wait }: Watched, error: unknown): void {
+    this.options.logError(`the reply of session ${wait.projectSessionId}: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   private tooOld(entry: Watched): ProjectReply | undefined {
@@ -147,17 +145,26 @@ export class ReplyRecovery {
     const stamp = stampOf(dir);
     if (stamp !== undefined && stamp !== entry.stamp && wait.task !== undefined) {
       const taken = this.taken.get(wait.projectSessionId) ?? new Set<string>();
-      const said = replyInHistory(loadArchive(wait.project, wait.projectSessionId, dataDir), wait.task, Date.parse(wait.at), taken);
+      let history: NormalizedMessage[] | undefined;
+      let failure: unknown;
+      try {
+        history = loadArchive(wait.project, wait.projectSessionId, dataDir);
+      } catch (error) {
+        failure = error;
+      }
       // A turn that began or was written meanwhile: the next look reads it settled.
       if (files.disturbed()) return undefined;
       entry.stamp = stamp;
+      entry.unreadable = history === undefined;
+      if (history === undefined) this.logFailure(entry, failure);
+      const said = history === undefined ? undefined : replyInHistory(history, wait.task, Date.parse(wait.at), taken);
       if (said !== undefined) {
         this.taken.set(wait.projectSessionId, taken.add(said.at));
         return this.reply(entry, said.text.length > 0 ? { status: "answered", text: said.text } : { status: "cancelled", reason: REPLY_NO_WORDS });
       }
     }
     const live = state === "live" || state === "mine";
-    if (live && entry.closed === undefined && (wait.holder === undefined || holder?.instanceId === wait.holder)) {
+    if (live && entry.unreadable !== true && entry.closed === undefined && (wait.holder === undefined || holder?.instanceId === wait.holder)) {
       // The process that took the text has the session still: the text waits in its queue.
       delete entry.lostSince;
       return this.tooOld(entry);
@@ -165,8 +172,9 @@ export class ReplyRecovery {
     // Looked at twice, so the moment between two turns of the queue is not taken for the end. Longer when a process that
     // slept, or one that is not known, may still have the session.
     entry.lostSince ??= this.now();
-    const sure = entry.closed !== undefined || (wait.holder !== undefined && state !== "stale");
+    const sure = entry.unreadable !== true && (entry.closed !== undefined || (wait.holder !== undefined && state !== "stale"));
     if (this.now() - entry.lostSince < (sure ? REPLY_RECOVERY_POLL_MS / 2 : (this.options.doubtMs ?? resolveSessionLeaseTiming().staleMs))) return undefined;
+    if (entry.unreadable === true) return this.reply(entry, { status: "closed", reason: REPLY_UNREADABLE });
     return entry.closed ?? this.reply(entry, { status: "closed", reason: REPLY_SESSION_GONE });
   }
 }

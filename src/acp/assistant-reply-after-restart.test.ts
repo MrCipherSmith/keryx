@@ -20,6 +20,8 @@ import { ReplyRecovery, replyInHistory } from "./assistant-reply-recovery";
 import { ASSISTANT_SEND_TARGET_SESSION_CAPABILITY, ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "./assistant-tools";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import { KERYX_ASSISTANT_PROJECT_TURN_UPDATE } from "./protocol";
+import { sessionDir } from "../session/paths";
+import { resolveProjectRoot } from "../session";
 import { recordingProvider, removeFixtureFiles, shellHarness, textRound, toolRound, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
 
 const T = 60_000;
@@ -272,6 +274,21 @@ describe("what the session's files say", () => {
     now += 60 * 60_000;
     recovery.look();
     expect(found).toMatchObject([{ status: "closed", reason: expect.stringContaining("within a day") }]);
+  });
+
+  test("a history that cannot be read is logged once, and the chat is told", () => {
+    const store = sessionDir(resolveProjectRoot(alpha), "damaged-session", path.join(base, "data"));
+    mkdirSync(path.join(store, "context.jsonl"), { recursive: true });
+    let now = Date.parse(at(10));
+    const found: ProjectReply[] = [];
+    const logged: string[] = [];
+    const recovery = new ReplyRecovery({ dataDir: path.join(base, "data"), found: (reply) => found.push(reply), logError: (line) => logged.push(line), now: () => now, doubtMs: 15_000 });
+    recovery.watch({ requestId: "r1", chatSession: "c", projectSessionId: "damaged-session", project: alpha, at: at(0), task: TEXT, holder: "h" });
+    for (let look = 0; look < 15; look++, now += 1_000) recovery.look();
+    expect(found).toEqual([]);
+    recovery.look();
+    expect(found).toMatchObject([{ status: "closed", reason: expect.stringContaining("could not be read") }]);
+    expect(logged).toHaveLength(1);
   });
 });
 
