@@ -1,0 +1,64 @@
+STATUS: DONE_WITH_CONCERNS
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-pr-contract",
+  "summary": "Two statements in the PR body disagree with the code or the history: not every turn row names the session, and the commit given as `main` belongs to this branch.",
+  "slices": [
+    "slice-02"
+  ],
+  "findings": [
+    {
+      "id": "F-101",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "persist(\"turn.phase\", {",
+      "problem": "The PR body says of the turn rows 'Rows name the saved session', and the CHANGELOG says of the `keryx acp` journal that 'its rows name the session'. `turn.phase` and `turn.end` rows carry only `turnId`, with no session id. The guide has it right: only `turn.begin`, `turn.stall` and the `session.*` rows name the conversation. (The `call.*` rows were reported separately; this is about the turn rows and the wording.)",
+      "impact": "Someone filtering a Desktop journal by session id, as the body and CHANGELOG suggest, misses every phase and end row, including the outcome. They have to join on `turnId` through `turn.begin`, which can already have rotated out.",
+      "suggested_fix": "Add `sessionId` to the `turn.phase` and `turn.end` rows (the turn already holds it), or word the body and CHANGELOG as the guide does.",
+      "evidence": "src/lib/call-diagnostics.ts: the `turn.phase` persist writes turnId, phase, batchId and callId; `persist(\"turn.end\", { turnId: id, outcome, ageMs: now() - turn.startedAt, lastPhase: turn.endedIn ?? turn.phase })`. `turn.begin` and `turn.stall` do add sessionId.",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "turn-rows:no-session-id",
+      "blocking_merge": false,
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-102",
+      "severity": "minor",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "turnBegin(id: string, opts?: { sessionId?: string }): string;",
+      "problem": "The PR body says it was 'Checked against `main` at 06eb360' and that 'none of this exists on `main`'. 06eb360 is not a `main` commit: it is this branch's own merge commit, 'Merge origin/main into feat-/funny-archimedes-6akzur', and it already contains the turn trace. The `main` side of that merge is f36105b.",
+      "impact": "Anyone repeating the check at the named commit finds `turnBegin` and the lease-loss events there, which contradicts the sentence.",
+      "suggested_fix": "Name f36105b in the body instead of 06eb360.",
+      "evidence": "`git log -1 --format='%h %p %s' 06eb360`: parents 997a0a073 and f36105b7c. `git merge-base --is-ancestor 06eb360 f36105b` is false. `git show 06eb360:src/commands/agent.ts` has `callDiagnostics.turnBegin(`; `git show f36105b:src/lib/call-diagnostics.ts` has no `turnBegin`.",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "pr-body:wrong-main-sha",
+      "blocking_merge": false,
+      "location_class": "pr-process"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 2,
+    "info": 0
+  }
+}
+```
+
+## Claims checked against the code
+
+- Agree: the journaled phases are exactly `batch.spawn.wait`, `batch.spawn.settled` and `batch.end`; stall window 10 minutes, operator limit 3 times that; at most 3 reports per phase, and a new phase resets the count; the last 20 steps of each open turn appear in dumps; `session.lease_lost` is written once per lease, and the first refused save once per lost lease.
+- Disagree: F-101 and F-102.
+- `output/hub-remote-sessions/native-command-coverage.json` is regenerated data: every changed line was compared after masking hashes, and only hash values differ. It was not reviewed line by line.
+- `src/session/native-coverage.generated.ts` is not in a slice; its diff changes two digests.
+
+## Not checked
+
+- Tests were not run (exec_budget_s 0).
+- The body's root-cause hypothesis is stated there as unproven and was not assessed.

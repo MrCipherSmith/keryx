@@ -1,0 +1,43 @@
+STATUS: DONE
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Scope B, slice-01 (agent loop, ACP entry and server, readline shell). No existing behaviour was found broken at the 35 code dependents. The other 5 of the 40 files are recorded data or a flow note that only mention a changed path. The record capped the set at 40 files; 33 more were cut and are not covered, and 4 changed files are absent from the graph, so their radius is unknown.",
+  "slices": [
+    "slice-01"
+  ],
+  "findings": [],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  },
+  "follow_ups": [
+    "Run the four tests that fail at the head on base f36105b in the same container: src/session/native-runtime.cancel.test.ts (2), src/lib/hub-machine/bridge.control.network.test.ts (R6.1 interrupt), src/lib/hub-machine/bridge.network.test.ts (supervised cancellation). By reading, they do not reach the changed code, but there is no base run in the package."
+  ]
+}
+```
+
+## Verified clean (by reading, nothing was run)
+
+- **Callers of `runAgentTurn`** (`src/commands/agent.ts`): the exported signature, defaults and result are unchanged; `turnKey` is an added optional parameter of the private `runAgentTurnCore`. Call sites read: `trigger-dispatch.ts:1060`, `trigger-agent-task.ts:752`, `native-runtime.ts:457`, `goal-command.ts:877`, `native-turn.ts:89`, `keryx-general-worker.ts:176`, `native-adapter.ts:181`, `deep-enrich.ts:361`, `pr-repair-agent.ts:21`, `spawn-subagent-tool.ts:3057`, `run-containment.ts:281`, `run-safety.ts:100`, `run-ablation.ts:157`, `run-ablation-raw.ts:105`, `run-ablation-mutating.ts:199`. Callers that pass no options get `{}`, which `traceSessionOf` accepts. The workers that judge `finishReason` or `caughtToolErrors` still get the same values.
+- **`requestReviewerContext`** is now called detached from `deps`. Its only production implementation (`spawn-subagent-tool.ts:2602`) is an arrow function and does not use `this`.
+- **`runAcpServer`** options are unchanged, so both ACP test helpers still fit. The one added line in `server.ts` is on the existing refusal path, before the same `refuse(...)`.
+- **`cli-registry.ts` -> `acpCommand`**: same signature. The journal goes to a file, not stdout, and its write errors are caught. When the journal cannot be written, one line goes to stderr; it does not match Desktop's `isProfileUsageExit` pattern (`clientRules.ts:33`).
+- **`issue-workspace.ts` -> `shellCommand`**: the export is unchanged. In both readline loops the notice only prints; the turn or hold path after it is as before.
+- **Text-link entries** (`readiness.ts`, `reviewer-activity.ts`, `assistant.ts`, `remoteTurn.ts`, `subagent-session.ts`, `pricing.ts`, `desk-reviewer-progress.ts`, `ReviewSessions.tsx`, `step-table.ts`): a search of each found no import of a changed module.
+
+## Test evidence
+
+The saved runs at the head show 3099 passes and 4 failures in the impacted suites, and 494 passes and 0 failures in the edited test files. Three of the four failures report a stop that came back `unknown`; the fourth times out waiting for a cancelled run. The stop code (`native-runtime.ts:479`, `background-job-registry.ts`) is not in the diff and imports none of the changed diagnostics or lease code directly. The PR body names process-group stop failures as seen without this commit. That was not checked here: the package has no base run.
+
+## Not checked
+
+- The 33 files cut by the cap, and the 4 changed files the graph does not hold.
+- The 4 saved `calls.jsonl` files and the flow 481 `context.md` were not opened; the record links them by text only.
+- Runtime edges the graph cannot see, beyond Desktop's reading of `keryx acp` stderr.
+
+Routing audit: graph_used yes, wiki_used no (not relevant), ctx_used yes, raw_rg_used yes (plain grep inside already named files).

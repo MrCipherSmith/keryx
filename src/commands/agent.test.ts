@@ -4754,8 +4754,15 @@ test("a lease lost while parallel spawns run journals the skipped output, though
   const deps: AgentDeps = {
     provider, providerId: "scripted", modelId: "m", tools: [spawnTool], systemInstruction: "sys", idSeq: fixedIdSeq(),
   };
+  const history: NormalizedMessage[] = [];
+  const said: string[] = [];
+  io.onSystem = (text) => said.push(text);
   const rows = await journalRowsDuring(() =>
-    runAgentTurn(io, deps, [], "spawn two", { slateSession: ref, signal: abort.signal }));
+    runAgentTurn(io, deps, history, "spawn two", { slateSession: ref, signal: abort.signal }));
+  // The settled reports reach the history (the shell keeps it), and the stop names its real cause.
+  expect(history.filter((message) => message.role === "tool").map((message) => message.content)).toEqual(["report:a1", "report:a2"]);
+  expect(said.join("")).toContain("another shell took this session over");
+  expect(said.join("")).not.toContain("interrupted by user");
   const sessionId = path.basename(dir);
   const skipped = rows.filter((row) => row.kind === "session.detached.output_skipped");
   expect(skipped).toHaveLength(1);

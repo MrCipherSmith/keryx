@@ -104,6 +104,7 @@ import { decideTurnReasoningEffort, resolveTurnReasoningEffort } from "../harnes
 import { resolveSessionCapability, type SessionCapability } from "../harness/routing/session-capability";
 import { isReasoningEffortLevel, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { wrapProvider } from "../lib/wrap-provider";
+import { SESSION_LEASE_LOST_REASON } from "../session/lease";
 import { compactWithFallback, isOperatorMessage } from "../session/compact";
 import {
   argDigest,
@@ -217,8 +218,11 @@ export function untrustedDenialText(source: UntrustedSource, unattended = false)
     : `tool blocked: ${what} cannot authorize this call, and the user did not authorize it either`;
 }
 
-/** What the shell prints when the operator interrupts a model turn. */
-const TURN_INTERRUPTED_LINE = "\n[stopped] Model turn interrupted by user.\n";
+/** What the shell prints when a model turn is stopped: by the operator, or by the loss of its session's lease. */
+const turnStoppedLine = (signal: AbortSignal | undefined): string =>
+  signal?.reason === SESSION_LEASE_LOST_REASON
+    ? "\n[stopped] Model turn stopped: another shell took this session over.\n"
+    : "\n[stopped] Model turn interrupted by user.\n";
 
 /**
  * Flow 387 T7: the last provider-reported input-token usage per history array,
@@ -3835,7 +3839,7 @@ async function runAgentTurnCore(
   const recovery = deps.unattended === true || deps.subagentBudget !== undefined ? undefined : options.recovery;
 
   if (isAborted()) {
-    io.onSystem?.(TURN_INTERRUPTED_LINE);
+    io.onSystem?.(turnStoppedLine(signal));
     return {};
   }
 
@@ -4148,7 +4152,7 @@ async function runAgentTurnCore(
     // budget outcome. Review R2-4: it is not a clean finish either — the turn
     // was already stopping on a limit — so it reports `interrupted`.
     if (isAborted()) {
-      system(TURN_INTERRUPTED_LINE);
+      system(turnStoppedLine(signal));
       return { finishReason: "interrupted" };
     }
     const why =
@@ -4172,7 +4176,7 @@ async function runAgentTurnCore(
       (await readPlan()).snapshot,
     );
     if (outcome.aborted === true) {
-      system(TURN_INTERRUPTED_LINE);
+      system(turnStoppedLine(signal));
       return { finishReason: "interrupted" };
     }
     return {
@@ -4507,7 +4511,7 @@ async function runAgentTurnCore(
     for (;;) {
       if (isAborted()) {
         io.onAttemptInterrupted?.();
-        system(TURN_INTERRUPTED_LINE);
+        system(turnStoppedLine(signal));
         return recovery === undefined ? {} : { finishReason: "interrupted" };
       }
       if (recovery?.canRequest?.() === false) {
@@ -4557,7 +4561,7 @@ async function runAgentTurnCore(
                 system("\n[interrupted output] Incomplete model output discarded.\n");
               }
             }
-            system(TURN_INTERRUPTED_LINE);
+            system(turnStoppedLine(signal));
             return recovery === undefined ? {} : { finishReason: "interrupted" };
           }
           if (
@@ -4640,7 +4644,7 @@ async function runAgentTurnCore(
               system("\n[interrupted output] Incomplete model output discarded.\n");
             }
           }
-          system(TURN_INTERRUPTED_LINE);
+          system(turnStoppedLine(signal));
           return recovery === undefined ? {} : { finishReason: "interrupted" };
         }
         transportCause = cause;
@@ -4671,7 +4675,7 @@ async function runAgentTurnCore(
           reasoningRedacted = false;
           calls.length = 0;
           if (isAborted()) {
-            system(TURN_INTERRUPTED_LINE);
+            system(turnStoppedLine(signal));
             return { finishReason: "interrupted" };
           }
           if (!attemptUsageKnown) system("\n[recovery usage] Failed-attempt usage unknown; provider may have billed it.\n");
@@ -4781,7 +4785,7 @@ async function runAgentTurnCore(
 
     if (isAborted()) {
       releaseFinalText();
-      system(TURN_INTERRUPTED_LINE);
+      system(turnStoppedLine(signal));
       return {};
     }
     if (errored) {
@@ -5064,7 +5068,7 @@ async function runAgentTurnCore(
         turnPhase("model.done", { batchId: `r${roundState.round}` });
 
         if (outcome === "aborted") {
-          system(TURN_INTERRUPTED_LINE);
+          system(turnStoppedLine(signal));
           return {};
         }
         if (outcome === "timeout") {
@@ -5167,7 +5171,7 @@ async function runAgentTurnCore(
       releaseFinalText();
       // The gate returns false for an aborted turn too: the operator took the turn back, so it ends like the other abort sites.
       if (isAborted()) {
-        system(TURN_INTERRUPTED_LINE);
+        system(turnStoppedLine(signal));
         return {};
       }
 
@@ -5202,7 +5206,7 @@ async function runAgentTurnCore(
     }
 
     if (isAborted()) {
-      system(TURN_INTERRUPTED_LINE);
+      system(turnStoppedLine(signal));
       return {};
     }
 
@@ -5342,7 +5346,7 @@ async function runAgentTurnCore(
         // Losing the lease also cancels the turn, so results that settled in the parallel batch never
         // reach `call.persist` below, where their skipped output is otherwise noted.
         if (concurrentSpawnResults !== undefined) noteDetachedOutput(batchId, call.id);
-        system(TURN_INTERRUPTED_LINE);
+        system(turnStoppedLine(signal));
         // Parallel spawn results already settled must still answer their
         // `tool_calls` — dropping them leaves an orphaned assistant batch and
         // the next provider round never starts.
@@ -5794,7 +5798,7 @@ async function runAgentTurnCore(
       // The gate returns false for an aborted turn too: the operator took the turn back, so no wrap-up runs. The turn was
       // already stopping on no progress, so it reports `interrupted`, as an abort during the wrap-up below does.
       if (isAborted()) {
-        system(TURN_INTERRUPTED_LINE);
+        system(turnStoppedLine(signal));
         return { finishReason: "interrupted" };
       }
       if (roundState.round < roundState.maxRounds) {
@@ -5812,7 +5816,7 @@ async function runAgentTurnCore(
         (await readPlan()).snapshot,
       );
         if (wrapUp.aborted) {
-          system(TURN_INTERRUPTED_LINE);
+          system(turnStoppedLine(signal));
           return { finishReason: "interrupted" };
         }
         if (wrapUp.providerError !== undefined) {

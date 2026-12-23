@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { MachineConnection, enrollMachine, verifyAuthorizationGrant } from './client';
-import type { Control } from '../../remote-control/protocol';
+import { LIMITS, type Control } from '../../remote-control/protocol';
 const target = { scope: 'session', sessionId: 's', expectedSessionVersion: 0 } as Control['CommandTarget'];
 const authorization = { commandDigest: 'a'.repeat(64), policyDigest: 'b'.repeat(64), target, controller: null };
 test('grant application checks exact binding, server deadline and monotonic request age', () => {
@@ -186,4 +186,73 @@ test('a Flow read says what kept it from the Hub: a passing cause by its status 
 });
 test('a request that ran into its own deadline is a request without an answer, not a generic state failure',async()=>{
  const{machineNoticeCode}=await import('./errors');expect(machineNoticeCode(new DOMException('The operation timed out.','TimeoutError'),false)).toBe('machine-request-aborted');
+});
+/** A connected machine whose heartbeat tick the test runs by hand, on the real socket of a real server. */
+async function heartbeatFixture() {
+    const received: string[] = [];
+    let disconnects = 0;
+    const server = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch(req, socket) { return socket.upgrade(req) ? undefined : new Response(null, { status: 400 }); },
+        websocket: { message(ws, raw) {
+            const type = (JSON.parse(String(raw)) as { type: string }).type;
+            received.push(type);
+            if (type === 'hello')
+                ws.send(JSON.stringify({ v: 2, type: 'welcome', messageId: 'welcome', epoch: 1,
+                    payload: { machineId: 'machine-a', heartbeatSeconds: 20, heartbeatTimeoutSeconds: 60, resumeMode: 'replay', hubSequence: 0 } }));
+        } },
+    });
+    const client = new MachineConnection({ hubUrl: `http://127.0.0.1:${server.port}`, machineId: 'machine-a', secret: 's'.repeat(43),
+        ledgerId: 'ledger-a', daemonId: 'daemon-a', agentVersion: 'test', onFrame: () => {}, onDisconnect: () => { disconnects++; } });
+    const realSetInterval = globalThis.setInterval;
+    let tick: (() => void) | undefined;
+    globalThis.setInterval = ((run: () => void, ms: number) => {
+        if (ms === LIMITS.heartbeatMs)
+            tick = run;
+        return realSetInterval(run, ms);
+    }) as typeof setInterval;
+    try {
+        await client.connect();
+    }
+    finally {
+        globalThis.setInterval = realSetInterval;
+    }
+    const socket = (client as unknown as { socket: WebSocket }).socket;
+    return { client, socket, received, tick: () => tick!(), disconnects: () => disconnects, async stop() { client.close(); await server.stop(true); } };
+}
+test('a heartbeat that finds the socket closing reports one disconnect instead of throwing out of the timer', async () => {
+    const f = await heartbeatFixture();
+    try {
+        // The state a dropped connection leaves before its close event is delivered.
+        Object.defineProperty(f.socket, 'readyState', { configurable: true, value: WebSocket.CLOSING });
+        expect(() => f.tick()).not.toThrow();
+        expect(f.disconnects()).toBe(1);
+        // The late close event of the same socket is not a second disconnect: by then a reconnect can be under way.
+        const closed = new Promise(resolve => f.socket.addEventListener('close', resolve));
+        f.socket.close();
+        await closed;
+        expect(f.disconnects()).toBe(1);
+        expect(f.client.connected).toBe(false);
+    }
+    finally {
+        await f.stop();
+    }
+});
+test('a heartbeat that does not fit the send buffer is skipped and the connection stays up', async () => {
+    const f = await heartbeatFixture();
+    try {
+        Object.defineProperty(f.socket, 'bufferedAmount', { configurable: true, value: LIMITS.bufferBytes });
+        expect(() => f.tick()).not.toThrow();
+        expect(f.disconnects()).toBe(0);
+        expect(f.client.connected).toBe(true);
+        Object.defineProperty(f.socket, 'bufferedAmount', { configurable: true, value: 0 });
+        f.tick();
+        for (let i = 0; i < 100 && !f.received.includes('heartbeat'); i++)
+            await Bun.sleep(10);
+        expect(f.received).toEqual(['hello', 'heartbeat']);
+    }
+    finally {
+        await f.stop();
+    }
 });

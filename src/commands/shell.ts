@@ -260,6 +260,7 @@ import {
   latestUnleasedSession,
   openLeasedSession,
   releaseSessionLease,
+  SESSION_LEASE_LOST_REASON,
   SessionLeasedError,
   type SessionLeaseHandle,
   gateBoxByLease,
@@ -1006,7 +1007,8 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
   const save = (): void => {
     if (live === undefined) return;
     if (!leaseWatch.canPersist()) {
-      leaseWatch.noteSaveRefused();
+      const kept = leaseWatch.saveRefused({ source: live, context: history, archive, provider: providerName, model: modelName });
+      if (kept !== undefined) system(kept);
       return;
     }
     try {
@@ -1048,7 +1050,6 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     stop: () => { closing = true; activeTurn?.abort.abort(); },
     checkpoint: () => {
       if (live === undefined) return;
-      if (!leaseWatch.canPersist()) throw new Error("chat session ownership lost");
       if (activeTurn !== undefined) {
         archive.push({ role: "user", content: activeTurn.user, provenance: "project" });
         if (activeTurn.text.length > 0) {
@@ -1059,6 +1060,10 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
           history.pop();
         }
         activeTurn = undefined;
+      }
+      if (!leaseWatch.canPersist()) {
+        save();
+        throw new Error("chat session ownership lost");
       }
       live = persistHistory(live, history, { archive, provider: providerName, model: modelName });
     },
@@ -1324,7 +1329,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
     });
     if (noteLines > 0) archive.push(...history.slice(-noteLines));
 
-    if (needsLostLeaseNotice({ fromOperator: !looksLikeHcMessage(line), isShellCommand: false, canPersist: () => leaseWatch.canPersist() })) {
+    if (needsLostLeaseNotice({ fromOperator: !looksLikeHcMessage(line), isShellCommand: false, canPersist: () => leaseWatch.keepsMessages() })) {
       system(LOST_LEASE_INPUT_NOTICE);
     }
 
@@ -2522,7 +2527,7 @@ export async function runAgentRepl(
     // Flow 271 R3-1: detach the ref itself, not only these variables. A turn or
     // a `/goal --auto` loop that is already running holds the same object, and
     // every slate write through a detached ref refuses.
-    activeTurnAbort?.abort("session lease lost");
+    activeTurnAbort?.abort(SESSION_LEASE_LOST_REASON);
     detachSlateSession(slateSession);
     slateSession = undefined;
     slateSessionBox.current = undefined;
@@ -2775,7 +2780,8 @@ export async function runAgentRepl(
   const save = (): void => {
     if (live === undefined) return;
     if (!leaseWatch.canPersist()) {
-      leaseWatch.noteSaveRefused();
+      const kept = leaseWatch.saveRefused({ source: live, context: history, archive, provider: deps.providerId, model: deps.modelId });
+      if (kept !== undefined) agentIo.onSystem?.(kept);
       return;
     }
     try {
@@ -2832,7 +2838,10 @@ export async function runAgentRepl(
       sessionPersistTimer = undefined;
       syncArchive();
       if (live !== undefined) {
-        if (!leaseWatch.canPersist()) throw new Error("session ownership lost");
+        if (!leaseWatch.canPersist()) {
+          save();
+          throw new Error("session ownership lost");
+        }
         live = persistHistory(live, history, { archive, provider: deps.providerId, model: deps.modelId });
       }
     },
@@ -3630,7 +3639,7 @@ export async function runAgentRepl(
     if (needsLostLeaseNotice({
       fromOperator: !looksLikeHcMessage(line),
       isShellCommand: false,
-      canPersist: () => leaseWatch.canPersist(),
+      canPersist: () => leaseWatch.keepsMessages(),
     })) {
       agentIo.onSystem?.(LOST_LEASE_INPUT_NOTICE);
     }
