@@ -11,7 +11,7 @@
   "title": "Flow lane follow-ups: five defects the lanes of flow 571 found",
   "status": "in-progress",
   "createdAt": "2026-12-23T13:21:42.191Z",
-  "updatedAt": "2026-12-23T14:40:37.965Z",
+  "updatedAt": "2026-12-23T15:46:43.912Z",
   "source": {
     "type": "description",
     "ref": null
@@ -104,8 +104,24 @@
       "status": "todo",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 3,
+        "log": [
+          {
+            "at": "2026-12-23T14:49:36.183Z",
+            "outcome": "started",
+            "detail": "574-T5"
+          },
+          {
+            "at": "2026-12-23T14:58:40.890Z",
+            "outcome": "failed",
+            "detail": "Review round 1 on cc7ad55cb: 2 minor findings (refusal reason; two tests masked by the new guard)"
+          },
+          {
+            "at": "2026-12-23T14:58:42.435Z",
+            "outcome": "started",
+            "detail": "Fix round 1 in the same lane"
+          }
+        ]
       },
       "acRefs": [
         "AC1"
@@ -115,61 +131,19 @@
       "files": [
         "src/flow/delivery.test.ts",
         "src/flow/delivery.ts",
-        "src/flow/lane.test.ts"
-      ],
-      "tier": {
-        "value": "standard",
-        "reasons": [
-          "kind:implement",
-          "files:3",
-          "dependants:3",
-          "criteria:none-sensitive",
-          "attempt:1",
-          "base:standard"
-        ]
-      },
-      "model": {
-        "tier": "standard",
-        "host": "claude-code",
-        "provider": "anthropic",
-        "model": "sonnet",
-        "inherit": false,
-        "source": "host-alias",
-        "reason_id": "host-alias",
-        "reason": "Claude Code takes its own class word: tier standard is \"sonnet\", which the host resolves to its newest model of that class",
-        "excluded": [],
-        "placement": null
-      }
-    },
-    {
-      "id": "T6",
-      "title": "Refuse review start --flow and name the command that links a round",
-      "kind": "implement",
-      "status": "todo",
-      "dependsOn": [],
-      "attempts": {
-        "count": 0,
-        "log": []
-      },
-      "acRefs": [
-        "AC2"
-      ],
-      "evidenceRefs": [],
-      "budget": {},
-      "files": [
-        "src/commands/review-start-flow.test.ts",
-        "src/commands/review.ts"
+        "src/flow/lane.test.ts",
+        "src/flow/lane.ts"
       ],
       "tier": {
         "value": "deep",
         "reasons": [
           "kind:implement",
-          "files:2",
-          "dependants:65 (1 file(s) not in the graph)",
+          "files:4",
+          "dependants:absent (code graph stale)",
           "criteria:none-sensitive",
-          "attempt:1",
+          "attempt:2",
           "base:standard",
-          "floor:blast-radius"
+          "raise:fix-attempt"
         ]
       },
       "model": {
@@ -183,6 +157,76 @@
         "reason": "Claude Code takes its own class word: tier deep is \"opus\", which the host resolves to its newest model of that class",
         "excluded": [],
         "placement": null
+      },
+      "lane": {
+        "branch": "fix/flow-lane-followups-t5",
+        "pr": "https://github.com/MrCipherSmith/keryx/pull/1785"
+      }
+    },
+    {
+      "id": "T6",
+      "title": "Refuse review start --flow and name the command that links a round",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 3,
+        "log": [
+          {
+            "at": "2026-12-23T14:49:58.344Z",
+            "outcome": "started",
+            "detail": "574-T6"
+          },
+          {
+            "at": "2026-12-23T15:02:00.471Z",
+            "outcome": "failed",
+            "detail": "Review round 1 on 43bf3086d: 1 minor finding (review-help.test.ts still lists --flow for start)"
+          },
+          {
+            "at": "2026-12-23T15:02:01.764Z",
+            "outcome": "started",
+            "detail": "Fix round 1 in the same lane"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC2"
+      ],
+      "evidenceRefs": [],
+      "budget": {},
+      "files": [
+        "src/commands/review-help.test.ts",
+        "src/commands/review-start-flow.test.ts",
+        "src/commands/review.ts",
+        "src/flow/verify-exec-files.test.ts"
+      ],
+      "tier": {
+        "value": "deep",
+        "reasons": [
+          "kind:implement",
+          "files:4",
+          "dependants:absent (code graph stale)",
+          "criteria:none-sensitive",
+          "attempt:2",
+          "base:standard",
+          "raise:fix-attempt"
+        ]
+      },
+      "model": {
+        "tier": "deep",
+        "host": "claude-code",
+        "provider": "anthropic",
+        "model": "opus",
+        "inherit": false,
+        "source": "host-alias",
+        "reason_id": "host-alias",
+        "reason": "Claude Code takes its own class word: tier deep is \"opus\", which the host resolves to its newest model of that class",
+        "excluded": [],
+        "placement": null
+      },
+      "lane": {
+        "branch": "fix/flow-lane-followups-t6",
+        "pr": "https://github.com/MrCipherSmith/keryx/pull/1786"
       }
     },
     {
@@ -240,8 +284,29 @@
       "status": "todo",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 4,
+        "log": [
+          {
+            "at": "2026-12-23T14:50:15.688Z",
+            "outcome": "started",
+            "detail": "574-T8"
+          },
+          {
+            "at": "2026-12-23T15:08:58.799Z",
+            "outcome": "failed",
+            "detail": "Review round 1 on 815d7044e: 1 major (Desktop shows the stored count), 4 minor"
+          },
+          {
+            "at": "2026-12-23T15:09:00.293Z",
+            "outcome": "started",
+            "detail": "Fix round 1 in the same lane"
+          },
+          {
+            "at": "2026-12-23T15:13:05.947Z",
+            "outcome": "failed",
+            "detail": "Review round 2 on f2432e226: nothing new; still open: Desktop major (owner decides), review.ts help minor (after T6 lands)"
+          }
+        ]
       },
       "acRefs": [
         "AC4"
@@ -253,6 +318,7 @@
         "src/commands/trigger-dispatch.ts",
         "src/flow/attempts.test.ts",
         "src/flow/machine.ts",
+        "src/flow/resume-handoff.test.ts",
         "src/flow/service.ts",
         "src/review/loop.test.ts",
         "src/review/loop.ts"
@@ -261,12 +327,13 @@
         "value": "deep",
         "reasons": [
           "kind:implement",
-          "files:7",
-          "dependants:166",
+          "files:8",
+          "dependants:absent (code graph stale)",
           "criteria:none-sensitive",
-          "attempt:1",
+          "attempt:2",
           "base:standard",
-          "floor:blast-radius"
+          "floor:blast-radius",
+          "raise:fix-attempt-capped"
         ]
       },
       "model": {
@@ -280,17 +347,47 @@
         "reason": "Claude Code takes its own class word: tier deep is \"opus\", which the host resolves to its newest model of that class",
         "excluded": [],
         "placement": null
+      },
+      "lane": {
+        "branch": "fix/flow-lane-followups-t8",
+        "pr": "https://github.com/MrCipherSmith/keryx/pull/1787"
       }
     },
     {
       "id": "T9",
       "title": "flow next --ready reports flow.max_task_workers",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 5,
+        "log": [
+          {
+            "at": "2026-12-23T14:53:49.495Z",
+            "outcome": "started",
+            "detail": "574-T9"
+          },
+          {
+            "at": "2026-12-23T15:10:24.818Z",
+            "outcome": "failed",
+            "detail": "Review round 1 on 4fd2428cb: 1 major (src/cli.test.ts pins the old help line)"
+          },
+          {
+            "at": "2026-12-23T15:10:26.093Z",
+            "outcome": "started",
+            "detail": "Fix round 1 in the same lane"
+          },
+          {
+            "at": "2026-12-23T15:29:56.565Z",
+            "outcome": "failed",
+            "detail": "CI on 3181223c8: src/lib/import-policy.live.test.ts, flow-ready.ts imports task-workers past the flow facade"
+          },
+          {
+            "at": "2026-12-23T15:29:57.882Z",
+            "outcome": "started",
+            "detail": "Fix after red CI, same lane"
+          }
+        ]
       },
       "acRefs": [
         "AC5"
@@ -298,34 +395,43 @@
       "evidenceRefs": [],
       "budget": {},
       "files": [
+        "src/cli.test.ts",
         "src/commands/flow-ready.ts",
         "src/flow/ready.test.ts",
+        "src/flow/service.ts",
         "src/flow/task-workers.test.ts",
-        "src/flow/task-workers.ts"
+        "src/flow/task-workers.ts",
+        "src/flow/verify-exec-files.test.ts"
       ],
       "tier": {
-        "value": "standard",
+        "value": "deep",
         "reasons": [
           "kind:implement",
-          "files:4",
-          "dependants:1 (2 file(s) not in the graph)",
+          "files:7",
+          "dependants:absent (code graph stale)",
           "criteria:none-sensitive",
-          "attempt:1",
-          "base:standard"
+          "attempt:3",
+          "base:standard",
+          "raise:fix-attempt"
         ]
       },
       "model": {
-        "tier": "standard",
+        "tier": "deep",
         "host": "claude-code",
         "provider": "anthropic",
-        "model": "sonnet",
+        "model": "opus",
         "inherit": false,
         "source": "host-alias",
         "reason_id": "host-alias",
-        "reason": "Claude Code takes its own class word: tier standard is \"sonnet\", which the host resolves to its newest model of that class",
+        "reason": "Claude Code takes its own class word: tier deep is \"opus\", which the host resolves to its newest model of that class",
         "excluded": [],
         "placement": null
-      }
+      },
+      "lane": {
+        "branch": "fix/flow-lane-followups-t9",
+        "pr": "https://github.com/MrCipherSmith/keryx/pull/1788"
+      },
+      "disposition": "completed"
     },
     {
       "id": "T10",
@@ -530,6 +636,176 @@
       "at": "2026-12-23T14:40:37.965Z",
       "event": "started",
       "detail": "flow branch: fix/flow-lane-followups"
+    },
+    {
+      "at": "2026-12-23T14:49:36.183Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 574-T5"
+    },
+    {
+      "at": "2026-12-23T14:49:36.958Z",
+      "event": "task-lane-set",
+      "detail": "T5: fix/flow-lane-followups-t5"
+    },
+    {
+      "at": "2026-12-23T14:49:58.344Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 574-T6"
+    },
+    {
+      "at": "2026-12-23T14:49:59.591Z",
+      "event": "task-lane-set",
+      "detail": "T6: fix/flow-lane-followups-t6"
+    },
+    {
+      "at": "2026-12-23T14:50:15.688Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 574-T8"
+    },
+    {
+      "at": "2026-12-23T14:50:16.398Z",
+      "event": "task-lane-set",
+      "detail": "T8: fix/flow-lane-followups-t8"
+    },
+    {
+      "at": "2026-12-23T14:52:24.324Z",
+      "event": "task-planned",
+      "detail": "T5: tier standard, 4 file(s)"
+    },
+    {
+      "at": "2026-12-23T14:53:23.784Z",
+      "event": "task-planned",
+      "detail": "T8: tier deep, 8 file(s)"
+    },
+    {
+      "at": "2026-12-23T14:53:49.495Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 574-T9"
+    },
+    {
+      "at": "2026-12-23T14:53:50.258Z",
+      "event": "task-lane-set",
+      "detail": "T9: fix/flow-lane-followups-t9"
+    },
+    {
+      "at": "2026-12-23T14:54:32.775Z",
+      "event": "task-lane-set",
+      "detail": "T5: fix/flow-lane-followups-t5 -> https://github.com/MrCipherSmith/keryx/pull/1785"
+    },
+    {
+      "at": "2026-12-23T14:55:01.365Z",
+      "event": "task-lane-set",
+      "detail": "T6: fix/flow-lane-followups-t6 -> https://github.com/MrCipherSmith/keryx/pull/1786"
+    },
+    {
+      "at": "2026-12-23T14:55:15.628Z",
+      "event": "task-lane-set",
+      "detail": "T8: fix/flow-lane-followups-t8 -> https://github.com/MrCipherSmith/keryx/pull/1787"
+    },
+    {
+      "at": "2026-12-23T14:57:40.622Z",
+      "event": "task-lane-set",
+      "detail": "T9: fix/flow-lane-followups-t9 -> https://github.com/MrCipherSmith/keryx/pull/1788"
+    },
+    {
+      "at": "2026-12-23T14:58:40.890Z",
+      "event": "task-attempt",
+      "detail": "T5: failed (attempt 2) — Review round 1 on cc7ad55cb: 2 minor findings (refusal reason; two tests masked by the new guard)"
+    },
+    {
+      "at": "2026-12-23T14:58:41.877Z",
+      "event": "task-planned",
+      "detail": "T5: tier deep, 4 file(s)"
+    },
+    {
+      "at": "2026-12-23T14:58:42.435Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 3) — Fix round 1 in the same lane"
+    },
+    {
+      "at": "2026-12-23T15:02:00.471Z",
+      "event": "task-attempt",
+      "detail": "T6: failed (attempt 2) — Review round 1 on 43bf3086d: 1 minor finding (review-help.test.ts still lists --flow for start)"
+    },
+    {
+      "at": "2026-12-23T15:02:01.271Z",
+      "event": "task-planned",
+      "detail": "T6: tier deep, 3 file(s)"
+    },
+    {
+      "at": "2026-12-23T15:02:01.764Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 3) — Fix round 1 in the same lane"
+    },
+    {
+      "at": "2026-12-23T15:05:05.851Z",
+      "event": "task-planned",
+      "detail": "T9: tier standard, 5 file(s)"
+    },
+    {
+      "at": "2026-12-23T15:08:58.800Z",
+      "event": "task-attempt",
+      "detail": "T8: failed (attempt 2) — Review round 1 on 815d7044e: 1 major (Desktop shows the stored count), 4 minor"
+    },
+    {
+      "at": "2026-12-23T15:08:59.785Z",
+      "event": "task-planned",
+      "detail": "T8: tier deep, 8 file(s)"
+    },
+    {
+      "at": "2026-12-23T15:09:00.293Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 3) — Fix round 1 in the same lane"
+    },
+    {
+      "at": "2026-12-23T15:10:24.818Z",
+      "event": "task-attempt",
+      "detail": "T9: failed (attempt 2) — Review round 1 on 4fd2428cb: 1 major (src/cli.test.ts pins the old help line)"
+    },
+    {
+      "at": "2026-12-23T15:10:25.594Z",
+      "event": "task-planned",
+      "detail": "T9: tier deep, 6 file(s)"
+    },
+    {
+      "at": "2026-12-23T15:10:26.093Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 3) — Fix round 1 in the same lane"
+    },
+    {
+      "at": "2026-12-23T15:13:05.947Z",
+      "event": "task-attempt",
+      "detail": "T8: failed (attempt 4) — Review round 2 on f2432e226: nothing new; still open: Desktop major (owner decides), review.ts help minor (after T6 lands)"
+    },
+    {
+      "at": "2026-12-23T15:29:56.566Z",
+      "event": "task-attempt",
+      "detail": "T9: failed (attempt 4) — CI on 3181223c8: src/lib/import-policy.live.test.ts, flow-ready.ts imports task-workers past the flow facade"
+    },
+    {
+      "at": "2026-12-23T15:29:57.375Z",
+      "event": "task-planned",
+      "detail": "T9: tier deep, 7 file(s)"
+    },
+    {
+      "at": "2026-12-23T15:29:57.883Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 5) — Fix after red CI, same lane"
+    },
+    {
+      "at": "2026-12-23T15:46:07.171Z",
+      "event": "task-lane-set",
+      "detail": "T9: fix/flow-lane-followups-t9 -> https://github.com/MrCipherSmith/keryx/pull/1788"
+    },
+    {
+      "at": "2026-12-23T15:46:13.118Z",
+      "event": "task-done",
+      "detail": "T9: flow next --ready reports flow.max_task_workers"
+    },
+    {
+      "at": "2026-12-23T15:46:43.912Z",
+      "event": "task-planned",
+      "detail": "T6: tier deep, 4 file(s)"
     }
   ],
   "acKinds": {
