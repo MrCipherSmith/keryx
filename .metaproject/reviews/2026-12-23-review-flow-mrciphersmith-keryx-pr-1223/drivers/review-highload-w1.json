@@ -1,0 +1,39 @@
+{
+  "reviewer": "review-highload",
+  "wave": 1,
+  "waves": 2,
+  "slices": [
+    "slice-01"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-01",
+      "path": "/home/user/keryx/.claude/worktrees/review-1223-main/.metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223/slices/slice-01.diff",
+      "bytes": 140182
+    }
+  ],
+  "result": "raw/review-highload-w1.txt",
+  "tier": "strong",
+  "tierReason": "Reviewer skill declares this tier.",
+  "modelClass": "expert",
+  "declaredTier": "deep",
+  "definition": ".metaproject/skills/gdskills/review/review-highload/SKILL.md",
+  "model": {
+    "tier": "deep",
+    "tier_reasons": [
+      "base:standard",
+      "floor:blast-radius",
+      "resolve:ranking-refused"
+    ],
+    "tier_resolution": "session-fallback",
+    "model_discovery": {
+      "provider": "anthropic",
+      "candidates": [],
+      "ranked": [],
+      "session_rank": null,
+      "fallback_reason": "no discovered provider matches the session provider \"anthropic\""
+    },
+    "routed": false,
+    "dispatchable": false
+  }
+}

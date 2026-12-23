@@ -1,0 +1,59 @@
+STATUS: DONE
+
+```json REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "The TUI wiring of the lease holder, the refused-save note and the notice is correct for operator messages and shell commands. Two minor findings.",
+  "findings": [
+    {
+      "id": "F-007",
+      "severity": "minor",
+      "file": "src/tui/tui-shell.ts",
+      "line": null,
+      "quote": "fromOperator: origin === \"operator\" && source === undefined,",
+      "title": "An <hc> agent line typed into the composer gets the operator notice",
+      "problem": "needsLostLeaseNotice documents that a line from another agent gets no notice. An <hc from=...> line typed by herdr-core arrives with origin \"operator\" and no source. It is recognised only a few lines later, by agentShaped (looksLikeHcMessage), after the notice was printed.",
+      "impact": "After a lost lease, each agent-typed line prints the operator notice, against the documented rule. Nothing is lost; the rule and the call site disagree for the next editor.",
+      "suggested_fix": "Compute agentShaped before the notice and pass fromOperator: origin === \"operator\" && source === undefined && !agentShaped.",
+      "evidence": "src/tui/tui-shell.ts runLine: the notice block comes before const agentShaped = source === undefined && (origin === \"agent-message\" || looksLikeHcMessage(line)).",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-008",
+      "severity": "minor",
+      "file": "src/tui/tui-session-lease.ts",
+      "line": null,
+      "quote": "/** The row marker for a session's lease state: held rows only; `mine` and `free` are unmarked. */",
+      "title": "leaseMarker lost its doc comment to the function inserted above it",
+      "problem": "needsLostLeaseNotice was inserted between leaseMarker and its comment, so the row-marker comment now sits above the notice rule and leaseMarker has none.",
+      "impact": "The next reader sees a wrong description above needsLostLeaseNotice and none on leaseMarker.",
+      "suggested_fix": "Move the comment back above export function leaseMarker.",
+      "evidence": "src/tui/tui-session-lease.ts: two consecutive doc blocks precede needsLostLeaseNotice.",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "in-diff"
+    }
+  ],
+  "slices": [
+    "slice-02"
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 2,
+    "info": 0
+  }
+}
+```
+
+## Logic Review
+
+Diff f36105b7..023b5900. Nothing was executed.
+
+- [F-007] minor: An <hc> agent line typed into the composer gets the operator notice
+- [F-008] minor: leaseMarker lost its doc comment to the function inserted above it
+
+Checked: a registered shell command, `/new` included, gets no notice; hub, Telegram, bus and task-notification lines get none; `saveSession` notes a refusal once per lost lease; the holder's `switchTo` and `release` re-track the watch. The missing readline notice is F-004 in wave 1. For the native-coverage inventory only the kinds of changed field were checked, not each row; its values were not regenerated.

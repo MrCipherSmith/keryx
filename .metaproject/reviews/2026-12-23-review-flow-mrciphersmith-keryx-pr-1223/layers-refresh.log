@@ -1,0 +1,12 @@
+[capability] gdgraph.treesitter unavailable: missing grammar for [typescript, tsx, javascript, java, python]; using deterministic fallback
+graph: ok @023b590 = head (PR head 023b590), 5708 nodes, 23601 edges, built 2026-12-23T08:11:58.621Z
+wiki: ok @023b590, divergence none, 28 page(s) would refresh (dry run), 37 page(s) with stale prose
+memory: ok @023b590, divergence none, 61 entries
+[capability] gdgraph.treesitter unavailable: missing grammar for [typescript, tsx, javascript, java, python]; using deterministic fallback
+graph: ok @023b590 = head (PR head 023b590), 5708 nodes, 23601 edges, built 2026-12-23T08:11:58.621Z
+wiki: ok @023b590, divergence none, 28 page(s) would refresh (dry run), 37 page(s) with stale prose
+memory: ok @023b590, divergence none, 61 entries
+[capability] gdgraph.treesitter unavailable: missing grammar for [typescript, tsx, javascript, java, python]; using deterministic fallback
+graph: ok @023b590 = head (PR head 023b590), 5708 nodes, 23601 edges, built 2026-12-23T08:11:58.621Z
+wiki: ok @023b590, divergence none, 28 page(s) would refresh (dry run), 37 page(s) with stale prose
+memory: ok @023b590, divergence none, 61 entries

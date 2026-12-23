@@ -1,0 +1,77 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-degradation",
+  "summary": "Slice-02 read; the inventory diff was checked by grouping its changed rows, not row by row. Two minor findings, no blocker or major. Evidence is by reading only; nothing was run.\n\nConsumers: the payload's cap dropped 180 of 220 and they were not swept. For the TUI exports I traced the callers of `runLine`, the queue drain and every `sessionLease.canPersist()` use in tui-shell.ts.\n\nVerified clean:\n- `createTuiLeaseHolder.noteSaveRefused`: delegates to the watch; `hold`, `switchTo` and `release` are unchanged.\n- `saveSession`: same early return as base, plus the journal call.\n- `sessionLease.onLost` listener: one ring record added before the cancel; order of cancel, detach and notice unchanged.\n- `canPersist()` on each submitted line: one owner-file check per submit, not per keystroke. It can detect the loss earlier than base, through the same listener.\n- native-command-coverage.json: 81 source-hash rows change from one hash to one other hash; the other 270 changed rows are all receipt digests. I did not regenerate it.",
+  "findings": [
+    {
+      "id": "F-007",
+      "severity": "minor",
+      "file": "src/tui/tui-shell.ts",
+      "line": null,
+      "quote": "fromOperator: origin === \"operator\" && source === undefined,",
+      "problem": "The notice is decided at the top of `runLine`, before `agentShaped` is computed. A herdr-core message typed into the composer has origin `operator` and no source, so it gets the notice, although the rule's comment says a line from another agent does not. `runLine` also runs again when a queued operator line is drained, so a message queued while the main turn is busy prints the notice twice.",
+      "impact": "After a lost lease, the operator sees \"Not saved\" for text they did not send, and sees it twice for one queued message. The notice stops matching one message to one warning.",
+      "suggested_fix": "Compute `agentShaped` first and pass `fromOperator: origin === \"operator\" && source === undefined && !agentShaped`; skip the notice for a line coming from the queue drain.",
+      "evidence": "Traced: `chrome.onSubmit` -> `runLine(line, \"operator\", undefined, false, draft)`; `agentShaped` uses `looksLikeHcMessage(line)` a few lines below the notice; the Main-queue choice calls `turnLoop.enqueue(line, displayLine)` with no origin, and remote-queue-wiring.ts `runQueued` calls `runLine(item.question, item.origin ?? \"operator\", item.source)`. Refute: pasted agent text and Telegram or Hub lines are excluded correctly; only these two paths are not. The added test checks the pure rule, not the caller's arguments.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "lost-lease-notice-caller",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "consumer-trace"
+    },
+    {
+      "id": "F-008",
+      "severity": "minor",
+      "file": "src/tui/tui-session-lease.ts",
+      "line": null,
+      "quote": "/** The row marker for a session's lease state: held rows only; `mine` and `free` are unmarked. */",
+      "problem": "`needsLostLeaseNotice` was inserted between `leaseMarker` and its doc comment. The row-marker comment now sits above the notice rule's own comment, and `leaseMarker` has none.",
+      "impact": "A reader or editor hover gets no description for `leaseMarker`, and the first comment above `needsLostLeaseNotice` describes a different function.",
+      "suggested_fix": "Move `needsLostLeaseNotice` with its comment above the row-marker comment, or below `leaseMarker`.",
+      "evidence": "`git show f36105b7:src/tui/tui-session-lease.ts` has the comment directly above `export function leaseMarker`; at the head the new comment and function stand between them.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "dedupe_key": "lease-marker-doc-detached",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "degradation_class": "debt",
+      "evidence_kind": "base-diff"
+    }
+  ],
+  "slices": [
+    {
+      "id": "slice-02",
+      "status": "DONE",
+      "coverage": "TUI source hunks read in full; generated inventory rows checked by grouping all changed keys"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 2,
+    "info": 0
+  }
+}
+```
+
+- **F-007** (minor, diff-vs-description) `src/tui/tui-shell.ts`: lost-lease-notice-caller
+- **F-008** (minor, debt) `src/tui/tui-session-lease.ts`: lease-marker-doc-detached
+
+Slice-02 read; the inventory diff was checked by grouping its changed rows, not row by row. Two minor findings, no blocker or major. Evidence is by reading only; nothing was run.
+
+Consumers: the payload's cap dropped 180 of 220 and they were not swept. For the TUI exports I traced the callers of `runLine`, the queue drain and every `sessionLease.canPersist()` use in tui-shell.ts.
+
+Verified clean:
+- `createTuiLeaseHolder.noteSaveRefused`: delegates to the watch; `hold`, `switchTo` and `release` are unchanged.
+- `saveSession`: same early return as base, plus the journal call.
+- `sessionLease.onLost` listener: one ring record added before the cancel; order of cancel, detach and notice unchanged.
+- `canPersist()` on each submitted line: one owner-file check per submit, not per keystroke. It can detect the loss earlier than base, through the same listener.
+- native-command-coverage.json: 81 source-hash rows change from one hash to one other hash; the other 270 changed rows are all receipt digests. I did not regenerate it.
+
+Routing audit: graph_used: yes (affected call-diagnostics.ts, blast-radius payload); wiki_used: no (not-relevant); ctx_used: yes; raw_rg_used: yes (grep on known single files).

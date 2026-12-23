@@ -1,0 +1,106 @@
+STATUS: DONE_WITH_CONCERNS
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-pr-contract",
+  "summary": "The checklist boxes agree with the diff. The \"Not saved\" notice is documented for every Shell but exists only in the TUI, the \"does not grow with every tool call\" claim is wrong, and the PR carries AI attribution lines the project forbids.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "file": "docs/docs/guides/shell-startup.md",
+      "line": null,
+      "quote": "mark the moment this Shell stopped saving the conversation; an operator\nmessage sent after that is answered with a \"Not saved\" notice (a shell\ncommand such as `/new` is not).",
+      "problem": "The guide, the CHANGELOG and the PR body say, without limiting it to the full-screen shell, that an operator message sent after the lease was lost gets a \"Not saved\" notice. Only the TUI prints it. Neither readline loop in src/commands/shell.ts (agent REPL and --chat) does: the only change there is `leaseWatch.noteSaveRefused()`, which writes to the journal, not to the operator.",
+      "impact": "Trigger: `keryx shell --no-tui` (or the readline fallback, or chat mode), another shell takes the session over, the operator types another message. Outcome: the turn runs, nothing of it is saved, and no notice is printed for that message. A reader who trusts the guide takes the missing notice to mean the message was kept. The one-time take-over line printed when the lease is lost is unchanged from base; it is the per-message notice that is missing.",
+      "suggested_fix": "Print LOST_LEASE_INPUT_NOTICE before an operator turn in both readline loops when `leaseWatch.canPersist()` is false (move needsLostLeaseNotice next to the notice in src/session/lease.ts so all surfaces share it), or limit the sentence in the guide, CHANGELOG and PR body to the full-screen shell.",
+      "evidence": "pr-context.md: \"An operator message sent after the lease was lost gets a \\\"Not saved\\\" notice (`LOST_LEASE_INPUT_NOTICE`)\", in a section headed `src/session/lease.ts`, `src/tui/*`, `src/commands/shell.ts`; and \"stops the shell from dropping input without telling the operator\". CHANGELOG says \"in the full-screen and the readline Shell alike\" one sentence before the notice claim. `keryx ctx rg \"LOST_LEASE_INPUT_NOTICE|needsLostLeaseNotice\"` finds the declaration in src/session/lease.ts, the rule in src/tui/tui-session-lease.ts, its test, and one use, in src/tui/tui-shell.ts; none in src/commands/shell.ts. Read there: `runOperatorLine` goes from the typed line to runAgentTurn with no lease check that prints, and the chat loop goes from the blank-line check to `history.push({ role: \"user\", ...})` likewise.",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "lost-lease-notice-missing-in-readline",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "docs/docs/guides/shell-startup.md (Continuous Shell section, \"answered with a \\\"Not saved\\\" notice\")",
+          "CHANGELOG.md (Unreleased, \"A Shell that stops saving says so\")",
+          "src/commands/shell.ts runOperatorLine (readline agent REPL): no notice",
+          "src/commands/shell.ts chat loop, before history.push of the user line: no notice",
+          "src/tui/tui-shell.ts submit path: notice present"
+        ],
+        "enumeration_method": "keryx ctx rg \"LOST_LEASE_INPUT_NOTICE|needsLostLeaseNotice\" and \"watchLeaseLoss\\(|noteSaveRefused\" over src, docs, README.md, CHANGELOG.md, .metaproject/wiki; the three interactive surfaces are the three non-ACP watchLeaseLoss callers (two in shell.ts, one behind createTuiLeaseHolder). ACP answers each refused turn with an error."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "docs/docs/guides/shell-startup.md",
+      "line": null,
+      "quote": "not grow with every tool call. Snapshots list open turns with the phase each",
+      "problem": "\"The journal does not grow with every tool call\" is not true, and the same guide section says so two paragraphs earlier (\"The journal records call start, stage and completion events\"). Every tool call still writes `call.begin` and `call.end` rows, and a watched call writes `call.stage` rows. What the change keeps out of the journal is the per-call turn phases.",
+      "impact": "A reader sizing the 1 MB rotation, or looking for a call in the journal, is told tool calls add nothing to it. The same sentence is in the CHANGELOG and the PR body.",
+      "suggested_fix": "Say \"so the turn trace adds no row per tool call; call start and completion are still journaled\" in the guide, CHANGELOG and PR body.",
+      "evidence": "src/lib/call-diagnostics.ts at head: `persist(\"call.begin\", { id: key, name });` in begin() and `persist(\"call.end\", { id, outcome, ageMs: now() - call.startedAt });` in end(). src/commands/agent.ts executeCallRegistered calls callDiagnostics.begin/end around every non-spawn tool; spawn_subagent goes through runWithCallWatchdog, which does the same. PR body: \"so the journal does not grow with every tool call\".",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "journal-does-not-grow-overclaim",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "file": null,
+      "line": null,
+      "quote": null,
+      "problem": "The PR description ends with \"_Generated by [Claude Code](https://claude.ai/code)_\", and commits dd53e929, 197de4ac, 39167c0b and 997a0a07 carry \"Co-Authored-By: [model] <noreply@anthropic.com>\". The project rule .metaproject/rules/process/agent-conduct.mdc, rule 1, forbids both forms.",
+      "impact": "The attribution lines enter the public history on merge; the rule file calls them noise in every log and review. No runtime effect.",
+      "suggested_fix": "Remove the footer from the PR description. For the commits, a squash merge with a clean message avoids rewriting the branch; that is the owner's decision.",
+      "evidence": "pr-context.md, last lines of \"Intent (round 1)\"; `git log f36105b7..023b5900`; agent-conduct.mdc: \"No `Co-Authored-By:` trailer that names an AI model, agent or tool, and no \\\"Generated by …\\\" / \\\"Generated with …\\\" line that names one, in commit messages, PR descriptions\".",
+      "confidence": "high",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "ai-attribution-in-pr-and-commits",
+      "location_class": "pr-process"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 1,
+    "minor": 2,
+    "info": 0
+  },
+  "slices": [
+    "slice-01"
+  ],
+  "inputs_unreadable": []
+}
+```
+
+## Summary
+
+- F-001 major: the readline Shell never prints the documented "Not saved" notice.
+- F-002 minor: the journal still gets rows for every tool call.
+- F-003 minor (PR process): AI attribution in the PR description and four commits.
+
+### Checklist rows
+
+| Box or claim | State | What the diff shows | Result |
+|---|---|---|---|
+| PR title follows Conventional Commits | ticked | `fix(diagnostics): ...` | agrees |
+| `bun run check` passes | unticked | the body explains the failures; pr-context.md reports CI unknown, no checks | consistent; the pass/fail counts and CI on 06eb360 were not verified |
+| Tests added or updated | ticked | each named case is present in agent.test.ts, agent-lifecycle-hooks.test.ts, call-diagnostics*.test.ts, lease.test.ts, tui-session-lease.test.ts, acp.test.ts, session-lease.test.ts | agrees |
+| Docs updated (shell-startup.md) | ticked | guide and CHANGELOG changed | agrees, with two wrong statements: F-001, F-002 |
+| Zero runtime dependencies | ticked | package.json and bun.lock have no diff | agrees |
+
+### Claims checked by reading and found to hold
+
+- Journaled phases are the three named ones (JOURNALED_TURN_PHASES in src/lib/call-diagnostics.ts); three reports per phase; 3x window for `operator.wait`; `~n` suffix stripped; `model.request` not flagged.
+- `operator.wait` wraps the round-limit question and the UserPromptSubmit card in src/commands/agent.ts.
+- `session.lease_lost` and `session.save_refused` go through watchLeaseLoss for the TUI and both readline loops; ACP writes them in src/acp/session.ts (create and load) and src/acp/server.ts.
+- `keryx acp` starts one journal and prints its path on stderr (src/commands/acp.ts).
+
+### Documentation outside the diff
+
+Searched docs/docs, README.md and .metaproject/wiki for `keryx acp`, stderr in the four ACP/Desktop pages, `/diag`, and the diagnostics terms. No page found that contradicts the new behaviour. The `gdgraph` index in the tree is not built; the graph in the package (layers/graph) listed no document among the dependents of call-diagnostics.ts and lease.ts.
+
+Routing audit: graph_used yes (package graph), wiki_used yes, ctx_used yes, raw_rg_used yes (plain grep on single known files and for follow-up lookups).

@@ -1,0 +1,576 @@
+{
+  "version": 1,
+  "scopeReviewed": true,
+  "rawReconciled": true,
+  "obligations": [
+    {
+      "id": "review-architecture-w1:F-001",
+      "source": "raw/review-architecture-w1.txt",
+      "question": "Is review-architecture finding F-001 (Journaling a lost lease is implemented twice. `watchLeaseLoss` (src/session/lease.ts) says the loss ) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-architecture-w1:F-001",
+      "evidence": "raw/review-architecture-w1.txt#sha256:064c36117b34",
+      "reason": "reported by review-architecture as F-001; the same finding is canonical review-architecture-w1:F-001"
+    },
+    {
+      "id": "review-architecture-w1:F-002",
+      "source": "raw/review-architecture-w1.txt",
+      "question": "Is review-architecture finding F-002 (A process-wide journal now holds events of several sessions with no session key. The comment says tu) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-architecture-w1:F-002",
+      "evidence": "raw/review-architecture-w1.txt#sha256:064c36117b34",
+      "reason": "reported by review-architecture as F-002; the same finding is canonical review-architecture-w1:F-002"
+    },
+    {
+      "id": "review-architecture-w1:F-003",
+      "source": "raw/review-architecture-w1.txt",
+      "question": "Is review-architecture finding F-003 (The turn-phase vocabulary is an untyped contract between two modules. src/commands/agent.ts passes f) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-architecture-w1:F-003",
+      "evidence": "raw/review-architecture-w1.txt#sha256:064c36117b34",
+      "reason": "reported by review-architecture as F-003; the same finding is canonical review-architecture-w1:F-003"
+    },
+    {
+      "id": "review-architecture-w2:F-004",
+      "source": "raw/review-architecture-w2.txt",
+      "question": "Is review-architecture finding F-004 (The \"Not saved\" rule applies to any interactive Shell but sits in the TUI module and is wired only i) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-architecture-w2:F-004",
+      "evidence": "raw/review-architecture-w2.txt#sha256:291a0713a3ba",
+      "reason": "reported by review-architecture as F-004; the same finding is canonical review-architecture-w2:F-004"
+    },
+    {
+      "id": "review-degradation-w1:F-001",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-001 (The description and the code comment say another turn's calls never hide a stall. `inFlight` holds e) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-degradation-w1:F-001",
+      "evidence": "raw/review-degradation-w1.txt#sha256:e8caa67e4ef8",
+      "reason": "reported by review-degradation as F-001; the same finding is canonical review-degradation-w1:F-001"
+    },
+    {
+      "id": "review-degradation-w1:F-002",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-002 (The guide promises, for every Shell session, that an operator message sent after the lease was lost ) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-degradation-w1:F-002",
+      "evidence": "raw/review-degradation-w1.txt#sha256:e8caa67e4ef8",
+      "reason": "reported by review-degradation as F-002; the same finding is canonical review-degradation-w1:F-002"
+    },
+    {
+      "id": "review-degradation-w1:F-003",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-003 (The turn stays in `model.done` until the next phase, and `model.done` is judged as a millisecond boo) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-degradation-w1:F-003",
+      "evidence": "raw/review-degradation-w1.txt#sha256:e8caa67e4ef8",
+      "reason": "reported by review-degradation as F-003; the same finding is canonical review-degradation-w1:F-003"
+    },
+    {
+      "id": "review-degradation-w1:F-004",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-004 (Every turn phase now goes into the same ring the trace labels use, while the ring (300 lines) and th) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-degradation-w1:F-004",
+      "evidence": "raw/review-degradation-w1.txt#sha256:e8caa67e4ef8",
+      "reason": "reported by review-degradation as F-004; the same finding is canonical review-degradation-w1:F-004"
+    },
+    {
+      "id": "review-degradation-w1:F-005",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-005 (`load()` adds a loss listener on every call, but `openLeasedSession` returns the existing lease hand) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-degradation-w1:F-005",
+      "evidence": "raw/review-degradation-w1.txt#sha256:e8caa67e4ef8",
+      "reason": "reported by review-degradation as F-005; the same finding is canonical review-degradation-w1:F-005"
+    },
+    {
+      "id": "review-degradation-w1:F-006",
+      "source": "raw/review-degradation-w1.txt",
+      "question": "Is review-degradation finding F-006 (Every `keryx acp` start now writes this line to stderr. Desktop keeps the stderr tail and shows it a) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-degradation-w1:F-006",
+      "evidence": "raw/review-degradation-w1.txt#sha256:e8caa67e4ef8",
+      "reason": "reported by review-degradation as F-006; the same finding is canonical review-degradation-w1:F-006"
+    },
+    {
+      "id": "review-degradation-w2:F-007",
+      "source": "raw/review-degradation-w2.txt",
+      "question": "Is review-degradation finding F-007 (The notice is decided at the top of `runLine`, before `agentShaped` is computed. A herdr-core messag) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-degradation-w2:F-007",
+      "evidence": "raw/review-degradation-w2.txt#sha256:16ad1f77bbf2",
+      "reason": "reported by review-degradation as F-007; the same finding is canonical review-degradation-w2:F-007"
+    },
+    {
+      "id": "review-degradation-w2:F-008",
+      "source": "raw/review-degradation-w2.txt",
+      "question": "Is review-degradation finding F-008 (`needsLostLeaseNotice` was inserted between `leaseMarker` and its doc comment. The row-marker commen) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-degradation-w2:F-008",
+      "evidence": "raw/review-degradation-w2.txt#sha256:16ad1f77bbf2",
+      "reason": "reported by review-degradation as F-008; the same finding is canonical review-degradation-w2:F-008"
+    },
+    {
+      "id": "review-highload-w1:F-001",
+      "source": "raw/review-highload-w1.txt",
+      "question": "Is review-highload finding F-001 (\"Own call\" is decided by provider call id alone, with the ~n collision suffix stripped, against the ) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-highload-w1:F-001",
+      "evidence": "raw/review-highload-w1.txt#sha256:fa121e3e28f4",
+      "reason": "reported by review-highload as F-001; the same finding is canonical review-highload-w1:F-001"
+    },
+    {
+      "id": "review-highload-w1:F-002",
+      "source": "raw/review-highload-w1.txt",
+      "question": "Is review-highload finding F-002 (One journal now serves every session of the `keryx acp` process, but no row names a session. `sessio) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-highload-w1:F-002",
+      "evidence": "raw/review-highload-w1.txt#sha256:fa121e3e28f4",
+      "reason": "reported by review-highload as F-002; the same finding is canonical review-highload-w1:F-002"
+    },
+    {
+      "id": "review-highload-w1:F-003",
+      "source": "raw/review-highload-w1.txt",
+      "question": "Is review-highload finding F-003 (Per-call phases are kept only in the process-wide ring (300 labels, the last 120 in a dump), and a s) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-highload-w1:F-003",
+      "evidence": "raw/review-highload-w1.txt#sha256:fa121e3e28f4",
+      "reason": "reported by review-highload as F-003; the same finding is canonical review-highload-w1:F-003"
+    },
+    {
+      "id": "review-highload-w1:F-004",
+      "source": "raw/review-highload-w1.txt",
+      "question": "Is review-highload finding F-004 (Each ACP process creates its own `diagnostics/acp-<uuid>.events.ndjson`, plus a `.1` copy and a dump) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-highload-w1:F-004",
+      "evidence": "raw/review-highload-w1.txt#sha256:fa121e3e28f4",
+      "reason": "reported by review-highload as F-004; the same finding is canonical review-highload-w1:F-004"
+    },
+    {
+      "id": "review-highload-w1:F-005",
+      "source": "raw/review-highload-w1.txt",
+      "question": "Is review-highload finding F-005 (The caps chosen for one shell session are reused for a process that can hold 8 or more sessions for ) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-highload-w1:F-005",
+      "evidence": "raw/review-highload-w1.txt#sha256:fa121e3e28f4",
+      "reason": "reported by review-highload as F-005; the same finding is canonical review-highload-w1:F-005"
+    },
+    {
+      "id": "review-logic-w1:F-001",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-001 (runAgentTurn moves the trace to \"stop-hook\" after runAgentTurnCore returns and then ends it as \"comp) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-logic-w1:F-001",
+      "evidence": "raw/review-logic-w1.txt#sha256:944611502b3b",
+      "reason": "reported by review-logic as F-001; the same finding is canonical review-logic-w1:F-001"
+    },
+    {
+      "id": "review-logic-w1:F-002",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-002 (In both shells the lease-lost listener cancels the running turn as well as detaching the slate ref. ) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-logic-w1:F-002",
+      "evidence": "raw/review-logic-w1.txt#sha256:944611502b3b",
+      "reason": "reported by review-logic as F-002; the same finding is canonical review-logic-w1:F-002"
+    },
+    {
+      "id": "review-logic-w1:F-003",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-003 (A reviewer child turn that returns NEEDS_CONTEXT awaits the operator here. The trace is still in \"mo) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-logic-w1:F-003",
+      "evidence": "raw/review-logic-w1.txt#sha256:944611502b3b",
+      "reason": "reported by review-logic as F-003; the same finding is canonical review-logic-w1:F-003"
+    },
+    {
+      "id": "review-logic-w1:F-004",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-004 (LOST_LEASE_INPUT_NOTICE and needsLostLeaseNotice are used only in src/tui/tui-shell.ts. The readline) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-logic-w1:F-004",
+      "evidence": "raw/review-logic-w1.txt#sha256:944611502b3b",
+      "reason": "reported by review-logic as F-004; the same finding is canonical review-logic-w1:F-004"
+    },
+    {
+      "id": "review-logic-w1:F-005",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-005 (Ownership is decided by the provider call id with the ~n suffix removed, across all turns. This file) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-logic-w1:F-005",
+      "evidence": "raw/review-logic-w1.txt#sha256:944611502b3b",
+      "reason": "reported by review-logic as F-005; the same finding is canonical review-logic-w1:F-005"
+    },
+    {
+      "id": "review-logic-w1:F-006",
+      "source": "raw/review-logic-w1.txt",
+      "question": "Is review-logic finding F-006 (openLeasedSession returns the existing handle for a session this process already holds, and load() a) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-logic-w1:F-006",
+      "evidence": "raw/review-logic-w1.txt#sha256:944611502b3b",
+      "reason": "reported by review-logic as F-006; the same finding is canonical review-logic-w1:F-006"
+    },
+    {
+      "id": "review-logic-w2:F-007",
+      "source": "raw/review-logic-w2.txt",
+      "question": "Is review-logic finding F-007 (needsLostLeaseNotice documents that a line from another agent gets no notice. An <hc from=...> line ) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-logic-w2:F-007",
+      "evidence": "raw/review-logic-w2.txt#sha256:78867a685bfe",
+      "reason": "reported by review-logic as F-007; the same finding is canonical review-logic-w2:F-007"
+    },
+    {
+      "id": "review-logic-w2:F-008",
+      "source": "raw/review-logic-w2.txt",
+      "question": "Is review-logic finding F-008 (needsLostLeaseNotice was inserted between leaseMarker and its comment, so the row-marker comment now) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-degradation-w2:F-008",
+      "evidence": "raw/review-logic-w2.txt#sha256:78867a685bfe",
+      "reason": "reported by review-logic as F-008; review ingest merged it as a duplicate into canonical review-degradation-w2:F-008"
+    },
+    {
+      "id": "review-performance-w1:F-001",
+      "source": "raw/review-performance-w1.txt",
+      "question": "Is review-performance finding F-001 (Every `keryx acp` process now creates a new journal file named with a random UUID, and nothing remov) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-performance-w1:F-001",
+      "evidence": "raw/review-performance-w1.txt#sha256:d291148a796d",
+      "reason": "reported by review-performance as F-001; the same finding is canonical review-performance-w1:F-001"
+    },
+    {
+      "id": "review-pr-contract-w1:F-001",
+      "source": "raw/review-pr-contract-w1.txt",
+      "question": "Is review-pr-contract finding F-001 (The guide, the CHANGELOG and the PR body say, without limiting it to the full-screen shell, that an ) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-pr-contract-w1:F-001",
+      "evidence": "raw/review-pr-contract-w1.txt#sha256:81d2e03f7bd2",
+      "reason": "reported by review-pr-contract as F-001; the same finding is canonical review-pr-contract-w1:F-001"
+    },
+    {
+      "id": "review-pr-contract-w1:F-002",
+      "source": "raw/review-pr-contract-w1.txt",
+      "question": "Is review-pr-contract finding F-002 (\"The journal does not grow with every tool call\" is not true, and the same guide section says so two) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-pr-contract-w1:F-002",
+      "evidence": "raw/review-pr-contract-w1.txt#sha256:81d2e03f7bd2",
+      "reason": "reported by review-pr-contract as F-002; the same finding is canonical review-pr-contract-w1:F-002"
+    },
+    {
+      "id": "review-pr-contract-w1:F-003",
+      "source": "raw/review-pr-contract-w1.txt",
+      "question": "Is review-pr-contract finding F-003 (The PR description ends with \"_Generated by [Claude Code](https://claude.ai/code)_\", and commits dd5) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-pr-contract-w1:F-003",
+      "evidence": "raw/review-pr-contract-w1.txt#sha256:81d2e03f7bd2",
+      "reason": "reported by review-pr-contract as F-003; the same finding is canonical review-pr-contract-w1:F-003"
+    },
+    {
+      "id": "review-pr-contract-w2:F-004",
+      "source": "raw/review-pr-contract-w2.txt",
+      "question": "Is review-pr-contract finding F-004 (The rule the PR body points to documents that a line \"from another source (hub, Telegram) or another) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-pr-contract-w2:F-004",
+      "evidence": "raw/review-pr-contract-w2.txt#sha256:773b93d1b119",
+      "reason": "reported by review-pr-contract as F-004; the same finding is canonical review-pr-contract-w2:F-004"
+    },
+    {
+      "id": "review-testing-practices-w1:F-001",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-001 (No test pins that a new phase restarts the stall clock. Deleting `turn.phaseSince = now()` from `tur) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-testing-practices-w1:F-001",
+      "evidence": "raw/review-testing-practices-w1.txt#sha256:7e37d93c12a1",
+      "reason": "reported by review-testing-practices as F-001; the same finding is canonical review-testing-practices-w1:F-001"
+    },
+    {
+      "id": "review-testing-practices-w1:F-002",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-002 (The \"Not saved\" notice is tested only as a boolean predicate. Nothing checks that the full-screen sh) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-testing-practices-w1:F-002",
+      "evidence": "raw/review-testing-practices-w1.txt#sha256:7e37d93c12a1",
+      "reason": "reported by review-testing-practices as F-002; the same finding is canonical review-testing-practices-w1:F-002"
+    },
+    {
+      "id": "review-testing-practices-w1:F-003",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-003 (No test drives a refused save through a shell. `watchLeaseLoss` is tested by calling `noteSaveRefuse) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-testing-practices-w1:F-003",
+      "evidence": "raw/review-testing-practices-w1.txt#sha256:7e37d93c12a1",
+      "reason": "reported by review-testing-practices as F-003; the same finding is canonical review-testing-practices-w1:F-003"
+    },
+    {
+      "id": "review-testing-practices-w1:F-004",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-004 (Nothing checks that `keryx acp` starts the diagnostics watcher. The new test calls `startAcpDiagnost) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-testing-practices-w1:F-004",
+      "evidence": "raw/review-testing-practices-w1.txt#sha256:7e37d93c12a1",
+      "reason": "reported by review-testing-practices as F-004; the same finding is canonical review-testing-practices-w1:F-004"
+    },
+    {
+      "id": "review-testing-practices-w1:F-005",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-005 (The stall rules are tested with hand-made phases, but the labels and ids that `runAgentTurn` really ) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-testing-practices-w1:F-005",
+      "evidence": "raw/review-testing-practices-w1.txt#sha256:7e37d93c12a1",
+      "reason": "reported by review-testing-practices as F-005; the same finding is canonical review-testing-practices-w1:F-005"
+    },
+    {
+      "id": "review-testing-practices-w1:F-006",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-006 (Two parts of the journal contract are not pinned. Removing `batch.spawn.settled` from the journaled ) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-testing-practices-w1:F-006",
+      "evidence": "raw/review-testing-practices-w1.txt#sha256:7e37d93c12a1",
+      "reason": "reported by review-testing-practices as F-006; the same finding is canonical review-testing-practices-w1:F-006"
+    },
+    {
+      "id": "review-testing-practices-w1:F-007",
+      "source": "raw/review-testing-practices-w1.txt",
+      "question": "Is review-testing-practices finding F-007 (The Desktop lease-loss event is tested only for a session made with `session/new`. The second regist) real, and where is it reported?",
+      "status": "finding",
+      "finding": "review-testing-practices-w1:F-007",
+      "evidence": "raw/review-testing-practices-w1.txt#sha256:7e37d93c12a1",
+      "reason": "reported by review-testing-practices as F-007; the same finding is canonical review-testing-practices-w1:F-007"
+    }
+  ],
+  "dispatch": {
+    "version": 1,
+    "mode": "all",
+    "depth": "full",
+    "selected": [
+      "review-architecture",
+      "review-degradation",
+      "review-highload",
+      "review-logic",
+      "review-performance",
+      "review-pr-contract",
+      "review-regression",
+      "review-security-code",
+      "review-testing-practices"
+    ],
+    "roles": [
+      "review-pr-contract"
+    ],
+    "unresolvedRules": [],
+    "runs": [
+      {
+        "reviewer": "review-architecture",
+        "executionId": "review-architecture:291a0713a3ba",
+        "rawEvidence": "raw/review-architecture-w2.txt#sha256:291a0713a3ba",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-architecture/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-02"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-degradation",
+        "executionId": "review-degradation:16ad1f77bbf2",
+        "rawEvidence": "raw/review-degradation-w2.txt#sha256:16ad1f77bbf2",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-degradation/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-02"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-highload",
+        "executionId": "review-highload:d19041dff4d4",
+        "rawEvidence": "raw/review-highload-w2.txt#sha256:d19041dff4d4",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-highload/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-02"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-logic",
+        "executionId": "review-logic:78867a685bfe",
+        "rawEvidence": "raw/review-logic-w2.txt#sha256:78867a685bfe",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-logic/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-02"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-performance",
+        "executionId": "review-performance:6d022f0f12bd",
+        "rawEvidence": "raw/review-performance-w2.txt#sha256:6d022f0f12bd",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-performance/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-02"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-pr-contract",
+        "executionId": "review-pr-contract:81d2e03f7bd2",
+        "rawEvidence": "raw/review-pr-contract-w1.txt#sha256:81d2e03f7bd2",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-pr-contract/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-02"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-regression",
+        "executionId": "review-regression:94d9ec8b29cb",
+        "rawEvidence": "raw/review-regression-w2.txt#sha256:94d9ec8b29cb",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-regression/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-02"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-security-code",
+        "executionId": "review-security-code:73c26f975048",
+        "rawEvidence": "raw/review-security-code-w2.txt#sha256:73c26f975048",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-security-code/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01",
+          "slice-02"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      },
+      {
+        "reviewer": "review-testing-practices",
+        "executionId": "review-testing-practices:7e37d93c12a1",
+        "rawEvidence": "raw/review-testing-practices-w1.txt#sha256:7e37d93c12a1",
+        "executionRequired": false,
+        "layersUsed": {
+          "graph": "unknown",
+          "wiki": "unknown",
+          "memory": "unknown",
+          "ctx": "unknown"
+        },
+        "usage": "unknown",
+        "ruleEvidence": [
+          ".metaproject/skills/gdskills/review/review-testing-practices/SKILL.md"
+        ],
+        "coveredSlices": [
+          "slice-01"
+        ],
+        "status": "complete",
+        "executionReason": "source-only review: the result is DONE with no open needs_context, and nothing it was asked to do required running a command",
+        "scopeComplete": true
+      }
+    ]
+  },
+  "usage": {
+    "dispatches": 17,
+    "known": 0,
+    "unknown": 17,
+    "tokens_in": 0,
+    "tokens_out": 0,
+    "complete": false
+  }
+}

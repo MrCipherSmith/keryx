@@ -1,0 +1,196 @@
+{
+  "judge": "review-premise",
+  "model": "session-model",
+  "premises": [
+    {
+      "finding_id": "review-architecture-w1:F-001",
+      "verdict": "upheld",
+      "reasoning": "No prior signal that ACP should journal losses outside the shared watch. The registry never unsubscribes, and an editor-profile reload of a held session gets the same lease handle back, so the duplicate row is reachable."
+    },
+    {
+      "finding_id": "review-architecture-w1:F-002",
+      "verdict": "upheld",
+      "reasoning": "The base header keeps free-form ring labels out of the journal; that privacy choice does not cover session ids, which are ids. The comment that turn ids keep sessions apart is added by this branch and no row ties a turn to a session."
+    },
+    {
+      "finding_id": "review-architecture-w1:F-003",
+      "verdict": "upheld",
+      "reasoning": "Considered as a challenge: the base stage API is also untyped (stage: string, HUMAN_STAGES). But .metaproject/rules/core/solid-principles.mdc:95 names repeated business-meaning literals without a constant as a minor, and here an unlisted phase silently becomes bookkeeping. The sibling pattern is precedent, not a stated reason."
+    },
+    {
+      "finding_id": "review-architecture-w2:F-004",
+      "verdict": "upheld",
+      "reasoning": "The readline Shell already prints the sibling LOST_LEASE_COMPACT_REFUSAL, so a readline notice makes the surfaces more consistent. The CHANGELOG and guide do not limit the notice to the full-screen Shell, and nothing states the omission as a choice."
+    },
+    {
+      "finding_id": "review-degradation-w1:F-001",
+      "verdict": "upheld",
+      "reasoning": "The base doc of begin() already says provider call ids are not unique across turns, and both adapters mint repeating fallback ids. Matching by stripped id contradicts the rule the change states, and keying by turn is a sound fix."
+    },
+    {
+      "finding_id": "review-degradation-w1:F-002",
+      "verdict": "upheld",
+      "reasoning": "The guide says 'this Shell' without excluding readline, and neither readline loop prints the notice. No signal that the documented scope was meant to be the full-screen Shell only."
+    },
+    {
+      "finding_id": "review-degradation-w1:F-003",
+      "verdict": "upheld",
+      "reasoning": "requestReviewerContext waits on the operator while the turn is in model.done, judged as bookkeeping. The change gives other operator waits 30 minutes, so wrapping this one is consistent. No signal marks the omission as deliberate."
+    },
+    {
+      "finding_id": "review-degradation-w1:F-004",
+      "verdict": "upheld",
+      "reasoning": "The ring is bounded on purpose, but its 300/120 sizes were chosen for the label rate before this change, which more than doubles it for a plain tool round. No signal that the shorter reach was accepted."
+    },
+    {
+      "finding_id": "review-degradation-w1:F-005",
+      "verdict": "upheld",
+      "reasoning": "leaseSession returns the existing handle for a held session and load() adds a new closure each time, dropping the unsubscribe. No signal of intent; the fix is sound."
+    },
+    {
+      "finding_id": "review-degradation-w1:F-006",
+      "verdict": "upheld",
+      "reasoning": "Printing the path on stderr is an established convention (keryx shell prints the same line at base), but the finding is about Desktop showing the stderr tail as the reason of an exit. No signal accepts a routine line there, and filtering it in Desktop keeps the convention."
+    },
+    {
+      "finding_id": "review-degradation-w2:F-007",
+      "verdict": "upheld",
+      "reasoning": "The base code already treats a herdr-core line as 'not the operator's' through agentShaped, computed just below the notice. The call site departs from that distinction and from its own rule comment; the fix aligns them."
+    },
+    {
+      "finding_id": "review-degradation-w2:F-008",
+      "verdict": "upheld",
+      "reasoning": "The row-marker comment was separated from leaseMarker by an insertion. No reading makes that deliberate."
+    },
+    {
+      "finding_id": "review-highload-w1:F-001",
+      "verdict": "upheld",
+      "reasoning": "Same mechanism as the other own-call findings: the base doc says provider ids are not unique across turns, and the Gemini fallback id repeats per response. ACP turns overlap, so the hidden stall is reachable. Recording the owning turn on the call is the sound design."
+    },
+    {
+      "finding_id": "review-highload-w1:F-002",
+      "verdict": "upheld",
+      "reasoning": "Leaving free-form detail out of the journal is a prior choice, but it concerns content, not session ids. One journal for many sessions begins with this change, and the only comment defending it is the branch's own."
+    },
+    {
+      "finding_id": "review-highload-w1:F-003",
+      "verdict": "downgraded",
+      "severity": "minor",
+      "intent_signals": [
+        {
+          "ref": "f36105b7:src/lib/call-diagnostics.ts:9",
+          "says": "module header at the base: 'keeps a small amount of state in memory at all times', including 'a ring buffer of the last phase labels'"
+        },
+        {
+          "ref": "f36105b7:src/lib/call-diagnostics.ts:15",
+          "says": "module header at the base: 'Everything here is best-effort'"
+        },
+        {
+          "ref": "02b0f35f",
+          "says": "flow 487 introduced the process-wide phase ring buffer and stall dumps as one bounded design"
+        }
+      ],
+      "reasoning": "A real gap: a busy sibling session can push a parked turn's earlier steps out of the dump, and the guide says those steps appear there. But the shared, bounded, best-effort ring is a deliberate design that predates this change, and the dump still names the stalled turn's phase, batch and call, so what is lost is supporting history."
+    },
+    {
+      "finding_id": "review-highload-w1:F-004",
+      "verdict": "upheld",
+      "reasoning": "keryx shell already leaves one file per launch, but no comment, doc or commit found states that ended journals are kept on purpose. The documented bound covers one process only. The suggested cleanup would cover shell and ACP alike."
+    },
+    {
+      "finding_id": "review-logic-w1:F-001",
+      "verdict": "upheld",
+      "reasoning": "The core returns normally for interrupted, provider-error and budget turns, so lastPhase is always stop-hook and outcome is completed for all of them. The guide promises 'the last phase reached'; nothing states that collapse as a choice."
+    },
+    {
+      "finding_id": "review-logic-w1:F-002",
+      "verdict": "upheld",
+      "reasoning": "Both lease-loss listeners cancel the running turn before detaching the ref, so the loop leaves at batch.aborted before the only emitter. The guide promises the row for this case and no signal excludes the aborted path."
+    },
+    {
+      "finding_id": "review-logic-w1:F-003",
+      "verdict": "upheld",
+      "reasoning": "An operator wait sits in a bookkeeping phase, against the change's own 30-minute rule. The base call watcher also omits the reviewer-question stage from HUMAN_STAGES, but no reason is given there, so it is not evidence of a choice."
+    },
+    {
+      "finding_id": "review-logic-w1:F-004",
+      "verdict": "upheld",
+      "reasoning": "The CHANGELOG names both Shells just before promising the notice, and only the full-screen Shell prints it. Printing it in readline matches the compact refusal, which both already print."
+    },
+    {
+      "finding_id": "review-logic-w1:F-005",
+      "verdict": "upheld",
+      "reasoning": "The id match contradicts the base statement that provider ids are not unique across turns. Matching on the registry key is a sound fix."
+    },
+    {
+      "finding_id": "review-logic-w1:F-006",
+      "verdict": "upheld",
+      "reasoning": "The base comment in handleSessionLoad treats an editor-profile reload of a held session as the same hold, which supports one listener per hold rather than one per load."
+    },
+    {
+      "finding_id": "review-logic-w2:F-007",
+      "verdict": "upheld",
+      "reasoning": "The base comment at agentShaped says such a line is another agent's, not the operator's. The notice ignores that distinction although its own rule documents it."
+    },
+    {
+      "finding_id": "review-performance-w1:F-001",
+      "verdict": "upheld",
+      "reasoning": "The shell has the same gap, but no stated decision to keep old journals was found, and the change adds a new class of launches to it. An age-based cleanup at start is ordinary log-retention practice."
+    },
+    {
+      "finding_id": "review-pr-contract-w1:F-001",
+      "verdict": "upheld",
+      "reasoning": "The claim in the guide and CHANGELOG is wider than the code, and the PR body's stated aim is to stop dropping input without telling the operator. Either offered fix is sound."
+    },
+    {
+      "finding_id": "review-pr-contract-w1:F-002",
+      "verdict": "upheld",
+      "reasoning": "begin() and end() persist a row for every call, and the same guide section says so. The sentence is wrong as written; the correction is small and sound."
+    },
+    {
+      "finding_id": "review-pr-contract-w1:F-003",
+      "verdict": "upheld",
+      "reasoning": "The project rule forbids both forms and is in the base. Commit dd53e929 predates the rule's arrival on this branch, but 39167c0b and 997a0a07 follow the merge that brought it in, and the PR footer is current. No exemption applies."
+    },
+    {
+      "finding_id": "review-pr-contract-w2:F-004",
+      "verdict": "upheld",
+      "reasoning": "The rule comment excludes another agent's line and the base code classifies an hc line as one, yet the call site counts it as the operator's. The fix restores agreement."
+    },
+    {
+      "finding_id": "review-testing-practices-w1:F-001",
+      "verdict": "upheld",
+      "reasoning": "The stall window is the core rule of the change and its clock reset is unpinned. No signal excuses the gap, and the proposed behavioural test is sound."
+    },
+    {
+      "finding_id": "review-testing-practices-w1:F-002",
+      "verdict": "upheld",
+      "reasoning": "The mapping from origin, source and command to the rule is untested, and a small helper would make it testable. The second half of the fix is weak: src/shell-source-audits.test.ts (in the base) counts tests that read tui-shell.ts as text and aims to reduce them, so prefer the helper test to a new source pin."
+    },
+    {
+      "finding_id": "review-testing-practices-w1:F-003",
+      "verdict": "upheld",
+      "reasoning": "The save paths' journaling, and the readline REPL guard the diff reshapes, are unpinned. The fix is behavioural and copies an existing take-over scenario, so it does not meet the source-audit limit."
+    },
+    {
+      "finding_id": "review-testing-practices-w1:F-004",
+      "verdict": "upheld",
+      "reasoning": "The line that starts the watcher is what makes the Desktop part of the change work, and only the helper is tested. The existing process suite is a natural place for the check."
+    },
+    {
+      "finding_id": "review-testing-practices-w1:F-005",
+      "verdict": "upheld",
+      "reasoning": "These labels and ids decide whether a healthy long wait is reported as a stall, and they are not pinned where runAgentTurn sends them. The suggested tests observe behaviour."
+    },
+    {
+      "finding_id": "review-testing-practices-w1:F-006",
+      "verdict": "upheld",
+      "reasoning": "batch.spawn.settled and the turn outcome are documented journal content with no test at the point of use. No signal marks them as optional."
+    },
+    {
+      "finding_id": "review-testing-practices-w1:F-007",
+      "verdict": "upheld",
+      "reasoning": "The load path has its own listener registration with no test. Sharing one helper, as suggested, also removes the duplicated code."
+    }
+  ]
+}
