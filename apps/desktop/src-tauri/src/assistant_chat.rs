@@ -311,8 +311,9 @@ pub struct DeliveryRequest {
     pub work_origin: Option<String>,
 }
 
-/// The words keryx has for where work began (`work-origin.ts`). Another is not passed on.
-const WORK_ORIGINS: [&str; 4] = ["session", "telegram", "hub", "unknown"];
+/// The words keryx has for where work began (`WORK_ORIGINS` in `work-origin.ts`; its test compares the two lists). Another
+/// is not passed on, and the session then asks before everything.
+const WORK_ORIGINS: [&str; 5] = ["session", "assistant", "unknown", "hub", "telegram"];
 
 /// The model a new session the assistant opened was asked to run on, and whether it does: `applied: false` with
 /// `reason` when the project could not run it, and the session stays on the project's default model.
@@ -884,7 +885,13 @@ impl ChatInner {
     fn set_delivery_origin(&mut self, target: &str, id: u64, origin: Option<String>) {
         let Some(waiting) = self.deliveries.get_mut(target) else { return };
         if let Some(delivery) = waiting.iter_mut().find(|d| d.request.id == id && !d.taken()) {
-            delivery.request.work_origin = origin.filter(|origin| WORK_ORIGINS.contains(&origin.as_str()));
+            delivery.request.work_origin = origin.filter(|origin| {
+                let known = WORK_ORIGINS.contains(&origin.as_str());
+                if !known {
+                    eprintln!("assistant: keryx said the work of delivery {id} began in {origin:?}, a word this Desktop does not know; the session will ask before everything");
+                }
+                known
+            });
         }
     }
 
@@ -2176,7 +2183,9 @@ mod tests {
     #[test]
     fn a_delivery_says_where_its_work_began_in_one_of_keryx_words_or_not_at_all() {
         let mut inner = ChatInner::default();
-        for (said, kept) in [(Some("telegram"), Some("telegram")), (Some("session"), Some("session")), (Some("desktop"), None), (Some(""), None), (None, None)] {
+        let words = WORK_ORIGINS.map(|word| (Some(word), Some(word)));
+        assert!(words.contains(&(Some("assistant"), Some("assistant"))), "the owner's own Telegram message");
+        for (said, kept) in words.into_iter().chain([(Some("desktop"), None), (Some(""), None), (None, None)]) {
             let (id, _waiter) = inner.queue_delivery("project-3", "run the tests".into(), false).unwrap();
             inner.set_delivery_origin("project-3", id, said.map(str::to_owned));
             let taken = inner.take_delivery("project-3", PAGE).unwrap();

@@ -3,8 +3,9 @@
 
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { MANAGED_CHILDREN_DEFAULTS } from "../commands/external-agent-gates";
-import { joinOrigins, storedOrigin, type WorkOrigin } from "../harness/tool/builtin/work-origin";
+import { joinOrigins, storedOrigin, WORK_ORIGINS, type WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { BRIEF, claudeSessionOf, gate, harness, report, scriptedSpawn, tempRepo, testConfig } from "./child-channel.test-helpers";
 import { claudeAsking, interactiveClaude, type FakePort } from "./child-channel-gate.test-helpers";
 import type { ChildGateContext, ChildPermissionGate } from "./child-channel-gate";
@@ -304,3 +305,9 @@ test("an agent that cannot ask is refused work that must, by name", async () => 
   expect(await h.channel.send(`@${child!.name}`, { contract_version: "1.0.0", kind: "continue", body: "go on" }, "parent", "telegram")).toMatchObject({ refused: "agent-cannot-ask" });
   await h.channel.stop(`@${child!.name}`);
 }, T);
+
+test("Keryx Desktop passes on exactly keryx's words: one it does not know makes every call ask", () => {
+  const rust = readFileSync(path.join(import.meta.dir, "../../apps/desktop/src-tauri/src/assistant_chat.rs"), "utf8");
+  const list = /const WORK_ORIGINS: \[&str; \d+\] = \[([^\]]*)\];/.exec(rust)?.[1] ?? "";
+  expect([...list.matchAll(/"([a-z]+)"/g)].map((word) => word[1] as string)).toEqual([...WORK_ORIGINS]);
+});
