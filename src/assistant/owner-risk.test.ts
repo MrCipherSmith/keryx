@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { toolKindFor } from "../acp/agent-io";
 import { callOwnerRisk, commandOwnerRisk } from "./owner-risk";
 
 let root: string;
@@ -86,6 +87,16 @@ test("edits: ordinary files pass, what runs next, credentials, deletions and unn
   expect(judged(edit(".env"))).toBe("touches credentials");
   expect(judged(patch("diff --git a/src/a.ts b/src/a.ts\ndeleted file mode 100644\n--- a/src/a.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n"))).toBe("deletes files");
   expect(judged(patch("nothing"))).toBe("edits files keryx cannot name");
+});
+
+test("keryx's own records are no file edits, and an edit under a child's own tool name is", () => {
+  const judged = (tool: string, input: unknown, kind: string = toolKindFor(tool)) => callOwnerRisk({ tool, kind, input }, { root });
+  for (const tool of ["errand_start", "errand_note", "errand_finish", "preference_save", "preference_remove", "slate_write_seed", "slate_note", "workspace_create", "workspace_propose"]) {
+    expect([tool, toolKindFor(tool), judged(tool, { note: "done" })]).toEqual([tool, "edit", undefined]);
+  }
+  expect(judged("Write", { paths: ["src/a.ts"] }, "edit")).toBeUndefined();
+  expect(judged("Write", { paths: [".env"] }, "edit")).toBe("touches credentials");
+  expect(judged("Write", {}, "edit")).toBe("edits files keryx cannot name");
 });
 
 test("reads pass unless they name a credential, and only another agent's start asks", () => {

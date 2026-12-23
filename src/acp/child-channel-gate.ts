@@ -497,7 +497,8 @@ function withOwnerRisk(client: ChildGateClientPort, classification: ChildRequest
   const call: JudgedCall =
     request.kind === "execute"
       ? { tool: "shell_exec", kind: "execute", input: { command: request.command ?? "" } }
-      : { tool: request.tool, kind: request.kind, input: { paths: [...request.paths] } };
+      : // A child names its own tools: an edit is judged as one whatever it calls it.
+        { tool: request.kind === "edit" ? "apply_patch" : request.tool, kind: request.kind, input: { paths: [...request.paths] } };
   let risk: string | undefined;
   try {
     risk = client.ownerRisk === undefined ? "could not be judged by keryx" : client.ownerRisk(call, ctx.worktree, request.cwd);

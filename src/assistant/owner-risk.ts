@@ -629,9 +629,19 @@ function argumentsOf(input: unknown): Record<string, unknown> | undefined {
 /** One tool call to judge: `input` is its arguments, as an object or as the JSON the model wrote. */
 export interface JudgedCall {
   readonly tool: string;
-  /** What kind of call it is: `edit` writes files, `read` and `search` only read, `execute` runs something. */
+  /** What kind of call it is: `edit` writes files or records ({@link writesFiles}), `read` and `search` only read, `execute` runs something. */
   readonly kind: string;
   readonly input: unknown;
+}
+
+/** keryx's own tools of kind `edit` that keep records of its own (an errand, a preference, a slate note, a workspace card), and write no project file. */
+const RECORD_TOOLS: ReadonlySet<string> = new Set([
+  "errand_start", "errand_note", "errand_finish", "preference_save", "preference_remove", "slate_write_seed", "slate_note", "workspace_create", "workspace_propose",
+]);
+
+/** Whether `call` writes files: `apply_patch`, or an edit a child agent asks for under a name of its own. */
+export function writesFiles(call: Pick<JudgedCall, "tool" | "kind">): boolean {
+  return call.tool === "apply_patch" || (call.kind === "edit" && !RECORD_TOOLS.has(call.tool));
 }
 
 /** Why `call` asks the owner in every mode, or undefined (see the file header). Never throws: what fails to read asks. */
@@ -645,7 +655,7 @@ export function callOwnerRisk(call: JudgedCall, context: OwnerRiskContext): stri
       const runtime = argumentsOf(call.input)?.["runtime"];
       return typeof runtime === "object" && runtime !== null && (runtime as { kind?: unknown }).kind === "external" ? "starts another agent" : undefined;
     }
-    if (call.tool === "apply_patch" || call.kind === "edit") {
+    if (writesFiles(call)) {
       const text = typeof call.input === "string" ? call.input : JSON.stringify(call.input);
       return editOwnerRisk(editTargets(text), context, parsePatchTargets(extractPatchText(text)).some((target) => target.action === "delete"));
     }
