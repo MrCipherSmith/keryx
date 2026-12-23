@@ -181,6 +181,18 @@ describe("AC3: only eligible models take a tier", () => {
     expect(record.reason).toContain("1 reported model(s) set aside");
   });
 
+  test("a fallback for an unknown class and an unreported session model name what was set aside too", () => {
+    const unknown = resolve("standard", catalogOf("acme-ultra-9:free", "acme-large-5", "acme-nova", "acme-mini-3"), { eligible });
+    expect(unknown).toMatchObject({ reason_id: "class-unknown", excluded: ["acme-ultra-9:free"] });
+    expect(unknown.reason).toContain("1 reported model(s) set aside");
+
+    const session = { providerId: "acme", modelId: "acme-large-7" };
+    const own = resolve("deep", catalogOf("acme-ultra-9:free", "acme-mini-3"), { session, eligible });
+    expect(own).toMatchObject({ model: "acme-large-7", excluded: ["acme-ultra-9:free"] });
+    expect(own.reason).toContain("did not report");
+    expect(own.reason).toContain("1 reported model(s) set aside");
+  });
+
   test("the session's own model stays available, and the record does not deny it was reported", () => {
     const session = { providerId: "acme", modelId: "acme-ultra-9:free" };
     for (const listed of [["acme-ultra-9:free", "acme-large-5"], ["acme-ultra-9:free"]]) {

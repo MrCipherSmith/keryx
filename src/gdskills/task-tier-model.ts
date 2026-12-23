@@ -88,10 +88,10 @@ export interface TaskTierModel {
 }
 
 /**
- * The session in the catalogue's spelling. Ids are matched without regard to case or surrounding space, while a stored
- * profile and an exact comparison are not, so both sides use the spelling the provider reported.
+ * The session in the catalogue's spelling. Ids are matched without regard to case or surrounding space, so the record
+ * names one model one way.
  */
-export function sessionAsReported(session: SessionModelContext, catalog: readonly DiscoveredProvider[]): SessionModelContext {
+function sessionAsReported(session: SessionModelContext, catalog: readonly DiscoveredProvider[]): SessionModelContext {
   const same = (a: unknown, b: string): boolean => typeof a === "string" && normaliseModelId(a) === normaliseModelId(b);
   const row = catalog.find((entry) => same(entry.name, session.providerId));
   return {
@@ -164,7 +164,7 @@ export function resolveTaskTierModel(input: TaskTierModelInput): TaskTierModel {
   const session = sessionAsReported(input.session, catalog);
   const { providerId, modelId } = session;
 
-  const keep = (reasonId: string, why: string, excluded: readonly string[] = [], placement: TaskTierPlacement | null = null): TaskTierModel => ({
+  const keep = (reasonId: string, why: string): TaskTierModel => ({
     tier,
     host,
     provider: providerId === "" ? null : providerId,
@@ -173,8 +173,8 @@ export function resolveTaskTierModel(input: TaskTierModelInput): TaskTierModel {
     source: "session-fallback",
     reason_id: reasonId,
     reason: `${why}; the task keeps the session's model`,
-    excluded,
-    placement,
+    excluded: [],
+    placement: null,
   });
 
   if (parsed === undefined) {
@@ -218,12 +218,13 @@ export function resolveTaskTierModel(input: TaskTierModelInput): TaskTierModel {
   }
   const eligible = reported.candidates.filter((id) => id === modelId || (input.eligible?.(id) ?? true));
   const excluded = reported.candidates.filter((id) => !eligible.includes(id));
+  const aside = excluded.length === 0 || eligible.length === 0 ? "" : `; ${excluded.length} reported model(s) set aside as unfit to pick`;
+  const keepRead = (reasonId: string, why: string, placement: TaskTierPlacement | null): TaskTierModel => ({ ...keep(reasonId, `${why}${aside}`), excluded, placement });
   if (eligible.length === 0) {
-    return keep("no-eligible-models", `none of the ${excluded.length} model(s) provider "${providerId}" reported may be picked for a task`, excluded);
+    return keepRead("no-eligible-models", `none of the ${excluded.length} model(s) provider "${providerId}" reported may be picked for a task`, null);
   }
-  const aside = excluded.length === 0 ? "" : `; ${excluded.length} reported model(s) set aside as unfit to pick`;
   if (!eligible.some((id) => rankModelId(id, hints) !== undefined)) {
-    return keep("unrankable", `none of the ${eligible.length} model(s) provider "${providerId}" reported and a task may take carries a size word, so they form no size classes${aside}`, excluded);
+    return keepRead("unrankable", `none of the ${eligible.length} model(s) provider "${providerId}" reported and a task may take carries a size word, so they form no size classes`, null);
   }
 
   // The session's model exists on this provider even when a stale list leaves it
@@ -239,7 +240,7 @@ export function resolveTaskTierModel(input: TaskTierModelInput): TaskTierModel {
   );
   const chosen = placement.tiers[tier];
   if (chosen === null) {
-    return keep("class-unknown", `the ${tier === "standard" ? "middle" : tier === "deep" ? "largest" : "smallest"} size class of provider "${providerId}" is not known${aside}`, excluded, placement);
+    return keepRead("class-unknown", `the ${tier === "standard" ? "middle" : tier === "deep" ? "largest" : "smallest"} size class of provider "${providerId}" is not known`, placement);
   }
   return {
     tier,

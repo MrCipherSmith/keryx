@@ -5,9 +5,9 @@
 // thing for a caller inside keryx (`keryx flow task plan`).
 
 import { readClaudeSubagentAliasesConfig } from "../agents/service";
-import { MODEL_TIERS, parseModelTier, type DiscoveredProvider, type ModelTier, type SessionModelContext } from "../gdskills/model-tier";
-import { resolveTaskTierModel, sessionAsReported, TASK_TIER_HOSTS, type TaskTierHost, type TaskTierModel } from "../gdskills/task-tier-model";
-import { isFreeVariantModelId, isModelDerivable, isNonChatModelId, loadModelProfiles, profileKey, rankHintsWithOperatorTiers, type ModelProfile } from "../harness/routing/model-profile";
+import { MODEL_TIERS, normaliseModelId, parseModelTier, type DiscoveredProvider, type ModelTier, type SessionModelContext } from "../gdskills/model-tier";
+import { resolveTaskTierModel, TASK_TIER_HOSTS, type TaskTierHost, type TaskTierModel } from "../gdskills/task-tier-model";
+import { isFreeVariantModelId, isModelDerivable, isNonChatModelId, loadModelProfiles, rankHintsWithOperatorTiers, type ModelProfile } from "../harness/routing/model-profile";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { resolveCallerSession } from "../lib/caller-session";
 import { detectReviewHost } from "../review/host-profile";
@@ -49,13 +49,29 @@ export function detectTaskTierHost(env: Env = process.env): TaskTierHost {
 }
 
 /**
- * Which of `providerId`'s models a worker can be given. A size word says nothing about the kind of model
+ * The stored profiles of `providerId`, by normalised model id. The session, the catalogue and the store each carry their
+ * own spelling, and tiers are resolved without regard to case, so the store is read that way too.
+ * Where it holds one model under two spellings, the one the operator set a tier on counts.
+ */
+function profilesOf(providerId: string, configDir?: string): ReadonlyMap<string, ModelProfile> {
+  try {
+    const own = Object.values(loadModelProfiles(configDir)).filter((p) => normaliseModelId(p.providerId) === normaliseModelId(providerId));
+    const byOperator = (p: ModelProfile): number => (p.strengthTier.source === "operator" ? 1 : 0);
+    return new Map(own.sort((a, b) => byOperator(a) - byOperator(b)).map((p) => [normaliseModelId(p.modelId), { ...p, providerId }]));
+  } catch {
+    // An unreadable store holds no pins and no profiles; the names still decide.
+    return new Map();
+  }
+}
+
+/**
+ * Which of the session provider's models a worker can be given. A size word says nothing about the kind of model
  * (`text-embedding-3-large` is large and cannot do a task), so the routing table's rule applies: no non-chat model, by
  * its id or its stored profile, and no `:free` variant. A tier the operator set on a model names it, and it stays.
  */
-function eligibleModels(providerId: string, profiles: Readonly<Record<string, ModelProfile>>): (modelId: string) => boolean {
+function eligibleModels(profiles: ReadonlyMap<string, ModelProfile>): (modelId: string) => boolean {
   return (modelId) => {
-    const profile = profiles[profileKey(providerId, modelId)];
+    const profile = profiles.get(normaliseModelId(modelId));
     if (profile?.strengthTier.source === "operator") return true;
     return !isNonChatModelId(modelId) && !isFreeVariantModelId(modelId) && (profile === undefined || isModelDerivable(profile));
   };
@@ -87,15 +103,11 @@ export async function taskTierModelHere(input: TaskTierModelHereInput): Promise<
       discoveryError = error instanceof Error ? error.message : String(error);
     }
   }
-  let profiles: Readonly<Record<string, ModelProfile>> = {};
-  try {
-    profiles = loadModelProfiles(input.configDir);
-  } catch {
-    // An unreadable store holds no pins and no profiles; the names still decide.
-  }
-  const { providerId } = sessionAsReported(session, catalog);
-  const hints = rankHintsWithOperatorTiers(providerId, profiles);
-  const eligible = eligibleModels(providerId, profiles);
+  // A shared catalogue gets an empty row in the session's spelling when it lists the provider in another; the row with models counts.
+  catalog = [...catalog.filter((row) => row.models.length > 0), ...catalog.filter((row) => row.models.length === 0)];
+  const profiles = profilesOf(session.providerId, input.configDir);
+  const hints = rankHintsWithOperatorTiers(session.providerId, Object.fromEntries(profiles));
+  const eligible = eligibleModels(profiles);
   return { record: resolveTaskTierModel({ tier: input.tier, session, host, catalog, hints, eligible, discoveryError }), notes: [] };
 }
 

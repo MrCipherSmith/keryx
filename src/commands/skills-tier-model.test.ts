@@ -73,6 +73,11 @@ test("the text form prints the placement", async () => {
   await skillsTierModelCommand(["--tier", "deep", "--host", "keryx-shell", ...SESSION, "--catalog", catalogFile("acme-mini-2", "acme-large-5")], {});
   expect(logs.join("\n")).toContain("model: acme-large-5");
   expect(logs.join("\n")).toContain("placement: light=acme-mini-2 standard=acme-large-5 deep=acme-large-5");
+  expect(logs.join("\n")).not.toContain("set aside");
+
+  logs.length = 0;
+  await skillsTierModelCommand(["--tier", "deep", "--host", "keryx-shell", ...SESSION, "--catalog", catalogFile("acme-mini-2", "acme-large-5:free")], {});
+  expect(logs.join("\n")).toContain("set aside: acme-large-5:free");
 });
 
 test("bad arguments and an unreadable catalogue are refused, not recorded", async () => {
@@ -186,6 +191,19 @@ test("a stored profile that says non-chat excludes a model, and an operator's ti
   expect(await at("Acme")).toBe("acme-large-4");
   await setModelProfileField("acme", "acme-large-5:free", { field: "tier", value: "deep" }, dir);
   expect(await at()).toBe("acme-large-5:free");
+});
+
+test("the session, the catalogue and the stored profiles may each spell an id their own way", async () => {
+  await setModelProfileField("Acme", "Acme-Nova", { field: "tier", value: "light" }, dir);
+  await refreshModelProfiles("acme", ["acme-ultra-1", "acme-nova"], { "acme-ultra-1": { chatCapable: false } }, { dir });
+  for (const provider of ["acme", "Acme"]) {
+    for (const row of ["acme", "ACME"]) {
+      const at = async (tier: "deep" | "light") =>
+        (await taskTierModelHere({ tier, env: SHELL, session: { providerId: provider, modelId: "acme-large-3" }, configDir: dir, discover: async () => [{ name: provider, models: [] }, { name: row, models: ["ACME-Ultra-1", "acme-large-4", "acme-nova"] }] })).record;
+      expect(await at("deep")).toMatchObject({ provider: row, model: "acme-large-4", excluded: ["ACME-Ultra-1"] });
+      expect(await at("light")).toMatchObject({ provider: row, model: "acme-nova" });
+    }
+  }
 });
 
 test("a malformed id in a catalogue file is skipped, not reported as failed discovery", async () => {
