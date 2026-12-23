@@ -51,14 +51,32 @@ function sendRequest(kind: ToolKind): PermissionRequest {
   };
 }
 
-async function show(req: PermissionRequest): Promise<void> {
+async function show(req: PermissionRequest, modeId = "ask"): Promise<void> {
   await act(() =>
     root.render(React.createElement(PermissionCard, {
       pending: { id: 1, sessionId: req.sessionId, req, resolve: () => {} },
-      modeId: "ask", queued: 0, onAnswer: () => {},
+      modeId, queued: 0, onAnswer: () => {},
     })),
   );
 }
+
+for (const [startedFrom, words] of [["telegram", "started from a Telegram message"], ["hub", "started from a Team Hub message"], ["unknown", "cannot tell where this work started"]] as const) {
+  test(`work from outside (${startedFrom}) says so instead of what the mode asks for`, async () => {
+    const req = sendRequest("execute");
+    await show({ ...req, toolCall: { ...req.toolCall, _meta: { keryx: { reasons: { startedFrom } } } } }, "trust");
+    const text = document.body.textContent ?? "";
+    expect(text).toContain(words);
+    expect(text).not.toContain("Trust mode still asks");
+    await act(() => root.render(null));
+  });
+}
+
+test("an origin the card does not know is left out, not shown", async () => {
+  const req = sendRequest("execute");
+  await show({ ...req, toolCall: { ...req.toolCall, _meta: { keryx: { reasons: { startedFrom: "elsewhere" } } } } }, "trust");
+  expect(document.body.textContent ?? "").toContain("Trust mode still asks");
+  await act(() => root.render(null));
+});
 
 // `other` is what keryx sends since flow 542; an older keryx still sends `execute` for the same tool.
 for (const kind of ["other", "execute"] as const) {

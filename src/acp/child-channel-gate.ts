@@ -43,7 +43,7 @@ import { commandTouchesOwnerFiles, pathsTouchOwnerFiles } from "../lib/owner-fil
 import { withoutPlainReads } from "../assistant/shell-answerable";
 import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { splitWords, stripAssignments, structuralCommands, withoutRedirections } from "../lib/shell-syntax";
-import { ACP_PERMISSION_OPTION_IDS, approvalFromPermissionResponse } from "./permission";
+import { ACP_PERMISSION_OPTION_IDS, approvalFromPermissionResponse, startedFromReason } from "./permission";
 import type { AcpPermissionOption, AcpRequestPermissionRequest, AcpRequestPermissionResponse, AcpToolKind } from "./protocol";
 
 // ---------------------------------------------------------------------------
@@ -508,7 +508,7 @@ async function askHuman(
       _meta: {
         keryx: {
           child: { name: ctx.name, runId: ctx.runId, agent: ctx.agent },
-          reasons: { untrustedOrigin: true, ...(classification.destructive ? { destructive: true } : {}), ...(classification.credentials ? { credentials: true } : {}), ...(classification.hcAgentLaunch ? { hcLaunch: true } : {}) },
+          reasons: { untrustedOrigin: true, ...startedFromReason(ctx.origin), ...(classification.destructive ? { destructive: true } : {}), ...(classification.credentials ? { credentials: true } : {}), ...(classification.hcAgentLaunch ? { hcLaunch: true } : {}) },
           notes: classification.reasons,
         },
       },

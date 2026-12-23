@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentIO, ApprovalMeta, ApprovalResponse } from "../commands/agent";
 import type { PermissionMode } from "../commands/permission-mode";
 import type { InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
+import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import type { ConfirmedCard } from "../lib/operator-card";
 import { acpOperatorCard, CARD_CHOICE_OPTION_ID,
   acpPermissionReasons, approvalFromPermissionResponse, permissionIsEscalated, permissionOptionsFor } from "./permission";
@@ -235,6 +236,8 @@ export interface AcpAgentIoOptions {
    * unchanged.
    */
   readonly permissionReasons?: boolean;
+  /** Where the turn's work began, for those reasons. Read per ask: a turn can take over other work. */
+  readonly workOrigin?: () => WorkOrigin;
 }
 
 /** The `AgentIO` of one turn, plus the id the client was shown for a call (see {@link AcpAgentIo.toolCallIdFor}). */
@@ -389,7 +392,7 @@ export function createAcpAgentIo(
         // What the call acts on, in keryx's words (`ApprovalMeta.summary`): shown on the card above the raw input.
         ...(meta?.summary !== undefined ? { content: [{ type: "content", content: { type: "text", text: meta.summary } }] } : {}),
         ...(ioOptions.permissionReasons === true
-          ? { _meta: { keryx: { reasons: acpPermissionReasons(meta), ...(meta?.card !== undefined ? { card: acpOperatorCard(meta.card, meta.cardTitle) } : {}) } } }
+          ? { _meta: { keryx: { reasons: acpPermissionReasons(meta, ioOptions.workOrigin?.()), ...(meta?.card !== undefined ? { card: acpOperatorCard(meta.card, meta.cardTitle) } : {}) } } }
           : {}),
       },
       options,

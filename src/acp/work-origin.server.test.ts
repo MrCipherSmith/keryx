@@ -268,6 +268,7 @@ for (const mode of ["trust", "auto"] as const) {
       await turn.done;
       const childAsk = await c.nextAsk();
       expect(titleOf(childAsk)).toBe("@claude-1: run touch child-1");
+      expect((childAsk.params as { toolCall: { _meta: { keryx: { reasons: unknown } } } }).toolCall._meta.keryx.reasons).toMatchObject({ startedFrom: "telegram" });
       c.answer(childAsk, "allow_once");
       expect(await c.childTold(0)).toBe("allow");
     }, T);

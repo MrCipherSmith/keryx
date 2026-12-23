@@ -4914,7 +4914,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // per call by `executeCall`) — the mode is the only thing ACP supplies.
         // Every ask also says why it is asked (`_meta.keryx.reasons`).
         // Work a remote surface started always asks: the mode is a grant the desktop operator gave their own prompts.
-        shellProfile ? { permissionMode: () => (alwaysAsks(began) ? "ask" : modeOf(sessionId)), permissionReasons: true } : {},
+        shellProfile ? { permissionMode: () => (alwaysAsks(began) ? "ask" : modeOf(sessionId)), permissionReasons: true, workOrigin: () => began } : {},
       );
       shellTap?.attach(io);
       if (shellProfile) {

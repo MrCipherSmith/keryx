@@ -3,7 +3,7 @@
 // The project session's half (what it does with the word) is in `work-origin.server.test.ts`.
 
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { queueIncoming } from "../assistant/chat-mailbox";
@@ -143,4 +143,30 @@ test("a keryx opened from a Telegram message's turn asks, whatever the chat's mo
   await c.prompt("open one");
   const opened = c.h.frames.filter((f) => f.method === M.delegateTerminal).map((f) => (f.params as { argv: string[] }).argv.at(-1));
   expect(opened).toEqual(["--ask", "--trust"]);
+}, T);
+
+test("a new session opened for a Telegram message in the chat's Trust mode asks before its command, and the card says why", async () => {
+  const c = await chat([send("a", "make a file", { newSession: true }), textRound("Sent.")]);
+  await c.prompt("make a file in alpha, in a new session", { incomingId: "in-1" });
+  const passed = c.h.frames.find((f) => f.method === M.assistantSendToProject)!.params as { text: string; newSession: boolean; mode: string; workOrigin: string };
+  expect(passed).toMatchObject({ newSession: true, mode: "trust" });
+
+  // What Desktop does with it: a session of its own, in the chat's mode, given the text with both marks.
+  const command = "touch from-assistant.txt && ls";
+  const project = shellHarness({ rounds: [toolRound("run", "shell_exec", { command }), textRound("Not done.")] });
+  cleanups.push(() => project.end());
+  await project.initialize();
+  const { sessionId } = await project.newSession();
+  const moded = project.request("session/set_mode", { sessionId, modeId: passed.mode });
+  await project.waitFor((f) => f.id === moded);
+  const id = project.request("session/prompt", { sessionId, prompt: [{ type: "text", text: passed.text }], _meta: { keryx: { source: "assistant", workOrigin: passed.workOrigin } } });
+  const first = await project.waitFor((f) => isAsk(f) || (f.id === id && f.method === undefined));
+  expect(isAsk(first)).toBe(true);
+  const { toolCall } = first.params as { toolCall: { rawInput: unknown; _meta: { keryx: { reasons: unknown } } } };
+  expect(toolCall.rawInput).toEqual({ command });
+  expect(toolCall._meta.keryx.reasons).toEqual({ startedFrom: "telegram" });
+  expect(existsSync(path.join(project.projectDir, "from-assistant.txt"))).toBe(false);
+  project.respond(first.id, { result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
+  await project.waitFor((f) => f.id === id && f.method === undefined);
+  expect(existsSync(path.join(project.projectDir, "from-assistant.txt"))).toBe(false);
 }, T);

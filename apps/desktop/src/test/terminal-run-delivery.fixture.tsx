@@ -1017,7 +1017,7 @@ async function assistantNewSession(): Promise<void> {
   const opened = nextSession;
   let report: unknown = null;
   await React.act(async () => {
-    report = await deliverToSession({ id: 1, text: "run the tests", newSession: true, model: "openai-codex/gpt-6.1-terra" }, deliverySurface(host));
+    report = await deliverToSession({ id: 1, text: "run the tests", newSession: true, model: "openai-codex/gpt-6.1-terra", mode: "trust", workOrigin: "telegram" }, deliverySurface(host));
   });
   assert.deepEqual(report, { sessionId: "s1", model: { value: "openai-codex/gpt-6.1-terra", applied: true } });
   assert.equal(nextSession, opened, "the empty session the view opened takes the text: no second session");
@@ -1028,6 +1028,7 @@ async function assistantNewSession(): Promise<void> {
     _meta: { keryx: { rememberModel: false } },
   }, "the model is set for this session only");
   const first = await next("the delivered text in the reused session");
+  assert.deepEqual(first.params._meta, { keryx: { source: "assistant", workOrigin: "telegram" } }, "a new session is told where the work began");
   assert.equal(first.params.sessionId, "s1");
   await reply(first.id, { stopReason: "end_turn" });
   await idle("idle after the delivered turn");
@@ -1035,11 +1036,12 @@ async function assistantNewSession(): Promise<void> {
   // s1 is in use now: the next new-session text opens a session of its own; a model it cannot run leaves it on its
   // default and the report says why.
   await React.act(async () => {
-    report = await deliverToSession({ id: 2, text: "and again", newSession: true, model: "unrunnable/x" }, deliverySurface(host));
+    report = await deliverToSession({ id: 2, text: "and again", newSession: true, model: "unrunnable/x", workOrigin: "telegram" }, deliverySurface(host));
   });
   assert.equal(nextSession, opened + 1, "a used session is not taken: a new one opened");
   assert.deepEqual(report, { sessionId: "s2", model: { value: "unrunnable/x", applied: false, reason: "provider unrunnable is not connected" } });
   const second = await next("the delivered text in the new session");
+  assert.deepEqual(second.params._meta, { keryx: { source: "assistant", workOrigin: "telegram" } });
   assert.equal(second.params.sessionId, "s2");
   await reply(second.id, { stopReason: "end_turn" });
   await idle("idle after the second delivered turn");
