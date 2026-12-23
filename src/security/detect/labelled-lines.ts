@@ -23,6 +23,8 @@ const NAMES_A_PASSWORD = /(?:passw(?:or)?d|secret|bearer)s?_*(?:[ \t]\w+){0,2}$/
 const VALUE = /[^\s`*"'<>|]+/y;
 const FENCE = /(?:`{3,}|~{3,})(?:[\w+#.-]*(?=[ \t]*[\r\n]))?/y;
 const LINE_MARK = /[->+](?=\s)/y;
+/** The words between a label and its colon: `password for the staging database is:`, `Password (new):`. */
+const LABEL_TAIL = /[ \t]+(?:[\w'()-]{1,30}[ \t]+){0,5}[\w'()-]{1,30}(?=[*]{0,3}:)/y;
 /** The most white space and marks between a label and its value. */
 const GAP_MAX = 200;
 
@@ -64,26 +66,54 @@ function readsAsWords(value: string): boolean {
   );
 }
 
+/** `value` without the punctuation at its end. A loop: a pattern anchored at the end is quadratic on a long run of dots. */
+function withoutEndMarks(value: string): string {
+  let end = value.length;
+  while (end > 0 && ".,;:!?)]}".includes(value[end - 1]!)) end -= 1;
+  return value.slice(0, end);
+}
+
 const isFileName = (value: string): boolean => /\.[A-Za-z]\w{0,5}$/.test(value) || value.includes("/");
+
+/**
+ * A check whether `text[start, end)` is the name of a function called in a code block (`const token = readTokenV2(…)`),
+ * which is no secret. The fences are read once, when first needed.
+ */
+export function callsInCode(text: string): (start: number, end: number) => boolean {
+  let fences: number[] | undefined;
+  return (start, end) => {
+    if (text[end] !== "(" || !/^[A-Za-z_$][\w$]*$/.test(text.slice(start, end))) return false;
+    fences ??= [...text.matchAll(/^[ \t>]{0,20}(?:`{3,}|~{3,})/gm)].map((match) => match.index);
+    // How many fences stand before `start`, by halves: an odd number means one is open.
+    let [low, high] = [0, fences.length];
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (fences[middle]! < start) low = middle + 1;
+      else high = middle;
+    }
+    return low % 2 === 1;
+  };
+}
 
 /** Every value of `text` that a line break or a Markdown mark parts from its label. */
 export function labelledValues(text: string): LabelledValue[] {
   const found: LabelledValue[] = [];
   for (const match of text.matchAll(LABEL)) {
     const end = match.index + match[0].length;
-    let at = skipGap(text, end);
+    const label = text.slice(Math.max(0, match.index - 8), end);
+    const named = NAMES_A_SECRET.test(label);
+    const tail = named ? matchAt(LABEL_TAIL, text, end) : undefined;
+    let at = skipGap(text, end + (tail?.length ?? 0));
     const connected = text[at] === ":" || text[at] === "=";
     if (connected) at = skipGap(text, at + 1);
     // Parted by spaces and a colon alone: the other detectors have read it.
-    if (!/[\r\n`*_|]/.test(text.slice(end, at)) && !match[0].endsWith("_")) continue;
+    if (!/[\r\n`*_|]/.test(text.slice(end + (tail?.length ?? 0), at)) && !match[0].endsWith("_")) continue;
     const value = matchAt(VALUE, text, at);
     if (value === undefined) continue;
-    const bare = value.replace(/[.,;:!?)\]}]+$/, "");
-    const label = text.slice(Math.max(0, match.index - 8), end);
-    const named = NAMES_A_SECRET.test(label);
+    const bare = withoutEndMarks(value);
     if (!named && !connected) continue;
     // A commit or an id under a heading or a sentence, unless the label says outright that it is the secret.
-    if (isAllowShapedValue(bare) && !(named && (connected || startsLine(text, match.index)))) continue;
+    if (isAllowShapedValue(bare) && !(named && tail === undefined && (connected || startsLine(text, match.index)))) continue;
     if (readsAsWords(bare) && (!NAMES_A_PASSWORD.test(label) || isFileName(bare) || /^[A-Za-z]+$/.test(bare))) continue;
     const before = `${match[0].replace(/_+$/, "")}${connected ? ":" : ""} `;
     found.push({ line: before + value, offset: before.length, start: at });

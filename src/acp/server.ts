@@ -36,7 +36,7 @@ import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
 import { addRestoreOriginNote, isRestoreOriginNoteLine } from "../session/sync/restore-note";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines, redactSensitiveText } from "../security/service";
 import { ACP_TELEGRAM_SESSION_METHOD, modelFailureNotice, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
 import {
   agentContextWindow,
@@ -4954,7 +4954,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       let progressSent = false;
       const mirror = (text: string, final = false): void => {
         if (outputGeneration === undefined) return;
-        const safe = redactSensitiveText(text).trim();
+        const safe = redactSensitiveLines(text).trim();
         if (safe.length === 0) return;
         void telegramBindings.enqueueMirror(sessionId, outputGeneration, safe).then((accepted) => {
           if (final && !accepted && !stopping && registry.get(sessionId)?.lease === state.lease && registry.canPersist(sessionId)) {

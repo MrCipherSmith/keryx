@@ -14,7 +14,7 @@
 import { forwardedReplayText } from "../assistant/forwarded-message";
 import type { NormalizedMessage } from "../harness/provider/types";
 import { isOperatorMessage } from "../session/compact";
-import { looksLikeSecret, redactSensitiveText } from "../security/service";
+import { looksLikeSecret, redactSensitiveLines } from "../security/service";
 
 export { looksLikeSecret };
 
@@ -120,7 +120,7 @@ export const HISTORY_SECRET_PLACEHOLDER = "[сообщение скрыто: п�
 export function formatHistoryItem(item: HistoryItem): string {
   // The raw text, before the redactor: it is the redactor's blind spots this guards.
   if (looksLikeSecret(item.text)) return `${ROLE_LABEL[item.role]}:\n${HISTORY_SECRET_PLACEHOLDER}`;
-  const safe = redactSensitiveText(item.text).trim();
+  const safe = redactSensitiveLines(item.text).trim();
   let body = safe;
   if (safe.length > HISTORY_ITEM_MAX_CHARS) {
     let end = HISTORY_ITEM_MAX_CHARS;

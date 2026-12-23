@@ -132,6 +132,9 @@ test("Telegram stop aborts only its own turn and suppresses its final reply", as
   expect(replies).not.toContain("should not appear");
 });
 
+/** Made up, and put together here so that no scanner reads one in the file. */
+const LINE_SECRET = ["kD8f2LmQp9", "xZr4TvWn7Yb3"].join("");
+
 test("final Telegram response is emitted once with secrets redacted", async () => {
   let onLine!: (text: string, meta: import("../remote/client").InboundMeta) => Promise<void>;
   let replied!: () => void;
@@ -140,7 +143,7 @@ test("final Telegram response is emitted once with secrets redacted", async () =
   const provider = {
     describe: () => ({ capabilities: { streaming: true, toolCalls: false, parallelToolCalls: false, structuredOutput: false, reasoningMetadata: false, promptCaching: false, vision: false, tokenCounting: false, modelListing: false }, descriptor: { providerId: "test" } }),
     stream: (_request: unknown, opts: { attemptId: string }) => (async function* () {
-      yield { sequence: 0, attemptId: opts.attemptId, kind: "text_delta", text: "final answer Authorization: Bearer test-secret-token-value-123456789" };
+      yield { sequence: 0, attemptId: opts.attemptId, kind: "text_delta", text: `final answer Authorization: Bearer test-secret-token-value-123456789\n\nAPI key:\n\n${LINE_SECRET}` };
       yield { sequence: 1, attemptId: opts.attemptId, kind: "model_end" };
     })(),
   } as unknown as ProviderPort;
@@ -157,6 +160,7 @@ test("final Telegram response is emitted once with secrets redacted", async () =
     expect(replies).toHaveLength(1);
     expect(replies[0]).toContain("final answer");
     expect(replies[0]).not.toContain("test-secret-token-value-123456789");
+    expect(replies[0]).toContain("API key:\n\n[REDACTED:entropy]");
   } finally { await h.end(); }
 });
 
