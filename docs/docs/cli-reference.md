@@ -5945,7 +5945,8 @@ The verdict is `small` (at or under `--limit`, 250000 by default), `large` (over
 `--target` it also prints a prompt for a new session, made of the target and the checkout
 path. `--json` prints `{ schemaVersion: 1, verdict, tokens, limit, reason, handoff }`,
 with `null` where a field does not apply. All three verdicts exit 0; refused arguments
-exit 1. The `review-orchestrator` skill runs it before each round (Preflight 1a).
+exit 1, without repeating the argument. The `review-orchestrator` skill runs it once a round is
+needed (Preflight 2a).
 
 A round is one answer to the author: until it is published or skipped, a new head is a
 new **pass** of the same round (`catch-up`); after that, a new head or a new review request

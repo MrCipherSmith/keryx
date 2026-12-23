@@ -104,3 +104,12 @@
 - One sentence, `BATCH_LOOKUPS`, goes into every reviewer prompt: the keryx shell wave, the Desktop plan and the hand-written brief in `review-orchestrator`. `task-implementer` has its own wording at the start of its research phase.
 - The reviewers' own skill files are unchanged: the prompt reaches all of them, and each extra line there would be read by every run.
 - Not verified: no test was run locally, and no round has been run with the new text. A round has to be compared on findings as well as spend.
+
+## 2026-12-23 S2 trial round, and fixes of its findings
+- The owner asked for one round with a lightweight reviewer type ("запусти пробу S2 на одном раунде"). Range `132b2d8bd..b1ef41ba7` (pull requests 1751 and 1754, already merged), 16 trial dispatches and 6 controls of type `general-purpose`, same model. Figures are in `subagents.md`, "S2 trial".
+- Result: 29% less spend over the six pairs, but the lightweight `review-logic` missed the round's only major in both waves, and the control found it in both. S2 is not adopted.
+- The round's verdict: one major (reported three times), 22 minor, some of them the same defect; the mutation pass was not run and the round is not closed. One minor (S1 shipped before its effect was measured) is held for the owner.
+- The major was in the T9 step: `review-orchestrator` also runs inside a flow or a job, and "a new session" would have stopped that caller. The owner asked to fix the major and all minors ("Да, исправляй").
+- Fixed: the step is now Preflight 2a, after the check that can end the round; it never asks when a flow, a job or another skill runs the round; "here" holds for the whole session. Refusals repeat no argument. The native agents of `--hierarchical` get the batching sentence too, and the sentence no longer tells a reviewer to read what is already attached. The transcript format has one reader. Tests were tightened as the round asked.
+- Also changed, reported only as info: the target is quoted in the step's command.
+- Checked: typecheck, lint, the command by hand on hostile input, and the same `skills cost` figures before and after the reader change. Not verified: no test was run locally, and the new step has not been tried in a live flow.
