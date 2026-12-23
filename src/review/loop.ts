@@ -31,7 +31,7 @@
  * never as a condition on `escalate`.
  *
  * The counts it reads are the persisted ones: review packages on disk, and
- * `tasks[].attempts.count` from `flow.json`, which flow 201 put there precisely
+ * the attempts recorded for the task in `flow.json`, which flow 201 put there precisely
  * so a bound survives a session restart. A resumed session's own context starts
  * at zero while the real count does not.
  *
@@ -89,6 +89,7 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { taskAttemptCount } from "../flow/machine";
 import { readFlow, resolveFlowDir } from "../flow/store";
 import { flowPackageDirs } from "./package-location";
 import { pathExists } from "../lib/fs";
@@ -149,7 +150,7 @@ export type LoopDetection = {
    */
   externalFindingsRecurring: number;
   /**
-   * `tasks[].attempts.count` from `flow.json`, when a task was named.
+   * Attempts (tries, not log entries) recorded in `flow.json`, when a task was named.
    * `undefined` means nobody looked it up — NOT zero attempts.
    *
    * Context for the report only. It is never a condition on `escalate`.
@@ -507,14 +508,14 @@ export async function readFlowReviewRounds(cwd: string, flowRef: string): Promis
 }
 
 /**
- * `tasks[].attempts.count` for one task, or `undefined` when the task is not
- * there. `undefined` is not zero — see {@link LoopDetection.attempts}.
+ * How many attempts one task has had, or `undefined` when the task or its
+ * attempt record is not there. `undefined` is not zero — see {@link LoopDetection.attempts}.
  */
 export async function readTaskAttemptCount(cwd: string, flowRef: string, taskId: string): Promise<number | undefined> {
   const dir = await resolveFlowDir(cwd, flowRef);
   const flow = await readFlow(cwd, dir);
   const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
-  return task?.attempts?.count;
+  return task?.attempts === undefined ? undefined : taskAttemptCount(task);
 }
 
 async function readJson<T>(file: string): Promise<T | null> {

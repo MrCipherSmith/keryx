@@ -10,6 +10,7 @@ import {
   evaluateTaskGate,
   isUntouchedScaffold,
   nextTask,
+  taskAttemptCount,
 } from "./machine";
 import { reviewGate } from "./review-gate";
 import { startedTask, checkFlowBranch, parseDelivery, readDelivery, resolveStartBranch, isFlowBranch } from "./delivery";
@@ -102,7 +103,7 @@ export {
   workingTreeHead,
   type CloseArguments,
 } from "./closure";
-export { closedFlowNextText, isTerminalFlowStatus } from "./machine";
+export { closedFlowNextText, isTerminalFlowStatus, taskAttemptCount } from "./machine";
 // The closed-flow "uncommitted state" note, reached through this facade by the CLI.
 export { uncommittedFlowStateNote, uncommittedFlowStateNotes } from "./uncommitted-state";
 // Acceptance layer W0: the verification-kind vocabulary, re-exported so the CLI,
@@ -248,7 +249,6 @@ import type {
   FlowSummary,
   GateOutcome,
   AttemptOutcome,
-  TaskAttempts,
   OutcomeAuthorSetResult,
   OriginSetResult,
 } from "./types";
@@ -379,7 +379,7 @@ export function completionFixHint(gate: GateOutcome, flowId: string): string | u
 }
 
 /**
- * Append one attempt to a task, returning the counter it now carries.
+ * Append one entry to a task's attempt log and keep the stored counter in step.
  *
  * One writer, two callers: `taskAttempt` (the explicit verb) and `taskDone`
  * (which records the attempt a `failed`/`blocked` close implies). Sharing it is
@@ -395,12 +395,11 @@ function recordAttempt(
   outcome: AttemptOutcome,
   at: string,
   detail?: string | undefined,
-): TaskAttempts {
+): void {
   const attempts = task.attempts ?? { count: 0, log: [] };
   attempts.count += 1;
   attempts.log.push({ at, outcome, ...(detail?.trim() ? { detail: detail.trim() } : {}) });
   task.attempts = attempts;
-  return attempts;
 }
 
 /**
@@ -1425,13 +1424,13 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         if (!task) {
           throw new Error(`Task not found: ${taskId}. Known: ${flow.tasks.map((t) => t.id).join(", ")}`);
         }
-        const attempts = recordAttempt(task, outcome, now(), detail);
+        recordAttempt(task, outcome, now(), detail);
         return save(
           cwd,
           dir,
           flow,
           "task-attempt",
-          `${task.id}: ${outcome} (attempt ${attempts.count})${detail?.trim() ? ` — ${detail.trim()}` : ""}`,
+          `${task.id}: ${outcome} (attempt ${taskAttemptCount(task)})${detail?.trim() ? ` — ${detail.trim()}` : ""}`,
         );
       });
     },

@@ -58,7 +58,7 @@ import {
   symbols,
   nextSteps,
 } from "../lib/ui";
-import { taskResumeState, type TaskResumeState } from "../flow/machine";
+import { taskAttemptCount, taskResumeState, type TaskResumeState } from "../flow/machine";
 import { ATTEMPT_CLI_OUTCOMES } from "../flow/types";
 import type {
   AttemptCliOutcome,
@@ -769,7 +769,7 @@ async function runStatus(args: string[]): Promise<void> {
     // Both were written, migrated and typed while nothing ever displayed them,
     // so an operator had to open flow.json to discover either — which is how a
     // field goes a release without anyone noticing it stayed at zero.
-    const attempts = task.attempts?.count ?? 0;
+    const attempts = taskAttemptCount(task);
     const declared = task.dependsOn ?? [];
     // A bare count says "1 attempt(s)" for an attempt that failed and closed and
     // for an attempt that opened and never came back. Those call for different
@@ -1216,7 +1216,7 @@ async function runTask(args: string[]): Promise<void> {
     });
     const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
     console.log(
-      `  ${style.green(symbols.ok)} Attempt recorded on ${style.bold(taskId.toUpperCase())} ${style.dim(`(count ${task?.attempts?.count ?? 0})`)}`,
+      `  ${style.green(symbols.ok)} Attempt recorded on ${style.bold(taskId.toUpperCase())} ${style.dim(`(count ${task ? taskAttemptCount(task) : 0})`)}`,
     );
     return;
   }
