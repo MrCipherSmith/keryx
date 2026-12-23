@@ -100,9 +100,9 @@ describe("the case redactSensitiveText's own contract names", () => {
 });
 
 describe("S-6 (flow 355, AC2): the entropy detector runs after the pattern pass", () => {
-  test("an opaque 43-char base64 bearer token with no named shape is redacted", () => {
+  test("an opaque 43-char base64 token with no named shape is redacted", () => {
     const token = "K9dQnR2zVbT8pXeYfWmC1oLaHsJtUvBgNq3rDcZk0AI";
-    const scrubbed = redactSensitiveText(`Authorization: Bearer ${token}`);
+    const scrubbed = redactSensitiveText(`leaked credential: ${token}`);
     expect(scrubbed).not.toContain(token);
     expect(scrubbed).toContain("[REDACTED:entropy]");
   });
@@ -131,17 +131,17 @@ describe("F-REG-F3 (flow 355 review, PR #776): honours backends.entropy.enabled"
     resetEntropyGateForTests();
   });
 
-  test("entropy stays off: an opaque bearer token is NOT redacted when the backend is disabled", () => {
+  test("entropy stays off: an opaque token is NOT redacted when the backend is disabled", () => {
     setEntropyBackendEnabledForTests(false);
     const token = "K9dQnR2zVbT8pXeYfWmC1oLaHsJtUvBgNq3rDcZk0AI";
-    const text = `Authorization: Bearer ${token}`;
+    const text = `leaked credential: ${token}`;
     expect(redactSensitiveText(text)).toBe(text);
   });
 
-  test("entropy on: the SAME opaque bearer token is redacted when the backend is enabled", () => {
+  test("entropy on: the SAME opaque token is redacted when the backend is enabled", () => {
     setEntropyBackendEnabledForTests(true);
     const token = "K9dQnR2zVbT8pXeYfWmC1oLaHsJtUvBgNq3rDcZk0AI";
-    const scrubbed = redactSensitiveText(`Authorization: Bearer ${token}`);
+    const scrubbed = redactSensitiveText(`leaked credential: ${token}`);
     expect(scrubbed).not.toContain(token);
     expect(scrubbed).toContain("[REDACTED:entropy]");
   });
@@ -352,4 +352,47 @@ test("a lockfile line whose package name contains a label word keeps its integri
   expect(redactSensitiveText("leaked token: 503c20c60ceb7755c389a6ce0ed7756b0537037a")).toContain("[REDACTED");
   // BOUNDARY: a real camelCase label still counts.
   expect(redactSensitiveText('apiKey: "kd8Fj2LmQp9xZr4TvWn7Yb3"')).not.toContain("kd8Fj2LmQp9xZr4TvWn7Yb3");
+});
+
+test.each([
+  ["mysql -uroot -phunter2 db", "mysql -uroot -p[REDACTED:secret] db"],
+  ["docker login -u me --password hunter2 host", "docker login -u me --password [REDACTED:secret] host"],
+  ["docker login -u me -p hunter2", "docker login -u me -p [REDACTED:secret]"],
+  ["curl -s -u admin:hunter2 https://example.com", "curl -s -u admin:[REDACTED:secret] https://example.com"],
+  ["sshpass -p hunter2 ssh host", "sshpass -p [REDACTED:secret] ssh host"],
+  ["sshpass -p 'two words' ssh host", "sshpass -p '[REDACTED:secret]' ssh host"],
+  ["tool --token=hunter2", "tool --token=[REDACTED:secret]"],
+])("a password given on a command line is redacted: %s", (line, shown) => {
+  expect(redactSensitiveText(line)).toBe(shown);
+});
+
+test.each([
+  "mkdir -p dist && cp -p a b", "docker run -p 80:80 nginx", "ssh -p 22 host", "mysql -u root -P3306 db", "mysql -u root -p db", "git commit -m 'add --password option'",
+  "mysql -p$DB_PASSWORD db", "docker login --password-stdin", "tool --password <value>", "curl -u admin https://example.com", "grep -rn password src",
+])("a command with no password in it stays as it is: %s", (line) => {
+  expect(redactSensitiveText(line)).toBe(line);
+});
+
+test.each([
+  "curl -H 'Authorization: Basic bWU6bm90cmVhbA==' https://example.com",
+  'curl -H "Authorization: Bearer made-up" https://example.com',
+  "curl --header 'authorization: bearer made.up/value+1' https://example.com",
+  'curl --header="Authorization: token made-up" https://example.com',
+  "gh api -H 'Authorization: Bearer made-up' /user",
+  "curl -H Authorization:\\ Bearer\\ made-up https://example.com",
+  "curl -H 'Authorization: made-up' https://example.com",
+  '{ "Authorization": "Bearer made-up" }',
+  "Authorization: Bearer made-up",
+])("the credential of an Authorization header is redacted whatever its shape: %s", (line) => {
+  const shown = redactSensitiveText(line);
+  expect(shown).toContain("[REDACTED:secret]");
+  expect(shown).not.toMatch(/made.up|bWU6/);
+});
+
+test.each([
+  'curl -H "Authorization: Bearer $TOKEN" https://example.com',
+  "curl -H 'Authorization: Bearer <token>' https://example.com",
+  "Send the Authorization header with each request.",
+])("an Authorization header with no credential in it stays as it is: %s", (line) => {
+  expect(redactSensitiveText(line)).toBe(line);
 });

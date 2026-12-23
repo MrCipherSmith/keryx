@@ -65,6 +65,15 @@ test("the modal overlay is mounted outside the session pane", async () => {
   expect(layer?.classList.contains("telegram-session-overlay")).toBe(true);
 });
 
+for (const [name, attachment] of [["before", { state: "detached" }], ["while", shared]] as const) {
+  test(`the dialog says ${name} sharing that commands reach the group and who can answer`, async () => {
+    await open(attachment as typeof shared, []);
+    const text = document.querySelector('[role="dialog"]')?.textContent ?? "";
+    expect(text).toContain("A request shows the full command or change, and everyone in the group can read it.");
+    expect(text).toContain("Only the paired account can answer.");
+  });
+}
+
 test("Close and Open Integrations dismiss the unsupported Desktop-sessions dialog", async () => {
   let settings = 0;
   let closed = 0;

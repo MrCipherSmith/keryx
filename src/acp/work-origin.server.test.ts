@@ -11,7 +11,7 @@ import { assistantRightsPath, ensureAssistantDir } from "../assistant/paths";
 import { assistantMayAnswer } from "../assistant/request-answer";
 import type { PermissionMode } from "../commands/permission-mode";
 import type { NormalizedRequest, ProviderPort } from "../harness/provider/types";
-import type { InboundMeta } from "../remote/client";
+import type { InboundMeta, PressedApproval } from "../remote/client";
 import { BRIEF, claudeSessionOf, report, testConfig } from "./child-channel.test-helpers";
 import { claudeAnswers, claudeAsking, interactiveClaude } from "./child-channel-gate.test-helpers";
 import { KERYX_ACP_EXTENSION_METHODS as M } from "./profile";
@@ -92,9 +92,12 @@ async function connect(input: {
   childRuns?: string;
   /** The child writes a file where it would run a command; with `edits`, it replaces that text in it. */
   childWrites?: { file: string; content: string; edits?: string };
+  /** The topic can ask approval questions; without it, the background service is an older one. */
+  topicAsks?: boolean;
 }) {
   let onLine!: (text: string, meta: InboundMeta) => Promise<void>;
   const topic: string[] = [];
+  const cards: { prompt: string; denyOnly: boolean; ms: number; openInDesktop: boolean; inDesktop: boolean; claim: (decision: "allow" | "deny") => boolean; signal: AbortSignal }[] = [];
   const { childWrites } = input;
   const asWrite = (cwd: string) => (line: string): string => {
     const message = JSON.parse(line) as { type?: string; request?: Record<string, unknown> };
@@ -114,7 +117,11 @@ async function connect(input: {
       childChannelDeps: { spawn, env: { PATH: process.env.PATH ?? "" }, gate: async () => ({ ok: true, config: testConfig({ isolation: "shared" }) }) },
       telegramBindingTestOnly: { create: (binding) => {
         onLine = binding.onLine;
-        return { start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async (text) => { topic.push(text); return true; } };
+        return { start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async (text) => { topic.push(text); return true; },
+          ...(input.topicAsks !== true ? {} : { desktopApprovals: true, askApproval: (prompt: string, ms: number, o: { denyOnly?: boolean; openInDesktop?: boolean; inDesktop?: boolean; signal: AbortSignal; claim: (answer: PressedApproval) => boolean }) => {
+            cards.push({ prompt, denyOnly: o.denyOnly === true, ms, openInDesktop: o.openInDesktop === true, inDesktop: o.inDesktop === true, claim: (decision) => o.claim({ decision, fromId: 42 }), signal: o.signal });
+            return new Promise<never>(() => {});
+          } }) };
       } },
     },
   });
@@ -136,7 +143,7 @@ async function connect(input: {
   };
   const answer = (ask: Frame, optionId: "allow_once" | "reject_once"): void => h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId } } });
   return {
-    h, sessionId, topic, spawn, asks, nextAsk, answer,
+    h, sessionId, topic, cards, spawn, asks, nextAsk, answer,
     /** A prompt typed in the app, its questions allowed; how many there were. */
     desktop: async (text: string): Promise<number> => {
       const { asks: raised } = await driveTurn(h, sessionId, text);
@@ -184,7 +191,10 @@ for (const mode of ["trust", "auto"] as const) {
       const childAsk = await c.nextAsk();
       expect(titleOf(childAsk)).toBe("@claude-1: run touch child-1");
       expect((childAsk.params as { toolCall: { _meta: { keryx: { child: unknown } } } }).toolCall._meta.keryx.child).toMatchObject({ name: "claude-1" });
-      expect(c.topic.filter((text) => text.includes("Waiting for the Desktop operator"))).toHaveLength(2);
+      expect(c.topic.filter((text) => text.startsWith("A permission request waits in Keryx Desktop."))).toEqual([
+        "A permission request waits in Keryx Desktop. It starts another agent.",
+        "A permission request waits in Keryx Desktop. Update the Keryx background service to answer requests here.",
+      ]);
       expect(claudeAnswers(c.spawn.calls[0]!).size).toBe(0);
       c.answer(childAsk, "reject_once");
       expect(await c.childTold(0)).toBe("deny");
@@ -569,6 +579,49 @@ test("stopping the child withdraws its open question", async () => {
   expect(claudeAnswers(c.spawn.calls[0]!).get("request-0")?.behavior).not.toBe("allow");
 }, T);
 
+test("a request of a child of work typed in Desktop is told in the attached topic as well", async () => {
+  const c = await connect({ mode: "trust", script: { "start a child": managed() }, topicAsks: true, childRuns: "sudo touch typed" });
+  const id = c.h.prompt(c.sessionId, "start a child");
+  const childAsk = await c.nextAsk();
+  await c.h.waitFor((frame) => frame.id === id && frame.method === undefined);
+  await until(() => c.topic.some((line) => line.startsWith("A permission request waits in Keryx Desktop.")));
+  expect(c.topic.join("\n")).not.toContain("touch typed");
+  c.answer(childAsk, "allow_once");
+  expect(await c.childTold(0)).toBe("allow");
+}, T);
+
+test("a press that reaches the server after Detach allows nothing, and Desktop still can", async () => {
+  const c = await connect({ mode: "ask", script: { "make it": ["shell_exec", { command: "touch late" }] }, topicAsks: true });
+  // Typed in Desktop: Detach stops a turn that came from the topic, but not this one.
+  const id = c.h.prompt(c.sessionId, "make it");
+  const ask = await c.nextAsk();
+  await until(() => c.cards.length > 0);
+  const detach = c.h.request(ACP_TELEGRAM_SESSION_METHOD, { operation: "detach", sessionId: c.sessionId });
+  await c.h.waitFor((frame) => frame.id === detach);
+  expect(c.cards[0]!.claim("allow")).toBe(false);
+  expect(existsSync(path.join(c.h.projectDir, "late"))).toBe(false);
+  c.answer(ask, "allow_once");
+  await c.h.waitFor((frame) => frame.id === id && frame.method === undefined);
+  expect(existsSync(path.join(c.h.projectDir, "late"))).toBe(true);
+}, T);
+
+test("a child that starts another agent gets no buttons in the topic, which says that the request waits; the assistant sees it as a launch", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "keryx-work-origin-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const c = await connect({ mode: "trust", script: { "start a child": managed() }, topicAsks: true, childRuns: "hc run --bg claude", assistant: { env: { KERYX_ASSISTANT: "1" }, dir, pollMs: 5, deadlineMs: 10_000 } });
+  const turn = c.telegram("start a child");
+  c.answer(await c.nextAsk(), "allow_once");
+  await turn.done;
+  const childAsk = await c.nextAsk();
+  await until(() => c.topic.some((line) => line.includes("It starts another agent.")));
+  expect(c.cards.some((card) => card.prompt.includes("hc run"))).toBe(false);
+  expect(c.topic.join("\n")).not.toContain("hc run");
+  await until(() => listPending(dir).some((row) => String(row.args).includes("hc run")));
+  expect(listPending(dir).find((row) => String(row.args).includes("hc run"))!.class).toBe("agent-launch-unbounded");
+  c.answer(childAsk, "reject_once");
+  expect(await c.childTold(0)).toBe("deny");
+}, T);
+
 /** The run ids of the managed children the client was shown. */
 function childIds(frames: readonly Frame[]): string[] {
   const ids = frames
@@ -576,3 +629,22 @@ function childIds(frames: readonly Frame[]): string[] {
     .flatMap((event) => (event?.managed === true && event.id !== undefined ? [event.id] : []));
   return [...new Set(ids)];
 }
+
+test("a child's question gets buttons in the topic, says whose it is, and an Allow there runs the child's command", async () => {
+  const c = await connect({ mode: "trust", script: { "start a child": managed() }, topicAsks: true });
+  const turn = c.telegram("start a child");
+  c.answer(await c.nextAsk(), "allow_once");
+  await turn.done;
+  const childAsk = await c.nextAsk();
+  await until(() => c.cards.some((card) => card.prompt.includes("touch child-1")));
+  const card = c.cards.find((shown) => shown.prompt.includes("touch child-1"))!;
+  expect(card.prompt).toStartWith("@claude-1, a child agent, wants to run a command.\nIt follows text from outside (a page, a tool or a child agent). Check it with care.\nOther arguments:\n");
+  // The folder it runs in is part of what is allowed.
+  expect(card.prompt).toMatch(/\| .*cwd.*\n(\| .*\n)*\ntouch child-1$/);
+  // Its request has a limit of its own and is denied then, so the topic must not send the reader to Desktop.
+  expect(card).toMatchObject({ denyOnly: false, ms: 300_000, openInDesktop: false, inDesktop: true });
+  expect(card.claim("allow")).toBe(true);
+  expect(await c.childTold(0)).toBe("allow");
+  expect(card.claim("deny")).toBe(false);
+  await until(() => c.h.frames.some((frame) => frame.method === "$/cancel_request" && JSON.stringify(frame.params).includes(JSON.stringify(childAsk.id))));
+}, T);

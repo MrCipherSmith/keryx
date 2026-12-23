@@ -119,3 +119,70 @@ describe("an approval raised in the shell", () => {
     }
   });
 });
+
+describe("an approval of a Desktop session", () => {
+  test("serve says at registration that it knows these questions", async () => {
+    rig = makeRig();
+    await rig.startServe();
+    const { client } = await session("sess-dsk-0001");
+    expect(client.desktopApprovals).toBe(true);
+  });
+
+  for (const [where, text] of [["desktop", "Answered in Keryx Desktop at "], ["assistant", "Answered through the assistant at "], ["hub", "Answered in Team Hub at "]] as const) {
+    test(`an answer given elsewhere (${where}) is named`, async () => {
+      rig = makeRig();
+      await rig.startServe();
+      const { client, threadId } = await session("sess-dsk-0002");
+      const abort = new AbortController();
+      void client.askApproval("Run it?", 10_000, { signal: abort.signal, openInDesktop: true });
+      const prompt = await untilPrompt(threadId);
+      abort.abort(where);
+      await until(() => current(prompt.message.messageId).text.includes(text), "where it was answered");
+    });
+  }
+
+  test("only Deny is offered, and an Allow made up from its id decides nothing", async () => {
+    rig = makeRig();
+    await rig.startServe();
+    const { client, threadId } = await session("sess-dsk-0003");
+    const asked = client.askApproval("Part of a long command", 10_000, { denyOnly: true, openInDesktop: true });
+    const find = (): FakeSentMessage | undefined => rig.api.sentTo(threadId).find((message) => message.inlineKeyboard !== undefined);
+    await until(() => find() !== undefined, "the card");
+    const message = find()!;
+    const [deny, ...others] = message.inlineKeyboard!.flat();
+    expect([deny!.text, others.length]).toEqual(["Deny", 0]);
+    rig.api.pushCallback({ fromId: OWNER_ID, data: deny!.callback_data!.replace(":deny", ":allow"), threadId, messageId: message.messageId });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(current(message.messageId).inlineKeyboard).toBeDefined();
+    rig.api.pushCallback({ fromId: OWNER_ID, data: deny!.callback_data!, threadId, messageId: message.messageId });
+    expect((await asked).decision).toBe("deny");
+  });
+
+  test("a connection that ends with the question open does not say it was denied: the request is still in Desktop", async () => {
+    rig = makeRig();
+    await rig.startServe();
+    const { client, threadId } = await session("sess-dsk-0005");
+    void client.askApproval("Run it?", 10_000, { inDesktop: true });
+    const prompt = await untilPrompt(threadId);
+    await client.close();
+    await until(() => current(prompt.message.messageId).text.includes("Closed at "), "the closed card");
+    const text = current(prompt.message.messageId).text;
+    expect(text).toContain("nothing was approved here. If the request is still open, answer it in Keryx Desktop.");
+    expect(text).not.toContain("denied");
+  });
+
+  test("buttons that expire approve nothing and send the reader to Desktop, where the request is still open", async () => {
+    rig = makeRig();
+    await rig.startServe();
+    const { client, threadId } = await session("sess-dsk-0004");
+    void client.askApproval("Run it?", 150, { openInDesktop: true });
+    const prompt = await untilPrompt(threadId);
+    await until(() => current(prompt.message.messageId).text.includes("Expired at "), "the expiry");
+    expect(current(prompt.message.messageId).text).toContain("nothing was approved. Answer it in Keryx Desktop.");
+    expect(current(prompt.message.messageId).text).not.toContain("denied");
+    const before = current(prompt.message.messageId).text;
+    rig.api.pushCallback({ fromId: OWNER_ID, data: prompt.allow, threadId, messageId: prompt.message.messageId });
+    await until(() => rig.api.answeredCallbacks.length > 0, "the late press to be answered");
+    expect(current(prompt.message.messageId).text).toBe(before);
+  });
+});

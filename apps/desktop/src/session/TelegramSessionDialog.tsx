@@ -23,6 +23,9 @@ const unavailableMessages: Record<string, string> = {
   "operation-failed": "Keryx could not open the topic. Check the bot's access and try again.",
 };
 
+/** What leaves this machine for the topic, said before and while a session is shared. */
+const SHARED_NOTICE = "Replies and approval requests go to the topic. A request shows the full command or change, and everyone in the group can read it. Only the paired account can answer.";
+
 export function TelegramSessionDialog({ supported, attachment, onControl, onSettings, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -71,6 +74,7 @@ export function TelegramSessionDialog({ supported, attachment, onControl, onSett
       <Button type="button" onClick={openIntegrations}>Open Integrations</Button>
     </> : state === "active" || state === "reconnecting" || state === "attaching" ? <>
       <p role="status">{state === "active" ? "This session is shared in Telegram." : state === "reconnecting" ? "Reconnecting to the Telegram topic…" : "Creating a Telegram topic…"}</p>
+      <p>{SHARED_NOTICE}</p>
       <div className="settings-actions">
         {attachment?.topicUrl ? <Button type="button" onClick={() => void openExternal(attachment.topicUrl!).catch(() => setError("Could not open the Telegram topic."))}>Open topic</Button> : null}
         <Button type="button" disabled={busy} onClick={() => void run("detach")}>Detach</Button>
@@ -79,6 +83,7 @@ export function TelegramSessionDialog({ supported, attachment, onControl, onSett
       {state === "unavailable" || attachment?.reason ? <p role="status">{unavailableMessages[attachment?.reason ?? ""] ?? "Telegram is unavailable for this session."}</p> : null}
       <form onSubmit={attach}>
         <label className="field"><span className="field-label">Topic name (optional)</span><input ref={name} type="text" maxLength={100} disabled={busy} /></label>
+        <p>{SHARED_NOTICE}</p>
         <div className="settings-actions">
           <Button variant="primary" type="submit" disabled={busy}>Share in Telegram</Button>
           <Button type="button" onClick={openIntegrations}>Open Integrations</Button>

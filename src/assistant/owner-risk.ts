@@ -1,9 +1,10 @@
 // What asks the owner in every mode (owner decision, 2026-12-23): the one judgement of "this can do harm".
 //
-// Two readers. The assistant never answers a request that carries such a risk, whatever session raised it
+// Three readers. The assistant never answers a request that carries such a risk, whatever session raised it
 // (request-answer.ts `assistantMayAnswer`). And work the owner asks the assistant for from Telegram (`work-origin.ts`,
 // origin `assistant`) runs in the session's mode, never past Trust, except for these calls: each raises a card only the owner
-// answers (the approval gate, commands/agent.ts, reads it through `AgentIO.ownerRisk`).
+// answers (the approval gate, commands/agent.ts, reads it through `AgentIO.ownerRisk`). And a request in a session's own
+// Telegram topic gets no buttons there for the kinds in `callStaysInDesktop` (acp/topic-approval.ts).
 //
 // The risks: deleting or overwriting files; any push, a history rewrite, a publish, a release, a deploy; credentials;
 // the files that decide what runs next (edit-paths.ts `sensitiveEditPath`) and keryx's own rights and settings; starting
@@ -770,18 +771,27 @@ function variantRisks(text: string, from: readonly string[], line: Line, depth: 
 
 /** Why shell command `command` asks the owner in every mode, as a verb phrase ("deletes files"), or undefined. */
 export function commandOwnerRisk(command: string, context: OwnerRiskContext): string | undefined {
-  if (command.trim().length === 0) return undefined;
-  return worst(commandRisks(command, [context.cwd ?? context.root], { ...context, bodies: new Map(), written: new Map() }, 0))?.reason;
+  return worst(commandLineRisks(command, context))?.reason;
+}
+
+function commandLineRisks(command: string, context: OwnerRiskContext): Risk[] {
+  return command.trim().length === 0 ? [] : commandRisks(command, [context.cwd ?? context.root], { ...context, bodies: new Map(), written: new Map() }, 0);
 }
 
 /** The same for an edit of `targets`, the paths it writes. `deletes`: it also removes a file. */
 export function editOwnerRisk(targets: readonly string[], context: OwnerRiskContext, deletes = false): string | undefined {
-  if (targets.length === 0) return "edits files keryx cannot name";
-  if (targets.some(isCredentialPath) || touchesAgentCredentials(targets.join(" "))) return "touches credentials";
-  if (pathsTouchOwnerFiles(targets, context.root)) return "changes keryx's own settings or rights";
-  if (deletes) return DELETES;
-  for (const target of targets) if (sensitiveEditPath(context.root, target) !== undefined) return sensitiveReason(context.root, target);
-  return undefined;
+  return worst(editRisks(targets, context, deletes))?.reason;
+}
+
+function editRisks(targets: readonly string[], context: OwnerRiskContext, deletes: boolean): Risk[] {
+  if (targets.length === 0) return [{ kind: "unreadable", reason: "edits files keryx cannot name" }];
+  const found: Risk[] = [];
+  if (targets.some(isCredentialPath) || touchesAgentCredentials(targets.join(" "))) found.push({ kind: "credentials", reason: "touches credentials" });
+  if (pathsTouchOwnerFiles(targets, context.root)) found.push({ kind: "decision", reason: "changes keryx's own settings or rights" });
+  if (deletes) found.push({ kind: "delete", reason: DELETES });
+  const sensitive = targets.find((target) => sensitiveEditPath(context.root, target) !== undefined);
+  if (sensitive !== undefined) found.push({ kind: "runs", reason: sensitiveReason(context.root, sensitive) });
+  return found;
 }
 
 /** The arguments of a call as an object; undefined when they are not one. */
@@ -817,22 +827,47 @@ export function writesFiles(call: Pick<JudgedCall, "tool" | "kind">): boolean {
 
 /** Why `call` asks the owner in every mode, or undefined (see the file header). Never throws: what fails to read asks. */
 export function callOwnerRisk(call: JudgedCall, context: OwnerRiskContext): string | undefined {
+  return worst(callRisks(call, context))?.reason;
+}
+
+function callRisks(call: JudgedCall, context: OwnerRiskContext): readonly Risk[] {
   try {
     if (call.tool === "shell_exec") {
       const command = argumentsOf(call.input)?.["command"] ?? (typeof call.input === "string" ? call.input : undefined);
-      return typeof command === "string" ? commandOwnerRisk(command, context) : UNREADABLE;
+      return typeof command === "string" ? commandLineRisks(command, context) : [{ kind: "unreadable", reason: UNREADABLE }];
     }
     if (call.tool === "spawn_subagent") {
       const runtime = argumentsOf(call.input)?.["runtime"];
-      return typeof runtime === "object" && runtime !== null && (runtime as { kind?: unknown }).kind === "external" ? "starts another agent" : undefined;
+      return typeof runtime === "object" && runtime !== null && (runtime as { kind?: unknown }).kind === "external" ? [{ kind: "agent", reason: "starts another agent" }] : [];
     }
     if (writesFiles(call)) {
       const text = typeof call.input === "string" ? call.input : JSON.stringify(call.input);
-      return editOwnerRisk(editTargets(text), context, parsePatchTargets(extractPatchText(text)).some((target) => target.action === "delete"));
+      return editRisks(editTargets(text), context, parsePatchTargets(extractPatchText(text)).some((target) => target.action === "delete"));
     }
-    if (call.kind === "read" || call.kind === "search") return (readPaths(call.input) ?? []).some(isCredentialPath) ? "touches credentials" : undefined;
-    return undefined;
+    if (call.kind === "read" || call.kind === "search") return (readPaths(call.input) ?? []).some(isCredentialPath) ? [{ kind: "credentials", reason: "touches credentials" }] : [];
+    return [];
   } catch {
-    return "could not be judged by keryx";
+    return [{ kind: "unreadable", reason: "could not be judged by keryx" }];
   }
+}
+
+/** What the owner answers in Keryx Desktop only, never on a button in a session's own topic. */
+export type DesktopOnlyKind = "destroys" | "credentials" | "publish" | "agent" | "decision" | "unreadable";
+
+/**
+ * Which kind of risk keeps `call` out of a session's Telegram topic, or undefined. Narrower than {@link callOwnerRisk}: an
+ * ordinary deletion or overwrite is shown there whole and answered there. Credentials come first, because the text of such
+ * a call may itself be the secret.
+ */
+export function callStaysInDesktop(call: JudgedCall, context: OwnerRiskContext): DesktopOnlyKind | undefined {
+  const kinds = new Set<RiskKind>(callRisks(call, context).map(({ kind }) => (kind === "push" || kind === "sends" ? "publish" : kind)));
+  if (namesCredential(argumentsOf(call.input), 0)) kinds.add("credentials");
+  return (["credentials", "destroys", "publish", "agent", "decision", "unreadable"] as const).find((kind) => kinds.has(kind));
+}
+
+/** Whether an argument, of any tool, is the path of a credential file. Prose is not read for one. */
+function namesCredential(value: unknown, depth: number): boolean {
+  if (typeof value === "string") return value.length <= 1_000 && !/\s/.test(value.trim()) && isCredentialPath(value);
+  if (typeof value !== "object" || value === null || depth > 4) return false;
+  return Object.values(value).some((inner) => namesCredential(inner, depth + 1));
 }

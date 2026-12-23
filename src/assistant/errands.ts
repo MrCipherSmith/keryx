@@ -32,7 +32,7 @@ import { switchIsOn } from "../lib/switch-value";
 import { redactSensitiveText } from "../security/service";
 import { sanitiseNotifyText } from "../trigger/run-report";
 import { shortenFolders } from "./digest";
-import { hasHiddenChars } from "./escalation";
+import { hasHiddenChars, plainSpaces } from "./escalation";
 import { assistantErrandsDir, assistantErrandsJournalPath, ensureAssistantDir, ERRANDS_DIRNAME, JOURNAL_DIRNAME } from "./paths";
 import { isLimitUsd, limitsOn, loadLimits } from "./limits";
 import { damageWords, spendOfCalls, spendWords, unpricedWords } from "./spend";
@@ -183,7 +183,7 @@ const fileOf = (dir: string | undefined, id: string): string => path.join(assist
 /** One line exactly as the card shows it and the file stores it, or why it cannot be. */
 function oneLine(raw: unknown, what: string, max: number): ErrandResult<string> {
   if (typeof raw !== "string" || raw.trim().length === 0) return no(`\`${what}\` is empty`);
-  if (hasHiddenChars(raw)) return no(`\`${what}\` holds invisible or direction-changing characters`);
+  if (hasHiddenChars(plainSpaces(raw))) return no(`\`${what}\` holds invisible or direction-changing characters`);
   if (/[\r\n\u2028\u2029]/u.test(raw.trim())) return no(`\`${what}\` must be one line`);
   const text = raw.replace(/\s+/gu, " ").trim();
   if (text.length > max) return no(`\`${what}\` is ${text.length} characters; the most is ${max}`);
