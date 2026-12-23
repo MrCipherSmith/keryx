@@ -324,6 +324,7 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
       "resolve-context",
       "references",
       "cost",
+      "tier-model",
       "create",
       "generate",
       "import",

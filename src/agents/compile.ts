@@ -23,7 +23,7 @@
 // Claude Code's own frontmatter `model:` field accepts exactly the four
 // version-free aliases `opus|sonnet|haiku|inherit` (never a concrete/
 // versioned id), so `renderClaudeExport` maps `model_tier` onto one of them
-// (`CLAUDE_MODEL_ALIAS` below). This is NOT the guess-a-model-id resolution
+// (`CLAUDE_MODEL_ALIAS`, `../gdskills/claude-model-alias`). This is NOT the guess-a-model-id resolution
 // AC7 forbids — it is a static, host-documented enum lookup with no
 // candidate discovery, no ranking, and no possibility of going stale (the
 // alias names a size class Claude Code itself resolves, the same way
@@ -37,6 +37,7 @@
 // tier field either.
 
 import { createHash } from "node:crypto";
+import { CLAUDE_MODEL_ALIAS } from "../gdskills/claude-model-alias";
 import { PROMPT_DEFENSE_BASELINE } from "./baseline";
 import { validateAgentDefinition, type AgentSchemaError } from "./schema";
 import { mapToolsForTarget, type HostToolTarget } from "./tools";
@@ -515,21 +516,6 @@ function stripMutationToolsForPolicy(
 // floor.
 const CLAUDE_READ_BASELINE: readonly string[] = ["Read", "Grep", "Glob"];
 const KIRO_READ_BASELINE: readonly string[] = ["read"];
-
-/**
- * `model_tier` -> Claude Code's own frontmatter alias (flow 339). Total over
- * `ModelTier`: every declared tier maps to exactly one alias, and an
- * undeclared tier already defaults to `"standard"` upstream (`AgentDefinition
- * .model_tier` is required — see `types.ts` — so there is no fourth case to
- * handle here). These three words are the whole vocabulary Claude Code's own
- * docs define for this field alongside `inherit`; nothing here names a
- * concrete or versioned model id.
- */
-const CLAUDE_MODEL_ALIAS: Readonly<Record<ModelTier, "opus" | "sonnet" | "haiku">> = {
-  deep: "opus",
-  standard: "sonnet",
-  light: "haiku",
-};
 
 /**
  * Claude Code renderer (`.claude/agents/<name>.md`) — the one host renderer
