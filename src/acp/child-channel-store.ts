@@ -15,6 +15,7 @@ import { appendFile, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { AcceptanceCriterion, ChildEnvelope, ChildMessage, ChildTask } from "../harness/external/child/contract";
 import type { ExternalEvent } from "../harness/external/types";
+import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { writeFileAtomic } from "../lib/fs";
 
 export type ChildState = "starting" | "working" | "approval" | "idle" | "failed" | "stopped";
@@ -53,6 +54,16 @@ export interface StoredChild {
    * registry written before D-26: then every change counts as the child's.
    */
   readonly prepared?: Readonly<Record<string, string>>;
+  /**
+   * Where the turn that started the child began. A child not started from the session's own app asks for its whole
+   * life. Absent in a registry written before it was kept: `unknown`, which asks.
+   */
+  readonly startedFrom?: WorkOrigin;
+  /**
+   * Set while the child holds work that must ask and has not answered it: the turn runs, or it was interrupted, failed or
+   * restarted, or a message still queued changed the criteria. Whatever continues that work asks too.
+   */
+  unfinishedFrom?: WorkOrigin;
 }
 
 /** One line of `events.jsonl`. */

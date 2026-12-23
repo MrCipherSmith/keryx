@@ -65,6 +65,7 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
               <Icon name="telegram" size={12} label="From Telegram" />
               {origin.topic ? <span className="tg-origin-topic">{origin.topic}</span> : null}
               {origin.voice ? <Icon name="mic" size={12} label="Voice note" /> : null}
+              {origin.forwarded ? <span className="tg-origin-topic">Forwarded</span> : null}
             </span>{" "}
             {origin.text}
           </>
@@ -97,7 +98,8 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
         <div className="user-msg-note is-unanswered">
           <span>No reply</span>
           {/* A review request is bound to the round it started: it is started again from the review, not resent. */}
-          {onEdit && !unavailable && !review && (text.trim() || hasContext)
+          {/* Nor is a message that came from Telegram, Team Hub or the assistant: sent from here it would count as typed here. */}
+          {onEdit && !unavailable && !review && !source && !origin && (text.trim() || hasContext)
             ? <Button type="button" size="sm" onClick={() => onEdit(text, context, itemId)}>Retry</Button> : null}
         </div>
       ) : null}

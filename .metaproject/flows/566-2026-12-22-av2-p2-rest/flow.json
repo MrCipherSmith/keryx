@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "566",
+  "slug": "av2-p2-rest",
+  "title": "Assistant v2 P2 rest: cross-process request events, fresh settle, v1 close paths removed (AV-2.3, AV-2.6)",
+  "status": "implemented",
+  "createdAt": "2026-12-22T09:46:32.322Z",
+  "updatedAt": "2026-12-22T10:20:46.771Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:761722a863a9be9a9431831ed9debd1a6b84cfe05b90b0b0ccf2a9ab1bbe4a14",
+  "acConfirmed": {},
+  "pr": {
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1728"
+  },
+  "baseBranch": "feat/assistant-v2-rest",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-22T09:46:32.322Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-22T09:48:04.519Z",
+      "event": "frozen",
+      "detail": "7 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-22T09:48:04.873Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-22T10:12:12.422Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1728 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-22T10:20:46.771Z",
+      "event": "ac-updated",
+      "detail": "AC3: \"The assistant daemon follows the request journal and wakes its loop on a `settled` event, so a Telegram card closes on the record's transition without waiting for the next poll [verify: exec `GIT_TEMPLATE_DIR=$(mktemp -d) bun test src/assistant/process.test.ts src/assistant/callbacks.test.ts`]\" -> \"The assistant daemon follows the request journal and wakes its loop on a `settled` event, so a Telegram card closes on the record's transition without waiting for the next poll [verify: exec `GIT_TEMPLATE_DIR=$(mktemp -d) bun test src/assistant/process.test.ts src/assistant/registry-closure.test.ts`]\" (AC3 named a test file that does not exist (callbacks.test.ts); point it at the tests that cover the daemon wake)"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "GIT_TEMPLATE_DIR=$(mktemp -d) bun test src/assistant/request-registry.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "GIT_TEMPLATE_DIR=$(mktemp -d) bun test src/assistant/request-registry.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "GIT_TEMPLATE_DIR=$(mktemp -d) bun test src/assistant/process.test.ts src/assistant/registry-closure.test.ts"
+    },
+    "AC4": {
+      "kind": "invariant",
+      "check": "! rg -n \"_keryx/telegram/decision|requestRegistryEnabled\" src/acp/server.ts src/acp/protocol.ts"
+    },
+    "AC5": {
+      "kind": "invariant",
+      "check": "! rg -n \"telegram/decision\" apps/desktop/src --glob '!*.test.*' --glob '!**/test/**'"
+    },
+    "AC6": {
+      "kind": "judged"
+    },
+    "AC7": {
+      "kind": "judged"
+    }
+  }
+}

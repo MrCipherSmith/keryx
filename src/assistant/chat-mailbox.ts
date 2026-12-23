@@ -16,8 +16,9 @@ import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { escapeHtml } from "../remote/format-html";
 import { type BotApi, isBotApiError } from "../remote/types";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines, redactSensitiveText } from "../security/service";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
+import { linkedRecord } from "./registry-closure";
 import { processIsAlive } from "./telegram-runtime";
 import { ensureAssistantTopic, ensureSessionTopic, sendToAssistantTopic, sendToTopics, type TopicTarget } from "./telegram-topic";
 import { type DrivenSession, readSessionTopic } from "./session-topics";
@@ -47,6 +48,8 @@ export type IncomingMeta = Omit<IncomingEntry, "id" | "text" | "at">;
 
 /** A message older than this is dropped unsent, in either direction. */
 export const MAILBOX_TTL_MS = 10 * 60_000;
+/** A note about a request is kept this long instead, while that request is open. */
+export const REQUEST_NOTE_TTL_MS = 24 * 60 * 60_000;
 const TEXT_MAX = 16_000;
 /** Above what the parts below hold, so a long reply ends with the note rather than a silent cut. */
 const MIRROR_TEXT_MAX = 60_000;
@@ -101,7 +104,7 @@ function entries(box: string): Array<{ file: string; value: Record<string, unkno
   });
 }
 
-const stale = (at: string, now: number): boolean => !(now - Date.parse(at) <= MAILBOX_TTL_MS);
+const stale = (at: string, now: number, ttlMs: number = MAILBOX_TTL_MS): boolean => !(now - Date.parse(at) <= ttlMs);
 
 // Which Telegram message each reply answers (operator request, 2026-12-17). The chat process knows it when the turn
 // starts and carries it through the turn (assistant-chat-bridge.ts), so the status, the reply, the voice note and its
@@ -127,6 +130,8 @@ export interface MirrorTurnRef {
   fromSessionTopic?: boolean;
   /** The turn's id: its reply waits until the turn's status message is in the topic (turn-status.ts). */
   turnId?: string;
+  /** The registry record of the request a note is about: the note is not posted once that request is closed. */
+  requestId?: string;
 }
 
 /** The fields of an outbox, voice or status entry that name the message it answers. */
@@ -165,7 +170,7 @@ export function queueMirror(
   session?: string,
   turn: MirrorTurnRef = {},
 ): string | undefined {
-  const safe = redactSensitiveText(text).trim();
+  const safe = redactSensitiveLines(text).trim();
   if (safe.length === 0) return undefined;
   const clipped = safe.length > MIRROR_TEXT_MAX ? `${safe.slice(0, MIRROR_TEXT_MAX)}…` : safe;
   const key = kind === "you" ? randomBytes(6).toString("hex") : undefined;
@@ -182,6 +187,7 @@ export function queueMirror(
         ...(kind === "assistant" ? replyFields(turn.reply) : {}),
         ...(kind === "assistant" && turn.fromSessionTopic === true ? { replyIn: "session" } : {}),
         ...(turn.turnId === undefined ? {} : { turnId: turn.turnId }),
+        ...(turn.requestId === undefined ? {} : { requestId: turn.requestId }),
       }) satisfies MirrorEntry & Record<string, unknown>,
     now,
   );
@@ -256,7 +262,8 @@ export async function flushMirror(deps: MirrorDeps): Promise<number> {
     // An entry queued before the session topics (`project`) goes to the machine topic.
     const session = typeof value["session"] === "string" ? value["session"] : undefined;
     const replyIn = value["replyIn"] === "session" && session !== undefined ? "session" : "main";
-    if (stale(entry.at, now())) {
+    const about = typeof value["requestId"] === "string" ? linkedRecord({ registryId: value["requestId"] }, deps.dir) : undefined;
+    if (stale(entry.at, now(), about === undefined ? MAILBOX_TTL_MS : REQUEST_NOTE_TTL_MS) || (about !== undefined && about.state !== "open")) {
       removeMirrorItem(file);
       continue;
     }
@@ -398,7 +405,7 @@ export interface VoiceTurn {
 
 /** Queue a spoken recap for the topic. Redacted here, so a secret never reaches the disk or the speech engine. */
 export function queueVoice(dir: string | undefined, recap: string, session: string | undefined, now: number = Date.now(), turn: VoiceTurn = {}): void {
-  const safe = redactSensitiveText(recap).trim();
+  const safe = redactSensitiveLines(recap).trim();
   if (safe.length === 0) return;
   const spoken = normalizedForCompare(safe);
   // A recap taken from the reply's own first sentences says nothing new: quoting it would print the reply twice.

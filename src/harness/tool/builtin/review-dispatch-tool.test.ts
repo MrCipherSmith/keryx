@@ -1,12 +1,15 @@
 // Flow 567 (T5): `review_dispatch` spawns every reviewer of the wave through the session's own `spawn_subagent`.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { reviewCommand } from "../../../commands/review";
 import type { ReviewerModelBlock } from "../../../review/dispatch-wave";
-import type { InteractiveTool } from "./interactive-tools";
+import { type AgentIO, runAgentTurn } from "../../../commands/agent";
+import type { NormalizedEvent, NormalizedRequest, ProviderPort, StreamOptions } from "../../provider/types";
+import type { InteractiveTool, InteractiveToolContext } from "./interactive-tools";
+import { createSpawnSubagentTool } from "./spawn-subagent-tool";
 import { REVIEW_DISPATCH_TOOL, rebindReviewDispatch, reviewDispatchTool, reviewerSpawnInput } from "./review-dispatch-tool";
 
 const ORIGINAL_CWD = process.cwd();
@@ -114,9 +117,89 @@ test("rebindReviewDispatch points review_dispatch at the host's wrapped spawn_su
   expect((await tools[1]!.invoke({ package: ".metaproject/reviews/r1", reviewers: ["review-logic"] })).isError).toBe(false);
   expect(viaWrapper.map((call) => call.label)).toEqual(["review-logic"]);
 
-  // No spawn_subagent in the list, or a tool this module did not build: unchanged.
+  // No spawn_subagent in the list, or no review_dispatch: unchanged.
   expect(rebindReviewDispatch([dispatch])[0]).toBe(dispatch);
   expect(rebindReviewDispatch([wrapped])).toEqual([wrapped]);
+});
+
+test("rebinding keeps what the host wrapped review_dispatch in, and still reaches the wrapped spawn_subagent", async () => {
+  const direct: Array<Record<string, unknown>> = [];
+  const viaHost: Array<Record<string, unknown>> = [];
+  const dispatch = reviewDispatchTool({ cwd: root, spawnTool: fakeSpawn(direct), resolveModel: async () => ({ model: MODEL }), wait: async () => {} });
+  // The assistant chat's wrappers copy the tool: a spend limit that may refuse, and a mark on what comes back.
+  let refused = false;
+  const copied: InteractiveTool = {
+    ...dispatch,
+    async invoke(input, ctx) {
+      if (refused) return { output: "refused: the daily limit is reached", isError: true };
+      return { ...(await dispatch.invoke(input, ctx)), untrusted: true };
+    },
+  };
+  const tool = rebindReviewDispatch([fakeSpawn(viaHost), copied])[1]!;
+  expect(await tool.invoke({ package: ".metaproject/reviews/r1", reviewers: ["review-logic"] })).toMatchObject({ isError: false, untrusted: true });
+  expect(viaHost.map((call) => call.label)).toEqual(["review-logic"]);
+  expect(direct).toEqual([]);
+  refused = true;
+  expect((await tool.invoke({ package: ".metaproject/reviews/r1" })).output).toContain("daily limit");
+  expect(viaHost).toHaveLength(1);
+});
+
+/** Calls `tool` first and answers with text after its result; `requests` holds what it was sent. */
+function callsOnce(tool: string, input: unknown): { provider: ProviderPort; requests: NormalizedRequest[] } {
+  const requests: NormalizedRequest[] = [];
+  const provider: ProviderPort = {
+    describe: () => ({ capabilities: { streaming: true, toolCalls: true, parallelToolCalls: false, structuredOutput: false, reasoningMetadata: false, promptCaching: false, vision: false, tokenCounting: false, modelListing: false }, descriptor: { providerId: "ollama" } }),
+    async *stream(request, opts: StreamOptions): AsyncGenerator<NormalizedEvent> {
+      requests.push(request);
+      const base = { attemptId: opts.attemptId };
+      if (requests.length === 1) {
+        yield { ...base, sequence: 0, kind: "tool_call_start", toolCallId: "t1", toolName: tool } as NormalizedEvent;
+        yield { ...base, sequence: 1, kind: "tool_call_end", toolCallId: "t1", input: JSON.stringify(input) } as NormalizedEvent;
+        yield { ...base, sequence: 2, kind: "model_end" };
+        return;
+      }
+      yield { ...base, sequence: 0, kind: "text_delta", text: "done" };
+      yield { ...base, sequence: 1, kind: "model_end" };
+    },
+  };
+  return { provider, requests };
+}
+
+describe("a child asks its owner about what the parent's turn asks about", () => {
+  for (const [name, input] of [
+    ["spawn_subagent", { task: "look around", mode: "read_only", label: "scout" }],
+    ["review_dispatch", { package: ".metaproject/reviews/r1", reviewers: ["review-logic"] }],
+  ] as const) {
+    for (const guarded of [true, false]) {
+      test(`${name}, ${guarded ? "in a turn that asks: reading .env is refused" : "in a turn that does not: it is read"}`, async () => {
+        await writeFile(path.join(root, ".env"), "KEY=planted-value\n", "utf8");
+        const child = callsOnce("read_file", { path: ".env" });
+        const spawnTool = createSpawnSubagentTool({
+          cwd: root,
+          getParentModel: () => ({ providerId: "ollama", modelId: "fake" }),
+          makeProvider: () => child.provider,
+          getDetectedProviders: () => [{ name: "ollama" }],
+        });
+        const dispatch = reviewDispatchTool({ cwd: root, spawnTool, resolveModel: async () => ({ model: { tier: "light", tier_reasons: ["simple"], tier_resolution: "session-fallback", model_discovery: {}, inherit: true } }), wait: async () => {} });
+        const contexts: Array<InteractiveToolContext | undefined> = [];
+        const heard = (tool: InteractiveTool): InteractiveTool => ({ ...tool, invoke: (args, ctx) => { contexts.push(ctx); return tool.invoke(args, ctx); } });
+        const asked: string[] = [];
+        const io: AgentIO = {
+          write: () => {},
+          requestApproval: async () => true,
+          permissionMode: () => "auto",
+          ...(guarded ? { ownerRisk: (tool: string, args: Readonly<Record<string, unknown>>) => { asked.push(tool); return JSON.stringify(args).includes(".env") ? "reads secrets" : undefined; } } : {}),
+        };
+        await runAgentTurn(io, { provider: callsOnce(name, input).provider, providerId: "ollama", modelId: "fake", tools: [heard(spawnTool), heard(dispatch)], systemInstruction: "sys", idSeq: () => crypto.randomUUID() }, [], "go");
+
+        expect(child.requests.length).toBeGreaterThan(1);
+        expect(JSON.stringify(child.requests[1]?.messages).includes("planted-value")).toBe(!guarded);
+        if (guarded) expect(asked).toContain("read_file");
+        // A reviewer gets that question alone: not the turn's approver, nor Auto mode's own pool of children.
+        if (name === "review_dispatch") expect(Object.keys(contexts[0]?.parentGate ?? {})).toEqual(guarded ? ["ownerRisk"] : []);
+      });
+    }
+  }
 });
 
 test("a package outside the project, or one with no manifest, is refused without spawning", async () => {

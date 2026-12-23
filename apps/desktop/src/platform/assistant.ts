@@ -20,6 +20,8 @@ export interface PendingView {
   verbs?: ("allow" | "deny" | "answer")[];
   options?: { id: string; label: string; description: string; recommended: boolean }[];
   allowFreeform?: boolean;
+  /** The call follows content from outside: the card and the dialog warn. */
+  untrustedOrigin?: boolean;
 }
 export interface AssistantSessionView {
   sessionId: string;
@@ -101,8 +103,15 @@ export interface AssistantStartInfo extends StartInfo {
   sendToProjectAnswerMs?: number;
 }
 
-/** Start the assistant chat's keryx, or attach this view to the running one. */
-export const assistantChatStart = () => invoke<AssistantStartInfo>("assistant_acp_start");
+/**
+ * Start the assistant chat's keryx, or attach this view to the running one. `background`: nobody opened the chat here, so
+ * the host only attaches to the assistant service, takes the chat from no other view, and refuses otherwise.
+ */
+export const assistantChatStart = (background = false) => invoke<AssistantStartInfo>("assistant_acp_start", { background });
+/** Whether a background start would be taken now: the assistant service listens and no other view has the chat. */
+export const assistantBackgroundAvailable = () => invoke<boolean>("assistant_background_available");
+/** This view no longer shows the chat: another one may attach on its own. */
+export const assistantChatRelease = () => invoke<void>("assistant_acp_release");
 /** Stop it (Stop, or the first half of a restart: stop, then `assistantChatStart` starts exactly one new process). */
 export const assistantChatStop = () => invoke<void>("assistant_acp_stop");
 
@@ -135,7 +144,9 @@ export async function listenAssistantChat(l: AssistantChatListeners): Promise<Un
  * resumes it. `reason` starts with a stable word: `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`,
  * `cancelled`, `closed` or `timeout`.
  */
-export type SendToProjectAnswer = { opened: true; sessionId?: string; queued?: true; paused?: true; model?: ModelOutcome } | { opened: false; reason: string };
+export type SendToProjectAnswer =
+  | { opened: true; sessionId?: string; queued?: true; paused?: true; model?: ModelOutcome; ask?: AskReport; stop?: StopReport; sent?: false; sendReason?: string }
+  | { opened: false; reason: string };
 
 /**
  * The model a new session the assistant opened was asked to run on (`value`, `provider/model`), and whether it does:
@@ -163,6 +174,7 @@ export const assistantSendToProject = (
   mode?: string,
   model?: string,
   switchModel?: ModelSwitch,
+  control?: SessionControl,
 ) =>
   invoke<boolean>("assistant_send_to_project", {
     project,
@@ -172,7 +184,24 @@ export const assistantSendToProject = (
     ...(mode !== undefined ? { mode } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(switchModel !== undefined ? { setModel: true, targetSession: switchModel.projectSessionId } : {}),
+    ...(control?.ask !== undefined ? { ask: true, question: control.ask } : {}),
+    ...(control?.stop === true ? { stop: true } : {}),
+    ...(control?.workOrigin !== undefined ? { workOrigin: control.workOrigin } : {}),
+    ...(control?.projectSessionId !== undefined ? { targetSession: control.projectSessionId } : {}),
   });
+
+/**
+ * A send that controls a session instead: `ask` (a question for its Side path) or `stop` (its running turn; the send's
+ * text, when there is one, goes next). The host answers these only from a view that already shows the project.
+ * `projectSessionId` alone: a plain text for that session only.
+ */
+export interface SessionControl {
+  ask?: string;
+  stop?: true;
+  projectSessionId?: string;
+  /** Where the work of the send's text began (`SendToProjectParams.workOrigin`). */
+  workOrigin?: string;
+}
 
 /** A send that carries no text: it switches held project session `projectSessionId` to the send's model (`project_session_set_model`). */
 export interface ModelSwitch {
@@ -206,14 +235,62 @@ export interface AssistantDelivery {
    * (`project_session_set_model`). Its report names the session and the model outcome; no reply is watched.
    */
   setModel?: true;
+  /** The session a switch or stop is for; on a plain text, the only session that may take it. */
   targetSession?: string;
+  /**
+   * No text: ask the shown session `question` on its Side path (`project_session_ask`). The report carries the answer
+   * and the session's status; nothing is sent, queued or watched.
+   */
+  ask?: true;
+  question?: string;
+  /**
+   * Stop the running turn of `targetSession` (the shown session when absent) as Stop does, or, with `text`, as Send now
+   * does: the text goes first (`project_session_stop`). Only a stop with a text that was taken is watched for a reply.
+   */
+  stop?: true;
+  /** Where the work of `text` began: sent to the project's keryx with the prompt. */
+  workOrigin?: string;
+}
+
+/** The session's state as the assistant hears it with an ask or a stop. */
+export interface SessionStatusReport {
+  busy: boolean;
+  /** How long the running turn has run, ms; only while busy and known. */
+  turnRunningMs?: number;
+  /** The title of the last tool the running turn called. */
+  lastTool?: string;
+  queueLength: number;
+  queuePaused: boolean;
+  waitingOnCard: boolean;
+}
+
+/** An ask's outcome: the Side answer, or why there is none; with the session's status either way. */
+export type AskReport = { answer: string; status: SessionStatusReport } | { error: string; status: SessionStatusReport };
+
+/** A stop's outcome: whether a turn was running and was stopped, and the queue as it is left. */
+export interface StopReport {
+  stopped: boolean;
+  queueLength: number;
+  queuePaused: boolean;
 }
 
 /**
  * The session took the text (`queued`: into its queue, behind the running turn; `paused`: that queue is paused, so it
  * waits until the operator resumes it), or why nothing was sent.
  */
-export type AssistantDeliveryReport = { sessionId: string; queued?: true; paused?: true; model?: ModelOutcome } | { error: string };
+export type AssistantDeliveryReport =
+  | {
+      sessionId: string;
+      queued?: true;
+      paused?: true;
+      model?: ModelOutcome;
+      ask?: AskReport;
+      stop?: StopReport;
+      /** A stop's text was not sent (`sendReason` says why); the stop itself still happened as `stop` says. */
+      sent?: false;
+      sendReason?: string;
+    }
+  | { error: string };
 
 /**
  * The oldest delivery waiting for this view, if any, taken by page `mount`. It stays until `assistantDeliveryResult`
@@ -234,6 +311,9 @@ export const assistantDeliveryResult = (id: number, report: AssistantDeliveryRep
         ...(report.queued ? { queued: true } : {}),
         ...(report.paused ? { paused: true } : {}),
         ...(report.model ? { model: report.model } : {}),
+        ...(report.ask ? { ask: report.ask } : {}),
+        ...(report.stop ? { stop: report.stop } : {}),
+        ...(report.sent === false ? { sent: false, sendReason: report.sendReason ?? "the session did not take the text" } : {}),
       }
     : { id, error: report.error });
 /**
@@ -272,6 +352,10 @@ export type AssistantSettingsAction =
   /** `expectedTopic` "" is "not set" (the default topic name). */
   | { type: "telegramSetTopic"; name: string; expectedTopic: string }
   | { type: "rightsShow" }
+  /** `autostart status|on|off`: whether the system (launchd, systemd) starts the assistant at login. */
+  | { type: "loginStatus" }
+  | { type: "loginOn" }
+  | { type: "loginOff" }
   /** `rights set`, with `--expected-revision` when `expectedRevision` is given. */
   | { type: "rightsSet"; rights: string; expectedRevision?: number }
   /** `answer <requestId> <decision>`; `text` (an option id or free text) goes on stdin and only with `answer`. */
@@ -347,6 +431,31 @@ export const assistantAnswer = (requestId: string, decision: "allow" | "deny" | 
 
 export const assistantStart = () => assistantSettings({ type: "start" });
 export const assistantStop = () => assistantSettings({ type: "stop" });
+
+/** `keryx assistant autostart status --json`: the login unit (a LaunchAgent, or a systemd user unit). */
+export interface AssistantLoginView {
+  backend: "launchd" | "systemd";
+  file: string;
+  /** The unit file exists and is keryx's. */
+  installed: boolean;
+  /** The system has it now: it runs it, or will at the next login. */
+  loaded: boolean;
+  /** The keryx it runs still exists. */
+  programFound: boolean;
+}
+
+/** Reads the login unit; rejects with the CLI's own words where the machine has neither launchd nor systemd. */
+export async function assistantLoginStatus(): Promise<AssistantLoginView> {
+  const { stdout } = await assistantSettings({ type: "loginStatus" });
+  try {
+    return JSON.parse(stdout) as AssistantLoginView;
+  } catch {
+    throw new AssistantCliError("keryx assistant autostart returned an invalid response.", null, stdout);
+  }
+}
+
+/** Installs (`on`) or removes the login unit through the bundled keryx. The caller reads the state back with `assistantLoginStatus`. */
+export const assistantSetLogin = (on: boolean) => assistantSettings({ type: on ? "loginOn" : "loginOff" });
 /** With `expected` (the value this tab read for `key`), a value changed since is refused as stale and nothing is written. */
 export const assistantConfigSet = (key: string, value: string, expected?: string) =>
   assistantSettings(expected === undefined ? { type: "configSet", key, value } : { type: "configSet", key, value, expected });
@@ -407,9 +516,9 @@ export type AssistantConfigView =
         /** Whether app sessions relay requests to Telegram. Absent from a keryx older than the setting. */
         relayDesktopSessions?: boolean;
         /** Parts of the assistant turned on and off, read by keryx at start. Absent from a keryx older than them. */
-        switches?: { addressBook: boolean; service: boolean; capabilities: boolean };
+        switches?: { addressBook: boolean; service: boolean; capabilities: boolean; /** The last two: absent with a keryx before 0.8. */ doneCard?: boolean; approvalCard?: boolean };
         /** The switches an environment variable decides, whatever `switches` says. */
-        switchesFromEnv?: Partial<Record<"addressBook" | "service" | "capabilities", boolean>>;
+        switchesFromEnv?: Partial<Record<"addressBook" | "service" | "capabilities" | "doneCard" | "approvalCard", boolean>>;
         tiers: { triage: string; judgement: string };
         breaker: { consecutive: number; flood: number };
         telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };

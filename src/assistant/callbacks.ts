@@ -5,7 +5,8 @@
 //
 //   1 the callback data is one of the assistant's (`ast:<allow|deny|other>:<requestId>`, or `ast:opt:<index>:<requestId>`
 //     for one option of a question, which answers that option only while the row's option at that index still has the
-//     id the posted button offered);
+//     id the posted button offered). `ast:<continue|dismiss>:<cardId>` belongs to a done card: after check 2 it goes to
+//     done-card.ts, which settles the card's registry request, and none of the row rules below apply;
 //   2 `isAllowedPress` passes: the sender is on the allowlist AND the chat is the configured one. The
 //     allowlist and the chat are read from config.json on EVERY press and reply (`readLiveTelegram`),
 //     so `keryx assistant telegram set-chat` takes effect at once in a running assistant; a config that
@@ -24,9 +25,9 @@
 //
 // `allow` and `deny` resolve the row with the operator's answer, journal it, edit the posted message
 // into its final state without buttons, and answer the callback. `other` asks for a reply in the topic
-// (a force-reply prompt); the next text from the same allowed user in that topic becomes the answer
-// text. That wait lives in memory only: a restart forgets it, the row stays `pending`, and the
-// operator presses `other` again.
+// (a force-reply prompt); the next text the same allowed user writes in that topic becomes the answer
+// text (a forwarded message does not: it goes to the chat, and the prompt keeps waiting). That wait lives
+// in memory only: a restart forgets it, the row stays `pending`, and the operator presses `other` again.
 //
 // A row the asking session closed itself (answered on its desktop or chat card, or cancelled) is not waited
 // on for a press: `sweep` edits its message into the final state on the next poll, so the buttons go away,
@@ -56,17 +57,18 @@ import { processIsAlive } from "./telegram-runtime";
 import { loadAssistantConfig } from "./config";
 import {
   askAllowTarget,
-  askArgsOf,
   closedElsewhere,
   editCardMessages,
   finalText,
   isAskRow,
   listEscalatedIds,
   matchAskText,
+  telegramAskArgsOf,
   offeredVerbs,
   parseCallbackData,
   pressedOption,
   readEscalation,
+  requestDigest,
   requestSummary,
   sessionClosure,
   writeEscalation,
@@ -76,12 +78,18 @@ import {
   type EscalationRecord,
   type TelegramEventSink,
 } from "./escalation";
+import { answerDoneCard } from "./done-card";
+import { answerErrandCard } from "./errand-publisher";
+import { errandsEnabled } from "./errands";
+import { type ErrandDeps, errandOfCard } from "./errands";
+import { answerLimitCard, isLimitChoice } from "./limit-card";
 import { projectName } from "./naming";
 import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./journal";
 import { acquireTelegramLock } from "./telegram-lock";
 import { openHandledUpdates } from "./handled-updates";
 import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
 import { chatListening, type IncomingMeta, queueIncoming } from "./chat-mailbox";
+import { FORWARDED_TAG, isForwarded } from "./forwarded-message";
 import { projectOfThread } from "./project-topics";
 import { sessionOfThread } from "./session-topics";
 import { hubOwnsTopic } from "../remote/hub-topics";
@@ -89,7 +97,7 @@ import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
 import { lateAnswerNotice, linkedClosure, linkedRecord, REGISTRY_SETTLE_GRACE_MS, registryClosure } from "./registry-closure";
-import type { RequestRecord } from "./request-registry";
+import { fileRequestStore, type RequestRecord, RequestRegistry } from "./request-registry";
 import { rowDeadlineMs, type AssistantAnswer, type AssistantRequest } from "./types";
 
 export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
@@ -144,6 +152,14 @@ export interface CallbackDeps {
    * instead of being refused as "not open in Keryx Desktop". Absent: only an open app chat takes messages.
    */
   chatService?: boolean;
+  /**
+   * The request registry, following the shared journal (src/assistant/request-registry.ts `follow`): a row's linked
+   * record is read from it, refreshed from the journal first, on each press and each closing pass. Absent: the journal
+   * is loaded whole for each read, as before.
+   */
+  requests?: RequestRegistry;
+  /** Seams of the errands an idle card's press ends (errands.ts): the clock, the ledger's folder, the environment. */
+  errands?: ErrandDeps;
 }
 
 export interface SweepReport {
@@ -171,6 +187,15 @@ export const WRONG_PLACE_HINT = "The assistant does not read this topic. Write t
 /** The hint is given at most once per thread in this time. */
 const HINT_EVERY_MS = 10 * 60_000;
 const COMMANDS_REFUSED = "Commands are not run from Telegram. Write the request in words.";
+/** What Ask puts into the assistant chat. A name that is not a plain one-line name is left out. */
+function askMessage(request: AssistantRequest): string {
+  const plain = (name: string, allowed: RegExp): string => (allowed.test(name) ? name : "(name not shown)");
+  return [
+    `[Telegram, Ask button on an approval card: request ${request.id}, tool ${plain(request.tool, /^[\w.:-]{1,80}$/)}, project ${plain(request.project, /^[\p{L}\p{N} ._~@+()/\\:-]{1,300}$/u)}, session ${plain(request.sessionId, /^[\w.:-]{1,200}$/)}]`,
+    "What does this request do, and why does the session need it? Ask that session with project_session_ask (project_requests_list also shows the request when you sent that session work) and tell me in a few sentences; say so if another session answered. Do not answer the request: I decide on the card.",
+  ].join(" ");
+}
+
 const NOT_OPEN = "The assistant chat is not open in Keryx Desktop. Open Assistant there and send this again. Nothing was queued.";
 /** The echoed transcript has to fit a message with its icon. */
 const TRANSCRIPT_SHOWN_MAX = 3_500;
@@ -196,6 +221,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   const otherWaitMs = deps.otherWaitMs ?? DEFAULT_OTHER_WAIT_MS;
   const event: TelegramEventSink = deps.onEvent ?? (() => undefined);
   const dirOption = deps.dir === undefined ? {} : { dir: deps.dir };
+  const requestsOption = deps.requests === undefined ? {} : { registry: deps.requests };
   /** One outstanding `other` prompt per allowed user and topic, so a prompt in one project leaves another's waiting. */
   const awaiting = new Map<string, AwaitingOther>();
   const awaitingKey = (userId: number, threadId: number | undefined): string => `${userId}:${threadId ?? ""}`;
@@ -386,7 +412,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       // A row linked to a registry record closes in the record's words (registry-closure.ts); a record not written yet
       // is waited for on the next pass, within a short grace.
       const row = readRequest(id, deps.dir);
-      const linked = row.ok ? linkedClosure(row.request, status.resolution, legacy, { ...dirOption, now: now() }) : undefined;
+      const linked = row.ok ? linkedClosure(row.request, status.resolution, legacy, { ...dirOption, ...requestsOption, now: now() }) : undefined;
       if (linked?.kind === "wait") continue;
       const closure = linked?.closure ?? legacy;
       const outcome = await editClosed(record, closure.label, closure.closing);
@@ -434,7 +460,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       event("journal-failed", request.id);
     }
     // A linked record already settled elsewhere names how it really ended (registry-closure.ts).
-    const settled = linkedRecord(request, deps.dir);
+    const settled = linkedRecord(request, deps.dir, undefined, deps.requests);
     const closure = settled === undefined ? undefined : registryClosure(settled);
     await editClosed(record, closure?.label ?? "Expired", closure?.closing ?? "no answer before the session's deadline; it carries on without the assistant");
     return true;
@@ -453,7 +479,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
    * close of the row follows; the sweep then finds the card already in that state.
    */
   const refusedAsSettled = async (request: AssistantRequest, record: EscalationRecord): Promise<RequestRecord | undefined> => {
-    const settled = linkedRecord(request, deps.dir);
+    const settled = linkedRecord(request, deps.dir, undefined, deps.requests);
     const closure = settled === undefined ? undefined : registryClosure(settled);
     if (settled === undefined || closure === undefined) return undefined;
     event("press-refused-settled", request.id);
@@ -486,7 +512,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     decision: AssistantAnswer["decision"],
   ): Promise<{ kind: "superseded"; record: RequestRecord } | { kind: "open" } | { kind: "fine" }> => {
     if (request.registryId === undefined) return { kind: "fine" };
-    const settled = linkedRecord(request, deps.dir);
+    const settled = linkedRecord(request, deps.dir, undefined, deps.requests);
     if (settled === undefined) return { kind: "fine" };
     if (settled.state === "open") return { kind: "open" };
     if (recordTookPress(settled, decision)) return { kind: "fine" };
@@ -540,7 +566,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       answer.decision === "other"
         ? `answered by you: ${clip(option === undefined ? answer.text : `${option.id}: ${option.label}`, 300)}`
         : answer.decision === "allow"
-          ? target?.ok === true ? `allowed by you: ${target.option.id}: ${target.option.label}` : "allowed by you"
+          ? target?.ok === true ? `allowed by you: ${target.option.id}: ${target.option.label}` : answer.choice === undefined ? "allowed by you" : `allowed by you: ${request.cardChoice?.label ?? answer.choice}`
           : isAskRow(request) ? "dismissed by you" : "denied by you";
     // The press won the row, but the row is one projection of the session's record: a record the session settled some
     // other way in the meantime (it heard a Desktop answer first) is what the tool got, and the card says that instead.
@@ -558,6 +584,39 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   const pressNotice = (outcome: Awaited<ReturnType<typeof commitAnswer>>, done: string): string =>
     typeof outcome === "object" ? lateAnswerNotice(outcome.superseded) : outcome === "recorded" ? done : outcome === "already" ? "Already answered." : "Could not record the answer.";
 
+  /** A chat takes a message: the service's (queued while its process restarts), else an app chat that is open now. */
+  const chatTakesMessages = (): boolean => deps.chatService === true || chatListening(deps.dir);
+
+  /**
+   * Ask: one fixed message to the assistant chat about a request that stays open (p5-plan Q4). It names the project,
+   * session and request in keryx's own words and carries nothing of the request itself (a command, a path or a diff is
+   * the project's text, and the chat would read it as the owner's). The chat looks the request up, where it is marked.
+   */
+  const askTheChat = (request: AssistantRequest, record: EscalationRecord, query: BotCallbackQuery, telegram: AssistantTelegramConfig): string => {
+    if (record.askedAt !== undefined) return "Already asked in the assistant chat.";
+    const pressed = query.message;
+    if (pressed === undefined || !chatTakesMessages()) return "The assistant chat is not open in Keryx Desktop, so nothing was asked. Open Assistant there and press Ask again.";
+    const threadId = pressed.message_thread_id;
+    const driven = threadId === undefined ? undefined : sessionOfThread(deps.dir, telegram.chatId, threadId);
+    try {
+      queueIncoming(deps.dir, askMessage(request), now(), {
+        chatId: pressed.chat.id,
+        messageId: pressed.message_id,
+        ...(threadId === undefined ? {} : { threadId }),
+        ...(driven === undefined || driven.closed === true ? {} : { session: driven.sessionId }),
+      });
+    } catch {
+      event("ask-failed", request.id);
+      return "Could not ask the assistant chat. Read the request in Keryx Desktop.";
+    }
+    try {
+      writeWithCopyEdit({ ...record, askedAt: new Date(now()).toISOString() });
+    } catch {
+      event("record-failed", request.id);
+    }
+    return "Asked in the assistant chat. The request stays open.";
+  };
+
   const handleCallback = async (query: BotCallbackQuery): Promise<void> => {
     const parsed = parseCallbackData(query.data);
     if (parsed === undefined) return;
@@ -566,6 +625,23 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     if (telegram === undefined || !isAllowedPress(telegram, query.from.id, chatId)) {
       event("press-refused", parsed.requestId);
       await notice(query.id, "Not allowed.");
+      return;
+    }
+    // Finish and Cancel are on an errand's idle card and on the card of its limit: the id says which.
+    if (errandOfCard(parsed.requestId) !== undefined && (parsed.verb === "continue" || parsed.verb === "finish" || parsed.verb === "cancel")) {
+      const registry = deps.requests ?? RequestRegistry.load(fileRequestStore(deps.dir)).registry;
+      const errands = { dir: deps.dir, now: () => new Date(now()), ...deps.errands };
+      await notice(query.id, (await answerErrandCard({ errands, registry, cardId: parsed.requestId, choice: parsed.verb, chatTakesMessages })).message);
+      return;
+    }
+    if (parsed.verb === "continue" || parsed.verb === "dismiss") {
+      const registry = deps.requests ?? RequestRegistry.load(fileRequestStore(deps.dir)).registry;
+      await notice(query.id, answerDoneCard({ ...dirOption, registry, id: parsed.requestId, choice: parsed.verb, where: "telegram", chatTakesMessages, now }).message);
+      return;
+    }
+    if (isLimitChoice(parsed.verb)) {
+      const registry = deps.requests ?? RequestRegistry.load(fileRequestStore(deps.dir)).registry;
+      await notice(query.id, answerLimitCard({ registry, id: parsed.requestId, choice: parsed.verb, where: "telegram", chatTakesMessages, errandsOn: errandsEnabled(deps.errands?.env ?? process.env) }).message);
       return;
     }
     const status = requestStatus(parsed.requestId, deps.dir);
@@ -577,7 +653,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     if (status.status !== "pending") {
       const legacy = sessionClosure(status.status, status.resolution);
       const row = readRequest(parsed.requestId, deps.dir);
-      const linked = row.ok ? linkedClosure(row.request, status.resolution, legacy, { ...dirOption, now: now() }) : undefined;
+      const linked = row.ok ? linkedClosure(row.request, status.resolution, legacy, { ...dirOption, ...requestsOption, now: now() }) : undefined;
       const closure = linked?.kind === "settled" ? linked.closure : legacy;
       // A record settled elsewhere refuses the press naming the state and the place (AV-2.4).
       await notice(query.id, linked?.kind === "settled" ? lateAnswerNotice(linked.record) : closure.notice);
@@ -654,8 +730,23 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       return;
     }
 
-    const outcome = await commitAnswer(read.request, record, { decision: parsed.verb }, { fromId: query.from.id, chatId: chatId as number });
-    const done = parsed.verb === "allow" ? "Allowed." : isAskRow(read.request) ? "Dismissed." : "Denied.";
+    if (parsed.verb === "ask") {
+      await notice(query.id, askTheChat(read.request, record, query, telegram));
+      return;
+    }
+
+    // What a yes settles is what the card showed: a row that reads otherwise now is not the one that was approved.
+    if (parsed.verb !== "deny" && record.digest !== undefined && record.digest !== requestDigest(read.request)) {
+      event("request-changed", parsed.requestId);
+      await notice(query.id, "The request changed after this card was posted. Answer it in Keryx Desktop.");
+      return;
+    }
+    // The card's second yes: an allow that also names what else the card said the button does.
+    const choice = parsed.verb === "alt" ? read.request.cardChoice : undefined;
+    const answer: AssistantAnswer = choice === undefined ? { decision: parsed.verb === "allow" ? "allow" : "deny" } : { decision: "allow", choice: choice.id };
+    const outcome = await commitAnswer(read.request, record, answer, { fromId: query.from.id, chatId: chatId as number });
+    const [yes, no] = record.words === "approve" ? ["Approved.", "Rejected."] : ["Allowed.", "Denied."];
+    const done = answer.decision === "allow" ? yes : isAskRow(read.request) ? "Dismissed." : no;
     await notice(query.id, pressNotice(outcome, done));
   };
 
@@ -736,8 +827,6 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       ...(project === undefined ? {} : { project: project.root }),
       ...(session === undefined ? {} : { session: session.id }),
     });
-    /** A chat takes the message: the service's (queued while its process restarts), else an app chat that is open now. */
-    const chatTakesMessages = (): boolean => deps.chatService === true || chatListening(deps.dir);
     /** Check the task, prefix it with its project, and hand it to the chat. 👀 goes on before the queue, so it never lands after 👍. */
     const submit = async (task: string): Promise<void> => {
       const refusal = task.startsWith("/") ? COMMANDS_REFUSED : !chatTakesMessages() ? NOT_OPEN : undefined;
@@ -754,7 +843,9 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
             : `[Telegram, project topic "${quoted(project.name)}" \u2014 ${project.root}] `;
       // The model only sees text: without this it tells a speaker it cannot answer by voice, while the bridge does.
       const voiceTag = voice === undefined ? "" : `${VOICE_TASK_TAG} `;
-      const prefixed = `${projectTag}${voiceTag}${task}`;
+      // Last, right before the text: everything after it is somebody else's (forwarded-message.ts).
+      const forwardedTag = isForwarded(message) ? `${FORWARDED_TAG} ` : "";
+      const prefixed = `${projectTag}${voiceTag}${forwardedTag}${task}`;
       if (voice === undefined) await react(message, "\u{1F440}");
       queueIncoming(deps.dir, prefixed, now(), metaOf());
     };
@@ -853,7 +944,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     const key = awaitingKey(fromId, message.message_thread_id);
     const waiting = awaiting.get(key);
     const toChat = (): Promise<void> => handleChatMessage(message, fromId, text === undefined || text.length === 0 ? undefined : text);
-    if (waiting === undefined) {
+    // A forwarded message is somebody else's text: never the operator's answer. The prompt keeps waiting for theirs.
+    if (waiting === undefined || isForwarded(message)) {
       await toChat();
       return;
     }
@@ -904,7 +996,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     if (isAskRow(read.request)) {
       // The session can use only an option or, when the question takes one, an own answer. Anything else
       // is refused here, so nothing is recorded as answered that the session would ignore.
-      const args = askArgsOf(read.request);
+      const args = telegramAskArgsOf(read.request);
       if (args === undefined || matchAskText(args, answerText).kind === "refused") {
         event("other-refused", waiting.requestId);
         try {

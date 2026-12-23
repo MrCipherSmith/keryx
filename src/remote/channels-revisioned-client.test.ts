@@ -38,8 +38,10 @@ test("legacy mutation refuses a migrated record before writing legacy credential
   try {
     const credential = "123456:abcdefghijklmnopqrstuv";
     expect((await commitChannelRecord(null, { token: credential, bot: null, config: testConfig() }, rig.dir)).ok).toBe(true);
-    const result = await new ChannelsClient({ dir: rig.dir }).startPairing(credential);
-    expect(result).toMatchObject({ ok: false, code: "upgrade-required" });
+    const pair = () => new ChannelsClient({ dir: rig.dir }).startPairing(credential);
+    expect(await pair()).toMatchObject({ ok: false, code: "serve-down" });
+    await rig.startServe({ service: { revisionedChannelControl: true, pollTimeoutSec: 0 } });
+    expect(await pair()).toMatchObject({ ok: false, code: "upgrade-required" });
     expect(existsSync(botTokenPath(rig.dir))).toBe(false);
   } finally { await rig.cleanup(); }
 });

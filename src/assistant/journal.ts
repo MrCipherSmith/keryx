@@ -137,7 +137,11 @@ export function journalOperatorAnswer(base: DecisionBase & { answer: AssistantAn
   if (press.via === "telegram" ? !Number.isSafeInteger(press.fromId) || !Number.isSafeInteger(press.chatId) : press.via !== "desktop" && press.via !== "assistant-chat-confirmed") {
     throw new Error("an operator answer needs a verified press");
   }
-  const answer: AssistantAnswer = base.answer.decision === "other" ? { decision: "other", text: clean(base.answer.text, ANSWER_TEXT_MAX) } : { decision: base.answer.decision };
+  const choice = base.answer.decision === "allow" ? base.answer.choice : undefined;
+  const answer: AssistantAnswer =
+    base.answer.decision === "other"
+      ? { decision: "other", text: clean(base.answer.text, ANSWER_TEXT_MAX) }
+      : { decision: base.answer.decision, ...(choice === undefined ? {} : { choice }) };
   const entry: JournalDecision = { ...decisionOf(base, "answered", answer, "operator"), via: press.via };
   append(entry, dir);
   return entry;

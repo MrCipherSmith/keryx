@@ -1,3 +1,4 @@
+import { sanitizeForDisplay } from "../lib/project-registry";
 import { ForwardingBotApi } from "./forwarding-bot-api";
 import type { DesktopOwner, RegisterBody } from "./protocol";
 // The serve-side remote-control hub (flow 376, block 1).
@@ -21,6 +22,7 @@ import { redactSensitiveText } from "../security/service";
 import { SESSION_LEASE_HEARTBEAT_MS, SESSION_LEASE_STALE_MS } from "../session/lease";
 import { loadRemoteConfig, type RemoteConfig } from "./config";
 import { isNotModified } from "./format-html";
+import { FORWARDED_TAG, isForwarded } from "../assistant/forwarded-message";
 import { InboundQueues, type InboundEntry, inboundEntryId, MAX_INBOUND_PER_TOPIC, PollerState } from "./inbound";
 import { RejectedJournal } from "./journal";
 import { checkName, checkServiceTopicName, defaultNameCandidates, nameKey } from "./naming";
@@ -43,6 +45,8 @@ export interface DeliverMeta {
   updateId: number;
   threadId: number;
   fromId: number;
+  /** The sender in words, for the topic: "you", or a name when several people may write. Never the numeric id. */
+  by?: string;
   receivedAt: number;
   /** The message the line replied to (flow 401), when it was a reply. */
   replyToMessageId?: number;
@@ -57,6 +61,8 @@ export interface CallbackDelivery {
   messageId?: number;
   threadId: number;
   fromId: number;
+  /** As in {@link DeliverMeta}. */
+  by?: string;
 }
 
 /** A button press on a card in the service topic "Intake" (flow 403), already checked by the hub. */
@@ -256,6 +262,8 @@ function formatDuration(ms: number): string {
 }
 
 export class RemoteHub {
+  /** The first names of allowed people, by id. */
+  private readonly names = new Map<number, string>();
   private readonly api: BotApi;
   private readonly forwardingApi: ForwardingBotApi;
   private readonly config: RemoteConfig;
@@ -1346,11 +1354,14 @@ export class RemoteHub {
       return undefined;
     }
     const fromId = message?.from?.id ?? query?.from.id;
+    const name = message?.from?.first_name ?? query?.from.first_name;
     if (fromId === undefined || !this.config.allowedUserIds.includes(fromId)) {
       this.journal.record(fromId);
       this.event("sender-refused", fromId === undefined ? "no sender id" : `user ${fromId}`);
       return undefined;
     }
+    const shown = name === undefined ? "" : sanitizeForDisplay(name).trim().slice(0, 40);
+    if (shown !== "") this.names.set(fromId, shown);
     const origin = message ?? query?.message;
     const threadId = origin?.message_thread_id;
     if (origin === undefined || origin.chat.id !== this.config.chatId || threadId === undefined) {
@@ -1375,17 +1386,20 @@ export class RemoteHub {
       if (typeof message.text !== "string" || message.text.length === 0) {
         return undefined;
       }
-      if (isAddressedToOtherBot(message.text, this.botUsername)) {
+      // Somebody else's text: tagged for every hop after this one, never a command for a bot, and never a reply to a
+      // question of ours, so no reply target is kept.
+      const forwarded = isForwarded(message);
+      if (!forwarded && isAddressedToOtherBot(message.text, this.botUsername)) {
         // In a group with several bots, /model@otherbot is that bot's command, not this session's.
         this.event("update-unrouted", `update ${update.update_id}: command addressed to another bot`);
         return undefined;
       }
-      const replyTo = message.reply_to_message?.message_id;
+      const replyTo = forwarded ? undefined : message.reply_to_message?.message_id;
       const replyToText = message.reply_to_message?.text;
       const appended = this.inbound.append(key, {
         ...base,
         kind: "text",
-        text: message.text,
+        text: forwarded ? `${FORWARDED_TAG} ${message.text}` : message.text,
         messageId: message.message_id,
         ...(typeof replyTo === "number" ? { replyToMessageId: replyTo } : {}),
         ...(typeof replyTo === "number" && typeof replyToText === "string" ? { replyToText: replyToText.slice(0, MAX_REPLY_TO_TEXT_CHARS) } : {}),
@@ -1406,6 +1420,12 @@ export class RemoteHub {
       callback: { id: query.id, data: query.data, ...(query.message === undefined ? {} : { messageId: query.message.message_id }) },
     });
     return { key, dropped: appended.dropped, callbackQueryId: query.id };
+  }
+
+  /** Who `fromId` is, in the topic's words. A name is Telegram's, of someone who wrote since this process started. */
+  private personOf(fromId: number): string {
+    if (this.config.allowedUserIds.length === 1) return "you";
+    return this.names.get(fromId) ?? "an allowed user";
   }
 
   /**
@@ -1589,6 +1609,7 @@ export class RemoteHub {
               updateId: entry.updateId,
               threadId: record.threadId,
               fromId: entry.fromId,
+              by: this.personOf(entry.fromId),
               receivedAt: entry.receivedAt,
               ...(typeof entry.replyToMessageId === "number" ? { replyToMessageId: entry.replyToMessageId } : {}),
               ...(typeof entry.replyToText === "string" ? { replyToText: entry.replyToText } : {}),
@@ -1601,6 +1622,7 @@ export class RemoteHub {
               ...(entry.callback.messageId === undefined ? {} : { messageId: entry.callback.messageId }),
               threadId: record.threadId,
               fromId: entry.fromId,
+              by: this.personOf(entry.fromId),
             });
           }
           await this.beforeAck?.(entry);

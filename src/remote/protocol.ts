@@ -106,6 +106,41 @@ export interface ChannelsRendering {
   richPausedUntil?: number;
 }
 
+/** Whether the connected bot can work, as last checked. Only `ok` is a working connection. */
+export type TelegramConnectionHealth =
+  | "ok"
+  /** No recent answer yet: a check is running, or the service is still starting. */
+  | "checking"
+  /** Telegram does not answer. */
+  | "unreachable"
+  | "token-rejected"
+  /** The bot is no longer in the group. */
+  | "bot-removed"
+  /** The bot is not an administrator with Manage Topics. */
+  | "no-manage-topics"
+  | "topics-off"
+  /** Another poller holds the token. */
+  | "conflict"
+  /** The hub is off because the assistant on this machine uses the same bot. */
+  | "bot-in-use"
+  /** The hub is not running for another reason; `telegram.reason` says why. */
+  | "not-running";
+
+/**
+ * The bot this machine is connected to, for a settings card. No token, chat id or user id: this response may be logged.
+ * The names come from Telegram as plain text of bounded length, and are absent until Telegram has told them.
+ */
+export interface TelegramConnection {
+  health: TelegramConnectionHealth;
+  botUsername?: string;
+  groupTitle?: string;
+  /** The `group-link` action can build a link to this group. */
+  groupLink: boolean;
+  /** How many Telegram accounts may write. */
+  allowedUsers: number;
+  permissionMode: "ask" | "trust";
+}
+
 export interface ChannelsStatusResponse {
   schemaVersion: string;
   /** This machine's name (the hostname), as it appears in the Test message and in topic names. */
@@ -122,6 +157,8 @@ export interface ChannelsStatusResponse {
     sessions: number;
     /** Absent when nothing is configured on this machine. */
     rendering?: ChannelsRendering;
+    /** Present on the revisioned controller while a bot is connected. An older serve does not send it. */
+    connection?: TelegramConnection;
   };
 }
 
@@ -272,14 +309,14 @@ export function parseChoiceCallback(data: string): { promptId: string; index: nu
 
 // ---- own answers (flow 401) ---------------------------------------------------------------
 //
-// A prompt asked with `own: true` carries one more button, "✍ Свой ответ", whose callback is
+// A prompt asked with `own: true` carries one more button, "✍ Other answer", whose callback is
 // `pk:<id>:own`. Pressing it (same message, same person, before the prompt expires) makes serve send
 // a ForceReply message and remember its message id. Only a reply TO THAT MESSAGE, from the person who
 // pressed, before the window closes, is the answer: it is never "the next message in the topic", and
 // it never starts a turn. Approvals have no such path.
 
 /** The label of the own-answer button. */
-export const OWN_ANSWER_BUTTON_LABEL = "✍ Свой ответ";
+export const OWN_ANSWER_BUTTON_LABEL = "✍ Other answer";
 /** How long an own answer may take after the button is pressed. At least five minutes, whatever the options' own timeout. */
 export const OWN_ANSWER_WINDOW_MS = 5 * 60_000;
 /**
@@ -446,6 +483,12 @@ export interface ApprovalBody {
    * Chosen by the shell from its own classification of the command, never from model text.
    */
   remember?: string;
+  /** Desktop only: the prompt could not be shown whole, so it gets Deny and no Allow. Serve says it knows this with `desktopApprovals`. */
+  denyOnly?: true;
+  /** Desktop only: the request stays open in Keryx Desktop when these buttons expire, and the message says so. */
+  openInDesktop?: true;
+  /** The request is a Desktop session's: when the connection to it is lost, the request stays open in Keryx Desktop. */
+  inDesktop?: true;
 }
 
 /** The shell's report of what became of an "Always" press (flow 396): serve edits the message once. */
@@ -464,10 +507,14 @@ export interface PromptBody {
   /** Only this Telegram user may answer. */
   forUserId?: number;
   /**
-   * Flow 401: add the "✍ Свой ответ" button after the rows. Serve builds it (the shell sends no label)
+   * Flow 401: add the "✍ Other answer" button after the rows. Serve builds it (the shell sends no label)
    * and counts it against the button limit. Absent: the prompt is exactly what it was.
    */
   own?: boolean;
+  /** Desktop only: the question stays open in Keryx Desktop when these buttons go, and the message says so. An older serve ignores it. */
+  openInDesktop?: true;
+  /** The question is a Desktop session's: when the connection to it is lost, it stays open in Keryx Desktop. */
+  inDesktop?: true;
 }
 
 /** The shell closes a prompt it no longer needs (flow 401): the answer came from the dock, or the turn stopped. */
@@ -476,7 +523,11 @@ export interface PromptCloseBody {
   promptId: string;
   /** What the topic message says: "shell" for an answer given in the shell, otherwise "cancelled". */
   by?: "shell" | "cancelled";
+  /** With `by: "shell"`: where exactly, for a Desktop session. An older serve ignores it and says "the shell". */
+  where?: AnsweredWhere;
 }
+/** Where a Desktop session's request was answered, when it was not in its topic. */
+export type AnsweredWhere = "desktop" | "assistant" | "hub";
 
 export interface AckBody {
   sessionId: string;
@@ -517,6 +568,8 @@ export interface StateBody {
 export interface RegisterResponse {
   topicUrl?: string;
   exactOwner?: boolean;
+  /** Serve knows a Desktop session's approval questions (`denyOnly`, `openInDesktop`). Absent from an older serve, which gets none. */
+  desktopApprovals?: 1;
   schemaVersion: string;
   name: string;
   threadId: number;

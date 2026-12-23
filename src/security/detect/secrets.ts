@@ -322,6 +322,15 @@ const RULES: Rule[] = [
     remediation: "Revoke the GitHub token and rotate it.",
   },
   {
+    // A Telegram bot token: the bot's number, a colon and a secret of 35 characters. Not inside a longer run (a time, a
+    // port, a hash with a prefix or a longer digest).
+    policyId: "secrets.telegram-bot-token",
+    regex: /(?<![0-9_:-])\d{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/g,
+    severity: "critical",
+    confidence: 0.95,
+    remediation: "Revoke the bot token with BotFather and set a new one.",
+  },
+  {
     policyId: "secrets.google-api-key",
     regex: /\bAIza[0-9A-Za-z_-]{35}\b/g,
     severity: "critical",

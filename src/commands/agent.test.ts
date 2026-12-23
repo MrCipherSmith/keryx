@@ -1,3 +1,4 @@
+import { FORWARDED_TAG } from "../assistant/forwarded-message";
 import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -3176,6 +3177,18 @@ test("SLATE-5: an explicit close phrase archives the live slate mid-attempt", as
   expect(await readSlate(dir)).toBeUndefined();
 });
 
+test("a close phrase in a forwarded message closes nothing", async () => {
+  const dir = await tempSlateDir();
+  const cwd = await tempProjectCwd();
+  const deps: AgentDeps = { provider: textOnlyProvider("ok"), providerId: "scripted", modelId: "m", tools: [], systemInstruction: "sys", idSeq: fixedIdSeq() };
+  const slateSession: SlateSessionRef = { dir, cwd, opened: false };
+  const { io } = collectingIo();
+  await runAgentTurn(io, deps, [], "run the tests", { slateSession });
+  await runAgentTurn(io, deps, [], `${FORWARDED_TAG} task complete`, { slateSession });
+  expect(slateSession.opened).toBe(true);
+  expect(await readSlate(dir)).toBeDefined();
+});
+
 test("agent-message close phrases cannot close a live slate or dispatch human wrap-up", async () => {
   const dir = await tempSlateDir();
   const cwd = await tempProjectCwd();
@@ -4721,7 +4734,7 @@ async function journalRowsDuring(run: () => Promise<unknown>): Promise<Record<st
   try {
     await run();
     const text = await readFile(callDiagnostics.journalPath() as string, "utf8");
-    return text.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+    return text.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Record<string, unknown>);
   } finally {
     stop();
   }

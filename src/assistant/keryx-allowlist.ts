@@ -106,6 +106,14 @@ const SPECS: readonly VerbSpec[] = [
   { capability: "read", words: ["schedule", "list"], operands: [], min: 0, options: {} },
   { capability: "read", words: ["schedule", "show"], operands: [ID], min: 1, options: {} },
   { capability: "read", words: ["assistant", "pending"], operands: [], min: 0, options: { "--json": {}, "--session": { valued: true, pattern: NAME } } },
+  // The spend ledger of this machine, whatever the project: reads its files and writes nothing (spend.ts).
+  {
+    capability: "read",
+    words: ["assistant", "spend"],
+    operands: [],
+    min: 0,
+    options: { "--json": {}, "--by": { valued: true, pattern: /^(project|session|day)$/ }, "--day": { valued: true, pattern: DATE }, "--days": { valued: true, pattern: NUMBER }, "--since": { valued: true, pattern: /^(\d{1,4}[mhdw]|\d{4}-\d{2}-\d{2})$/ } },
+  },
   {
     capability: "read",
     words: ["openspec", "list"],
@@ -167,6 +175,12 @@ export const KERYX_QUERY_LEFT_OUT: readonly {
   { words: ["review", "reviews"], capability: "never", why: "calls GitHub" },
   { words: ["version", "check"], capability: "never", why: "calls the npm registry" },
   { words: ["doctor"], capability: "never", why: "calls the npm registry" },
+  { words: ["assistant", "preferences", "remove"], capability: "never", why: "removes the owner's preference" },
+  { words: ["assistant", "errands", "start"], capability: "never", why: "starts an errand as the owner; the chat uses errand_start and its card" },
+  { words: ["assistant", "errands", "limit"], capability: "never", why: "changes the spend limit the owner gave an errand" },
+  { words: ["assistant", "errands", "cancel"], capability: "never", why: "cancels an errand as the owner; the chat uses errand_finish" },
+  { words: ["assistant", "limits", "set"], capability: "never", why: "changes the owner's daily spend limit" },
+  { words: ["assistant", "limits", "clear"], capability: "never", why: "removes the owner's daily spend limit" },
   { words: ["ctx"], capability: "never", why: "every ctx verb writes raw logs into the project" },
   { words: ["schedule", "add"], capability: "change-with-card", why: "changes the schedule", card: "schedule_create" },
   { words: ["schedule", "pause"], capability: "change-with-card", why: "changes the schedule", card: "schedule_pause" },

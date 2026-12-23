@@ -20,6 +20,9 @@ export type WaitingFor = "question" | "permission" | "questionAndPermission";
 
 type Entry = ({ kind: "permission" } & PendingPermission) | ({ kind: "ask" } & PendingAsk);
 
+/** keryx marks a question no turn waits on (`_meta.keryx.standing`). */
+const isStanding = (ask: Pick<PendingAsk, "req">): boolean => ask.req._meta?.keryx?.standing === true;
+
 const CANCELLED_PERMISSION: PermissionOutcome = { outcome: "cancelled" };
 const CANCELLED_ASK: AskUserResult = { outcome: "cancelled" };
 
@@ -43,7 +46,7 @@ export class DialogQueue {
     return new Promise((resolve) => this.push({ kind: "ask", id: ++this.seq, sessionId, req, resolve, ...(requestId === undefined ? {} : { requestId }) }));
   }
 
-  /** The session's dialogs in arrival order. */
+  /** The session's dialogs in arrival order; a standing question comes after those a turn waits on. */
   forSession(sessionId: string | null): { permissions: PendingPermission[]; asks: PendingAsk[] } {
     const permissions: PendingPermission[] = [];
     const asks: PendingAsk[] = [];
@@ -52,6 +55,7 @@ export class DialogQueue {
       if (e.kind === "permission") permissions.push(e);
       else asks.push(e);
     }
+    asks.sort((a, b) => Number(isStanding(a)) - Number(isStanding(b)));
     return { permissions, asks };
   }
 
@@ -89,10 +93,10 @@ export class DialogQueue {
   /**
    * A turn of the session ended or was stopped: cancel the dialogs that turn asked. A managed child's
    * permission request is not the turn's (the child works in the background, child channel §2.4): it stays
-   * until it is answered, keryx withdraws it, or keryx releases the session.
+   * until it is answered, keryx withdraws it, or keryx releases the session. So does a standing question.
    */
   dropTurn(sessionId: string): void {
-    this.drop((e) => e.sessionId === sessionId && !(e.kind === "permission" && isChildPermissionParams(e.req)));
+    this.drop((e) => e.sessionId === sessionId && !(e.kind === "permission" ? isChildPermissionParams(e.req) : isStanding(e)));
   }
 
   dropRequest(sessionId: string, requestId: string): void {

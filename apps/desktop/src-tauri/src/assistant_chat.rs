@@ -24,6 +24,11 @@
 //! card) are kept here and handed to the new owner in the start answer
 //! (`pendingRequests`), so a pending approval is never lost.
 //!
+//! **Attaching on its own.** While the assistant service runs the chat, a view attaches without the operator opening
+//! the Assistant view, so the chat can give work to projects (ADR-0002 slice 5). Such a *background* start takes the
+//! chat from no view, launches nothing but `assistant attach`, and is refused when no service listens
+//! ([`ChatInner::free_for_background`]).
+//!
 //! **`_keryx/assistant/send_to_project`.** The owner's client hands the agent
 //! request to [`assistant_send_to_project`] with its JSON-RPC id, and from then
 //! on the host owns it: the id is *claimed* (a second call for it, from a replay
@@ -74,7 +79,7 @@ use crate::bridge::{self, AppState, EventSink, ExitPayload, StartInfo};
 use crate::locator;
 use crate::process::{AcpProcess, SpawnConfig};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
@@ -257,6 +262,10 @@ pub(crate) enum DeliveryReport {
     /// text waits until the operator resumes it.
     /// `model`: the model a new session was asked to run on, and whether it does.
     Delivered { session_id: String, queued: bool, paused: bool, model: Option<ModelOutcome> },
+    /// An ask or a stop the view answered (`project_session_ask` / `project_session_stop`): `control` is what keryx is
+    /// told beside `opened: true` (bounded, see [`control_fields`]). `awaits_reply`: a stop's text was taken, so the turn
+    /// it starts is watched like a send's.
+    Controlled { session_id: String, queued: bool, paused: bool, control: Map<String, Value>, awaits_reply: bool },
     /// Nothing was sent.
     Failed { reason: String },
     /// The view took the text and nobody can say whether it went out.
@@ -282,9 +291,29 @@ pub struct DeliveryRequest {
     /// for that session only. The view sends no prompt and watches no reply.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub set_model: bool,
+    /// The session a switch or a stop is for. On a plain text: the only session that may take it; the view refuses the
+    /// text when it shows another.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_session: Option<String>,
+    /// An ask, not a text (`project_session_ask`): the shown session answers `question` on its Side path. Nothing is
+    /// sent, queued or watched.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ask: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
+    /// A stop (`project_session_stop`, which the operator confirmed): `target_session`'s (or the shown session's) running
+    /// turn ends; `text`, when not empty, goes next (Send now).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stop: bool,
+    /// Where the work of `text` began, in keryx's word: the view sends it to the project's keryx with the prompt, which
+    /// decides by it whether the turn asks before every action. Absent: an older keryx did not say, and the turn asks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_origin: Option<String>,
 }
+
+/// The words keryx has for where work began (`WORK_ORIGINS` in `work-origin.ts`; its test compares the two lists). Another
+/// is not passed on, and the session then asks before everything.
+const WORK_ORIGINS: [&str; 5] = ["session", "assistant", "unknown", "hub", "telegram"];
 
 /// The model a new session the assistant opened was asked to run on, and whether it does: `applied: false` with
 /// `reason` when the project could not run it, and the session stays on the project's default model.
@@ -328,6 +357,55 @@ pub(crate) fn check_switch(project: &str, target_session: Option<&str>, model: O
         return Err(SendOutcome::refused(format!("path-missing: {project} is not a folder on this machine")));
     }
     Ok((session.to_string(), model.to_string()))
+}
+
+/// The one session a plain text is for, when it names one, or why the send is refused: a malformed id, or one beside a new
+/// session, is never dropped, since the text would then reach whichever session is shown.
+pub(crate) fn check_target(target_session: Option<&str>, new_session: bool) -> Result<Option<String>, SendOutcome> {
+    match target_session.map(str::trim) {
+        None => Ok(None),
+        Some(session) if !new_session && plain(session, SESSION_ID_MAX) => Ok(Some(session.to_string())),
+        Some(_) => Err(SendOutcome::refused("invalid: the session the text is for is not an open session's id; nothing was sent")),
+    }
+}
+
+/// The most characters a question for a session's Side path may have; keryx's own bound.
+const QUESTION_MAX: usize = 4_000;
+
+/// An ask or a stop: a send that controls a project session instead of giving it a text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Control {
+    Ask { question: String },
+    Stop { session: Option<String> },
+}
+
+/// A view's report on an ask or a stop, as the host keeps it. `stop_text`: a stop that carried a text, whose turn is
+/// watched unless the text was not sent. A report without its fields (or too large) cannot be passed on: unknown.
+pub(crate) fn controlled_report(stop_text: bool, session_id: String, queued: bool, paused: bool, fields: Option<Map<String, Value>>) -> DeliveryReport {
+    match fields {
+        Some(control) => DeliveryReport::Controlled { awaits_reply: stop_text && !control.contains_key("sent"), session_id, queued, paused, control },
+        None => DeliveryReport::Unknown { reason: "not-ready: the project's session gave an answer Desktop could not pass on".into() },
+    }
+}
+
+/// An ask's or a stop's checked control, or why it is refused (nothing is queued then).
+pub(crate) fn check_control(project: &str, ask: bool, question: Option<&str>, stop: bool, target_session: Option<&str>) -> Result<Control, SendOutcome> {
+    if project.trim().is_empty() || !Path::new(project).is_absolute() {
+        return Err(SendOutcome::refused("invalid: the project must be an absolute path"));
+    }
+    if ask {
+        let question = question.map(str::trim).unwrap_or_default();
+        if question.is_empty() || question.chars().count() > QUESTION_MAX {
+            return Err(SendOutcome::refused(format!("invalid: an ask needs a question of 1–{QUESTION_MAX} characters; nothing was asked")));
+        }
+        return Ok(Control::Ask { question: question.to_string() });
+    }
+    debug_assert!(stop);
+    match target_session.map(str::trim) {
+        None => Ok(Control::Stop { session: None }),
+        Some(session) if plain(session, SESSION_ID_MAX) => Ok(Control::Stop { session: Some(session.to_string()) }),
+        Some(_) => Err(SendOutcome::refused("invalid: the session to stop is not a session id; nothing was stopped")),
+    }
 }
 
 /// A view's model report as keryx is told it: a value outside the bounds is dropped, an over-long reason cut short.
@@ -382,6 +460,9 @@ pub struct SendOutcome {
     pub model: Option<ModelOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// An ask's or a stop's own fields (`ask`, `stop`, `sent`, `sendReason`), beside the rest.
+    #[serde(flatten)]
+    pub control: Option<Box<Map<String, Value>>>,
 }
 
 impl SendOutcome {
@@ -393,12 +474,37 @@ impl SendOutcome {
             paused: (queued && paused).then_some(true),
             model,
             reason: None,
+            control: None,
         }
     }
 
     pub(crate) fn refused(reason: impl Into<String>) -> Self {
-        Self { opened: false, session_id: None, queued: None, paused: None, model: None, reason: Some(reason.into()) }
+        Self { opened: false, session_id: None, queued: None, paused: None, model: None, reason: Some(reason.into()), control: None }
     }
+}
+
+/// The most bytes an ask's or a stop's fields may take, serialized; a larger report is refused, never passed on.
+const CONTROL_MAX_BYTES: usize = 16 * 1024;
+
+/// The fields of an ask's or a stop's report keryx is told: `ask`, `stop` (objects), and a stop's `sent: false` with its
+/// `sendReason`. None when the report carries none of them or is too large.
+pub(crate) fn control_fields(ask: Option<Value>, stop: Option<Value>, sent: Option<bool>, send_reason: Option<String>) -> Option<Map<String, Value>> {
+    let mut fields = Map::new();
+    if let Some(ask) = ask.filter(Value::is_object) {
+        fields.insert("ask".into(), ask);
+    }
+    if let Some(stop) = stop.filter(Value::is_object) {
+        fields.insert("stop".into(), stop);
+    }
+    if fields.is_empty() {
+        return None;
+    }
+    if sent == Some(false) {
+        fields.insert("sent".into(), Value::Bool(false));
+        let reason: String = send_reason.unwrap_or_default().chars().filter(|c| !c.is_control()).take(MODEL_REASON_MAX).collect();
+        fields.insert("sendReason".into(), Value::String(if reason.is_empty() { "the session did not take the text".into() } else { reason }));
+    }
+    (Value::Object(fields.clone()).to_string().len() <= CONTROL_MAX_BYTES).then_some(fields)
 }
 
 /// What keryx is told about one `send_to_project`.
@@ -426,6 +532,7 @@ impl SendAnswer {
 pub(crate) fn outcome_of(waited: Result<DeliveryReport, RecvTimeoutError>, timeout: Duration) -> SendAnswer {
     SendAnswer::Outcome(match waited {
         Ok(DeliveryReport::Delivered { session_id, queued, paused, model }) => SendOutcome::opened(session_id, queued, paused, model),
+        Ok(DeliveryReport::Controlled { session_id, queued, paused, control, .. }) => SendOutcome { control: Some(Box::new(control)), ..SendOutcome::opened(session_id, queued, paused, None) },
         Ok(DeliveryReport::Failed { reason }) => SendOutcome::refused(reason),
         Ok(DeliveryReport::Unknown { reason }) => return SendAnswer::Unknown(reason),
         Err(RecvTimeoutError::Timeout) => SendOutcome::refused(format!(
@@ -541,6 +648,8 @@ struct ChatInner {
     awaited: HashMap<u64, Awaited>,
     /// What every view was last told.
     attention: Attention,
+    /// The process launched last is `assistant attach`, not a chat of the app's own.
+    via_service: bool,
 }
 
 /// What [`ChatInner::attach`] did with a start.
@@ -572,8 +681,25 @@ impl ChatInner {
         if let Some(owner) = self.owner.as_ref().filter(|_| start < self.owner_start) {
             return Attach::Superseded { owner: owner.clone() };
         }
-        self.owner_start = start;
+        // Never back: with no owner an older start may come late, and it must not make a newer one look still under way.
+        self.owner_start = self.owner_start.max(start);
         Attach::Owner { previous: self.owner.replace(label.to_string()).filter(|previous| previous != label) }
+    }
+
+    /// Whether view `label` may take the chat without the operator asking: no other view has it or is about to (its
+    /// start is noted, and its worker has not attached yet), and the process, when one is `running`, is the attachment
+    /// to the service and not a chat of the app's own.
+    fn free_for_background(&self, label: &str, running: bool) -> bool {
+        let coming = self.view_start.iter().any(|(view, start)| view != label && *start > self.owner_start);
+        !coming && self.owner.as_deref().map_or(true, |owner| owner == label) && (!running || self.via_service)
+    }
+
+    /// View `label` left the chat but stays open: another view may attach on its own. A chat of the app's own keeps its
+    /// owner, as nothing attaches to that one by itself.
+    fn release(&mut self, label: &str) {
+        if self.via_service && self.owner.as_deref() == Some(label) {
+            self.owner = None;
+        }
     }
 
     /// A new process runs: nothing of the last one is answered or handed over, and what it asked for is withdrawn.
@@ -730,7 +856,7 @@ impl ChatInner {
         let id = self.next_delivery;
         let (reply, waiter) = mpsc::sync_channel(1);
         waiting.push_back(Delivery {
-            request: DeliveryRequest { id, text, new_session, mode: None, model: None, set_model: false, target_session: None },
+            request: DeliveryRequest { id, text, new_session, mode: None, model: None, set_model: false, target_session: None, ask: false, question: None, stop: false, work_origin: None },
             reply,
             taken_by: None,
         });
@@ -747,6 +873,28 @@ impl ChatInner {
         }
     }
 
+    /// Delivery `id` to `target` is a text for `session` only, when it names one.
+    fn set_delivery_target(&mut self, target: &str, id: u64, session: Option<String>) {
+        let Some(waiting) = self.deliveries.get_mut(target) else { return };
+        if let Some(delivery) = waiting.iter_mut().find(|d| d.request.id == id && !d.taken()) {
+            delivery.request.target_session = session;
+        }
+    }
+
+    /// The work of delivery `id`'s text to `target` began in `origin`.
+    fn set_delivery_origin(&mut self, target: &str, id: u64, origin: Option<String>) {
+        let Some(waiting) = self.deliveries.get_mut(target) else { return };
+        if let Some(delivery) = waiting.iter_mut().find(|d| d.request.id == id && !d.taken()) {
+            delivery.request.work_origin = origin.filter(|origin| {
+                let known = WORK_ORIGINS.contains(&origin.as_str());
+                if !known {
+                    eprintln!("assistant: keryx said the work of delivery {id} began in {origin:?}, a word this Desktop does not know; the session will ask before everything");
+                }
+                known
+            });
+        }
+    }
+
     /// Delivery `id` to `target` is a model switch of `session` onto `model` (`project_session_set_model`), not a text.
     fn set_delivery_switch(&mut self, target: &str, id: u64, session: String, model: String) {
         let Some(waiting) = self.deliveries.get_mut(target) else { return };
@@ -754,6 +902,23 @@ impl ChatInner {
             delivery.request.set_model = true;
             delivery.request.target_session = Some(session);
             delivery.request.model = Some(model);
+        }
+    }
+
+    /// Delivery `id` to `target` is an ask or a stop (`project_session_ask` / `project_session_stop`), not a plain text.
+    fn set_delivery_control(&mut self, target: &str, id: u64, control: &Control) {
+        let Some(waiting) = self.deliveries.get_mut(target) else { return };
+        if let Some(delivery) = waiting.iter_mut().find(|d| d.request.id == id && !d.taken()) {
+            match control {
+                Control::Ask { question } => {
+                    delivery.request.ask = true;
+                    delivery.request.question = Some(question.clone());
+                }
+                Control::Stop { session } => {
+                    delivery.request.stop = true;
+                    delivery.request.target_session = session.clone();
+                }
+            }
         }
     }
 
@@ -786,6 +951,14 @@ impl ChatInner {
         self.deliveries.get(label).is_some_and(|waiting| waiting.iter().any(|d| d.request.id == id))
     }
 
+    /// Whether delivery `id` waiting for `label` is an ask or a stop: None for a plain text or a model switch (or an
+    /// unknown id); Some(true) for a stop carrying a text, whose turn is watched; Some(false) otherwise.
+    fn delivery_control(&self, label: &str, id: u64) -> Option<bool> {
+        let delivery = self.deliveries.get(label)?.iter().find(|d| d.request.id == id)?;
+        let request = &delivery.request;
+        (request.ask || request.stop).then(|| request.stop && !request.text.trim().is_empty())
+    }
+
     /// The view reported on delivery `id`; false when it is not the oldest one waiting (or was answered already).
     fn finish_delivery(&mut self, label: &str, id: u64, report: DeliveryReport) -> bool {
         let Some(waiting) = self.deliveries.get_mut(label) else { return false };
@@ -798,7 +971,8 @@ impl ChatInner {
         }
         if let Some(delivery) = delivery {
             // A text the session took: the turn it starts is watched, and its reply goes back to keryx.
-            if let (DeliveryReport::Delivered { .. }, Some(mount)) = (&report, delivery.taken_by.as_deref()) {
+            let watched = matches!(report, DeliveryReport::Delivered { .. } | DeliveryReport::Controlled { awaits_reply: true, .. });
+            if let (true, Some(mount)) = (watched, delivery.taken_by.as_deref()) {
                 self.await_reply(label, id, mount);
             }
             let _ = delivery.reply.try_send(report);
@@ -1047,13 +1221,15 @@ fn assistant_service_socket(login_env: &HashMap<String, String>) -> Option<PathB
     on.then(|| dir.join("service.sock"))
 }
 
-/// `switches.service` of keryx's assistant `config.json` (keryx `src/assistant/switches.ts`); off when it is not there.
+/// `switches.service` of keryx's assistant `config.json` (keryx `src/assistant/switches.ts`). On when the file, the
+/// `switches` block or the key is not there, or the file cannot be used: keryx then runs on its defaults, and
+/// `service` defaults to on since assistant v2 P3. Only a stored `false` is off.
 fn service_switch(assistant_dir: &Path) -> bool {
     std::fs::read(assistant_dir.join("config.json"))
         .ok()
         .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
         .and_then(|config| config.get("switches")?.get("service")?.as_bool())
-        .unwrap_or(false)
+        .unwrap_or(true)
 }
 
 /// The chat process's argv: `assistant attach` while the service is on and listening, `acp --profile assistant`
@@ -1062,6 +1238,14 @@ fn assistant_args(login_env: &HashMap<String, String>, listening: impl Fn(&Path)
     let attach = assistant_service_socket(login_env).is_some_and(|socket| listening(&socket));
     let args: &[&str] = if attach { &ASSISTANT_ATTACH_ARGS } else { &ASSISTANT_ACP_ARGS };
     args.iter().map(|a| a.to_string()).collect()
+}
+
+/// Whether an assistant service takes apps now. A socket a killed service left behind takes none.
+fn service_listens(login_env: &HashMap<String, String>) -> bool {
+    #[cfg(unix)]
+    return assistant_service_socket(login_env).is_some_and(|socket| std::os::unix::net::UnixStream::connect(socket).is_ok());
+    #[cfg(not(unix))]
+    return assistant_service_socket(login_env).is_some();
 }
 
 /// How the assistant chat's keryx is started: the app's bundled executable,
@@ -1102,10 +1286,15 @@ fn assistant_launch(exe_dir: Option<&Path>, login_env: &HashMap<String, String>)
 const SINK: EventSink = EventSink { line: agent_line, error: agent_error, exited: agent_exited };
 
 /// Spawn the assistant chat's keryx; the caller installs it under [`CHANNEL`]. Not a project view: nothing is
-/// registered in `projects`, and its events go to whichever view drives the chat.
-fn launch_assistant(app: &AppHandle) -> Result<(Arc<AcpProcess>, StartInfo), String> {
+/// registered in `projects`, and its events go to whichever view drives the chat. The answer says whether it is the
+/// attachment to the service; with `attach_only` nothing else is started.
+fn launch_assistant(app: &AppHandle, attach_only: bool) -> Result<(Arc<AcpProcess>, (StartInfo, bool)), String> {
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
     let spec = assistant_launch(exe_dir.as_deref(), app.state::<AppState>().environment())?;
+    let via_service = spec.args == ASSISTANT_ATTACH_ARGS;
+    if attach_only && !via_service {
+        return Err(NOT_FREE.into());
+    }
     // keryx creates the workspace (owner-only, with its root pin) on the first
     // `session/new`; the process needs it as its directory before that.
     create_private_dir(&spec.workspace)
@@ -1120,7 +1309,7 @@ fn launch_assistant(app: &AppHandle) -> Result<(Arc<AcpProcess>, StartInfo), Str
         ssh_supervised: false,
     };
     let proc = bridge::spawn_with_sink(app, SINK, config, spec.workspace)?;
-    Ok((proc, StartInfo::bundled(&spec.program, &log_path)))
+    Ok((proc, (StartInfo::bundled(&spec.program, &log_path), via_service)))
 }
 
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
@@ -1197,12 +1386,52 @@ fn start_answer(start: StartInfo, attached: bool, pending_requests: Vec<String>)
     AssistantStartInfo { start, attached, pending_requests, send_to_project_answer_ms: SEND_ANSWER_BOUND.as_millis() as u64 }
 }
 
-/// Start the assistant chat's keryx, or attach the calling view to the running one.
+const NOT_FREE: &str = "The assistant does not run in the background now, or its chat is open in another view.";
+
+fn chat_runs(app: &AppHandle) -> bool {
+    app.state::<AppState>().session(CHANNEL).is_some_and(|proc| !proc.is_stopped())
+}
+
+/// Whether the calling view may attach to the assistant service on its own now (a `background` start).
 #[tauri::command]
-pub async fn assistant_acp_start(app: AppHandle, webview: Webview) -> Result<AssistantStartInfo, String> {
+pub async fn assistant_background_available(app: AppHandle, webview: Webview) -> bool {
     let label = webview.label().to_string();
-    let start = app.state::<AppState>().begin_start(CHANNEL);
-    app.state::<AssistantChat>().inner.lock().unwrap().note_start(&label, start);
+    tauri::async_runtime::spawn_blocking(move || {
+        let running = chat_runs(&app);
+        let free = app.state::<AssistantChat>().inner.lock().unwrap().free_for_background(&label, running);
+        free && service_listens(app.state::<AppState>().environment())
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// The calling view no longer shows the chat, and stays open.
+#[tauri::command]
+pub fn assistant_acp_release(webview: Webview, chat: State<'_, AssistantChat>) {
+    chat.inner.lock().unwrap().release(webview.label());
+}
+
+/// Start the assistant chat's keryx, or attach the calling view to the running one. `background`: nobody asked for it,
+/// so it only attaches to the assistant service, and only while no other view has the chat.
+#[tauri::command]
+pub async fn assistant_acp_start(app: AppHandle, webview: Webview, background: Option<bool>) -> Result<AssistantStartInfo, String> {
+    let label = webview.label().to_string();
+    let background = background == Some(true);
+    let start = {
+        let chat = app.state::<AssistantChat>();
+        let mut inner = chat.inner.lock().unwrap();
+        // Before the start is numbered: a refused one must not overtake a start the operator made.
+        if background && !inner.free_for_background(&label, chat_runs(&app)) {
+            return Err(NOT_FREE.into());
+        }
+        let start = app.state::<AppState>().begin_start(CHANNEL);
+        inner.note_start(&label, start);
+        if background {
+            // Taken in the same step as the check: of two views that attach on their own, one does.
+            inner.attach(&label, start);
+        }
+        start
+    };
     tauri::async_runtime::spawn_blocking(move || {
         let chat = app.state::<AssistantChat>();
         // The owner is set before a launch so the first lines already reach it.
@@ -1224,11 +1453,12 @@ pub async fn assistant_acp_start(app: AppHandle, webview: Webview) -> Result<Ass
                 return Err(START_OVERTAKEN.to_string());
             }
         }
-        let launched = app.state::<AppState>().start_or_attach(CHANNEL, start, || launch_with(&chat.inner, || launch_assistant(&app)))?;
+        let launched = app.state::<AppState>().start_or_attach(CHANNEL, start, || launch_with(&chat.inner, || launch_assistant(&app, background)))?;
         let mut inner = chat.inner.lock().unwrap();
         let answer = match launched {
             // `launch_with` moved the chat to the new process's generation before it was registered.
-            Some(info) => {
+            Some((info, via_service)) => {
+                inner.via_service = via_service;
                 inner.info = Some(info.clone());
                 start_answer(info, false, Vec::new())
             }
@@ -1305,6 +1535,10 @@ pub async fn assistant_send_to_project(
     model: Option<String>,
     set_model: Option<bool>,
     target_session: Option<String>,
+    ask: Option<bool>,
+    question: Option<String>,
+    stop: Option<bool>,
+    work_origin: Option<String>,
     request_id: Value,
 ) -> Result<bool, String> {
     let key = request_id.to_string();
@@ -1317,8 +1551,13 @@ pub async fn assistant_send_to_project(
         inner.claim_send(&key, request_id)
     };
     let Some(generation) = claimed else { return Ok(false) };
-    let switch = set_model.unwrap_or(false).then_some(target_session);
-    let answer = send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false), mode, model, switch).await;
+    let (ask, stop) = (ask.unwrap_or(false), stop.unwrap_or(false));
+    let answer = if ask || stop {
+        control_claimed(&app, &key, project, text, ask, question, stop, target_session, work_origin).await
+    } else {
+        let (switch, only) = if set_model.unwrap_or(false) { (Some(target_session), None) } else { (None, target_session) };
+        send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false), mode, model, switch, only, work_origin).await
+    };
     answer_keryx(&app, &key, generation, &answer).await;
     Ok(true)
 }
@@ -1365,7 +1604,13 @@ async fn send_claimed(
     mode: Option<String>,
     model: Option<String>,
     switch: Option<Option<String>>,
+    only: Option<String>,
+    work_origin: Option<String>,
 ) -> SendAnswer {
+    let only = match check_target(only.as_deref(), new_session) {
+        Ok(only) => only,
+        Err(refused) => return SendAnswer::Outcome(refused),
+    };
     // A model switch carries no text: its session and model are checked instead.
     let switching = match &switch {
         Some(session) => match check_switch(&project, session.as_deref(), model.as_deref()) {
@@ -1390,8 +1635,61 @@ async fn send_claimed(
         if let Ok((id, _)) = &queued {
             match switching {
                 Some((session, model)) => inner.set_delivery_switch(&target, *id, session, model),
-                None => inner.set_delivery_mode(&target, *id, mode, model),
+                None => {
+                    inner.set_delivery_mode(&target, *id, mode, model);
+                    inner.set_delivery_target(&target, *id, only);
+                    inner.set_delivery_origin(&target, *id, work_origin);
+                }
             }
+        }
+        queued
+    };
+    let (id, waiter) = match queued {
+        Ok(queued) => queued,
+        Err(refused) => return SendAnswer::Outcome(refused),
+    };
+    let _ = app.emit_to(target.as_str(), DELIVERY_EVENT, ());
+    let waiting = app.clone();
+    let waited = tauri::async_runtime::spawn_blocking(move || {
+        await_report(&waiting.state::<AssistantChat>().inner, &target, id, waiter, DELIVERY_TIMEOUT, TAKEN_REPORT_TIMEOUT)
+    })
+    .await
+    .unwrap_or(Err(RecvTimeoutError::Disconnected));
+    outcome_of(waited, DELIVERY_TIMEOUT)
+}
+
+/// An ask or a stop: only a project a view already shows is reached, and nothing is opened or brought forward for it
+/// (the operator's screen does not change). The view answers from its session and the host passes that on.
+#[allow(clippy::too_many_arguments)]
+async fn control_claimed(
+    app: &AppHandle,
+    key: &str,
+    project: String,
+    text: String,
+    ask: bool,
+    question: Option<String>,
+    stop: bool,
+    target_session: Option<String>,
+    work_origin: Option<String>,
+) -> SendAnswer {
+    let control = match check_control(&project, ask, question.as_deref(), stop, target_session.as_deref()) {
+        Ok(control) => control,
+        Err(refused) => return SendAnswer::Outcome(refused),
+    };
+    let nothing = if ask { "nothing was asked" } else { "nothing was stopped" };
+    let Some(target) = crate::projects::open_view_for_assistant(app, &project) else {
+        return SendAnswer::Outcome(SendOutcome::refused(format!(
+            "not-open: {project} is not open in Keryx Desktop, so no session of it runs; {nothing}"
+        )));
+    };
+    let text = if stop { text } else { String::new() };
+    let queued = {
+        let chat = app.state::<AssistantChat>();
+        let mut inner = chat.inner.lock().unwrap();
+        let queued = inner.queue_send(key, &target, text, false);
+        if let Ok((id, _)) = &queued {
+            inner.set_delivery_control(&target, *id, &control);
+            inner.set_delivery_origin(&target, *id, work_origin);
         }
         queued
     };
@@ -1470,9 +1768,22 @@ pub fn assistant_delivery_result(
     queued: Option<bool>,
     paused: Option<bool>,
     model: Option<ModelOutcome>,
+    ask: Option<Value>,
+    stop: Option<Value>,
+    sent: Option<bool>,
+    send_reason: Option<String>,
     error: Option<String>,
 ) -> bool {
+    let mut inner = chat.inner.lock().unwrap();
+    let control = inner.delivery_control(webview.label(), id);
     let report = match (session_id, error) {
+        (Some(session_id), None) if !session_id.is_empty() && control.is_some() => controlled_report(
+            control == Some(true),
+            session_id,
+            queued.unwrap_or(false),
+            paused.unwrap_or(false),
+            control_fields(ask, stop, sent, send_reason),
+        ),
         (Some(session_id), None) if !session_id.is_empty() => DeliveryReport::Delivered {
             session_id,
             queued: queued.unwrap_or(false),
@@ -1482,7 +1793,7 @@ pub fn assistant_delivery_result(
         (_, Some(reason)) if !reason.is_empty() => DeliveryReport::Failed { reason },
         _ => DeliveryReport::Failed { reason: "not-ready: the project's session gave no answer; nothing was sent".into() },
     };
-    chat.inner.lock().unwrap().finish_delivery(webview.label(), id, report)
+    inner.finish_delivery(webview.label(), id, report)
 }
 
 #[cfg(test)]
@@ -1552,21 +1863,97 @@ mod tests {
         let socket = Path::new("/home/op/.local/share/keryx/assistant/service.sock");
         let acp = vec!["acp", "--profile", "assistant"];
         let attach = vec!["assistant", "attach"];
+        // Nothing set: the service is on by default (no config.json under /home/op), so a listening service is attached to.
+        assert_eq!(assistant_args(&home, |p| p == socket), attach);
         // The flag off: the app runs the chat itself, whatever is listening.
-        assert_eq!(assistant_args(&home, |_| true), acp);
+        let mut off = home.clone();
+        off.insert("KERYX_ASSISTANT_SERVICE".into(), "0".into());
+        assert_eq!(assistant_args(&off, |_| true), acp);
         let mut on = home.clone();
         on.insert("KERYX_ASSISTANT_SERVICE".into(), "1".into());
         assert_eq!(assistant_service_socket(&on).as_deref(), Some(socket));
         assert_eq!(assistant_args(&on, |p| p == socket), attach);
         // The flag on but no service running: the old spawn.
         assert_eq!(assistant_args(&on, |_| false), acp);
-        // Only `1` turns it on.
+        // Only `1` and `0` decide; anything else leaves it to the setting, which is on by default.
         let mut other = home.clone();
         other.insert("KERYX_ASSISTANT_SERVICE".into(), "true".into());
-        assert_eq!(assistant_args(&other, |_| true), acp);
+        assert_eq!(assistant_args(&other, |p| p == socket), attach);
         // XDG_DATA_HOME places keryx's directory, as keryx's own `keryxConfigDir` does.
         on.insert("XDG_DATA_HOME".into(), "/data/xdg".into());
         assert_eq!(assistant_service_socket(&on).as_deref(), Some(Path::new("/data/xdg/keryx/assistant/service.sock")));
+    }
+
+    #[test]
+    fn assistant_background_start_takes_the_chat_from_no_view_and_leaves_the_apps_own_chat_alone() {
+        let mut inner = ChatInner::default();
+        assert!(inner.free_for_background("a", false));
+        // The app's own chat runs: nothing attaches by itself, also after its view left it.
+        inner.attach("a", 1);
+        inner.release("a");
+        assert_eq!(inner.owner.as_deref(), Some("a"));
+        assert!(!inner.free_for_background("a", true));
+        inner.view_closed("a");
+        assert!(!inner.free_for_background("b", true));
+        // Attached to the service: the view that has the chat keeps it until it leaves or closes.
+        inner.via_service = true;
+        inner.attach("a", 2);
+        assert!(inner.free_for_background("a", true));
+        assert!(!inner.free_for_background("b", true));
+        assert!(!inner.free_for_background("b", false), "the view whose attachment ended comes back itself");
+        inner.release("b");
+        assert!(!inner.free_for_background("b", true), "only the view that has it can leave it");
+        inner.release("a");
+        assert!(inner.free_for_background("b", true));
+        inner.attach("b", 3);
+        inner.view_closed("b");
+        assert!(inner.free_for_background("a", true));
+    }
+
+    /// Between the numbering of an operator's start in one view and its worker's attach, no other view attaches by itself:
+    /// its newer number would take the chat from the view the operator just opened.
+    #[test]
+    fn assistant_background_start_does_not_overtake_a_view_the_operator_is_opening() {
+        let mut inner = ChatInner::default();
+        inner.note_start("b", 1);
+        assert!(!inner.free_for_background("a", false));
+        assert!(inner.free_for_background("b", false), "its own start does not hold the view back");
+        inner.attach("b", 1);
+        inner.via_service = true;
+        inner.release("b");
+        assert!(inner.free_for_background("a", true));
+        // The window that was opening it closed first.
+        inner.note_start("b", 2);
+        assert!(!inner.free_for_background("a", true));
+        inner.view_closed("b");
+        assert!(inner.free_for_background("a", true));
+        // A late older start, after the newer one's view left, does not make that newer one look under way for ever.
+        inner.note_start("c", 3);
+        inner.note_start("d", 4);
+        inner.attach("d", 4);
+        inner.release("d");
+        inner.attach("c", 3);
+        inner.release("c");
+        assert!(inner.free_for_background("a", true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn assistant_service_listens_only_with_the_switch_on_and_a_live_socket() {
+        // A short path: a Unix socket's is limited to about 100 bytes.
+        let data = tempfile::Builder::new().prefix("kx").tempdir_in("/tmp").unwrap();
+        let assistant = data.path().join("keryx").join("assistant");
+        std::fs::create_dir_all(&assistant).unwrap();
+        let mut env: HashMap<String, String> = [("XDG_DATA_HOME".to_string(), data.path().display().to_string())].into();
+        assert!(!service_listens(&env), "no socket");
+        let listener = std::os::unix::net::UnixListener::bind(assistant.join("service.sock")).unwrap();
+        assert!(service_listens(&env));
+        env.insert("KERYX_ASSISTANT_SERVICE".into(), "0".into());
+        assert!(!service_listens(&env), "the switch is off");
+        env.remove("KERYX_ASSISTANT_SERVICE");
+        drop(listener);
+        assert!(assistant.join("service.sock").exists());
+        assert!(!service_listens(&env), "a socket nobody listens on");
     }
 
     #[cfg(unix)]
@@ -1577,15 +1964,20 @@ mod tests {
         std::fs::create_dir_all(&assistant).unwrap();
         let mut env: HashMap<String, String> = [("XDG_DATA_HOME".to_string(), data.path().display().to_string())].into();
         let config = |text: &str| std::fs::write(assistant.join("config.json"), text).unwrap();
-        assert_eq!(assistant_service_socket(&env), None);
+        let socket = Some(assistant.join("service.sock"));
+        // keryx's default is on: no file gives the same answer keryx's daemon acts on.
+        assert_eq!(assistant_service_socket(&env), socket, "no config.json");
         config(r#"{"switches":{"service":true}}"#);
-        assert_eq!(assistant_service_socket(&env), Some(assistant.join("service.sock")));
+        assert_eq!(assistant_service_socket(&env), socket);
         env.insert("KERYX_ASSISTANT_SERVICE".into(), "0".into());
         assert_eq!(assistant_service_socket(&env), None);
         env.remove("KERYX_ASSISTANT_SERVICE");
-        for off in [r#"{"switches":{"service":false}}"#, r#"{"switches":{}}"#, r#"{"switches":{"service":"on"}}"#, "{"] {
-            config(off);
-            assert_eq!(assistant_service_socket(&env), None, "{off}");
+        config(r#"{"switches":{"service":false}}"#);
+        assert_eq!(assistant_service_socket(&env), None, "a stored false is off");
+        // A missing block or key, a value that is not a boolean and a file keryx cannot read all leave keryx on its default.
+        for on in [r#"{"switches":{}}"#, r#"{"tiers":{}}"#, r#"{"switches":{"addressBook":false}}"#, r#"{"switches":{"service":"on"}}"#, "{"] {
+            config(on);
+            assert_eq!(assistant_service_socket(&env), socket, "{on}");
         }
     }
 
@@ -1709,6 +2101,22 @@ mod tests {
     }
 
     #[test]
+    fn a_text_for_one_session_names_it_to_the_view_and_a_malformed_id_is_refused_never_dropped() {
+        assert_eq!(check_target(None, true), Ok(None));
+        assert_eq!(check_target(Some(" s-1 "), false), Ok(Some("s-1".to_string())));
+        assert!(check_target(Some("s\n1"), false).is_err());
+        assert!(check_target(Some(""), false).is_err());
+        assert!(check_target(Some("s-1"), true).is_err());
+        let mut inner = ChatInner::default();
+        let (id, _w) = inner.queue_delivery("project-3", "Continue.".into(), false).unwrap();
+        inner.set_delivery_target("project-3", id, Some("s-1".into()));
+        assert_eq!(
+            serde_json::to_value(inner.take_delivery("project-3", PAGE).unwrap()).unwrap(),
+            json!({ "id": id, "text": "Continue.", "newSession": false, "targetSession": "s-1" })
+        );
+    }
+
+    #[test]
     fn a_model_switch_needs_an_absolute_folder_a_plain_session_id_and_a_plain_model() {
         let dir = std::env::temp_dir();
         let folder = dir.to_str().unwrap();
@@ -1761,15 +2169,32 @@ mod tests {
         assert_eq!(inner.take_delivery("project-4", PAGE), None, "another view gets nothing");
         assert_eq!(
             inner.take_delivery("project-3", PAGE),
-            Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true, mode: None, model: None, set_model: false, target_session: None })
+            Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true, mode: None, model: None, set_model: false, target_session: None, ask: false, question: None, stop: false, work_origin: None })
         );
         let sent = || DeliveryReport::Delivered { session_id: "s-9".into(), queued: false, paused: false, model: None };
         assert!(!inner.finish_delivery("project-3", id + 1, sent()));
         assert!(inner.finish_delivery("project-3", id, sent()));
         assert!(!inner.finish_delivery("project-3", id, sent()), "answered once");
         let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
-        assert_eq!(outcome, SendOutcome { opened: true, session_id: Some("s-9".into()), queued: None, paused: None, model: None, reason: None });
+        assert_eq!(outcome, SendOutcome { opened: true, session_id: Some("s-9".into()), queued: None, paused: None, model: None, reason: None, control: None });
         assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-9" }));
+    }
+
+    #[test]
+    fn a_delivery_says_where_its_work_began_in_one_of_keryx_words_or_not_at_all() {
+        let mut inner = ChatInner::default();
+        let words = WORK_ORIGINS.map(|word| (Some(word), Some(word)));
+        assert!(words.contains(&(Some("assistant"), Some("assistant"))), "the owner's own Telegram message");
+        for (said, kept) in words.into_iter().chain([(Some("desktop"), None), (Some(""), None), (None, None)]) {
+            let (id, _waiter) = inner.queue_delivery("project-3", "run the tests".into(), false).unwrap();
+            inner.set_delivery_origin("project-3", id, said.map(str::to_owned));
+            let taken = inner.take_delivery("project-3", PAGE).unwrap();
+            assert_eq!(serde_json::to_value(&taken).unwrap().get("workOrigin").and_then(Value::as_str), kept);
+            // What the view has already is not rewritten.
+            inner.set_delivery_origin("project-3", id, Some("session".into()));
+            assert_eq!(inner.deliveries["project-3"].back().unwrap().request.work_origin.as_deref(), kept);
+            assert!(inner.finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s".into(), queued: false, paused: false, model: None }));
+        }
     }
 
     #[test]
@@ -1921,7 +2346,7 @@ mod tests {
         assert!(chat.lock().unwrap().finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-2".into(), queued: false, paused: false, model: None }),
             "the late report is accepted");
         let answer = outcome_of(sender.join().unwrap(), DELIVERY_TIMEOUT);
-        assert_eq!(answer, SendAnswer::Outcome(SendOutcome { opened: true, session_id: Some("s-2".into()), queued: None, paused: None, model: None, reason: None }));
+        assert_eq!(answer, SendAnswer::Outcome(SendOutcome { opened: true, session_id: Some("s-2".into()), queued: None, paused: None, model: None, reason: None, control: None }));
     }
 
     /// F-018: a taken text whose report never comes, or whose view closes, is answered as unknown: a JSON-RPC error
@@ -2293,6 +2718,64 @@ mod tests {
     }
 
     /// A send `key` keryx made (request id `id`), delivered to `label` and taken by page `PAGE`: its delivery id.
+    /// An ask is checked, carried to the view as `ask` with its question and no text, and the view's answer reaches
+    /// keryx beside `opened: true`; nothing is watched for a reply.
+    #[test]
+    fn assistant_ask_is_carried_to_the_view_and_its_answer_passed_on_unwatched() {
+        let project = std::env::temp_dir().to_string_lossy().to_string();
+        assert_eq!(check_control(&project, true, Some("  what now?  "), false, None), Ok(Control::Ask { question: "what now?".into() }));
+        assert!(check_control(&project, true, Some(" "), false, None).is_err());
+        assert!(check_control(&project, true, Some(&"x".repeat(QUESTION_MAX + 1)), false, None).is_err());
+        assert!(check_control("relative", true, Some("hi"), false, None).is_err());
+        let mut inner = ChatInner::default();
+        inner.claim_send("1", json!(1)).unwrap();
+        let (id, waiter) = inner.queue_send("1", "project-3", String::new(), false).unwrap();
+        inner.set_delivery_control("project-3", id, &Control::Ask { question: "what now?".into() });
+        let taken = inner.take_delivery("project-3", PAGE).unwrap();
+        assert!(taken.ask && !taken.stop);
+        assert_eq!(serde_json::to_value(&taken).unwrap(), json!({ "id": id, "text": "", "newSession": false, "ask": true, "question": "what now?" }));
+        assert_eq!(inner.delivery_control("project-3", id), Some(false));
+        let fields = control_fields(Some(json!({ "answer": "tests", "status": { "busy": true } })), None, None, None);
+        let report = controlled_report(false, "s-1".into(), false, false, fields);
+        assert!(inner.finish_delivery("project-3", id, report));
+        assert!(inner.awaited.is_empty(), "an ask starts no turn");
+        let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-1", "ask": { "answer": "tests", "status": { "busy": true } } }));
+    }
+
+    /// A stop names its session or none; with a text that went out, the turn it starts is watched for its reply, and
+    /// one whose text was not sent is not.
+    #[test]
+    fn assistant_stop_with_a_text_is_watched_for_its_reply_but_not_when_the_text_was_not_sent() {
+        let project = std::env::temp_dir().to_string_lossy().to_string();
+        assert_eq!(check_control(&project, false, None, true, None), Ok(Control::Stop { session: None }));
+        assert_eq!(check_control(&project, false, None, true, Some(" s-1 ")), Ok(Control::Stop { session: Some("s-1".into()) }));
+        assert!(check_control(&project, false, None, true, Some("a\u{7}b")).is_err());
+        let mut inner = ChatInner::default();
+        inner.claim_send("1", json!(1)).unwrap();
+        let (id, waiter) = inner.queue_send("1", "project-3", "run only lint".into(), false).unwrap();
+        inner.set_delivery_control("project-3", id, &Control::Stop { session: Some("s-1".into()) });
+        let taken = inner.take_delivery("project-3", PAGE).unwrap();
+        assert!(taken.stop && taken.target_session.as_deref() == Some("s-1"));
+        assert_eq!(inner.delivery_control("project-3", id), Some(true));
+        let fields = control_fields(None, Some(json!({ "stopped": true, "queueLength": 1, "queuePaused": false })), None, None);
+        assert!(inner.finish_delivery("project-3", id, controlled_report(true, "s-1".into(), true, false, fields)));
+        assert!(inner.awaited.contains_key(&id), "the text's turn is watched");
+        let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        assert_eq!(
+            serde_json::to_value(&outcome).unwrap(),
+            json!({ "opened": true, "sessionId": "s-1", "queued": true, "stop": { "stopped": true, "queueLength": 1, "queuePaused": false } })
+        );
+        // Not sent: no watch, and keryx hears why.
+        let unsent = control_fields(None, Some(json!({ "stopped": false })), Some(false), Some("full\u{7}".into())).unwrap();
+        assert_eq!(unsent.get("sendReason"), Some(&json!("full")));
+        assert!(matches!(controlled_report(true, "s-1".into(), false, false, Some(unsent)), DeliveryReport::Controlled { awaits_reply: false, .. }));
+        // A plain text is not a control; a report without its fields, or too large, is not passed on.
+        assert_eq!(control_fields(None, None, None, None), None);
+        assert_eq!(control_fields(Some(json!({ "answer": "x".repeat(CONTROL_MAX_BYTES) })), None, None, None), None);
+        assert!(matches!(controlled_report(false, "s-1".into(), false, false, None), DeliveryReport::Unknown { .. }));
+    }
+
     fn delivered(inner: &mut ChatInner, key: &str, id: Value, label: &str, queued: bool) -> u64 {
         inner.claim_send(key, id).unwrap();
         let (delivery, _waiter) = inner.queue_send(key, label, "how is it?".into(), false).unwrap();

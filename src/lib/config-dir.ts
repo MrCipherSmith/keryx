@@ -43,6 +43,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   renameSync,
   type Stats,
   statSync,
@@ -295,6 +296,47 @@ export function readTurnFile(file: string): ConfigReadResult {
 }
 
 /**
+ * The complete lines an append-only turn file gained after byte `from`: the text up to and including its last newline,
+ * and `end`, the byte the next read starts at. A line still being written is left for the next read. `reset`: the file
+ * is now shorter than `from` (it was replaced), so the text is read from the start. Same checks as `readTurnFile`, with
+ * the bound applied to what is read. `unterminated`: the file does not end in a newline, so its last line is still being
+ * written or was cut off, and is not in `text`.
+ */
+export function readTurnFileFrom(file: string, from: number): { ok: true; text: string; end: number; reset: boolean; unterminated: boolean } | { ok: false; reason: ConfigReadFailure; size?: number } {
+  let fd: number;
+  try {
+    fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  } catch (error) {
+    // Only a file that is not there is absent; EACCES, EMFILE and the rest are a read that failed, which a caller
+    // deciding from the file (a settle) must not take for "nothing new".
+    return { ok: false, reason: (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unreadable" };
+  }
+  try {
+    const stats = fstatSync(fd);
+    if (!stats.isFile()) return { ok: false, reason: "not-regular" };
+    const reset = stats.size < from;
+    const start = reset ? 0 : from;
+    const length = stats.size - start;
+    if (length > MAX_TURN_FILE_BYTES) return { ok: false, reason: "too-large", size: stats.size };
+    if (length === 0) return { ok: true, text: "", end: start, reset, unterminated: false };
+    const bytes = Buffer.alloc(length);
+    let read = 0;
+    while (read < length) {
+      const got = readSync(fd, bytes, read, length - read, start + read);
+      if (got === 0) break;
+      read += got;
+    }
+    const last = bytes.subarray(0, read).lastIndexOf(0x0a);
+    if (last < 0) return { ok: true, text: "", end: start, reset, unterminated: true };
+    return { ok: true, text: bytes.subarray(0, last + 1).toString("utf8"), end: start + last + 1, reset, unterminated: last + 1 < read };
+  } catch {
+    return { ok: false, reason: "unreadable" };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
  * Create a directory below the shared root, owner-only at every level.
  *
  * `mkdirSync`'s `mode` applies at CREATION only, so a level that already exists
@@ -366,7 +408,14 @@ export function appendOwnerOnlyLine(file: string, line: string): void {
   }
 }
 
-/** Append one record to a private regular file, refusing links and unsafe permissions. */
+/**
+ * Append one record to a private regular file, refusing links and unsafe permissions.
+ *
+ * The record brings its own newline before it as well as after it, in one write: a line another writer left unfinished
+ * (it died, the disk was full) stays one unreadable line and never swallows this one. Looking at the file's end first
+ * instead would leave a gap in which another process can write, and records were lost in it. So the file has blank
+ * lines between its records, and a reader must skip them.
+ */
 export function appendPrivateRecord(file: string, line: string): void {
   const fd = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
   try {
@@ -374,7 +423,7 @@ export function appendPrivateRecord(file: string, line: string): void {
     if (!info.isFile() || (process.platform !== "win32" && (info.mode & 0o077) !== 0) || info.nlink !== 1) {
       throw new Error("Private journal requires an owner-only regular file.");
     }
-    const bytes = Buffer.from(`${line}\n`);
+    const bytes = Buffer.from(`\n${line}\n`);
     if (writeSync(fd, bytes) !== bytes.length) throw new Error("Incomplete private journal write.");
   } finally {
     closeSync(fd);

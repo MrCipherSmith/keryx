@@ -199,11 +199,12 @@ export function defangLinks(text: string): string {
  * before any cut (a cut first could split a secret and hide it from the scrubber), every link is
  * defanged ({@link defangLinks}), and only then is the result capped at `max` code points (never
  * splitting a surrogate pair). `redact` is the caller's scrubber. Callers bound the input (a report
- * field comes from the last 64 KiB of the final message).
+ * field comes from the last 64 KiB of the final message). `defang` replaces {@link defangLinks} for a sink that shows part of
+ * the text where a messenger makes no link.
  */
-export function sanitiseNotifyText(raw: string, max: number, redact: (text: string) => string): string {
+export function sanitiseNotifyText(raw: string, max: number, redact: (text: string) => string, defang: (text: string) => string = defangLinks): string {
   const clean = raw.replace(CONTROL_AND_INVISIBLE, " ").replace(/\s+/g, " ").trim();
-  const scrubbed = defangLinks(redact(clean).replace(CONTROL_AND_INVISIBLE, " ").replace(/\s+/g, " ").trim());
+  const scrubbed = defang(redact(clean).replace(CONTROL_AND_INVISIBLE, " ").replace(/\s+/g, " ").trim());
   const points = Array.from(scrubbed);
   return points.length <= max ? scrubbed : `${points.slice(0, Math.max(0, max - 1)).join("")}…`;
 }

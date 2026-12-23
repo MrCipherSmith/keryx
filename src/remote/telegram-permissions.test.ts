@@ -251,7 +251,7 @@ describe("the Always button (AC9, AC10)", () => {
     await client.reportApprovalResult(got.approvalId as string, true);
     await until(() => current(prompt.message.messageId).text.includes("Remembered: docker ps"), "the remembered note");
     const text = current(prompt.message.messageId).text;
-    expect(text).toContain(`Allowed by user ${OWNER_ID}`);
+    expect(text).toContain(`Allowed by you`);
     expect(text).not.toContain("Saving the rule");
     expect(text).toContain("Run `docker ps`?");
 

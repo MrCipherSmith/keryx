@@ -11,9 +11,10 @@
 //     narration ("let me look") and is dropped, exactly as a live Telegram reply drops it.
 // Tool calls, tool output and reasoning are never part of it.
 
+import { forwardedReplayText } from "../assistant/forwarded-message";
 import type { NormalizedMessage } from "../harness/provider/types";
 import { isOperatorMessage } from "../session/compact";
-import { looksLikeSecret, redactSensitiveText } from "../security/service";
+import { looksLikeSecret, redactSensitiveLines } from "../security/service";
 
 export { looksLikeSecret };
 
@@ -86,7 +87,7 @@ export function qualifyingHistory(
     }
     if (isOperatorMessage(message) && message.content.trim().length > 0) {
       flush();
-      items.push({ role: "user", text: message.content });
+      items.push({ role: "user", text: forwardedReplayText(message.content) });
     }
   }
   // While a turn is running its assistant message is still being written: the streaming loop
@@ -119,7 +120,7 @@ export const HISTORY_SECRET_PLACEHOLDER = "[сообщение скрыто: п�
 export function formatHistoryItem(item: HistoryItem): string {
   // The raw text, before the redactor: it is the redactor's blind spots this guards.
   if (looksLikeSecret(item.text)) return `${ROLE_LABEL[item.role]}:\n${HISTORY_SECRET_PLACEHOLDER}`;
-  const safe = redactSensitiveText(item.text).trim();
+  const safe = redactSensitiveLines(item.text).trim();
   let body = safe;
   if (safe.length > HISTORY_ITEM_MAX_CHARS) {
     let end = HISTORY_ITEM_MAX_CHARS;

@@ -11,30 +11,11 @@ import { readServiceState, serviceSocketPath } from "../assistant/service-state"
 import { attachToService } from "../commands/assistant";
 import { until } from "../remote/remote.test-helpers";
 import { type AssistantService, interruptedNote, type ServiceFrame, startAssistantService } from "./assistant-service";
-import { type Box, heldProvider, inProcessChat, newBox } from "./assistant-service.test-helpers";
+import { attachApp, type Box, heldProvider, inProcessChat, newBox, openChat } from "./assistant-service.test-helpers";
 import { recordingProvider, removeFixtureFiles, textRound, toolRound } from "./shell-profile.test-helpers";
 
 const FAST = { backoffMs: [5], stableMs: 60_000, desktopChatOpen: () => false } as const;
 const ASK_FORMAT = toolRound("q1", "ask_user", { question: "Which report format?", options: [{ id: "short", label: "Short" }, { id: "full", label: "Full" }] });
-
-/** An app attached in this process: what it received, and requests it sends with their answers. */
-function attachApp(service: AssistantService) {
-  const received: ServiceFrame[] = [];
-  const attachment = service.attach({ send: (frame) => received.push(frame) });
-  let seq = 0;
-  const request = async (method: string, params: Record<string, unknown>): Promise<ServiceFrame> => {
-    seq += 1;
-    const id = `app-req-${seq}`;
-    attachment.receive({ jsonrpc: "2.0", id, method, params });
-    await until(() => received.some((frame) => frame.id === id && frame.method === undefined), `the answer to ${method}`, 10_000);
-    return received.find((frame) => frame.id === id && frame.method === undefined) as ServiceFrame;
-  };
-  const updates = (): Array<{ sessionUpdate?: string; content?: { text?: string }; _meta?: { keryx?: { replay?: boolean } } }> =>
-    received.filter((frame) => frame.method === "session/update").map((frame) => frame.params?.["update"] as never);
-  const texts = (kind: string): string => updates().filter((u) => u.sessionUpdate === kind).map((u) => u.content?.text ?? "").join("");
-  const requests = (method: string): ServiceFrame[] => received.filter((frame) => frame.method === method && frame.id !== undefined);
-  return { received, attachment, request, updates, texts, requests };
-}
 
 const mirrorTexts = (box: Box): string[] => listMirror(box.dir).map((entry) => entry.text);
 
@@ -47,12 +28,6 @@ afterEach(async () => {
   if (box !== undefined) rmSync(box.base, { recursive: true, force: true });
   box = undefined;
 });
-
-/** Open the hosted chat as Desktop does: `session/new` names it, `session/load` shows it. */
-async function openChat(app: ReturnType<typeof attachApp>) {
-  const named = await app.request("session/new", { cwd: "~", mcpServers: [] });
-  return app.request("session/load", { sessionId: (named.result as { sessionId: string }).sessionId, cwd: "~", mcpServers: [] });
-}
 
 test("an app attaches: it gets the chat's own initialize, opens the hosted chat with its history, and detaching ends nothing", async () => {
   box = newBox();

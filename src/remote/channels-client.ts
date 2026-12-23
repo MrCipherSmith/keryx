@@ -331,8 +331,11 @@ export class ChannelsClient {
   }
 
   private legacyAllowed(): { ok: true } | { ok: false; code: string; reason: string } {
-    if (fileExists(channelRecordPath(this.options.dir))) return { ok: false, code: "upgrade-required", reason: "This channel uses revisioned configuration; update the client before changing it." };
-    return { ok: true };
+    if (!fileExists(channelRecordPath(this.options.dir))) return { ok: true };
+    // Only the service changes the record, so without it no client can, however new.
+    const reachable = this.reachable();
+    if (!reachable.ok && reachable.code === "serve-down") return { ok: false, code: "serve-down", reason: "The background service is not running. Start `keryx serve`, then try again." };
+    return { ok: false, code: "upgrade-required", reason: "This channel uses revisioned configuration; update the client before changing it." };
   }
 
   /** New clients stage credentials locally; the authenticated request carries only the one-use identifier. */
@@ -361,6 +364,14 @@ export class ChannelsClient {
     if (!capability.ok) return capability;
     return this.call<RevisionedChannelTest>("channels-control", (body) => body.delivered === true && typeof body.machine === "string",
       { version: 1, action: "test", expectedRevision });
+  }
+
+  /** The link to the connected group. Asked for when it is opened: it holds the chat id, so the status does not carry it. */
+  async groupLinkRevisioned(expectedRevision: number | null): Promise<ChannelsResult<{ link: string }>> {
+    const capability = await this.revisionedCapability();
+    if (!capability.ok) return capability;
+    return this.call<{ link: string }>("channels-control", (body) => typeof body.link === "string" && /^https:\/\/t\.me\/c\/[1-9][0-9]*\/1$/.test(body.link),
+      { version: 1, action: "group-link", expectedRevision });
   }
 
   async disconnectRevisioned(expectedRevision: number | null): Promise<ChannelsResult<RevisionedChannelDisconnect>> {

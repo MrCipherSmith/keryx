@@ -12,7 +12,9 @@
 //   inbox/          request channel: <id>.json requests, <id>.resolution.json answers (plan decision 1)
 //   journal/        the assistant's own decision journal
 //   config.json     telegram topic, deadlines, breaker limits, tier choices (no model id)
-//   rights.json     the rights file; the assistant never writes it
+//   rights.json     the rights file; written only by the operator's command or their press on a card (rights-tighten.ts)
+//   preferences.json  which assistant preferences the owner confirmed, and where
+//   errands/        the errands the owner started, one file each (errands.ts)
 //   assistant.pid   pid of the running process
 //   assistant.lock  exclusive lock, one process per directory
 //   telegram-state.json  the running process's Telegram loop state, read by the relay probe
@@ -53,6 +55,11 @@ export function assistantJournalDir(dir?: string): string {
 
 export function assistantConfigPath(dir?: string): string {
   return path.join(assistantDirPath(dir), ASSISTANT_CONFIG_FILE);
+}
+
+/** Which preferences the owner confirmed, and where (preferences.ts); their texts are memory entries. */
+export function assistantPreferencesPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), "preferences.json");
 }
 
 export function assistantRightsPath(dir?: string): string {
@@ -105,6 +112,22 @@ export function assistantShellAuditJournalPath(dir?: string): string {
   return path.join(assistantJournalDir(dir), ASSISTANT_SHELL_AUDIT_JOURNAL_FILE);
 }
 
+/** The project sessions the assistant sent work to (src/assistant/spend-ledger.ts, ADR-0006), joined to the spend ledger when it is read. */
+export function assistantDrivenPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), "driven.jsonl");
+}
+
+/** The assistant's errands, one file each, and their event journal (src/assistant/errands.ts, ADR-0006). */
+export const ERRANDS_DIRNAME = "errands";
+
+export function assistantErrandsDir(dir?: string): string {
+  return path.join(assistantDirPath(dir), ERRANDS_DIRNAME);
+}
+
+export function assistantErrandsJournalPath(dir?: string): string {
+  return path.join(assistantJournalDir(dir), "errands.jsonl");
+}
+
 /** The assistant's own service topics: its one general topic on this machine (telegram-topic.ts). */
 export function assistantTopicsPath(dir?: string): string {
   return path.join(assistantDirPath(dir), "topics.json");
@@ -113,4 +136,14 @@ export function assistantTopicsPath(dir?: string): string {
 /** Which forum topic each project's requests go to (project-topics.ts). */
 export function assistantProjectTopicsPath(dir?: string): string {
   return path.join(assistantDirPath(dir), "project-topics.json");
+}
+
+/** The owner's spend limits (limits.ts, ADR-0006), read-only like rights.json. */
+export function assistantLimitsPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), "limits.json");
+}
+
+/** What the assistant process did about the daily limit today (limit-guard.ts). */
+export function assistantLimitsStatePath(dir?: string): string {
+  return path.join(assistantDirPath(dir), "limits-state.json");
 }

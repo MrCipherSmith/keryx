@@ -4,10 +4,12 @@
 /**
  * Characters that reorder, hide or blank out text: every control (Cc) and format (Cf) character —
  * bidi embeddings, overrides, isolates and marks, zero-width characters, soft hyphen, the tag
- * characters of the supplementary plane — plus line/paragraph separators, variation selectors and
- * the blank-rendering Hangul fillers. \n and \t stay real (they are let through by `escape`).
+ * characters of the supplementary plane — plus line/paragraph separators, everything Unicode lets a
+ * renderer ignore (variation selectors, the Hangul fillers), the blank Braille pattern, the empty
+ * musical note, and every space but the ordinary one, at which a shell does not split words.
+ * \n and \t stay real (they are let through by `escape`).
  */
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;
+const HIDDEN = /(?! )[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]/gu;
 
 /**
  * In prose (a question, an option, a title) ZWNJ and ZWJ shape ordinary Persian, Urdu and Indic
@@ -30,9 +32,9 @@ export function revealHidden(s: string): { text: string; changed: boolean } {
   return { text, changed: text !== s };
 }
 
-/** visibleText for prose: also keeps the joiners and emoji selectors that change no order. */
+/** visibleText for prose: also keeps the joiners, emoji selectors and typographic spaces that change no order. */
 export function visibleProse(s: string): string {
-  return s.replace(HIDDEN, (ch) => (ch === "\n" || ch === "\t" || PROSE_KEEP.has(ch) ? ch : escapeChar(ch)));
+  return s.replace(HIDDEN, (ch) => (ch === "\n" || ch === "\t" || PROSE_KEEP.has(ch) || /\p{Zs}/u.test(ch) ? ch : escapeChar(ch)));
 }
 
 /** Lines in a displayed value, for the "N lines" warning. */

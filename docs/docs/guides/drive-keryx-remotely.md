@@ -227,6 +227,13 @@ that it is off.
 
 ### How it behaves
 
+- **Forwarded messages.** A message you forward into a session's topic is somebody
+  else's text, not yours. The session reads it and answers, but what the text leads
+  to asks for your approval, also in `trust` and `auto`. A forwarded message is never
+  a slash command, `/stop`, a status question or the reply to **✍ Other answer**, and
+  it closes no task. The mark is kept in the queue and across a restart of `serve`.
+  What you write yourself is a separate message and a separate turn. Voice notes are
+  not read in these topics.
 - **One poller.** The Telegram transport is a single long-poll loop inside
   `keryx serve`. Shells reach it over loopback with the local shell token, which
   `serve` creates; a shell cannot poll Telegram. A second `keryx serve` on the
@@ -464,17 +471,17 @@ chosen and the buttons go away; approval messages are edited the same way.
 
 **Questions from the agent, and your own answer.** When a turn that started from
 Telegram makes the agent ask a question with options (`ask_user`), the question is
-shown in the topic with one button per option and a last button, **`✍ Свой ответ`**
+shown in the topic with one button per option and a last button, **`✍ Other answer`**
 (own answer). It is shown in the shell's dock at the same time, and the first answer
 wins: the other place is closed, and the topic message is edited to say it was
 answered in the shell, or the dock says it was answered in Telegram. A question from
 a turn typed in the shell, and the pickers behind `/model`, `/connect` and `/resume`,
 have no own-answer button.
 
-- Press `✍ Свой ответ` and keryx posts a message that asks you to reply to it. Reply
+- Press `✍ Other answer` and keryx posts a message that asks you to reply to it. Reply
   to **that message** (Telegram's Reply, not a new line) with your text. The text is
   returned to the agent as your own answer, not as an option. The question message
-  is edited to `Own answer (user <id>, <time>)`: it records who answered and when, not
+  is edited to `Own answer (you, <time>)`: it records who answered and when, not
   the text (the shell's transcript and the journal show the text, redacted). The
   reply must come from the same person who was asked. If the dock answered in the
   same moment, the shell drops your text and the message is corrected to say so.
@@ -506,8 +513,8 @@ turn was stopped.
 **Approval answers are confirmed by the shell.** When you press Allow or Deny,
 `serve` writes the answer to the shell's stream and waits 5 seconds for the shell
 to post `approval-ack`. The ack says whether the answer was applied to a question the
-shell was still waiting on. With an applied ack, the message ends "Allowed by user N at ..." or
-"Denied by user N at ..." and the short reply is "Approval granted." or "Approval
+shell was still waiting on. With an applied ack, the message ends "Allowed by you at ..." or
+"Denied by you at ..." (the person's first name when several people may answer) and the short reply is "Approval granted." or "Approval
 denied.". If the shell had no question waiting for that id (it timed out, or the
 session reconnected), the ack says so and the message ends "Not applied at <time>: the
 shell was no longer waiting for this question, so the Allow from user N changed

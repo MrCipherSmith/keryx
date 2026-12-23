@@ -35,6 +35,8 @@ export interface SessionSpawnDepsInput {
   readonly refreshRoutingProviders?: SpawnSubagentToolDeps["refreshRoutingProviders"];
   readonly getDetectedProviders: SpawnSubagentToolDeps["getDetectedProviders"];
   readonly onFleetEvent?: SpawnSubagentToolDeps["onFleetEvent"];
+  /** The spend ledger's hook: every provider request a native child makes. */
+  readonly onChildCall?: SpawnSubagentToolDeps["onChildCall"];
   readonly hooks?: SpawnSubagentToolDeps["hooks"];
   readonly onLedgerReady?: SpawnSubagentToolDeps["onLedgerReady"];
   readonly getSlateSession?: SpawnSubagentToolDeps["getSlateSession"];
@@ -46,6 +48,10 @@ export interface SessionSpawnDepsInput {
   readonly startManagedChild?: SpawnSubagentToolDeps["startManagedChild"];
   /** D-11: why a managed start cannot run now, read before its approval. */
   readonly managedStartRefusal?: SpawnSubagentToolDeps["managedStartRefusal"];
+  /** Why a managed child cannot take a brief, read before its approval. */
+  readonly managedBriefRefusal?: SpawnSubagentToolDeps["managedBriefRefusal"];
+  /** Why a one-shot external run cannot start from a turn of the given origin, asked before the call's approval. */
+  readonly externalStartRefusal?: SpawnSubagentToolDeps["externalStartRefusal"];
 }
 
 /** The endpoint a session's child is built with: the one the dispatcher named, else {@link routedProviderBaseUrl}'s. */
@@ -84,6 +90,7 @@ export function buildSessionSpawnDeps(input: SessionSpawnDepsInput): SpawnSubage
     cwd: input.cwd,
     ...(input.nativeOnly === true ? { nativeOnly: true } : {}),
     ...(input.onFleetEvent !== undefined ? { onFleetEvent: input.onFleetEvent } : {}),
+    ...(input.onChildCall !== undefined ? { onChildCall: input.onChildCall } : {}),
     // Flow 306 (W6 T13): the session's own hook runtime, so `SubagentStart`/`SubagentStop` fire and
     // the native child's own tool calls run under `hooks.forChild(...)`.
     ...(input.hooks !== undefined ? { hooks: input.hooks } : {}),
@@ -105,6 +112,8 @@ export function buildSessionSpawnDeps(input: SessionSpawnDepsInput): SpawnSubage
     ...(input.runExternal !== undefined ? { runExternal: input.runExternal } : {}),
     ...(input.startManagedChild !== undefined ? { startManagedChild: input.startManagedChild } : {}),
     ...(input.managedStartRefusal !== undefined ? { managedStartRefusal: input.managedStartRefusal } : {}),
+    ...(input.managedBriefRefusal !== undefined ? { managedBriefRefusal: input.managedBriefRefusal } : {}),
+    ...(input.externalStartRefusal !== undefined ? { externalStartRefusal: input.externalStartRefusal } : {}),
   };
 }
 

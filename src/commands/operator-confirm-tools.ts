@@ -29,6 +29,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
+import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { flowCloseSpec, flowReopenSpec } from "./operator-confirm-flow-close";
 import { flowExceptionSpec } from "./operator-confirm-flow-exceptions";
 import { otherConfirmSpecs } from "./operator-confirm-other";
@@ -73,6 +74,8 @@ export interface OperatorConfirmContext {
   readonly now: () => Date;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly signal?: AbortSignal;
+  /** Where the asking turn's work began; only in `buildCard`, and only when the host says. */
+  readonly workOrigin?: WorkOrigin;
 }
 
 /** A card, or why there is nothing to confirm. `prepared` is handed to `apply` unchanged. */
@@ -194,12 +197,13 @@ export function operatorConfirmTool<P>(spec: OperatorConfirmSpec<P>, binding: Op
       risk: "write",
     },
     ...(spec.autoModeGrant === true ? { autoModeGrant: true } : {}),
-    confirmation: async (input) => {
+    confirmation: async (input, ctx) => {
       const nested = nestedAgentCardRefusal(env);
       if (nested !== undefined) return { error: nested };
       let built: OperatorCardResult<P>;
       try {
-        built = await spec.buildCard(input, context());
+        const workOrigin = ctx?.workOrigin?.current();
+        built = await spec.buildCard(input, { ...context(), ...(workOrigin === undefined ? {} : { workOrigin }) });
       } catch (error) {
         return { error: `could not read the state to confirm: ${error instanceof Error ? error.message : String(error)}` };
       }

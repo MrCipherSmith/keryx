@@ -1,5 +1,5 @@
 {
-  "sha": "083a786cd9f59d84869ae2ff4efe310835fb3683f94d61eae53e082a099978b4",
+  "sha": "21b183239a25d6ecef2702e15ef59741bc46429e91877ad053bcecde79086e76",
   "tools": [
     "apply_patch",
     "get_cwd",
@@ -10,8 +10,10 @@
     "plan_update",
     "project_request_answer",
     "project_requests_list",
+    "project_session_ask",
     "project_session_send",
     "project_session_set_model",
+    "project_session_stop",
     "projects_list",
     "read_file",
     "review_dispatch",

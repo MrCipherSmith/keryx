@@ -11,7 +11,7 @@
 // unit tests call the tools directly with injected registry, feed and client seams.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ADDRESS_BOOK_ENV, readStoredDesktopProjects, refreshAddressBook } from "../assistant/address-book";
@@ -267,7 +267,7 @@ describe("AC3 — project_session_send sends only after the approval is allowed"
       expect(sends).toHaveLength(1);
       // The ask came first, and the request went out only after it was answered.
       expect(h.frames.indexOf(asks[0] as Frame)).toBeLessThan(h.frames.indexOf(sends[0] as Frame));
-      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "run the tests", newSession: false, mode: "ask" });
+      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "run the tests", newSession: false, mode: "ask", workOrigin: "session" });
 
       const result = resultOf(h, "project_session_send");
       expect(result.status).toBe("completed");
@@ -312,7 +312,7 @@ describe("AC3 — project_session_send sends only after the approval is allowed"
       const { asks, sends } = await drive(h, sessionId, "ask alpha", NEVER_ASKED, () => ({ result: { opened: true } }));
       expect(asks).toEqual([]);
       // A new session also takes the chat's own model, so it does not start on the project's default.
-      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "status?", newSession: true, mode: "trust", model: currentModel(result) });
+      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "status?", newSession: true, mode: "trust", model: currentModel(result), workOrigin: "session" });
       expect(resultOf(h, "project_session_send").status).toBe("completed");
       const notice = callsOf(h.frames, "project_session_send").updates.find((update) => update._meta?.keryx?.["autoApproved"] === true);
       expect(notice).toBeDefined();
@@ -424,6 +424,91 @@ describe("the assistant tools over injected seams", () => {
     sent.splice(0);
   });
 
+  describe("a send for one named session", () => {
+    const target = { cardId: "done-000000000000001-0123abcd", project: "/work/alpha", sessionId: "s1" };
+    const refused = (reason: string): AcpClientRequestOutcome => ({ kind: "result", result: { opened: false, reason } });
+    const TAKEN: AcpClientRequestOutcome = { kind: "result", result: { opened: true, sessionId: "s1" } };
+    function sendTool(outcome: AcpClientRequestOutcome, over: Partial<AcpAssistantToolsInput> = {}) {
+      const told: unknown[] = [];
+      const built = assistantTools({
+        listProjects: () => [entry("alpha", "/work/alpha"), entry("beta", "/work/beta")],
+        listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
+        sendToProject: answering(outcome),
+        sendTargetsSession: true,
+        continueSent: (_target, refusal) => void told.push(refusal),
+        ...over,
+      });
+      return { tool: built.find((candidate) => candidate.definition.name === "project_session_send")!, told };
+    }
+
+    test("the session goes with the text; another one open is an error that names it, in keryx's own words", async () => {
+      expect((await sendTool(TAKEN).tool.invoke({ project: "alpha", text: "go", sessionId: "s1" })).isError).toBe(false);
+      expect(sent).toEqual([{ project: "/work/alpha", text: "go", newSession: false, workOrigin: "unknown", projectSessionId: "s1" }]);
+      const other = await sendTool(refused("other-session: s2 is the session open in this project; nothing was sent")).tool.invoke({ project: "alpha", text: "go", sessionId: "s1" });
+      expect(other).toMatchObject({ isError: true });
+      expect(other.untrusted).toBeUndefined();
+      expect(other.output).toContain("session s2 is; nothing was sent");
+      const text = await sendTool(refused("other-session: s2\u0007x is it")).tool.invoke({ project: "alpha", text: "go", sessionId: "s1" });
+      expect(text.untrusted).toBe(true);
+    });
+
+    test("a client that cannot check it is sent nothing; a new session or a malformed id is refused", () => {
+      const { sendTargetsSession: _flag, ...old } = { sendTargetsSession: true };
+      const tool = assistantTools({ listProjects: () => [entry("alpha", "/work/alpha")], listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }), sendToProject: answering(TAKEN), ...old }).find((candidate) => candidate.definition.name === "project_session_send")!;
+      expect(tool.refuseBeforeApproval?.({ project: "alpha", text: "go", sessionId: "s1" })?.output).toContain("cannot send to one named session");
+      expect(tool.refuseBeforeApproval?.({ project: "alpha", text: "go" })).toBeUndefined();
+      const { tool: capable } = sendTool(TAKEN);
+      expect(capable.refuseBeforeApproval?.({ project: "alpha", text: "go", sessionId: "s1", newSession: true })?.output).toContain("not both");
+      expect(capable.refuseBeforeApproval?.({ project: "alpha", text: "go", sessionId: "s 1" })?.output).toContain("not a session id");
+      expect(sent).toEqual([]);
+    });
+
+    test("a Continue's turn sends to its card's session whatever the call says, and nowhere else", async () => {
+      const { tool, told } = sendTool(TAKEN, { continueTarget: () => target });
+      await tool.invoke({ project: "alpha", text: "Continue." });
+      expect(sent).toEqual([{ project: "/work/alpha", text: "Continue.", newSession: false, workOrigin: "unknown", projectSessionId: "s1" }]);
+      expect(told).toEqual([undefined]);
+      for (const astray of [{ project: "alpha", sessionId: "s2" }, { project: "beta" }, { project: "alpha", newSession: true }]) {
+        expect(tool.refuseBeforeApproval?.({ text: "Continue.", ...astray })?.output).toContain("this turn sends to that session only");
+        expect((await tool.invoke({ text: "Continue.", ...astray })).isError).toBe(true);
+      }
+      expect(sent).toHaveLength(1);
+    });
+
+    test("a Continue that reached no session is reported: another one open, a refusal, a client too old", async () => {
+      const cases: [AcpClientRequestOutcome, Partial<AcpAssistantToolsInput>, unknown][] = [
+        [refused("other-session: s2 is the session open in this project; nothing was sent"), {}, { why: "other-session", open: "s2" }],
+        [refused("open-failed: no window"), {}, { why: "not-taken" }],
+        [{ kind: "closed", reason: "timeout" }, {}, undefined],
+      ];
+      for (const [outcome, over, refusal] of cases) {
+        const { tool, told } = sendTool(outcome, { continueTarget: () => target, ...over });
+        await tool.invoke({ project: "alpha", text: "Continue." });
+        expect(told).toEqual([refusal]);
+      }
+      sent.splice(0);
+      const { tool, told } = sendTool(TAKEN, { continueTarget: () => target, sendTargetsSession: false });
+      expect(tool.refuseBeforeApproval?.({ project: "alpha", text: "Continue." })?.isError).toBe(true);
+      expect(told).toEqual([{ why: "client-too-old" }]);
+      expect((await tool.invoke({ project: "alpha", text: "Continue." })).isError).toBe(true);
+      expect(sent).toEqual([]);
+    });
+
+    test("a Continue with no Desktop attached to the background chat says so, before the card and after it", async () => {
+      const told: unknown[] = [];
+      const tool = assistantTools({
+        listProjects: () => [entry("alpha", "/work/alpha")],
+        listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
+        continueTarget: () => target,
+        continueSent: (_target, refusal) => void told.push(refusal),
+        projectClient: () => ({ noDesktop: true }),
+      }).find((candidate) => candidate.definition.name === "project_session_send")!;
+      expect(tool.refuseBeforeApproval?.({ project: "alpha", text: "Continue." })?.output).toContain("no Keryx Desktop is attached");
+      expect((await tool.invoke({ project: "alpha", text: "Continue." })).isError).toBe(true);
+      expect(told).toEqual([{ why: "no-desktop" }, { why: "no-desktop" }]);
+    });
+  });
+
   test("risks: the two lists are reads, the send is a write", () => {
     const byName = tools({});
     expect(byName["projects_list"]?.definition.risk).toBe("read");
@@ -488,6 +573,30 @@ describe("the assistant tools over injected seams", () => {
     expect(clientSendsToProject(undefined)).toBe(false);
   });
 
+  test("a folder without .metaproject/index.md is refused with the missing file and what to do, by name and by path", () => {
+    const folder = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-no-index-"))), "Web App");
+    mkdirSync(path.join(folder, ".metaproject"), { recursive: true });
+    try {
+      const fromDesktop: AssistantProject = { path: folder, displayName: "Web App", registered: false, desktop: true };
+      const refuse = (project: string, projects: AssistantProject[]): string | undefined =>
+        tools({ sendToProject: answering({ kind: "result", result: { opened: true } }), projects })["project_session_send"]!.refuseBeforeApproval?.({ project, text: "hi" })?.output;
+      for (const name of ["@web-app", "web-app"]) {
+        expect(refuse(name, [fromDesktop])).toBe(
+          `project_session_send refused: ${folder} has no .metaproject/index.md, so keryx does not know the name "${name}". Name it by its path, or run \`keryx init\` there; nothing was sent`,
+        );
+      }
+      expect(refuse(folder, [])).toContain(`${folder} has no .metaproject/index.md, so keryx does not know it as a project. Open it in Keryx Desktop`);
+      // It still answers to its path, and a name nobody has, two folders share, or an initialized folder has is said as before.
+      expect(refuse(folder, [fromDesktop])).toBeUndefined();
+      expect(refuse("@other", [fromDesktop])).toContain("is not a project keryx or Keryx Desktop knows");
+      expect(refuse("@web-app", [fromDesktop, { ...fromDesktop, path: path.dirname(folder) }])).toContain("is not a project keryx or Keryx Desktop knows");
+      writeFileSync(path.join(folder, ".metaproject", "index.md"), "# Index\n");
+      expect(refuse("@web-app", [fromDesktop])).toContain("is not a project keryx or Keryx Desktop knows");
+    } finally {
+      rmSync(path.dirname(folder), { recursive: true, force: true });
+    }
+  });
+
   test("refused before approval: an empty text, an unknown, an ambiguous or a missing project", () => {
     const send = answering({ kind: "result", result: { opened: true } });
     const byName = tools({
@@ -528,7 +637,7 @@ describe("the assistant tools over injected seams", () => {
     const result = await byName["project_session_send"]!.invoke({ project: "alpha", text: "hi" });
     expect(result.isError).toBe(true);
     expect(result.output).toContain("-32601: Method not found");
-    expect(sent).toEqual([{ project: "/work/alpha", text: "hi", newSession: false }]);
+    expect(sent).toEqual([{ project: "/work/alpha", text: "hi", newSession: false, workOrigin: "unknown" }]);
   });
 
   test("no answer within the wait: the error says delivery is unknown, not that nothing was sent", async () => {
@@ -766,7 +875,7 @@ describe("flow 542 T10 — the assistant tools over injected seams", () => {
     const result = await tools["project_session_send"]!.invoke({ project: shown!.path, text: "hi" });
     expect(result.isError).toBe(false);
     // The client is sent the registry's own path, not the form shown to the model.
-    expect(sent).toEqual([{ project: raw.path, text: "hi", newSession: false }]);
+    expect(sent).toEqual([{ project: raw.path, text: "hi", newSession: false, workOrigin: "unknown" }]);
   });
 
   test("F-033: two names that read the same once stripped stay ambiguous", () => {
@@ -1178,7 +1287,7 @@ describe("the assistant offers the projects Keryx Desktop knows, and never a reg
     expect(send.refuseBeforeApproval?.({ project: "goodea", text: "hi" })).toBeUndefined();
     const result = await send.invoke({ project: "goodea", text: "hi" });
     expect(result.isError).toBe(false);
-    expect(sent).toEqual([{ project: "/work/goodea", text: "hi", newSession: false }]);
+    expect(sent).toEqual([{ project: "/work/goodea", text: "hi", newSession: false, workOrigin: "unknown" }]);
     // A registered folder that is gone is refused once the folders are checked, and nothing is sent.
     const gone = await send.invoke({ project: "tmp-1", text: "hi" });
     expect(gone.isError).toBe(true);
@@ -1249,7 +1358,7 @@ describe("a new session's model: the one the call names, else the project's save
     expect(send.refuseBeforeApproval?.({ project: "alpha", text: "hi", newSession: true, model: "a\u001bb" })?.output).toContain("`model` must be");
     expect(send.refuseBeforeApproval?.({ project: "alpha", text: "hi", newSession: true, model: `p/${"m".repeat(MODEL_VALUE_MAX)}` })?.output).toContain("`model` must be");
     const result = await send.invoke({ project: "alpha", text: "hi", newSession: true, model: "openai-codex/gpt-6.1-terra" });
-    expect(sent).toEqual([{ project: "/work/alpha", text: "hi", newSession: true, model: "openai-codex/gpt-6.1-terra" }]);
+    expect(sent).toEqual([{ project: "/work/alpha", text: "hi", newSession: true, workOrigin: "unknown", model: "openai-codex/gpt-6.1-terra" }]);
     expect(bodyOf(result)).toEqual({ sent: true, project: "/work/alpha", newSession: true, sessionId: "s-1", model: "openai-codex/gpt-6.1-terra", modelSource: "requested" });
   });
 
@@ -1460,7 +1569,7 @@ describe("the request tools: project_requests_list and project_request_answer ov
     expect(sent).toEqual([]);
     const forced = JSON.parse((await send.invoke({ project: "alpha", text: "push it", force: true })).output) as Record<string, unknown>;
     expect(forced).toMatchObject({ queued: true });
-    expect(sent).toEqual([{ project: "/work/alpha", text: "push it", newSession: false }]);
+    expect(sent).toEqual([{ project: "/work/alpha", text: "push it", newSession: false, workOrigin: "unknown" }]);
     // A new session waits behind nothing.
     await send.invoke({ project: "alpha", text: "start fresh", newSession: true });
     expect(sent).toHaveLength(2);

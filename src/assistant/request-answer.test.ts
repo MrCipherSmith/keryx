@@ -67,6 +67,44 @@ function put(request: AssistantRequest): void {
   expect(submitRequest(request, dir)).toEqual({ ok: true });
 }
 
+describe("what the chat may send as the answer to a question", () => {
+  /** Made up, and put together here so that no scanner reads one in the file. */
+  const typed = ["Zq8", "vLm2", "Rt"].join("");
+  const ask = (id: string, text: string): AssistantRequest => question({ id, args: { question: text, options: [{ id: "main", label: "Main", description: "", recommended: true }], allowFreeform: true } });
+  const check = (id: string, input: Parameters<typeof checkAnswer>[1], by: Parameters<typeof checkAnswer>[2]) => checkAnswer(id, input, by, { dir, ...alive });
+
+  test("a handover takes an option from the chat and no words of its own; Desktop takes both", () => {
+    put(ask("hand", "Paste the value here"));
+    for (const by of ["assistant", "operator-via-chat"] as const) {
+      for (const input of [{ verb: "answer", text: typed }, { verb: "answer", text: typed, textIsOwn: true }, { verb: "answer", option: typed }] as const) {
+        const refused = check("hand", input, by);
+        expect(refused.ok).toBe(false);
+        expect(JSON.stringify(refused)).not.toContain(typed);
+      }
+    }
+    expect(check("hand", { verb: "answer", option: "main" }, "operator-via-chat").ok).toBe(true);
+    expect(check("hand", { verb: "answer", text: "Main" }, "operator-via-chat").ok).toBe(true);
+    expect(check("hand", { verb: "answer", text: typed }, "operator").ok).toBe(true);
+  });
+
+  test("a credential question can only be denied through the chat, and the assistant may not answer it", () => {
+    const secret = ask("cred", "What is the database password?");
+    put(secret);
+    expect(assistantMayAnswer(secret, undefined, dir).ok).toBe(false);
+    for (const input of [{ verb: "answer", option: "main" }, { verb: "answer", text: typed }] as const) {
+      expect(check("cred", input, "operator-via-chat").ok).toBe(false);
+      expect(check("cred", input, "assistant").ok).toBe(false);
+      expect(check("cred", input, "operator").ok).toBe(true);
+    }
+    expect(check("cred", { verb: "deny" }, "operator-via-chat").ok).toBe(true);
+  });
+
+  test("an ordinary question takes words of its own from the chat", () => {
+    put(ask("plain", "Which branch?"));
+    expect(check("plain", { verb: "answer", text: "a new branch" }, "operator-via-chat").ok).toBe(true);
+  });
+});
+
 describe("assistantMayAnswer: the dangerous requests stay the operator's", () => {
   test("a routine command, a read and a bounded question may be answered", () => {
     expect(assistantMayAnswer(row(), undefined, dir)).toEqual({ ok: true });

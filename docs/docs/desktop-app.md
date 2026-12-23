@@ -43,7 +43,7 @@ Desktop version, **Update and Relaunch Keryx** appears in the same menu.
 
 ## Use Desktop from Telegram
 
-In the Desktop Telegram preview, **Settings → Integrations → Telegram** starts
+**Settings → Integrations → Telegram** starts
 the local service and connects a bot. Share individual sessions from the
 **Telegram session** button in their header. See the
 [illustrated setup guide](guides/desktop-telegram.md) and
@@ -664,6 +664,8 @@ unanswered message when you send something else, unless you repeat it, build on
 it or ask it to continue. There is no Retry while a turn runs, on a message
 whose attachments the saved history does not keep, or on a review request:
 start the review again instead.
+A message that came from Telegram, Team Hub or the assistant has the note without
+the button: send it again from where it was written.
 
 An ordinary agent question (`ask_user`) appears above the message box the same
 way, after any pending approval. You can use the built-in browser or switch
@@ -770,6 +772,11 @@ Since Desktop 0.5.0, Settings → Assistant → **Features** has three switches:
   project sessions yet.
 - **Ask me for every shell command and edit** (off): these requests from the
   sessions the assistant drives always come to you.
+
+A later keryx adds a fourth, **One Telegram card when a session finishes**
+(off): see [the assistant chat guide](guides/assistant-chat.md#one-card-when-a-session-finishes).
+The app shows it only with a keryx that has it. The card also shows in the
+assistant chat, where it stays while other turns run.
 
 A change applies after the assistant and the app restart.
 

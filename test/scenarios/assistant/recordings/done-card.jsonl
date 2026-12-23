@@ -1,0 +1,7 @@
+[{"kind":"tool_call_start","toolCallId":"d1","toolName":"project_session_send"},{"kind":"tool_call_end","toolCallId":"d1","input":"{\"project\": \"alpha\", \"text\": \"run the tests\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"Sent to alpha."},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"Alpha's tests pass."},{"kind":"model_end"}]
+[{"kind":"tool_call_start","toolCallId":"d2","toolName":"project_session_send"},{"kind":"tool_call_end","toolCallId":"d2","input":"{\"project\": \"alpha\", \"text\": \"Continue.\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"Told alpha to go on."},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"Alpha failed: its model provider is unreachable."},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"You're welcome."},{"kind":"model_end"}]

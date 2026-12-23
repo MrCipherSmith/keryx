@@ -6,6 +6,8 @@
 // in the floor. That is the fail-closed default: a request nobody can classify is never answered by
 // the assistant.
 
+import type { CardChoice } from "../lib/operator-card";
+
 /** The request classes of specification section 3.1, in table order. */
 export const REQUEST_CLASSES = [
   "read-only-tool",
@@ -89,6 +91,43 @@ export const REQUEST_STATUSES = ["pending", "answered", "escalated", "dropped", 
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 export type ResolvedStatus = Exclude<RequestStatus, "pending">;
 
+// What an `apply_patch` call changes (diff-summary.ts). Kept here because Keryx Desktop compiles this file, and it may
+// not pull that module in.
+
+export type DiffAction = "create" | "modify" | "delete" | "rename" | "copy";
+
+export interface DiffFile {
+  readonly action: DiffAction;
+  readonly path: string;
+  /** The file a rename or copy started from. */
+  readonly from?: string;
+  readonly added: number;
+  readonly removed: number;
+  readonly binary?: true;
+  /** The file mode the patch sets, when it is not that of an ordinary file. */
+  readonly mode?: string;
+}
+
+export interface EditSummary {
+  /** At most `FILES_MAX` (diff-summary.ts) of `total`. Empty when the patch names no file for certain. */
+  readonly files: readonly DiffFile[];
+  readonly total: number;
+  readonly added: number;
+  readonly removed: number;
+  /** Lines of the whole patch. */
+  readonly lines: number;
+  /** The first hunk, cut to `HUNK_LINES_MAX` lines. Absent when the patch changes no text. */
+  readonly hunk?: { readonly path: string; readonly text: string };
+  /** The call's arguments besides the patch, one line each. */
+  readonly other: string;
+  /** Every file the patch touches is in `files` with its whole path, and `other` is whole. */
+  readonly complete: boolean;
+  /** The request holds hidden or direction-changing characters, also where it is not shown. */
+  readonly hidden: boolean;
+  /** A timestamp follows a file name in the patch, so git may create or delete that file: `complete` is false. */
+  readonly timestamp?: true;
+}
+
 /**
  * One request an opted-in session hands to the assistant (specification section 6).
  * `id` is at most 40 bytes so `ast:<verb>:<id>` fits a 64 byte Telegram callback.
@@ -111,10 +150,18 @@ export interface AssistantRequest {
   /** Absent for an ordinary session. `assistant-chat` puts the row in the floor whatever its stored class. */
   asker?: AssistantAsker;
   /**
-   * Set on a request raised again after the session refused the assistant chat's answer to it (assistant-leg.ts
-   * `relay`): only the operator answers it, so its card and buttons stay live for them. Absent otherwise.
+   * Set on a permission request of work that began with a message from outside (work-origin.ts), and on a request raised
+   * again after the session refused the assistant chat's answer to it (assistant-leg.ts `relay`): only the
+   * operator answers it, so its card and buttons stay live for them. Absent otherwise.
    */
   operatorOnly?: true;
+  /**
+   * The request belongs to work the owner asked the assistant for with their own Telegram message (work-origin.ts
+   * `assistant`): what risks nothing the assistant answers itself, before the owner is shown a card (assistant-hold.ts).
+   */
+  ownerAsked?: true;
+  /** What the call risks, as a verb phrase ("deletes files"): the reason only the operator answers it (owner-risk.ts). */
+  ownerRisk?: string;
   /**
    * How long the asking session waits, in ms, stamped when it asks (review r2 F-020). The assistant posts and
    * answers the row under the shorter of this and the deadline config.json holds now, so a deadline raised between
@@ -132,7 +179,23 @@ export interface AssistantRequest {
    * settled, so the Telegram card and a late press read it (`registry-closure.ts`). Absent otherwise.
    */
   registryId?: string;
+  /**
+   * What an `apply_patch` call changes, read by its session from the whole patch and redacted, when `args` had to be
+   * cut (diff-summary.ts). For display and for whether the card may offer Approve. Absent otherwise.
+   */
+  edit?: EditSummary;
+  /**
+   * The card's second yes (`ApprovalMeta.cardChoice`): what is allowed plus one more thing the card names. Its button
+   * is offered only where Allow is. Absent on a card with one yes.
+   */
+  cardChoice?: CardChoice;
+  /**
+   * The call was made after content from outside entered the turn (`ApprovalMeta.untrustedOrigin`): the message warns
+   * the operator, as the app's card does.
+   */
+  untrustedOrigin?: true;
 }
+
 
 /** The shape of a registry id a row may carry: a UUID, or any short id of letters, digits and dashes. */
 export const REGISTRY_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
@@ -142,7 +205,8 @@ export function rowDeadlineMs(request: Pick<AssistantRequest, "deadlineMs">, liv
   return request.deadlineMs === undefined ? liveMs : Math.min(request.deadlineMs, liveMs);
 }
 
-export type AssistantAnswer = { decision: "allow" | "deny" } | { decision: "other"; text: string };
+/** `choice`: an allow given with the card's second button (`AssistantRequest.cardChoice`), never with a deny. */
+export type AssistantAnswer = { decision: "allow" | "deny"; choice?: string } | { decision: "other"; text: string };
 
 /**
  * What closes a row. Written once, `O_EXCL`. A row resolved as `escalated`, `dropped` or
@@ -174,7 +238,7 @@ export type AssistantTier = "light" | "standard";
 export const ASSISTANT_TIERS: readonly AssistantTier[] = ["light", "standard"];
 
 /** The parts of the assistant the operator turns on and off (switches.ts). */
-export const ASSISTANT_SWITCHES = ["addressBook", "service", "capabilities"] as const;
+export const ASSISTANT_SWITCHES = ["addressBook", "service", "capabilities", "doneCard", "approvalCard"] as const;
 export type AssistantSwitch = (typeof ASSISTANT_SWITCHES)[number];
 export type AssistantSwitches = Record<AssistantSwitch, boolean>;
 
@@ -195,6 +259,8 @@ export interface AssistantConfig {
     /** Telegram user ids whose button presses and replies count. Absent or empty: nobody is allowed. */
     allowedUserIds?: number[];
   };
+  /** The daily digest (digest-clock.ts): whether it goes out, and when, as local `HH:MM`. */
+  digest: { enabled: boolean; time: string };
   /** Seconds a session waits for the assistant before falling back to its human legs. */
   deadlineSeconds: number;
   breaker: {

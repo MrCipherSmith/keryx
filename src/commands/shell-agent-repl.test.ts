@@ -1,3 +1,4 @@
+import { spendLinesOf } from "../assistant/spend.test-helpers";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { callDiagnostics } from "../lib/call-diagnostics";
 import { randomUUID } from "node:crypto";
@@ -1829,6 +1830,17 @@ test("readline turn totals include billed failed recovery attempts and reset for
   expect(ends[0]?.type === "turn_end" && ends[0].usage).toEqual({ inputTokens: 30, outputTokens: 6, totalTokens: 36, cacheReadTokens: 8, cacheWriteTokens: 3, exact: true } as import("../harness/provider/types").NormalizedUsage);
   expect(ends[1]?.type === "turn_end" && ends[1].usage).toEqual({ inputTokens: 1, outputTokens: 1, exact: false } as import("../harness/provider/types").NormalizedUsage);
   expect(events.filter(e => e.type === "usage")).toHaveLength(3);
+});
+
+test("each model call of the readline shell is a line of the spend ledger, a failed attempt's and one without usage included (ADR-0006)", async () => {
+  const { provider } = recoveryProvider([
+    [{ kind: "usage_update", usage: { inputTokens: 10, outputTokens: 2 } }, { kind: "provider_error", error: { kind: "unavailable", retryable: true, message: "offline" } }],
+    [{ kind: "text_delta", text: "recov" }, { kind: "provider_error", error: { kind: "unavailable", retryable: true, message: "cut" } }],
+    [{ kind: "text_delta", text: "recovered" }, { kind: "usage_update", usage: { inputTokens: 20, outputTokens: 4 } }, { kind: "model_end" }],
+  ]);
+  const lines = await spendLinesOf(() => repl(["hello", "/exit"], { deps: fakeDeps({ provider, tools: [], idSeq: () => "id" }), recovery: { wait: async () => {} } }));
+  const same = { sessionId: null, projectRoot: cwd, surface: "shell", provider: "scripted", model: "m", costUsd: null };
+  expect(lines).toMatchObject([{ ...same, tokens: { in: 10, out: 2 } }, { ...same, tokens: null }, { ...same, tokens: { in: 20, out: 4 } }]);
 });
 
 // ---------------------------------------------------------------------------

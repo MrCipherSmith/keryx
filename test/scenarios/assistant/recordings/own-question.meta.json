@@ -1,5 +1,5 @@
 {
-  "sha": "b9d6ae335610da2edab1c3d4a6b2c3840e9726b950a37f0779fa4313fb7fb336",
+  "sha": "d55be07a8e63375564f0e7f3bd42aaf5706bc1bd81b7613d30687765683a2b90",
   "tools": [
     "apply_patch",
     "ask_user",
@@ -11,8 +11,10 @@
     "plan_update",
     "project_request_answer",
     "project_requests_list",
+    "project_session_ask",
     "project_session_send",
     "project_session_set_model",
+    "project_session_stop",
     "projects_list",
     "read_file",
     "review_dispatch",

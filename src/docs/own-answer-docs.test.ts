@@ -79,10 +79,10 @@ describe("the Telegram remote guide (AC12)", () => {
     expect(flat).not.toContain("says once");
     expect(flat).not.toContain("the question message shows it");
     expect(flat).toContain("answers each such reply");
-    expect(flat).toContain("Own answer (user <id>, <time>)");
+    expect(flat).toContain("Own answer (you, <time>)");
     // the strings the docs quote are the ones the code sends
     const surface = read("src/remote/http-surface.ts");
-    expect(surface).toContain("`Own answer (user ${meta.fromId}, ${when}).`");
+    expect(surface).toContain('`Own answer (${meta.by ?? "you"}, ${when}).`');
     expect(surface).toContain("That question is no longer open, so your reply was not used.");
   });
 

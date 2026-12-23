@@ -186,8 +186,15 @@ export interface QueuedPrompt {
   resumeIssueQuestions?: true;
   /** The assistant chat sent this text (flow 542, review r1 F-024); dropped when the operator rewords it. */
   source?: "assistant";
+  /** Beside `source`: where the work of the text began, sent to keryx with it. */
+  workOrigin?: string;
   /** The assistant chat: the Telegram message this text came from, so its topic can be told if it never goes out. */
   incomingId?: string;
+  /**
+   * The assistant's stop with a text (`project_session_stop`, confirmed on its card): at the front, it goes out even
+   * while the queue is paused, and the prompts behind it keep waiting for the operator's resume.
+   */
+  skipsPause?: true;
   id: number;
   text: string;
 }
@@ -745,8 +752,10 @@ export function applyUpdates(conv: ConvState, updates: readonly QueuedUpdate[]):
  * One per call: sending it makes the session busy again, so the next waits for that turn to end.
  */
 export function pendingQueueSend(conv: ConvState, turnRunning: boolean): QueuedPrompt | null {
-  if (conv.queuePaused || conv.busy || conv.remoteTurn || conv.childWake || turnRunning || !conv.held || conv.replaying) return null;
+  if (conv.busy || conv.remoteTurn || conv.childWake || turnRunning || !conv.held || conv.replaying) return null;
   const first = conv.queue[0];
+  // A paused queue sends nothing, except the assistant's stop text the operator confirmed at its front.
+  if (conv.queuePaused && !first?.skipsPause) return null;
   return first && first.editDraft === undefined ? first : null;
 }
 
@@ -821,7 +830,8 @@ export type Action =
   /** keryx stored nothing of a results prompt (busy, refused, wait): the turn `terminalSent` counted did not start. */
   | { t: "terminalUnsent"; sessionId: string }
   | { t: "command"; sessionId: string; card: Omit<CommandItem, "kind" | "id">; replaceId?: number }
-  | { t: "queueAdd"; sessionId: string; text: string; issueLaunchId?: string; resumeIssueQuestions?: true; source?: "assistant"; incomingId?: string }
+  /** `front`: the prompt goes first and is sent even from a paused queue, whose pause holds the rest (the assistant's stop with a text). */
+  | { t: "queueAdd"; sessionId: string; text: string; issueLaunchId?: string; resumeIssueQuestions?: true; source?: "assistant"; workOrigin?: string; incomingId?: string; front?: true }
   | { t: "queueEdit"; sessionId: string; id: number; edit: QueueEdit }
   | { t: "queueRemove"; sessionId: string; index: number }
   | { t: "queuePause"; sessionId: string; paused: boolean }
@@ -1030,7 +1040,8 @@ export function reducer(state: WindowState, a: Action): WindowState {
       return withConv(state, a.sessionId, c => {
         if (!a.text.trim() || (a.issueLaunchId && c.queue.some(prompt => prompt.issueLaunchId === a.issueLaunchId)) || (a.resumeIssueQuestions && c.queue.some(prompt => prompt.resumeIssueQuestions))) return c;
         const prompt: QueuedPrompt = { id: c.nextId, text: a.text, ...(a.issueLaunchId ? { issueLaunchId: a.issueLaunchId } : {}), ...(a.resumeIssueQuestions ? { resumeIssueQuestions: true as const } : {}),
-          ...(a.source ? { source: a.source } : {}), ...(a.incomingId ? { incomingId: a.incomingId } : {}) };
+          ...(a.source ? { source: a.source } : {}), ...(a.source && a.workOrigin !== undefined ? { workOrigin: a.workOrigin } : {}), ...(a.incomingId ? { incomingId: a.incomingId } : {}) };
+        if (a.front) return { ...c, nextId: c.nextId + 1, queue: [{ ...prompt, skipsPause: true }, ...c.queue] };
         return { ...c, nextId: c.nextId + 1, queue: [...c.queue, prompt] };
       });
     case "queueEdit":
@@ -1049,7 +1060,7 @@ export function reducer(state: WindowState, a: Action): WindowState {
           else if (a.edit === "cancel") queue[index] = original;
           else if (editDraft.trim()) {
             // Reworded by the operator, the text is no longer the assistant's: its mark goes.
-            const { source: _assistant, ...operator } = original;
+            const { source: _assistant, workOrigin: _origin, ...operator } = original;
             queue[index] = editDraft === original.text ? original : { ...operator, text: editDraft };
           }
           else return c;

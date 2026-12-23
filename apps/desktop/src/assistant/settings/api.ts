@@ -4,6 +4,8 @@ import {
   assistantConfigSet,
   assistantConfigSetChatModel,
   assistantConfigShow,
+  assistantLoginStatus,
+  assistantSetLogin,
   assistantRightsSet,
   assistantRightsShow,
   assistantStart,
@@ -15,6 +17,7 @@ import {
   assistantTelegramSetUsers,
   type AssistantCliOutput,
   type AssistantConfigView,
+  type AssistantLoginView,
   type AssistantRightsView,
   type AssistantStatusView,
   type TelegramChatExpected,
@@ -25,7 +28,7 @@ import { settingsGet, settingsSetAssistantAutostart } from "../../platform/comma
 export const TIMING_CONFIG_KEYS = ["tiers.triage", "tiers.judgement", "deadlineSeconds"] as const;
 export type TimingConfigKey = (typeof TIMING_CONFIG_KEYS)[number];
 /** The assistant's switches (keryx src/assistant/switches.ts). */
-export type SwitchName = "addressBook" | "service" | "capabilities";
+export type SwitchName = "addressBook" | "service" | "capabilities" | "doneCard" | "approvalCard";
 export type SwitchConfigKey = `switches.${SwitchName}`;
 /** The assistant chat's own provider and model (review r1 F-064). An empty value on the CLI means not chosen. */
 export type ChatConfigKey = "chat.provider" | "chat.model";
@@ -72,6 +75,10 @@ export interface AssistantSettingsApi {
   /** Desktop's own setting (not keryx's): start the assistant when the app opens. Off by default. */
   autostart(): Promise<boolean>;
   setAutostart(on: boolean): Promise<boolean>;
+  /** keryx's own login unit (`assistant autostart`): the system starts the assistant at login. Read from the system, not stored. */
+  loginStatus(): Promise<AssistantLoginView>;
+  /** Only the change; read the result back with `loginStatus`, so a failed read never reports a change that worked as failed. */
+  setLogin(on: boolean): Promise<AssistantCliOutput>;
 }
 
 export const platformAssistantSettingsApi: AssistantSettingsApi = {
@@ -89,4 +96,6 @@ export const platformAssistantSettingsApi: AssistantSettingsApi = {
   rightsSet: assistantRightsSet,
   autostart: async () => (await settingsGet()).assistantAutostart === true,
   setAutostart: async (on) => (await settingsSetAssistantAutostart(on)).assistantAutostart === true,
+  loginStatus: assistantLoginStatus,
+  setLogin: assistantSetLogin,
 };

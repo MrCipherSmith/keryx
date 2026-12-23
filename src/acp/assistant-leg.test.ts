@@ -97,6 +97,34 @@ describe("request ids", () => {
   });
 });
 
+describe("a patch too long for the row", () => {
+  const raised = async (patch: string) => {
+    const seam = createAssistantSeam({ env: ON, dir, deadlineMs: 5_000, pollMs: 5 });
+    if (seam === undefined) throw new Error("expected the seam");
+    const turn = new AbortController();
+    seam.approvalLeg({ sessionId: "s1", project: "/work/app", tool: "apply_patch", input: JSON.stringify({ patch }), reason: "edit", stateRef: "s1:turn-1" })(turn.signal, () => true);
+    const row = await waitFor(() => listPending(dir)[0]);
+    turn.abort();
+    return row;
+  };
+  const file = (name: string, lines: number) => ["--- /dev/null", `+++ b/${name}`, `@@ -0,0 +1,${lines} @@`, ...Array.from({ length: lines }, (_, i) => `+line ${i}`), ""].join("\n");
+
+  test("carries the summary of the whole patch, also of what the row had to cut", async () => {
+    const row = await raised(file("src/a.ts", 4_000) + file("src/late.ts", 2));
+    expect(String(row.args)).not.toContain("late.ts");
+    expect(row.edit).toMatchObject({ total: 2, added: 4_002, complete: true, hidden: false });
+    expect(row.edit?.files.map((entry) => entry.path)).toEqual(["src/a.ts", "src/late.ts"]);
+  });
+
+  test("a hidden character past the cut is kept as a fact", async () => {
+    expect((await raised(`${file("src/a.ts", 4_000)}${file("src/b.ts", 1).replace("+line 0", "+a\u202Eb")}`)).edit?.hidden).toBe(true);
+  });
+
+  test("a patch that fits needs none", async () => {
+    expect((await raised(file("src/a.ts", 2))).edit).toBeUndefined();
+  });
+});
+
 describe("without the assistant leg the race is unchanged", () => {
   test("the desktop answers and the result is the desktop's, with no assistant involved", async () => {
     const desktop = pendingDesktop();
@@ -280,6 +308,29 @@ describe("the permission leg", () => {
     const line = await waitFor(() => listDecisions(dir).find((entry) => entry.requestId === row.id && String(entry.note ?? "").startsWith("superseded")));
     expect(claims).toEqual(["allow"]);
     expect(line.note).toContain("was not acted on");
+  });
+
+  test("an allow with a choice the card did not offer claims nothing", async () => {
+    const claims: unknown[] = [];
+    const meta = { fingerprint: "f", card: ["Save this preference?", "Text: Use bun."], cardTitle: "Save this preference?", untrustedOrigin: true, cardChoice: { id: "save-and-tighten", label: "Save, always ask me: questions" } } as const;
+    const raise = async (choice: string) => {
+      const before = new Set(listDecisions(dir).map((entry) => entry.requestId));
+      seamOf().approvalLeg(context({ tool: "preference_save", input: '{"text":"Use bun."}', meta }))(new AbortController().signal, (answer) => {
+        claims.push(answer);
+        return true;
+      });
+      const row = await waitFor(() => listPending(dir).find((pending) => !before.has(pending.id)));
+      // The row carries the warning, and the card without the call's JSON under it.
+      expect(row).toMatchObject({ untrustedOrigin: true, args: "Save this preference?\nText: Use bun." });
+      resolveRequest(row.id, { status: "answered", answer: { decision: "allow", choice }, decidedBy: "operator" }, dir);
+      return row.id;
+    };
+    const unknown = await raise("another-choice");
+    await waitFor(() => listDecisions(dir).find((entry) => entry.requestId === unknown && String(entry.note ?? "").startsWith("superseded")));
+    expect(claims).toEqual([]);
+    await raise("save-and-tighten");
+    await waitFor(() => (claims.length > 0 ? true : undefined));
+    expect(claims).toEqual([{ decision: "allow", choice: true }]);
   });
 
   test("a deadline leaves the human legs to decide", async () => {

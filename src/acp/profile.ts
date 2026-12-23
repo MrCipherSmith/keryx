@@ -202,6 +202,13 @@ export const KERYX_ACP_EXTENSION_METHODS = {
    */
   assistantDesktopProjects: "_keryx/assistant/desktop_projects",
   /**
+   * Client → agent notification, only from the assistant service (ADR-0002 slice 5): `{ capabilities }`, the
+   * `_meta.keryx` flags for project sends of the one attached app that does project work, or null when none is attached.
+   * Each statement replaces the last, and the ones in the service's own `initialize`. Not listed as an extension: no app
+   * sends it.
+   */
+  assistantProjectClient: "_keryx/assistant/project_client",
+  /**
    * Client → agent request, assistant profile (ADR-0005 slice 3): no params. Answers what Desktop's `@` popup lists:
    * `{ enabled, projects: [{ handle, name, path, worktree?, stale? }], sessions: [{ sessionId, project, source }] }`.
    * With `KERYX_ASSISTANT_ADDRESS_BOOK` off it is `{ enabled: false, projects: [], sessions: [] }`. A session is named by

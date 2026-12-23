@@ -1,0 +1,7 @@
+[{"kind":"tool_call_start","toolCallId":"e1","toolName":"errand_start"},{"kind":"tool_call_end","toolCallId":"e1","input":"{\"name\": \"Release notes\", \"goal\": \"Write the release notes for 1.2 in alpha\"}"},{"kind":"model_end"}]
+[{"kind":"tool_call_start","toolCallId":"e2","toolName":"project_session_send"},{"kind":"tool_call_end","toolCallId":"e2","input":"{\"project\": \"alpha\", \"text\": \"write the release notes for 1.2\", \"errand\": \"{{errand}}\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"The errand is on; alpha is writing."},{"kind":"model_end"}]
+[{"kind":"tool_call_start","toolCallId":"e3","toolName":"errand_finish"},{"kind":"tool_call_end","toolCallId":"e3","input":"{\"id\": \"{{errand}}\", \"outcome\": \"done\", \"summary\": \"The release notes for 1.2 are written.\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"Alpha wrote the notes, so the errand is finished."},{"kind":"model_end"}]
+[{"kind":"tool_call_start","toolCallId":"e4","toolName":"errand_finish"},{"kind":"tool_call_end","toolCallId":"e4","input":"{\"id\": \"{{errand}}\", \"outcome\": \"done\", \"summary\": \"Once more.\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"It was already finished."},{"kind":"model_end"}]

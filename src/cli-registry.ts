@@ -468,7 +468,12 @@ export const USAGE_BODY = `Usage:
                                                Mark a recorded operator answer as revoked in the assistant's journal
   keryx assistant audit [--since <iso|duration>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]
                                                Shell commands of the assistant chat and its subagents: who, mode, result
+  keryx assistant spend [--since <iso|duration>|--day <date>|--days <n>] [--by project|session|day] [--json]
+                                               What the assistant, the sessions it drives and your own sessions spent
+  keryx assistant limits show [--json]|set --daily <usd>|clear
+                                               The assistant's daily spend limit in dollars: show, set or remove it
   keryx assistant capabilities [--json]        What each assistant action is: read, change-with-card or never
+  keryx assistant digest [--now] [--send]      Print the daily digest (what ran, waits, failed); --send posts it to Telegram
   keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>
                                                Set the assistant's own bot token, its chat, allowed users and topic
   keryx assistant config set <key> <value>     Change one assistant setting (deadline, tiers, topic name), validated

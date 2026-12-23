@@ -22,6 +22,11 @@ export class ProjectedDecision<T> {
     current: (source: DecisionSource) => boolean;
     validate: (value: unknown) => value is T;
     onSettled: (outcome: DecisionOutcome<T>) => void;
+    /**
+     * Records a valid, current claim before it settles the decision; false refuses it (the request's record took
+     * another transition first, or could not be checked), and the decision stays open for the other answers.
+     */
+    admit?: (source: DecisionSource, value: T) => boolean;
     now?: () => number;
   }) {
     this.result = new Promise((resolve) => { this.resolve = resolve; });
@@ -38,6 +43,7 @@ export class ProjectedDecision<T> {
       return false;
     }
     if (!this.options.current(source) || !this.options.validate(value)) return false;
+    if (this.options.admit !== undefined && !this.options.admit(source, value)) return false;
     this.finish({ kind: "answered", source, value });
     return true;
   }

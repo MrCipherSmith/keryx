@@ -54,6 +54,7 @@ import {
   DEFAULT_KEEPALIVE_MS,
   encodeSseEvent,
   type InboundEvent,
+  type AnsweredWhere,
   isApprovalId,
   isMessageState,
   isPromptId,
@@ -88,11 +89,18 @@ import {
   type StatusEvent,
   type StreamEventName,
 } from "./protocol";
+import { asCodeBlock } from "./code-block";
 import { derivedBearerNonce, SERVE_PROOF_HEADER } from "./shell-token";
 import { type InlineKeyboard } from "./types";
 
 const MAX_REPLY_CHARS = 20_000;
 const MAX_PENDING_APPROVALS_PER_SESSION = 8;
+/** What a closed message says for a Desktop session's request answered outside its topic. */
+const ANSWERED_IN: Readonly<Record<AnsweredWhere, string>> = {
+  desktop: "Answered in Keryx Desktop",
+  assistant: "Answered through the assistant",
+  hub: "Answered in Team Hub",
+};
 const MAX_PENDING_CHOICES_PER_SESSION = 8;
 /** How many exact update ids a session's `completed` and `sent` books each remember. */
 const MAX_REMEMBERED_IDS_PER_SESSION = 512;
@@ -270,6 +278,12 @@ interface PendingApproval {
   text?: string;
   /** The pattern an "Always" press would remember (flow 396), as shown in the topic. Absent: no Always button. */
   remember?: string;
+  /** Only Deny was offered: a pressed Allow (an old or forged button) decides nothing. */
+  denyOnly?: boolean;
+  /** The request outlives these buttons in Keryx Desktop. */
+  openInDesktop?: boolean;
+  /** A Desktop session's request: a lost connection does not settle it. */
+  inDesktop?: boolean;
   /** Flow 419: the pending reminder, and how many were already posted. */
   reminder?: unknown;
   reminded?: number;
@@ -286,6 +300,8 @@ interface AwaitingApproval {
   who: string;
   /** When the decision was sent, as the final text shows it. */
   sentAt: string;
+  /** See {@link PendingApproval.inDesktop}. */
+  inDesktop?: boolean;
   timer: unknown;
   messageId?: number;
   text?: string;
@@ -325,6 +341,9 @@ interface ArmedOwn {
 
 const MAX_ARMED_OWN = 128;
 
+/** What was sent to the shell as the answer, as the corrected message names it. */
+type SentAnswer = "your own answer" | "the choice made here";
+
 /** A prompt that reached its final state: kept so a late press can be put back to it (flow 387, AC21). */
 interface FinishedPrompt {
   sessionId: string;
@@ -337,10 +356,10 @@ interface FinishedPrompt {
    */
   rememberOf?: { original: string | undefined; who: string; when: string; pattern: string } | undefined;
   /**
-   * Set when an own answer was written to the shell's stream (flow 401): a write is not receipt, so if the
-   * shell then says it was answered in the dock (`prompt-close` by "shell"), the message is corrected.
+   * Set when the answer to a question was written to the shell's stream (flow 401): a write is not receipt, so if
+   * the shell then closes the question (`prompt-close`), it did not use that answer and the message is corrected.
    */
-  ownSent?: { original: string | undefined } | undefined;
+  answerSent?: { original: string | undefined; what: SentAnswer } | undefined;
 }
 
 const MAX_FINISHED_PROMPTS = 128;
@@ -627,6 +646,7 @@ export class RemoteHttpSurface {
       return ok({
         ...(topicUrl === undefined ? {} : { topicUrl }),
         exactOwner: true,
+        desktopApprovals: 1,
         name: result.name,
         threadId: result.threadId,
         reused: result.reused,
@@ -792,6 +812,8 @@ export class RemoteHttpSurface {
       }
       remember = redactSensitiveText(value.remember);
     }
+    const denyOnly = value.denyOnly === true;
+    if (denyOnly && remember !== undefined) return invalid("a prompt with only Deny cannot offer to remember.");
     const sessionId = value.sessionId;
     if (!hub.hasSession(sessionId)) {
       return fail(404, "unknown-session", "This session is not registered for remote control; register again.");
@@ -819,6 +841,9 @@ export class RemoteHttpSurface {
       expiresAt,
       timer: this.timers.setTimeout(() => this.expireApproval(approvalId), timeoutMs),
       ...(remember === undefined ? {} : { remember }),
+      ...(denyOnly ? { denyOnly } : {}),
+      ...(value.openInDesktop === true ? { openInDesktop: true } : {}),
+      ...(value.inDesktop === true || value.openInDesktop === true ? { inDesktop: true } : {}),
     });
     this.scheduleReminder("approval", approvalId);
     // The operator approves what is shown, so the prompt goes out as a code block: nothing in it is read as markup.
@@ -826,7 +851,7 @@ export class RemoteHttpSurface {
     const sent = await hub.send(sessionId, `Approval needed:\n${asCodeBlock(redactSensitiveText(value.prompt))}${offer}`, {
       keyboard: [
         [
-          { text: "Allow", callback_data: approvalCallbackData(approvalId, "allow") },
+          ...(denyOnly ? [] : [{ text: "Allow", callback_data: approvalCallbackData(approvalId, "allow") }]),
           { text: "Deny", callback_data: approvalCallbackData(approvalId, "deny") },
         ],
         ...(remember === undefined ? [] : [[{ text: alwaysButtonText(remember), callback_data: approvalCallbackData(approvalId, "always") }]]),
@@ -964,6 +989,8 @@ export class RemoteHttpSurface {
       labels,
       ...(value.forUserId === undefined ? {} : { forUserId: value.forUserId }),
       ...(own ? { own: true } : {}),
+      ...(value.openInDesktop === true ? { openInDesktop: true } : {}),
+      ...(value.inDesktop === true || value.openInDesktop === true ? { inDesktop: true } : {}),
       timer: this.timers.setTimeout(() => this.expireChoice(promptId), timeoutMs),
     });
     this.scheduleReminder("question", promptId);
@@ -1013,17 +1040,20 @@ export class RemoteHttpSurface {
     if (value.by !== undefined && value.by !== "shell" && value.by !== "cancelled") {
       return invalid("by must be 'shell' or 'cancelled'.");
     }
+    const answeredIn = typeof value.where === "string" && Object.hasOwn(ANSWERED_IN, value.where) ? ANSWERED_IN[value.where as AnsweredWhere] : "Answered in the shell";
     if (isApprovalId(value.promptId)) {
-      return this.closeApproval(value.promptId, value.sessionId, value.by);
+      return this.closeApproval(value.promptId, value.sessionId, value.by, answeredIn);
     }
     const entry = this.choices.get(value.promptId);
     if (entry === undefined || entry.sessionId !== value.sessionId) {
       const done = this.finished.get(value.promptId);
-      if (done?.ownSent !== undefined && done.sessionId === value.sessionId && value.by === "shell") {
-        // The own answer was confirmed in the topic, but the dock answered first and the shell dropped it.
-        this.finishApproval(value.promptId, done.sessionId, done.messageId, done.ownSent.original, {
-          result: `Answered in the shell at ${clockText(this.now())}: your own answer was not used.`,
-          shortReply: "The shell answered first, so your own answer was not used.",
+      if (done?.answerSent !== undefined && done.sessionId === value.sessionId) {
+        // The answer was confirmed in the topic, but the question was settled first and the shell dropped it.
+        const { original, what } = done.answerSent;
+        const settled = value.by === "shell" ? answeredIn : "Closed";
+        this.finishApproval(value.promptId, done.sessionId, done.messageId, original, {
+          result: `${settled} at ${clockText(this.now())}: ${what} was not used.`,
+          shortReply: `${settled} first, so ${what} was not used.`,
         });
         return ok({ closed: true });
       }
@@ -1033,8 +1063,8 @@ export class RemoteHttpSurface {
     const when = clockText(this.now());
     const answered = value.by === "shell";
     this.finishApproval(value.promptId, entry.sessionId, entry.messageId, entry.text, {
-      result: answered ? `Answered in the shell at ${when}.` : `Cancelled at ${when}: the question is no longer open.`,
-      shortReply: answered ? "Answered in the shell." : "That question is no longer open.",
+      result: answered ? `${answeredIn} at ${when}.` : `Cancelled at ${when}: the question is no longer open.`,
+      shortReply: answered ? `${answeredIn}.` : "That question is no longer open.",
     });
     return ok({ closed: true });
   }
@@ -1044,7 +1074,7 @@ export class RemoteHttpSurface {
    * still in the topic. The buttons go away and the message says where it was answered. An approval that was
    * already pressed in the topic is left alone: that press is the answer and is being delivered.
    */
-  private closeApproval(approvalId: string, sessionId: string, by: "shell" | "cancelled" | undefined): Response {
+  private closeApproval(approvalId: string, sessionId: string, by: "shell" | "cancelled" | undefined, answeredIn: string): Response {
     const entry = this.approvals.get(approvalId);
     if (entry === undefined || entry.sessionId !== sessionId) {
       return ok({ closed: false });
@@ -1054,8 +1084,8 @@ export class RemoteHttpSurface {
     const when = clockText(this.now());
     const answered = by !== "cancelled";
     this.finishApproval(approvalId, sessionId, entry.messageId, entry.text, {
-      result: answered ? `Answered in the shell at ${when}.` : `Cancelled at ${when}: the request is no longer open.`,
-      shortReply: answered ? "Answered in the shell." : "That approval is no longer open.",
+      result: answered ? `${answeredIn} at ${when}.` : `Cancelled at ${when}: the request is no longer open.`,
+      shortReply: answered ? `${answeredIn}.` : "That approval is no longer open.",
     });
     return ok({ closed: true });
   }
@@ -1370,6 +1400,8 @@ export class RemoteHttpSurface {
         // No "Always" was ever offered for this approval: nothing to remember and nothing approved.
         return;
       }
+      // Nor was a yes, for a request that could not be shown whole.
+      if (approval.decision !== "deny" && entry.denyOnly === true) return;
       this.dropApproval(id);
       const event: ApprovalEvent = { updateId: callback.updateId, approvalId: id, decision: approval.decision, fromId: callback.fromId };
       // Say "allowed" only if the shell was actually told: a decision that went nowhere is not one.
@@ -1388,8 +1420,9 @@ export class RemoteHttpSurface {
       this.awaiting.set(id, {
         sessionId,
         decision: approval.decision,
-        who: `user ${callback.fromId}`,
+        who: callback.by ?? "you",
         sentAt: when,
+        ...(entry.inDesktop === true ? { inDesktop: true } : {}),
         ...(messageId === undefined ? {} : { messageId }),
         ...(entry.text === undefined ? {} : { text: entry.text }),
         ...(approval.decision === "always" && entry.remember !== undefined ? { remember: entry.remember } : {}),
@@ -1473,9 +1506,9 @@ export class RemoteHttpSurface {
         return;
       }
       this.finishApproval(id, sessionId, entry.messageId, entry.text, {
-        result: `Chosen: ${entry.labels[choice.index]} (user ${callback.fromId}, ${when}).`,
+        result: `Chosen: ${entry.labels[choice.index]} (${callback.by ?? "you"}, ${when}).`,
         shortReply: `Chosen: ${entry.labels[choice.index]}.`,
-      });
+      }, "the choice made here");
       return;
     }
     if (entry !== undefined) {
@@ -1584,11 +1617,11 @@ export class RemoteHttpSurface {
       entry.text,
       {
         result: told
-          ? `Own answer (user ${meta.fromId}, ${when}).`
+          ? `Own answer (${meta.by ?? "you"}, ${when}).`
           : `Not delivered at ${when}: the shell is not connected, so nothing changed.`,
         shortReply: told ? "Your own answer was sent." : "Not delivered: the shell is not connected, so nothing changed.",
       },
-      told,
+      told ? "your own answer" : undefined,
     );
   }
 
@@ -1630,8 +1663,12 @@ export class RemoteHttpSurface {
       this.streams.get(entry.sessionId)?.write(encodeSseEvent("choice", closed));
     }
     this.finishApproval(promptId, entry.sessionId, entry.messageId, entry.text, {
-      result: `Expired at ${clockText(this.now())}: no answer, nothing changed.`,
-      shortReply: "That question expired: no answer, nothing changed.",
+      result: entry.openInDesktop === true
+        ? `Expired at ${clockText(this.now())}: nothing was chosen. Answer it in Keryx Desktop.`
+        : `Expired at ${clockText(this.now())}: no answer, nothing changed.`,
+      shortReply: entry.openInDesktop === true
+        ? "The buttons of that question expired. Answer it in Keryx Desktop."
+        : "That question expired: no answer, nothing changed.",
     });
   }
 
@@ -1658,7 +1695,7 @@ export class RemoteHttpSurface {
     messageId: number | undefined,
     original: string | undefined,
     outcome: { result: string; shortReply: string },
-    ownSent = false,
+    answerSent?: SentAnswer,
   ): void {
     const finalText = messageId === undefined ? outcome.result : settledText(original, outcome.result);
     this.finished.delete(approvalId);
@@ -1667,7 +1704,7 @@ export class RemoteHttpSurface {
       ...(messageId === undefined ? {} : { messageId }),
       finalText,
       shortReply: outcome.shortReply,
-      ...(ownSent ? { ownSent: { original } } : {}),
+      ...(answerSent === undefined ? {} : { answerSent: { original, what: answerSent } }),
     });
     while (this.finished.size > MAX_FINISHED_PROMPTS) {
       const oldest = this.finished.keys().next().value;
@@ -1730,8 +1767,12 @@ export class RemoteHttpSurface {
     this.dropAwaiting(approvalId);
     this.rememberDecided(approvalId, entry.sessionId);
     this.finishApproval(approvalId, entry.sessionId, entry.messageId, entry.text, {
-      result: `Sent to the shell at ${entry.sentAt}, not confirmed; the shell denies by itself if it did not receive it.`,
-      shortReply: "Sent to the shell, not confirmed; it denies by itself if it did not receive it.",
+      result: entry.inDesktop === true
+        ? `Sent to Keryx Desktop at ${entry.sentAt}, not confirmed. If the request is still open, answer it in Keryx Desktop.`
+        : `Sent to the shell at ${entry.sentAt}, not confirmed; the shell denies by itself if it did not receive it.`,
+      shortReply: entry.inDesktop === true
+        ? "Sent to Keryx Desktop, not confirmed. If the request is still open, answer it in Keryx Desktop."
+        : "Sent to the shell, not confirmed; it denies by itself if it did not receive it.",
     });
   }
 
@@ -1770,8 +1811,12 @@ export class RemoteHttpSurface {
     this.timers.clearTimeout(entry.reminder);
     this.approvals.delete(approvalId);
     this.finishApproval(approvalId, entry.sessionId, entry.messageId, entry.text, {
-      result: `Expired at ${clockText(this.now())}: no answer, so it was denied.`,
-      shortReply: "Approval request expired: no answer, so it was denied.",
+      result: entry.openInDesktop === true
+        ? `Expired at ${clockText(this.now())}: nothing was approved. Answer it in Keryx Desktop.`
+        : `Expired at ${clockText(this.now())}: no answer, so it was denied.`,
+      shortReply: entry.openInDesktop === true
+        ? "These approval buttons expired and nothing was approved. Answer it in Keryx Desktop."
+        : "Approval request expired: no answer, so it was denied.",
     });
   }
 
@@ -1796,8 +1841,12 @@ export class RemoteHttpSurface {
         if (!this.closed && entry.messageId !== undefined) {
           // The shell is gone, so the question is dead: take its buttons away.
           this.finishApproval(id, stream.sessionId, entry.messageId, entry.text, {
-            result: `Cancelled at ${clockText(this.now())}: the shell disconnected, so it was denied.`,
-            shortReply: "Approval cancelled: the shell disconnected, so it was denied.",
+            result: entry.inDesktop === true
+              ? `Closed at ${clockText(this.now())}: the connection to Desktop was lost and nothing was approved here. If the request is still open, answer it in Keryx Desktop.`
+              : `Cancelled at ${clockText(this.now())}: the shell disconnected, so it was denied.`,
+            shortReply: entry.inDesktop === true
+              ? "The connection to Desktop was lost and nothing was approved here. If the request is still open, answer it in Keryx Desktop."
+              : "Approval cancelled: the shell disconnected, so it was denied.",
           });
         }
       }
@@ -1813,8 +1862,12 @@ export class RemoteHttpSurface {
         this.dropChoice(id);
         if (!this.closed && entry.messageId !== undefined) {
           this.finishApproval(id, stream.sessionId, entry.messageId, entry.text, {
-            result: `Cancelled at ${clockText(this.now())}: the shell disconnected, nothing changed.`,
-            shortReply: "Question cancelled: the shell disconnected, nothing changed.",
+            result: entry.inDesktop === true
+              ? `Closed at ${clockText(this.now())}: the connection to Desktop was lost. If the question is still open, answer it in Keryx Desktop.`
+              : `Cancelled at ${clockText(this.now())}: the shell disconnected, nothing changed.`,
+            shortReply: entry.inDesktop === true
+              ? "The connection to Desktop was lost. If the question is still open, answer it in Keryx Desktop."
+              : "Question cancelled: the shell disconnected, nothing changed.",
           });
         }
       }
@@ -1844,20 +1897,4 @@ export function reminderExcerpt(text: string | undefined): string {
 export function alwaysButtonText(pattern: string): string {
   const text = `Always: ${pattern.replace(/\s+/g, " ")}`;
   return text.length <= MAX_BUTTON_TEXT_CHARS ? text : `${text.slice(0, MAX_BUTTON_TEXT_CHARS - 1)}…`;
-}
-
-/** The longest backtick run left in a code block: the fence is one longer, and stays under the renderer's fence limit. */
-const MAX_BACKTICK_RUN = 8;
-
-/**
- * `text` in a fenced block that renders as one literal `<pre>` whatever `text` holds.
- * The fence is one backtick longer than any run inside, so no line can close it; a
- * run too long for a fence the renderer accepts is cut with zero-width spaces first.
- */
-export function asCodeBlock(text: string): string {
-  // An empty block would not render as a pre, so a blank prompt shows a placeholder.
-  const safe = (text.trim().length === 0 ? "(empty)" : text).replace(/\r\n?/g, "\n").replace(/`{9,}/g, (run) => (run.match(/`{1,8}/g) as string[]).join("​"));
-  const longest = Math.max(0, ...(safe.match(/`+/g) ?? []).map((run) => run.length));
-  const fence = "`".repeat(Math.max(3, Math.min(longest, MAX_BACKTICK_RUN) + 1));
-  return `${fence}\n${safe}\n${fence}`;
 }

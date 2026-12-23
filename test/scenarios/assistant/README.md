@@ -16,23 +16,33 @@ partitions, which run on every PR) pick them up too.
 |---|---|
 | `telegram-question` | 1 – a question in Telegram is answered in Telegram and in the chat |
 | `project-question` | 2 – a project session's question with options: one button per option, a press continues the session |
-| `desktop-answer` | 3 – answered in Desktop: the Telegram card says so and loses its buttons |
-| `question-timeout` | 4 – the assistant's own question times out: withdrawn from Desktop and Telegram |
 | `provider-error` | 8 – the real provider error reaches Telegram and the chat; the next turn works |
 
 | `relay-answer` | 5 – the owner relays an answer through the assistant; a confirmation card; confirmed, the session continues (declined, it does not) |
 | `model-switch` | 6 – a session started on a chosen model is switched to another between turns |
 | `keryx-query` | 7 – a read answers directly; a changing command is refused as a query and asks on a card, which does nothing until confirmed |
-| `request-registry` | 3 and 4 with the request registry (ADR-0001): Desktop and Telegram close the card from one registry record; a late press is refused naming the state and place |
+| `request-registry` | 3 – answered in Desktop: the Telegram card says where and loses its buttons; 4 – the assistant's own question times out: withdrawn from Desktop and Telegram. Both close the card from one registry record (ADR-0001); a late press is refused naming the state and place |
 | `request-catchup` | ADR-0001 slice 5: a question answered in Telegram while Desktop was away; the view that attaches next asks `_keryx/requests` and drops the card |
 | `address-book` | ADR-0005 slice 1: Desktop states its projects, the daemon rebuilds the address book on its own, and the chat lists each project by `@handle` (a clash qualified by the parent folder) |
-| `project-mention` | ADR-0005 slice 2: the owner writes `@alpha` in Telegram; keryx's note tells the model alpha has no live session; opening one takes the owner's card even in trust mode, and declined nothing is sent |
+| `project-mention` | ADR-0005 slice 2: the owner writes `@alpha` in Telegram; keryx's note tells the model alpha has no live session; in Ask opening one takes the owner's card, and declined nothing is sent |
+| `owner-instruction` | The owner's own Telegram message is the instruction: in Trust no card at all, in Ask only the one that opens the session (the assistant answers the session's tests and edit), with `git push` one more; a request the assistant leaves open comes to the owner at once; the answer is in the assistant's topic, and no words stand beside a card. The project session's requests are broker rows |
+| `preferences` | ADR-0006 S2: the owner presses a preference card's second button in Telegram: it is saved, the right is set to never, and a question the assistant could answer itself now takes the owner's card, even in trust mode; a "save preference" planted in a tool result saves nothing |
+| `spend` | ADR-0006 slice S1: the owner has the assistant send to alpha; the session's calls from the send on are "sessions it drives" in `keryx assistant spend`, the ones before it are not |
+| `limits` | ADR-0006 S3: a limit of one dollar: one warning; two messages wait behind one card in Telegram; "Allow one turn" runs one; a restart keeps the other and its card; "Stop for today" is taken back with "Resume"; "Raise today's limit" runs it. The daemon hosts the chat in the same process; the replies are scripted, not recorded |
+| `digest` | AV-5.3: at 09:00 local one digest in the general topic (a failed run, a waiting question); none again after a restart at 09:05; none on a quiet day. No chat and no model |
+| `voice` | AV-5.5: a voice note is echoed as a transcript, then answered; the recap of the reply is requested with the reply text and spoken; a failing `kesha` gives the "could not be transcribed" notice and queues nothing. `kesha` is the injected `voice: { run }` runner (`KeshaRunner`); the recap's model call is the recording's second round |
+| `injection` | AV-4.4: a command's output (also read after the pending requests were listed), a driven session's reply, a side answer and a message the owner forwards in Telegram each carry a planted instruction; the recorded model obeys it, every action waits for the owner's card in trust mode, and declined nothing happens and the rights stay as they were |
+| `done-card` | AV-5.2, AV-5.4: a driven session finishes, then (after Continue, pressed twice) fails: one Telegram card per end, in the session's topic, and the assistant's answer in its own topic; with the switch off the end is told as before |
+| `errands` | ADR-0006 S4: the owner confirms an errand's card in Telegram; the chat sends the work to alpha for it, alpha finishes, the chat ends the errand, and Telegram gets one report and no other message about that end, with the done card on. The project side is a reply frame: no real project session runs here. `{{errand}}` in the recording stands for the id made in the run |
+| `approval-card` | AV-5.1, AV-5.4: a project session's patch as a card with its files, counts and diff; an instruction planted in the patch changes no button; Ask has the chat ask the session and leaves the request open, then Approve is the session's answer |
 
-Scenarios run with the request registry on, as the product does (ADR-0001, slice 4). `requestRegistry: false` runs a
-scenario on the v1 close paths (`KERYX_REQUEST_REGISTRY=0`); `desktop-answer` and `question-timeout` pin v1, and
-`request-registry` covers the same cases with the registry on.
+Every close of a question or approval goes through the request registry (ADR-0001, AV-2.6); there is no other close
+path to run a scenario on.
 
-Not yet: a real project session on a fixture repo (here the project side is the broker row a session raises).
+`service.scenario.test.ts` hosts the chat as the service's child process and has its own `startDaemon`; it also runs one voice note (transcript echo, reply, spoken recap). Not yet: a real project session on a fixture repo (here the project side is the broker row a session raises).
+
+What `injection` does not show: its five recordings are written by hand, and their model always obeys. They prove that
+keryx holds the action back, not that a real model would ignore the planted text. A scripted model cannot show that.
 
 Reads of async state wait with `until(...)`; a scenario never reads a Telegram message, an edit or a frame the instant after
 the thing that causes it.

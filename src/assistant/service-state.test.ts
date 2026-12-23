@@ -14,10 +14,10 @@ const newDir = (): string => {
   return dir;
 };
 
-test("only KERYX_ASSISTANT_SERVICE=1 turns the service on", () => {
-  expect(assistantServiceEnabled({})).toBe(false);
+test("KERYX_ASSISTANT_SERVICE=1 or 0 decides; anything else leaves it to the setting, which is on by default", () => {
+  expect(assistantServiceEnabled({}, newDir())).toBe(true);
   expect(assistantServiceEnabled({ KERYX_ASSISTANT_SERVICE: "0" })).toBe(false);
-  expect(assistantServiceEnabled({ KERYX_ASSISTANT_SERVICE: "true" })).toBe(false);
+  expect(assistantServiceEnabled({ KERYX_ASSISTANT_SERVICE: "true" }, newDir())).toBe(true);
   expect(assistantServiceEnabled({ KERYX_ASSISTANT_SERVICE: " 1 " })).toBe(true);
 });
 

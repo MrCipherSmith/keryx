@@ -242,14 +242,14 @@ import type { DetectorMatch } from "../types";
 //   TOOL OUTPUT (S-6) is unchanged: the same value arriving in output is
 //   still evaluated exactly as before.
 
-const SENSITIVE_LABEL_WORDS = "key|secret|token|password|passwd|api|credential|auth|bearer";
+export const SENSITIVE_LABEL_WORDS = "key|secret|token|password|passwd|api|credential|auth|bearer";
 // How far a label word's continuation (`_KEY`, `Key`, `_ACCOUNT_KEY`) may run
 // before its connector. Bounded so the label regexes stay linear: `_` and `-`
 // are both a leading boundary and part of the continuation, so an unbounded
 // `[A-Za-z0-9_-]*` restarted at every label inside one long `-key-key-…` run
 // and backtracked the rest of it each time — O(n²) on hostile tool output.
 // The same reach `ADJACENT_LABEL` already gets from its `LABEL_WINDOW` slice.
-const LABEL_CONTINUATION_MAX = 40;
+export const LABEL_CONTINUATION_MAX = 40;
 // The Shannon-entropy floor (bits per character) every shape decision uses.
 const ENTROPY_FLOOR_BITS = 3.6;
 // Boundary-aware (F-LOG-F1): a label word must sit at the start/end of the
@@ -299,7 +299,7 @@ const caseless = (words: string): string =>
 // AT MOST TWO such words so this cannot regrow into LOG-F1's same-line
 // proximity window: an arbitrary sentence between a label and an unrelated
 // value still does not match, because none of ITS words are in this set.
-const FILLER_WORDS = "is|was|set|to|the|value|now";
+export const FILLER_WORDS = "is|was|set|to|the|value|now";
 const ADJACENT_LABEL = new RegExp(
   `(?:^|[^A-Za-z0-9])(?:${caseless(SENSITIVE_LABEL_WORDS)})[A-Za-z0-9_-]{0,${LABEL_CONTINUATION_MAX}}` +
     `(?:\\s+(?:${caseless(FILLER_WORDS)})){0,2}` +
@@ -405,7 +405,7 @@ const FULL_GIT_SHA_RE = /^[0-9a-f]{40}$/i;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INTEGRITY_RE = /^(?:sha256|sha512)-[A-Za-z0-9+/]+=*$/;
 
-function isAllowShapedValue(value: string): boolean {
+export function isAllowShapedValue(value: string): boolean {
   return FULL_GIT_SHA_RE.test(value) || UUID_RE.test(value) || INTEGRITY_RE.test(value);
 }
 

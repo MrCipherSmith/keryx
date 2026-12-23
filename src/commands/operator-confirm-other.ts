@@ -42,6 +42,7 @@ import {
   type GraduationProposalFile,
   type LearningScope,
 } from "../learning/service";
+import { unattendedOriginNote, unattendedOriginRefusal } from "../harness/tool/builtin/work-origin";
 import type { ScheduleHost } from "../trigger/install";
 import { cardSafe } from "../lib/card-safe";
 import {
@@ -675,9 +676,16 @@ function scheduleSpec(verb: ScheduleVerb, seams: OtherConfirmSeams): OperatorCon
         const verified = await scheduleVerification(ctx.projectRoot, name);
         if (!verified.ok) return { refusal: `${verb} refused: ${cardSafe(verified.reason)}` };
       }
+      let notes: readonly string[] = [];
+      // A run started now, and the ones a resumed timer starts, are this turn's work. A digest runs no agent, so it has nothing to ask about.
+      if ((verb === "run" || verb === "resume") && row.entry.action.digest === undefined) {
+        const unasked = unattendedOriginRefusal(ctx.workOrigin, row.entry.action.dispatch.permissionMode);
+        if (unasked !== undefined) return { refusal: unasked };
+        notes = unattendedOriginNote(ctx.workOrigin, row.entry.action.dispatch.permissionMode);
+      }
       return {
         title: titles[verb](cardSafe(name)),
-        lines: [...scheduleLines(row), effects[verb]],
+        lines: [...scheduleLines(row), effects[verb], ...notes],
         subject: `schedule ${name}`,
         prepared: { name },
       };

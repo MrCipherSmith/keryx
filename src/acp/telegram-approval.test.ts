@@ -184,13 +184,13 @@ test("three sources race on one decision: the Hub winner closes Telegram and Des
   expect(s.telegramClaim({ decision: "deny", fromId: 42 })).toBe(false);
   expect(await s.result).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
   expect(s.telegramSignal()?.aborted).toBe(true);
-  // Review SEC-W16-001: the topic is not told the shell answered when the Hub did.
-  expect(s.telegramSignal()?.reason).toBe("cancelled");
+  // Review SEC-W16-001: the topic is told where it was answered, never that the Hub's answer was Desktop's.
+  expect(s.telegramSignal()?.reason).toBe("hub");
   expect(s.cancelled()).toBe(1);
   const desktopFirst = hubSetup(true);
   desktopFirst.resolveDesktop({ kind: "result", result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
   expect(await desktopFirst.result).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
-  expect(desktopFirst.telegramSignal()?.reason).toBe("shell");
+  expect(desktopFirst.telegramSignal()?.reason).toBe("desktop");
   const telegramFirst = hubSetup(true);
   expect(telegramFirst.telegramClaim({ decision: "deny", fromId: 42 })).toBe(true);
   expect(telegramFirst.hubClaim("allow")).toBe(false);

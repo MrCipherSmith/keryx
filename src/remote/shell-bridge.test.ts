@@ -420,6 +420,15 @@ test("approvals fail closed with no client or while the stream is down", async (
   expect(h.client().approvals).toEqual([]);
 });
 
+test("a secret on the line after its label is masked in what goes to the topic; code and diffs stay as they are", () => {
+  const value = ["kD8f2LmQp9", "xZr4TvWn7Yb3"].join("");
+  for (const compose of [composeReply, composeApprovalPrompt]) {
+    expect(compose(`Set.\n\n**Password:**\n\`${value}\`\nThe token\nlimit was reached.`)).toBe("Set.\n\n**Password:**\n`[REDACTED:entropy]`\nThe token\nlimit was reached.");
+    const code = "```diff\n@@ -1,2 +1,2 @@\n-const token =\n-  readTokenFromConfigV2Something(a);\n+const token = readTokenFromConfigV3Something(a);\n```\nSee src/a.ts";
+    expect(compose(code)).toBe(code);
+  }
+});
+
 test("the approval prompt is redacted and within the server limit", () => {
   expect(composeApprovalPrompt(`run with ${SECRET}`)).not.toContain(SECRET);
   expect(composeApprovalPrompt("y".repeat(10_000)).length).toBeLessThanOrEqual(3_000);

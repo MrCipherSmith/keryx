@@ -9,7 +9,8 @@
 //   a permission says what the answer decided: allowed / denied in Keryx Desktop (slice 5).
 //
 // A late press on a record settled elsewhere is refused with a notice that names the state and the place (AV-2.4).
-// The journal is read, never written, from this process: the record is the session's, not the assistant's.
+// The journal is read, never written, from here: the record is the session's, not the assistant's. The done cards'
+// records (done-card.ts) are the assistant process's own, and close with the word of the answer: "Continued in Telegram".
 
 import { fileRequestStore, RequestRegistry, type RequestDecision, type RequestRecord, type RequestStore } from "./request-registry";
 import type { SessionClosure } from "./escalation";
@@ -21,10 +22,18 @@ import type { AssistantRequest, AssistantResolution } from "./types";
  */
 export const REGISTRY_SETTLE_GRACE_MS = 10_000;
 
-/** The record `request` is linked to, read from the journal now; undefined for an unlinked row or one not found. */
-export function linkedRecord(request: Pick<AssistantRequest, "registryId">, dir?: string, store?: RequestStore): RequestRecord | undefined {
+/**
+ * The record `request` is linked to, read from the journal now; undefined for an unlinked row or one not found. With
+ * `registry` (one following the journal), its memory is refreshed from the journal's new lines and read; without, the
+ * journal is loaded whole.
+ */
+export function linkedRecord(request: Pick<AssistantRequest, "registryId">, dir?: string, store?: RequestStore, registry?: RequestRegistry): RequestRecord | undefined {
   if (request.registryId === undefined) return undefined;
   try {
+    if (registry !== undefined) {
+      registry.refresh();
+      return registry.get(request.registryId);
+    }
     return RequestRegistry.load(store ?? fileRequestStore(dir)).registry.get(request.registryId);
   } catch {
     return undefined;
@@ -77,8 +86,14 @@ function answeredVerb(decision: RequestDecision | undefined): "allowed" | "denie
   return decision === "allow" ? "allowed" : decision === "deny" ? "denied" : "answered";
 }
 
-function answeredLabel(where: string, decision: RequestDecision | undefined): string {
-  const verb = answeredVerb(decision);
+/** `answeredVerb` of a settled record. The records the assistant process opens itself (done-card.ts, limit-card.ts) name their answer: "continued", "stopped for today". */
+function recordVerb(record: RequestRecord): string {
+  const settled = record.history.at(-1);
+  if ((record.source.kind === "telegram-escalation" || record.source.kind === "spend-limit") && settled?.reason !== undefined) return settled.reason;
+  return answeredVerb(record.kind === "permission" ? settled?.decision : undefined);
+}
+
+function answeredLabel(where: string, verb: string): string {
   const word = `${verb[0]?.toUpperCase() ?? ""}${verb.slice(1)}`;
   return where === "telegram" || where === "desktop" || where === "assistant" || where === "assistant-chat" || where === "hub"
     ? `${word} in ${placeName(where)}`
@@ -96,7 +111,7 @@ export function registryClosure(record: RequestRecord, legacy?: SessionClosure):
   const place = placeName(settled.where);
   if (record.state === "answered") {
     const byChat = settled.where === "assistant" || settled.where === "assistant-chat";
-    const verb = answeredVerb(record.kind === "permission" ? settled.decision : undefined);
+    const verb = recordVerb(record);
     // The row's own words name the decision too ("allowed by you in Keryx Desktop"); they stand only where they agree
     // with the record, so a row answered one way never labels a record decided the other.
     const legacyAgrees = verb === "answered" || legacy?.closing.startsWith(verb) === true;
@@ -106,7 +121,7 @@ export function registryClosure(record: RequestRecord, legacy?: SessionClosure):
       ((settled.where === "desktop" && legacy.closing.endsWith("in Keryx Desktop")) || (byChat && /assistant/.test(legacy.closing)));
     const who = settled.by === "assistant" ? "the assistant" : settled.by === "owner" ? "you" : settled.by;
     return {
-      label: answeredLabel(settled.where, record.kind === "permission" ? settled.decision : undefined),
+      label: answeredLabel(settled.where, verb),
       closing: legacyFits ? legacy.closing : `${verb} by ${who} in ${place}`,
       notice: `Already ${verb} in ${place}.`,
     };
@@ -122,7 +137,7 @@ export function registryClosure(record: RequestRecord, legacy?: SessionClosure):
 export function lateAnswerNotice(record: RequestRecord): string {
   const settled = record.history.at(-1);
   if (settled === undefined || record.state === "open") return "This request is still open.";
-  const state = record.state === "answered" ? answeredVerb(record.kind === "permission" ? settled.decision : undefined) : record.state;
+  const state = record.state === "answered" ? recordVerb(record) : record.state;
   return `Already ${state} ${placePhrase(shownWhere(record, settled.where))}${clock(settled.at)}. Your answer was not delivered.`;
 }
 
@@ -139,9 +154,9 @@ export function linkedClosure(
   request: Pick<AssistantRequest, "registryId">,
   resolution: AssistantResolution | undefined,
   legacy: SessionClosure,
-  input: { readonly dir?: string; readonly now: number; readonly store?: RequestStore },
+  input: { readonly dir?: string; readonly now: number; readonly store?: RequestStore; readonly registry?: RequestRegistry },
 ): LinkedClosure | undefined {
-  const record = linkedRecord(request, input.dir, input.store);
+  const record = linkedRecord(request, input.dir, input.store, input.registry);
   if (record === undefined) return undefined;
   const closure = registryClosure(record, legacy);
   if (closure !== undefined) return { kind: "settled", record, closure };

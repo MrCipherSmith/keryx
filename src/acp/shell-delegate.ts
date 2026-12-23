@@ -22,10 +22,11 @@ import { agentConfig, checkExternalAgentVendorGates, resolveExternalAgentsCapabi
 import {
   createLazyRunExternal,
   type CreateRunExternalOptions,
-  type ExternalRunObserver,
+  type ExternalRunObserver, type ExternalRunSpend,
   type RunExternalFn,
 } from "../harness/run-external-factory";
 import type { SpawnSubagentFleetEvent, StructuredSubagentResult } from "../harness/tool/builtin/spawn-subagent-tool";
+import { alwaysAsks, type WorkOrigin } from "../harness/tool/builtin/work-origin";
 import type { PermissionMode } from "../commands/permission-mode";
 import { redactSensitiveText } from "../security/service";
 import { delegateReport, OPERATOR_SANDBOX, type DelegateOutcome } from "../tui/external-operator";
@@ -103,10 +104,22 @@ export interface ModelExternalRequest {
   readonly task: string;
   readonly workerId: string;
   readonly label: string;
+  /** Where the turn that asks began. Absent: not known, which is held to asking. */
+  readonly workOrigin?: WorkOrigin;
 }
 
 /** The sentence the model sees when it asks for an external run in ask mode. */
 export const MODEL_EXTERNAL_ASK_REFUSAL = "external agents may only be started by the model in trust or auto mode";
+
+/**
+ * Why a turn that must ask before every action may not start a one-shot external run: the run is headless, so nothing it
+ * does could be asked about. Undefined when the turn began in this session's own app.
+ */
+export function externalRunOriginRefusal(origin: WorkOrigin | undefined): string | undefined {
+  return alwaysAsks(origin ?? "unknown")
+    ? "external-runtime-not-authorized: a one-shot external agent cannot ask for permission, and work that began with a Telegram or Team Hub message asks before every action; start a managed child (runtime.managed: true) with claude-cli or codex-cli instead"
+    : undefined;
+}
 
 /** How a model-started run's wait ended. */
 type RunSettled = { kind: "turn"; text: string } | { kind: "exited" } | { kind: "stopped"; reason: string } | { kind: "timeout" };
@@ -158,6 +171,8 @@ export interface SessionExternalRunsInput {
   /** Test seam: reads a claude transcript for a Stop payload that carries no message. */
   readonly readTranscript?: ((path: string) => string | undefined) | undefined;
   readonly onHookError?: ((message: string) => void) | undefined;
+  /** What a headless run cost, once per run that started (`CreateRunExternalOptions.onRunSpend`). */
+  readonly onRunSpend?: ((run: ExternalRunSpend) => void) | undefined;
   /** Environment the capability gate reads (transport, CI markers); `process.env` otherwise. Test seam. */
   readonly gateEnv?: Readonly<Record<string, string | undefined>> | undefined;
   readonly emitFleet: (event: DelegateFleetEvent) => void;
@@ -279,6 +294,7 @@ export function createSessionExternalRuns(input: SessionExternalRunsInput): Sess
       ...(input.gateEnv !== undefined ? { env: input.gateEnv } : {}),
       defaultOn: true,
       observer,
+      ...(input.onRunSpend !== undefined ? { onRunSpend: input.onRunSpend } : {}),
       approve: async (request) => (request.workerId === runId ? { ok: true } : { ok: false, reason: "not the run that was approved" }),
     });
     try {
@@ -458,6 +474,8 @@ export function createSessionExternalRuns(input: SessionExternalRunsInput): Sess
     const agent = typeof block["agent"] === "string" ? block["agent"] : undefined;
     // Who starts a run decides the approval (D-14): the model only in trust or auto, and then without a question.
     if ((input.permissionMode?.() ?? "ask") === "ask") return denied(`external-runtime-not-authorized: ${MODEL_EXTERNAL_ASK_REFUSAL}`);
+    const byOrigin = externalRunOriginRefusal(request.workOrigin);
+    if (byOrigin !== undefined) return denied(byOrigin);
     if (agent === undefined) return denied("spawn_subagent refused: runtime.agent is required for an external run");
     const entry = getExternalAgent(canonicalExternalAgentId(agent));
     if (entry === undefined) return denied(`spawn_subagent refused: unknown external agent "${agent}"`);

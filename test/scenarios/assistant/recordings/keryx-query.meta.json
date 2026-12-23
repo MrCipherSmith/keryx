@@ -1,5 +1,5 @@
 {
-  "sha": "a3ed421688fea942029d3065bdca2e1003afc30b190794687686c699d66c86ac",
+  "sha": "e32d0d7e9f2bac913dd7447ba71b7c63ec180dc560bc963b70675cb00e8159a2",
   "tools": [
     "apply_patch",
     "external_apply",
@@ -21,8 +21,10 @@
     "project_gdgraph_build",
     "project_request_answer",
     "project_requests_list",
+    "project_session_ask",
     "project_session_send",
     "project_session_set_model",
+    "project_session_stop",
     "projects_list",
     "read_file",
     "review_chunks_answer",

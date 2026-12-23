@@ -413,3 +413,15 @@ test("flow 441: pendingCount is the number of deferred forced items, and falls a
   expect(handoff.takeNext()).toBe("q1");
   expect(handoff.pendingCount).toBe(1);
 });
+
+test("a model call of a turn that was cancelled still reaches the spend ledger's hook", () => {
+  const owner = createForegroundOperationOwner();
+  const operation = owner.begin();
+  const calls: unknown[] = [];
+  const facade = createForegroundAgentIoFacade(owner, operation, { write: () => {}, onUsage: () => calls.push("shown"), onModelCall: (call) => calls.push(call) });
+  owner.settle(operation);
+  const call = { provider: "p", model: "m", usage: undefined };
+  facade.onUsage?.({});
+  facade.onModelCall?.(call);
+  expect(calls).toEqual([call]);
+});
