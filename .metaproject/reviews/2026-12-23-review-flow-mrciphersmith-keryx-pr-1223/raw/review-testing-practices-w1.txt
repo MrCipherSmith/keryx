@@ -1,0 +1,937 @@
+STATUS: DONE
+
+```json REVIEW_RESULT
+{
+ "status": "DONE",
+ "reviewer": "review-testing-practices",
+ "summary": "88 mutants run in a scratch copy: 56 killed, 32 survived, 0 not reached. Of the 18 added tests, 17 fail with the base's production files, as does the one extended test; the exception is a negative control that a mutant kills. The rules themselves are well pinned; the gaps are in the wiring that connects them to the shells, `keryx acp` and `runAgentTurn`.",
+ "findings": [
+  {
+   "id": "F-001",
+   "severity": "minor",
+   "repo": null,
+   "file": "src/lib/call-diagnostics.ts",
+   "line": null,
+   "quote": "      turn.phaseSince = now();",
+   "problem": "No test pins that a new phase restarts the stall clock. Deleting `turn.phaseSince = now()` from `turnPhase` leaves both diagnostics suites green, because every stall test enters its phase at the same fake time the turn began. The test for the report cap does enter a second phase later, but it waits another 10 minutes, so it passes with or without the reset. The same gap covers `turn:<id>` in the freshness set: no test has a second suspect appear inside the 15 minute repeat window.",
+   "impact": "The stall window is the core rule of this change. If a later edit drops the reset, every turn older than 10 minutes would be reported as stalled at its next bookkeeping phase, and the suite would stay green.",
+   "suggested_fix": "Add a test: begin a turn, advance 9 minutes in `model.request`, move to `batch.end`, advance 2 minutes, tick, expect no dump; advance 8 more, tick, expect one. Add a second: turn A stalls and is dumped, turn B stalls 1 minute later, expect a second dump without waiting for the repeat window.",
+   "evidence": "Mutants cd-phase-clock-not-reset and cd-turn-id-not-fresh: exit 0 with `bun test src/lib/call-diagnostics.test.ts src/lib/call-diagnostics-continuous.test.ts`. 26 of 32 mutants in this file were killed by the same command.",
+   "confidence": "high",
+   "reviewer": "review-testing-practices",
+   "dedupe_key": "unpinned-stall-clock",
+   "blocking_merge": false,
+   "location_class": "in-diff",
+   "class_scope": {
+    "sites": [
+     "src/lib/call-diagnostics.ts (turnPhase: phaseSince reset)",
+     "src/lib/call-diagnostics.ts (tick: `turn:` ids in the freshness set)"
+    ],
+    "enumeration_method": "mutated every state write and condition the diff adds to call-diagnostics.ts (32 mutants); these are the survivors that change when a stall is reported"
+   }
+  },
+  {
+   "id": "F-002",
+   "severity": "minor",
+   "repo": null,
+   "file": "src/tui/tui-shell.ts",
+   "line": null,
+   "quote": "      if (needsLostLeaseNotice({",
+   "problem": "The \"Not saved\" notice is tested only as a boolean predicate. Nothing checks that the full-screen shell calls it or prints `LOST_LEASE_INPUT_NOTICE`, nor that the shell maps `origin`, `source` and the slash-command lookup to the predicate correctly. Disabling the call, treating every source as the operator, or treating commands as messages all leave the nearest suites green.",
+   "impact": "This notice is the user-visible half of the change and an acceptance criterion. The next edit to `runLine` can remove it, or show it for `/new` or a Telegram line, without a failing test.",
+   "suggested_fix": "Move the mapping and the print into a small helper in `tui-session-lease.ts`, for example `noticeForLostLease({ line, origin, source, skipSlashRouting, canPersist })` returning the text or undefined, and test it with a plain line, `/new`, a Telegram line and an agent message. Then pin the call in `runLine`, as the repository already does for `whilePersisting` in this file.",
+   "evidence": "Mutants ts-notice-never, ts-notice-any-source, ts-notice-on-commands: exit 0 with `bun test src/tui/tui-shell.test.ts src/tui/tui-session-lease.test.ts src/tui/turn-loop.test.ts`. A search of src/tui and src/commands/shell*.test.ts finds no reference to LOST_LEASE_INPUT_NOTICE. A wider run over 68 suites that mention tui-shell was stopped at its time limit and gave no result. No mutant in tui-shell.ts was killed (0 of 5), so severity-audit may raise this finding.",
+   "confidence": "medium",
+   "reviewer": "review-testing-practices",
+   "dedupe_key": "unpinned-lost-lease-notice-wiring",
+   "blocking_merge": false,
+   "location_class": "in-diff",
+   "class_scope": {
+    "sites": [
+     "src/tui/tui-shell.ts (runLine)"
+    ],
+    "enumeration_method": "grep for needsLostLeaseNotice and LOST_LEASE_INPUT_NOTICE over src: one production caller"
+   }
+  },
+  {
+   "id": "F-003",
+   "severity": "minor",
+   "repo": null,
+   "file": "src/tui/tui-shell.ts",
+   "line": null,
+   "quote": "        sessionLease.noteSaveRefused();",
+   "problem": "No test drives a refused save through a shell. `watchLeaseLoss` is tested by calling `noteSaveRefused()` directly, but removing the call from any of the three save paths, or emptying the holder method that forwards it, leaves the suites green. In the readline agent REPL, disabling the reshaped guard itself, so that `save` goes on to `persistHistory` after the lease is lost, also survives.",
+   "impact": "An acceptance criterion says both shells journal the first refused save. A later edit can lose that row in one shell, or the readline REPL guard that stops it overwriting another shell's transcript, with nothing red.",
+   "suggested_fix": "In `shell-lease.test.ts`, where the chat shell already has a take-over scenario, assert that `callDiagnostics` counts one `session.save_refused` after two saves, and add the same scenario for `runAgentRepl` that also asserts the transcript on disk is unchanged. In `tui-session-lease.test.ts`, assert that the holder's `noteSaveRefused()` raises the counter.",
+   "evidence": "Mutants sh-chat-refused-not-noted, sh-agent-repl-refused-not-noted, sh-agent-repl-save-guard-off, ts-refused-not-noted, tl-holder-refused-noop: exit 0. shell.ts was run against shell-lease, shell-lease.process, shell-chat-preservation, shell-chat-session-sync, shell-session-sync, shell-agent-repl, shell and shell-bus tests; the TUI files against tui-shell, tui-session-lease and turn-loop tests. The chat shell guard (sh-chat-save-guard-off) was killed, so the scenario to copy exists.",
+   "confidence": "high",
+   "reviewer": "review-testing-practices",
+   "dedupe_key": "unpinned-save-refused-wiring",
+   "blocking_merge": false,
+   "location_class": "in-diff",
+   "class_scope": {
+    "sites": [
+     "src/commands/shell.ts (runShell save)",
+     "src/commands/shell.ts (runAgentRepl save)",
+     "src/tui/tui-shell.ts (saveSession)",
+     "src/tui/tui-session-lease.ts (createTuiLeaseHolder.noteSaveRefused)"
+    ],
+    "enumeration_method": "grep for noteSaveRefused over src: three save paths and the holder forwarder; each mutated"
+   }
+  },
+  {
+   "id": "F-004",
+   "severity": "minor",
+   "repo": null,
+   "file": "src/commands/acp.ts",
+   "line": null,
+   "quote": "  const stopDiagnostics = startAcpDiagnostics(logError);",
+   "problem": "Nothing checks that `keryx acp` starts the diagnostics watcher. The new test calls `startAcpDiagnostics` itself. Replacing the call in `acpCommand` with a no-op leaves `acp.test.ts` and the real-process suite green, and so does removing the stop in `finally`.",
+   "impact": "An acceptance criterion says `keryx acp` runs the watcher. Without that one line Desktop turns reach no journal and `turn.stall` never fires, which is the state this change sets out to end, and no test would notice.",
+   "suggested_fix": "In `acp.process.test.ts`, after `initialize`, wait until `conn.stderrText()` contains `continuous diagnostics -> `, read that file under the sandbox home and expect a `session.start` row. After a clean shutdown expect `session.stop`.",
+   "evidence": "Mutants ac-watcher-never-started and ac-watcher-not-stopped: exit 0 with `bun test src/acp/session-lease.test.ts src/commands/acp.test.ts src/commands/acp.process.test.ts`. The mutant that prints the path on stdout was killed, so the protocol stream is pinned.",
+   "confidence": "high",
+   "reviewer": "review-testing-practices",
+   "dedupe_key": "unpinned-acp-watcher-start",
+   "blocking_merge": false,
+   "location_class": "in-diff",
+   "class_scope": {
+    "sites": [
+     "src/commands/acp.ts (acpCommand: start)",
+     "src/commands/acp.ts (acpCommand: finally)"
+    ],
+    "enumeration_method": "grep for startAcpDiagnostics over src: one production caller"
+   }
+  },
+  {
+   "id": "F-005",
+   "severity": "minor",
+   "repo": null,
+   "file": "src/commands/agent.ts",
+   "line": null,
+   "quote": "callIds: spawnConcurrencyCandidates.map((c) => c.id)",
+   "problem": "The stall rules are tested with hand-made phases, but the labels and ids that `runAgentTurn` really sends are only partly pinned. Dropping `callIds` from the spawn wait, dropping the `call.exec` phase, or dropping `model.request` before either final round leaves every agent suite green.",
+   "impact": "Each of these labels keeps a healthy long wait from being called a stall. Without `callIds`, a spawn batch running longer than 10 minutes is reported although its children are in flight; without `call.exec` or `model.request`, a long tool call or a long final answer is judged as bookkeeping. A later edit can bring back those false reports unseen.",
+   "suggested_fix": "In the five-spawn test, read `callDiagnostics.openTurns()` from inside the spawn tool and expect phase `batch.spawn.wait` with `waitingOn` equal to the five ids. Do the same inside a plain tool for `call.exec`, and inside the provider stream of the wrap-up and submit-result rounds for `model.request`.",
+   "evidence": "Mutants ag-spawn-wait-no-callids, ag-call-exec-dropped, ag-model-request-submit-final-dropped, ag-model-request-wrap-up-dropped: exit 0, first with agent, agent-lifecycle-hooks, agent.slate-trail, agent-tool-call-budget and agent-untrusted-batch tests, then with all src/commands/agent*.test.ts except the external and process ones.",
+   "confidence": "high",
+   "reviewer": "review-testing-practices",
+   "dedupe_key": "unpinned-turn-phase-wiring",
+   "blocking_merge": false,
+   "location_class": "in-diff",
+   "class_scope": {
+    "sites": [
+     "src/commands/agent.ts (batch.spawn.wait callIds)",
+     "src/commands/agent.ts (call.exec)",
+     "src/commands/agent.ts (model.request before finishWithSubmitResult)",
+     "src/commands/agent.ts (model.request before finishWithBudgetSummary)"
+    ],
+    "enumeration_method": "one mutant per turnPhase call in agent.ts (grep \"turnPhase(\"); listed are the survivors whose label or ids decide the stall verdict"
+   }
+  },
+  {
+   "id": "F-006",
+   "severity": "minor",
+   "repo": null,
+   "file": "src/lib/call-diagnostics.ts",
+   "line": null,
+   "quote": "new Set([\"batch.spawn.wait\", \"batch.spawn.settled\", \"batch.end\"])",
+   "problem": "Two parts of the journal contract are not pinned. Removing `batch.spawn.settled` from the journaled phases stays green, because the journal test never sends that phase and the five-spawn test reads the in-memory ring. The `turn.end` outcome sent by `runAgentTurn` is not checked either: making it always `error` or always `completed` survives.",
+   "impact": "The settled row separates \"children still running\" from \"results lost afterwards\", which is the question the incident left open. Its loss, or a wrong outcome on every turn, would show only when someone reads a journal after the next incident.",
+   "suggested_fix": "Send `batch.spawn.settled` in the continuous journal test and expect its row. Add an agent test that starts a continuous journal in a temporary directory, runs one normal turn and one whose core throws, and expects `outcome` to be `completed` and then `error`.",
+   "evidence": "Mutants cd-journal-settled-dropped (`bun test src/lib/call-diagnostics.test.ts src/lib/call-diagnostics-continuous.test.ts`), ag-outcome-always-error and ag-outcome-always-completed (all src/commands/agent*.test.ts except external and process): exit 0.",
+   "confidence": "high",
+   "reviewer": "review-testing-practices",
+   "dedupe_key": "unpinned-journal-contract",
+   "blocking_merge": false,
+   "location_class": "in-diff",
+   "class_scope": {
+    "sites": [
+     "src/lib/call-diagnostics.ts (JOURNALED_TURN_PHASES)",
+     "src/commands/agent.ts (turnOutcome)"
+    ],
+    "enumeration_method": "one mutant per journal row the diff adds (turn.begin, turn.phase, turn.end, turn.stall) and per value it carries"
+   }
+  },
+  {
+   "id": "F-007",
+   "severity": "minor",
+   "repo": null,
+   "file": "src/acp/session.ts",
+   "line": null,
+   "quote": "      lease: opened.lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));",
+   "problem": "The Desktop lease-loss event is tested only for a session made with `session/new`. The second registration, for a session opened from disk, can be deleted with the suites green.",
+   "impact": "A reopened session is an ordinary Desktop path. If its registration is lost, a take-over there leaves no `session.lease_lost` row.",
+   "suggested_fix": "Run the existing take-over test a second time with `session/load` and assert the same two counters, or register the listener in one shared helper used by both paths.",
+   "evidence": "Mutant se-load-loss-not-journaled: exit 0 with src/acp/session-lease.test.ts, src/commands/acp.test.ts and src/commands/acp.process.test.ts, and again with src/acp/session.test.ts, session-lease, server-archive and shell-session-switch tests. Its sibling se-new-loss-not-journaled was killed.",
+   "confidence": "high",
+   "reviewer": "review-testing-practices",
+   "dedupe_key": "unpinned-acp-load-lease-loss",
+   "blocking_merge": false,
+   "location_class": "in-diff",
+   "class_scope": {
+    "sites": [
+     "src/acp/session.ts (new session: pinned)",
+     "src/acp/session.ts (opened session: unpinned)"
+    ],
+    "enumeration_method": "grep for session.lease_lost in src/acp: two registrations"
+   }
+  }
+ ],
+ "slices": [
+  "slice-01"
+ ],
+ "stats": {
+  "blocker": 0,
+  "major": 0,
+  "minor": 7,
+  "info": 0
+ },
+ "mutant_candidates": [
+  {
+   "id": "cd-cap-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "t.stallReports < MAX_TURN_STALL_REPORTS &&",
+   "replacement": "true &&",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-human-factor-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "HUMAN_TURN_PHASES.has(t.phase) ? stallMs * HUMAN_STAGE_FACTOR : stallMs",
+   "replacement": "stallMs",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-window-ge-to-gt",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "at - t.phaseSince >= (",
+   "replacement": "at - t.phaseSince > (",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-long-gate-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "(!LONG_TURN_PHASES.has(t.phase) || (TOOL_WAIT_TURN_PHASES.has(t.phase) && !ownCallInFlight(t))),",
+   "replacement": "true,",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-tool-wait-never-stalls",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "(TOOL_WAIT_TURN_PHASES.has(t.phase) && !ownCallInFlight(t))",
+   "replacement": "false",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-own-call-ignored",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "&& !ownCallInFlight(t)",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-any-call-hides",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "t.waitingOn.some((id) => inFlight.has(id))",
+   "replacement": "inFlight.size > 0",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-suffix-kept",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "return key.replace(/~\\d+$/, \"\");",
+   "replacement": "return key;",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turns-not-stall",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "if (suspects.length === 0 && stuckTurns.length === 0) {",
+   "replacement": "if (suspects.length === 0) {",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-id-not-fresh",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "const ids = new Set([...suspects.map((c) => c.id), ...stuckTurns.map((t) => `turn:${t.id}`)]);",
+   "replacement": "const ids = new Set(suspects.map((c) => c.id));",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-stall-count-not-incremented",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      t.stallReports += 1;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-stall-row-dropped",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "persist(\"turn.stall\", {",
+   "replacement": "persist(\"turn.stalled\", {",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-stall-row-no-callid",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "        phaseAgeMs: at - t.phaseSince,\n        ...(t.batchId !== undefined ? { batchId: t.batchId } : {}),\n        ...(t.callId !== undefined ? { callId: t.callId } : {}),",
+   "replacement": "        phaseAgeMs: at - t.phaseSince,\n        ...(t.batchId !== undefined ? { batchId: t.batchId } : {}),",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-reason-always-stall",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "dump(suspects.length === 0 ? \"turn-stall\" : \"stall\");",
+   "replacement": "dump(\"stall\");",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-reason-always-turn-stall",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "dump(suspects.length === 0 ? \"turn-stall\" : \"stall\");",
+   "replacement": "dump(\"turn-stall\");",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-key-collision-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "for (let n = 2; turns.has(key); n += 1) key = `${id}~${n}`;\n      turns.set",
+   "replacement": "turns.set",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-begin-not-journaled",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      persist(\"turn.begin\", { turnId: key });\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-phase-unknown-turn-throws",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      const turn = turns.get(id);\n      if (turn === undefined) return;\n      turn.phase = phase;",
+   "replacement": "      const turn = turns.get(id)!;\n      turn.phase = phase;",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-phase-clock-not-reset",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turn.phaseSince = now();\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-phase-changes-not-counted",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turn.phaseChanges += 1;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-phase-keeps-old-batch",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "turn.batchId = ids?.batchId;",
+   "replacement": "turn.batchId = ids?.batchId ?? turn.batchId;",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-waits-on-batch-ids-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "...(ids?.callIds ?? []), ",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-waits-on-call-id-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "[...(ids?.callIds ?? []), ...(ids?.callId !== undefined ? [ids.callId] : [])]",
+   "replacement": "[...(ids?.callIds ?? [])]",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-cap-not-reset-on-phase",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turn.stallReports = 0;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-ring-phase-dropped",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      record(`turn ${id} ${phase}",
+   "replacement": "      if (false) record(`turn ${id} ${phase}",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-journal-every-phase",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      if (!JOURNALED_TURN_PHASES.has(phase)) return;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-journal-settled-dropped",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "\"batch.spawn.wait\", \"batch.spawn.settled\", \"batch.end\"]",
+   "replacement": "\"batch.spawn.wait\", \"batch.end\"]",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-end-unknown-turn-throws",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      const turn = turns.get(id);\n      if (turn === undefined) return;\n      turns.delete(id);",
+   "replacement": "      const turn = turns.get(id)!;\n      turns.delete(id);",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-not-removed",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turns.delete(id);\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-end-no-last-phase",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "ageMs: now() - turn.startedAt, lastPhase: turn.phase",
+   "replacement": "ageMs: now() - turn.startedAt",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-snapshot-row-no-turns",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "    turns: turnSnapshots(now()),\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-dump-no-turns",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turns: turnSnapshots(at),\n",
+   "replacement": "      turns: [],\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "le-lost-not-journaled",
+   "file": "src/session/lease.ts",
+   "anchor": "          callDiagnostics.event(\"session.lease_lost\");\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "le-refusal-every-time",
+   "file": "src/session/lease.ts",
+   "anchor": "      if (refusalJournaled) return;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "le-refusal-not-reset",
+   "file": "src/session/lease.ts",
+   "anchor": "      current = next;\n      refusalJournaled = false;\n",
+   "replacement": "      current = next;\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "le-refusal-not-journaled",
+   "file": "src/session/lease.ts",
+   "anchor": "      callDiagnostics.event(\"session.save_refused\");\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "tl-any-origin",
+   "file": "src/tui/tui-session-lease.ts",
+   "anchor": "return line.fromOperator && !line.isShellCommand && !line.canPersist;",
+   "replacement": "return !line.isShellCommand && !line.canPersist;",
+   "kind": "behavior"
+  },
+  {
+   "id": "tl-commands-too",
+   "file": "src/tui/tui-session-lease.ts",
+   "anchor": "return line.fromOperator && !line.isShellCommand && !line.canPersist;",
+   "replacement": "return line.fromOperator && !line.canPersist;",
+   "kind": "behavior"
+  },
+  {
+   "id": "tl-always",
+   "file": "src/tui/tui-session-lease.ts",
+   "anchor": "return line.fromOperator && !line.isShellCommand && !line.canPersist;",
+   "replacement": "return line.fromOperator && !line.isShellCommand;",
+   "kind": "behavior"
+  },
+  {
+   "id": "tl-holder-refused-noop",
+   "file": "src/tui/tui-session-lease.ts",
+   "anchor": "      watch.noteSaveRefused();\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-refused-not-noted",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "        sessionLease.noteSaveRefused();\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-notice-never",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "      if (needsLostLeaseNotice({",
+   "replacement": "      if (false && needsLostLeaseNotice({",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-notice-any-source",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "fromOperator: origin === \"operator\" && source === undefined,",
+   "replacement": "fromOperator: true,",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-notice-on-commands",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "isShellCommand: !skipSlashRouting && findAgentCommand(line, \"agent\") !== undefined,",
+   "replacement": "isShellCommand: false,",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-loss-record-dropped",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "      callDiagnostics.record(`session lease lost turn_active=${foregroundOperation.isActive}`);\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "sh-chat-refused-not-noted",
+   "file": "src/commands/shell.ts",
+   "anchor": "  };\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "replacement": "  };\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "sh-chat-save-guard-off",
+   "file": "src/commands/shell.ts",
+   "anchor": "  };\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "replacement": "  };\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused(); if (false)\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "sh-agent-repl-refused-not-noted",
+   "file": "src/commands/shell.ts",
+   "anchor": "  });\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "replacement": "  });\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "sh-agent-repl-save-guard-off",
+   "file": "src/commands/shell.ts",
+   "anchor": "  });\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "replacement": "  });\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused(); if (false)\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "sv-refused-not-journaled",
+   "file": "src/acp/server.ts",
+   "anchor": "        callDiagnostics.event(\"session.save_refused\");\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "se-new-loss-not-journaled",
+   "file": "src/acp/session.ts",
+   "anchor": "      lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));\n    this.sessions.set(state.sessionId, state);\n",
+   "replacement": "      lease,\n    };\n    this.sessions.set(state.sessionId, state);\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "se-load-loss-not-journaled",
+   "file": "src/acp/session.ts",
+   "anchor": "      lease: opened.lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));\n    this.sessions.set(state.sessionId, state);\n",
+   "replacement": "      lease: opened.lease,\n    };\n    this.sessions.set(state.sessionId, state);\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-journal-off",
+   "file": "src/commands/acp.ts",
+   "anchor": "    continuous: true,\n    ...(options.configDir",
+   "replacement": "    ...(options.configDir",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-path-not-printed",
+   "file": "src/commands/acp.ts",
+   "anchor": "  if (diagnostics.journalError() === undefined && journal !== undefined) {",
+   "replacement": "  if (false) {",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-path-printed-on-error",
+   "file": "src/commands/acp.ts",
+   "anchor": "  if (diagnostics.journalError() === undefined && journal !== undefined) {",
+   "replacement": "  if (true) {",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-watcher-never-started",
+   "file": "src/commands/acp.ts",
+   "anchor": "  const stopDiagnostics = startAcpDiagnostics(logError);",
+   "replacement": "  const stopDiagnostics = (): void => {};",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-path-on-stdout",
+   "file": "src/commands/acp.ts",
+   "anchor": "  const stopDiagnostics = startAcpDiagnostics(logError);",
+   "replacement": "  const stopDiagnostics = startAcpDiagnostics((line) => process.stdout.write(`${line}\\n`));",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-watcher-not-stopped",
+   "file": "src/commands/acp.ts",
+   "anchor": "    stopDiagnostics();\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-stop-hook-phase-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "    callDiagnostics.turnPhase(turnKey, \"stop-hook\");\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-outcome-always-error",
+   "file": "src/commands/agent.ts",
+   "anchor": "    turnOutcome = \"completed\";\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-outcome-always-completed",
+   "file": "src/commands/agent.ts",
+   "anchor": "let turnOutcome: \"completed\" | \"error\" = \"error\";",
+   "replacement": "let turnOutcome: \"completed\" | \"error\" = \"completed\";",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-turn-not-closed",
+   "file": "src/commands/agent.ts",
+   "anchor": "    callDiagnostics.turnEnd(turnKey, turnOutcome);\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-key-not-passed",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnOptions, caughtToolErrors, turnKey);",
+   "replacement": "turnOptions, caughtToolErrors);",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-operator-wait-no-batch",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"operator.wait\", before.ids?.batchId !== undefined ? { batchId: before.ids.batchId } : undefined);",
+   "replacement": "turnPhase(\"operator.wait\");",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-operator-wait-not-restored",
+   "file": "src/commands/agent.ts",
+   "anchor": "      turnPhase(before.phase, before.ids);\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-hook-card-not-wrapped",
+   "file": "src/commands/agent.ts",
+   "anchor": "await whileOperatorAnswers(() => approver(\"user_prompt\"",
+   "replacement": "await (async <T>(f: () => Promise<T>): Promise<T> => f())(() => approver(\"user_prompt\"",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-round-limit-not-wrapped",
+   "file": "src/commands/agent.ts",
+   "anchor": "await whileOperatorAnswers(() => offerRoundLimitReset(deps, roundState, system, currentPermissionMode()));",
+   "replacement": "await offerRoundLimitReset(deps, roundState, system, currentPermissionMode());",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-model-request-submit-final-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "    roundState.round += 1;\n    turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n",
+   "replacement": "    roundState.round += 1;\n    \n",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-model-request-stream-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "        };\n        turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n",
+   "replacement": "        };\n        \n",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-model-request-wrap-up-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "        roundState.round += 1;\n        turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n",
+   "replacement": "        roundState.round += 1;\n        \n",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-model-done-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"model.done\", { batchId: `r${roundState.round}` });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-batch-start-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"batch.start\", { batchId });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-wait-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "if (runsSpawnBatch) turnPhase(\"batch.spawn.wait\", { batchId, callIds: spawnConcurrencyCandidates.map((c) => c.id) });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-settled-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "if (runsSpawnBatch) turnPhase(\"batch.spawn.settled\", { batchId });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-batch-aborted-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"batch.aborted\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-call-exec-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"call.exec\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-call-result-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"call.result\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-call-persist-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"call.persist\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-call-accepted-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"call.accepted\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-batch-end-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"batch.end\", { batchId });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-wait-no-callids",
+   "file": "src/commands/agent.ts",
+   "anchor": ", callIds: spawnConcurrencyCandidates.map((c) => c.id) }",
+   "replacement": " }",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-batch-one-candidate",
+   "file": "src/commands/agent.ts",
+   "anchor": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined",
+   "replacement": "spawnConcurrencyCandidates.length >= 1 && !untrustedGateBlocksSpawns && maxToolCalls === undefined",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-batch-untrusted-gate-off",
+   "file": "src/commands/agent.ts",
+   "anchor": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined",
+   "replacement": "spawnConcurrencyCandidates.length >= 2 && maxToolCalls === undefined",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-batch-tool-budget-gate-off",
+   "file": "src/commands/agent.ts",
+   "anchor": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined",
+   "replacement": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-detached-every-call",
+   "file": "src/commands/agent.ts",
+   "anchor": " && !detachedOutputNoted) {",
+   "replacement": ") {",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-detached-live-ref-too",
+   "file": "src/commands/agent.ts",
+   "anchor": "options.slateSession !== undefined && liveSessionDir(options) === undefined && !detachedOutputNoted",
+   "replacement": "options.slateSession !== undefined && !detachedOutputNoted",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-detached-no-ref-too",
+   "file": "src/commands/agent.ts",
+   "anchor": "options.slateSession !== undefined && liveSessionDir(options) === undefined && !detachedOutputNoted",
+   "replacement": "liveSessionDir(options) === undefined && !detachedOutputNoted",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-detached-not-journaled",
+   "file": "src/commands/agent.ts",
+   "anchor": "        callDiagnostics.event(\"session.detached.output_skipped\", `batch=${batchId} call=${call.id}`);\n",
+   "replacement": "",
+   "kind": "behavior"
+  }
+ ]
+}
+```
+
+## Summary
+
+88 mutants run in a scratch copy: 56 killed, 32 survived, 0 not reached. Of the 18 added tests, 17 fail with the base's production files, as does the one extended test; the exception is a negative control that a mutant kills. The rules themselves are well pinned; the gaps are in the wiring that connects them to the shells, `keryx acp` and `runAgentTurn`.
+
+- F-001 (minor) src/lib/call-diagnostics.ts: No test pins that a new phase restarts the stall clock.
+- F-002 (minor) src/tui/tui-shell.ts: The "Not saved" notice is tested only as a boolean predicate.
+- F-003 (minor) src/tui/tui-shell.ts: No test drives a refused save through a shell.
+- F-004 (minor) src/commands/acp.ts: Nothing checks that `keryx acp` starts the diagnostics watcher.
+- F-005 (minor) src/commands/agent.ts: The stall rules are tested with hand-made phases, but the labels and ids that `runAgentTurn` really sends are only partly pinned.
+- F-006 (minor) src/lib/call-diagnostics.ts: Two parts of the journal contract are not pinned.
+- F-007 (minor) src/acp/session.ts: The Desktop lease-loss event is tested only for a session made with `session/new`.
+
+## Mutation table
+
+Run with `keryx review mutate` on a scratch copy (each baseline green, `--bail`). Suites: L = call-diagnostics, call-diagnostics-continuous; S = lease, tui-session-lease; A = acp/session-lease, commands/acp, acp.process; H = shell-lease, shell-lease.process; T = tui-shell, tui-session-lease, turn-loop; G = agent, agent-lifecycle-hooks, agent.slate-trail, agent-tool-call-budget, agent-untrusted-batch.
+
+| mutant | file | suite | result |
+|---|---|---|---|
+| cd-cap-off | src/lib/call-diagnostics.ts | L | killed |
+| cd-human-factor-off | src/lib/call-diagnostics.ts | L | killed |
+| cd-window-ge-to-gt | src/lib/call-diagnostics.ts | L | killed |
+| cd-long-gate-off | src/lib/call-diagnostics.ts | L | killed |
+| cd-tool-wait-never-stalls | src/lib/call-diagnostics.ts | L | killed |
+| cd-own-call-ignored | src/lib/call-diagnostics.ts | L | killed |
+| cd-any-call-hides | src/lib/call-diagnostics.ts | L | killed |
+| cd-suffix-kept | src/lib/call-diagnostics.ts | L | killed |
+| cd-turns-not-stall | src/lib/call-diagnostics.ts | L | killed |
+| cd-turn-id-not-fresh | src/lib/call-diagnostics.ts | L | survived |
+| cd-stall-count-not-incremented | src/lib/call-diagnostics.ts | L | killed |
+| cd-stall-row-dropped | src/lib/call-diagnostics.ts | L | killed |
+| cd-stall-row-no-callid | src/lib/call-diagnostics.ts | L | survived |
+| cd-reason-always-stall | src/lib/call-diagnostics.ts | L | killed |
+| cd-reason-always-turn-stall | src/lib/call-diagnostics.ts | L | killed |
+| cd-turn-key-collision-off | src/lib/call-diagnostics.ts | L | survived |
+| cd-turn-begin-not-journaled | src/lib/call-diagnostics.ts | L | killed |
+| cd-phase-unknown-turn-throws | src/lib/call-diagnostics.ts | L | killed |
+| cd-phase-clock-not-reset | src/lib/call-diagnostics.ts | L | survived |
+| cd-phase-changes-not-counted | src/lib/call-diagnostics.ts | L | killed |
+| cd-phase-keeps-old-batch | src/lib/call-diagnostics.ts | L | survived |
+| cd-waits-on-batch-ids-off | src/lib/call-diagnostics.ts | L | killed |
+| cd-waits-on-call-id-off | src/lib/call-diagnostics.ts | L | killed |
+| cd-cap-not-reset-on-phase | src/lib/call-diagnostics.ts | L | killed |
+| cd-ring-phase-dropped | src/lib/call-diagnostics.ts | L | killed |
+| cd-journal-every-phase | src/lib/call-diagnostics.ts | L | killed |
+| cd-journal-settled-dropped | src/lib/call-diagnostics.ts | L | survived |
+| cd-end-unknown-turn-throws | src/lib/call-diagnostics.ts | L | killed |
+| cd-turn-not-removed | src/lib/call-diagnostics.ts | L | killed |
+| cd-turn-end-no-last-phase | src/lib/call-diagnostics.ts | L | killed |
+| cd-snapshot-row-no-turns | src/lib/call-diagnostics.ts | L | killed |
+| cd-dump-no-turns | src/lib/call-diagnostics.ts | L | killed |
+| le-lost-not-journaled | src/session/lease.ts | S | killed |
+| le-refusal-every-time | src/session/lease.ts | S | killed |
+| le-refusal-not-reset | src/session/lease.ts | S | killed |
+| le-refusal-not-journaled | src/session/lease.ts | S | killed |
+| tl-any-origin | src/tui/tui-session-lease.ts | S | killed |
+| tl-commands-too | src/tui/tui-session-lease.ts | S | killed |
+| tl-always | src/tui/tui-session-lease.ts | S | killed |
+| sv-refused-not-journaled | src/acp/server.ts | A | killed |
+| se-new-loss-not-journaled | src/acp/session.ts | A | killed |
+| se-load-loss-not-journaled | src/acp/session.ts | A | survived |
+| ac-journal-off | src/commands/acp.ts | A | killed |
+| ac-path-not-printed | src/commands/acp.ts | A | killed |
+| ac-path-printed-on-error | src/commands/acp.ts | A | survived |
+| ac-watcher-never-started | src/commands/acp.ts | A | survived |
+| ac-path-on-stdout | src/commands/acp.ts | A | killed |
+| ac-watcher-not-stopped | src/commands/acp.ts | A | survived |
+| sh-chat-refused-not-noted | src/commands/shell.ts | H | survived |
+| sh-chat-save-guard-off | src/commands/shell.ts | H | killed |
+| sh-agent-repl-refused-not-noted | src/commands/shell.ts | H | survived |
+| sh-agent-repl-save-guard-off | src/commands/shell.ts | H | survived |
+| tl-holder-refused-noop | src/tui/tui-session-lease.ts | T | survived |
+| ts-refused-not-noted | src/tui/tui-shell.ts | T | survived |
+| ts-notice-never | src/tui/tui-shell.ts | T | survived |
+| ts-notice-any-source | src/tui/tui-shell.ts | T | survived |
+| ts-notice-on-commands | src/tui/tui-shell.ts | T | survived |
+| ts-loss-record-dropped | src/tui/tui-shell.ts | T | survived |
+| ag-stop-hook-phase-dropped | src/commands/agent.ts | G | killed |
+| ag-outcome-always-error | src/commands/agent.ts | G | survived |
+| ag-outcome-always-completed | src/commands/agent.ts | G | survived |
+| ag-turn-not-closed | src/commands/agent.ts | G | killed |
+| ag-key-not-passed | src/commands/agent.ts | G | killed |
+| ag-operator-wait-no-batch | src/commands/agent.ts | G | survived |
+| ag-operator-wait-not-restored | src/commands/agent.ts | G | killed |
+| ag-hook-card-not-wrapped | src/commands/agent.ts | G | killed |
+| ag-round-limit-not-wrapped | src/commands/agent.ts | G | killed |
+| ag-model-request-submit-final-dropped | src/commands/agent.ts | G | survived |
+| ag-model-request-stream-dropped | src/commands/agent.ts | G | killed |
+| ag-model-request-wrap-up-dropped | src/commands/agent.ts | G | survived |
+| ag-model-done-dropped | src/commands/agent.ts | G | killed |
+| ag-batch-start-dropped | src/commands/agent.ts | G | killed |
+| ag-spawn-wait-dropped | src/commands/agent.ts | G | killed |
+| ag-spawn-settled-dropped | src/commands/agent.ts | G | killed |
+| ag-batch-aborted-dropped | src/commands/agent.ts | G | survived |
+| ag-call-exec-dropped | src/commands/agent.ts | G | survived |
+| ag-call-result-dropped | src/commands/agent.ts | G | survived |
+| ag-call-persist-dropped | src/commands/agent.ts | G | survived |
+| ag-call-accepted-dropped | src/commands/agent.ts | G | killed |
+| ag-batch-end-dropped | src/commands/agent.ts | G | killed |
+| ag-spawn-wait-no-callids | src/commands/agent.ts | G | survived |
+| ag-spawn-batch-one-candidate | src/commands/agent.ts | G | survived |
+| ag-spawn-batch-untrusted-gate-off | src/commands/agent.ts | G | killed |
+| ag-spawn-batch-tool-budget-gate-off | src/commands/agent.ts | G | survived |
+| ag-detached-every-call | src/commands/agent.ts | G | killed |
+| ag-detached-live-ref-too | src/commands/agent.ts | G | killed |
+| ag-detached-no-ref-too | src/commands/agent.ts | G | survived |
+| ag-detached-not-journaled | src/commands/agent.ts | G | killed |
+
+Survivors not filed, because the cost is small or the condition only moved: cd-stall-row-no-callid, cd-turn-key-collision-off, cd-phase-keeps-old-batch, ag-operator-wait-no-batch, ag-batch-aborted-dropped, ag-call-result-dropped, ag-call-persist-dropped, ag-detached-no-ref-too, ac-path-printed-on-error, ts-loss-record-dropped, and the pre-existing spawn-batch conditions ag-spawn-batch-one-candidate and ag-spawn-batch-tool-budget-gate-off.
+
+## Added tests against the base's production files
+
+| test file | result on base |
+|---|---|
+| call-diagnostics.test.ts | does not load (missing export); with the export stubbed, all 9 added tests fail |
+| call-diagnostics-continuous.test.ts | the added test fails |
+| session/lease.test.ts | the added test fails |
+| tui-session-lease.test.ts | does not load; with the export stubbed, the added test fails |
+| acp/session-lease.test.ts | the extended test fails |
+| commands/acp.test.ts | does not load; with the export stubbed, the added test fails |
+| agent.test.ts | 3 of 4 added tests fail, also with the head's diagnostics module and the base's agent.ts. "a live session ref journals no skipped output" passes; it is a negative control, and mutant ag-detached-live-ref-too fails the suite |
+| agent-lifecycle-hooks.test.ts | the added test fails, also with the head's diagnostics module |
+
+## Limits
+
+- A wider run of the five tui-shell.ts mutants over 68 suites hit its 200 s limit and gave no result, so their survival rests on the three nearest suites and a text search.
+- The wider agent run tried to reach two model provider hosts and was refused by the network. I did not look for the test that does it.
+- slice-02 was not in this wave; F-002 and F-003 name files from it because the tests for them are in slice-01.

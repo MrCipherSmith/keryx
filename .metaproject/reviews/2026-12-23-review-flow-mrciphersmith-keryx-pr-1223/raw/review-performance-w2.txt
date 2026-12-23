@@ -1,0 +1,30 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "slices": [
+    "slice-02"
+  ],
+  "summary": "No performance findings in the TUI changes or the generated inventory.",
+  "findings": [],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  }
+}
+```
+
+## Performance Review, wave 2 (slice-02)
+
+blocker 0, major 0, minor 0, info 0. Read by source only; nothing was timed or run.
+
+### Verified clean
+- Notice check in `src/tui/tui-shell.ts`: it runs once per submitted line, not per keystroke or frame. `canPersist()` adds one synchronous lease check per submit, the same check `saveSession` already makes on every save.
+- `sessionLease.onLost` adds one in-memory ring entry per lost lease.
+- `noteSaveRefused` in `src/tui/tui-session-lease.ts` delegates to the once-per-lease guard in `src/session/lease.ts`.
+- `output/hub-remote-sessions/native-command-coverage.json`: the diff rows are source hashes and receipt digests only.

@@ -84,6 +84,8 @@ export async function collectFlowGovernance(cwd: string, ledger: TriggerRunsRead
       dispatch: collectFlowDispatch(ledger, flow.id),
       effect: summarizeEffect(description),
       summary: summarizeWork(flow, description),
+      closure: flow.closure === undefined ? undefined : { kind: flow.closure.kind, reason: flow.closure.reason, closedAt: flow.closure.closedAt },
+      localStorage: flow.gates?.folderCommitted === false ? true : undefined,
     });
   }
   return flows;

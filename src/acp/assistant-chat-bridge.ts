@@ -14,6 +14,8 @@ import { assistantOptedOut, DEFAULT_INCOMING_DELIVER_TIMEOUT_MS, type AcpAssista
 export interface MirroredTurn {
   /** A piece of the reply. */
   text(chunk: string): void;
+  /** The last `chars` of the reply came from a model call that failed and is made again: they are not part of it. */
+  retract(chars: number): void;
   /** A tool call: what follows is a new paragraph. */
   boundary(): void;
   /** A tool call the status message shows (`$ gh pr list`, `Read a.ts`); a new paragraph too. */
@@ -213,6 +215,10 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
         broken = false;
         reply += chunk;
         record((recorder) => recorder.text(chunk));
+      },
+      retract(chars) {
+        reply = reply.slice(0, Math.max(0, reply.length - chars)).replace(/\n\n$/, "");
+        broken = true;
       },
       boundary() {
         broken = true;

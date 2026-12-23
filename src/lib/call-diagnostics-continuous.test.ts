@@ -46,3 +46,32 @@ test("continuous diagnostics report failure once without breaking calls", () => 
     expect(diag.snapshot("test").metrics.callsSettled).toBe(1);
   } finally { stop(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("continuous diagnostics journal the turn path with correlation ids", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "diag-continuous-"));
+  let now = 1_000_000;
+  const diag = createCallDiagnostics({ now: () => now });
+  const stop = diag.start({ sessionId: "turns", configDir: dir, continuous: true, intervalMs: 3_600_000 });
+  try {
+    const turn = diag.turnBegin("turn-1");
+    diag.turnPhase(turn, "batch.spawn.wait", { batchId: "r3", callIds: ["c1"] });
+    diag.turnPhase(turn, "call.accepted", { batchId: "r3", callId: "c1" });
+    diag.turnPhase(turn, "batch.end", { batchId: "r3" });
+    now += 30_000;
+    diag.tick();
+    now += 10 * 60_000;
+    diag.tick();
+    diag.turnEnd(turn, "completed");
+    const rows = readFileSync(diag.journalPath() as string, "utf8").split("\n").filter((line) => line !== "").map((line) => JSON.parse(line));
+    // Per-call phases (call.accepted) stay in memory: the journal keeps the coarse path only.
+    expect(rows.map((row) => row.kind)).toEqual([
+      "session.start", "turn.begin", "turn.phase", "turn.phase", "snapshot", "snapshot", "turn.stall", "turn.end",
+    ]);
+    expect(rows[2]).toEqual(expect.objectContaining({ turnId: "turn-1", phase: "batch.spawn.wait", batchId: "r3" }));
+    expect(rows[2].callIds).toBeUndefined();
+    expect(rows[3]).toMatchObject({ turnId: "turn-1", phase: "batch.end", batchId: "r3" });
+    expect(rows[4].turns[0]).toMatchObject({ id: "turn-1", phase: "batch.end", phaseAgeMs: 30_000 });
+    expect(rows[6]).toMatchObject({ turnId: "turn-1", phase: "batch.end", phaseAgeMs: 630_000, batchId: "r3" });
+    expect(rows[7]).toMatchObject({ turnId: "turn-1", outcome: "completed", lastPhase: "batch.end" });
+  } finally { stop(); rmSync(dir, { recursive: true, force: true }); }
+});

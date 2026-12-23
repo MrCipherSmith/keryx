@@ -1,0 +1,96 @@
+{
+  "round": "r03",
+  "head": "f21e595f9",
+  "findings": [
+    {
+      "id": "review-architecture-w5:F-001",
+      "severity": "minor",
+      "file": "src/session/issues/issues-launch.ts",
+      "problem": "When the bound Flow is closed, prepare-flow drops `flowSourceUrl` and then sets it to `issue.ref.url`, the issue's current URL. That is right for a Flow just made by `ports.init`, but the same branch also binds an existing live Flow (`linked ?? live[0]`). Such a Flow may have been found through `previous`, the older URL from before a repository rename, and its flow.json still names that older URL. The binding then states a source the Flow does not have.",
+      "impact": "Trigger: an issue has two Flows created before its repository was renamed, the one bound to the discussion is closed, the other is live, and the operator presses Create Flow. Outcome: `hydrate` compares the live Flow's source with the new URL, they differ, and it returns `resume_required` with 'Restore the linked Flow package', although the package is intact. It does not recover: the old URL is no longer in the binding, so later calls do not find the Flow, keep it as `boundFlow`, and fail the same way.",
+      "evidence": "Read, not run. issues-launch.ts: `urls` holds the current URL plus `previous` (from `record.flowSourceUrl ?? record.launch.issue.url`), so `live` can hold a Flow with the old URL; the relaunch branch deletes `flowSourceUrl`, then `bound.flowSourceUrl ??= issue.ref.url`; `hydrate` returns `resume_required` when `issueSourceUrl(source.ref)` differs from `bound.flowSourceUrl`. The binding survives a rename: `issueKey` takes only host and nodeId, and issue-session.ts documents `BoundIssue` as persisted so retries survive issue URL changes. No test in issues-launch.test.ts combines a closed Flow with a changed issue URL. At the round's base `flowSourceUrl` was never deleted here.",
+      "quote": "delete bound.flowSourceUrl;",
+      "suggested_fix": "Set `flowSourceUrl` from the source of the Flow being bound: keep the located flow's `source.ref` when `ref` came from `findIssueFlows`, and use `issue.ref.url` only for a Flow just created by `ports.init`. Add a test with a closed bound Flow and a live second Flow whose source has the pre-rename URL."
+    },
+    {
+      "id": "review-degradation-w5:F-001",
+      "severity": "major",
+      "file": "src/session/issues/issue-turn.ts",
+      "problem": "retireIssueTurn drops only unanswered questions. An answer saved with `awaitingDelivery: true` (given during a question resume but not yet handed to the conversation) stays in the queue, and issueQuestionsToRestore returns exactly those entries. After prepare-flow rebinds the session from a closed Flow to a new one, the next session/load therefore reports `pendingIssueQuestions`, and Desktop starts a resume turn with the closed Flow's answers before it sends the new Flow's preparation turn. This contradicts the comment at the call site: the closed Flow's turn is 'neither replayed nor resumed'.",
+      "impact": "Trigger: two questions are waiting; the operator answers the first and cancels the second (or the app stops after an answer and before the handoff is saved), closes the Flow, then presses Create Flow while the session is not loaded. An unrequested model turn runs first with 'Continue preparing the existing issue Flow using my saved answers', in a history that knows only the closed Flow. The agent can go on working on the closed package, and the new Flow's preparation waits behind that turn. On base the rebind went back to the same Flow, so the resumed answers matched the bound Flow; now they belong to a different one.",
+      "evidence": "consumer-trace, read, not run. issue-turn.ts:104-109 (filter keeps every answered entry), :126-128 (issueQuestionsToRestore returns awaitingDelivery entries). acp/server.ts:1911-1915: each answer is saved with awaitingDelivery=true, and a cancel on a later question returns before finishIssueQuestionRecovery. server.ts:1893: load reports pendingIssueQuestions when that list is not empty. useAcpSession.ts:798-801 sends the resume on load; :1822-1825 then queues the new initialTurn behind it. server.ts:1925-1928 is the resume prompt. Refute: read recoveryMeta and resumeIssueQuestions for a check that the question belongs to the current launch or Flow; there is none (only `launch.flow` must exist). The history check at server.ts:1921 skips only answers already handed over. If the session is already held, no load happens and issueQuestion() ignores answered entries, so the trigger needs an unloaded session. The doc comment 'Answers already given stay' gives no reason for undelivered ones.",
+      "quote": "  const answered = queue.filter(q => q.answer !== undefined);",
+      "suggested_fix": "In retireIssueTurn keep only delivered answers: `queue.filter(q => q.answer !== undefined && !q.awaitingDelivery)`. The reusable answers survive in their issue-answer-<id>.json files. Extend the 'Create Flow on an issue whose only Flow is closed' test: save one answer with awaitingDelivery before closing, then assert issueQuestionsToRestore(dir) is empty after the second prepare-flow."
+    },
+    {
+      "id": "review-frontend-w5:F-001",
+      "severity": "minor",
+      "file": "src/tui/governance-flows.ts",
+      "problem": "The fix for review-frontend-w4:F-002 is incomplete on screen. The hint now contains `--reason \"<why>\"`, but at the end of a long sentence, and the only caller that paints it (src/tui/governance-inspector.ts, paint) keeps just the first row: `wrapLines(actionLine(), width).split(\"\\n\")[0]`. wrapLines cuts hard at `width`. For a three-digit id the text up to the end of the command is 110 characters (landed), 113 (abandoned) or 114 (superseded), while the modal's body width is about 0.95 * columns - 5: 90 at 100 columns, 109 at 120.",
+      "impact": "Selecting a closed flow in the governance modal on a terminal narrower than about 121-125 columns shows the command without its complete --reason part; a little above 100 columns it reads as `keryx flow reopen <id>` again, the command that is always refused. At 100 columns or fewer the command itself is cut. The modal shows the full command nowhere else.",
+      "evidence": "src/tui/governance-inspector.ts:268 (first wrapped row only), :58 (GOVERNANCE_ACTION_ROWS = 2: margin plus one row); src/tui/flow-inspector.ts:94-111 (wrapLines hard cut); src/tui/modal-host.ts:130,135,151,350,436 (width arithmetic). The new assertion in src/tui/governance-flows.test.ts checks only the string returned by formatActionLine, not the painted row. Not rendered; derived from the code.",
+      "quote": "nothing to check or complete; reopen it with \\`keryx flow reopen ${flow.id} --reason \"<why>\"\\` in a terminal`;",
+      "suggested_fix": "Put the command early and shorten the sentence, for example `closed - reopen: keryx flow reopen <id> --reason \"<why>\"`, which fits an 80-column terminal; or give the action row a second line (GOVERNANCE_ACTION_ROWS and the [0] in paint). Add a governance-inspector test that renders a closed flow at 80 or 100 columns and expects the whole --reason part in gov-actions."
+    },
+    {
+      "id": "review-highload-w5:F-001",
+      "severity": "major",
+      "file": "src/session/issues/issues-launch.ts",
+      "problem": "`prepare-flow` on an issue whose flow was closed deletes the session's turn receipt and rewrites its question queue without checking whether a turn is still running there. It runs in its own process (`keryx issues prepare-flow`), while the `keryx acp` or `keryx shell` process that holds the session lease writes the same two files. The binding lock held here is not taken by any of those writers. Before this change only the process running the session wrote these files.",
+      "impact": "Trigger: the closed flow's preparation turn is still starting or running when the operator presses Create Flow. (1) `handleSessionPrompt` reads the binding, then waits for the MCP servers, then calls `acceptIssueTurn` with that old binding. If the receipt is retired during the wait, the exclusive create succeeds and writes a receipt with the OLD launch id. `settleIssueTurn` can do the same at turn end if the delete falls between its read and its write. The new flow's turn is then refused with `launch_outcome_unknown`, and the issue shows `needs_answer`. Pressing the button again does not help: the bound flow is now live, so `retireIssueTurn` is not called again. The issue stays stuck until the new flow is closed too or the file is removed by hand. (2) A question the old turn asks after the retirement is stored under the new launch, because `askUserFor` re-reads the binding. If it is left unanswered, it blocks `resumeIssuePreparation` for the new flow. (3) The queue rewrite can also drop or restore a question written at the same moment.",
+      "evidence": "src/session/issues/issue-turn.ts:104-109 `retireIssueTurn`: `rmSync` of the receipt, then an unlocked read and write of issue-questions.json. src/acp/server.ts:4237 reads `bound`; :4409 awaits `mcp.ready`; :4426 calls `acceptIssueTurn(dir, bound, launchId, ...)` with it. issue-turn.ts:48-57 compares the launch id only with the `bound` it was given, and throws `launch_outcome_unknown` when a receipt with another id exists. issue-turn.ts:95-98 `settleIssueTurn` reads, then writes the whole receipt. issues-launch.ts:50-52 maps a receipt with another launch id to `launch_outcome_unknown`; :122 retires only when the bound flow is closed. src/acp/server.ts:1512-1514 re-reads the binding for each question; :4419 refuses a resume while any question is pending. Rule: .metaproject/rules/core/concurrency-patterns.mdc, row 1 (read-modify-write of a shared state file with no lock, two processes named; default major). Found by reading; not reproduced.",
+      "quote": "        retireIssueTurn(sessionDir(bound.launch.project.cwd, bound.launch.sessionId!, ports.dataDir));",
+      "suggested_fix": "Tie both records to the launch instead of deleting shared files. Name the receipt by launch id (`issue-preparation-turn-<launchId>.json`, reading the old name only when its `launchId` matches the binding), and store `launchId` on each question so that readers skip questions of another launch. A late write from the old turn then cannot affect the new one. In addition, have `acceptIssueTurn` re-read the binding just before the exclusive create, and refuse `prepare-flow` with a clear message while `issueTurnWorking` is true for the old launch. That check alone is not enough, because activity is recorded only after the receipt is accepted. Add a test that retires between the binding read and `acceptIssueTurn`."
+    },
+    {
+      "id": "review-highload-w5:F-002",
+      "severity": "minor",
+      "file": "src/session/issues/issue-turn.ts",
+      "problem": "`retireIssueTurn` keeps every answered question, including those marked `awaitingDelivery`. That mark means the answer was saved during recovery but has not yet reached a turn, so `issueQuestionsToRestore` still returns it as pending work after the session moves to the new flow.",
+      "impact": "Trigger: the process stops after `resumeIssueQuestions` saved an answer and before it was delivered, then the flow is closed and Create Flow is pressed. On the next load the session reports `pendingIssueQuestions`. The recovery turn then sends the closed flow's answers with the text \"Continue preparing the existing issue Flow using my saved answers\", although the session is now bound to the new flow. Until that is delivered, `resumeIssuePreparation` for the new flow is refused.",
+      "evidence": "src/session/issues/issue-turn.ts:107 keeps all answered entries; :126-128 `issueQuestionsToRestore` returns entries with no answer or with `awaitingDelivery`. src/acp/server.ts:1914 saves the answer with `awaitingDelivery = true`; :1922 and :1930 clear it only after delivery; :1893 reports `pendingIssueQuestions`; :1926 is the text sent; :4419 refuses the resume while such an entry exists. Found by reading; not reproduced.",
+      "quote": "  const answered = queue.filter(q => q.answer !== undefined);",
+      "suggested_fix": "In `retireIssueTurn`, also drop the entries with `awaitingDelivery`: `queue.filter(q => q.answer !== undefined && !q.awaitingDelivery)`. A reusable answer stays available in its own `issue-answer-<id>.json` file. If questions carry a launch id (see F-001), filtering on it covers this case as well."
+    },
+    {
+      "id": "review-security-code-w5:F-001",
+      "severity": "info",
+      "file": "src/session/issues/issue-turn.ts",
+      "problem": "retireIssueTurn keeps every answered question, including one still marked `awaitingDelivery` (answered during recovery, but not yet handed to the conversation). That entry belongs to the closed Flow's preparation, yet issueQuestionsToRestore still returns it after the session is bound to a new Flow.",
+      "impact": "Path: the operator answers a restored question, keryx stops before the answer is delivered, the Flow is closed, and Create Flow binds a new Flow to the same session. The next session/load reports pendingIssueQuestions, and Desktop sends the recovery turn 'Continue preparing the existing issue Flow using my saved answers' with answers given for the closed Flow, including answers to questions marked irreversible or untrusted. No attacker is involved and the text grants no permission. Whether the outcome is wrong is not shown: the preparation prompt itself asks to reuse earlier answers.",
+      "evidence": "issue-turn.ts:104-109 (retire filter), :126-128 (restore includes awaitingDelivery); src/acp/server.ts:1893 and :1905-1928 (recovery turn, no launch or Flow check); apps/desktop/src/session/useAcpSession.ts:798-799 (resumed on load). Read only, not run.",
+      "quote": "  const answered = queue.filter(q => q.answer !== undefined);",
+      "suggested_fix": "If old answers should not start the new Flow's preparation, also drop entries with `awaitingDelivery` in retireIssueTurn; the per-question issue-answer-*.json files can stay. Otherwise say in the comment that undelivered answers are kept on purpose. A test with an awaitingDelivery entry across a close would settle which is intended."
+    },
+    {
+      "id": "review-testing-practices-w4:F-001",
+      "severity": "minor",
+      "file": "src/session/issues/issue-turn.ts",
+      "problem": "retireIssueTurn promises that answers already given stay in the session, but no test retires a session that holds an answered question. The test that reaches it (issues-launch.test.ts, 'Create Flow on an issue whose only Flow is closed') queues one unanswered question and asserts only that it is gone.",
+      "impact": "An edit that clears the whole queue would lose an answer still awaiting delivery to the coordinator, and no test covers that rule.",
+      "evidence": "By reading, no mutant run: keryx ctx rg --all for retireIssueTurn and answerIssueQuestion over src shows one caller of retireIssueTurn (issues-launch.ts:129), and answerIssueQuestion called in tests only at issues-launch.test.ts:113 and :115, outside the new flow 565 tests. Rule: tdd-workflow.mdc Rule 3, new logic with no test.",
+      "quote": "const answered = queue.filter(q => q.answer !== undefined);",
+      "suggested_fix": "In that test, before closing the flow, also remember a second question and answer it with answerIssueQuestion(dir, q, \"yes\", true). After the second prepare-flow, assert that issueQuestionsToRestore(dir) still holds the answered question and that the unanswered one is gone."
+    },
+    {
+      "id": "review-testing-practices-w4:F-002",
+      "severity": "minor",
+      "file": "src/tui/governance-inspector.ts",
+      "problem": "The guard that makes the c key do nothing on a closed flow has no test. governance-inspector.test.ts checks the refusal only on a done flow; its project fixture has only done and implemented flows. The closed case in governance-flows.test.ts covers the text and the close offer, not the key.",
+      "impact": "If the guard went back to done only, c on a closed flow would start a completion check, and no test in this suite covers that case.",
+      "evidence": "By reading, no mutant run: projectWithOpenFlow in src/tui/governance-inspector.test.ts:184-207 writes statuses done and implemented only; the c-key refusal is asserted at :253-257 for flow 003 (done).",
+      "quote": "if (flow === undefined || isTerminalFlowStatus(flow.status) || checkingId !== undefined || closingId !== undefined) return;",
+      "suggested_fix": "Add a closed flow to the fixture (or a parameter to projectWithOpenFlow), select it, press c, and assert that calls is empty and actionLine() names the closed flow, as the done case at lines 249-257 does."
+    },
+    {
+      "id": "review-testing-practices-w4:F-003",
+      "severity": "minor",
+      "file": "src/governance/report.test.ts",
+      "problem": "The closed-flow fixture holds only the three fields the report keeps, cast through unknown. A record written by flow close also holds the operator's words, the previous status, the gate snapshot and more. The toEqual(closure) check therefore holds whether the aggregate selects three fields or copies the whole record.",
+      "impact": "The test reads as coverage of the closure projection but cannot see the operator's words or the gate snapshot entering the governance report.",
+      "evidence": "By reading, no mutant run: src/governance/aggregate.ts:87 selects kind, reason and closedAt; the fixture at report.test.ts:1096-1097 has exactly those three and is cast with 'as unknown as NonNullable<FlowState[\"closure\"]>'.",
+      "quote": "const closure = { kind: \"abandoned\", reason: \"vendor left\", closedAt: \"2026-12-22T10:00:00.000Z\" };",
+      "suggested_fix": "Write the fixture with extra real fields, for example { ...closure, operatorWords: \"yes\", gates: [] }, and keep expect(byId[\"001\"]?.closure).toEqual(closure). The new test in metaproject-adapter.test.ts already does this."
+    }
+  ]
+}

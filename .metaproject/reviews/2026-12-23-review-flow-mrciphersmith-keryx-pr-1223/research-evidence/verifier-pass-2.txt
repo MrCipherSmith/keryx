@@ -1,0 +1,329 @@
+STATUS: DONE
+
+```json keryx:verifications
+{
+  "status": "DONE",
+  "verifier": "review-verifier",
+  "summary": "3 findings, 3 executed, 3 confirmed",
+  "verifications": [
+    {
+      "finding": "review-highload-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun run f001.ts` (scratch script; real GeminiProvider and OllamaProvider/OpenAiCompatEngine with stubbed fetch, real runAgentTurn, createCallDiagnostics with injected clock). With no id on the wire, independent requests yield the same ids: gemini `spawn_subagent#0` twice, compat `call_idx:0` twice, even for different tools. Two concurrent real runAgentTurn registered `probe_tool#0` and `probe_tool#0~2` (gemini), `call_idx:0` and `call_idx:0~2` (compat): the adapter id reaches begin unchanged. Turn A in batch.spawn.wait with its own calls ended: control with a different id for B reports A at 10 min; with the colliding id A is reported at 40 min when B's call ends at 40 min, and NEVER in 60 min while B's call hangs. Limits: only when the server omits the call id (an id sent by the server is passed through and did not collide); responses were stubbed, not live; A's park was set through the diagnostics API, not produced by the agent loop."
+    },
+    {
+      "finding": "review-highload-w1:F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test ./f002.test.ts` (scratch test; real startAcpDiagnostics journal and ACP server harness, two sessions with overlapping prompts, the lease of one taken over) -> 0 pass, 1 fail on the assertion that the journal contains either session id. Rows: `{\"ts\":...,\"kind\":\"session.lease_lost\"}` and `{\"ts\":...,\"kind\":\"session.save_refused\"}` with no other field; turn.begin/turn.end carry only a random turnId; session.start carries the process id `acp-<uuid>`. The client reply did name the session, the journal did not. The two other sites in class_scope (session/load onLost, session.detached.output_skipped) were not exercised."
+    },
+    {
+      "finding": "review-highload-w1:F-003",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun run f003.ts` (scratch script; process-wide callDiagnostics with its default ring, other turn run through the real runAgentTurn with one plain tool call per round). Measured 13 labels per round. Labels of the parked turn left in the dump: 6/6 after 8 rounds elsewhere, 0/6 after 9 or more. After 10 rounds elsewhere and 10 min, tick() wrote a turn-stall dump whose turns[] still holds the parked turn (phase call.persist, batch r1, call cP, phaseChanges 3) and whose only recent label naming it is the watcher's own `diag stall suspected` line. Not measured: eviction from the full 300-label ring (snapshot exposes only 120), and how many rounds a live model completes in 10 minutes. The parked turn's phases were set through the diagnostics API."
+    }
+  ],
+  "stats": {
+    "confirmed": 3,
+    "refuted": 0,
+    "unverifiable": 0,
+    "not_checked": 0
+  }
+}
+```
+
+# Verification Report
+
+Head 023b59009b1a70abf8a03848355cd87f4487bd40. Scripts lived in /tmp/claude-0/s/552446662250/scratchpad/verifier-2, with HOME, TMPDIR and the keryx config dir pointed there. The reviewed source was not edited.
+
+## Method mix
+- execution: 3
+- site-check: 0
+- reasoning (capped to unverifiable): 0
+- not checked: 0
+
+## Refuted
+None.
+
+## Confirmed
+- [review-highload-w1:F-001] `bun run f001.ts`: id-less responses give repeating ids in both adapters, and a colliding call delays or suppresses the stall report.
+- [review-highload-w1:F-002] `bun test ./f002.test.ts`: the lease and save rows hold only ts and kind; no session id is in the journal.
+- [review-highload-w1:F-003] `bun run f003.ts`: 9 one-call rounds elsewhere remove all of the parked turn's own labels from the dump.
+
+## Unverifiable
+None.
+
+Notes: the first runs of f001.ts and f003.ts used a wrongly shaped fake tool (the call was refused as not permitted, so section 2 of f001 was empty). The tool was fixed and everything was rerun; the output below is from the rerun.
+Routing audit: graph_used: not-relevant (three named files); wiki_used: not-relevant; ctx_used: yes; raw_rg_used: yes (plain grep, mostly within named files).
+
+# Commands and output (rerun, verbatim)
+$ bun run f001.ts
+== 1. ids yielded by the real adapters for two independent requests (no id on the wire)
+{
+  geminiTurnA: [ "spawn_subagent#0", "spawn_subagent#1" ],
+  geminiTurnB: [ "spawn_subagent#0" ],
+  compatTurnA: [ "call_idx:0" ],
+  compatTurnB_otherTool: [ "call_idx:0" ],
+  geminiWithServerId: [ "srv-k7zu523c51f" ],
+}
+== 2. ids that reach callDiagnostics.begin with two concurrent real runAgentTurn
+gemini inFlight: [ "probe_tool#0", "probe_tool#0~2" ] turns: [
+  {
+    phase: "call.exec",
+    waitingOn: [ "probe_tool#0" ],
+  }, {
+    phase: "call.exec",
+    waitingOn: [ "probe_tool#0" ],
+  }
+]
+compat inFlight: [ "call_idx:0", "call_idx:0~2" ] turns: [
+  {
+    phase: "call.exec",
+    waitingOn: [ "call_idx:0" ],
+  }, {
+    phase: "call.exec",
+    waitingOn: [ "call_idx:0" ],
+  }
+]
+== 3. stall of A (own calls settled) for 60 min; B holds a call
+control: B's id differs                              bKey=b1 first A stall report (min): 10
+gemini ids, B's call hangs                           bKey=spawn_subagent#0~2 first A stall report (min): NEVER in 60 min
+gemini ids, B's call lasts 40 min                    bKey=ended first A stall report (min): 40
+compat ids, B's call is a DIFFERENT tool, hangs      bKey=call_idx:0~2 first A stall report (min): NEVER in 60 min
+exit 0
+$ bun test ./f002.test.ts
+bun test v1.4.5 (a7733435c)
+
+f002.test.ts:
+client replies: [
+  {
+    sessionId: "aa2c68f9-134e-4e69-87f8-bed30a60937f",
+    reason: "session-lease-lost",
+  }, "ok"
+]
+{"ts":"2026-12-23T08:24:33.330Z","kind":"session.start","pid":2369,"sessionId":"acp-2ea8d883-6ddb-4465-84cc-2afa11943802"}
+{"ts":"2026-12-23T08:24:33.357Z","kind":"turn.begin","turnId":"turn-9579a7911889"}
+{"ts":"2026-12-23T08:24:33.369Z","kind":"turn.begin","turnId":"turn-8ef672d25d98"}
+{"ts":"2026-12-23T08:24:33.450Z","kind":"session.lease_lost"}
+{"ts":"2026-12-23T08:24:33.575Z","kind":"turn.end","turnId":"turn-9579a7911889","outcome":"completed","ageMs":218,"lastPhase":"stop-hook"}
+{"ts":"2026-12-23T08:24:33.575Z","kind":"session.save_refused"}
+{"ts":"2026-12-23T08:24:33.576Z","kind":"turn.end","turnId":"turn-8ef672d25d98","outcome":"completed","ageMs":207,"lastPhase":"stop-hook"}
+{"ts":"2026-12-23T08:24:33.591Z","kind":"session.stop"}
+journal contains session ids: [ false, false ]
+27 |   const raw = readFileSync(file, "utf8");
+28 |   console.log("client replies:", replies.map((r: any) => r.error?.data ?? "ok"));
+29 |   console.log(raw.trim().split("\n").filter((l) => !l.includes('"snapshot"')).join("\n"));
+30 |   console.log("journal contains session ids:", ids.map((i) => raw.includes(i)));
+31 |   expect(raw).toContain("session.lease_lost"); expect(raw).toContain("session.save_refused");
+32 |   expect(ids.some((i) => raw.includes(i))).toBe(true); // fails if the finding is real
+                                                ^
+error: expect(received).toBe(expected)
+
+Expected: true
+Received: false
+
+      at <anonymous> (/tmp/claude-0/s/552446662250/scratchpad/verifier-2/f002.test.ts:32:44)
+(fail) two ACP sessions, one loses its lease [262.45ms]
+
+ 0 pass
+ 1 fail
+ 3 expect() calls
+Ran 1 test across 1 file. [681.00ms]
+exit 1
+$ bun run f003.ts
+labels of one full round (real loop):
+turn turn-6790a16dc57e model.request batch=r2
+model request start
+turn turn-6790a16dc57e model.done batch=r2
+turn turn-6790a16dc57e batch.start batch=r2
+turn turn-6790a16dc57e call.exec batch=r2 call=srv-y42qpa1dv9b
+tool probe_tool dispatch
+tool probe_tool returned isError=false
+turn turn-6790a16dc57e call.result batch=r2 call=srv-y42qpa1dv9b
+tool probe_tool result shown
+turn turn-6790a16dc57e call.persist batch=r2 call=srv-y42qpa1dv9b
+tool probe_tool output spilled
+turn turn-6790a16dc57e call.accepted batch=r2 call=srv-y42qpa1dv9b
+turn turn-6790a16dc57e batch.end batch=r2
+labels per round: 13
+other rounds=0 recent=49 parked turn's labels in dump: 6/6; still in turns[]: call.persist r1 cP
+other rounds=5 recent=120 parked turn's labels in dump: 6/6; still in turns[]: call.persist r1 cP
+other rounds=8 recent=120 parked turn's labels in dump: 6/6; still in turns[]: call.persist r1 cP
+other rounds=9 recent=120 parked turn's labels in dump: 0/6; still in turns[]: call.persist r1 cP
+other rounds=10 recent=120 parked turn's labels in dump: 0/6; still in turns[]: call.persist r1 cP
+other rounds=12 recent=120 parked turn's labels in dump: 0/6; still in turns[]: call.persist r1 cP
+other rounds=22 recent=120 parked turn's labels in dump: 0/6; still in turns[]: call.persist r1 cP
+other rounds=23 recent=120 parked turn's labels in dump: 0/6; still in turns[]: call.persist r1 cP
+other rounds=24 recent=120 parked turn's labels in dump: 0/6; still in turns[]: call.persist r1 cP
+other rounds=25 recent=120 parked turn's labels in dump: 0/6; still in turns[]: call.persist r1 cP
+tick dump: {
+  reason: "turn-stall",
+  turns: [
+    {
+      id: "turn-PARKED-T",
+      ageMs: 600009,
+      phase: "call.persist",
+      phaseAgeMs: 600009,
+      phaseChanges: 3,
+      batchId: "r1",
+      callId: "cP",
+    }
+  ],
+  parkedLabels: [ "diag stall suspected: turn#turn-PARKED-T@call.persist" ],
+}
+exit 0
+
+# Scripts
+
+--- common.ts ---
+export * from "/home/user/keryx/.claude/worktrees/review-1223-main/src/lib/call-diagnostics.ts";
+export { runAgentTurn } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/commands/agent.ts";
+import { GeminiProvider } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/harness/provider/gemini/gemini-provider.ts";
+import { OllamaProvider } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/harness/provider/ollama/ollama-provider.ts";
+const sse = (objs: unknown[]) => new Response(objs.map((o) => "data: " + JSON.stringify(o) + "\n\n").join(""), { status: 200, headers: { "content-type": "text/event-stream" } });
+export type Call = { name: string; args: unknown };
+/** Real Gemini adapter; the wire response has functionCall without an id, as live responses may. */
+export function gemini(rounds: Call[][], opts: { withId?: boolean } = {}) {
+  let n = 0;
+  const fetchFn = (async () => {
+    const calls = rounds[n++] ?? [];
+    const parts = calls.length ? calls.map((c, i) => ({ functionCall: { ...(opts.withId ? { id: "srv-" + Math.random().toString(36).slice(2) } : {}), name: c.name, args: c.args } })) : [{ text: "done" }];
+    return sse([{ candidates: [{ content: { role: "model", parts }, finishReason: "STOP", index: 0 }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 } }]);
+  }) as unknown as typeof fetch;
+  return new GeminiProvider({ fetch: fetchFn, grant: { network: true, apiKey: "dummy" } } as never);
+}
+/** Real OpenAI-compatible engine (via Ollama adapter); tool_calls without an id. */
+export function compat(rounds: Call[][]) {
+  let n = 0;
+  const fetchFn = (async () => {
+    const calls = rounds[n++] ?? [];
+    return calls.length
+      ? sse([{ choices: [{ delta: { tool_calls: calls.map((c, i) => ({ index: i, function: { name: c.name, arguments: JSON.stringify(c.args) } })) } }] }, { choices: [{ delta: {}, finish_reason: "tool_calls" }] }])
+      : sse([{ choices: [{ delta: { content: "done" }, finish_reason: "stop" }] }]);
+  }) as unknown as typeof fetch;
+  return new OllamaProvider({ fetch: fetchFn, grant: { network: true, allowLoopback: true, baseUrl: "http://localhost:11434" } } as never);
+}
+export async function idsOf(p: any, providerId: string): Promise<string[]> {
+  const ids: string[] = [];
+  for await (const e of p.stream({ providerId, modelId: "m", systemInstruction: "s", messages: [{ role: "user", content: "q" }], budget: { maxOutputTokens: 32, runReservation: 32 }, stream: true, requestId: "r", parentRunId: "p" }, { attemptId: "a", signal: new AbortController().signal })) {
+    if (e.kind === "tool_call_end") ids.push(e.toolCallId);
+    if (e.kind === "error") console.log("ERR", JSON.stringify(e));
+  }
+  return ids;
+}
+export function tool(name: string, run: () => Promise<{ output: string; isError: boolean }>, risk = "read") {
+  return { definition: { name, description: name, inputSchema: { type: "object", properties: {} }, risk }, invoke: run } as never;
+}
+let seq = 0;
+export const deps = (provider: unknown, providerId: string, tools: unknown[]) => ({ provider, providerId, modelId: "m", tools, systemInstruction: "s", idSeq: () => "id" + seq++ }) as never;
+
+--- f001.ts ---
+import { callDiagnostics, createCallDiagnostics, runAgentTurn, gemini, compat, idsOf, tool, deps } from "./common";
+const MIN = 60_000, spawn = { name: "spawn_subagent", args: { task: "x" } };
+console.log("== 1. ids yielded by the real adapters for two independent requests (no id on the wire)");
+const gA = await idsOf(gemini([[spawn, spawn]]), "gemini"), gB = await idsOf(gemini([[spawn]]), "gemini");
+const cA = await idsOf(compat([[spawn]]), "ollama"), cB = await idsOf(compat([[{ name: "shell_exec", args: {} }]]), "ollama");
+console.log({ geminiTurnA: gA, geminiTurnB: gB, compatTurnA: cA, compatTurnB_otherTool: cB, geminiWithServerId: await idsOf(gemini([[spawn]], { withId: true }), "gemini") });
+
+console.log("== 2. ids that reach callDiagnostics.begin with two concurrent real runAgentTurn");
+for (const [label, mk, pid] of [["gemini", gemini, "gemini"], ["compat", compat, "ollama"]] as const) {
+  let release!: () => void; const gate = new Promise<void>((r) => (release = r));
+  const t = tool("probe_tool", async () => { await gate; return { output: "ok", isError: false }; });
+  const run = () => runAgentTurn({ write() {}, permissionMode: () => "auto" } as never, deps(mk([[{ name: "probe_tool", args: {} }]]), pid, [t]), [], "go");
+  const both = [run(), run()];
+  await new Promise((r) => setTimeout(r, 300));
+  console.log(label, "inFlight:", callDiagnostics.inFlight().map((c) => c.id), "turns:", callDiagnostics.openTurns().map((x) => ({ phase: x.phase, waitingOn: x.waitingOn })));
+  release(); await Promise.all(both);
+}
+
+console.log("== 3. stall of A (own calls settled) for 60 min; B holds a call");
+function scenario(name: string, aIds: string[], bId: string | undefined, bEndsAt?: number) {
+  let at = 0; const lines: string[] = [];
+  const d = createCallDiagnostics({ now: () => at, sink: (l) => lines.push(l) });
+  const a = d.turnBegin("A"); d.turnPhase(a, "batch.spawn.wait", { batchId: "r1", callIds: aIds });
+  const aKeys = aIds.map((i) => d.begin(i, "spawn_subagent", { watched: false }));
+  const b = d.turnBegin("B"); let bKey: string | undefined;
+  if (bId) { d.turnPhase(b, "call.exec", { batchId: "r1", callId: bId }); bKey = d.begin(bId, "shell_exec", { watched: false }); }
+  aKeys.forEach((k) => d.end(k, "ok"));
+  let first: number | undefined;
+  for (; at <= 60 * MIN; at += MIN / 2) {
+    if (bKey && bEndsAt !== undefined && at >= bEndsAt) { d.end(bKey, "ok"); d.turnEnd(b, "completed"); bKey = undefined; }
+    const before = lines.length; d.tick();
+    if (first === undefined && lines.length > before && lines.slice(before).some((l) => JSON.parse(l).recent.some((r: string) => /stall suspected:.*turn#A@/.test(r)))) first = at / MIN;
+  }
+  console.log(name.padEnd(52), "bKey=" + (bKey ?? "ended"), "first A stall report (min):", first ?? "NEVER in 60 min");
+}
+scenario("control: B's id differs", ["a1"], "b1");
+scenario("gemini ids, B's call hangs", gA, gB[0]);
+scenario("gemini ids, B's call lasts 40 min", gA, gB[0], 40 * MIN);
+scenario("compat ids, B's call is a DIFFERENT tool, hangs", cA, cB[0]);
+process.exit(0);
+
+--- f002.test.ts ---
+import { expect, test } from "bun:test";
+import { readFileSync, existsSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { startAcpDiagnostics } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/commands/acp.ts";
+import { callDiagnostics } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/lib/call-diagnostics.ts";
+import { harness } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/acp/server-harness.test-helpers.ts";
+import { openLeasedSession, sessionLeasePath } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/session/lease.ts";
+const provider: any = { describe: () => ({ capabilities: { streaming: true, toolCalls: true, parallelToolCalls: false, structuredOutput: false, reasoningMetadata: false, promptCaching: false, vision: false, tokenCounting: false, modelListing: false }, descriptor: { providerId: "x" } }),
+  stream: (_r: any, o: any) => (async function* () { yield { sequence: 0, attemptId: o.attemptId, kind: "text_delta", text: "answer" }; await new Promise((r) => setTimeout(r, 200)); yield { sequence: 1, attemptId: o.attemptId, kind: "model_end" }; })() };
+test("two ACP sessions, one loses its lease", async () => {
+  const cfg = process.env.V + "/cfg";
+  const stop = startAcpDiagnostics(() => {}, { configDir: cfg });
+  const file = callDiagnostics.journalPath()!;
+  const h: any = harness({ provider });
+  const data = path.join(h.projectDir, "data");
+  const init = h.request("initialize", { protocolVersion: 1, clientCapabilities: {} }); await h.waitFor((f: any) => f.id === init);
+  const ids: string[] = [];
+  for (let i = 0; i < 2; i++) { const n = h.request("session/new", { cwd: h.projectDir, mcpServers: [] }); ids.push(String((await h.waitFor((f: any) => f.id === n)).result.sessionId)); }
+  const p = ids.map((sessionId) => h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "q" }] }));
+  await new Promise((r) => setTimeout(r, 100));
+  const owner = path.join(sessionLeasePath(h.projectDir, ids[0], data), "owner.json");
+  if (!existsSync(owner)) throw new Error("no owner file");
+  writeFileSync(owner, JSON.stringify({ ...JSON.parse(readFileSync(owner, "utf8")), token: "t2", instanceId: "other", heartbeatAt: new Date().toISOString() }));
+  openLeasedSession({ cwd: h.projectDir, resumeId: ids[0], dataDir: data }).lease.checkLost();
+  const replies = []; for (const id of p) replies.push(await h.waitFor((f: any) => f.id === id));
+  await h.end(); stop();
+  const raw = readFileSync(file, "utf8");
+  console.log("client replies:", replies.map((r: any) => r.error?.data ?? "ok"));
+  console.log(raw.trim().split("\n").filter((l) => !l.includes('"snapshot"')).join("\n"));
+  console.log("journal contains session ids:", ids.map((i) => raw.includes(i)));
+  expect(raw).toContain("session.lease_lost"); expect(raw).toContain("session.save_refused");
+  expect(ids.some((i) => raw.includes(i))).toBe(true); // fails if the finding is real
+});
+
+--- f003.ts ---
+import { callDiagnostics as d, runAgentTurn, gemini, tool, deps } from "./common";
+const realNow = Date.now; let off = 0; Date.now = () => realNow() + off;
+const T = tool("probe_tool", async () => ({ output: "ok", isError: false }));
+const io = { write() {}, permissionMode: () => "auto" } as never;
+// Every turn runs through the real loop; A parks where the incident did: a result is shown, then nothing (host callback never lets it proceed is not possible synchronously, so park inside the tool, then settle A's trace by hand).
+const rounds = (n: number, tag: string) => Array.from({ length: n }, (_, i) => [{ name: "probe_tool", args: { i, tag } }]);
+await runAgentTurn(io, deps(gemini(rounds(3, "x"), { withId: true }), "gemini", [T]), [], "warm");
+const s = d.snapshot("x").recent; console.log("labels of one full round (real loop):");
+const start = s.findIndex((l) => l.includes("model.request batch=r2")); const end = s.findIndex((l) => l.includes("model.request batch=r3"));
+console.log(s.slice(start, end).map((l) => l.replace(/^\S+ /, "")).join("\n")); console.log("labels per round:", end - start);
+for (const n of [0, 5, 8, 9, 10, 12, 22, 23, 24, 25]) {
+  const key = d.turnBegin("turn-PARKED-" + n);
+  for (const ph of ["model.request", "model.done", "batch.start"]) d.turnPhase(key, ph, { batchId: "r1" });
+  for (const ph of ["call.exec", "call.result", "call.persist"]) d.turnPhase(key, ph, { batchId: "r1", callId: "cP" });
+  if (n) await runAgentTurn(io, deps(gemini(rounds(n, "b" + n), { withId: true }), "gemini", [T]), [], "other");
+  const snap = d.snapshot("probe");
+  const mine = snap.recent.filter((l) => l.includes(key));
+  const t = snap.turns.find((x) => x.id === key);
+  console.log(`other rounds=${n} recent=${snap.recent.length} parked turn's labels in dump: ${mine.length}/6; still in turns[]: ${t?.phase} ${t?.batchId} ${t?.callId}`);
+  d.turnEnd(key, "error");
+}
+// timed end to end: park, 9 rounds elsewhere, 10 min pass, tick -> dump
+const key = d.turnBegin("turn-PARKED-T"); for (const ph of ["call.exec", "call.result", "call.persist"]) d.turnPhase(key, ph, { batchId: "r1", callId: "cP" });
+const stop = d.start({ sessionId: "f003", configDir: process.env.V + "/cfg3", continuous: true, intervalMs: 3_600_000 });
+await runAgentTurn(io, deps(gemini(rounds(10, "t"), { withId: true }), "gemini", [T]), [], "other");
+off += 10 * 60_000; d.tick(); const f = d.dumpPath()!; stop();
+const { readFileSync } = await import("node:fs");
+const dump = JSON.parse(readFileSync(f, "utf8").trim().split("\n").at(-1)!);
+console.log("tick dump:", { reason: dump.reason, turns: dump.turns, parkedLabels: dump.recent.filter((l: string) => l.includes(key)).map((l: string) => l.slice(25)) });
+process.exit(0);

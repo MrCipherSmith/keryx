@@ -1,0 +1,38 @@
+STATUS: DONE
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Scope B, slice-02 (diagnostics module, lease, full-screen shell). No existing behaviour was found broken in the dependents of call-diagnostics.ts, lease.ts, tui-session-lease.ts and tui-shell.ts. The record capped the set at 40 files; 33 more were cut and are not covered, and 4 changed files are absent from the graph, so their radius is unknown.",
+  "slices": [
+    "slice-02"
+  ],
+  "findings": [],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  }
+}
+```
+
+## Verified clean (by reading, nothing was run)
+
+- **Consumers of `callDiagnostics`**: `call-watchdog.ts`, `spawn-subagent-tool.ts`, `phase-trace.ts`, `diag-command.ts` and `sidebar-cards.ts` use `begin`, `stage`, `end`, `event`, `record`, `observe`, `snapshot`, `dump` and the path getters. All keep their arguments and return values; the new parameters are optional. `diag-command.ts` reads `calls` only, so the added `turns` field changes nothing in `/diag`.
+- **Stall watcher**: calls are judged by the same rule as before and still dump as `stall`. Turn-only stalls use the new reason `turn-stall`.
+- **Lease dependents**: `host.ts`, `acp/session.ts` and `sync/fixture.test-support.ts` use `openLeasedSession`, `releaseSessionLease`, `checkLost` and `onLost`, whose contracts are unchanged. `markLost` now records an event before it calls the listeners; journal write failures are caught, so listeners still run. The new import adds no cycle: `call-diagnostics.ts` depends only on `config-dir.ts` and `diagnostics-journal.ts`.
+- **`LeaseLossWatch` and `TuiLeaseHolder`** gained a method. Each has one implementation, and both were updated.
+- **Full-screen shell**: the drained-queue call passes the old defaults explicitly (`false`, `line`) plus the new `fromQueue`. The other callers of `runLine` are unchanged, and the notice does not alter where a line goes.
+- **Desktop bundle**: the `apps/desktop` imports from `src/` that the search listed do not name the lease or diagnostics modules, so `node:async_hooks` is not pulled in directly. Their transitive imports were not walked.
+- **Existing assertions**: only two were edited, both source-text checks of the `runLine` signature and its queue call (`shell-initial-prompt.test.ts`, `tui-hold.test.ts`). They follow the new parameter.
+- **`native-command-coverage.json`**: a tally of every changed line shows 81 `sha256` and 270 `receiptDigest` replacements and nothing else. The new file hash equals the actual SHA-256 of `src/tui/tui-shell.ts` at the head, and the old one equals it at the base. The receipt digests were not recomputed.
+
+## Not checked
+
+- The 33 files cut by the cap; among the lease dependents the graph lists outside the 40 are `src/bus/client.ts`, `src/remote/*` and `src/lib/hub-machine/bridge.ts`.
+- The generated descriptor digests in `native-coverage.generated.ts` were not recomputed.
+- The four failing tests are covered in the wave 1 file.
+
+Routing audit: graph_used yes, wiki_used no (not relevant), ctx_used yes, raw_rg_used yes (plain grep inside already named files).

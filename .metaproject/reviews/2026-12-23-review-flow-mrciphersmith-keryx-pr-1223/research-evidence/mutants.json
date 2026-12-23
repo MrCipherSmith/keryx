@@ -1,0 +1,1239 @@
+{
+ "runnable": true,
+ "mutants": [
+  {
+   "id": "cd-cap-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "t.stallReports < MAX_TURN_STALL_REPORTS &&",
+   "replacement": "true &&",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-human-factor-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "HUMAN_TURN_PHASES.has(t.phase) ? stallMs * HUMAN_STAGE_FACTOR : stallMs",
+   "replacement": "stallMs",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-window-ge-to-gt",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "at - t.phaseSince >= (",
+   "replacement": "at - t.phaseSince > (",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-long-gate-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "(!LONG_TURN_PHASES.has(t.phase) || (TOOL_WAIT_TURN_PHASES.has(t.phase) && !ownCallInFlight(t))),",
+   "replacement": "true,",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-tool-wait-never-stalls",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "(TOOL_WAIT_TURN_PHASES.has(t.phase) && !ownCallInFlight(t))",
+   "replacement": "false",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-own-call-ignored",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "&& !ownCallInFlight(t)",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-any-call-hides",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "t.waitingOn.some((id) => inFlight.has(id))",
+   "replacement": "inFlight.size > 0",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-suffix-kept",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "return key.replace(/~\\d+$/, \"\");",
+   "replacement": "return key;",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turns-not-stall",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "if (suspects.length === 0 && stuckTurns.length === 0) {",
+   "replacement": "if (suspects.length === 0) {",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-id-not-fresh",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "const ids = new Set([...suspects.map((c) => c.id), ...stuckTurns.map((t) => `turn:${t.id}`)]);",
+   "replacement": "const ids = new Set(suspects.map((c) => c.id));",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-stall-count-not-incremented",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      t.stallReports += 1;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-stall-row-dropped",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "persist(\"turn.stall\", {",
+   "replacement": "persist(\"turn.stalled\", {",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-stall-row-no-callid",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "        phaseAgeMs: at - t.phaseSince,\n        ...(t.batchId !== undefined ? { batchId: t.batchId } : {}),\n        ...(t.callId !== undefined ? { callId: t.callId } : {}),",
+   "replacement": "        phaseAgeMs: at - t.phaseSince,\n        ...(t.batchId !== undefined ? { batchId: t.batchId } : {}),",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-reason-always-stall",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "dump(suspects.length === 0 ? \"turn-stall\" : \"stall\");",
+   "replacement": "dump(\"stall\");",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-reason-always-turn-stall",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "dump(suspects.length === 0 ? \"turn-stall\" : \"stall\");",
+   "replacement": "dump(\"turn-stall\");",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-key-collision-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "for (let n = 2; turns.has(key); n += 1) key = `${id}~${n}`;\n      turns.set",
+   "replacement": "turns.set",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-begin-not-journaled",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      persist(\"turn.begin\", { turnId: key });\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-phase-unknown-turn-throws",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      const turn = turns.get(id);\n      if (turn === undefined) return;\n      turn.phase = phase;",
+   "replacement": "      const turn = turns.get(id)!;\n      turn.phase = phase;",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-phase-clock-not-reset",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turn.phaseSince = now();\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-phase-changes-not-counted",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turn.phaseChanges += 1;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-phase-keeps-old-batch",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "turn.batchId = ids?.batchId;",
+   "replacement": "turn.batchId = ids?.batchId ?? turn.batchId;",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-waits-on-batch-ids-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "...(ids?.callIds ?? []), ",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-waits-on-call-id-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "[...(ids?.callIds ?? []), ...(ids?.callId !== undefined ? [ids.callId] : [])]",
+   "replacement": "[...(ids?.callIds ?? [])]",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-cap-not-reset-on-phase",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turn.stallReports = 0;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-ring-phase-dropped",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      record(`turn ${id} ${phase}",
+   "replacement": "      if (false) record(`turn ${id} ${phase}",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-journal-every-phase",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      if (!JOURNALED_TURN_PHASES.has(phase)) return;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-journal-settled-dropped",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "\"batch.spawn.wait\", \"batch.spawn.settled\", \"batch.end\"]",
+   "replacement": "\"batch.spawn.wait\", \"batch.end\"]",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-end-unknown-turn-throws",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      const turn = turns.get(id);\n      if (turn === undefined) return;\n      turns.delete(id);",
+   "replacement": "      const turn = turns.get(id)!;\n      turns.delete(id);",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-not-removed",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turns.delete(id);\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-end-no-last-phase",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "ageMs: now() - turn.startedAt, lastPhase: turn.phase",
+   "replacement": "ageMs: now() - turn.startedAt",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-snapshot-row-no-turns",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "    turns: turnSnapshots(now()),\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-dump-no-turns",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turns: turnSnapshots(at),\n",
+   "replacement": "      turns: [],\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "le-lost-not-journaled",
+   "file": "src/session/lease.ts",
+   "anchor": "          callDiagnostics.event(\"session.lease_lost\");\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "le-refusal-every-time",
+   "file": "src/session/lease.ts",
+   "anchor": "      if (refusalJournaled) return;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "le-refusal-not-reset",
+   "file": "src/session/lease.ts",
+   "anchor": "      current = next;\n      refusalJournaled = false;\n",
+   "replacement": "      current = next;\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "le-refusal-not-journaled",
+   "file": "src/session/lease.ts",
+   "anchor": "      callDiagnostics.event(\"session.save_refused\");\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "tl-any-origin",
+   "file": "src/tui/tui-session-lease.ts",
+   "anchor": "return line.fromOperator && !line.isShellCommand && !line.canPersist;",
+   "replacement": "return !line.isShellCommand && !line.canPersist;",
+   "kind": "behavior"
+  },
+  {
+   "id": "tl-commands-too",
+   "file": "src/tui/tui-session-lease.ts",
+   "anchor": "return line.fromOperator && !line.isShellCommand && !line.canPersist;",
+   "replacement": "return line.fromOperator && !line.canPersist;",
+   "kind": "behavior"
+  },
+  {
+   "id": "tl-always",
+   "file": "src/tui/tui-session-lease.ts",
+   "anchor": "return line.fromOperator && !line.isShellCommand && !line.canPersist;",
+   "replacement": "return line.fromOperator && !line.isShellCommand;",
+   "kind": "behavior"
+  },
+  {
+   "id": "tl-holder-refused-noop",
+   "file": "src/tui/tui-session-lease.ts",
+   "anchor": "      watch.noteSaveRefused();\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-refused-not-noted",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "        sessionLease.noteSaveRefused();\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-notice-never",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "      if (needsLostLeaseNotice({",
+   "replacement": "      if (false && needsLostLeaseNotice({",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-notice-any-source",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "fromOperator: origin === \"operator\" && source === undefined,",
+   "replacement": "fromOperator: true,",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-notice-on-commands",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "isShellCommand: !skipSlashRouting && findAgentCommand(line, \"agent\") !== undefined,",
+   "replacement": "isShellCommand: false,",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-loss-record-dropped",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "      callDiagnostics.record(`session lease lost turn_active=${foregroundOperation.isActive}`);\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "sh-chat-refused-not-noted",
+   "file": "src/commands/shell.ts",
+   "anchor": "  };\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "replacement": "  };\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "sh-chat-save-guard-off",
+   "file": "src/commands/shell.ts",
+   "anchor": "  };\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "replacement": "  };\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused(); if (false)\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "sh-agent-repl-refused-not-noted",
+   "file": "src/commands/shell.ts",
+   "anchor": "  });\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "replacement": "  });\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "sh-agent-repl-save-guard-off",
+   "file": "src/commands/shell.ts",
+   "anchor": "  });\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "replacement": "  });\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused(); if (false)\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "sv-refused-not-journaled",
+   "file": "src/acp/server.ts",
+   "anchor": "        callDiagnostics.event(\"session.save_refused\");\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "se-new-loss-not-journaled",
+   "file": "src/acp/session.ts",
+   "anchor": "      lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));\n    this.sessions.set(state.sessionId, state);\n",
+   "replacement": "      lease,\n    };\n    this.sessions.set(state.sessionId, state);\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "se-load-loss-not-journaled",
+   "file": "src/acp/session.ts",
+   "anchor": "      lease: opened.lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));\n    this.sessions.set(state.sessionId, state);\n",
+   "replacement": "      lease: opened.lease,\n    };\n    this.sessions.set(state.sessionId, state);\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-journal-off",
+   "file": "src/commands/acp.ts",
+   "anchor": "    continuous: true,\n    ...(options.configDir",
+   "replacement": "    ...(options.configDir",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-path-not-printed",
+   "file": "src/commands/acp.ts",
+   "anchor": "  if (diagnostics.journalError() === undefined && journal !== undefined) {",
+   "replacement": "  if (false) {",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-path-printed-on-error",
+   "file": "src/commands/acp.ts",
+   "anchor": "  if (diagnostics.journalError() === undefined && journal !== undefined) {",
+   "replacement": "  if (true) {",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-watcher-never-started",
+   "file": "src/commands/acp.ts",
+   "anchor": "  const stopDiagnostics = startAcpDiagnostics(logError);",
+   "replacement": "  const stopDiagnostics = (): void => {};",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-path-on-stdout",
+   "file": "src/commands/acp.ts",
+   "anchor": "  const stopDiagnostics = startAcpDiagnostics(logError);",
+   "replacement": "  const stopDiagnostics = startAcpDiagnostics((line) => process.stdout.write(`${line}\\n`));",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-watcher-not-stopped",
+   "file": "src/commands/acp.ts",
+   "anchor": "    stopDiagnostics();\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-stop-hook-phase-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "    callDiagnostics.turnPhase(turnKey, \"stop-hook\");\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-outcome-always-error",
+   "file": "src/commands/agent.ts",
+   "anchor": "    turnOutcome = \"completed\";\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-outcome-always-completed",
+   "file": "src/commands/agent.ts",
+   "anchor": "let turnOutcome: \"completed\" | \"error\" = \"error\";",
+   "replacement": "let turnOutcome: \"completed\" | \"error\" = \"completed\";",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-turn-not-closed",
+   "file": "src/commands/agent.ts",
+   "anchor": "    callDiagnostics.turnEnd(turnKey, turnOutcome);\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-key-not-passed",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnOptions, caughtToolErrors, turnKey);",
+   "replacement": "turnOptions, caughtToolErrors);",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-operator-wait-no-batch",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"operator.wait\", before.ids?.batchId !== undefined ? { batchId: before.ids.batchId } : undefined);",
+   "replacement": "turnPhase(\"operator.wait\");",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-operator-wait-not-restored",
+   "file": "src/commands/agent.ts",
+   "anchor": "      turnPhase(before.phase, before.ids);\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-hook-card-not-wrapped",
+   "file": "src/commands/agent.ts",
+   "anchor": "await whileOperatorAnswers(() => approver(\"user_prompt\"",
+   "replacement": "await (async <T>(f: () => Promise<T>): Promise<T> => f())(() => approver(\"user_prompt\"",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-round-limit-not-wrapped",
+   "file": "src/commands/agent.ts",
+   "anchor": "await whileOperatorAnswers(() => offerRoundLimitReset(deps, roundState, system, currentPermissionMode()));",
+   "replacement": "await offerRoundLimitReset(deps, roundState, system, currentPermissionMode());",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-model-request-submit-final-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "    roundState.round += 1;\n    turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n",
+   "replacement": "    roundState.round += 1;\n    \n",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-model-request-stream-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "        };\n        turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n",
+   "replacement": "        };\n        \n",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-model-request-wrap-up-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "        roundState.round += 1;\n        turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n",
+   "replacement": "        roundState.round += 1;\n        \n",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-model-done-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"model.done\", { batchId: `r${roundState.round}` });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-batch-start-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"batch.start\", { batchId });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-wait-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "if (runsSpawnBatch) turnPhase(\"batch.spawn.wait\", { batchId, callIds: spawnConcurrencyCandidates.map((c) => c.id) });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-settled-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "if (runsSpawnBatch) turnPhase(\"batch.spawn.settled\", { batchId });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-batch-aborted-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"batch.aborted\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-call-exec-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"call.exec\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-call-result-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"call.result\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-call-persist-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"call.persist\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-call-accepted-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"call.accepted\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-batch-end-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"batch.end\", { batchId });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-wait-no-callids",
+   "file": "src/commands/agent.ts",
+   "anchor": ", callIds: spawnConcurrencyCandidates.map((c) => c.id) }",
+   "replacement": " }",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-batch-one-candidate",
+   "file": "src/commands/agent.ts",
+   "anchor": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined",
+   "replacement": "spawnConcurrencyCandidates.length >= 1 && !untrustedGateBlocksSpawns && maxToolCalls === undefined",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-batch-untrusted-gate-off",
+   "file": "src/commands/agent.ts",
+   "anchor": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined",
+   "replacement": "spawnConcurrencyCandidates.length >= 2 && maxToolCalls === undefined",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-batch-tool-budget-gate-off",
+   "file": "src/commands/agent.ts",
+   "anchor": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined",
+   "replacement": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-detached-every-call",
+   "file": "src/commands/agent.ts",
+   "anchor": " && !detachedOutputNoted) {",
+   "replacement": ") {",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-detached-live-ref-too",
+   "file": "src/commands/agent.ts",
+   "anchor": "options.slateSession !== undefined && liveSessionDir(options) === undefined && !detachedOutputNoted",
+   "replacement": "options.slateSession !== undefined && !detachedOutputNoted",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-detached-no-ref-too",
+   "file": "src/commands/agent.ts",
+   "anchor": "options.slateSession !== undefined && liveSessionDir(options) === undefined && !detachedOutputNoted",
+   "replacement": "liveSessionDir(options) === undefined && !detachedOutputNoted",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-detached-not-journaled",
+   "file": "src/commands/agent.ts",
+   "anchor": "        callDiagnostics.event(\"session.detached.output_skipped\", `batch=${batchId} call=${call.id}`);\n",
+   "replacement": "",
+   "kind": "behavior"
+  }
+ ],
+ "mutant_candidates": [
+  {
+   "id": "cd-cap-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "t.stallReports < MAX_TURN_STALL_REPORTS &&",
+   "replacement": "true &&",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-human-factor-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "HUMAN_TURN_PHASES.has(t.phase) ? stallMs * HUMAN_STAGE_FACTOR : stallMs",
+   "replacement": "stallMs",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-window-ge-to-gt",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "at - t.phaseSince >= (",
+   "replacement": "at - t.phaseSince > (",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-long-gate-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "(!LONG_TURN_PHASES.has(t.phase) || (TOOL_WAIT_TURN_PHASES.has(t.phase) && !ownCallInFlight(t))),",
+   "replacement": "true,",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-tool-wait-never-stalls",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "(TOOL_WAIT_TURN_PHASES.has(t.phase) && !ownCallInFlight(t))",
+   "replacement": "false",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-own-call-ignored",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "&& !ownCallInFlight(t)",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-any-call-hides",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "t.waitingOn.some((id) => inFlight.has(id))",
+   "replacement": "inFlight.size > 0",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-suffix-kept",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "return key.replace(/~\\d+$/, \"\");",
+   "replacement": "return key;",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turns-not-stall",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "if (suspects.length === 0 && stuckTurns.length === 0) {",
+   "replacement": "if (suspects.length === 0) {",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-id-not-fresh",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "const ids = new Set([...suspects.map((c) => c.id), ...stuckTurns.map((t) => `turn:${t.id}`)]);",
+   "replacement": "const ids = new Set(suspects.map((c) => c.id));",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-stall-count-not-incremented",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      t.stallReports += 1;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-stall-row-dropped",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "persist(\"turn.stall\", {",
+   "replacement": "persist(\"turn.stalled\", {",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-stall-row-no-callid",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "        phaseAgeMs: at - t.phaseSince,\n        ...(t.batchId !== undefined ? { batchId: t.batchId } : {}),\n        ...(t.callId !== undefined ? { callId: t.callId } : {}),",
+   "replacement": "        phaseAgeMs: at - t.phaseSince,\n        ...(t.batchId !== undefined ? { batchId: t.batchId } : {}),",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-reason-always-stall",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "dump(suspects.length === 0 ? \"turn-stall\" : \"stall\");",
+   "replacement": "dump(\"stall\");",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-reason-always-turn-stall",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "dump(suspects.length === 0 ? \"turn-stall\" : \"stall\");",
+   "replacement": "dump(\"turn-stall\");",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-key-collision-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "for (let n = 2; turns.has(key); n += 1) key = `${id}~${n}`;\n      turns.set",
+   "replacement": "turns.set",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-begin-not-journaled",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      persist(\"turn.begin\", { turnId: key });\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-phase-unknown-turn-throws",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      const turn = turns.get(id);\n      if (turn === undefined) return;\n      turn.phase = phase;",
+   "replacement": "      const turn = turns.get(id)!;\n      turn.phase = phase;",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-phase-clock-not-reset",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turn.phaseSince = now();\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-phase-changes-not-counted",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turn.phaseChanges += 1;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-phase-keeps-old-batch",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "turn.batchId = ids?.batchId;",
+   "replacement": "turn.batchId = ids?.batchId ?? turn.batchId;",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-waits-on-batch-ids-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "...(ids?.callIds ?? []), ",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-waits-on-call-id-off",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "[...(ids?.callIds ?? []), ...(ids?.callId !== undefined ? [ids.callId] : [])]",
+   "replacement": "[...(ids?.callIds ?? [])]",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-cap-not-reset-on-phase",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turn.stallReports = 0;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-ring-phase-dropped",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      record(`turn ${id} ${phase}",
+   "replacement": "      if (false) record(`turn ${id} ${phase}",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-journal-every-phase",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      if (!JOURNALED_TURN_PHASES.has(phase)) return;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-journal-settled-dropped",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "\"batch.spawn.wait\", \"batch.spawn.settled\", \"batch.end\"]",
+   "replacement": "\"batch.spawn.wait\", \"batch.end\"]",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-end-unknown-turn-throws",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      const turn = turns.get(id);\n      if (turn === undefined) return;\n      turns.delete(id);",
+   "replacement": "      const turn = turns.get(id)!;\n      turns.delete(id);",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-not-removed",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turns.delete(id);\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-turn-end-no-last-phase",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "ageMs: now() - turn.startedAt, lastPhase: turn.phase",
+   "replacement": "ageMs: now() - turn.startedAt",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-snapshot-row-no-turns",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "    turns: turnSnapshots(now()),\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "cd-dump-no-turns",
+   "file": "src/lib/call-diagnostics.ts",
+   "anchor": "      turns: turnSnapshots(at),\n",
+   "replacement": "      turns: [],\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "le-lost-not-journaled",
+   "file": "src/session/lease.ts",
+   "anchor": "          callDiagnostics.event(\"session.lease_lost\");\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "le-refusal-every-time",
+   "file": "src/session/lease.ts",
+   "anchor": "      if (refusalJournaled) return;\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "le-refusal-not-reset",
+   "file": "src/session/lease.ts",
+   "anchor": "      current = next;\n      refusalJournaled = false;\n",
+   "replacement": "      current = next;\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "le-refusal-not-journaled",
+   "file": "src/session/lease.ts",
+   "anchor": "      callDiagnostics.event(\"session.save_refused\");\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "tl-any-origin",
+   "file": "src/tui/tui-session-lease.ts",
+   "anchor": "return line.fromOperator && !line.isShellCommand && !line.canPersist;",
+   "replacement": "return !line.isShellCommand && !line.canPersist;",
+   "kind": "behavior"
+  },
+  {
+   "id": "tl-commands-too",
+   "file": "src/tui/tui-session-lease.ts",
+   "anchor": "return line.fromOperator && !line.isShellCommand && !line.canPersist;",
+   "replacement": "return line.fromOperator && !line.canPersist;",
+   "kind": "behavior"
+  },
+  {
+   "id": "tl-always",
+   "file": "src/tui/tui-session-lease.ts",
+   "anchor": "return line.fromOperator && !line.isShellCommand && !line.canPersist;",
+   "replacement": "return line.fromOperator && !line.isShellCommand;",
+   "kind": "behavior"
+  },
+  {
+   "id": "tl-holder-refused-noop",
+   "file": "src/tui/tui-session-lease.ts",
+   "anchor": "      watch.noteSaveRefused();\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-refused-not-noted",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "        sessionLease.noteSaveRefused();\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-notice-never",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "      if (needsLostLeaseNotice({",
+   "replacement": "      if (false && needsLostLeaseNotice({",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-notice-any-source",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "fromOperator: origin === \"operator\" && source === undefined,",
+   "replacement": "fromOperator: true,",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-notice-on-commands",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "isShellCommand: !skipSlashRouting && findAgentCommand(line, \"agent\") !== undefined,",
+   "replacement": "isShellCommand: false,",
+   "kind": "behavior"
+  },
+  {
+   "id": "ts-loss-record-dropped",
+   "file": "src/tui/tui-shell.ts",
+   "anchor": "      callDiagnostics.record(`session lease lost turn_active=${foregroundOperation.isActive}`);\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "sh-chat-refused-not-noted",
+   "file": "src/commands/shell.ts",
+   "anchor": "  };\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "replacement": "  };\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "sh-chat-save-guard-off",
+   "file": "src/commands/shell.ts",
+   "anchor": "  };\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "replacement": "  };\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused(); if (false)\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "sh-agent-repl-refused-not-noted",
+   "file": "src/commands/shell.ts",
+   "anchor": "  });\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "replacement": "  });\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "sh-agent-repl-save-guard-off",
+   "file": "src/commands/shell.ts",
+   "anchor": "  });\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused();\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "replacement": "  });\n\n  const save = (): void => {\n    if (live === undefined) return;\n    if (!leaseWatch.canPersist()) {\n      leaseWatch.noteSaveRefused(); if (false)\n      return;\n    }\n    try {\n      live = persistHistory(live, history, {\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "sv-refused-not-journaled",
+   "file": "src/acp/server.ts",
+   "anchor": "        callDiagnostics.event(\"session.save_refused\");\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "se-new-loss-not-journaled",
+   "file": "src/acp/session.ts",
+   "anchor": "      lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));\n    this.sessions.set(state.sessionId, state);\n",
+   "replacement": "      lease,\n    };\n    this.sessions.set(state.sessionId, state);\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "se-load-loss-not-journaled",
+   "file": "src/acp/session.ts",
+   "anchor": "      lease: opened.lease,\n    };\n    state.lease.onLost(() => callDiagnostics.event(\"session.lease_lost\"));\n    this.sessions.set(state.sessionId, state);\n",
+   "replacement": "      lease: opened.lease,\n    };\n    this.sessions.set(state.sessionId, state);\n",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-journal-off",
+   "file": "src/commands/acp.ts",
+   "anchor": "    continuous: true,\n    ...(options.configDir",
+   "replacement": "    ...(options.configDir",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-path-not-printed",
+   "file": "src/commands/acp.ts",
+   "anchor": "  if (diagnostics.journalError() === undefined && journal !== undefined) {",
+   "replacement": "  if (false) {",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-path-printed-on-error",
+   "file": "src/commands/acp.ts",
+   "anchor": "  if (diagnostics.journalError() === undefined && journal !== undefined) {",
+   "replacement": "  if (true) {",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-watcher-never-started",
+   "file": "src/commands/acp.ts",
+   "anchor": "  const stopDiagnostics = startAcpDiagnostics(logError);",
+   "replacement": "  const stopDiagnostics = (): void => {};",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-path-on-stdout",
+   "file": "src/commands/acp.ts",
+   "anchor": "  const stopDiagnostics = startAcpDiagnostics(logError);",
+   "replacement": "  const stopDiagnostics = startAcpDiagnostics((line) => process.stdout.write(`${line}\\n`));",
+   "kind": "behavior"
+  },
+  {
+   "id": "ac-watcher-not-stopped",
+   "file": "src/commands/acp.ts",
+   "anchor": "    stopDiagnostics();\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-stop-hook-phase-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "    callDiagnostics.turnPhase(turnKey, \"stop-hook\");\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-outcome-always-error",
+   "file": "src/commands/agent.ts",
+   "anchor": "    turnOutcome = \"completed\";\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-outcome-always-completed",
+   "file": "src/commands/agent.ts",
+   "anchor": "let turnOutcome: \"completed\" | \"error\" = \"error\";",
+   "replacement": "let turnOutcome: \"completed\" | \"error\" = \"completed\";",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-turn-not-closed",
+   "file": "src/commands/agent.ts",
+   "anchor": "    callDiagnostics.turnEnd(turnKey, turnOutcome);\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-key-not-passed",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnOptions, caughtToolErrors, turnKey);",
+   "replacement": "turnOptions, caughtToolErrors);",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-operator-wait-no-batch",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"operator.wait\", before.ids?.batchId !== undefined ? { batchId: before.ids.batchId } : undefined);",
+   "replacement": "turnPhase(\"operator.wait\");",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-operator-wait-not-restored",
+   "file": "src/commands/agent.ts",
+   "anchor": "      turnPhase(before.phase, before.ids);\n",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-hook-card-not-wrapped",
+   "file": "src/commands/agent.ts",
+   "anchor": "await whileOperatorAnswers(() => approver(\"user_prompt\"",
+   "replacement": "await (async <T>(f: () => Promise<T>): Promise<T> => f())(() => approver(\"user_prompt\"",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-round-limit-not-wrapped",
+   "file": "src/commands/agent.ts",
+   "anchor": "await whileOperatorAnswers(() => offerRoundLimitReset(deps, roundState, system, currentPermissionMode()));",
+   "replacement": "await offerRoundLimitReset(deps, roundState, system, currentPermissionMode());",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-model-request-submit-final-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "    roundState.round += 1;\n    turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n",
+   "replacement": "    roundState.round += 1;\n    \n",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-model-request-stream-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "        };\n        turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n",
+   "replacement": "        };\n        \n",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-model-request-wrap-up-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "        roundState.round += 1;\n        turnPhase(\"model.request\", { batchId: `r${roundState.round}` });\n",
+   "replacement": "        roundState.round += 1;\n        \n",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-model-done-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"model.done\", { batchId: `r${roundState.round}` });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-batch-start-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"batch.start\", { batchId });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-wait-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "if (runsSpawnBatch) turnPhase(\"batch.spawn.wait\", { batchId, callIds: spawnConcurrencyCandidates.map((c) => c.id) });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-settled-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "if (runsSpawnBatch) turnPhase(\"batch.spawn.settled\", { batchId });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-batch-aborted-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"batch.aborted\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-call-exec-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"call.exec\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-call-result-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"call.result\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-call-persist-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"call.persist\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-call-accepted-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"call.accepted\", { batchId, callId: call.id });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-batch-end-dropped",
+   "file": "src/commands/agent.ts",
+   "anchor": "turnPhase(\"batch.end\", { batchId });",
+   "replacement": "",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-wait-no-callids",
+   "file": "src/commands/agent.ts",
+   "anchor": ", callIds: spawnConcurrencyCandidates.map((c) => c.id) }",
+   "replacement": " }",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-batch-one-candidate",
+   "file": "src/commands/agent.ts",
+   "anchor": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined",
+   "replacement": "spawnConcurrencyCandidates.length >= 1 && !untrustedGateBlocksSpawns && maxToolCalls === undefined",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-batch-untrusted-gate-off",
+   "file": "src/commands/agent.ts",
+   "anchor": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined",
+   "replacement": "spawnConcurrencyCandidates.length >= 2 && maxToolCalls === undefined",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-spawn-batch-tool-budget-gate-off",
+   "file": "src/commands/agent.ts",
+   "anchor": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined",
+   "replacement": "spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-detached-every-call",
+   "file": "src/commands/agent.ts",
+   "anchor": " && !detachedOutputNoted) {",
+   "replacement": ") {",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-detached-live-ref-too",
+   "file": "src/commands/agent.ts",
+   "anchor": "options.slateSession !== undefined && liveSessionDir(options) === undefined && !detachedOutputNoted",
+   "replacement": "options.slateSession !== undefined && !detachedOutputNoted",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-detached-no-ref-too",
+   "file": "src/commands/agent.ts",
+   "anchor": "options.slateSession !== undefined && liveSessionDir(options) === undefined && !detachedOutputNoted",
+   "replacement": "liveSessionDir(options) === undefined && !detachedOutputNoted",
+   "kind": "behavior"
+  },
+  {
+   "id": "ag-detached-not-journaled",
+   "file": "src/commands/agent.ts",
+   "anchor": "        callDiagnostics.event(\"session.detached.output_skipped\", `batch=${batchId} call=${call.id}`);\n",
+   "replacement": "",
+   "kind": "behavior"
+  }
+ ]
+}

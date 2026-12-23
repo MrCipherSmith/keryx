@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { runAgentTurn } from "../../commands/agent";
 import { callRound, okReply, scriptedProvider } from "../../commands/agent.test-helpers";
 import type { InteractiveTool } from "../../harness/tool/builtin/interactive-tools";
+import { BATCH_LOOKUPS } from "../reviewer-brief";
 import type { ReviewAgentAdapterContext, ReviewAgentAdapterRequest, ReviewAgentTerminalResult } from "./types";
 import { createReviewAgentNativeAdapter, ReviewAgentNativeAdapterError } from "../../commands/review-agents-runtime/native-adapter";
 
@@ -55,7 +56,7 @@ function tool(name: string, risk: string): InteractiveTool {
 describe("Review agents native adapter", () => {
   // Flow 550 (review testing-practices-w1 F-003, mutant M3-DEC-2): the provider the adapter hands its turn keeps the
   // inner provider's reasoningEffortSent. The turn is stopped at its start; only the provider it is handed matters.
-  test("the provider the adapter hands its turn keeps the inner provider's reasoningEffortSent", async () => {
+  test("the turn gets the inner provider's reasoningEffortSent, and is asked for independent lookups in one message", async () => {
     const asked: [string, string][] = [];
     const inner = {
       ...scriptedProvider([]).provider,
@@ -79,6 +80,7 @@ describe("Review agents native adapter", () => {
     await adapter.execute(request(), context()).catch(() => undefined);
     expect(handed?.provider.reasoningEffortSent?.("model-x", "max")).toEqual({ kind: "sent", level: "high" });
     expect(asked).toEqual([["model-x", "max"]]);
+    expect(handed?.systemInstruction?.split(BATCH_LOOKUPS)).toHaveLength(2);
   });
 
   test("inherits only read tools and returns the complete native result with usage", async () => {

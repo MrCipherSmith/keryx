@@ -1,0 +1,35 @@
+STATUS: DONE
+
+```json REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "No existing behaviour found broken at the checked sites by the changes in slice-01. Limits: the blast-radius cap dropped 31 candidate files (operator chose not to run the chunk passes) and 4 changed files are absent from the code graph, so their radius is unknown, not empty. The graph has no runtime edges; I followed three by hand (stderr of a spawned `keryx acp` into Desktop, the dev bridge and the assistant service; the journal files; the /diag reader). No tests were run by me.",
+  "findings": [],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  },
+  "slices": [
+    "slice-01"
+  ]
+}
+```
+
+## Summary
+
+No findings. What was traced, from each dependency path to its caller:
+
+- `runAgentTurn` (`src/commands/agent.ts`): exported signature and result are unchanged; the new `turnKey` is an internal optional argument of `runAgentTurnCore`. The callers in the set that call it (`trigger-dispatch`, `trigger-agent-task`, `native-runtime`, `goal-command`, `pr-repair-agent`, `deep-enrich`, `keryx-general-worker`, the benchmark scripts) pass and receive the same things. The spawn-batch condition was only moved into `runsSpawnBatch`. `whileOperatorAnswers` returns or rethrows what the approver does, inside the same `try`, so the fail-closed branches still hold.
+- `src/lib/call-diagnostics.ts`: `begin`/`stage`/`end`/`event`/`observe`/`dump` keep their contracts for `spawn-subagent-tool`, `call-watchdog`, `sidebar-cards`, `phase-trace` and `diag-command`. `DiagSnapshot.turns` is additive and `/diag` reads `calls` only. A plain tool call is registered before its approval card, so waiting on that card is not reported as a parked turn. Journal write failures are returned, not thrown.
+- `src/session/lease.ts`: `track`, `canPersist` and the notify-once behaviour are unchanged; the journal event runs before `notify` and does not throw on a write failure.
+- `keryx acp`: the new startup line goes to stderr only. Desktop (`process.rs`, `ExitBanner`, `exitStatus`), the dev bridge and the assistant service treat stderr as log or exit detail, never as protocol. The watcher timer is unref'd and stopped in `finally`.
+- `src/acp/session.ts`, `server.ts`: the refusal sent to the client is unchanged.
+
+Entries in the set linked only to `acp.test.ts`, and the `.metaproject` records, have no runtime use of the changed code.
+
+Test evidence supplied at the head: 5 failures in 198 files, all reported in the brief as reproduced on the unmodified base. I did not re-run them.
+
+Limits: the blast-radius cap dropped 31 candidate files (operator chose not to run the chunk passes) and 4 changed files are absent from the code graph, so their radius is unknown, not empty. The graph has no runtime edges; I followed three by hand (stderr of a spawned `keryx acp` into Desktop, the dev bridge and the assistant service; the journal files; the /diag reader). No tests were run by me.

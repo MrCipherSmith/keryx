@@ -27,6 +27,7 @@
 // loaded again (history and model come back with it), and the queue goes on. A Telegram turn that was running when its
 // child ended is not run again; the owner is told in Telegram (ADR-0002, provisional decision 1).
 
+import { randomUUID } from "node:crypto";
 import { chmodSync, rmSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { storedOrigin, type WorkOrigin } from "../harness/tool/builtin/work-origin";
@@ -431,7 +432,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     // The apps that did not type it are shown the line that began the turn.
     if (turn.text !== "") {
       toApps(
-        { method: ACP_CLIENT_METHODS.sessionUpdate, params: { sessionId, update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: turn.text } } } },
+        { method: ACP_CLIENT_METHODS.sessionUpdate, params: { sessionId, update: { sessionUpdate: "user_message_chunk", messageId: randomUUID(), content: { type: "text", text: turn.text } } } },
         (app) => app.no !== turn.from?.app,
       );
     }

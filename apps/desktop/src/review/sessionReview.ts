@@ -1,4 +1,5 @@
 import type { SessionReviewSummary } from "../../../../src/acp/session-reviews-contract";
+import { takesWork } from "../flows/model";
 import { prInfo } from "../platform/commands";
 import { fetchReviewBoard } from "../platform/review";
 import type { FlowCard } from "../platform/commands";
@@ -28,13 +29,15 @@ export async function loadSessionReviewTargets(cwd: string, viewer: string | und
   return { snapshot, selectedNumber };
 }
 
+/** The Flow `/review` starts with: the one the user named, else the session's own Flow unless it is closed. */
 export function reviewFlowId(flows: readonly FlowCard[], linked?: string, requested?: string) {
   const match = (ref?: string) => {
     if (!ref) return;
     const id = /^\d+$/.test(ref) ? ref.padStart(3, "0") : ref;
     return flows.find(flow => flow.idValid && (flow.dir === ref || flow.id === id));
   };
-  return (match(requested) || match(linked))?.id;
+  const own = match(linked);
+  return (match(requested) ?? (own && takesWork(own) ? own : undefined))?.id;
 }
 
 function storageKey(cwd: string) { return "keryx.session-reviews.v1:" + cwd; }

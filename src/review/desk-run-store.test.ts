@@ -6,10 +6,10 @@ import path from "node:path";
 import { readProcessIdentity } from "../lib/hub-machine/process-identity";
 import { deskOptionsKey, type DeskReviewOptions } from "./desk-run-options";
 import { PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_SKIPPED } from "./desk-publication-types";
-import { DeskRunStore, scheduledRunOutcomes, SESSION_ATTEMPT_CANCEL, SESSION_ATTEMPT_CONTINUE } from "./desk-run-store";
+import { DeskRunStore, readHeadMovePolicies, scheduledRunOutcomes, SESSION_ATTEMPT_CANCEL, SESSION_ATTEMPT_CONTINUE } from "./desk-run-store";
 import type { DeskFinish, DeskRun } from "./desk-run-types";
 import { applyDeskLifecycle } from "./desk-run-lifecycle";
-import { newerRoundOf } from "./update-round";
+import { laterPassOf, newerRoundOf } from "./update-round";
 
 const key = {
   repo: "org/repo",
@@ -573,7 +573,8 @@ test("a finished review of an earlier head reaches the board as outdated until a
   const archived = finishAt({ ...revision, headSha: "e".repeat(40) }, "budget");
   archived.run.decision = { action: "archive", reason: "", at: "" };
   store.save(archived);
-  expect(badge()).toEqual({ active: false, ready: false, outdated: { headSha: revision.headSha, state: "completed", round: 2 } });
+  // Flow 566 (R1): three heads before any publication are three passes of round 1, not rounds 1-3.
+  expect(badge()).toEqual({ active: false, ready: false, outdated: { headSha: revision.headSha, state: "completed", round: 1 } });
   expect(badge(revision)).toMatchObject({ active: false, ready: true, runState: "completed" });
   expect(badge(revision)?.outdated).toBeUndefined();
   // Another account's history stays out.
@@ -814,7 +815,8 @@ test("same revision reuses only the matching settings before and after completio
   const second = store.requestManual("/a", key, revision, store.latestAdmission(key), different);
   expect(second).not.toBe(first);
   expect(store.byId(first!)?.run.round).toBe(1);
-  expect(store.byId(second!)?.run.round).toBe(2);
+  // Flow 566 (R4): other settings are a new attempt of the same unpublished round.
+  expect(store.byId(second!)?.run.round).toBe(1);
   expect(store.requestManual("/a", key, revision, store.latestAdmission(key), options)).toBe(first);
   expect(store.queued(key)?.run.id).toBe(second!);
   expect(store.queued(key)?.run.options).toEqual(different);
@@ -996,7 +998,7 @@ test("opening a copy of main's database migrates it in place into Reviews and ro
   }
 });
 
-test("one PR with three historical runs is one Review with rounds", () => {
+test("one PR with three unpublished heads is one Review with one round of three passes (flow 566, R1)", () => {
   const ids = ["1", "2", "3"].map(head => {
     const id = store.request("/project", key, range(head))!;
     store.end(store.byId(id)!, { ...finish, result: { ...finish.result!, reviewed: range(head) } });
@@ -1005,9 +1007,79 @@ test("one PR with three historical runs is one Review with rounds", () => {
   const runs = store.history(key).runs;
   expect(new Set(runs.map(run => run.reviewId)).size).toBe(1);
   expect(runs[0]?.reviewId).toBeString();
-  expect(runs.map(run => [run.id, run.round, run.previousRunId])).toEqual([
-    [ids[2], 3, ids[1]], [ids[1], 2, ids[0]], [ids[0], 1, null],
+  expect(runs.map(run => [run.id, run.round, run.pass, run.previousRunId])).toEqual([
+    [ids[2], 1, 3, ids[1]], [ids[1], 1, 2, ids[0]], [ids[0], 1, 1, null],
   ]);
+  // The Reviews list reads the same passes, oldest first, so the panel can group a round's attempts by pass.
+  const [row] = store.reviewRows(key.repositoryId, key.viewer);
+  expect(row?.attempts.map(attempt => [attempt.id, attempt.round, attempt.pass])).toEqual([[ids[0], 1, 1], [ids[1], 1, 2], [ids[2], 1, 3]]);
+});
+
+test("flow 566 R4: a published or skipped round is closed, so the next range opens the next round; existing rows keep their numbers", () => {
+  const finished = (head: string) => {
+    const id = store.atomic(() => store.request("/project", key, range(head)))!;
+    store.end(store.byId(id)!, { ...finish, result: { ...finish.result!, reviewed: range(head) } });
+    return id;
+  };
+  const first = finished("1");
+  const second = finished("2");
+  expect([store.byId(first)?.run.round, store.byId(first)?.run.pass, store.byId(second)?.run.round, store.byId(second)?.run.pass]).toEqual([1, 1, 1, 2]);
+  mkdirSync(store.directory(second), { recursive: true });
+  writeFileSync(path.join(store.directory(second), PUBLICATION_RECEIPT), JSON.stringify({ url: "https://github.com/org/repo/pull/12#r", event: "COMMENT" }));
+  const third = finished("3");
+  expect(store.byId(third)?.run).toMatchObject({ round: 2, pass: 1, previousRunId: second });
+  const published = store.history(key).runs.find(run => run.id === second)!;
+  expect(published).toMatchObject({ publication: "published", round: 1, pass: 2 });
+  expect(published.publicationAt).toMatch(/^\d{4}-\d\d-\d\dT/);
+  // The same with a skipped publication (D-C1): round 2 is closed by the skip marker.
+  mkdirSync(store.directory(third), { recursive: true });
+  writeFileSync(path.join(store.directory(third), PUBLICATION_SKIPPED), "true");
+  expect(store.byId(finished("4"))?.run).toMatchObject({ round: 3, pass: 1 });
+  // Placed rows were not renumbered by any of this.
+  expect([first, second, third].map(id => [store.byId(id)?.run.round, store.byId(id)?.run.pass])).toEqual([[1, 1], [1, 2], [2, 1]]);
+  expect(store.roundPlacements(key).find(item => item.id === second)).toMatchObject({ round: 1, pass: 2 });
+});
+
+test("flow 566 R4: other settings on the same range are a new attempt of the same round and pass, published or not", () => {
+  const options: DeskReviewOptions = { mode: "manual", adaptive: true, modelPools: { strong: [], middle: [], light: [] } };
+  const first = store.request("/project", key, revision)!;
+  store.end(store.byId(first)!, finish);
+  const relaunch = store.atomic(() => store.requestAttempt("/project", key, revision, undefined, options))!.id;
+  expect(relaunch).not.toBe(first);
+  expect(store.byId(relaunch)?.run).toMatchObject({ round: 1, pass: 1, previousRunId: first });
+  // Closed and unanswered (same head, a base-only move included): still no round 2.
+  store.end(store.byId(relaunch)!, finish);
+  mkdirSync(store.directory(relaunch), { recursive: true });
+  writeFileSync(path.join(store.directory(relaunch), PUBLICATION_SKIPPED), "true");
+  const rebased = store.atomic(() => store.request("/project", key, { ...revision, baseSha: "e".repeat(40) }))!;
+  expect(store.byId(rebased)?.run).toMatchObject({ round: 1, pass: 1 });
+});
+
+test("flow 566 R4: a re-request on the published head gets round 2 its own attempt, not round 1's completed one", () => {
+  const publish = (id: string) => {
+    store.end(store.byId(id)!, finish);
+    mkdirSync(store.directory(id), { recursive: true });
+    writeFileSync(path.join(store.directory(id), PUBLICATION_RECEIPT), JSON.stringify({ url: "https://github.com/org/repo/pull/12#r", event: "COMMENT" }));
+  };
+  const request = (authorRequested: boolean) =>
+    store.atomic(() => store.requestAttempt("/project", key, { ...revision, ...(authorRequested && { authorRequested }) }))!;
+  const first = request(false).id;
+  publish(first);
+  expect(request(false)).toEqual({ id: first, reused: true });
+  const answer = request(true);
+  expect(answer.reused).toBe(false);
+  expect(store.byId(answer.id)?.run).toMatchObject({ round: 2, pass: 1, previousRunId: first });
+  // Asked again while round 2 is open, or once it is complete: round 2's attempt serves it.
+  store.end(store.byId(answer.id)!, finish);
+  expect(request(true)).toEqual({ id: answer.id, reused: true });
+  // The watcher's review_requested trigger is the same answer; the same trigger seen again is not another one.
+  publish(answer.id);
+  const scheduledRequest = () => store.atomic(() => store.requestAttempt("/project", key, revision, scheduled))!;
+  const third = scheduledRequest();
+  expect(third.reused).toBe(false);
+  expect(store.byId(third.id)?.run).toMatchObject({ round: 3, pass: 1 });
+  publish(third.id);
+  expect(scheduledRequest()).toEqual({ id: third.id, reused: true });
 });
 
 test("a new attempt is assigned its Review and round when it is recorded: start, retry, continuation and new head", () => {
@@ -1035,13 +1107,16 @@ test("a new attempt is assigned its Review and round when it is recorded: start,
   expect(place(continued)).toEqual([review, 1, retry]);
   store.end(store.byId(continued)!, finish);
 
+  // Flow 566 (R1): a new head before publication is the next pass of the same round.
   const moved = store.atomic(() => store.request("/project", key, next))!;
-  expect(place(moved)).toEqual([review, 2, continued]);
+  expect(place(moved)).toEqual([review, 1, continued]);
+  expect(store.byId(moved)?.run.pass).toBe(2);
   store.end(store.byId(moved)!, finish);
 
   // The account is part of the key, case-insensitively.
   const upper = store.request("/project", { ...key, viewer: "USER" }, { ...next, headSha: "d".repeat(40) })!;
-  expect(place(upper)).toEqual([review, 3, moved]);
+  expect(place(upper)).toEqual([review, 1, moved]);
+  expect(store.byId(upper)?.run.pass).toBe(3);
   const colleague = store.request("/project", other, revision)!;
   expect(store.byId(colleague)?.run.reviewId).not.toBe(review);
   expect(place(colleague).slice(1)).toEqual([1, null]);
@@ -1050,12 +1125,12 @@ test("a new attempt is assigned its Review and round when it is recorded: start,
   const saved = store.byId(moved)!;
   saved.run.reason = "saved again";
   store.save(saved);
-  expect(place(moved)).toEqual([review, 2, continued]);
+  expect(place(moved)).toEqual([review, 1, continued]);
   const db = new Database(path.join(directory, "runs.sqlite"), { readonly: true });
   try {
     const details = db.query<{ details: string }, []>("SELECT details FROM runs").all().map(row => JSON.parse(row.details) as object);
     expect(details).toHaveLength(7);
-    for (const stored of details) for (const field of ["reviewId", "round", "previousRunId"]) expect(stored).not.toHaveProperty(field);
+    for (const stored of details) for (const field of ["reviewId", "round", "pass", "previousRunId"]) expect(stored).not.toHaveProperty(field);
   } finally { db.close(); }
 });
 
@@ -1064,28 +1139,31 @@ const placeOf = (id: string) => {
   return [run?.round, run?.previousRunId];
 };
 
-test("a return to an earlier range (A, B, A) opens the next round; a retry joins only the current highest round", () => {
+test("a return to an earlier range (A, B, A) before publication is the round's next pass; a retry joins only the last pass", () => {
   const a = store.request("/project", key, revision)!;
   store.end(store.byId(a)!, { ...finish, state: "partial" });
   const b = store.atomic(() => store.request("/project", key, next))!;
   store.end(store.byId(b)!, { ...finish, result: { ...finish.result!, reviewed: next } });
   const back = store.atomic(() => store.request("/project", key, revision))!;
-  expect(placeOf(back)).toEqual([3, b]);
+  expect(placeOf(back)).toEqual([1, b]);
   store.end(store.byId(back)!, { ...finish, state: "failed", result: null });
   const retry = store.atomic(() => store.request("/project", key, revision))!;
-  expect(placeOf(retry)).toEqual([3, back]);
+  expect(placeOf(retry)).toEqual([1, back]);
+  expect([a, b, back, retry].map(id => store.byId(id)?.run.pass)).toEqual([1, 2, 3, 3]);
   const row = store.reviewRows("gid", "user")[0]!;
-  expect(row.attempts.map(attempt => [attempt.id, attempt.round])).toEqual([[a, 1], [b, 2], [back, 3], [retry, 3]]);
+  expect(row.attempts.map(attempt => [attempt.id, attempt.round])).toEqual([[a, 1], [b, 1], [back, 1], [retry, 1]]);
 });
 
 test("a queued request superseded before it started keeps no round: the next request takes its round and links past it", () => {
   const running = started();
   const queued = store.atomic(() => store.request("/project", key, next))!;
-  expect(placeOf(queued)).toEqual([2, running.run.id]);
+  expect(placeOf(queued)).toEqual([1, running.run.id]);
+  expect(store.byId(queued)?.run.pass).toBe(2);
   const third = { ...revision, headSha: "d".repeat(40) };
   const latest = store.atomic(() => store.request("/project", key, third))!;
   expect(store.byId(queued)?.run).toMatchObject({ state: "skipped", phase: "Superseded" });
-  expect(placeOf(latest)).toEqual([2, running.run.id]);
+  expect(placeOf(latest)).toEqual([1, running.run.id]);
+  expect(store.byId(latest)?.run.pass).toBe(2);
   // The never-started request is not an attempt of the Review.
   expect(store.reviewRows("gid", "user")[0]!.attempts.map(attempt => attempt.id)).toEqual([running.run.id, latest]);
 });
@@ -1096,7 +1174,8 @@ test("history imported later is numbered when it is recorded, even when it is ol
   const older = { ...store.byId(desktop)!.run, id: "older-package", source: "existing" as const, ...next,
     createdAt: "2020-01-01T00:00:00.000Z", result: { ...finish.result!, reviewed: next } };
   store.recordExisting("/project", key, [older]);
-  expect(placeOf("older-package")).toEqual([2, desktop]);
+  expect(placeOf("older-package")).toEqual([1, desktop]);
+  expect(store.byId("older-package")?.run.pass).toBe(2);
 });
 
 test("reviewRows reads a publication outcome for every finished reviewed attempt and keeps archived attempts flagged", () => {
@@ -1184,12 +1263,12 @@ test("T16 B6: roundPlacements answers the placement rules from the same rows as 
   for (const [index, item] of placements.entries()) {
     const run = history[index]!;
     expect(item).toEqual({ id: run.id, source: run.source, state: run.state, baseSha: run.baseSha, headSha: run.headSha,
-      reviewId: run.reviewId, round: run.round, ...(run.decision && { decision: { action: run.decision.action } }),
+      reviewId: run.reviewId, round: run.round, ...(run.pass !== undefined && { pass: run.pass }), ...(run.decision && { decision: { action: run.decision.action } }),
       result: run.result?.reviewed ? { reviewed: true } : null });
     expect(Object.keys(item)).not.toContain("report");
   }
   expect(placements.find((item) => item.id === first.run.id)).toMatchObject({ decision: { action: "archive" }, result: { reviewed: true } });
-  expect(placements.find((item) => item.id === second)).toMatchObject({ state: "failed", result: null, round: 2 });
+  expect(placements.find((item) => item.id === second)).toMatchObject({ state: "failed", result: null, round: 1, pass: 2 });
 });
 
 test("a session attempt shows its package's PR round, while the store's own round keeps ordering the rounds", () => {
@@ -1202,19 +1281,21 @@ test("a session attempt shows its package's PR round, while the store's own roun
   store.end(store.byId(manual)!, finish);
   expect(store.byId(manual)?.run.round).toBe(1);
   const id = "22222222-2222-4222-8222-222222222222";
-  // The store counts this attempt as round 2; the package says the pull request is in round 6. Round 2 orders it, 6 is shown.
+  // The store places this attempt as pass 2 of round 1 (an unpublished round, flow 566); the package says the pull request
+  // is in round 6. The store's placement orders it, 6 is shown.
   store.recordSession("/project", key, sessionRun(id, "running"), undefined, undefined, 6);
-  expect(store.byId(id)?.run).toMatchObject({ round: 2, previousRunId: manual });
+  expect(store.byId(id)?.run).toMatchObject({ round: 1, pass: 2, previousRunId: manual });
   const later = store.request("/project", key, { ...revision, headSha: "d".repeat(40) })!;
-  expect(store.byId(later)?.run.round).toBe(3);
+  expect(store.byId(later)?.run).toMatchObject({ round: 1, pass: 3 });
   // A later registration of the same package keeps its round and the attempt it follows.
   store.recordSession("/project", key, sessionRun(id, "partial"), undefined, undefined, 6);
-  expect(store.byId(id)?.run).toMatchObject({ round: 2, previousRunId: manual, state: "partial" });
+  expect(store.byId(id)?.run).toMatchObject({ round: 1, pass: 2, previousRunId: manual, state: "partial" });
   const attempts = new Map(store.reviewRows(key.repositoryId, key.viewer)[0]!.attempts.map((attempt) => [attempt.id, attempt]));
-  expect(attempts.get(id)).toMatchObject({ round: 2, prRound: 6 });
+  expect(attempts.get(id)).toMatchObject({ round: 1, prRound: 6 });
   expect(attempts.get(manual)?.prRound).toBeUndefined();
-  // The later attempt on a newer head stays the newer round, whatever number the package showed.
-  expect(newerRoundOf(store.history(key).runs, store.byId(id)!.run)).toMatchObject({ round: 3 });
+  // The later attempt on a newer head is a later pass, not a newer round, whatever number the package showed.
+  expect(newerRoundOf(store.history(key).runs, store.byId(id)!.run)).toBeUndefined();
+  expect(laterPassOf(store.history(key).runs, store.byId(id)!.run)).toBe(3);
 });
 
 test("a decided session attempt's round is left as the decision found it", async () => {
@@ -1228,4 +1309,28 @@ test("a decided session attempt's round is left as the decision found it", async
   store.recordSession("/project", key, registered, undefined, undefined, 9);
   // The store's own count orders the round (1); the package's PR round (3) is kept as the label and not replaced by 9.
   expect(store.byId(id)?.run).toMatchObject({ round: 1, prRound: 3, closure: "closed", decision: { action: "close" } });
+});
+
+test("head-move policies are the stored choices of one account's Reviews, read without attempts", () => {
+  for (const [number, viewer] of [[12, key.viewer], [13, key.viewer], [14, other.viewer]] as const) {
+    store.atomic(() => store.requestManual("/project", { ...key, number, viewer }, revision, null));
+  }
+  const db = new Database(path.join(directory, "runs.sqlite"));
+  db.run("UPDATE reviews SET on_head_move='follow' WHERE pr=13");
+  db.close();
+  const expected: [number, "ask" | "follow"][] = [[12, "ask"], [13, "follow"]];
+  expect([...store.headMovePolicies(key.repositoryId, key.viewer.toUpperCase())].sort()).toEqual(expected);
+  expect([...readHeadMovePolicies(key.repositoryId, key.viewer, directory)].sort()).toEqual(expected);
+  expect(store.headMovePolicies("elsewhere", key.viewer).size).toBe(0);
+  const missing = path.join(directory, "none");
+  expect(readHeadMovePolicies(key.repositoryId, key.viewer, missing).size).toBe(0);
+  expect(existsSync(missing)).toBe(false);
+});
+
+test("flow 566 R2: a base-only move on an unpublished round is a retry of the same round and pass", () => {
+  const first = store.request("/project", key, revision)!;
+  store.end(store.byId(first)!, finish);
+  const rebased = store.atomic(() => store.request("/project", key, { ...revision, baseSha: "e".repeat(40) }))!;
+  expect(rebased).not.toBe(first);
+  expect(store.byId(rebased)?.run).toMatchObject({ round: 1, pass: 1, previousRunId: first });
 });

@@ -12,6 +12,11 @@ export interface BadgeSnapshot {
 
 export const runActive = (run: Pick<DeskRun, "state">) => run.state === "running" || run.state === "queued" || run.state === "cancelling";
 export const sameRange = (a: DeskRevision | null, b: DeskRevision) => a?.baseSha === b.baseSha && a.headSha === b.headSha;
+/**
+ * The pull request's revision is its head (flow 566, R2): a run whose head is the card's head is current even when the
+ * base moved since, so a base-only move neither makes the review outdated nor hides its readiness or publication.
+ */
+export const sameRevision = (a: Pick<DeskRevision, "headSha"> | null, b: Pick<DeskRevision, "headSha">) => a?.headSha === b.headSha;
 export const runFinished = (run: Pick<DeskRun, "state">) => run.state === "completed" || run.state === "partial" || run.state === "budget";
 
 export type BadgeRun = Pick<DeskRun, "state" | "source" | "baseSha" | "headSha"> & {
@@ -37,15 +42,15 @@ export type BadgeRun = Pick<DeskRun, "state" | "source" | "baseSha" | "headSha">
 export function localBadge(runs: readonly BadgeRun[], revision: DeskRevision): LocalBadge {
   runs = runs.filter(run => run.source !== "existing" && run.decision?.action !== "archive" && run.decision?.action !== "delete");
   const active = runs.filter(run => runActive(run) && !run.interrupted);
-  const current = active.find(run => sameRange(run, revision)) ?? active[0];
-  // History is newest first. A review on an older range belongs in the lane but
+  const current = active.find(run => sameRevision(run, revision)) ?? active[0];
+  // History is newest first. A review of an older head belongs in the lane but
   // its percentage must not be attributed to the current PR revision.
-  const latest = current ?? runs.find(run => sameRange(run, revision)) ?? runs.find(run => run.interrupted);
-  const same = !!latest && sameRange(latest, revision);
+  const latest = current ?? runs.find(run => sameRevision(run, revision)) ?? runs.find(run => run.interrupted);
+  const same = !!latest && sameRevision(latest, revision);
   const awaiting = latest?.awaitingAnswer ?? (latest?.pendingQuestions ? latest.pendingQuestions.length > 0 : !!latest?.pendingQuestion);
   const roster = same ? latest.reviewerProgress : undefined;
-  const ready = runs.some(run => runFinished(run) && !!run.result && sameRange(run.result.reviewed, revision));
-  // Outdated is a fallback only: any run on this range, or any active run, says more about the card.
+  const ready = runs.some(run => runFinished(run) && !!run.result && sameRevision(run.result.reviewed, revision));
+  // Outdated is a fallback only: any run on this head (whatever its base), or any active run, says more about the card.
   const stale = latest || ready ? undefined : runs.find(run => runFinished(run) && !!run.result?.reviewed);
   const outdated = stale?.result?.reviewed ? { headSha: stale.result.reviewed.headSha, state: stale.state,
     ...(typeof stale.round === "number" && { round: stale.round }) } : undefined;
@@ -58,8 +63,8 @@ export function localBadge(runs: readonly BadgeRun[], revision: DeskRevision): L
     ...(latest ? { runState: latest.interrupted ? "interrupted" : same && latest.timeExpired ? "time_expired" : same ? latest.state : "other-revision" } : {}),
     ...(outdated && { outdated }),
     ...(same && latest.state === "running" && latest.source === "manual" && awaiting && { awaitingAnswer: true }),
-    ...(same && latest.publication === "pending" && sameRange(latest.result?.reviewed ?? null, revision) && { publicationPending: true }),
-    ...(same && !current && latest.publication === "published" && sameRange(latest.result?.reviewed ?? null, revision) &&
+    ...(same && latest.publication === "pending" && sameRevision(latest.result?.reviewed ?? null, revision) && { publicationPending: true }),
+    ...(same && !current && latest.publication === "published" && sameRevision(latest.result?.reviewed ?? null, revision) &&
       { published: latest.publishedVerdict ? { verdict: latest.publishedVerdict } : {} }),
     ...(same && latest.state === "running" && latest.lastActivityAt && { lastActivityAt: latest.lastActivityAt }),
     ...(roster ? { progress: { planned: roster.planned, finished: roster.finished, wave: roster.wave,

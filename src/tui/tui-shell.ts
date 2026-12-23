@@ -480,8 +480,9 @@ import {
   type SessionHandle,
 } from "../session";
 import { REWIND_LEASE_REFUSAL } from "../rewind/history";
-import { LOST_LEASE_COMPACT_REFUSAL, openLeasedSession, SessionLeasedError, switchPreservedSession, whilePersisting } from "../session/lease";
-import { SessionSwitchOwner, assertSessionSwitchActive } from "./session-switch";
+import { callDiagnostics } from "../lib/call-diagnostics";
+import { LOST_LEASE_COMPACT_REFUSAL, LOST_LEASE_INPUT_NOTICE, needsLostLeaseNotice, openLeasedSession, SESSION_LEASE_LOST_REASON, SessionLeasedError, switchPreservedSession, whilePersisting } from "../session/lease";
+import { SessionSwitchOwner, outgoingSessionGuard } from "./session-switch";
 import { describeSkippedSession } from "../session/lease-choice";
 import {
   createTuiLeaseHolder,
@@ -6470,7 +6471,7 @@ export async function launchTuiAgentShell(opts: {
       },
       paint: () => paintMainQueue(),
       say: (text) => io.onSystem?.(text),
-      runLine: (line, origin, source) => runLine(line, origin, source),
+      runLine: (line, origin, source) => runLine(line, origin, source, false, line, true),
       turnWorkInFlight: () => foregroundOperation.isDisposed || chrome.isBusy() || foregroundOperation.isActive || forceHandoff.isAwaitingSettlement,
       onSettle: () => busWakeController?.onSettle(),
       onDetachedFailure: (error) => {
@@ -8454,7 +8455,9 @@ export async function launchTuiAgentShell(opts: {
     // nothing more is written here, the slate ref is dropped (so tools record
     // no slate touches into the session), and the operator is told once.
     sessionLease.onLost((message) => {
-      foregroundOperation.cancel("session lease lost");
+      // The loss itself is journaled by the lease watcher; whether a turn was running is ring context.
+      callDiagnostics.record(`session lease lost turn_active=${foregroundOperation.isActive}`);
+      foregroundOperation.cancel(SESSION_LEASE_LOST_REASON);
       // Flow 271 R3-1: detach the ref itself, not only this variable. A turn or
       // a `/goal --auto` loop that is already running holds the same object,
       // and every slate write through a detached ref refuses.
@@ -8469,6 +8472,14 @@ export async function launchTuiAgentShell(opts: {
     });
     const saveSession = (paint = true): void => {
       if (!sessionLease.canPersist()) {
+        const kept = sessionLease.saveRefused({
+          source: liveSession, context: history, archive, provider: currentSel.provider, model: currentSel.model,
+        });
+        // `paint` is false on the exit path, where the renderer may be gone: the line goes to the terminal.
+        if (kept !== undefined) {
+          if (paint) io.onSystem?.(kept);
+          else process.stderr.write(kept);
+        }
         return;
       }
       liveSession = persistHistory(liveSession, history, {
@@ -8513,9 +8524,9 @@ export async function launchTuiAgentShell(opts: {
         await stateExports.stop();
       },
       checkpoint: () => {
-        if (!sessionLease.canPersist()) throw new Error("session ownership lost");
         // The renderer may already be destroyed on the exit path; painting then throws and fails the save.
         flushSessionCheckpoint(false);
+        if (!sessionLease.canPersist()) throw new Error("session ownership lost");
       },
       preserve: async () => {
         await closeSlateSession(slateSession, mintTimestampAttemptId);
@@ -8618,8 +8629,9 @@ export async function launchTuiAgentShell(opts: {
       signal: AbortSignal,
       target: { resumeId?: string } = {},
     ): Promise<ReturnType<typeof openLeasedSession>> => {
+      const outgoing = outgoingSessionGuard(() => sessionLease.canPersist());
       const assertCanSwitch = (): void => {
-        assertSessionSwitchActive(signal, sessionLease.canPersist());
+        outgoing.assertActive(signal);
         if (chrome.isBusy() || foregroundOperation.isActive) {
           throw new Error("The main agent is busy. Wait for the turn to finish.");
         }
@@ -8629,7 +8641,7 @@ export async function launchTuiAgentShell(opts: {
         cwd: sessionCwd, ...target, provider: currentSel.provider, model: currentSel.model,
       }), async () => {
         flushSessionCheckpoint();
-        await closeSlateSession(slateSession, mintTimestampAttemptId);
+        if (outgoing.owned) await closeSlateSession(slateSession, mintTimestampAttemptId);
         assertCanSwitch();
         // Last: nothing above can refuse the switch any more, and the outgoing session gets no later turn (`/new`, `/clear`, resume).
         if (sessionLease.canPersist()) emitSessionSyncSignal({ type: "session-finalized", handle: liveSession, surface: "shell-tui", interactive: true });
@@ -10216,6 +10228,8 @@ export async function launchTuiAgentShell(opts: {
       source?: typeof TG_SOURCE | "hub",
       skipSlashRouting = false,
       draft = line,
+      // The main queue is handing back a line that was typed, and answered, while main was busy.
+      fromQueue = false,
     ): void => {
       if (line.length === 0 && origin === "operator") {
         return;
@@ -10231,6 +10245,17 @@ export async function launchTuiAgentShell(opts: {
           io.onSystem?.(`${sessionTransferNotice}\n`);
         }
         return;
+      }
+      // An operator line in a shell that lost the session lease still runs, and is saved in the copy of that
+      // session. When no copy can keep it, say so at the moment it is sent, not only once when the lease was lost. A shell
+      // command (any "/" line, as the router below reads it) is not a message (and `/new` is the way out), so it gets no notice.
+      if (needsLostLeaseNotice({
+        fromOperator: origin === "operator" && source === undefined && !looksLikeHcMessage(line),
+        isShellCommand: !skipSlashRouting && line.startsWith("/"),
+        fromQueue,
+        canPersist: () => sessionLease.keepsMessages(),
+      })) {
+        io.onSystem?.(LOST_LEASE_INPUT_NOTICE);
       }
       // AC14 (flow 268): a new turn supersedes the previous next-step suggestion.
       // Typing only hides a shown suggestion (it returns when the composer is emptied); a turn is what retires it.

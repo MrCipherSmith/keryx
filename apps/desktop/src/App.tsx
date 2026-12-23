@@ -49,7 +49,7 @@ import { resumeReviewRound } from "./review/reviewRecovery";
 import { launchDeadline, ReviewLaunches } from "./review/reviewLaunch";
 import { SESSION_REVIEW_STOP_UNAVAILABLE, sessionLinkReviewTarget } from "./review/sessionReviewControl";
 import type { ReviewAttemptSummary, ReviewSummary, ReviewsSnapshot } from "../../../src/review/review-entity";
-import { updateRoundTurn, type UpdateRoundTurn } from "./review/updateRound";
+import { catchUpPlan, updateRoundTurn, type UpdateRoundTurn } from "./review/updateRound";
 import { assertReviewLaunch, assertSessionReviewBudget, reviewContinueTurn, reviewPullRequestUrl, reviewStartTurn } from "./review/reviewTurn";
 import { modelChoices, providerOf } from "./session/Composer";
 import { IssuesView } from "./issues/IssuesView";
@@ -57,12 +57,12 @@ import { useIssueWork } from "./issues/IssueWork";
 import { FlowsBoard, type FlowFilters } from "./flows/FlowsBoard";
 import type { LinkedSession } from "./flows/FlowDetail";
 import { boundSessions, sessionFlags, type SessionSubject } from "./acp/types";
-import { flowPrompt, prFlows, prSubject, reviewLaunchTarget, sendReviewTurn, subjectOpener, withPendingSubjects, type PrFlowOffer, type ReviewTurnTarget, type SubjectSessionTarget } from "./review/prWork";
+import { flowPrompt, prSubject, prWorkFlow, reviewLaunchTarget, sendReviewTurn, subjectOpener, withPendingSubjects, type PrFlowOffer, type ReviewTurnTarget, type SubjectSessionTarget } from "./review/prWork";
 import { usePendingFlowLinks } from "./review/usePendingFlowLinks";
 import type { ReviewCard } from "./review/types";
 import { SessionSubjectLinks } from "./session/SessionSubjectLinks";
 import type { FlowCard } from "./platform/commands";
-import { laneOf, workPrompt } from "./flows/model";
+import { isTerminal, workPrompt } from "./flows/model";
 import { useFlows } from "./flows/useFlows";
 import { AskUserDialog, FatalDialog, shownPermissionCard } from "./session/Approvals";
 import type { ComposerHandle } from "./session/Composer";
@@ -591,11 +591,11 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const openPrSession = useCallback((card: ReviewCard, target: SubjectSessionTarget, subject: SessionSubject, prompt: string, prefillExisting = false) => {
     showView("session");
     const s = acp.current;
-    const flow = prFlows(card, flowCards.current, boundSessions(subjectSessionsRef.current, subject))[0];
+    const flow = prWorkFlow(card, flowCards.current, boundSessions(subjectSessionsRef.current, subject));
     return openSubject({
       sessions: () => subjectSessionsRef.current,
       loadSession: async id => { await s.loadSession(id); },
-      // The PR's Flow (one naming it, or one a bound session works on) is linked to the new session.
+      // The PR's Flow (one naming it, or one a bound session works on; never a closed one) is linked to the new session.
       newSession: () => flow ? s.workOnFlow(flow.dir, "new") : s.newSession(),
       bind: (id, value) => void s.bindSubject(id, value),
       fill: fillComposer,
@@ -606,7 +606,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   /**
    * "Create Flow": the PR's session with a flow prompt. The one package that then appears is offered on the
    * PR's work row ("Link Flow #<id>?"); only Link writes the session's `flow` flag. "Fix findings" on the Reviews
-   * tab takes the same path with its own prompt on a PR without a Flow.
+   * tab takes the same path with its own prompt on a PR without a Flow, or with closed ones only.
    */
   const flowLinks = usePendingFlowLinks(flows.cards, flows.refreshedAt !== null, state.sessions, (id, dir) => acp.current.linkFlow(id, dir));
   const flowLinkActions = flowLinks.actions;
@@ -631,12 +631,13 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const createFlowFromBoard = useCallback((card: ReviewCard, subject: SessionSubject) => void createPrFlow(card, subject), [createPrFlow]);
   /**
    * "Fix findings" on the Reviews tab. On a PR with a Flow (by the work row's rule: its prUrl, or a bound session's flow
-   * flag) the Flow's session gets a fix-round prompt for that Flow and no link is expected; otherwise Create Flow's path.
+   * flag) the Flow's session gets a fix-round prompt for that Flow and no link is expected; otherwise, and when every Flow
+   * of the PR is closed, Create Flow's path.
    */
   const fixFindingsFromReviews = useCallback((card: ReviewCard, repository: { repo: string; repositoryId: string }, prompt: string,
     fixRoundPrompt: (flow: FixFindingsFlow) => string) => {
     const subject = prSubject(card, repository.repo, repository.repositoryId);
-    const flow = prFlows(card, flowCards.current, boundSessions(subjectSessionsRef.current, subject))[0];
+    const flow = prWorkFlow(card, flowCards.current, boundSessions(subjectSessionsRef.current, subject));
     // openPrSession opens the bound session, else a new one working on this same Flow.
     if (flow) void openPrSession(card, "latest", subject, fixRoundPrompt(flow), true);
     else void createPrFlow(card, subject, prompt);
@@ -685,7 +686,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     return () => window.removeEventListener("keydown", onKey);
   }, [go, openFolder, s, state.phase]);
 
-  const flowsActive = useMemo(() => flows.cards.filter((c) => laneOf(c) !== "done").length, [flows.cards]);
+  const flowsActive = useMemo(() => flows.cards.filter((c) => !isTerminal(c)).length, [flows.cards]);
 
   const status = useMemo<Status>(() => {
     if (s.fatal?.kind === "incompatible" || s.fatal?.kind === "noShell") {
@@ -888,7 +889,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const launchingReviews = useRef(new ReviewLaunches());
   const [sessionReviewLaunch, noteSessionReviewLaunch] = useState(0);
   const startSessionReview = useCallback(async (key: DeskRunKey, revision: DeskRevision, options?: DeskReviewOptions, owner?: string, prompt?: string,
-    update?: Pick<UpdateRoundTurn, "mode" | "reopen" | "reviewedHead"> | { fresh: true }): Promise<DeskRunSnapshot> => {
+    update?: Pick<UpdateRoundTurn, "mode" | "reopen" | "reviewedHead" | "requestedAt"> | { fresh: true }): Promise<DeskRunSnapshot> => {
     const round = update && "mode" in update ? update : undefined;
     const fresh = !!update && "fresh" in update;
     assertSessionReviewBudget(options);
@@ -923,7 +924,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         launch.check();
         checkAccount();
         return reviewStartTurn({ key, revision, sessionId: id, options, request, deadline, ...(round?.reopen && { reopen: true }),
-          ...(round?.reviewedHead && { updateFrom: round.reviewedHead }), ...(fresh && { fresh: true }) });
+          ...(round?.reviewedHead && { updateFrom: round.reviewedHead }), ...(round?.requestedAt && { requestedAt: round.requestedAt }), ...(fresh && { fresh: true }) });
       }, deadline,
         { reviewId: reviewStateId(key.repo, key.number, key.viewer || null), baseSha: revision.baseSha, headSha: revision.headSha }, options));
       // The prompt was accepted: the launch is no longer in flight, so another start of this PR is up to the CLI's check.
@@ -994,20 +995,47 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     await restartSessionReview(link.key, link.revision, { sessionId: link.sessionId, options });
   }, [restartSessionReview]);
   /**
-   * "Update review" on a moved head is the next round of the same Review, so it is a session turn like a start, not a
-   * detached worker (which ran with nothing in the session and left the card on a stale state). What may start and how:
-   * review/updateRound.ts.
+   * «New round» after the author answered a published round (flow 566, R4) is the next round of the same Review, so it
+   * is a session turn like a start, not a detached worker (which ran with nothing in the session and left the card on a
+   * stale state). What may start and how: review/updateRound.ts.
    */
-  const advanceSessionReview = useCallback(async (key: DeskRunKey, revision: DeskRevision, id: string): Promise<DeskRunSnapshot> => {
+  const advanceSessionReview = useCallback(async (key: DeskRunKey, revision: DeskRevision, id: string, requestedAt?: string): Promise<DeskRunSnapshot> => {
     const history = await reviewRun(cwd, key, { kind: "status" });
-    const { options, ...update } = updateRoundTurn(history.runs, id, revision);
+    const { options, ...update } = updateRoundTurn(history.runs, id, revision, requestedAt);
     return startSessionReview(key, revision, options, undefined, undefined, update);
   }, [cwd, startSessionReview]);
+  /**
+   * «Catch up round» on a moved head before publication (flow 566, R1/R7): a new pass of the same round. A round started
+   * in a session is caught up by a continuation turn in that session (the Continue review path), and no background
+   * attempt is created; a round without a session, or whose session is archived, gone or busy, runs the pass in the
+   * background with the round's settings (`keryx review catch-up`). `revision`, when given, is the range the caller saw:
+   * the pass refuses when the pull request moved again since.
+   */
+  const catchUpReview = useCallback(async (key: DeskRunKey, id: string | undefined, revision?: DeskRevision): Promise<DeskRunSnapshot> => {
+    const history = await reviewRun(cwd, key, { kind: "status" });
+    const pr = history.review;
+    const current = pr ? { baseSha: pr.baseSha, headSha: pr.headSha } : revision;
+    if (!current) throw new Error("stale: The pull request's current range is unknown. Refresh the board and catch the round up again.");
+    if (revision && (revision.baseSha !== current.baseSha || revision.headSha !== current.headSha)) {
+      throw new Error("stale: The pull request revision has changed. Refresh the board to review its current range.");
+    }
+    const plan = catchUpPlan(key, history.runs, current, pr && !pr.open ? "CLOSED" : "OPEN", id);
+    const session = plan.session;
+    const listed = session && acp.current.state.sessions.find(item => item.sessionId === session.id);
+    if (session && listed && sessionFlags(listed).archivedAt === undefined &&
+        acp.current.sendManagedReviewPrompt(session.prompt, session.id, session.target, undefined, plan.options)) {
+      return { ...history, startedSessionId: session.id };
+    }
+    return reviewRun(cwd, key, { kind: "catch-up", ...(id !== undefined && { id }), ...current });
+  }, [cwd]);
   const boardReviewRun = useCallback<typeof reviewRun>((project, key, action) => {
     if (action.kind === "start") return startSessionReview(key, action, action.options);
     if (action.kind === "advance") return advanceSessionReview(key, { baseSha: action.baseSha, headSha: action.headSha }, action.id);
+    if (action.kind === "catch-up") {
+      return catchUpReview(key, action.id, action.baseSha !== undefined && action.headSha !== undefined ? { baseSha: action.baseSha, headSha: action.headSha } : undefined);
+    }
     return reviewRun(project, key, action);
-  }, [startSessionReview, advanceSessionReview]);
+  }, [startSessionReview, advanceSessionReview, catchUpReview]);
 
   const draftReview = s.reviewDraftRequest;
   const sessionFlow = state.sessions.find(session => session.sessionId === state.sessionId);
@@ -1054,7 +1082,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     const placeKey = (link: SessionReviewLink) => host ? JSON.stringify([identity, link.sessionId, link.id]) : `${link.sessionId}:${link.id}`;
     const common = { cwd, allLinks: sessionReviews, visible: view === "session", onContinueTurn: continueSessionReview, onActiveChange: markReviewActive,
       memory: reviewCardMemory.current, onOpenInReviews: (key: DeskRunKey) => openInReviews({ repo: key.repo, repositoryId: key.repositoryId, number: key.number }),
-      onUpdateReview: (link: SessionReviewLink, revision: DeskRevision, id: string) => advanceSessionReview(link.key, revision, id),
+      onCatchUp: (link: SessionReviewLink, revision: DeskRevision | undefined, id: string) => catchUpReview(link.key, id, revision),
+      onNewRound: (link: SessionReviewLink, revision: DeskRevision | undefined, id: string) => advanceSessionReview(link.key, revision ?? link.revision, id),
       onStopSession: stopSessionReview, onRestartReview: restartSessionCard, onDiagnose: (key: DeskRunKey) => diagnoseReview(key.repo, key.number) };
     return {
       pinned: pinned.length ? <SessionReviewActivity {...common} links={pinned} pinned /> : undefined,
@@ -1063,7 +1092,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       cards: [...timeline].reverse().map(link => ({ key: placeKey(link), group: reviewCardGroup(link), anchors: reviewCardAnchors(link),
         node: <SessionReviewActivity {...common} links={[link]} /> })),
     };
-  }, [reviewDisconnected, sessionReviews, activeReviews, cwd, host, identity, view, continueSessionReview, markReviewActive, openInReviews, advanceSessionReview,
+  }, [reviewDisconnected, sessionReviews, activeReviews, cwd, host, identity, view, continueSessionReview, markReviewActive, openInReviews, advanceSessionReview, catchUpReview,
     stopSessionReview, restartSessionCard, diagnoseReview]);
   const sessionTitle = state.sessionId === null ? "No session open" :
     reviewSessionTitle(state.title?.trim(), sessionReviews.at(-1)) ||

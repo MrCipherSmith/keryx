@@ -1,0 +1,84 @@
+# keryx review verify-run
+finding: tests-to-run-s1
+command: bun test --timeout 20000 scripts/benchmark/long-runner-turn.test.ts src/acp/assistant-profile.test.ts src/acp/broker-request-registry.test.ts src/acp/child-channel-wiring.test.ts src/acp/mcp-servers.process.test.ts src/acp/restore-origin-note-rewind.server.test.ts src/acp/server-archive.test.ts src/acp/server-remember-model.test.ts src/acp/server-thought-level.test.ts src/acp/shell-profile.test.ts src/acp/terminal-result.server.test.ts src/agents/compile.spawn-subagent.test.ts src/commands/agent-action-boundary.test.ts src/commands/agent-approval-context.test.ts src/commands/agent-commands.test.ts src/commands/agent-fewer-prompts.test.ts src/commands/agent-instruction-roster.test.ts src/commands/agent-output-limit.test.ts src/commands/agent-plan-staleness.test.ts src/commands/agent-rewind-seam.test.ts src/commands/agent-trust-orchestration.test.ts src/commands/agent.error-hint.test.ts src/commands/agent.recovery.test.ts src/commands/agent.restored-history.test.ts src/commands/agents-catalog-commands.test.ts src/commands/agents-external-summary.test.ts src/commands/agents.monitor.test.ts src/commands/help-grouped.test.ts src/commands/mcp-tool-surface.test.ts src/commands/operator-confirm-tools.test.ts src/commands/review-reviews.test.ts src/commands/shell-approval.test.ts src/commands/shell-chat-preservation.test.ts src/commands/shell-events.test.ts src/commands/shell-hub-sessions.test.ts src/commands/shell-pause.process.test.ts src/commands/shell-restored-session.test.ts src/commands/shell-slash-registry.test.ts src/commands/shell-subcommand-route.test.ts src/commands/shell-task-registry-wiring.test.ts src/commands/trigger-agent-task-gate.test.ts src/commands/trigger-unattended.test.ts src/harness/provider/make-provider.accounts.test.ts src/harness/tool/builtin/shell-exec-spill.test.ts src/harness/tool/builtin/spawn-subagent-child-slate.test.ts src/harness/tool/builtin/spawn-subagent-external-seam.test.ts src/harness/tool/builtin/spawn-subagent-linked.test.ts src/harness/tool/builtin/spawn-subagent-pools.test.ts src/harness/tool/builtin/spawn-subagent-tool.provider-class.test.ts src/intake/intake-card.test.ts src/lib/hub-machine/context-native.test.ts src/lib/provider-accounts.policy.test.ts src/remote/telegram-permission.test.ts src/review/memory-outside-stage.test.ts src/session/commands/catalogue-owners.test.ts src/session/external-run-sessions.test.ts src/session/lease-choice.test.ts src/session/native-runtime.approval.test.ts src/session/native-runtime.production.test.ts src/session/sync/emit-points.test.ts src/session/sync/sync-integration.test.ts src/tui/chat-shell.test.ts src/tui/session-switch.test.ts src/tui/tui-shell.test.ts
+cwd: /home/user/keryx
+time: 2026-12-23T09:55:44.367Z
+exit: 0
+
+--- stdout ---
+bun test v1.4.5 (a7733435c)
+--- stderr ---
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+
+ 1084 pass
+ 0 fail
+ 6448 expect() calls
+Ran 1084 tests across 64 files. [85.90s]

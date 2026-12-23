@@ -1,0 +1,418 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "567",
+  "slug": "review-runtime-whole-wave-dispatch-gate-",
+  "title": "Review runtime: whole-wave dispatch, gate before final reply, bounded waits, Desktop publish record",
+  "status": "in-progress",
+  "createdAt": "2026-12-22T10:40:46.652Z",
+  "updatedAt": "2026-12-22T11:53:07.941Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:05478221f53516cb392b66b2dea0794a14dd51813af8d7e97fb9da6798c3374f",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "split into T5-T8"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "each implement task T5-T8 carries its own tests"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T5",
+      "title": "Whole-wave review dispatch: review_dispatch tool and review next --run; skill text",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T10:43:00.429Z",
+            "outcome": "started",
+            "detail": "567-T5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Review gate runs before a toolless reply is accepted as final",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T10:43:00.687Z",
+            "outcome": "started",
+            "detail": "567-T6"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Bounded waits: permission request cap, absolute paused-time cap",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T10:43:00.923Z",
+            "outcome": "started",
+            "detail": "567-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Desktop publish records the publication in review.json",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T10:43:01.170Z",
+            "outcome": "started",
+            "detail": "567-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "CHANGELOG and guide updates",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T11:04:32.283Z",
+            "outcome": "started",
+            "detail": "567-T9"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T10",
+      "title": "CI green on the draft PR",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T11",
+      "title": "ACP: review_dispatch spawns through the wrapped spawn_subagent (host toolCallId, subagent observer)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T12",
+      "title": "Fix CI failures on PR 1733 head 82c9ea0",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T11:45:40.505Z",
+            "outcome": "started",
+            "detail": "567-T12"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-22T10:40:46.652Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-22T10:42:47.222Z",
+      "event": "task-added",
+      "detail": "T5: Whole-wave review dispatch: review_dispatch tool and review next --run; skill text"
+    },
+    {
+      "at": "2026-12-22T10:42:47.479Z",
+      "event": "task-added",
+      "detail": "T6: Review gate runs before a toolless reply is accepted as final"
+    },
+    {
+      "at": "2026-12-22T10:42:47.735Z",
+      "event": "task-added",
+      "detail": "T7: Bounded waits: permission request cap, absolute paused-time cap"
+    },
+    {
+      "at": "2026-12-22T10:42:47.982Z",
+      "event": "task-added",
+      "detail": "T8: Desktop publish records the publication in review.json"
+    },
+    {
+      "at": "2026-12-22T10:42:48.221Z",
+      "event": "task-added",
+      "detail": "T9: CHANGELOG and guide updates"
+    },
+    {
+      "at": "2026-12-22T10:42:48.462Z",
+      "event": "task-added",
+      "detail": "T10: CI green on the draft PR"
+    },
+    {
+      "at": "2026-12-22T10:42:48.708Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-22T10:42:48.952Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-22T10:42:49.213Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-22T10:42:52.476Z",
+      "event": "frozen",
+      "detail": "9 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-22T10:42:52.727Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-22T10:43:00.429Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 567-T5"
+    },
+    {
+      "at": "2026-12-22T10:43:00.687Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 567-T6"
+    },
+    {
+      "at": "2026-12-22T10:43:00.923Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 567-T7"
+    },
+    {
+      "at": "2026-12-22T10:43:01.170Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 567-T8"
+    },
+    {
+      "at": "2026-12-22T10:51:04.779Z",
+      "event": "task-done",
+      "detail": "T6: Review gate runs before a toolless reply is accepted as final"
+    },
+    {
+      "at": "2026-12-22T10:51:39.519Z",
+      "event": "task-done",
+      "detail": "T8: Desktop publish records the publication in review.json"
+    },
+    {
+      "at": "2026-12-22T10:52:11.532Z",
+      "event": "task-done",
+      "detail": "T7: Bounded waits: permission request cap, absolute paused-time cap"
+    },
+    {
+      "at": "2026-12-22T11:03:01.151Z",
+      "event": "task-done",
+      "detail": "T5: Whole-wave review dispatch: review_dispatch tool and review next --run; skill text"
+    },
+    {
+      "at": "2026-12-22T11:03:01.403Z",
+      "event": "task-added",
+      "detail": "T11: ACP: review_dispatch spawns through the wrapped spawn_subagent (host toolCallId, subagent observer)"
+    },
+    {
+      "at": "2026-12-22T11:04:27.956Z",
+      "event": "task-done",
+      "detail": "T11: ACP: review_dispatch spawns through the wrapped spawn_subagent (host toolCallId, subagent observer)"
+    },
+    {
+      "at": "2026-12-22T11:04:32.283Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 567-T9"
+    },
+    {
+      "at": "2026-12-22T11:06:38.502Z",
+      "event": "task-done",
+      "detail": "T9: CHANGELOG and guide updates"
+    },
+    {
+      "at": "2026-12-22T11:45:40.200Z",
+      "event": "task-added",
+      "detail": "T12: Fix CI failures on PR 1733 head 82c9ea0"
+    },
+    {
+      "at": "2026-12-22T11:45:40.505Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — 567-T12"
+    },
+    {
+      "at": "2026-12-22T11:53:07.941Z",
+      "event": "task-done",
+      "detail": "T12: Fix CI failures on PR 1733 head 82c9ea0"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/review/dispatch-wave.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/review/dispatch-wave.test.ts"
+    },
+    "AC3": {
+      "kind": "judged"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/commands/agent.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/acp"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/harness/tool/builtin"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/review/desk-publication.test.ts"
+    },
+    "AC8": {
+      "kind": "judged"
+    },
+    "AC9": {
+      "kind": "judged"
+    }
+  }
+}

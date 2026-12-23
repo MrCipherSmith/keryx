@@ -95,6 +95,11 @@ export type PriorRoundDeps = {
   forced?: string | undefined;
   /** The machine-local registry of rounds keryx finished (./round-registry.ts). Default: this repository's file. */
   registry?: readonly RoundRegistryEntry[] | undefined;
+  /**
+   * Flow 566 (R1): this package is a later pass of the previous package's round, not the next round. The previous round
+   * is chosen as always (a delta from its head, `fallback-first` when it is not an ancestor); only the number stays.
+   */
+  pass?: boolean | undefined;
 };
 
 /** Whether a package candidate may be cut from: `ok` false keeps it as context only, with why. */
@@ -907,7 +912,7 @@ export async function findPreviousRound(target: PriorRoundTarget, head: string |
   const previous = choice.previous;
   const priorFindings = [...(previous?.findings ?? []), ...commentFindings];
   const source: RoundSource = previous?.source ?? (commentFindings.length > 0 ? "github-comments" : "none");
-  const round = previous === undefined ? 1 : previous.round + 1;
+  const round = previous === undefined ? 1 : deps.pass === true ? previous.round : previous.round + 1;
 
   let range: RoundRecord["range"] = { base: null, head };
   let fixHunks: FixHunk[] = [];

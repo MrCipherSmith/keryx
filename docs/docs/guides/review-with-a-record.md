@@ -74,7 +74,7 @@ Usage:
   keryx review retry-plan --manifest <file> --result <file|-> [--reviewer <id>]
                           [--slices a,b] [--covered a,b] [--next-wave] [--package <dir>]
                           [--state <file>] [--dry-run] [--json]
-  keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--json]
+  keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--run] [--json]
   keryx review ledger build <input-dir> [--package <review-dir>] [--mode all|diff]
                             [--findings <file>] [--dispositions <file>] [--out <file>]
                             [--dry-run] [--json]
@@ -191,6 +191,10 @@ The cost of the choice, stated: running `review ingest` twice with no
 what the record says happened, and it is the safe direction — reusing the
 directory would delete exactly the signal a genuinely stuck round produces.
 
+One case is refused instead: `review ingest --target pr` with no `--review-id` while a round
+that `review start` opened for the same pull request is still open. The message names the
+round; pass its id to record the findings there, or a new id for a separate package.
+
 ## Who runs the round
 
 The agent that loads the `review-orchestrator` skill is the orchestrator: it runs
@@ -234,6 +238,14 @@ Before step 0 it checks three things:
    launch setting (Desktop's "Round limit", 5 by default, 0 for none; on the CLI
    `--max-rounds <n>`), and Restart in Desktop can raise it by one round.
 
+Also before the round, in Claude Code, `keryx review session-context` measures how large the session
+already is. Over 250,000 tokens the agent asks once: a new session (recommended, because
+every turn in a large one costs more) or here. It starts no session without your yes; an
+unattended run goes on and says so in the report, and so does a review that a flow or a job
+runs inside its own session, because a new session would stop it; `flow-orchestrator` asks before the round itself, over
+400,000 tokens. "Here" holds for the rest of
+the session. A catch-up pass or a continued round is not checked.
+
 The default profile is read-only: one round, no edits. `--fix` is a separate
 profile: the orchestrator still changes no code itself, it hands the findings to
 `flow-orchestrator` or `task-implementer`, takes the new head and runs the next
@@ -253,10 +265,43 @@ reviewers still owe slices. It counts every reply a reviewer left, in wave order
 slices covered in an earlier wave are not asked for again; saved `*.prev*.txt` copies are
 ignored; and a finished reply that does not list the slices it covered is shown as
 `rejected` and the reviewer is asked again. Asking twice gives the same answer.
+A reply whose status is `COMPLETE`, `COMPLETED` or `FINISHED` counts as `DONE`;
+`keryx review chunks record` refuses a status it does not know and records nothing.
+
+### Dispatching a wave
+
+keryx dispatches a wave itself, so nobody writes reviewer payloads by hand.
+
+- **In keryx shell or Desktop** the orchestrator calls the `review_dispatch` tool with the package, once per wave, and
+  again while the answer's `next` still lists dispatches. It is denied wherever `spawn_subagent` is denied, and
+  unattended runs do not have it.
+- **Outside a session**, run `keryx review next --package <dir> --run`. Each reviewer runs as its own read-only
+  `keryx shell --print`, with a temporary session that does not join the project's sessions or the agent bus. From a
+  plain terminal, name the model the reviewers' models are routed from:
+  `KERYX_SESSION_PROVIDER=<provider> KERYX_SESSION_MODEL=<model> keryx review next --package <dir> --run`.
+
+Both do the same steps. keryx builds each reviewer input from its driver and the slice manifest, validates it against
+`reviewer-input.schema.json` and writes it to `<package>/inputs/<reviewer>-w<n>.json`. It fills each driver's model from
+`review tier`. It runs the whole wave read-only, at most `maxParallel` reviewers at once (from the plan's launch
+options, else the Desktop or session review options, else 10), and saves each reply to the driver's `result`. An empty
+or rate-limited reviewer is retried once after a wait; if it is still empty or rate-limited it is listed as not run.
+One failing reviewer does not stop the others. The answer lists each reviewer as `ok`, `empty`, `rate_limited` or
+`failed`, then the reviewers not run and the next `review next` result. Nothing is spawned while the plan is
+unconfirmed.
+
+If the pull request was merged and reviewers are still to be dispatched, the answer carries a `notice`. It stops
+nothing: the orchestrator asks you whether to finish the waves or close the round with what was reviewed.
 
 What the skill does not do: it does not run as a subagent of another orchestrator
 by default, it does not fix code, and it does not shrink the reviewer set to fit a
 budget.
+
+## Rounds and passes
+
+A round is one answer to the author. Until it is published or skipped, a new PR head is a new pass of the same round
+(`keryx review catch-up`): the round number and finding ids stay. A new round opens only after publication or a skip and
+an author response, a new head or a new review request (`keryx review advance`). A move of the base alone is neither.
+See the [CLI reference](../cli-reference.md) for the flags and refusal codes.
 
 ## Stopping, continuing and restarting a review
 
@@ -275,6 +320,17 @@ restarted round. `0` means no limit.
 
 Closing, archiving or deleting a session attempt (`desk-run decide`) ends its round in `review.json` as well, so the
 next launch on the same head does not land in the round you dismissed.
+
+keryx writes `paused`; the model does not choose it. While a review package is open, a reply without tool calls is
+checked by the review gate before it counts as the turn's answer. If the review is not complete, the reply stays an
+interim message and keryx's reminder follows. A blocked plan item does not stop the plan while the package is open.
+One stop is let through: when a card Auto mode leaves to you is not confirmed, or nobody answers a review card in any
+mode, only you can move the review on. The round stays open and the turn ends with what is missing.
+
+Waits for you are bounded. A permission request in Desktop that nobody answers is withdrawn and the call denied after 30
+minutes (`KERYX_ACP_PERMISSION_TIMEOUT_MS`), the cards Auto mode leaves to you included. The agent is told that nobody
+answered, not that you refused. A reviewer's deadline pauses while it waits on you, for at most 60 minutes
+in total (`KERYX_SUBAGENT_MAX_PAUSED_MS`); past that it stops with a timeout that names the cap.
 
 Two things the controls rely on:
 
@@ -871,6 +927,11 @@ recorded and **nothing is removed** — so the drop rate is a measured number be
 it costs a real finding. Every package's `scope.md` carries the stage counts:
 dropped by the pre-filter, refuted by the verifier, retained.
 
+A verdict, from the verifier or the premise judge below, names its finding by
+full id: the wave's result name and the reviewer's own id, such as
+`review-logic-w1:F-001`. A bare `F-001` is refused, because every wave numbers its
+findings from one. The refusal lists the full ids it could mean.
+
 ## Ask whether the finding is a defect at all
 
 A finding can reproduce and still be wrong: the code may carry an explicit
@@ -913,6 +974,11 @@ keryx review decide-premise --package .metaproject/reviews/round7 \
 ```
 
 The record carries `confirmedVia: "host-question"`, the question and your answer verbatim, and a `keryx decisions` entry is written. keryx does not verify the answer, so it is a weaker record than a card press: it proves the agent reports that you answered, not that it reported truthfully (see [limitations](../limitations.md#a-host-question-is-a-weaker-proof-than-a-card)). The same holds for `confirm-plan` (the question carries the plan's dispatch count and minutes, or the verb refuses it as stale), `waive-mutation` and `override-reviewers`. A host question is refused in an unattended run and under `KERYX_TOOL_CALL=1`, and for a decline or, on `decide-premise`, words that name the other choice. `review complete` and its waivers still need you at a card or a terminal.
+
+A publish from Desktop is recorded in the pull request's `review.json` as one `publications` entry for the round and head.
+Publishing again adds none. If the record cannot be written, the post stays and the result carries
+`reviewStateWarning`. A post that returned no URL (for example a pull request outside github.com) also counts as
+published on the Desktop board.
 
 ## Ingest a report someone already wrote
 

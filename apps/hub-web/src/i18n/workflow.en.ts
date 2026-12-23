@@ -180,6 +180,7 @@ export default {
   statusImplemented: "For review",
   statusCompleting: "Completing",
   statusDone: "Done",
+  statusClosed: "Closed",
   reload: "Reload",
   cancel: "Cancel",
   saved: "Saved",

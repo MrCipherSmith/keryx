@@ -1,0 +1,33 @@
+STATUS: DONE
+
+```json REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "No security finding in slice-02. The TUI change adds a constant notice and counters behind the existing lease guard; the inventory change is digests only.",
+  "findings": [],
+  "slices": [
+    "slice-02"
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  }
+}
+```
+
+## Security Review, wave 2 (slice-02)
+
+Findings: 0 blocker, 0 major, 0 minor, 0 info. Read from the code; no test was run.
+
+### Verified clean
+- **Lease guard:** `saveSession` in `src/tui/tui-shell.ts` still returns before `persistHistory` when `canPersist()` is false; it only adds `noteSaveRefused()`.
+- **Lease-loss handler:** the added `callDiagnostics.record` holds one boolean. Cancelling the operation, closing the hub share and detaching the slate ref still follow it.
+- **Notice:** `LOST_LEASE_INPUT_NOTICE` is a constant with no session or holder data. `needsLostLeaseNotice` in `src/tui/tui-session-lease.ts` only decides whether to print; it does not change how hub, Telegram or agent lines are routed or trusted.
+- **Inventory:** `output/hub-remote-sessions/native-command-coverage.json` changes are `sha256` and `receiptDigest` values; no credential or personal data.
+
+Injection, auth, crypto, path and web checks: no such code changed in the slice.
+
+Routing audit: graph_used: no (not needed beyond text search); wiki_used: no (not relevant); ctx_used: yes; raw_rg_used: no.

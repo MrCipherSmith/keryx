@@ -169,3 +169,21 @@ test("context and revision shortcuts retain exact entity identity and metadata-o
     spy.mock.calls.some(([path]) => String(path).endsWith("/revisions")),
   ).toBe(false);
 });
+test("active Flows count neither done nor closed ones", async () => {
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) =>
+    String(input).endsWith("/flows")
+      ? Response.json({
+          flows: [
+            flow,
+            { ...flow, id: "done", title: "Shipped", status: "done" },
+            { ...flow, id: "closed", title: "Dropped", status: "closed" },
+          ],
+        })
+      : original(input, init),
+  );
+  show();
+  expect(
+    await screen.findByRole("button", { name: /^1\s*Active flows$/ }),
+  ).toBeVisible();
+});

@@ -1,0 +1,67 @@
+STATUS: DONE
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "No exploitable issue in wave 2. Two info observations: provider-supplied call ids are stored without a limit in the new turn rows, and the unchanged /diag output prints such ids unescaped.",
+  "slices": [
+    "slice-02"
+  ],
+  "findings": [
+    {
+      "id": "F-101",
+      "severity": "info",
+      "file": "src/lib/call-diagnostics.ts",
+      "line": null,
+      "quote": "persist(\"turn.stall\", {",
+      "problem": "Tool-call ids are copied as the provider sent them, with no length or character limit, into the new `turn.stall` row, the new `turns[].callId` field of the 30 s snapshot, the ring and each turn's `recent` list. The code comments call these fields ids only, but the value is an arbitrary provider string. `call.begin` and the snapshot's `calls[]` already did this for the shell; this change adds the turn fields and brings the same rows to `keryx acp`.",
+      "impact": "No attacker gain is shown: the files are owner-only and JSON-encoded. An id close to the 1 MB cap would make its rows fail with ROW_TOO_LARGE, so snapshots are missing while that call is open. No real provider is shown to send such an id.",
+      "suggested_fix": "No change required. If hardened, cap the id (for example 128 characters) once where it enters `begin` and `turnPhase`, applying the same cap to `callIds` so the own-call match in `tick()` still works.",
+      "evidence": "src/harness/provider/compat/openai-compat-provider.ts assigns `acc.id = toolCallId` straight from the stream; src/commands/agent.ts passes `call.id` to `turnPhase`; src/lib/diagnostics-journal.ts refuses a row over the cap with ROW_TOO_LARGE. A captured provider response with an oversized or content-bearing id would settle whether this is reachable.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "call-diagnostics:provider-call-id-unbounded",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-102",
+      "severity": "info",
+      "file": "src/tui/diag-command.ts",
+      "line": null,
+      "quote": "lines.push(`  ${c.id} ${c.name} stage=${c.stage} running ${age(c.ageMs)} (in stage ${age(c.stageAgeMs)})`);",
+      "problem": "Pre-existing, and this file is unchanged by the PR: `/diag` prints the provider-supplied call id and tool name without `terminalSafe`, which other shell lines use for untrusted text.",
+      "impact": "Control characters in an id could reach the terminal if `/diag` runs while that call is in flight. That path was not demonstrated.",
+      "suggested_fix": "Out of scope here; recommended as a separate issue: pass `c.id` and `c.name` through `terminalSafe(...).text`.",
+      "evidence": "src/tui/diag-command.ts is identical at f36105b and 841f07f4b. `terminalSafe` is in src/lib/terminal-safe.ts. Running `/diag` during a call whose id holds an ESC byte would settle it.",
+      "confidence": "medium",
+      "reviewer": "review-security-code",
+      "dedupe_key": "diag-command:unescaped-call-id",
+      "location_class": "pre-existing"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 2
+  }
+}
+```
+
+## Security review, wave 2
+
+- F-101 (info): provider call ids are stored without a limit in the new turn rows and dumps.
+- F-102 (info, pre-existing): `/diag` prints call ids and tool names unescaped.
+
+Verified clean, by reading the code at the head:
+- Journal permissions: `appendPrivateRecord` opens with `O_NOFOLLOW` and mode 0600, and refuses links, non-regular files and group/other access. The directory is set to 0700 by `ensureKeryxSubdir`. New rows use this same writer.
+- Dumps: `appendOwnerOnlyLine` creates with 0600 and chmods to 0600; the size check against the cap still precedes each write. The new `turn-stall` dumps use the same sink and stop after 3 reports per phase.
+- Dump content added here: turn ids, session id, phase names, `r<round>` and call ids. No inputs, outputs or paths.
+- `src/session/lease.ts`: `session.lease_lost` journals the session id only, not the new holder's name, host or pid. `lost` is set before the journal call, so `canPersist()` is already false. `needsLostLeaseNotice` decides a message only and gates no write.
+- `src/tui/tui-shell.ts` and `src/tui/tui-session-lease.ts`: the notice is a constant; the ring label holds a boolean; `saveSession` still returns before writing after a loss.
+- `output/hub-remote-sessions/native-command-coverage.json`: with digits and hashes normalised, every changed line is a `receiptDigest` or sha pair (270 and 81). No credential-shaped content seen in that listing.
+
+Evidence: hunks read with `git diff f36105b..841f07f4b`, and the full `src/lib/call-diagnostics.ts` and `src/lib/diagnostics-journal.ts`.
+
+Not checked: nothing was executed (`exec_budget_s: 0`). The coverage JSON was checked by pattern, not line by line. The 4 failures in the saved impacted-suite runs (process-stop and cancellation tests) were not investigated here.

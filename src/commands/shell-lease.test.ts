@@ -8,9 +8,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import type { ProviderPort } from "../harness/provider/types";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import { acquireLeaseSync, type LeaseHandle } from "../lib/fs";
 import { createSession, listSessions, persistHistory, type SessionHandle } from "../session";
 import {
+  LOST_LEASE_INPUT_NOTICE,
   openLeasedSession,
   SESSION_LEASE_STALE_MS,
   SessionLeasedError,
@@ -492,12 +494,14 @@ describe("a shell that lost its lease stops saving (review F1)", () => {
     };
   }
 
-  test("runShell: after a take-over no turn is persisted, and the operator is told once", async () => {
+  test("runShell: after a take-over the lost session is not written, later turns go to a copy, and the operator is told once", async () => {
     const leaseBox: { current: SessionLeaseHandle | undefined } = { current: undefined };
     const system: string[] = [];
     let dir: string | undefined;
     let afterFirstTurn: Record<string, string> | undefined;
     let rival: SessionLeaseOwner | undefined;
+    const refused = (): number => callDiagnostics.snapshot("test").metrics.events["session.save_refused"] ?? 0;
+    const refusedBefore = refused();
 
     await runShell(
       {
@@ -513,6 +517,7 @@ describe("a shell that lost its lease stops saving (review F1)", () => {
           rival = holdElsewhere(lease.sessionId);
           yield "second turn";
           yield "third turn";
+          yield '<hc from="peer">an agent, not the operator</hc>';
           yield "/compact";
         })(),
         write: () => {},
@@ -526,7 +531,16 @@ describe("a shell that lost its lease stops saving (review F1)", () => {
     const notices = system.filter((line) => line.includes("was taken over by"));
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain(`(pid ${process.pid})`);
-    expect(notices[0]).toContain("--fork to keep your turns");
+    expect(notices[0]).toContain("--fork to go on from what was saved");
+    // The turns after the loss are kept in one new session, so no message is answered as not saved.
+    expect(system.filter((line) => line === LOST_LEASE_INPUT_NOTICE)).toHaveLength(0);
+    expect(system.filter((line) => line.includes("kept in a new session"))).toHaveLength(1);
+    const copies = listSessions(cwd).filter((entry) => entry.parentSessionId !== undefined);
+    expect(copies).toHaveLength(1);
+    const copyDir = path.join(path.dirname(dir as string), copies[0]!.id);
+    expect(sessionFiles(copyDir)["archive.jsonl"]).toContain("third turn");
+    expect(existsSync(path.join(copyDir, "active.lease"))).toBe(false);
+    expect(refused() - refusedBefore).toBe(1);
     expect(system.join("")).toContain("Not compacted");
     // Losing ownership prevents the final checkpoint: report a failed shutdown.
     expect(process.exitCode).toBe(1);

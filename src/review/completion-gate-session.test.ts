@@ -2,7 +2,7 @@
 // newest open package is whichever the other session touched last, so it is never a candidate for a session that knows
 // its own id (live session 194222ee: 23 nudges about another session's package).
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,6 +17,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  setSystemTime();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -123,7 +124,40 @@ test("a review whose current round another session advanced is not this session'
   const pr = { repo: "acme/app", number: 9464, url: "https://github.com/acme/app/pull/9464" };
   await openReviewRound(root, { pr, viewer: "alice", baseSha: sha("a"), headSha: sha("c"), sessionId: "session-z" });
   expect(await sessionBinding([root], ["session-a"])).toBeUndefined();
-  expect((await sessionBinding([root], ["session-z"]))?.round).toBe(2);
+  // The new head is a pass of the same round (flow 566, R1); the number does not move, the binding does.
+  expect((await sessionBinding([root], ["session-z"]))?.round).toBe(1);
+});
+
+test("passes opened in one millisecond bind only the sessions that joined the current one", async () => {
+  // Record times have millisecond resolution, so a time cannot tell these passes apart.
+  setSystemTime(new Date("2026-12-01T12:00:00.000Z"));
+  const pr = { repo: "acme/app", number: 9464, url: "https://github.com/acme/app/pull/9464" };
+  const open = (head: string, sessionId: string) => openReviewRound(root, { pr, viewer: "alice", baseSha: sha("a"), headSha: sha(head), sessionId });
+  await open("b", "session-a");
+  await open("c", "session-y");
+  await open("c", "session-z");
+  expect(await sessionBinding([root], ["session-a"])).toBeUndefined();
+  // Joined the current pass, although session-z has taken it over since.
+  expect((await sessionBinding([root], ["session-y"]))?.round).toBe(1);
+  expect((await sessionBinding([root], ["session-z"]))?.round).toBe(1);
+});
+
+test("a record written before sessions named their pass still binds by time", async () => {
+  const pr = { repo: "acme/app", number: 9464, url: "https://github.com/acme/app/pull/9464" };
+  const open = (head: string, sessionId: string, at: string) => {
+    setSystemTime(new Date(at));
+    return openReviewRound(root, { pr, viewer: "alice", baseSha: sha("a"), headSha: sha(head), sessionId });
+  };
+  await open("b", "session-a", "2026-12-01T12:00:00.000Z");
+  await open("c", "session-y", "2026-12-01T12:01:00.000Z");
+  const { review } = await open("c", "session-z", "2026-12-01T12:02:00.000Z");
+  const file = reviewStatePath(root, review.id);
+  const record = JSON.parse(await readFile(file, "utf8"));
+  for (const session of record.rounds[0].sessions) delete session.pass;
+  await writeFile(file, JSON.stringify(record));
+  expect(await sessionBinding([root], ["session-a"])).toBeUndefined();
+  expect((await sessionBinding([root], ["session-y"]))?.round).toBe(1);
+  expect((await sessionBinding([root], ["session-z"]))?.round).toBe(1);
 });
 
 test("a review whose current round is abandoned binds no session; the fresh round binds its own", async () => {

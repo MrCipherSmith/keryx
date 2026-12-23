@@ -1,0 +1,36 @@
+STATUS: DONE
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "No security finding in wave 1. The new journal rows carry generated or stored ids and fixed enums, the new terminal notice is a constant, and keryx acp writes to a uuid-named file in the owner-only diagnostics directory.",
+  "slices": [
+    "slice-01"
+  ],
+  "findings": [],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  }
+}
+```
+
+## Security review, wave 1
+
+No findings.
+
+Verified clean, by reading the code at the head:
+- `src/commands/agent.ts`: turn ids come from `randomBytes(6)`; batch ids are `r<round>`; `traceSessionOf` gives the review session id or the last segment of the slate dir, not a full path. The turn trace passes no prompt, tool input, tool output or provider error text. `provider-error` is an enum value only. Provider-supplied tool-call ids do pass through: see F-101 in wave 2.
+- `session.detached.output_skipped` (`agent.ts`): its `batch=... call=...` detail goes to the memory ring and dumps; the journal row gets `sessionId` and `turnId` only (`event()` in `src/lib/call-diagnostics.ts`).
+- `src/acp/server.ts`: `session.save_refused` names a session the registry already holds. The refusal still runs before `persistHistory`, so the lease guard is unchanged.
+- `src/commands/acp.ts`: file name is `acp-<randomUUID>`, with no client input in the path. Nothing from the change writes to stdout. A journal failure writes one stderr line with an error code, not a path or a raw error.
+- `src/commands/shell.ts`: `LOST_LEASE_INPUT_NOTICE` is a constant with no interpolation. The `canPersist` guards still return before any write in both `save()` functions.
+- The operator-wait wrapper in `agent.ts` returns the approver's answer unchanged; the hook card still goes through `isApprovalFor(response, fingerprint)`. No approval is widened.
+- SQL, XSS, command injection, SSTI, CSRF, open redirect, web auth and IDOR: no such surface in the changed hunks.
+
+Evidence: hunks read with `git diff f36105b..841f07f4b`, plus `src/lib/diagnostics-journal.ts` and `src/lib/config-dir.ts`. The saved changed-tests run shows 494 pass, 2 skip, 0 fail.
+
+Not checked: nothing was executed (`exec_budget_s: 0`), so file modes were read from code, not observed on disk. Growth of old `acp-*` journals is settled in the PR body and is not raised.

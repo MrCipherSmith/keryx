@@ -38,6 +38,11 @@ export interface InteractiveToolResult {
   };
   /** `shell_exec` only: how the command ended, as facts rather than the words in `output` (ADR-0003). */
   shellRun?: ShellRunFacts;
+  /**
+   * Set by the driver, never by a tool: the call's operator card was put to a person and not confirmed. `unanswered` is
+   * how long it waited when nobody answered; absent, the person said no. The review gate reads it (completion-gate.ts).
+   */
+  unconfirmedCard?: { tool: string; package?: string; unanswered?: string };
 }
 
 /**
@@ -109,6 +114,8 @@ export interface InteractiveToolContext {
    * Absent in `keryx shell`; every other tool ignores it.
    */
   toolCallId?: string;
+  /** `review_dispatch` only: the host's own `spawn_subagent`, wrapped for this turn, that starts its reviewers. */
+  reviewerSpawnTool?: InteractiveTool;
   /**
    * Where the turn this call runs in began (`keryx acp`, `work-origin.ts`): a tool that starts work outliving the call
    * (a managed child, a message to one, a nested shell, a text for a project's session) hands it on, so that work asks as its turn does.
@@ -178,6 +185,8 @@ export interface InteractiveTool {
         readonly title?: string;
         /** A second yes (`ApprovalMeta.cardChoice`): a surface that cannot show it offers the plain yes only. */
         readonly choice?: CardChoice;
+        /** Why Auto mode may not answer this card although the tool has `autoModeGrant`: the operator is asked instead. */
+        readonly autoModeRefusal?: string;
       }
     | {
         readonly error: string;

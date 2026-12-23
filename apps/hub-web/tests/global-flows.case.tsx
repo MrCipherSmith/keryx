@@ -54,3 +54,14 @@ it('filters the authorized project results by project and exact status', async (
  expect(screen.queryByRole('button', { name: 'Beacon context' })).toBeNull();
  expect(screen.getByText('No Flows match this view.')).toBeVisible();
 });
+it('offers Closed as a state of its own and keeps closed Flows out of Done', async () => {
+ fixture.get.mockImplementation(async (path: string) => path === '/projects' ? { projects: [{ id: 'atlas', name: 'Atlas' }] } : { flows: [flow, { ...flow, id: 'dropped', title: 'Dropped idea', status: 'closed' }] });
+ await mount();
+ await screen.findByRole('button', { name: 'Dropped idea' });
+ fireEvent.change(screen.getByLabelText('State'), { target: { value: 'closed' } });
+ expect(screen.getByRole('button', { name: 'Dropped idea' })).toBeVisible();
+ expect(screen.queryByRole('button', { name: 'Atlas navigation' })).toBeNull();
+ fireEvent.change(screen.getByLabelText('State'), { target: { value: 'done' } });
+ expect(screen.getByRole('button', { name: 'Atlas navigation' })).toBeVisible();
+ expect(screen.queryByRole('button', { name: 'Dropped idea' })).toBeNull();
+});

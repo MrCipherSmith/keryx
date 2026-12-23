@@ -15,6 +15,7 @@
  * Everything here is best-effort: no function may throw into the turn it observes, and probe
  * output must be free of secrets and file contents (names, counts, ages and flags only).
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { statSync } from "node:fs";
 import path from "node:path";
 import { createDiagnosticsJournal, diagnosticMeasurements, type DiagnosticsJournal } from "./diagnostics-journal";
@@ -28,6 +29,8 @@ export interface DiagCall {
   readonly startedAt: number;
   /** Reports its stage changes, so a long stay in one stage means something. False for plain tool calls. */
   readonly watched: boolean;
+  /** The agent turn that made the call. Provider call ids repeat across turns, so only this says whose it is. */
+  readonly turnId: string | undefined;
   stage: string;
   stageSince: number;
   stageChanges: number;
@@ -54,13 +57,50 @@ export interface DiagMetrics {
 
 export type DiagProbe = () => unknown;
 
+/**
+ * One agent turn the process is running. A turn can stall with no tool call in flight (between a
+ * batch settling and the next model request), which the call registry cannot see; this can.
+ */
+export interface DiagTurn {
+  readonly id: string;
+  readonly startedAt: number;
+  /** The saved session the turn belongs to, when the host knows it: one journal can serve many. */
+  readonly sessionId: string | undefined;
+  phase: TurnPhase;
+  /** The phase the turn's own work ended in, kept once the closing `stop-hook` phase replaces it. */
+  endedIn: TurnPhase | undefined;
+  phaseSince: number;
+  phaseChanges: number;
+  /** The model-round batch the phase belongs to, when it belongs to one. */
+  batchId: string | undefined;
+  /** The tool call the phase belongs to, when it belongs to one. */
+  callId: string | undefined;
+  /** When the last of those calls to settle did: the wait is over since then, however long the call took. */
+  ownCallEndedAt: number | undefined;
+  /** Tool calls this phase waits on (its own, not the process's): a tool wait with none of them in flight is a stall. */
+  waitingOn: readonly string[];
+  /** `turn.stall` reports for the current phase; capped so a turn nobody ends cannot dump forever. */
+  stallReports: number;
+  /** This turn's last phase labels: the shared ring is soon filled by other turns. Dumps only. */
+  recent: string[];
+}
+
+/** Correlation ids carried by one turn phase. Ids only: never inputs, outputs or paths. */
+export interface TurnPhaseIds {
+  batchId?: string;
+  callId?: string;
+  /** The tool calls a batch-wide wait covers. Kept in memory only: never journaled. */
+  callIds?: readonly string[];
+}
+
 export interface DiagSnapshot {
   readonly ts: string;
   readonly reason: string;
   readonly pid: number;
   readonly sessionId: string | undefined;
   readonly uptimeMs: number;
-  readonly calls: ReadonlyArray<{ id: string; name: string; ageMs: number; stage: string; stageAgeMs: number; stageChanges: number }>;
+  readonly calls: ReadonlyArray<{ id: string; name: string; turnId?: string; ageMs: number; stage: string; stageAgeMs: number; stageChanges: number }>;
+  readonly turns: ReadonlyArray<TurnSnapshot>;
   readonly metrics: DiagMetrics;
   readonly probes: Record<string, unknown>;
   readonly loop: { lastLagMs: number; maxLagMs: number };
@@ -92,26 +132,110 @@ export interface WatcherOptions {
   onJournalError?: (code: string) => void;
 }
 
+export interface TurnSnapshot {
+  id: string;
+  sessionId?: string;
+  ageMs: number;
+  phase: string;
+  phaseAgeMs: number;
+  phaseChanges: number;
+  batchId?: string;
+  callId?: string;
+  /** Dumps only. */
+  recent?: readonly string[];
+}
+
+/** Ids an `event()` row may carry in the journal. Ids only: never inputs, outputs or paths. */
+export interface EventIds {
+  sessionId?: string;
+  turnId?: string;
+}
+
+interface TurnPhaseRule {
+  /**
+   * How long the phase may last before it is a stall:
+   * - `short`: bookkeeping between two waits, milliseconds in practice; judged by the stall limit;
+   * - `long`: bounded elsewhere (a model stream, the hold on background tasks); never judged here;
+   * - `tools`: waits only on tool calls, which the call registry covers while they are in flight; once
+   *   none of the turn's own calls is, waiting in it is a stall;
+   * - `operator`: a person has to answer; judged like a call's `approval` or `reviewer-question` stage, by a far longer limit.
+   */
+  readonly wait: "short" | "long" | "tools" | "operator";
+  /**
+   * Written to the journal. Per-call phases would multiply its size by every tool call (they overran the
+   * 1 MB cap within hours), so they stay in memory and in stall dumps; the journal keeps the coarse path.
+   */
+  readonly journaled?: true;
+}
+
+/** Every phase an agent turn reports, in one place for the turn loop that reports them and the watcher that judges them. */
+export const TURN_PHASES = {
+  start: { wait: "short" },
+  "model.request": { wait: "long" },
+  "model.done": { wait: "short" },
+  "batch.start": { wait: "short" },
+  "batch.spawn.wait": { wait: "tools", journaled: true },
+  "batch.spawn.settled": { wait: "short", journaled: true },
+  "batch.aborted": { wait: "short" },
+  "batch.end": { wait: "short", journaled: true },
+  "call.exec": { wait: "tools" },
+  "call.result": { wait: "short" },
+  "call.persist": { wait: "short" },
+  "call.accepted": { wait: "short" },
+  "operator.wait": { wait: "operator" },
+  "tasks.wait": { wait: "long" },
+  "stop-hook": { wait: "short" },
+} as const satisfies Record<string, TurnPhaseRule>;
+export type TurnPhase = keyof typeof TURN_PHASES;
+const phaseRule = (phase: TurnPhase): TurnPhaseRule => TURN_PHASES[phase];
+
+/** How a turn ended. `error` is a turn that threw; `provider-error` one that ended on a failed model call. */
+export type TurnOutcome = "completed" | "interrupted" | "provider-error" | "error";
+
+/** `turn.stall` reports per turn phase. A turn whose owner was abandoned never ends; past this it stays quiet. */
+export const MAX_TURN_STALL_REPORTS = 3;
+
 export const DEFAULT_WATCH_INTERVAL_MS = 30_000;
 /** Above the 8 min spawn backstop, below the 12 min call watchdog. */
 export const DEFAULT_STALL_MS = 10 * 60_000;
 export const DEFAULT_REPEAT_MS = 15 * 60_000;
 export const DEFAULT_MAX_FILE_BYTES = 1_000_000;
-const SNAPSHOT_RECENT = 120;
+/** Labels kept in memory, and how many of them a dump carries. A turn reports about a dozen per tool round. */
+const RING_SIZE = 800;
+const SNAPSHOT_RECENT = 320;
+/** Sessions whose lost lease every snapshot repeats, so the fact outlives the journal's rotation. */
+const LOST_SESSIONS = 20;
+const TURN_RECENT = 20;
 /** An operator may legitimately take a while to answer a dialog; wait this many stall windows. */
 const HUMAN_STAGE_FACTOR = 3;
-const HUMAN_STAGES: ReadonlySet<string> = new Set(["approval"]);
+const HUMAN_STAGES: ReadonlySet<string> = new Set(["approval", "reviewer-question"]);
 
 export interface CallDiagnostics {
   /**
    * Register a call. Returns the key to pass to `stage`/`end`: the id itself, or `id~n` when
    * another in-flight call already holds it (provider call ids are not unique across turns).
+   * The call belongs to the turn it is made in (`inTurn`), or to `opts.turnId`.
    */
-  begin(id: string, name: string, opts?: { watched?: boolean }): string;
+  begin(id: string, name: string, opts?: { watched?: boolean; turnId?: string }): string;
   stage(id: string, stage: string): void;
   end(id: string, outcome: DiagOutcome): void;
-  /** A countable moment (also lands in the ring buffer). */
-  event(kind: string, detail?: string): void;
+  /**
+   * Register an agent turn. Returns the key to pass to `turnPhase`/`turnEnd` (the id, or `id~n`
+   * when a turn with that id is already open). A turn started inside another one (a subagent's)
+   * belongs to that turn's session unless told otherwise.
+   */
+  turnBegin(id: string, opts?: { sessionId?: string }): string;
+  /** Run `fn` as part of the turn: every call begun inside it, however deep, is the turn's own. */
+  inTurn<T>(id: string, fn: () => T): T;
+  /**
+   * The turn moved to `phase`; journaled with the batch/call ids it belongs to. `resumed` marks the return
+   * to a phase an operator wait interrupted: its clock starts over, but the journal has the phase already.
+   */
+  turnPhase(id: string, phase: TurnPhase, ids?: TurnPhaseIds, opts?: { resumed?: boolean }): void;
+  turnEnd(id: string, outcome: TurnOutcome): void;
+  openTurns(): readonly DiagTurn[];
+  /** A countable moment. `detail` lands in the ring buffer only; `ids` also reach the journal. */
+  event(kind: string, detail?: string, ids?: EventIds): void;
   /** One phase label for the ring buffer (what `tracePhase` feeds). */
   record(label: string): void;
   /** Register a named read-only view of another subsystem. Returns an unregister function. */
@@ -131,6 +255,11 @@ export interface CallDiagnostics {
   inFlight(): readonly DiagCall[];
 }
 
+/** A registry key without its `~n` collision suffix: the provider's own call id. */
+function baseCallId(key: string): string {
+  return key.replace(/~\d+$/, "");
+}
+
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -141,10 +270,13 @@ function emptyMetrics(): DiagMetrics {
 
 export function createCallDiagnostics(options: CallDiagnosticsOptions = {}): CallDiagnostics {
   const now = options.now ?? ((): number => Date.now());
-  const ringSize = options.ringSize ?? 300;
+  const ringSize = options.ringSize ?? RING_SIZE;
   let sink = options.sink;
   const bornAt = now();
   const calls = new Map<string, DiagCall>();
+  const turns = new Map<string, DiagTurn>();
+  const currentTurn = new AsyncLocalStorage<string>();
+  const lostSessions = new Set<string>();
   const probes = new Map<string, DiagProbe>();
   let ring: string[] = [];
   const metrics = emptyMetrics();
@@ -172,9 +304,24 @@ export function createCallDiagnostics(options: CallDiagnosticsOptions = {}): Cal
       catch { journalFailure = "JOURNAL_WARNING_FAILED"; }
     }
   };
+  const turnSnapshots = (at: number): TurnSnapshot[] =>
+    [...turns.values()].map((t) => ({
+      id: t.id,
+      ...(t.sessionId !== undefined ? { sessionId: t.sessionId } : {}),
+      ageMs: at - t.startedAt,
+      phase: t.phase,
+      phaseAgeMs: at - t.phaseSince,
+      phaseChanges: t.phaseChanges,
+      ...(t.batchId !== undefined ? { batchId: t.batchId } : {}),
+      ...(t.callId !== undefined ? { callId: t.callId } : {}),
+    }));
+  // Every snapshot repeats what a reader needs after the journal rotated its first rows away.
   const persistSnapshot = (): void => persist("snapshot", {
-    calls: [...calls.values()].map((c) => ({ id: c.id, name: c.name, stage: c.stage,
+    pid: process.pid,
+    ...(lostSessions.size > 0 ? { lostSessions: [...lostSessions] } : {}),
+    calls: [...calls.values()].map((c) => ({ id: c.id, name: c.name, ...(c.turnId !== undefined ? { turnId: c.turnId } : {}), stage: c.stage,
       ageMs: now() - c.startedAt, stageAgeMs: now() - c.stageSince, stageChanges: c.stageChanges })),
+    turns: turnSnapshots(now()),
     callsStarted: metrics.callsStarted, callsSettled: metrics.callsSettled, lastLagMs,
   });
 
@@ -226,11 +373,13 @@ export function createCallDiagnostics(options: CallDiagnosticsOptions = {}): Cal
       calls: [...calls.values()].map((c) => ({
         id: c.id,
         name: c.name,
+        ...(c.turnId !== undefined ? { turnId: c.turnId } : {}),
         ageMs: at - c.startedAt,
         stage: c.stage,
         stageAgeMs: at - c.stageSince,
         stageChanges: c.stageChanges,
       })),
+      turns: turnSnapshots(at).map((t) => ({ ...t, recent: [...(turns.get(t.id)?.recent ?? [])] })),
       metrics: structuredClone(metrics),
       probes: probed,
       loop: { lastLagMs: lastLagMs, maxLagMs: metrics.maxLoopLagMs },
@@ -271,18 +420,46 @@ export function createCallDiagnostics(options: CallDiagnosticsOptions = {}): Cal
     const suspects = [...calls.values()].filter(
       (c) => c.watched && at - c.stageSince >= (HUMAN_STAGES.has(c.stage) ? stallMs * HUMAN_STAGE_FACTOR : stallMs),
     );
-    if (suspects.length === 0) {
+    // A turn can park with nothing in flight: the incident this exists for had every tool call
+    // settled while the parent turn never wrote a result or asked the model again. Each turn is
+    // judged by its own calls: another turn's (a subagent's, a side worker's) never hide its stall.
+    // Ownership is the turn's, not the call id's: providers without call ids get the same made-up one in every turn.
+    const ownCallInFlight = (t: DiagTurn): boolean =>
+      [...calls.values()].some((c) => c.turnId === t.id && t.waitingOn.includes(baseCallId(c.id)));
+    const isStuck = (t: DiagTurn): boolean => {
+      const wait = phaseRule(t.phase).wait;
+      if (wait === "long" || (wait === "tools" && ownCallInFlight(t))) return false;
+      const since = Math.max(t.phaseSince, t.ownCallEndedAt ?? t.phaseSince);
+      return at - since >= (wait === "operator" ? stallMs * HUMAN_STAGE_FACTOR : stallMs);
+    };
+    const stuckTurns = [...turns.values()].filter((t) => t.stallReports < MAX_TURN_STALL_REPORTS && isStuck(t));
+    if (suspects.length === 0 && stuckTurns.length === 0) {
       lastDumpIds = new Set();
       return;
     }
-    const ids = new Set(suspects.map((c) => c.id));
+    const ids = new Set([...suspects.map((c) => c.id), ...stuckTurns.map((t) => `turn:${t.id}`)]);
     const fresh = [...ids].some((id) => !lastDumpIds.has(id));
     const due = lastDumpAt === undefined || at - lastDumpAt >= repeatMs;
     if (!fresh && !due) return;
     lastDumpAt = at;
     lastDumpIds = ids;
-    record(`diag stall suspected: ${suspects.map((c) => `${c.name}#${c.id}@${c.stage}`).join(", ")}`);
-    dump("stall");
+    const labels = [
+      ...suspects.map((c) => `${c.name}#${c.id}@${c.stage}`),
+      ...stuckTurns.map((t) => `turn#${t.id}@${t.phase}`),
+    ];
+    record(`diag stall suspected: ${labels.join(", ")}`);
+    for (const t of stuckTurns) {
+      t.stallReports += 1;
+      persist("turn.stall", {
+        turnId: t.id,
+        ...(t.sessionId !== undefined ? { sessionId: t.sessionId } : {}),
+        phase: t.phase,
+        phaseAgeMs: at - t.phaseSince,
+        ...(t.batchId !== undefined ? { batchId: t.batchId } : {}),
+        ...(t.callId !== undefined ? { callId: t.callId } : {}),
+      });
+    }
+    dump(suspects.length === 0 ? "turn-stall" : "stall");
   };
 
   return {
@@ -290,9 +467,10 @@ export function createCallDiagnostics(options: CallDiagnosticsOptions = {}): Cal
       const at = now();
       let key = id;
       for (let n = 2; calls.has(key); n += 1) key = `${id}~${n}`;
-      calls.set(key, { id: key, name, startedAt: at, watched: opts?.watched !== false, stage: "start", stageSince: at, stageChanges: 0 });
+      const turnId = opts?.turnId ?? currentTurn.getStore();
+      calls.set(key, { id: key, name, startedAt: at, watched: opts?.watched !== false, turnId, stage: "start", stageSince: at, stageChanges: 0 });
       metrics.callsStarted += 1;
-      persist("call.begin", { id: key, name });
+      persist("call.begin", { id: key, name, ...(turnId !== undefined ? { turnId } : {}) });
       return key;
     },
     stage(id, next) {
@@ -310,14 +488,81 @@ export function createCallDiagnostics(options: CallDiagnosticsOptions = {}): Cal
       if (call === undefined) return;
       leaveStage(call, now());
       calls.delete(id);
+      const turn = call.turnId === undefined ? undefined : turns.get(call.turnId);
+      if (turn?.waitingOn.includes(baseCallId(id)) === true) turn.ownCallEndedAt = now();
       metrics.callsSettled += 1;
       metrics.callsByOutcome[outcome] = (metrics.callsByOutcome[outcome] ?? 0) + 1;
       persist("call.end", { id, outcome, ageMs: now() - call.startedAt });
     },
-    event(kind, detail) {
+    turnBegin(id, opts) {
+      const at = now();
+      const parent = currentTurn.getStore();
+      const session = opts?.sessionId ?? (parent === undefined ? undefined : turns.get(parent)?.sessionId);
+      let key = id;
+      for (let n = 2; turns.has(key); n += 1) key = `${id}~${n}`;
+      turns.set(key, {
+        id: key,
+        startedAt: at,
+        sessionId: session,
+        phase: "start",
+        endedIn: undefined,
+        phaseSince: at,
+        phaseChanges: 0,
+        batchId: undefined,
+        callId: undefined,
+        ownCallEndedAt: undefined,
+        waitingOn: [],
+        stallReports: 0,
+        recent: [],
+      });
+      persist("turn.begin", { turnId: key, ...(session !== undefined ? { sessionId: session } : {}) });
+      return key;
+    },
+    inTurn: (id, fn) => currentTurn.run(id, fn),
+    turnPhase(id, phase, ids, opts) {
+      const turn = turns.get(id);
+      if (turn === undefined) return;
+      if (phase === "stop-hook") turn.endedIn = turn.phase;
+      turn.phase = phase;
+      turn.phaseSince = now();
+      turn.phaseChanges += 1;
+      turn.batchId = ids?.batchId;
+      turn.callId = ids?.callId;
+      turn.waitingOn = [...(ids?.callIds ?? []), ...(ids?.callId !== undefined ? [ids.callId] : [])];
+      turn.ownCallEndedAt = undefined;
+      turn.stallReports = 0;
+      const label = `${phase}${ids?.batchId !== undefined ? ` batch=${ids.batchId}` : ""}${ids?.callId !== undefined ? ` call=${ids.callId}` : ""}`;
+      record(`turn ${id} ${label}`);
+      turn.recent.push(`${new Date(turn.phaseSince).toISOString()} ${label}`);
+      if (turn.recent.length > TURN_RECENT) turn.recent.shift();
+      if (phaseRule(phase).journaled !== true || opts?.resumed === true) return;
+      persist("turn.phase", {
+        turnId: id,
+        ...(turn.sessionId !== undefined ? { sessionId: turn.sessionId } : {}),
+        phase,
+        ...(ids?.batchId !== undefined ? { batchId: ids.batchId } : {}),
+        ...(ids?.callId !== undefined ? { callId: ids.callId } : {}),
+      });
+    },
+    turnEnd(id, outcome) {
+      const turn = turns.get(id);
+      if (turn === undefined) return;
+      turns.delete(id);
+      persist("turn.end", { turnId: id, ...(turn.sessionId !== undefined ? { sessionId: turn.sessionId } : {}), outcome, ageMs: now() - turn.startedAt, lastPhase: turn.endedIn ?? turn.phase });
+    },
+    openTurns: () => [...turns.values()],
+    event(kind, detail, ids) {
       metrics.events[kind] = (metrics.events[kind] ?? 0) + 1;
       record(detail === undefined ? `event ${kind}` : `event ${kind} ${detail}`);
-      persist(kind);
+      if (kind === "session.lease_lost" && ids?.sessionId !== undefined) {
+        lostSessions.delete(ids.sessionId);
+        lostSessions.add(ids.sessionId);
+        if (lostSessions.size > LOST_SESSIONS) lostSessions.delete([...lostSessions][0] as string);
+      }
+      persist(kind, {
+        ...(ids?.sessionId !== undefined ? { sessionId: ids.sessionId } : {}),
+        ...(ids?.turnId !== undefined ? { turnId: ids.turnId } : {}),
+      });
     },
     record,
     probe(name, fn) {

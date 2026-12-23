@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../components/Icon";
 import { Menu, type MenuItem } from "../components/Menu";
 import type { SessionInfo, SessionSubject } from "../acp/types";
+import { takesWork } from "../flows/model";
 import { flowStage, prReviewAction, prSubject, reviewSlotState, type PrFlowOffer, type PrWorkIndex, type SubjectSessionTarget } from "./prWork";
 import { reviewProgressText } from "./ReviewProgress";
 import { reviewNote } from "./model";
@@ -35,18 +36,28 @@ export function PrWorkRow({ card, work, onReview }: { card: ReviewCard; work: Pr
   const subject = prSubject(card, work.repo, work.repositoryId);
   const sessions = work.index.sessions(subject);
   const flow = work.index.flows(card, sessions)[0];
-  const offer = flow ? undefined : work.flowOffer?.(sessions);
+  // A closed Flow holds the slot only until a new package is offered.
+  const offer = flow && takesWork(flow) ? undefined : work.flowOffer?.(sessions);
   const state = reviewSlotState(card.localReview);
   const action = prReviewAction(card);
   // A review waiting on the viewer (an answer, a publication decision) gets the warn tone; the text says which.
   // Open PRs only, as `needsViewerAttention` counts them for the tab indicator.
   const waitsOnViewer = card.state === "open" && !!(card.localReview?.awaitingAnswer || card.localReview?.publicationPending || action === "resume");
   const canReview = !work.viewOnly && (!!state || card.state === "open");
-  const reviewText = action === "resume" ? "Resume review" : state ? `Review · ${state}` : "Run review";
+  // A review behind a new head names its round (flow 566, «Экраны»): «Review · round N · behind» before publication, a
+  // pass of the same round; «Review · round N · published · author response» once the round was published and the
+  // author pushed. The board does not count the commits behind, so no count is shown. A base-only move is not behind (R2).
+  const outdated = card.localReview?.outdated;
+  const outdatedRound = outdated?.round;
+  const behind = state === "outdated" && !!outdated && outdated.headSha !== card.headSha;
+  const answered = behind && !!(outdated as { published?: unknown }).published;
+  const roundPart = outdatedRound ? ` · round ${outdatedRound}` : "";
+  const reviewText = action === "resume" ? "Resume review"
+    : behind ? `Review${roundPart} · ${answered ? "published · author response" : "behind"}`
+    : state ? `Review · ${state}` : "Run review";
   const progress = reviewProgressText(card.localReview);
-  // An outdated review names the round it follows (decision d): pressing the slot starts a new review round.
-  const outdatedRound = card.localReview?.outdated?.round;
-  const outdatedTitle = `${outdatedRound ? `Round ${outdatedRound} · ` : ""}${reviewNote(card) ?? reviewText} — New review round`;
+  // Pressing the slot of a review behind the head catches its round up, or opens the next round after an author response.
+  const outdatedTitle = `${outdatedRound ? `Round ${outdatedRound} · ` : ""}${reviewNote(card) ?? reviewText} — ${answered ? "New round" : behind ? "Catch up round" : "New review round"}`;
   const reviewTitle = [work.viewOnly ? "Use the SSH host connection to run reviews." : state === "outdated" ? outdatedTitle : canReview ? reviewText : "Only an open pull request can be reviewed", progress]
     .filter(Boolean).join(" — ");
   const flowText = flow ? `Flow #${flow.id} · ${flowStage(flow)}` : "Create Flow";

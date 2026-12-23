@@ -30,6 +30,7 @@
 import { randomUUID } from "node:crypto";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
+import { flowCloseSpec, flowReopenSpec } from "./operator-confirm-flow-close";
 import { flowExceptionSpec } from "./operator-confirm-flow-exceptions";
 import { otherConfirmSpecs } from "./operator-confirm-other";
 import { reviewConfirmSpecs } from "./operator-confirm-review";
@@ -100,6 +101,11 @@ export interface OperatorConfirmSpec<P = unknown> {
    * decision whose effect stays in local review state; never on a GitHub write.
    */
   readonly autoModeGrant?: boolean;
+  /**
+   * Of a card with `autoModeGrant`: why Auto mode may not answer this one, from what `buildCard` prepared. The driver then
+   * asks the operator, as every other mode does. Undefined: Auto mode may answer it.
+   */
+  autoModeLimit?(prepared: P | undefined): string | undefined;
   buildCard(input: Record<string, unknown>, ctx: OperatorConfirmContext): Promise<OperatorCardResult<P>>;
   /**
    * The effect, after the operator's yes. Receives what `buildCard` prepared for exactly this card,
@@ -209,7 +215,8 @@ export function operatorConfirmTool<P>(spec: OperatorConfirmSpec<P>, binding: Op
       const shown = renderOperatorCard(card);
       const token = randomUUID();
       pending.set(token, { input: key(input), card, shown, prepared: built.prepared, issuedAt: now().getTime() });
-      return { card: shown, title: card.title, token };
+      const limit = spec.autoModeLimit?.(built.prepared);
+      return { card: shown, title: card.title, token, ...(limit === undefined ? {} : { autoModeRefusal: limit }) };
     },
     confirmationDeclined: (token) => {
       pending.delete(token);
@@ -226,6 +233,8 @@ export function operatorConfirmTool<P>(spec: OperatorConfirmSpec<P>, binding: Op
       const remote = ctx?.confirmationVia === "remote";
       const auto = ctx?.confirmationVia === "auto";
       if (auto && spec.autoModeGrant !== true) return refuse("Auto mode does not answer this card");
+      const limit = auto ? spec.autoModeLimit?.(entry.prepared) : undefined;
+      if (limit !== undefined) return refuse(`Auto mode does not answer this card: ${limit}`);
       let pressedBy: number | undefined;
       let pressedAt: string | undefined;
       if (remote) {
@@ -267,7 +276,7 @@ export function operatorConfirmTool<P>(spec: OperatorConfirmSpec<P>, binding: Op
  * constant, so a spec module that imports this file is never read half-built through a cycle.
  */
 export function operatorConfirmSpecs(): readonly OperatorConfirmSpec[] {
-  return [...reviewConfirmSpecs(), ...otherConfirmSpecs(), flowExceptionSpec()];
+  return [...reviewConfirmSpecs(), ...otherConfirmSpecs(), flowExceptionSpec(), flowCloseSpec(), flowReopenSpec()];
 }
 
 /** The names in the registry — what `../trigger/unattended.ts` refuses to an unattended run. */

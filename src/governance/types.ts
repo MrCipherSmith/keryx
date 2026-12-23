@@ -228,6 +228,10 @@ export type FlowGovernance = {
   effect?: FlowEffect | undefined;
   /** Flow 364 (AC1): what the flow delivers and where its tasks stand. Optional for the same reason as `effect`. */
   summary?: FlowWorkSummary | undefined;
+  /** Flow 565: why an operator closed this flow without completing it. Present only when `status` is `closed`. */
+  closure?: { kind: string; reason: string; closedAt: string } | undefined;
+  /** Flow 565: the package was created in `local` package-storage mode, so its folder-committed gate is skipped, not passed. */
+  localStorage?: boolean | undefined;
 };
 
 /**

@@ -395,6 +395,22 @@ export function operatorSkippedReviewers(decisions: unknown, reviewedHead: strin
   return names;
 }
 
+/**
+ * The round a package's prior findings were raised in: the previous package's own round number, which is this round's
+ * for a later pass of it (flow 566, R1) and the one before for a new round; the one before (at least 1) when that package
+ * is gone or names no usable number.
+ */
+export function priorFindingsRound(packageDir: string, projectRoot: string, round: number): number {
+  let previous: string | undefined;
+  try {
+    previous = readRoundRecord(packageDir)?.previous?.packagePath;
+  } catch {
+    previous = undefined; // a malformed round.json is `review start`'s to refuse; here it only names no earlier package
+  }
+  const number = previous === undefined ? undefined : readRoundNumber(path.resolve(projectRoot, previous));
+  return number !== undefined && number <= round ? number : Math.max(1, round - 1);
+}
+
 /** The package's prior_findings.json, or [] when it has none or it is unreadable. */
 export function readPriorFindings(packageDir: string): PriorFinding[] {
   try {

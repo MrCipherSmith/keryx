@@ -1,10 +1,11 @@
 # Interactive shell recovery
 
 The agent mode of `keryx shell` and `keryx shell --no-tui` automatically waits
-and retries a temporary model-provider failure within the original turn. No
-new “continue” message is needed after the service or network recovers.
-Chat-only, print, unattended, ACP, subagent and TUI side-worker calls keep their
-existing behavior; recovery is an explicit host opt-in.
+and retries a temporary model-provider failure within the original turn. A
+Keryx Desktop session does the same, with a limit (see below). No new “continue”
+message is needed after the service or network recovers. Chat-only, print,
+unattended, subagent and side-worker calls do not retry this way; recovery is an
+explicit host opt-in.
 
 ## Waiting and stopping
 
@@ -23,9 +24,17 @@ The exponential ceiling starts at 1 second, doubles per failure and caps at
 60 seconds. Jitter selects 50–100% of that ceiling, so long outages probe every
 30–60 seconds. A provider `Retry-After` hint (seconds or HTTP date) is a minimum,
 bounded to 5 minutes; malformed or negative hints do not create a busy loop.
-There is no short attempt-count cutoff: a recoverable outage keeps probing until
-success, cancellation, a permanent failure or a hard resource limit. These are
-runtime defaults, not new environment settings.
+In the shell there is no short attempt-count cutoff: a recoverable outage keeps
+probing until success, cancellation, a permanent failure or a hard resource
+limit. These are runtime defaults, not new environment settings.
+
+A Desktop session may run with nobody watching, so it stops after 12 retries of
+one model round, usually five to seven minutes (longer when the provider sends
+`Retry-After`). The turn then prints `[recovering] Gave up after 12 retries.` and
+ends with the provider's error. Stopping the turn ends the wait at once.
+
+In both, OpenAI's exact "servers are currently overloaded" 403 is retried at most
+three times per model round.
 
 ## History, tools and usage
 
@@ -62,6 +71,11 @@ overload or rate limiting. Existing supported credential refresh remains owned b
 the provider adapter and bounded before streamed output; the supervisor does not
 refresh credentials or switch accounts/providers.
 
-Recovery exists only while the shell process and logical turn remain alive. It
+When OpenAI answers with a page instead of a JSON error, the message names its
+type and whether it came through Cloudflare, for example
+`OpenAI API returned HTTP 403 (text/html body, Cloudflare)`. The page itself is
+never shown.
+
+Recovery exists only while the keryx process and logical turn remain alive. It
 does not resume after process exit, promise remote stream continuation, or provide
 exactly-once guarantees for external tool effects of unknown outcome.

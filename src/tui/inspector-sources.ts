@@ -15,6 +15,7 @@ import {
   readAcCheckCache,
   readAcKindRecords,
   effectiveOutcomeAuthor,
+  isTerminalFlowStatus,
   readOrigin,
   type FlowOrigin,
   statusLabel,
@@ -80,7 +81,7 @@ export type FlowInspectorItem = {
    */
   interrupted?: string | undefined;
   /**
-   * Set when the flow is done, its directory is tracked, and the closing state
+   * Set when the flow is done or closed, its directory is tracked, and the closing state
    * written after the merge is still uncommitted: the same note, in the same
    * words, as `keryx flow status`. Informational; absent otherwise.
    */
@@ -294,7 +295,7 @@ export async function loadInspectorFlows(cwd: string): Promise<FlowInspectorItem
   try {
     const dirs = await listFlowDirs(cwd);
     const items: FlowInspectorItem[] = [];
-    const doneFlows: { id: string; dir: string; item: FlowInspectorItem }[] = [];
+    const finishedFlows: { id: string; dir: string; item: FlowInspectorItem }[] = [];
     for (const dir of dirs) {
       try {
         const flow = await readFlow(cwd, dir);
@@ -320,19 +321,19 @@ export async function loadInspectorFlows(cwd: string): Promise<FlowInspectorItem
           // Cache unreadable — same as "not run"; never blocks the flow list.
         }
         items.push(item);
-        if (flow.status === "done") doneFlows.push({ id: flow.id, dir, item });
+        if (isTerminalFlowStatus(flow.status)) finishedFlows.push({ id: flow.id, dir, item });
       } catch {
         // skip unreadable packages; `keryx flow check` owns that report
       }
     }
-    // The closing state `flow complete` writes after the merge, still uncommitted
-    // — the same note `keryx flow status` prints. One git pass for every done
+    // The closing state `flow complete` or `flow close` writes, still uncommitted
+    // — the same note `keryx flow status` prints. One git pass for every finished
     // flow; informational, and silent on any failure.
-    if (doneFlows.length > 0) {
-      const notes = await uncommittedFlowStateNotes(cwd, doneFlows);
-      for (const done of doneFlows) {
-        const text = notes.get(done.dir);
-        if (text !== undefined) done.item.uncommitted = text;
+    if (finishedFlows.length > 0) {
+      const notes = await uncommittedFlowStateNotes(cwd, finishedFlows);
+      for (const finished of finishedFlows) {
+        const text = notes.get(finished.dir);
+        if (text !== undefined) finished.item.uncommitted = text;
       }
     }
     // Flow 384, AC7: one `flow check` pass for the whole list.

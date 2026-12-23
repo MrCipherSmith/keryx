@@ -1,0 +1,34 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-highload",
+  "summary": "No concurrency findings in the TUI changes or the regenerated inventory.",
+  "findings": [],
+  "slices": [
+    "slice-02"
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  }
+}
+```
+
+## High-Load Review
+Scope: same branch, base and head, slice-02. Load profile: not provided. No tests were run.
+
+No concurrency findings in the TUI changes or the regenerated inventory.
+
+Stats: blocker 0 | major 0 | minor 0 | info 0
+
+### Verified clean
+- src/tui/tui-session-lease.ts: `noteSaveRefused` only delegates to `watchLeaseLoss`, whose flag resets when a new lease is tracked, so repeated refused saves write one row per lost lease.
+- src/tui/tui-shell.ts: the notice check calls `sessionLease.canPersist()` once per submitted line, not in a loop; the loss listener's new call only writes to the in-memory ring.
+- output/hub-remote-sessions/native-command-coverage.json: compared by script with digits masked: 351 values removed and 351 added, in hash and digest fields. The digests themselves were not recomputed.
+
+The findings on the shared journal, ring and watcher are in wave 1.

@@ -763,6 +763,12 @@ export class OpenAiProvider implements ProviderPort {
       let providerMessage = `OpenAI API returned HTTP ${response.status}`;
       if (fields.message !== undefined && fields.message.length > 0) {
         providerMessage = fields.message;
+      } else {
+        // The opaque body itself stays out (C-04); its media type and an edge marker do not, so a bare "HTTP 403" in a
+        // session log can still be told apart: a gateway's HTML page from an account refusal (2026-12-22, four 403s).
+        const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+        const edge = response.headers.has("cf-ray") ? ", Cloudflare" : "";
+        providerMessage += ` (${bodyText.trim() === "" ? "empty body" : `${mediaType || "untyped"} body`}${edge})`;
       }
       error.message = redact(providerMessage);
       yield stamp({ kind: "provider_error", error });

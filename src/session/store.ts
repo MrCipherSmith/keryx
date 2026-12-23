@@ -1316,6 +1316,25 @@ function forkedRestoredFrom(restoredFrom: SessionRestoredFrom, archive: readonly
   return { ...restoredFrom, notePending: true };
 }
 
+/** A new, still empty session branched off `source`, for the caller to write `archive` (and its context) into. */
+export function createBranchSession(
+  source: SessionSummary,
+  archive: readonly NormalizedMessage[],
+  opts: { cwd: string; title: string; dataDir?: string },
+): SessionHandle {
+  return createSession({
+    cwd: opts.cwd,
+    parentSessionId: source.id,
+    title: opts.title,
+    ...(opts.dataDir !== undefined ? { dataDir: opts.dataDir } : {}),
+    ...(source.provider !== undefined ? { provider: source.provider } : {}),
+    ...(source.model !== undefined ? { model: source.model } : {}),
+    // The copied lines are still restored ones, so the branch is a restored session too: it keeps the
+    // origin record, and with it a note that was not handed over yet.
+    ...(source.restoredFrom !== undefined ? { restoredFrom: forkedRestoredFrom(source.restoredFrom, archive) } : {}),
+  });
+}
+
 /**
  * Fork `sourceIdOrPrefix` into a NEW session that starts from the same history.
  *
@@ -1381,16 +1400,10 @@ export function forkSession(opts: {
     ? opts.title.trim()
     : `${source.title} (fork)`;
 
-  const created = createSession({
+  const created = createBranchSession(source, archive, {
     cwd: opts.targetCwd ?? opts.cwd,
-    parentSessionId: source.id,
     title,
     ...(opts.dataDir !== undefined ? { dataDir: opts.dataDir } : {}),
-    ...(source.provider !== undefined ? { provider: source.provider } : {}),
-    ...(source.model !== undefined ? { model: source.model } : {}),
-    // The copied lines are still restored ones, so the fork is a restored session too: it keeps the
-    // origin record, and with it a note that was not handed over yet.
-    ...(source.restoredFrom !== undefined ? { restoredFrom: forkedRestoredFrom(source.restoredFrom, archive) } : {}),
   });
 
   const handle = persistHistory(created, context, {

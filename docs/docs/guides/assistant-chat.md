@@ -85,7 +85,7 @@ Anything else is refused before it runs: other commands (`update`, `governance r
 
 Changes go through cards. `project_flow_start`, `project_flow_block`, `project_gdgraph_build` and the schedule cards show you the exact command and the project, and run only after your yes, in every permission mode. The `project_gdgraph_build` card also tells you that the build may run the project's own graph runner (`.metaproject/core/gdgraph/cli.ts`), which is the project's code. `schedule_run` starts an agent turn that spends model money, so Auto mode never answers its card either.
 
-The other tools the shell roster binds to a folder take a `project` in this chat and act on that project: every operator card (`review_*`, `flow_confirm`, `flow_complete_exceptions`, `external_apply`, `learn_*`, `schedule_*`), `schedule_create` and `schedule_list`. A call that names no project, or one keryx and Keryx Desktop do not know, is refused before you are asked. If the project resolves to a different folder between the approval you were shown and the run, the run is refused. `search_code` is not offered in this chat: it writes search logs into the folder it searches; use `keryx_query` instead.
+The other tools the shell roster binds to a folder take a `project` in this chat and act on that project: every operator card (`review_*`, `flow_confirm`, `flow_complete_exceptions`, `flow_close`, `flow_reopen`, `external_apply`, `learn_*`, `schedule_*`), `schedule_create` and `schedule_list`. A call that names no project, or one keryx and Keryx Desktop do not know, is refused before you are asked. If the project resolves to a different folder between the approval you were shown and the run, the run is refused. `search_code` is not offered in this chat: it writes search logs into the folder it searches; use `keryx_query` instead.
 
 ### Output budget of a turn
 
@@ -544,6 +544,7 @@ Limits worth knowing: an unattended turn waits 5 minutes for you (`KERYX_ASSISTA
 | "The model call failed: …" in Telegram | The provider refused or could not be reached (a key, a balance, the network). The same error is in keryx's stderr (Desktop's `keryx-acp-assistant.log`). |
 | "Not delivered, send it again." | The chat stayed busy with turns keryx started itself for 6 minutes. Send the message again. |
 | A message shows "Not sent" | The provider refused it (balance, key) or the chat stayed busy. Choose **Edit** on the message and **Send as new message**; the text is kept. |
+| A message shows "No reply" | The model call failed, or the turn was stopped before it answered. Choose **Retry** to send the message again. After a failed call the assistant does not act on the old message unless you repeat it, build on it or ask it to continue. |
 | The chat shows the error and **Restart** after a start | keryx could not load the saved chat for a reason other than "unknown session". The chat id is kept: choose **Restart** to load it again. |
 | `stop` says the assistant is not running, but files remain | The pid in `assistant.pid` belongs to another program now (after a crash or a reboot). keryx checks that the process is `keryx assistant run` before it signals it, treats the files as stale, and `start` works. |
 | A save says "Saved elsewhere" | Read the shown values, edit if needed, and press Save again. |

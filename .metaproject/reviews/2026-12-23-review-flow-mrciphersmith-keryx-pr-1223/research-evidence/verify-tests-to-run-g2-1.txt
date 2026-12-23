@@ -1,0 +1,528 @@
+# keryx review verify-run
+finding: tests-to-run-g2
+command: bun test src/tui/tui-shell.test.ts src/commands/shell-agent-repl.test.ts src/tui/connect-accounts.test.ts src/session/store.test.ts src/tui/sidebar-cards.test.ts src/commands/trigger-agent-task.test.ts src/harness/tool/builtin/spawn-subagent-child-slate.test.ts src/acp/mcp-servers.process.test.ts src/acp/hub-sessions.test.ts src/acp/child-channel-wiring.test.ts src/commands/shell-pause.process.test.ts src/commands/operator-confirm-tools.test.ts src/tui/chat-shell.test.ts src/commands/agent.recovery.test.ts src/decisions/quality.test.ts src/tui/hub-session-switch.test.ts src/session/native-runtime.production.test.ts src/session/sync/emit-points.test.ts src/commands/shell-task-tools.test.ts src/commands/shell-bus.process.test.ts src/acp/restore-origin-note.server.test.ts src/commands/agent-fewer-prompts.test.ts src/acp/session-mcp.test.ts src/acp/session-sync-status.test.ts src/acp/server-remember-model.test.ts src/lib/hub-machine/bridge.control.network.test.ts src/session/host.rewind.test.ts src/commands/agent.context-guard.test.ts src/acp/broker-request-registry.test.ts src/commands/agent-bus-notification.test.ts src/commands/shell-subcommand-route.test.ts src/commands/agents-external.test.ts src/review/agents/native-adapter.test.ts src/session/native-runtime.cancel.test.ts src/commands/shell-initial-prompt.test.ts src/review/agents/keryx-general-worker.test.ts src/tui/model-session-picker-modal.test.ts src/agents/compile.spawn-subagent.test.ts src/commands/agent-model-effort.test.ts src/acp/server-archive.test.ts src/commands/agent-output-limit.test.ts src/review/memory-outside-stage.test.ts src/lib/hub-machine/production.test.ts src/commands/agent.slate-trail.test.ts src/commands/agent-plan-staleness.test.ts src/commands/review-agents-serve.test.ts src/acp/server-turn-mark.test.ts src/harness/tool/builtin/reviewer-deadline.test.ts src/session/native-runtime.analysis.test.ts src/commands/agent.overflow-retry.test.ts src/commands/shell-cli-validation.test.ts src/tui/session-switch.test.ts src/acp/session.test.ts src/acp/server-service-turn.test.ts src/harness/tool/builtin/spawn-subagent-backstop.test.ts src/session/commands/reasoning.test.ts src/commands/shell-preservation-signal.test.ts src/session/native-runtime.approval.test.ts src/acp/server-side.test.ts src/commands/agents-external-summary.test.ts src/session/lease-choice.test.ts src/commands/shell-grant-refresh.test.ts src/commands/agent-approval-context-p0.test.ts src/commands/interactive-agent-questions.test.ts src/commands/agent-context-window.test.ts src/lib/phase-trace.test.ts 
+cwd: /home/user/keryx
+time: 2026-12-23T08:10:34.042Z
+exit: 1
+
+--- stdout ---
+bun test v1.4.5 (a7733435c)
+Usage: keryx shell [options] [prompt]
+
+  prompt                        Submit this as the first turn of the session (quote it; use -- before one starting with -;
+                                a bare -r takes the next word as the session, so put the prompt first or after --)
+
+  --help, -h                    Show this help without starting a session
+  --provider <name>             Use this provider (otherwise choose interactively)
+  --model <name>                Use this model
+  --base-url <url>              Override the provider endpoint
+  --agent | --chat              Choose agent (default) or chat mode
+  --tui | --no-tui              Prefer TUI (default) or readline; last flag wins
+  --continue, -c                Continue the most recent session no other shell has open
+  --resume, -r [id-or-title]     Resume a session, or open the session picker
+  --fork                        With -r <id>: continue in a fork of that session
+  --take-over                   With -r <id>: take the session from a stale holder
+  --name <name>                 Join the agent bus under this name (lowercase, digits, -; not all/cli/system)
+  --permission-mode <mode>      Agent permissions: ask, trust or auto
+  --deny-tools <a,b>            Withhold these tools from the session entirely
+  --ask | --trust | --auto       Permission shortcuts; last flag wins
+  --review-system <mode>        inherit (default: approvals follow the permission mode) or review-auto
+                                (the review's own approval questions are answered automatically;
+                                destructive, credential, publish and hook-tightened calls still ask)
+  --print, -p <prompt>          Run one agent turn on this prompt and exit
+  --events-file <path>          Append an NDJSON transcript (turns, tools, usage)
+  --events-max-field <n>        Per-field character cap in that transcript (default 4000)
+  --debug                       Log the session (input, keys, dialogs, tools) and start a watcher
+                                that re-arms terminal input if it stops; see debug/latest.txt
+  --guard                       Turn on the turn guard for this session (TUI only; default off — /guard on|off persists it)
+
+Session continuation and resume are mutually exclusive. Permission flags
+are ignored in chat mode. Without a TTY, resume without an ID uses the latest
+session no other shell has open. A session open in another shell is refused;
+--fork and --take-over (stale holders only) need an explicit -r <id> and
+cannot be combined with each other or with --continue.
+
+A shell that stops reacting to keys can be recovered from another terminal
+with: kill -USR2 <keryx pid>
+
+Example: keryx shell --provider ollama --model llama3.1:latest
+Usage: keryx shell [options] [prompt]
+
+  prompt                        Submit this as the first turn of the session (quote it; use -- before one starting with -;
+                                a bare -r takes the next word as the session, so put the prompt first or after --)
+
+  --help, -h                    Show this help without starting a session
+  --provider <name>             Use this provider (otherwise choose interactively)
+  --model <name>                Use this model
+  --base-url <url>              Override the provider endpoint
+  --agent | --chat              Choose agent (default) or chat mode
+  --tui | --no-tui              Prefer TUI (default) or readline; last flag wins
+  --continue, -c                Continue the most recent session no other shell has open
+  --resume, -r [id-or-title]     Resume a session, or open the session picker
+  --fork                        With -r <id>: continue in a fork of that session
+  --take-over                   With -r <id>: take the session from a stale holder
+  --name <name>                 Join the agent bus under this name (lowercase, digits, -; not all/cli/system)
+  --permission-mode <mode>      Agent permissions: ask, trust or auto
+  --deny-tools <a,b>            Withhold these tools from the session entirely
+  --ask | --trust | --auto       Permission shortcuts; last flag wins
+  --review-system <mode>        inherit (default: approvals follow the permission mode) or review-auto
+                                (the review's own approval questions are answered automatically;
+                                destructive, credential, publish and hook-tightened calls still ask)
+  --print, -p <prompt>          Run one agent turn on this prompt and exit
+  --events-file <path>          Append an NDJSON transcript (turns, tools, usage)
+  --events-max-field <n>        Per-field character cap in that transcript (default 4000)
+  --debug                       Log the session (input, keys, dialogs, tools) and start a watcher
+                                that re-arms terminal input if it stops; see debug/latest.txt
+  --guard                       Turn on the turn guard for this session (TUI only; default off — /guard on|off persists it)
+
+Session continuation and resume are mutually exclusive. Permission flags
+are ignored in chat mode. Without a TTY, resume without an ID uses the latest
+session no other shell has open. A session open in another shell is refused;
+--fork and --take-over (stale holders only) need an explicit -r <id> and
+cannot be combined with each other or with --continue.
+
+A shell that stops reacting to keys can be recovered from another terminal
+with: kill -USR2 <keryx pid>
+
+Example: keryx shell --provider ollama --model llama3.1:latest
+keryx agents external — inspect the external agent registry, or drive one ACP or line-stream agent
+
+Usage
+  keryx agents external enable [--json]
+  keryx agents external disable [--json]
+  keryx agents external list [--json] [--no-probe]
+  keryx agents external probe <id> [--json]
+  keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json | --summary]
+  keryx agents external review <run-id>
+  keryx agents external apply <run-id> [--allow-flagged]
+  keryx agents external discard <run-id>
+
+Options
+  enable           Turn the external agent runtime on in one step: externalAgents.enabled in your user config, and the gdskills.external-agents entry in this project's manifest if there is one. Changes nothing else; a manifest that is not valid JSON is refused. In the shell: /external-agents on.
+  disable          Reverse exactly what enable wrote. Both print what they changed, or that nothing changed. In the shell: /external-agents off.
+  <id>             Wherever an agent id is taken, the short names claude, codex and agy (also antigravity) work for claude-cli, codex-cli and antigravity-cli.
+  review           Show one stored write run: flagged paths first, the file list, then the redacted patch. Nothing is changed.
+  apply            Land a stored write run as the new local branch external/<run-id>. Needs a terminal: you type the first 12 characters of the patch hash. Your current branch and working tree are never touched.
+  --allow-flagged  apply: also land a diff that touches flagged paths (.git, CI, hooks, agent config). It does not skip the hash prompt.
+  discard          Drop a stored write run and delete its patch.
+  --json           Emit the registry + availability document (list/probe) or the run outcome (run) as JSON.
+  --summary        run: print a short plain-text result (status, the agent's answer, changed files, the path of the full JSON saved under the keryx data dir) instead of the long report. Use it when an agent or script reads the output.
+  --no-probe       Skip detection entirely; every entry reports `not-probed`.
+  --task           run: what the agent should do. It runs in a disposable worktree; your tree is never touched.
+  --unattended     run: refuse every permission that would need a human (also implied without a TTY).
+  --write          run: writes land in the disposable worktree and leave as a never-applied patch. An ACP agent advertises fs.writeTextFile; for a line-stream agent only claude-cli and codex-cli are supported. claude gets Edit and Write inside the worktree and no shell; codex runs under its OS sandbox (writes confined to the worktree, network closed as far as measured) and keeps a shell that can read any file you can read. codex needs version 0.159.2 or newer but older than 0.160.0. antigravity-cli is refused: its edit tool writes outside the worktree.
+  --timeout        run: wall-clock ceiling in ms (default: externalAgents.defaultTimeoutMs).
+keryx agents external — inspect the external agent registry, or drive one ACP or line-stream agent
+
+Usage
+  keryx agents external enable [--json]
+  keryx agents external disable [--json]
+  keryx agents external list [--json] [--no-probe]
+  keryx agents external probe <id> [--json]
+  keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json | --summary]
+  keryx agents external review <run-id>
+  keryx agents external apply <run-id> [--allow-flagged]
+  keryx agents external discard <run-id>
+
+Options
+  enable           Turn the external agent runtime on in one step: externalAgents.enabled in your user config, and the gdskills.external-agents entry in this project's manifest if there is one. Changes nothing else; a manifest that is not valid JSON is refused. In the shell: /external-agents on.
+  disable          Reverse exactly what enable wrote. Both print what they changed, or that nothing changed. In the shell: /external-agents off.
+  <id>             Wherever an agent id is taken, the short names claude, codex and agy (also antigravity) work for claude-cli, codex-cli and antigravity-cli.
+  review           Show one stored write run: flagged paths first, the file list, then the redacted patch. Nothing is changed.
+  apply            Land a stored write run as the new local branch external/<run-id>. Needs a terminal: you type the first 12 characters of the patch hash. Your current branch and working tree are never touched.
+  --allow-flagged  apply: also land a diff that touches flagged paths (.git, CI, hooks, agent config). It does not skip the hash prompt.
+  discard          Drop a stored write run and delete its patch.
+  --json           Emit the registry + availability document (list/probe) or the run outcome (run) as JSON.
+  --summary        run: print a short plain-text result (status, the agent's answer, changed files, the path of the full JSON saved under the keryx data dir) instead of the long report. Use it when an agent or script reads the output.
+  --no-probe       Skip detection entirely; every entry reports `not-probed`.
+  --task           run: what the agent should do. It runs in a disposable worktree; your tree is never touched.
+  --unattended     run: refuse every permission that would need a human (also implied without a TTY).
+  --write          run: writes land in the disposable worktree and leave as a never-applied patch. An ACP agent advertises fs.writeTextFile; for a line-stream agent only claude-cli and codex-cli are supported. claude gets Edit and Write inside the worktree and no shell; codex runs under its OS sandbox (writes confined to the worktree, network closed as far as measured) and keeps a shell that can read any file you can read. codex needs version 0.159.2 or newer but older than 0.160.0. antigravity-cli is refused: its edit tool writes outside the worktree.
+  --timeout        run: wall-clock ceiling in ms (default: externalAgents.defaultTimeoutMs).
+keryx agents external — inspect the external agent registry, or drive one ACP or line-stream agent
+
+Usage
+  keryx agents external enable [--json]
+  keryx agents external disable [--json]
+  keryx agents external list [--json] [--no-probe]
+  keryx agents external probe <id> [--json]
+  keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json | --summary]
+  keryx agents external review <run-id>
+  keryx agents external apply <run-id> [--allow-flagged]
+  keryx agents external discard <run-id>
+
+Options
+  enable           Turn the external agent runtime on in one step: externalAgents.enabled in your user config, and the gdskills.external-agents entry in this project's manifest if there is one. Changes nothing else; a manifest that is not valid JSON is refused. In the shell: /external-agents on.
+  disable          Reverse exactly what enable wrote. Both print what they changed, or that nothing changed. In the shell: /external-agents off.
+  <id>             Wherever an agent id is taken, the short names claude, codex and agy (also antigravity) work for claude-cli, codex-cli and antigravity-cli.
+  review           Show one stored write run: flagged paths first, the file list, then the redacted patch. Nothing is changed.
+  apply            Land a stored write run as the new local branch external/<run-id>. Needs a terminal: you type the first 12 characters of the patch hash. Your current branch and working tree are never touched.
+  --allow-flagged  apply: also land a diff that touches flagged paths (.git, CI, hooks, agent config). It does not skip the hash prompt.
+  discard          Drop a stored write run and delete its patch.
+  --json           Emit the registry + availability document (list/probe) or the run outcome (run) as JSON.
+  --summary        run: print a short plain-text result (status, the agent's answer, changed files, the path of the full JSON saved under the keryx data dir) instead of the long report. Use it when an agent or script reads the output.
+  --no-probe       Skip detection entirely; every entry reports `not-probed`.
+  --task           run: what the agent should do. It runs in a disposable worktree; your tree is never touched.
+  --unattended     run: refuse every permission that would need a human (also implied without a TTY).
+  --write          run: writes land in the disposable worktree and leave as a never-applied patch. An ACP agent advertises fs.writeTextFile; for a line-stream agent only claude-cli and codex-cli are supported. claude gets Edit and Write inside the worktree and no shell; codex runs under its OS sandbox (writes confined to the worktree, network closed as far as measured) and keeps a shell that can read any file you can read. codex needs version 0.159.2 or newer but older than 0.160.0. antigravity-cli is refused: its edit tool writes outside the worktree.
+  --timeout        run: wall-clock ceiling in ms (default: externalAgents.defaultTimeoutMs).
+--- stderr ---
+
+src/session/native-runtime.cancel.test.ts:
+14 |   try {
+15 |     const started = await runtime.jobs.start("sleep 30 & wait");
+16 |     expect(started.ok).toBe(true);
+17 |     if (!started.ok) return;
+18 |     const stopped = await runtime.stop();
+19 |     expect(stopped.status).toBe("stopped");
+                                ^
+error: expect(received).toBe(expected)
+
+Expected: "stopped"
+Received: "unknown"
+
+      at <anonymous> (/home/user/keryx/src/session/native-runtime.cancel.test.ts:19:28)
+(fail) native runtime stop awaits its supervised process group and proves absence [2195.52ms]
+33 |     const stopped = await runtime.stop({ kind: "run", identity: "run-a" });
+34 |     expect(runtime.jobs.get(mine.jobId)?.status).not.toBe("running");
+35 |     expect(runtime.jobs.get(other.jobId)?.status).toBe("running");
+36 |     expect(runtime.jobs.get(unowned.jobId)?.status).toBe("running");
+37 |     expect(stopped.status).toBe("unknown");
+38 |     expect(stopped.remainingTaskIds).toEqual([unowned.jobId]);
+                                          ^
+error: expect(received).toEqual(expected)
+
+@@ -2,2 +2,3 @@
+    "task-3-5496",
++   "task-1-5452",
+  ]
+
+- Expected  - 0
++ Received  + 1
+
+      at <anonymous> (/home/user/keryx/src/session/native-runtime.cancel.test.ts:38:38)
+(fail) native run-scope stop leaves another run's and an unowned job running [3553.50ms]
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: PRESERVATION FAILED; session was not confirmed saved. Inspect session storage before resuming.
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+
+src/commands/shell-cli-validation.test.ts:
+usage: keryx shell --debug-watcher --pid <pid> --dir <debug run dir>
+
+src/commands/agents-external.test.ts:
+Unknown external agent "not-an-agent". Known: codex-cli, claude-cli, antigravity-cli, grok-build, gemini-acp
+Provide an agent id: keryx agents external probe <id> [--json]
+Unknown agents external command: frobnicate
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+
+src/lib/hub-machine/bridge.control.network.test.ts:
+28 | export const newFilePatch=(file:string,line:string)=>JSON.stringify({patch:`diff --git a/${file} b/${file}\nnew file mode 100644\n--- /dev/null\n+++ b/${file}\n@@ -0,0 +1 @@\n+${line}\n`});
+29 | export const allowAll:NonNullable<NativeRuntimeOptions['approve']>=async(_name,_input,meta)=>({approved:true,...(meta?{fingerprint:meta.fingerprint}:{})});
+30 | export const localCandidate:Control['RoutingAvailability']['candidates'][number]={candidateId:'scripted:m',providerId:'scripted',modelId:'m',reasoningEfforts:['none','low'],available:true,reason:'none',privacyClass:'local',costClass:'local'};
+31 | const ledgerPath=(configDir:string,hubId:string)=>path.join(machineStateDir(configDir,hubId),'control.sqlite');
+32 | // Real processes and sockets under a loaded parallel run can take seconds to settle. Every wait expects success, so the budget is time-based and generous; a passing wait returns on the first matching read.
+33 | export async function wait<T>(read:()=>Promise<T>,done:(value:T)=>boolean,attempts=150):Promise<T>{const deadline=Date.now()+Math.max(attempts*10,10_000);for(;;){const value=await read();if(done(value))return value;if(Date.now()>=deadline)throw new Error('bridge observation timeout');await Bun.sleep(10);}}
+                                                                                                                                                                                                                                                              ^
+error: bridge observation timeout
+      at wait (/home/user/keryx/src/lib/hub-machine/bridge.test-support.ts:33:250)
+      at async <anonymous> (/home/user/keryx/src/lib/hub-machine/bridge.control.network.test.ts:85:39)
+(fail) R6.1 owned task controls stop only the exact own task and refuse foreign resources without stopping anything [12057.19ms]
+93 |  const aPid=ra.jobs.get(aTask)!.pid,bPid=rb.jobs.get(bTask)!.pid;
+94 |  // The schema of the shipped interrupt names no run; a run identity it does not declare is refused before any delivery.
+95 |  expect((await a.invoke(la,'interrupt',{runId:ta.runId,turnId:ta.turnId})).status).toBe(400);
+96 |  const {reviewerToken}=await import('../../hub/remote-v2/fixture.test-support');const reviewer=await h.hub().login(reviewerToken);const current=await a.read();
+97 |  expect((await h.hub().call(`${a.path}/commands/invoke`,{method:'POST',cookie:reviewer,body:{expectedSessionVersion:current.version,expectedConfigVersion:current.config.configVersion,controller:a.binding(la),catalogueDigest:m.catalogue.catalogueDigest,commandName:'interrupt',arguments:{},busyPolicy:'reject'}})).status).toBe(403);expect(alive(aPid)).toBe(true);
+98 |  const stopped=await owned(a,la,'interrupt',{});expect(stopped).toMatchObject({http:200,status:'applied'});
+                                                                     ^
+error: expect(received).toMatchObject(expected)
+
+  {
++   "errorCode": null,
+    "http": 200,
+-   "status": "applied",
++   "result": {
++     "status": "unknown",
++   },
++   "status": "recovery-required",
+  }
+
+- Expected  - 1
++ Received  + 5
+
+      at <anonymous> (/home/user/keryx/src/lib/hub-machine/bridge.control.network.test.ts:98:65)
+(fail) R6.1 interrupt stops only the active turn of its own session and is refused without an active run or for an observer [3941.09ms]
+
+ 1035 pass
+ 3 skip
+ 4 fail
+ 8481 expect() calls
+Ran 1042 tests across 66 files. [171.16s]

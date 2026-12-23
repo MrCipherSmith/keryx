@@ -1,5 +1,5 @@
 {
-  "sha": "1d54412c0c8fe1aa7ed911cd62794a9bdc7b951538750b5b30fb5fe57a1d4651",
+  "sha": "ae64e0b8d2fdcd866c4b7e32ba4810017caf85cdd74ff9e6899d35fa182f95e1",
   "tools": [
     "apply_patch",
     "errand_finish",
@@ -7,8 +7,10 @@
     "errand_start",
     "errand_status",
     "external_apply",
+    "flow_close",
     "flow_complete_exceptions",
     "flow_confirm",
+    "flow_reopen",
     "get_cwd",
     "keryx_query",
     "learn_accept",
@@ -34,6 +36,7 @@
     "review_complete",
     "review_confirm_plan",
     "review_decide_premise",
+    "review_dispatch",
     "review_override_reviewers",
     "review_publish",
     "review_waive_coverage",

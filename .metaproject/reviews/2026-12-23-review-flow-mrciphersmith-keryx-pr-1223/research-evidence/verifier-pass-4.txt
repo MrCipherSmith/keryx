@@ -1,0 +1,425 @@
+STATUS: DONE
+
+```json keryx:verifications
+{
+  "status": "DONE",
+  "verifier": "review-verifier",
+  "summary": "3 findings, 3 executed: 3 confirmed",
+  "verifications": [
+    {
+      "finding": "review-degradation-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-4/collide.test.ts` (createCallDiagnostics, fake clock, the PR's own other-turn case with the other call's id varied) -> 2 pass, 4 fail. In call.exec and in batch.spawn.wait, a turn whose own call has ended gets 3 dumps in 60 min while another turn runs `child-call`, and 0 while the other turn runs a call with the same provider id (`call_idx:0` or `spawn_subagent#0`). `bun run f001.ts` from verifier-pass-2, re-run here: the real compat and Gemini adapters give those repeating ids when the server sends none, and concurrent real runAgentTurn calls register them unchanged. Limits: the compat id is `call_idx:<index>`, not `call_<index>` as the record writes it; a server-sent id is passed through and did not collide; the parked state was set through the diagnostics API; an abandoned child or a second ACP session as the source of the other call was not run separately."
+    },
+    {
+      "finding": "review-degradation-w1:F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` re-run for this pass (real runShell chat loop and runAgentRepl agent loop; lease taken over after turn 1, then two more operator messages) -> 0 pass, 2 fail on the \"Not saved\" assertion. In each loop: model calls=3, second and third turns not saved, take-over lines=1, \"Not saved\" lines=0. The guide (docs/docs/guides/shell-startup.md:76-78) says \"this Shell\" and the message \"is answered with a \\\"Not saved\\\" notice\", with no surface limit; CHANGELOG.md:25 makes the same claim right after naming both Shells. Outside tests the notice has one print site, src/tui/tui-shell.ts:10240 (read, not run)."
+    },
+    {
+      "finding": "review-pr-contract-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` re-run for this pass (real runShell chat loop and runAgentRepl agent loop; lease taken over after turn 1, then two more operator messages) -> 0 pass, 2 fail on the \"Not saved\" assertion. In each loop: model calls=3, second and third turns not saved, take-over lines=1, \"Not saved\" lines=0. The guide (shell-startup.md:76-78), CHANGELOG.md:25 and the PR body in pr-context.md state the notice without limiting it to the full-screen Shell. `git diff f36105b7 -- src/commands/shell.ts` holds only the two save() guards that now call noteSaveRefused(), which journals. The one print site is src/tui/tui-shell.ts:10240 (read, not run). The loops were driven directly, not through `keryx shell --no-tui`."
+    }
+  ],
+  "stats": {
+    "confirmed": 3,
+    "refuted": 0,
+    "unverifiable": 0,
+    "not_checked": 0
+  }
+}
+```
+
+# Verification Report
+
+## Method mix
+- execution: 3
+- site-check: 0 (sites and documents were read as supporting evidence)
+- reasoning (capped to unverifiable): 0
+- not checked: 0
+
+## Refuted
+None.
+
+## Confirmed
+- [review-degradation-w1:F-001] collide.test.ts and the re-run f001.ts: another turn's call with the same provider id suppresses the stall report.
+- [review-degradation-w1:F-002] lost-lease.test.ts: neither readline loop prints the notice the guide promises.
+- [review-pr-contract-w1:F-001] lost-lease.test.ts plus the shell.ts diff: same behaviour, contradicting the guide, CHANGELOG and PR body.
+
+## Unverifiable
+None.
+
+The last two rest on the same test run; earlier passes reached the same result for review-architecture-w2:F-004 and review-logic-w1:F-004. The first covers the same mechanism as review-highload-w1:F-001 (verifier-pass-2.txt).
+
+Routing audit: graph_used no (sites were named), wiki_used no (not relevant), ctx_used no (keryx is not on PATH), raw_rg_used yes (plain grep, for that reason).
+
+# Commands and output
+
+Run at 023b59009b. A failing test means the defect reproduced.
+
+### Id collision
+
+$ bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-4/collide.test.ts
+
+```text
+bun test v1.4.5 (a7733435c)
+
+../../../../../../tmp/claude-0/s/552446662250/scratchpad/verifier-4/collide.test.ts:
+call.exec own=call_idx:0 other=child-call in flight=child-call dumps in 60 min=3
+call.exec own=call_idx:0 other=call_idx:0 in flight=call_idx:0~2 dumps in 60 min=0
+10 |     const key = d.begin(own, "bash", { watched: false });
+11 |     const b = d.turnBegin("other"); d.turnPhase(b, "call.exec", { batchId: "r1", callId: other });
+12 |     d.begin(other, "bash", { watched: false }); d.end(key, "ok");
+13 |     for (; at <= 60 * 60_000; at += 30_000) d.tick();
+14 |     console.log(`${phase} own=${own} other=${other} in flight=${d.inFlight().map((c) => c.id)} dumps in 60 min=${lines.length}`);
+15 |     expect(lines.length).toBeGreaterThan(0);
+                              ^
+error: expect(received).toBeGreaterThan(expected)
+
+Expected: > 0
+Received: 0
+
+      at <anonymous> (/tmp/claude-0/s/552446662250/scratchpad/verifier-4/collide.test.ts:15:26)
+(fail) call.exec: parked turn is reported while another turn runs call_idx:0 [0.94ms]
+call.exec own=spawn_subagent#0 other=spawn_subagent#0 in flight=spawn_subagent#0~2 dumps in 60 min=0
+10 |     const key = d.begin(own, "bash", { watched: false });
+11 |     const b = d.turnBegin("other"); d.turnPhase(b, "call.exec", { batchId: "r1", callId: other });
+12 |     d.begin(other, "bash", { watched: false }); d.end(key, "ok");
+13 |     for (; at <= 60 * 60_000; at += 30_000) d.tick();
+14 |     console.log(`${phase} own=${own} other=${other} in flight=${d.inFlight().map((c) => c.id)} dumps in 60 min=${lines.length}`);
+15 |     expect(lines.length).toBeGreaterThan(0);
+                              ^
+error: expect(received).toBeGreaterThan(expected)
+
+Expected: > 0
+Received: 0
+
+      at <anonymous> (/tmp/claude-0/s/552446662250/scratchpad/verifier-4/collide.test.ts:15:26)
+(fail) call.exec: parked turn is reported while another turn runs spawn_subagent#0 [1.38ms]
+batch.spawn.wait own=call_idx:0 other=child-call in flight=child-call dumps in 60 min=3
+batch.spawn.wait own=call_idx:0 other=call_idx:0 in flight=call_idx:0~2 dumps in 60 min=0
+10 |     const key = d.begin(own, "bash", { watched: false });
+11 |     const b = d.turnBegin("other"); d.turnPhase(b, "call.exec", { batchId: "r1", callId: other });
+12 |     d.begin(other, "bash", { watched: false }); d.end(key, "ok");
+13 |     for (; at <= 60 * 60_000; at += 30_000) d.tick();
+14 |     console.log(`${phase} own=${own} other=${other} in flight=${d.inFlight().map((c) => c.id)} dumps in 60 min=${lines.length}`);
+15 |     expect(lines.length).toBeGreaterThan(0);
+                              ^
+error: expect(received).toBeGreaterThan(expected)
+
+Expected: > 0
+Received: 0
+
+      at <anonymous> (/tmp/claude-0/s/552446662250/scratchpad/verifier-4/collide.test.ts:15:26)
+(fail) batch.spawn.wait: parked turn is reported while another turn runs call_idx:0 [0.52ms]
+batch.spawn.wait own=spawn_subagent#0 other=spawn_subagent#0 in flight=spawn_subagent#0~2 dumps in 60 min=0
+10 |     const key = d.begin(own, "bash", { watched: false });
+11 |     const b = d.turnBegin("other"); d.turnPhase(b, "call.exec", { batchId: "r1", callId: other });
+12 |     d.begin(other, "bash", { watched: false }); d.end(key, "ok");
+13 |     for (; at <= 60 * 60_000; at += 30_000) d.tick();
+14 |     console.log(`${phase} own=${own} other=${other} in flight=${d.inFlight().map((c) => c.id)} dumps in 60 min=${lines.length}`);
+15 |     expect(lines.length).toBeGreaterThan(0);
+                              ^
+error: expect(received).toBeGreaterThan(expected)
+
+Expected: > 0
+Received: 0
+
+      at <anonymous> (/tmp/claude-0/s/552446662250/scratchpad/verifier-4/collide.test.ts:15:26)
+(fail) batch.spawn.wait: parked turn is reported while another turn runs spawn_subagent#0 [0.45ms]
+
+ 2 pass
+ 4 fail
+ 6 expect() calls
+Ran 6 tests across 1 file. [34.00ms]
+```
+
+### Real adapters and turns (script text is in verifier-pass-2.txt)
+
+$ cd /tmp/claude-0/s/552446662250/scratchpad/verifier-2 && bun run f001.ts
+
+```text
+cfg
+cfg3
+common.ts
+dbg.ts
+f001.ts
+f002.test.ts
+f003.ts
+home
+out.txt
+tmp
+== 1. ids yielded by the real adapters for two independent requests (no id on the wire)
+{
+  geminiTurnA: [ "spawn_subagent#0", "spawn_subagent#1" ],
+  geminiTurnB: [ "spawn_subagent#0" ],
+  compatTurnA: [ "call_idx:0" ],
+  compatTurnB_otherTool: [ "call_idx:0" ],
+  geminiWithServerId: [ "srv-o7ph1c5lptg" ],
+}
+== 2. ids that reach callDiagnostics.begin with two concurrent real runAgentTurn
+gemini inFlight: [ "probe_tool#0", "probe_tool#0~2" ] turns: [
+  {
+    phase: "call.exec",
+    waitingOn: [ "probe_tool#0" ],
+  }, {
+    phase: "call.exec",
+    waitingOn: [ "probe_tool#0" ],
+  }
+]
+compat inFlight: [ "call_idx:0", "call_idx:0~2" ] turns: [
+  {
+    phase: "call.exec",
+    waitingOn: [ "call_idx:0" ],
+  }, {
+    phase: "call.exec",
+    waitingOn: [ "call_idx:0" ],
+  }
+]
+== 3. stall of A (own calls settled) for 60 min; B holds a call
+control: B's id differs                              bKey=b1 first A stall report (min): 10
+gemini ids, B's call hangs                           bKey=spawn_subagent#0~2 first A stall report (min): NEVER in 60 min
+gemini ids, B's call lasts 40 min                    bKey=ended first A stall report (min): 40
+compat ids, B's call is a DIFFERENT tool, hangs      bKey=call_idx:0~2 first A stall report (min): NEVER in 60 min
+```
+
+### Readline notice
+
+$ bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts
+
+```text
+bun test v1.4.5 (a7733435c)
+
+../../../../../../tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts:
+=== runShell
+bus: joined as @agent-1 · 0 peers
+ANSWER1
+
+
+@@ TAKE-OVER
+session 72dc6d8b was taken over by instance f7ad1e32 (pid 6303); this shell no longer saves it. Use /new, or restart with -r 72dc6d8b --fork to keep your turns.
+
+@@ SEND second turn
+ANSWER2
+
+
+@@ SEND third turn
+ANSWER3
+
+
+@@ END
+keryx: saving session history and memory…
+keryx: PRESERVATION FAILED; session was not confirmed saved. Inspect session storage before resuming.
+keryx: session ownership released.
+
+--- model calls=3 first saved=true second saved=false third saved=false takeover-lines=1 notSaved-lines=0
+35 |   const text = out.join("").replace(/\x1b\[[0-9;]*m/g, "");
+36 |   const ctx = existsSync(path.join(st.dir, "context.jsonl")) ? readFileSync(path.join(st.dir, "context.jsonl"), "utf8") : "absent";
+37 |   console.log("=== " + name + "\n" + text + "\n--- model calls=" + calls.n + " first saved=" + ctx.includes("first turn") + " second saved=" + ctx.includes("second turn") + " third saved=" + ctx.includes("third turn")
+38 |     + " takeover-lines=" + (text.match(/was taken over by/g) ?? []).length + " notSaved-lines=" + (text.match(/Not saved/g) ?? []).length);
+39 |   expect(calls.n).toBe(3); expect(ctx).toContain("first turn"); expect(ctx).not.toContain("second turn");
+40 |   expect(text.slice(text.indexOf("@@ SEND second"))).toContain("Not saved"); // the documented notice
+                                                          ^
+error: expect(received).toContain(expected)
+
+Expected to contain: "Not saved"
+Received: "@@ SEND second turn\nANSWER2\n\n\n@@ SEND third turn\nANSWER3\n\n\n@@ END\nkeryx: saving session history and memory…\nkeryx: PRESERVATION FAILED; session was not confirmed saved. Inspect session storage before resuming.\nkeryx: session ownership released.\n"
+
+      at check (/tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts:40:54)
+      at <anonymous> (/tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts:46:3)
+(fail) runShell (chat) [37.65ms]
+keryx: saving session history and memory…
+keryx: PRESERVATION FAILED; session was not confirmed saved. Inspect session storage before resuming.
+keryx: session ownership released.
+=== runAgentRepl
+  Session 71d67803 · per-project (keryx shell -c to continue)
+  bus: joined as @agent-1 · 0 peers
+
+  ● keryx
+  ANSWER1
+
+  ────────────────────────
+
+
+@@ TAKE-OVER
+  session 71d67803 was taken over by instance f103f156 (pid 6303); this shell no longer saves it. Use /new, or restart with -r 71d67803 --fork to keep your turns.
+
+@@ SEND second turn
+
+  ● keryx
+  ANSWER2
+
+  ────────────────────────
+
+
+@@ SEND third turn
+
+  ● keryx
+  ANSWER3
+
+  ────────────────────────
+
+
+@@ END
+
+--- model calls=3 first saved=true second saved=false third saved=false takeover-lines=1 notSaved-lines=0
+35 |   const text = out.join("").replace(/\x1b\[[0-9;]*m/g, "");
+36 |   const ctx = existsSync(path.join(st.dir, "context.jsonl")) ? readFileSync(path.join(st.dir, "context.jsonl"), "utf8") : "absent";
+37 |   console.log("=== " + name + "\n" + text + "\n--- model calls=" + calls.n + " first saved=" + ctx.includes("first turn") + " second saved=" + ctx.includes("second turn") + " third saved=" + ctx.includes("third turn")
+38 |     + " takeover-lines=" + (text.match(/was taken over by/g) ?? []).length + " notSaved-lines=" + (text.match(/Not saved/g) ?? []).length);
+39 |   expect(calls.n).toBe(3); expect(ctx).toContain("first turn"); expect(ctx).not.toContain("second turn");
+40 |   expect(text.slice(text.indexOf("@@ SEND second"))).toContain("Not saved"); // the documented notice
+                                                          ^
+error: expect(received).toContain(expected)
+
+Expected to contain: "Not saved"
+Received: "@@ SEND second turn\n\n  ● keryx\n  ANSWER2\n\n  ────────────────────────\n\n\n@@ SEND third turn\n\n  ● keryx\n  ANSWER3\n\n  ────────────────────────\n\n\n@@ END\n"
+
+      at check (/tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts:40:54)
+      at <anonymous> (/tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts:54:3)
+(fail) runAgentRepl (agent) [60.76ms]
+
+ 0 pass
+ 2 fail
+ 8 expect() calls
+Ran 2 tests across 1 file. [459.00ms]
+```
+
+### Diff, documents and notice sites
+
+$ git diff, sed and grep
+
+```text
+$ git diff f36105b7 -- src/commands/shell.ts
+diff --git a/src/commands/shell.ts b/src/commands/shell.ts
+index aced6c34..a3f81be5 100644
+--- a/src/commands/shell.ts
++++ b/src/commands/shell.ts
+@@ -1002,7 +1002,9 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
+   };
+ 
+   const save = (): void => {
+-    if (live === undefined || !leaseWatch.canPersist()) {
++    if (live === undefined) return;
++    if (!leaseWatch.canPersist()) {
++      leaseWatch.noteSaveRefused();
+       return;
+     }
+     try {
+@@ -2765,7 +2767,9 @@ export async function runAgentRepl(
+   });
+ 
+   const save = (): void => {
+-    if (live === undefined || !leaseWatch.canPersist()) {
++    if (live === undefined) return;
++    if (!leaseWatch.canPersist()) {
++      leaseWatch.noteSaveRefused();
+       return;
+     }
+     try {
+$ docs
+the operator (the round-limit question, a hook's approval card) gets 30
+minutes. A turn is reported at most three times per phase. `session.lease_lost`,
+`session.save_refused` (once per loss) and `session.detached.output_skipped`
+mark the moment this Shell stopped saving the conversation; an operator
+message sent after that is answered with a "Not saved" notice (a shell
+command such as `/new` is not).
+
+25:- **A Shell that stops saving says so.** Losing the session lease, the first refused save after it, and tool outputs skipped for a detached session are journaled, in the full-screen and the readline Shell alike. An operator message sent after the lease was lost gets a "Not saved" notice instead of silently not being kept; a shell command such as `/new` does not.
+$ notice uses
+src/tui/tui-shell.ts:482:import { LOST_LEASE_COMPACT_REFUSAL, LOST_LEASE_INPUT_NOTICE, openLeasedSession, SessionLeasedError, switchPreservedSession, whilePersisting } from "../session/lease";
+src/tui/tui-shell.ts:490:  needsLostLeaseNotice,
+src/tui/tui-shell.ts:10235:      if (needsLostLeaseNotice({
+src/tui/tui-shell.ts:10240:        io.onSystem?.(LOST_LEASE_INPUT_NOTICE);
+src/tui/tui-session-lease.ts:31:export function needsLostLeaseNotice(line: {
+src/session/lease.ts:446:export const LOST_LEASE_INPUT_NOTICE =
+src/session/lease.ts:447:  "◇ Not saved: another shell took this session over, so this shell no longer saves it. Use /new to keep working in a saved session.\n";
+```
+
+# Test sources
+
+### collide.test.ts
+
+```ts
+import { expect, test } from "bun:test";
+import { createCallDiagnostics } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/lib/call-diagnostics";
+// The PR's own test "another turn's call in flight does not hide a turn's stall", with the other turn's id as a parameter.
+for (const phase of ["call.exec", "batch.spawn.wait"]) for (const other of ["child-call", "call_idx:0", "spawn_subagent#0"]) {
+  test(`${phase}: parked turn is reported while another turn runs ${other}`, () => {
+    let at = 0; const lines: string[] = [];
+    const d = createCallDiagnostics({ now: () => at, sink: (l) => { lines.push(l); } });
+    const own = other === "child-call" ? "call_idx:0" : other;
+    const a = d.turnBegin("parent"); d.turnPhase(a, phase, phase === "call.exec" ? { batchId: "r1", callId: own } : { batchId: "r1", callIds: [own] });
+    const key = d.begin(own, "bash", { watched: false });
+    const b = d.turnBegin("other"); d.turnPhase(b, "call.exec", { batchId: "r1", callId: other });
+    d.begin(other, "bash", { watched: false }); d.end(key, "ok");
+    for (; at <= 60 * 60_000; at += 30_000) d.tick();
+    console.log(`${phase} own=${own} other=${other} in flight=${d.inFlight().map((c) => c.id)} dumps in 60 min=${lines.length}`);
+    expect(lines.length).toBeGreaterThan(0);
+  });
+}
+```
+
+### lost-lease.test.ts
+
+```ts
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { hostname } from "node:os";
+import path from "node:path";
+import { runShell, runAgentRepl } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/commands/shell";
+import { acquireLeaseSync } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/lib/fs";
+import { SESSION_LEASE_STALE_MS } from "/home/user/keryx/.claude/worktrees/review-1223-main/src/session/lease";
+
+let root: string, cwd: string; const saved = process.env.KERYX_DATA_DIR; const holders: any[] = [];
+beforeEach(() => { root = mkdtempSync("/tmp/claude-0/s/552446662250/scratchpad/verifier-1/run-"); cwd = path.join(root, "p"); mkdirSync(cwd); process.env.KERYX_DATA_DIR = path.join(root, "data"); });
+afterEach(() => { for (const h of holders.splice(0)) h.release(); if (saved === undefined) delete process.env.KERYX_DATA_DIR; else process.env.KERYX_DATA_DIR = saved; rmSync(root, { recursive: true, force: true }); process.exitCode = 0; });
+
+function takeOver(lease: any) {
+  rmSync(lease.lockPath, { recursive: true, force: true });
+  const at = new Date().toISOString();
+  const r = acquireLeaseSync(lease.lockPath, { schemaVersion: 1, token: randomUUID(), pid: process.pid, host: hostname(), instanceId: randomUUID(), name: null, acquiredAt: at, heartbeatAt: at } as any, { staleMs: SESSION_LEASE_STALE_MS });
+  if (!r.ok) throw new Error("fixture"); holders.push(r.handle);
+  lease.checkLost(); // the holder notices the loss, as its heartbeat would, BEFORE the next message
+}
+const caps = { streaming: true, toolCalls: true, parallelToolCalls: false, structuredOutput: false, reasoningMetadata: false, promptCaching: false, vision: false, tokenCounting: false, modelListing: false };
+const provider = (calls: { n: number }) => ({
+  describe: () => ({ capabilities: caps, descriptor: { providerId: "scripted" } }),
+  stream: async function* (_r: any, o: any) { calls.n++; yield { sequence: 0, attemptId: o.attemptId, kind: "text_delta", text: "ANSWER" + calls.n }; yield { sequence: 1, attemptId: o.attemptId, kind: "model_end" }; },
+});
+async function* script(leaseBox: any, out: string[], st: any) {
+  yield "first turn";
+  st.dir = path.dirname(leaseBox.current.lockPath);
+  out.push("\n@@ TAKE-OVER\n"); takeOver(leaseBox.current);
+  out.push("\n@@ SEND second turn\n"); yield "second turn";
+  out.push("\n@@ SEND third turn\n"); yield "third turn";
+  out.push("\n@@ END\n");
+}
+function check(name: string, out: string[], st: any, calls: any) {
+  const text = out.join("").replace(/\x1b\[[0-9;]*m/g, "");
+  const ctx = existsSync(path.join(st.dir, "context.jsonl")) ? readFileSync(path.join(st.dir, "context.jsonl"), "utf8") : "absent";
+  console.log("=== " + name + "\n" + text + "\n--- model calls=" + calls.n + " first saved=" + ctx.includes("first turn") + " second saved=" + ctx.includes("second turn") + " third saved=" + ctx.includes("third turn")
+    + " takeover-lines=" + (text.match(/was taken over by/g) ?? []).length + " notSaved-lines=" + (text.match(/Not saved/g) ?? []).length);
+  expect(calls.n).toBe(3); expect(ctx).toContain("first turn"); expect(ctx).not.toContain("second turn");
+  expect(text.slice(text.indexOf("@@ SEND second"))).toContain("Not saved"); // the documented notice
+}
+test("runShell (chat)", async () => {
+  const leaseBox: any = {}, out: string[] = [], st: any = {}, calls = { n: 0 };
+  await runShell({ lines: script(leaseBox, out, st), write: (s: string) => { out.push(s); }, onSystem: (s: string) => { out.push(s); } } as any,
+    { makeProvider: () => provider(calls), clock: () => new Date().toISOString(), idSeq: () => randomUUID(), initial: { provider: "scripted", model: "m" }, session: { cwd, leaseBox } } as any);
+  check("runShell", out, st, calls);
+});
+test("runAgentRepl (agent)", async () => {
+  const leaseBox: any = {}, out: string[] = [], st: any = {}, calls = { n: 0 };
+  const port: any = { describeContext: async () => ({ root: cwd, graphNodes: 0, graphEdges: 0, hasWikiIndex: false }), memorySearch: async (q: any) => ({ query: q.query, hits: [] }) };
+  await runAgentRepl(script(leaseBox, out, st), { printPrompt: () => {}, safeBoundary: undefined, write: (s: string) => { out.push(s); } },
+    { providerId: "scripted", modelId: "m", systemInstruction: "sys", provider: provider(calls), tools: [], clock: () => new Date().toISOString(), idSeq: () => randomUUID() } as any,
+    port, { cwd, leaseBox } as any, undefined, undefined, undefined, path.join(root, "config"));
+  check("runAgentRepl", out, st, calls);
+});
+```

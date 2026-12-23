@@ -470,7 +470,7 @@ describe("tools that start model work", () => {
   test("are refused with the limit named, before the approval card and when they run", async () => {
     overLimit();
     let refused = 0;
-    for (const name of ["project_session_send", "project_session_ask", "spawn_subagent", "child_send"]) {
+    for (const name of ["project_session_send", "project_session_ask", "spawn_subagent", "review_dispatch", "child_send"]) {
       const wrapped = limited(name, false, () => (refused += 1));
       const words = `${name} refused: the daily limit of $1.00 is reached ($1.50 spent today).`;
       expect(wrapped.refuseBeforeApproval?.({})).toMatchObject({ isError: true, output: expect.stringContaining(words) as string });

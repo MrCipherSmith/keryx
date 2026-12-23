@@ -31,6 +31,7 @@ import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskRe
 import { readRoundNumber } from "./round-record";
 import { recordPartialRound } from "./round-registry";
 import type { PreviousRunInput } from "./update-round";
+import { DESK_REVIEW_PASS_ENV } from "./round-continuation";
 import { mainReviewRoot } from "./report-overlay";
 import { askDesktopOperator } from "./desk-questions";
 import { estimatePlan, planConfirmed, recordPlanConfirmation } from "./plan-confirmation";
@@ -585,6 +586,9 @@ export async function executeDeskReview(options: DeskExecutionOptions, ports: Ex
       }
       const recordPartial = ports.recordPartialRound ?? recordPartialRound;
       let registryFailed = false;
+      // Flow 566 (R1): the package handed on is an earlier pass of this attempt's own round, so this attempt is the
+      // round's next pass and its round.json keeps the round number.
+      let handedPass = false;
       for (const prior of resumePackage ? [] : options.previousRuns ?? []) {
         const previous = path.join(prior.runDir, "package");
         const manifest = await readJson<ManagedReviewManifest>(path.join(previous, "manifest.json"));
@@ -603,6 +607,7 @@ export async function executeDeskReview(options: DeskExecutionOptions, ports: Ex
         }
         if (!handOn || !manifest) continue;
         await cp(previous, path.join(checkout, ".metaproject", "reviews", manifest.reviewId), { recursive: true });
+        handedPass = prior.samePass === true;
         break;
       }
       signal.throwIfAborted();
@@ -637,7 +642,7 @@ export async function executeDeskReview(options: DeskExecutionOptions, ports: Ex
             // Commit the PID guard inside the policy fence: this is when the reviewer
             // shell is released to spend budget, even if its parent crashes next.
             attempted = true;
-            const child = launch.child = spawn({ ...spec, env: { ...spec.env, PATH: searchPath, KERYX_UNATTENDED: "1", [DESK_REVIEW_SHELL]: "1", [DESK_REVIEW_RESUME_PACKAGE]: preservedPackage ?? "", [DESK_REVIEW_HEAD]: options.headSha, [DESK_RELATED_PRS]: JSON.stringify(related), [DESK_OPTIONS_ENV]: deskOptionsKey(options.options), [DESK_REVIEW_PROJECT_ROOT]: path.resolve(options.cwd) } });
+            const child = launch.child = spawn({ ...spec, env: { ...spec.env, PATH: searchPath, KERYX_UNATTENDED: "1", [DESK_REVIEW_SHELL]: "1", [DESK_REVIEW_RESUME_PACKAGE]: preservedPackage ?? "", [DESK_REVIEW_HEAD]: options.headSha, [DESK_RELATED_PRS]: JSON.stringify(related), [DESK_OPTIONS_ENV]: deskOptionsKey(options.options), [DESK_REVIEW_PROJECT_ROOT]: path.resolve(options.cwd), ...(handedPass && { [DESK_REVIEW_PASS_ENV]: "1" }) } });
             if (child.pid) {
               try {
                 const identity = readProcessIdentity(child.pid);

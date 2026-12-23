@@ -24,17 +24,26 @@ tracker reporting.
   confirmation token; only for a flow created with
   `flow init --require-confirmation` or `completion.require_confirmation:
   true`)
+- `keryx flow close <id> --kind <landed|abandoned|superseded> --reason "<why>"
+  [--pr <url>] [--superseded-by <flow-id|url>] [--signed-by "<name>"]` (in keryx shell the `flow_close`
+  card; the operator confirms; the flow becomes `closed` and takes no work: `flow next` says so, and the task
+  verbs, `ac confirm|update|reseal` and `base set` refuse it) and `keryx flow reopen
+  <id> --reason "<why>" [--signed-by "<name>"]` (restores the status it was closed from)
 - `keryx flow recover <id> --reason "<why>"` (moves a flow stuck in
   `completing` back to `in-progress`)
 - `keryx flow block <id> --reason "<why>"` / `keryx flow unblock <id>` / `flow check` (duplicate ids, including a
-  number the default branch holds, warns about a number another remote branch holds and about a flow folder that is not
-  committed) / `flow renumber <dir> --to <id> --reason "<why>"` (refuses an id a
+  number the default branch holds, warns about a number another remote branch holds and, unless
+  `flow.package_storage` is `local`, about a flow folder that is not committed) / `flow renumber <dir> --to <id> --reason "<why>"` (refuses an id a
   known remote branch uses)
 
 The flow folder is committed in the same PR as the code; the commit at closing is
 a rule to follow, not one the gate checks. `flow complete` fails the
 `folder-committed` gate only when the folder's `flow.json` is not in `HEAD`
-(flows created from 0.3.53 on).
+(flows created from 0.3.53 on). A project that keeps `.metaproject/` out of git
+sets `flow.package_storage: "local"` in `.metaproject/tasks.config.json`;
+packages created then skip the gate, and an older package skips it only while
+git ignores its folder. Never commit the package to a side branch, edit
+`flow.json`, or `git add -f` it.
 
 Spend, confirmations, signatures and gate outcomes across flows:
 `keryx governance report`. Recurring or one-off unattended agent turns:

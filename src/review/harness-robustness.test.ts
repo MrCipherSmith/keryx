@@ -171,12 +171,12 @@ describe("row 12: wave bytes per host", () => {
 });
 
 describe("rows 5, 15, 3: the autonomous run", () => {
-  test("the prompt passes --scope and --package to required, runs one round unless the head moved, and reads the shared wave size", () => {
+  test("the prompt passes --scope and --package to required, runs one round and catches it up with a pass if the head moved, and reads the shared wave size", () => {
     const text = buildAutonomousPrompt({ ref: "https://github.com/o/r/pull/7" });
     expect(text).toContain(`--scope ${AUTONOMOUS_SCOPE_FILE}`);
     expect(text).toContain("--package <the package directory keryx review start printed>");
     expect(AUTONOMOUS_PROFILE.roundLimit).toBe(1);
-    expect(text).toContain("Open one more round only if the head moved");
+    expect(text).toContain("Catch the round up only if the head moved");
     expect(AUTONOMOUS_PROFILE.waveSize).toBe(REVIEW_WAVE_SIZE);
     expect(text).toContain(`at most ${REVIEW_WAVE_SIZE} reviewers per wave`);
   });

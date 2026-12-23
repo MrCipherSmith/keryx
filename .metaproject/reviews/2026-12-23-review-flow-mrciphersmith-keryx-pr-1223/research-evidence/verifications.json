@@ -1,0 +1,73 @@
+{
+  "verifier": "review-verifier",
+  "status": "DONE",
+  "summary": "Four passes merged by the main session, claims unchanged.",
+  "verifications": [
+    {
+      "finding": "review-architecture-w2:F-004",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` (scratch test, drives the real runShell and runAgentRepl from src/commands/shell.ts at 023b59009b with a scripted provider; the lease is taken over after turn 1 and detected before turn 2, then two operator messages are sent) -> 0 pass, 2 fail, both on the assertion that output after the second message contains \"Not saved\". Measured in each loop: model calls=3, first turn in context.jsonl, second and third absent, \"was taken over by\" lines=1 (printed at the loss), \"Not saved\" lines=0. Texts: CHANGELOG.md:25 names \"the full-screen and the readline Shell alike\" for journaling, then says \"An operator message sent after the lease was lost gets a \\\"Not saved\\\" notice\" with no surface limit; docs/docs/guides/shell-startup.md:76-78 says the same of \"this Shell\"; the PR description states it without a limit too, though it places the rule in src/tui/tui-session-lease.ts. Site check (research-evidence/verify-review-architecture-w2-F-004-1.txt): outside tests, LOST_LEASE_INPUT_NOTICE and needsLostLeaseNotice are used only in src/tui/tui-shell.ts:10235-10240, not in src/commands/shell.ts."
+    },
+    {
+      "finding": "review-highload-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun run f001.ts` (scratch script; real GeminiProvider and OllamaProvider/OpenAiCompatEngine with stubbed fetch, real runAgentTurn, createCallDiagnostics with injected clock). With no id on the wire, independent requests yield the same ids: gemini `spawn_subagent#0` twice, compat `call_idx:0` twice, even for different tools. Two concurrent real runAgentTurn registered `probe_tool#0` and `probe_tool#0~2` (gemini), `call_idx:0` and `call_idx:0~2` (compat): the adapter id reaches begin unchanged. Turn A in batch.spawn.wait with its own calls ended: control with a different id for B reports A at 10 min; with the colliding id A is reported at 40 min when B's call ends at 40 min, and NEVER in 60 min while B's call hangs. Limits: only when the server omits the call id (an id sent by the server is passed through and did not collide); responses were stubbed, not live; A's park was set through the diagnostics API, not produced by the agent loop."
+    },
+    {
+      "finding": "review-highload-w1:F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test ./f002.test.ts` (scratch test; real startAcpDiagnostics journal and ACP server harness, two sessions with overlapping prompts, the lease of one taken over) -> 0 pass, 1 fail on the assertion that the journal contains either session id. Rows: `{\"ts\":...,\"kind\":\"session.lease_lost\"}` and `{\"ts\":...,\"kind\":\"session.save_refused\"}` with no other field; turn.begin/turn.end carry only a random turnId; session.start carries the process id `acp-<uuid>`. The client reply did name the session, the journal did not. The two other sites in class_scope (session/load onLost, session.detached.output_skipped) were not exercised."
+    },
+    {
+      "finding": "review-highload-w1:F-003",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun run f003.ts` (scratch script; process-wide callDiagnostics with its default ring, other turn run through the real runAgentTurn with one plain tool call per round). Measured 13 labels per round. Labels of the parked turn left in the dump: 6/6 after 8 rounds elsewhere, 0/6 after 9 or more. After 10 rounds elsewhere and 10 min, tick() wrote a turn-stall dump whose turns[] still holds the parked turn (phase call.persist, batch r1, call cP, phaseChanges 3) and whose only recent label naming it is the watcher's own `diag stall suspected` line. Not measured: eviction from the full 300-label ring (snapshot exposes only 120), and how many rounds a live model completes in 10 minutes. The parked turn's phases were set through the diagnostics API."
+    },
+    {
+      "finding": "review-logic-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f001.test.ts` (real runAgentTurn, scripted provider, process-wide callDiagnostics journaling to a temp dir) -> 1 pass, 3 fail. turn.end read from the journal is outcome=completed lastPhase=stop-hook for a normal turn, a turn aborted during a parallel spawn batch, a turn aborted during the model stream and a turn ended by a provider error; the three failing assertions are that each of the last three differs from normal. Control (passes): a throw out of the core journals outcome=error lastPhase=start. Budget, no-progress and hook-block returns were not run. Only the turn.end row is identical: the aborted batch also lacks its batch.end row."
+    },
+    {
+      "finding": "review-logic-w1:F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f002.test.ts` -> 3 pass, 2 fail. Real runAgentRepl, session lease taken over while five parallel spawns run: session.lease_lost=1, session.detached.output_skipped=0, no tool-output file, and the following turn journals no such row either. Real runAgentTurn with detach plus abort during the batch: 0 rows. Controls (pass): detach without abort -> 1 row; lease lost during one sequential call in runAgentRepl -> 1 row; no loss -> tool-output files written. The full-screen Shell was not run; its onLost listener (src/tui/tui-shell.ts:8452-8461) was read and also cancels the turn and detaches the ref."
+    },
+    {
+      "finding": "review-logic-w1:F-003",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f003.test.ts` -> 0 pass, 1 fail. Path driven: desktopReviewerQuestion -> createSpawnSubagentTool askReviewerContext -> child runAgentTurn requestReviewerContext, with a real pending Desktop question. While it waits the child turn is in phase model.done and the parent call at stage reviewer-question. With Date.now moved forward, turn.stall rows are 0 at 9 min, 1 at 10.5 min (phase=model.done, phaseAgeMs=630008), 2 at 26 min, 3 at 42 min and still 3 at 74 min; the turn finished normally once answered. Each of those dumps also names the parent call at reviewer-question, a stall check the finding says predates this PR. The watcher was started by the test; src/commands/shell.ts:4390 starts it in the shell (read, not run)."
+    },
+    {
+      "finding": "review-logic-w1:F-004",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` re-run in this pass (real runShell and runAgentRepl, lease taken over after turn 1, two more messages sent) -> 0 pass, 2 fail on the \"Not saved\" assertion; in each loop model calls=3, second and third turns not saved, takeover lines=1, \"Not saved\" lines=0. Outside tests and definitions the notice is used only in src/tui/tui-shell.ts. CHANGELOG.md:25 and docs/docs/guides/shell-startup.md:76-78 state the notice without limiting it to the full-screen Shell. Same result as research-evidence/verifier-pass-1.txt."
+    },
+    {
+      "finding": "review-degradation-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-4/collide.test.ts` (createCallDiagnostics, fake clock, the PR's own other-turn case with the other call's id varied) -> 2 pass, 4 fail. In call.exec and in batch.spawn.wait, a turn whose own call has ended gets 3 dumps in 60 min while another turn runs `child-call`, and 0 while the other turn runs a call with the same provider id (`call_idx:0` or `spawn_subagent#0`). `bun run f001.ts` from verifier-pass-2, re-run here: the real compat and Gemini adapters give those repeating ids when the server sends none, and concurrent real runAgentTurn calls register them unchanged. Limits: the compat id is `call_idx:<index>`, not `call_<index>` as the record writes it; a server-sent id is passed through and did not collide; the parked state was set through the diagnostics API; an abandoned child or a second ACP session as the source of the other call was not run separately."
+    },
+    {
+      "finding": "review-degradation-w1:F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` re-run for this pass (real runShell chat loop and runAgentRepl agent loop; lease taken over after turn 1, then two more operator messages) -> 0 pass, 2 fail on the \"Not saved\" assertion. In each loop: model calls=3, second and third turns not saved, take-over lines=1, \"Not saved\" lines=0. The guide (docs/docs/guides/shell-startup.md:76-78) says \"this Shell\" and the message \"is answered with a \\\"Not saved\\\" notice\", with no surface limit; CHANGELOG.md:25 makes the same claim right after naming both Shells. Outside tests the notice has one print site, src/tui/tui-shell.ts:10240 (read, not run)."
+    },
+    {
+      "finding": "review-pr-contract-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` re-run for this pass (real runShell chat loop and runAgentRepl agent loop; lease taken over after turn 1, then two more operator messages) -> 0 pass, 2 fail on the \"Not saved\" assertion. In each loop: model calls=3, second and third turns not saved, take-over lines=1, \"Not saved\" lines=0. The guide (shell-startup.md:76-78), CHANGELOG.md:25 and the PR body in pr-context.md state the notice without limiting it to the full-screen Shell. `git diff f36105b7 -- src/commands/shell.ts` holds only the two save() guards that now call noteSaveRefused(), which journals. The one print site is src/tui/tui-shell.ts:10240 (read, not run). The loops were driven directly, not through `keryx shell --no-tui`."
+    }
+  ]
+}

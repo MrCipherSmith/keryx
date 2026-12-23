@@ -36,7 +36,7 @@
 import { gdgraphCommand } from "./gdgraph";
 import { syncCommand } from "./sync";
 import { flowServiceDeps } from "./flow";
-import { createFlowService } from "../flow/service";
+import { closedFlowNextText, createFlowService, isTerminalFlowStatus } from "../flow/service";
 import { resolveTriggerForRun, withTriggerRunLock, evaluateTriggerBudget, type TriggerResolution } from "../trigger/run";
 import {
   loadTriggersConfig,
@@ -307,14 +307,14 @@ async function runReadyTrigger(
 /**
  * "Equivalent", for the do-not-duplicate rule (AC7): another flow whose
  * `title` is EXACTLY this entry's `action.template` and whose `status` is not
- * `"done"`. Chosen deliberately narrow, over the two looser readings that were
+ * terminal (`"done"`, or `"closed"` by the operator: flow 565). Chosen deliberately narrow, over the two looser readings that were
  * available and rejected:
  *
  *   - Matching on `slug` instead of `title` would tie equivalence to
  *     `slugify()`'s behaviour (lossy — two different templates can slugify to
  *     the same string), when `title` is set from `action.template` verbatim
  *     by `runOpenFlow` below and is therefore an exact, lossless key.
- *   - Treating every non-`"done"` status as equally "open" is what this DOES
+ *   - Treating every non-terminal status as equally "open" is what this DOES
  *     do (a `"blocked"` flow still counts — it has not finished, and opening
  *     a second one for the same template while the first is blocked is
  *     exactly the noise AC7 exists to prevent); the narrower alternative
@@ -332,7 +332,7 @@ function findEquivalentOpenFlow(
   flows: readonly { id: string; title: string; status: string }[],
   template: string,
 ): { id: string; title: string; status: string } | undefined {
-  return flows.find((flow) => flow.title === template && flow.status !== "done");
+  return flows.find((flow) => flow.title === template && !isTerminalFlowStatus(flow.status));
 }
 
 /**
@@ -607,6 +607,7 @@ function describeNextTaskDecision(flowId: string, decision: NextTaskDecision): s
       .join("; ");
     return `flow ${flowId} has work remaining but nothing startable — blocked: ${waiting}.${unresolvedNote}`;
   }
+  if (decision.kind === "closed") return closedFlowNextText(flowId);
   return `flow ${flowId} has no undone task — nothing to report.${unresolvedNote}`;
 }
 

@@ -99,6 +99,8 @@ export const TRIGGER_RUN_OUTCOME_KINDS = [
   "gate-unreachable",
   // Flow 562 (AC8): the gate failed, and its once-per-interval fallback run was already used.
   "gate-failed",
+  // Flow 565: the operator closed the flow while a dispatched run was working on it. The run wrote nothing to the flow.
+  "flow-closed",
 ] as const;
 export type TriggerRunOutcomeKind = (typeof TRIGGER_RUN_OUTCOME_KINDS)[number];
 
@@ -161,7 +163,7 @@ export interface TriggerDispatchRecord {
   readonly attempt?: number;
   readonly branch?: string;
   readonly refusal?: DispatchRefusalCode;
-  /** The closing fact written to the flow: `done` or the attempt outcome. */
+  /** The closing fact written to the flow: `done` or the attempt outcome. Absent when none was written (`flow-closed`). */
   readonly closing?: "done" | "failed" | "blocked";
   readonly denials?: readonly UnattendedDenial[];
 }

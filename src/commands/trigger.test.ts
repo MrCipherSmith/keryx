@@ -10,6 +10,8 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createFlowService } from "../flow/service";
+import { flowServiceDeps } from "./flow";
 import { triggerCommand } from "./trigger";
 import { triggersConfigPath } from "../trigger/config";
 import { appendTriggerRunRecord, readTriggerRuns, triggerRunsPath } from "../trigger/record";
@@ -40,6 +42,14 @@ async function scaffoldProject(): Promise<string> {
 async function writeTriggers(root: string, triggers: unknown[]): Promise<void> {
   await mkdir(path.join(root, ".metaproject"), { recursive: true });
   await writeFile(triggersConfigPath(root), JSON.stringify({ schemaVersion: 1, triggers }), "utf8");
+}
+
+/** Close flow `id` the way the operator does, so the package carries its closure. */
+async function closeFlow(id: string): Promise<void> {
+  await createFlowService(flowServiceDeps()).close({
+    cwd: root, id, kind: "abandoned", reason: "fixture",
+    confirm: async () => ({ operatorWords: "yes", confirmedVia: "terminal" }),
+  });
 }
 
 let root = "";
@@ -198,6 +208,40 @@ describe("keryx trigger run — AC2: exactly one pass, exit code reflects only t
       expect(runsRead.records[1]?.outcome).toBe("no-op");
       expect(runsRead.records[1]?.detail).toContain("already open for template");
     }
+  });
+
+  test("flow 565: 'open-flow' with skipIfOpen opens a new flow once the equivalent one is closed", async () => {
+    await writeTriggers(root, [
+      {
+        name: "open-nightly-sweep",
+        on: { kind: "schedule", cron: "0 3 * * *" },
+        action: { kind: "open-flow", template: "nightly sweep", skipIfOpen: true },
+      },
+    ]);
+    await triggerCommand(["run", "open-nightly-sweep"]);
+    const flows = path.join(root, ".metaproject", "flows");
+    const dirs = async () => (await readdir(flows)).filter((d) => d.includes("nightly-sweep"));
+    await closeFlow((await dirs())[0]!.split("-")[0]!);
+
+    logged = [];
+    await triggerCommand(["run", "open-nightly-sweep"]);
+
+    expect(logged.join("\n")).toContain("ok — opened flow");
+    expect(await dirs()).toHaveLength(2);
+  });
+
+  test("flow 565: a report-only 'flow-next' says a closed flow is closed, not that no task is left", async () => {
+    await writeTriggers(root, [
+      { name: "open-it", on: { kind: "event", event: "ci" }, action: { kind: "open-flow", template: "closed flow" } },
+      { name: "advance", on: { kind: "event", event: "ci" }, action: { kind: "flow-next", flow: "001" } },
+    ]);
+    await triggerCommand(["run", "open-it"]);
+    await closeFlow("001");
+    await triggerCommand(["run", "advance"]);
+    const runs = await readTriggerRuns(root);
+    const record = runs.state === "present" ? runs.records.at(-1) : undefined;
+    expect(record?.outcome).toBe("ok");
+    expect(record?.detail).toBe('flow 001 is closed; it hands out no task. Reopen it with: keryx flow reopen 001 --reason "<why>"');
   });
 
   test("'flow-next' — reports the flow's next task into the record; it does not dispatch anything", async () => {

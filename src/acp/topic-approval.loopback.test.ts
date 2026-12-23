@@ -216,8 +216,8 @@ test("a card the topic never got: the topic is told that the request waits, and 
   const turn = c.run();
   const ask = await c.ask();
   await until(() => said.includes("A permission request waits in Keryx Desktop. It could not be shown here."), "the line about it");
-  // No limit of its own: the buttons get the longest life the service gives.
-  expect(asked).toEqual([{ ms: 3_600_000, openInDesktop: true }]);
+  // The app withdraws an unanswered request itself (`desktopPermissionTimeoutMs`), so its buttons live as long and no longer.
+  expect(asked).toEqual([{ ms: 1_800_000, openInDesktop: undefined }]);
   c.h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
   await turn;
   expect(c.file("undelivered.txt")).toBe(true);

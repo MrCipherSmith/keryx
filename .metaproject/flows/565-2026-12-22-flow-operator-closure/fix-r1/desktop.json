@@ -1,0 +1,205 @@
+[
+ {
+  "id": "review-architecture-w1:F-001",
+  "severity": "major",
+  "file": "apps/desktop/src/flows/FlowDetail.tsx",
+  "problem": "The 'does this status take actions' decision is held in model.ts only for header state actions; every other site restates it as an inline status literal in a component (code-style-patterns Rule 2). Adding `closed` as a second terminal status migrated some inline sites and missed TasksTab (`d.card.status === \"done\"`) and GatesTab (`status !== \"done\"`).",
+  "impact": "Open a flow with status `closed` in Desktop: Tasks tab shows enabled Add task, Attempt… and Done; Gates tab shows Check readiness. Each click calls flowsAction, which prepare_action (local) or RemoteProject::flow_action (SSH) refuses with 'This flow is closed…', surfacing as an error. AC5 ('Desktop offers no actions on a closed card') is not met in the detail panel; no state changes because the Rust guard holds.",
+  "suggested_fix": "Add one predicate in apps/desktop/src/flows/model.ts (e.g. `isTerminal(card) = status === 'done' || status === 'closed'`), use it in TasksTab and GatesTab, replace the inline `status === \"closed\"` checks in FlowDetail/FlowsBoard with it, and add a test that a closed card renders no task or readiness buttons.",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/flows/FlowDetail.tsx: TasksTab `const closed = d.card.status === \"done\";` (missing closed)",
+    "apps/desktop/src/flows/FlowDetail.tsx: GatesTab `{status !== \"done\" ? (` (missing closed)",
+    "apps/desktop/src/flows/FlowDetail.tsx: `{c.status === \"closed\" ? null : <Button` (correct, inline)",
+    "apps/desktop/src/flows/FlowsBoard.tsx: FlowCardView `card.status === \"closed\" ? <Badge` (correct, inline)",
+    "apps/desktop/src/flows/FlowsBoard.tsx: FlowCardView `card.status === \"closed\" ? null : <FlowSessionButton` (correct, inline)",
+    "apps/desktop/src/flows/FlowsBoard.tsx: list row `c.status === \"closed\" ? null : <FlowSessionButton` (correct, inline)",
+    "apps/desktop/src/flows/FlowsBoard.tsx: StatusPill closed branch (correct, inline)",
+    "apps/desktop/src/flows/model.ts: laneOf, stateActions, nextStep, closureLine, terminalCommands (correct, model)",
+    "apps/desktop/src/flows/needsYouFlows.ts: flowNeed (correct, model)"
+   ],
+   "enumeration_method": "keryx ctx rg '\"done\"' apps/desktop/src --glob '!*.test.*' and keryx ctx rg '\"closed\"' apps/desktop/src apps/desktop/src-tauri/src --glob '!*.test.*', filtered to flow-status comparisons; plus keryx ctx rg --all 'status|onAdd|onDone|onAttempt|<Button' apps/desktop/src/flows/FlowDetail.tsx to list every action control in the detail panel (Criteria tab has none that mutate)."
+  },
+  "evidence": "FlowDetail.tsx TasksTab: `const closed = d.card.status === \"done\";` gates the Add task toolbar and `{t.status !== \"done\" && !closed ? (` the Attempt/Done buttons; GatesTab: `{status !== \"done\" ? (` gates Check readiness (checkComplete). Rust prepare_action now calls actions::refuse_if_closed for every action including CheckComplete and TaskDone (mod.rs test a_closed_flow_reads_its_closure_and_is_refused_every_action).",
+  "reviewer": "review-architecture"
+ },
+ {
+  "id": "review-degradation-w1:F-001",
+  "severity": "major",
+  "file": "apps/desktop/src/flows/FlowDetail.tsx",
+  "problem": "The PR says \"Desktop is read-only for closed cards\" and AC5 requires \"Desktop offers no actions on a closed card\", but the detail panel's Tasks and Gates tabs still gate their actions on `status === \"done\"` only. On a `closed` flow the Tasks tab shows \"Add task\", and every unfinished task shows \"Attempt…\" and \"Done\"; the Gates tab shows \"Check readiness\" (its section is gated on `status !== \"done\"`). The diff hid only the header \"Work on this flow\" button and disabled the state actions.",
+  "impact": "Trigger: open a closed flow in Desktop, go to Tasks (or Gates) and press Add task / Done / Attempt… / Check readiness. Outcome: the UI offers the action, the user fills the form, and the Rust core refuses it with \"This flow is closed. Reopen it…\" (prepare_action / ssh flow_action). The user gets a blocked result from a control the change claims does not exist; AC5's \"no actions\" clause is not met in the UI.",
+  "suggested_fix": "Treat `closed` like `done` in both places: in Tasks use `const closed = d.card.status === \"done\" || d.card.status === \"closed\";` and gate the Gates readiness section on `status !== \"done\" && status !== \"closed\"`. Add a DOM test that opens a closed card and asserts no Add task / Done / Attempt / Check readiness control is rendered.",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/flows/FlowDetail.tsx:585 (Tasks: Add task, Attempt…, Done) — not gated",
+    "apps/desktop/src/flows/FlowDetail.tsx:751 (Gates: Check readiness) — not gated",
+    "apps/desktop/src/flows/FlowDetail.tsx header Work on this flow — gated by the diff",
+    "apps/desktop/src/flows/model.ts stateActions (Flow actions menu, primary button) — gated by the diff",
+    "apps/desktop/src/flows/model.ts terminalCommands — gated by the diff",
+    "apps/desktop/src/flows/FlowsBoard.tsx FlowSessionButton (card and list row) — gated by the diff",
+    "apps/desktop/src/flows/FlowsBoard.tsx BlockedBadge Unblock — unreachable (blocked false for closed)"
+   ],
+   "enumeration_method": "every call of run(...) / flowsAction(...) and every status==='done' / status!=='done' gate in apps/desktop/src/flows/FlowDetail.tsx and FlowsBoard.tsx (keryx ctx rg \"run\\(\\{|flowsAction\\(|status === \\\"done\\\"|status !== \\\"done\\\"\"), mapped to whether a closed card reaches it"
+  },
+  "evidence": "consumer-trace, read not run: FlowDetail.tsx:585 `const closed = d.card.status === \"done\"` gates the Add-task toolbar (:588) and per-task actions (:626); :751 `{status !== \"done\" ? (` gates the Check readiness button that calls flowsAction checkComplete (:741). Actions reach run({type:\"taskAdd\"|\"taskDone\"|\"taskAttempt\"}) at :299, :361, :370. Rust mod.rs prepare_action now calls refuse_if_closed for every action, so each click returns the refusal. Refute: the diff hunks for FlowDetail.tsx touch only the imports, the Work-on button and the closure line (slice-02 lines 586-727); nothing upstream hides the Tasks/Gates tabs for closed cards; the PR body states Desktop is read-only for closed cards, so the gap is not a stated choice.",
+  "reviewer": "review-degradation"
+ },
+ {
+  "id": "review-degradation-w1:F-002",
+  "severity": "major",
+  "file": "apps/desktop/src/App.tsx",
+  "problem": "The change gives `closed` its own lane (laneOf returns \"closed\") and rewrote the board count to `active = visible - done - closed`, but App.tsx still counts \"active flows\" as every card whose lane is not \"done\". A closed flow is therefore counted as active in the project navigation, while the board beside it says it is closed.",
+  "impact": "Trigger: a project with one or more closed flows. Outcome: AppShell announces \", N active flows\" on the Flows nav item (AppShell.tsx:196, screen-reader text) with closed flows included, so N disagrees with the board's \"N active · M done · K closed\" header. A wrong count is read to the user, and it grows with every flow closed.",
+  "suggested_fix": "Exclude both terminal lanes: `flows.cards.filter((c) => { const l = laneOf(c); return l !== \"done\" && l !== \"closed\"; }).length` — or export one `isActiveLane` helper from flows/model.ts and use it in App.tsx and FlowsBoard.tsx so the two counts cannot drift again.",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/App.tsx:672 flowsActive — counts closed as active",
+    "apps/desktop/src/flows/FlowsBoard.tsx activeCount — updated by the diff, correct",
+    "apps/desktop/src/flows/needsYouFlows.ts flowNeed — updated by the diff, correct"
+   ],
+   "enumeration_method": "search-derived: keryx ctx rg \"laneOf|LANES|STATUS_LABEL|status !== \\\"done\\\"\" over apps/desktop/src (non-test); App.tsx is in the payload's layers.affected list but was dropped by the blast-radius cap"
+  },
+  "evidence": "consumer-trace, read not run: model.ts laneOf now returns \"closed\" for status closed (slice-02 :1098); FlowsBoard.tsx activeCount changed to subtract closedCount (slice-02 :788-790); App.tsx:672 unchanged, passes flowsActive to AppShell (App.tsx:1130) which renders it at AppShell.tsx:196. Refute: App.tsx is not in the diff; no other filter removes closed cards from flows.cards before :672; base had no closed status, so the count was correct on base and becomes wrong only once this change lets a flow be closed.",
+  "reviewer": "review-degradation"
+ },
+ {
+  "id": "review-degradation-w1:F-003",
+  "severity": "minor",
+  "file": "apps/desktop/src-tauri/src/ssh_workspace/flows.rs",
+  "problem": "Every board action now does an extra read before it runs. Remote: flow_action adds a full `get_flow` — one more SSH `node read-flows.cjs detail` round trip that reads six files (flow.json, acceptance-criteria.md, journal.md, description.md, plan.md, context.md) — after the `exists` round trip it already made. Local: prepare_action's new package_status rescans and canonicalizes the whole flows directory a second time (require_flow_dir already did once) and reads and parses acceptance-criteria.md just to get `status`. The remote check also fails open (`.ok()`) while the local one propagates errors, so the two paths differ on a read failure.",
+  "impact": "Cost per click on a remote project: one extra SSH round trip plus up to six file reads; locally a second O(packages) directory scan with canonicalize. Correct behaviour, but the cost lands on every action and the asymmetric failure handling is a trap for the next editor.",
+  "suggested_fix": "Read only the status: locally, fold the check into require_flow_dir (one scan, read flow.json of the matched dir only); remotely, have the `exists` operation of read-flows.cjs return the package's `status` so one round trip both confirms the package and gates it, and decide one failure policy for both paths.",
+  "evidence": "base-diff: base flows.rs flow_action ran build_argv, read_flow(\"exists\"), then keryx; head adds self.get_flow(name) (slice-02 :515-519), and get_flow = detail(read_flow(\"detail\")) whose cjs branch reads six files (slice-02 :579-581). Base prepare_action = build_argv + require_flow_dir; head adds package_status → flows_root + flow_dirs + card_from_files (mod.rs:163-189 reads flow.json and acceptance-criteria.md).",
+  "reviewer": "review-degradation"
+ },
+ {
+  "id": "review-frontend-w1:F-001",
+  "severity": "major",
+  "file": "apps/desktop/src/flows/FlowDetail.tsx",
+  "problem": "Tasks and Gates tab bodies decide editability by status === 'done' only. A closed flow therefore shows enabled 'Add task', 'Attempt…', 'Done' (Tasks) and 'Check readiness' (Gates), each of which the Rust core now refuses with 'This flow is closed…'.",
+  "impact": "Trigger: open a closed flow in Desktop, then click Done/Add task/Attempt on the Tasks tab or Check readiness on the Gates tab. Outcome: every offered action fails with an error toast or banner. AC5 ('Desktop offers no actions on a closed card') and the PR's 'Desktop is read-only for closed cards' are not true in the UI. The backend refusal prevents any write.",
+  "suggested_fix": "Treat closed as terminal in Tasks (`const closed = d.card.status === \"done\" || d.card.status === \"closed\"`) and Gates (`status !== \"done\" && status !== \"closed\"`), ideally through one `isTerminal(card)` helper in model.ts. Add a DOM test that renders both tabs for a closed card and asserts the buttons are absent.",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/flows/FlowDetail.tsx:585",
+    "apps/desktop/src/flows/FlowDetail.tsx:751"
+   ],
+   "enumeration_method": "keryx ctx rg for '\"done\"|LaneId|LANES|STATUS_LABEL|closureKind|isDone' over apps/desktop/src (non-test), plus 'status ===|status !==|laneOf|flowNeed|needsYouFlows' over the flow-status consumers (whatWaits, nextToCheck, prWork, NeedsYou, useFlows, usePendingFlowLinks, SessionSubjectLinks). Only FlowDetail.tsx 585 (also read at 626) and 751 gate action buttons on status without closed. Everything else goes through laneOf/flowNeed/stateActions (updated) or STATUS_LABEL (updated)."
+  },
+  "evidence": "slice-02 changes FlowDetail.tsx only in the header (Work button, closure line) and model.ts (stateActions/nextStep/terminalCommands). FlowDetail.tsx Tasks line 585 `const closed = d.card.status === \"done\";` gates lines 588-594 and 626-635. Gates line 751 `{status !== \"done\" ? (` gates the checkComplete button. mod.rs prepare_action and ssh flows.rs flow_action refuse closed for TaskDone/TaskAdd/TaskAttempt/CheckComplete (test a_closed_flow_reads_its_closure_and_is_refused_every_action).",
+  "reviewer": "review-frontend"
+ },
+ {
+  "id": "review-frontend-w4:F-001",
+  "severity": "minor",
+  "file": "src/hub/contracts.ts",
+  "problem": "The Hub FlowStatus union gains 'closed'. hub-web re-exports it (apps/hub-web/src/api/types.ts:1). workflow.tsx:149,156 index `statusKeys[status]` over `flowStatuses: HubFlow['status'][]`, and the `as const` statusKeys has no 'closed' key: TS7053 under hub-web strict. The lane lists in workflow.tsx:19 and global-flows.tsx:20-27 also omit 'closed'. No Hub code path produces 'closed'.",
+  "impact": "Hub web `bun run typecheck` fails, but CI's hub-web-tests job runs only vitest and the bundle check, and the root tsconfig excludes apps/, so the break is hidden. No runtime effect today, because the Hub never emits 'closed'.",
+  "suggested_fix": "Either revert the 'closed' widening in src/hub/contracts.ts (the Hub does not carry local closure), or add 'closed' to flowStatuses/statusKeys (workflow.tsx), statuses (global-flows.tsx) and the common.{en,ru}.ts status labels.",
+  "evidence": "slice-05 line 2416; apps/hub-web/src/api/types.ts:1; apps/hub-web/src/features/workflow.tsx:19-20,149,156; apps/hub-web/src/features/global-flows.tsx:20-27; apps/hub-web/tsconfig.json strict:true; .github/workflows/ci.yml:227-254 has no hub-web tsc step; a search of src/hub for a 'closed' flow-status writer found none. Typecheck not run (read-only).",
+  "reviewer": "review-frontend"
+ },
+ {
+  "id": "review-highload-w1:F-002",
+  "severity": "minor",
+  "file": "apps/desktop/src-tauri/src/ssh_workspace/flows.rs",
+  "problem": "The SSH closed check discards every error from the remote detail read (.ok()) and proceeds unguarded, and it fetches the full detail (flow.json, journal, description, plan, context, criteria) to read one field.",
+  "impact": "A remote read that times out (TIMEOUT is 30 s), drops, or catches flow.json mid-write lets the action run on a closed flow; on a slow host each board action first waits up to 30 s for that read and then runs anyway.",
+  "suggested_fix": "Add a status-only operation to read-flows.cjs (or have 'exists' return flow.status) and fail closed on a transport error, passing only a parse-broken card, like the local package_status.",
+  "evidence": "flows.rs flow_action: read_flow(\"exists\"), then self.get_flow(name).ok(), then keryx; flows.rs:7 TIMEOUT = 30 s; read-flows.cjs 'detail' reads six files.",
+  "reviewer": "review-highload"
+ },
+ {
+  "id": "review-performance-w1:F-001",
+  "severity": "minor",
+  "file": "apps/desktop/src-tauri/src/ssh_workspace/flows.rs",
+  "problem": "flow_action adds read_flow(\"detail\") via get_flow on top of the existing read_flow(\"exists\") and the keryx run: a third SSH session per remote action (ssh.rs sets ControlPath=none, so each is a fresh handshake + login shell + node start), shipping and parsing six package files up to 512 KiB each to read only card.status. The exists call is now redundant since detail runs the same packageDir check. A slow host adds up to the 30 s read TIMEOUT before the action proceeds (result is .ok()-ed).",
+  "impact": "Per remote board click: one extra SSH handshake (hundreds of ms over WAN) and up to ~3 MiB transferred and parsed, where a few bytes would do.",
+  "suggested_fix": "Return the status from the existing `exists` operation in read-flows.cjs (read flow.json, return {status}) and call refuse_if_closed on it; drop the get_flow call so the action stays at two SSH sessions.",
+  "evidence": "slice-02 ssh_workspace/flows.rs flow_action; ssh_workspace/mod.rs run_with_exit_codes spawns ssh per call; ssh.rs:37 ControlPath=none; read-flows.cjs detail reads six files; packageDir throws on a missing package for both exists and detail.",
+  "reviewer": "review-performance"
+ },
+ {
+  "id": "review-performance-w1:F-002",
+  "severity": "minor",
+  "file": "apps/desktop/src-tauri/src/flows/mod.rs",
+  "problem": "prepare_action runs require_flow_dir (flows_root + flow_dirs: read_dir + canonicalize per package) and then package_status repeats flows_root + flow_dirs and calls card_from_files, which also reads and parses acceptance-criteria.md that the status check does not use.",
+  "impact": "Per local board click, roughly double the directory scan (~1,100 canonicalize calls at ~565 packages) plus an unneeded markdown parse; milliseconds today, grows with the flows folder.",
+  "suggested_fix": "Have require_flow_dir return the resolved package path and read only flow.json (read_inside + parse_flow_json, field \"status\"), skipping card_from_files.",
+  "evidence": "slice-02 flows/mod.rs package_status and prepare_action; unchanged mod.rs flow_dirs and card_from_files read acceptance-criteria.md.",
+  "reviewer": "review-performance"
+ },
+ {
+  "id": "review-regression-w1:F-001",
+  "severity": "major",
+  "file": "apps/desktop/src/flows/FlowDetail.tsx",
+  "problem": "Flow 565 adds the terminal status `closed`. It makes `prepare_action` (apps/desktop/src-tauri/src/flows/mod.rs, via the new `package_status` + `actions::refuse_if_closed`) and the SSH `RemoteProject::flow_action` (ssh_workspace/flows.rs) refuse every action on a closed flow, including the read-only `checkComplete`. The FlowDetail consumers that decide whether to render action controls still test only `status === \"done\"`. On a closed card: the Tasks tab sets `closed = d.card.status === \"done\"` (false), so it renders `Add task` and, per open task, `Attempt…` and `Done`. The Gates tab tests `status !== \"done\"` (true), so it renders `Check readiness`, which calls `flowsAction(cwd, dir, { type: \"checkComplete\" })`. The slice changed only the header (stateActions, the Work-on button, terminalCommands). These two tabs were not updated.",
+  "impact": "Spec gap against frozen AC5 ('Desktop offers no actions on a closed card'): the Desktop detail panel of a closed flow offers four kinds of action controls, and every click ends in the refusal 'This flow is closed. Reopen it with `keryx flow reopen`…' from the new `refuse_if_closed`. Check readiness, which worked for every non-done flow before the change, now shows a danger banner on closed flows. The new tests (closed.test.ts, the Rust prepare_action test) cover model.ts and the Rust gate but not these components, so CI will not catch it.",
+  "suggested_fix": "Derive one terminal predicate (for example `isTerminal(card) = status === \"done\" || status === \"closed\"`, next to `laneOf` in flows/model.ts) and use it in the FlowDetail Tasks tab (`closed`), in the Gates tab's readiness section and in App.tsx `flowsActive` (`laneOf(c) !== \"done\" && laneOf(c) !== \"closed\"`, matching FlowsBoard's new activeCount). Add a FlowDetail DOM test asserting that a closed card renders no Add task / Attempt / Done / Check readiness control.",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/flows/FlowDetail.tsx:585 (Tasks: `closed = d.card.status === \"done\"` gates Add task / Attempt / Done)",
+    "apps/desktop/src/flows/FlowDetail.tsx:751 (Gates: `status !== \"done\"` gates Check readiness -> checkComplete)",
+    "apps/desktop/src/App.tsx:672 (flowsActive counts closed cards as active; sr-only nav label in shell/AppShell.tsx:196)"
+   ],
+   "enumeration_method": "`keryx ctx rg 'status === \"done\"|status !== \"done\"|status === 'done'' apps/desktop/src --all` (8 hits; the flow-card ones are FlowDetail.tsx:585/626/751, needsYouFlows.ts:12 already handles closed, model.ts:115 is after the new closed early return; ActivityPanel/activity/children are session statuses, not flows), plus `keryx ctx rg 'LANES|laneOf|STATUS_LABEL|flows/model' apps/desktop/src` for laneOf consumers (FlowsBoard.tsx updated, App.tsx:672 not), over the Desktop entries of the blast-radius set (App.tsx -> FlowDetail.tsx, prWork.ts -> model.ts)."
+  },
+  "evidence": "apps/desktop/src/flows/FlowDetail.tsx Tasks component: `const closed = d.card.status === \"done\";` gates `Add task` and, with `t.status !== \"done\" && !closed`, the per-task `Attempt…` / `Done` buttons. Gates component: `{status !== \"done\" ? (` wraps the `Check readiness` button that calls `flowsAction(cwd, dir, { type: \"checkComplete\" })`. Rust side, from the diff: mod.rs prepare_action `if let Some(status) = package_status(cwd, package)? { actions::refuse_if_closed(&status)?; }`. Its own test asserts CheckComplete and TaskDone are refused for a closed package. ssh_workspace/flows.rs flow_action adds the same refusal. App.tsx:672 `flows.cards.filter((c) => laneOf(c) !== \"done\").length`, whereas FlowsBoard.tsx now computes `activeCount = visible.length - closedCount - doneCount`.",
+  "reviewer": "review-regression"
+ },
+ {
+  "id": "review-testing-practices-w2:F-001",
+  "severity": "major",
+  "file": "apps/desktop/src/flows/FlowDetail.tsx",
+  "problem": "The view-level closed-card gates (Work button hidden, FlowSessionButton hidden on card and list row, closed StatusPill, closure line, active/done/closed counts) have no test; no flows *.dom.test.tsx builds a closed card. AC5's 'Desktop offers no actions on a closed card' is pinned only through model helpers in closed.test.ts.",
+  "impact": "A revert of any of these view gates stays green, and the confirmed wave-1 defect (Tasks/Gates tabs still offer actions on a closed flow) passed `bun test src/flows` for exactly this reason.",
+  "suggested_fix": "Add a closed-card case to FlowDetail.dom.test.tsx (closure line shown, no Work button, no enabled action control in Overview/Tasks/Gates) and to FlowsBoard.dom.test.tsx (badge 'Closed · abandoned', no session button in board and list view, Closed lane, count 'N active · M done · 1 closed').",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/flows/FlowDetail.tsx:193",
+    "apps/desktop/src/flows/FlowDetail.tsx:closure line in header",
+    "apps/desktop/src/flows/FlowDetail.tsx:585,626,751 (known w1 Tasks/Gates defect, same untested surface)",
+    "apps/desktop/src/flows/FlowsBoard.tsx:125-127",
+    "apps/desktop/src/flows/FlowsBoard.tsx:338",
+    "apps/desktop/src/flows/FlowsBoard.tsx:413",
+    "apps/desktop/src/flows/FlowsBoard.tsx:454",
+    "apps/desktop/src/flows/FlowsBoard.tsx:569",
+    "apps/desktop/src/flows/FlowsBoard.tsx:584"
+   ],
+   "enumeration_method": "keryx ctx rg --all '\"closed\"' apps/desktop/src --glob '*.tsx' --glob '!*test*' filtered to apps/desktop/src/flows (7 hits) plus the w1 known-findings sites; DOM-test side: keryx ctx rg -l closed apps/desktop/src --glob '*.dom.test.tsx' (0 flows suites)"
+  },
+  "evidence": "`keryx ctx rg -l closed apps/desktop/src --glob '*.dom.test.tsx'` lists 35 files, none in apps/desktop/src/flows; `keryx ctx rg -n 'active|Closed' FlowsBoard.dom.test.tsx FlowDetail.dom.test.tsx` finds only document.activeElement hits. tdd-workflow.mdc Review severities: new or changed logic with no test is major where an acceptance criterion has no test.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-testing-practices-w2:F-002",
+  "severity": "minor",
+  "file": "apps/desktop/src-tauri/src/ssh_workspace/read-flows.cjs",
+  "problem": "The only read-flows.cjs test (flows.rs remote_flow_contents_match_the_desktop_contract_including_broken_packages) runs over tests/fixtures/flows/project, which has no closed package, so the cjs closure projection is unpinned. The remote refusal in RemoteProject::flow_action (flows.rs:57-58) has no test at all.",
+  "impact": "The cjs closure fields can be dropped or misnamed with CI green, and the remote board then shows 'Closed · unknown' with no reason. The remote half of AC6's 'every action refused for a closed card' can be removed unnoticed while the local half stays pinned.",
+  "suggested_fix": "Add a closed package with a full closure to tests/fixtures/flows/project so the existing remote==local parity assertion pins the projection (check fixture-count assumptions in mod.rs tests). Factor the 'status from a detail read' step into a pure function shared by package_status and flow_action, and unit-test it with closed, broken and Err inputs.",
+  "evidence": "ls tests/fixtures/flows/project/.metaproject/flows: 101-good, 102-broken, 103-numeric-id, 103-duplicate-id; keryx ctx rg --hidden -l closed apps/desktop/src-tauri/tests/fixtures/flows: 0 files; flows.rs mod tests holds a single #[test], which does not call flow_action.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-testing-practices-w2:F-003",
+  "severity": "minor",
+  "file": "apps/desktop/src/flows/closed.test.ts",
+  "problem": "The needs-you and nextStepHint assertions on a closed card are falsy-only, with no positive control. For every closed card the producer emits (blocked false), nextStep falls through to null for status 'closed', so the added guards (nextStep's closed return, model.ts:166; flowNeed's '|| card.status === \"closed\"', needsYouFlows.ts:12) cannot be told apart by any input.",
+  "impact": "The test reads as pinning 'a closed flow waits for nothing', but it would pass with both guards removed, or with needsYouFlows returning [] for everything.",
+  "suggested_fix": "Add a positive control: needsYouFlows([closed(), <a blocked card>]) returns exactly the blocked card, and nextStepHint(closed({status:'ready'}),3) is non-null so the fixture is shown to reach the function. Or drop the two guards as redundant and keep the test on stateActions' closed branch, which is the separating gate.",
+  "evidence": "model.ts nextStep (lines 165-175) has no branch matching status 'closed' other than the new guard; parse.rs card_from_value sets 'blocked: status == \"blocked\"' (slice-02 line 407), so a closed card always has blocked false.",
+  "reviewer": "review-testing-practices"
+ },
+ {
+  "id": "review-testing-practices-w2:F-004",
+  "severity": "minor",
+  "file": "apps/desktop/src/flows/closed.test.ts",
+  "problem": "The laneOf test pins a FlowCard the producer cannot emit (status closed with blocked true). For every closed card the producer does emit, the new laneOf guard is redundant, because 'closed' is now in LANE_IDS. This impossible fixture is the only thing that separates the guard from its absence.",
+  "impact": "It reads as coverage of a blocked flow that was closed, a state that cannot exist. The real close-from-blocked shape (status closed, blocked false, previousStatus cleared into closure.fromPreviousStatus) has no fixture.",
+  "suggested_fix": "Replace the case with the parse.rs output for a flow.json closed from blocked (status 'closed', blocked false, previousStatus null), or keep it with a comment saying it pins a defensive guard against a state the parser does not emit.",
+  "evidence": "parse.rs card_from_value: 'blocked: status == \"blocked\"'; broken_card: 'blocked: false' (slice-02 lines 347, 407); model.ts LANES now includes { id: \"closed\" }.",
+  "reviewer": "review-testing-practices"
+ }
+]

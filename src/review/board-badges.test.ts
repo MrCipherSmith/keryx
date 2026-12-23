@@ -82,3 +82,15 @@ test("a run active on another range drops the published tag of the current range
   expect(localBadge([run(old, "running"), published], current).published).toBeUndefined();
   expect(localBadge([published, run(old, "completed")], current).published).toEqual({ verdict: "approve" });
 });
+
+test("a base-only move keeps the review of the head current: ready, its publication, no outdated (R2)", () => {
+  const rebased = { baseSha: "e".repeat(40), headSha: current.headSha };
+  expect(localBadge([run(current, "completed", { publication: "pending" })], rebased))
+    .toEqual({ active: false, ready: true, runState: "completed", publicationPending: true });
+  expect(localBadge([run(current, "completed", { publication: "published", publishedVerdict: "approve" })], rebased).published)
+    .toEqual({ verdict: "approve" });
+  expect(localBadge([run(current, "running")], rebased)).toEqual({ active: true, ready: false, runState: "running" });
+  // A new head is still a new revision, whatever the base.
+  expect(localBadge([run(current, "completed")], { baseSha: rebased.baseSha, headSha: old.headSha }).outdated)
+    .toEqual({ headSha: current.headSha, state: "completed" });
+});

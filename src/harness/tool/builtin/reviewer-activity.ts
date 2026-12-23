@@ -87,30 +87,104 @@ export async function desktopReviewerDispatchRoute(
 export type OperatorWaitSource = { onWait(listener: (waiting: boolean) => void): () => void };
 
 /**
+ * Env override for the absolute cap on the time a child's deadline may stay paused, in ms, summed over every pause.
+ * Unset, blank, non-numeric or negative keeps the default; `0` removes the cap (pauses extend the deadline unbounded,
+ * the behaviour before flow 567).
+ */
+export const ENV_SUBAGENT_MAX_PAUSED_MS = "KERYX_SUBAGENT_MAX_PAUSED_MS";
+/**
+ * 60 minutes, absolute rather than proportional to the deadline: a pause is an operator's wait, and how long a person
+ * takes to answer does not scale with how long the child was granted to run (a 360 s verifier's question is no quicker
+ * to answer than a 30-minute reviewer's). It sits above the Desktop permission cap (30 min), so one unanswered approval
+ * is denied by that cap before the child is stopped by this one.
+ */
+export const DEFAULT_SUBAGENT_MAX_PAUSED_MS = 60 * 60_000;
+
+/** Resolve the paused-time cap; `0` = none. */
+export function resolveSubagentMaxPausedMs(env: Record<string, string | undefined> = process.env): number {
+  const raw = env[ENV_SUBAGENT_MAX_PAUSED_MS]?.trim();
+  const n = raw === undefined || raw === "" ? Number.NaN : Number.parseInt(raw, 10);
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_SUBAGENT_MAX_PAUSED_MS;
+}
+
+/** Why a deadline expired: its own execution time ran out, or the child stayed paused past the cap. */
+export type DeadlineCause = "deadline" | "paused-cap";
+
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
  * A deadline counts execution time. Only an operator wait suspends it: an authenticated reviewer
  * question (`activity`), or an approval a child's call is waiting on (`approvals`).
+ *
+ * The suspension is bounded (flow 567, T7): the time spent paused, summed over every pause however many were
+ * reported, may not exceed `maxPausedMs` (`KERYX_SUBAGENT_MAX_PAUSED_MS`, else 60 min; `0` = no cap). Past it the
+ * deadline expires as on a normal timeout, and `cause()` says `"paused-cap"` so the caller can name it.
  */
-export function reviewerDeadline(ms: number, activity?: ReviewerActivity, approvals?: OperatorWaitSource) {
-  let started = performance.now(), remaining = Math.min(ms, 2 ** 31 - 1);
+export function reviewerDeadline(
+  ms: number,
+  activity?: OperatorWaitSource,
+  approvals?: OperatorWaitSource,
+  options: { maxPausedMs?: number } = {},
+) {
+  const maxPausedMs = options.maxPausedMs ?? resolveSubagentMaxPausedMs();
+  let started = performance.now(), remaining = Math.min(ms, MAX_TIMER_MS);
+  let pausedAt: number | undefined, pausedTotal = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let expire!: () => void;
-  const expired = new Promise<"timeout">(resolve => { expire = () => resolve("timeout"); });
+  let pauseTimer: ReturnType<typeof setTimeout> | undefined;
+  let cause: DeadlineCause | undefined;
+  let resolveExpired!: (value: "timeout") => void;
+  const expired = new Promise<"timeout">(resolve => { resolveExpired = resolve; });
+  const expire = (why: DeadlineCause) => {
+    if (cause !== undefined) return;
+    cause = why;
+    clearTimeout(timer);
+    clearTimeout(pauseTimer);
+    resolveExpired("timeout");
+  };
   const update = (waiting: boolean) => {
+    if (cause !== undefined) return;
     if (timer !== undefined) {
       clearTimeout(timer);
       remaining -= performance.now() - started;
       timer = undefined;
     }
-    if (!waiting) {
-      started = performance.now();
-      timer = setTimeout(expire, Math.max(0, remaining));
+    if (pausedAt !== undefined && !waiting) {
+      clearTimeout(pauseTimer);
+      pauseTimer = undefined;
+      pausedTotal += performance.now() - pausedAt;
+      pausedAt = undefined;
     }
+    if (waiting) {
+      if (pausedAt === undefined && maxPausedMs > 0) {
+        pausedAt = performance.now();
+        pauseTimer = setTimeout(() => expire("paused-cap"), Math.min(MAX_TIMER_MS, Math.max(0, maxPausedMs - pausedTotal)));
+      }
+      return;
+    }
+    if (maxPausedMs > 0 && pausedTotal >= maxPausedMs) {
+      expire("paused-cap");
+      return;
+    }
+    started = performance.now();
+    timer = setTimeout(() => expire("deadline"), Math.max(0, remaining));
   };
   let asking = false, approving = false;
   const unsubscribe = activity?.onWait((waiting) => { asking = waiting; update(asking || approving); });
   const unsubscribeApprovals = approvals?.onWait((waiting) => { approving = waiting; update(asking || approving); });
   update(false);
-  return { expired, dispose() { unsubscribe?.(); unsubscribeApprovals?.(); clearTimeout(timer); } };
+  return {
+    expired,
+    /** Why `expired` resolved; `undefined` while it has not. */
+    cause: (): DeadlineCause | undefined => cause,
+    maxPausedMs,
+    dispose() { unsubscribe?.(); unsubscribeApprovals?.(); clearTimeout(timer); clearTimeout(pauseTimer); },
+  };
+}
+
+/** The sentence a stopped child's result uses when the paused-time cap, not its own deadline, stopped it. */
+export function pausedCapReason(maxPausedMs: number): string {
+  return `it stayed paused on operator waits for more than the paused-time cap of ${maxPausedMs}ms ` +
+    `(raise or disable with ${ENV_SUBAGENT_MAX_PAUSED_MS})`;
 }
 
 /** Per-invocation observer. Only the validated raw result path identifies a reviewer assignment. */

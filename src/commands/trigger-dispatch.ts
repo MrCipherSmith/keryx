@@ -76,6 +76,7 @@ import { ensureLocksDir, keryxLocksDir } from "../lib/maintenance-lock";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { envWithSavedApiKeys, loadShellConfig } from "../lib/shell-config";
 import { spendFromTokens } from "../review/caps";
+import { closedFlowNextText } from "../flow/service";
 import type { FlowService, FlowTask } from "../flow/types";
 import type { TriggerDispatch, TriggerEntry } from "../trigger/config";
 import type {
@@ -680,6 +681,10 @@ async function dispatchLocked(
     return refusal(runId, flow, "flow-not-frozen", `flow ${flow}'s acceptance criteria are not frozen — an unattended run never works a flow whose criteria an operator has not fixed.`);
   }
   const decision = await service.next({ cwd: projectRoot, id: flow });
+  // Closed between the two reads.
+  if (decision.kind === "closed") {
+    return refusal(runId, flow, "flow-not-in-progress", closedFlowNextText(flow));
+  }
   if (decision.kind === "none") {
     return refusal(runId, flow, "nothing-ready", `flow ${flow} has no undone task — nothing to dispatch.`);
   }
@@ -951,6 +956,12 @@ async function dispatchLocked(
       attemptNumber = updated === undefined ? attemptNumber : attemptsOf(updated);
     } catch (error) {
       await cleanup();
+      if (await flowIsClosed(service, projectRoot, flow)) {
+        return {
+          ...refusal(runId, flow, "flow-not-in-progress", `flow ${flow} was closed before task ${task.id} started; nothing was written to it.`, task),
+          cost: costNow(),
+        };
+      }
       throw error;
     }
 
@@ -1146,6 +1157,7 @@ async function dispatchLocked(
     const done = normal && committed && gate?.pass === true;
     let closing: "done" | "failed" | "blocked";
     let closingNote = "";
+    let attemptStillOpen = false;
     try {
       if (done) {
         await service.taskDone({
@@ -1182,11 +1194,29 @@ async function dispatchLocked(
           detail: `trigger ${triggerName} run ${runId}: ${why}${closingNote}`,
         })
         .catch((second: unknown) => {
+          attemptStillOpen = true;
           closingNote += `; the fallback attempt record also failed (${second instanceof Error ? second.message : String(second)}) — the attempt stays open`;
         });
     }
 
     await cleanup();
+
+    const runNote = `[sandbox: ${sandboxNote}; ${denials.length} denial(s); $${cost.recorded ? cost.usd.toFixed(4) : "?"} of $${reservedUsd.toFixed(4)} reserved${recoveredNote}]`;
+    // Flow 565: a closed flow refuses every task write, so both writes above failed and the flow file is as the close left it.
+    if (attemptStillOpen && (await flowIsClosed(service, projectRoot, flow))) {
+      const work = done
+        ? `The work passed its checks and is committed on ${branch} (${head.slice(0, 8)}).`
+        : `The run did not finish the task: ${why}${committed ? `; what it changed is committed on ${branch} (${head.slice(0, 8)})` : ""}.`;
+      return {
+        outcome: "flow-closed",
+        detail:
+          `flow ${flow} was closed while this run was working on task ${task.id}; nothing was written to the flow, and attempt ${attemptNumber} stays open. ` +
+          `${work} If the flow is reopened, end that attempt before the task is dispatched again. ${runNote}`,
+        cost,
+        dispatch: { runId, flow, task: task.id, attempt: attemptNumber, branch, ...(denials.length > 0 ? { denials } : {}) },
+        exitCode: done ? 0 : 1,
+      };
+    }
 
     const summary =
       closing === "done"
@@ -1194,7 +1224,7 @@ async function dispatchLocked(
         : `task ${task.id} attempt ${attemptNumber} ${closing}: ${why}${closingNote}`;
     return {
       outcome: closing === "done" ? "ok" : "failed",
-      detail: `${summary} [sandbox: ${sandboxNote}; ${denials.length} denial(s); $${cost.recorded ? cost.usd.toFixed(4) : "?"} of $${reservedUsd.toFixed(4)} reserved${recoveredNote}]`,
+      detail: `${summary} ${runNote}`,
       cost,
       dispatch: {
         runId,
@@ -1212,6 +1242,15 @@ async function dispatchLocked(
   async function cleanup(): Promise<void> {
     await removeWorktree(projectRoot, worktree);
     await rm(scratchHome, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** Whether the operator closed the flow meanwhile. A flow that cannot be read is not reported as closed: the caller keeps the error it has. */
+async function flowIsClosed(service: FlowService, projectRoot: string, flow: string): Promise<boolean> {
+  try {
+    return (await service.get({ cwd: projectRoot, id: flow })).status === "closed";
+  } catch {
+    return false;
   }
 }
 

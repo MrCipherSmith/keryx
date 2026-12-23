@@ -1,10 +1,12 @@
 {
-  "sha": "34a41e35a599e38e8975cee668d2289524504519faf6e7d4de54d89fdcfa7bd2",
+  "sha": "e32d0d7e9f2bac913dd7447ba71b7c63ec180dc560bc963b70675cb00e8159a2",
   "tools": [
     "apply_patch",
     "external_apply",
+    "flow_close",
     "flow_complete_exceptions",
     "flow_confirm",
+    "flow_reopen",
     "get_cwd",
     "keryx_query",
     "learn_accept",
@@ -30,6 +32,7 @@
     "review_complete",
     "review_confirm_plan",
     "review_decide_premise",
+    "review_dispatch",
     "review_override_reviewers",
     "review_publish",
     "review_waive_coverage",

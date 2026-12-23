@@ -48,7 +48,7 @@ export const followUpStoppedNote = (stopText: string): string => `${stopText} Wh
 const REACHES_A_SESSION: ReadonlySet<string> = new Set(["project_session_send", "project_session_ask", "project_session_stop"]);
 
 /** Tools that start an agent of this chat's own turn, or wake one. */
-const STARTS_AN_AGENT: ReadonlySet<string> = new Set(["spawn_subagent", "child_send"]);
+const STARTS_AN_AGENT: ReadonlySet<string> = new Set(["spawn_subagent", "review_dispatch", "child_send"]);
 
 export interface ToolLimit {
   readonly deps: LimitDeps;

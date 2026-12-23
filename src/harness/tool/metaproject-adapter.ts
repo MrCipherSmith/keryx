@@ -1269,6 +1269,7 @@ export function createMetaprojectAdapter(
             // `exactOptionalPropertyTypes` an explicit `undefined` would be a
             // claim this adapter never read.
             ...(f.duplicateId !== undefined ? { duplicateId: f.duplicateId } : {}),
+            ...(f.closure !== undefined ? { closure: { kind: f.closure.kind, reason: f.closure.reason, closedAt: f.closure.closedAt } } : {}),
           })),
         };
       } catch (cause) {

@@ -598,7 +598,10 @@ a gate a package never opted into) before a flow can complete:
 5. **owner** — opt-in per package; an accountable owner is recorded.
 6. **folder-committed** — opt-in per package (`gates.folderCommitted`, set by
    `flow init`); the flow folder actually reached a commit, so its number is
-   not left free for another clone to take.
+   not left free for another clone to take. A package created with
+   `flow.package_storage: "local"` is skipped, even if the setting changes later.
+   Under that setting an older package passes when it is already committed and is
+   skipped when git ignores its folder.
 7. **review** — opt-in; a clean review round was actually observed (never
    passes on silence — an unobservable review fails, not skips).
 8. **health** — `createCodeHealthService().gate`, the in-process import above.

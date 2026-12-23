@@ -1,0 +1,57 @@
+STATUS: DONE
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-architecture",
+  "summary": "The trace is opened and closed in one place and dependencies point toward lib. One minor: the save_refused journal row has two owners with different meanings.",
+  "slices": [
+    "slice-01"
+  ],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/acp/server.ts",
+      "line": null,
+      "quote": "callDiagnostics.event(\"session.save_refused\", undefined, { sessionId });",
+      "problem": "The `session.save_refused` journal event has two owners with two different meanings. `LeaseLossWatch.noteSaveRefused()` in src/session/lease.ts writes it once per lost lease; the ACP server builds the same row itself, with its own string literal, once per refused turn. The LeaseLossWatch doc comment says the refusal \"is journaled here ... so every surface leaves the same trace\", which is not true for the ACP server: it does not go through the watch.",
+      "impact": "Whoever changes the row (kind, ids, how often) through the documented owner in lease.ts leaves the Desktop row behind, and a reader counting rows must know which surface wrote the journal. No runtime harm: the guide documents the per-turn meaning for `keryx acp`.",
+      "suggested_fix": "Give src/session/lease.ts one exported helper that writes the row (for example `journalSaveRefused(sessionId)`), call it from both `noteSaveRefused` and the ACP server, and correct the LeaseLossWatch comment to say that the interactive shells journal once per loss and the ACP server once per refused turn.",
+      "evidence": "src/acp/server.ts persist guard after runAgentTurn calls callDiagnostics.event directly; src/session/lease.ts noteSaveRefused emits the same kind behind `refusalJournaled`; comment above `export interface LeaseLossWatch`. A search of src for `session.save_refused` outside tests finds exactly these two emitters. The per-turn behaviour itself is stated in the PR body and docs/docs/guides/shell-startup.md, so only the split ownership and the comment are reported.",
+      "confidence": "high",
+      "reviewer": "review-architecture",
+      "dedupe_key": "save-refused-two-emitters",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/acp/server.ts (runAgentTurn persist guard)",
+          "src/session/lease.ts (noteSaveRefused)"
+        ],
+        "enumeration_method": "grep -rn \"session.save_refused|session.lease_lost\" over src/**/*.ts without tests: two emitters of save_refused, one of lease_lost"
+      }
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 1,
+    "info": 0
+  }
+}
+```
+
+## Architecture Review, wave 1
+
+Stack: generic TypeScript (CLI, TUI, ACP server). 0 blocker, 0 major, 1 minor, 0 info.
+
+Verified clean (by reading the head):
+- Dependency direction: src/lib/call-diagnostics.ts imports only node builtins, ./diagnostics-journal and ./config-dir. The new importers (src/acp/server.ts, src/commands/acp.ts, src/session/lease.ts, src/tui/tui-shell.ts) all point toward lib. No new import cycle through it.
+- Turn trace placement: `runAgentTurn` is the one place that opens and closes a trace; `turnEnd` is in `finally`, and the core only reports phases.
+- Tool-wait phases: `executeCall` registers each call (watchdog or `executeCallRegistered`) before any approval, so an approval card inside `call.exec` counts as the turn's own call in flight.
+- Waits left in the `model.done` phase: a provider retry wait is capped at 5 minutes (`RECOVERY_MAX_RETRY_AFTER_MS`), and the review-gate wait at 60 seconds (`reviewGateBackoffMs`), both under the 10 minute stall limit. In-turn compaction uses the synchronous `compactWithFallback`, so it is not a model wait.
+- `startAcpDiagnostics` is the composition root for the ACP process and takes its instance as a parameter for tests; its stop runs in `finally`.
+
+Test evidence read, not run: verify-changed-tests-1.txt has 494 pass, 0 fail. The s2 file has 3 failures and s3 has 1; I read their names only and did not trace their causes.
+
+Not checked: the runtime behaviour of any path.

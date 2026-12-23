@@ -12,6 +12,7 @@ import { bundledSkillMarkdownPath } from "../../gdskills/catalog";
 import type { InteractiveTool } from "../../harness/tool/builtin/interactive-tools";
 import type { NormalizedMessage, ProviderPort } from "../../harness/provider/types";
 import { wrapProvider } from "../../lib/wrap-provider";
+import { BATCH_LOOKUPS } from "../../review/reviewer-brief";
 import type {
   ReviewAgentAdapter,
   ReviewAgentAdapterContext,
@@ -335,6 +336,7 @@ function nativeSystemInstruction(
     `Run: ${request.runId}; dispatch: ${request.dispatchId}; revision: ${request.revision}; role: ${request.role}.`,
     `Scope ids: ${request.scopeIds.length === 0 ? "(whole accepted scope)" : request.scopeIds.join(", ")}.`,
     `Offered tools: ${tools.length === 0 ? "none" : tools.map((tool) => tool.definition.name).join(", ")}.`,
+    BATCH_LOOKUPS,
     entity,
     skill === "" ? "" : `Selected review skill:\n\n${skill}`,
     AGENT_CONDUCT_PROMPT_BLOCK,

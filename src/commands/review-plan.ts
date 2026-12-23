@@ -23,7 +23,7 @@ import { readPrContext } from "../review/context-collect";
 import type { ManagedReviewManifest } from "../review/types";
 
 export const PLAN_FILE = "plan.json";
-export const PLAN_FLAGS = ["--target", "--ref", "--head", "--host", "--memory-query", "--unattended", "--max-rounds", "--json", "--help", "-h"] as const;
+export const PLAN_FLAGS = ["--target", "--ref", "--head", "--host", "--memory-query", "--unattended", "--max-rounds", "--pass", "--json", "--help", "-h"] as const;
 
 /** What one re-entered review subcommand did: its stdout, stderr and exit code. */
 export type StepResult = { stdout: string; stderr: string; exitCode: number };
@@ -58,7 +58,7 @@ export type ReviewPlan = {
 
 export function printPlanHelp(): void {
   console.log(`keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host ${REVIEW_HOSTS.join("|")}]
-                  [--memory-query "<query>"] [--unattended] [--max-rounds <n>] [--json]
+                  [--memory-query "<query>"] [--unattended] [--max-rounds <n>] [--pass] [--json]
 
 The round plan in one command; it never dispatches. Runs, in this order: \`review start\` (which finds the previous round
 of the target in every source and writes round.json), \`review scope\`, \`review blast-radius --package\`,
@@ -72,7 +72,10 @@ a delta round uses the previous reviewed head). --head pins the commit the round
 read that commit, not the working tree). --host: the agent host. --memory-query and --unattended are passed to
 \`review start\` as they are; --unattended is refused there at a terminal, like \`review start --unattended\`.
 --max-rounds <n> is passed to \`review start\` too: a pull request round over the limit (default 5, or the Desktop launch
-settings' limit; 0 = no limit) is refused there before any package exists, and the plan stops with that line.`);
+settings' limit; 0 = no limit) is refused there before any package exists, and the plan stops with that line.
+--pass (flow 566): the round is a later pass of the previous package's round, caught up to a new head before it was
+published (\`keryx review catch-up --session\`): round.json keeps that round's number; the range is still a delta from the
+previous pass's head, or fallback-first when that head is not an ancestor.`);
 }
 
 /** A pull request reference (URL, `owner/repo#n`, `#n`, number) targets kind `pr`; anything else is a branch. */
@@ -212,6 +215,7 @@ export async function runPlan(args: string[], deps: PlanDeps): Promise<void> {
     ...(memoryQuery === undefined ? [] : ["--memory-query", memoryQuery]),
     ...(args.includes("--unattended") ? ["--unattended"] : []),
     ...(maxRounds === undefined ? [] : ["--max-rounds", maxRounds]),
+    ...(args.includes("--pass") ? ["--pass"] : []),
   ]);
   if (started.exitCode !== 0) fail("start", started);
   const packageDir = packagePathOf(started.stdout, cwd);

@@ -203,6 +203,40 @@ describe("flow ac reseal", () => {
     }
   });
 
+  test("refuses a closed flow, writes nothing, and re-seals after a reopen; a done flow still accepts it", async () => {
+    const root = await realRepo();
+    try {
+      const service = createFlowService(deps());
+      const dir = await frozenFlow(root, "Closed fixture");
+      await git(root, ["add", "-A"]);
+      await git(root, ["commit", "-q", "-m", "fixture"]);
+      await service.start({ cwd: root, id: dir });
+      await staleTheChecksum(root, dir);
+      const yes = async () => ({ operatorWords: "yes", confirmedVia: "terminal" as const });
+      const { id } = await service.close({ cwd: root, id: dir, kind: "abandoned", reason: "why", confirm: yes });
+      const reseal = () => service.acReseal({ cwd: root, id: dir, reason: "checksum predates the recorded history" });
+      const files = ["flow.json", "acceptance-criteria.md", "journal.md"].map((name) => path.join(root, ".metaproject", "flows", dir, name));
+      const bytes = () => Promise.all(files.map((file) => readFile(file, "utf8")));
+
+      const before = await bytes();
+      expect(await reseal().catch((error: Error) => error.message)).toBe(
+        `flow ac reseal: flow ${id} is closed; nothing was written. Reopen it first: keryx flow reopen ${id} --reason "<why>"`,
+      );
+      expect(await bytes()).toEqual(before);
+
+      await service.reopen({ cwd: root, id: dir, reason: "back", confirm: yes });
+      expect((await reseal()).status).toBe("in-progress");
+
+      await staleTheChecksum(root, dir, "1");
+      const flowPath = files[0]!;
+      const state = JSON.parse(await readFile(flowPath, "utf8")) as Record<string, unknown>;
+      await writeFile(flowPath, JSON.stringify({ ...state, status: "done" }, null, 2) + "\n", "utf8");
+      expect((await reseal()).status).toBe("done");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("refuses when the criteria file has been edited — reseal is not a way to accept an edit", async () => {
     const root = await realRepo();
     try {
