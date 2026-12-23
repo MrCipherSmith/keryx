@@ -278,16 +278,21 @@ describe("a question offers one button per option (owner decision 2026-12-18)", 
     expect(rendered.text).toContain("Own answer allowed: no");
   });
 
-  test("a question about a credential gets no card and waits; an ordinary one beside it is posted", async () => {
+  test("a question about a credential gets one line without its text and no card; an ordinary one beside it is posted", async () => {
     const options = [{ id: "a", label: "A", description: "", recommended: false }];
     const ask = { kind: "ask" as const, tool: "_keryx/ask_user", class: "question-clarify" as const };
     submitRequest(request("secret", { ...ask, args: { question: "What is the database password?", options, allowFreeform: true } }), dir);
     submitRequest(request("plain", { ...ask, args: { question: "Which branch strategy?", options, allowFreeform: true } }), dir);
     const report = await escalatePending(deps());
     expect(report.sent).toEqual(["plain"]);
-    expect(api.sent).toHaveLength(1);
+    const notice = api.sent.filter((message) => message.text.includes("about credentials"));
+    expect(notice.map((message) => message.text)).toEqual(["A question in app is about credentials, answer it in Keryx Desktop."]);
+    expect(notice[0]?.inlineKeyboard).toBeUndefined();
+    expect(api.sent).toHaveLength(2);
     expect(requestStatus("secret", dir)).toMatchObject({ status: "pending" });
     expect(readEscalation("secret", dir)).toBeUndefined();
+    await escalatePending(deps());
+    expect(api.sent).toHaveLength(2);
   });
 
   test("a floor-class question still offers its option buttons: a named option is the operator's explicit choice", () => {

@@ -168,7 +168,7 @@ export function askArgsOf(request: Pick<AssistantRequest, "kind" | "tool" | "arg
 }
 
 /** What `judgeCredential` says of an ask row's question and options. */
-function credentialVerdictOf(args: AskRowArgs): CredentialVerdict {
+export function credentialVerdictOf(args: AskRowArgs): CredentialVerdict {
   return judgeCredential(args.question, args.options.map((option) => `${option.label}\n${option.description}`).join("\n"));
 }
 
@@ -185,6 +185,31 @@ export function telegramAskArgsOf(request: Pick<AssistantRequest, "kind" | "tool
 function waitsInDesktop(request: AssistantRequest): boolean {
   const args = askArgsOf(request);
   return args !== undefined && credentialVerdictOf(args) === "credential";
+}
+
+/**
+ * Tell the topic, once for each row, that a credential question waits: the project, never the question. The mark is
+ * written first, so a restart does not send it again; a send that fails takes it back and is tried on a later call.
+ */
+async function tellCredentialQuestionWaits(row: AssistantRequest, deps: EscalationDeps): Promise<void> {
+  const mark = path.join(assistantInboxDir(deps.dir), `${row.id}.notice.json`);
+  if (existsSync(mark)) return;
+  try {
+    ensureAssistantDir(deps.dir, INBOX_DIRNAME);
+    writeOwnerOnlyFileAtomic(mark, "{}\n");
+    await sendToTopics(
+      { bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram },
+      { text: `A question in ${projectTitle(row)} is about credentials, answer it in Keryx Desktop.` },
+      isAssistantChatRequest(row) ? undefined : row.sessionId,
+    );
+  } catch (error) {
+    deps.onEvent?.("send-failed", `${row.id}: ${describeError(error)}`);
+    try {
+      unlinkSync(mark);
+    } catch {
+      // None was written.
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1137,8 +1162,11 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
       expire("deadline passed before the request was posted");
       continue;
     }
-    // Not posted and not closed: the session's own card in Keryx Desktop answers it.
-    if (waitsInDesktop(row)) continue;
+    // Not posted as a card and not closed: the session's own card in Keryx Desktop answers it.
+    if (waitsInDesktop(row)) {
+      await tellCredentialQuestionWaits(row, deps);
+      continue;
+    }
 
     // A post that failed transiently waits for its next try, and keeps the suggestion it was made with.
     const retry = readSendRetry(row.id, deps.dir);
