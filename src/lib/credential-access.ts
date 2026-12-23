@@ -44,10 +44,26 @@ const EXAMPLE = /\.(example|sample|template|dist|defaults?)$/;
 /** Names a glob is tried against: `cat .e*` reaches `.env` though it does not say so. */
 const GLOB_SAMPLES: readonly string[] = [".env", ".env.local", ".env.production", "id_rsa", "id_ed25519", "credentials", "credentials.json", "secrets.json", ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".ssh", ".aws", "key.pem"];
 
+const BRACES_MAX = 256;
+
+/** `text` with its brace lists written out as the shell does: `.{env,npmrc}` is two names. `{print $1}` and `@{1}` are no lists. */
+function withoutBraces(text: string): string[] {
+  let done: string[] = [text];
+  for (let pass = 0; pass < 8; pass += 1) {
+    const next = done.flatMap((one) => {
+      const list = /\{([^{},]*(?:,[^{},]*)+)\}/.exec(one);
+      return list === null ? [one] : list[1]!.split(",").map((part) => one.slice(0, list.index) + part + one.slice(list.index + list[0].length));
+    });
+    if (next.length === done.length || next.length > BRACES_MAX) return done;
+    done = next;
+  }
+  return done;
+}
+
 function globReaches(name: string): boolean {
-  if (!/[*?[{]/.test(name) || !/[a-z0-9]/.test(name.replace(/\[[^\]]*\]/g, ""))) return false;
-  const source = name.replace(/\[[^\]]*\]|\{[^}]*\}|\*+|[\\^$.|+()?[\]{}]/g, (part) => {
-    if (part.startsWith("*") || part.startsWith("{")) return ".*";
+  if (!/[*?[]/.test(name) || !/[a-z0-9]/.test(name.replace(/\[[^\]]*\]/g, ""))) return false;
+  const source = name.replace(/\[[^\]]*\]|\*+|[\\^$.|+()?[\]{}]/g, (part) => {
+    if (part.startsWith("*")) return ".*";
     return part === "?" || part.length > 1 ? "." : `\\${part}`;
   });
   const pattern = new RegExp(`^${source}$`);
@@ -57,10 +73,11 @@ function globReaches(name: string): boolean {
 
 /** Whether `target` names a credential file or folder. */
 export function isCredentialPath(target: string): boolean {
-  const path = target.trim().toLowerCase().replace(/\\/g, "/").replace(/\/+/g, "/").replace(/(?<=.)\/$/, "");
-  if (path.length === 0 || EXAMPLE.test(path)) return false;
-  if (CREDENTIAL_PATHS.some((pattern) => pattern.test(path))) return true;
-  return path.split("/").some(globReaches);
+  const written = target.trim().toLowerCase().replace(/\\/g, "/").replace(/\/+/g, "/").replace(/(?<=.)\/$/, "");
+  return withoutBraces(written).some((path) => {
+    if (path.length === 0 || EXAMPLE.test(path)) return false;
+    return CREDENTIAL_PATHS.some((pattern) => pattern.test(path)) || path.split("/").some(globReaches);
+  });
 }
 
 /** The paths one shell word may hold: itself, and what follows a `=`, `:`, `,` or `@` (`HEAD:.env`, `--file=.env`, `@.env`). */
@@ -137,7 +154,8 @@ export function credentialUse(words: readonly string[], rawWords: readonly strin
   }
   if (command === "printenv" && (args.every((word) => word.startsWith("-")) || args.some(isSecretVariable))) return "prints the environment, which can hold keys";
   if ((command === "set" && args.length === 0) || (/^(export|declare|typeset)$/.test(command) && args.every((word) => /^-[px]+$/.test(word)))) return "prints the environment, which can hold keys";
-  if (words.some(wordNamesCredential)) return "touches credentials";
+  // `test -f .env` learns only that the file is there.
+  if (!/^(test|\[|\[\[)$/.test(command) && words.some(wordNamesCredential)) return "touches credentials";
   const operands = args.filter((word) => !word.startsWith("-"));
   for (const [name, ...patterns] of CREDENTIAL_COMMANDS) {
     if (command !== name) continue;
