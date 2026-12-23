@@ -1,0 +1,59 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-performance",
+  "slices": [
+    "slice-01"
+  ],
+  "summary": "No hot-path regression found by reading. One minor: ACP journals accumulate, one set per process, with no cleanup.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": "sessionId: options.sessionId ?? `acp-${randomUUID()}`,\n    continuous: true,",
+      "problem": "Every `keryx acp` process now creates a new journal file named with a random UUID, and nothing removes old ones. Rotation limits one process to 1 MB plus one `.1` copy; the number of files in `diagnostics/` has no limit.",
+      "impact": "Keryx Desktop starts an ACP process per project window launch and one for the assistant chat, so the directory gains a file per launch, up to about 2 MB each for a long-lived process (plus a stall dump file of up to about 1 MB). The cost is slow disk growth and a directory that is harder to search for the incident journal. No slowdown of a user path was shown.",
+      "suggested_fix": "When a continuous journal starts, delete `*.events.ndjson`, `*.events.ndjson.1` and stall dump files in `diagnostics/` older than a set age (for example 14 days), best-effort and once per process. Putting it in `createCallDiagnostics().start` covers `keryx shell` too. Skip recent files, which a live process may still be writing.",
+      "evidence": "src/lib/diagnostics-journal.ts builds one file per sessionId and only renames it to `.1` at the cap. `keryx ctx rg` for prune|cleanup|retention|unlinkSync|rmSync over src/lib/config-dir.ts, call-diagnostics.ts, diagnostics-journal.ts and src/tui/diag-command.ts found only two unlinks of temporary files, and the search for \"diagnostics\" as a path segment in src found no other user of the directory. Launch sites: apps/desktop/src-tauri/src/bridge.rs `launch` (one window), assistant_chat.rs ASSISTANT_ACP_ARGS, src/commands/assistant.ts `assistantServiceHost`. `keryx shell` already had the same gap; this change extends it to ACP.",
+      "confidence": "high",
+      "reviewer": "review-performance",
+      "dedupe_key": "diagnostics-journal-no-retention",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/commands/acp.ts:startAcpDiagnostics",
+          "src/commands/shell.ts:callDiagnostics.start (pre-existing)"
+        ],
+        "enumeration_method": "keryx ctx rg 'createDiagnosticsJournal|callDiagnostics\\.start|diagnostics\\.start\\(' src: 2 production callers of start"
+      }
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 1,
+    "info": 0
+  }
+}
+```
+
+## Performance Review, wave 1 (slice-01)
+
+blocker 0, major 0, minor 1, info 0. Read by source only; nothing was timed or run.
+
+- **F-001 (minor)**: `keryx acp` journals accumulate, one per process, with no cleanup.
+
+### Verified clean
+- Tool-call loop (`src/commands/agent.ts`): a phase change is an in-memory update plus one ring entry; only `batch.spawn.wait`, `batch.spawn.settled` and `batch.end` write to disk. That is at most 3 extra synchronous appends per model round, plus 2 per turn. No phase is recorded per stream token.
+- `src/lib/call-diagnostics.ts`: the ring is bounded at 300 entries; `turns` entries are deleted in `turnEnd`, called from `runAgentTurn`'s `finally`. A turn whose promise never settles keeps one small entry, and its reports are capped at 3 per phase.
+- Watcher tick: every 30 s, linear in open calls and turns; the timer is unref'd and cleared by the stop function `acpCommand` calls in `finally`.
+- Lease listeners (`src/acp/session.ts`): one per session at two sites; `release()` clears them.
+- `src/session/lease.ts`: a refused save is journaled once per lost lease, so repeated saves do not repeat the write.
+- `src/acp/server.ts`: `session.save_refused` is written at most once per refused turn.
+- Database, React, MobX, bundle and pagination checks do not apply to these files.

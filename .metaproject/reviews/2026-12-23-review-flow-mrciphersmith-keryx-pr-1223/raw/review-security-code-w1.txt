@@ -1,0 +1,40 @@
+STATUS: DONE
+
+```json REVIEW_RESULT
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "No security finding in slice-01. The new trace writes ids, phase names and ages only, into owner-only journals; the approval and untrusted-content gates keep their behaviour.",
+  "findings": [],
+  "slices": [
+    "slice-01"
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "info": 0
+  }
+}
+```
+
+## Security Review, wave 1 (slice-01)
+
+Findings: 0 blocker, 0 major, 0 minor, 0 info. Read from the code; no test was run.
+
+### Verified clean
+- **Secrets or content in logs:** `src/lib/call-diagnostics.ts` (`turnBegin`, `turnPhase`, `turnEnd`, `tick`, `turnSnapshots`) writes turn, batch and call ids, phase names, ages and counts. All `turnPhase` calls in `src/commands/agent.ts` pass ids only. The new `event()` calls in `src/session/lease.ts`, `src/acp/session.ts` and `src/acp/server.ts` pass no detail; the one in `agent.ts` passes batch and call ids, which stay in the ring. The existing `tracePhase` labels, which `keryx acp` can now write in a stall dump, hold tool names, call ids and stages (`agent.ts`, `call-watchdog.ts`, `spawn-subagent-tool.ts`).
+- **Log injection:** a call id comes from the provider, but every row and dump goes through `JSON.stringify` (`src/lib/diagnostics-journal.ts`, `dump` in `call-diagnostics.ts`).
+- **Path traversal and file access:** the ACP journal name is `acp-<randomUUID>`, and the journal replaces characters outside `[A-Za-z0-9._-]`. `appendPrivateRecord` in `src/lib/config-dir.ts` opens with `O_NOFOLLOW`, mode 0600, and refuses non-regular, linked or group/world-accessible files.
+- **Protocol stream:** `startAcpDiagnostics` in `src/commands/acp.ts` prints the path through `logError` (stderr); the default journal warning also goes to stderr.
+- **Hook approval gate:** `whileOperatorAnswers` returns the approver's response unchanged or rethrows. `isApprovalFor` still checks it, and the existing catch still blocks the message.
+- **Untrusted-content gate on spawns:** `runsSpawnBatch` is the same condition as before, including `!untrustedGateBlocksSpawns`.
+- **Lease guard on writes:** both `save` functions in `src/commands/shell.ts` and the refusal in `src/acp/server.ts` still return or throw before `persistHistory`.
+- **Turn ids:** built with `randomBytes(6)`; they are correlation ids, not a security token.
+
+SQL, XSS, SSTI, CSRF, open redirect and NestJS/React checks: no such code in the slice.
+
+### Not verified
+- `src/session/native-coverage.generated.ts` was omitted from the slices as generated and was not read.
+
+Routing audit: graph_used: no (not needed beyond text search); wiki_used: no (not relevant); ctx_used: yes; raw_rg_used: no.

@@ -1,0 +1,29 @@
+{
+  "requested": "auto",
+  "depth": "full",
+  "reason": "auto: 20 files exceeds 5",
+  "head": "023b59009b1a70abf8a03848355cd87f4487bd40",
+  "files": [
+    "CHANGELOG.md",
+    "docs/docs/guides/shell-startup.md",
+    "output/hub-remote-sessions/native-command-coverage.json",
+    "src/acp/server.ts",
+    "src/acp/session-lease.test.ts",
+    "src/acp/session.ts",
+    "src/commands/acp.test.ts",
+    "src/commands/acp.ts",
+    "src/commands/agent-lifecycle-hooks.test.ts",
+    "src/commands/agent.test.ts",
+    "src/commands/agent.ts",
+    "src/commands/shell.ts",
+    "src/lib/call-diagnostics-continuous.test.ts",
+    "src/lib/call-diagnostics.test.ts",
+    "src/lib/call-diagnostics.ts",
+    "src/session/lease.test.ts",
+    "src/session/lease.ts",
+    "src/tui/tui-session-lease.test.ts",
+    "src/tui/tui-session-lease.ts",
+    "src/tui/tui-shell.ts"
+  ],
+  "changedLines": 1460
+}

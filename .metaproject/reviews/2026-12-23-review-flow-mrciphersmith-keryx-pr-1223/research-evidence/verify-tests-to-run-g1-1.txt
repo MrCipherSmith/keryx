@@ -1,0 +1,133 @@
+# keryx review verify-run
+finding: tests-to-run-g1
+command: bun test src/session/host.test.ts src/harness/tool/builtin/spawn-subagent-tool.test.ts src/commands/goal-command.test.ts src/commands/agent-permission-mode.test.ts src/commands/schedule-security.test.ts src/commands/agents-catalog-commands.test.ts src/commands/agent-trust-orchestration.test.ts src/acp/shell-profile.test.ts src/commands/agent-tool-call-budget.test.ts src/commands/agent-task-notification.test.ts src/commands/agent-question-axis.test.ts src/commands/interactive-agent-tools.test.ts src/commands/agent-commands.test.ts src/commands/agent-review-gate.test.ts src/commands/agent-hooks.test.ts src/harness/tool/builtin/spawn-subagent-tool.hooks.test.ts src/commands/shell-restored-session.test.ts src/acp/server-models.test.ts src/remote/telegram-permission.test.ts src/commands/agent.working-memory.test.ts src/harness/tool/builtin/spawn-subagent-linked.test.ts src/acp/assistant-profile.test.ts src/acp/assistant-service.test.ts src/commands/agent-untrusted-batch.test.ts src/harness/tool/builtin/spawn-subagent-external-seam.test.ts src/acp/server-thought-level.test.ts src/acp/shell-session-organize.test.ts src/commands/agent.restore-note.test.ts src/commands/acp.process.test.ts src/commands/agents-external-antigravity.test.ts src/commands/schedule-tools.test.ts src/commands/agent-destructive-gate.test.ts src/acp/server-mcp.test.ts src/acp/hub-sessions-cancel.server.test.ts src/commands/shell-approval.test.ts src/intake/intake-card.test.ts src/commands/shell-launch.test.ts src/commands/agent-orchestrator-log.test.ts src/commands/trigger-unattended.test.ts src/commands/shell-restored-system-line.test.ts src/harness/tool/builtin/spawn-subagent-lifecycle.test.ts src/session/commands/handlers.test.ts src/commands/mcp-untrusted.test.ts src/commands/shell-chat-session-sync.test.ts src/acp/session-reviews.test.ts src/rewind/history.test.ts src/commands/agent-commands.confusable.test.ts src/acp/permission-timeout.server.test.ts src/commands/agent-rewind-seam.test.ts src/commands/shell-chat-preservation.test.ts src/acp/restore-origin-note-nonce.server.test.ts src/commands/shell-subcommands-repl.test.ts src/commands/agent-granted-json.test.ts src/commands/agent-approval-context.test.ts src/commands/operator-confirm-rosters.test.ts src/commands/help-grouped.test.ts src/harness/tool/builtin/spawn-subagent-tool.provider-class.test.ts src/acp/session-review-store.test.ts src/harness/tool/builtin/spawn-subagent-childtools.test.ts src/harness/tool/builtin/spawn-subagent-pools.test.ts src/acp/unanswered-message.server.test.ts src/commands/call-watchdog.test.ts src/tui/diag-command.test.ts src/acp/turn-recovery.server.test.ts src/commands/shell-task-registry-wiring.test.ts src/tui/session-picker-acp.test.ts 
+cwd: /home/user/keryx
+time: 2026-12-23T08:09:22.600Z
+exit: 0
+
+--- stdout ---
+bun test v1.4.5 (a7733435c)
+# agents external run
+
+status: Error
+conversation: t-1
+partial output: ok
+
+structured result is not valid JSON: JSON Parse error: Unexpected identifier "ok"
+# agents external run
+
+status: Error
+conversation: conv-test
+partial output: OK
+
+structured result is not valid JSON: JSON Parse error: Unexpected identifier "OK"
+# agents external run
+
+status: Error
+conversation: conv-test
+partial output: OK
+
+structured result is not valid JSON: JSON Parse error: Unexpected identifier "OK"
+# agents external run
+
+status: Error
+conversation: conv-test
+partial output: OK
+
+structured result is not valid JSON: JSON Parse error: Unexpected identifier "OK"
+# agents external run
+
+status: Error
+conversation: t-1
+partial output: ok
+
+structured result is not valid JSON: JSON Parse error: Unexpected identifier "ok"
+# agents external run
+
+status: Error
+conversation: conv-test
+partial output: OK
+
+structured result is not valid JSON: JSON Parse error: Unexpected identifier "OK"
+--- stderr ---
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+
+src/commands/agents-external-antigravity.test.ts:
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-launch-63dlND/diagnostics/32b1ef8c-8c7b-4d1a-bf8b-120270710d2a.events.ndjson
+keryx: starting…
+keryx: continuous diagnostics -> /tmp/keryx-shell-launch-Wojoh4/diagnostics/64be8433-aa00-41cb-9ee9-d98746878c45.events.ndjson
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+keryx: saving session history and memory…
+keryx: local evidence preserved; workspace review/delivery pending (not accepted memory).
+keryx: session ownership released.
+
+ 1156 pass
+ 1 skip
+ 0 fail
+ 6607 expect() calls
+Ran 1157 tests across 66 files. [99.58s]

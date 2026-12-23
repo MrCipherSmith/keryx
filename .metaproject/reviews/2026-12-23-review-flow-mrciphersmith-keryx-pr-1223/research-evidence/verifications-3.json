@@ -1,0 +1,37 @@
+{
+  "status": "DONE",
+  "verifier": "review-verifier",
+  "summary": "4 findings, 4 executed: 4 confirmed",
+  "verifications": [
+    {
+      "finding": "review-logic-w1:F-001",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f001.test.ts` (real runAgentTurn, scripted provider, process-wide callDiagnostics journaling to a temp dir) -> 1 pass, 3 fail. turn.end read from the journal is outcome=completed lastPhase=stop-hook for a normal turn, a turn aborted during a parallel spawn batch, a turn aborted during the model stream and a turn ended by a provider error; the three failing assertions are that each of the last three differs from normal. Control (passes): a throw out of the core journals outcome=error lastPhase=start. Budget, no-progress and hook-block returns were not run. Only the turn.end row is identical: the aborted batch also lacks its batch.end row."
+    },
+    {
+      "finding": "review-logic-w1:F-002",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f002.test.ts` -> 3 pass, 2 fail. Real runAgentRepl, session lease taken over while five parallel spawns run: session.lease_lost=1, session.detached.output_skipped=0, no tool-output file, and the following turn journals no such row either. Real runAgentTurn with detach plus abort during the batch: 0 rows. Controls (pass): detach without abort -> 1 row; lease lost during one sequential call in runAgentRepl -> 1 row; no loss -> tool-output files written. The full-screen Shell was not run; its onLost listener (src/tui/tui-shell.ts:8452-8461) was read and also cancels the turn and detaches the ref."
+    },
+    {
+      "finding": "review-logic-w1:F-003",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-3/f003.test.ts` -> 0 pass, 1 fail. Path driven: desktopReviewerQuestion -> createSpawnSubagentTool askReviewerContext -> child runAgentTurn requestReviewerContext, with a real pending Desktop question. While it waits the child turn is in phase model.done and the parent call at stage reviewer-question. With Date.now moved forward, turn.stall rows are 0 at 9 min, 1 at 10.5 min (phase=model.done, phaseAgeMs=630008), 2 at 26 min, 3 at 42 min and still 3 at 74 min; the turn finished normally once answered. Each of those dumps also names the parent call at reviewer-question, a stall check the finding says predates this PR. The watcher was started by the test; src/commands/shell.ts:4390 starts it in the shell (read, not run)."
+    },
+    {
+      "finding": "review-logic-w1:F-004",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "`bun test /tmp/claude-0/s/552446662250/scratchpad/verifier-1/lost-lease.test.ts` re-run in this pass (real runShell and runAgentRepl, lease taken over after turn 1, two more messages sent) -> 0 pass, 2 fail on the \"Not saved\" assertion; in each loop model calls=3, second and third turns not saved, takeover lines=1, \"Not saved\" lines=0. Outside tests and definitions the notice is used only in src/tui/tui-shell.ts. CHANGELOG.md:25 and docs/docs/guides/shell-startup.md:76-78 state the notice without limiting it to the full-screen Shell. Same result as research-evidence/verifier-pass-1.txt."
+    }
+  ],
+  "stats": {
+    "confirmed": 4,
+    "refuted": 0,
+    "unverifiable": 0,
+    "not_checked": 0
+  }
+}

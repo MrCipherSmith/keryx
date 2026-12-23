@@ -1,0 +1,49 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-pr-contract",
+  "summary": "The TUI changes match the PR body, and the regenerated inventory matches the file it hashes. One minor mismatch between the notice rule's comment and its call site.",
+  "findings": [
+    {
+      "id": "F-004",
+      "severity": "minor",
+      "file": "src/tui/tui-shell.ts",
+      "line": null,
+      "quote": "fromOperator: origin === \"operator\" && source === undefined,",
+      "problem": "The rule the PR body points to documents that a line \"from another source (hub, Telegram) or another agent\" gets no notice, but this call site counts an agent line that herdr-core typed into the composer as the operator's. Such a line arrives with origin \"operator\" and no source; that is why `agentShaped`, computed a few lines below, also tests `looksLikeHcMessage(line)`.",
+      "impact": "After a lost lease, an `<hc from=\"…\">` line prints the \"Not saved\" notice as if the operator had written it. The notice text is still true, so the cost is a rule comment and a call site that disagree for whoever edits them next.",
+      "suggested_fix": "Compute `agentShaped` before the notice and pass `fromOperator: origin === \"operator\" && source === undefined && !agentShaped`, or drop \"another agent\" from the comment on needsLostLeaseNotice.",
+      "evidence": "src/tui/tui-session-lease.ts, needsLostLeaseNotice comment: \"a line from another source (hub, Telegram) or another agent is answered where it came from\". src/tui/tui-shell.ts: \"Flow 481: another agent's line (herdr-core typed it), not the operator's\" above `const agentShaped = source === undefined && (origin === \"agent-message\" || looksLikeHcMessage(line));`. PR body: \"The rule is `needsLostLeaseNotice` in `src/tui/tui-session-lease.ts`\". By code reading; not run.",
+      "confidence": "medium",
+      "reviewer": "review-pr-contract",
+      "dedupe_key": "lost-lease-notice-agent-typed-line",
+      "location_class": "in-diff"
+    }
+  ],
+  "stats": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 1,
+    "info": 0
+  },
+  "slices": [
+    "slice-02"
+  ],
+  "inputs_unreadable": []
+}
+```
+
+## Summary
+
+- F-004 minor: an agent line typed by herdr-core is treated as the operator's by the "Not saved" notice.
+
+The readline gap in the same notice is F-001 in wave 1.
+
+### Claims checked and found to hold
+
+- "/new does not" get the notice: the call site passes `isShellCommand` from findAgentCommand.
+- saveSession journals the refused save through the lease holder.
+- "Regenerated native-coverage inventory": the sha256 recorded for src/tui/tui-shell.ts in native-command-coverage.json equals the sha256 of the file at head. The changed rows seen are source hashes and receipt digests; the digests and native-coverage.generated.ts (omitted from the slice) were not recomputed.

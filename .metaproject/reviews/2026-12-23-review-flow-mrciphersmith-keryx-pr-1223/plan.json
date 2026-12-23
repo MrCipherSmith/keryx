@@ -1,0 +1,109 @@
+{
+  "v": 1,
+  "package": "/home/user/keryx/.claude/worktrees/review-1223-main/.metaproject/reviews/2026-12-23-review-flow-mrciphersmith-keryx-pr-1223",
+  "target": {
+    "kind": "pr",
+    "ref": "https://github.com/MrCipherSmith/keryx/pull/1223",
+    "base": "f36105b7c638a86c3d909422f54a66810c935964",
+    "head": "023b59009b1a70abf8a03848355cd87f4487bd40"
+  },
+  "round": {
+    "number": 1,
+    "mode": "first",
+    "source": "none",
+    "previous": null,
+    "range": {
+      "base": "f36105b7c638a86c3d909422f54a66810c935964",
+      "head": "023b59009b1a70abf8a03848355cd87f4487bd40"
+    },
+    "fixHunks": 0,
+    "newHunks": 437,
+    "priorFindings": 0,
+    "carried": 0,
+    "line": "round 1 — no previous round found (sources tried: local-package: none, git-history: none, github-block: none, github-comments: none, flow: not consulted (the package is not bound to a flow))"
+  },
+  "slices": {
+    "fix": [],
+    "new": [
+      {
+        "id": "slice-01",
+        "files": [
+          "CHANGELOG.md",
+          "docs/docs/guides/shell-startup.md",
+          "src/acp/server.ts",
+          "src/acp/session.ts",
+          "src/acp/session-lease.test.ts",
+          "src/commands/acp.test.ts",
+          "src/commands/agent-lifecycle-hooks.test.ts",
+          "src/commands/agent.test.ts",
+          "src/commands/acp.ts",
+          "src/commands/agent.ts",
+          "src/commands/shell.ts",
+          "src/lib/call-diagnostics-continuous.test.ts",
+          "src/lib/call-diagnostics.test.ts",
+          "src/lib/call-diagnostics.ts",
+          "src/session/lease.test.ts",
+          "src/session/lease.ts",
+          "src/tui/tui-session-lease.test.ts"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-backend",
+          "review-clean-code",
+          "review-degradation",
+          "review-frontend",
+          "review-highload",
+          "review-logic",
+          "review-performance",
+          "review-regression",
+          "review-security-code",
+          "review-style",
+          "review-testing-practices"
+        ]
+      },
+      {
+        "id": "slice-02",
+        "files": [
+          "src/tui/tui-session-lease.ts",
+          "src/tui/tui-shell.ts",
+          "output/hub-remote-sessions/native-command-coverage.json"
+        ],
+        "depth": "deep",
+        "roles": [
+          "review-architecture",
+          "review-backend",
+          "review-clean-code",
+          "review-degradation",
+          "review-frontend",
+          "review-highload",
+          "review-logic",
+          "review-performance",
+          "review-regression",
+          "review-security-code",
+          "review-style"
+        ]
+      }
+    ]
+  },
+  "roster": [
+    "review-architecture",
+    "review-degradation",
+    "review-highload",
+    "review-logic",
+    "review-performance",
+    "review-regression",
+    "review-security-code",
+    "review-testing-practices"
+  ],
+  "dispatches": 15,
+  "minutes": {
+    "min": 8,
+    "max": 20
+  },
+  "overThreshold": false,
+  "overReasons": [],
+  "planKey": "4e6c8919a351318a",
+  "warnings": [],
+  "next": "dispatch"
+}
