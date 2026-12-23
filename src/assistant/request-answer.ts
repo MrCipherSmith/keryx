@@ -51,7 +51,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { effectiveClass } from "./answer-provider";
 import { resolveRequest, requestStatus } from "./broker";
-import { askArgsOf, fullRequestText, isAskRow, markHidden, matchAskText, requestHasHiddenChars, requestSummary, type AskRowArgs, type AskRowOption } from "./escalation";
+import { askArgsOf, fullRequestText, isAskRow, markHidden, plainSpaces, matchAskText, requestHasHiddenChars, requestSummary, type AskRowArgs, type AskRowOption } from "./escalation";
 import { journalAssistantAnswer, journalOperatorAnswer } from "./journal";
 import { effectiveRight, loadRights, type LoadRightsResult } from "./rights";
 import { isOrphaned } from "./stale";
@@ -425,8 +425,8 @@ export interface RequestDetailView {
   allowFreeform?: boolean;
 }
 
-function shown(text: string, max: number): string {
-  const clean = markHidden(redactSensitiveText(text));
+function shown(text: string, max: number, prose = false): string {
+  const clean = markHidden(redactSensitiveText(prose ? plainSpaces(text) : text));
   return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
 }
 
@@ -435,7 +435,7 @@ export function requestDetailView(request: AssistantRequest): RequestDetailView 
   const ask = askArgsOf(request);
   const base = {
     summary: requestSummary(request, SUMMARY_VIEW_MAX),
-    detail: shown(fullRequestText(request), DETAIL_VIEW_MAX),
+    detail: shown(fullRequestText(request), DETAIL_VIEW_MAX, isAskRow(request)),
     verbs: answerVerbsFor(request),
   };
   if (ask === undefined) return { requestKind: isAskRow(request) ? "question" : "permission", ...base };
@@ -444,8 +444,8 @@ export function requestDetailView(request: AssistantRequest): RequestDetailView 
     ...base,
     options: ask.options.map((option) => ({
       id: shown(option.id, 200),
-      label: shown(option.label, 200),
-      description: shown(option.description, 500),
+      label: shown(option.label, 200, true),
+      description: shown(option.description, 500, true),
       recommended: option.recommended,
     })),
     allowFreeform: ask.allowFreeform,

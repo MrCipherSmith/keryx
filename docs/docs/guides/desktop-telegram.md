@@ -78,11 +78,18 @@ The integration sends final answers and limited progress messages. When a model 
 
 When the session, a subagent or a child agent asks for approval, the topic gets the request with **Allow** and **Deny**. This holds for work you started in Desktop too.
 
-- **You see all of it, or you cannot allow it.** The request shows the whole command, change or arguments. When it is longer than about 1,500 characters or holds hidden characters, only **Deny** is there; allow it in Desktop.
+- **You see all of it, or you cannot allow it.** The request shows the whole command, change or arguments, and for a child agent's command the folder it runs in. When it is longer than about 1,500 characters or holds characters you cannot see (such as zero-width or blank-looking ones), only **Deny** is there; allow it in Desktop.
 - **Only the paired account can answer,** once per request. There is no "Always" button.
 - **The first answer counts,** from the topic, Desktop, Team Hub or the assistant's bot. The other copies close, and the topic says where it was answered.
-- **Some requests stay in Desktop.** The topic then says that a request waits and why, without its text: a command Keryx marks as destructive (such as one with `sudo`, or `rm` on a home folder), one that publishes (such as `git push`), a launch of another agent, anything that touches credentials or may hold a secret, and what needs a confirmation of its own. Other deletions, such as `rm` on a project folder, get buttons, so read the command.
-- **The buttons expire** after an hour, or with the request when it has a shorter limit. An expired button approves nothing, and a request with no limit of its own stays open in Desktop.
+- **Some requests stay in Desktop.** The topic then says that a request waits and why, without its text:
+  - a command Keryx marks as destructive, such as one with `sudo`, or `rm` on a home folder;
+  - one that publishes, such as `git push`;
+  - a start of another agent: an external child agent, or a known agent program in a command, such as `claude -p` or `codex exec`;
+  - one that reads or passes on credentials: known files such as `.env`, `~/.aws/credentials` or an SSH key, known commands such as `gh auth token`, or a password on the command line;
+  - one whose program Keryx cannot read, such as downloaded or decoded text sent to a shell;
+  - what needs a confirmation of its own.
+- **This recognizes known forms; it is not a guarantee.** A command can do the same in a form Keryx does not know, for example through a script in the project, and then it gets buttons. Other deletions, such as `rm` on a project folder, get buttons too. Read the command before you allow it.
+- **The buttons expire** after an hour, or with the request when it has a shorter limit. An expired button approves nothing, and a request with no limit of its own stays open in Desktop. After **Detach** or a lost connection the buttons go away and approve nothing, and an open request waits in Desktop.
 - **A request that follows outside text,** such as a web page or a child agent's own request, says so. Check it with care.
 
 The background service must be at least as new as Desktop. With an older one, the topic says that a request waits in Desktop.
@@ -91,7 +98,7 @@ The background service must be at least as new as Desktop. With an older one, th
 
 Work that began with a Telegram message asks to its end, whatever the mode of the session:
 
-- **A child agent it starts.** You approve the start, and then each command and file change of the child, in all of its later turns, also when you write to that child from Desktop. In a session in Ask mode a managed child cannot be started at all, from Telegram or from Desktop.
+- **A child agent it starts.** You approve the start in Desktop, and then each command and file change of the child, in all of its later turns, also when you write to that child from Desktop. In a session in Ask mode a managed child cannot be started at all, from Telegram or from Desktop.
 - **A message it sends to a child you started in Desktop.** The child asks for that turn, and for what goes on with it until the child reports it done. Your own messages to the child follow the mode of the session again after that.
 - **The turn that reads the child's answer,** and whatever that turn starts.
 - **A `keryx shell` it opens** in the Desktop terminal: it opens in Ask mode.

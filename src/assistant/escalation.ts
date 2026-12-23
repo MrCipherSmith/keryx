@@ -173,9 +173,11 @@ export function askArgsOf(request: Pick<AssistantRequest, "kind" | "tool" | "arg
 // Everything shown makes them visible as `⟦U+XXXX⟧`, and a request that holds one is never allowed with
 // one press: what the operator reads may differ in order or structure from what Allow approves.
 
-// Also what draws as nothing or as a blank: the Hangul fillers and the variation selectors, the app's own set
-// (`apps/desktop/src/session/toolInput.ts`). U+FE0E and U+FE0F right after an emoji only pick how it is drawn.
-const HIDDEN = String.raw`(?![\t\n\r])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0]|[\uFE00-\uFE0D]|[\u{E0100}-\u{E01EF}]|(?<!\p{Extended_Pictographic})(?:\uFE0E|\uFE0F)`;
+// Also what draws as nothing or as a blank: every code point Unicode lets a renderer ignore (the Hangul fillers, the
+// variation selectors, the grapheme joiner), the blank Braille pattern, the empty musical note, and every space but the
+// ordinary one, which a shell does not split words at. The app marks the same set (`apps/desktop/src/session/toolInput.ts`).
+// U+FE0E and U+FE0F right after an emoji only pick how it is drawn.
+const HIDDEN = String.raw`(?![\t\n\r ]|\uFE0E|\uFE0F)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}]|(?<!\p{Extended_Pictographic})(?:\uFE0E|\uFE0F)`;
 const HIDDEN_CHAR = new RegExp(HIDDEN, "u");
 const HIDDEN_CHARS = new RegExp(HIDDEN, "gu");
 
@@ -196,7 +198,13 @@ function flattenLines(text: string): string {
 
 /** The request holds a character that changes what the operator reads (see `markHidden`). */
 export function requestHasHiddenChars(request: AssistantRequest): boolean {
-  return request.edit?.hidden === true || hasHiddenChars(fullRequestText(request));
+  const text = fullRequestText(request);
+  return request.edit?.hidden === true || hasHiddenChars(isAskRow(request) ? plainSpaces(text) : text);
+}
+
+/** For prose (a question, a title, an answer), where a no-break or thin space is typography: read as an ordinary space. */
+export function plainSpaces(text: string): string {
+  return text.replace(/\p{Zs}/gu, " ");
 }
 
 export type AllowTarget = { ok: true; option: AskRowOption } | { ok: false; reason: string };
@@ -607,7 +615,7 @@ export const DETAIL_MAX = 1_500;
 
 function oneLine(text: string, max: number): string {
   // Hidden characters are made visible before whitespace is folded (`\s` also matches U+FEFF and U+2028).
-  const flat = markHidden(redactSensitiveText(text)).replace(/\s+/g, " ").trim();
+  const flat = markHidden(redactSensitiveText(plainSpaces(text))).replace(/\s+/g, " ").trim();
   return flat.length > max ? `${clipSafe(flat, max - 1)}…` : flat;
 }
 
@@ -828,7 +836,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   const task = oneLine(short(request.sessionTask ?? ""), TASK_MAX);
   const raw = fullRequestText(request);
   const hiddenChars = requestHasHiddenChars(request);
-  const shownText = (text: string): string => markHidden(redactSensitiveText(text));
+  const shownText = (text: string): string => markHidden(redactSensitiveText(isAskRow(request) ? plainSpaces(text) : text));
   const full = shownText(raw);
   const askArgs = askArgsOf(request);
   // A row the session leg cut is not shown in full however short it is now (logic F-001, SEC-R2-001).

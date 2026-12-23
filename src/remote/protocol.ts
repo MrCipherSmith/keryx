@@ -487,6 +487,8 @@ export interface ApprovalBody {
   denyOnly?: true;
   /** Desktop only: the request stays open in Keryx Desktop when these buttons expire, and the message says so. */
   openInDesktop?: true;
+  /** The request is a Desktop session's: when the connection to it is lost, the request stays open in Keryx Desktop. */
+  inDesktop?: true;
 }
 
 /** The shell's report of what became of an "Always" press (flow 396): serve edits the message once. */

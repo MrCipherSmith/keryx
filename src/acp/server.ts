@@ -257,7 +257,8 @@ import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSess
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
 import { ChildChannel, clientManagesChildren, type ChildChannelDeps } from "./child-channel";
 import { childEditPatch } from "./child-edit-patch";
-import { createChildPermissionGate, type ChildGateContext, type ChildPermissionRequest } from "./child-channel-gate";
+import { hcAgentLaunchesOf } from "../lib/command-risk";
+import { childCommandArgs, createChildPermissionGate, type ChildGateContext, type ChildPermissionRequest } from "./child-channel-gate";
 import { continueTargetOf } from "../assistant/done-card";
 import { type LimitDeps, limitsOn } from "../assistant/limits";
 import { assistantProcessIsAlive, runningPid } from "../assistant/telegram-runtime";
@@ -961,6 +962,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     readonly overLimit?: boolean;
     /** Where the turn's work began, as its own asks are held to it (`work-origin.ts`). Absent: the turn asks by the session's mode. */
     origin?: () => WorkOrigin;
+    /** Its asks go to the app and the session's own topic only: not to the assistant's inbox, not to a shared Hub session. */
+    readonly topicOnly?: true;
     /**
      * Assistant profile, a turn a driven project session's request started: a permission ask waits at most `ms`, then
      * is denied and `timedOut` tells the operator, so one unanswered ask does not hold the chat for hours.
@@ -1499,15 +1502,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   /**
    * A question of a managed child whose work began with a message from outside: asked the way that turn's own questions
-   * are (the app's card, the topic's notice, the assistant's Telegram topic, a shared Hub session), though no turn may be
+   * are (the app's card, the session's topic, the assistant's Telegram topic, a shared Hub session), though no turn may be
    * running any more. The first valid answer wins; past the wait it is denied and the chat and the topic are told.
+   * For work started in the app (`topicOnly`) it reaches the app and the session's topic, and nothing else.
    */
   async function askForRemoteChild(
     sessionId: string,
     params: AcpRequestPermissionRequest,
     request: ChildPermissionRequest,
     context: ChildGateContext,
-    risk: { readonly destructive: boolean; readonly credentials: boolean; readonly ownerRisk?: string },
+    risk: { readonly destructive: boolean; readonly credentials: boolean; readonly hcAgentLaunch: boolean; readonly ownerRisk?: string },
+    topicOnly = false,
   ): Promise<AcpRequestPermissionResponse | "expired" | undefined> {
     let expired = false;
     // Its edit is read off the same card as keryx's own, so it goes to the assistant's broker as one.
@@ -1517,6 +1522,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       cancelled: false,
       permissionRequestIds: new Set(),
       task: `@${context.name}, a child agent`,
+      ...(topicOnly ? { topicOnly: true as const } : {}),
       permissionWait: {
         ms: Math.max(1, context.approvalTimeoutMs),
         timedOut: (subject) => {
@@ -1539,9 +1545,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         approval: {
           tool: request.kind === "execute" ? "shell_exec" : patch !== undefined ? "apply_patch" : request.tool,
           ...(request.kind === "edit" ? { kind: "edit" as const } : {}),
-          input: JSON.stringify(patch !== undefined ? { patch } : request.kind === "execute" && request.command !== undefined ? { command: request.command } : request.paths.length > 0 ? { paths: request.paths, request: request.input } : request.input),
+          input: JSON.stringify(patch !== undefined ? { patch } : request.kind === "execute" && request.command !== undefined ? childCommandArgs(request, context.worktree) : request.paths.length > 0 ? { paths: request.paths, request: request.input } : request.input),
           // A child's request is its own text: only the operator answers it, whatever the assistant may answer itself.
-          meta: { fingerprint: params.toolCall.toolCallId, destructive: risk.destructive, ...(risk.credentials ? { credentials: true } : {}), ...(risk.ownerRisk === undefined ? {} : { ownerRisk: risk.ownerRisk }), untrustedOrigin: true, subagent: true, subagentId: context.runId },
+          meta: { fingerprint: params.toolCall.toolCallId, destructive: risk.destructive, ...(risk.credentials ? { credentials: true } : {}), ...(risk.hcAgentLaunch ? { hcLaunch: hcAgentLaunchesOf(request.command ?? "").join(", ") } : {}), ...(risk.ownerRisk === undefined ? {} : { ownerRisk: risk.ownerRisk }), untrustedOrigin: true, subagent: true, subagentId: context.runId },
         },
       });
       return expired ? "expired" : answer;
@@ -2723,7 +2729,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ...(alwaysAsks(turn.origin?.() ?? "session") || ask.approval.meta?.ownerRisk !== undefined ? { operatorOnly: true } : {}),
         ...registryLink(() => requestId, (actor) => { viaBroker = actor; }),
       };
-      const assistantLeg = assistant === undefined || approval === undefined ? undefined : assistant.approvalLeg(approval);
+      const assistantLeg = assistant === undefined || approval === undefined || turn.topicOnly === true ? undefined : assistant.approvalLeg(approval);
       const generation = telegramBindings.currentGeneration(sessionId);
       const topicCard = generation === undefined ? undefined : topicCardFor(sessionId, generation, approval, ask);
       if (topicCard !== undefined || hub?.answerable === true || assistantLeg !== undefined) {
@@ -2827,7 +2833,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     };
     // While the session is shared, every pending ask is visible to the Hub; it may answer only an eligible one.
     return async (ask): Promise<AcpRequestPermissionResponse | undefined> => {
-      const hub = turn.cancelled || !clientAnswersPermissions || ask.approval === undefined
+      const hub = turn.cancelled || !clientAnswersPermissions || ask.approval === undefined || turn.topicOnly === true
         ? undefined
         : hubShares.present(sessionId, turn, { ...ask.approval, options: ask.options });
       let own: { requestId?: string } = {};
@@ -4233,10 +4239,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         permissions: createChildPermissionGate({
           sessionId,
           ownerRisk: ownerRiskFor(sessionId),
-          keepsTime: (context) => beganOutside(context.origin ?? "session"),
+          keepsTime: (context) => beganOutside(context.origin ?? "session") || telegramBindings.currentGeneration(sessionId) !== undefined,
           ask: async (request, onSent, asked) => {
             if (!clientAnswersPermissions || stopping) return undefined;
-            if (beganOutside(asked.context.origin ?? "session")) return askForRemoteChild(sessionId, request, asked.request, asked.context, asked.classification);
+            const outside = beganOutside(asked.context.origin ?? "session");
+            // An attached topic hears of a child of the app's own work as well, as it does of the session's other requests.
+            if (outside || telegramBindings.currentGeneration(sessionId) !== undefined) return askForRemoteChild(sessionId, request, asked.request, asked.context, asked.classification, !outside);
             const outcome = await requestChildPermission(sessionId, request, onSent);
             if (outcome.kind !== "result") return undefined;
             const result = outcome.result;
