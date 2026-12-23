@@ -869,9 +869,15 @@ budget before anything notices. This escalates — exit 1 — when the same find
 in two rounds or two consecutive rounds produce identical output, **regardless of
 the remaining budget**, which it deliberately never reads.
 
-It reads the review packages on disk and `tasks[].attempts.count` from
-`flow.json`, not the session's memory: a resumed orchestrator's context starts at
-zero while the real count does not.
+It reads the review packages on disk and the task's attempt log in `flow.json`,
+not the session's memory: a resumed orchestrator's context starts at zero while
+the real count does not. The number of attempts it shows counts tries: a
+`started` entry and the `failed` or `blocked` entry that ends it are one try,
+while the stored `tasks[].attempts.count` is still the number of log entries.
+
+With `--task <Tn>` on a task that has a lane, it compares only the rounds whose
+recorded target is that lane's pull request or its branch, and prints how many
+it left out as `rounds_left_out: N`.
 
 ## Tell reviewers to quote, not to count
 

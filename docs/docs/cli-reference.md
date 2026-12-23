@@ -4986,7 +4986,7 @@ keryx flow schema [--out <path>]
 | `task plan <id> <taskId>` | `--files <a,b,…>` (required), `--ac AC1,AC2`, `--security`, `--tier light\|standard\|deep\|auto` with `--reason "<why>"` | Record the task's files, compute its tier and resolve the tier's model. See [task plan](#task-plan-files-tier-and-model). |
 | `task lane <id> <taskId>` | `--branch <branch>` (required), `--pr <url>`; or `--clear --reason "<why>"` | Record the task's own branch and pull request, or take a mistaken lane off. See [the lane and the `task done` gate](#the-lane-and-the-task-done-gate). |
 | `delivery set <id> <mode>` | `single-pr\|task-prs`, `--reason "<why>"` (required) | Change how code tasks land. Refused once a task has an attempt or a lane, or a code task (`implement`, `test`, `docs`) is done. `single-pr` drops the recorded flow branch. |
-| `branch set <id>` | `--branch <branch>`, `--reason "<why>"` (both required) | Record or repair the flow branch of a `task-prs` flow. Refused for a `single-pr` flow, for the base branch (the default branch when no base is recorded), for a name that is not a local branch name, and for a branch that is a task's lane. |
+| `branch set <id>` | `--branch <branch>`, `--reason "<why>"` (both required) | Record or repair the flow branch of a `task-prs` flow. Refused for a `single-pr` flow, for the flow's recorded base branch or the repository's default branch (`origin/HEAD`, else `main` and `master`), also when another base is recorded (the message says which of the two it is), for a name that is not a local branch name, and for a branch that is a task's lane. |
 | `task add <id>` | `--title "<t>"` (required), `--kind context\|implement\|test\|review\|docs`, `--depends T1,T2` | Append a task. `--depends` is read by `flow next` and validated by `flow check`. |
 | `task done <id> <taskId>` | `--disposition completed\|blocked\|failed\|skipped`, `--reason "<why>"` | Mark a task `done`. In a `task-prs` flow a task with a lane is [refused until its pull request is merged](#the-lane-and-the-task-done-gate). A `failed` or `blocked` close **records an attempt automatically** — those two dispositions are attempts by definition, and requiring a second command is why the counter read zero across seven flows. |
 | `task attempt <id> <taskId>` | `--outcome started\|failed\|blocked` (required), `--detail "<what happened>"` | Record one execution attempt explicitly. Appends to the same append-only log `task done` writes to. |
@@ -5184,7 +5184,11 @@ into the flow's own branch. The [guide](guides/flow-task-lanes.md) describes wha
 `flow-orchestrator` does with it; the commands are below.
 
 `flow start` records the checkout's current branch as the flow branch, unless
-`flow branch set` named one first. It refuses the base branch and a detached HEAD.
+`flow branch set` named one first. It refuses a detached HEAD,
+the flow's recorded base branch and the repository's default branch
+(`origin/HEAD`, else `main` and `master`), also when another base is recorded.
+`flow branch set` and `flow task lane` refuse those two branches too, and the
+message says which of the two it is.
 
 `flow status` prints `delivery:` for every flow, and `branch:` (or
 `branch:  not recorded`) for a `task-prs` one. Under a planned task it adds the
@@ -5207,10 +5211,14 @@ then the files:
 A task is listed when its dependencies are done, it has no open attempt and no
 lane, and it shares no file with work in flight (an open lane or an open
 attempt). A task with no recorded files starts only alone. Two listed tasks may
-share a file; each says so, and only one of them should start:
+share a file; each says so, and only one of them should start. Every kind of
+answer also prints `worker limit: N (flow.max_task_workers)`: the value of
+`flow.max_task_workers` in `.metaproject/tasks.config.json` when that is a whole
+number above zero, else 3. The list is not cut to the limit.
 
 ```console
 2 task(s) can start now
+  • worker limit: 3 (flow.max_task_workers)
   → T6 Change b (implement) shares files with T7: start one of them
   → T7 Both (docs) shares files with T6: start one of them
 ```
@@ -5222,8 +5230,9 @@ Each task held back gets a line with the cause: `waiting on T5`,
 heading is `Nothing can start until work in flight ends`, or
 `Blocked: N task(s) remain and none can start` (exit `1`), and a dependency cycle
 is named as `Blocked by a dependency cycle: …`. `--json` gives `kind` (`ready`,
-`waiting`, `blocked`, `none`, `closed`), and for the first three `ready` (each
-with `task` and `overlaps`), `held` (`task`, `reason`, `with`) and `cycle`.
+`waiting`, `blocked`, `none`, `closed`), `maxWorkers` (the worker limit) for
+every kind, and for the first three `ready` (each with `task` and `overlaps`),
+`held` (`task`, `reason`, `with`) and `cycle`.
 
 #### `task plan`: files, tier and model
 
@@ -5262,8 +5271,10 @@ describes, and stored on the task. A failed resolution never refuses the plan.
 #### The lane and the `task done` gate
 
 `task lane` works only in a `task-prs` flow with a recorded flow branch, on a
-task that is not completed. The lane's branch cannot be the flow branch, the base
-branch or another task's lane. `--pr` is a full
+task that is not completed. The lane's branch cannot be the flow branch, another
+task's lane, the flow's recorded base branch or the repository's default branch
+(`origin/HEAD`, else `main` and `master`), also when another base is recorded;
+for the last two, the message says which it is. `--pr` is a full
 `https://<host>/<owner>/<repo>/pull/<number>` URL of a repository this checkout
 has a remote for, and the pull request is read from GitHub: it must go into the
 flow branch and come from the lane's branch. Without `--pr` the recorded one
@@ -6396,7 +6407,7 @@ wider one counts. `KERYX_REVIEW_PR_BASE=off` skips the `gh` read.
 | Subcommand | Description |
 |---|---|
 | `attach` | Create a managed package linked to an existing Task Manager flow. Like `start`, it marks the package active (`.metaproject/data/review-active/active-review.json`, not committed) so keryx writes `tool-calls/orchestrator.jsonl` itself; `review complete` removes the pointer when it closes the package. |
-| `start` | Create a standalone managed review package, and mark it active: from then on `keryx memory` commands, the MCP memory tools and the keryx agent's memory calls append to the package's `tool-calls/orchestrator.jsonl` (the agent never writes that file). `--style` turns on the two readability roles (`review-clean-code`, `review-style`), which are off by default; `--with-role <role>` turns on one role that is off. The choice is stored in the package's `round-roles.json`, so `required --package`, `ledger build` and `complete` all see it; `attach` and `ingest` refuse both flags. |
+| `start` | Create a standalone managed review package, and mark it active: from then on `keryx memory` commands, the MCP memory tools and the keryx agent's memory calls append to the package's `tool-calls/orchestrator.jsonl` (the agent never writes that file). `--style` turns on the two readability roles (`review-clean-code`, `review-style`), which are off by default; `--with-role <role>` turns on one role that is off. The choice is stored in the package's `round-roles.json`, so `required --package`, `ledger build` and `complete` all see it; `attach` and `ingest` refuse both flags. `start --flow <id>` is refused with exit 1 before anything is written; link the round with `keryx review ingest --flow <id> --review-id <id>`. |
 | `ingest` | Convert an existing report into a managed package, optionally linked to a flow. |
 | `status` | Print mode, status, target, flow link, coverage count, and `filter_stats`. Exits 1 when `filter_stats` does not hold together. After those it prints what the round left behind that no count shows, and nothing when there is none: `Not run: <n> candidates (cap <c>): <mutant ids>` for proposed mutants no pass has run, `held: <finding> stays <severity> (mutant <id>): <reason>` for a severity a presentation-only survivor did not raise, and `follow-up open: <id> <text>` (or `follow-up narrowed: … (remains: …)`) for each parent follow-up no disposition closes. |
 | `readiness` | Print the twelve-item checklist that gates `completed` and publishing (`keryx review readiness <review-id-or-path> [--json]`): every changed file covered, no file the blast radius cut left unreviewed, every planned reviewer ingested, the verifier's coverage stated, the ledger READY, coverage.md truthful, the head matching the PR, leftovers named in the report, the changed-file count equal to the PR's own list, and the orchestrator's memory reads confined to its one memory stage (`memory-outside-stage`: any other orchestrator `keryx memory` call in `tool-calls/orchestrator.jsonl`, which keryx writes itself, fails it; a call by a reviewer's id passes, and a call with no caller is `unattributed`, which warns in the detail and never blocks. `orchestrator log: recorded` or `orchestrator log: none`, and the unattributed count, show on `review readiness`, `review status`, the Review depth tab and the sidebar. Limits: only calls through keryx are visible; unmarked calls outside the keryx shell are `unattributed`; the log is not a sandbox; the log is a plain editable file; `review start --memory-query "<query>"` records the stage query in the manifest's `cleanContext` block), every held finding answered by the operator (`premise-decisions`: a finding `review-premise` held as `challenged` or `owner-decision` without a recorded `decide-premise` answer fails it; not waivable, each held finding needs its own answer), and, last, every open finding whose quote ingest could not place answered (`quotes-located`: a finding flagged `quote_unlocated` with no disposition fails it, naming the reason and any candidate lines; waivable). Each failing item prints its evidence and the command that repairs it. It writes nothing and exits 1 when the verdict is NOT READY. `review complete` refuses `completed` while an item fails; only the operator waives one, any item but `premise-decisions`, in a terminal (`--waive <item> "<quote>"`, recorded with the time; a reviewer's own memory lookup is never judged). `review status`, the Review depth tab, the sidebar and `/review readiness` show the same verdict from the same projection. |
@@ -8301,9 +8312,27 @@ budget**, which it deliberately never reads: a detector handed the remaining
 budget is a detector that can be argued out of firing.
 
 It reads real persisted state — the flow's review packages on disk, ordered by
-`manifest.createdAt`, and `tasks[].attempts.count` from `flow.json` — never a
+`manifest.createdAt`, and the task's attempt log in `flow.json` — never a
 session's own memory. A resumed orchestrator's context starts at zero while the
-real count does not.
+real count does not. The number of attempts it shows counts tries, not log
+entries: a `started` entry and the `failed` or `blocked` entry that ends it are
+one try. `flow status`, `flow next` (also `resume.attempts` in `--json`) and
+`flow task attempt` show the same number. The stored `tasks[].attempts.count` is
+still the number of log entries.
+
+With `--task <Tn>`, when the task has a [lane](#the-lane-and-the-task-done-gate),
+only the rounds whose recorded target is that lane's pull request or its branch
+are compared. The output then has a line, printed also when N is 0:
+
+```text
+rounds_left_out: N (their target is not the lane of T9: branch <branch>, <pull request url>)
+```
+
+For a lane with no recorded pull request, the rounds are matched by the branch
+only, and the line ends in `no pull request recorded` instead of the address.
+
+A task without a lane compares every round of the flow. An unknown task id is
+refused with the known ids, exit `1`.
 
 A finding's identity is its `dedupe_key`, then its `global_id`, then a derived
 key over reviewer, file, symbol, line and problem text. Never the display `id`:
