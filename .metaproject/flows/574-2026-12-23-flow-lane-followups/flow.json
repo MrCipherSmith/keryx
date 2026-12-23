@@ -1,0 +1,561 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "574",
+  "slug": "flow-lane-followups",
+  "title": "Flow lane follow-ups: five defects the lanes of flow 571 found",
+  "status": "in-progress",
+  "createdAt": "2026-12-23T13:21:42.191Z",
+  "updatedAt": "2026-12-23T14:40:37.965Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:53b7b980df3becad2969aa79f873cfdd4ca2e2e0e4117674466ec0c45ea80121",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "feat/flow-task-lanes",
+  "delivery": "task-prs",
+  "origin": {
+    "kind": "human-request",
+    "quote": "На найденных мелочах",
+    "source": "owner, orchestrator session of flow 571, 2026-12-23"
+  },
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "scaffold row replaced by T5 to T12 of the plan"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "scaffold row replaced by T5 to T12 of the plan"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "scaffold row replaced by T5 to T12 of the plan"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "scaffold row replaced by T5 to T12 of the plan"
+    },
+    {
+      "id": "T5",
+      "title": "Refuse the default branch as a flow or lane branch",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [
+        "AC1"
+      ],
+      "evidenceRefs": [],
+      "budget": {},
+      "files": [
+        "src/flow/delivery.test.ts",
+        "src/flow/delivery.ts",
+        "src/flow/lane.test.ts"
+      ],
+      "tier": {
+        "value": "standard",
+        "reasons": [
+          "kind:implement",
+          "files:3",
+          "dependants:3",
+          "criteria:none-sensitive",
+          "attempt:1",
+          "base:standard"
+        ]
+      },
+      "model": {
+        "tier": "standard",
+        "host": "claude-code",
+        "provider": "anthropic",
+        "model": "sonnet",
+        "inherit": false,
+        "source": "host-alias",
+        "reason_id": "host-alias",
+        "reason": "Claude Code takes its own class word: tier standard is \"sonnet\", which the host resolves to its newest model of that class",
+        "excluded": [],
+        "placement": null
+      }
+    },
+    {
+      "id": "T6",
+      "title": "Refuse review start --flow and name the command that links a round",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [
+        "AC2"
+      ],
+      "evidenceRefs": [],
+      "budget": {},
+      "files": [
+        "src/commands/review-start-flow.test.ts",
+        "src/commands/review.ts"
+      ],
+      "tier": {
+        "value": "deep",
+        "reasons": [
+          "kind:implement",
+          "files:2",
+          "dependants:65 (1 file(s) not in the graph)",
+          "criteria:none-sensitive",
+          "attempt:1",
+          "base:standard",
+          "floor:blast-radius"
+        ]
+      },
+      "model": {
+        "tier": "deep",
+        "host": "claude-code",
+        "provider": "anthropic",
+        "model": "opus",
+        "inherit": false,
+        "source": "host-alias",
+        "reason_id": "host-alias",
+        "reason": "Claude Code takes its own class word: tier deep is \"opus\", which the host resolves to its newest model of that class",
+        "excluded": [],
+        "placement": null
+      }
+    },
+    {
+      "id": "T7",
+      "title": "review loop --task compares only the rounds of that task",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T6",
+        "T8"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [
+        "AC3"
+      ],
+      "evidenceRefs": [],
+      "budget": {},
+      "files": [
+        "src/commands/review.ts",
+        "src/review/loop-task.test.ts",
+        "src/review/loop.ts"
+      ],
+      "tier": {
+        "value": "deep",
+        "reasons": [
+          "kind:implement",
+          "files:3",
+          "dependants:67 (1 file(s) not in the graph)",
+          "criteria:none-sensitive",
+          "attempt:1",
+          "base:standard",
+          "floor:blast-radius"
+        ]
+      },
+      "model": {
+        "tier": "deep",
+        "host": "claude-code",
+        "provider": "anthropic",
+        "model": "opus",
+        "inherit": false,
+        "source": "host-alias",
+        "reason_id": "host-alias",
+        "reason": "Claude Code takes its own class word: tier deep is \"opus\", which the host resolves to its newest model of that class",
+        "excluded": [],
+        "placement": null
+      }
+    },
+    {
+      "id": "T8",
+      "title": "Count tries, not log entries, wherever attempts are shown or capped",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [
+        "AC4"
+      ],
+      "evidenceRefs": [],
+      "budget": {},
+      "files": [
+        "src/commands/flow.ts",
+        "src/commands/trigger-dispatch.ts",
+        "src/flow/attempts.test.ts",
+        "src/flow/machine.ts",
+        "src/flow/service.ts",
+        "src/review/loop.test.ts",
+        "src/review/loop.ts"
+      ],
+      "tier": {
+        "value": "deep",
+        "reasons": [
+          "kind:implement",
+          "files:7",
+          "dependants:166",
+          "criteria:none-sensitive",
+          "attempt:1",
+          "base:standard",
+          "floor:blast-radius"
+        ]
+      },
+      "model": {
+        "tier": "deep",
+        "host": "claude-code",
+        "provider": "anthropic",
+        "model": "opus",
+        "inherit": false,
+        "source": "host-alias",
+        "reason_id": "host-alias",
+        "reason": "Claude Code takes its own class word: tier deep is \"opus\", which the host resolves to its newest model of that class",
+        "excluded": [],
+        "placement": null
+      }
+    },
+    {
+      "id": "T9",
+      "title": "flow next --ready reports flow.max_task_workers",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [
+        "AC5"
+      ],
+      "evidenceRefs": [],
+      "budget": {},
+      "files": [
+        "src/commands/flow-ready.ts",
+        "src/flow/ready.test.ts",
+        "src/flow/task-workers.test.ts",
+        "src/flow/task-workers.ts"
+      ],
+      "tier": {
+        "value": "standard",
+        "reasons": [
+          "kind:implement",
+          "files:4",
+          "dependants:1 (2 file(s) not in the graph)",
+          "criteria:none-sensitive",
+          "attempt:1",
+          "base:standard"
+        ]
+      },
+      "model": {
+        "tier": "standard",
+        "host": "claude-code",
+        "provider": "anthropic",
+        "model": "sonnet",
+        "inherit": false,
+        "source": "host-alias",
+        "reason_id": "host-alias",
+        "reason": "Claude Code takes its own class word: tier standard is \"sonnet\", which the host resolves to its newest model of that class",
+        "excluded": [],
+        "placement": null
+      }
+    },
+    {
+      "id": "T10",
+      "title": "Changelog and CLI reference for the five commands",
+      "kind": "docs",
+      "status": "todo",
+      "dependsOn": [
+        "T5",
+        "T6",
+        "T7",
+        "T8",
+        "T9"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [
+        "AC6"
+      ],
+      "evidenceRefs": [],
+      "budget": {},
+      "files": [
+        "CHANGELOG.md",
+        "docs/docs/cli-reference.md",
+        "docs/docs/guides/review-with-a-record.md"
+      ],
+      "tier": {
+        "value": "light",
+        "reasons": [
+          "kind:docs",
+          "files:3",
+          "dependants:0 (3 file(s) not in the graph)",
+          "criteria:none-sensitive",
+          "attempt:1",
+          "base:standard",
+          "light:small-scope"
+        ]
+      },
+      "model": {
+        "tier": "light",
+        "host": "claude-code",
+        "provider": "anthropic",
+        "model": "haiku",
+        "inherit": false,
+        "source": "host-alias",
+        "reason_id": "host-alias",
+        "reason": "Claude Code takes its own class word: tier light is \"haiku\", which the host resolves to its newest model of that class",
+        "excluded": [],
+        "placement": null
+      }
+    },
+    {
+      "id": "T11",
+      "title": "Review of the whole flow branch before the final pull request",
+      "kind": "review",
+      "status": "todo",
+      "dependsOn": [
+        "T5",
+        "T6",
+        "T7",
+        "T8",
+        "T9",
+        "T10"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T12",
+      "title": "Type check, lint and green CI of the final draft pull request",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [
+        "T5",
+        "T6",
+        "T7",
+        "T8",
+        "T9",
+        "T10"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-23T13:21:42.191Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-23T13:23:20.517Z",
+      "event": "task-added",
+      "detail": "T5: Refuse the default branch as a flow or lane branch"
+    },
+    {
+      "at": "2026-12-23T13:23:21.032Z",
+      "event": "task-added",
+      "detail": "T6: Refuse review start --flow and name the command that links a round"
+    },
+    {
+      "at": "2026-12-23T13:23:21.662Z",
+      "event": "task-added",
+      "detail": "T7: review loop --task compares only the rounds of that task"
+    },
+    {
+      "at": "2026-12-23T13:23:22.300Z",
+      "event": "task-added",
+      "detail": "T8: Count tries, not log entries, wherever attempts are shown or capped"
+    },
+    {
+      "at": "2026-12-23T13:23:22.905Z",
+      "event": "task-added",
+      "detail": "T9: flow next --ready reports flow.max_task_workers"
+    },
+    {
+      "at": "2026-12-23T13:23:23.409Z",
+      "event": "task-added",
+      "detail": "T10: Changelog and CLI reference for the five commands"
+    },
+    {
+      "at": "2026-12-23T13:23:23.971Z",
+      "event": "task-added",
+      "detail": "T11: Review of the whole flow branch before the final pull request"
+    },
+    {
+      "at": "2026-12-23T13:23:24.533Z",
+      "event": "task-added",
+      "detail": "T12: Type check, lint and green CI of the final draft pull request"
+    },
+    {
+      "at": "2026-12-23T13:23:25.057Z",
+      "event": "task-depends-set",
+      "detail": "T7: dependsOn T6, T8 (was empty) — T7 changes src/commands/review.ts and src/review/loop.ts, which T6 and T8 change first"
+    },
+    {
+      "at": "2026-12-23T13:23:25.554Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-23T13:23:26.110Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-23T13:23:26.625Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-23T13:23:27.155Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-23T13:23:27.971Z",
+      "event": "task-planned",
+      "detail": "T5: tier standard, 3 file(s)"
+    },
+    {
+      "at": "2026-12-23T13:23:29.013Z",
+      "event": "task-planned",
+      "detail": "T6: tier deep, 2 file(s)"
+    },
+    {
+      "at": "2026-12-23T13:23:30.682Z",
+      "event": "task-planned",
+      "detail": "T7: tier deep, 3 file(s)"
+    },
+    {
+      "at": "2026-12-23T13:23:32.424Z",
+      "event": "task-planned",
+      "detail": "T8: tier deep, 7 file(s)"
+    },
+    {
+      "at": "2026-12-23T13:23:33.608Z",
+      "event": "task-planned",
+      "detail": "T9: tier standard, 4 file(s)"
+    },
+    {
+      "at": "2026-12-23T13:23:34.438Z",
+      "event": "task-planned",
+      "detail": "T10: tier light, 3 file(s)"
+    },
+    {
+      "at": "2026-12-23T14:40:37.339Z",
+      "event": "frozen",
+      "detail": "6 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-23T14:40:37.965Z",
+      "event": "started",
+      "detail": "flow branch: fix/flow-lane-followups"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/flow/delivery.test.ts src/flow/lane.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/commands/review-start-flow.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/review/loop-task.test.ts src/review/loop.test.ts src/review/loop-real-path.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/flow/attempts.test.ts src/review/loop.test.ts src/commands/trigger-dispatch.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/flow/task-workers.test.ts src/flow/ready.test.ts"
+    },
+    "AC6": {
+      "kind": "judged"
+    }
+  },
+  "branch": "fix/flow-lane-followups"
+}
