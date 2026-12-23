@@ -47,6 +47,8 @@
 // request. A send that fails on the network, a 5xx or a 429 says nothing about the request: the row stays
 // `pending` and is tried again on a later tick, after Telegram's `retry_after` or a doubling backoff, at most
 // `MAX_SEND_ATTEMPTS` times and within `SEND_RETRY_WINDOW_MS` of the first failure; only then is it `undelivered`.
+// A row that ends `undelivered` queues one note for the topic (chat-mailbox.ts, which tries again): the chat says nothing
+// of a request whose card the owner was to get, so without the note they would hear nothing.
 // The count, the next try and the suggestion already made are kept in `inbox/<id>.send.json`, so a restart
 // neither resets the cap nor asks the model again.
 // A request already past its deadline is not posted at all (its session stopped waiting): it is
@@ -76,6 +78,7 @@ import { copyTextButton, isBotApiError, type BotApi, type InlineButtonStyle, typ
 import { redactSensitiveText } from "../security/service";
 import { decidedBeforeModel, effectiveClass, type AnswerOutcome, type AnswerProvider } from "./answer-provider";
 import { listPending, requestStatus, resolveRequest } from "./broker";
+import { queueMirror } from "./chat-mailbox";
 import { type EditBody, patchArgs, renderEditBody, renderPathsBody, summarizeEdit } from "./diff-summary";
 import { shortenFolders } from "./digest";
 import { dropOrphaned, isOrphaned } from "./stale";
@@ -1072,6 +1075,12 @@ function describeError(error: unknown): string {
   return isBotApiError(error) ? `${error.kind}${error.status === undefined ? "" : ` ${error.status}`}` : "error";
 }
 
+/** What the topic is told of a request whose card did not get there: where it waits, and nothing of what it asks. */
+function undeliveredNote(request: AssistantRequest): string {
+  const whose = isAssistantChatRequest(request) ? "of the assistant chat" : `in ${projectTitle(request)}`;
+  return `A request ${whose} waits in Keryx Desktop. Its card could not be delivered here.`;
+}
+
 /** Post every pending row that has not been posted. Sequential, oldest first; never throws for one row. */
 export async function escalatePending(deps: EscalationDeps): Promise<EscalationReport> {
   const report: EscalationReport = { sent: [], failed: [], expired: [], retrying: [], alreadyPosted: 0 };
@@ -1085,6 +1094,15 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
       write();
     } catch {
       event("journal-failed", id);
+    }
+  };
+
+  /** `row` was closed `undelivered` by this call, so this runs once for it, also over a restart. */
+  const tellUndelivered = (row: AssistantRequest): void => {
+    try {
+      queueMirror(deps.dir, "note", undeliveredNote(row), now(), undefined, row.registryId === undefined ? {} : { requestId: row.registryId });
+    } catch {
+      event("note-failed", row.id);
     }
   };
 
@@ -1189,6 +1207,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
       if (closed.ok) {
         journal(row.id, () => journalUndelivered({ ...base, ruleMatched: reason, model, note: `send failed (${describeError(error)}${attempts > 1 ? `, after ${attempts} attempts` : ""})` }, deps.dir));
         report.failed.push(row.id);
+        tellUndelivered(row);
       }
       continue;
     }
@@ -1224,6 +1243,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
       if (closed.ok) {
         journal(row.id, () => journalUndelivered({ ...base, ruleMatched: reason, model, note: "the escalation record could not be written" }, deps.dir));
         report.failed.push(row.id);
+        tellUndelivered(row);
       } else {
         // Somebody else closed the row first (the session settled it, or a press landed): theirs stands.
         event("record-failed-already-closed", `${row.id}: ${closed.reason}`);
