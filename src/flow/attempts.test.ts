@@ -227,6 +227,24 @@ test("574 AC4 — a count with an empty log is still reported, and no record is 
   expect(taskAttemptCount({})).toBe(0);
 });
 
+test("574 AC4 — overlapping sessions count high: the log cannot tell an overlap from an abandoned start", () => {
+  expect(taskAttemptCount(logged("started", "started", "failed", "failed"))).toBe(3);
+});
+
+test("574 AC4 — a damaged record reports the larger of the stored count and the log, the same everywhere", () => {
+  const at = "2026-12-23T00:00:00.000Z";
+  const short: FlowTask = {
+    id: "T1", title: "a", kind: "implement", status: "todo",
+    attempts: { count: 5, log: [{ at, outcome: "failed" }] },
+  };
+  expect(taskAttemptCount(short)).toBe(5);
+  expect(taskResumeState(short)).toMatchObject({ kind: "unresolved", reason: "log-incomplete", attempts: 5 });
+
+  const long: FlowTask = { ...short, attempts: { count: 1, log: logged("started", "failed", "started").attempts?.log ?? [] } };
+  expect(taskAttemptCount(long)).toBe(3);
+  expect(taskResumeState(long)).toMatchObject({ kind: "unresolved", reason: "log-incomplete", attempts: 3 });
+});
+
 test("574 AC4 — the resume state counts tries and still checks the stored count against the log", () => {
   const task: FlowTask = {
     id: "T1", title: "a", kind: "implement", status: "todo",
@@ -236,6 +254,11 @@ test("574 AC4 — the resume state counts tries and still checks the stored coun
   expect(taskResumeState({ ...task, attempts: { count: 2, log: task.attempts?.log ?? [] } })).toMatchObject({
     kind: "unresolved",
     reason: "log-incomplete",
+  });
+  expect(taskResumeState({ ...task, ...logged("started", "failed", "started") })).toMatchObject({
+    kind: "unresolved",
+    reason: "attempt-not-closed",
+    attempts: 2,
   });
 });
 

@@ -404,6 +404,12 @@ test("574 AC4: attempts are tries, not log entries", async () => {
   expect(await readTaskAttemptCount(cwd, "203", "T1")).toBe(2);
 });
 
+test("574 AC4: a log shorter than the stored count does not lower the number", async () => {
+  const { cwd } = await fixtureFlow({ count: 5, log: [{ at: "2026-08-30T00:00:00.000Z", outcome: "failed" }] });
+
+  expect(await readTaskAttemptCount(cwd, "203", "T1")).toBe(5);
+});
+
 test("a flow with no reviews directory yields no rounds rather than throwing", async () => {
   const { cwd } = await fixtureFlow();
 

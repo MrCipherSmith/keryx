@@ -181,15 +181,22 @@ export function isUnknownDisposition(task: FlowTask): boolean {
 // would have accused all 99 of being interrupted.
 
 /**
- * How many attempts (tries) a task has had: the number every surface shows and every cap compares.
+ * How many attempts (tries) a task has had: the number the `keryx flow` and `keryx review loop` commands show and the
+ * trigger dispatcher compares with its cap.
  *
  * The log holds one entry when an attempt starts and another when it ends, and the stored `attempts.count` is the
  * number of entries, so it says about twice the real number. An attempt is a `started` entry together with the entry
- * that closes it, or a closing entry recorded on its own. With no log to read, the stored count is the answer.
+ * that closes it, or a closing entry recorded on its own.
+ *
+ * Both unclear cases take the higher number, the safe side for a cap:
+ * - The stored count and the length of the log differ (a damaged record, or a count with no log): the larger of the two.
+ * - Two sessions overlapped (`started, started, failed, failed`): 3. The log cannot tell an overlap from an abandoned
+ *   start, so the second end counts as an attempt of its own.
  */
 export function taskAttemptCount(task: Pick<FlowTask, "attempts">): number {
-  const log = task.attempts?.log;
-  if (!Array.isArray(log) || log.length === 0) return task.attempts?.count ?? 0;
+  const log = task.attempts?.log ?? [];
+  const count = task.attempts?.count ?? 0;
+  if (count !== log.length) return Math.max(count, log.length);
   let attempts = 0;
   let open = false;
   for (const entry of log) {
@@ -285,14 +292,14 @@ export function taskResumeState(task: FlowTask): TaskResumeState {
   if (log.length === 0) {
     // The counter says work was attempted and the log has nothing to date it
     // against. "Never started" would be a lie in the safe-looking direction.
-    return { kind: "unresolved", reason: "count-without-log", attempts: count };
+    return { kind: "unresolved", reason: "count-without-log", attempts: taskAttemptCount(task) };
   }
   const last = log[log.length - 1] as AttemptEntry;
   if (count !== log.length) {
     return {
       kind: "unresolved",
       reason: "log-incomplete",
-      attempts: Math.max(count, log.length),
+      attempts: taskAttemptCount(task),
       openedAt: last.at,
       ...(last.detail === undefined ? {} : { detail: last.detail }),
     };
