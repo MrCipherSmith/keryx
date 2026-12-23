@@ -206,6 +206,22 @@ test("the session, the catalogue and the stored profiles may each spell an id th
   }
 });
 
+test("of two spellings of one stored model, the operator's tier counts, then the one that cannot chat", async () => {
+  const deep = async () =>
+    (await taskTierModelHere({ tier: "deep", env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: ["acme-ultra-1", "acme-large-4", "acme-mini-2"] }] })).record.model;
+  await refreshModelProfiles("acme", ["acme-ultra-1"], { "acme-ultra-1": { chatCapable: false } }, { dir });
+  await setModelProfileField("Acme", "Acme-Ultra-1", { field: "priceInputPerMillion", value: 1 }, dir);
+  expect(await deep()).toBe("acme-large-4");
+  await setModelProfileField("ACME", "ACME-Ultra-1", { field: "tier", value: "deep" }, dir);
+  expect(await deep()).toBe("acme-ultra-1");
+});
+
+test("an operator's tier stored in another case keeps a :free model eligible", async () => {
+  await setModelProfileField("Acme", "Acme-Large-5:free", { field: "tier", value: "deep" }, dir);
+  const { record } = await taskTierModelHere({ tier: "deep", env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: ["acme-large-5:free", "acme-large-4", "acme-mini-2"] }] });
+  expect(record).toMatchObject({ model: "acme-large-5:free", excluded: [] });
+});
+
 test("a malformed id in a catalogue file is skipped, not reported as failed discovery", async () => {
   const file = path.join(dir, "mixed.json");
   writeFileSync(file, JSON.stringify([{ name: "acme", models: [null, 7, "acme-large-5", "acme-mini-2"] }]));

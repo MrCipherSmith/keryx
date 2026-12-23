@@ -51,13 +51,14 @@ export function detectTaskTierHost(env: Env = process.env): TaskTierHost {
 /**
  * The stored profiles of `providerId`, by normalised model id. The session, the catalogue and the store each carry their
  * own spelling, and tiers are resolved without regard to case, so the store is read that way too.
- * Where it holds one model under two spellings, the one the operator set a tier on counts.
+ * Where it holds one model under two spellings, the one the operator set a tier on counts, then one that says the model
+ * cannot chat.
  */
 function profilesOf(providerId: string, configDir?: string): ReadonlyMap<string, ModelProfile> {
   try {
     const own = Object.values(loadModelProfiles(configDir)).filter((p) => normaliseModelId(p.providerId) === normaliseModelId(providerId));
-    const byOperator = (p: ModelProfile): number => (p.strengthTier.source === "operator" ? 1 : 0);
-    return new Map(own.sort((a, b) => byOperator(a) - byOperator(b)).map((p) => [normaliseModelId(p.modelId), { ...p, providerId }]));
+    const weight = (p: ModelProfile): number => (p.strengthTier.source === "operator" ? 2 : p.chatCapable ? 0 : 1);
+    return new Map(own.sort((a, b) => weight(a) - weight(b)).map((p) => [normaliseModelId(p.modelId), { ...p, providerId }]));
   } catch {
     // An unreadable store holds no pins and no profiles; the names still decide.
     return new Map();
