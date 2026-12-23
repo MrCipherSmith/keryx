@@ -19,7 +19,7 @@ export type HeldTask = { task: FlowTask; with: string[] } & (
   | { reason: "attempt-open"; resume: TaskResumeState }
   /** Its own lane is open: it has already started. */
   | { reason: "lane-open" }
-  /** It shares a file with a task whose lane is open, or that lane records no files. */
+  /** It may share a file with work in flight: an open lane, or an open attempt. */
   | { reason: "files-held" }
   /** It records no files, so it starts only alone: `with` is what it would run beside. */
   | { reason: "runs-alone" }
@@ -71,7 +71,9 @@ export function readyTasks(tasks: readonly FlowTask[]): Exclude<ReadyDecision, {
   if (open.length === 0) return { kind: "none", ready: [], held: [], cycle: [] };
 
   const byId = new Map(tasks.map((task) => [task.id.toUpperCase(), task]));
-  const lanes = open.filter((task) => task.lane !== undefined);
+  // Work in flight holds its files: an open lane, or an open attempt, since a
+  // worker is dispatched before its lane is recorded.
+  const busy = open.filter((task) => task.lane !== undefined || taskResumeState(task).kind === "unresolved");
   const held: HeldTask[] = [];
   const candidates: FlowTask[] = [];
   for (const task of open) {
@@ -79,7 +81,7 @@ export function readyTasks(tasks: readonly FlowTask[]): Exclude<ReadyDecision, {
       .map((dependency) => dependency.toUpperCase())
       .filter((dependency) => byId.get(dependency)?.status !== "done");
     const resume = taskResumeState(task);
-    const holders = lanes.filter((other) => other !== task && mayShareFiles(task, other)).map((other) => other.id);
+    const holders = busy.filter((other) => other !== task && mayShareFiles(task, other)).map((other) => other.id);
     if (waitingOn.length > 0) held.push({ task, reason: "waiting-on-dependencies", with: waitingOn });
     else if (resume.kind === "unresolved") held.push({ task, reason: "attempt-open", with: [], resume });
     else if (task.lane !== undefined) held.push({ task, reason: "lane-open", with: [] });
@@ -105,7 +107,12 @@ export function readyTasks(tasks: readonly FlowTask[]): Exclude<ReadyDecision, {
     task,
     overlaps: startable.filter((other) => other !== task && mayShareFiles(task, other)).map((other) => other.id),
   }));
-  const cycle = tasksInCycles(tasks).filter((id) => byId.get(id)?.status !== "done");
+  // Over unfinished tasks only: a done task orders nothing, so it closes no
+  // loop. A task depending on itself is a cycle the peel does not report.
+  const selfDependent = open
+    .filter((task) => (task.dependsOn ?? []).some((dependency) => dependency.toUpperCase() === task.id.toUpperCase()))
+    .map((task) => task.id.toUpperCase());
+  const cycle = [...new Set([...tasksInCycles(open), ...selfDependent])].sort();
   const inFlight = held.some((entry) => entry.reason === "attempt-open" || entry.task.lane !== undefined);
   const kind = ready.length > 0 ? "ready" : cycle.length === 0 && inFlight ? "waiting" : "blocked";
   return { kind, ready, held, cycle };

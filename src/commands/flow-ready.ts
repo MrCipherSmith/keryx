@@ -4,7 +4,7 @@ import { closedFlowNextText, readyDecision, type HeldTask } from "../flow/ready"
 import type { FlowService } from "../flow/types";
 
 export const FLOW_READY_HELP =
-  "keryx flow next <id> --ready [--json]   (every task that can start now: dependencies done, no open attempt, no file shared with an open lane; a task without recorded files is listed alone)";
+  "keryx flow next <id> --ready [--json]   (every task that can start now: dependencies done, no open attempt, no file shared with work in flight; a task without recorded files is listed alone)";
 
 function heldText(entry: HeldTask): string {
   const others = entry.with.join(", ");
@@ -16,7 +16,7 @@ function heldText(entry: HeldTask): string {
     case "lane-open":
       return "its lane is open";
     case "files-held":
-      return `may share a file with an open lane: ${others}`;
+      return `may share a file with work in flight: ${others}`;
     case "runs-alone":
       return `records no files, so it starts alone, not beside ${others}`;
   }

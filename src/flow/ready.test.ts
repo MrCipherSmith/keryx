@@ -73,6 +73,63 @@ describe("readyTasks", () => {
     });
   });
 
+  test("a running attempt holds its files before any lane is recorded", () => {
+    const decision = readyTasks([
+      task("T1", { files: ["a.ts"], attempts: attempted("started") }),
+      task("T2", { files: ["a.ts"] }),
+      task("T3"),
+      task("T4", { files: ["b.ts"] }),
+    ]);
+    expect(ids(decision)).toEqual(["T4"]);
+    expect(held(decision)).toEqual({
+      T1: ["attempt-open", []],
+      T2: ["files-held", ["T1"]],
+      T3: ["files-held", ["T1"]],
+    });
+  });
+
+  test("only an open attempt in flight is waiting, not blocked", () => {
+    expect(readyTasks([task("T1", { attempts: attempted("started") })]).kind).toBe("waiting");
+  });
+
+  test.each([
+    [" src/a.ts ", "src/a.ts"],
+    ["src\\a.ts", "src/a.ts"],
+    ["src//dir/", "src/dir/x.ts"],
+    ["src/x/../a.ts", "src/a.ts"],
+    [".", "src/a.ts"],
+    ["src/dir/x.ts", "src/dir"],
+  ])("%j and %j are one file", (held_, wanted) => {
+    const decision = readyTasks([task("T1", { files: [held_], lane }), task("T2", { files: [wanted] })]);
+    expect(ids(decision)).toEqual([]);
+  });
+
+  test.each([
+    ["a/../../b.ts", "b.ts"],
+    ["../b.ts", "b.ts"],
+  ])("%j is not %j", (held_, wanted) => {
+    const decision = readyTasks([task("T1", { files: [held_], lane }), task("T2", { files: [wanted] })]);
+    expect(ids(decision)).toEqual(["T2"]);
+  });
+
+  test("a blank entry is no recorded file, and disjoint ready tasks name no overlap", () => {
+    expect(held(readyTasks([task("T1", { files: ["a.ts"] }), task("T2", { files: [" "] })]))["T2"]).toEqual(["runs-alone", ["T1"]]);
+    const decision = readyTasks([task("T1", { files: ["a.ts"] }), task("T2", { files: ["b.ts"] })]);
+    expect("ready" in decision && decision.ready.map((entry) => entry.overlaps)).toEqual([[], []]);
+  });
+
+  test("a done task closes no cycle", () => {
+    const decision = readyTasks([task("T1", { status: "done", dependsOn: ["T2"] }), task("T2", { dependsOn: ["T1"] })]);
+    expect(ids(decision)).toEqual(["T2"]);
+    expect("cycle" in decision && decision.cycle).toEqual([]);
+  });
+
+  test("a self-dependency is a cycle, blocked even with work in flight", () => {
+    const decision = readyTasks([task("T1", { files: ["a.ts"], lane }), task("T2", { dependsOn: ["t2"] })]);
+    expect(decision.kind).toBe("blocked");
+    expect("cycle" in decision && decision.cycle).toEqual(["T2"]);
+  });
+
   test("ready tasks that share a file are both listed and named against each other", () => {
     const decision = readyTasks([task("T1", { files: ["a.ts"] }), task("T2", { files: ["a.ts", "b.ts"] })]);
     expect("ready" in decision && decision.ready.map((entry) => entry.overlaps)).toEqual([["T2"], ["T1"]]);
@@ -184,10 +241,53 @@ describe("keryx flow next --ready", () => {
     expect(await Bun.file(file).text()).toBe(before);
   }, 90_000);
 
+  test("names what holds each task, and says when it can only wait", async () => {
+    const running = attempted("started");
+    const { root } = await flowWith([
+      task("T1", { files: ["a.ts"], lane }),
+      task("T2", { files: ["a.ts"] }),
+      task("T3", { files: ["b.ts"], attempts: running }),
+      task("T4", { dependsOn: ["T1"] }),
+    ]);
+    const result = await keryx(root, "flow", "next", "001", "--ready");
+    expect(result.code).toBe(0);
+    for (const line of [
+      "Nothing can start until work in flight ends",
+      "its lane is open",
+      "may share a file with work in flight: T1",
+      "an attempt has no recorded end",
+      "waiting on T1",
+    ]) {
+      expect(result.stdout).toContain(line);
+    }
+  }, 90_000);
+
+  test("marks overlapping ready tasks and says why one waits its turn", async () => {
+    const { root } = await flowWith([task("T1", { files: ["a.ts"] }), task("T2", { files: ["a.ts"] }), task("T3")]);
+    const result = await keryx(root, "flow", "next", "001", "--ready");
+    expect(result.stdout).toContain("shares files with T2: start one of them");
+    expect(result.stdout).toContain("records no files, so it starts alone, not beside T1, T2");
+  }, 90_000);
+
+  test("every task done", async () => {
+    const { root } = await flowWith([task("T1", { status: "done" })]);
+    expect((await keryx(root, "flow", "next", "001", "--ready")).stdout).toContain("Every task is done.");
+  }, 90_000);
+
+  test("a closed flow says so", async () => {
+    const { root, file } = await flowWith([task("T1")]);
+    const flow = await Bun.file(file).json();
+    await writeFile(file, JSON.stringify({ ...flow, status: "closed" }, null, 2), "utf8");
+    const result = await keryx(root, "flow", "next", "001", "--ready");
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("is closed; it hands out no task");
+  }, 90_000);
+
   test("a cycle exits non-zero and names the tasks", async () => {
     const { root } = await flowWith([task("T1", { dependsOn: ["T2"] }), task("T2", { dependsOn: ["T1"] })]);
     const result = await keryx(root, "flow", "next", "001", "--ready");
     expect(result.code).toBe(1);
     expect(result.stdout).toContain("dependency cycle: T1, T2");
+    expect((await keryx(root, "flow", "next", "001", "--ready", "--json")).code).toBe(1);
   }, 90_000);
 });
