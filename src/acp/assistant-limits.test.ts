@@ -188,7 +188,7 @@ describe("the queue", () => {
     await service?.stop();
     expect(kept().queue).toEqual(["from Telegram", "from Desktop"]);
     // Where each began is kept with it, also for the text whose app is gone.
-    expect(kept().origins).toEqual(["telegram", "session"]);
+    expect(kept().origins).toEqual(["assistant", "session"]);
     expect(never.requests).toHaveLength(0);
 
     limitOf(box.dir, 100);

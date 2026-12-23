@@ -5,7 +5,7 @@
 // Read-only, and the same redaction as the other views: no secret, no Telegram user id.
 
 import { redactSensitiveText } from "../security/service";
-import { markHidden } from "./escalation";
+import { markHidden, plainSpaces } from "./escalation";
 import { listDecisions, type DecisionView } from "./journal";
 import { projectName, readableArgs } from "./naming";
 import { readRequest, readResolution } from "./store";
@@ -46,7 +46,7 @@ export interface HistoryView {
 }
 
 function clean(text: string): string {
-  const flat = markHidden(redactSensitiveText(text)).replace(/\s+/g, " ").trim();
+  const flat = markHidden(redactSensitiveText(plainSpaces(text))).replace(/\s+/g, " ").trim();
   return flat.length > TEXT_MAX ? `${flat.slice(0, TEXT_MAX - 1)}…` : flat;
 }
 

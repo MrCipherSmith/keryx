@@ -189,7 +189,7 @@ test("a busy session puts the text back first and tries again; every prompt is m
   expect(child.sent.find((f) => f["id"] === "in1")).toMatchObject({ result: { accepted: true } });
   const sentPrompts = child.sent.filter((f) => f["method"] === "session/prompt") as { params: { sessionId: string; prompt: unknown; _meta: unknown } }[];
   expect(sentPrompts.map((p) => p.params.prompt)).toEqual([[{ type: "text", text: "do it" }], [{ type: "text", text: "do it" }]]);
-  expect(sentPrompts.every((p) => JSON.stringify(p.params._meta) === JSON.stringify({ keryx: { unwatched: true, workOrigin: "telegram" } }))).toBe(true);
+  expect(sentPrompts.every((p) => JSON.stringify(p.params._meta) === JSON.stringify({ keryx: { unwatched: true, workOrigin: "assistant" } }))).toBe(true);
   expect(mirrorTexts(b)).toEqual([]);
 }, 20_000);
 

@@ -40,20 +40,20 @@ interface Asked {
 }
 
 /** A registered session with a raw stream (it never acknowledges anything) and one approval asked of it. */
-async function ask(sessionId: string, approvalAckMs?: number): Promise<Asked> {
+async function ask(sessionId: string, approvalAckMs?: number, more: Record<string, unknown> = {}): Promise<Asked> {
   rig = makeRig();
   made = true;
   const serve = await rig.startServe(approvalAckMs === undefined ? {} : { service: { surface: { approvalAckMs } } });
-  return askOn(serve, sessionId, "release");
+  return askOn(serve, sessionId, "release", more);
 }
 
-async function askOn(serve: ServeInstance, sessionId: string, name: string): Promise<Asked> {
+async function askOn(serve: ServeInstance, sessionId: string, name: string, more: Record<string, unknown> = {}): Promise<Asked> {
   const registered = await call(serve.origin, serve.shellToken, "POST", remoteRoutePath("register"), { sessionId, project: `/work/${name}`, name });
   expect(registered.status).toBe(200);
   const threadId = (registered.body as { threadId: number }).threadId;
   const stream = await openRawStream(serve.origin, serve.shellToken, sessionId);
   await untilFrame(stream, "status");
-  const asked = await call(serve.origin, serve.shellToken, "POST", remoteRoutePath("approval"), { sessionId, prompt: "Run `bun test`?", timeoutMs: 20_000 });
+  const asked = await call(serve.origin, serve.shellToken, "POST", remoteRoutePath("approval"), { sessionId, prompt: "Run `bun test`?", timeoutMs: 20_000, ...more });
   expect(asked.status).toBe(200);
   const approvalId = (asked.body as { approvalId: string }).approvalId;
   const find = (): FakeSentMessage | undefined => rig.api.sentTo(threadId).find((message) => message.inlineKeyboard !== undefined);
@@ -96,6 +96,16 @@ function textsIn(a: Asked): string[] {
 describe("serve finishes an approval only after the shell's ack (AC2)", () => {
   test("AC2: the default wait is 5000 ms", () => {
     expect(DEFAULT_APPROVAL_ACK_MS).toBe(5000);
+  });
+
+  test("a Desktop session's question that is not confirmed points to Desktop and does not promise a denial", async () => {
+    const a = await ask("sess-ak-0099", 250, { inDesktop: true });
+    press(a, a.allow);
+    await untilFrame(a.stream, "approval");
+    await until(() => shown(a).includes("not confirmed"), "the not confirmed ending");
+    expect(shown(a)).toContain("Sent to Keryx Desktop at ");
+    expect(shown(a)).toContain("If the request is still open, answer it in Keryx Desktop.");
+    expect(shown(a)).not.toContain("denies by itself");
   });
 
   test("AC2: with no ack the message ends as 'not confirmed' and nothing says granted", async () => {

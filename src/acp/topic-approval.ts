@@ -4,13 +4,15 @@
 // (`approvalRow`, `effectiveClass`), a request its inbox would refuse for a secret never leaves, what is shown is what its
 // card shows (`shownRequest`), and Allow is offered only for a request shown whole and without hidden characters. On top
 // of that the topic never decides what only the Desktop operator may: those requests stay in Desktop, and the topic says
-// that one waits and why, never what it holds.
+// that one waits and why, never what it holds. What a call does is read by the owner's risk judgement
+// (`assistant/owner-risk.ts`), which knows common forms of a command; what it cannot read stays in Desktop too.
 //
 // The answer is one Allow or one Deny. Nothing here offers "Always".
 
 import { effectiveClass } from "../assistant/answer-provider";
 import { holdsSecret } from "../assistant/broker";
 import { shownRequest, wantText } from "../assistant/escalation";
+import { callStaysInDesktop, type DesktopOnlyKind } from "../assistant/owner-risk";
 import type { RequestClass } from "../assistant/types";
 import { MAX_APPROVAL_PROMPT_CHARS } from "../remote/protocol";
 import { redactSensitiveText } from "../security/service";
@@ -42,6 +44,15 @@ const DESKTOP_ONLY: Partial<Record<RequestClass, string>> = {
   "self-request": "It is the assistant's own request.",
 };
 
+const DESKTOP_ONLY_CALL: Readonly<Record<DesktopOnlyKind, string>> = {
+  credentials: "It touches credentials.",
+  destroys: "It can delete or overwrite data.",
+  publish: "It publishes outside this machine.",
+  agent: "It starts another agent.",
+  decision: "It changes Keryx's own settings or takes a decision that is yours.",
+  unreadable: "Keryx cannot tell what it runs.",
+};
+
 function commandIn(input: string): string | undefined {
   try {
     const command = (JSON.parse(input) as { command?: unknown } | null)?.command;
@@ -62,6 +73,8 @@ export function topicApproval({ context, options, child }: TopicApprovalInput): 
   const command = context.tool === "shell_exec" ? commandIn(context.input) : undefined;
   const why = DESKTOP_ONLY[effectiveClass(command === undefined ? row : { ...row, args: command })];
   if (why !== undefined) return desktop(why);
+  const kept = callStaysInDesktop({ tool: context.tool, kind: row.kind, input: context.input }, { root: context.project });
+  if (kept !== undefined) return desktop(DESKTOP_ONLY_CALL[kept]);
   if (!(["allow_once", "reject_once"] as const).every((kind) => options.some((option) => option.kind === kind))) {
     return desktop("It has no one-time answer.");
   }

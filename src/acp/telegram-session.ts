@@ -51,7 +51,7 @@ export interface TelegramBindingClient {
   start(): Promise<{ ok: true; threadId: number; topicUrl?: string } | { ok: false; message: string }>;
   close(): Promise<void>;
   reply(text: string): Promise<boolean>;
-  askApproval?(prompt: string, timeoutMs: number, options: { denyOnly?: boolean; openInDesktop?: boolean; signal: AbortSignal; claim: (answer: PressedApproval) => boolean }): Promise<ApprovalAnswer>;
+  askApproval?(prompt: string, timeoutMs: number, options: { denyOnly?: boolean; openInDesktop?: boolean; inDesktop?: boolean; signal: AbortSignal; claim: (answer: PressedApproval) => boolean }): Promise<ApprovalAnswer>;
   /** The background service can show a Desktop session's approval questions; an older one cannot. */
   readonly desktopApprovals?: boolean;
   askChoice?(text: string, rows: string[][], timeoutMs: number, options: { signal: AbortSignal; claim: (index: number, fromId: number) => boolean }): Promise<ChoiceAnswer>;
@@ -197,7 +197,7 @@ export class TelegramSessionBindings {
     const { signal, undelivered } = options;
     // A card with only Deny takes no Allow, whatever the service passes on.
     const claim = (answer: PressedApproval): boolean => !(card.denyOnly && answer.decision !== "deny") && options.claim(answer);
-    void client.askApproval(card.prompt, options.timeoutMs, { ...(options.outlives ? { openInDesktop: true } : {}), ...(card.denyOnly ? { denyOnly: true } : {}), signal, claim }).then(
+    void client.askApproval(card.prompt, options.timeoutMs, { inDesktop: true, ...(options.outlives ? { openInDesktop: true } : {}), ...(card.denyOnly ? { denyOnly: true } : {}), signal, claim }).then(
       (answer) => { if (answer.undelivered === true && !signal.aborted) undelivered(); },
       () => { if (!signal.aborted) undelivered(); },
     );

@@ -17,7 +17,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
-import { unattendedOriginRefusal } from "../harness/tool/builtin/work-origin";
+import { unattendedOriginNote, unattendedOriginRefusal } from "../harness/tool/builtin/work-origin";
 import { GRANTED_TOOL_CATALOGUE } from "../trigger/granted-tools";
 import type { ScheduleHost } from "../trigger/install";
 import {
@@ -196,7 +196,7 @@ export function scheduleTools(binding: ScheduleToolBinding): InteractiveTool[] {
       if (!drafted.ok) return { error: drafted.problems.join("; ") };
       const token = randomUUID();
       drafts.set(token, { input: key(input), draft: drafted.draft });
-      return { card: drafted.draft.card, token };
+      return { card: [...drafted.draft.card, ...unattendedOriginNote(ctx?.workOrigin?.current(), request.permissionMode)], token };
     },
     confirmationDeclined: (token) => {
       drafts.delete(token);

@@ -119,7 +119,7 @@ export interface InteractiveToolContext {
    * auto-approval notice, read live. A `general` child answers its mutating calls through exactly these,
    * so it has the parent's permissions and no more. Every other tool ignores it.
    */
-  parentGate?: Pick<AgentIO, "requestApproval" | "permissionMode" | "readOnly" | "onAutoApproved" | "beforeMutation"> & {
+  parentGate?: Pick<AgentIO, "requestApproval" | "permissionMode" | "readOnly" | "onAutoApproved" | "beforeMutation" | "ownerRisk"> & {
     /** The parent's publish-lease view, so a child's `git push` meets the same floor as the parent's. */
     busLeases?: AgentDeps["busLeases"];
     /**
