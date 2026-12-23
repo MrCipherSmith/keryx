@@ -9,7 +9,7 @@ import type { FlowOrigin, OriginReading } from "./origin";
 import type { OutcomeAuthor, OutcomeAuthorReading } from "./outcome-author";
 import type { FlowDelivery } from "./delivery";
 import type { TaskLane } from "./lane";
-import type { TaskModelRecord, TaskPlanRequest, TaskTierRecord } from "./task-plan";
+import type { TaskModelRecord, TaskModelResolver, TaskPlanRequest, TaskTierRecord } from "./task-plan";
 
 export type { Identity, IdentityBasis } from "./identity";
 
@@ -574,6 +574,8 @@ export type FlowServiceDeps = {
    * change the criteria file in exactly that window (flow 299, AC5).
    */
   afterAttemptRecorded?: ((cwd: string, dir: string) => Promise<void>) | undefined;
+  /** Flow 571: the model per tier for `flow task plan`; without it no model is recorded. */
+  taskModels?: TaskModelResolver | undefined;
   now: () => Date;
 };
 

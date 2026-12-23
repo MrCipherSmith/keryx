@@ -41,6 +41,19 @@ const BASE: TaskTierSignals = {
 };
 const tier = (over: Partial<TaskTierSignals>) => computeTaskTier({ ...BASE, ...over }).tier;
 
+const KEPT: NonNullable<FlowTask["model"]> = {
+  tier: "standard",
+  host: "other",
+  provider: null,
+  model: null,
+  inherit: true,
+  source: "session-fallback",
+  reason_id: "host-unknown",
+  reason: "r",
+  excluded: [],
+  placement: null,
+};
+
 describe("the tier", () => {
   test("an ordinary task is standard and the same input gives the same record", () => {
     expect(computeTaskTier(BASE)).toEqual(computeTaskTier({ ...BASE }));
@@ -137,12 +150,12 @@ describe("the tier", () => {
       title: "t",
       kind: "implement",
       status: "todo",
-      model: { provider: null, model: null, inherit: true, source: "session-fallback", reason: "r" },
+      model: KEPT,
     };
-    await applyTaskPlan(".", task, "", { files: ["a.ts"] }, { files: ["a.ts"], dependants: { known: false, why: "missing" } });
+    applyTaskPlan(task, "", { files: ["a.ts"] }, { files: ["a.ts"], dependants: { known: false, why: "missing" } });
     expect(task.model).toBeUndefined();
-    expect(taskPlanLines({ model: { provider: null, model: null, inherit: true, source: "s", reason: "r" } })).toEqual([
-      "      model: session model",
+    expect(taskPlanLines({ model: KEPT })).toEqual([
+      "      model: session's model (r)",
     ]);
   });
 
@@ -151,7 +164,7 @@ describe("the tier", () => {
     expect(
       taskPlanLines({
         tier: { value: "deep", reasons: [], override: { reason: "r" } },
-        model: { provider: "anthropic", model: "opus", inherit: false, source: "host-alias", reason: "r" },
+        model: { ...KEPT, provider: "anthropic", model: "opus", inherit: false, source: "host-alias" },
         lane: { branch: "b", pr: "https://github.com/o/r/pull/2" },
         files: ["a.ts", "b.ts"],
       }),
@@ -164,7 +177,16 @@ async function run(cwd: string, cmd: string[]): Promise<{ code: number; out: str
     cwd,
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, NO_COLOR: "1", KERYX_NONINTERACTIVE: "1" },
+    // A Claude Code host resolves to an alias: the spawned CLI never runs provider discovery.
+    env: {
+      ...process.env,
+      NO_COLOR: "1",
+      KERYX_NONINTERACTIVE: "1",
+      CLAUDECODE: "1",
+      KERYX_TOOL_CALL: undefined,
+      KERYX_REVIEW_SYSTEM: undefined,
+      KERYX_AUTONOMOUS_ANSWERS_FILE: undefined,
+    },
   });
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -231,6 +253,7 @@ describe("flow task plan", () => {
 
       const noGraph = await keryx(root, "flow", "task", "plan", id, task, "--files", "src/used.ts");
       expect(noGraph.code).toBe(0);
+      expect(noGraph.out).toContain("model: sonnet (anthropic)");
       expect((await lastTask(dir)).tier?.reasons).toContain("dependants:absent (code graph missing)");
 
       expect((await keryx(root, "gdgraph", "build")).code).toBe(0);
@@ -244,7 +267,7 @@ describe("flow task plan", () => {
       expect((await lastTask(dir)).tier?.value).toBe("light");
 
       const status = (await keryx(root, "flow", "status", id)).out;
-      expect(status).toContain("tier: light");
+      expect(status).toContain("tier: light · model: haiku (anthropic)");
       expect(status).toContain("files: src/user.ts");
       const json = JSON.parse((await keryx(root, "flow", "status", id, "--json")).out) as { tasks: Stored[] };
       expect(json.tasks.at(-1)?.tier?.value).toBe("light");

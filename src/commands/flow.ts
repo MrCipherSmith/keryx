@@ -44,7 +44,7 @@ import { runCheckAc, tryAdvisoryCheckAc } from "./flow-check-ac";
 import { FLOW_DELIVERY_HELP, deliveryFlag, deliveryLines, runBranch, runDelivery } from "./flow-delivery";
 import { FLOW_TASK_LANE_HELP, runTaskLane } from "./flow-task-lane";
 import { FLOW_READY_HELP, runReady } from "./flow-ready";
-import { FLOW_TASK_PLAN_HELP, runTaskPlan, taskPlanLines } from "./flow-task-plan";
+import { FLOW_TASK_PLAN_HELP, runTaskPlan, taskModelsHere, taskPlanLines } from "./flow-task-plan";
 import { createCodeHealthService } from "../health/service";
 import { securityFlowGate } from "../security/guard";
 import {
@@ -290,6 +290,7 @@ export function flowServiceDeps(): FlowServiceDeps {
     // here cannot weaken the gate again; it is passed explicitly because the
     // dependency being visible at the composition root is the point of having it.
     externalCommentsGate: durableExternalCommentsGate,
+    taskModels: (cwd) => taskModelsHere(cwd),
     now: () => new Date(),
   };
 }
