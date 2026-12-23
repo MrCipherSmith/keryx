@@ -6,7 +6,7 @@
  * `task-prs` gives each code task its own branch and pull request into the
  * flow branch, so the flow has to know which branch that is.
  */
-import { assertGitRevision } from "../lib/git-revision";
+import { assertGitRevision, revisionOperand } from "../lib/git-revision";
 import type { FlowState, FlowTask } from "./types";
 
 export const FLOW_DELIVERY_MODES = ["single-pr", "task-prs"] as const;
@@ -57,7 +57,7 @@ async function remoteNames(cwd: string): Promise<string[]> {
 }
 
 async function refExists(cwd: string, ref: string): Promise<boolean> {
-  return (await git(cwd, ["show-ref", "--verify", "--quiet", ref])).code === 0;
+  return (await git(cwd, ["show-ref", "--verify", "--quiet", ...revisionOperand(ref)])).code === 0;
 }
 
 /** `heads/main`, `refs/heads/main` and `<remote>/main` read as `main`, by spelling alone. */
