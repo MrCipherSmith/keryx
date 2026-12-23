@@ -5,6 +5,7 @@ import path from "node:path";
 import type { TaskTierModel } from "../gdskills/task-tier-model";
 import { refreshModelProfiles, setModelProfileField } from "../harness/routing/model-profile";
 import { GROUP_SUBCOMMANDS } from "../lib/group-subcommands";
+import * as routingProviders from "./routing-providers";
 import { skillsCommand } from "./skills";
 import { discoverSessionCatalogue } from "./session-catalogue";
 import { detectTaskTierHost, skillsTierModelCommand, taskTierModelHere } from "./skills-tier-model";
@@ -177,11 +178,12 @@ test("an embedding, speech or free-variant model is not picked for a tier, whate
 });
 
 test("a stored profile that says non-chat excludes a model, and an operator's tier keeps one", async () => {
-  const at = async () =>
-    (await taskTierModelHere({ tier: "deep", env: SHELL, configDir: dir, discover: async () => [{ name: "acme", models: ["acme-ultra-1", "acme-large-5:free", "acme-large-4", "acme-mini-2"] }] })).record.model;
+  const at = async (providerId = "acme") =>
+    (await taskTierModelHere({ tier: "deep", env: SHELL, session: { providerId, modelId: "acme-mini-2" }, configDir: dir, discover: async () => [{ name: "acme", models: ["acme-ultra-1", "acme-large-5:free", "acme-large-4", "acme-mini-2"] }] })).record.model;
   expect(await at()).toBe("acme-ultra-1");
   await refreshModelProfiles("acme", ["acme-ultra-1"], { "acme-ultra-1": { chatCapable: false } }, { dir });
   expect(await at()).toBe("acme-large-4");
+  expect(await at("Acme")).toBe("acme-large-4");
   await setModelProfileField("acme", "acme-large-5:free", { field: "tier", value: "deep" }, dir);
   expect(await at()).toBe("acme-large-5:free");
 });
@@ -190,6 +192,17 @@ test("a malformed id in a catalogue file is skipped, not reported as failed disc
   const file = path.join(dir, "mixed.json");
   writeFileSync(file, JSON.stringify([{ name: "acme", models: [null, 7, "acme-large-5", "acme-mini-2"] }]));
   expect((await run(["--tier", "deep", "--host", "keryx-shell", ...SESSION, "--catalog", file])).model).toBe("acme-large-5");
+});
+
+test("a command inside a keryx acp session reads that session's shared catalogue", async () => {
+  globalThis.fetch = (async () => { throw new Error("detection must not run here"); }) as unknown as typeof fetch;
+  const load = spyOn(routingProviders, "loadRoutingProviders").mockResolvedValue([
+    { name: "acme", label: "acme", models: ["acme-large-5", "acme-mini-2"], observedAt: new Date().toISOString() },
+  ] as unknown as Awaited<ReturnType<typeof routingProviders.loadRoutingProviders>>);
+  spies.push(load);
+  const env = { ...SHELL, KERYX_REVIEW_SESSION_ID: "session-1" };
+  expect((await taskTierModelHere({ tier: "deep", env, configDir: dir })).record).toMatchObject({ provider: "acme", model: "acme-large-5" });
+  expect(load).toHaveBeenCalledTimes(1);
 });
 
 test("the list a keryx shell hands over is read from the caller's env, before any detection", async () => {

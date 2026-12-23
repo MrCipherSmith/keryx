@@ -68,13 +68,14 @@ export async function readCatalogueFile(file: string): Promise<readonly Discover
 }
 
 /**
- * These reach the handed-over file and live detection. The `keryx acp` branch reads the shared catalogue of the server
- * process: its environment, its config directory and its own timeouts, whatever is passed here.
+ * `env` picks the source: a handed-over file, the shared catalogue of a `keryx acp` session, or live detection. The other
+ * two serve live detection only. The shared catalogue is loaded with this process's own environment, the default config
+ * directory and its own timeouts, whatever is passed here.
  */
 export interface DiscoverCatalogueOptions {
   readonly configDir?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
-  /** How long one probe may take. */
+  /** How long one `detectProviders` probe may take. */
   readonly timeoutMs?: number | undefined;
 }
 

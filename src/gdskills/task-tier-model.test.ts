@@ -160,22 +160,41 @@ describe("AC3: only eligible models take a tier", () => {
   test("an ineligible model takes no tier and does not count as unplaced", () => {
     const catalog = catalogOf("acme-ultra-9:free", "acme-nova:free", ...THREE[0]!.models);
     expect(models(catalog, { eligible })).toEqual({ deep: "acme-large-5", standard: "acme-medium-3", light: "acme-mini-3" });
-    const { placement, reason } = resolve("deep", catalog, { eligible });
-    expect(placement).toMatchObject({ unranked: [], excluded: ["acme-ultra-9:free", "acme-nova:free"] });
+    const { placement, excluded, reason } = resolve("deep", catalog, { eligible });
+    expect(placement?.unranked).toEqual([]);
+    expect(excluded).toEqual(["acme-ultra-9:free", "acme-nova:free"]);
     expect(reason).toContain("2 reported model(s) set aside");
-    expect(resolve("deep", THREE).placement?.excluded).toEqual([]);
+    expect(resolve("deep", THREE).excluded).toEqual([]);
   });
 
   test("a list with nothing eligible is not called empty", () => {
     const record = resolve("deep", catalogOf("acme-ultra-9:free"), { eligible });
     expectKept(record, "no-eligible-models");
     expect(record.reason).toContain('none of the 1 model(s) provider "acme" reported may be picked');
+    expect(record.excluded).toEqual(["acme-ultra-9:free"]);
+  });
+
+  test("a sized model that is set aside does not make the unsized rest rankable", () => {
+    const session = { providerId: "acme", modelId: "acme-vega" };
+    const record = resolve("deep", catalogOf("acme-ultra-9:free", "acme-nova"), { session, eligible });
+    expect(record).toMatchObject({ model: "acme-vega", inherit: true, reason_id: "unrankable", excluded: ["acme-ultra-9:free"] });
+    expect(record.reason).toContain("1 reported model(s) set aside");
   });
 
   test("the session's own model stays available, and the record does not deny it was reported", () => {
     const session = { providerId: "acme", modelId: "acme-ultra-9:free" };
+    for (const listed of [["acme-ultra-9:free", "acme-large-5"], ["acme-ultra-9:free"]]) {
+      const record = resolve("deep", catalogOf(...listed), { session, eligible });
+      expect(record).toMatchObject({ model: "acme-ultra-9:free", reason_id: "size-class", excluded: [] });
+      expect(record.reason).toContain('from the models provider "acme" reported');
+      expect(record.reason).not.toContain("set aside");
+    }
+  });
+
+  test("a session spelled in another case is the reported model, in the provider's spelling", () => {
+    const session = { providerId: " Acme", modelId: "ACME-Ultra-9:free " };
     const record = resolve("deep", catalogOf("acme-ultra-9:free", "acme-large-5"), { session, eligible });
-    expect(record.model).toBe("acme-ultra-9:free");
+    expect(record).toMatchObject({ provider: "acme", model: "acme-ultra-9:free", excluded: [] });
     expect(record.reason).toContain('from the models provider "acme" reported');
   });
 

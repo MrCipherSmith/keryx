@@ -6,8 +6,8 @@
 
 import { readClaudeSubagentAliasesConfig } from "../agents/service";
 import { MODEL_TIERS, parseModelTier, type DiscoveredProvider, type ModelTier, type SessionModelContext } from "../gdskills/model-tier";
-import { resolveTaskTierModel, TASK_TIER_HOSTS, type TaskTierHost, type TaskTierModel } from "../gdskills/task-tier-model";
-import { isFreeVariantModelId, isModelDerivable, isNonChatModelId, loadModelProfiles, loadRankHints, profileKey, type ModelProfile } from "../harness/routing/model-profile";
+import { resolveTaskTierModel, sessionAsReported, TASK_TIER_HOSTS, type TaskTierHost, type TaskTierModel } from "../gdskills/task-tier-model";
+import { isFreeVariantModelId, isModelDerivable, isNonChatModelId, loadModelProfiles, profileKey, rankHintsWithOperatorTiers, type ModelProfile } from "../harness/routing/model-profile";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { resolveCallerSession } from "../lib/caller-session";
 import { detectReviewHost } from "../review/host-profile";
@@ -53,13 +53,7 @@ export function detectTaskTierHost(env: Env = process.env): TaskTierHost {
  * (`text-embedding-3-large` is large and cannot do a task), so the routing table's rule applies: no non-chat model, by
  * its id or its stored profile, and no `:free` variant. A tier the operator set on a model names it, and it stays.
  */
-function eligibleModels(providerId: string, configDir?: string): (modelId: string) => boolean {
-  let profiles: Readonly<Record<string, ModelProfile>> = {};
-  try {
-    profiles = loadModelProfiles(configDir);
-  } catch {
-    // An unreadable store holds no pins and no profiles; the ids still decide.
-  }
+function eligibleModels(providerId: string, profiles: Readonly<Record<string, ModelProfile>>): (modelId: string) => boolean {
   return (modelId) => {
     const profile = profiles[profileKey(providerId, modelId)];
     if (profile?.strengthTier.source === "operator") return true;
@@ -93,8 +87,15 @@ export async function taskTierModelHere(input: TaskTierModelHereInput): Promise<
       discoveryError = error instanceof Error ? error.message : String(error);
     }
   }
-  const hints = loadRankHints(session.providerId, input.configDir);
-  const eligible = eligibleModels(session.providerId, input.configDir);
+  let profiles: Readonly<Record<string, ModelProfile>> = {};
+  try {
+    profiles = loadModelProfiles(input.configDir);
+  } catch {
+    // An unreadable store holds no pins and no profiles; the names still decide.
+  }
+  const { providerId } = sessionAsReported(session, catalog);
+  const hints = rankHintsWithOperatorTiers(providerId, profiles);
+  const eligible = eligibleModels(providerId, profiles);
   return { record: resolveTaskTierModel({ tier: input.tier, session, host, catalog, hints, eligible, discoveryError }), notes: [] };
 }
 
@@ -142,6 +143,7 @@ function printRecord(record: TaskTierModel): void {
     const placed = MODEL_TIERS.map((tier) => `${tier}=${record.placement?.tiers[tier] ?? "the session's model"}`);
     console.log(`placement: ${placed.join(" ")}`);
   }
+  if (record.excluded.length > 0) console.log(`set aside: ${record.excluded.join(" ")}`);
 }
 
 export async function skillsTierModelCommand(args: string[], env: Env = process.env): Promise<void> {
