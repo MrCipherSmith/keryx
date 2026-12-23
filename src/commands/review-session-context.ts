@@ -1,6 +1,6 @@
 // `keryx review session-context`: is the context of the Claude Code session that
-// runs this small enough to start a review round in? Read-only. Nothing from the
-// transcript is printed but a token count.
+// runs this small enough to start a review round, or the next step of a flow, in?
+// Read-only. Nothing from the transcript is printed but a token count.
 
 import { optionValue } from "../lib/args";
 import { resolveProjectRoot } from "../lib/contained-path";
@@ -14,31 +14,39 @@ import { claudeConfigDir } from "../metrics/skill-runs/claude-transcript";
  * a restart costs a new start of its own, so it has to save more than that.
  */
 export const DEFAULT_CONTEXT_LIMIT_TOKENS = 250_000;
+/**
+ * The same for a flow (`--flow`), which is checked before every task and review round, not once.
+ * Simulated over 19 past sessions: 400,000 keeps about nine tenths of what 250,000 would save
+ * and asks about half as often.
+ */
+export const FLOW_CONTEXT_LIMIT_TOKENS = 400_000;
 /** Bump on a removed or renamed field. */
 export const SESSION_CONTEXT_SCHEMA_VERSION = 1;
 
-const FLAGS = ["--limit", "--target", "--json"] as const;
-const VALUE_FLAGS = ["--limit", "--target"] as const;
+const FLAGS = ["--limit", "--target", "--flow", "--json"] as const;
+const VALUE_FLAGS = ["--limit", "--target", "--flow"] as const;
 const MAX_TARGET_LENGTH = 300;
-// The target is copied into a prompt: no white space, control character, quote or shell operator may pass.
+// The target and the flow are copied into a prompt: no white space, control character, quote or shell operator may pass.
 const PULL_REQUEST_URL = /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/[A-Za-z0-9._~-]+)+\/?$/;
 const REF = /^[A-Za-z0-9_][A-Za-z0-9._/@+#~^-]*$/;
+const FLOW = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export const SESSION_CONTEXT_USAGE = `keryx review session-context
 
-The context of the Claude Code session that runs this (CLAUDE_CODE_SESSION_ID), before a review round starts in it.
+The context of the Claude Code session that runs this (CLAUDE_CODE_SESSION_ID), before a review round or the next step of a flow starts in it.
 Writes nothing and prints nothing from the transcript but the token count.
 
 Usage:
-  keryx review session-context [--limit <tokens>] [--target <pull request URL or ref>] [--json]
+  keryx review session-context [--limit <tokens>] [--target <pull request URL or ref> | --flow <id>] [--json]
 
-  --limit <tokens>   The largest context still called small (default ${DEFAULT_CONTEXT_LIMIT_TOKENS}).
+  --limit <tokens>   The largest context still called small (default ${DEFAULT_CONTEXT_LIMIT_TOKENS}, with --flow ${FLOW_CONTEXT_LIMIT_TOKENS}).
   --target <target>  What the round reviews; a large context then also prints a prompt for a new session.
+  --flow <id>        The flow to go on with, instead of a target; the prompt then resumes that flow.
   --json             { schemaVersion, verdict, tokens, limit, reason, handoff }; null where it does not apply.
 
 Verdicts: small (at or under the limit), large (over it), unknown (it cannot be measured; reason says why:
 no-session-id, invalid-session-id, no-transcript, no-usage, unreadable).
-Exit codes: 0 any verdict, unknown included (it never blocks a round); 1 the arguments are refused.`;
+Exit codes: 0 any verdict, unknown included (it never blocks a round or a flow); 1 the arguments are refused.`;
 
 export type SessionContextVerdict = "small" | "large" | "unknown";
 
@@ -63,6 +71,7 @@ export interface SessionContextDeps {
 interface Arguments {
   readonly limit: number;
   readonly target: string | undefined;
+  readonly flow: string | undefined;
   readonly json: boolean;
 }
 
@@ -98,15 +107,30 @@ function parseArguments(args: string[]): Arguments {
   if (target !== undefined && (target.length > MAX_TARGET_LENGTH || !(PULL_REQUEST_URL.test(target) || REF.test(target)))) {
     refuse("--target takes a pull request URL or a git ref, without spaces or shell characters.");
   }
+  const flow = optionValue(args, "--flow");
+  if (flow !== undefined && target !== undefined) refuse("takes --target or --flow, not both.");
+  if (flow !== undefined && (flow.length > MAX_TARGET_LENGTH || !FLOW.test(flow))) {
+    refuse("--flow takes a flow id: letters, digits, dots, dashes and underscores.");
+  }
+  const fallback = flow === undefined ? DEFAULT_CONTEXT_LIMIT_TOKENS : FLOW_CONTEXT_LIMIT_TOKENS;
   return {
-    limit: limit === undefined ? DEFAULT_CONTEXT_LIMIT_TOKENS : Number(limit),
+    limit: limit === undefined ? fallback : Number(limit),
     target,
+    flow,
     json: args.includes("--json"),
   };
 }
 
-/** Made of the target and the checkout path alone; the path is quoted, so it stays one line. */
-function handoffPrompt(target: string, checkout: string): string {
+/** Made of the target or the flow and the checkout path alone; the path is quoted, so it stays one line. */
+function handoffPrompt(options: { readonly target?: string | undefined; readonly flow?: string | undefined }, checkout: string): string | null {
+  const { target, flow } = options;
+  if (flow !== undefined) {
+    return (
+      `Resume flow ${flow} with the flow-orchestrator skill in the checkout ${JSON.stringify(checkout)}. ` +
+      "Start from the flow package on disk: the end of its journal.md names the next step."
+    );
+  }
+  if (target === undefined) return null;
   return (
     `Run a code review of ${target} with the review-orchestrator skill in the checkout ${JSON.stringify(checkout)}. ` +
     "Start from the review packages on disk: keryx review plan finds the earlier round itself."
@@ -114,7 +138,7 @@ function handoffPrompt(target: string, checkout: string): string {
 }
 
 export async function sessionContextReport(
-  options: { readonly limit: number; readonly target?: string | undefined },
+  options: { readonly limit: number; readonly target?: string | undefined; readonly flow?: string | undefined },
   deps: SessionContextDeps = {},
 ): Promise<SessionContextReport> {
   const env = deps.env ?? process.env;
@@ -122,12 +146,11 @@ export async function sessionContextReport(
     configDir: deps.configDir ?? claudeConfigDir(env, deps.home),
     sessionId: env.CLAUDE_CODE_SESSION_ID,
   });
-  const { limit, target } = options;
+  const { limit } = options;
   const schemaVersion = SESSION_CONTEXT_SCHEMA_VERSION;
   if (!reading.ok) return { schemaVersion, verdict: "unknown", tokens: null, limit, reason: reading.reason, handoff: null };
   const verdict = reading.tokens > limit ? "large" : "small";
-  const handoff =
-    verdict === "large" && target !== undefined ? handoffPrompt(target, resolveProjectRoot(deps.cwd ?? process.cwd())) : null;
+  const handoff = verdict === "large" ? handoffPrompt(options, resolveProjectRoot(deps.cwd ?? process.cwd())) : null;
   return { schemaVersion, verdict, tokens: reading.tokens, limit, reason: null, handoff };
 }
 

@@ -242,7 +242,8 @@ Also before the round, in Claude Code, `keryx review session-context` measures h
 already is. Over 250,000 tokens the agent asks once: a new session (recommended, because
 every turn in a large one costs more) or here. It starts no session without your yes; an
 unattended run goes on and says so in the report, and so does a review that a flow or a job
-runs inside its own session, because a new session would stop it. "Here" holds for the rest of
+runs inside its own session, because a new session would stop it; `flow-orchestrator` asks before the round itself, over
+400,000 tokens. "Here" holds for the rest of
 the session. A catch-up pass or a continued round is not checked.
 
 The default profile is read-only: one round, no edits. `--fix` is a separate
