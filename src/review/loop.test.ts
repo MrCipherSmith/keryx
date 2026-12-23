@@ -12,7 +12,6 @@ import {
   type ReviewRound,
 } from "./loop";
 import { createManagedReviewPackage } from "./managed";
-import { pullRequestOf } from "./prior-round";
 import type { StructuredReviewFinding } from "./types";
 
 function finding(overrides: Partial<StructuredReviewFinding> = {}): Partial<StructuredReviewFinding> {
@@ -387,7 +386,7 @@ test("AC9: rounds are read from the packages on disk, oldest first", async () =>
 
 /** The attempts of T1 as `review loop --task T1` reads them. */
 async function attemptsOfT1(cwd: string): Promise<number | undefined> {
-  return (await readTaskReviewRounds({ cwd, flowRef: "203", taskId: "T1", pullRequestOf })).attempts;
+  return (await readTaskReviewRounds({ cwd, flowRef: "203", taskId: "T1" })).attempts;
 }
 
 /**

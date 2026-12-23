@@ -141,7 +141,7 @@ import { recordRadiusAndPlan } from "../review/chunks";
 import { READINESS_ITEMS, computeReadiness, readinessDepthLines, recountRefusal, readinessLine, renderReadiness } from "../review/readiness";
 import { publishReview, reviewEvent, type HeadInPull, type PostResult, type ReviewEvent } from "../review/publish";
 import { DESK_REVIEW_PASS_ENV } from "../review/round-continuation";
-import { findPreviousRound, NOT_REVIEW_PACKAGES, pullRequestOf, skippedRound, type PriorRoundDeps, type PriorRoundResult, type PriorRoundTarget } from "../review/prior-round";
+import { findPreviousRound, NOT_REVIEW_PACKAGES, skippedRound, type PriorRoundDeps, type PriorRoundResult, type PriorRoundTarget } from "../review/prior-round";
 import { recordFinishedRound } from "../review/round-registry";
 import { carryPremiseDecisions } from "../review/premise-question";
 import { renderRoundLine, ROUND_FILE, writeRoundRecord } from "../review/round-record";
@@ -4038,7 +4038,7 @@ async function runLoop(args: string[]): Promise<void> {
   const detection = detectReviewLoop(
     taskId === undefined
       ? { rounds: await readFlowReviewRounds(cwd, flowRef) }
-      : await readTaskReviewRounds({ cwd, flowRef, taskId, pullRequestOf }),
+      : await readTaskReviewRounds({ cwd, flowRef, taskId }),
   );
   console.log(renderLoopDetectionMarkdown(detection));
   if (detection.escalate) {

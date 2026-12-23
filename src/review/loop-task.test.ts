@@ -123,6 +123,12 @@ async function record(
   return result.reviewId;
 }
 
+/** Rewrite one file of the flow's directory. */
+async function editFlowJson(file: string, edit: (text: string) => string): Promise<void> {
+  const full = path.join(root, ".metaproject", "flows", FLOW_DIR, file);
+  await writeFile(full, edit(await readFile(full, "utf8")), "utf8");
+}
+
 async function loop(...args: string[]): Promise<{ out: string; exitCode: typeof process.exitCode }> {
   logs = [];
   errors = [];
@@ -183,29 +189,6 @@ describe("574 AC3: review loop --task on a task with a lane", () => {
     expect(stuck.exitCode).toBe(1);
   });
 
-  test("a round belongs to the lane by its pull request, in any recorded form, or by its branch", async () => {
-    await record("pr", "https://github.com/ACME/App/pull/11/");
-    await record("pr", `${prUrl(11)}/files`);
-    await record("pr", "acme/app#11");
-    await record("pr", "11");
-    await record("report", prUrl(11));
-    await record("report", "11");
-    await record("report", "feat/flow-t1");
-    await record("branch", "refs/heads/feat/flow-t1");
-    // Not this lane: another number, another repository, an issue or a branch called "11", a longer branch name.
-    await record("pr", prUrl(111));
-    await record("report", "12");
-    await record("pr", "https://github.com/acme/other/pull/11");
-    await record("report", "acme/other#11");
-    await record("issue", "11");
-    await record("branch", "11");
-    await record("branch", "feat/flow-t11");
-
-    const { out } = await loop("--task", "T1");
-    expect(out).toContain("rounds_seen: 8");
-    expect(out).toContain("rounds_left_out: 7 ");
-  });
-
   test("a lane without a pull request is matched by its branch, and the output says it has none", async () => {
     await record("branch", "feat/flow-t4");
     await record("pr", "11");
@@ -220,10 +203,10 @@ describe("574 AC3: review loop --task on a task with a lane", () => {
   test("a round whose manifest names no target is left out and counted", async () => {
     await record("pr", prUrl(11));
     const reviewId = await record("pr", prUrl(11));
-    const file = path.join(root, ".metaproject", "flows", FLOW_DIR, "reviews", reviewId, "manifest.json");
-    const manifest = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
-    delete manifest["target"];
-    await writeFile(file, JSON.stringify(manifest), "utf8");
+    await editFlowJson(path.join("reviews", reviewId, "manifest.json"), (text) => {
+      const { target: _, ...manifest } = JSON.parse(text) as Record<string, unknown>;
+      return JSON.stringify(manifest);
+    });
 
     const { out } = await loop("--task", "T1");
     expect(out).toContain("rounds_seen: 1");
@@ -235,6 +218,67 @@ describe("574 AC3: review loop --task on a task with a lane", () => {
 
     expect((await loop("--task", "T1")).out).toContain("rounds_left_out: 0 ");
   });
+});
+
+// The lane is T1: pull request https://<host>/acme/app/pull/11, branch feat/flow-t1. `<host>` stands for the lane's host.
+const MATCHING: ReadonlyArray<readonly [kinds: readonly string[], refs: readonly string[]]> = [
+  [
+    ["pr", "report"],
+    [
+      "https://<host>/acme/app/pull/11",
+      "https://<host>/ACME/App/pull/11",
+      "https://<host>/acme/app/pull/11/",
+      "https://<host>/acme/app/pull/11/files",
+      "https://<host>/acme/app/pull/11?diff=split",
+      "https://<host>/acme/app/pull/11#discussion_r1",
+      "acme/app#11",
+      "ACME/App#11",
+      "11",
+      "#11",
+    ],
+  ],
+  [["branch", "report"], ["feat/flow-t1", "refs/heads/feat/flow-t1"]],
+];
+const OTHER: typeof MATCHING = [
+  [
+    ["pr", "report"],
+    [
+      "https://elsewhere.example.test/acme/app/pull/11",
+      "https://<host>/acme/app/pull/111",
+      "https://<host>/acme/other/pull/11",
+      "acme/other#11",
+      "acme/app#12",
+      "12",
+    ],
+  ],
+  [["branch"], ["11", "feat/flow-t11"]],
+  [["issue", "commit", "path"], ["https://<host>/acme/app/pull/11", "acme/app#11", "11", "feat/flow-t1"]],
+];
+const ROWS = ["github.com", "git.example.test"].flatMap((host) =>
+  [
+    { rows: MATCHING, verdict: "is in the lane", seen: 1 },
+    { rows: OTHER, verdict: "is not in the lane", seen: 0 },
+  ].flatMap(({ rows, verdict, seen }) =>
+    rows.flatMap(([kinds, refs]) =>
+      kinds.flatMap((kind) => refs.map((ref) => ({ host, kind, ref: ref.replace("<host>", host), verdict, seen }))),
+    ),
+  ),
+);
+
+test.each(ROWS)("574 AC3: lane on $host: $kind $ref $verdict", async ({ host, kind, ref, seen }) => {
+  await editFlowJson("flow.json", (text) => text.replaceAll("https://github.com/", `https://${host}/`));
+  // The writer has no `commit` kind, so the kind is put into the manifest it wrote.
+  const reviewId = await record("report", ref);
+  await editFlowJson(path.join("reviews", reviewId, "manifest.json"), (text) => {
+    const manifest = JSON.parse(text) as { target: { kind: string; ref: string } };
+    expect(manifest.target.ref).toBe(ref);
+    manifest.target.kind = kind;
+    return JSON.stringify(manifest);
+  });
+
+  const { out } = await loop("--task", "T1");
+  expect(out).toContain(`rounds_seen: ${seen}\n`);
+  expect(out).toContain(`rounds_left_out: ${1 - seen} `);
 });
 
 test("574 AC3: a task without a lane reads every round, and nothing about lanes is printed", async () => {

@@ -540,23 +540,16 @@ function recordedTarget(manifest: ManagedReviewManifest | null): ReviewRound["ta
     : undefined;
 }
 
-/** The pull request a ref names, however it is written; a bare number has the repo `""`. */
-type PullRequestParser = (ref: string) => { repo: string; number: number } | undefined;
-
 /**
  * The rounds to compare for one task: its lane's rounds when it has a lane, every
  * round of the flow when it has none. Throws on a task id the flow does not have.
- *
- * `pullRequestOf` is the ref parser of `prior-round.ts`. It is passed in because
- * that module imports the flow review gate, which imports this one.
  */
 export async function readTaskReviewRounds(input: {
   cwd: string;
   flowRef: string;
   taskId: string;
-  pullRequestOf: PullRequestParser;
 }): Promise<{ rounds: ReviewRound[]; attempts: number | undefined; lane: LoopLaneFilter | undefined }> {
-  const { cwd, flowRef, taskId, pullRequestOf } = input;
+  const { cwd, flowRef, taskId } = input;
   const flow = await readFlow(cwd, await resolveFlowDir(cwd, flowRef));
   const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
   if (task === undefined) {
@@ -569,7 +562,7 @@ export async function readTaskReviewRounds(input: {
   if (lane === undefined) {
     return { rounds: all, attempts, lane: undefined };
   }
-  const rounds = all.filter((round) => isLaneRound(round.target, lane, pullRequestOf));
+  const rounds = all.filter((round) => isLaneRound(round.target, lane));
   return {
     rounds,
     attempts,
@@ -583,29 +576,26 @@ export async function readTaskReviewRounds(input: {
  * `report` is the default kind of `review ingest`, and its `ref` names what the
  * report is about, so it is read both ways. Any other kind is read as what it says:
  * a branch called "11" is a branch, and issue 11 is not pull request 11.
+ *
+ * The lane's address is `https://<host>/<owner>/<repo>/pull/<n>` on any host, so the
+ * spellings are taken from it and not from a parser that knows github.com only.
  */
-function isLaneRound(
-  target: ReviewRound["target"],
-  lane: NonNullable<FlowTask["lane"]>,
-  pullRequestOf: PullRequestParser,
-): boolean {
+function isLaneRound(target: ReviewRound["target"], lane: NonNullable<FlowTask["lane"]>): boolean {
   if (target === undefined) {
     return false;
   }
-  const ref = target.ref.trim();
   const isReport = target.kind === "report";
   if (lane.pr !== undefined && (target.kind === "pr" || isReport)) {
-    // The parser reads github.com addresses only; a lane on another host matches by its exact address.
-    if (ref === lane.pr) {
-      return true;
-    }
-    const own = pullRequestOf(lane.pr);
-    const named = pullRequestOf(ref);
-    if (own !== undefined && named?.number === own.number && (named.repo === own.repo || named.repo === "")) {
+    const [ref, address] = [target.ref, lane.pr].map((value) =>
+      value.trim().toLowerCase().replace(/^https?:\/\//, ""),
+    ) as [string, string];
+    const [, repo, number] = /^[^/]+\/(.+)\/pull\/(\d+)$/.exec(address) ?? [];
+    const names = number === undefined ? [address] : [address, number, `#${number}`, `${repo}#${number}`];
+    if (names.includes(ref) || ["/", "?", "#"].some((next) => ref.startsWith(address + next))) {
       return true;
     }
   }
-  return (target.kind === "branch" || isReport) && ref.replace(/^refs\/heads\//, "") === lane.branch;
+  return (target.kind === "branch" || isReport) && target.ref.trim().replace(/^refs\/heads\//, "") === lane.branch;
 }
 
 async function readJson<T>(file: string): Promise<T | null> {
