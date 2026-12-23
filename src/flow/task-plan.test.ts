@@ -8,15 +8,19 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { taskPlanLines } from "../commands/flow-task-plan";
 import { uniqueTestRoot } from "../lib/test-tmp";
+import type { GraphData } from "../gdgraph/types";
 import {
+  applyTaskPlan,
   computeTaskTier,
   DEEP_MIN_DEPENDANTS,
   DEEP_MIN_TASK_FILES,
   nextAttempt,
   normalizeTaskFiles,
+  readDependants,
   sensitiveRefs,
   type TaskTierSignals,
 } from "./task-plan";
+import type { FlowTask } from "./types";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 const TIMEOUT = 90_000;
@@ -122,9 +126,24 @@ describe("the tier", () => {
       "src/a.ts",
       "src/b.ts",
     ]);
-    for (const bad of [["src"], ["src/"], ["src/*.ts"], ["../x.ts"], ["."], [" "]]) {
+    for (const bad of [["src"], ["src/"], ["src/*.ts"], ["src/a?.ts"], ["src/{a", "b}.ts"], ["../x.ts"], ["."], [" "]]) {
       await expect(normalizeTaskFiles(root, bad)).rejects.toThrow("flow task plan");
     }
+  });
+
+  test("a re-plan drops a model recorded for an earlier tier", async () => {
+    const task: FlowTask = {
+      id: "T1",
+      title: "t",
+      kind: "implement",
+      status: "todo",
+      model: { provider: null, model: null, inherit: true, source: "session-fallback", reason: "r" },
+    };
+    await applyTaskPlan(".", task, "", { files: ["a.ts"] }, { files: ["a.ts"], dependants: { known: false, why: "missing" } });
+    expect(task.model).toBeUndefined();
+    expect(taskPlanLines({ model: { provider: null, model: null, inherit: true, source: "s", reason: "r" } })).toEqual([
+      "      model: session model",
+    ]);
   });
 
   test("a task without the fields has no plan lines", () => {
@@ -202,7 +221,11 @@ describe("flow task plan", () => {
     async () => {
       const { root, id, dir } = await started();
       const task = (await lastTask(dir)).id;
-      const before = (await keryx(root, "flow", "status", id)).out;
+      const first = await keryx(root, "flow", "status", id);
+      expect(first.code).toBe(0);
+      const before = first.out;
+      expect(before).toContain("code (implement)");
+      expect(before).not.toContain("model:");
       expect(before).not.toContain("tier:");
       expect(before).not.toContain("files:");
 
@@ -225,6 +248,15 @@ describe("flow task plan", () => {
       expect(status).toContain("files: src/user.ts");
       const json = JSON.parse((await keryx(root, "flow", "status", id, "--json")).out) as { tasks: Stored[] };
       expect(json.tasks.at(-1)?.tier?.value).toBe("light");
+
+      // Imports between the task's own files are not dependants.
+      expect(await readDependants(root, ["src/used.ts", "src/user.ts"])).toEqual({ known: true, count: 0, unindexed: 0 });
+      // A graph rewritten between the read and the freshness check is not trusted.
+      let reads = 0;
+      const torn = async (): Promise<GraphData> => ({ nodes: [{ path: `n${reads++}` }] as GraphData["nodes"], edges: [] });
+      expect(await readDependants(root, ["src/used.ts"], torn)).toEqual({ known: false, why: "unverified" });
+      await writeFile(path.join(root, "src", "later.ts"), "export const later = 1;\n", "utf8");
+      expect(await readDependants(root, ["src/used.ts"])).toEqual({ known: false, why: "stale" });
     },
     TIMEOUT,
   );
@@ -294,15 +326,33 @@ describe("flow task plan", () => {
         [id, task, "--files", "a.ts", "--ac", "AC9"],
         [id, task, "--files", "a.ts", "--force"],
         [id, task, "--files", "a.ts", "--files", "b.ts"],
+        [id, task, "extra", "--files", "a.ts"],
+        [id, task, "--files", "--security"],
+        [id, task, "--files", "a.ts", "--ac", ","],
+        [id, task, "--files", "a.ts", "--tier", "deep", "--reason", "a\nb"],
       ]) {
         expect({ args, code: (await keryx(root, "flow", "task", "plan", ...args)).code }).toEqual({ args, code: 1 });
       }
       expect(await Bun.file(path.join(dir, "flow.json")).text()).toBe(before);
 
+      expect((await keryx(root, "flow", "task", "plan", id, task, "--files=a.ts")).code).toBe(0);
+
+      const criteria = path.join(dir, "acceptance-criteria.md");
+      const frozen = await Bun.file(criteria).text();
+      await writeFile(criteria, `${frozen}- AC3: more\n`, "utf8");
+      expect((await keryx(root, "flow", "task", "plan", id, task, "--files", "a.ts")).code).toBe(1);
+      await writeFile(criteria, frozen, "utf8");
+
       expect((await keryx(root, "flow", "task", "done", id, task)).code).toBe(0);
       const done = await keryx(root, "flow", "task", "plan", id, task, "--files", "a.ts");
       expect(done.code).toBe(1);
       expect(done.out).toContain("is done");
+
+      const state = path.join(dir, "flow.json");
+      await writeFile(state, JSON.stringify({ ...(await Bun.file(state).json()), status: "closed" }), "utf8");
+      const closed = await keryx(root, "flow", "task", "plan", id, "T1", "--files", "a.ts");
+      expect(closed.code).toBe(1);
+      expect(closed.out).toContain("closed");
     },
     TIMEOUT,
   );

@@ -13,7 +13,7 @@ import {
 } from "./machine";
 import { reviewGate } from "./review-gate";
 import { startedTask, checkFlowBranch, parseDelivery, readDelivery, resolveStartBranch, isFlowBranch } from "./delivery";
-import { applyTaskPlan, checkTierFlags } from "./task-plan";
+import { applyTaskPlan, checkTierFlags, prepareTaskPlan } from "./task-plan";
 import { DEFAULT_OUTCOME_AUTHOR, parseOutcomeAuthor, readOutcomeAuthor, type OutcomeAuthorReading } from "./outcome-author";
 import { isOriginKind, originSummary, readOrigin, resolveOrigin, type FlowOrigin, type OriginReading } from "./origin";
 // The outcome-author vocabulary, re-exported so the CLI, the product module and the
@@ -1397,6 +1397,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
     async taskPlan({ cwd, id, taskId, ...request }): Promise<FlowState> {
       checkTierFlags(request);
       if (request.reason !== undefined) validateSingleLineReason(request.reason);
+      const prepared = await prepareTaskPlan(cwd, request);
       return mutate(cwd, id, async ({ dir, flow }) => {
         refuse(closedFlowRefusal("flow task plan", flow));
         await assertAcIntact(cwd, dir, flow);
@@ -1409,7 +1410,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         }
         const file = acPath(cwd, dir);
         const criteria = (await pathExists(file)) ? await readFile(file, "utf8") : "";
-        return save(cwd, dir, flow, "task-planned", await applyTaskPlan(cwd, task, criteria, request));
+        return save(cwd, dir, flow, "task-planned", await applyTaskPlan(cwd, task, criteria, request, prepared));
       });
     },
 

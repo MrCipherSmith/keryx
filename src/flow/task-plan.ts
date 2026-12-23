@@ -130,13 +130,26 @@ export function sensitiveRefs(criteria: string, acRefs: readonly string[]): stri
   return [...new Set(found)];
 }
 
-/** How many other files import one of `files`, or why that cannot be said. */
-export async function readDependants(cwd: string, files: readonly string[]): Promise<DependantsSignal> {
+/**
+ * How many other files import one of `files`, or why that cannot be said.
+ *
+ * The graph is read again after the freshness check: a build running beside this
+ * command rewrites it in place, and a half-written one must not pass as fresh.
+ */
+export async function readDependants(
+  cwd: string,
+  files: readonly string[],
+  load = (root: string) => createGdgraphService().loadGraph(root),
+): Promise<DependantsSignal> {
   try {
-    const graph = await createGdgraphService().loadGraph(cwd);
+    const graph = await load(cwd);
     if (graph.nodes.length === 0) return { known: false, why: "missing" };
     const { status } = await checkGraphStaleness(cwd);
     if (status !== "fresh") return { known: false, why: status === "stale" ? "stale" : "unverified" };
+    const again = await load(cwd);
+    if (JSON.stringify([again.nodes, again.edges]) !== JSON.stringify([graph.nodes, graph.edges])) {
+      return { known: false, why: "unverified" };
+    }
     const own = new Set(files);
     const from = new Set(
       graph.edges
@@ -166,7 +179,7 @@ export async function normalizeTaskFiles(cwd: string, raw: readonly string[]): P
       (found) => found.isDirectory(),
       () => false,
     );
-    if (isDirectory || /[/\\]$/.test(entry) || entry.includes("*")) {
+    if (isDirectory || /[/\\]$/.test(entry) || /[*?{}]/.test(entry)) {
       throw new Error(`flow task plan: "${entry}" names a directory or a pattern; list the files one by one.`);
     }
     files.add(relative.split(path.sep).join("/"));
@@ -215,6 +228,15 @@ export function checkTierFlags(request: Pick<TaskPlanRequest, "tier" | "reason">
   return choice;
 }
 
+/** What a plan needs from the file system and the code graph. */
+export type PreparedTaskPlan = { files: string[]; dependants: DependantsSignal };
+
+/** Read before the flow lock is taken: the graph and git can be slow, and other writers wait only seconds. */
+export async function prepareTaskPlan(cwd: string, request: TaskPlanRequest): Promise<PreparedTaskPlan> {
+  const files = await normalizeTaskFiles(cwd, request.files);
+  return { files, dependants: await readDependants(cwd, files) };
+}
+
 /**
  * Write `files`, `tier` and `model` onto `task`, returning the history line.
  * `criteria` is the text of `acceptance-criteria.md`. The caller holds the flow
@@ -225,9 +247,10 @@ export async function applyTaskPlan(
   task: FlowTask,
   criteria: string,
   request: TaskPlanRequest,
+  prepared: PreparedTaskPlan,
 ): Promise<string> {
   const choice = checkTierFlags(request);
-  const files = await normalizeTaskFiles(cwd, request.files);
+  const { files, dependants } = prepared;
 
   if (request.acRefs !== undefined) {
     const known = new Set(parseAcKinds(criteria).criteria.map((criterion) => criterion.id));
@@ -246,7 +269,7 @@ export async function applyTaskPlan(
   const computed = computeTaskTier({
     kind: task.kind,
     fileCount: files.length,
-    dependants: await readDependants(cwd, files),
+    dependants,
     acRefCount: acRefs.length,
     sensitive: sensitiveRefs(criteria, acRefs),
     security: request.security === true || task.tier?.reasons.includes(SECURITY_REASON) === true,
