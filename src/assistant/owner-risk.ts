@@ -20,7 +20,7 @@
 // or lint script may clean up after itself (`rm -rf dist`) and run inline code: those are the project's own lines, and
 // package.json is not edited without a card.
 //
-// The parts: owner-risk-line.ts (heredocs, substitutions, variables), owner-risk-code.ts (inline code, SQL),
+// The parts: owner-risk-line.ts (heredocs, substitutions, variables), lib/inline-code-risk.ts (inline code, SQL),
 // owner-risk-packages.ts (runners, dependencies, scripts).
 
 import { existsSync, realpathSync, statSync } from "node:fs";
@@ -42,11 +42,11 @@ import {
   type SimpleCommandRead,
 } from "../lib/command-risk";
 import { credentialUse, expandsSecret, isCredentialPath, wordNamesCredential } from "../lib/credential-access";
+import { databaseRisk, inlineCodeOf, inlineCodeRisk, isSqlClient, losesData } from "../lib/inline-code-risk";
 import { commandTouchesOwnerFiles, pathsTouchOwnerFiles } from "../lib/owner-files";
 import { extractPatchText, parsePatchTargets } from "../lib/patch-risk";
 import { redirectionsOf } from "../lib/shell-syntax";
 import { editTargets, readPaths, sensitiveEditPath } from "./edit-paths";
-import { databaseRisk, inlineCodeOf, inlineCodeRisk, isSqlClient, losesData } from "./owner-risk-code";
 import { type Heredoc, heredocsOf, READ_OUTPUT, readLine } from "./owner-risk-line";
 import { dependencyRisk, managerCallOf, runnerOf, scriptsOnDisk, workspacesOf } from "./owner-risk-packages";
 import { withoutPlainReads } from "./shell-answerable";
@@ -266,6 +266,7 @@ function publishRisk(words: readonly string[]): Risk | undefined {
   // `bun test publish` runs the tests of that name.
   const verb = managerCallOf(words)?.plain.find((word) => word !== "npm");
   if (verb !== undefined && PUBLISHES.every(([command, operand]) => command !== name || !operand!.test(verb))) return undefined;
+  if (/^python[\d.]*$/.test(name) && base(operands[0]) === "setup.py" && operands.some((word) => word === "upload" || word === "register")) return publishes;
   if (name === "vercel" && operands.length === 0 && !words.slice(1).some((word) => ONLY_SAYS.has(word))) return publishes;
   if (["docker", "podman", "docker-compose"].includes(name) && (has(words, "--push") || words.some((word) => word.includes("type=registry")))) return publishes;
   if (name === "cargo" && /^(test|run|bench|check|build|clippy|doc)$/.test(operands[0] ?? "")) return undefined;
@@ -506,7 +507,7 @@ function codeRisk(words: readonly string[], folders: readonly string[], line: Li
   const options = at < 0 ? args : args.slice(0, at);
   if (options.length > 0 && options.every((word) => ONLY_SAYS.has(word))) return undefined;
   // Nothing named to run: it reads its code from a pipe, a heredoc or a file.
-  const reads = SHELLS.has(name) ? at < 0 || options.some((word) => /^-[a-z]*s/.test(word)) : (at < 0 || options.includes("-")) && name !== "bun" && name !== "deno";
+  const reads = SHELLS.has(name) ? at < 0 || options.some((word) => /^-[a-z]*s/.test(word)) : name === "bun" || name === "deno" ? args.slice(args[at] === "run" ? at + 1 : 0).find((word) => word === "-" || !word.startsWith("-")) === "-" : at < 0 || options.includes("-");
   if (reads) {
     if (input.texts.length > 0) return first(input.texts.flatMap((text) => textRisks(name, text, folders, line, depth)));
     if (input.file !== undefined) return writtenRisk(input.file, name, folders, line, depth);
@@ -569,7 +570,8 @@ const SCRIPT_DEPTH_MAX = 4;
 
 function packageRisk(words: readonly string[], folders: readonly string[], context: Line, depth: number): Risk | undefined {
   const call = managerCallOf(words);
-  if (call === undefined) return undefined;
+  // `bun -e '<code>'` runs no script.
+  if (call === undefined || inlineCodeOf(words) !== undefined) return undefined;
   const { name, plain } = call;
   const named = [...folders, ...call.folders.flatMap((value) => folders.map((folder) => path.resolve(folder, value)))];
   const [verb, second] = plain;

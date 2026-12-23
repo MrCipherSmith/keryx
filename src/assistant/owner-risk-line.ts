@@ -13,7 +13,7 @@
 import { readSimpleCommands } from "../lib/command-risk";
 import { isSecretVariable } from "../lib/credential-access";
 import { closingBacktick, closingParen, redirectionsOf, splitWords } from "../lib/shell-syntax";
-import { inlineCodeOf, inlineCodeRisk } from "./owner-risk-code";
+import { inlineCodeOf, inlineCodeRisk } from "../lib/inline-code-risk";
 
 /** Stands for the output of commands that only print something. */
 export const READ_OUTPUT = "KERYX_READ_OUTPUT";

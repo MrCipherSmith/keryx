@@ -93,6 +93,14 @@ function ran(words: readonly string[]): Ran | undefined {
 export function runnerOf(words: readonly string[]): Ran | undefined {
   const name = base(words[0]);
   if (PLAIN_RUNNERS.has(name)) return ran(words.slice(1));
+  if (/^python[\d.]*$/.test(name)) {
+    // `python3 -m twine upload` runs twine.
+    for (let i = 1; i < words.length && words[i]!.startsWith("-"); i += words[i] === "-W" || words[i] === "-X" ? 2 : 1) {
+      if (words[i] === "-c") return undefined;
+      if (words[i] === "-m") return words[i + 1] === undefined ? undefined : { words: words.slice(i + 1) };
+    }
+    return undefined;
+  }
   const manager = managerCallOf(words);
   if (manager !== undefined) {
     const [verb, ...rest] = manager.rest;
@@ -166,7 +174,6 @@ export function dependencyRisk(words: readonly string[]): string | undefined {
       (verb === "audit" && second === "fix");
     return changes ? "changes package.json or the installed packages" : undefined;
   }
-  if (/^python[\d.]*$/.test(name)) return args[0] === "-m" && /^(pip|uv)$/.test(args[1] ?? "") ? dependencyRisk(args.slice(1)) : undefined;
   if (/^pip[\d.]*$/.test(name)) return pipChanges(args) ? INSTALLS : undefined;
   if (name === "uv") return /^(add|remove)$/.test(operands[0] ?? "") || (operands[0] === "tool" && operands[1] !== "list" && operands[1] !== "run" && operands[1] !== "dir") || (operands[0] === "pip" && pipChanges(args.slice(args.indexOf("pip") + 1))) ? INSTALLS : undefined;
   if (name === "go") return operands[0] === "get" || (operands[0] === "install" && operands.some((word) => word.includes("@"))) ? INSTALLS : undefined;

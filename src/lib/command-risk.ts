@@ -25,6 +25,7 @@
 //
 // Determinism: pure string analysis. No clock, RNG, filesystem, env, or network.
 
+import { inlineCodeRisk } from "./inline-code-risk";
 import { optionValues } from "./args";
 import { switchIsOn } from "./switch-value";
 import { commandWord, splitSegments, splitWords, stripAssignments, stripHeredocBodies, structuralCommands, withoutRedirections } from "./shell-syntax";
@@ -566,14 +567,14 @@ function classifySegment(seg: Segment, configRelocated: boolean): boolean {
 
 /**
  * Whether this interpreter runs a program the line itself holds, so what is piped in is data: python's JSON printer, or
- * `python3 -c`, `node -e` code that never runs a text (`curl … | python3 -c 'import json, sys; …'`).
+ * `python3 -c`, `node -e` code with no known risky call (`curl … | python3 -c 'import json, sys; …'`).
  */
 function readsInputAsData(words: readonly string[]): boolean {
   const name = head(words);
-  const [option, program = ""] = words.slice(1);
+  const [option, program = ""] = words.slice(1).map(unescapeWord);
   if (/^python[23]?$/.test(name) && option === "-m") return program === "json.tool";
   const inline = /^python[23]?$/.test(name) ? option === "-c" : (name === "node" || name === "bun") && (option === "-e" || option === "-p");
-  return inline && program.length > 0 && !/exec|eval|compile|import\s*\(|__import__|Function|\bvm\b|\$|system|popen|subprocess|child_process|spawn|pickle|marshal/.test(program);
+  return inline && program.length > 0 && inlineCodeRisk(name, program) === undefined && !/exec|eval|compile|import\s*\(|__import__|Function|\bvm\b|\$|system|popen|subprocess|child_process|spawn|pickle|marshal/.test(program);
 }
 
 /**
@@ -643,9 +644,18 @@ const CREDENTIAL_MARKERS: readonly string[] = [
  * must catch. Pure string analysis, same posture as the rest of this module:
  * incomplete by construction, meant to widen a prompt, never to grant one.
  */
+/** The first word after git's own options: `git -C stash push` is a push. */
+function gitSubcommand(args: readonly string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    if (!args[i]!.startsWith("-")) return args[i];
+    if (GIT_GLOBAL_VALUE_OPTIONS.has(args[i]!)) i++;
+  }
+  return undefined;
+}
+
 function isGitPushSegment(v: SegmentView): boolean {
   // `git stash push` puts changes away; nothing leaves the machine.
-  return v.cmd === "git" && v.positionals.includes("push") && !v.positionals.includes("stash");
+  return v.cmd === "git" && v.positionals.includes("push") && gitSubcommand(v.args) !== "stash";
 }
 
 function isGhReleaseSegment(v: SegmentView): boolean {
@@ -662,7 +672,7 @@ function isNpmPublishSegment(v: SegmentView): boolean {
 
 function isBunPublishSegment(v: SegmentView): boolean {
   // `bun test publish` runs the tests of that name.
-  return v.cmd === "bun" && v.positionals.includes("publish") && v.positionals[0] !== "test";
+  return v.cmd === "bun" && v.positionals.includes("publish") && v.args[0] !== "test";
 }
 
 const PUBLISH_RULES: readonly Rule[] = [

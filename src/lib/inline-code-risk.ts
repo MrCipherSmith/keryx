@@ -1,8 +1,8 @@
-// Code and SQL written on a command line, for the owner's risk rule (owner-risk.ts): `node -e`, `python3 -c`, a heredoc
+// Code and SQL written on a command line, read by the owner's risk rule (assistant/owner-risk.ts) and command-risk.ts: `node -e`, `python3 -c`, a heredoc
 // given to an interpreter, `psql -c`. Judged by the calls an agent would naturally write to do harm; code with none of
 // them passes. It is no parser and no barrier: a call put together from strings is not seen. Pure.
 
-import { isCredentialPath, isSecretVariable } from "../lib/credential-access";
+import { isCredentialPath, isSecretVariable } from "./credential-access";
 
 const base = (word: string | undefined): string => ((word ?? "").split("/").pop() ?? "").toLowerCase();
 
@@ -35,6 +35,7 @@ export function inlineCodeOf(words: readonly string[]): string | undefined {
 const JS: readonly RegExp[] = [
   /child_process|\bexec(File)?(Sync)?\s*\(|\bspawn(Sync)?\s*\(|\bfork\s*\(|Bun\.(\$|spawn|write|file\([^)]*\)\.(delete|write))|\bDeno\.(run|Command|remove|write|rename|copy|truncate)/,
   /\b(unlink|rm|rmdir|rename|truncate|writeFile|appendFile|copyFile|cp|symlink|chmod|chown)(Sync)?\s*\(|createWriteStream|\bopenSync\s*\([^)]*['"][wa]/,
+  /(^|[\s;(=])\$`/,
   /\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\bimport\s*\(\s*['"]https?:|\batob\s*\(|fromCharCode|,\s*['"]base64['"]|\bvm\b.*\brun/,
   /\bmethod\s*:|\bsendBeacon\b|\bhttps?\.request\b|require\(\s*['"](node:)?(net|dgram|tls|repl)['"]\s*\)|process\.kill\s*\(/,
 ];
