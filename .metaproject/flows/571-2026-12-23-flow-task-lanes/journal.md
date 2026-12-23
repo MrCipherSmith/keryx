@@ -120,3 +120,11 @@
 - Not verified: no test suite was run locally and no mutation pass ran in any round; after T13 the whole branch was not reviewed again; CI did not run on the merge result `e62d318c1`.
 
 - 2026-12-23T18:24:01.151Z - task-done: T12: One real flow run in task-prs mode, measured (AC11)
+
+## 2026-12-23 After the trial: fixes in the flow branch, base merged
+- On the owner's word («Да, готовь ветку»), commit `fix(flow): flow next --ready names the right cause…`: a task with recorded files held behind a first task that records none now reads `waits for <id>, which records no files and so starts alone` (`src/commands/flow-ready.ts`), with a test and the CLI reference line. The `runs-alone` reason and the JSON output are unchanged.
+- `task-lanes.md` and `SKILL.md`, both copies, follow what the trial changed: the default branch is refused as the flow branch; `flow next --ready` prints the worker limit; `review start` refuses `--flow`; `review loop --task` reads one lane's rounds; the attempt budget is read from the count `flow status` prints (tries), not from the stored `attempts.count`. Line counts unchanged (123 and 392).
+- `main` (18 commits) merged into the flow branch without conflicts; it brings the fix for the random test that failed on pull request 1793.
+- Checked: `tsc --noEmit` clean, eslint clean on the changed source files, no test pins the changed skill wording. Not verified: no test was run, the new one included; these fixes had no review round.
+- CI runs only on pull requests and on `main`, so the branch gets its first whole run on the draft pull request into `main`, opened on the owner's word («Открой черновик»). Review round and merge need the owner's own ask.
+
