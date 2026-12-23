@@ -1587,6 +1587,32 @@ describe("exit is reported only after the process's output has drained", () => {
   }, 60_000);
 });
 
+test("output printed before start() returns goes to start(), not to a later readOutput", async () => {
+  // A real short command can print before `start()` returns: the spawner replays what arrived
+  // ahead of the subscription. `start()` hands that output over and moves the read cursor, so a
+  // later `readOutput` returns only what came after it; the whole transcript stays readable
+  // through `readOutputSince(jobId, 0)`. This fake makes that ordering deterministic.
+  const spawn: BackgroundSpawner = () => {
+    const pid = sharedNextFakePid++;
+    return {
+      pid,
+      onOutput: (cb) => cb("early", "stdout"),
+      onExit: (cb) => cb({ exitCode: 0 }),
+      kill: () => {},
+    };
+  };
+  const registry = createJobRegistry({ spawn, initialBufferMs: 0, idleMs: 0 });
+  const started = await registry.start("fake");
+  if (!started.ok) throw new Error(started.error);
+  expect(started.output).toBe("early");
+  expect(await registry.waitForExit(started.jobId, 5_000)).toBe("exited");
+  const incremental = registry.readOutput(started.jobId);
+  const whole = registry.readOutputSince(started.jobId, 0);
+  if (!incremental.ok || !whole.ok) throw new Error("output unavailable");
+  expect(incremental.output).toBe("");
+  expect(whole.output).toBe("early");
+});
+
 test("a child context given as a function is read at each spawn, so a later task sees what changed", async () => {
   let model = "model-a";
   const jobs = createJobRegistry({ childEnv: () => ({ KERYX_SESSION_MODEL: model }), initialBufferMs: 0 });
@@ -1598,7 +1624,9 @@ test("a child context given as a function is read at each spawn, so a later task
     const second = await jobs.start('printf "%s" "$KERYX_SESSION_MODEL"');
     if (!second.ok) throw new Error("failed to start fixture");
     await jobs.waitForExit(second.jobId, 5000);
-    const outA = jobs.readOutput(first.jobId), outB = jobs.readOutput(second.jobId);
+    // The whole transcript, not `readOutput`: a short command can print before `start()` returns,
+    // and then `start()` hands that output over and moves the read cursor past it.
+    const outA = jobs.readOutputSince(first.jobId, 0), outB = jobs.readOutputSince(second.jobId, 0);
     if (!outA.ok || !outB.ok) throw new Error("fixture output unavailable");
     expect(outA.output).toContain("model-a");
     expect(outB.output).toContain("model-b");
@@ -1613,7 +1641,8 @@ test("per-session child context stays scoped to its supervisor", async () => {
     const second = await b.start('printf "%s" "$KERYX_REVIEW_SESSION_ID"');
     if (!first.ok || !second.ok) throw new Error("failed to start fixture");
     await Promise.all([a.waitForExit(first.jobId, 5000), b.waitForExit(second.jobId, 5000)]);
-    const outA = a.readOutput(first.jobId), outB = b.readOutput(second.jobId);
+    // The whole transcript, not `readOutput` (see the test above).
+    const outA = a.readOutputSince(first.jobId, 0), outB = b.readOutputSince(second.jobId, 0);
     if (!outA.ok || !outB.ok) throw new Error("fixture output unavailable");
     expect(outA.output).toContain("session-a");
     expect(outB.output).toContain("session-b");
