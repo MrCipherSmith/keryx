@@ -400,6 +400,25 @@ describe("a send failure or a timeout", () => {
       expect(listMirror(dir)).toEqual([]);
     });
 
+    test("is not added to the line about a credential question, whether that line was sent or refused", async () => {
+      const credential = (id: string) =>
+        request(id, {
+          kind: "ask", tool: "_keryx/ask_user", class: "question-clarify", project: "/work/project",
+          args: { question: "What is the database password?", options: [{ id: "a", label: "A", description: "", recommended: false }], allowFreeform: true },
+        });
+      submitRequest(credential("told"), dir);
+      await escalate();
+      await flush();
+      submitRequest(credential("refused"), dir);
+      api.failNext("sendMessage", refused());
+      await escalate();
+      await escalate();
+      await flush();
+      expect(api.sent.map((message) => message.text)).toEqual(["A question in project is about credentials, answer it in Keryx Desktop."]);
+      expect(listMirror(dir)).toEqual([]);
+      for (const id of ["told", "refused"]) expect(requestStatus(id, dir)).toMatchObject({ status: "pending" });
+    });
+
     test("is queued only when the retries are over, and waits out a failing Telegram", async () => {
       submitRequest(request("r1", { project: "/work/project" }), dir);
       for (let attempt = 1; attempt <= MAX_SEND_ATTEMPTS; attempt += 1) {
