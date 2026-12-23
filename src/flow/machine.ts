@@ -180,6 +180,30 @@ export function isUnknownDisposition(task: FlowTask): boolean {
 // thing consulted below, not the log; a classifier that read the log first
 // would have accused all 99 of being interrupted.
 
+/**
+ * How many attempts (tries) a task has had: the number every surface shows and every cap compares.
+ *
+ * The log holds one entry when an attempt starts and another when it ends, and the stored `attempts.count` is the
+ * number of entries, so it says about twice the real number. An attempt is a `started` entry together with the entry
+ * that closes it, or a closing entry recorded on its own. With no log to read, the stored count is the answer.
+ */
+export function taskAttemptCount(task: Pick<FlowTask, "attempts">): number {
+  const log = task.attempts?.log;
+  if (!Array.isArray(log) || log.length === 0) return task.attempts?.count ?? 0;
+  let attempts = 0;
+  let open = false;
+  for (const entry of log) {
+    if (entry.outcome === "started") {
+      attempts += 1;
+      open = true;
+    } else {
+      if (!open) attempts += 1;
+      open = false;
+    }
+  }
+  return attempts;
+}
+
 /** Outcomes that leave an attempt OPEN: something began and never reported an end. */
 const NON_TERMINAL_OUTCOMES: ReadonlySet<AttemptOutcome> = new Set(["started", "paused"]);
 
@@ -277,12 +301,12 @@ export function taskResumeState(task: FlowTask): TaskResumeState {
     return {
       kind: "unresolved",
       reason: "attempt-not-closed",
-      attempts: count,
+      attempts: taskAttemptCount(task),
       openedAt: last.at,
       ...(last.detail === undefined ? {} : { detail: last.detail }),
     };
   }
-  return { kind: "ended", outcome: last.outcome, at: last.at, attempts: count };
+  return { kind: "ended", outcome: last.outcome, at: last.at, attempts: taskAttemptCount(task) };
 }
 
 /**

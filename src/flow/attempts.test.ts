@@ -13,8 +13,10 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { flowCommand } from "../commands/flow";
+import { taskAttemptCount, taskResumeState } from "./machine";
 import { createFlowService } from "./service";
-import type { FlowService, FlowServiceDeps, FlowState, TrackerAdapter } from "./types";
+import type { AttemptOutcome, FlowService, FlowServiceDeps, FlowState, FlowTask, TrackerAdapter } from "./types";
 
 let ROOT = "";
 
@@ -196,4 +198,91 @@ test("the attempt is recorded in flow history and journal, so a resume can read 
 
   const journal = await readFile(path.join(ROOT, ".metaproject", "flows", dir, "journal.md"), "utf8");
   expect(journal).toContain("task-attempt: T2: blocked (attempt 1)");
+});
+
+// ---------------------------------------------------------------------------
+// Flow 574 AC4 — what is shown is the number of tries. One try writes two log
+// entries (`started`, then the one that ends it), so the stored count, which is
+// the length of the log, is about twice the number an operator is asking for.
+// ---------------------------------------------------------------------------
+
+function logged(...outcomes: AttemptOutcome[]): Pick<FlowTask, "attempts"> {
+  return {
+    attempts: { count: outcomes.length, log: outcomes.map((outcome) => ({ at: "2026-12-23T00:00:00.000Z", outcome })) },
+  };
+}
+
+test("574 AC4 — an attempt is a start with its end, or an end recorded on its own", () => {
+  expect(taskAttemptCount(logged("started"))).toBe(1);
+  expect(taskAttemptCount(logged("started", "failed"))).toBe(1);
+  expect(taskAttemptCount(logged("started", "failed", "started"))).toBe(2);
+  expect(taskAttemptCount(logged("started", "failed", "started", "failed"))).toBe(2);
+  expect(taskAttemptCount(logged("started", "started"))).toBe(2);
+  expect(taskAttemptCount(logged("failed", "blocked"))).toBe(2);
+});
+
+test("574 AC4 — a count with an empty log is still reported, and no record is zero", () => {
+  expect(taskAttemptCount({ attempts: { count: 5, log: [] } })).toBe(5);
+  expect(taskAttemptCount(logged())).toBe(0);
+  expect(taskAttemptCount({})).toBe(0);
+});
+
+test("574 AC4 — the resume state counts tries and still checks the stored count against the log", () => {
+  const task: FlowTask = {
+    id: "T1", title: "a", kind: "implement", status: "todo",
+    ...logged("started", "failed", "started", "failed"),
+  };
+  expect(taskResumeState(task)).toMatchObject({ kind: "ended", attempts: 2 });
+  expect(taskResumeState({ ...task, attempts: { count: 2, log: task.attempts?.log ?? [] } })).toMatchObject({
+    kind: "unresolved",
+    reason: "log-incomplete",
+  });
+});
+
+/** Run `keryx flow …` against ROOT and return what it printed. */
+async function printed(args: string[]): Promise<string> {
+  const cwd = process.cwd();
+  const log = console.log;
+  const lines: string[] = [];
+  console.log = (...parts: unknown[]) => {
+    lines.push(parts.map(String).join(" "));
+  };
+  process.chdir(ROOT);
+  try {
+    await flowCommand(args);
+  } finally {
+    process.chdir(cwd);
+    console.log = log;
+  }
+  return lines.join("\n");
+}
+
+test("574 AC4 — two failed tries are shown as two by `flow task attempt`, `flow status`, `flow next` and the journal", async () => {
+  await fresh();
+  const service = createFlowService(makeDeps());
+  const { id, dir } = await startedFlow(service);
+
+  await service.taskAttempt({ cwd: ROOT, id, taskId: "T1", outcome: "started" });
+  await service.taskAttempt({ cwd: ROOT, id, taskId: "T1", outcome: "failed" });
+  await service.taskAttempt({ cwd: ROOT, id, taskId: "T1", outcome: "started" });
+
+  expect(await printed(["task", "attempt", id, "T1", "--outcome", "failed"])).toContain("(count 2)");
+  expect(await printed(["status", id])).toContain("2 attempt(s)");
+  const next = await printed(["next", id]);
+  expect(next).toContain("T1 has 2 recorded attempt(s)");
+  expect(next).toContain("This would be attempt 3.");
+
+  const raw = await readRawFlow(dir);
+  const details = raw.history.filter((entry) => entry.event === "task-attempt").map((entry) => entry.detail);
+  expect(details).toEqual([
+    "T1: started (attempt 1)",
+    "T1: failed (attempt 1)",
+    "T1: started (attempt 2)",
+    "T1: failed (attempt 2)",
+  ]);
+
+  // What is stored did not change: the count is the length of the log.
+  const stored = raw.tasks.find((task) => task.id === "T1")?.attempts;
+  expect(stored?.log).toHaveLength(4);
+  expect(stored?.count).toBe(4);
 });
