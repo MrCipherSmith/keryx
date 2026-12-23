@@ -179,6 +179,8 @@ describe("where a kind is read", () => {
     "src/flow/ac-kinds.ts",
     "src/flow/check-ac.ts",
     "src/flow/service.ts",
+    // Reads sensitivity for a task's tier and criterion ids for `flow task plan --ac`.
+    "src/flow/task-plan.ts",
     "src/flow/types.ts",
     "src/governance/accountability.ts",
     "src/governance/aggregate.ts",

@@ -36,3 +36,11 @@
 - 2026-12-23T10:00:10.788Z - task-attempt: T6: started (attempt 1) — 571-T6, lane session
 - 2026-12-23T10:00:11.530Z - task-attempt: T8: started (attempt 1) — 571-T8, lane session
 - 2026-12-23T10:00:12.266Z - task-attempt: T9: started (attempt 1) — 571-T9, lane session
+- 2026-12-23T11:06:51.127Z - task-done: T6: flow task plan: files, tier signals, override, status (AC2, AC10)
+
+## 2026-12-23 T6 landed
+- T6 landed through pull request 1771, merge commit `202abe2ed`, all checks green. Round 1 (8 reviewers): three `major` (stale schema copy, unattended runs could call `flow task plan`, a graph rebuilt during the read could pass as fresh), all fixed; round 2 on the fix delta with 2 reviewers was clean. The last, test-only commit had no reviewer.
+- Not wired: model resolution. `resolveTaskModel` in `src/flow/task-plan.ts` returns nothing until T7 (pull request 1767) lands; then it calls `taskTierModelHere`, outside the per-flow lock.
+- Added beyond the task: `flow task plan --ac AC1,AC2` links criteria to a task so a sensitive one raises its tier.
+- Found, predates the flow: `flow delivery set`, `flow branch set` and `flow owner set` are missing from the flow commands refused to unattended runs (`src/trigger/unattended.ts`). T9 edits the same line.
+- The app refused to start wave 2 sessions inside their lane worktrees; they started in the orchestrator's checkout and `cd` into their lane per command.

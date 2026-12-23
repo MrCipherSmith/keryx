@@ -411,6 +411,7 @@ describe("no duplicate coordinator — completeFromGate calls exactly one state-
       baseSet: notImplemented("baseSet", calls),
       deliverySet: notImplemented("deliverySet", calls),
       branchSet: notImplemented("branchSet", calls),
+      taskPlan: notImplemented("taskPlan", calls),
       complete: notImplemented("complete", calls),
       checkComplete: notImplemented("checkComplete", calls),
       confirmMint: notImplemented("confirmMint", calls),
