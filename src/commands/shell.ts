@@ -264,6 +264,8 @@ import {
   type SessionLeaseHandle,
   gateBoxByLease,
   LOST_LEASE_COMPACT_REFUSAL,
+  LOST_LEASE_INPUT_NOTICE,
+  needsLostLeaseNotice,
   switchLeasedSession,
   switchPreservedSession,
   watchLeaseLoss,
@@ -1002,7 +1004,9 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
   };
 
   const save = (): void => {
-    if (live === undefined || !leaseWatch.canPersist()) {
+    if (live === undefined) return;
+    if (!leaseWatch.canPersist()) {
+      leaseWatch.noteSaveRefused();
       return;
     }
     try {
@@ -1319,6 +1323,10 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       now: deps.clock,
     });
     if (noteLines > 0) archive.push(...history.slice(-noteLines));
+
+    if (needsLostLeaseNotice({ fromOperator: !looksLikeHcMessage(line), isShellCommand: false, canPersist: () => leaseWatch.canPersist() })) {
+      system(LOST_LEASE_INPUT_NOTICE);
+    }
 
     // A normal line is one turn: push the user message, then stream a reply.
     history.push({ role: "user", content: line, provenance: "project" });
@@ -2765,7 +2773,9 @@ export async function runAgentRepl(
   });
 
   const save = (): void => {
-    if (live === undefined || !leaseWatch.canPersist()) {
+    if (live === undefined) return;
+    if (!leaseWatch.canPersist()) {
+      leaseWatch.noteSaveRefused();
       return;
     }
     try {
@@ -3615,6 +3625,14 @@ export async function runAgentRepl(
     if (line.trim().length === 0) {
       printPromptWithBusNotice();
       continue;
+    }
+    // Here, not in `runOperatorLine`: a line held below is answered once, when it is typed.
+    if (needsLostLeaseNotice({
+      fromOperator: !looksLikeHcMessage(line),
+      isShellCommand: false,
+      canPersist: () => leaseWatch.canPersist(),
+    })) {
+      agentIo.onSystem?.(LOST_LEASE_INPUT_NOTICE);
     }
     // Flow 275 T8 (AC5): a `turns` lease holds this line instead of starting
     // a turn — `/bus` above is unaffected, it dispatched before this check.

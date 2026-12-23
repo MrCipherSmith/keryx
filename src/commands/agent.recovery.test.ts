@@ -289,7 +289,9 @@ for (const failures of [1, 3, 4]) {
     if (failures === 4) {
       expect(result.finishReason).toBe("interrupted");
       expect(f.system.join("")).toContain("retry limit");
-      expect(f.history).toHaveLength(1);
+      // The question, and the note that keeps the next turn from answering it again: a failed call ended this turn.
+      expect(f.history.map((m) => m.provenance)).toEqual([f.history[0]?.provenance, "harness"]);
+      expect(f.history[1]?.content).toContain("got no reply");
     } else expect(f.history.at(-1)?.content).toBe("Recovered answer.");
   });
 }
@@ -328,7 +330,9 @@ for (const failures of [1, 4]) {
     if (failures === 4) {
       expect(result.finishReason).toBe("interrupted");
       expect(f.system.join("")).toContain("retry limit");
-      expect(f.history).toHaveLength(1);
+      // The question, and the note that keeps the next turn from answering it again: a failed call ended this turn.
+      expect(f.history.map((m) => m.provenance)).toEqual([f.history[0]?.provenance, "harness"]);
+      expect(f.history[1]?.content).toContain("got no reply");
     } else {
       expect(f.history.at(-1)?.content).toBe("Recovered native.");
     }

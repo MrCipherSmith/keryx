@@ -8,9 +8,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:f
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import type { ProviderPort } from "../harness/provider/types";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import { acquireLeaseSync, type LeaseHandle } from "../lib/fs";
 import { createSession, listSessions, persistHistory, type SessionHandle } from "../session";
 import {
+  LOST_LEASE_INPUT_NOTICE,
   openLeasedSession,
   SESSION_LEASE_STALE_MS,
   SessionLeasedError,
@@ -498,6 +500,8 @@ describe("a shell that lost its lease stops saving (review F1)", () => {
     let dir: string | undefined;
     let afterFirstTurn: Record<string, string> | undefined;
     let rival: SessionLeaseOwner | undefined;
+    const refused = (): number => callDiagnostics.snapshot("test").metrics.events["session.save_refused"] ?? 0;
+    const refusedBefore = refused();
 
     await runShell(
       {
@@ -513,6 +517,7 @@ describe("a shell that lost its lease stops saving (review F1)", () => {
           rival = holdElsewhere(lease.sessionId);
           yield "second turn";
           yield "third turn";
+          yield '<hc from="peer">an agent, not the operator</hc>';
           yield "/compact";
         })(),
         write: () => {},
@@ -527,6 +532,10 @@ describe("a shell that lost its lease stops saving (review F1)", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain(`(pid ${process.pid})`);
     expect(notices[0]).toContain("--fork to keep your turns");
+    // Each message sent after the loss is answered as not saved; the one before it,
+    // another agent's message and `/compact` are not.
+    expect(system.filter((line) => line === LOST_LEASE_INPUT_NOTICE)).toHaveLength(2);
+    expect(refused() - refusedBefore).toBe(1);
     expect(system.join("")).toContain("Not compacted");
     // Losing ownership prevents the final checkpoint: report a failed shutdown.
     expect(process.exitCode).toBe(1);

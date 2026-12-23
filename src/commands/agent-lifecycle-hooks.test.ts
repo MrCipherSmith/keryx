@@ -14,6 +14,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runAgentTurn } from "./agent";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import type { AgentDeps, AgentIO } from "./agent";
 import { buildShellHookRuntime, HOOK_TOOL_NAME_ALIASES } from "./agent-hooks";
 import type { ShellHookContext } from "./agent-hooks";
@@ -994,6 +995,32 @@ test("UserPromptSubmit ask reaches the operator via requestApproval (hookAsk set
   // operator (`resolveApprovalDecision` is deliberately not consulted) — a
   // REAL approval prompt must have fired, marked as a hard floor.
   expect(seenMeta).toEqual([{ tool: "user_prompt", hookAsk: true, alwaysAsk: true }]);
+});
+
+test("UserPromptSubmit ask: the turn trace shows an operator wait while the card is open", async () => {
+  const provider: ProviderPort = {
+    describe: () => DESCRIPTION,
+    stream: () =>
+      (async function* (): AsyncGenerator<NormalizedEvent> {
+        yield { sequence: 0, attemptId: "a", kind: "model_end" } as NormalizedEvent;
+      })(),
+  };
+  const { hooks } = fakeHooks(true, (event) =>
+    event === "UserPromptSubmit" ? { ...EMPTY_RESULT, tightened: "ask" } : EMPTY_RESULT,
+  );
+  const before = new Set(callDiagnostics.openTurns().map((t) => t.id));
+  const phasesDuringCard: string[] = [];
+  const io: AgentIO = {
+    write: () => {},
+    requestApproval: async () => {
+      for (const t of callDiagnostics.openTurns()) if (!before.has(t.id)) phasesDuringCard.push(t.phase);
+      return false;
+    },
+    permissionMode: () => "auto",
+  };
+  await runAgentTurn(io, { provider, providerId: "s", modelId: "m", tools: [], systemInstruction: "sys", idSeq, hooks }, [], "go");
+  // The stall watcher gives an operator wait the longer human limit, not the 10 minute bookkeeping one.
+  expect(phasesDuringCard).toEqual(["operator.wait"]);
 });
 
 test("UserPromptSubmit ask stops the turn when the operator refuses", async () => {

@@ -15,6 +15,7 @@
 // fake `JobRegistry` — no subprocess, no timers longer than a few ms, and
 // never a real 30-minute hold.
 import { describe, expect, test } from "bun:test";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import * as agentMod from "./agent";
 import { runAgentTurn } from "./agent";
 import type { AgentDeps, AgentIO } from "./agent";
@@ -508,7 +509,10 @@ describe("AC6: completionDelivery 'hold' does not end a turn while a task is run
     const history: NormalizedMessage[] = [];
 
     // The task finishes shortly AFTER the turn reaches its text-only finish.
+    const phases: string[] = [];
+    const otherTurns = new Set(callDiagnostics.openTurns().map((t) => t.id)); // left open by other tests of this process
     setTimeout(() => {
+      phases.push(...callDiagnostics.openTurns().filter((t) => !otherTurns.has(t.id)).map((t) => t.phase));
       fake.setRunning([]);
       fake.queue(completion({ jobId: "task-3-3000", output: "compiled\n" }));
       fake.fire("task-3-3000");
@@ -522,6 +526,10 @@ describe("AC6: completionDelivery 'hold' does not end a turn while a task is run
     );
 
     expect(fake.subscribeCount).toBeGreaterThan(0); // it really held
+    expect(phases).toEqual(["tasks.wait"]); // and the turn trace says on what
+    const trace = callDiagnostics.snapshot("test").recent.map((l) => l.split(" ").slice(3).join(" "));
+    const held = trace.lastIndexOf("tasks.wait batch=r1");
+    expect(trace.slice(held, held + 3)).toEqual(["tasks.wait batch=r1", "model.done batch=r1", "model.request batch=r2"]);
     expect(requests.length).toBe(2); // the turn continued instead of ending
     expect(notificationMessages(history).length).toBe(1);
     expect(notificationMessages(history)[0]?.content).toContain("compiled");

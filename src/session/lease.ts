@@ -25,6 +25,7 @@ import {
   readLeaseOwnerSync,
   reclaimStaleLeaseSync,
 } from "../lib/fs";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import { resolveProjectRoot, sessionDir } from "./paths";
 import {
   findSession,
@@ -292,6 +293,8 @@ function wrapHandle(
     if (lost || released) return;
     lost = true;
     lostTo = readLeaseOwnerSync<SessionLeaseOwner>(lockPath);
+    // Journaled where the loss is found: once per lease, whichever surface holds it and however many listen.
+    callDiagnostics.event("session.lease_lost", undefined, { sessionId });
     stopHeartbeat();
     if (heldByThisProcess.get(lockPath) === handle) heldByThisProcess.delete(lockPath);
     const listeners = [...lostListeners];
@@ -441,27 +444,62 @@ export function describeLeaseLoss(handle: Pick<SessionLeaseHandle, "sessionId" |
 export const LOST_LEASE_COMPACT_REFUSAL =
   "Not compacted: another shell took this session over, and this shell no longer saves it. Use /new.\n";
 
+/** An operator line sent after the lease was lost: it runs, but this shell saves none of it. */
+export const LOST_LEASE_INPUT_NOTICE =
+  "◇ Not saved: another shell took this session over, so this shell no longer saves it. Use /new to keep working in a saved session.\n";
+
+/**
+ * Whether a line sent to a shell that lost its session lease gets {@link LOST_LEASE_INPUT_NOTICE}: only
+ * an operator's own message, once. A shell command (`/new` is the way out) is not a message; a line from
+ * another source (hub, Telegram) or another agent is answered where it came from; a queued line was
+ * answered when it was typed.
+ */
+export function needsLostLeaseNotice(line: {
+  readonly fromOperator: boolean;
+  readonly isShellCommand: boolean;
+  readonly fromQueue?: boolean;
+  readonly canPersist: () => boolean;
+}): boolean {
+  return line.fromOperator && !line.isShellCommand && line.fromQueue !== true && !line.canPersist();
+}
+
+/**
+ * Journal a save skipped because the session's lease is lost, named by its session. The one emitter of
+ * `session.save_refused`: a shell calls it once per lost lease (through {@link LeaseLossWatch}), the ACP
+ * server once per turn it refuses.
+ */
+export function journalSaveRefused(sessionId: string | undefined): void {
+  callDiagnostics.event("session.save_refused", undefined, sessionId === undefined ? {} : { sessionId });
+}
+
 /**
  * The persist guard every interactive surface puts in front of its saves
  * (review F1). `track` follows the lease the surface currently holds;
  * `canPersist` is false once that lease is lost, checking the disk so a
  * take-over since the last heartbeat is caught at the write; `notify` runs
- * once per lost lease with the operator line.
+ * once per lost lease with the operator line. The first save refused after
+ * the loss is journaled here (the loss itself by the lease), so both shells
+ * leave the same trace: a shell that silently stops saving otherwise looks,
+ * afterwards, exactly like a turn that never produced its results.
  */
 export interface LeaseLossWatch {
   track(next: SessionLeaseHandle | undefined): void;
   canPersist(): boolean;
+  /** A save was skipped because `canPersist()` is false. Journaled once per lost lease. */
+  noteSaveRefused(): void;
 }
 
 export function watchLeaseLoss(notify: (message: string, lost: SessionLeaseHandle) => void): LeaseLossWatch {
   let current: SessionLeaseHandle | undefined;
   let unsubscribe: (() => void) | undefined;
+  let refusalJournaled = false;
   return {
     track(next) {
       if (next === current) return;
       unsubscribe?.();
       unsubscribe = undefined;
       current = next;
+      refusalJournaled = false;
       if (next !== undefined) {
         unsubscribe = next.onLost(() => {
           notify(describeLeaseLoss(next), next);
@@ -470,6 +508,11 @@ export function watchLeaseLoss(notify: (message: string, lost: SessionLeaseHandl
     },
     canPersist() {
       return current === undefined || !current.checkLost();
+    },
+    noteSaveRefused() {
+      if (refusalJournaled) return;
+      refusalJournaled = true;
+      journalSaveRefused(current?.sessionId);
     },
   };
 }
