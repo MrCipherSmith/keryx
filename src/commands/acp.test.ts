@@ -642,17 +642,15 @@ describe("the profile-dependent options acpCommand hands the server (review r2 F
 });
 
 describe("startAcpDiagnostics", () => {
-  test("a Desktop process journals its turns like keryx shell, and says where on stderr only", () => {
+  test("a Desktop process journals its turns like keryx shell", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "acp-diag-"));
     const diagnostics = createCallDiagnostics();
-    const lines: string[] = [];
-    const stop = startAcpDiagnostics((line) => lines.push(line), { diagnostics, configDir: dir, sessionId: "acp-test" });
+    const stop = startAcpDiagnostics({ diagnostics, configDir: dir, sessionId: "acp-test" });
     try {
       const turn = diagnostics.turnBegin("turn-desktop");
       diagnostics.turnPhase(turn, "batch.spawn.wait", { batchId: "r1" });
       diagnostics.turnEnd(turn, "completed");
       const file = diagnostics.journalPath() as string;
-      expect(lines).toEqual([`keryx: continuous diagnostics -> ${file}`]);
       const kinds = readFileSync(file, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { kind: string }).kind);
       expect(kinds).toEqual(["session.start", "turn.begin", "turn.phase", "turn.end"]);
     } finally {

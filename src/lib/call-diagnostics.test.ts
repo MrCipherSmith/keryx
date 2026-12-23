@@ -221,7 +221,7 @@ describe("turn tracking", () => {
     diag.turnEnd(key, "completed");
     expect(diag.openTurns()).toEqual([]);
     // Unknown keys are ignored, never thrown.
-    diag.turnPhase("nope", "x");
+    diag.turnPhase("nope", "batch.end");
     diag.turnEnd("nope", "error");
   });
 
@@ -246,8 +246,8 @@ describe("turn tracking", () => {
     const key = diag.turnBegin("t1");
     diag.turnPhase(key, "batch.spawn.wait", { batchId: "r1", callIds: ["c1", "c2"] });
     // Plain (unwatched) calls in flight: their own registry owns the wait.
-    diag.begin("c1", "spawn_subagent", { watched: false });
-    diag.begin("c2", "spawn_subagent", { watched: false });
+    diag.begin("c1", "spawn_subagent", { watched: false, turnId: key });
+    diag.begin("c2", "spawn_subagent", { watched: false, turnId: key });
     clock.advance(11 * MIN);
     diag.tick();
     expect(lines).toHaveLength(0);
@@ -278,7 +278,7 @@ describe("turn tracking", () => {
     diag.begin("c1", "bash", { watched: false }); // an older call holding the provider id
     const key = diag.turnBegin("t1");
     diag.turnPhase(key, "call.exec", { batchId: "r1", callId: "c1" });
-    const second = diag.begin("c1", "bash", { watched: false });
+    const second = diag.begin("c1", "bash", { watched: false, turnId: key });
     expect(second).toBe("c1~2");
     diag.end("c1", "ok");
     clock.advance(11 * MIN);
@@ -334,5 +334,102 @@ describe("turn tracking", () => {
     clock.advance(30 * MIN);
     diag.tick();
     expect(lines).toHaveLength(0);
+  });
+
+  test("another turn's call with the same provider id does not hide a turn's stall", () => {
+    const { diag, clock, lines } = setup();
+    // Providers that send no call ids get the same made-up one in every turn.
+    const parent = diag.turnBegin("parent");
+    const other = diag.turnBegin("other");
+    diag.turnPhase(parent, "call.exec", { batchId: "r1", callId: "bash#0" });
+    diag.turnPhase(other, "call.exec", { batchId: "r1", callId: "bash#0" });
+    diag.inTurn(other, () => diag.begin("bash#0", "bash", { watched: false }));
+    clock.advance(11 * MIN);
+    diag.tick();
+    expect(lines).toHaveLength(1);
+    expect((JSON.parse(lines[0] ?? "{}") as { recent: string[] }).recent.at(-1))
+      .toEndWith("diag stall suspected: turn#parent@call.exec");
+  });
+
+  test("a call begun anywhere inside a turn, across awaits, belongs to it; a nested turn owns its own", async () => {
+    const { diag } = setup();
+    const parent = diag.turnBegin("parent", { sessionId: "s1" });
+    await diag.inTurn(parent, async () => {
+      await Promise.resolve();
+      diag.begin("p", "spawn_subagent");
+      const child = diag.turnBegin("child");
+      await diag.inTurn(child, async () => {
+        await Promise.resolve();
+        diag.begin("c", "bash");
+      });
+    });
+    diag.begin("outside", "bash");
+    expect(diag.inFlight().map((c) => [c.id, c.turnId])).toEqual([["p", "parent"], ["c", "child"], ["outside", undefined]]);
+    expect(diag.openTurns().map((t) => [t.id, t.sessionId])).toEqual([["parent", "s1"], ["child", "s1"]]);
+  });
+
+  test("a new phase restarts the stall clock", () => {
+    const { diag, clock, lines } = setup();
+    const key = diag.turnBegin("t1");
+    diag.turnPhase(key, "batch.start", { batchId: "r1" });
+    clock.advance(9 * MIN);
+    diag.turnPhase(key, "batch.end", { batchId: "r1" });
+    clock.advance(9 * MIN);
+    diag.tick();
+    expect(lines).toHaveLength(0);
+    clock.advance(MIN);
+    diag.tick();
+    expect(lines).toHaveLength(1);
+  });
+
+  test("the hold on background tasks is not a turn stall", () => {
+    const { diag, clock, lines } = setup();
+    diag.turnPhase(diag.turnBegin("t1"), "tasks.wait", { batchId: "r2" });
+    clock.advance(29 * MIN);
+    diag.tick();
+    expect(lines).toHaveLength(0);
+  });
+
+  test("a dump keeps a stalled turn's own last steps when other turns have filled the ring", () => {
+    const { diag, clock, lines } = setup();
+    const parked = diag.turnBegin("parked");
+    diag.turnPhase(parked, "call.result", { batchId: "r1", callId: "c1" });
+    diag.turnPhase(parked, "call.persist", { batchId: "r1", callId: "c1" });
+    const busy = diag.turnBegin("busy");
+    for (let i = 0; i < 400; i += 1) diag.turnPhase(busy, "model.request", { batchId: `r${i}` });
+    clock.advance(10 * MIN);
+    diag.tick();
+    const dumped = JSON.parse(lines[0] ?? "{}") as { recent: string[]; turns: { id: string; recent: string[] }[] };
+    expect(dumped.recent.some((l) => l.includes("turn parked "))).toBe(false);
+    const own = dumped.turns.find((t) => t.id === "parked")?.recent ?? [];
+    expect(own.map((l) => l.slice(l.indexOf(" ") + 1))).toEqual(["call.result batch=r1 call=c1", "call.persist batch=r1 call=c1"]);
+    expect(dumped.turns.find((t) => t.id === "busy")?.recent).toHaveLength(20);
+  });
+
+  test("the journal gets the coarse path, the session and how the turn ended", () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "turn-journal-"));
+    const diag = createCallDiagnostics();
+    const stop = diag.start({ sessionId: "s", configDir, continuous: true, intervalMs: 3_600_000 });
+    try {
+      const key = diag.turnBegin("t1", { sessionId: "chat-1" });
+      for (const phase of ["model.request", "model.done", "batch.start", "batch.spawn.wait", "batch.spawn.settled", "call.exec", "call.persist", "batch.end", "model.request", "stop-hook"] as const) {
+        diag.turnPhase(key, phase, { batchId: "r1" });
+      }
+      diag.event("session.save_refused", "ring only", { sessionId: "chat-1", turnId: key });
+      diag.turnEnd(key, "interrupted");
+      const text = readFileSync(diag.journalPath() as string, "utf8");
+      const rows = text.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>).slice(1);
+      expect(rows.map((row) => row.phase ?? row.kind)).toEqual([
+        "turn.begin", "batch.spawn.wait", "batch.spawn.settled", "batch.end", "session.save_refused", "turn.end",
+      ]);
+      expect(rows[0]).toMatchObject({ turnId: "t1", sessionId: "chat-1" });
+      expect(rows[4]).toMatchObject({ turnId: "t1", sessionId: "chat-1" });
+      expect(text).not.toContain("ring only");
+      // The phase the turn's work ended in, not the closing hook every turn passes through.
+      expect(rows.at(-1)).toMatchObject({ outcome: "interrupted", lastPhase: "model.request" });
+    } finally {
+      stop();
+      rmSync(configDir, { recursive: true, force: true });
+    }
   });
 });

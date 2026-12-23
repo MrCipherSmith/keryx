@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import { randomUUID } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
@@ -1564,6 +1565,41 @@ describe("flow 415 — agent /new preservation barriers", () => {
       expect(snapshot(path.dirname(previous!.lockPath))).toEqual(before!);
       expect(readFileSync(path.join(previous!.lockPath, "owner.json"), "utf8")).toContain(owner.token);
       expect(process.exitCode ?? 0).toBe(savedExitCode ?? 0);
+    } finally { releaseRival?.(); }
+  });
+  test("a message sent after lease loss is answered as not saved, and the refused save is journaled", async () => {
+    const leaseBox: { current: SessionLeaseHandle | undefined } = { current: undefined };
+    const at = new Date().toISOString();
+    const owner: SessionLeaseOwner = {
+      schemaVersion: 1, token: randomUUID(), pid: process.pid, host: hostname(),
+      instanceId: randomUUID(), name: null, acquiredAt: at, heartbeatAt: at,
+    };
+    const refused = (): number => callDiagnostics.snapshot("test").metrics.events["session.save_refused"] ?? 0;
+    const refusedBefore = refused();
+    const output: string[] = [];
+    let releaseRival: (() => void) | undefined;
+    let sessionDir = "";
+    try {
+      await runAgentRepl((async function* () {
+        yield "saved question";
+        const lease = leaseBox.current;
+        if (lease === undefined) throw new Error("expected initial lease");
+        sessionDir = path.dirname(lease.lockPath);
+        rmSync(lease.lockPath, { recursive: true, force: true });
+        const rival = acquireLeaseSync(lease.lockPath, owner, { staleMs: 60_000 });
+        if (!rival.ok) throw new Error("expected successor lease");
+        releaseRival = () => rival.handle.release();
+        yield "lost question";
+        yield '<hc from="peer">an agent, not the operator</hc>';
+        yield "/exit";
+      })(), { printPrompt: () => {}, safeBoundary: undefined, write: (s) => output.push(s) },
+      fakeDeps({ provider: textOnlyProvider("ok").provider, tools: [], idSeq: () => randomUUID() }), fakePort(),
+      { cwd, enabled: true, leaseBox }, undefined, undefined, undefined, path.join(root, "config"));
+      expect(output.join("").split("Not saved: another shell took this session over")).toHaveLength(2);
+      expect(refused() - refusedBefore).toBe(1);
+      const stored = readFileSync(path.join(sessionDir, "context.jsonl"), "utf8");
+      expect(stored).toContain("saved question");
+      expect(stored).not.toContain("lost question");
     } finally { releaseRival?.(); }
   });
   test("shutdown during /new waits for switch rollback before releasing ownership", async () => {

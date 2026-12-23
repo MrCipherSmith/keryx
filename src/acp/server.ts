@@ -4674,7 +4674,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (!registry.canPersist(sessionId)) {
         // Another instance took the lease over mid-turn: its transcript is not
         // ours to rewrite. Said to the client instead of writing silently.
-        callDiagnostics.event("session.save_refused");
+        callDiagnostics.event("session.save_refused", undefined, { sessionId });
         refuse({
           code: JSON_RPC_ERROR_CODES.internalError,
           message: describeLeaseLoss(state.lease).trim(),

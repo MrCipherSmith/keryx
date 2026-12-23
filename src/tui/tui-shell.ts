@@ -479,7 +479,7 @@ import {
 } from "../session";
 import { REWIND_LEASE_REFUSAL } from "../rewind/history";
 import { callDiagnostics } from "../lib/call-diagnostics";
-import { LOST_LEASE_COMPACT_REFUSAL, LOST_LEASE_INPUT_NOTICE, openLeasedSession, SessionLeasedError, switchPreservedSession, whilePersisting } from "../session/lease";
+import { LOST_LEASE_COMPACT_REFUSAL, LOST_LEASE_INPUT_NOTICE, needsLostLeaseNotice, openLeasedSession, SessionLeasedError, switchPreservedSession, whilePersisting } from "../session/lease";
 import { SessionSwitchOwner, assertSessionSwitchActive } from "./session-switch";
 import { describeSkippedSession } from "../session/lease-choice";
 import {
@@ -487,7 +487,6 @@ import {
   leasedChoiceRequest,
   leaseStateLookup,
   type LeaseStateLookup,
-  needsLostLeaseNotice,
   resolveLeasedStartup,
   toLeasedChoice,
   withLeaseMarker,
@@ -6466,7 +6465,7 @@ export async function launchTuiAgentShell(opts: {
       },
       paint: () => paintMainQueue(),
       say: (text) => io.onSystem?.(text),
-      runLine: (line, origin, source) => runLine(line, origin, source),
+      runLine: (line, origin, source) => runLine(line, origin, source, false, line, true),
       turnWorkInFlight: () => foregroundOperation.isDisposed || chrome.isBusy() || foregroundOperation.isActive || forceHandoff.isAwaitingSettlement,
       onSettle: () => busWakeController?.onSettle(),
       onDetachedFailure: (error) => {
@@ -10213,6 +10212,8 @@ export async function launchTuiAgentShell(opts: {
       source?: typeof TG_SOURCE | "hub",
       skipSlashRouting = false,
       draft = line,
+      // The main queue is handing back a line that was typed, and answered, while main was busy.
+      fromQueue = false,
     ): void => {
       if (line.length === 0 && origin === "operator") {
         return;
@@ -10233,9 +10234,10 @@ export async function launchTuiAgentShell(opts: {
       // saved. Say so at the moment it is sent, not only once when the lease was lost. A shell
       // command is not a message (and `/new` is the way out), so it gets no notice.
       if (needsLostLeaseNotice({
-        fromOperator: origin === "operator" && source === undefined,
+        fromOperator: origin === "operator" && source === undefined && !looksLikeHcMessage(line),
         isShellCommand: !skipSlashRouting && findAgentCommand(line, "agent") !== undefined,
-        canPersist: sessionLease.canPersist(),
+        fromQueue,
+        canPersist: () => sessionLease.canPersist(),
       })) {
         io.onSystem?.(LOST_LEASE_INPUT_NOTICE);
       }

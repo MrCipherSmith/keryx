@@ -153,7 +153,7 @@ describe("TUI wiring (source audit)", () => {
   });
 
   test("startup prompts and agent messages skip TUI slash routing while typed operator lines route", () => {
-    expect(tui).toMatch(/skipSlashRouting = false,\n\s+draft = line,\n\s+\): void => \{/);
+    expect(tui).toMatch(/skipSlashRouting = false,\n\s+draft = line,\n(?:\s+\/\/[^\n]*\n)*\s+fromQueue = false,\n\s+\): void => \{/);
     expect(tui.includes('if (!skipSlashRouting && !agentShaped && line.startsWith("/")) {')).toBe(true);
     expect(tui.includes('const command = skipSlashRouting || agentShaped ? undefined : findAgentCommand(line, "agent");')).toBe(true);
     // Typed operator lines and menu selections keep slash routing and pass the untrimmed draft.

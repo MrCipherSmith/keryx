@@ -4714,6 +4714,105 @@ test("a live session ref journals no skipped output", async () => {
   expect(after).toBe(before);
 });
 
+/** Every journal row written while `run` runs. */
+async function journalRowsDuring(run: () => Promise<unknown>): Promise<Record<string, unknown>[]> {
+  const configDir = await mkdtemp(path.join(tmpdir(), "agent-journal-"));
+  const stop = callDiagnostics.start({ sessionId: "agent-journal", configDir, continuous: true, intervalMs: 3_600_000 });
+  try {
+    await run();
+    const text = await readFile(callDiagnostics.journalPath() as string, "utf8");
+    return text.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+  } finally {
+    stop();
+  }
+}
+
+test("a lease lost while parallel spawns run journals the skipped output, though the turn is cancelled too", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "agent-lost-"));
+  const ref: SlateSessionRef = { dir, cwd: dir, opened: true };
+  const abort = new AbortController();
+  let settled = 0;
+  const spawnTool = delegateSpawnTool(async (input) => {
+    settled += 1;
+    if (settled === 2) {
+      // What both shells do when the lease is lost: cancel the turn, detach the ref.
+      abort.abort("session lease lost");
+      detachSlateSession(ref);
+    }
+    return { output: `report:${String(input.task)}`, isError: false };
+  });
+  const { provider } = scriptedProvider([
+    [
+      ...["a1", "a2"].flatMap((id) => [
+        { kind: "tool_call_start" as const, toolCallId: id, toolName: "spawn_subagent" },
+        { kind: "tool_call_end" as const, toolCallId: id, input: JSON.stringify({ task: id }) },
+      ]),
+      { kind: "model_end" },
+    ],
+  ]);
+  const { io } = collectingIoForSpawnTests();
+  const deps: AgentDeps = {
+    provider, providerId: "scripted", modelId: "m", tools: [spawnTool], systemInstruction: "sys", idSeq: fixedIdSeq(),
+  };
+  const rows = await journalRowsDuring(() =>
+    runAgentTurn(io, deps, [], "spawn two", { slateSession: ref, signal: abort.signal }));
+  const sessionId = path.basename(dir);
+  const skipped = rows.filter((row) => row.kind === "session.detached.output_skipped");
+  expect(skipped).toHaveLength(1);
+  const begin = rows.find((row) => row.kind === "turn.begin");
+  expect(begin?.sessionId).toBe(sessionId);
+  expect(skipped[0]).toMatchObject({ sessionId, turnId: begin?.turnId });
+  // The batch is journaled as waited for and settled, and the end says the turn was cut short, and where.
+  expect(rows.filter((row) => row.kind === "turn.phase").map((row) => row.phase)).toEqual(["batch.spawn.wait", "batch.spawn.settled"]);
+  expect(rows.find((row) => row.kind === "turn.end")).toMatchObject({ outcome: "interrupted", lastPhase: "batch.aborted" });
+});
+
+test("turn.end tells a completed turn from one that ended on a failed model call", async () => {
+  const ending = async (events: Parameters<typeof scriptedProvider>[0]): Promise<Record<string, unknown> | undefined> => {
+    const { io } = collectingIoForSpawnTests();
+    const rows = await journalRowsDuring(() => runAgentTurn(io, baseDeps(scriptedProvider(events).provider), [], "hello"));
+    return rows.find((row) => row.kind === "turn.end");
+  };
+  expect(await ending([[{ kind: "text_delta", text: "hi" }, { kind: "model_end" }]]))
+    .toMatchObject({ outcome: "completed", lastPhase: "model.done" });
+  expect(await ending([[{ kind: "provider_error", error: { kind: "authentication", retryable: false, message: "no key" } }]]))
+    .toMatchObject({ outcome: "provider-error" });
+});
+
+test("a call made in a turn is registered as that turn's own", async () => {
+  const owners: (string | undefined)[] = [];
+  const spawnTool = delegateSpawnTool(async (input) => {
+    owners.push(...callDiagnostics.inFlight().filter((c) => c.name === "spawn_subagent").map((c) => c.turnId));
+    return { output: String(input.task), isError: false };
+  });
+  const { provider } = scriptedProvider([
+    [
+      { kind: "tool_call_start", toolCallId: "own", toolName: "spawn_subagent" },
+      { kind: "tool_call_end", toolCallId: "own", input: JSON.stringify({ task: "own" }) },
+      { kind: "model_end" },
+    ],
+    [{ kind: "text_delta", text: "done" }, { kind: "model_end" }],
+  ]);
+  const { io } = collectingIoForSpawnTests();
+  const rows = await journalRowsDuring(() => runAgentTurn(io, { ...baseDeps(provider), tools: [spawnTool] }, [], "spawn one"));
+  expect(owners).toEqual([rows.find((row) => row.kind === "turn.begin")?.turnId as string]);
+});
+
+test("a reviewer's question to the operator is an operator wait in the turn trace", async () => {
+  const { provider } = scriptedProvider([[{ kind: "text_delta", text: "Which branch?" }, { kind: "model_end" }]]);
+  const before = new Set(callDiagnostics.openTurns().map((t) => t.id));
+  const phases: string[] = [];
+  const { io } = collectingIoForSpawnTests();
+  await runAgentTurn(io, {
+    ...baseDeps(provider),
+    requestReviewerContext: async () => {
+      for (const t of callDiagnostics.openTurns()) if (!before.has(t.id)) phases.push(t.phase);
+      return undefined;
+    },
+  }, [], "review it");
+  expect(phases).toEqual(["operator.wait"]);
+});
+
 test("the round-limit question is an operator wait in the turn trace, and the phase before it comes back", async () => {
   await withRoundsEnv("2", async () => {
     const { provider } = scriptedProvider(loopingReads(5));

@@ -23,19 +23,6 @@ import { describeLeasedSession, type LeasedChoice, leasedChoiceRows } from "../s
 import type { ChoiceOption } from "./composer-choice";
 
 /** The row marker for a session's lease state: held rows only; `mine` and `free` are unmarked. */
-/**
- * Whether a line sent to a shell that lost its session lease gets the "Not saved" notice: only an
- * operator's own message. A shell command (`/new` is the way out) is not a message, and a line from
- * another source (hub, Telegram) or another agent is answered where it came from.
- */
-export function needsLostLeaseNotice(line: {
-  readonly fromOperator: boolean;
-  readonly isShellCommand: boolean;
-  readonly canPersist: boolean;
-}): boolean {
-  return line.fromOperator && !line.isShellCommand && !line.canPersist;
-}
-
 export function leaseMarker(state: SessionLeaseState): string {
   if (state === "live") return "● live";
   if (state === "stale") return "◌ stale";

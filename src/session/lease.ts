@@ -293,6 +293,8 @@ function wrapHandle(
     if (lost || released) return;
     lost = true;
     lostTo = readLeaseOwnerSync<SessionLeaseOwner>(lockPath);
+    // Journaled where the loss is found: once per lease, whichever surface holds it and however many listen.
+    callDiagnostics.event("session.lease_lost", undefined, { sessionId });
     stopHeartbeat();
     if (heldByThisProcess.get(lockPath) === handle) heldByThisProcess.delete(lockPath);
     const listeners = [...lostListeners];
@@ -447,14 +449,29 @@ export const LOST_LEASE_INPUT_NOTICE =
   "◇ Not saved: another shell took this session over, so this shell no longer saves it. Use /new to keep working in a saved session.\n";
 
 /**
+ * Whether a line sent to a shell that lost its session lease gets {@link LOST_LEASE_INPUT_NOTICE}: only
+ * an operator's own message, once. A shell command (`/new` is the way out) is not a message; a line from
+ * another source (hub, Telegram) or another agent is answered where it came from; a queued line was
+ * answered when it was typed.
+ */
+export function needsLostLeaseNotice(line: {
+  readonly fromOperator: boolean;
+  readonly isShellCommand: boolean;
+  readonly fromQueue?: boolean;
+  readonly canPersist: () => boolean;
+}): boolean {
+  return line.fromOperator && !line.isShellCommand && line.fromQueue !== true && !line.canPersist();
+}
+
+/**
  * The persist guard every interactive surface puts in front of its saves
  * (review F1). `track` follows the lease the surface currently holds;
  * `canPersist` is false once that lease is lost, checking the disk so a
  * take-over since the last heartbeat is caught at the write; `notify` runs
- * once per lost lease with the operator line. The loss, and the first save
- * refused after it, are journaled here, so every surface leaves the same
- * trace: a shell that silently stops saving otherwise looks, afterwards,
- * exactly like a turn that never produced its results.
+ * once per lost lease with the operator line. The first save refused after
+ * the loss is journaled here (the loss itself by the lease), so every surface
+ * leaves the same trace: a shell that silently stops saving otherwise looks,
+ * afterwards, exactly like a turn that never produced its results.
  */
 export interface LeaseLossWatch {
   track(next: SessionLeaseHandle | undefined): void;
@@ -476,7 +493,6 @@ export function watchLeaseLoss(notify: (message: string, lost: SessionLeaseHandl
       refusalJournaled = false;
       if (next !== undefined) {
         unsubscribe = next.onLost(() => {
-          callDiagnostics.event("session.lease_lost");
           notify(describeLeaseLoss(next), next);
         });
       }
@@ -487,7 +503,7 @@ export function watchLeaseLoss(notify: (message: string, lost: SessionLeaseHandl
     noteSaveRefused() {
       if (refusalJournaled) return;
       refusalJournaled = true;
-      callDiagnostics.event("session.save_refused");
+      callDiagnostics.event("session.save_refused", undefined, current === undefined ? {} : { sessionId: current.sessionId });
     },
   };
 }

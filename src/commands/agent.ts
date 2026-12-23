@@ -52,7 +52,7 @@ export {
 import { redactSensitiveText } from "../security/redact";
 import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
-import { callDiagnostics, type TurnPhaseIds } from "../lib/call-diagnostics";
+import { callDiagnostics, type TurnOutcome, type TurnPhase, type TurnPhaseIds } from "../lib/call-diagnostics";
 import { runWithCallWatchdog, type CallStage } from "./call-watchdog";
 import { aliasHookToolName, derivePolicyProfileId, type ShellHookContext } from "./agent-hooks";
 import { tightenOutcome } from "../harness/hooks/compose";
@@ -2903,10 +2903,14 @@ export async function runAgentTurn(
   // Always-on turn trace (journaled with the diagnostics): a parent turn that parks with no tool
   // call in flight — every result settled, nothing written back, no next model request — is
   // otherwise invisible to the per-call registry.
-  const turnKey = callDiagnostics.turnBegin(`turn-${randomBytes(6).toString("hex")}`);
-  let turnOutcome: "completed" | "error" = "error";
+  const turnKey = callDiagnostics.turnBegin(`turn-${randomBytes(6).toString("hex")}`, traceSessionOf(options));
+  let turnOutcome: TurnOutcome = "error";
   try {
-    const coreResult = await runAgentTurnCore(io, turnDeps, history, userLine, turnOptions, caughtToolErrors, turnKey);
+    const coreResult = await callDiagnostics.inTurn(turnKey, () =>
+      runAgentTurnCore(io, turnDeps, history, userLine, turnOptions, caughtToolErrors, turnKey));
+    const endedAs: TurnOutcome =
+      coreResult.finishReason === "interrupted" || options.signal?.aborted === true ? "interrupted"
+        : coreResult.providerError !== undefined ? "provider-error" : "completed";
     const result = caughtToolErrors.length > 0 ? { ...coreResult, caughtToolErrors } : coreResult;
     callDiagnostics.turnPhase(turnKey, "stop-hook");
     // Without this the next turn, hours or days later, carries the old request out together with the new one. A turn
@@ -2921,7 +2925,7 @@ export async function runAgentTurn(
       io.onHistoryChange?.("tool");
     }
     await fireStopHookBestEffort(io, deps, result);
-    turnOutcome = "completed";
+    turnOutcome = endedAs;
     return result;
   } finally {
     callDiagnostics.turnEnd(turnKey, turnOutcome);
@@ -3584,6 +3588,12 @@ async function pruneThenCompact(
   }
 }
 
+/** The saved session a turn belongs to, for the diagnostics journal; empty when the host names none. */
+function traceSessionOf(options: RunAgentTurnOptions): { sessionId?: string } {
+  const sessionId = options.reviewSessionId ?? (options.slateSession === undefined ? undefined : basename(options.slateSession.dir));
+  return sessionId === undefined || sessionId === "" ? {} : { sessionId };
+}
+
 async function runAgentTurnCore(
   io: AgentIO,
   deps: AgentDeps,
@@ -3598,8 +3608,8 @@ async function runAgentTurnCore(
   // The `callDiagnostics` turn this core reports its phases to (see `runAgentTurn`).
   turnKey?: string,
 ): Promise<RunAgentTurnResult> {
-  let lastTurnPhase: { phase: string; ids: TurnPhaseIds | undefined } = { phase: "start", ids: undefined };
-  const turnPhase = (phase: string, ids?: TurnPhaseIds): void => {
+  let lastTurnPhase: { phase: TurnPhase; ids: TurnPhaseIds | undefined } = { phase: "start", ids: undefined };
+  const turnPhase = (phase: TurnPhase, ids?: TurnPhaseIds): void => {
     lastTurnPhase = { phase, ids };
     if (turnKey !== undefined) callDiagnostics.turnPhase(turnKey, phase, ids);
   };
@@ -3617,6 +3627,14 @@ async function runAgentTurnCore(
   // Said once per turn: the session's directory is gone (lease lost, ref detached), so tool
   // outputs and Trail entries are not written for this turn.
   let detachedOutputNoted = false;
+  const noteDetachedOutput = (batchId: string, callId: string): void => {
+    if (detachedOutputNoted || options.slateSession === undefined || liveSessionDir(options) !== undefined) return;
+    detachedOutputNoted = true;
+    callDiagnostics.event("session.detached.output_skipped", `batch=${batchId} call=${callId}`, {
+      ...traceSessionOf(options),
+      ...(turnKey !== undefined ? { turnId: turnKey } : {}),
+    });
+  };
   // Session-store append time (T7, AC15): each message pushed below is
   // stamped with the time it entered `history` HERE, not with whatever
   // checkpoint later flushes it to disk — `session/store.ts`'s `writeJsonl`
@@ -4885,7 +4903,8 @@ async function runAgentTurnCore(
       }
       if (deps.requestReviewerContext && roundState.round < roundState.maxRounds) {
         releaseFinalText();
-        const answer = await deps.requestReviewerContext(assistantText);
+        const askOperator = deps.requestReviewerContext;
+        const answer = await whileOperatorAnswers(() => askOperator(assistantText));
         if (isAborted()) return { finishReason: "interrupted" };
         if (answer !== undefined) {
           history.push({ role: "user", content: scrub(answer), provenance: "tool", ts: now() });
@@ -5005,6 +5024,8 @@ async function runAgentTurnCore(
       if (taskRegistry !== undefined && stillRunning.length > 0) {
         releaseFinalText();
         const holdMs = resolveShellHoldMs();
+        // Bounded by `holdMs` and each task's own idle rail, not by the turn's stall limit.
+        turnPhase("tasks.wait", { batchId: `r${roundState.round}` });
         let unsubscribe: (() => void) | undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let onAbort: (() => void) | undefined;
@@ -5030,6 +5051,7 @@ async function runAgentTurnCore(
         unsubscribe?.();
         if (timer !== undefined) clearTimeout(timer);
         if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
+        turnPhase("model.done", { batchId: `r${roundState.round}` });
 
         if (outcome === "aborted") {
           system(TURN_INTERRUPTED_LINE);
@@ -5307,6 +5329,9 @@ async function runAgentTurnCore(
     for (const call of calls) {
       if (isAborted()) {
         turnPhase("batch.aborted", { batchId, callId: call.id });
+        // Losing the lease also cancels the turn, so results that settled in the parallel batch never
+        // reach `call.persist` below, where their skipped output is otherwise noted.
+        if (concurrentSpawnResults !== undefined) noteDetachedOutput(batchId, call.id);
         system(TURN_INTERRUPTED_LINE);
         // Parallel spawn results already settled must still answer their
         // `tool_calls` — dropping them leaves an orphaned assistant batch and
@@ -5533,12 +5558,9 @@ async function runAgentTurnCore(
       // Flow 393 AC11: a tool that shortened its own output (`shell_exec`) hands over the whole
       // text; it is saved here and the model sees the tool's bounded view with the path in it.
       turnPhase("call.persist", { batchId, callId: call.id });
-      if (options.slateSession !== undefined && liveSessionDir(options) === undefined && !detachedOutputNoted) {
-        // The ref was detached (the session lease was lost): spill and Trail writes are skipped
-        // below. Journal it once instead of letting the outputs vanish without a trace.
-        detachedOutputNoted = true;
-        callDiagnostics.event("session.detached.output_skipped", `batch=${batchId} call=${call.id}`);
-      }
+      // A detached ref (the session lease was lost) skips the spill and Trail writes below. Journal it
+      // once instead of letting the outputs vanish without a trace.
+      noteDetachedOutput(batchId, call.id);
       const spilled =
         result.spill !== undefined
           ? await spillToolSuppliedOutput(result.spill, liveSessionDir(options), call.id)

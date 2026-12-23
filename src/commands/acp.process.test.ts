@@ -10,7 +10,7 @@
 // stdout-purity check (every stdout line parses as a JSON-RPC frame).
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Subprocess } from "bun";
@@ -175,6 +175,17 @@ describe("keryx acp (real stdio process)", () => {
     expect(result.agentCapabilities).toEqual(KERYX_AGENT_CAPABILITIES);
     expect(result.authMethods).toEqual([...KERYX_AUTH_METHODS]);
     expect(result.agentInfo.name).toBe("keryx");
+  });
+
+  test("the process journals its diagnostics, and stderr stays free of a line Desktop would show as an exit reason", async () => {
+    const { cwd, env } = makeSandbox();
+    const conn = startAcp(cwd, env, writeFixture([]));
+    await conn.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: ACP_PROTOCOL_VERSION } });
+    await conn.replyTo(1);
+    const journals = [...new Bun.Glob("**/diagnostics/acp-*.events.ndjson").scanSync({ cwd: env.HOME as string, dot: true })];
+    expect(journals).toHaveLength(1);
+    expect(readFileSync(path.join(env.HOME as string, journals[0] as string), "utf8")).toContain('"kind":"session.start"');
+    expect(conn.stderrText()).not.toContain("diagnostics");
   });
 
   test("initialize: a newer version is offered keryx's latest supported version, not an error (F-1)", async () => {

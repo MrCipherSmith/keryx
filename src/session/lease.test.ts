@@ -22,6 +22,7 @@ import {
   sessionLeaseState,
   switchLeasedSession,
   switchPreservedSession,
+  needsLostLeaseNotice,
   watchLeaseLoss,
   whilePersisting,
 } from "./lease";
@@ -466,6 +467,40 @@ describe("a lost lease (review F1)", () => {
     watch.track(undefined);
     expect(watch.canPersist()).toBe(true);
     expect(notes.length).toBe(1);
+  });
+
+  test("a loss is journaled once per lease, with its session, however many listen", () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "lease-journal-"));
+    const stop = callDiagnostics.start({ sessionId: "lease-journal", configDir, continuous: true, intervalMs: 3_600_000 });
+    try {
+      const opened = track(openLeasedSession({ cwd, dataDir }));
+      const watch = watchLeaseLoss(() => {});
+      watch.track(opened.lease);
+      opened.lease.onLost(() => {});
+      opened.lease.onLost(() => {});
+      takeOverOnDisk(opened.handle.summary.id);
+      expect(watch.canPersist()).toBe(false);
+      watch.noteSaveRefused();
+      const rows = readFileSync(callDiagnostics.journalPath() as string, "utf8").trim().split("\n")
+        .map((line) => JSON.parse(line) as { kind: string; sessionId?: string })
+        .filter((row) => row.kind.startsWith("session.") && row.kind !== "session.start");
+      expect(rows.map((row) => [row.kind, row.sessionId])).toEqual([
+        ["session.lease_lost", opened.handle.summary.id],
+        ["session.save_refused", opened.handle.summary.id],
+      ]);
+    } finally {
+      stop();
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  test("the 'Not saved' notice is for the operator's own message, once, after the loss", () => {
+    const lost = { fromOperator: true, isShellCommand: false, canPersist: () => false };
+    expect(needsLostLeaseNotice(lost)).toBe(true);
+    expect(needsLostLeaseNotice({ ...lost, isShellCommand: true })).toBe(false); // `/new` is the way out
+    expect(needsLostLeaseNotice({ ...lost, fromOperator: false })).toBe(false); // hub, Telegram, another agent
+    expect(needsLostLeaseNotice({ ...lost, fromQueue: true })).toBe(false); // answered when it was typed
+    expect(needsLostLeaseNotice({ ...lost, canPersist: () => true })).toBe(false);
   });
 
   test("watchLeaseLoss journals the loss, and the first refused save once per lost lease", () => {

@@ -628,24 +628,19 @@ export function acpProfileServeOptions(
 /**
  * The continuous diagnostics journal for a Keryx Desktop (ACP) process, as `keryx shell` keeps one: every
  * session this process serves runs its turns through `runAgentTurn`, whose turn trace, lease events and
- * `turn.stall` reports reach the journal only while a watcher runs. One journal per process; turn ids keep
- * its sessions apart. Its path goes to stderr, never stdout, which carries the protocol. Returns the stop.
+ * `turn.stall` reports reach the journal only while a watcher runs. One journal per process; its rows name
+ * the session they are about. The path is not announced: Desktop shows the end of stderr as the reason a
+ * process stopped, where a routine line would read as one. Returns the stop.
  */
 export function startAcpDiagnostics(
-  logError: (line: string) => void,
-  options: { diagnostics?: Pick<CallDiagnostics, "start" | "journalError" | "journalPath">; configDir?: string; sessionId?: string } = {},
+  options: { diagnostics?: Pick<CallDiagnostics, "start">; configDir?: string; sessionId?: string } = {},
 ): () => void {
   const diagnostics = options.diagnostics ?? callDiagnostics;
-  const stop = diagnostics.start({
+  return diagnostics.start({
     sessionId: options.sessionId ?? `acp-${randomUUID()}`,
     continuous: true,
     ...(options.configDir !== undefined ? { configDir: options.configDir } : {}),
   });
-  const journal = diagnostics.journalPath();
-  if (diagnostics.journalError() === undefined && journal !== undefined) {
-    logError(`keryx: continuous diagnostics -> ${journal}`);
-  }
-  return stop;
 }
 
 export async function acpCommand(args: string[]): Promise<void> {
@@ -705,7 +700,7 @@ export async function acpCommand(args: string[]): Promise<void> {
   };
   process.on("SIGTERM", onSignal);
   process.on("SIGINT", onSignal);
-  const stopDiagnostics = startAcpDiagnostics(logError);
+  const stopDiagnostics = startAcpDiagnostics();
   try {
     await serveWithSessionSync({ profile, dataDir: parsed.dataDir }, () => runAcpServer({
       shutdown: shutdown.signal,

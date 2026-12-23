@@ -11,6 +11,7 @@ import type { ProviderPort } from "../harness/provider/types";
 import { acquireLeaseSync, type LeaseHandle } from "../lib/fs";
 import { createSession, listSessions, persistHistory, type SessionHandle } from "../session";
 import {
+  LOST_LEASE_INPUT_NOTICE,
   openLeasedSession,
   SESSION_LEASE_STALE_MS,
   SessionLeasedError,
@@ -527,6 +528,8 @@ describe("a shell that lost its lease stops saving (review F1)", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain(`(pid ${process.pid})`);
     expect(notices[0]).toContain("--fork to keep your turns");
+    // Each message sent after the loss is answered as not saved; the one before it and `/compact` are not.
+    expect(system.filter((line) => line === LOST_LEASE_INPUT_NOTICE)).toHaveLength(2);
     expect(system.join("")).toContain("Not compacted");
     // Losing ownership prevents the final checkpoint: report a failed shutdown.
     expect(process.exitCode).toBe(1);

@@ -5,7 +5,8 @@
 // gives every lease back.
 
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import type { NormalizedEvent, ProviderDescription, ProviderPort, StreamOptions } from "../harness/provider/types";
 import { createSession, loadContext, persistHistory } from "../session";
@@ -144,5 +145,32 @@ test("a lease taken over mid-session stops the persist and tells the client", as
     expect(loadContext(h.projectDir, sessionId, dataDirOf(h)).map((m) => m.content)).not.toContain("new question");
   } finally {
     await h.end();
+  }
+});
+
+test("a session opened from disk reports its lost lease once, by name, even when it is loaded again", async () => {
+  const h = harness({ provider });
+  const configDir = mkdtempSync(path.join(tmpdir(), "acp-lease-journal-"));
+  const stop = callDiagnostics.start({ sessionId: "acp-lease", configDir, continuous: true, intervalMs: 3_600_000 });
+  try {
+    await initialize(h);
+    const sessionId = storedSession(h);
+    for (let i = 0; i < 2; i += 1) {
+      const loadId = h.request("session/load", { sessionId, cwd: h.projectDir, mcpServers: [] });
+      expect((await h.waitFor((f) => f.id === loadId)).error).toBeUndefined();
+    }
+    holdByAnotherInstance(h, sessionId);
+    const promptId = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "new question" }] });
+    expect((await h.waitFor((f) => f.id === promptId)).error?.data?.["reason"]).toBe("session-lease-lost");
+    const rows = readFileSync(callDiagnostics.journalPath() as string, "utf8").trim().split("\n")
+      .map((line) => JSON.parse(line) as { kind: string; sessionId?: string });
+    const named = (kind: string): (string | undefined)[] => rows.filter((row) => row.kind === kind).map((row) => row.sessionId);
+    expect(named("session.lease_lost")).toEqual([sessionId]);
+    expect(named("session.save_refused")).toEqual([sessionId]);
+    expect(named("turn.begin")).toEqual([sessionId]);
+  } finally {
+    stop();
+    await h.end();
+    rmSync(configDir, { recursive: true, force: true });
   }
 });
