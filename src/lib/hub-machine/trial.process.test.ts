@@ -1,7 +1,7 @@
 import{expect,test}from'bun:test';import{existsSync,lstatSync,readFileSync,readdirSync,rmSync,writeFileSync}from'node:fs';import path from'node:path';
 import{startMachineTrial,ledgerDiagnosis,SERVE_ENTRY,TRIAL_CONTEXT,TRIAL_INDEX,TRIAL_PROFILE,supervisedMarker,trialTurn,type TrialTarget}from'./trial.test-support';
 import{hubCommandReceipt,hubSessionPending}from'../../hub/remote-v2/fixture.test-support';
-import{canonicalDigest,type Control,type FrameOf}from'../../remote-control/protocol';import{createMachineCommandCatalogue}from'./production';import{localControlPath}from'./local-control';import{resolveRemoteProfile}from'../../harness/policy/profiles';import{detectSandboxLauncher}from'../../harness/process/sandbox/detect';
+import{canonicalDigest,type Control,type FrameOf}from'../../remote-control/protocol';import{createMachineCommandCatalogue}from'./production';import{localControlPath}from'./local-control';import{machineStateDir}from'./config';import{MachineLedger}from'./ledger';import{resolveRemoteProfile}from'../../harness/policy/profiles';import{detectSandboxLauncher}from'../../harness/process/sandbox/detect';
 type Trial=Awaited<ReturnType<typeof startMachineTrial>>;type RunEvent=FrameOf<'run-event'>['payload'];
 type Inventory={connected:boolean;inventory:{inventoryVersion:number;checkouts:{checkoutId:string;headSha:string;clean:boolean;available:boolean;agentProfiles:{profileId:string;adapter:string;readiness:string;reason:string;capabilityDigest:string;policyDigest:string}[]}[]}|null};
 /** Production resolution refuses a profile with `adapter-unsupported` while the shipped command catalogue still lists an implementation gap. */
@@ -173,14 +173,13 @@ test.skipIf(catalogueGaps.length>0||!launcher.available)(`a serve killed mid-run
  const lastKnown={state:'running',version:before.version};
  const unsettled=async(expected:{state:string;version:number})=>{const run=await s.run(crashed.runId),session=await s.read();expect({state:run.state,version:run.version}).toEqual(expected);expect({state:session.state,activeRunId:session.activeRunId}).toEqual({state:'busy',activeRunId:crashed.runId});expect(session.controller?.state).not.toBe('released');};
  await hub.wait(machine,v=>!v.connected);await unsettled(lastKnown);
- // A plain restart cannot take over: the crashed daemon's lock still fences this Hub, so serve comes up without its bridge.
- await trial.restartServe(target);expect(notices(target)).toEqual(['machine-busy']);await Bun.sleep(1000);expect((await machine()).connected).toBe(false);await unsettled(lastKnown);
- expect(await trial.stopServe(target)).toBe(0);
- // Operator step 1: the stale daemon lock goes only through the explicit command, on the crashed daemon's proven absence.
- const lock=await recover(trial,target,['--action','release-stale-daemon']);if(!lock.ok)throw new Error(lock.code);expect(lock.value).toMatchObject({kind:'daemon-lock',state:'released'});
- // The crash also left its owner socket behind; the runbook has the operator remove it once no serve runs for this installation.
- expect(processCommand(crashedPid)).toBe('');const socket=localControlPath(target.configDir);expect(lstatSync(socket).isSocket()).toBe(true);rmSync(socket);
- await trial.restartServe(target);await hub.wait(machine,v=>v.connected);expect(notices(target)).not.toContain('machine-busy');expect(notices(target)).not.toContain('local-control-busy');
+ // The crash left its daemon lock and its owner socket behind. The ledger binds that lock to the crashed daemon.
+ const stateDir=machineStateDir(target.configDir,trial.hubId),lockFile=path.join(stateDir,'daemon.lock'),socket=localControlPath(target.configDir);
+ expect(processCommand(crashedPid)).toBe('');expect(lstatSync(socket).isSocket()).toBe(true);const crashedNonce=readFileSync(lockFile,'utf8');
+ const crashedLedger=new MachineLedger(path.join(stateDir,'control.sqlite'));let crashedDaemon:string;try{crashedDaemon=crashedLedger.daemonByLockNonce(crashedNonce)!.daemonId;}finally{crashedLedger.close();}
+ // A plain restart takes both over on the crashed daemon's proven absence and connects, with no operator step.
+ await trial.restartServe(target);await hub.wait(machine,v=>v.connected);for(const code of ['machine-busy','daemon-lock-unproven','local-control-busy'])expect(notices(target)).not.toContain(code);
+ expect(readFileSync(lockFile,'utf8')).not.toBe(crashedNonce);
  // The reconnected daemon cannot prove it owns the crashed run, so Hub now shows it unknown and recovery-required (spec section 7), never
  // running; nothing is released, nothing repeats and the queued turn is not admitted.
  const shownUnknown={state:'unknown',version:before.version+1};await hub.wait(()=>s.run(crashed.runId),r=>r.state!=='running');
@@ -189,7 +188,7 @@ test.skipIf(catalogueGaps.length>0||!launcher.available)(`a serve killed mid-run
  // The restarted machine published its changed checkout as the next inventory version: dirty with the crashed session's own file, at the unchanged HEAD.
  const restarted=(await machine()).inventory!;expect(restarted.inventoryVersion).toBeGreaterThan(published.inventoryVersion);
  expect(restarted.checkouts.find(c=>c.checkoutId===target.checkoutId)).toMatchObject({headSha:head,clean:false,available:true,agentProfiles:[{readiness:'ready'}]});
- const inspected=await recover(trial,target,[]);if(!inspected.ok)throw new Error(inspected.code);expect(inspected.value).toMatchObject({kind:'inspection',sessions:[],uncertainRuns:[{runId:crashed.runId,daemonId:lock.value.daemonId}]});
+ const inspected=await recover(trial,target,[]);if(!inspected.ok)throw new Error(inspected.code);expect(inspected.value).toMatchObject({kind:'inspection',sessions:[],uncertainRuns:[{runId:crashed.runId,daemonId:crashedDaemon}]});
  // The surviving macOS group must block local confirmation until it stops.
  if(process.platform==='darwin'){
   expect(await recover(trial,target,['--action','confirm-run-absence','--run',crashed.runId,'--request-id','confirm-while-live'])).toEqual({ok:false,code:'owned-process-live'});

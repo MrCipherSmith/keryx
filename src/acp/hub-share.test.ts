@@ -15,7 +15,8 @@ import { allowCheckout, saveEnrollment } from "../lib/hub-machine/config";
 import { LINKED_PROJECTS_PATH } from "../lib/linked-projects";
 import { liveShellContextHeader, liveShellStreamHeader, liveShellSyncedHeader, type LiveShellCommand } from "../remote-control/live-shell";
 import { liveShellTurnOriginHeader, type LiveShellOriginUpdate } from "../remote-control/live-shell-origin";
-import { hubShareMessages, hubShareUsage } from "../tui/remote-control-text";
+import { MachineError } from "../lib/hub-machine/errors";
+import { hubShareMessages, hubShareOpenFailure, hubShareUsage } from "../tui/remote-control-text";
 import { AcpHubShares, trackHubPreview, type AcpHubShareDeps, type AcpHubShareTurn } from "./hub-share";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
@@ -286,6 +287,13 @@ describe("AC2 — nothing is shared before the opt-in, and the share ends with i
       await s.close();
     }
   }, TIMEOUT_MS);
+
+  test("each reason a share cannot open has its own answer", () => {
+    expect(hubShareOpenFailure(text, new MachineError("hub-checkout-not-enrolled"))).toBe(text.notEnrolled);
+    expect(hubShareOpenFailure(text, new MachineError("hub-checkout-ambiguous"))).toBe(text.ambiguousCheckout);
+    expect(hubShareOpenFailure(text, new MachineError("invalid-enrollment"))).toBe(text.startFailed);
+    expect(hubShareOpenFailure(text, new Error("unreadable"))).toBe(text.startFailed);
+  });
 
   test("the editor profile does not advertise the share and never opens one", async () => {
     const s = await sharedSession({ profile: "editor", rounds: [textRound("plain answer")] });

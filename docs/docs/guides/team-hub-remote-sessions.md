@@ -171,8 +171,9 @@ keryx serve
 
 It prints its listening line first and `machine bridges started: 1` when the Hub
 connection is up. `Hub machine: machine-policy-required` means `configure` has
-not been run for that Hub. `Hub machine: machine-busy` means another process
-holds the machine, for example after a crash; see
+not been run for that Hub. `Hub machine: machine-busy` means another running
+process holds the machine. `Hub machine: daemon-lock-unproven` means a lock was
+left and nothing proves its owner is gone; see
 [Recover after a crash](#recover-after-a-crash).
 
 Back in the Hub, the machine's card should show **Online**, the checkout label,
@@ -410,12 +411,13 @@ machine has one Hub.
 keryx hub machine recover --hub <hub-id>
 ```
 
-**Step 2. Remove the dead daemon's lock.** Needed when `keryx serve` stops with
-`machine-busy`. The lock goes only if the daemon that wrote it is proven gone.
+**Step 2. Start `keryx serve` again.** It removes the dead daemon's lock and
+socket by itself, but only if the daemon that wrote them is proven gone. If it
+reports `daemon-lock-unproven` instead, make sure no other `keryx serve` runs and
+ask for the reason:
 
 ```sh
 keryx hub machine recover --hub <hub-id> --action release-stale-daemon
-keryx serve
 ```
 
 **Step 3. Prove the run's processes are gone.** Use a new request id and keep it.

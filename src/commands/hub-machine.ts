@@ -1,7 +1,6 @@
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {existsSync,unlinkSync} from 'node:fs';
-import {processPresence} from '../lib/hub-machine/process-identity';
+import {releaseStaleDaemonLock} from '../lib/hub-machine/daemon-lock';
 import {parseLocalOwnerRequest,requestLocalOwnerControl} from '../lib/hub-machine/local-control';
 import { keryxConfigDir } from '../lib/config-dir';
 import { nestedAgentCardRefusal } from './operator-confirm-tools';
@@ -12,28 +11,10 @@ import {loadShellConfig} from '../lib/shell-config';
 import {readMachinePolicy,writeMachinePolicy} from '../lib/hub-machine/policy';
 import { MachineLedger, setAsideLedger, targetRun } from '../lib/hub-machine/ledger';
 import { MachineError } from '../lib/hub-machine/errors';
-import { ensurePrivateDirectory, protectedRead } from '../lib/hub-machine/secure-state';
+import { ensurePrivateDirectory } from '../lib/hub-machine/secure-state';
 import { enrollMachine } from '../lib/hub-machine/client';
 import { currentNativeCoverageSubject, validateNativeCoverageDescriptor } from '../session/commands/coverage';
 import { NATIVE_COVERAGE_DESCRIPTOR } from '../session/native-coverage.generated';
-/**
- * Explicit operator action after a serve crash: the per-Hub daemon lock is removed only when the daemon that wrote it
- * (bound by the lock nonce recorded in the ledger) is proven gone by its PID plus start time and process group.
- * A PID alone, the lock's age, an unknown nonce or a live daemon never unlock it. Run fences are untouched.
- */
-function releaseStaleDaemonLock(stateDir:string,hubId:string):{kind:'daemon-lock';state:'absent'|'released';daemonId?:string}{
-    const file=path.join(machineStateDir(stateDir,hubId),'daemon.lock');
-    if(!existsSync(file))return{kind:'daemon-lock',state:'absent'};
-    const nonce=protectedRead(file,128);
-    const ledger=new MachineLedger(path.join(machineStateDir(stateDir,hubId),'control.sqlite'));
-    try{
-        const daemon=ledger.daemonByLockNonce(nonce);if(!daemon)throw new MachineError('recovery-required');
-        const presence=processPresence(daemon);if(presence==='live')throw new MachineError('daemon-live');if(presence!=='absent')throw new MachineError('recovery-required');
-        // Compare-and-delete: only the very lock the absent daemon wrote. A new daemon can create one only after this unlink.
-        if(protectedRead(file,128)!==nonce)throw new MachineError('lease-owner-mismatch');
-        unlinkSync(file);return{kind:'daemon-lock',state:'released',daemonId:daemon.daemonId};
-    }finally{ledger.close();}
-}
 interface CommandOptions {
     stateDir?: string;
     env?: Record<string, string | undefined>;
