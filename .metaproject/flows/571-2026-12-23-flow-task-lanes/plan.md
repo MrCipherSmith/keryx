@@ -61,7 +61,7 @@ Rejected alternatives:
 
 ### Authority
 
-Choosing the mode is the operator's ask for what the mode does to the flow's own branches: pushing lane branches, opening draft pull requests into the flow branch and merging them there. It is never an ask to merge into the base branch, to release, or to push to a branch the flow did not create. `agent-conduct` rule 2 gets this sentence. Open decision 2 below.
+Choosing the mode is the operator's ask for what the mode does to the flow's own branches: pushing the flow's own branch (the one the flow created and recorded) and the lane branches, opening draft pull requests into the flow branch and merging them there. It is never an ask to merge into the base branch, to release, or to push to a branch the flow did not create. `agent-conduct` rule 2 gets this sentence. Open decision 2 below.
 
 A dispatched run takes the mode from a typed `delivery` field of the input contract; a constraint string is refused, as for the completion outcome.
 
@@ -83,7 +83,7 @@ Steps 2, 4 and 5 need step 1. Step 3 is independent. Step 6 needs 2 to 5.
 ## Decisions (owner, 2026-12-23)
 
 1. Tiers for flow tasks are absolute: a hard task takes the provider's largest class, an ordinary one the middle class, a simple one the smallest, whatever the session runs on ("выбирай opus/sonnet/haiku"). The reviewer rule is unchanged.
-2. Choosing the mode is the ask for pushing lane branches, opening draft pull requests into the flow branch and merging them there ("они сливают через ПР в зонтичную ветку"). Nothing is merged into the base branch without the operator's own ask.
+2. Choosing the mode is the ask for pushing lane branches, opening draft pull requests into the flow branch and merging them there ("они сливают через ПР в зонтичную ветку"). Nothing is merged into the base branch without the operator's own ask. Widened on 2026-12-23: choosing the mode also covers pushing the flow's own branch, the one the flow created and recorded ("Дописать"); see the journal.
 3. Three workers at once by default, with a setting in `tasks.config.json`. The owner did not object to the proposal.
 
 ## Execution of this flow
