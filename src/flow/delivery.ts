@@ -25,19 +25,28 @@ export function readDelivery(flow: Pick<FlowState, "delivery">): FlowDelivery {
   return flow.delivery ?? "single-pr";
 }
 
-/** The first task that has an attempt, which fixes the mode (its work already landed somewhere). */
-export function attemptedTask(tasks: readonly FlowTask[]): FlowTask | undefined {
-  return tasks.find((task) => (task.attempts?.count ?? 0) > 0);
+/** Task kinds whose completion means code landed on a branch. */
+const CODE_KINDS: ReadonlySet<string> = new Set(["implement", "test", "docs"]);
+
+/**
+ * The first task whose work has started or landed, which fixes the mode: one with
+ * an attempt, or a code task closed without one (`flow task done` records none).
+ */
+export function startedTask(tasks: readonly FlowTask[]): FlowTask | undefined {
+  return tasks.find(
+    (task) =>
+      (task.attempts?.count ?? 0) > 0 ||
+      (task.status === "done" && task.disposition !== "skipped" && CODE_KINDS.has(task.kind)),
+  );
 }
 
-/** `refs/heads/x` and `x` name the same local branch; the stored form is `x`. */
-function localName(branch: string): string {
-  return branch.trim().replace(/^refs\/heads\//, "");
-}
-
-/** A base may be written `origin/main`; for "is this the base?" that is `main`. */
-function comparableBase(branch: string): string {
-  return localName(branch).replace(/^(refs\/remotes\/)?origin\//, "");
+/** `main`, `heads/main`, `refs/heads/main` and `<remote>/main` all name `main`. */
+function shortName(branch: string, remotes: readonly string[]): string {
+  const bare = branch.trim().replace(/^refs\//, "");
+  if (bare.startsWith("heads/")) return bare.slice("heads/".length);
+  const tracking = bare.replace(/^remotes\//, "");
+  const remote = remotes.find((name) => tracking.startsWith(`${name}/`));
+  return remote === undefined ? tracking : tracking.slice(remote.length + 1);
 }
 
 async function git(cwd: string, args: string[]): Promise<{ code: number; out: string }> {
@@ -50,9 +59,15 @@ async function git(cwd: string, args: string[]): Promise<{ code: number; out: st
   }
 }
 
+/** The configured remotes, `origin` always among them. */
+async function remoteNames(cwd: string): Promise<string[]> {
+  const listed = await git(cwd, ["remote"]);
+  return [...new Set(["origin", ...listed.out.split("\n").filter(Boolean)])];
+}
+
 /** Whether a base written any way (`main`, `origin/main`) is the flow branch. */
-export function isFlowBranch(flow: Pick<FlowState, "branch">, base: string): boolean {
-  return flow.branch !== undefined && comparableBase(base) === flow.branch;
+export async function isFlowBranch(cwd: string, flow: Pick<FlowState, "branch">, base: string): Promise<boolean> {
+  return flow.branch !== undefined && shortName(base, await remoteNames(cwd)) === flow.branch;
 }
 
 /**
@@ -61,8 +76,12 @@ export function isFlowBranch(flow: Pick<FlowState, "branch">, base: string): boo
  * Without the fallback a flow with no recorded base could take `main` as its
  * own branch, and task pull requests would merge straight into it.
  */
-async function baseBranches(cwd: string, recorded: string | undefined): Promise<{ names: string[]; recorded: boolean }> {
-  if (recorded !== undefined) return { names: [comparableBase(recorded)], recorded: true };
+async function baseBranches(
+  cwd: string,
+  recorded: string | undefined,
+  remotes: readonly string[],
+): Promise<{ names: string[]; recorded: boolean }> {
+  if (recorded !== undefined) return { names: [shortName(recorded, remotes)], recorded: true };
   const head = await git(cwd, ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"]);
   const names =
     head.code === 0 && head.out !== "" ? [head.out.replace(/^refs\/remotes\/origin\//, "")] : ["main", "master"];
@@ -79,15 +98,17 @@ export async function checkFlowBranch(
   branch: string,
   command: string,
 ): Promise<string> {
-  const name = localName(assertGitRevision(branch));
+  const remotes = await remoteNames(cwd);
+  // Stripped first, checked second: `refs/heads/-x` must not get past the leading-dash refusal.
+  const name = assertGitRevision(branch.trim().replace(/^refs\/heads\//, ""));
   if (
     name === "HEAD" ||
-    /^(refs|origin)\//.test(name) ||
+    shortName(name, remotes) !== name ||
     (await git(cwd, ["check-ref-format", `refs/heads/${name}`])).code !== 0
   ) {
     throw new Error(`${command}: "${branch}" is not a local branch name.`);
   }
-  const base = await baseBranches(cwd, flow.baseBranch);
+  const base = await baseBranches(cwd, flow.baseBranch, remotes);
   if (base.names.includes(name)) {
     throw new Error(
       `${command}: "${name}" is ${base.recorded ? "the recorded base branch" : "the default branch"} of flow ${flow.id}, ` +

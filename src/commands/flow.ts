@@ -696,7 +696,7 @@ async function runStatus(args: string[]): Promise<void> {
   // Flow 565: the flow state as stored, `closure` and `closureHistory` included.
   if (args.includes("--json")) {
     // Flow 571: an absent mode is reported as what it reads as, so no consumer has to know the default.
-    console.log(JSON.stringify({ ...flow, delivery: readDelivery(flow), branch: flow.branch ?? null }, null, 2));
+    console.log(JSON.stringify({ ...flow, delivery: readDelivery(flow) }, null, 2));
     return;
   }
   banner(`flow ${flow.id}`, flow.title);

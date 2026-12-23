@@ -12,7 +12,7 @@ import {
   nextTask,
 } from "./machine";
 import { reviewGate } from "./review-gate";
-import { attemptedTask, checkFlowBranch, parseDelivery, readDelivery, resolveStartBranch, isFlowBranch } from "./delivery";
+import { startedTask, checkFlowBranch, parseDelivery, readDelivery, resolveStartBranch, isFlowBranch } from "./delivery";
 import { DEFAULT_OUTCOME_AUTHOR, parseOutcomeAuthor, readOutcomeAuthor, type OutcomeAuthorReading } from "./outcome-author";
 import { isOriginKind, originSummary, readOrigin, resolveOrigin, type FlowOrigin, type OriginReading } from "./origin";
 // The outcome-author vocabulary, re-exported so the CLI, the product module and the
@@ -885,8 +885,15 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
           if (existing.length > 1) throw new Error("Several Flows match this issue. Select a package in Issues, or use --new for separate work.");
           if (existing[0]) {
             const { flow, dir, cwd } = existing[0];
-            return { flow, dir: path.relative(input.cwd, path.join(flowsRoot(cwd), dir)), existingCwd: cwd,
-              contextNotes: ["Existing Flow for this issue. Use --new only to create separate work."] };
+            const contextNotes = ["Existing Flow for this issue. Use --new only to create separate work."];
+            // Flow 571: said, not silently dropped — the existing flow keeps its own mode.
+            if (delivery !== undefined && delivery !== readDelivery(flow)) {
+              contextNotes.push(
+                `--delivery ${delivery} was not applied: the flow delivers as ${readDelivery(flow)}. ` +
+                  `Change it with keryx flow delivery set ${flow.id} ${delivery} --reason "<why>".`,
+              );
+            }
+            return { flow, dir: path.relative(input.cwd, path.join(flowsRoot(cwd), dir)), existingCwd: cwd, contextNotes };
           }
         }
         // Flow 384: the ledger only knows what THIS clone handed out. A number
@@ -1539,7 +1546,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         refuse(closedFlowRefusal("flow base set", flow));
         await assertAcIntact(cwd, dir, flow);
         // Flow 571: moving the base onto the flow branch would make the two one.
-        if (isFlowBranch(flow, base)) {
+        if (await isFlowBranch(cwd, flow, base)) {
           throw new Error(
             `flow base set: "${flow.branch}" is flow ${flow.id}'s own branch, and the base branch cannot be the flow branch.`,
           );
@@ -1559,10 +1566,11 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       return mutate(cwd, id, async ({ dir, flow }) => {
         refuse(closedFlowRefusal("flow delivery set", flow));
         await assertAcIntact(cwd, dir, flow);
-        const attempted = attemptedTask(flow.tasks);
-        if (attempted) {
+        const started = startedTask(flow.tasks);
+        if (started) {
+          const why = (started.attempts?.count ?? 0) > 0 ? "already has an attempt" : "is already done";
           throw new Error(
-            `flow delivery set: ${attempted.id} of flow ${flow.id} already has an attempt, so the delivery mode is fixed at ${readDelivery(flow)}.`,
+            `flow delivery set: ${started.id} of flow ${flow.id} ${why}, so the delivery mode is fixed at ${readDelivery(flow)}.`,
           );
         }
         const previous = readDelivery(flow);

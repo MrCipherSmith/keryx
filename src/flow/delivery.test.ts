@@ -3,10 +3,13 @@
 // repository, so the wiring and the exit code are covered, not only the rules.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { appendFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { uniqueTestRoot } from "../lib/test-tmp";
+import { createFlowService } from "./service";
+import type { FlowServiceDeps, TrackerAdapter } from "./types";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 const TIMEOUT = 90_000;
@@ -67,6 +70,22 @@ async function journal(root: string): Promise<string> {
   return Bun.file(path.join(root, ".metaproject", "flows", path.dirname(file as string), "journal.md")).text();
 }
 
+async function flowDir(root: string): Promise<string> {
+  const [file] = await flowDirs(root);
+  return path.join(root, ".metaproject", "flows", path.dirname(file as string));
+}
+
+/** Rewrite flow.json: states a test cannot reach through commands without an operator or a tracker. */
+async function patch(root: string, change: (flow: Record<string, unknown>) => void): Promise<void> {
+  const flow = await record(root);
+  change(flow);
+  await writeFile(path.join(await flowDir(root), "flow.json"), JSON.stringify(flow), "utf8");
+}
+
+function deps(tracker: TrackerAdapter | null): FlowServiceDeps {
+  return { tracker, healthGate: async () => ({ status: "pass", reasons: [] }), now: () => new Date() };
+}
+
 /** `flow init` + criteria + `flow freeze`, so the flow is ready to start. */
 async function ready(root: string, ...initArgs: string[]): Promise<string> {
   const init = await keryx(root, "flow", "init", "--title", "Delivery", ...initArgs);
@@ -101,38 +120,38 @@ describe("a flow without the fields", () => {
       expect(status.out).not.toContain("branch:  ");
       const json = JSON.parse((await keryx(root, "flow", "status", id, "--json")).stdout) as Record<string, unknown>;
       expect(json.delivery).toBe("single-pr");
-      expect(json.branch).toBeNull();
+      expect(json).not.toHaveProperty("branch");
     },
     TIMEOUT,
   );
 
   test(
-    "a schemaVersion 1 package written before them loads unchanged",
+    "a schemaVersion 1 package written before them loads unchanged and starts",
     async () => {
-      const root = await repo();
-      const dir = path.join(root, ".metaproject", "flows", "001-2026-01-01-old");
-      await mkdir(dir, { recursive: true });
-      const old = JSON.stringify({
-        schemaVersion: 1,
-        id: "001",
-        slug: "old",
-        title: "Old",
-        status: "ready",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        updatedAt: "2026-01-01T00:00:00.000Z",
-        source: { type: "description", ref: null },
-        acChecksum: null,
-        acConfirmed: {},
-        pr: { url: null },
-        tasks: [],
-        history: [],
+      const root = await repo("main");
+      const id = await ready(root);
+      await patch(root, (flow) => {
+        flow.schemaVersion = 1;
+        flow.tasks = (flow.tasks as Array<Record<string, unknown>>).map(({ id: taskId, title, kind, status }) => ({
+          id: taskId,
+          title,
+          kind,
+          status,
+        }));
       });
-      await writeFile(path.join(dir, "flow.json"), old, "utf8");
+      const file = path.join(await flowDir(root), "flow.json");
+      const old = await Bun.file(file).text();
 
-      const status = await keryx(root, "flow", "status", "001");
+      const status = await keryx(root, "flow", "status", id);
       expect(status.code).toBe(0);
       expect(status.out).toContain("delivery: single-pr");
-      expect(await Bun.file(path.join(dir, "flow.json")).text()).toBe(old);
+      expect(await Bun.file(file).text()).toBe(old);
+
+      expect((await keryx(root, "flow", "start", id)).code).toBe(0);
+      const after = await record(root);
+      expect(after.status).toBe("in-progress");
+      expect(after.delivery).toBeUndefined();
+      expect(after.branch).toBeUndefined();
     },
     TIMEOUT,
   );
@@ -148,7 +167,7 @@ describe("the delivery mode", () => {
         expect(refused.code).toBe(1);
         expect(refused.out).toContain("--delivery");
       }
-      expect(await Bun.file(path.join(root, ".metaproject", "flows")).exists()).toBe(false);
+      expect(existsSync(path.join(root, ".metaproject", "flows"))).toBe(false);
 
       await ready(root, "--delivery", "task-prs");
       expect((await record(root)).delivery).toBe("task-prs");
@@ -194,22 +213,92 @@ describe("the delivery mode", () => {
     "refuses unknown values, a missing reason, extra arguments and unknown flags",
     async () => {
       const root = await repo();
-      const id = await ready(root);
+      const id = await ready(root, "--delivery", "task-prs");
+      const before = await journal(root);
       for (const args of [
         ["delivery", "set", id, "stacked", "--reason", "r"],
         ["delivery", "set", id, "task-prs"],
         ["delivery", "set", id, "task-prs", "--reason", "  "],
         ["delivery", "set", id, "task-prs", "extra", "--reason", "r"],
         ["delivery", "set", id, "task-prs", "--reason", "r", "--force", "yes"],
-        ["delivery", "show", id],
+        ["delivery", "show", id, "task-prs", "--reason", "r"],
+        ["delivery", "set", id, "task-prs", "--reason", "a", "--reason", "b"],
+        ["delivery", "set", id, "task-prs", "--reason", "a\nb"],
         ["branch", "set", id, "--reason", "r"],
         ["branch", "set", id, "feat/x", "--branch", "feat/x", "--reason", "r"],
-        ["branch", "show", id],
+        ["branch", "show", id, "--branch", "feat/x", "--reason", "r"],
+        ["branch", "set", id, "--branch", "--reason", "r"],
+        ["branch", "set", id, "--branch", " ", "--reason", "r"],
+        ["branch", "set", id, "--branch", "feat/x", "--reason", " "],
+        ["branch", "set", id, "--branch", "feat/x", "--reason", "a\nb"],
       ]) {
         const refused = await keryx(root, "flow", ...args);
         expect({ args, code: refused.code }).toEqual({ args, code: 1 });
       }
-      expect((await record(root)).delivery).toBeUndefined();
+      expect(await journal(root)).toBe(before);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "a code task closed without an attempt fixes the mode; a skipped or context task does not",
+    async () => {
+      const root = await repo();
+      const id = await ready(root);
+      expect((await keryx(root, "flow", "start", id)).code).toBe(0);
+      await patch(root, (flow) => {
+        flow.tasks = [
+          { id: "T1", title: "look", kind: "context", status: "done", disposition: "completed" },
+          { id: "T2", title: "skip", kind: "implement", status: "done", disposition: "skipped" },
+        ];
+      });
+      expect((await keryx(root, "flow", "delivery", "set", id, "task-prs", "--reason", "r")).code).toBe(0);
+
+      expect((await keryx(root, "flow", "task", "add", id, "--title", "code", "--kind", "implement")).code).toBe(0);
+      expect((await keryx(root, "flow", "task", "done", id, "T3")).code).toBe(0);
+      const refused = await keryx(root, "flow", "delivery", "set", id, "single-pr", "--reason", "back");
+      expect(refused.code).toBe(1);
+      expect(refused.out).toContain("T3 of flow");
+      expect(refused.out).toContain("is already done");
+      expect((await record(root)).delivery).toBe("task-prs");
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "both commands are refused on a closed flow and over edited criteria",
+    async () => {
+      for (const spoil of [
+        async (root: string) => patch(root, (flow) => void (flow.status = "closed")),
+        async (root: string) => appendFile(path.join(await flowDir(root), "acceptance-criteria.md"), "- AC2: more\n"),
+      ]) {
+        const root = await repo();
+        const id = await ready(root, "--delivery", "task-prs");
+        await spoil(root);
+        const before = await record(root);
+        for (const args of [
+          ["delivery", "set", id, "single-pr", "--reason", "r"],
+          ["branch", "set", id, "--branch", "feat/x", "--reason", "r"],
+        ]) {
+          expect((await keryx(root, "flow", ...args)).code).toBe(1);
+        }
+        expect(await record(root)).toEqual(before);
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "`flow init --delivery` says when an existing issue flow keeps its own mode",
+    async () => {
+      const root = await repo();
+      const service = createFlowService(deps(null));
+      const issue = "https://github.com/o/r/issues/1";
+      await service.init({ cwd: root, issue });
+      const again = await service.init({ cwd: root, issue, delivery: "task-prs" });
+      expect(again.existingCwd).toBeDefined();
+      expect(again.contextNotes.join("\n")).toContain("--delivery task-prs was not applied");
+      expect(again.flow.delivery).toBeUndefined();
     },
     TIMEOUT,
   );
@@ -271,7 +360,20 @@ describe("the flow branch", () => {
     async () => {
       const root = await repo();
       const id = await ready(root, "--delivery", "task-prs", "--base", "main");
-      for (const bad of ["main", "refs/heads/main", "origin/main", "HEAD", "-x", "a b"]) {
+      await git(root, "remote", "add", "upstream", root);
+      for (const bad of [
+        "main",
+        "refs/heads/main",
+        "heads/main",
+        "origin/main",
+        "upstream/main",
+        "refs/remotes/origin/main",
+        "refs/tags/x",
+        "HEAD",
+        "-x",
+        "refs/heads/-x",
+        "a b",
+      ]) {
         const refused = await keryx(root, "flow", "branch", "set", id, "--branch", bad, "--reason", "r");
         expect({ bad, code: refused.code }).toEqual({ bad, code: 1 });
       }
@@ -288,6 +390,91 @@ describe("the flow branch", () => {
       expect(moved.code).toBe(1);
       expect(moved.out).toContain("own branch");
       expect((await record(root)).baseBranch).toBe("main");
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "a base written with a remote or `heads/` prefix still blocks its branch",
+    async () => {
+      for (const base of ["upstream/main", "heads/main", "refs/remotes/origin/main"]) {
+        const root = await repo();
+        await git(root, "remote", "add", "upstream", root);
+        const id = await ready(root, "--delivery", "task-prs", "--base", base);
+        const refused = await keryx(root, "flow", "branch", "set", id, "--branch", "main", "--reason", "r");
+        expect({ base, code: refused.code }).toEqual({ base, code: 1 });
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "with no recorded base, `origin/HEAD` names the default branch, else `main` and `master`",
+    async () => {
+      const root = await repo();
+      const id = await ready(root, "--delivery", "task-prs");
+      const set = (branch: string) => keryx(root, "flow", "branch", "set", id, "--branch", branch, "--reason", "r");
+      expect((await set("master")).code).toBe(1);
+      await git(root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+      expect((await set("trunk")).code).toBe(1);
+      expect((await set("master")).code).toBe(0);
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "`flow start` re-checks a stored branch, and reports a wrong status before any branch problem",
+    async () => {
+      const root = await repo("main");
+      const init = await keryx(root, "flow", "init", "--title", "T", "--delivery", "task-prs");
+      const unfrozen = /Created flow (\d+)/.exec(init.out)?.[1] as string;
+      const early = await keryx(root, "flow", "start", unfrozen);
+      expect(early.code).toBe(1);
+      expect(early.out).not.toContain("default branch");
+
+      const other = await repo();
+      const id = await ready(other, "--delivery", "task-prs", "--base", "main");
+      expect((await keryx(other, "flow", "branch", "set", id, "--branch=feat/x", "--reason=r")).code).toBe(0);
+      await patch(other, (flow) => void (flow.baseBranch = "feat/x"));
+      const refused = await keryx(other, "flow", "start", id);
+      expect(refused.code).toBe(1);
+      expect(refused.out).toContain("recorded base branch");
+      expect((await record(other)).status).toBe("ready");
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "switching to task-prs after start says how to record the branch",
+    async () => {
+      const root = await repo();
+      const id = await ready(root);
+      expect((await keryx(root, "flow", "start", id)).code).toBe(0);
+      const set = await keryx(root, "flow", "delivery", "set", id, "task-prs", "--reason", "r");
+      expect(set.out).toContain("not recorded: keryx flow branch set");
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "`flow implemented` does not record the flow branch as the base",
+    async () => {
+      const root = await repo("feat/flow");
+      const id = await ready(root, "--delivery", "task-prs");
+      expect((await keryx(root, "flow", "start", id)).code).toBe(0);
+      const service = createFlowService(
+        deps({
+          id: "fake",
+          detect: async () => true,
+          parseRef: () => null,
+          fetchIssue: async () => null,
+          prStatus: async () => ({ exists: true, isDraft: true, checksGreen: null, baseRefName: "feat/flow" }),
+          comment: async () => false,
+        }),
+      );
+      const flow = await service.implemented({ cwd: root, id, prUrl: "https://github.com/o/r/pull/1" });
+      expect(flow.baseBranch).toBeUndefined();
+      expect(flow.history.at(-1)?.detail).toContain("not recorded as the base");
     },
     TIMEOUT,
   );
