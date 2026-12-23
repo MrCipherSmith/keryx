@@ -35,7 +35,7 @@ import { randomUUID } from "node:crypto";
 import { bootstrapDesktopServe } from "../lib/desktop-serve-bootstrap";
 import { desktopServeStatus } from "../remote/desktop-serve-status";
 import { desktopTelegramChannel, readDesktopChannelRequest } from "../remote/desktop-telegram-channel";
-import { loadRemoteConfig } from "../remote/config";
+import { remoteAllowedUserIds } from "../remote/channel-record";
 import { formatPolicyDuration, loadPosture } from "./remote-policy-command";
 import { sanitizeForDisplay } from "../lib/project-registry";
 import {
@@ -526,8 +526,7 @@ function runStatus(args: string[]): void {
   // up. A running shell's own `/mode` overrides the mode default, and serve cannot see that shell.
   const telegram = loadPosture();
   // How many people may use the topic: a count, never the ids themselves.
-  const remoteConfig = telegram === undefined ? undefined : loadRemoteConfig();
-  const allowedUsers = remoteConfig?.ok === true ? remoteConfig.value.allowedUserIds.length : undefined;
+  const allowedUsers = telegram === undefined ? undefined : remoteAllowedUserIds()?.length;
 
   if (asJson) {
     // No token, no credential id, no salt, no hash: a fingerprint is the most a

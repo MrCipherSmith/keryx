@@ -112,7 +112,7 @@ Work you start in Desktop is not affected, also while a Telegram message is work
 | --- | --- |
 | **Change bot token** for the same bot | The token field opens; **Cancel** closes it. After **Check new token**, Keryx checks the new token and the bot's forum rights. Confirm the replacement. A successful same-bot switch keeps the forum and existing session bindings. |
 | **Change bot token** for a different bot | Pair the account and forum for the candidate bot. Confirm the switch. Old topics are retired. Reattach the sessions you want to share to create fresh topics. |
-| **Disconnect → Disconnect bot** | Remove the machine-wide bot connection and attempt to delete its managed topics. Check the result for topics Telegram did not delete. |
+| **Disconnect → Disconnect bot** | Remove the machine-wide bot connection, erase the bot token from this machine (also the files of an older Keryx), and attempt to delete its managed topics. Check the result for topics Telegram did not delete. |
 | **Stop** or **Restart** under **Local service** | Change the service state while preserving the bot pairing. |
 
 Keryx checks that Telegram accepts the new token's polling connection before activating it. After a failed change, refresh the status before retrying. If Keryx can recover the previous bot after revoking old bindings, the bot can become available again with fresh attachments.

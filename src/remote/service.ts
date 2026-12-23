@@ -31,7 +31,7 @@ import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { checkDistinctBot, recordBotIdentity } from "./bot-identity";
 import { loadBotToken, parseRemoteConfig } from "./config";
 import { createHttpBotApi } from "./bot-api-http";
-import { commitChannelRecord, disconnectChannelRecord, loadChannelRecord, migrateLegacyChannelRecord, type ChannelRecord } from "./channel-record";
+import { commitChannelRecord, disconnectChannelRecord, hasLegacyChannelFiles, loadChannelRecord, migrateLegacyChannelRecord, type ChannelRecord } from "./channel-record";
 import { telegramFailure } from "./bot-probe";
 import { RemoteHub } from "./hub";
 import { openBotApi, openRemoteHub, type OpenRemoteHubOptions } from "./bootstrap";
@@ -186,24 +186,39 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
     }
   };
 
-  const startHubNow = async (notice: (message: string) => void = options.onNotice ?? (() => undefined)): Promise<RemoteStartResult> => {
+  const TOKEN_REFUSED = "Telegram refused the saved bot token";
+  /** Every way to stay off says why, to the log and on every route. */
+  const off = (say: (message: string) => void, reason: string, retry = false): RemoteStartResult => {
+    say(`remote control is off: ${reason}${retry ? "; trying again" : ""}`);
+    hubReason = reason;
+    surface.detach(reason);
+    return { ok: false, reason, ...(retry ? { retry: true as const } : {}) };
+  };
+
+  const startHubNow = async (say?: (message: string) => void): Promise<RemoteStartResult> => {
+    try {
+      return await startHubFromDisk(say);
+    } catch (error) {
+      // The disk or the lock of the saved connection: serve goes on, and tries again.
+      return off(say ?? notice, `the saved Telegram connection could not be used: ${error instanceof Error ? error.message : String(error)}`, true);
+    }
+  };
+
+  const startHubFromDisk = async (notice: (message: string) => void = options.onNotice ?? (() => undefined)): Promise<RemoteStartResult> => {
     if (hub !== undefined) {
       return { ok: true };
     }
     let committed = options.revisionedChannelControl === true ? await migrateLegacyChannelRecord(options.dir) : { ok: true as const, value: null };
-    if (!committed.ok) return { ok: false, reason: committed.reason };
+    if (!committed.ok) return off(notice, committed.reason);
     if (committed.value?.state === "connected" && committed.value.bot === null) {
       let identity: Awaited<ReturnType<import("./types").BotApi["getMe"]>>;
       try { identity = await (options.api ?? createHttpBotApi({ token: committed.value.token })).getMe(); }
       catch (error) {
         const refused = isBotApiError(error) && error.kind === "rejected";
-        hubReason = refused ? "Telegram refused the saved bot token" : "Telegram did not answer";
-        notice(`remote control is off: ${hubReason}${refused ? "" : "; trying again"}`);
-        surface.detach(hubReason);
-        return { ok: false, reason: hubReason, ...(refused ? {} : { retry: true as const }) };
+        return off(notice, refused ? TOKEN_REFUSED : "Telegram did not answer", !refused);
       }
       const verified = await commitChannelRecord(committed.value.revision, { token: committed.value.token, bot: identity, config: committed.value.config, ...(committed.value.bindingId === undefined ? {} : { bindingId: committed.value.bindingId }) }, options.dir);
-      if (!verified.ok) return { ok: false, reason: "Channel changed while verifying the migrated bot; refresh and retry." };
+      if (!verified.ok) return off(notice, "Channel changed while verifying the migrated bot; refresh and retry.");
       committed = verified;
     }
     if (committed.value?.state === "disconnected") {
@@ -294,6 +309,12 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
       // The first poll can lose here too: then the conflict is the reason, not that the poller never became ready.
       const reason = conflictWhileStarting ?? `could not start remote control: ${error instanceof Error ? error.message : String(error)}`;
       await mine.stop().catch(() => undefined);
+      // A token Telegram refuses is refused every time: ask once why the poll failed, and do not come back.
+      if (committed.value?.state === "connected" && conflictWhileStarting === undefined) {
+        const refused = await (options.api ?? createHttpBotApi({ token: committed.value.token, requestTimeoutMs: 5_000 })).getMe()
+          .then(() => false, (failure: unknown) => telegramFailure(failure, "bot") === "token-rejected");
+        if (refused) return off(notice, TOKEN_REFUSED);
+      }
       notice(`remote control is off: ${reason}`);
       hubReason = reason;
       surface.detach(reason);
@@ -371,12 +392,14 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
         if (!current.ok) return { ok: false, code: "unavailable" as const, reason: current.reason };
         if ((current.value?.revision ?? null) !== expectedRevision) return { ok: false, code: "conflict" as const, reason: "Channel revision changed; refresh and retry." };
         const active = hub;
-        if (current.value?.state !== "connected") return { ok: false, code: "unavailable" as const, reason: "Telegram is not connected." };
+        // Files that could not become a record still hold a token, and Disconnect is the way out of them.
+        const unusable = action === "disconnect" && current.value === null && hasLegacyChannelFiles(options.dir);
+        if (current.value?.state !== "connected" && !unusable) return { ok: false, code: "unavailable" as const, reason: "Telegram is not connected." };
         if (action === "test") {
           if (active === undefined) return { ok: false, code: "not-running" as const, reason: "Telegram is not connected." };
           try { await active.sendGeneral(`Keryx test message from ${machine}: Telegram is connected.`); }
           catch (error) { return { ok: false, code: testFailure(error), reason: "Telegram did not accept the test message." }; }
-          return { ok: true, body: { delivered: true, machine, revision: current.value.revision } };
+          return { ok: true, body: { delivered: true, machine, revision: current.value?.revision } };
         }
         if (active !== undefined) {
           if (!surface.canRevokeChannelBindings(active, true)) return { ok: false, code: "unavailable" as const, reason: "A Desktop binding owner is unavailable; disconnect was not started." };
@@ -393,12 +416,17 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
           return { ok: false, code: "conflict" as const, reason: removed.reason };
         }
         surface.detach("Telegram was disconnected");
+        const leftover = hasLegacyChannelFiles(options.dir) ? `Telegram was disconnected, but an old bot token or config in ${remoteDirPath(options.dir)} could not be erased; remove it by hand.` : undefined;
+        if (leftover !== undefined) notice(leftover);
+        if (active === undefined) hubReason = "Telegram is not connected on this machine";
+        if (active === undefined && leftover !== undefined) return { ok: false, code: "unavailable" as const, reason: leftover };
         if (active === undefined) return { ok: true, body: { deleted: 0, remaining: 0, hubWasRunning: false, revision: removed.value.revision } };
         active.allowCutoverCleanup();
         let result: { deleted: number; remaining: number };
         try { result = await active.deleteAllTopics(); }
         catch { return { ok: false, code: "unavailable" as const, reason: "Channel was disconnected, but topic cleanup could not be confirmed; refresh status." }; }
         finally { await stopHubNow("Telegram was disconnected"); }
+        if (leftover !== undefined) return { ok: false, code: "unavailable" as const, reason: leftover };
         return { ok: true, body: { ...result, hubWasRunning: true, revision: removed.value.revision } };
       }),
       activateCandidate: (candidate) => exclusive(async () => {

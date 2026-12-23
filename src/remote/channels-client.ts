@@ -331,8 +331,11 @@ export class ChannelsClient {
   }
 
   private legacyAllowed(): { ok: true } | { ok: false; code: string; reason: string } {
-    if (fileExists(channelRecordPath(this.options.dir))) return { ok: false, code: "upgrade-required", reason: "This channel uses revisioned configuration; update the client before changing it." };
-    return { ok: true };
+    if (!fileExists(channelRecordPath(this.options.dir))) return { ok: true };
+    // Only the service changes the record, so without it no client can, however new.
+    const reachable = this.reachable();
+    if (!reachable.ok && reachable.code === "serve-down") return { ok: false, code: "serve-down", reason: "The background service is not running. Start `keryx serve`, then try again." };
+    return { ok: false, code: "upgrade-required", reason: "This channel uses revisioned configuration; update the client before changing it." };
   }
 
   /** New clients stage credentials locally; the authenticated request carries only the one-use identifier. */

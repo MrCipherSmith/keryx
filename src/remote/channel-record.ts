@@ -4,7 +4,7 @@ import { statSync } from "node:fs";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { withFileLock } from "../lib/fs";
 import { releaseBotIdentity } from "./bot-identity";
-import { isBotTokenShape, loadBotToken, loadRemoteConfig, parseRemoteConfig, type Loaded, type RemoteConfig } from "./config";
+import { isBotTokenShape, loadBotToken, loadRemoteConfig, parseRemoteConfig, removeBotToken, removeRemoteConfig, type Loaded, type RemoteConfig } from "./config";
 import { botTokenPath, ensureRemoteDir, remoteConfigPath, remoteDirPath } from "./paths";
 
 export interface ChannelBotIdentity { id: number; username?: string }
@@ -23,6 +23,20 @@ export function loadActiveRemoteConfig(dir?: string): Loaded<RemoteConfig> {
   if (record.value === null) return loadRemoteConfig(dir);
   if (record.value.state === "disconnected") return { ok: false, reason: "Telegram is disconnected." };
   return { ok: true, value: record.value.config };
+}
+
+/** Who may answer from Telegram now; undefined when no bot is connected, so nobody may. */
+export function remoteAllowedUserIds(dir?: string): readonly number[] | undefined {
+  const loaded = loadActiveRemoteConfig(dir);
+  return loaded.ok ? loaded.value.allowedUserIds : undefined;
+}
+
+/** Whether a file of a Keryx from before the record is there. */
+export function hasLegacyChannelFiles(dir?: string): boolean {
+  return [botTokenPath(dir), remoteConfigPath(dir)].some((file) => {
+    const read = readConfigFile(file);
+    return read.ok || read.reason !== "absent";
+  });
 }
 
 export function loadChannelRecord(dir?: string): Loaded<ChannelRecord | null> {
@@ -88,6 +102,7 @@ export async function commitChannelRecord(expectedRevision: number | null, candi
   });
 }
 
+/** Also erases the files of an older Keryx: it would start the old bot from them. `hasLegacyChannelFiles` tells whether that worked. */
 export async function disconnectChannelRecord(expectedRevision: number | null, dir?: string): Promise<ChannelMutationResult> {
   return locked(dir, () => {
     const current = loadChannelRecord(dir);
@@ -96,6 +111,9 @@ export async function disconnectChannelRecord(expectedRevision: number | null, d
     if (revision !== expectedRevision) return conflict(revision);
     if (revision === Number.MAX_SAFE_INTEGER) return { ok: false, reason: "channel revision exhausted" };
     const record: ChannelRecord = { schemaVersion: 1, revision: (revision ?? 0) + 1, state: "disconnected" };
+    // The files first: a crash in between leaves a connection that can be disconnected again.
+    removeBotToken(dir);
+    removeRemoteConfig(dir);
     write(record, dir);
     releaseBotIdentity("hub", dir);
     return { ok: true, value: record };
@@ -107,12 +125,13 @@ export async function migrateLegacyChannelRecord(dir?: string): Promise<Loaded<C
   return locked(dir, () => {
     const current = loadChannelRecord(dir);
     if (!current.ok || current.value !== null) return current;
-    const tokenFile = readConfigFile(botTokenPath(dir));
     const configFile = readConfigFile(remoteConfigPath(dir));
-    if (!tokenFile.ok && tokenFile.reason === "absent" && !configFile.ok && configFile.reason === "absent") return { ok: true, value: null };
+    // A token alone is a setup that was never finished.
+    if (!configFile.ok && configFile.reason === "absent") return { ok: true, value: null };
     const token = loadBotToken(dir);
+    if (!token.ok) return token;
     const config = loadRemoteConfig(dir);
-    if (!token.ok || !config.ok) return { ok: false, reason: "legacy channel configuration is incomplete or invalid" };
+    if (!config.ok) return config;
     const record: ChannelRecord = { schemaVersion: 1, revision: 1, state: "connected", token: token.value, bot: null, config: config.value };
     write(record, dir);
     return { ok: true, value: record };

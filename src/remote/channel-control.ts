@@ -87,7 +87,7 @@ export class ChannelControl {
     }
     if (doc.action === "begin") {
       if (Object.keys(doc).some((key) => !["version", "action", "expectedRevision", "stagingId"].includes(key)) || typeof doc.stagingId !== "string") return fail(400, "invalid-request", "A staging id is required.");
-      const migration = await migrateLegacyChannelRecord(this.options.dir);
+      const migration = await migrateLegacyChannelRecord(this.options.dir).catch(() => ({ ok: false as const, reason: "The saved Telegram connection could not be read or written." }));
       if (!migration.ok) return fail(503, "unavailable", migration.reason);
       if (this.pending?.activating) return fail(409, "conflict", "A channel operation is active.");
       const opened = this.fence.begin(revision);
