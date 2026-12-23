@@ -468,8 +468,12 @@ describe("the flow branch", () => {
       for (const stray of ["local", "tracking"] as const) {
         const root = await repo();
         await git(root, "branch", "origin/main");
-        if (stray === "local") await git(root, "branch", "main");
-        else await git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+        // The repository already has a local `main`; the tracking case removes it, so only
+        // the remote-tracking ref can keep `main` counted as the base.
+        if (stray === "tracking") {
+          await git(root, "branch", "-q", "-D", "main");
+          await git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+        }
         const id = await ready(root, "--delivery", "task-prs", "--base", "origin/main");
         const refused = await keryx(root, "flow", "branch", "set", id, "--branch", "main", "--reason", "r");
         expect({ stray, code: refused.code }).toEqual({ stray, code: 1 });
