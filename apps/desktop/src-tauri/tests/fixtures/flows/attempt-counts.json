@@ -1,0 +1,18 @@
+[
+  {"name": "no record", "schemaVersion": 2, "task": {"status": "todo"}, "attempts": 0},
+  {"name": "no record on a task under way", "schemaVersion": 2, "task": {"status": "in-progress"}, "attempts": 0},
+  {"name": "empty log", "schemaVersion": 2, "task": {"status": "todo", "attempts": {"count": 0, "log": []}}, "attempts": 0},
+  {"name": "open try", "schemaVersion": 2, "task": {"status": "in-progress", "attempts": {"count": 1, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}]}}, "attempts": 1},
+  {"name": "a start and its end", "schemaVersion": 2, "task": {"status": "in-progress", "attempts": {"count": 2, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}]}}, "attempts": 1},
+  {"name": "two whole tries", "schemaVersion": 2, "task": {"status": "in-progress", "attempts": {"count": 4, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "blocked"}]}}, "attempts": 2},
+  {"name": "an abandoned start", "schemaVersion": 2, "task": {"status": "in-progress", "attempts": {"count": 2, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}]}}, "attempts": 2},
+  {"name": "ends recorded on their own", "schemaVersion": 2, "task": {"status": "todo", "attempts": {"count": 2, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "blocked"}]}}, "attempts": 2},
+  {"name": "overlapping sessions", "schemaVersion": 2, "task": {"status": "in-progress", "attempts": {"count": 4, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}]}}, "attempts": 3},
+  {"name": "count without a log", "schemaVersion": 2, "task": {"status": "in-progress", "attempts": {"count": 5, "log": []}}, "attempts": 5},
+  {"name": "log shorter than the count", "schemaVersion": 2, "task": {"status": "todo", "attempts": {"count": 5, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}]}}, "attempts": 5},
+  {"name": "log longer than the count", "schemaVersion": 2, "task": {"status": "todo", "attempts": {"count": 1, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}]}}, "attempts": 3},
+  {"name": "old package, task not started", "schemaVersion": 1, "task": {"status": "todo"}, "attempts": 0},
+  {"name": "old package, task under way", "schemaVersion": 1, "task": {"status": "in-progress"}, "attempts": 1},
+  {"name": "old package, task done", "schemaVersion": 1, "task": {"status": "done"}, "attempts": 1},
+  {"name": "old package with a log", "schemaVersion": 1, "task": {"status": "in-progress", "attempts": {"count": 2, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}]}}, "attempts": 1}
+]

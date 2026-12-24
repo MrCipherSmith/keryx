@@ -38,6 +38,7 @@ import { githubRepositoryFromOrigin } from "../src/lib/githubPr";
 
 import { reviewWatcherArgs, reviewRuleArgs } from "./reviewWatcher";
 import { reviewRunArgs } from "./reviewRun";
+import { flowTaskAttempts } from "./flowAttempts";
 import { parsePublicationRequest, publicationArgs } from "../../../src/commands/review-desk-publish";
 import { SAFE_BUN_SPAWN_ARGS } from "../../../src/lib/safe-exec";
 import { parseExplorerRequest } from "../../../src/integrations/metaproject-explorer-contract";
@@ -349,7 +350,7 @@ function flowsGet(cwd: string, dirName: string): Json {
       };
     }),
     tasks: tasks.map((t) => {
-      const attempts = (t.attempts ?? {}) as { count?: number; log?: Json[] };
+      const attempts = (t.attempts ?? {}) as { log?: Json[] };
       const last = attempts.log?.[attempts.log.length - 1];
       return {
         id: str(t.id) ?? "?",
@@ -357,7 +358,7 @@ function flowsGet(cwd: string, dirName: string): Json {
         kind: str(t.kind) ?? "implement",
         status: str(t.status) ?? "todo",
         dependsOn: Array.isArray(t.dependsOn) ? (t.dependsOn as string[]) : [],
-        attempts: attempts.count ?? attempts.log?.length ?? 0,
+        attempts: flowTaskAttempts(s.schemaVersion, t),
         lastAttempt: last ? { at: str(last.at) ?? "", outcome: str(last.outcome) ?? "", detail: str(last.detail) } : null,
         disposition: str(t.disposition),
         dispositionReason: str(t.dispositionReason),

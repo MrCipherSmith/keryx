@@ -1027,7 +1027,8 @@ The one step the flow waits on (Unblock, Freeze criteria or Start) also sits
 next to **Work on this flow** as a filled button, and **Work on this flow** is
 plain while it is there. Unavailable actions show why they are disabled (Start
 stays off until the criteria are frozen). Adding a task, recording an attempt and marking a task done
-are in the Tasks tab. Commands with their own gates (`complete`, `confirm`,
+are in the Tasks tab, which shows for each task the number of attempts `keryx flow status` shows: a start
+and the failure or block that ends it are one attempt. Commands with their own gates (`complete`, `confirm`,
 `recover`, `implemented`, `ac update`, `ac reseal`) are offered as "copy
 command" for a terminal.
 

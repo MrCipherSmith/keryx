@@ -398,7 +398,7 @@ mod tests {
         assert_eq!(d.criteria[3].verify.as_deref(), Some("none — not testable"));
         assert_eq!(d.tasks.len(), 3);
         assert_eq!(d.tasks[1].depends_on, ["T1"]);
-        assert_eq!(d.tasks[1].attempts, 2);
+        assert_eq!(d.tasks[1].attempts, 1); // started, then failed: one try
         assert_eq!(d.tasks[1].last_attempt.as_ref().unwrap().detail.as_deref(), Some("tests red"));
         assert_eq!(d.tasks[2].disposition_reason.as_deref(), Some("not needed"));
         // journal (4 lines incl. the colon one) + history, deduped on (at, event).

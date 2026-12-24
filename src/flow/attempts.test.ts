@@ -16,6 +16,7 @@ import path from "node:path";
 import { flowCommand } from "../commands/flow";
 import { taskAttemptCount, taskResumeState } from "./machine";
 import { createFlowService } from "./service";
+import { migrateFlow } from "./store";
 import type { AttemptOutcome, FlowService, FlowServiceDeps, FlowState, FlowTask, TrackerAdapter } from "./types";
 
 let ROOT = "";
@@ -308,4 +309,20 @@ test("574 AC4 — two failed tries are shown as two by `flow task attempt`, `flo
   const stored = raw.tasks.find((task) => task.id === "T1")?.attempts;
   expect(stored?.log).toHaveLength(4);
   expect(stored?.count).toBe(4);
+});
+
+test("Keryx Desktop's shared cases give the number flow status shows, also for a version 1 package", async () => {
+  // Desktop's Rust reader and its dev bridge are tested on this same file.
+  const file = path.join(import.meta.dir, "../../apps/desktop/src-tauri/tests/fixtures/flows/attempt-counts.json");
+  const cases = JSON.parse(await readFile(file, "utf8")) as {
+    name: string; schemaVersion: 1 | 2; task: Partial<FlowTask>; attempts: number;
+  }[];
+  expect(cases.length).toBeGreaterThan(0);
+  for (const { name, schemaVersion, task, attempts } of cases) {
+    const flow = migrateFlow({
+      schemaVersion, createdAt: "2026-12-23T00:00:00.000Z", history: [],
+      tasks: [{ id: "T1", title: "a", kind: "implement", ...task }],
+    } as unknown as FlowState);
+    expect({ name, attempts: taskAttemptCount(flow.tasks[0]!) }).toEqual({ name, attempts });
+  }
 });
