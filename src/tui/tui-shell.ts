@@ -8897,7 +8897,7 @@ export async function launchTuiAgentShell(opts: {
       if (bridge === undefined) return;
       const result = await bridge.enable(name);
       if (result.ok) {
-        io.onSystem?.(`◇ remote control on: topic "${result.name}". Lines sent there run here; closing the shell deletes the topic.\n`);
+        io.onSystem?.(`◇ remote control on: topic "${result.name}". Lines sent there run here; closing the shell closes the topic, and its messages stay.\n`);
       } else {
         io.onSystem?.(`◇ remote control did not start: ${result.message}\n`);
       }
@@ -8905,7 +8905,7 @@ export async function launchTuiAgentShell(opts: {
     };
     const disableRemoteControl = async (): Promise<void> => {
       const turnedOff = (await remoteBridge?.disable()) === true;
-      io.onSystem?.(turnedOff ? "◇ remote control off: the topic is deleted.\n" : "◇ remote control is already off.\n");
+      io.onSystem?.(turnedOff ? "◇ remote control off: the topic is closed, and its messages stay.\n" : "◇ remote control is already off.\n");
       liveRemotePanel?.refresh();
     };
     // Flow 399: `/history [N]` (and the modal's `h`). One code path: the bridge posts and answers
