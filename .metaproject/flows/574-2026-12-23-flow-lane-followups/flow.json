@@ -9,17 +9,42 @@
   "id": "574",
   "slug": "flow-lane-followups",
   "title": "Flow lane follow-ups: five defects the lanes of flow 571 found",
-  "status": "in-progress",
+  "status": "done",
   "createdAt": "2026-12-23T13:21:42.191Z",
-  "updatedAt": "2026-12-23T20:45:06.325Z",
+  "updatedAt": "2026-12-24T11:57:46.139Z",
   "source": {
     "type": "description",
     "ref": null
   },
   "acChecksum": "sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf",
-  "acConfirmed": {},
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-24T11:52:22.547Z",
+      "note": "CI run 51573608244 on 6b7d282c8 (pull request 1805, merged into main as fbd31ac65): src/flow/delivery.test.ts 29 passed, src/flow/lane.test.ts 106 passed, none failed"
+    },
+    "AC2": {
+      "at": "2026-12-24T11:52:23.204Z",
+      "note": "CI run 51573608244 on 6b7d282c8 (pull request 1805, merged into main as fbd31ac65): src/commands/review-start-flow.test.ts 6 passed, none failed"
+    },
+    "AC3": {
+      "at": "2026-12-24T11:52:23.740Z",
+      "note": "CI run 51573608244 on 6b7d282c8 (pull request 1805, merged into main as fbd31ac65): src/review/loop-task.test.ts 109 passed, src/review/loop.test.ts 30 passed, src/review/loop-real-path.test.ts 3 passed, none failed"
+    },
+    "AC4": {
+      "at": "2026-12-24T11:52:24.281Z",
+      "note": "CI run 51573608244 on 6b7d282c8 (pull request 1805, merged into main as fbd31ac65): src/flow/attempts.test.ts 13 passed, src/review/loop.test.ts 30 passed, src/commands/trigger-dispatch.test.ts 68 passed and 1 skipped, none failed"
+    },
+    "AC5": {
+      "at": "2026-12-24T11:52:24.794Z",
+      "note": "CI run 51573608244 on 6b7d282c8 (pull request 1805, merged into main as fbd31ac65): src/flow/task-workers.test.ts 18 passed, src/flow/ready.test.ts 35 passed, none failed"
+    },
+    "AC6": {
+      "at": "2026-12-24T11:52:25.336Z",
+      "note": "Read in main at fbd31ac65: CHANGELOG.md [Unreleased] and docs/docs/cli-reference.md describe the new behaviour"
+    }
+  },
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1793"
   },
   "baseBranch": "feat/flow-task-lanes",
   "delivery": "task-prs",
@@ -622,7 +647,7 @@
       "id": "T12",
       "title": "Type check, lint and green CI of the final draft pull request",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T11",
         "T13"
@@ -633,7 +658,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T13",
@@ -1245,6 +1271,65 @@
       "at": "2026-12-23T20:45:06.325Z",
       "event": "ac-updated",
       "detail": "AC3: \"`keryx review loop --flow <id> --task <Tn>` on a task with a lane compares only that lane's rounds: two identical rounds with another lane's round between them escalate, and one finding raised once in each of two lanes does not. The output states how many rounds were left out. A task without a lane reads every round, and an unknown task id is refused. [verify: exec `bun test src/review/loop-task.test.ts src/review/loop.test.ts src/review/loop-real-path.test.ts`]\" -> \"`keryx review loop --flow <id> --task <Tn>` on a task with a lane compares only that lane's rounds: two identical rounds with another lane's round between them escalate, and one finding raised once in each of two lanes does not. On a task without a lane it compares only the rounds that belong to no task's lane, so findings raised and closed in lanes never escalate the flow's final review. The output states how many rounds were left out. An unknown task id is refused. [verify: exec `bun test src/review/loop-task.test.ts src/review/loop.test.ts src/review/loop-real-path.test.ts`]\" (Owner decision after the review round of PR 1796 (major review-degradation-w2:F-006): counting every lane for a task without one falsely escalated the final review.)"
+    },
+    {
+      "at": "2026-12-24T11:52:17.895Z",
+      "event": "task-done",
+      "detail": "T12: Type check, lint and green CI of the final draft pull request"
+    },
+    {
+      "at": "2026-12-24T11:52:18.435Z",
+      "event": "owner-set",
+      "detail": "not set -> MrCipherSmith (The owner who asked for these fixes and decided every open question in them)"
+    },
+    {
+      "at": "2026-12-24T11:52:22.024Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1793 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-24T11:52:22.547Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: CI run 51573608244 on 6b7d282c8 (pull request 1805, merged into main as fbd31ac65): src/flow/delivery.test.ts 29 passed, src/flow/lane.test.ts 106 passed, none failed (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T11:52:23.204Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: CI run 51573608244 on 6b7d282c8 (pull request 1805, merged into main as fbd31ac65): src/commands/review-start-flow.test.ts 6 passed, none failed (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T11:52:23.740Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: CI run 51573608244 on 6b7d282c8 (pull request 1805, merged into main as fbd31ac65): src/review/loop-task.test.ts 109 passed, src/review/loop.test.ts 30 passed, src/review/loop-real-path.test.ts 3 passed, none failed (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T11:52:24.281Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: CI run 51573608244 on 6b7d282c8 (pull request 1805, merged into main as fbd31ac65): src/flow/attempts.test.ts 13 passed, src/review/loop.test.ts 30 passed, src/commands/trigger-dispatch.test.ts 68 passed and 1 skipped, none failed (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T11:52:24.794Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: CI run 51573608244 on 6b7d282c8 (pull request 1805, merged into main as fbd31ac65): src/flow/task-workers.test.ts 18 passed, src/flow/ready.test.ts 35 passed, none failed (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T11:52:25.336Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: Read in main at fbd31ac65: CHANGELOG.md [Unreleased] and docs/docs/cli-reference.md describe the new behaviour (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T11:57:17.693Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-24T11:57:46.138Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 1: passed"
+    },
+    {
+      "at": "2026-12-24T11:57:46.139Z",
+      "event": "done",
+      "detail": "completed with exceptions: review:ingested-round: no managed review package exists under `.metaproject/flows/574-2026-12-23-flow-lane-followups/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner; operator: да | review:terminal-dispositions: no ingested round to read findings from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner; operator: да | review:head-commit: no ingested round to compare against the PR head; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner; operator: да | review:verifier-stats: no ingested round to read verification stats from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner; operator: да"
     }
   ],
   "acKinds": {
@@ -1272,5 +1357,309 @@
       "kind": "judged"
     }
   },
-  "branch": "fix/flow-lane-followups"
+  "branch": "fix/flow-lane-followups",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow owner set`"
+  },
+  "signatures": [
+    {
+      "at": "2026-12-24T11:52:22.547Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf"
+    },
+    {
+      "at": "2026-12-24T11:52:23.204Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf"
+    },
+    {
+      "at": "2026-12-24T11:52:23.740Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf"
+    },
+    {
+      "at": "2026-12-24T11:52:24.281Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf"
+    },
+    {
+      "at": "2026-12-24T11:52:24.794Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf"
+    },
+    {
+      "at": "2026-12-24T11:52:25.336Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf"
+    },
+    {
+      "at": "2026-12-24T11:57:46.139Z",
+      "kind": "complete",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/574-2026-12-23-flow-lane-followups/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01VnvSJ5tppFs2wZVNN3XhF2",
+            "questionText": "Complete flow 574 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/574-2026-12-23-flow-lane-followups/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner Context: {\"head\":\"9f11f3660a841c41851209d91841dd6edf637c4b\",\"acChecksum\":\"sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1793\",\"baseBranch\":\"feat/flow-task-lanes\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T11:57:32.572Z"
+          },
+          "at": "2026-12-24T11:57:46.138Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01VnvSJ5tppFs2wZVNN3XhF2",
+            "questionText": "Complete flow 574 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/574-2026-12-23-flow-lane-followups/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner Context: {\"head\":\"9f11f3660a841c41851209d91841dd6edf637c4b\",\"acChecksum\":\"sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1793\",\"baseBranch\":\"feat/flow-task-lanes\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T11:57:32.572Z"
+          },
+          "at": "2026-12-24T11:57:46.138Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01VnvSJ5tppFs2wZVNN3XhF2",
+            "questionText": "Complete flow 574 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/574-2026-12-23-flow-lane-followups/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner Context: {\"head\":\"9f11f3660a841c41851209d91841dd6edf637c4b\",\"acChecksum\":\"sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1793\",\"baseBranch\":\"feat/flow-task-lanes\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T11:57:32.572Z"
+          },
+          "at": "2026-12-24T11:57:46.138Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01VnvSJ5tppFs2wZVNN3XhF2",
+            "questionText": "Complete flow 574 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/574-2026-12-23-flow-lane-followups/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner Context: {\"head\":\"9f11f3660a841c41851209d91841dd6edf637c4b\",\"acChecksum\":\"sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1793\",\"baseBranch\":\"feat/flow-task-lanes\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T11:57:32.572Z"
+          },
+          "at": "2026-12-24T11:57:46.138Z"
+        }
+      ],
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "acChecksum": "sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf",
+      "headCommit": "9f11f3660a841c41851209d91841dd6edf637c4b"
+    }
+  ],
+  "completionAttempts": [
+    {
+      "at": "2026-12-24T11:57:46.138Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "6 confirmed"
+        },
+        {
+          "name": "pull-request",
+          "status": "pass",
+          "detail": "PR exists, checks green"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "the pull request targets feat/flow-task-lanes, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "13 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "574-2026-12-23-flow-lane-followups is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/574-2026-12-23-flow-lane-followups/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "no managed review package exists under `.metaproject/flows/574-2026-12-23-flow-lane-followups/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "MrCipherSmith/keryx#1793: 0 comment(s) collected over 1 round(s) up to the PR head 9f11f3660a841c41851209d91841dd6edf637c4b (round 1), 0 answered, 0 outstanding; nothing unanswered on 7 task pull request(s) either"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        }
+      ],
+      "passed": true,
+      "acChecksum": "sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/574-2026-12-23-flow-lane-followups/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01VnvSJ5tppFs2wZVNN3XhF2",
+            "questionText": "Complete flow 574 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/574-2026-12-23-flow-lane-followups/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner Context: {\"head\":\"9f11f3660a841c41851209d91841dd6edf637c4b\",\"acChecksum\":\"sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1793\",\"baseBranch\":\"feat/flow-task-lanes\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T11:57:32.572Z"
+          },
+          "at": "2026-12-24T11:57:46.138Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01VnvSJ5tppFs2wZVNN3XhF2",
+            "questionText": "Complete flow 574 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/574-2026-12-23-flow-lane-followups/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner Context: {\"head\":\"9f11f3660a841c41851209d91841dd6edf637c4b\",\"acChecksum\":\"sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1793\",\"baseBranch\":\"feat/flow-task-lanes\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T11:57:32.572Z"
+          },
+          "at": "2026-12-24T11:57:46.138Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01VnvSJ5tppFs2wZVNN3XhF2",
+            "questionText": "Complete flow 574 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/574-2026-12-23-flow-lane-followups/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner Context: {\"head\":\"9f11f3660a841c41851209d91841dd6edf637c4b\",\"acChecksum\":\"sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1793\",\"baseBranch\":\"feat/flow-task-lanes\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T11:57:32.572Z"
+          },
+          "at": "2026-12-24T11:57:46.138Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01VnvSJ5tppFs2wZVNN3XhF2",
+            "questionText": "Complete flow 574 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/574-2026-12-23-flow-lane-followups/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: The review rounds of the seven lanes and of the whole flow branch ran outside the flow package; accepted by the owner Context: {\"head\":\"9f11f3660a841c41851209d91841dd6edf637c4b\",\"acChecksum\":\"sha256:ef25305d063b3b5c811b5d8f4b5d11fed242ce1e0babd77244795adab54294bf\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1793\",\"baseBranch\":\"feat/flow-task-lanes\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T11:57:32.572Z"
+          },
+          "at": "2026-12-24T11:57:46.138Z"
+        }
+      ]
+    }
+  ]
 }
