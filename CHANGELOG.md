@@ -5,6 +5,37 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-25
+
+CLI 1.0.0 with Keryx Desktop 0.6.0.
+
+- **Assistant in Telegram.** Routine work you ask for in Telegram runs without a card, and deleting, pushing, publishing, credentials and the like always ask you. The assistant keeps answering with Keryx Desktop closed. It can see a small goal through over several turns (errands), keeps the preferences you confirm, sends one card when a project session finishes and a digest at 09:00, and shows what an edit changes before you approve it. Work in projects still needs an open Keryx Desktop.
+- **One topic for the assistant.** Everything the assistant writes is in its own topic. The topic of a session belongs to the remote bot, where you can now answer a Desktop session's approvals and questions with buttons.
+- **Spend.** `keryx assistant spend` shows what the assistant and your sessions cost. You can set a limit for a day and for an errand.
+- **Safety.** A message you forward, and what a command or file returns to the assistant, count as somebody else's text: what they ask for waits for you, also in **trust**. More passwords and secrets are masked in Telegram.
+- **Reviews.** A whole wave of reviewers starts in one step, a new commit before publication continues the same round, and Auto mode no longer accepts holes in a review by itself.
+- **Flows.** Tasks can run side by side, each with its own pull request (`task-prs`). `keryx flow close` ends a flow that cannot finish the normal way.
+- **Reliability.** Desktop retries a passing provider failure for about five minutes. A machine comes back to the Team Hub after `keryx serve` was killed. Work is not lost when another shell takes a session over.
+
+Before you update:
+
+- Update the CLI, Keryx Desktop and the background service (`keryx serve`) together. With one of them older, what the assistant sends asks for every change, and answers in a session's topic do not work.
+- The assistant's new features are on by default, and so are its background service and its start with Keryx Desktop. A switch you saved as `off` stays off. A spend limit file you already wrote starts to count.
+- On its first start the assistant closes the Telegram topics that earlier versions opened for sessions and projects. Nothing is deleted.
+- The text of a command that needs approval now reaches the Telegram topic of a shared Desktop session.
+- Every keryx process now writes tokens and cost of its model calls to `<data dir>/spend/`, never a prompt, a reply or a key. `KERYX_SPEND_LEDGER=0` turns it off.
+- `KERYX_REQUEST_REGISTRY` and `KERYX_DESKTOP_TELEGRAM_PREVIEW` are ignored now. `keryx review start --flow` is refused with exit 1.
+- An older keryx reads a flow closed with `flow close` as active. Update every machine that works on a project before you use it.
+- Run `keryx skills install` in a project to update its review and flow instructions.
+
+### Live check
+
+Run the five steps in `docs/release/assistant-live-check.md` on the release build, then fill this in. `bun run release:tag` refuses a CLI tag until it is.
+
+- Run by:
+- Build:
+- Result:
+
 ### Added
 
 - Flows: a second delivery mode, `task-prs`. Code tasks run side by side, each in its own lane (a branch and worktree cut from the flow's own branch) and each lands through its own draft pull request into that branch after a review/fix loop. Only the operator turns it on, with `keryx flow init --delivery task-prs`, `keryx flow delivery set <id> task-prs --reason "<why>"` or by asking `flow-orchestrator` for it. Choosing it lets the orchestrator push the flow branch and the lane branches and merge the task pull requests into the flow branch; a merge into the base branch, a release and other branches still need your own ask. The mode costs a review round per task. Guide: [Run a flow's tasks in lanes](docs/docs/guides/flow-task-lanes.md). Run `keryx skills install` in a project to update its instructions.
