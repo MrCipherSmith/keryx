@@ -146,7 +146,10 @@ memory view. No existing store changes shape.
 
 ### 5. Flags
 
-| Flag | Turns on | Default |
+The owner turned all four on by default on 2026-12-24, before the next release. `=0` turns one off. The table is the
+state the slices shipped with.
+
+| Flag | Turns on | Default until 2026-12-24 |
 |---|---|---|
 | `KERYX_SPEND_LEDGER=1` | Ledger writes in every process; `keryx assistant spend` reads what exists either way | off in S1, on by default once the scenarios pass (passive and local) |
 | `KERYX_ASSISTANT_LIMITS=1` | The checks in §3 (the file alone does nothing without the flag) | off |

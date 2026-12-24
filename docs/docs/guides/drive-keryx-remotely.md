@@ -673,9 +673,11 @@ in one topic, and the shell's games and editors.
 
 ### What is not verified
 
-This was built and tested against a fake Bot API, in process. It has not been run
-against real Telegram: topic creation, the supergroup permissions, the button
-callbacks and the 409 behaviour are as the Bot API documents them, not as observed.
+A terminal session shared with `/remote-control` was built and tested against a fake Bot
+API, in process. The same service was checked on real Telegram on 2026-12-23 with
+Desktop sessions: topic creation, messages both ways, buttons and a restart of the service
+worked. The 409 behaviour, a message from a stranger and Disconnect are as the Bot API
+documents them, not as observed.
 Run it with a throwaway bot and group first.
 
 ## Where to go next

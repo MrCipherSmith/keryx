@@ -74,7 +74,7 @@ test("no limit file, or the switch off: every turn passes, and nothing is writte
   expect(how(without.guard.check(1))).toBe("unlimited");
   await without.tick(() => true);
   limitOf(dir, 1);
-  const off = start({ KERYX_SPEND_LEDGER: "1" });
+  const off = start({ KERYX_ASSISTANT_LIMITS: "0" });
   expect(how(off.guard.check(1))).toBe("unlimited");
   await off.tick(() => true);
   expect(api.sent).toEqual([]);
@@ -368,7 +368,7 @@ describe("a spend that is not known", () => {
 
   test("so does a ledger that is switched off", () => {
     limitOf(dir, 1);
-    expect(how(start({ KERYX_ASSISTANT_LIMITS: "1" }).guard.check(1))).toBe("hold");
+    expect(how(start({ KERYX_SPEND_LEDGER: "0" }).guard.check(1))).toBe("hold");
     expect(openCard().question?.text).toContain("the spend ledger is off");
   });
 

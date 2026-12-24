@@ -97,8 +97,8 @@ describe("where today's spend stands", () => {
     damageLedger(dir, dec(22));
     expect(at(22)).toEqual({ kind: "off" });
     limitOf(dir, 1);
-    expect(at(22, { KERYX_SPEND_LEDGER: "1" })).toEqual({ kind: "off" });
-    expect(limitStop({ dir, dataDir: dir, env: { KERYX_SPEND_LEDGER: "1" }, now: () => dec(22) })).toBeUndefined();
+    expect(at(22, { KERYX_ASSISTANT_LIMITS: "0" })).toEqual({ kind: "off" });
+    expect(limitStop({ dir, dataDir: dir, env: { KERYX_ASSISTANT_LIMITS: "0" }, now: () => dec(22) })).toBeUndefined();
   });
 
   test("the limit itself is over it, and yesterday's spend is not today's", () => {
@@ -119,7 +119,7 @@ describe("where today's spend stands", () => {
 
   test("a spend that cannot be known is unknown, never under", () => {
     limitOf(dir, 1);
-    expect(at(22, { KERYX_ASSISTANT_LIMITS: "1" })).toMatchObject({ kind: "unknown", limitUsd: 1 });
+    expect(at(22, { KERYX_SPEND_LEDGER: "0" })).toMatchObject({ kind: "unknown", limitUsd: 1 });
     damageLedger(dir, dec(22));
     expect(at(22)).toMatchObject({ kind: "unknown", limitUsd: 1 });
     expect(limitStop({ dir, dataDir: dir, env: LIMITS_ON, now: () => dec(22) })).toContain("spend is unknown, so the daily limit of $1.00 cannot be checked");
@@ -188,7 +188,7 @@ describe("keryx assistant limits", () => {
     chatSpent(dir, 0.25);
     expect((await run(["show"])).text).toContain("Spent today: $0.25");
     expect(JSON.parse((await run(["show", "--json"])).text)).toMatchObject({ schemaVersion: 1, enabled: true, file: { kind: "ok" }, today: { kind: "under", spentUsd: 0.25 } });
-    expect((await run(["show"], {})).text).toContain("note: limits are off in this shell");
+    expect((await run(["show"], { KERYX_ASSISTANT_LIMITS: "0" })).text).toContain("note: limits are off in this shell");
     expect((await run(["clear"])).text).toBe("No daily limit is set.");
     expect(loadLimits(dir)).toEqual({ kind: "none" });
   });

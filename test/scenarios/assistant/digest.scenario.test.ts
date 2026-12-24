@@ -132,7 +132,7 @@ test("one digest at 09:00 in the general topic, none again after a restart at 09
   const [text] = digests();
   expect(text).toContain("Waiting on you (1)\n- alpha: Which branch?, since 04:00");
   expect(text).toContain("Failed (1)\n- alpha · nightly failed, 03:00: stopped at https[:]//ci[.]example/run");
-  expect(text).toContain("spend: not tracked yet");
+  expect(text).toContain("spend: $0.00 (no calls)");
   const general = api.topics().find((topic) => topic.name === "scenario assistant");
   expect(cardsSent(api).find((message) => message.text === text)?.messageThreadId).toBe(general?.messageThreadId as number);
   await stop?.();

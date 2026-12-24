@@ -2,7 +2,9 @@
 
 - **Status:** Proposed (2026-12-20), assistant v2 P4 slice 3 (flow 556). The approval change is behind
   `KERYX_ASSISTANT_CAPABILITIES=1`, off by default; the owner decides when it is turned on and what of the open
-  questions below to settle first.
+  questions below to settle first. On 2026-12-24 the owner turned the other assistant features on by default; this one
+  stays off, because it sends every command and edit to a card and the owner wants routine work approved by the
+  assistant (decision of 2026-12-23).
 - **Scope:** `src/assistant/capabilities.ts` (the vocabulary and the inventory), `src/assistant/keryx-allowlist.ts`
   (each `keryx_query` verb declares its capability; the verbs it refuses are listed), `src/assistant/request-answer.ts`
   (`assistantMayAnswer` decides by capability under the flag), `src/commands/assistant.ts`

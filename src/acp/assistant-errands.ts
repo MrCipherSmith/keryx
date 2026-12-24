@@ -1,5 +1,5 @@
-// The assistant chat's errands (assistant v2 P6, AV-6.4, ADR-0006 Decision 4), offered only with
-// `KERYX_ASSISTANT_ERRANDS=1`. The errands themselves are src/assistant/errands.ts. Two parts:
+// The assistant chat's errands (assistant v2 P6, AV-6.4, ADR-0006 Decision 4), offered unless
+// `KERYX_ASSISTANT_ERRANDS=0`. The errands themselves are src/assistant/errands.ts. Two parts:
 //
 // The tools:
 //   errand_start    proposes one errand. Always on the operator's card, in every permission mode, with the exact name and

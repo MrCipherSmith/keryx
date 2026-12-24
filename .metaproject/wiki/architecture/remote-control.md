@@ -17,7 +17,7 @@ Describes:
 
 ## Summary
 
-`/remote-control <name>` in a full-screen `keryx shell` opens a topic in a Telegram supergroup and mirrors that session into it. A line sent in the topic runs in the shell as if typed there; replies and approval questions go back to the topic. It is off unless two files exist and validate (`remote/bot-token`, `remote/config.json` in the user-global keryx directory) and a shell has turned it on. Verified against an in-process fake Bot API only; no run against real Telegram has been done.
+`/remote-control <name>` in a full-screen `keryx shell` opens a topic in a Telegram supergroup and mirrors that session into it. A line sent in the topic runs in the shell as if typed there; replies and approval questions go back to the topic. It is off unless two files exist and validate (`remote/bot-token`, `remote/config.json` in the user-global keryx directory) and a shell has turned it on. Terminal sessions are verified against an in-process fake Bot API only; Desktop sessions in a topic were checked on real Telegram on 2026-12-23.
 
 ## Details
 
@@ -74,4 +74,4 @@ A topic is archived when the shell exits (still readable), and a resumed session
 ## Explicitly out of scope
 
 - The serve `/v1/approvals` surface: an approval raised there has no Telegram card. The Allow/Deny buttons here belong to a mirrored shell session and travel over the shell-token routes.
-- Telegram verification beyond the fake Bot API (topic creation, permissions, callbacks, the 409 case).
+- Live verification of the 409 case, a stranger's message, Disconnect and terminal sessions. What was checked on real Telegram: `docs/requirements/telegram-roles-split/live-verification-2026-12-23.md`.

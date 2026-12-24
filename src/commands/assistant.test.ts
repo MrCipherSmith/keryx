@@ -963,7 +963,7 @@ describe("config show", () => {
       config: {
         deadlineSeconds: 0,
         relayDesktopSessions: true,
-        switches: { addressBook: true, service: true, capabilities: false, doneCard: false, approvalCard: false },
+        switches: { addressBook: true, service: true, capabilities: false, doneCard: true, approvalCard: true },
         switchesFromEnv: {},
         tiers: { triage: "light", judgement: "standard" },
         breaker: { consecutive: 3, flood: 20 },
@@ -988,7 +988,7 @@ describe("config show", () => {
     expect(view.config).toEqual({
       deadlineSeconds: 300,
       relayDesktopSessions: true,
-      switches: { addressBook: true, service: true, capabilities: false, doneCard: false, approvalCard: false },
+      switches: { addressBook: true, service: true, capabilities: false, doneCard: true, approvalCard: true },
       switchesFromEnv: {},
       tiers: { triage: "standard", judgement: "standard" },
       breaker: { consecutive: 3, flood: 20 },
@@ -1207,7 +1207,7 @@ describe("spend (the spend ledger, ADR-0006)", () => {
     spent(0.0001, 2, { sessionId: "s2", projectRoot: "/work/beta" });
     const run = async (...args: string[]): Promise<string> => {
       out.length = 0;
-      await assistantCommand(["spend", "--days", "2", ...args, "--dir", dir], { env: {} });
+      await assistantCommand(["spend", "--days", "2", ...args, "--dir", dir], { env: { KERYX_SPEND_LEDGER: "0" } });
       return printed();
     };
     expect(await run()).toContain("  /work/beta: $2.00 (1 call)\n  /work/alpha: $1.00 (1 call)");
@@ -1318,7 +1318,7 @@ describe("digest", () => {
     out.length = 0;
     await assistantCommand(["digest", "--now", "--dir", dir]);
     expect(printed()).toContain("Daily digest");
-    expect(printed()).toContain("spend: not tracked yet");
+    expect(printed()).toContain("spend: $0.00 (no calls)");
   });
 
   test("it prints what waits and sends nothing without --send", async () => {
@@ -1385,7 +1385,7 @@ describe("autostart", () => {
 });
 
 describe("assistant preferences (ADR-0006)", () => {
-  const env = () => ({ KERYX_HOME: path.join(dir, "home") });
+  const env = () => ({ KERYX_HOME: path.join(dir, "home"), KERYX_ASSISTANT_PREFERENCES: "0" });
   const run = (...args: string[]) => assistantCommand(["preferences", ...args, "--dir", dir], { env: env() });
   async function save(text: string): Promise<string> {
     const saved = await savePreference({ id: newPreferenceId(), text, why: "said so", confirmation: { requestId: "req-1", where: "telegram" } }, { dir, env: env() });
@@ -1401,7 +1401,7 @@ describe("assistant preferences (ADR-0006)", () => {
     await run("list");
     expect(out.join("\n")).toContain(`${id}  Use bun.`);
     expect(out.join("\n")).toContain("on telegram (card req-1)");
-    expect(out.join("\n")).toContain("KERYX_ASSISTANT_PREFERENCES=1 is not set");
+    expect(out.join("\n")).toContain("KERYX_ASSISTANT_PREFERENCES turns them off");
     out.length = 0;
     await run("list", "--json");
     expect(JSON.parse(out.join("\n"))).toMatchObject({ enabled: false, preferences: [{ id, text: "Use bun.", source: { confirmedBy: "owner", card: "req-1", where: "telegram" } }], unused: [] });
@@ -1428,7 +1428,7 @@ describe("assistant preferences (ADR-0006)", () => {
 
 describe("assistant errands (ADR-0006)", () => {
   const run = (args: string[], options: { on?: boolean; terminal?: boolean } = {}) =>
-    assistantCommand(["errands", ...args, "--dir", dir], { env: options.on === false ? {} : { KERYX_ASSISTANT_ERRANDS: "1" }, isTerminal: options.terminal ?? true });
+    assistantCommand(["errands", ...args, "--dir", dir], { env: { KERYX_ASSISTANT_ERRANDS: options.on === false ? "0" : "1", KERYX_ASSISTANT_LIMITS: "0", KERYX_SPEND_LEDGER: "0" }, isTerminal: options.terminal ?? true });
 
   test("the owner starts one, reads it and cancels it once", async () => {
     await run(["start", "Release notes", "Write the notes for 1.2"]);
@@ -1482,7 +1482,7 @@ describe("assistant errands (ADR-0006)", () => {
     await run(["start", "Release notes", "Write them"], { terminal: false });
     await run(["start", "Release notes", "Write them"], { on: false });
     expect(err.join("\n")).toContain("runs only at a terminal");
-    expect(err.join("\n")).toContain("KERYX_ASSISTANT_ERRANDS=1 is not set");
+    expect(err.join("\n")).toContain("KERYX_ASSISTANT_ERRANDS turns them off");
     expect(existsSync(path.join(dir, "assistant", "errands"))).toBe(false);
   });
 

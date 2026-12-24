@@ -160,7 +160,7 @@ describe("the tools", () => {
     });
 
     test("with limits off no limit is offered, and one passed anyway starts nothing", async () => {
-      const { start } = tools();
+      const [, start] = errandTools({ store: { ...store(), env: { KERYX_ASSISTANT_LIMITS: "0" } } }, { listProjects: () => [PROJECT()] }) as [InteractiveTool, InteractiveTool];
       expect(JSON.stringify(start.definition)).not.toContain("limitUsd");
       expect(await start.confirmation?.({ ...START, limitUsd: 2 })).toMatchObject({ error: expect.stringContaining("KERYX_ASSISTANT_LIMITS") as string });
     });
@@ -568,7 +568,7 @@ describe("wire", () => {
           toolRound("c3", "errand_finish", { id, outcome: "done", summary: "The notes are written." }),
           textRound("The errand is finished."),
         ],
-        { KERYX_ASSISTANT_ERRANDS: "1", ...(doneCard ? { KERYX_ASSISTANT_DONE_CARD: "1" } : {}) },
+        { KERYX_ASSISTANT_ERRANDS: "1", KERYX_ASSISTANT_DONE_CARD: doneCard ? "1" : "0" },
       );
       const words = () => listMirror(dir).filter((entry) => entry.kind === "assistant").map((entry) => entry.text);
       try {

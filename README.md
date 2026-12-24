@@ -160,6 +160,11 @@ with `@`, and after you allow it the chat sends work to that project's session
 and brings the reply back. It works in the app alone; with a Telegram bot of its
 own, its questions and approvals reach your phone too.
 
+The assistant also keeps errands that take several sessions and reports once when one
+is finished, remembers the preferences you confirm, counts what the work costs, and
+stops at a spend limit if you set one. These are on by default, and each can be
+turned off: see [Features](docs/docs/guides/assistant-chat.md#features).
+
 ### Where to go next
 
 Full documentation site: **<https://mrciphersmith.github.io/keryx/>**, starting

@@ -8,14 +8,14 @@
 // A price keryx does not know is `costUsd: null`, never 0. A write that fails is reported through `onError` and never
 // reaches the model turn. The append does not block on a file that is not a regular one (`appendPrivateRecord`).
 //
-// Off unless `KERYX_SPEND_LEDGER=1`: with it off nothing is written. The reader is `spend.ts`.
+// On unless `KERYX_SPEND_LEDGER=0`: with it off nothing is written. The reader is `spend.ts`.
 
 import { readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { NormalizedUsage } from "../harness/provider/types";
 import { estimateTurnCostUsd } from "../harness/routing/turn-cost";
 import { appendPrivateRecord, ensureKeryxSubdir, keryxDataDir } from "../lib/config-dir";
-import { switchIsOn } from "../lib/switch-value";
+import { switchIsOnByDefault } from "../lib/switch-value";
 import { assistantDrivenPath, ensureAssistantDir } from "./paths";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -87,7 +87,7 @@ export interface SpendLedgerOptions {
 
 /** Whether this process writes the ledger. */
 export function spendLedgerOn(env: Env = process.env): boolean {
-  return switchIsOn(env[SPEND_LEDGER_ENV]);
+  return switchIsOnByDefault(env[SPEND_LEDGER_ENV]);
 }
 
 /** `<data>/spend`, not created. */

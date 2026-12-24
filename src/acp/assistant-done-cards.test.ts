@@ -105,7 +105,7 @@ describe("the end of a driven turn", () => {
 
   test("no card, and the follow-up mirrored as before: switch off, opted out, no Telegram set up, a request instead of a reply", () => {
     const requested: ProjectFollowUp = { wait: { sessionId: CHAT, project: "/work/alpha" }, request: {} } as unknown as ProjectFollowUp;
-    for (const [env, end] of [[{}, followUp()], [{ KERYX_ASSISTANT_DONE_CARD: "1", KERYX_ASSISTANT: "0" }, followUp()], [{ KERYX_ASSISTANT_DONE_CARD: "1" }, requested]] as const) {
+    for (const [env, end] of [[{ KERYX_ASSISTANT_DONE_CARD: "0" }, followUp()], [{ KERYX_ASSISTANT_DONE_CARD: "1", KERYX_ASSISTANT: "0" }, followUp()], [{ KERYX_ASSISTANT_DONE_CARD: "1" }, requested]] as const) {
       const { cards } = adapter(env);
       cards.ended(end);
       expect(cards.carried(end)).toBe(false);

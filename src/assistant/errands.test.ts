@@ -58,7 +58,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const deps = () => ({ dir, dataDir: dir, env: {} as Record<string, string>, now: () => new Date(clock) });
+const deps = () => ({ dir, dataDir: dir, env: { KERYX_ASSISTANT_LIMITS: "0", KERYX_SPEND_LEDGER: "0" } as Record<string, string>, now: () => new Date(clock) });
 
 function started(name = "Release notes", goal = "Write the notes for 1.2", limitUsd?: number): Errand {
   const result = startErrand({ name, goal, limitUsd, createdFrom: { surface: "telegram", requestId: "req-1" } }, deps());

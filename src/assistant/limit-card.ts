@@ -43,7 +43,7 @@ const ERRAND_WORDS: CardWords = {
 /** A Raise with no assistant chat to tell: the limit is higher, and nothing starts the work again. */
 export const RAISED_ALONE = "It does not go on by itself: the assistant chat could not be told. Open it and ask it to go on with this errand.";
 /** An errand that ended while errands are switched off: nothing sends reports then, and it is kept. */
-export const REPORT_WAITS = "Its report comes once errands are switched on again (KERYX_ASSISTANT_ERRANDS=1).";
+export const REPORT_WAITS = "Its report comes once errands are switched on again (KERYX_ASSISTANT_ERRANDS).";
 
 const ERRAND_CARD = "errand-limit-";
 const wordsOf = (cardId: string): CardWords => (cardId.startsWith(ERRAND_CARD) ? ERRAND_WORDS : DAY_WORDS);

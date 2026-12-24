@@ -7,3 +7,8 @@
 export function switchIsOn(value: string | undefined): boolean {
   return ["1", "true", "on"].includes(value?.trim().toLowerCase() ?? "");
 }
+
+/** The same for a switch that is on by default: only a variable that is set, to anything else, turns it off. */
+export function switchIsOnByDefault(value: string | undefined): boolean {
+  return value === undefined || switchIsOn(value);
+}

@@ -9,17 +9,34 @@
   "id": "567",
   "slug": "assistant-ask-stop",
   "title": "Assistant: project_session_ask and project_session_stop",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-22T09:47:23.130Z",
-  "updatedAt": "2026-12-22T10:06:58.952Z",
+  "updatedAt": "2026-12-24T08:53:51.125Z",
   "source": {
     "type": "description",
     "ref": null
   },
   "acChecksum": "sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde",
-  "acConfirmed": {},
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-24T08:53:39.114Z",
+      "note": "assistant-session-control.test.ts passes on 2026-12-24"
+    },
+    "AC2": {
+      "at": "2026-12-24T08:53:39.451Z",
+      "note": "assistant-session-control.test.ts passes on 2026-12-24"
+    },
+    "AC3": {
+      "at": "2026-12-24T08:53:39.791Z",
+      "note": "apps/desktop src/assistant tests pass on 2026-12-24 (308, 0 failed); the cargo part was not rerun locally, it ran in CI of the merged PRs"
+    },
+    "AC4": {
+      "at": "2026-12-24T08:53:40.119Z",
+      "note": "tool texts in src/acp/assistant-tools.ts name both tools; CHANGELOG and docs/docs/guides/assistant-chat.md describe them"
+    }
+  },
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1727"
   },
   "baseBranch": "feat/assistant-v2-rest",
   "outcomeAuthor": "agent",
@@ -29,7 +46,7 @@
       "title": "Collect remaining context",
       "kind": "context",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -37,14 +54,15 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T2",
       "title": "Implement per plan",
       "kind": "implement",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -52,14 +70,15 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T3",
       "title": "Add/adjust tests and make them pass",
       "kind": "test",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -67,14 +86,15 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T4",
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -82,7 +102,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -103,6 +124,51 @@
       "at": "2026-12-22T10:06:58.952Z",
       "event": "ac-updated",
       "detail": "AC3: \"Keryx Desktop carries ask and stop to an already open project view and returns the view's result unchanged to keryx [verify: exec `cd apps/desktop && bunx vitest run src/assistant/sendToProject.test.ts && cargo test --manifest-path src-tauri/Cargo.toml assistant`]\" -> \"Keryx Desktop carries ask and stop to an already open project view and returns the view's result unchanged to keryx [verify: exec `cd apps/desktop && bun test src/assistant/sessionControl.test.ts src/assistant/sendToProject.test.ts && cargo test --locked --manifest-path src-tauri/Cargo.toml assistant_`]\" (Desktop tests run on bun test, not vitest; the Rust filter names the assistant tests)"
+    },
+    {
+      "at": "2026-12-24T08:53:38.757Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1727 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-24T08:53:39.114Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: assistant-session-control.test.ts passes on 2026-12-24 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T08:53:39.451Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: assistant-session-control.test.ts passes on 2026-12-24 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T08:53:39.791Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: apps/desktop src/assistant tests pass on 2026-12-24 (308, 0 failed); the cargo part was not rerun locally, it ran in CI of the merged PRs (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T08:53:40.119Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: tool texts in src/acp/assistant-tools.ts name both tools; CHANGELOG and docs/docs/guides/assistant-chat.md describe them (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T08:53:50.148Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-24T08:53:50.480Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-24T08:53:50.809Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-24T08:53:51.125Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
     }
   ],
   "acKinds": {
@@ -121,5 +187,51 @@
     "AC4": {
       "kind": "judged"
     }
-  }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-24T08:53:39.114Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde"
+    },
+    {
+      "at": "2026-12-24T08:53:39.451Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde"
+    },
+    {
+      "at": "2026-12-24T08:53:39.791Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde"
+    },
+    {
+      "at": "2026-12-24T08:53:40.119Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde"
+    }
+  ]
 }

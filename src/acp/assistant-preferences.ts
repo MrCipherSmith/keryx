@@ -1,5 +1,5 @@
 // The assistant chat's preference tools (assistant v2 P6, AV-6.1, ADR-0006 Decision 1), offered only with
-// `KERYX_ASSISTANT_PREFERENCES=1`:
+// `KERYX_ASSISTANT_PREFERENCES` on, the default:
 //
 //   preference_save    proposes one preference. Always on the operator's card, in every permission mode, with the exact
 //                      text that is stored. When the call names a request class the preference is about, the card has a

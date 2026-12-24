@@ -384,7 +384,7 @@ async function runSpend(args: string[], deps: AssistantCommandDeps): Promise<voi
     return;
   }
   console.log(renderSpendText(report, by as SpendBy).trimEnd());
-  if (!recording) console.log(`note: the spend ledger is off in this shell. Only a keryx started with ${SPEND_LEDGER_ENV}=1 records what it spends.`);
+  if (!recording) console.log(`note: the spend ledger is off in this shell. A keryx started with ${SPEND_LEDGER_ENV} set like this records nothing.`);
 }
 
 /** `limits`: the owner's daily spend limit (ADR-0006 §3). */
@@ -455,7 +455,7 @@ function showLimits(json: boolean, dir: string | undefined, env: Readonly<Record
 }
 
 function noteLimitsOff(env: Readonly<Record<string, string | undefined>>): void {
-  if (!limitsOn(env)) console.log(`note: limits are off in this shell. Only an assistant started with ${LIMITS_ENV}=1 and ${SPEND_LEDGER_ENV}=1 keeps to them.`);
+  if (!limitsOn(env)) console.log(`note: limits are off in this shell. An assistant started with ${LIMITS_ENV} set like this does not keep to them.`);
 }
 
 /**
@@ -501,7 +501,7 @@ async function runPreferences(args: string[], deps: AssistantCommandDeps): Promi
       console.log(`${id}  ${text}\n  why: ${why}\n  confirmed ${confirmedAt} on ${where} (card ${requestId})`);
     }
     for (const entry of unused) console.log(`${entry.id}  not used: ${entry.why}`);
-    if (!enabled) console.log(`The assistant chat does not use preferences: ${PREFERENCES_ENV}=1 is not set here.`);
+    if (!enabled) console.log(`The assistant chat does not use preferences: ${PREFERENCES_ENV} turns them off here.`);
     return;
   }
   if (verb === "remove") {
@@ -528,7 +528,7 @@ async function runErrands(args: string[], deps: AssistantCommandDeps): Promise<v
   const env = deps.env ?? process.env;
   const dir = dirOf(rest);
   const store: ErrandDeps = { env, dir };
-  const off = `The assistant chat pursues no errands: ${ERRANDS_ENV}=1 is not set here.`;
+  const off = `The assistant chat pursues no errands: ${ERRANDS_ENV} turns them off here.`;
   if (verb === "list") {
     rejectUnknownFlags(rest, JSON_FLAGS, "assistant errands list", { valueFlags: [HIDDEN_DIR_FLAG] });
     const { errands, problems } = readErrands(dir);
@@ -1387,7 +1387,7 @@ is today, or --since (as in audit), one local --day, or the last --days days; --
 tokens (or as "tokens unknown" when it was cancelled or its provider reports none), never as $0, and a
 ledger file that cannot be read is named. Not in it: external agents you run in a terminal tab, review and
 wiki workers, digests, the model router and one-off keryx commands. Unattended runs keep their own ledger
-and are listed apart. A keryx records only when it was started with ${SPEND_LEDGER_ENV}=1; the files are
+and are listed apart. A keryx started with ${SPEND_LEDGER_ENV}=0 records nothing; the files are
 <data dir>/spend/<date>.jsonl, kept ${SPEND_KEEP_DAYS} days, with no prompt, reply or key in them.
 
 limits set puts a daily limit in dollars on what the assistant chat and the project sessions it drives
@@ -1396,8 +1396,8 @@ is checked. At 80 % the chat warns once a day, and once a day of calls with no k
 counted in dollars. At the limit the next message waits in the queue and a card
 offers to allow one turn, to raise the limit for today or to stop for today; a turn that is running ends
 before its next model call, and the chat sends nothing to project sessions. When today's spend cannot be
-read, the card says so and work waits the same way. It works only in an assistant started with
-${LIMITS_ENV}=1 and ${SPEND_LEDGER_ENV}=1 (both off by default). An agent's shell_exec of limits set or
+read, the card says so and work waits the same way. It is on by default; ${LIMITS_ENV}=0
+where the assistant starts turns it off, and it needs the spend ledger (${SPEND_LEDGER_ENV}). An agent's shell_exec of limits set or
 clear always asks you. The file is <config dir>/assistant/limits.json.
 limits set --per-errand is the limit an errand started from then on begins with; its card shows it. You are
 warned once at 80 % of it. At the limit that errand is paused, the rest goes on, and a card offers to raise
@@ -1431,16 +1431,16 @@ nothing when the file is at another revision. The running assistant reads it on 
 preferences list prints your preferences for the assistant chat, each with the card you confirmed it on
 (--json: the same, for a program). The chat proposes one on a card with its exact text, and nothing is saved until
 you say yes; the text is kept in your memory (~/.keryx/memory/decisions). preferences remove takes one out of use
-from the chat's next turn; its memory entry stays, marked deprecated. The chat uses preferences only with
-KERYX_ASSISTANT_PREFERENCES=1 (off by default). An agent's shell_exec of preferences remove always asks you.
+from the chat's next turn; its memory entry stays, marked deprecated. ${PREFERENCES_ENV}=0 where the chat starts
+turns them off. An agent's shell_exec of preferences remove always asks you.
 
 errands lists the errands: small goals the assistant chat pursues for you with the project sessions it drives,
 kept across restarts. show prints one with its sessions, flows, notes and spend. The chat proposes an errand on a
 card with its exact goal, and nothing starts until you say yes; errands start starts one yourself. An errand gives the
 chat no new right. When one ends you get one report in Telegram; errands cancel ends one at any time. An errand
 starts with the limit of limits set --per-errand, or its own with --limit; errands limit gives an open one another
-limit or none, and one its limit had paused goes on. start, limit and cancel run only at a terminal, and an agent's shell_exec of them always asks you. Errands need
-${ERRANDS_ENV}=1 for the assistant (off by default).
+limit or none, and one its limit had paused goes on. start, limit and cancel run only at a terminal, and an agent's shell_exec of them always asks you. They are on
+by default; ${ERRANDS_ENV}=0 where the assistant starts turns them off.
 
 attach connects standard input and output to the assistant chat the assistant service runs
 (switches.service), speaking ACP as keryx acp --profile assistant does; Keryx Desktop runs it

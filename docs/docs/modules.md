@@ -1648,7 +1648,7 @@ so it raises none.
 `/v1/remote/*` routes, which a `keryx shell` reaches with a nonce-bound HMAC of a
 local shell token (not the serve bearer; `serve` proves itself back with a signed
 answer, `src/remote/shell-token.ts`) to mirror a session into a topic via `/remote-control`.
-Without those files `serve` is unchanged. Tested against a fake Bot API only; see
+Without those files `serve` is unchanged. Terminal sessions were tested against a fake Bot API only; see
 [Drive keryx remotely](./guides/drive-keryx-remotely.md#remote-control-from-telegram).
 
 **Key files.** `src/commands/serve.ts`, `src/lib/serve-*.ts`, `src/remote/*`.
