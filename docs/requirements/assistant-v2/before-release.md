@@ -1,6 +1,7 @@
 # Assistant v2: checks left before the release
 
-Status: open. Written 2026-12-24. The owner releases later, together with other features, as a major version.
+Status: open. Written 2026-12-24. The owner released 1.0.0 on 2026-12-24, before these checks were finished; its release
+notes say so. The 24-hour run was going on at that time. Both checks are still to be done.
 
 The program is on `main` and its features are on by default. Two checks were put off by the owner on 2026-12-24. Run
 them before the release, and write the result into the `### Live check` section of that release in `CHANGELOG.md`.

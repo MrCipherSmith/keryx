@@ -5,7 +5,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-25
+## [1.0.0] - 2026-12-24
 
 CLI 1.0.0 with Keryx Desktop 0.6.0.
 
@@ -30,11 +30,16 @@ Before you update:
 
 ### Live check
 
-Run the five steps in `docs/release/assistant-live-check.md` on the release build, then fill this in. `bun run release:tag` refuses a CLI tag until it is.
+- Run by: the maintainer
+- Build: keryx 1.0.0 with Keryx Desktop 0.6.0; the code is that of `3c6a1d875`, with only versions and notes changed
+- Result: skipped: the maintainer chose to release before the five steps were run on this build, and tests it after the release
 
-- Run by:
-- Build:
-- Result:
+Not finished or not checked at the release:
+
+- A 24-hour run of the assistant on the same code started on 2026-12-24 at 20:10 and was still going. In its first two hours there was no restart, no lost Telegram connection and no growth in memory or open files.
+- The daily and per-errand spend limits have only been checked by automated tests, not with a provider that has prices.
+- Start at login was not checked on a real login or on systemd.
+- Answering a Desktop session's request inside its Telegram topic was not checked with the background service on this version.
 
 ### Added
 
