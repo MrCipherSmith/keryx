@@ -345,17 +345,25 @@ function formatWikiResolve(result: WikiResolveResult): InteractiveToolResult {
 /** Render a structured `skillsCatalog` result as readable text for the model. */
 export function formatSkillsCatalog(result: SkillsCatalogResult): InteractiveToolResult {
   if (result.skills.length === 0) {
-    return { output: "No skills found under .metaproject/skills/gdskills/.", isError: false };
+    return { output: "No skills found under .metaproject/skills/gdskills/ or .metaproject/project-skills/.", isError: false };
   }
   const lines = result.skills.map((skill) => {
     const triggers = skill.triggers !== undefined && skill.triggers.length > 0 ? ` [triggers: ${skill.triggers.join(", ")}]` : "";
-    return `  - ${skill.name} (${skill.category}) — ${skill.description || "(no description)"}${triggers}\n    ${skill.path}`;
+    const origin = skill.source === "project" ? ", project" : "";
+    return `  - ${skill.name} (${skill.category}${origin}) — ${skill.description || "(no description)"}${triggers}\n    ${skill.path}`;
   });
   return { output: [`Skills (${result.skills.length}):`, ...lines].join("\n"), isError: false };
 }
 
 /** Render a structured `skillLoad` result as readable text for the model. */
 export function formatSkillLoad(result: SkillLoadResult): InteractiveToolResult {
+  if (result.ambiguousPaths !== undefined) {
+    const paths = result.ambiguousPaths.map((skillPath) => `  - ${skillPath}`);
+    return {
+      output: [`skill_load: '${result.name}' is ambiguous. Load one of these by its path:`, ...paths].join("\n"),
+      isError: true,
+    };
+  }
   if (!result.found) {
     return { output: `skill_load: no skill found for '${result.name}'.`, isError: true };
   }
@@ -1377,7 +1385,21 @@ const FLOW_STATUS_OUTPUT_SCHEMA: Record<string, unknown> = {
 const SKILLS_CATALOG_OUTPUT_SCHEMA: Record<string, unknown> = {
   type: "object",
   properties: {
-    skills: { type: "array" },
+    skills: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          path: { type: "string" },
+          category: { type: "string" },
+          description: { type: "string" },
+          source: { type: "string", enum: ["bundled", "project"] },
+          triggers: { type: "array", items: { type: "string" } },
+        },
+        required: ["name", "path", "category", "description", "source"],
+      },
+    },
     generatedAt: { type: "string" },
   },
   required: ["skills", "generatedAt"],
@@ -1391,6 +1413,7 @@ const SKILL_LOAD_OUTPUT_SCHEMA: Record<string, unknown> = {
     path: { type: "string" },
     content: { type: "string" },
     found: { type: "boolean" },
+    ambiguousPaths: { type: "array", items: { type: "string" } },
   },
   required: ["name", "path", "content", "found"],
 };
@@ -1927,9 +1950,10 @@ export const METAPROJECT_OPERATIONS: MetaprojectOperation[] = [
     risk: "read",
     module: "gdskills",
     description:
-      "List every skill discovered under .metaproject/skills/gdskills/ — name, category, description, and " +
-      "triggers for each. Use this instead of reading .metaproject/index.md or catalog.md to find which skill " +
-      "applies to a task. No input.",
+      "List every skill discovered under .metaproject/skills/gdskills/ (bundled) and " +
+      ".metaproject/project-skills/ (the project's own, marked `project`, with the module as category) — name, " +
+      "category, description, triggers and path for each. Use this instead of reading .metaproject/index.md or " +
+      "catalog.md to find which skill applies to a task. No input.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -1949,7 +1973,9 @@ export const METAPROJECT_OPERATIONS: MetaprojectOperation[] = [
     module: "gdskills",
     description:
       "Load one skill's full SKILL.md content by name (e.g. \"flow-orchestrator\") or exact project-relative " +
-      "path, as returned by `skills_catalog`. Input: { name: string }.",
+      "path, as returned by `skills_catalog`. A name that is both a bundled and a project skill loads the " +
+      "bundled one; load the project one by its path. A name shared by several project skills and no bundled " +
+      "one is refused as ambiguous, with the paths to load by. Input: { name: string }.",
     inputSchema: {
       type: "object",
       properties: { name: { type: "string" } },

@@ -503,8 +503,8 @@ test("skills_catalog formats the structured port result when the method is prese
     ...recordingPort().port,
     skillsCatalog: async () => ({
       skills: [
-        { name: "flow-orchestrator", path: ".metaproject/skills/gdskills/orchestration/flow-orchestrator/SKILL.md", category: "orchestration", description: "Task Manager orchestrator.", triggers: ["создай фло"] },
-        { name: "gdgraph-router", path: ".metaproject/skills/gdskills/core/gdgraph-router/SKILL.md", category: "core", description: "" },
+        { name: "flow-orchestrator", path: ".metaproject/skills/gdskills/orchestration/flow-orchestrator/SKILL.md", category: "orchestration", description: "Task Manager orchestrator.", triggers: ["создай фло"], source: "bundled" },
+        { name: "gdgraph-router", path: ".metaproject/skills/gdskills/core/gdgraph-router/SKILL.md", category: "core", description: "", source: "bundled" },
       ],
       generatedAt: "2026-08-20T00:00:00.000Z",
     }),
@@ -524,7 +524,7 @@ test("skills_catalog reports an empty catalog distinctly from 'not available'", 
   };
   const result = await op("skills_catalog").invoke(port, {});
   expect(result.isError).toBe(false);
-  expect(result.output).toContain("No skills found under .metaproject/skills/gdskills/");
+  expect(result.output).toContain("No skills found under .metaproject/skills/gdskills/ or .metaproject/project-skills/.");
 });
 
 test("skills_catalog reports 'not available' when the port omits the method (never throws)", async () => {
@@ -627,7 +627,7 @@ test("a skills_catalog result validates against skills-catalog-result.schema.jso
   ) as Record<string, unknown>;
   const result = {
     skills: [
-      { name: "flow-orchestrator", path: ".metaproject/skills/gdskills/orchestration/flow-orchestrator/SKILL.md", category: "orchestration", description: "Task Manager orchestrator." },
+      { name: "flow-orchestrator", path: ".metaproject/skills/gdskills/orchestration/flow-orchestrator/SKILL.md", category: "orchestration", description: "Task Manager orchestrator.", source: "bundled" },
     ],
     generatedAt: "2026-08-20T00:00:00.000Z",
   };
@@ -904,4 +904,48 @@ test("formatTestRelated renders normally (no INCOMPLETE banner) for a complete c
   });
   expect(result.output).not.toContain("INCOMPLETE");
   expect(result.output).toContain("src/a.test.ts");
+});
+
+test("skills_catalog marks a project skill in the listed text and leaves a bundled one unmarked", async () => {
+  const port: MetaprojectPort = {
+    ...recordingPort().port,
+    skillsCatalog: async () => ({
+      skills: [
+        { name: "gdgraph-router", path: ".metaproject/skills/gdskills/core/gdgraph-router/SKILL.md", category: "core", description: "", source: "bundled" },
+        { name: "house-style", path: ".metaproject/project-skills/acme/house-style/SKILL.md", category: "acme", description: "House style.", source: "project" },
+      ],
+      generatedAt: "2026-08-20T00:00:00.000Z",
+    }),
+  };
+  const result = await op("skills_catalog").invoke(port, {});
+  expect(result.output).toContain("gdgraph-router (core) — ");
+  expect(result.output).toContain("house-style (acme, project) — House style.");
+});
+
+test("skills_catalog and skill_load describe project skills", () => {
+  expect(METAPROJECT_OPERATIONS.find((o) => o.name === "skills_catalog")?.description).toContain(".metaproject/project-skills/");
+  expect(METAPROJECT_OPERATIONS.find((o) => o.name === "skill_load")?.description).toContain("bundled");
+});
+
+test("skill_load says an ambiguous name is ambiguous and gives the paths, and the result validates", async () => {
+  const paths = [
+    ".metaproject/project-skills/acme/house-style/SKILL.md",
+    ".metaproject/project-skills/house/house-style/SKILL.md",
+  ];
+  const loaded = { name: "house-style", path: "", content: "", found: false, ambiguousPaths: paths };
+  const port: MetaprojectPort = { ...recordingPort().port, loadSkill: async () => loaded };
+  const result = await op("skill_load").invoke(port, { name: "house-style" });
+  expect(result.isError).toBe(true);
+  expect(result.output).toContain("'house-style' is ambiguous");
+  expect(result.output).not.toContain("no skill found");
+  for (const skillPath of paths) expect(result.output).toContain(skillPath);
+
+  const schema = JSON.parse(
+    readFileSync(
+      path.join(import.meta.dir, "../../../docs/requirements/keryx-skills-runtime-tools/schemas/skill-load-result.schema.json"),
+      "utf8",
+    ),
+  ) as Record<string, unknown>;
+  expect(validateAgainstSchemaObject(schema, loaded).errors).toEqual([]);
+  expect(METAPROJECT_OPERATIONS.find((o) => o.name === "skill_load")?.description).toContain("ambiguous");
 });

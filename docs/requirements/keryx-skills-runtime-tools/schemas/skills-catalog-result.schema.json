@@ -20,7 +20,7 @@
   "definitions": {
     "SkillsCatalogEntry": {
       "type": "object",
-      "required": ["name", "path", "category", "description"],
+      "required": ["name", "path", "category", "description", "source"],
       "additionalProperties": false,
       "properties": {
         "name": {
@@ -29,15 +29,20 @@
         },
         "path": {
           "type": "string",
-          "description": "Project-relative path to the skill's SKILL.md, e.g. \".metaproject/skills/gdskills/orchestration/flow-orchestrator/SKILL.md\"."
+          "description": "Project-relative path to the skill's SKILL.md, e.g. \".metaproject/skills/gdskills/orchestration/flow-orchestrator/SKILL.md\" or \".metaproject/project-skills/<module>/<name>/SKILL.md\"."
         },
         "category": {
           "type": "string",
-          "description": "Derived from the containing directory; mirrors BundledSkill.category in src/gdskills/catalog.ts (core, orchestration, review, quality, planning, platform)."
+          "description": "Derived from the containing directory: for a bundled skill, BundledSkill.category in src/gdskills/catalog.ts (core, orchestration, review, quality, planning, platform); for a project skill, its module."
         },
         "description": {
           "type": "string",
-          "description": "From SKILL.md frontmatter `description`, falling back to catalog.md's one-line summary."
+          "description": "From SKILL.md frontmatter `description`; a bundled skill without one falls back to catalog.md's one-line summary."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["bundled", "project"],
+          "description": "bundled: under .metaproject/skills/gdskills/. project: under .metaproject/project-skills/."
         },
         "triggers": {
           "type": "array",
