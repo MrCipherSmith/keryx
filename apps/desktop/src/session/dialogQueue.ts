@@ -66,6 +66,11 @@ export class DialogQueue {
     return ids;
   }
 
+  /** Whether the keryx request `requestId` has an open dialog already. */
+  holds(requestId: string | number): boolean {
+    return this.entries.some((e) => e.requestId !== undefined && String(e.requestId) === String(requestId));
+  }
+
   /** Sessions with at least one dialog waiting for the user. */
   waiting(): Map<string, WaitingFor> {
     const reasons = new Map<string, WaitingFor>();

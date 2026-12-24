@@ -38,6 +38,7 @@ async function chat(rounds: readonly Round[], options: { service?: boolean; inbo
   const alpha = path.join(base, "alpha");
   for (const made of [configDir, dir, path.join(alpha, ".metaproject")]) mkdirSync(made, { recursive: true });
   expect(registerProject(alpha, { dir: configDir, displayName: "alpha" }).ok).toBe(true);
+  const model = recordingProvider(rounds);
   const h = shellHarness({
     storedMode: "trust",
     clientCapabilities: { _meta: { keryx: {
@@ -49,7 +50,7 @@ async function chat(rounds: readonly Round[], options: { service?: boolean; inbo
       // A provider keryx routes subagents to, named only: no call leaves the process.
       providerId: "ollama",
       modelId: "fixture",
-      provider: recordingProvider(rounds).provider,
+      provider: model.provider,
       assistantWorkspace: path.join(base, "workspace"),
       shellConfigDir: configDir,
       assistantSessionFeed: { remote: () => [], leases: () => [], presence: () => [] },
@@ -74,7 +75,7 @@ async function chat(rounds: readonly Round[], options: { service?: boolean; inbo
   };
   let turns = 0;
   return {
-    h, base, dir, sessionId,
+    h, base, dir, sessionId, requests: model.requests,
     prompt: async (text: string, keryx?: Record<string, unknown>): Promise<void> => {
       const id = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text }], ...(keryx === undefined ? {} : { _meta: { keryx } }) });
       await until((f) => f.id === id && f.method === undefined);
@@ -130,6 +131,20 @@ test("the background chat keeps the mode its owner chose over a restart, and Tel
   const own = await chat([send("a", "one"), textRound("ok")], { base: first.base });
   await own.prompt("typed");
   expect(modes(own.h.frames)).toEqual(["trust"]);
+}, T);
+
+test("the model is told the mode each turn runs in: the chat's own, Trust at most for a Telegram message, Ask for a forwarded one", async () => {
+  const c = await chat(Array.from({ length: 4 }, () => textRound("ok")));
+  await c.prompt("typed in Trust");
+  const set = c.h.request("session/set_mode", { sessionId: c.sessionId, modeId: "auto" });
+  await c.h.waitFor((f) => f.id === set);
+  await c.prompt("typed in Auto");
+  await c.prompt("from the topic", { incomingId: "in-1" });
+  await c.prompt(`look at this\n${FORWARDED_TAG}\nforwarded words`, { incomingId: "in-2" });
+  const told = c.requests.map((request) => /This turn runs in (\w+) mode\./.exec(request.systemInstruction)?.[1]);
+  expect(told).toEqual(["Trust", "Auto", "Trust", "Ask"]);
+  // Only a turn held below the chat's mode says that switching would not help.
+  expect(c.requests.map((request) => request.systemInstruction.includes("The chat itself is in Auto mode"))).toEqual([false, false, true, true]);
 }, T);
 
 test("a message typed in the app keeps today's word, and so does what follows it", async () => {

@@ -410,6 +410,9 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
         if (seenRequests.has(key)) return Promise.resolve(NO_REPLY);
         seenRequests.add(key);
       }
+      // The assistant service sends its open cards again after every load, also past the snapshot's replay: a card that
+      // is on screen already is not raised a second time.
+      if (dialogs.holds(id)) return Promise.resolve(NO_REPLY);
       if (method === INCOMING_METHOD) {
         const { text, at, id: incomingId } = (params ?? {}) as { text?: unknown; at?: unknown; id?: unknown };
         if (typeof text !== "string" || typeof at !== "string" || Date.now() - Date.parse(at) > INCOMING_MAX_AGE_MS) {

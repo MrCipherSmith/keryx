@@ -55,6 +55,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- **Assistant chat: three remarks from the live check.** The assistant is told the permission mode of each turn, so it no longer asks you to switch to a mode the chat is in already; a Telegram message shows in an open Keryx Desktop chat as a message of its own, and the reply no longer runs on from the previous one; and the open cards, such as "Continue this session?", are no longer raised twice when the chat is opened again. The background service and Desktop have to be updated together.
 - Reviews: the previous round of a pull request on a host other than github.com is found however its address was written, and the review gate finds that pull request's comment record.
 - A dispatching `flow-next` trigger takes a task only if it is still free when the run starts. If, while the run was being prepared, someone opened an attempt, used up the attempts, recorded a lane, closed the task or blocked the flow, the run is refused before the model is called and the branch it created is removed.
 - **A model call that is retried inside a turn no longer leaves its cut-off text in what Telegram and the assistant are told.** The reply in a Telegram topic, and a project session's reply to the assistant chat, held the discarded half before the full answer. A spend limit reached while Keryx waits to retry stops the turn before the next call.
