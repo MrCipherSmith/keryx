@@ -497,6 +497,8 @@ function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, r
   const stick = useRef(true);
   /** The user just opened or closed something: the growth that follows is theirs, not the stream's. */
   const userGrew = useRef(false);
+  /** The scroll box's height the last pin was made for; null until a ResizeObserver reports it. */
+  const boxHeight = useRef<number | null>(null);
   const blocks = useMemo(() => toBlocks(items), [items]);
   const ends = useMemo(() => (renderTurnEnd && !replaying ? turnEnds(blocks, busy) : null), [blocks, busy, replaying, !renderTurnEnd]);
   const unanswered = useMemo(() => unansweredIds(items, busy || replaying), [items, busy, replaying]);
@@ -520,6 +522,9 @@ function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, r
     const el = ref.current;
     if (!el) return;
     const onScroll = () => {
+      // The box was resized (a card came up under it) and is about to be pinned again: this is the scroll event of an
+      // earlier pin, not the user leaving the bottom.
+      if (stick.current && boxHeight.current !== null && el.clientHeight !== boxHeight.current) return;
       const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       stick.current = atBottom;
       setStuck(atBottom);
@@ -534,19 +539,23 @@ function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, r
   }, [items, busy]);
 
   // A message also grows outside React's renders (streamed Markdown, the settle pass, a code block's
-  // chrome): while stuck to the bottom, follow every change of the content's size.
+  // chrome), and the box itself shrinks when a card or a longer draft comes up under it: while stuck to
+  // the bottom, follow every change of either size.
   useEffect(() => {
     const el = ref.current;
     const inner = innerRef.current;
     if (!el || !inner || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      if (userGrew.current) {
+      const boxResized = el.clientHeight !== boxHeight.current;
+      boxHeight.current = el.clientHeight;
+      if (userGrew.current && !boxResized) {
         userGrew.current = false;
         return;
       }
       if (stick.current) el.scrollTop = el.scrollHeight;
     });
     ro.observe(inner);
+    ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
