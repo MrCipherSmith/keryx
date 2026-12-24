@@ -18,7 +18,9 @@
 // before this file loaded.
 
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import {
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { operatorDenied, recordOperatorDenial, reviewAutoMayAnswer } from "../review/review-system";
@@ -101,6 +103,105 @@ describe("the test preload isolates the user-global config directory", () => {
     // the real directory while every assertion above still passed on Linux.
     expect(process.env.XDG_DATA_HOME).toBe(TEST_CONFIG_ROOT);
     expect(process.env.APPDATA).toBe(TEST_CONFIG_ROOT);
+  });
+});
+
+describe("a test run keeps its temp files in one directory and removes it", () => {
+  const RUN_ROOT = process.env.KERYX_TEST_TMP_ROOT ?? "";
+  const PRELOADS = ["test-preload.ts", "test-preload-hooks.ts"].map((name) => path.join(import.meta.dir, name));
+
+  /** Run a real `bun test` of one fixture file, with `base` as the temp directory it starts from. */
+  function runFixture(base: string, body: string, extraEnv: Record<string, string> = {}) {
+    const project = mkdtempSync(path.join(tmpdir(), "keryx-preload-project-"));
+    writeFileSync(
+      path.join(project, "fixture.test.ts"),
+      `import { expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+test("leaves a directory behind", () => {
+  console.log("made=" + mkdtempSync(path.join(tmpdir(), "keryx-leak-")));
+  ${body}
+});
+`,
+    );
+    const env: Record<string, string | undefined> = { ...process.env, TMPDIR: base, TEMP: base, TMP: base };
+    delete env.KERYX_TEST_TMP_ROOT;
+    delete env.KERYX_TEST_TMP_OWNER;
+    delete env.KERYX_TEST_KEEP_TMP;
+    const proc = Bun.spawnSync(
+      [process.execPath, "test", ...PRELOADS.flatMap((file) => ["--preload", file]), "./fixture.test.ts"],
+      { cwd: project, env: { ...env, ...extraEnv }, stdout: "pipe", stderr: "pipe" },
+    );
+    const output = proc.stdout.toString() + proc.stderr.toString();
+    return { exitCode: proc.exitCode, made: /made=(.*)/.exec(output)?.[1]?.trim() ?? "", output };
+  }
+
+  function withBase(check: (base: string) => void): void {
+    const base = realpathSync(mkdtempSync(path.join(tmpdir(), "kb-")));
+    try {
+      check(base);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  }
+
+  test("this run's temp directory is its own", () => {
+    expect(RUN_ROOT).not.toBe("");
+    expect(tmpdir()).toBe(RUN_ROOT);
+    expect(TEST_CONFIG_ROOT.startsWith(RUN_ROOT + path.sep)).toBe(true);
+  });
+
+  test("a directory a test never removes is gone after the run, whether the test passed or failed", () => {
+    withBase((base) => {
+      const passed = runFixture(base, "expect(1).toBe(1);");
+      expect(passed.exitCode).toBe(0);
+      expect(passed.made.startsWith(base + path.sep)).toBe(true);
+      expect(readdirSync(base)).toEqual([]);
+
+      const failed = runFixture(base, "expect(1).toBe(2);");
+      expect(failed.exitCode).toBe(1);
+      expect(failed.made.startsWith(base + path.sep)).toBe(true);
+      expect(readdirSync(base)).toEqual([]);
+    });
+  });
+
+  test("KERYX_TEST_KEEP_TMP=1 keeps the directory and names it", () => {
+    withBase((base) => {
+      const kept = runFixture(base, "expect(1).toBe(1);", { KERYX_TEST_KEEP_TMP: "1" });
+      expect(existsSync(kept.made)).toBe(true);
+      expect(kept.output).toContain(`test temp directory kept: ${path.dirname(kept.made)}`);
+    });
+  });
+
+  test("a run started by a test shares the directory and does not remove it", () => {
+    const nested = runFixture(tmpdir(), "expect(1).toBe(1);", {
+      KERYX_TEST_TMP_ROOT: RUN_ROOT,
+      KERYX_TEST_TMP_OWNER: String(process.pid),
+    });
+    expect(nested.exitCode).toBe(0);
+    expect(path.dirname(nested.made)).toBe(RUN_ROOT);
+    expect(existsSync(nested.made)).toBe(true);
+  });
+
+  test("a later run removes only an old directory whose run is gone", () => {
+    withBase((base) => {
+      const exited = Bun.spawnSync([process.execPath, "-e", ""]).pid;
+      const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1_000);
+      const runDirectory = (name: string, owner: number | undefined, old: boolean): void => {
+        const dir = path.join(base, name);
+        mkdirSync(dir);
+        if (owner !== undefined) writeFileSync(path.join(dir, ".keryx-test-owner"), String(owner));
+        if (old) utimesSync(dir, twoHoursAgo, twoHoursAgo);
+      };
+      runDirectory("kt-dead-old", exited, true);
+      runDirectory("kt-dead-new", exited, false);
+      runDirectory("kt-live-old", process.pid, true);
+      runDirectory("kt-not-ours", undefined, true);
+
+      expect(runFixture(base, "expect(1).toBe(1);").exitCode).toBe(0);
+      expect(readdirSync(base).sort()).toEqual(["kt-dead-new", "kt-live-old", "kt-not-ours"]);
+    });
   });
 });
 

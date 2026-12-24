@@ -2,10 +2,12 @@
 #
 # Two test preloads. ./src/lib/test-preload.ts redirects the user-global keryx config
 # directory into a per-run temp directory; without it a `bun test` run writes into the
-# developer's real `~/.local/share/keryx` (see that file for the measurement).
+# developer's real `~/.local/share/keryx` (see that file for the measurement). It also
+# gives the run a temp directory of its own, so fixtures no test removed do not pile up.
 # ./src/lib/test-preload-hooks.ts is the runner-only half: a global `beforeEach` that
 # clears the process-wide operator-refusal memory, which production clears on /clear, /new
-# and a mode change. src/lib/test-preload.test.ts pins both entries.
+# and a mode change, and a global `afterAll` that removes the run's temp directory.
+# src/lib/test-preload.test.ts pins both entries.
 
 #
 # apps/desktop is its own package (React, happy-dom, dompurify live in its node_modules,
