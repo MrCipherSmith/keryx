@@ -111,18 +111,18 @@ describe("a test run keeps its temp files in one directory and removes it", () =
   const PRELOADS = ["test-preload.ts", "test-preload-hooks.ts"].map((name) => path.join(import.meta.dir, name));
 
   /** Run a real `bun test` of one fixture file, with `base` as the temp directory it starts from. */
-  function runFixture(base: string, body: string, extraEnv: Record<string, string> = {}) {
+  function runFixture(base: string, body: string, extraEnv: Record<string, string> = {}, args: string[] = []) {
     const project = mkdtempSync(path.join(tmpdir(), "keryx-preload-project-"));
     writeFileSync(
       path.join(project, "fixture.test.ts"),
       `import { expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 test("leaves a directory behind", () => {
   console.log("made=" + mkdtempSync(path.join(tmpdir(), "keryx-leak-")));
   ${body}
-});
+}, 30_000);
 `,
     );
     const env: Record<string, string | undefined> = { ...process.env, TMPDIR: base, TEMP: base, TMP: base };
@@ -130,7 +130,7 @@ test("leaves a directory behind", () => {
     delete env.KERYX_TEST_TMP_OWNER;
     delete env.KERYX_TEST_KEEP_TMP;
     const proc = Bun.spawnSync(
-      [process.execPath, "test", ...PRELOADS.flatMap((file) => ["--preload", file]), "./fixture.test.ts"],
+      [process.execPath, "test", ...PRELOADS.flatMap((file) => ["--preload", file]), ...args, "./fixture.test.ts"],
       { cwd: project, env: { ...env, ...extraEnv }, stdout: "pipe", stderr: "pipe" },
     );
     const output = proc.stdout.toString() + proc.stderr.toString();
@@ -162,6 +162,17 @@ test("leaves a directory behind", () => {
       const failed = runFixture(base, "expect(1).toBe(2);");
       expect(failed.exitCode).toBe(1);
       expect(failed.made.startsWith(base + path.sep)).toBe(true);
+      expect(readdirSync(base)).toEqual([]);
+    });
+  });
+
+  test("a removal that outlasts the default hook timeout does not fail the run", () => {
+    // `--timeout` is the default for hooks too, so 1 ms stands in for the ten seconds a full run's tree takes.
+    withBase((base) => {
+      const many = "for (let i = 0; i < 500; i += 1) mkdirSync(path.join(tmpdir(), `d${i}`));";
+      const slow = runFixture(base, many, {}, ["--timeout", "1"]);
+      expect(slow.output).not.toContain("timed out");
+      expect(slow.exitCode).toBe(0);
       expect(readdirSync(base)).toEqual([]);
     });
   });
