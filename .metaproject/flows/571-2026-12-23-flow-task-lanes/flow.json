@@ -9,17 +9,66 @@
   "id": "571",
   "slug": "flow-task-lanes",
   "title": "Flow task lanes: parallel tasks, a pull request per task into the flow branch, a model per task",
-  "status": "in-progress",
+  "status": "done",
   "createdAt": "2026-12-23T08:01:55.509Z",
-  "updatedAt": "2026-12-23T18:24:01.151Z",
+  "updatedAt": "2026-12-24T09:59:53.415Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:5d63f6f658342845e8051e754b0e75d3f53777493e5e319d4c0ac8a138fdaf52",
-  "acConfirmed": {},
+  "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-24T07:17:00.462Z",
+      "note": "CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests); src/flow/delivery.test.ts. Changes that reach single-pr flows are in the changelog"
+    },
+    "AC2": {
+      "at": "2026-12-24T07:17:01.191Z",
+      "note": "CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests); src/flow/task-plan.test.ts"
+    },
+    "AC3": {
+      "at": "2026-12-24T07:17:01.930Z",
+      "note": "CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests), all 94 test files of src/gdskills passed; src/commands/subagent-routing.test.ts compares the recorded model with the one a dispatched worker gets. Not tried in a live keryx shell"
+    },
+    "AC4": {
+      "at": "2026-12-24T07:17:02.680Z",
+      "note": "CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests), all 94 test files of src/gdskills passed; an unread catalogue keeps the session's model. A refusal by the shell's own routing settings is recorded as a refusal and is not this case"
+    },
+    "AC5": {
+      "at": "2026-12-24T07:17:03.338Z",
+      "note": "CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests); src/flow/ready.test.ts"
+    },
+    "AC6": {
+      "at": "2026-12-24T07:17:04.056Z",
+      "note": "CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests); src/flow/lane.test.ts"
+    },
+    "AC7": {
+      "at": "2026-12-24T07:17:04.704Z",
+      "note": "CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests); src/flow/lane.test.ts. Mutation run on 3dbdff86e: 8 of 8 mutants of src/flow/lane.ts killed"
+    },
+    "AC8": {
+      "at": "2026-12-24T07:17:05.417Z",
+      "note": "CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 94 test files of src/gdskills passed; SKILL.md went from 393 to 392 lines (its bytes grew by about 600), copies identical"
+    },
+    "AC9": {
+      "at": "2026-12-24T07:17:06.140Z",
+      "note": "CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 94 test files of src/gdskills passed; src/gdskills/flow-orchestrator-task-lanes.test.ts"
+    },
+    "AC10": {
+      "at": "2026-12-24T07:17:06.910Z",
+      "note": "CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests); src/flow/task-plan.test.ts, src/flow/lane.test.ts, task-lanes.md"
+    },
+    "AC11": {
+      "at": "2026-12-24T07:17:08.018Z",
+      "note": "Trial flow 574: seven lanes (pull requests 1785-1790, 1792), all merged into its flow branch; T5, T6, T8, T9 ran together; T8 merged with one major the owner deferred; report figures are in the journal of flow 571"
+    },
+    "AC12": {
+      "at": "2026-12-24T07:17:09.277Z",
+      "note": "CHANGELOG.md, docs/docs/cli-reference.md, docs/docs/guides/flow-task-lanes.md; CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: 18 checks passed, 5 skipped, none failed"
+    }
+  },
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1796"
   },
   "baseBranch": "main",
   "origin": {
@@ -481,6 +530,119 @@
       "at": "2026-12-23T18:24:01.151Z",
       "event": "task-done",
       "detail": "T12: One real flow run in task-prs mode, measured (AC11)"
+    },
+    {
+      "at": "2026-12-24T07:15:38.457Z",
+      "event": "ac-updated",
+      "detail": "AC1: \"A flow records its delivery mode (`single-pr` or `task-prs`) and, in `task-prs` mode, its own branch; `keryx flow status` and its JSON show both. A package without the fields loads as `single-pr` and behaves exactly as before. The mode cannot change once a task has an attempt, and the flow branch cannot be the base branch. [verify: exec `bun test src/flow`]\" -> \"A flow records its delivery mode (`single-pr` or `task-prs`) and, in `task-prs` mode, its own branch; `keryx flow status` and its JSON show both. A package without the fields loads as `single-pr`, lands its code as before and gains no field; changes that also reach such a flow are listed in the changelog. The mode cannot change once a task has an attempt, and the flow branch cannot be the base branch. [verify: exec `bun test src/flow`]\" (Owner, 2026-12-24: «Уточнить (Recommended)». \"Behaves exactly as before\" was untrue: attempts, for one, are counted as tries in every flow now)"
+    },
+    {
+      "at": "2026-12-24T07:15:39.489Z",
+      "event": "ac-updated",
+      "detail": "AC3: \"A task's tier resolves to a model of the session's provider through the existing tier code: the newest generation of the class the tier names. In a Claude Code session it resolves to the host's alias for that class. The record names the provider, the model and how it was resolved. [verify: exec `bun test src/gdskills src/flow`]\" -> \"A task's tier resolves to a model of the session's provider through the existing tier code: the newest generation of the class the tier names. In a Claude Code session it resolves to the host's alias for that class. In a keryx shell the record names the model the shell's `subagents` routing will run the worker on: by default the session's model, with the tier's own model named beside it. The record names the provider, the model and how it was resolved. [verify: exec `bun test src/gdskills src/flow`]\" (Owner, 2026-12-24: «Уточнить (Recommended)». The text did not say that a keryx shell keeps the session model by default)"
+    },
+    {
+      "at": "2026-12-24T07:15:40.672Z",
+      "event": "ac-updated",
+      "detail": "AC11: \"One real flow with at least three code tasks, two of them run at the same time, is run in this mode. Every task's pull request was merged into the flow branch after a round with no finding of `minor` or above, on the model its tier gave. The report gives wall time, spend per task and what went wrong, and says so plainly if the mode cost more than it saved. [verify: judged]\" -> \"One real flow with at least three code tasks, two of them run at the same time, is run in this mode. Every task's pull request was merged into the flow branch after a round with no finding of `minor` or above, except findings the owner explicitly deferred, which the report names, on the model its tier gave. The report gives wall time, spend per task and what went wrong, and says so plainly if the mode cost more than it saved. [verify: judged]\" (Owner, 2026-12-24: «Вписать исключение (Recommended)». T8 of flow 574 (pull request 1787) was merged with one major deferred by the owner)"
+    },
+    {
+      "at": "2026-12-24T07:15:41.579Z",
+      "event": "owner-set",
+      "detail": "not set -> MrCipherSmith (The owner who asked for the flow and decided every open question in it)"
+    },
+    {
+      "at": "2026-12-24T07:15:45.625Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1796 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-24T07:17:00.462Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests); src/flow/delivery.test.ts. Changes that reach single-pr flows are in the changelog (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T07:17:01.191Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests); src/flow/task-plan.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T07:17:01.930Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests), all 94 test files of src/gdskills passed; src/commands/subagent-routing.test.ts compares the recorded model with the one a dispatched worker gets. Not tried in a live keryx shell (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T07:17:02.681Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests), all 94 test files of src/gdskills passed; an unread catalogue keeps the session's model. A refusal by the shell's own routing settings is recorded as a refusal and is not this case (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T07:17:03.338Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests); src/flow/ready.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T07:17:04.056Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests); src/flow/lane.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T07:17:04.704Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests); src/flow/lane.test.ts. Mutation run on 3dbdff86e: 8 of 8 mutants of src/flow/lane.ts killed (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T07:17:05.417Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 94 test files of src/gdskills passed; SKILL.md went from 393 to 392 lines (its bytes grew by about 600), copies identical (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T07:17:06.140Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 94 test files of src/gdskills passed; src/gdskills/flow-orchestrator-task-lanes.test.ts (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T07:17:06.910Z",
+      "event": "ac-confirmed",
+      "detail": "AC10: CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: all 77 test files of src/flow passed (1022 tests); src/flow/task-plan.test.ts, src/flow/lane.test.ts, task-lanes.md (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T07:17:08.018Z",
+      "event": "ac-confirmed",
+      "detail": "AC11: Trial flow 574: seven lanes (pull requests 1785-1790, 1792), all merged into its flow branch; T5, T6, T8, T9 ran together; T8 merged with one major the owner deferred; report figures are in the journal of flow 571 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T07:17:09.277Z",
+      "event": "ac-confirmed",
+      "detail": "AC12: CHANGELOG.md, docs/docs/cli-reference.md, docs/docs/guides/flow-task-lanes.md; CI run 51477397908 on fca1089a9, same tree as main 3dbdff86e: 18 checks passed, 5 skipped, none failed (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-24T08:31:34.372Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-24T09:59:25.794Z",
+      "event": "completion-recovered",
+      "detail": "The owner's terminal command was stopped at its question, by the owner's choice, to confirm from the session instead (last event before the interruption: completing at 2026-12-24T08:31:34.372Z; acceptance criteria: intact)"
+    },
+    {
+      "at": "2026-12-24T09:59:33.865Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1796 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-24T09:59:35.677Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-24T09:59:53.413Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 1: passed"
+    },
+    {
+      "at": "2026-12-24T09:59:53.415Z",
+      "event": "done",
+      "detail": "completed with exceptions: review:ingested-round: no managed review package exists under `.metaproject/flows/571-2026-12-23-flow-task-lanes/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner; operator: да | review:terminal-dispositions: no ingested round to read findings from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner; operator: да | review:head-commit: no ingested round to compare against the PR head; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner; operator: да | review:verifier-stats: no ingested round to read verification stats from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner; operator: да"
     }
   ],
   "acKinds": {
@@ -530,5 +692,375 @@
     "AC12": {
       "kind": "judged"
     }
-  }
+  },
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow owner set`"
+  },
+  "signatures": [
+    {
+      "at": "2026-12-24T07:17:00.462Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43"
+    },
+    {
+      "at": "2026-12-24T07:17:01.191Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43"
+    },
+    {
+      "at": "2026-12-24T07:17:01.930Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43"
+    },
+    {
+      "at": "2026-12-24T07:17:02.680Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43"
+    },
+    {
+      "at": "2026-12-24T07:17:03.338Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43"
+    },
+    {
+      "at": "2026-12-24T07:17:04.056Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43"
+    },
+    {
+      "at": "2026-12-24T07:17:04.704Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43"
+    },
+    {
+      "at": "2026-12-24T07:17:05.417Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43"
+    },
+    {
+      "at": "2026-12-24T07:17:06.140Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43"
+    },
+    {
+      "at": "2026-12-24T07:17:06.910Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC10",
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43"
+    },
+    {
+      "at": "2026-12-24T07:17:08.018Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC11",
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43"
+    },
+    {
+      "at": "2026-12-24T07:17:09.277Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC12",
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43"
+    },
+    {
+      "at": "2026-12-24T09:59:53.415Z",
+      "kind": "complete",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/571-2026-12-23-flow-task-lanes/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01GUjnx6VAV3427fFFRCVuVT",
+            "questionText": "Complete flow 571 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/571-2026-12-23-flow-task-lanes/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner Context: {\"head\":\"fca1089a986428de64184f2926ca70cdb83e1442\",\"acChecksum\":\"sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1796\",\"baseBranch\":\"main\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T09:59:45.062Z"
+          },
+          "at": "2026-12-24T09:59:53.413Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01GUjnx6VAV3427fFFRCVuVT",
+            "questionText": "Complete flow 571 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/571-2026-12-23-flow-task-lanes/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner Context: {\"head\":\"fca1089a986428de64184f2926ca70cdb83e1442\",\"acChecksum\":\"sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1796\",\"baseBranch\":\"main\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T09:59:45.062Z"
+          },
+          "at": "2026-12-24T09:59:53.413Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01GUjnx6VAV3427fFFRCVuVT",
+            "questionText": "Complete flow 571 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/571-2026-12-23-flow-task-lanes/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner Context: {\"head\":\"fca1089a986428de64184f2926ca70cdb83e1442\",\"acChecksum\":\"sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1796\",\"baseBranch\":\"main\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T09:59:45.062Z"
+          },
+          "at": "2026-12-24T09:59:53.413Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01GUjnx6VAV3427fFFRCVuVT",
+            "questionText": "Complete flow 571 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/571-2026-12-23-flow-task-lanes/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner Context: {\"head\":\"fca1089a986428de64184f2926ca70cdb83e1442\",\"acChecksum\":\"sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1796\",\"baseBranch\":\"main\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T09:59:45.062Z"
+          },
+          "at": "2026-12-24T09:59:53.413Z"
+        }
+      ],
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43",
+      "headCommit": "fca1089a986428de64184f2926ca70cdb83e1442"
+    }
+  ],
+  "completionAttempts": [
+    {
+      "at": "2026-12-24T09:59:53.413Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "12 confirmed"
+        },
+        {
+          "name": "pull-request",
+          "status": "pass",
+          "detail": "PR exists, checks green"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "the pull request targets main, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "13 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "571-2026-12-23-flow-task-lanes is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/571-2026-12-23-flow-task-lanes/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "no managed review package exists under `.metaproject/flows/571-2026-12-23-flow-task-lanes/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "MrCipherSmith/keryx#1796: 0 comment(s) collected over 2 round(s) up to the PR head fca1089a986428de64184f2926ca70cdb83e1442 (round 1), 0 answered, 0 outstanding"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        }
+      ],
+      "passed": true,
+      "acChecksum": "sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/571-2026-12-23-flow-task-lanes/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01GUjnx6VAV3427fFFRCVuVT",
+            "questionText": "Complete flow 571 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/571-2026-12-23-flow-task-lanes/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner Context: {\"head\":\"fca1089a986428de64184f2926ca70cdb83e1442\",\"acChecksum\":\"sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1796\",\"baseBranch\":\"main\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T09:59:45.062Z"
+          },
+          "at": "2026-12-24T09:59:53.413Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01GUjnx6VAV3427fFFRCVuVT",
+            "questionText": "Complete flow 571 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/571-2026-12-23-flow-task-lanes/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner Context: {\"head\":\"fca1089a986428de64184f2926ca70cdb83e1442\",\"acChecksum\":\"sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1796\",\"baseBranch\":\"main\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T09:59:45.062Z"
+          },
+          "at": "2026-12-24T09:59:53.413Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01GUjnx6VAV3427fFFRCVuVT",
+            "questionText": "Complete flow 571 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/571-2026-12-23-flow-task-lanes/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner Context: {\"head\":\"fca1089a986428de64184f2926ca70cdb83e1442\",\"acChecksum\":\"sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1796\",\"baseBranch\":\"main\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T09:59:45.062Z"
+          },
+          "at": "2026-12-24T09:59:53.413Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner",
+          "operatorWords": "да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "toolu_01GUjnx6VAV3427fFFRCVuVT",
+            "questionText": "Complete flow 571 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/571-2026-12-23-flow-task-lanes/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:terminal-dispositions: no ingested round to read findings from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:head-commit: no ingested round to compare against the PR head; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner review:verifier-stats: no ingested round to read verification stats from; reason: Two review rounds ran on PR 1796 outside the flow package; the fixes after round 2 were checked by CI only; accepted by the owner Context: {\"head\":\"fca1089a986428de64184f2926ca70cdb83e1442\",\"acChecksum\":\"sha256:37767ba0133d48984c66322fd11053160c154cbc4b05c917e55aca36198f3d43\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1796\",\"baseBranch\":\"main\",\"mergedCommit\":null}",
+            "answerText": "да",
+            "time": "2026-12-24T09:59:45.062Z"
+          },
+          "at": "2026-12-24T09:59:53.413Z"
+        }
+      ]
+    }
+  ]
 }
