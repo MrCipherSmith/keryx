@@ -1,5 +1,6 @@
 /** The text output and the help of `keryx skills overlay`. */
-import type { OverlayResult } from "./overlay";
+import { terminalSafeLines } from "../lib/terminal-safe";
+import type { OverlayResult } from "./overlay-types";
 
 export function renderOverlayResult(result: OverlayResult): string {
   const heading = `# skills overlay ${result.command}${result.dryRun ? " (dry run)" : ""}`;
@@ -23,7 +24,8 @@ export function renderOverlayResult(result: OverlayResult): string {
   if (result.outcome === "refused") {
     lines.push("", "A refused package or rule was not written; what was installed before is left as it was.");
   }
-  return `${lines.join("\n")}\n`;
+  // Names, reasons and paths come from the source; `--json` prints them as they are.
+  return `${terminalSafeLines(lines)}\n`;
 }
 
 export function printSkillsOverlayHelp(): void {
@@ -43,14 +45,15 @@ Source layouts, the first that holds anything:
   .metaproject/; or skills/<name>/ with rules/ beside it, the module taken from
   the SKILL.md category as \`keryx skills import\` takes it (without one, a
   review-* or code-* name is module review; any other stops the whole run).
-Every file of a package is copied; of rules/, only *.md and *.mdc. A symlink or
-a non-UTF-8 file is listed as not read. A package marked deprecated is skipped,
-and counts as dropped if the overlay installed it before.
+Every file of a package is copied; of rules/, only *.md and *.mdc. A symlink, a
+non-UTF-8 file and one that cannot be read are listed as not read; what was
+installed from one before stays (\`skipped\`). A package marked deprecated is
+skipped, and counts as dropped if the overlay installed it before.
 
 --from:
   a directory, or an https, ssh or file:// repository URL. A repository is
   fetched into a temporary clone with hooks off and removed afterwards; git's
-  own credentials are used. A URL that carries a credential is refused.
+  own credentials are used. A value that carries a credential is refused.
 --ref:
   branch, tag or full commit of a repository (default: its head). Refused for a
   directory; to read a local repository at a ref, use file://<absolute path>.
@@ -61,7 +64,7 @@ The installed source, commit and file hashes are recorded in
 .metaproject/project-skills/overlay.json; commit it with the packages. One
 overlay per project: \`update --from\` moves to another source. \`update\` without
 options reads the recorded source, ref and path. \`install\` from the recorded
-source does what \`update\` does, removals included.
+source does what \`update\` does, removals included, and keeps the recorded ref.
 
 Each package (all its files) and each rule:
   not in the project              installed
@@ -71,9 +74,11 @@ Each package (all its files) and each rule:
                                   dropped it
   there, but not from the overlay adopted when identical, else kept: \`local\`
 --force replaces \`modified\` and \`local\` ones; it never removes an \`orphaned\` one.
-Only recorded files that are unchanged are ever deleted.
+Only recorded files that are unchanged are deleted; --force also deletes an
+edited one where the new version needs its place (a file that became a
+directory, or the reverse).
 One edited file keeps its whole package as it is. The header of SKILL.md,
-verification.md and files you added do not count as edits. Deleting a whole
+verification.md, files you added and line endings do not count as edits. Deleting a whole
 package or rule, \`keryx skills remove\` included, gets it installed again by the
 next update while the source still has it.
 
@@ -87,7 +92,7 @@ Exit codes:
   0  done, kept local edits included
   1  something was refused, or the command was used wrongly
   2  keryx could not tell: no .metaproject/, unreadable record, unreadable,
-     unreachable or empty source. A failed write also exits 2; run it again.
+     unreachable or empty source, or one with nothing readable. A failed write also exits 2; run it again.
 --dry-run writes nothing. Its report exits 0 even with \`would-refuse\` rows; a
 run that cannot produce a report exits 1 or 2 as above.
 `);

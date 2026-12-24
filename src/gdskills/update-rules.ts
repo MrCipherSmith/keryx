@@ -1,6 +1,7 @@
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeContained } from "../lib/contained-write";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { pathExists } from "../lib/fs";
 import { loadOverlayRecord } from "./copy-state";
 import { gateRowParts, gateText, portableOriginRef, type ImportSecurity } from "./import-skills";
@@ -110,8 +111,7 @@ export async function updateProjectRules(options: UpdateProjectRulesOptions): Pr
     const next = projectRuleEntry(
       {
         ref: entry.ref,
-        content,
-        writtenText: verdict.content,
+        gatedText: verdict.content,
         origin: portableOriginRef(originPath, options.projectRoot),
         originSha256: newSha256,
       },
@@ -140,7 +140,7 @@ export function renderUpdateProjectRulesMarkdown(result: UpdateProjectRulesResul
     const hashes = row.newSha256 !== undefined && row.newSha256 !== row.oldSha256 ? ` ${row.oldSha256.slice(0, 8)} → ${row.newSha256.slice(0, 8)}` : "";
     return `- ${row.status} \`${row.ref}\` (${row.mode})${hashes}${row.reason !== undefined ? ` — ${row.reason}` : ""}`;
   });
-  return `${heading}\n\n${lines.join("\n")}\n`;
+  return `${heading}\n\n${terminalSafeLines(lines)}\n`;
 }
 
 export async function runSkillsUpdateRulesCommand(args: string[]): Promise<void> {

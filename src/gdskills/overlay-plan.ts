@@ -1,0 +1,215 @@
+/**
+ * What `keryx skills overlay` would install: every package and rule of the
+ * source through the security gate, joined with what the record lists. Reads
+ * the source already in memory and the gate's configuration; writes nothing.
+ */
+import type { SecurityAction } from "../security/types";
+import { BUNDLED_GDSKILLS } from "./catalog";
+import { overlayFileHash, type OverlayPackageRecord, type OverlayRecord, type OverlayRuleRecord } from "./copy-state";
+import { gateRowParts, gateText, plannedSkillText, type ImportSecurity } from "./import-skills";
+import type { OverlaySource, SourcePackage, SourceRule, WithheldSource } from "./overlay-source";
+import type { SyncOverlayOptions } from "./overlay-types";
+import { PROJECT_RULES_DIR, projectRulePathFor } from "./project-rules";
+import { projectSkillKey, projectSkillPackagePath, withInstalledHash } from "./project-skills";
+
+const CHANGELOG_FILE = "skill-changelog.md";
+const BUNDLED_NAMES = new Set(BUNDLED_GDSKILLS.map((entry) => entry.name));
+
+/** A file as it would be written: the text the gate returned. */
+export type Planned = { content: string; hash: string };
+
+/** What the source has for one unit: files to install, a reason it is left as it is, or nothing. */
+export type SourceSide =
+  | { state: "present"; files: Map<string, Planned>; security?: ImportSecurity; reason?: string }
+  | { state: "withheld"; status: "refused" | "skipped"; reason: string; security?: ImportSecurity }
+  | { state: "absent" };
+
+export type PackageUnit = {
+  module: string;
+  name: string;
+  source: SourceSide;
+  optional: Set<string>;
+  recorded?: OverlayPackageRecord;
+};
+
+export type RuleUnit = {
+  path: string;
+  ref: string;
+  source: SourceSide;
+  item?: SourceRule;
+  /** Its `path` is another spelling of the unit's when only the case of the name changed. */
+  recorded?: OverlayRuleRecord;
+};
+
+export type Units = { packages: PackageUnit[]; rules: RuleUnit[] };
+
+/** The entry that keeps `recorded` from counting as dropped by the source. */
+export function withheldPackage(source: OverlaySource, recorded: OverlayPackageRecord): WithheldSource | undefined {
+  return source.withheld.find(
+    (entry) =>
+      entry.kind === "packages" &&
+      (entry.module === undefined || entry.module === recorded.module) &&
+      (entry.name === undefined || entry.name === recorded.name),
+  );
+}
+
+export function withheldRule(source: OverlaySource, recorded: OverlayRuleRecord): WithheldSource | undefined {
+  const ref = refOf(recorded);
+  return source.withheld.find((entry) => entry.kind === "rules" && isAtOrBelow(ref, entry.under));
+}
+
+const refOf = (recorded: OverlayRuleRecord): string => recorded.path.slice(PROJECT_RULES_DIR.length + 1);
+const isAtOrBelow = (file: string, at: string): boolean => at === "" || file === at || file.startsWith(`${at}/`);
+
+function notRead(entry: { path: string; reason: string } | undefined): SourceSide {
+  if (entry === undefined) return { state: "absent" };
+  return { state: "withheld", status: "skipped", reason: `kept: the source's ${entry.path} is not read, ${entry.reason}` };
+}
+
+/** `respelled` finds the source's rule a recorded one became when only its name's case changed. */
+export async function planUnits(
+  options: SyncOverlayOptions,
+  source: OverlaySource,
+  record: OverlayRecord | undefined,
+  respelled: (recorded: string, wanted: readonly string[]) => Promise<string | undefined>,
+): Promise<Units> {
+  const packages = new Map<string, PackageUnit>();
+  for (const item of source.packages) {
+    const key = projectSkillKey(item);
+    const recorded = record?.packages.find((entry) => projectSkillKey(entry) === key);
+    packages.set(key, await planPackage(options, item, recorded));
+  }
+  for (const recorded of record?.packages ?? []) {
+    const key = projectSkillKey(recorded);
+    if (packages.has(key)) continue;
+    const { module, name } = recorded;
+    packages.set(key, { module, name, recorded, optional: new Set(), source: notRead(withheldPackage(source, recorded)) });
+  }
+
+  const rules = new Map<string, RuleUnit>();
+  for (const item of source.rules) {
+    const target = projectRulePathFor(item.ref);
+    rules.set(target, { path: target, ref: item.ref, item, source: await planRule(options, item) });
+  }
+  const renamed: OverlayRuleRecord[] = [];
+  for (const recorded of record?.rules ?? []) {
+    const unit = rules.get(recorded.path);
+    if (unit !== undefined) unit.recorded = recorded;
+    else renamed.push(recorded);
+  }
+  for (const recorded of renamed) {
+    const free = [...rules.values()].filter((unit) => unit.recorded === undefined).map((unit) => unit.path);
+    const unit = rules.get((await respelled(recorded.path, free)) ?? "");
+    if (unit !== undefined) unit.recorded = recorded;
+    else {
+      const side = notRead(withheldRule(source, recorded));
+      rules.set(recorded.path, { path: recorded.path, ref: refOf(recorded), recorded, source: side });
+    }
+  }
+  return {
+    packages: [...packages.values()].sort((a, b) => projectSkillKey(a).localeCompare(projectSkillKey(b))),
+    rules: [...rules.values()].sort((a, b) => a.path.localeCompare(b.path)),
+  };
+}
+
+type GateReport = { reason?: string; security?: ImportSecurity };
+
+/** From the weakest to the strongest. */
+const ACTIONS: readonly SecurityAction[] = ["allow", "warn", "redact", "require-approval", "block"];
+
+/** What the gate said about the files of one package, every one of them named. */
+function joinReports(reports: readonly (GateReport & { file: string })[]): GateReport {
+  const reasons = reports.flatMap(({ file, reason }) => (reason === undefined ? [] : [`${file}: ${reason}`]));
+  const verdicts = reports.flatMap(({ security }) => (security === undefined ? [] : [security]));
+  const strongest = Math.max(-1, ...verdicts.map((verdict) => ACTIONS.indexOf(verdict.action)));
+  const action = ACTIONS[strongest];
+  return {
+    ...(reasons.length === 0 ? {} : { reason: reasons.join("; ") }),
+    ...(action === undefined
+      ? {}
+      : {
+          security: {
+            action,
+            findings: verdicts.flatMap((verdict) => verdict.findings),
+            redacted: verdicts.some((verdict) => verdict.redacted),
+            refused: verdicts.some((verdict) => verdict.refused),
+          },
+        }),
+  };
+}
+
+/** One file through the gate: the text to write, or a refusal, and what to report either way. */
+async function gateFile(
+  options: SyncOverlayOptions,
+  target: string,
+  text: string,
+): Promise<{ content?: string; report: GateReport }> {
+  const verdict = await gateText(options.projectRoot, text, target, options.allowFlagged === true);
+  if (verdict.kind === "write") return { content: verdict.content, report: gateRowParts(verdict, options.dryRun === true) };
+  return { report: { reason: verdict.reason, ...(verdict.kind === "refuse" ? { security: verdict.security } : {}) } };
+}
+
+/** A package as it would be written, every file through the gate; one refusal withholds all of it. */
+async function planPackage(
+  options: SyncOverlayOptions,
+  item: SourcePackage,
+  recorded: OverlayPackageRecord | undefined,
+): Promise<PackageUnit> {
+  const optional = new Set<string>();
+  const unit = { module: item.module, name: item.name, optional, ...(recorded === undefined ? {} : { recorded }) };
+  if (BUNDLED_NAMES.has(item.name)) {
+    const reason = "the name of a bundled keryx skill; rename it in the source";
+    return { ...unit, source: { state: "withheld", status: "refused", reason } };
+  }
+  // Without the file the source still has, the new version would count it as dropped.
+  const unread = item.unread.find(({ path: at }) => Object.keys(recorded?.files ?? {}).some((file) => isAtOrBelow(file, at)));
+  if (unread !== undefined) return { ...unit, source: notRead(unread) };
+
+  const root = projectSkillPackagePath(item.module, item.name);
+  const files = new Map<string, Planned>();
+  const refusals: (GateReport & { file: string })[] = [];
+  const notes: (GateReport & { file: string })[] = [];
+  for (const [file, content] of item.files) {
+    const text = file === "SKILL.md" ? plannedSkillText(content, item) : content;
+    const gated = await gateFile(options, `${root}/${file}`, text);
+    if (gated.content === undefined) {
+      refusals.push({ file, ...gated.report });
+      continue;
+    }
+    notes.push({ file, ...gated.report });
+    const written = file === "SKILL.md" ? withInstalledHash(gated.content) : gated.content;
+    files.set(file, { content: written, hash: overlayFileHash(file, written) });
+  }
+  if (refusals.length > 0) {
+    const { reason = "refused by the security gate", security } = joinReports(refusals);
+    return { ...unit, source: { state: "withheld", status: "refused", reason, ...(security === undefined ? {} : { security }) } };
+  }
+  if (!files.has(CHANGELOG_FILE)) {
+    // `keryx skills verify` and `learn` need one.
+    const content = changelogFor(item);
+    files.set(CHANGELOG_FILE, { content, hash: overlayFileHash(CHANGELOG_FILE, content) });
+    optional.add(CHANGELOG_FILE);
+  }
+  return { ...unit, source: { state: "present", files, ...joinReports(notes) } };
+}
+
+/** Undated, so the same source gives the same bytes. */
+function changelogFor(item: SourcePackage): string {
+  return `# ${item.name} Skill Changelog
+
+Version: 0.1.0
+
+- Source: installed by \`keryx skills overlay\`.
+- Module: \`${item.module}\`.
+- Target: \`${item.name}\`.
+`;
+}
+
+async function planRule(options: SyncOverlayOptions, item: SourceRule): Promise<SourceSide> {
+  const target = projectRulePathFor(item.ref);
+  const { content, report } = await gateFile(options, target, item.content);
+  if (content === undefined) {
+    return { state: "withheld", status: "refused", ...report, reason: report.reason ?? "refused by the security gate" };
+  }
+  return { state: "present", files: new Map([[target, { content, hash: overlayFileHash(target, content) }]]), ...report };
+}

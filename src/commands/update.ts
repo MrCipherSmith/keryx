@@ -1998,7 +1998,7 @@ function printHelp(): void {
     "backfills the Task Manager (tasks) module for projects initialized before it existed;",
     "writes the managed index block to CLAUDE.local.md / AGENTS.override.md, Claude hooks to .claude/settings.local.json and ignore rules to .git/info/exclude (scope local, the default), and moves uncommitted keryx edits out of the tracked AGENTS.md, CLAUDE.md, .claude/settings.json and .gitignore;",
     "does not write .metaproject/data artifacts, except .metaproject/data/gdskills/stack-rules-installed.json (what it wrote under rules/stacks/), stack-rule-backups/ (a hand-edited stack rule it replaced) and .metaproject/data/gdskills/skill-backups/ (a changed skill file it replaced).",
-    "replaces an edited bundled skill file only after saving your copy there, and leaves it as it is when it cannot be saved; keep project additions in .metaproject/project-skills/<module>/<name>/.",
+    "replaces an edited bundled skill file or stack rule only after saving your copy there, and leaves it as it is when it cannot be saved; keep project additions in .metaproject/project-skills/<module>/<name>/.",
   ]) {
     console.log(`  ${style.dim(symbols.bullet)} ${style.dim(line)}`);
   }

@@ -1,8 +1,8 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { BUNDLED_GDSKILLS, bundledSkillMarkdownPath, packageRelativePath } from "../gdskills/catalog";
-import { projectSkillCopyState, readOverlayRecord, type CopyState } from "../gdskills/copy-state";
-import { hashOriginContent, PROJECT_SKILLS_DIR, resolveOriginPath } from "../gdskills/project-skills";
+import { projectSkillCopyState, readOverlayRecordState, type CopyState } from "../gdskills/copy-state";
+import { hashOriginContent, importHeaderValue, isRemoteOrigin, PROJECT_SKILLS_DIR, resolveOriginPath } from "../gdskills/project-skills";
 import {
   familyFlagsByReviewer,
   PROJECT_REVIEWER_MODULE,
@@ -17,13 +17,13 @@ import {
   type UnresolvedReference,
 } from "../gdskills/rule-references";
 import {
-  escapeRegexLiteral,
   metadataList,
   reviewerFlagReport,
   reviewerPathGate,
   type PathTriggerSource,
 } from "../gdskills/reviewer-triggers";
 import { frontmatterList, frontmatterScalar, parseSkillFrontmatter } from "../gdskills/skill-frontmatter";
+import { terminalSafe } from "../lib/terminal-safe";
 import { extractStackRequiresField, parseStackRequires, type StackTag } from "./stack";
 
 // The pure text helpers behind the path gate and the flags live in gdskills,
@@ -162,6 +162,8 @@ export type ProjectReviewer = {
   drift: OriginDrift;
   /** Whether the installed copy is still what was installed; `drift` is about the source. */
   copyState: CopyState;
+  /** Why the copy could not be compared, when it reads `modified` for that. */
+  copyStateReason?: string;
   /** Acceptance of the copy is not tracked without a Hub, so none is claimed. */
   accepted: null;
   /** See {@link BundledReviewer.supersedes}. A project overlay may supersede bundled reviewers. */
@@ -247,18 +249,6 @@ export type ReviewerInventory = {
   project: ProjectReviewer[];
 };
 
-/**
- * Read one `Label: value` line out of a skill's metadata header.
- *
- * Same shape `gdskills/verify.ts` reads, deliberately duplicated rather than
- * shared: that one parses a different set of labels for a different purpose,
- * and coupling them would make either one's field list the other's problem.
- */
-function metadataLine(content: string, label: string): string | undefined {
-  const match = content.match(new RegExp(`^${escapeRegexLiteral(label)}:\\s*(.+)$`, "m"));
-  return match?.[1]?.trim();
-}
-
 async function driftFor(
   projectRoot: string,
   origin: string | undefined,
@@ -269,7 +259,7 @@ async function driftFor(
   }
   // A remote Origin (a URL, or `git+<url>#<commit>:<path>`) is re-checked by an
   // update, not by listing. `review reviewers` must not open a socket.
-  if (/^(https:\/\/|git\+)/i.test(origin)) {
+  if (isRemoteOrigin(origin)) {
     return "clean";
   }
   try {
@@ -389,13 +379,14 @@ export async function collectReviewers(projectRoot: string, deps: CollectReviewe
 
   const projectRoot_ = projectReviewersRoot(projectRoot);
   const project: ProjectReviewer[] = [];
-  const record = await readOverlayRecord(projectRoot);
+  const overlay = await readOverlayRecordState(projectRoot);
   for (const name of await skillPackageNames(projectRoot_)) {
     const relative = path.posix.join(PROJECT_SKILLS_DIR, PROJECT_REVIEWER_MODULE, name);
     const content = await readFile(path.join(projectRoot_, name, "SKILL.md"), "utf8");
-    const origin = metadataLine(content, "Origin");
-    const originHash = metadataLine(content, "Origin Hash");
-    const importedAt = metadataLine(content, "Imported At");
+    const origin = importHeaderValue(content, "Origin");
+    const originHash = importHeaderValue(content, "Origin Hash");
+    const importedAt = importHeaderValue(content, "Imported At");
+    const copy = await projectSkillCopyState(projectRoot, { module: PROJECT_REVIEWER_MODULE, name, content, origin, originHash, overlay });
     const description = parseSkillFrontmatter(content).description;
     const flagReport = reviewerFlagReport(content);
     project.push({
@@ -416,14 +407,8 @@ export async function collectReviewers(projectRoot: string, deps: CollectReviewe
       ...(originHash ? { originHash } : {}),
       ...(importedAt ? { importedAt } : {}),
       drift: await driftFor(projectRoot, origin, originHash),
-      copyState: await projectSkillCopyState(projectRoot, {
-        module: PROJECT_REVIEWER_MODULE,
-        name,
-        content,
-        origin,
-        originHash,
-        record,
-      }),
+      copyState: copy.state,
+      ...(copy.reason === undefined ? {} : { copyStateReason: copy.reason }),
       accepted: null,
       ...overlapFields(content),
     });
@@ -486,7 +471,8 @@ export function renderReviewerInventoryMarkdown(inventory: ReviewerInventory): s
         ? "no recorded origin"
         : `${reviewer.origin ?? "?"} — ${reviewer.drift}`;
     lines.push(`- ${reviewer.name} (${provenance})`);
-    lines.push(`  - copy: ${reviewer.copyState}, accepted: ${reviewer.accepted}`);
+    const why = reviewer.copyStateReason === undefined ? "" : ` (${terminalSafe(reviewer.copyStateReason).text})`;
+    lines.push(`  - copy: ${reviewer.copyState}${why}, accepted: ${reviewer.accepted}`);
     lines.push(
       `  - paths: ${reviewer.paths.length > 0 ? reviewer.paths.join(", ") : "none — dispatched on every round"} [${reviewer.pathsSource}]`,
     );

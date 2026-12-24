@@ -1,10 +1,13 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { importedBody } from "./import-skills";
+import { changedFiles } from "./overlay-decide";
 import { PROJECT_RULES_DIR } from "./project-rules";
 import {
+  hashInstalledText,
   hashOriginContent,
+  importedBody,
   installedHashOf,
+  isRemoteOrigin,
   PROJECT_SKILLS_DIR,
   projectSkillPackagePath,
   resolveOriginPath,
@@ -41,12 +44,9 @@ export type OverlayRecord = {
   rules: OverlayRuleRecord[];
 };
 
-/** `keryx skills verify` writes it, so an overlay that ships one does not make its package edited. */
-const GENERATED_PACKAGE_FILE = "verification.md";
-
 /** The hash the record keeps for one file. A SKILL.md is hashed without its header, which `skills verify` rewrites. */
 export function overlayFileHash(file: string, content: string): string {
-  return hashOriginContent(file === "SKILL.md" ? stripImportHeader(content) : content);
+  return hashInstalledText(file === "SKILL.md" ? stripImportHeader(content) : content);
 }
 
 /** The file's text, or nothing when it is not there. */
@@ -59,15 +59,33 @@ async function readIfPresent(file: string): Promise<string | undefined> {
   }
 }
 
-/** Whether any recorded file of the package was edited or removed. A file the record does not list is not looked at. */
-export async function overlayPackageModified(projectRoot: string, record: OverlayPackageRecord): Promise<boolean> {
+export type CopyVerdict = {
+  state: CopyState;
+  /** Why the copy could not be compared; it then counts as `modified`. */
+  reason?: string;
+};
+
+const cannotRead = (file: string, error: unknown): string =>
+  `${file} cannot be read (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`;
+
+/**
+ * Whether any recorded file of the package was edited or removed. A file the
+ * record does not list is not looked at. One that cannot be read counts as
+ * edited: it cannot be shown to be what was installed.
+ */
+export async function overlayPackageState(projectRoot: string, record: OverlayPackageRecord): Promise<CopyVerdict> {
   const root = path.join(projectRoot, projectSkillPackagePath(record.module, record.name));
-  for (const [file, hash] of Object.entries(record.files)) {
-    if (file === GENERATED_PACKAGE_FILE) continue;
-    const content = await readIfPresent(path.join(root, file));
-    if (content === undefined || overlayFileHash(file, content) !== hash) return true;
+  const disk = new Map<string, string>();
+  const unreadable: string[] = [];
+  for (const file of Object.keys(record.files)) {
+    try {
+      disk.set(file, overlayFileHash(file, await readFile(path.join(root, file), "utf8")));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable.push(cannotRead(file, error));
+    }
   }
-  return false;
+  if (changedFiles(new Map(Object.entries(record.files)), disk).length === 0) return { state: "unmodified" };
+  return { state: "modified", ...(unreadable.length === 0 ? {} : { reason: unreadable.join("; ") }) };
 }
 
 export type CopyStateInput = {
@@ -77,30 +95,36 @@ export type CopyStateInput = {
   content: string;
   origin?: string | undefined;
   originHash?: string | undefined;
-  /** {@link readOverlayRecord}'s answer; a package it lists is judged by it alone. */
-  record?: OverlayRecord | undefined;
+  /** {@link readOverlayRecordState}'s answer; a package the record lists is judged by it alone. */
+  overlay?: OverlayRecordState | undefined;
 };
 
-export async function projectSkillCopyState(projectRoot: string, skill: CopyStateInput): Promise<CopyState> {
-  const listed = skill.record?.packages.find((entry) => entry.module === skill.module && entry.name === skill.name);
-  if (listed !== undefined) {
-    return (await overlayPackageModified(projectRoot, listed)) ? "modified" : "unmodified";
-  }
-  const { origin, originHash, content } = skill;
-  if (!origin || !originHash) return "local";
+export async function projectSkillCopyState(projectRoot: string, skill: CopyStateInput): Promise<CopyVerdict> {
+  const { record, unreadable } = skill.overlay ?? {};
+  const listed = record?.packages.find((entry) => entry.module === skill.module && entry.name === skill.name);
+  if (listed !== undefined) return overlayPackageState(projectRoot, listed);
+  if (!skill.origin || !skill.originHash) return { state: "local" };
+  // The record may list the package, with files its header says nothing about.
+  if (unreadable !== undefined) return { state: "modified", reason: unreadable };
+  return { state: await headerCopyState(projectRoot, { content: skill.content, origin: skill.origin, originHash: skill.originHash }) };
+}
 
+async function headerCopyState(
+  projectRoot: string,
+  { content, origin, originHash }: { content: string; origin: string; originHash: string },
+): Promise<CopyState> {
   const body = stripImportHeader(content);
   const installed = installedHashOf(content);
-  if (installed !== undefined) return hashOriginContent(body) === installed ? "unmodified" : "modified";
-  // Installed before the header recorded it: the source's hash is all there is.
-  if (hashOriginContent(body) === originHash) return "unmodified";
+  if (installed !== undefined) return hashInstalledText(body) === installed ? "unmodified" : "modified";
+  // Installed before the header recorded it: the hash of the source's raw bytes is all there is.
+  if (hashOriginContent(body) === originHash || hashInstalledText(body) === originHash) return "unmodified";
   // A source with header-like lines of its own lost them on import, so its hash
   // cannot be rebuilt from the copy. The source itself settles it, while it can
   // be read and is still the one imported. A URL is never fetched here.
-  if (/^(https:\/\/|git\+)/i.test(origin)) return "modified";
+  if (isRemoteOrigin(origin)) return "modified";
   // Unreadable for any reason: the copy cannot be shown to be what was imported.
   const source = await readFile(resolveOriginPath(origin, projectRoot), "utf8").catch(() => undefined);
-  return source !== undefined && hashOriginContent(source) === originHash && importedBody(source) === body
+  return source !== undefined && hashOriginContent(source) === originHash && hashInstalledText(importedBody(source)) === hashInstalledText(body)
     ? "unmodified"
     : "modified";
 }
@@ -180,15 +204,23 @@ export async function loadOverlayRecord(projectRoot: string): Promise<OverlayRec
   return parsed;
 }
 
+export type OverlayRecordState = {
+  record?: OverlayRecord;
+  /** Why the file that is there could not be read. */
+  unreadable?: string;
+};
+
 /**
- * {@link loadOverlayRecord} for a caller that only reads and reports: a file
- * that is not a record reads as none.
+ * {@link loadOverlayRecord} for a caller that only reads and reports, so it
+ * never throws: a file that is not a record reads as none, one that cannot be
+ * read says why.
  */
-export async function readOverlayRecord(projectRoot: string): Promise<OverlayRecord | undefined> {
+export async function readOverlayRecordState(projectRoot: string): Promise<OverlayRecordState> {
   try {
-    return await loadOverlayRecord(projectRoot);
+    const record = await loadOverlayRecord(projectRoot);
+    return record === undefined ? {} : { record };
   } catch (error) {
-    if (error instanceof OverlayRecordError) return undefined;
-    throw error;
+    if (error instanceof OverlayRecordError) return {};
+    return { unreadable: cannotRead(OVERLAY_RECORD_PATH, error instanceof Error ? (error.cause ?? error) : error) };
   }
 }

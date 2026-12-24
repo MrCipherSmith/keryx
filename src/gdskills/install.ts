@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, readlink } from "node:fs/promises";
+import { lstat, readFile, readlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { hasNestedPackageJson } from "../stack/detect";
@@ -8,7 +8,7 @@ import { pathExists } from "../lib/fs";
 import { ContainedWriteError, mkdirContained, writeContained } from "../lib/contained-write";
 import { CONTRACTS, contractPath } from "./contracts";
 import { preserveBeforeReplace, readKnownHashes, sha256Bytes, writeHashRecord } from "./install-backups";
-import { openSkillBackups, readBundledFiles, replaceSkillDirectory, type SkillBackupSession } from "./install-skill-records";
+import { openSkillBackups, readBundledFiles, replaceInstalledDirectory, type SkillBackupSession } from "./install-skill-records";
 import {
   type GdskillsProfile,
   getBundledSkillsForProfile,
@@ -196,7 +196,7 @@ export async function installGdskills(
       // the same narrowing every other TOCTOU note in this file accepts.
       const files = await readBundledFiles(bundledSkillPath);
       const kept = await backups.preserve(skillPath, files);
-      await replaceSkillDirectory(bundledSkillPath, skillDir, files, kept);
+      await replaceInstalledDirectory(bundledSkillPath, skillDir, files, kept);
     } else {
       const rendered = renderBundledSkill(skillEntry);
       const kept = await backups.preserve(skillPath, new Map([["SKILL.md", Buffer.from(rendered)]]));
@@ -292,7 +292,7 @@ async function installBundledSharedSkills(
     return mkdirWarning;
   }
   const files = await readBundledFiles(sharedSource);
-  await replaceSkillDirectory(sharedSource, sharedTarget, files, await backups.preserve("shared", files));
+  await replaceInstalledDirectory(sharedSource, sharedTarget, files, await backups.preserve("shared", files));
   return null;
 }
 
@@ -515,13 +515,15 @@ async function installStackPackRules(
       continue;
     }
     const source = bundledPackRulesPath(stacksSourceRoot, pack);
-    warnings.push(...await preserveEditedStackRules(projectRoot, pack, source, known.all));
+    const files = await readBundledFiles(source);
+    const preserved = await preserveEditedStackRules(projectRoot, pack, files, known.all);
+    warnings.push(...preserved.warnings);
     // See the note in installGdskills's per-skill loop: containment is
     // confirmed by mkdirContainedOrWarn before the recursive copy.
-    await copyDirectoryContained(source, target);
-    for (const file of await readdir(source).catch(() => [] as string[])) {
-      const bytes = await readFile(path.join(source, file)).catch(() => undefined);
-      if (bytes !== undefined) record[stackRuleRel(pack, file)] = sha256Bytes(bytes);
+    await replaceInstalledDirectory(source, target, files, preserved.kept);
+    // A rule left as it is keeps its old record entry, so it is seen as differing again.
+    for (const [file, bytes] of files) {
+      if (!preserved.kept.has(file)) record[stackRuleRel(pack, file)] = sha256Bytes(bytes);
     }
     installed.push(pack);
   }
@@ -575,37 +577,43 @@ const stackRuleRel = (pack: string, file: string): string => `.metaproject/rules
 /**
  * Save every installed rule of `pack` that differs both from the bundled copy
  * and from every version keryx is known to have written there — a hand edit —
- * before the force-copy replaces it, and say where it went. Edits belong in
+ * before the force-copy replaces it, and say where it went. One that cannot be
+ * saved is in `kept`: it must not be written. Edits belong in
  * `rules/project/stacks/<pack>/`, which replaces the pack's copy.
  */
 async function preserveEditedStackRules(
   projectRoot: string,
   pack: string,
-  source: string,
+  files: ReadonlyMap<string, Uint8Array>,
   known: ReadonlyMap<string, ReadonlySet<string>>,
-): Promise<string[]> {
+): Promise<{ warnings: string[]; kept: Set<string> }> {
   const warnings: string[] = [];
-  for (const file of await readdir(source).catch(() => [] as string[])) {
+  const kept = new Set<string>();
+  for (const [file, incoming] of files) {
     const rel = stackRuleRel(pack, file);
-    const bundled = await readFile(path.join(source, file)).catch(() => undefined);
-    if (bundled === undefined) continue;
+    const shown = rel.slice(".metaproject/".length);
+    const hint = `carry your edits into rules/project/${STACK_RULES_LAYER_DIR}/${pack}/${file}, which keryx reads in place of the pack's copy`;
     const outcome = await preserveBeforeReplace(projectRoot, {
       rel,
       backup: `${STACK_RULE_BACKUPS}/${pack}/${file}`,
-      incoming: bundled,
+      incoming,
       known: known.get(rel),
     });
-    if (outcome.status === "failed") {
-      warnings.push(`${rel.slice(".metaproject/".length)} differs from every version keryx installed there, and saving it to ${outcome.backup} failed (${outcome.code}); it was replaced by keryx's copy`);
+    if (outcome.status === "failed" || outcome.status === "unreadable") {
+      kept.add(file);
+      const why = outcome.status === "unreadable"
+        ? `it could not be read to be saved (${outcome.code})`
+        : `it differs from every version keryx installed there, and saving it to ${outcome.backup} failed (${outcome.code})`;
+      warnings.push(`${shown} was not updated: ${why}; it is left as it is, and the next \`keryx update\` tries again — ${hint}`);
     }
     if (outcome.status === "saved") {
       warnings.push(
-        `${rel.slice(".metaproject/".length)} differed from every version keryx installed there and was replaced by keryx's copy; `
-          + `your version is saved at ${outcome.backup} — carry your edits into rules/project/${STACK_RULES_LAYER_DIR}/${pack}/${file}, which keryx reads in place of the pack's copy`,
+        `${shown} differed from every version keryx installed there and was replaced by keryx's copy; `
+          + `your version is saved at ${outcome.backup} — ${hint}`,
       );
     }
   }
-  return warnings;
+  return { warnings, kept };
 }
 
 /**

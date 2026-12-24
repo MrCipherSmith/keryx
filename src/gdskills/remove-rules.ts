@@ -1,6 +1,7 @@
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 import { removeContained, rmdirIfEmptyContained } from "../lib/contained-write";
+import { terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { optionValue } from "../lib/args";
 import { assertProjectWritesContained, PROJECT_SKILLS_MANIFEST_PATH } from "./project-skills";
 import { PROJECT_RULES_DIR, projectRulePathFor, readProjectRuleRegistry, updateProjectRuleRegistry } from "./project-rules";
@@ -84,7 +85,7 @@ export function renderRemoveProjectRule(result: RemoveProjectRuleResult): string
   const heading = result.dryRun ? `# skills remove --rule ${result.ref} (dry run)` : `# skills remove --rule ${result.ref}`;
   const lines = result.parts.map((part) => `- ${part.status} ${part.part}: ${part.path}`);
   const note = result.mode === "link" ? "\nA linked rule has no copy; its origin file was not touched.\n" : "";
-  return `${heading}\n\n${lines.join("\n")}\n${note}`;
+  return `${terminalSafe(heading).text}\n\n${terminalSafeLines(lines)}\n${note}`;
 }
 
 export async function runSkillsRemoveRuleCommand(args: string[]): Promise<void> {

@@ -1,6 +1,7 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { optionValue } from "../lib/args";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { writeContained } from "../lib/contained-write";
 import {
   gateRowParts,
@@ -102,17 +103,18 @@ async function existingText(projectRoot: string, rel: string): Promise<{ text?: 
 }
 
 export function projectRuleEntry(
-  rule: { ref: string; content: string; writtenText: string; origin: string; originSha256: string },
+  /** `gatedText` is what the security gate returned: the entry is stored in metaproject.json. */
+  rule: { ref: string; gatedText: string; origin: string; originSha256: string },
   mode: ProjectRuleMode,
 ): ProjectRuleRegistryEntry {
-  const front = parseRuleFrontmatter(rule.content);
+  const front = parseRuleFrontmatter(rule.gatedText);
   return {
     kind: "rule",
     ref: rule.ref,
     path: projectRulePathFor(rule.ref),
     mode,
     origin: rule.origin,
-    sha256: mode === "link" ? rule.originSha256 : sha256Hex(rule.writtenText),
+    sha256: mode === "link" ? rule.originSha256 : sha256Hex(rule.gatedText),
     originSha256: rule.originSha256,
     description: front.description,
     globs: front.globs,
@@ -185,7 +187,7 @@ export async function importProjectRules(options: ImportProjectRulesOptions): Pr
     const parts = gateRowParts(verdict, dryRun);
     const gateNote = { ...(parts.reason !== undefined ? { reason: parts.reason } : {}), ...(parts.security ? { security: parts.security } : {}) };
     const originSha256 = sha256Hex(content);
-    const entry = projectRuleEntry({ ref: candidate.ref, content, writtenText: verdict.content, origin, originSha256 }, link ? "link" : "copy");
+    const entry = projectRuleEntry({ ref: candidate.ref, gatedText: verdict.content, origin, originSha256 }, link ? "link" : "copy");
     const existing = await existingText(options.projectRoot, target);
 
     if (existing.notRegular) {
@@ -244,7 +246,7 @@ export function renderImportProjectRulesMarkdown(result: ImportProjectRulesResul
   );
   const refused = result.rules.some((row) => row.status === "refused" || row.status === "would-refuse");
   const note = refused ? "\nA refused file was not written. A prompt-injection refusal can be overridden after you read the file: run the command again with --allow-flagged.\n" : "";
-  return `${heading}\n\n${summary}\n\n${lines.join("\n")}\n${note}`;
+  return `${heading}\n\n${summary}\n\n${terminalSafeLines(lines)}\n${note}`;
 }
 
 export function exitNonZeroOnRuleRefusal(result: ImportProjectRulesResult): void {

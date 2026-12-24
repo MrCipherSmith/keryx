@@ -6,13 +6,13 @@ import { collectReviewers } from "../review/reviewers";
 import {
   OVERLAY_RECORD_PATH,
   overlayFileHash,
-  overlayPackageModified,
+  overlayPackageState,
   projectSkillCopyState,
-  readOverlayRecord,
+  readOverlayRecordState,
   type OverlayRecord,
 } from "./copy-state";
-import { importProjectSkills, stampImportHeader, updateProjectSkills } from "./import-skills";
-import { createProjectSkill, hashOriginContent, stripImportHeader } from "./project-skills";
+import { importProjectSkills, updateProjectSkills } from "./import-skills";
+import { createProjectSkill, hashOriginContent, stampImportHeader, stripImportHeader, withInstalledHash } from "./project-skills";
 import { verifyProjectSkill } from "./verify";
 
 let cwd: string;
@@ -34,8 +34,8 @@ async function write(relative: string, content: string): Promise<void> {
   await writeFile(path.join(cwd, relative), content, "utf8");
 }
 
-function state(content: string, extra: { origin?: string; originHash?: string; record?: OverlayRecord } = {}) {
-  return projectSkillCopyState(cwd, { module: "review", name: "house", content, ...extra });
+async function state(content: string, { record, ...extra }: { origin?: string; originHash?: string; record?: OverlayRecord } = {}) {
+  return (await projectSkillCopyState(cwd, { module: "review", name: "house", content, ...extra, overlay: record === undefined ? {} : { record } })).state;
 }
 
 const imported = { origin: "gone.md", originHash: hashOriginContent(SOURCE) };
@@ -85,12 +85,36 @@ describe("projectSkillCopyState from the import header", () => {
     expect(await state(installed, provenance)).toBe("modified");
   });
 
+  test("a source that changed only in a line the import drops has moved on too", async () => {
+    const installed = stampImportHeader(withOwnHeader, HEADER);
+    await write("src.md", withOwnHeader.replace("Status: draft", "Status: final"));
+    expect(await state(installed, { origin: "src.md", originHash: hashOriginContent(withOwnHeader) })).toBe("modified");
+  });
+
+  test("a copy that only got CRLF line ends and a BOM is unmodified, whichever hash it is judged by", async () => {
+    const crlf = (text: string): string => `\ufeff${text.replaceAll("\n", "\r\n")}`;
+    const byOrigin = stampImportHeader(SOURCE, HEADER);
+    const byInstalledHash = withInstalledHash(stampImportHeader(withOwnHeader, HEADER));
+    for (const installed of [byOrigin, byInstalledHash]) {
+      expect(await state(crlf(installed), imported)).toBe("unmodified");
+      expect(await state(crlf(`${installed}rule two\n`), imported)).toBe("modified");
+    }
+  });
+
   test("a remote or git origin is never read as a path", async () => {
     const installed = `${stampImportHeader(SOURCE, HEADER)}rule two\n`;
     for (const origin of ["https://example.com/SKILL.md", "git+https://example.com/acme.git#abc:SKILL.md"]) {
       expect(await state(installed, { origin, originHash: hashOriginContent(SOURCE) })).toBe("modified");
     }
   });
+});
+
+test("the reviewer inventory reads the origin of a header below the title, and none from the frontmatter", async () => {
+  const older = `---\nname: house\nOrigin: not-this.md\n---\n\n# House\n\n${HEADER}\nrule one\n`;
+  await write(`${PACKAGE}/SKILL.md`, older);
+  expect((await collectReviewers(cwd)).project[0]?.origin).toBe("src.md");
+  await write(`${PACKAGE}/SKILL.md`, "---\nname: house\nOrigin: not-this.md\n---\n\n# House\n");
+  expect((await collectReviewers(cwd)).project[0]?.origin).toBeUndefined();
 });
 
 describe("the installed hash that import and create record", () => {
@@ -227,7 +251,7 @@ describe("overlay packages", () => {
     await write(`${PACKAGE}/SKILL.md`, installed.replace("Last Verified: never", "Last Verified: today"));
     await write(`${PACKAGE}/verification.md`, "rewritten by verify\n");
     await write(`${PACKAGE}/skill-changelog.md`, "local\n");
-    expect(await overlayPackageModified(cwd, record().packages[0]!)).toBe(false);
+    expect(await overlayPackageState(cwd, record().packages[0]!)).toEqual({ state: "unmodified" });
   });
 
   test("an edited or removed recorded file turns the package modified", async () => {
@@ -243,11 +267,11 @@ describe("overlay packages", () => {
 
   test("a written record reads back", async () => {
     await write(OVERLAY_RECORD_PATH, JSON.stringify(record()));
-    expect(await readOverlayRecord(cwd)).toEqual(record());
+    expect(await readOverlayRecordState(cwd)).toEqual({ record: record() });
   });
 
   test("an absent or malformed record is no record", async () => {
-    expect(await readOverlayRecord(cwd)).toBeUndefined();
+    expect(await readOverlayRecordState(cwd)).toEqual({});
     const good = record();
     const pkg = good.packages[0]!;
     const hash = pkg.files["SKILL.md"]!;
@@ -268,7 +292,7 @@ describe("overlay packages", () => {
     ];
     for (const value of ["{", ...bad.map((entry) => JSON.stringify(entry))]) {
       await write(OVERLAY_RECORD_PATH, value);
-      expect({ value, record: await readOverlayRecord(cwd) }).toEqual({ value, record: undefined });
+      expect({ value, state: await readOverlayRecordState(cwd) }).toEqual({ value, state: {} });
     }
   });
 });

@@ -196,3 +196,82 @@ test("a symlinked skill directory is refused and nothing is backed up through it
     expect(skillWarnings(result.warnings)[0]).toContain("is a symlink");
   });
 }, TIMEOUT);
+
+const crlf = (text: string): string => `\ufeff${text.replaceAll("\n", "\r\n")}`;
+
+test("a skill file that only got CRLF line ends and a BOM is no edit; an edited one is saved with its own bytes", async () => {
+  await withProject(async (root, metaprojectRoot) => {
+    const installed = path.join(metaprojectRoot, SKILL, "SKILL.md");
+    const shared = path.join(metaprojectRoot, "skills", "gdskills", "shared", "git-merge-base.md");
+    const older = "# an earlier release\n";
+    const record = await readRecord(metaprojectRoot);
+    record[".metaproject/skills/gdskills/shared/git-merge-base.md"] = sha256(older);
+    await writeFile(path.join(metaprojectRoot, RECORD), JSON.stringify(record));
+    await writeFile(installed, crlf(await bundled()));
+    await writeFile(shared, crlf(older));
+    expect(skillWarnings((await installGdskills(metaprojectRoot, "recommended")).warnings)).toEqual([]);
+    expect(existsSync(path.join(root, BACKUPS))).toBe(false);
+
+    // With no record of what keryx wrote, the incoming file alone has to show it.
+    await rm(path.join(metaprojectRoot, RECORD));
+    await writeFile(installed, crlf(await bundled()));
+    expect(skillWarnings((await installGdskills(metaprojectRoot, "recommended")).warnings)).toEqual([]);
+
+    const edited = crlf(`${await bundled()}The acme house rule.\n`);
+    await writeFile(installed, edited);
+    expect(skillWarnings((await installGdskills(metaprojectRoot, "recommended")).warnings)).toHaveLength(1);
+    expect(await readFile(path.join(root, BACKUPS, "orchestration", "task-implementer", "SKILL.md"), "utf8")).toBe(edited);
+  });
+}, TIMEOUT);
+
+test("a symlinked directory inside a skill is not written through when another file of it cannot be saved", async () => {
+  await withProject(async (root, metaprojectRoot) => {
+    const nested = [...new Bun.Glob("*/**/*").scanSync({ cwd: path.join(metaprojectRoot, "skills", "gdskills"), onlyFiles: true })]
+      .map((file) => file.split("/"))
+      .find((parts) => parts.length > 3 && existsSync(path.join(metaprojectRoot, "skills", "gdskills", parts[0]!, parts[1]!, "SKILL.md")));
+    if (nested === undefined) throw new Error("no bundled skill has a subdirectory");
+    const [category, name, directory, ...rest] = nested as [string, string, string, ...string[]];
+    const skillDir = path.join(metaprojectRoot, "skills", "gdskills", category, name);
+    const elsewhere = path.join(root, "elsewhere");
+    const linkedFile = path.join(elsewhere, ...rest);
+    await mkdir(path.dirname(linkedFile), { recursive: true });
+    await writeFile(linkedFile, "not keryx's\n");
+    await rm(path.join(skillDir, directory), { recursive: true });
+    await symlink(elsewhere, path.join(skillDir, directory));
+    await writeFile(path.join(skillDir, "SKILL.md"), "# mine\n");
+    await writeFile(path.join(root, BACKUPS), "in the way");
+
+    const warnings = skillWarnings((await installGdskills(metaprojectRoot, "recommended")).warnings);
+
+    expect(await readFile(linkedFile, "utf8")).toBe("not keryx's\n");
+    expect(await readFile(path.join(skillDir, "SKILL.md"), "utf8")).toBe("# mine\n");
+    expect(warnings.join("\n")).toContain(`${[directory, ...rest].join("/")} was not updated: it is behind a symlinked directory`);
+  });
+}, TIMEOUT);
+
+test("a SKILL.md that is a symlink is replaced by keryx's file, and what it points to is neither saved nor changed", async () => {
+  await withProject(async (root, metaprojectRoot) => {
+    const installed = path.join(metaprojectRoot, SKILL, "SKILL.md");
+    const elsewhere = path.join(root, "elsewhere.md");
+    await writeFile(elsewhere, "not keryx's\n");
+    await rm(installed);
+    await symlink(elsewhere, installed);
+    const { warnings } = await installGdskills(metaprojectRoot, "recommended");
+    expect(skillWarnings(warnings)).toEqual([]);
+    expect(await readFile(elsewhere, "utf8")).toBe("not keryx's\n");
+    expect(await readFile(installed, "utf8")).toBe(await bundled());
+    expect(existsSync(path.join(root, BACKUPS))).toBe(false);
+  });
+}, TIMEOUT);
+
+test("a record that cannot be written is reported, and the skills are installed all the same", async () => {
+  await withProject(async (_root, metaprojectRoot) => {
+    const installed = path.join(metaprojectRoot, SKILL, "SKILL.md");
+    await rm(path.join(metaprojectRoot, RECORD));
+    await mkdir(path.join(metaprojectRoot, RECORD));
+    await writeFile(installed, "# mine\n");
+    const { warnings } = await installGdskills(metaprojectRoot, "recommended");
+    expect(warnings.join("\n")).toContain(`.metaproject/${RECORD} could not be written (`);
+    expect(await readFile(installed, "utf8")).toBe(await bundled());
+  });
+}, TIMEOUT);

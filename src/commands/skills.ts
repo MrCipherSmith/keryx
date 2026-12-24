@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
+import { terminalSafe } from "../lib/terminal-safe";
 import { pathExists } from "../lib/fs";
 import { readJsonFile, readJsonFileOr } from "../lib/json";
 import { normalizeRouteText, routeTokens } from "../lib/route-tokens";
@@ -295,7 +296,7 @@ async function overlayCommand(args: string[]): Promise<void> {
     if (action !== "install" && action !== "update") {
       throw new OverlayError("keryx skills overlay takes install or update.");
     }
-    rejectUnknownFlags(rest, OVERLAY_FLAGS, `skills overlay ${action}`, { valueFlags: OVERLAY_VALUE_FLAGS });
+    refuseUnknownOverlayFlags(rest, action);
     refusePositionals(rest);
     const valueless = OVERLAY_VALUE_FLAGS.map((name) => valuelessFlagError(rest, name)).find(Boolean);
     if (valueless !== undefined) throw new OverlayError(valueless);
@@ -314,10 +315,17 @@ async function overlayCommand(args: string[]): Promise<void> {
   } catch (error) {
     const message = redactCredentials(error instanceof Error ? error.message : String(error));
     if (json) console.log(JSON.stringify({ schemaVersion: 1, outcome: "error", error: message }, null, 2));
-    else console.error(message);
-    // An unknown flag is a plain Error: a refusal, like the CLI's other usage errors.
-    const usage = error instanceof Error && error.message.startsWith("Unknown option");
-    process.exitCode = error instanceof OverlayError ? error.exitCode : usage ? 1 : 2;
+    else console.error(terminalSafe(message).text);
+    process.exitCode = error instanceof OverlayError ? error.exitCode : 2;
+  }
+}
+
+/** An unknown flag, or a value given to one that takes none, is wrong usage: exit 1. */
+function refuseUnknownOverlayFlags(args: string[], action: string): void {
+  try {
+    rejectUnknownFlags(args, OVERLAY_FLAGS, `skills overlay ${action}`, { valueFlags: OVERLAY_VALUE_FLAGS });
+  } catch (error) {
+    throw new OverlayError(error instanceof Error ? error.message : String(error), 1, { cause: error });
   }
 }
 

@@ -62,7 +62,7 @@ async function isBehindSymlink(skillDir: string, file: string): Promise<boolean>
  * other file is copied on its own, and none through a symlinked directory,
  * which the whole-tree copy would refuse.
  */
-export async function replaceSkillDirectory(
+export async function replaceInstalledDirectory(
   source: string,
   target: string,
   files: ReadonlyMap<string, Uint8Array>,

@@ -2892,6 +2892,15 @@ A project with no record yet (the first update from an older version) cannot tel
 an older keryx copy from your edit, so every differing file is saved and replaced,
 and one line gives the count and the backup directory.
 
+**Edited stack rules.** A rule you edited under `.metaproject/rules/stacks/` is
+treated the same way: saved under
+`.metaproject/data/gdskills/stack-rule-backups/<pack>/` and replaced, or left as
+it is when it cannot be saved. Keep your version in
+`.metaproject/rules/project/stacks/<pack>/`, which keryx reads instead.
+
+A different line ending or byte order mark alone is not an edit, for skills and
+stack rules alike. A backup keeps the file's own bytes.
+
 `update` also moves keryx's own edits out of tracked files. A legacy
 `agentEntrypoints.root` string array is rewritten to the entry form; a managed
 block or keryx-managed hooks that exist only as uncommitted edits in `AGENTS.md`,
@@ -4636,8 +4645,8 @@ keryx skills overlay update
 
 **Source.** A directory, or an `https`, `ssh` or `file://` repository URL (also
 `git+…` and `user@host:path`). A repository is fetched into a temporary clone
-with hooks off, using git's own credentials; a URL that carries a credential, a
-query or a fragment is refused. `--ref` takes a branch, tag or full commit of a
+with hooks off, using git's own credentials. A value that carries a credential, a
+query or a fragment is refused and not printed. `--ref` takes a branch, tag or full commit of a
 repository (default: its head) and is refused for a directory; use
 `file://<absolute path>` for a local repository. `--path` names a directory
 inside the source, folder or repository, that holds the overlay.
@@ -4653,16 +4662,21 @@ inside the source, folder or repository, that holds the overlay.
 A package is a directory with a `SKILL.md`; all its files are copied to
 `.metaproject/project-skills/<module>/<name>/`, and a missing
 `skill-changelog.md` is created. Rules are the `*.md` and `*.mdc` files, copied
-to `.metaproject/rules/project/`. A symlink or a non-UTF-8 file is listed as not
-read. A package marked `deprecated: true` is skipped, and counts as dropped when
-the overlay installed it earlier.
+to `.metaproject/rules/project/`. A package marked `deprecated: true` is skipped,
+and counts as dropped when the overlay installed it earlier.
+
+**Not read.** A symlink, a file that is not UTF-8, a file or directory that
+cannot be read and a name with a control character are listed as not read, with
+the reason. They never count as dropped: a package or rule installed from such an
+entry stays as it is, with its record, and its row reads `skipped`.
 
 **Record.** `.metaproject/project-skills/overlay.json` holds the source, ref,
 path, commit and the hash of every installed file; commit it with the packages.
 A project has one overlay. `install` from the recorded source does what `update`
-does, removals included; `install` from another source is refused, and
-`update --from <source>` moves to it. `update` without options reads the recorded
-source, ref and path.
+does, removals included, and keeps the recorded ref unless you give `--ref`.
+`install` from another source or another `--path` is refused, and
+`update --from <source>` moves to it, without the old ref and path. `update`
+without options reads the recorded source, ref and path.
 
 **What happens to each package and rule.**
 
@@ -4675,8 +4689,11 @@ source, ref and path.
 
 `modified`, `orphaned` and `local` are kept as they are. One edited file keeps
 its whole package: none of it is replaced. The import header of `SKILL.md`,
-`verification.md` and files you added are not counted as edits. `--force` never
-deletes an edited file. A package or rule you delete, `keryx skills remove`
+`verification.md`, files you added, and line endings or a byte order mark alone
+are not counted as edits. `--force` deletes an edited file only where the new
+version needs its place: a file that became a directory of the same name, or the
+reverse. Your own file or directory in such a place refuses the whole run. A
+package or rule you delete, `keryx skills remove`
 included, is installed again by the next update while the source has it.
 
 `--dry-run` writes nothing and prints `would-install`, `would-update`,
@@ -4686,8 +4703,8 @@ path?, packages[], rules[], skipped[] }`, with `outcome` `ok` or `refused`; an
 error prints `{ schemaVersion: 1, outcome: "error", error }`.
 
 **Security.** Every file goes through the security gate of `import`. A finding
-that refuses one file withholds its whole package (`refused`); the others are
-installed. `--allow-flagged` overrides a prompt-injection refusal after you have
+that refuses one file withholds its whole package (`refused`), and the row names
+every refused file; the other packages are installed. `--allow-flagged` overrides a prompt-injection refusal after you have
 read the file. A package named like a bundled skill is always refused, `--force`
 included. A destination that leaves the project through a symlink refuses the
 whole run.
@@ -4706,8 +4723,9 @@ exits `1` or `2` like a real run.
 | `--ref needs a repository URL` | Give the local repository as `file://<absolute path>`. |
 | `cannot tell which module … belongs to` | Add `metadata.category` to that `SKILL.md`. |
 | `cannot fetch … from …` (exit `2`) | Check the URL and ref, and that `git` can reach the repository without prompting. |
-| `nothing to install` (exit `2`) | The source matches neither layout; check `--path`. Nothing is removed. |
-| `overlay.json is not JSON` or `not an overlay record` | Fix the file (for example from git), or delete it and install again. |
+| `nothing to install` (exit `2`) | The source matches neither layout, or nothing in it could be read; check `--path` and the entries the message names. Nothing is removed. |
+| `overlay.json is not JSON` or `not an overlay record` | Restore the file from git. If you cannot, delete it and install again: packages that differ from the source then read `local`, edited or not, and packages the source dropped are no longer tracked. Check them before you use `--force`. |
+| a row reads `skipped` | The source's entry could not be read; the reason names it. Replace a symlink with the file itself, or fix its encoding or permissions. |
 | a row stays `modified` or `local` | Move your change into the overlay or a project skill of your own, then run `update --force`. |
 | a write failed part-way (exit `2`) | Fix the cause and run the same command again. |
 
@@ -6643,7 +6661,7 @@ wider one counts. `KERYX_REVIEW_PR_BASE=off` skips the `gh` read.
 | `jev-contract` | ADDITIONAL orchestrator reviewer (`engine: jev`): check a PR description's own claims, and a linked flow's frozen acceptance criteria, against the diff. See below. |
 | `jev-triage` | Advisory, annotate-only: severity calibration, duplicate-merge candidates, and verifier queue order over a review package's consolidated findings, scored by Jev. See below. |
 | `learn` | Turn collected PR comments from the authors this project configured into a learning proposal for its own local review skill. Reads the collected record; never fetches. See below. |
-| `reviewers` | List bundled and project-local reviewers (`keryx review reviewers [--json]`). The project half is `.metaproject/project-skills/review/<name>/`; each entry carries `paths` + `pathsSource`, `flags`, `flagWarnings`, `familyFlags`, `stackRequires`, `unresolvedRules`, `shadowedRules`, `unresolvedReferences`, `drift`, `copyState` and `accepted` for the orchestrator's filters and dispatch. `drift` is about the source, `copyState` about the installed copy: `local` (no recorded origin), `unmodified` (still what was installed) or `modified` (edited since). A package installed by an [overlay](#skill-overlays) is judged by the overlay record, all its recorded files included; other imports are judged by the `Installed Hash` header line (a package without that line is compared with its source). Files you added do not count. `accepted` is always `null`: keryx does not track acceptance of a copy. The text output shows both on a `copy:` line under each reviewer. `paths` come from `metadata.paths`, else from the globs in the description plus any literal file path named beside them; a description with no glob gives `pathsSource: none` (dispatched on every round) even when it names a file. `flags` come from `metadata.flags` when it has at least one non-empty entry — entries split on commas/whitespace, trimmed, lower-cased and `--`-prefixed; one that is still not `--name` is dropped and reported in `flagWarnings` (a `warning:` line in the text output), and the description's flags are not used even if none survives or the list holds only `--all` (no flags, and no warning for `--all`) — else from the description; an empty `metadata.flags` (`[]`, `''`) leaves the description's flags in force. `metadata.flags` and `metadata.paths` accept a comma-separated string, a flow list or a YAML block list; the frontmatter reader accepts a BOM and CRLF, drops trailing `#` comments, counts only keys directly under `metadata:`, and reads any shape outside that subset as not declared. `drift` is `clean`, `changed`, `missing`, or `none` when no origin was recorded (the text row reads `(no recorded origin)`); an `https://` or `git+` origin is not fetched by listing and reads `clean`. The top-level `bundledSource` says where the bundled half was read: `project` (this project's installed `.metaproject/skills/gdskills/review`), `package` (that directory is absent, so the keryx package's own review skills are listed — not evidence of what is installed here) or `not-found` (neither; exit `1`). |
+| `reviewers` | List bundled and project-local reviewers (`keryx review reviewers [--json]`). The project half is `.metaproject/project-skills/review/<name>/`; each entry carries `paths` + `pathsSource`, `flags`, `flagWarnings`, `familyFlags`, `stackRequires`, `unresolvedRules`, `shadowedRules`, `unresolvedReferences`, `drift`, `copyState` and `accepted` for the orchestrator's filters and dispatch. `drift` is about the source, `copyState` about the installed copy: `local` (no recorded origin), `unmodified` (still what was installed) or `modified` (edited since). A package installed by an [overlay](#skill-overlays) is judged by the overlay record, all its recorded files included; other imports are judged by the `Installed Hash` header line (a package without that line is compared with its source). Files you added and line endings alone do not count. A recorded file or an overlay record that cannot be read makes the copy `modified`, with the cause in `copyStateReason`. `accepted` is always `null`: keryx does not track acceptance of a copy. The text output shows both on a `copy:` line under each reviewer. `paths` come from `metadata.paths`, else from the globs in the description plus any literal file path named beside them; a description with no glob gives `pathsSource: none` (dispatched on every round) even when it names a file. `flags` come from `metadata.flags` when it has at least one non-empty entry — entries split on commas/whitespace, trimmed, lower-cased and `--`-prefixed; one that is still not `--name` is dropped and reported in `flagWarnings` (a `warning:` line in the text output), and the description's flags are not used even if none survives or the list holds only `--all` (no flags, and no warning for `--all`) — else from the description; an empty `metadata.flags` (`[]`, `''`) leaves the description's flags in force. `metadata.flags` and `metadata.paths` accept a comma-separated string, a flow list or a YAML block list; the frontmatter reader accepts a BOM and CRLF, drops trailing `#` comments, counts only keys directly under `metadata:`, and reads any shape outside that subset as not declared. `drift` is `clean`, `changed`, `missing`, or `none` when no origin was recorded (the text row reads `(no recorded origin)`); an `https://` or `git+` origin is not fetched by listing and reads `clean`. The top-level `bundledSource` says where the bundled half was read: `project` (this project's installed `.metaproject/skills/gdskills/review`), `package` (that directory is absent, so the keryx package's own review skills are listed — not evidence of what is installed here) or `not-found` (neither; exit `1`). |
 | `required` | Print the reviewers a round must dispatch (`keryx review required [--mode all\|diff] [--scope <scope.json>] [--blast-radius <blast-radius.json>] [--pr-context <pr-context.md>] [--json]`). Mode `all` (the default) is every installed `review-*` reviewer plus the project reviewers, minus the router, verifier, regression, PR-contract, PR-feedback, greptile and strict entries, minus engine reviewers, minus those the stack scoping rules out, minus path-gated ones no scope-A file matches. Mode `diff` is the set derived from the changed files plus the project reviewers; it needs `--scope` with the file list. Each excluded reviewer prints with its reason. `keryx review start\|ingest --scope <scope.json>` stores the file list as `scope-files.json`, and `keryx review complete` refuses a `research.json` whose `dispatch.mode` is missing or whose `dispatch.selected` omits a required reviewer, unless `dispatch.override` carries `operatorQuote` and `reason`. `review-pr-contract` joins the set, in both modes, only when `pr-context.md` is in the package (`--pr-context` names it, as `--blast-radius` does for `review-regression`); without it the reviewer prints as excluded with that reason. The rule binds a package whose `research.json` was written by `review ledger build` of this version, which stamps `dispatch.roles` with the roles it knows; a `dispatch` without that stamp predates the role, so a package already in flight is not newly refused: the gate passes and `review complete` warns `review-pr-contract not run (package predates the role)`. `review-clean-code` and `review-style` are off by default: they print as excluded with the reason, and `--style` (or `--with-role <role>`; with `--package` the choice is recorded in `round-roles.json`) puts them back. A project switches any role off, or always on, with `reviewRoles.disabled` and `reviewRoles.enabled` in `routing.config.json`; an unknown name is a warning, a core role (`review-logic`, `review-architecture`, `review-regression`) cannot be switched off, and `disabled` is ignored, with a warning, when the change under review edits `routing.config.json`. `--all`, `--gating` and `--depth light` widen or narrow the depth, not the roster: they do not bring a switched-off role back and `--all` / `--gating` say so. `review complete` adds the line `опциональные роли не запускались: …` to `report.md` when such roles did not run. |
 | `mutate` | Run the reviewers' proposed mutants against the tests (`keryx review mutate --test "<command>" --package <review-dir>`). Each mutant is one exact-text replacement in a scratch copy of the worktree; the worktree is never written, and the baseline must pass first or no mutant runs. A mutant is `killed` (the tests failed), `survived` (they passed: no assertion pins that behaviour), `invalid` (the anchor is missing or not unique) or `timeout`. When `--test` is a plain `bun test <paths>` command, each mutant runs with `--bail` (the first red test ends the run; the baseline still runs in full, and any other command shape runs as given); `--no-bail` turns that off and takes no value. One verdict can move: a mutant that fails an early test and would hang in a later one is `killed` with bail and `timeout` without it. The record carries `bail: true` when the bail was applied; always `startedAt`, `loadavg` (sampled at the start of the pass), `provenanceMs`, `copyMs` and `mutantsMs`; `sweptScratch` and `sweepMs` only when the pass removed leftover scratch; and `head` and `treeHash` only when the worktree is the root of a git checkout and the size and time limits of that step held. The copy leaves out linked worktrees (such as those under `.claude/worktrees/` and `.worktrees/`); submodules and embedded clones are copied, and the repository's own mutate-scratch never is, also with `--scratch tmp`. Before copying, a pass removes the operator's own `keryx-mutate-*` directories whose owner died (no heartbeat for two minutes) or stopped refreshing its marker for ten minutes, and unmarked ones older than six hours. `treeHash` covers the tracked changes against HEAD and the untracked, non-ignored files; it leaves out the review packages under `.metaproject/reviews`, ignored files, the inside of an untracked nested repository, and the content of an untracked file over 10 MiB (counted by size only). A mutant may carry `"kind": "behavior"` (the default; it changes what the code does) or `"presentation"` (it changes only how something looks or reads: copy, class names, the order of display rows); any other `kind` is refused when the spec is read. `--cap <n>` runs the first `<n>` candidates only: the record gets `cap` and `not_reached` (the candidates it was given but did not run), the table prints `Not run: <n> candidates (cap <c>)`, and those candidates stay pending, so they still block `review complete` for an attended run exactly as a candidate nobody ran does. Without `--cap` the pass runs every candidate and the record has neither field. The testing reviewers propose a `mutant_candidates` entry for every changed branch, and on a shell host, where a reviewer cannot write, the main session writes them to `mutants.json` unchanged. The default spec is `<review-dir>/research-evidence/mutants.json`; results go to `research-evidence/mutation-<n>.json` and `.md`. For an attended run, `review complete` refuses a package with proposed mutants no pass has run, unless `dispatch.mutationWaiver` carries `operatorQuote` and `reason`; a spec with `"runnable": false` says the tests cannot be run here. |
 | `severity-audit` | Check the severity of findings against what the mutation pass proved (`keryx review severity-audit --package <review-dir> [--dry-run] [--json]`). A finding that cites `mutant:<id>` in its `evidence` is raised to `major` when that mutant survived a recorded run on a file the review changed, no mutant in that file was `killed` or `timeout` in any recorded pass, and the finding was rated `minor`, `nit`, `info` or `low`; the change is recorded as `severity_audit`. A survivor in a file where another mutant was killed is a gap in covered code, and a survivor of kind `presentation` changes no behaviour: in both cases the severity is held, the finding gets `severity_audit.held` (`mutant`, `kind` `covered` or `presentation`, `evidence`, `reason`; a covered note names the kill count), and the command prints `[held]` and counts it apart (`<n> held (survivor does not show wrong behaviour)`); a mutant with no `kind`, and a record written before the field existed, reads as `behavior`. A cited mutant no run executed leaves the finding as it is, labelled `unproven`. It never deletes a finding, and it is separate from the verifier. |

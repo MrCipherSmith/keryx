@@ -5,6 +5,7 @@ import path from "node:path";
 import { assertWritableContained, writeContained } from "../lib/contained-write";
 import { pathExists, toPosix, withFileLock } from "../lib/fs";
 import { readJsonFileOr } from "../lib/json";
+import { withPlainLineEndings } from "../lib/text-lines";
 import { guardOutput, prepareOutputForPersistence } from "../security/guard";
 
 export type ProjectSkillFormat = "auto" | "single" | "package";
@@ -314,8 +315,18 @@ export function resolveOriginPath(ref: string, projectRoot: string): string {
   return path.resolve(projectRoot, trimmed);
 }
 
+/** Whether an Origin names something remote, a URL or `git+<url>#<commit>:<path>`: it is never opened as a path. */
+export function isRemoteOrigin(origin: string): boolean {
+  return /^(https:\/\/|git\+)/i.test(origin);
+}
+
 export function hashOriginContent(content: string): string {
   return `sha256:${createHash("sha256").update(content).digest("hex")}`;
+}
+
+/** The hash an installed text is compared by: line ends and a BOM alone do not change it. */
+export function hashInstalledText(content: string): string {
+  return hashOriginContent(withPlainLineEndings(content));
 }
 
 /**
@@ -357,7 +368,7 @@ const IMPORT_HEADER_LABELS = [
   "Imported At",
   "Status",
   "Last Verified",
-];
+] as const;
 
 export const IMPORT_HEADER_LINE = new RegExp(`^(${IMPORT_HEADER_LABELS.join("|")}):\\s`);
 
@@ -411,6 +422,64 @@ export function stripImportHeader(installed: string): string {
   return `${bom}${text.slice(0, start)}${text.slice(afterHeaderRun(text, start))}`;
 }
 
+/**
+ * The text with every origin line dropped, whatever its line end. An import
+ * stamps its own, and a source's must not stand for them.
+ */
+function dropOriginLines(text: string): string {
+  return (
+    text
+      .replace(/^(?:Origin Hash|Origin|Imported At):[^\n]*\n/gm, "")
+      // Only a recorded value: the words alone may be the author's prose.
+      .replace(/^Installed Hash: sha256:[0-9a-f]{64}\r?\n/gm, "")
+  );
+}
+
+/**
+ * Insert `header` right after the source's frontmatter.
+ *
+ * A header left by an earlier import — the run of header lines directly after
+ * the frontmatter — is replaced, not stacked. Origin lines are stripped
+ * wherever they are, as before. Other labels deeper in the body are the
+ * author's text and are left alone: a `Status:` line in a template is not ours.
+ */
+export function stampImportHeader(source: string, header: string): string {
+  if (!header) return source;
+  // The frontmatter reader (skill-frontmatter.ts) accepts a leading BOM and
+  // CRLF line ends, so the fences are found the same way here: the BOM stays in
+  // front of the file, and the header goes after the whole closing fence line.
+  const bom = byteOrderMarkOf(source);
+  const stripped = dropOriginLines(source.slice(bom.length));
+  const insertAt = afterFrontmatter(stripped);
+  if (insertAt === undefined) return `${bom}${header}${stripped}`;
+  const bodyStart = afterHeaderRun(stripped, insertAt);
+  // A closing fence at the very end of the file has no line end of its own.
+  const separator = insertAt > 0 && stripped[insertAt - 1] !== "\n" ? "\n" : "";
+  return `${bom}${stripped.slice(0, insertAt)}${separator}${header}${stripped.slice(bodyStart)}`;
+}
+
+/**
+ * What {@link stripImportHeader} gives for an import of `source`: the import also
+ * drops the source's own origin lines and header run.
+ */
+export function importedBody(source: string): string {
+  const bom = byteOrderMarkOf(source);
+  return stripImportHeader(`${bom}${dropOriginLines(source.slice(bom.length))}`);
+}
+
+/**
+ * One value of the header keryx stamped. Only the run of header lines after the
+ * frontmatter is read; a copy without one (a scaffold of an earlier keryx has
+ * its header under the title) is read below the frontmatter, never in it.
+ */
+export function importHeaderValue(content: string, label: (typeof IMPORT_HEADER_LABELS)[number]): string | undefined {
+  const text = content.slice(byteOrderMarkOf(content).length);
+  const start = afterFrontmatter(text) ?? 0;
+  const end = afterHeaderRun(text, start);
+  const header = text.slice(start, end > start ? end : text.length);
+  return new RegExp(`^${label}:[ \\t]*(\\S.*)$`, "m").exec(header)?.[1]?.trim();
+}
+
 /** The hash the header records for the installed text, or nothing: no header, or one written before the line existed. */
 export function installedHashOf(content: string): string | undefined {
   const text = content.slice(byteOrderMarkOf(content).length);
@@ -429,9 +498,9 @@ export function withInstalledHash(content: string): string {
   const text = content.slice(bom.length);
   const start = afterFrontmatter(text) ?? 0;
   const end = afterHeaderRun(text, start);
-  const header = text.slice(start, end).replace(/^Installed Hash:.*\n/gm, "");
-  const line = `Installed Hash: ${hashOriginContent(stripImportHeader(content))}`;
-  const recorded = header.replace(/^Origin Hash:.*\n/m, (originHash) => `${originHash}${line}\n`);
+  const header = text.slice(start, end).replace(/^Installed Hash:[^\n]*\n/gm, "");
+  const line = `Installed Hash: ${hashInstalledText(stripImportHeader(content))}`;
+  const recorded = header.replace(/^Origin Hash:[^\n]*\n/m, (originHash) => `${originHash}${line}\n`);
   return `${bom}${text.slice(0, start)}${recorded}${text.slice(end)}`;
 }
 
@@ -887,6 +956,12 @@ export async function registerProjectSkill(projectRoot: string, entry: ProjectSk
   });
 }
 
+/** The registered project skills; none when the manifest is missing or lists none. */
+export async function readProjectSkillRegistry(projectRoot: string): Promise<ProjectSkillRegistryEntry[]> {
+  const manifest = await readJsonFileOr<MetaprojectManifest>(path.join(projectRoot, PROJECT_SKILLS_MANIFEST_PATH), {});
+  return manifest.modules?.gdskills?.projectSkillRegistry ?? [];
+}
+
 /** Drop one skill from the registry and the catalog. The package's files are the caller's. */
 export async function unregisterProjectSkill(projectRoot: string, packagePath: string): Promise<void> {
   await withFileLock(path.join(projectRoot, PROJECT_SKILLS_LOCK_PATH), async () => {
@@ -921,10 +996,8 @@ async function updateManifest(
 }
 
 async function updateSkillsCatalog(projectRoot: string): Promise<void> {
-  const manifestPath = path.join(projectRoot, PROJECT_SKILLS_MANIFEST_PATH);
   const catalogPath = path.join(projectRoot, PROJECT_SKILLS_CATALOG_PATH);
-  const manifest = await readJsonFileOr<MetaprojectManifest>(manifestPath, {});
-  const registry = manifest.modules?.gdskills?.projectSkillRegistry ?? [];
+  const registry = await readProjectSkillRegistry(projectRoot);
   const rows = registry.length > 0
     ? registry.map(projectSkillCatalogRow).join("\n")
     : PROJECT_SKILLS_CATALOG_EMPTY_ROW;

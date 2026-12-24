@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { exportBundle } from "../bundle/export";
-import { OVERLAY_RECORD_PATH, readOverlayRecord, type OverlayRecord } from "./copy-state";
+import { OVERLAY_RECORD_PATH, loadOverlayRecord, type OverlayRecord } from "./copy-state";
 import { importProjectSkills, updateProjectSkills } from "./import-skills";
 import { syncOverlay, type OverlayResult, type SyncOverlayOptions } from "./overlay";
 import { readProjectRuleRegistry } from "./project-rules";
@@ -64,7 +64,7 @@ const pkg = (result: OverlayResult, name = "review-house") => result.packages.fi
 const rule = (result: OverlayResult, ref = "core/naming.mdc") => result.rules.find((row) => row.ref === ref);
 
 async function record(): Promise<OverlayRecord> {
-  const value = await readOverlayRecord(project);
+  const value = await loadOverlayRecord(project);
   if (value === undefined) throw new Error("no record");
   return value;
 }
@@ -407,11 +407,11 @@ describe("decision table: local, not from the overlay", () => {
     await importProjectSkills({ projectRoot: project, from: path.join(source, "skills/review-house"), module: "review" });
     const changelog = await read(`${PKG}/skill-changelog.md`);
     const result = await run("install");
-    expect(["adopted", "installed"]).toContain(pkg(result)?.status ?? "");
+    expect(pkg(result)?.status).toBe("adopted");
     expect(await read(`${PKG}/skill-changelog.md`)).toBe(changelog);
-    expect((await record()).packages.map((entry) => entry.name)).toContain("review-house");
     // The changelog the import wrote is not one the overlay tracks.
-    expect(Object.keys((await record()).packages[1]?.files ?? {})).not.toContain("skill-changelog.md");
+    const recorded = (await record()).packages.find((entry) => entry.name === "review-house");
+    expect(Object.keys(recorded?.files ?? {})).toEqual(["SKILL.md", "templates/report.json"]);
     await flatSource("rule two");
     expect(pkg(await run("update"))?.status).toBe("updated");
   });
@@ -497,9 +497,8 @@ describe("a run that stopped half way", () => {
     expect(await read(`${PKG}/SKILL.md`)).toContain("rule two");
   });
 
-  test("a failed write leaves no record of files that were not written", async () => {
+  test("a file where a directory has to be refuses the run before anything is written", async () => {
     await flatSource();
-    // A directory where the rule's parent must be a directory is a file instead.
     await put(project, ".metaproject/rules/project/core", "a file\n");
     await expect(run("install")).rejects.toThrow("Nothing was written");
     expect(there(OVERLAY_RECORD_PATH)).toBe(false);
@@ -588,7 +587,6 @@ describe("refusals", () => {
     await put(project, OVERLAY_RECORD_PATH, JSON.stringify(saved));
     await expect(run("update")).rejects.toThrow("overlay.json");
     expect(await read(".metaproject/rules/core/keep.mdc")).toBe("keep\n");
-    expect(await readOverlayRecord(project)).toBeUndefined();
   });
 });
 

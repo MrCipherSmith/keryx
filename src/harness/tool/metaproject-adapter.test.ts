@@ -1137,6 +1137,18 @@ test("loadSkill resolves a name in both trees to the bundled skill; the project 
   });
 });
 
+test("loadSkill takes the first of two bundled skills that share a name, a project one or not", async () => {
+  await withSkillsFixture(async (root) => {
+    for (const category of ["core", "orchestration"]) {
+      const directory = path.join(root, ".metaproject/skills/gdskills", category, "shared-name");
+      await mkdir(directory, { recursive: true });
+      await writeFile(path.join(directory, "SKILL.md"), `${category} body\n`);
+    }
+    await writeProjectSkill(root, "acme", "shared-name", "project body\n");
+    expect((await createMetaprojectAdapter(root).loadSkill?.({ name: "shared-name" }))?.content).toBe("core body\n");
+  });
+});
+
 test("loadSkill refuses a bare name held by several project skills and lists their paths", async () => {
   await withSkillsFixture(async (root) => {
     const first = await writeProjectSkill(root, "acme", "house-style", "acme body\n");

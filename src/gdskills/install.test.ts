@@ -2498,6 +2498,57 @@ test("P4 T-5: keryx update saves a hand-edited stack rule before replacing it an
   }
 });
 
+test("a hand-edited stack rule that cannot be saved is left as it is, with a warning, and the next update tries again", async () => {
+  const { root, metaprojectRoot } = await projectWithStack(pkg({ typescript: "^5.6.0" }));
+  try {
+    await installGdskills(metaprojectRoot, "recommended");
+    const rules = path.join(metaprojectRoot, "rules", "stacks", "ts-js-node");
+    const data = path.join(metaprojectRoot, "data", "gdskills");
+    const installed = path.join(rules, "coding-style.mdc");
+    const bundled = await readFile(installed, "utf8");
+    const patterns = await readFile(path.join(rules, "patterns.mdc"), "utf8");
+    const key = ".metaproject/rules/stacks/ts-js-node/coding-style.mdc";
+    const recordPath = path.join(data, "stack-rules-installed.json");
+    // As an earlier version recorded it, so a wrong new entry would show.
+    const record = { ...(JSON.parse(await readFile(recordPath, "utf8")) as Record<string, string>), [key]: "0".repeat(64) };
+    await writeFile(recordPath, JSON.stringify(record));
+    await writeFile(installed, "our own team rule\n");
+    await rm(path.join(rules, "patterns.mdc"));
+    await writeFile(path.join(data, "stack-rule-backups"), "in the way");
+
+    const stackWarnings = async (): Promise<string[]> =>
+      (await installGdskills(metaprojectRoot, "recommended")).warnings.filter((warning) => warning.startsWith("rules/stacks/"));
+    const [warning, ...others] = await stackWarnings();
+    expect(others).toEqual([]);
+    expect(warning).toStartWith("rules/stacks/ts-js-node/coding-style.mdc was not updated: it differs from every version");
+    expect(warning).toContain("it is left as it is, and the next `keryx update` tries again");
+    expect(await readFile(installed, "utf8")).toBe("our own team rule\n");
+    // The pack's other rules are installed.
+    expect(await readFile(path.join(rules, "patterns.mdc"), "utf8")).toBe(patterns);
+    expect((JSON.parse(await readFile(recordPath, "utf8")) as Record<string, string>)[key]).toBe("0".repeat(64));
+
+    await rm(path.join(data, "stack-rule-backups"));
+    expect((await stackWarnings())[0]).toContain("your version is saved at");
+    expect(await readFile(installed, "utf8")).toBe(bundled);
+    expect(await readFile(path.join(data, "stack-rule-backups", "ts-js-node", "coding-style.mdc"), "utf8")).toBe("our own team rule\n");
+
+    // Line ends and a BOM alone are no edit.
+    await writeFile(installed, `\ufeff${bundled.replaceAll("\n", "\r\n")}`);
+    expect(await stackWarnings()).toEqual([]);
+
+    if (process.getuid?.() !== 0) {
+      await writeFile(installed, "unreadable\n");
+      await chmod(installed, 0o000);
+      const [unreadable] = await stackWarnings();
+      await chmod(installed, 0o644);
+      expect(unreadable).toContain("coding-style.mdc was not updated: it could not be read to be saved (EACCES)");
+      expect(await readFile(installed, "utf8")).toBe("unreadable\n");
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("P4 LS-3: an unreadable bundled stacks/ tree is reported, and no unmodified moved copy is removed", async () => {
   const { root, metaprojectRoot } = await projectWithStack(pkg({ react: "^18.3.1", typescript: "^5.6.0" }));
   try {

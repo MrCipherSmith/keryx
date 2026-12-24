@@ -40,3 +40,12 @@ const LOGICAL_LINE_BREAK_RE = new RegExp("\\r\\n|\\r|\\n|\\u2028|\\u2029|\\u0085
 export function splitLogicalLines(text: string): string[] {
   return text.split(LOGICAL_LINE_BREAK_RE);
 }
+
+/**
+ * `text` without a byte order mark and with LF line ends: what a checkout that
+ * converts line endings leaves the same. For comparing two copies of a file,
+ * never for writing one.
+ */
+export function withPlainLineEndings(text: string): string {
+  return (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).replaceAll("\r\n", "\n");
+}

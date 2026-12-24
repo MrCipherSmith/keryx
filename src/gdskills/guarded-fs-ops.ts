@@ -21,6 +21,7 @@ import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { packageAssetRoot } from "../lib/package-assets";
+import { withPlainLineEndings } from "../lib/text-lines";
 import { BUNDLED_GDSKILLS } from "./catalog";
 import { HARNESS_SKILL_RUNTIMES, skillBuildFileName } from "./export";
 import {
@@ -662,11 +663,7 @@ export function movedRuleOverrideMessage(outcome: ProjectOverrideOutcome): { kin
  * that could silently drift from it (round-2 finding T-008).
  */
 export function normalizeRetiredRuleContent(content: Buffer): string {
-  let text = content.toString("utf8");
-  if (text.charCodeAt(0) === 0xfeff) {
-    text = text.slice(1);
-  }
-  return text.replace(/\r\n/g, "\n");
+  return withPlainLineEndings(content.toString("utf8"));
 }
 
 /**

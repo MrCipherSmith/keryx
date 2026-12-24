@@ -1,6 +1,8 @@
 /**
  * The decision table of `keryx skills overlay`, for one unit: a package (all
- * its files) or a rule (one file). No I/O; hashes in, what to do out.
+ * its files) or a rule (one file). No I/O; hashes in, what to do out. Files are
+ * kept in maps, never in plain objects: their names come from the source, and
+ * one may be `constructor` or `__proto__`.
  */
 
 export type UnitAction =
@@ -15,16 +17,17 @@ export type UnitAction =
   | "orphaned"
   | "local";
 
+/** File to the hash it is compared by. */
+export type FileHashes = ReadonlyMap<string, string>;
+
 export type UnitState = {
-  /** File to hash as the record has it; absent when the record does not list the unit. */
-  recorded?: Readonly<Record<string, string>> | undefined;
-  /** File to hash as the source would install it; absent when the source dropped the unit. */
-  desired?: ReadonlyMap<string, string> | undefined;
-  /** Hash of every file of `recorded` and `desired` that is on disk. */
-  disk: ReadonlyMap<string, string>;
+  /** The files as the record has them; absent when the record does not list the unit. */
+  recorded?: FileHashes | undefined;
+  /** The files as the source would install them; absent when the source dropped the unit. */
+  desired?: FileHashes | undefined;
+  /** Every file of `recorded` and `desired` that is on disk. */
+  disk: FileHashes;
   force: boolean;
-  /** Files keryx generates over: a change of one is never an edit. */
-  ignored: ReadonlySet<string>;
   /** Files of `desired` keryx made up itself: a different one already there is kept and not recorded. */
   optional: ReadonlySet<string>;
 };
@@ -34,72 +37,95 @@ export type UnitDecision = {
   writes: string[];
   deletes: string[];
   /** The record's files afterwards; undefined when the unit leaves the record or never enters it. */
-  record: Record<string, string> | undefined;
+  record: FileHashes | undefined;
   /** An edit or a local file was replaced because of `force`. */
   replaced: boolean;
 };
 
+/** `keryx skills verify` writes it, so a changed one in a package is never an edit. */
+const GENERATED_FILES: ReadonlySet<string> = new Set(["verification.md"]);
+
+/** The recorded files that are no longer what was recorded, removed ones included. */
+export function changedFiles(recorded: FileHashes, disk: FileHashes): string[] {
+  return [...recorded].filter(([file, hash]) => !GENERATED_FILES.has(file) && disk.get(file) !== hash).map(([file]) => file);
+}
+
+/** Whether the two paths cannot both be files: one is a directory of the other. */
+export function collide(a: string, b: string): boolean {
+  return a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+}
+
 export function decideUnit(state: UnitState): UnitDecision {
-  const { recorded, desired } = state;
-  if (desired === undefined) return decideDropped(state);
-  const counted = (file: string): boolean => !state.ignored.has(file) && !state.optional.has(file);
-  const differs = (file: string): boolean => state.disk.has(file) && state.disk.get(file) !== desired.get(file);
+  const { recorded, desired, disk } = state;
+  if (desired === undefined) return decideDropped(recorded ?? new Map(), disk);
+  const differs = (file: string): boolean => disk.has(file) && disk.get(file) !== desired.get(file);
+  const unrecorded = [...desired.keys()].filter(
+    (file) => recorded?.has(file) !== true && !GENERATED_FILES.has(file) && !state.optional.has(file) && disk.has(file),
+  );
 
   if (recorded === undefined) {
-    const present = [...desired.keys()].filter((file) => counted(file) && state.disk.has(file));
-    if (present.length === 0) return install(state, desired, "install");
-    if (!present.some(differs)) return install(state, desired, "adopt");
-    return state.force ? { ...install(state, desired, "update"), replaced: true } : keep("local", undefined);
+    if (unrecorded.length === 0) return install(state, desired, "install");
+    if (!unrecorded.some(differs)) return install(state, desired, "adopt");
+    return state.force ? replace(state, desired, unrecorded.filter(differs)) : keep("local", undefined);
   }
 
-  const gone = Object.keys(recorded).every((file) => state.ignored.has(file) || !state.disk.has(file));
-  const edited = [...new Set([...Object.keys(recorded), ...desired.keys()])].filter((file) => {
-    if (state.ignored.has(file) || (state.optional.has(file) && recorded[file] === undefined)) return false;
-    // As recorded, or already what the source has: a run that stopped half way left it.
-    const now = state.disk.get(file);
-    return !(now === desired.get(file) || now === recorded[file]);
-  });
+  const gone = [...recorded.keys()].every((file) => GENERATED_FILES.has(file) || !disk.has(file));
+  // Already what the source has is no edit: a run that stopped half way left it.
+  const edited = [
+    ...changedFiles(recorded, disk).filter((file) => disk.get(file) !== desired.get(file)),
+    ...unrecorded.filter(differs),
+  ];
   // Nothing of it left is not an edit to protect; a different file in the way is.
   if (gone && !edited.some(differs)) return install(state, desired, "install");
   if (edited.length === 0) return install(state, desired, "update");
-  if (!state.force) return keep("modified", recorded);
-  return { ...install(state, desired, "update"), replaced: true };
+  return state.force ? replace(state, desired, edited) : keep("modified", recorded);
 }
 
 /** The source no longer has the unit: its unedited files go, an edited unit stays whole. */
-function decideDropped(state: UnitState): UnitDecision {
-  const recorded = state.recorded ?? {};
-  const files = Object.keys(recorded).filter((file) => state.disk.has(file));
-  const matches = (file: string): boolean => state.disk.get(file) === recorded[file];
-  const gone = files.every((file) => state.ignored.has(file));
-  if (!gone && files.some((file) => !state.ignored.has(file) && !matches(file))) return keep("orphaned", recorded);
-  return { action: gone ? "forget" : "remove", writes: [], deletes: files.filter(matches), record: undefined, replaced: false };
+function decideDropped(recorded: FileHashes, disk: FileHashes): UnitDecision {
+  if (changedFiles(recorded, disk).some((file) => disk.has(file))) return keep("orphaned", recorded);
+  const files = [...recorded.keys()].filter((file) => disk.has(file));
+  const action = files.every((file) => GENERATED_FILES.has(file)) ? "forget" : "remove";
+  const deletes = files.filter((file) => disk.get(file) === recorded.get(file));
+  return { action, writes: [], deletes, record: undefined, replaced: false };
 }
 
-function keep(action: "local" | "modified" | "orphaned", recorded: UnitState["recorded"]): UnitDecision {
-  return { action, writes: [], deletes: [], record: recorded === undefined ? undefined : { ...recorded }, replaced: false };
+function keep(action: "local" | "modified" | "orphaned", recorded: FileHashes | undefined): UnitDecision {
+  return { action, writes: [], deletes: [], record: recorded, replaced: false };
+}
+
+/** `--force`: {@link install} over the `edited` files. */
+function replace(state: UnitState, desired: FileHashes, edited: readonly string[]): UnitDecision {
+  const decision = install(state, desired, "update");
+  const touched = new Set([...decision.writes, ...decision.deletes]);
+  return { ...decision, replaced: edited.some((file) => touched.has(file)) };
 }
 
 /** Bring the unit to `desired`, touching only the files that are not there already. */
-function install(
-  state: UnitState,
-  desired: ReadonlyMap<string, string>,
-  intent: "install" | "update" | "adopt",
-): UnitDecision {
-  const recorded = state.recorded ?? {};
+function install(state: UnitState, desired: FileHashes, intent: "install" | "update" | "adopt"): UnitDecision {
+  const recorded: FileHashes = state.recorded ?? new Map();
   const writes: string[] = [];
-  const record: Record<string, string> = {};
+  const record = new Map<string, string>();
   for (const [file, hash] of desired) {
     const now = state.disk.get(file);
-    const special = state.ignored.has(file) || state.optional.has(file);
-    // A generated or made-up file is replaced only while it is still the one recorded.
-    const write = now !== hash && (!special || now === undefined || now === recorded[file]);
+    const write = now !== hash && mayWrite(state, recorded, file, now);
     if (write) writes.push(file);
-    if (write || now === hash) record[file] = hash;
-    else if (recorded[file] === hash) record[file] = hash;
+    if (write || now === hash || recorded.get(file) === hash) record.set(file, hash);
   }
-  const deletes = Object.keys(recorded).filter((file) => !desired.has(file) && state.disk.get(file) === recorded[file]);
+  const wanted = [...desired.keys()];
+  const deletes = [...recorded.keys()].filter((file) => {
+    if (desired.has(file) || !state.disk.has(file)) return false;
+    // An edited file goes only where the new version needs its place.
+    return state.disk.get(file) === recorded.get(file) || (state.force && wanted.some((other) => collide(file, other)));
+  });
   return { action: settledAction(intent, writes, deletes), writes, deletes, record, replaced: false };
+}
+
+/** A generated or made-up file is replaced only while it is still the one recorded; `force` replaces a recorded made-up one. */
+function mayWrite(state: UnitState, recorded: FileHashes, file: string, now: string | undefined): boolean {
+  if (now === undefined || now === recorded.get(file)) return true;
+  if (GENERATED_FILES.has(file)) return false;
+  return !state.optional.has(file) || (state.force && recorded.has(file));
 }
 
 function settledAction(intent: "install" | "update" | "adopt", writes: string[], deletes: string[]): UnitAction {

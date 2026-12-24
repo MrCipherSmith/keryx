@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, test } from "bun:test";
 import { validateAgainstSchemaObject } from "../../contracts/validator";
 import { toMcpTools } from "../../mcp/metaproject-tools";
+import { exceedsSpillThreshold } from "./output-spill";
 import type { MetaprojectPort, SkillsResolveContextResult } from "./metaproject-port";
 import {
   formatMemory,
@@ -515,6 +516,32 @@ test("skills_catalog formats the structured port result when the method is prese
   expect(result.output).toContain("flow-orchestrator (orchestration) — Task Manager orchestrator.");
   expect(result.output).toContain("[triggers: создай фло]");
   expect(result.output).toContain("gdgraph-router (core) — (no description)");
+});
+
+test("skills_catalog keeps every skill and stays under the shell's spill limit when descriptions are long", async () => {
+  const entry = (name: string, source: "bundled" | "project", description: string) => ({
+    name,
+    path: `.metaproject/${source === "bundled" ? "skills/gdskills/orchestration" : "project-skills/review"}/${name}/SKILL.md`,
+    category: "review",
+    description,
+    triggers: ["a trigger phrase of an ordinary length"],
+    source,
+  });
+  const skills = [
+    ...Array.from({ length: 76 }, (_, index) => entry(`bundled-skill-${index}`, "bundled", "d".repeat(450))),
+    ...Array.from({ length: 20 }, (_, index) => entry(`review-house-${index}`, "project", "p".repeat(1024))),
+  ];
+  const port: MetaprojectPort = { ...recordingPort().port, skillsCatalog: async () => ({ skills, generatedAt: "" }) };
+  const { output } = await op("skills_catalog").invoke(port, {});
+  expect(exceedsSpillThreshold(output)).toBe(false);
+  for (const skill of skills) {
+    expect(output).toContain(`- ${skill.name} (review${skill.source === "project" ? ", project" : ""}) — `);
+    expect(output).toContain(skill.path);
+  }
+
+  // Nothing is cut while the whole text fits.
+  const few = { ...port, skillsCatalog: async () => ({ skills: skills.slice(-3), generatedAt: "" }) };
+  expect((await op("skills_catalog").invoke(few, {})).output).toContain("p".repeat(1024));
 });
 
 test("skills_catalog reports an empty catalog distinctly from 'not available'", async () => {

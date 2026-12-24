@@ -68,9 +68,17 @@ export type PreserveOutcome =
   | { status: "failed"; backup: string; code: string }
   | { status: "unreadable"; code: string };
 
+/** The bytes without a byte order mark and with LF line ends, for a hash that a line-ending conversion does not change. */
+function withPlainLineEndingBytes(bytes: Uint8Array): Buffer {
+  // One character per byte, so a file that is not UTF-8 keeps every other byte.
+  const text = Buffer.from(bytes).toString("latin1");
+  return Buffer.from(text.replace(/^\xef\xbb\xbf/, "").replaceAll("\r\n", "\n"), "latin1");
+}
+
 /**
  * Save the installed file at `rel` under `backup` when it differs both from
- * `incoming` and from every hash in `known`. Never over an earlier backup: a
+ * `incoming` and from every hash in `known` in more than its line ends or a
+ * byte order mark. The backup keeps the file's own bytes. Never over an earlier backup: a
  * taken name gets the next free `.1`, `.2`, …. A symlink at `rel` itself is
  * not read; symlinked parent directories are the caller's to refuse.
  */
@@ -94,6 +102,8 @@ export async function preserveBeforeReplace(
   }
   const hash = sha256Bytes(current);
   if (hash === sha256Bytes(file.incoming) || file.known?.has(hash)) return { status: "unchanged" };
+  const plain = sha256Bytes(withPlainLineEndingBytes(current));
+  if (plain === sha256Bytes(withPlainLineEndingBytes(file.incoming)) || file.known?.has(plain)) return { status: "unchanged" };
   let backup = file.backup;
   for (let n = 1; existsSync(path.join(projectRoot, backup)); n += 1) backup = `${file.backup}.${n}`;
   try {

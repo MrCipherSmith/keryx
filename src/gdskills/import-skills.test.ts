@@ -9,9 +9,9 @@ import {
   PATHS_NONE_WARNING,
   portableOriginRef,
   renderImportProjectSkillsMarkdown,
-  stampImportHeader,
   updateProjectSkills,
 } from "./import-skills";
+import { stampImportHeader } from "./project-skills";
 import { parseSkillFrontmatter } from "./skill-frontmatter";
 import { verifyProjectSkill } from "./verify";
 import { collectReviewers } from "../review/reviewers";

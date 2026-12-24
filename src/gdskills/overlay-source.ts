@@ -15,6 +15,8 @@ export type SourcePackage = {
   origin: string;
   /** Package-relative posix path to the file's text. Always holds `SKILL.md`. */
   files: Map<string, string>;
+  /** Files and directories of the package that were not read, and why. */
+  unread: SkippedSource[];
 };
 
 export type SourceRule = {
@@ -24,10 +26,15 @@ export type SourceRule = {
   origin: string;
 };
 
-/** A package or rule the source has but keryx does not read: an installed copy of it is left as it is. */
-export type WithheldSource = { kind: "package"; name: string; module?: string } | { kind: "rule"; ref: string };
-
 export type SkippedSource = { path: string; reason: string };
+
+/**
+ * Packages or rules the source has at `path` but keryx does not read: what is
+ * installed of them is left as it is. An absent `module` or `name` stands for
+ * any; `under` is a rule's ref or a directory of rules, empty for all of them.
+ */
+export type WithheldSource = SkippedSource &
+  ({ kind: "packages"; module?: string | undefined; name?: string | undefined } | { kind: "rules"; under: string });
 
 export type OverlayContents = {
   packages: SourcePackage[];
@@ -59,13 +66,15 @@ const CREDENTIAL_REFUSAL =
   "--from carries a credential. Give the URL without it and let git's own credential helper or SSH key supply it.";
 // eslint-disable-next-line no-control-regex -- control characters and spaces are what is refused.
 const UNPRINTABLE = /[\u0000-\u0020\u007f]/;
+/** `user@…` or `token@…`, bare or after a scheme with too few slashes to be a URL. */
+const LEADING_USER_INFO = /^(?:[a-z][a-z0-9+.-]*:[/\\]*)?[^/\\]+@/i;
 
 /** What `--from` names. A refusal never quotes the value: it may hold a credential. */
 export function parseOverlayLocator(from: string): Locator {
-  if (from === "" || from.startsWith("-")) {
+  const bare = from.replace(/^git\+/i, "");
+  if (bare === "" || bare.startsWith("-")) {
     throw new OverlayError("--from must be a directory or a repository URL.");
   }
-  const bare = from.replace(/^git\+/i, "");
   if (/^[a-z][a-z0-9+.-]*::/i.test(bare)) {
     throw new OverlayError("--from uses a git remote helper; only https, ssh and file repositories are read.");
   }
@@ -93,7 +102,9 @@ function checkedUrl(url: string, scheme: string): string {
     // An SSH URL names its user; anything else before the `@` is a secret.
     if (scheme !== "ssh" || /:|%3a/i.test(userInfo)) throw new OverlayError(CREDENTIAL_REFUSAL);
   }
-  if (UNPRINTABLE.test(url) || !URL.canParse(url)) throw new OverlayError("--from is not a repository URL.");
+  // With no host before the path, `https:///secret@host` hides its user info from the check above.
+  const hostless = authority === "" && scheme !== "file";
+  if (hostless || UNPRINTABLE.test(url) || !URL.canParse(url)) throw new OverlayError("--from is not a repository URL.");
   return url;
 }
 
@@ -104,12 +115,13 @@ function checkedRef(ref: string): string {
   return ref;
 }
 
-function checkedInnerPath(value: string): string {
+/** `--path` as the record keeps it: no leading `./`, no trailing slash. */
+export function checkedInnerPath(value: string): string {
   const trimmed = value.replace(/^(\.\/)+/, "").replace(/\/+$/, "");
   const segments = trimmed.split("/");
   const unsafe = segments.some((part) => part === "" || part === "." || part === ".." || part.toLowerCase() === ".git");
   // eslint-disable-next-line no-control-regex -- control characters are what is refused.
-  if (unsafe || trimmed.startsWith("-") || /[\\\u0000-\u001f]/.test(trimmed)) {
+  if (unsafe || /[\\\u0000-\u001f]/.test(trimmed)) {
     throw new OverlayError("--path must be a relative directory inside the source.");
   }
   return trimmed;
@@ -135,7 +147,8 @@ export async function readOverlaySource(options: ReadOverlaySourceOptions): Prom
     const directory = resolveOriginPath(locator.path, options.projectRoot);
     const info = await stat(directory).catch(() => undefined);
     if (info?.isDirectory() !== true) {
-      throw new OverlayError(`--from ${redactCredentials(options.from)} is not a directory.`, 2);
+      if (LEADING_USER_INFO.test(options.from)) throw new OverlayError(CREDENTIAL_REFUSAL);
+      throw new OverlayError("--from is not a directory or a repository URL.", 2);
     }
     const contents = await readContents(directory, inner, (relative) =>
       portableOriginRef(path.join(directory, relative), options.projectRoot),
@@ -221,22 +234,29 @@ async function readContents(
     { at: path.join(base, ".metaproject"), skills: "project-skills", rules: "rules/project", nested: true },
     { at: base, skills: "skills", rules: "rules", nested: false },
   ];
+  // A layout directory that is there but not read hides what it holds from every layout.
+  const closed: WithheldSource[] = [];
   for (const layout of layouts) {
     const scan: Scan = { root, originFor, contents: { packages: [], rules: [], withheld: [], skipped: [] } };
-    const skills = await realDirectory(root, path.join(layout.at, layout.skills));
-    if (skills !== undefined) {
-      if (layout.nested) await scanModules(scan, skills);
-      else await scanPackages(scan, skills, undefined);
-    }
-    const rules = await realDirectory(root, path.join(layout.at, layout.rules));
-    if (rules !== undefined) await scanRules(scan, rules, "");
+    const skills = await layoutDirectory(scan, path.join(layout.at, layout.skills));
+    if ("reason" in skills) closed.push({ ...skills, kind: "packages" });
+    else if ("directory" in skills && layout.nested) await scanModules(scan, skills.directory);
+    else if ("directory" in skills) await scanPackages(scan, skills.directory, undefined);
+    const rules = await layoutDirectory(scan, path.join(layout.at, layout.rules));
+    if ("reason" in rules) closed.push({ ...rules, kind: "rules", under: "" });
+    else if ("directory" in rules) await scanRules(scan, rules.directory, "");
     const { packages, rules: found, withheld } = scan.contents;
     if (packages.length + found.length + withheld.length > 0) {
       refuseSharedNames(scan.contents);
-      return scan.contents;
+      return withClosed(scan.contents, closed);
     }
   }
-  return { packages: [], rules: [], withheld: [], skipped: [] };
+  return withClosed({ packages: [], rules: [], withheld: [], skipped: [] }, closed);
+}
+
+function withClosed(contents: OverlayContents, closed: readonly WithheldSource[]): OverlayContents {
+  const seen = new Map(closed.map(({ path: at, reason }) => [at, { path: at, reason }]));
+  return { ...contents, withheld: [...contents.withheld, ...closed], skipped: [...contents.skipped, ...seen.values()] };
 }
 
 async function innerDirectory(root: string, inner: string): Promise<string> {
@@ -248,22 +268,40 @@ async function innerDirectory(root: string, inner: string): Promise<string> {
   return resolved;
 }
 
-/** `directory` when every component below `root` is a real directory, so no link is followed to it. */
-async function realDirectory(root: string, directory: string): Promise<string | undefined> {
-  let current = root;
-  for (const segment of path.relative(root, directory).split(path.sep).filter(Boolean)) {
+type LayoutDirectory = { directory: string } | { absent: true } | SkippedSource;
+
+/** `directory` when every component below the root is a real directory, so no link is followed to it. */
+async function layoutDirectory(scan: Scan, directory: string): Promise<LayoutDirectory> {
+  let current = scan.root;
+  for (const segment of path.relative(scan.root, directory).split(path.sep).filter(Boolean)) {
     current = path.join(current, segment);
-    const info = await lstat(current).catch(() => undefined);
-    if (info?.isDirectory() !== true) return undefined;
+    try {
+      const info = await lstat(current);
+      if (info.isDirectory()) continue;
+      return { path: relativeTo(scan, current), reason: info.isSymbolicLink() ? LINK_REASON : "not a directory" };
+    } catch (error) {
+      if (codeOf(error) === "ENOENT") return { absent: true };
+      return { path: relativeTo(scan, current), reason: unreadableReason(error) };
+    }
   }
-  return current;
+  return { directory: current };
 }
+
+const LINK_REASON = "a symlink is not followed";
+const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? "unknown error";
+const unreadableReason = (error: unknown): string => `cannot be read (${codeOf(error)})`;
 
 const IGNORED_ENTRIES = new Set([".git", ".DS_Store"]);
 
-async function entriesOf(directory: string): Promise<Dirent[]> {
-  const entries = await readdir(directory, { withFileTypes: true });
-  return entries.filter((entry) => !IGNORED_ENTRIES.has(entry.name)).sort((a, b) => a.name.localeCompare(b.name));
+type Listing = { entries: Dirent[] } | { reason: string };
+
+async function entriesOf(directory: string): Promise<Listing> {
+  try {
+    const entries = await readdir(directory, { withFileTypes: true });
+    return { entries: entries.filter((entry) => !IGNORED_ENTRIES.has(entry.name)).sort((a, b) => a.name.localeCompare(b.name)) };
+  } catch (error) {
+    return { reason: unreadableReason(error) };
+  }
 }
 
 const relativeTo = (scan: Scan, absolute: string): string => toPosix(path.relative(scan.root, absolute));
@@ -272,56 +310,95 @@ function skip(scan: Scan, absolute: string, reason: string): void {
   scan.contents.skipped.push({ path: relativeTo(scan, absolute), reason });
 }
 
+type Withheld = { kind: "packages"; module?: string | undefined; name?: string | undefined } | { kind: "rules"; under: string };
+
+/** Report `absolute` as not read, and keep what is installed of it. */
+function withhold(scan: Scan, absolute: string, reason: string, what: Withheld): void {
+  skip(scan, absolute, reason);
+  scan.contents.withheld.push({ ...what, path: relativeTo(scan, absolute), reason });
+}
+
+/** The entries of `directory`; one that cannot be listed is withheld as `what`. */
+async function listOrWithhold(scan: Scan, directory: string, what: Withheld): Promise<Dirent[]> {
+  const listing = await entriesOf(directory);
+  if ("entries" in listing) return listing.entries;
+  withhold(scan, directory, listing.reason, what);
+  return [];
+}
+
+/** Why an entry is not read for its name alone: it would end up in a header line, a registry and a terminal. */
+function nameProblem(name: string): string | undefined {
+  return /[\p{Cc}\p{Zl}\p{Zp}]/u.test(name) ? "a control character in the name" : undefined;
+}
+
+/** Why a file or a directory inside a package or the rules is not read, whatever it holds. */
+function pathProblem(entry: Dirent): string | undefined {
+  if (entry.isSymbolicLink()) return LINK_REASON;
+  return nameProblem(entry.name) ?? (entry.name.includes("\\") ? "a backslash in the name" : undefined);
+}
+
 /** A file's text, or why it is not read. */
 async function readText(entry: Dirent, absolute: string): Promise<{ text: string } | { reason: string }> {
-  if (entry.isSymbolicLink()) return { reason: "a symlink is not followed" };
+  const problem = pathProblem(entry);
+  if (problem !== undefined) return { reason: problem };
   if (!entry.isFile()) return { reason: "not a regular file" };
-  if (entry.name.includes("\\")) return { reason: "a backslash in the name" };
-  const bytes = await readFile(absolute);
-  const text = bytes.toString("utf8");
-  return Buffer.from(text, "utf8").equals(bytes) ? { text } : { reason: "not UTF-8 text" };
+  try {
+    const bytes = await readFile(absolute);
+    const text = bytes.toString("utf8");
+    return Buffer.from(text, "utf8").equals(bytes) ? { text } : { reason: "not UTF-8 text" };
+  } catch (error) {
+    return { reason: unreadableReason(error) };
+  }
 }
 
 async function scanModules(scan: Scan, directory: string): Promise<void> {
-  for (const entry of await entriesOf(directory)) {
+  for (const entry of await listOrWithhold(scan, directory, { kind: "packages" })) {
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
     const absolute = path.join(directory, entry.name);
-    if (entry.isDirectory()) await scanPackages(scan, absolute, entry.name);
-    else if (entry.isSymbolicLink()) skip(scan, absolute, "a symlink is not followed");
+    const problem = entry.isSymbolicLink() ? LINK_REASON : nameProblem(entry.name);
+    if (problem === undefined) await scanPackages(scan, absolute, entry.name);
+    else withhold(scan, absolute, problem, { kind: "packages", module: projectSkillSlug(entry.name) });
   }
 }
 
 /** The packages that are direct children of `directory`; `module` is absent in the flat layout. */
 async function scanPackages(scan: Scan, directory: string, module: string | undefined): Promise<void> {
-  for (const entry of await entriesOf(directory)) {
+  const moduleName = module === undefined ? undefined : projectSkillSlug(module);
+  for (const entry of await listOrWithhold(scan, directory, { kind: "packages", module: moduleName })) {
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
     const absolute = path.join(directory, entry.name);
-    if (entry.isSymbolicLink()) skip(scan, absolute, "a symlink is not followed");
-    else if (entry.isDirectory()) await scanPackage(scan, absolute, entry.name, module);
+    const problem = entry.isSymbolicLink() ? LINK_REASON : nameProblem(entry.name);
+    if (problem === undefined) await scanPackage(scan, absolute, entry.name, module);
+    else withhold(scan, absolute, problem, { kind: "packages", module: moduleName, name: projectSkillSlug(entry.name) });
   }
 }
 
 async function scanPackage(scan: Scan, directory: string, directoryName: string, module: string | undefined): Promise<void> {
-  const skillEntry = (await entriesOf(directory)).find((entry) => entry.name === "SKILL.md");
+  const name = projectSkillSlug(directoryName);
+  const moduleName = module === undefined ? undefined : projectSkillSlug(module);
+  const self: Withheld = { kind: "packages", module: moduleName, name };
+  const listing = await entriesOf(directory);
+  if ("reason" in listing) return withhold(scan, directory, listing.reason, self);
+  const skillEntry = listing.entries.find((entry) => entry.name === "SKILL.md");
   if (skillEntry === undefined) return skip(scan, directory, "no SKILL.md");
   if (!hasProjectSkillSlug(directoryName) || (module !== undefined && !hasProjectSkillSlug(module))) {
     throw new OverlayError(`${relativeTo(scan, directory)} has no letter or digit to name it by.`);
   }
-  const name = projectSkillSlug(directoryName);
-  const moduleName = module === undefined ? undefined : projectSkillSlug(module);
   const skillMd = path.join(directory, "SKILL.md");
   const skill = await readText(skillEntry, skillMd);
-  if (!("text" in skill)) {
-    scan.contents.withheld.push({ kind: "package", name, ...(moduleName === undefined ? {} : { module: moduleName }) });
-    return skip(scan, skillMd, skill.reason);
-  }
+  if (!("text" in skill)) return withhold(scan, skillMd, skill.reason, self);
   if (isDeprecated(skill.text)) return skip(scan, directory, "deprecated");
 
   const files = new Map<string, string>();
-  await collectFiles(scan, directory, "", files);
+  const unread: SkippedSource[] = [];
+  await collectFiles(directory, "", { files, unread });
+  for (const { path: file, reason } of unread) skip(scan, path.join(directory, file), reason);
   scan.contents.packages.push({
     module: moduleName ?? moduleOf(scan, directory, name, skill.text),
     name,
     origin: scan.originFor(relativeTo(scan, skillMd)),
     files,
+    unread,
   });
 }
 
@@ -337,37 +414,41 @@ function moduleOf(scan: Scan, directory: string, name: string, content: string):
   }
 }
 
-async function collectFiles(scan: Scan, directory: string, prefix: string, into: Map<string, string>): Promise<void> {
-  for (const entry of await entriesOf(directory)) {
+async function collectFiles(directory: string, prefix: string, into: Pick<SourcePackage, "files" | "unread">): Promise<void> {
+  const listing = await entriesOf(directory);
+  if ("reason" in listing) {
+    into.unread.push({ path: prefix, reason: listing.reason });
+    return;
+  }
+  for (const entry of listing.entries) {
     const absolute = path.join(directory, entry.name);
     const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-    if (entry.isDirectory()) {
-      await collectFiles(scan, absolute, relative, into);
+    if (entry.isDirectory() && pathProblem(entry) === undefined) {
+      await collectFiles(absolute, relative, into);
       continue;
     }
     const file = await readText(entry, absolute);
-    if ("text" in file) into.set(relative, file.text);
-    else skip(scan, absolute, file.reason);
+    if ("text" in file) into.files.set(relative, file.text);
+    else into.unread.push({ path: relative, reason: file.reason });
   }
 }
 
 const RULE_EXTENSIONS = new Set([".md", ".mdc"]);
 
 async function scanRules(scan: Scan, directory: string, prefix: string): Promise<void> {
-  for (const entry of await entriesOf(directory)) {
+  for (const entry of await listOrWithhold(scan, directory, { kind: "rules", under: prefix })) {
     const absolute = path.join(directory, entry.name);
     const ref = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-    if (entry.isDirectory()) {
+    if (entry.isDirectory() && pathProblem(entry) === undefined) {
       await scanRules(scan, absolute, ref);
-    } else if (!RULE_EXTENSIONS.has(path.extname(entry.name))) {
+    } else if (entry.isFile() && !RULE_EXTENSIONS.has(path.extname(entry.name))) {
       skip(scan, absolute, "not a *.md or *.mdc rule");
     } else {
       const file = await readText(entry, absolute);
       if ("text" in file) {
         scan.contents.rules.push({ ref, content: file.text, origin: scan.originFor(relativeTo(scan, absolute)) });
       } else {
-        scan.contents.withheld.push({ kind: "rule", ref });
-        skip(scan, absolute, file.reason);
+        withhold(scan, absolute, file.reason, { kind: "rules", under: ref });
       }
     }
   }

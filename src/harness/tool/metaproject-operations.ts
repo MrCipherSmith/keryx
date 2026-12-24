@@ -47,6 +47,7 @@ import type {
   WikiPageResult,
   WikiFreshnessResult,
   WikiResolveResult,} from "./metaproject-port";
+import { exceedsSpillThreshold } from "./output-spill";
 import type { ToolDefinition } from "./types";
 import type { InteractiveTool, InteractiveToolResult } from "./builtin/interactive-tools";
 
@@ -347,12 +348,23 @@ export function formatSkillsCatalog(result: SkillsCatalogResult): InteractiveToo
   if (result.skills.length === 0) {
     return { output: "No skills found under .metaproject/skills/gdskills/ or .metaproject/project-skills/.", isError: false };
   }
+  let output = skillsCatalogText(result, Number.POSITIVE_INFINITY);
+  // A spilled result shows only its head and tail: shorter descriptions keep every skill in sight.
+  for (let length = 400; exceedsSpillThreshold(output) && length >= 25; length /= 2) {
+    output = skillsCatalogText(result, length);
+  }
+  return { output, isError: false };
+}
+
+/** Every skill with its category and path; its description and triggers cut to `length` characters each. */
+function skillsCatalogText(result: SkillsCatalogResult, length: number): string {
+  const clip = (text: string): string => (text.length > length ? `${text.slice(0, length).trimEnd()}…` : text);
   const lines = result.skills.map((skill) => {
-    const triggers = skill.triggers !== undefined && skill.triggers.length > 0 ? ` [triggers: ${skill.triggers.join(", ")}]` : "";
+    const triggers = skill.triggers !== undefined && skill.triggers.length > 0 ? ` [triggers: ${clip(skill.triggers.join(", "))}]` : "";
     const origin = skill.source === "project" ? ", project" : "";
-    return `  - ${skill.name} (${skill.category}${origin}) — ${skill.description || "(no description)"}${triggers}\n    ${skill.path}`;
+    return `  - ${skill.name} (${skill.category}${origin}) — ${clip(skill.description || "(no description)")}${triggers}\n    ${skill.path}`;
   });
-  return { output: [`Skills (${result.skills.length}):`, ...lines].join("\n"), isError: false };
+  return [`Skills (${result.skills.length}):`, ...lines].join("\n");
 }
 
 /** Render a structured `skillLoad` result as readable text for the model. */

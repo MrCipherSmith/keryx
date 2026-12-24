@@ -124,6 +124,11 @@ export function selfAnsweredLine(question: string, answerLabel: string): string 
   return terminalSafe(`${shortQuestion} → ${answerLabel}`).text;
 }
 
+/** Output built line by line: a line break inside one of `lines` is escaped too, so a value cannot start a line of its own. */
+export function terminalSafeLines(lines: readonly string[]): string {
+  return lines.map((line) => terminalSafe(line).text).join("\n");
+}
+
 /**
  * `terminalSafe` for multi-line text such as a patch: `\n` and `\t` stay as they are,
  * everything else unsafe (ESC, a bare `\r` that could overwrite the line, ...) is escaped.

@@ -160,7 +160,13 @@ export function caseFold(value: string): string {
   return value.toLowerCase();
 }
 
-const GLOBALLY_FORBIDDEN_EXACT = [caseFold("skills/external-imports.json"), caseFold("learning/index.json"), caseFold("skills/.external-imports.key")];
+const GLOBALLY_FORBIDDEN_EXACT = [
+  caseFold("skills/external-imports.json"),
+  caseFold("learning/index.json"),
+  caseFold("skills/.external-imports.key"),
+  // The record `keryx skills overlay` deletes files by.
+  caseFold("project-skills/overlay.json"),
+];
 const GLOBALLY_FORBIDDEN_PREFIXES = [
   caseFold("learning/observations/"),
   caseFold("data/learning/observations/"),

@@ -2,6 +2,7 @@ import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { optionValue, optionValues } from "../lib/args";
+import { terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { ContainedWriteError, writeContained } from "../lib/contained-write";
 import { pathExists, toPosix } from "../lib/fs";
 import { BUNDLED_GDSKILLS } from "./catalog";
@@ -23,14 +24,12 @@ import {
   assertProjectWritesContained,
   createProjectSkill,
   hasProjectSkillSlug,
-  PROJECT_SKILLS_MANIFEST_PATH,
   projectSkillKey,
   projectSkillPackagePath,
-  afterFrontmatter,
-  afterHeaderRun,
-  byteOrderMarkOf,
   IMPORT_HEADER_LINE,
-  stripImportHeader,
+  importHeaderValue,
+  readProjectSkillRegistry,
+  stampImportHeader,
   withInstalledHash,
   hashOriginContent,
   projectSkillSlug,
@@ -406,7 +405,7 @@ export type UpdateProjectSkillsOptions = {
  * moved on. A skill with no Origin is skipped, not guessed.
  */
 export async function updateProjectSkills(options: UpdateProjectSkillsOptions): Promise<ImportProjectSkillsResult> {
-  const registry = await readRegistry(options.projectRoot);
+  const registry = await readProjectSkillRegistry(options.projectRoot);
   const selected = selectForUpdate(registry, options);
   if (selected.length === 0) {
     throw new Error(
@@ -562,7 +561,7 @@ export function renderImportProjectSkillsMarkdown(result: ImportProjectSkillsRes
       "Non-review modules are registered for `keryx skills route`. They are NOT injected into flow-orchestrator's fixed pipeline — name the skill in a dispatch if you want it there.",
     );
   }
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }
 
 /** `keryx skills update`'s text output: the same rows and warnings as an import, in an update's words. */
@@ -613,7 +612,7 @@ export function renderUpdateProjectSkillsMarkdown(result: ImportProjectSkillsRes
       `Reviewers: \`keryx review reviewers\` must list every updated ${PROJECT_REVIEWER_MODULE}/* name. That is the same call review-orchestrator makes.`,
     );
   }
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }
 
 /** Which file the reviewer ends up reading, for the rows where that is not obvious from the status. */
@@ -878,7 +877,7 @@ function candidateList(candidates: PackageCandidate[]): string {
         : BUNDLED_NAMES.has(candidate.slug)
           ? " (bundled keryx skill name — skipped unless --force)"
           : "";
-      return `  - ${candidate.name}${note}`;
+      return `  - ${terminalSafe(candidate.name).text}${note}`;
     })
     .join("\n");
 }
@@ -910,7 +909,7 @@ function refuseSharedDestinations(label: string, picked: { directory: string; so
   for (const [destination, directories] of byDestination) {
     if (directories.length > 1) {
       throw new Error(
-        `${label}: ${directories.sort().join(" and ")} both import as ${destination}. Narrow --only to one of them, or rename one directory.`,
+        `${label}: ${directories.sort().map((name) => terminalSafe(name).text).join(" and ")} both import as ${destination}. Narrow --only to one of them, or rename one directory.`,
       );
     }
   }
@@ -1428,8 +1427,9 @@ async function writeOne(
     note: `Imported from ${options.from}`,
     origin: source.origin,
     originContent: source.content,
-    ...versionOption(source.content),
-    ...taskTypesOption(source.content),
+    // From the text the gate returned: these go into metaproject.json.
+    ...versionOption(gate.content),
+    ...taskTypesOption(gate.content),
     format: "single",
   });
   await writeGatedSkill(options.projectRoot, created, gate);
@@ -1482,7 +1482,7 @@ type UpdatePlan =
 async function planUpdate(options: UpdateProjectSkillsOptions, entry: RegistryEntry): Promise<UpdatePlan> {
   const skillMd = path.join(options.projectRoot, entry.path, "SKILL.md");
   const current = await readFile(skillMd, "utf8");
-  let origin = options.from ?? metadataLine(current, "Origin");
+  let origin = options.from ?? importHeaderValue(current, "Origin");
   const skippedRow = (reason: string, recorded: string): { row: ImportedProjectSkill } => ({
     row: { name: entry.name, module: entry.module, status: "skipped", path: entry.path, origin: recorded, reason },
   });
@@ -1547,8 +1547,8 @@ async function writeUpdate(
     note: `Updated from origin ${origin}`,
     origin,
     originContent: content,
-    ...versionOption(content),
-    ...taskTypesOption(content),
+    ...versionOption(gate.content),
+    ...taskTypesOption(gate.content),
     format: "single",
   });
   await writeGatedSkill(options.projectRoot, created, gate);
@@ -1598,47 +1598,6 @@ export function extractImportHeader(scaffold: string, version?: string): string 
     .filter((line) => IMPORT_HEADER_LINE.test(line))
     .map((line) => (version && line.startsWith("Version:") ? `Version: ${version}` : line));
   return lines.length > 0 ? `${lines.join("\n")}\n` : "";
-}
-
-/**
- * Insert `header` right after the source's frontmatter.
- *
- * A header left by an earlier import — the run of header lines directly after
- * the frontmatter — is replaced, not stacked. Origin lines are stripped
- * wherever they are, as before. Other labels deeper in the body are the
- * author's text and are left alone: a `Status:` line in a template is not ours.
- */
-export function stampImportHeader(source: string, header: string): string {
-  if (!header) return source;
-  // The frontmatter reader (skill-frontmatter.ts) accepts a leading BOM and
-  // CRLF line ends, so the fences are found the same way here: the BOM stays in
-  // front of the file, and the header goes after the whole closing fence line.
-  const bom = byteOrderMarkOf(source);
-  const stripped = dropOriginLines(source.slice(bom.length));
-  const insertAt = afterFrontmatter(stripped);
-  if (insertAt === undefined) return `${bom}${header}${stripped}`;
-  const bodyStart = afterHeaderRun(stripped, insertAt);
-  // A closing fence at the very end of the file has no line end of its own.
-  const separator = insertAt > 0 && stripped[insertAt - 1] !== "\n" ? "\n" : "";
-  return `${bom}${stripped.slice(0, insertAt)}${separator}${header}${stripped.slice(bodyStart)}`;
-}
-
-/**
- * What {@link stripImportHeader} gives for an import of `source`: the import also
- * drops the source's own origin lines and header run.
- */
-export function importedBody(source: string): string {
-  const bom = byteOrderMarkOf(source);
-  return stripImportHeader(`${bom}${dropOriginLines(source.slice(bom.length))}`);
-}
-
-function dropOriginLines(text: string): string {
-  return text
-    .replace(/^Origin Hash:.*\n/gm, "")
-    .replace(/^Origin:.*\n/gm, "")
-    .replace(/^Imported At:.*\n/gm, "")
-    // Only a recorded value: the words alone may be the author's prose.
-    .replace(/^Installed Hash: sha256:[0-9a-f]{64}\r?\n/gm, "");
 }
 
 /** The task types a skill declares (`metadata.task_types` or `taskTypes`, or the same at the top level). */
@@ -2171,20 +2130,6 @@ function wiringNote(moduleName: string): string {
     return "review-orchestrator will dispatch this after `keryx review reviewers` lists it";
   }
   return "registered for `keryx skills route`; not auto-injected into flow-orchestrator";
-}
-
-function metadataLine(content: string, label: string): string | undefined {
-  const match = content.match(new RegExp(`^${label}:\\s*(.+)$`, "m"));
-  return match?.[1]?.trim();
-}
-
-async function readRegistry(projectRoot: string): Promise<RegistryEntry[]> {
-  const { readJsonFileOr } = await import("../lib/json");
-  const manifestPath = path.join(projectRoot, PROJECT_SKILLS_MANIFEST_PATH);
-  const manifest = await readJsonFileOr<{
-    modules?: { gdskills?: { projectSkillRegistry?: RegistryEntry[] } };
-  }>(manifestPath, {});
-  return manifest.modules?.gdskills?.projectSkillRegistry ?? [];
 }
 
 function selectForUpdate(registry: RegistryEntry[], options: UpdateProjectSkillsOptions): RegistryEntry[] {
