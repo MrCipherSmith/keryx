@@ -127,9 +127,9 @@ const CASES: Array<[string, RoutingConfigLayer | undefined, Record<ModelTier, st
     { light: null, standard: null, deep: null },
   ],
   [
-    "default routing with a class for a failed classification",
+    "a fallback class is for a session model that cannot be used: this one can",
     { schemaVersion: 2, classes, categories: { subagents: { mode: "baseline", fallbackClass: "light" } } },
-    { light: "acme-mini-2", standard: "acme-mini-2", deep: "acme-mini-2" },
+    { light: "acme-medium-3", standard: "acme-medium-3", deep: "acme-medium-3" },
   ],
   [
     "a cost limit the session's model has no price for: refused",

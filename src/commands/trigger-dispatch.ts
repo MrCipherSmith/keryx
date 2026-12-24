@@ -931,15 +931,15 @@ async function dispatchLocked(
       await cleanup();
       // Nothing ran. A branch left here would be reused, and the next run would start from this old commit.
       if (!branchWasThere) await deleteUnmovedBranch(projectRoot, branch, startTip);
-      if (error instanceof TaskClaimRefused) {
-        const why = `the task changed while the run was being prepared: ${error.message}`;
-        return { ...refusal(runId, flow, error.hold.code, why, task), cost: costNow() };
-      }
       if (await flowIsClosed(service, projectRoot, flow)) {
         return {
           ...refusal(runId, flow, "flow-not-in-progress", `flow ${flow} was closed before task ${task.id} started; nothing was written to it.`, task),
           cost: costNow(),
         };
+      }
+      if (error instanceof TaskClaimRefused) {
+        const why = `the flow or the task changed while the run was being prepared: ${error.message}`;
+        return { ...refusal(runId, flow, error.hold.code, why, task), cost: costNow() };
       }
       throw error;
     }

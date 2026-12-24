@@ -459,7 +459,7 @@ describe("flow 565: the operator closes the flow while a run is going on", () =>
   test("closed before the attempt starts: refused as not in progress, before any model call", async () => {
     await writeTriggers([dispatchEntry()]);
     const real = service;
-    service = { ...real, taskAttempt: async (input) => { await closeIt(); return real.taskAttempt(input); } };
+    service = { ...real, taskClaim: async (input) => { await closeIt(); return real.taskClaim(input); } };
     const provider = scripted([]);
     await run(provider);
     expect(provider.calls()).toBe(0);

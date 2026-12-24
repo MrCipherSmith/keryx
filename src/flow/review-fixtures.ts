@@ -204,9 +204,9 @@ export async function writePrCommentFixtureState(input: {
   answered?: Array<{ id: string; author?: string; url?: string }>;
   unanswered?: Array<{ id: string; author?: string; url?: string }>;
 }): Promise<string> {
-  const match = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(input.prUrl);
+  const match = /^https:\/\/[\w.-]+\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(input.prUrl);
   if (!match?.[1] || !match[2]) {
-    throw new Error(`writePrCommentFixtureState needs a GitHub pull request URL, got: ${input.prUrl}`);
+    throw new Error(`writePrCommentFixtureState needs a pull request URL, got: ${input.prUrl}`);
   }
   const repo = match[1];
   const number = Number(match[2]);
