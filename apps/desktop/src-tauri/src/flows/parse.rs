@@ -140,10 +140,11 @@ pub struct FlowBody {
 
 /// The detail body of an already parsed `flow.json` object.
 pub fn body_from_value(v: &Value) -> FlowBody {
+    let version_1 = v.get("schemaVersion").and_then(Value::as_u64) == Some(1);
     let tasks = v
         .get("tasks")
         .and_then(Value::as_array)
-        .map(|items| items.iter().map(parse_task).collect())
+        .map(|items| items.iter().map(|t| parse_task(t, version_1)).collect())
         .unwrap_or_default();
     let list = |key: &str| v.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
     let history = list("history")
@@ -176,15 +177,34 @@ pub fn body_from_value(v: &Value) -> FlowBody {
     }
 }
 
-fn parse_task(t: &Value) -> TaskRow {
+/// How many tries a task has had: the number `keryx flow status` shows (`taskAttemptCount` in
+/// src/flow/machine.ts). A `started` entry and the entry that ends it are one try; an end recorded on its own
+/// is a try too. When the stored count and the log length differ, the record is damaged and the larger one counts.
+/// The dev bridge and keryx are tested on the same cases, tests/fixtures/flows/attempt-counts.json.
+fn attempt_count(t: &Value, version_1: bool) -> usize {
+    let Some(attempts) = t.get("attempts") else {
+        // A version 1 package may have no attempt records: keryx reads a task that left `todo` as one try.
+        return usize::from(version_1 && t.get("status").and_then(Value::as_str) != Some("todo"));
+    };
+    let log = attempts.get("log").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let count = attempts.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
+    if count != log.len() {
+        return count.max(log.len());
+    }
+    let mut tries = 0;
+    let mut open = false;
+    for entry in log {
+        let started = entry.get("outcome").and_then(Value::as_str) == Some("started");
+        if started || !open {
+            tries += 1;
+        }
+        open = started;
+    }
+    tries
+}
+
+fn parse_task(t: &Value, version_1: bool) -> TaskRow {
     let log = t.get("attempts").and_then(|a| a.get("log")).and_then(Value::as_array);
-    let count = t
-        .get("attempts")
-        .and_then(|a| a.get("count"))
-        .and_then(Value::as_u64)
-        .map(|n| n as usize)
-        .or_else(|| log.map(Vec::len))
-        .unwrap_or(0);
     let last_attempt = log.and_then(|l| l.last()).map(|a| Attempt {
         at: field(a, "at").unwrap_or_default(),
         outcome: field(a, "outcome").unwrap_or_default(),
@@ -200,7 +220,7 @@ fn parse_task(t: &Value) -> TaskRow {
             .and_then(Value::as_array)
             .map(|d| d.iter().filter_map(str_of).collect())
             .unwrap_or_default(),
-        attempts: count,
+        attempts: attempt_count(t, version_1),
         last_attempt,
         disposition: field(t, "disposition"),
         disposition_reason: field(t, "dispositionReason"),
@@ -289,6 +309,18 @@ mod tests {
 
     fn parse_card(text: &str, dir_name: &str, criteria_total: Option<usize>) -> Result<FlowCard, String> {
         Ok(card_from_value(&parse_flow_json(text)?, dir_name, criteria_total))
+    }
+
+    #[test]
+    fn attempts_are_the_tries_keryx_counts() {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../tests/fixtures/flows/attempt-counts.json")).unwrap();
+        assert!(!cases.is_empty());
+        for case in &cases {
+            let flow = serde_json::json!({ "schemaVersion": case["schemaVersion"], "tasks": [case["task"]] });
+            let shown = body_from_value(&flow).tasks[0].attempts as u64;
+            assert_eq!(Some(shown), case["attempts"].as_u64(), "{}", case["name"]);
+        }
     }
 
     #[test]
