@@ -91,15 +91,11 @@ import {
 } from "../../../lib/external-providers";
 import { loadRouting } from "../../routing/settings";
 import { MODEL_CLASSES, isModelClass, modelRefKey, type ModelRef } from "../../routing/model-class";
-import { loadModelProfiles, profileKey, type ModelProfile } from "../../routing/model-profile";
+import { profileKey, type ModelProfile } from "../../routing/model-profile";
 import { resolveRoutingForRuntime, type RoutingDecisionReceipt } from "../../routing/routing-runtime";
-import {
-  buildCatalogRoutingSnapshot,
-  catalogRoutingRevision,
-  estimateModelCostUsd,
-} from "../../routing/snapshot-adapter";
+import { estimateModelCostUsd } from "../../routing/snapshot-adapter";
 import type { RoutingRequest } from "../../routing/routing-request";
-import { inspectProviderRoutingFacts, routingPolicyRevision } from "../../routing/provider-facts";
+import { childRoutingFacts } from "../../routing/child-routing-facts";
 import { RoutingBudgetLedger } from "../../routing/routing-budget";
 import { runProductionRoutingClassification } from "../../routing/routing-classifier-service";
 import { DEFAULT_JEV_ROUTING_TARGET } from "../../routing/classifier-adapters";
@@ -1916,45 +1912,21 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       let routingExecutionDenied: RoutingReason | undefined;
       if (!isExternalRuntimeRequest) {
         const observedAt = clock();
-        const external = await resolveExternalSetting({
-          cwd: deps.routingProjectRoot ?? deps.cwd,
-          ...(deps.routingConfigDir === undefined ? {} : { dir: deps.routingConfigDir }),
-        });
-        const { config: externalConfig } = loadExternalProvidersConfig(deps.routingConfigDir);
-        const parentConnected = connectedPredicateFrom(catalog, session);
-        const policyConnected = externalAllowedConnectedPredicate(parentConnected, external.value === "on", externalConfig);
-        const allowedProviders = new Set((detected.length > 0 ? detected : [{ name: parent.providerId }]).map((entry) => entry.name));
-        const externalPolicyAllowed = (providerId: string, modelId: string): boolean => external.value === "on"
-          || (!isProviderIdExternal(providerId, externalConfig) && !isModelIdExternal(modelId, externalConfig));
-        const childAuthorized = (providerId: string, modelId: string): boolean => resolveChildModel(
+        const routingFacts = await childRoutingFacts({
           session,
-          { kind: "explicit", providerId, modelId },
-          { allowedProviders, policy: childReadOnlyPolicy(), providerClass: providerClassIn(deps.routingConfigDir) },
-        ).ok;
-        const targetsByKey = new Map<string, ModelRef>();
-        for (const provider of catalog) {
-          for (const modelId of provider.models) {
-            const target = { providerId: provider.name, modelId };
-            targetsByKey.set(modelRefKey(target), target);
-          }
-        }
-        targetsByKey.set(modelRefKey(session), session);
-        const targets = [...targetsByKey.values()];
-        const providerFacts = inspectProviderRoutingFacts(targets, (target) => deps.describeProvider?.(
-          target.providerId,
-          target.modelId,
-          target.providerId === parent.providerId ? parent.baseUrl : undefined,
-        ));
-        const credentialsAvailable = (target: ModelRef): boolean => allowedProviders.has(target.providerId);
-        const policyAllowed = (target: ModelRef): boolean => externalPolicyAllowed(target.providerId, target.modelId);
-        const parentAllowed = (target: ModelRef): boolean => childAuthorized(target.providerId, target.modelId);
-        const policyRevision = routingPolicyRevision(targets, (target) => ({
-          credentialsAvailable: credentialsAvailable(target),
-          policyAllowed: policyAllowed(target),
-          parentAllowed: parentAllowed(target),
-          cooldown: false,
-        }));
-        const profiles = loadModelProfiles(deps.routingConfigDir, () => Date.parse(observedAt));
+          catalog,
+          projectRoot: deps.routingProjectRoot ?? deps.cwd,
+          configDir: deps.routingConfigDir,
+          observedAt,
+          describe: (target) => deps.describeProvider?.(
+            target.providerId,
+            target.modelId,
+            target.providerId === parent.providerId ? parent.baseUrl : undefined,
+          ),
+        });
+        const { profiles, externalPolicyAllowed, childAuthorized } = routingFacts;
+        const parentConnected = connectedPredicateFrom(catalog, session);
+        const policyConnected = externalAllowedConnectedPredicate(parentConnected, routingFacts.external.on, routingFacts.external.config);
         let routingBudget = routingBudgets.get(routingConfig.configDigest);
         if (routingBudget === undefined) {
           routingBudget = new RoutingBudgetLedger({
@@ -2009,32 +1981,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           }
           request = classified.request;
         }
-        const snapshot = buildCatalogRoutingSnapshot({
-          configDigest: routingConfig.configDigest,
-          observedAt,
-          catalogRevision: catalogRoutingRevision(catalog, profiles),
-          policyRevision,
-          capabilityRevision: providerFacts.capabilityRevision,
-          baseline: session,
-          providers: catalog,
-          profiles,
-          request,
-          policy: {
-            credentialsAvailable,
-            policyAllowed,
-            parentAllowed,
-            availability: (target) => modelRefKey(target) === modelRefKey(session) && credentialsAvailable(target)
-              ? "available"
-              : undefined,
-            // The parent is calling this tool on its own model, which proves that
-            // model makes tool calls even when its static description omits it.
-            capabilities: (target) => modelRefKey(target) === modelRefKey(session) && !providerFacts.capabilities(target).includes("tools")
-              ? [...providerFacts.capabilities(target), "tools"]
-              : providerFacts.capabilities(target),
-            cooldown: () => false,
-            observedLatencyMs: () => null,
-          },
-        });
+        const snapshot = routingFacts.snapshot(request, routingConfig.configDigest);
         const route = (routedRequest: RoutingRequest) => resolveRoutingForRuntime({
           request: routedRequest,
           snapshot,

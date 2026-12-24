@@ -39,6 +39,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { pullRequestPart, samePullRequest } from "../flow/lane";
 import { readReviewRounds, type ReviewRoundRecord } from "../flow/review-gate";
 import { flowsRoot } from "../flow/store";
 import { defaultGitRunner, emptyRangeWarning, mergeBaseOf, resolveBase, type GitResult, type GitRunner } from "./git-base";
@@ -193,10 +194,9 @@ export function sameReviewTarget(recorded: unknown, target: PriorRoundTarget): b
   const ref = text(raw?.ref);
   if (ref === undefined) return false;
   if (ref.trim() === target.ref.trim() && (text(raw?.kind) ?? target.kind) === target.kind) return true;
-  // A bare number is a pull request only where the target says it is one; a branch called "7" is a branch.
-  const mine = target.kind === "pr" || !PR_BARE.test(target.ref.trim()) ? pullRequestOf(target.ref) : undefined;
-  const theirs = text(raw?.kind) === "pr" || !PR_BARE.test(ref.trim()) ? pullRequestOf(ref) : undefined;
-  return mine !== undefined && theirs !== undefined && mine.number === theirs.number && (mine.repo === theirs.repo || mine.repo === "" || theirs.repo === "");
+  const mine = pullRequestPart(target.kind, target.ref);
+  const theirs = pullRequestPart(text(raw?.kind), ref);
+  return mine !== undefined && theirs !== undefined && samePullRequest(mine, theirs);
 }
 
 /**

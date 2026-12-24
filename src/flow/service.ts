@@ -10,8 +10,23 @@ import {
   evaluateTaskGate,
   isUntouchedScaffold,
   nextTask,
+  taskAttemptCount,
+  taskResumeState,
 } from "./machine";
 import { reviewGate } from "./review-gate";
+import {
+  branchConflict,
+  branchNames,
+  checkFlowBranch,
+  landsCode,
+  parseDelivery,
+  readDelivery,
+  resolveStartBranch,
+  startedTask,
+} from "./delivery";
+import { readyTasks } from "./ready";
+import { assertLaneLanded, hasLaneToLand, laneToClear, readLanePr, readLaneToClose, resolveLane } from "./lane";
+import { applyTaskPlan, checkTierFlags, prepareTaskPlan } from "./task-plan";
 import { DEFAULT_OUTCOME_AUTHOR, parseOutcomeAuthor, readOutcomeAuthor, type OutcomeAuthorReading } from "./outcome-author";
 import { isOriginKind, originSummary, readOrigin, resolveOrigin, type FlowOrigin, type OriginReading } from "./origin";
 // The outcome-author vocabulary, re-exported so the CLI, the product module and the
@@ -47,6 +62,9 @@ import { flowStateSchema } from "./schema";
 import { collectContext } from "./context";
 import { findIssueFlows, issueSourceUrl } from "./issue-source";
 export { findIssueFlows, issueSourceUrl } from "./issue-source";
+export { FLOW_DELIVERY_MODES, readDelivery } from "./delivery";
+export { hasLaneToLand } from "./lane";
+export { readyDecision, type HeldTask } from "./ready";
 import { DEFAULT_TASKS } from "./default-tasks";
 import {
   checkConfirmationToken,
@@ -83,6 +101,7 @@ export { appendJournal, flowsRoot, listFlowDirs } from "./store";
 // Flow 565: the local-package-storage probe and the close/reopen vocabulary, reached by the CLI
 // and the operator card through this facade (import policy, rule 2).
 export { readPackageStorage } from "./package-storage";
+export { readMaxTaskWorkers } from "./task-workers";
 export {
   closeContext,
   closeDetails,
@@ -95,7 +114,7 @@ export {
   workingTreeHead,
   type CloseArguments,
 } from "./closure";
-export { closedFlowNextText, isTerminalFlowStatus } from "./machine";
+export { closedFlowNextText, isTerminalFlowStatus, taskAttemptCount } from "./machine";
 // The closed-flow "uncommitted state" note, reached through this facade by the CLI.
 export { uncommittedFlowStateNote, uncommittedFlowStateNotes } from "./uncommitted-state";
 // Acceptance layer W0: the verification-kind vocabulary, re-exported so the CLI,
@@ -241,7 +260,6 @@ import type {
   FlowSummary,
   GateOutcome,
   AttemptOutcome,
-  TaskAttempts,
   OutcomeAuthorSetResult,
   OriginSetResult,
 } from "./types";
@@ -262,7 +280,7 @@ type PrObservation =
   | { kind: "merged-commit" }
   | { kind: "tracker-unavailable" }
   | { kind: "unevaluable" }
-  | { kind: "observed"; exists: boolean; state: string | null };
+  | { kind: "observed"; exists: boolean; state: string | null; unread?: string | undefined };
 
 type CompletionGateEvaluation = {
   gates: GateOutcome[];
@@ -291,6 +309,7 @@ function prMergeState(pr: PrObservation, gates: readonly GateOutcome[]): PrMerge
     case "unevaluable":
       return { state: "unknown", detail: "the tracker call failed" };
     case "observed": {
+      if (pr.unread) return { state: "unknown", detail: `the PR could not be read: ${pr.unread}` };
       if (!pr.exists) return { state: "not-found", detail: "the tracker found no such PR" };
       const state = pr.state?.toUpperCase();
       if (state === "MERGED") return { state: "merged", detail: "PR merged" };
@@ -371,7 +390,7 @@ export function completionFixHint(gate: GateOutcome, flowId: string): string | u
 }
 
 /**
- * Append one attempt to a task, returning the counter it now carries.
+ * Append one entry to a task's attempt log and keep the stored counter in step.
  *
  * One writer, two callers: `taskAttempt` (the explicit verb) and `taskDone`
  * (which records the attempt a `failed`/`blocked` close implies). Sharing it is
@@ -387,12 +406,116 @@ function recordAttempt(
   outcome: AttemptOutcome,
   at: string,
   detail?: string | undefined,
-): TaskAttempts {
+): void {
   const attempts = task.attempts ?? { count: 0, log: [] };
   attempts.count += 1;
   attempts.log.push({ at, outcome, ...(detail?.trim() ? { detail: detail.trim() } : {}) });
   task.attempts = attempts;
-  return attempts;
+}
+
+/** Why an unattended run may not take a task now. The codes are the dispatcher's refusal codes. */
+export type UnattendedHold = {
+  code:
+    | "flow-not-in-progress"
+    | "nothing-ready"
+    | "blocked"
+    | "open-attempt"
+    | "task-has-lane"
+    | "task-needs-lane"
+    | "files-held"
+    | "attempt-cap";
+  why: string;
+};
+
+/** An unattended run only works a started flow: not one that is blocked, implemented or not started yet. */
+export function flowNotInProgress(flow: Pick<FlowState, "id" | "status">): UnattendedHold | undefined {
+  return flow.status === "in-progress"
+    ? undefined
+    : {
+        code: "flow-not-in-progress",
+        why: `flow ${flow.id} is "${flow.status}", not "in-progress" — an unattended run only works a started flow.`,
+      };
+}
+
+/**
+ * Whether an unattended run may take `task` as the flow is now, at most
+ * `maxAttempts` attempts in all. The dispatcher asks when it picks the task, and
+ * `taskClaim` asks again under the flow lock: the whole question, because anything
+ * may have changed while the run was being prepared.
+ *
+ * In a `task-prs` flow a run can neither open nor merge a lane, so it takes no
+ * task that lands code, and other tasks only when `flow next --ready` lists them.
+ */
+export function unattendedHold(flow: FlowState, task: FlowTask, maxAttempts: number): UnattendedHold | undefined {
+  const notStarted = flowNotInProgress(flow);
+  if (notStarted !== undefined) return notStarted;
+  return taskHold(flow, task) ?? deliveryHold(flow, task) ?? attemptCapHold(task, maxAttempts);
+}
+
+/** The task itself: done, waiting for another task, or being worked. */
+function taskHold(flow: FlowState, task: FlowTask): UnattendedHold | undefined {
+  const resume = taskResumeState(task);
+  if (resume.kind === "done") return { code: "nothing-ready", why: `task ${task.id} is already done.` };
+  if (resume.kind === "unresolved") {
+    return {
+      code: "open-attempt",
+      why:
+        `task ${task.id} carries an open attempt (${resume.reason}) — someone may be working it, or its work half-landed. ` +
+        "Resolve it (`keryx flow task attempt … --outcome failed|blocked` or `task done`) before an unattended run touches it.",
+    };
+  }
+  const waitingOn = (task.dependsOn ?? []).filter((id) => flow.tasks.find((other) => other.id === id)?.status !== "done");
+  if (waitingOn.length === 0) return undefined;
+  return { code: "blocked", why: `task ${task.id} waits on ${waitingOn.join(", ")}.` };
+}
+
+/** One attempt is one run, however many lines its log holds. */
+function attemptCapHold(task: FlowTask, maxAttempts: number): UnattendedHold | undefined {
+  const attempts = taskAttemptCount(task);
+  if (attempts < maxAttempts) return undefined;
+  return {
+    code: "attempt-cap",
+    why:
+      `task ${task.id} already has ${attempts} attempt(s), at the cap of ${maxAttempts} (dispatch.maxAttempts) — ` +
+      "not dispatching it again unattended.",
+  };
+}
+
+/** How the flow delivers: a lane, or files that work in flight holds. */
+function deliveryHold(flow: FlowState, task: FlowTask): UnattendedHold | undefined {
+  if (hasLaneToLand(flow, task)) {
+    return {
+      code: "task-has-lane",
+      why:
+        `task ${task.id} has a lane (${task.lane?.pr ?? task.lane?.branch}) and closes once that pull request is merged into the flow branch — ` +
+        `an unattended run cannot merge it. Finish the lane, then \`keryx flow task done ${flow.id} ${task.id}\`.`,
+    };
+  }
+  if (readDelivery(flow) !== "task-prs") return undefined;
+  if (landsCode(task)) {
+    return {
+      code: "task-needs-lane",
+      why:
+        `task ${task.id} (${task.kind}) lands code, and flow ${flow.id} delivers as task-prs: such a task lands through a lane of its own, ` +
+        "which an unattended run can neither open nor merge. Run it with flow-orchestrator in a session.",
+    };
+  }
+  const held = readyTasks(flow.tasks).held.find((entry) => entry.task.id === task.id);
+  if (held === undefined) return undefined;
+  return {
+    code: "files-held",
+    why:
+      `task ${task.id} cannot start beside the work in flight (${held.reason}${held.with.length > 0 ? `: ${held.with.join(", ")}` : ""}). ` +
+      `\`keryx flow next ${flow.id} --ready\` shows what holds it.`,
+  };
+}
+
+/** A claim that lost: somebody took or changed the task first. Nothing was written. */
+export class TaskClaimRefused extends Error {
+  constructor(readonly hold: UnattendedHold) {
+    super(hold.why);
+    this.name = "TaskClaimRefused";
+  }
 }
 
 /**
@@ -616,7 +739,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       try {
         if (deps.tracker && (await deps.tracker.detect())) {
           const status = await deps.tracker.prStatus(flow.pr.url);
-          pr = { kind: "observed", exists: status.exists, state: status.state ?? null };
+          const unread = status.exists || status.missing ? undefined : status.error;
+          pr = { kind: "observed", exists: status.exists, state: status.state ?? null, unread };
           if (typeof status.headSha === "string" && status.headSha !== "") {
             evaluatedHeadCommit ??= status.headSha;
           }
@@ -626,7 +750,15 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
               : {
                   name: "pull-request",
                   status: "fail",
-                  detail: !status.exists ? "PR not found" : "PR checks not green",
+                  // Fixed texts: a gate detail is stored in flow.json, and an operator's yes is bound to it word
+                  // for word. The reader's own cause goes to the merge reading, which is only printed.
+                  detail: !status.exists
+                    ? unread
+                      ? "PR could not be read"
+                      : "PR not found"
+                    : status.checksGreen === null
+                      ? "PR checks could not be read"
+                      : "PR checks not green",
                 },
           );
         } else {
@@ -754,6 +886,30 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
     });
   }
 
+  /** Record an attempt. `claim` may refuse it by throwing: it sees the flow as it is under the lock, whatever its status. */
+  async function recordTaskAttempt(
+    { cwd, id, taskId, outcome, detail }: Parameters<FlowService["taskAttempt"]>[0],
+    claim?: (flow: FlowState, task: FlowTask) => void,
+  ): Promise<FlowState> {
+    return mutate(cwd, id, async ({ dir, flow }) => {
+      if (claim === undefined) refuse(closedFlowRefusal("flow task attempt", flow));
+      await assertAcIntact(cwd, dir, flow);
+      const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
+      if (!task) {
+        throw new Error(`Task not found: ${taskId}. Known: ${flow.tasks.map((t) => t.id).join(", ")}`);
+      }
+      claim?.(flow, task);
+      recordAttempt(task, outcome, now(), detail);
+      return save(
+        cwd,
+        dir,
+        flow,
+        "task-attempt",
+        `${task.id}: ${outcome} (attempt ${taskAttemptCount(task)})${detail?.trim() ? ` — ${detail.trim()}` : ""}`,
+      );
+    });
+  }
+
   async function transition(
     cwd: string,
     dir: string,
@@ -828,6 +984,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       // for the caller.
       const outcomeAuthor =
         input.outcomeAuthor === undefined ? undefined : parseOutcomeAuthor(input.outcomeAuthor);
+      // Flow 571: refused before anything is created, like `--outcome-author`.
+      const delivery = input.delivery === undefined ? undefined : parseDelivery(input.delivery, "--delivery");
 
       // The origin never refuses: the evidence rule (`resolveOrigin`) either
       // yields an origin to record or a note saying why not, and an invalid kind
@@ -881,8 +1039,19 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
           if (existing.length > 1) throw new Error("Several Flows match this issue. Select a package in Issues, or use --new for separate work.");
           if (existing[0]) {
             const { flow, dir, cwd } = existing[0];
-            return { flow, dir: path.relative(input.cwd, path.join(flowsRoot(cwd), dir)), existingCwd: cwd,
-              contextNotes: ["Existing Flow for this issue. Use --new only to create separate work."] };
+            const contextNotes = ["Existing Flow for this issue. Use --new only to create separate work."];
+            // Flow 571: said, not silently dropped — the existing flow keeps its own mode.
+            if (delivery !== undefined && delivery !== readDelivery(flow)) {
+              // The command is offered only where it would not be refused.
+              const elsewhere = path.resolve(cwd) === path.resolve(input.cwd) ? "" : ` from ${cwd}`;
+              contextNotes.push(
+                `--delivery ${delivery} was not applied: the flow delivers as ${readDelivery(flow)}.` +
+                  (startedTask(flow.tasks)
+                    ? " Its work has started, so the mode is fixed."
+                    : ` Change it${elsewhere} with keryx flow delivery set ${flow.id} ${delivery} --reason "<why>".`),
+              );
+            }
+            return { flow, dir: path.relative(input.cwd, path.join(flowsRoot(cwd), dir)), existingCwd: cwd, contextNotes };
           }
         }
         // Flow 384: the ledger only knows what THIS clone handed out. A number
@@ -946,6 +1115,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
           // an absent key is what "no base was named" has to look like on disk
           // for the not-recorded state to stay distinguishable from a pass.
           ...(input.baseBranch === undefined ? {} : { baseBranch: input.baseBranch }),
+          ...(delivery === undefined ? {} : { delivery }),
           // Owner is NEVER inferred (AC1): only an explicit non-empty --owner
           // on `flow init` populates it, so `basis` is always "stated". No
           // key at all is what "nobody named an owner yet" looks like on disk.
@@ -1181,7 +1351,13 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
     },
 
     async start({ cwd, id }): Promise<FlowState> {
-      return mutate(cwd, id, ({ dir, flow }) => transition(cwd, dir, flow, "in-progress", "started"));
+      return mutate(cwd, id, async ({ dir, flow }) => {
+        if (readDelivery(flow) !== "task-prs") return transition(cwd, dir, flow, "in-progress", "started");
+        // Checked before the branch, so a flow that cannot start says that and not something about git.
+        assertTransition(flow.status, "in-progress");
+        flow.branch = await resolveStartBranch(cwd, flow);
+        return transition(cwd, dir, flow, "in-progress", "started", `flow branch: ${flow.branch}`);
+      });
     },
 
     async taskAdd(input): Promise<FlowState> {
@@ -1273,6 +1449,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
     },
 
     async taskDone({ cwd, id, taskId, disposition, reason, acRefs, evidenceRefs, runLink, projectContext }): Promise<FlowState> {
+      // Flow 571: GitHub is asked before the lock; the gate below judges the answer under it.
+      const laneReading = await readLaneToClose(cwd, deps.tracker, (await load(cwd, id)).flow, taskId, { disposition, reason });
       return mutate(cwd, id, async ({ dir, flow }) => {
       refuse(closedFlowRefusal("flow task done", flow));
       await assertAcIntact(cwd, dir, flow);
@@ -1289,6 +1467,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         resultFile: projectContext?.resultFile,
         resolvedFile: projectContext?.resolvedFile,
       });
+      assertLaneLanded(flow, task, { disposition, reason }, laneReading);
       task.status = "done";
       // Disposition is distinct from status (TM-01 §6). Honor an explicit
       // disposition; otherwise default a completed task to "completed".
@@ -1352,22 +1531,59 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       });
     },
 
-    async taskAttempt({ cwd, id, taskId, outcome, detail }): Promise<FlowState> {
+    async taskLane({ cwd, id, taskId, ...change }): Promise<FlowState> {
+      if ("clear" in change) {
+        if (!change.clear.trim()) throw new Error('flow task lane --clear requires --reason "<why>"');
+        validateSingleLineReason(change.clear);
+      }
+      // Asked before the lock, as in `taskDone`.
+      const reading = "clear" in change || change.pr === undefined ? undefined : await readLanePr(cwd, deps.tracker, change.pr);
       return mutate(cwd, id, async ({ dir, flow }) => {
-        refuse(closedFlowRefusal("flow task attempt", flow));
+        refuse(closedFlowRefusal("flow task lane", flow));
         await assertAcIntact(cwd, dir, flow);
         const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
         if (!task) {
           throw new Error(`Task not found: ${taskId}. Known: ${flow.tasks.map((t) => t.id).join(", ")}`);
         }
-        const attempts = recordAttempt(task, outcome, now(), detail);
-        return save(
-          cwd,
-          dir,
-          flow,
-          "task-attempt",
-          `${task.id}: ${outcome} (attempt ${attempts.count})${detail?.trim() ? ` — ${detail.trim()}` : ""}`,
-        );
+        if ("clear" in change) {
+          const { branch, pr } = laneToClear(task);
+          delete task.lane;
+          return save(cwd, dir, flow, "task-lane-cleared", `${task.id}: ${branch}${pr ? ` -> ${pr}` : ""} (${change.clear.trim()})`);
+        }
+        const lane = await resolveLane(cwd, flow, task, change, reading);
+        task.lane = lane;
+        return save(cwd, dir, flow, "task-lane-set", `${task.id}: ${lane.branch}${lane.pr ? ` -> ${lane.pr}` : ""}`);
+      });
+    },
+
+    async taskAttempt(input): Promise<FlowState> {
+      return recordTaskAttempt(input);
+    },
+
+    async taskClaim({ maxAttempts, ...input }): Promise<FlowState> {
+      return recordTaskAttempt({ ...input, outcome: "started" }, (flow, task) => {
+        const hold = unattendedHold(flow, task, maxAttempts);
+        if (hold !== undefined) throw new TaskClaimRefused(hold);
+      });
+    },
+
+    async taskPlan({ cwd, id, taskId, ...request }): Promise<FlowState> {
+      checkTierFlags(request);
+      if (request.reason !== undefined) validateSingleLineReason(request.reason);
+      const prepared = await prepareTaskPlan(cwd, request, deps.taskModels);
+      return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow task plan", flow));
+        await assertAcIntact(cwd, dir, flow);
+        const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
+        if (!task) {
+          throw new Error(`Task not found: ${taskId}. Known: ${flow.tasks.map((t) => t.id).join(", ")}`);
+        }
+        if (task.status === "done") {
+          throw new Error(`flow task plan: ${task.id} is done; a plan is for work still to be dispatched.`);
+        }
+        const file = acPath(cwd, dir);
+        const criteria = (await pathExists(file)) ? await readFile(file, "utf8") : "";
+        return save(cwd, dir, flow, "task-planned", applyTaskPlan(task, criteria, request, prepared));
       });
     },
 
@@ -1527,9 +1743,62 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       return mutate(cwd, id, async ({ dir, flow }) => {
         refuse(closedFlowRefusal("flow base set", flow));
         await assertAcIntact(cwd, dir, flow);
+        // Flow 571: the base stays apart from the flow branch and from every lane.
+        const conflict = await branchConflict(cwd, flow, "base", await branchNames(cwd, base));
+        if (conflict !== undefined) {
+          throw new Error(
+            conflict.with === "lane"
+              ? `flow base set: "${conflict.task.lane?.branch}" is the lane of ${conflict.task.id} in flow ${flow.id}, and a lane cannot be the base branch.`
+              : `flow base set: "${flow.branch}" is flow ${flow.id}'s own branch, and the base branch cannot be the flow branch.`,
+          );
+        }
         const previous = flow.baseBranch ?? "not set";
         flow.baseBranch = base.trim();
         return save(cwd, dir, flow, "base-set", `${previous} → ${flow.baseBranch}: ${reason.trim()}`);
+      });
+    },
+
+    async deliverySet({ cwd, id, delivery, reason }): Promise<FlowState> {
+      const next = parseDelivery(delivery, "flow delivery set");
+      if (!reason?.trim()) {
+        throw new Error('flow delivery set requires --reason "<why>"');
+      }
+      validateSingleLineReason(reason);
+      return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow delivery set", flow));
+        await assertAcIntact(cwd, dir, flow);
+        const started = startedTask(flow.tasks);
+        if (started) {
+          const why =
+            (started.attempts?.count ?? 0) > 0 ? "already has an attempt" : started.lane ? "already has a lane" : "is already done";
+          throw new Error(
+            `flow delivery set: ${started.id} of flow ${flow.id} ${why}, so the delivery mode is fixed at ${readDelivery(flow)}.`,
+          );
+        }
+        const previous = readDelivery(flow);
+        flow.delivery = next;
+        if (next === "single-pr") delete flow.branch;
+        return save(cwd, dir, flow, "delivery-set", `${previous} -> ${next} (${reason.trim()})`);
+      });
+    },
+
+    async branchSet({ cwd, id, branch, reason }): Promise<FlowState> {
+      if (!branch?.trim() || !reason?.trim()) {
+        throw new Error('flow branch set requires --branch <branch> and --reason "<why>"');
+      }
+      validateSingleLineReason(reason);
+      return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedFlowRefusal("flow branch set", flow));
+        await assertAcIntact(cwd, dir, flow);
+        if (readDelivery(flow) !== "task-prs") {
+          throw new Error(
+            `flow branch set: flow ${flow.id} delivers as single-pr and records no flow branch. ` +
+              `Change the mode first: keryx flow delivery set ${flow.id} task-prs --reason "<why>".`,
+          );
+        }
+        const previous = flow.branch ?? "not set";
+        flow.branch = await checkFlowBranch(cwd, flow, branch.trim(), "flow branch set");
+        return save(cwd, dir, flow, "branch-set", `${previous} -> ${flow.branch} (${reason.trim()})`);
       });
     },
 
@@ -1549,7 +1818,16 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       if (deps.tracker && (await deps.tracker.detect())) {
         const pr = await deps.tracker.prStatus(prUrl);
         if (!pr.exists) {
-          throw new Error(`PR not found or inaccessible: ${prUrl}`);
+          throw new Error(`PR not found or inaccessible: ${prUrl}${pr.error ? ` (${pr.error})` : ""}`);
+        }
+        // Flow 571: a pull request into the flow branch or a lane is a task's, never the flow's own.
+        const target = pr.baseRefName ? await branchConflict(cwd, flow, "base", [pr.baseRefName]) : undefined;
+        if (target !== undefined) {
+          throw new Error(
+            `flow implemented: ${prUrl} goes into "${pr.baseRefName}", ` +
+              `${target.with === "lane" ? `the lane of ${target.task.id}` : "the flow's own branch"}, so it is not flow ${flow.id}'s pull request. ` +
+              `Record the one that goes from the flow branch${flow.branch ? ` "${flow.branch}"` : ""} into the base branch${flow.baseBranch ? ` "${flow.baseBranch}"` : ""}.`,
+          );
         }
         if (!pr.isDraft) {
           detail += " (warning: PR is not a draft)";

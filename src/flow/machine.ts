@@ -117,7 +117,8 @@ export function isBlockedTask(task: FlowTask): boolean {
  * (flow 211, AC8).
  *
  * Every clause is an observed fact about the record: `origin` was written at
- * creation, `status` is still the initial one, and the attempt log is empty.
+ * creation, `status` is still the initial one, the attempt log is empty and no
+ * lane is recorded (flow 571: a branch of its own means the work has begun).
  * There is deliberately no time term. "Untouched" is checkable; "stale" would
  * need a threshold, and a threshold invites a rule that closes the row when it
  * trips — which would record a judgement nobody made. This predicate only ever
@@ -125,7 +126,7 @@ export function isBlockedTask(task: FlowTask): boolean {
  * the gate passes.
  */
 export function isUntouchedScaffold(task: FlowTask): boolean {
-  return task.origin === "scaffold" && task.status === "todo" && (task.attempts?.count ?? 0) === 0;
+  return task.origin === "scaffold" && task.status === "todo" && (task.attempts?.count ?? 0) === 0 && task.lane === undefined;
 }
 
 /** A disposition this build does not recognise. Fails the gate; never passes it. */
@@ -178,6 +179,37 @@ export function isUnknownDisposition(task: FlowTask): boolean {
 // a completed task the log ALWAYS ends open. `status` is therefore the first
 // thing consulted below, not the log; a classifier that read the log first
 // would have accused all 99 of being interrupted.
+
+/**
+ * How many attempts (tries) a task has had: the number the `keryx flow` and `keryx review loop` commands show and the
+ * trigger dispatcher compares with its cap.
+ *
+ * The log holds one entry when an attempt starts and another when it ends, and the stored `attempts.count` is the
+ * number of entries, so it says about twice the real number. An attempt is a `started` entry together with the entry
+ * that closes it, or a closing entry recorded on its own.
+ *
+ * Both unclear cases take the higher number, the safe side for a cap:
+ * - The stored count and the length of the log differ (a damaged record, or a count with no log): the larger of the two.
+ * - Two sessions overlapped (`started, started, failed, failed`): 3. The log cannot tell an overlap from an abandoned
+ *   start, so the second end counts as an attempt of its own.
+ */
+export function taskAttemptCount(task: Pick<FlowTask, "attempts">): number {
+  const log = task.attempts?.log ?? [];
+  const count = task.attempts?.count ?? 0;
+  if (count !== log.length) return Math.max(count, log.length);
+  let attempts = 0;
+  let open = false;
+  for (const entry of log) {
+    if (entry.outcome === "started") {
+      attempts += 1;
+      open = true;
+    } else {
+      if (!open) attempts += 1;
+      open = false;
+    }
+  }
+  return attempts;
+}
 
 /** Outcomes that leave an attempt OPEN: something began and never reported an end. */
 const NON_TERMINAL_OUTCOMES: ReadonlySet<AttemptOutcome> = new Set(["started", "paused"]);
@@ -260,14 +292,14 @@ export function taskResumeState(task: FlowTask): TaskResumeState {
   if (log.length === 0) {
     // The counter says work was attempted and the log has nothing to date it
     // against. "Never started" would be a lie in the safe-looking direction.
-    return { kind: "unresolved", reason: "count-without-log", attempts: count };
+    return { kind: "unresolved", reason: "count-without-log", attempts: taskAttemptCount(task) };
   }
   const last = log[log.length - 1] as AttemptEntry;
   if (count !== log.length) {
     return {
       kind: "unresolved",
       reason: "log-incomplete",
-      attempts: Math.max(count, log.length),
+      attempts: taskAttemptCount(task),
       openedAt: last.at,
       ...(last.detail === undefined ? {} : { detail: last.detail }),
     };
@@ -276,12 +308,12 @@ export function taskResumeState(task: FlowTask): TaskResumeState {
     return {
       kind: "unresolved",
       reason: "attempt-not-closed",
-      attempts: count,
+      attempts: taskAttemptCount(task),
       openedAt: last.at,
       ...(last.detail === undefined ? {} : { detail: last.detail }),
     };
   }
-  return { kind: "ended", outcome: last.outcome, at: last.at, attempts: count };
+  return { kind: "ended", outcome: last.outcome, at: last.at, attempts: taskAttemptCount(task) };
 }
 
 /**
@@ -421,7 +453,7 @@ export function dependencyIssues(tasks: readonly FlowTask[]): DependencyIssue[] 
  * and everything downstream of one, is equally unable to start, and naming only
  * the back-edge would send an operator to one task out of four.
  */
-function tasksInCycles(tasks: readonly FlowTask[]): string[] {
+export function tasksInCycles(tasks: readonly FlowTask[]): string[] {
   const known = new Set(tasks.map((task) => task.id.toUpperCase()));
   const remaining = new Map(
     tasks.map((task) => [

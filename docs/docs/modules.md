@@ -691,14 +691,24 @@ deterministic mechanics; cognitive work is layered on by gdskills subagents
 | `unblock <id>` | restore `previousStatus` |
 | `check` | consistency audit across all flows |
 
-`task`/`ac` are command groups; the atomic verbs are `task add`, `task done`,
-`ac confirm`, `ac update`.
+`task`/`ac` are command groups; the atomic verbs are `task add`, `task plan`,
+`task lane`, `task done`, `ac confirm`, `ac update`.
+
+**Delivery modes.** `single-pr` (default) lands the whole flow through one pull
+request. `task-prs` gives each task that changes files its own branch, worktree and
+pull request into the flow branch, runs tasks that share no file side by side, and
+picks each worker's model from the task's tier. The mode is chosen with
+`flow init --delivery` or `flow delivery set` and is fixed once code work has started.
+See [the guide](guides/flow-task-lanes.md) and the
+[CLI reference](cli-reference.md#task-lanes-delivery-task-prs).
 
 **Key files.** `commands/flow.ts` (dispatcher), `flow/service.ts` (lifecycle logic),
 `flow/machine.ts` (transition table), `flow/store.ts` (persistence, id resolution, AC
 checksums), `flow/context.ts` (deterministic context collection), `flow/types.ts`,
 `flow/templates.ts` (package + manifest + subagent skill renderers),
-`flow/tracker/github.ts` (GitHub adapter).
+`flow/tracker/github.ts` (GitHub adapter). For `task-prs`: `flow/delivery.ts` (mode and flow
+branch), `flow/task-plan.ts` (files, tier, model), `flow/ready.ts` (what can start now),
+`flow/lane.ts` (lanes and the `task done` gate).
 
 **How it works.** The state machine (`machine.ts`) runs
 `initializing → ready → in-progress → implemented → completing → done`, with

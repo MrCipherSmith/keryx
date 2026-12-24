@@ -653,7 +653,12 @@ entries.
 | `keryx flow freeze <id>` | Freeze acceptance criteria and mark ready. |
 | `keryx flow start <id>` | Start implementation. |
 | `keryx flow task add <id> --title "<title>" --kind <kind>` | Add an atomic flow task. |
-| `keryx flow task done <id> <taskId>` | Complete a flow task. |
+| `keryx flow task done <id> <taskId>` | Complete a flow task. A task with a lane is refused until its pull request is merged into the flow branch. |
+| `keryx flow delivery set <id> single-pr\|task-prs --reason "<reason>"` | Choose how code tasks land: one pull request (default) or one per task. Also `flow init --delivery`. |
+| `keryx flow branch set <id> --branch <branch> --reason "<reason>"` | Record or repair the flow branch of a `task-prs` flow. |
+| `keryx flow task plan <id> <taskId> --files <a,b>` | Record the files a task changes; computes its tier and model. |
+| `keryx flow next <id> --ready [--json]` | Every task that can start now, for tasks that run side by side. |
+| `keryx flow task lane <id> <taskId> ...` | Record a task's branch, worktree and pull request, or take the lane off with `--clear`. |
 | `keryx flow owner set <id> --owner "<name>" --reason "<reason>"` | Set or change the flow's owner (accountable human, never inferred). |
 | `keryx flow ac confirm <id> <ACn> --note "<evidence>" [--signed-by "<name>"]` | Confirm an acceptance criterion; appends a signature. |
 | `keryx flow ac update <id> --reason "<reason>"` | Re-freeze changed criteria (as already edited). |
@@ -671,6 +676,10 @@ entries.
 | `keryx governance report [--flow <id>] [--owner <name>]` | Read-only report of spend, confirmations, signatures and gate outcomes across flows. |
 
 Task kinds: `context`, `implement`, `test`, `review`, and `docs`.
+
+To run independent code tasks side by side, each with its own reviewed pull request
+into the flow branch, see [task lanes](guides/flow-task-lanes.md).
+
 #### Closing a flow, and local packages
 A flow whose work landed another way, was dropped, or was replaced by another flow
 is closed, not completed: `flow close --kind landed|abandoned|superseded`. Only the

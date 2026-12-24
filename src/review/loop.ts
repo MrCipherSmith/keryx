@@ -31,7 +31,7 @@
  * never as a condition on `escalate`.
  *
  * The counts it reads are the persisted ones: review packages on disk, and
- * `tasks[].attempts.count` from `flow.json`, which flow 201 put there precisely
+ * the attempts recorded for the task in `flow.json`, which flow 201 put there precisely
  * so a bound survives a session restart. A resumed session's own context starts
  * at zero while the real count does not.
  *
@@ -85,11 +85,23 @@
  * Whether an outstanding comment was answered is the completion gate's question
  * (AC5/AC13), which is where it can be asked without accusing the commenter of
  * looping.
+ *
+ * # Rounds of another lane (flow 574)
+ *
+ * A flow whose tasks run in lanes mixes the rounds of several pull requests. Read
+ * together, two lanes that each raise one finding once look like a repetition, and
+ * another lane's round between two identical ones hides a real one. So for a task
+ * with a lane only that lane's rounds are compared, for a task without one only the
+ * rounds that belong to no lane, and the rest are counted in the record: see
+ * {@link readTaskReviewRounds}.
  */
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { taskAttemptCount } from "../flow/machine";
+import { pullRequestPart, samePullRequest } from "../flow/lane";
 import { readFlow, resolveFlowDir } from "../flow/store";
+import type { FlowTask } from "../flow/types";
 import { flowPackageDirs } from "./package-location";
 import { pathExists } from "../lib/fs";
 import type { ManagedReviewManifest, StructuredReviewFinding } from "./types";
@@ -101,6 +113,17 @@ export type ReviewRound = {
   findings: ReadonlyArray<Partial<StructuredReviewFinding>>;
   /** The round's review output — `report.md`. Absent when it was not read. */
   output?: string | undefined;
+  /** What the round reviewed, from its manifest. Absent when the manifest does not say. */
+  target?: { kind: string; ref: string } | undefined;
+};
+
+/** The task whose rounds were compared, and how many rounds of the flow were left out for it. */
+export type LoopLaneFilter = {
+  taskId: string;
+  /** The branch of its lane. Absent for a task without a lane: the rounds of every lane were left out. */
+  branch?: string | undefined;
+  pr?: string | undefined;
+  roundsLeftOut: number;
 };
 
 export const LOOP_SIGNAL_KINDS = ["repeated-finding", "identical-output"] as const;
@@ -149,12 +172,14 @@ export type LoopDetection = {
    */
   externalFindingsRecurring: number;
   /**
-   * `tasks[].attempts.count` from `flow.json`, when a task was named.
+   * Attempts (tries, not log entries) recorded in `flow.json`, when a task was named.
    * `undefined` means nobody looked it up — NOT zero attempts.
    *
    * Context for the report only. It is never a condition on `escalate`.
    */
   attempts: number | undefined;
+  /** Set when rounds were left out by lane. Context for the report, as `attempts` is. */
+  lane?: LoopLaneFilter | undefined;
 };
 
 /**
@@ -272,6 +297,8 @@ export function detectReviewLoop(input: {
   rounds: readonly ReviewRound[];
   /** Context for the report. Never a condition on `escalate`. */
   attempts?: number | undefined;
+  /** Context for the report. When set, `rounds` is already filtered by it. */
+  lane?: LoopLaneFilter | undefined;
 }): LoopDetection {
   const rounds = input.rounds;
   const signals: LoopSignal[] = [];
@@ -347,6 +374,7 @@ export function detectReviewLoop(input: {
     externalFindingsExcluded,
     externalFindingsRecurring,
     attempts: input.attempts,
+    lane: input.lane,
   };
 }
 
@@ -499,6 +527,7 @@ export async function readFlowReviewRounds(cwd: string, flowRef: string): Promis
         label: manifest?.reviewId ?? name,
         findings: Array.isArray(findings) ? findings : [],
         output,
+        target: recordedTarget(manifest),
       },
     });
   }
@@ -506,15 +535,71 @@ export async function readFlowReviewRounds(cwd: string, flowRef: string): Promis
   return rounds.map((entry) => entry.round);
 }
 
+/** `manifest.target` as read from disk, or `undefined` when it does not name a kind and a ref. */
+function recordedTarget(manifest: ManagedReviewManifest | null): ReviewRound["target"] {
+  const target: { kind?: unknown; ref?: unknown } | null | undefined = manifest?.target;
+  return typeof target?.kind === "string" && typeof target.ref === "string"
+    ? { kind: target.kind, ref: target.ref }
+    : undefined;
+}
+
 /**
- * `tasks[].attempts.count` for one task, or `undefined` when the task is not
- * there. `undefined` is not zero — see {@link LoopDetection.attempts}.
+ * The rounds to compare for one task: its lane's rounds when it has a lane, the
+ * rounds of no task's lane when it has none. In a flow without lanes that is every
+ * round, and nothing about lanes is reported. Throws on a task id the flow does not have.
  */
-export async function readTaskAttemptCount(cwd: string, flowRef: string, taskId: string): Promise<number | undefined> {
-  const dir = await resolveFlowDir(cwd, flowRef);
-  const flow = await readFlow(cwd, dir);
+export async function readTaskReviewRounds(input: {
+  cwd: string;
+  flowRef: string;
+  taskId: string;
+}): Promise<{ rounds: ReviewRound[]; attempts: number | undefined; lane: LoopLaneFilter | undefined }> {
+  const { cwd, flowRef, taskId } = input;
+  const flow = await readFlow(cwd, await resolveFlowDir(cwd, flowRef));
   const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
-  return task?.attempts?.count;
+  if (task === undefined) {
+    throw new Error(`Task not found: ${taskId}. Known: ${flow.tasks.map((item) => item.id).join(", ")}`);
+  }
+  const all = await readFlowReviewRounds(cwd, flowRef);
+  // `undefined` is not zero: see {@link LoopDetection.attempts}.
+  const attempts = task.attempts === undefined ? undefined : taskAttemptCount(task);
+  const lane = task.lane;
+  if (lane === undefined) {
+    if (flow.tasks.every((item) => item.lane === undefined)) {
+      return { rounds: all, attempts, lane: undefined };
+    }
+    const rounds = all.filter((round) => !isRoundOfSomeLane(round.target, flow.tasks));
+    return { rounds, attempts, lane: { taskId: task.id, roundsLeftOut: all.length - rounds.length } };
+  }
+  const rounds = all.filter((round) => isLaneRound(round.target, lane));
+  return {
+    rounds,
+    attempts,
+    lane: { taskId: task.id, branch: lane.branch, pr: lane.pr, roundsLeftOut: all.length - rounds.length },
+  };
+}
+
+/** Whether a round belongs to the lane of any of these tasks. A round that names no target belongs to none. */
+export function isRoundOfSomeLane(target: ReviewRound["target"], tasks: ReadonlyArray<Pick<FlowTask, "lane">>): boolean {
+  return tasks.some((task) => task.lane !== undefined && isLaneRound(target, task.lane));
+}
+
+/**
+ * Whether a round's target is the lane's pull request or its branch.
+ *
+ * `report` is the default kind of `review ingest`, and its `ref` names what the
+ * report is about, a sentence with an address included, so it is read both ways. Any other kind is read as what it says:
+ * a branch called "11" is a branch, and issue 11 is not pull request 11.
+ */
+function isLaneRound(target: ReviewRound["target"], lane: NonNullable<FlowTask["lane"]>): boolean {
+  if (target === undefined) {
+    return false;
+  }
+  const isReport = target.kind === "report";
+  if (lane.pr !== undefined && (target.kind === "pr" || isReport)) {
+    const named = pullRequestPart(target.kind, target.ref) ?? target.ref;
+    if (samePullRequest(named, lane.pr)) return true;
+  }
+  return (target.kind === "branch" || isReport) && target.ref.trim().replace(/^refs\/heads\//, "") === lane.branch;
 }
 
 async function readJson<T>(file: string): Promise<T | null> {
@@ -548,6 +633,9 @@ export function renderLoopDetectionMarkdown(detection: LoopDetection): string {
   lines.push("## Loop detection");
   lines.push("");
   lines.push(`rounds_seen: ${detection.roundsSeen}`);
+  if (detection.lane !== undefined) {
+    lines.push(leftOutLine(detection.lane));
+  }
   lines.push(`attempts_recorded: ${detection.attempts === undefined ? "not recorded" : detection.attempts}`);
   lines.push(`output_pairs_compared: ${detection.outputPairsCompared} of ${detection.outputPairsPossible}`);
   lines.push(
@@ -581,6 +669,15 @@ export function renderLoopDetectionMarkdown(detection: LoopDetection): string {
   return lines.join("\n");
 }
 
+/** How many rounds were not compared, and why. Printed with `0` too: the lane was still applied. */
+function leftOutLine(lane: LoopLaneFilter): string {
+  if (lane.branch === undefined) {
+    return `rounds_left_out: ${lane.roundsLeftOut} (${lane.taskId} has no lane, and their target is the lane of another task)`;
+  }
+  const pr = lane.pr ?? "no pull request recorded";
+  return `rounds_left_out: ${lane.roundsLeftOut} (their target is not the lane of ${lane.taskId}: branch ${lane.branch}, ${pr})`;
+}
+
 /**
  * What "nothing fired" is allowed to claim.
  *
@@ -591,12 +688,14 @@ export function renderLoopDetectionMarkdown(detection: LoopDetection): string {
  * check never ran). Both read as "we looked and it was clean".
  */
 function negativeFinding(detection: LoopDetection): string {
+  const lane = detection.lane;
+  const where = lane === undefined ? "on disk" : lane.branch === undefined ? "outside the lanes" : `of the lane of ${lane.taskId}`;
   if (detection.roundsSeen < 2) {
     return "_fewer than two rounds: repetition cannot be observed yet. This is not `no loop`._";
   }
   if (detection.outputPairsCompared === 0) {
     return (
-      `_no repeated reviewer finding across the ${detection.roundsSeen} rounds on disk. ` +
+      `_no repeated reviewer finding across the ${detection.roundsSeen} rounds ${where}. ` +
       `The output check did NOT run: no round pair could be compared, because all ` +
       `${detection.outputPairsPossible} pair(s) were missing a report on one or both sides. ` +
       "That half is unobserved, not clean._"
@@ -606,7 +705,7 @@ function negativeFinding(detection: LoopDetection): string {
     detection.outputPairsCompared < detection.outputPairsPossible
       ? ` (${detection.outputPairsPossible - detection.outputPairsCompared} pair(s) could not be compared and are unobserved)`
       : "";
-  return `_no repeated reviewer finding, and no identical consecutive output, across the ${detection.roundsSeen} rounds on disk${partial}._`;
+  return `_no repeated reviewer finding, and no identical consecutive output, across the ${detection.roundsSeen} rounds ${where}${partial}._`;
 }
 
 function escapePipes(value: string): string {

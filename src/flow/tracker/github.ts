@@ -3,15 +3,29 @@ import { githubEnv } from "../../lib/github-env-scope";
 
 // GitHub tracker adapter backed by the `gh` CLI (spec section 10).
 
-async function gh(args: string[]): Promise<{ stdout: string; exitCode: number }> {
+/** How long one `gh` call of a pull request read may take, so a dead connection cannot hang the command. */
+const PR_READ_TIMEOUT_MS = 20_000;
+
+/** First line of a message, printable and short: it goes into a one-line refusal. */
+function firstLine(text: string): string {
+  return (text.trim().split("\n")[0] ?? "").replace(/\p{Cc}/gu, " ").trim().slice(0, 300);
+}
+
+async function gh(args: string[], timeoutMs?: number): Promise<{ stdout: string; stderr: string; exitCode: number; stopped: boolean }> {
   // Inside a project card the project's account (./lib/github-env-scope.ts); elsewhere this process's environment.
   const env = githubEnv();
-  const proc = Bun.spawn(["gh", ...args], { stdout: "pipe", stderr: "pipe", ...(env === undefined ? {} : { env: env as Record<string, string> }) });
-  const [stdout, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    proc.exited,
-  ]);
-  return { stdout, exitCode };
+  const proc = Bun.spawn(["gh", ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+    ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
+    ...(env === undefined ? {} : { env: env as Record<string, string> }),
+  });
+  const output = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  const exitCode = await proc.exited;
+  // Its output is not waited for: a child it left behind can hold the pipes open.
+  if (proc.signalCode) return { stdout: "", stderr: `gh was stopped before it answered (${proc.signalCode})`, exitCode, stopped: true };
+  const [stdout, stderr] = await output;
+  return { stdout, stderr, exitCode, stopped: false };
 }
 
 export const githubAdapter: TrackerAdapter = {
@@ -60,14 +74,26 @@ export const githubAdapter: TrackerAdapter = {
     }
   },
 
-  async prStatus(url: string): Promise<{
+  async prStatus(url: string, { checks = true, timeoutMs = PR_READ_TIMEOUT_MS } = {}): Promise<{
     exists: boolean;
     isDraft: boolean;
     checksGreen: boolean | null;
     headSha: string | null;
     baseRefName: string | null;
     state: string | null;
+    headRefName?: string | null;
+    error?: string;
+    missing?: boolean;
   }> {
+    const unread = (error: string) => ({
+      exists: false,
+      isDraft: false,
+      checksGreen: null,
+      headSha: null,
+      baseRefName: null,
+      state: null,
+      error,
+    });
     try {
       // `headRefOid` is the head COMMIT of the PR branch, which is what the
       // review gate compares a round's SHA against — not `headRefName`, which is
@@ -76,22 +102,24 @@ export const githubAdapter: TrackerAdapter = {
       // `baseRefName` IS a branch name, and that is what it is for: the
       // completion gate compares where the merge landed against the base the
       // flow recorded, and both sides of that comparison are names.
-      const view = await gh(["pr", "view", "--json", "isDraft,state,headRefOid,baseRefName", "--", url]);
+      const view = await gh(["pr", "view", "--json", "isDraft,state,headRefOid,baseRefName,headRefName", "--", url], timeoutMs);
       if (view.exitCode !== 0) {
-        return { exists: false, isDraft: false, checksGreen: null, headSha: null, baseRefName: null, state: null };
+        const cause = firstLine(view.stderr) || `gh exited ${view.exitCode}`;
+        return { ...unread(cause), missing: /could not resolve to a (?:PullRequest|Repository)\b/i.test(cause) };
       }
       const parsed = JSON.parse(view.stdout) as {
         isDraft?: boolean;
         headRefOid?: string;
         baseRefName?: string;
+        headRefName?: string;
         state?: string;
       };
-      // `gh pr checks` exits 0 when all checks pass, non-zero otherwise.
-      const checks = await gh(["pr", "checks", "--", url]);
+      // `gh pr checks` exits 0 when all checks pass, non-zero otherwise; stopped early, it said nothing.
+      const checked = checks ? await gh(["pr", "checks", "--", url], timeoutMs) : undefined;
       return {
         exists: true,
         isDraft: parsed.isDraft === true,
-        checksGreen: checks.exitCode === 0,
+        checksGreen: checked === undefined || checked.stopped ? null : checked.exitCode === 0,
         // `null`, never `""`: an older `gh` that does not know the field leaves
         // the head UNKNOWN, and the gate must report that rather than compare
         // against an empty string and call it a mismatch.
@@ -103,9 +131,11 @@ export const githubAdapter: TrackerAdapter = {
           typeof parsed.baseRefName === "string" && parsed.baseRefName !== "" ? parsed.baseRefName : null,
         // Flow 364: `OPEN`, `MERGED` or `CLOSED`; `null` when `gh` did not say, read as unknown.
         state: typeof parsed.state === "string" && parsed.state !== "" ? parsed.state : null,
+        headRefName: typeof parsed.headRefName === "string" && parsed.headRefName !== "" ? parsed.headRefName : null,
       };
-    } catch {
-      return { exists: false, isDraft: false, checksGreen: null, headSha: null, baseRefName: null, state: null };
+    } catch (error) {
+      const why = firstLine(error instanceof Error ? error.message : String(error));
+      return unread(error instanceof SyntaxError ? `gh answered with something that is not JSON (${why})` : why);
     }
   },
 

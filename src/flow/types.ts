@@ -7,6 +7,10 @@ import type { Identity } from "./identity";
 import type { AcKindError, AcKindReport, AcKindRecord } from "./ac-kinds";
 import type { FlowOrigin, OriginReading } from "./origin";
 import type { OutcomeAuthor, OutcomeAuthorReading } from "./outcome-author";
+import type { FlowDelivery } from "./delivery";
+import type { TaskLane } from "./lane";
+import type { TaskModelRecord, TaskModelResolver, TaskPlanRequest, TaskTierRecord } from "./task-plan";
+
 export type { Identity, IdentityBasis } from "./identity";
 
 export type FlowStatus =
@@ -106,6 +110,12 @@ export type FlowTask = {
    * accused of carrying one.
    */
   origin?: "scaffold" | undefined;
+  // Flow 571: the task's plan (`flow task plan`).
+  files?: string[] | undefined;
+  tier?: TaskTierRecord | undefined;
+  model?: TaskModelRecord | undefined;
+  /** Flow 571: the task's own branch and pull request in a `task-prs` flow. See `./lane`. */
+  lane?: TaskLane | undefined;
 };
 
 export type FlowSource = {
@@ -339,6 +349,10 @@ export type FlowState = {
    * request's head and needing to land back inside it.
    */
   baseBranch?: string | undefined;
+  /** Flow 571: how code tasks are delivered. Absent reads as `single-pr`. See `./delivery`. */
+  delivery?: FlowDelivery | undefined;
+  /** Flow 571: the flow's own branch, recorded only in `task-prs` mode. Never the base branch or the repository's default branch. */
+  branch?: string | undefined;
   merged?: { commit: string; ref: "origin/main"; at: string } | undefined;
   /**
    * The human accountable for this flow, or absent if one was never set
@@ -446,7 +460,8 @@ export interface TrackerAdapter {
   detect(): Promise<boolean>;
   parseRef(input: string): TrackerRef | null;
   fetchIssue(ref: TrackerRef): Promise<{ title: string; body: string } | null>;
-  prStatus(url: string): Promise<{
+  /** `checks: false` skips reading the checks (`checksGreen` is then `null`); `timeoutMs` bounds each read. */
+  prStatus(url: string, options?: { checks?: boolean; timeoutMs?: number }): Promise<{
     exists: boolean;
     isDraft: boolean;
     checksGreen: boolean | null; // null = unknown/pending
@@ -473,6 +488,12 @@ export interface TrackerAdapter {
      * merged (flow 364, AC4).
      */
     state?: string | null | undefined;
+    /** The branch the pull request comes from; `undefined`/`null` means UNKNOWN (flow 571). */
+    headRefName?: string | null | undefined;
+    /** Why the pull request could not be read, when `exists` is false and the reader knows (flow 571). */
+    error?: string | undefined;
+    /** GitHub answered that there is no such pull request (or none this account may see), so `error` is an answer, not a failed read. The gates word the two differently. */
+    missing?: boolean | undefined;
   }>;
   comment(ref: TrackerRef, body: string): Promise<boolean>;
 }
@@ -553,6 +574,8 @@ export type FlowServiceDeps = {
    * change the criteria file in exactly that window (flow 299, AC5).
    */
   afterAttemptRecorded?: ((cwd: string, dir: string) => Promise<void>) | undefined;
+  /** Flow 571: the model per tier for `flow task plan`; without it no model is recorded. */
+  taskModels?: TaskModelResolver | undefined;
   now: () => Date;
 };
 
@@ -566,6 +589,8 @@ export type FlowInitInput = {
   slug?: string | undefined;
   /** The branch this flow is told to land on. See `FlowState.baseBranch`. */
   baseBranch?: string | undefined;
+  /** Flow 571: the raw `--delivery` value, validated by `flow init`. See `FlowState.delivery`. */
+  delivery?: string | undefined;
   /** The human accountable for this flow. See `FlowState.owner`. Never inferred. */
   owner?: string | undefined;
   /**
@@ -810,6 +835,13 @@ export interface FlowService {
     projectContext?: { resultFile?: string | undefined; resolvedFile?: string | undefined } | undefined;
   }): Promise<FlowState>;
   /**
+   * Flow 571: record a task's branch and pull request in a `task-prs` flow, or
+   * `clear` a lane recorded by mistake, with the reason. Refuses a pull request it cannot read.
+   */
+  taskLane(
+    input: { cwd: string; id: string; taskId: string } & ({ branch: string; pr?: string | undefined } | { clear: string }),
+  ): Promise<FlowState>;
+  /**
    * Record one execution attempt against a task: increments `attempts.count`
    * and appends to the append-only `attempts.log`. The counter lives in
    * flow.json precisely so a loop bound survives a session restart — an
@@ -820,6 +852,20 @@ export interface FlowService {
     id: string;
     taskId: string;
     outcome: AttemptCliOutcome;
+    detail?: string | undefined;
+  }): Promise<FlowState>;
+  /**
+   * Open an attempt for an unattended run, only if the run may take the task now
+   * (`unattendedHold`); throws `TaskClaimRefused` otherwise and writes nothing.
+   * The check and the write share one hold of the flow lock. `taskAttempt`, which
+   * a person or an orchestrator runs, stays unconditional.
+   */
+  taskClaim(input: {
+    cwd: string;
+    id: string;
+    taskId: string;
+    /** The most attempts the task may have in all, this one included. */
+    maxAttempts: number;
     detail?: string | undefined;
   }): Promise<FlowState>;
   /**
@@ -868,6 +914,12 @@ export interface FlowService {
   acKinds(input: { cwd: string; id: string }): Promise<{ report: AcKindReport; errors: readonly AcKindError[] }>;
   implemented(input: { cwd: string; id: string; prUrl: string; fixOf?: string | undefined }): Promise<FlowState>;
   baseSet(input: { cwd: string; id: string; base: string; reason: string }): Promise<FlowState>;
+  /** Flow 571: change the delivery mode. Refused once a task has an attempt or a lane, or a code task is done. */
+  deliverySet(input: { cwd: string; id: string; delivery: string; reason: string }): Promise<FlowState>;
+  /** Flow 571: record or repair the flow branch of a `task-prs` flow. */
+  branchSet(input: { cwd: string; id: string; branch: string; reason: string }): Promise<FlowState>;
+  /** Flow 571: record a task's files and give it a tier. */
+  taskPlan(input: { cwd: string; id: string; taskId: string } & TaskPlanRequest): Promise<FlowState>;
   /**
    * Set or change a flow's owner (AC1, AC2). Always requires a non-empty
    * `reason`, even for the FIRST assignment: every change — including from

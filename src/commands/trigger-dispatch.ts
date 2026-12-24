@@ -15,7 +15,10 @@
 //      held across the agent run: the agent's own `keryx gdgraph build` must be
 //      able to take it.
 //   2. flow checks: `in-progress`, AC frozen, `flow next` is `ready`, no open
-//      attempt, attempt count under the cap.
+//      attempt, attempt count under the cap. A `task-prs` flow also refuses a
+//      task that lands code (`task-has-lane`, `task-needs-lane`: a run can
+//      neither open nor merge a lane) and one that may touch the files of work
+//      in flight (`files-held`).
 //   3. containment (AC13): `trust` refuses (`sandbox-unavailable`) unless the
 //      hardened unattended sandbox can be built here — no launcher, a launcher
 //      that cannot create namespaces, a non-Linux host, or an operator opt-out
@@ -32,7 +35,9 @@
 //      returns a result carrying the run id, so the run's own record closes it.
 //   6. a throwaway worktree on `trigger/<flow>-<task>`, after recovering a
 //      stale registration a killed run left behind (AC15).
-//   7. `task attempt --outcome started` with the run id — BEFORE the model.
+//   7. the claim: `task attempt --outcome started` with the run id — BEFORE the
+//      model, and only when the task is still free under the flow lock. A task
+//      somebody took while the worktree was prepared is refused as in step 2.
 //   8. one in-process agent turn (`runAgentTurn`) with `unattended: true`, the
 //      entry's own permission mode, an approver that denies and records, the
 //      unattended floor, a restricted roster, `shell_exec` inside the hardened
@@ -76,7 +81,7 @@ import { ensureLocksDir, keryxLocksDir } from "../lib/maintenance-lock";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { envWithSavedApiKeys, loadShellConfig } from "../lib/shell-config";
 import { spendFromTokens } from "../review/caps";
-import { closedFlowNextText } from "../flow/service";
+import { closedFlowNextText, flowNotInProgress, taskAttemptCount, TaskClaimRefused, unattendedHold } from "../flow/service";
 import type { FlowService, FlowTask } from "../flow/types";
 import type { TriggerDispatch, TriggerEntry } from "../trigger/config";
 import type {
@@ -163,28 +168,6 @@ export function dispatchLockPath(projectRoot: string, flow: string): string {
   return path.join(keryxLocksDir(projectRoot), `dispatch-${flow.replace(/[^A-Za-z0-9._-]/g, "_")}.lock`);
 }
 
-/**
- * How many attempts a task has had. Its log holds one entry when an attempt starts and another when it ends, and
- * `attempts.count` counts entries, so one run counted twice against `dispatch.maxAttempts`. An attempt is a `started`
- * entry together with the entry that closes it, or a closing entry recorded on its own.
- */
-function attemptsOf(task: Pick<FlowTask, "attempts">): number {
-  const log = task.attempts?.log;
-  if (!Array.isArray(log) || log.length === 0) return task.attempts?.count ?? 0;
-  let attempts = 0;
-  let open = false;
-  for (const entry of log) {
-    if (entry.outcome === "started") {
-      attempts += 1;
-      open = true;
-    } else {
-      if (!open) attempts += 1;
-      open = false;
-    }
-  }
-  return attempts;
-}
-
 export function triggerBranchName(flow: string, task: string): string {
   return `trigger/${flow}-${task}`.replace(/[^A-Za-z0-9/._-]/g, "-");
 }
@@ -196,6 +179,11 @@ async function git(cwd: string, args: string[], env?: Record<string, string>): P
     maxBuffer: 16 * 1024 * 1024,
   });
   return stdout.trim();
+}
+
+/** Delete a branch only while it still points at `tip`; git compares and deletes in one step. A failure leaves it. */
+async function deleteUnmovedBranch(root: string, branch: string, tip: string): Promise<void> {
+  await git(root, ["update-ref", "-d", `refs/heads/${branch}`, tip]).catch(() => {});
 }
 
 async function branchExists(root: string, branch: string): Promise<boolean> {
@@ -674,9 +662,8 @@ async function dispatchLocked(
 
   // --- 2. flow checks (AC3) — all before any model call -----------------------
   const state = await service.get({ cwd: projectRoot, id: flow });
-  if (state.status !== "in-progress") {
-    return refusal(runId, flow, "flow-not-in-progress", `flow ${flow} is "${state.status}", not "in-progress" — an unattended run only works a started flow.`);
-  }
+  const notStarted = flowNotInProgress(state);
+  if (notStarted !== undefined) return refusal(runId, flow, notStarted.code, notStarted.why);
   if (state.acChecksum === null) {
     return refusal(runId, flow, "flow-not-frozen", `flow ${flow}'s acceptance criteria are not frozen — an unattended run never works a flow whose criteria an operator has not fixed.`);
   }
@@ -693,26 +680,11 @@ async function dispatchLocked(
     return refusal(runId, flow, "blocked", `flow ${flow} has work but nothing startable — blocked: ${waiting}.`);
   }
   const task = decision.task;
-  if (decision.resume.kind === "unresolved") {
-    return refusal(
-      runId,
-      flow,
-      "open-attempt",
-      `task ${task.id} carries an open attempt (${decision.resume.reason}) — someone may be working it, or its work half-landed. ` +
-        "Resolve it (`keryx flow task attempt … --outcome failed|blocked` or `task done`) before an unattended run touches it.",
-      task,
-    );
-  }
-  const attemptsSoFar = attemptsOf(task);
-  if (attemptsSoFar >= dispatch.maxAttempts) {
-    return refusal(
-      runId,
-      flow,
-      "attempt-cap",
-      `task ${task.id} already has ${attemptsSoFar} attempt(s), at the cap of ${dispatch.maxAttempts} (dispatch.maxAttempts) — not dispatching it again unattended.`,
-      task,
-    );
-  }
+  // Refused here, not at `task done`: there the run is already paid for, and its passing work would read as failed.
+  // The claim at step 7 asks the same question again.
+  const hold = unattendedHold(state, task, dispatch.maxAttempts);
+  if (hold !== undefined) return refusal(runId, flow, hold.code, hold.why, task);
+  const attemptsSoFar = taskAttemptCount(task);
 
   // Flow 457 (security review B1): a review task takes the same path as every other task below: containment,
   // spend reservation and attempt record first. It is NOT handed to the autonomous review runner, which would run
@@ -887,6 +859,7 @@ async function dispatchLocked(
     if (!recovery.ok) {
       return { ...refusal(runId, flow, "worktree-conflict", recovery.reason, task), cost: costNow() };
     }
+    const branchWasThere = await branchExists(projectRoot, branch);
     let preparedBy: Awaited<ReturnType<typeof createWorktree>>["prepare"] | undefined;
     try {
       // Created and prepared through `src/worktree` (spec §8): an existing branch is
@@ -897,7 +870,7 @@ async function dispatchLocked(
         branch,
         path: worktree,
         base: "HEAD",
-        existingBranch: await branchExists(projectRoot, branch),
+        existingBranch: branchWasThere,
         // `metaproject`: the run works by the project's Metaproject like any other worktree. In a
         // project that keeps it out of git the step copies the main checkout's in, and the commit
         // below leaves that copy out (`copiedMetaproject`).
@@ -945,22 +918,28 @@ async function dispatchLocked(
     // --- 7. attempt started, BEFORE the model (AC2) ----------------------------
     let attemptNumber = attemptsSoFar + 1;
     try {
-      const after = await service.taskAttempt({
+      const after = await service.taskClaim({
         cwd: projectRoot,
         id: flow,
         taskId: task.id,
-        outcome: "started",
+        maxAttempts: dispatch.maxAttempts,
         detail: `trigger ${triggerName} run ${runId} on branch ${branch}`,
       });
       const updated = after.tasks.find((t) => t.id === task.id);
-      attemptNumber = updated === undefined ? attemptNumber : attemptsOf(updated);
+      attemptNumber = updated === undefined ? attemptNumber : taskAttemptCount(updated);
     } catch (error) {
       await cleanup();
+      // Nothing ran. A branch left here would be reused, and the next run would start from this old commit.
+      if (!branchWasThere) await deleteUnmovedBranch(projectRoot, branch, startTip);
       if (await flowIsClosed(service, projectRoot, flow)) {
         return {
           ...refusal(runId, flow, "flow-not-in-progress", `flow ${flow} was closed before task ${task.id} started; nothing was written to it.`, task),
           cost: costNow(),
         };
+      }
+      if (error instanceof TaskClaimRefused) {
+        const why = `the flow or the task changed while the run was being prepared: ${error.message}`;
+        return { ...refusal(runId, flow, error.hold.code, why, task), cost: costNow() };
       }
       throw error;
     }

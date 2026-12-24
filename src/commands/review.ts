@@ -86,7 +86,6 @@ import { runJevRisk } from "./review-jev-risk";
 import { printLedgerHelp, runLedger } from "./review-ledger";
 import { printConsolidateHelp, runConsolidate } from "./review-consolidate";
 import { resolveProjectRoot } from "../lib/contained-path";
-import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 import { guardReviewPaths } from "../lib/review-path-flags";
 import { ENV_REVIEW_CALLER_TOKEN, startOrchestratorLog } from "../review/orchestrator-log";
 import { reviewIdProblem, strayMetaprojectDirs, strayMetaprojectWarning } from "../review/package-location";
@@ -212,11 +211,9 @@ import {
   renderDegradationPayloadBrief,
 } from "../review/degradation-payload";
 import type { GraphData } from "../gdgraph/types";
-import { withLiveCodexModels } from "./live-codex-models";
-import { detectProviders } from "./select";
+import { discoverSessionCatalogue, readCatalogueFile, readsHostCatalogue } from "./session-catalogue";
 import { resolveCallerSession, type SessionSource } from "../lib/caller-session";
 import { envWithSavedApiKeys } from "../lib/shell-config";
-import { readCallerCatalogue } from "../lib/caller-catalogue";
 import { providerClassIn, resolveChildModel } from "../harness/child/model";
 import { shellChildReadOnlyProfile } from "../harness/policy/profiles";
 import {
@@ -266,7 +263,7 @@ import {
 import {
   detectReviewLoop,
   readFlowReviewRounds,
-  readTaskAttemptCount,
+  readTaskReviewRounds,
   renderLoopDetectionMarkdown,
 } from "../review/loop";
 import {
@@ -363,7 +360,6 @@ import {
   type ConformTarget,
 } from "../review/conform-report";
 import { hasCredential, runModelTurn } from "../harness/provider/single-turn";
-import { providerTypeOf } from "../lib/provider-accounts";
 
 // ---------------------------------------------------------------------------
 // Flags
@@ -435,6 +431,9 @@ export const CREATE_FLAGS = [
   // keeps that round's number instead of counting the next round. A Desktop worker gets the same from KERYX_DESK_REVIEW_PASS.
   "--pass",
 ] as const;
+
+/** What `start` accepts: the package flags without `--flow`, which only `attach` and `ingest` can bind (flow 574). */
+export const START_FLAGS: readonly string[] = CREATE_FLAGS.filter((flag) => flag !== "--flow");
 
 const BUDGET_FLAGS = ["--spent", "--ceiling", "--parallel", "--outstanding", "--reviewers", "--full"] as const;
 
@@ -1308,7 +1307,10 @@ async function tickSessionReviewStage(command: string, args: string[]): Promise<
 }
 
 async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: ReviewCommandSeams = {}): Promise<void> {
-  rejectReviewFlags(args, CREATE_FLAGS, mode === "ingest" ? "ingest" : mode === "review-flow" ? "start" : "attach");
+  if (mode === "review-flow" && flagTokens(args).some((token) => token.name === "--flow")) {
+    throw new Error("--flow does not go with `keryx review start`: a round that has just been opened has no result to link to a flow. Link it when its report is recorded: `keryx review ingest --flow <id> --review-id <id>`. Refused rather than ignored.");
+  }
+  rejectReviewFlags(args, mode === "review-flow" ? START_FLAGS : CREATE_FLAGS, mode === "ingest" ? "ingest" : mode === "review-flow" ? "start" : "attach");
   if (mode !== "review-flow" && (args.includes("--style") || flagTokens(args).some((token) => token.name === "--with-role"))) {
     throw new Error(`--style and --with-role belong to \`keryx review start\`, which records the roles a round runs; \`${mode === "ingest" ? "ingest" : "attach"}\` takes a round already run. Refused rather than ignored.`);
   }
@@ -2176,7 +2178,7 @@ async function runTier(args: string[], discover = tierCatalog, configDir?: strin
     launch?.adaptive === true,
     category,
     plannedClass,
-    discover === tierCatalog && readsHostCatalogue(args),
+    discover === tierCatalog && readsHostCatalogueFor(args),
     configDir,
   );
   // The class this decision asked for, when a class decided it. The reviewer's `spawn_subagent` call must carry the
@@ -2370,83 +2372,14 @@ export function childModelAuthorized(session: ModelRef, listedProviders: Readonl
   ).ok;
 }
 
-/**
- * True when this command plans dispatches for a `keryx acp` session and so reads that session's catalogue: the server
- * routes the session's reviewers from the shared provider catalogue, and a plan built from another one can name a
- * model the dispatcher will not select. A caller-supplied `--catalog` and a detached Desktop worker keep their own.
- */
-function readsHostCatalogue(args: string[], env: NodeJS.ProcessEnv = process.env): boolean {
-  return optionValue(args, "--catalog") === undefined && deskReviewRoutingRoot(env) === undefined
-    && ((env.KERYX_REVIEW_SESSION_ID ?? "") !== "" || readCallerCatalogue(env) !== undefined);
+/** {@link readsHostCatalogue} for a command line: a caller-supplied `--catalog` is never the host's. */
+function readsHostCatalogueFor(args: string[]): boolean {
+  return optionValue(args, "--catalog") === undefined && readsHostCatalogue();
 }
 
 export async function tierCatalog(args: string[], session: SessionModelContext, configDir?: string): Promise<readonly DiscoveredProvider[]> {
   const file = optionValue(args, "--catalog");
-  if (file !== undefined) {
-    // The two guards below name the flag, the file and the shape. These two
-    // reads are the likelier operator mistakes — a typo'd path and a file that
-    // is not JSON — and unguarded they surfaced as `ENOENT: no such file or
-    // directory` and `JSON Parse error: Unexpected identifier`, neither of which
-    // mentions `--catalog`. Exiting non-zero on bad caller input is right; doing
-    // it without naming what the caller passed is not.
-    let raw: string;
-    try {
-      raw = file === "-" ? await Bun.stdin.text() : await Bun.file(file).text();
-    } catch (error) {
-      // eslint-disable-next-line preserve-caught-error -- Preserve the sanitized public diagnostic without exposing the raw caught value or stack.
-      throw new Error(
-        `--catalog ${file} could not be read: ${error instanceof Error ? error.message : String(error)}. ` +
-          `Pass a readable file containing \`[{"name": "<provider>", "models": ["<id>", …]}]\` — the shape \`detectProviders()\` returns — or \`--catalog -\` to read it from stdin.`,
-      );
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw) as unknown;
-    } catch (error) {
-      // eslint-disable-next-line preserve-caught-error -- Preserve the sanitized public diagnostic without exposing the raw caught value or stack.
-      throw new Error(
-        `--catalog ${file} is not valid JSON: ${error instanceof Error ? error.message : String(error)}. ` +
-          `Expected \`[{"name": "<provider>", "models": ["<id>", …]}]\` — the shape \`detectProviders()\` returns.`,
-      );
-    }
-    if (!Array.isArray(parsed)) {
-      throw new Error(
-        `--catalog ${file} is not an array of detected providers. Pass \`[{"name": "<provider>", "models": ["<id>", …]}]\` — the shape \`detectProviders()\` returns.`,
-      );
-    }
-    for (const entry of parsed) {
-      const provider = entry as Partial<DiscoveredProvider>;
-      if (typeof provider?.name !== "string" || !Array.isArray(provider.models)) {
-        throw new Error(
-          `--catalog ${file} carries an entry with no \`name\` string and \`models\` array. A half-read catalogue would starve discovery and report the fallback as if the environment had been consulted.`,
-        );
-      }
-    }
-    return parsed as DiscoveredProvider[];
-  }
-  if (session.providerId === "" || session.modelId === "") {
-    return [];
-  }
-  // `keryx shell` routes from a list it holds in memory and hands it over as a file (`caller-catalogue.ts`).
-  const handed = optionValue(args, "--catalog") === undefined && deskReviewRoutingRoot() === undefined ? readCallerCatalogue() : undefined;
-  if (handed !== undefined) return handed.map(row => ({ ...row, models: [...(row.models ?? [])] }));
-  if (readsHostCatalogue(args)) {
-    // Loaded on demand: only a command inside a keryx acp session reads the shared catalogue.
-    const { loadRoutingProviders, sessionRoutingCatalogue } = await import("./routing-providers");
-    return sessionRoutingCatalogue(await loadRoutingProviders(false), session.providerId)
-      .map(row => ({ ...row, models: [...(row.models ?? [])] }));
-  }
-  const env = envWithSavedApiKeys(process.env, configDir);
-  const detected = await detectProviders({ fetch, env, ...(configDir === undefined ? {} : { configDir }) });
-  // Anthropic rows (the first account and every further one) only with their own key.
-  const catalog = detected.filter(d => providerTypeOf(d.name, configDir) !== "anthropic" || hasCredential(d.name, env, configDir));
-  // A Desktop coordinator already authenticated on its own model. Its router
-  // still checks credentials, capabilities and project policy for every request.
-  if (deskReviewRoutingRoot() && providerTypeOf(session.providerId, configDir) === OPENAI_CODEX_TYPE &&
-      !catalog.some(entry => entry.name === session.providerId) && hasCredential(session.providerId, env, configDir)) {
-    return await withLiveCodexModels([...catalog, { name: session.providerId }], undefined, configDir);
-  }
-  return await withLiveCodexModels(catalog, undefined, configDir);
+  return file !== undefined ? readCatalogueFile(file) : discoverSessionCatalogue(session, { configDir });
 }
 
 /**
@@ -4088,9 +4021,11 @@ function counts(state: PrCommentState, selection: LearningSelection): Record<str
 /**
  * `keryx review loop` — detection, not counting (AC9).
  *
- * Reads the review packages a flow already has on disk and the flow's persisted
- * `attempts.count`, never this session's memory. Exits non-zero when it
- * escalates, and the escalation does not consult the remaining round budget.
+ * Reads the review packages a flow already has on disk and the attempts recorded
+ * for the task in `flow.json` (tries, not log entries), never this session's
+ * memory. With `--task` on a task that has a lane, only that lane's rounds are
+ * compared; on a task without one, only the rounds that belong to no lane. Exits non-zero when it escalates, and the escalation does not consult
+ * the remaining round budget.
  */
 async function runLoop(args: string[]): Promise<void> {
   rejectReviewFlags(args, LOOP_FLAGS, "loop --flow <id>");
@@ -4099,9 +4034,12 @@ async function runLoop(args: string[]): Promise<void> {
     throw new Error("Usage: keryx review loop --flow <flow-id> [--task <Tn>]");
   }
   const taskId = optionValue(args, "--task");
-  const rounds = await readFlowReviewRounds(process.cwd(), flowRef);
-  const attempts = taskId === undefined ? undefined : await readTaskAttemptCount(process.cwd(), flowRef, taskId);
-  const detection = detectReviewLoop({ rounds, attempts });
+  const cwd = process.cwd();
+  const detection = detectReviewLoop(
+    taskId === undefined
+      ? { rounds: await readFlowReviewRounds(cwd, flowRef) }
+      : await readTaskReviewRounds({ cwd, flowRef, taskId }),
+  );
   console.log(renderLoopDetectionMarkdown(detection));
   if (detection.escalate) {
     console.error(
@@ -5833,7 +5771,10 @@ prior_findings.json. --no-prior-round: round 1 without searching. --prior: use t
 (default: attended). --host: the agent host (default: detected). Both go to <package>/run-profile.json, with the
 caller token \`start\` prints; a package created before run-profile.json keeps the earlier operator-quote rules.
 
-Starts a managed review package for a flow. Also accepted: ${CREATE_FLAGS.join(" ")} (--ref is an accepted alias of --target-ref and prints one notice).
+--flow is refused here: a round is linked to a flow when its report is recorded, with
+\`keryx review ingest --flow <id> --review-id <id>\`.
+
+Starts a managed review package. Also accepted: ${START_FLAGS.join(" ")} (--ref is an accepted alias of --target-ref and prints one notice).
 ${GRAPH_TIMEOUT_HELP}`);
 }
 
@@ -6289,6 +6230,12 @@ ${COMMENTS_USAGE}
   keryx review learn --pr <n> [--dry-run] [--json]
   keryx review learn --reviewer <id> [--dry-run] [--json]
   keryx review loop --flow <flow-id> [--task <Tn>]
+                        Exits 1 when a finding repeats across review rounds, or two rounds in
+                        a row are identical. --task adds the task's attempts and, when the task
+                        has a lane, compares only the rounds of that lane's pull request or
+                        branch and prints how many rounds were left out. A task without a lane
+                        compares only the rounds that belong to no task's lane, and prints the
+                        same count when the flow has lanes; an unknown task id is refused.
   keryx review stack [--json]
   keryx review reviewers [--json]
   keryx review import --from <package-dir|tree> [--only <glob>]... [--dry-run] [--force] [--json]
@@ -6579,9 +6526,10 @@ loop:
   Loop DETECTION, not counting. Escalates (exit non-zero) when the same finding
   recurs in two rounds, or two consecutive rounds produce identical output —
   regardless of the remaining round budget, which it deliberately never reads.
-  It reads the flow's review packages on disk and the persisted
-  \`tasks[].attempts.count\`, never a session's own memory: a resumed session
-  starts at zero while the real count does not.
+  It reads the flow's review packages on disk and the attempts recorded for the
+  task in \`flow.json\`, never a session's own memory: a resumed session starts
+  at zero while the real count does not. It counts tries, not log entries: a
+  start and the end that closes it are one attempt.
 
 stack:
   Deterministic stack scoping, no model call. Reads package.json once and every

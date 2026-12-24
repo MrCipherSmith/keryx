@@ -135,6 +135,12 @@ export const DISPATCH_REFUSAL_CODES = [
   "blocked",
   "open-attempt",
   "attempt-cap",
+  // Flow 571: the task lands through its own pull request, which a run cannot merge.
+  "task-has-lane",
+  // Flow 571: the task lands code in a `task-prs` flow, so it needs a lane, which a run cannot open or merge.
+  "task-needs-lane",
+  // Flow 571: the task may touch the files of work in flight, as `flow next --ready` says.
+  "files-held",
   "dispatch-locked",
   "sandbox-unavailable",
   "provider-usage-unknown",

@@ -128,7 +128,12 @@ const FORBIDDEN_SHELL: readonly [string, string][] = [
   ["flow block", "keryx flow block 290 --reason x"],
   ["flow unblock", "keryx flow unblock 290"],
   ["flow task add", "keryx flow task add 290 --title x --kind implement"],
+  ["flow task plan", "keryx flow task plan 290 T1 --files a.ts --tier light --reason x"],
   ["flow task depends", "keryx flow task depends 290 T2 --on T1 --reason x"],
+  ["flow task lane", "keryx flow task lane 290 T2 --branch b --pr https://x"],
+  ["flow task lane --clear", "keryx flow task lane 290 T2 --clear --reason x"],
+  ["flow branch set", "keryx flow branch set 290 --branch b --reason x"],
+  ["flow delivery set", "keryx flow delivery set 290 single-pr --reason x"],
   // Flow 290 T13 — plain omissions the security review listed.
   ["flow start", "keryx flow start 290"],
   ["flow task skip", "keryx flow task skip 290 T3"],

@@ -19,6 +19,7 @@ import {
   intentNoteForNewFlow,
   isTerminalFlowStatus,
   originDetailLines,
+  readDelivery,
   readOrigin,
   renderAcCheckAdvisoryNotice,
   renderAcCheckReport,
@@ -40,6 +41,10 @@ import {
 import { githubAdapter } from "../flow/tracker/github";
 import { repairMovedFlowReviewRecords } from "../review/flow-move";
 import { runCheckAc, tryAdvisoryCheckAc } from "./flow-check-ac";
+import { FLOW_DELIVERY_HELP, deliveryFlag, deliveryLines, runBranch, runDelivery } from "./flow-delivery";
+import { FLOW_TASK_LANE_HELP, runTaskLane } from "./flow-task-lane";
+import { FLOW_READY_HELP, runReady } from "./flow-ready";
+import { FLOW_TASK_PLAN_HELP, runTaskPlan, taskModelsHere, taskPlanLines } from "./flow-task-plan";
 import { createCodeHealthService } from "../health/service";
 import { securityFlowGate } from "../security/guard";
 import {
@@ -53,7 +58,7 @@ import {
   symbols,
   nextSteps,
 } from "../lib/ui";
-import { taskResumeState, type TaskResumeState } from "../flow/machine";
+import { taskAttemptCount, taskResumeState, type TaskResumeState } from "../flow/machine";
 import { ATTEMPT_CLI_OUTCOMES } from "../flow/types";
 import type {
   AttemptCliOutcome,
@@ -285,6 +290,7 @@ export function flowServiceDeps(): FlowServiceDeps {
     // here cannot weaken the gate again; it is passed explicitly because the
     // dependency being visible at the composition root is the point of having it.
     externalCommentsGate: durableExternalCommentsGate,
+    taskModels: (cwd) => taskModelsHere(cwd),
     now: () => new Date(),
   };
 }
@@ -370,6 +376,10 @@ export async function flowCommand(args: string[]): Promise<void> {
         return await runOwner(args.slice(1));
       case "base":
         return await runBase(args.slice(1));
+      case "delivery":
+        return await runDelivery(getService(), args.slice(1));
+      case "branch":
+        return await runBranch(getService(), args.slice(1));
       case "outcome":
         return await runOutcome(args.slice(1));
       case "origin":
@@ -428,6 +438,7 @@ async function runInit(args: string[]): Promise<void> {
     // request's base when the gate runs asks where it points today, which a
     // retargeted PR answers in its own favour.
     baseBranch: baseBranchOption(optionValue(args, "--base")),
+    delivery: deliveryFlag(args),
     // Never inferred (AC1): only an explicit --owner populates it.
     owner: optionValue(args, "--owner"),
     // Flow 299 (AC2): opt this flow into the confirmation gate. The project
@@ -448,6 +459,9 @@ async function runInit(args: string[]): Promise<void> {
   console.log(`  status: ${flowStatusLabel(result.flow.status)}`);
   if (result.flow.baseBranch !== undefined) {
     console.log(`  base:   ${result.flow.baseBranch}`);
+  }
+  if (result.flow.delivery !== undefined) {
+    console.log(`  delivery: ${result.flow.delivery}`);
   }
   console.log(`  owner:  ${result.flow.owner?.value ?? style.dim("not set")}`);
   console.log(`  outcome author: ${outcomeAuthorLine(result.flow)}`);
@@ -685,7 +699,8 @@ async function runStatus(args: string[]): Promise<void> {
   const flow = await getService().get({ cwd: process.cwd(), id });
   // Flow 565: the flow state as stored, `closure` and `closureHistory` included.
   if (args.includes("--json")) {
-    console.log(JSON.stringify(flow, null, 2));
+    // Flow 571: an absent mode is reported as what it reads as, so no consumer has to know the default.
+    console.log(JSON.stringify({ ...flow, delivery: readDelivery(flow) }, null, 2));
     return;
   }
   banner(`flow ${flow.id}`, flow.title);
@@ -717,6 +732,7 @@ async function runStatus(args: string[]): Promise<void> {
   const acLabel = flow.acChecksum ? style.green("frozen") : style.yellow("not frozen");
   console.log(`  AC:      ${acLabel}, ${Object.keys(flow.acConfirmed).length} confirmed`);
   console.log(`  PR:      ${flow.pr.url ? style.cyan(flow.pr.url) : style.dim("none")}`);
+  for (const line of deliveryLines(flow)) console.log(line);
   // Flow 289, AC7: owner and the latest signature, in the same line style as
   // the rows above — no reader should have to open flow.json by hand to
   // learn who owns or last signed this flow.
@@ -753,7 +769,7 @@ async function runStatus(args: string[]): Promise<void> {
     // Both were written, migrated and typed while nothing ever displayed them,
     // so an operator had to open flow.json to discover either — which is how a
     // field goes a release without anyone noticing it stayed at zero.
-    const attempts = task.attempts?.count ?? 0;
+    const attempts = taskAttemptCount(task);
     const declared = task.dependsOn ?? [];
     // A bare count says "1 attempt(s)" for an attempt that failed and closed and
     // for an attempt that opened and never came back. Those call for different
@@ -769,6 +785,7 @@ async function runStatus(args: string[]): Promise<void> {
       task.status === "done",
       task.kind,
     );
+    for (const line of taskPlanLines(task)) console.log(style.dim(line));
     if (resume.kind === "unresolved") {
       unresolvedTasks.push(task.id);
     }
@@ -868,6 +885,7 @@ function reportOtherUnresolved(
  */
 async function runNext(args: string[]): Promise<void> {
   const id = requireId(args);
+  if (args.includes("--ready")) return runReady(getService(), id, args.includes("--json"));
   const decision = await getService().next({ cwd: process.cwd(), id });
 
   if (args.includes("--json")) {
@@ -1130,6 +1148,9 @@ async function runTask(args: string[]): Promise<void> {
     );
     return;
   }
+  if (sub === "plan") {
+    return runTaskPlan(getService(), args.slice(1));
+  }
   if (sub === "done") {
     const id = positional(args, 1);
     const taskId = positional(args, 2);
@@ -1177,6 +1198,7 @@ async function runTask(args: string[]): Promise<void> {
     }
     return;
   }
+  if (sub === "lane") return await runTaskLane(getService(), args.slice(1));
   if (sub === "attempt") {
     const id = positional(args, 1);
     const taskId = positional(args, 2);
@@ -1194,11 +1216,11 @@ async function runTask(args: string[]): Promise<void> {
     });
     const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
     console.log(
-      `  ${style.green(symbols.ok)} Attempt recorded on ${style.bold(taskId.toUpperCase())} ${style.dim(`(count ${task?.attempts?.count ?? 0})`)}`,
+      `  ${style.green(symbols.ok)} Attempt recorded on ${style.bold(taskId.toUpperCase())} ${style.dim(`(count ${task ? taskAttemptCount(task) : 0})`)}`,
     );
     return;
   }
-  throw new Error("Usage: keryx flow task <add|depends|done|attempt> ...");
+  throw new Error("Usage: keryx flow task <add|plan|depends|done|lane|attempt> ...");
 }
 
 async function runOwner(args: string[]): Promise<void> {
@@ -1949,9 +1971,12 @@ function printHelp(): void {
     "keryx flow freeze <id> --yes   (or KERYX_NONINTERACTIVE=1: skip the no-verification-kind prompt; the warning is journaled)",
     "keryx flow start <id>",
     "keryx flow next <id> [--json]   (first task not done whose dependsOn are all done; a closed flow answers `closed`)",
+    FLOW_READY_HELP,
   'keryx flow task add <id> --title "<t>" [--kind context|implement|test|verify|review|docs] [--depends T1,T2]',
+    FLOW_TASK_PLAN_HELP,
     'keryx flow task done <id> <taskId> [--disposition completed|blocked|failed|skipped] [--reason "<why>"]',
     'keryx flow task done <id> <taskId> --result <result.json> --resolved <resolved.json> [--ac AC1,AC2] [--evidence <path|ref>,...]   (pin the task result against the resolved project context)',
+    ...FLOW_TASK_LANE_HELP,
     'keryx flow task attempt <id> <taskId> --outcome started|failed|blocked [--detail "<what happened>"]',
     'keryx flow task depends <id> <taskId> --on T1,T2|none --reason "<why>"   (repair an unsatisfiable dependsOn)',
     'keryx flow owner set <id> --owner "<name>" --reason "<why>"   (the human accountable; never inferred)',
@@ -1965,6 +1990,7 @@ function printHelp(): void {
     "  every `flow ac` subcommand refuses an argument it does not use — an extra positional, an unknown flag, or --criterion/--text given alone",
     "keryx flow check-ac <id> [--diff <ref>|--pr <n>] [--json] [--refresh]   (ADVISORY: Jev vs. the frozen criteria; never changes flow state)",
     'keryx flow base set <id> --base <branch> --reason "<why>"',
+    ...FLOW_DELIVERY_HELP,
     "keryx flow implemented <id> --pr <url> [--fix-of <round-ref>]",
     'keryx flow complete <id> [--comment] [--merged <commit>] [--signed-by "<name>"] [--confirm-token <token>]',
     '  [--accept-gate <gate|review:condition>]... --reason "<why>" [--answered-by <host:ref>] (fresh operator approval; no blanket --force)',
