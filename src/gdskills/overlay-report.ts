@@ -1,11 +1,12 @@
 /** The text output and the help of `keryx skills overlay`. */
 import { terminalSafeLines } from "../lib/terminal-safe";
+import { maskUserInfo } from "./overlay-error";
 import type { OverlayResult } from "./overlay-types";
 
 export function renderOverlayResult(result: OverlayResult): string {
   const heading = `# skills overlay ${result.command}${result.dryRun ? " (dry run)" : ""}`;
   const from = [
-    `Source: ${result.source}`,
+    `Source: ${maskUserInfo(result.source)}`,
     result.path === undefined ? "" : `path ${result.path}`,
     result.ref === undefined ? "" : `ref ${result.ref}`,
     result.commit === undefined ? "" : `commit ${result.commit}`,
@@ -40,7 +41,7 @@ Usage:
   keryx skills overlay update [--from <dir|git-url>] [--ref <ref>] [--path <dir>]
                       [--dry-run] [--force] [--allow-flagged] [--json]
 
-Source layouts, the first that holds anything:
+Source layouts, the first with a package or rule that can be read:
   project-skills/<module>/<name>/ and rules/project/, at the root or under
   .metaproject/; or skills/<name>/ with rules/ beside it, the module taken from
   the SKILL.md category as \`keryx skills import\` takes it (without one, a
@@ -48,23 +49,29 @@ Source layouts, the first that holds anything:
 Every file of a package is copied; of rules/, only *.md and *.mdc. A symlink, a
 non-UTF-8 file and one that cannot be read are listed as not read; what was
 installed from one before stays (\`skipped\`). A package marked deprecated is
-skipped, and counts as dropped if the overlay installed it before.
+skipped, and counts as dropped if the overlay installed it before. Scripts are
+installed without their executable bit.
+The layout is recorded. Later runs read only that one and list what another
+holds as not read; only \`update --path\` chooses the layout again.
 
 --from:
   a directory, or an https, ssh or file:// repository URL. A repository is
   fetched into a temporary clone with hooks off and removed afterwards; git's
-  own credentials are used. A value that carries a credential is refused.
+  own credentials and your own SSH command are used, and git never prompts. A
+  value that carries a credential, a query or a fragment is refused.
 --ref:
   branch, tag or full commit of a repository (default: its head). Refused for a
   directory; to read a local repository at a ref, use file://<absolute path>.
 --path:
-  a directory inside the source (folder or repository) that holds the overlay.
+  a directory inside the source (folder or repository) that holds the overlay;
+  \`.\` is the root of the source.
 
 The installed source, commit and file hashes are recorded in
 .metaproject/project-skills/overlay.json; commit it with the packages. One
-overlay per project: \`update --from\` moves to another source. \`update\` without
-options reads the recorded source, ref and path. \`install\` from the recorded
-source does what \`update\` does, removals included, and keeps the recorded ref.
+overlay per project: \`update --from\` moves to another source, \`update --path\` to
+another directory of the recorded one. \`update\` without options reads the
+recorded source, ref, path and layout. \`install\` from the recorded source does
+what \`update\` does, removals included, and keeps the recorded ref.
 
 Each package (all its files) and each rule:
   not in the project              installed
@@ -78,7 +85,8 @@ Only recorded files that are unchanged are deleted; --force also deletes an
 edited one where the new version needs its place (a file that became a
 directory, or the reverse).
 One edited file keeps its whole package as it is. The header of SKILL.md,
-verification.md, files you added and line endings do not count as edits. Deleting a whole
+verification.md, files you added and line endings do not count as edits; a source
+file that changed only in line endings is still installed. Deleting a whole
 package or rule, \`keryx skills remove\` included, gets it installed again by the
 next update while the source still has it.
 

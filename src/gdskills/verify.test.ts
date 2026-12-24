@@ -45,6 +45,29 @@ test("a skill imported before the import kept the keryx header still verifies an
   }
 });
 
+const HEADER = "Version: 1.0.0\nTarget: wiki-example\nModule: wiki\n";
+const AUTHOR = "---\nname: example\nLast Verified: by the author\nStatus: draft\n---\n";
+const TEMPLATE = "\n# Example\n\nIntro.\n\n## Report\n\nStatus: <status>\nLast Verified: <date>\n";
+
+test.each([
+  ["a header with the line", `${AUTHOR}${HEADER}Last Verified: never\n${TEMPLATE}`, `${AUTHOR}${HEADER}<now>\n${TEMPLATE}`],
+  ["a header without it", `${AUTHOR}${HEADER}${TEMPLATE}`, `${AUTHOR}${HEADER}<now>\n${TEMPLATE}`],
+  ["no header", `${AUTHOR}${TEMPLATE}`, `${AUTHOR}<now>\n${TEMPLATE}`],
+  ["a scaffold's header under the title", `${AUTHOR}\n# Example\n\n${HEADER}Last Verified: never\n\n## Purpose\n`, `${AUTHOR}\n# Example\n\n${HEADER}<now>\n\n## Purpose\n`],
+])("verify changes only the header keryx wrote: %s", async (_label, before, after) => {
+  const root = await createVerificationProject();
+  try {
+    const skillMd = path.join(root, ".metaproject", "project-skills", "wiki", "example", "SKILL.md");
+    for (const [source, wanted] of [[before, after], [before, after].map((text) => `\ufeff${text.replaceAll("\n", "\r\n")}`)] as [string, string][]) {
+      await writeFile(skillMd, source, "utf8");
+      const { verifiedAt } = await verifyProjectSkill(root, { input: "wiki/example" });
+      expect(await readFile(skillMd, "utf8")).toBe(wanted.replace("<now>", `Last Verified: ${verifiedAt}`));
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("fails gdwiki evidence when wiki index is stale", async () => {
   const root = await createVerificationProject();
   try {

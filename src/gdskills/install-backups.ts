@@ -10,6 +10,7 @@ import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { ContainedWriteError, writeContained } from "../lib/contained-write";
 import { readJsonFileOr } from "../lib/json";
+import { withPlainLineEndingBytes } from "../lib/text-lines";
 import { errorCodeOf, isMissingPathError } from "./guarded-fs-ops";
 import { readSkillsInstallState } from "./manifest/state";
 
@@ -67,13 +68,6 @@ export type PreserveOutcome =
   | { status: "saved"; backup: string }
   | { status: "failed"; backup: string; code: string }
   | { status: "unreadable"; code: string };
-
-/** The bytes without a byte order mark and with LF line ends, for a hash that a line-ending conversion does not change. */
-function withPlainLineEndingBytes(bytes: Uint8Array): Buffer {
-  // One character per byte, so a file that is not UTF-8 keeps every other byte.
-  const text = Buffer.from(bytes).toString("latin1");
-  return Buffer.from(text.replace(/^\xef\xbb\xbf/, "").replaceAll("\r\n", "\n"), "latin1");
-}
 
 /**
  * Save the installed file at `rel` under `backup` when it differs both from

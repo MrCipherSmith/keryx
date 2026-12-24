@@ -49,3 +49,10 @@ export function splitLogicalLines(text: string): string[] {
 export function withPlainLineEndings(text: string): string {
   return (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).replaceAll("\r\n", "\n");
 }
+
+/** {@link withPlainLineEndings} for the bytes of a file that may not be UTF-8: every other byte stays as it is. */
+export function withPlainLineEndingBytes(bytes: Uint8Array): Buffer {
+  // One character per byte.
+  const text = Buffer.from(bytes).toString("latin1");
+  return Buffer.from(text.replace(/^\xef\xbb\xbf/, "").replaceAll("\r\n", "\n"), "latin1");
+}

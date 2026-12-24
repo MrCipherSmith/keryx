@@ -1,5 +1,6 @@
 import { optionValue, optionValues } from "../lib/args";
 import { writeContained } from "../lib/contained-write";
+import { terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { type ContextFor, type ProjectContextResolution, recordLastResolve, resolveProjectContext } from "./context-resolver";
 
 const USAGE =
@@ -22,7 +23,7 @@ export function renderResolutionMarkdown(result: ProjectContextResolution): stri
       lines.push(`- ${entry.path} — ${entry.source} ${entry.kind}, ${entry.reason}, ${entry.bytes} bytes, sha256 ${entry.sha256.slice(0, 12)}${flags.length > 0 ? ` (${flags.join("; ")})` : ""}`);
     }
   }
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }
 
 /** `keryx skills resolve-context`. A successful resolve exits 0 whatever the budget says. */
@@ -52,7 +53,7 @@ export async function runResolveContextCommand(args: string[], projectRoot: stri
   const json = `${JSON.stringify(result, null, 2)}\n`;
   const outPath = optionValue(args, "--out");
   if (outPath !== undefined && outPath !== "") await writeContained(projectRoot, outPath, json);
-  for (const warning of result.warnings) console.error(`warning: ${warning}`);
+  for (const warning of result.warnings) console.error(terminalSafe(`warning: ${warning}`).text);
   if (args.includes("--json")) console.log(json.trimEnd());
   else {
     console.log(renderResolutionMarkdown(result).trimEnd());

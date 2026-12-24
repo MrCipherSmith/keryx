@@ -236,7 +236,6 @@ test("src/review/reviewers re-exports these helpers rather than keeping its own"
   for (const name of [
     "descriptionFlags",
     "descriptionPathTriggers",
-    "escapeRegexLiteral",
     "reviewerFlagReport",
     "reviewerFlags",
     "reviewerPathGate",

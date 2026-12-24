@@ -22,6 +22,7 @@ import path, { join } from "node:path";
 import { optionValue, optionValues, rejectUnknownFlags } from "../lib/args";
 import { pathExists, toPosix, writeFileAtomic } from "../lib/fs";
 import { assertGitRevision, revisionOperand } from "../lib/git-revision";
+import { terminalSafeBlock } from "../lib/terminal-safe";
 // Through the security facade, not `security/redact` directly — same
 // discipline as `src/review/conform-jev.ts`/`conform-clauses.ts`.
 import { redactSensitiveText } from "../security/service";
@@ -1179,7 +1180,8 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     printHelp();
     process.exitCode = 1;
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    // A refused import names files of its source.
+    console.error(terminalSafeBlock(error instanceof Error ? error.message : String(error)).text);
     process.exitCode = 1;
   }
 }

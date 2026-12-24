@@ -2,6 +2,7 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { BUNDLED_GDSKILLS, bundledSkillMarkdownPath, packageRelativePath } from "../gdskills/catalog";
 import { projectSkillCopyState, readOverlayRecordState, type CopyState } from "../gdskills/copy-state";
+import { maskUserInfo } from "../gdskills/overlay-error";
 import { hashOriginContent, importHeaderValue, isRemoteOrigin, PROJECT_SKILLS_DIR, resolveOriginPath } from "../gdskills/project-skills";
 import {
   familyFlagsByReviewer,
@@ -23,7 +24,7 @@ import {
   type PathTriggerSource,
 } from "../gdskills/reviewer-triggers";
 import { frontmatterList, frontmatterScalar, parseSkillFrontmatter } from "../gdskills/skill-frontmatter";
-import { terminalSafe } from "../lib/terminal-safe";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { extractStackRequiresField, parseStackRequires, type StackTag } from "./stack";
 
 // The pure text helpers behind the path gate and the flags live in gdskills,
@@ -32,7 +33,6 @@ import { extractStackRequiresField, parseStackRequires, type StackTag } from "./
 export {
   descriptionFlags,
   descriptionPathTriggers,
-  escapeRegexLiteral,
   reviewerFlagReport,
   reviewerFlags,
   reviewerPathGate,
@@ -462,16 +462,16 @@ export function renderReviewerInventoryMarkdown(inventory: ReviewerInventory): s
       "",
       `Create one with: keryx skills create <target> --module ${PROJECT_REVIEWER_MODULE} --name <reviewer> [--origin <file>]`,
     );
-    return `${lines.join("\n")}\n`;
+    return `${terminalSafeLines(lines)}\n`;
   }
 
   for (const reviewer of inventory.project) {
     const provenance =
       reviewer.drift === "none"
         ? "no recorded origin"
-        : `${reviewer.origin ?? "?"} — ${reviewer.drift}`;
+        : `${maskUserInfo(reviewer.origin ?? "?")} — ${reviewer.drift}`;
     lines.push(`- ${reviewer.name} (${provenance})`);
-    const why = reviewer.copyStateReason === undefined ? "" : ` (${terminalSafe(reviewer.copyStateReason).text})`;
+    const why = reviewer.copyStateReason === undefined ? "" : ` (${reviewer.copyStateReason})`;
     lines.push(`  - copy: ${reviewer.copyState}${why}, accepted: ${reviewer.accepted}`);
     lines.push(
       `  - paths: ${reviewer.paths.length > 0 ? reviewer.paths.join(", ") : "none — dispatched on every round"} [${reviewer.pathsSource}]`,
@@ -548,10 +548,10 @@ export function renderReviewerInventoryMarkdown(inventory: ReviewerInventory): s
   if (changed.length > 0 || missing.length > 0) {
     lines.push("", "## origins that moved on", "");
     for (const reviewer of changed) {
-      lines.push(`- ${reviewer.name}: \`${reviewer.origin}\` changed since ${reviewer.importedAt ?? "import"}`);
+      lines.push(`- ${reviewer.name}: \`${maskUserInfo(reviewer.origin ?? "?")}\` changed since ${reviewer.importedAt ?? "import"}`);
     }
     for (const reviewer of missing) {
-      lines.push(`- ${reviewer.name}: \`${reviewer.origin}\` can no longer be read`);
+      lines.push(`- ${reviewer.name}: \`${maskUserInfo(reviewer.origin ?? "?")}\` can no longer be read`);
     }
     lines.push(
       "",
@@ -561,5 +561,6 @@ export function renderReviewerInventoryMarkdown(inventory: ReviewerInventory): s
     );
   }
 
-  return `${lines.join("\n")}\n`;
+  // Names, triggers, origins and refs come from a SKILL.md or its source; `--json` prints them as they are.
+  return `${terminalSafeLines(lines)}\n`;
 }

@@ -1,7 +1,7 @@
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeContained } from "../lib/contained-write";
-import { terminalSafeLines } from "../lib/terminal-safe";
+import { terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { pathExists } from "../lib/fs";
 import { loadOverlayRecord } from "./copy-state";
 import { gateRowParts, gateText, portableOriginRef, type ImportSecurity } from "./import-skills";
@@ -56,7 +56,7 @@ export async function updateProjectRules(options: UpdateProjectRulesOptions): Pr
   const registry = await readProjectRuleRegistry(options.projectRoot);
   const selected = options.ref === undefined ? registry : registry.filter((entry) => entry.ref === options.ref);
   if (options.ref !== undefined && selected.length === 0) {
-    throw new Error(`keryx skills update --rules: no imported rule ${options.ref}. Imported: ${registry.map((entry) => entry.ref).join(", ") || "none"}.`);
+    throw new Error(`keryx skills update --rules: no imported rule ${options.ref}. Imported: ${registry.map((entry) => terminalSafe(entry.ref).text).join(", ") || "none"}.`);
   }
   await assertProjectWritesContained(options.projectRoot, [
     ...selected.filter((entry) => entry.mode === "copy").map((entry) => entry.path),

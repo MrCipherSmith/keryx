@@ -518,13 +518,31 @@ test("skills_catalog formats the structured port result when the method is prese
   expect(result.output).toContain("gdgraph-router (core) — (no description)");
 });
 
+test("a cut description is announced, and never ends in half a character", async () => {
+  const skills = Array.from({ length: 80 }, (_, index) => ({
+    name: `house-${index}`,
+    path: `.metaproject/project-skills/review/house-${index}/SKILL.md`,
+    category: "review",
+    // One unit before the pairs: every cut at an even length falls inside one.
+    description: `x${"\u{1F600}".repeat(600)}`,
+    triggers: ["\u{1F600}".repeat(600)],
+    source: "project" as const,
+  }));
+  const port: MetaprojectPort = { ...recordingPort().port, skillsCatalog: async () => ({ skills, generatedAt: "" }) };
+  const { output } = await op("skills_catalog").invoke(port, {});
+  expect(output.split("\n")[0]).toMatch(/^Skills \(80\); descriptions and triggers longer than \d+ characters are cut .*skill_load/);
+  // A lone surrogate does not survive UTF-8.
+  expect(Buffer.from(output, "utf8").toString("utf8")).toBe(output);
+  expect(op("skills_catalog").description).toContain("the first line says so");
+});
+
 test("skills_catalog keeps every skill and stays under the shell's spill limit when descriptions are long", async () => {
   const entry = (name: string, source: "bundled" | "project", description: string) => ({
     name,
     path: `.metaproject/${source === "bundled" ? "skills/gdskills/orchestration" : "project-skills/review"}/${name}/SKILL.md`,
     category: "review",
     description,
-    triggers: ["a trigger phrase of an ordinary length"],
+    triggers: Array.from({ length: 30 }, (_, index) => `trigger phrase ${index} of an ordinary length`),
     source,
   });
   const skills = [
@@ -541,7 +559,9 @@ test("skills_catalog keeps every skill and stays under the shell's spill limit w
 
   // Nothing is cut while the whole text fits.
   const few = { ...port, skillsCatalog: async () => ({ skills: skills.slice(-3), generatedAt: "" }) };
-  expect((await op("skills_catalog").invoke(few, {})).output).toContain("p".repeat(1024));
+  const whole = (await op("skills_catalog").invoke(few, {})).output;
+  expect(whole).toContain("p".repeat(1024));
+  expect(whole.split("\n")[0]).toBe("Skills (3):");
 });
 
 test("skills_catalog reports an empty catalog distinctly from 'not available'", async () => {

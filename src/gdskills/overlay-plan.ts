@@ -5,7 +5,7 @@
  */
 import type { SecurityAction } from "../security/types";
 import { BUNDLED_GDSKILLS } from "./catalog";
-import { overlayFileHash, type OverlayPackageRecord, type OverlayRecord, type OverlayRuleRecord } from "./copy-state";
+import { overlayFileHash, sourceTextHash, type OverlayPackageRecord, type OverlayRecord, type OverlayRuleRecord } from "./copy-state";
 import { gateRowParts, gateText, plannedSkillText, type ImportSecurity } from "./import-skills";
 import type { OverlaySource, SourcePackage, SourceRule, WithheldSource } from "./overlay-source";
 import type { SyncOverlayOptions } from "./overlay-types";
@@ -16,7 +16,19 @@ const CHANGELOG_FILE = "skill-changelog.md";
 const BUNDLED_NAMES = new Set(BUNDLED_GDSKILLS.map((entry) => entry.name));
 
 /** A file as it would be written: the text the gate returned. */
-export type Planned = { content: string; hash: string };
+export type Planned = {
+  content: string;
+  /** What an installed copy is compared by: {@link overlayFileHash}. */
+  hash: string;
+  /** What two versions of the source are compared by: {@link sourceTextHash}. */
+  textHash: string;
+};
+
+const planned = (file: string, content: string): Planned => ({
+  content,
+  hash: overlayFileHash(file, content),
+  textHash: sourceTextHash(file, content),
+});
 
 /** What the source has for one unit: files to install, a reason it is left as it is, or nothing. */
 export type SourceSide =
@@ -161,8 +173,11 @@ async function planPackage(
     const reason = "the name of a bundled keryx skill; rename it in the source";
     return { ...unit, source: { state: "withheld", status: "refused", reason } };
   }
-  // Without the file the source still has, the new version would count it as dropped.
-  const unread = item.unread.find(({ path: at }) => Object.keys(recorded?.files ?? {}).some((file) => isAtOrBelow(file, at)));
+  // Without a file the source still has, the new version would count it as dropped. A changelog keryx made up is not the source's.
+  const shipped = Object.entries(recorded?.files ?? {})
+    .filter(([file, hash]) => file !== CHANGELOG_FILE || hash !== overlayFileHash(file, changelogFor(item)))
+    .map(([file]) => file);
+  const unread = item.unread.find(({ path: at }) => shipped.some((file) => isAtOrBelow(file, at)));
   if (unread !== undefined) return { ...unit, source: notRead(unread) };
 
   const root = projectSkillPackagePath(item.module, item.name);
@@ -178,7 +193,7 @@ async function planPackage(
     }
     notes.push({ file, ...gated.report });
     const written = file === "SKILL.md" ? withInstalledHash(gated.content) : gated.content;
-    files.set(file, { content: written, hash: overlayFileHash(file, written) });
+    files.set(file, planned(file, written));
   }
   if (refusals.length > 0) {
     const { reason = "refused by the security gate", security } = joinReports(refusals);
@@ -186,8 +201,7 @@ async function planPackage(
   }
   if (!files.has(CHANGELOG_FILE)) {
     // `keryx skills verify` and `learn` need one.
-    const content = changelogFor(item);
-    files.set(CHANGELOG_FILE, { content, hash: overlayFileHash(CHANGELOG_FILE, content) });
+    files.set(CHANGELOG_FILE, planned(CHANGELOG_FILE, changelogFor(item)));
     optional.add(CHANGELOG_FILE);
   }
   return { ...unit, source: { state: "present", files, ...joinReports(notes) } };
@@ -211,5 +225,5 @@ async function planRule(options: SyncOverlayOptions, item: SourceRule): Promise<
   if (content === undefined) {
     return { state: "withheld", status: "refused", ...report, reason: report.reason ?? "refused by the security gate" };
   }
-  return { state: "present", files: new Map([[target, { content, hash: overlayFileHash(target, content) }]]), ...report };
+  return { state: "present", files: new Map([[target, planned(target, content)]]), ...report };
 }

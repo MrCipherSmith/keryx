@@ -18,6 +18,7 @@
 
 import { STALE_NOTE, UNKNOWN_NOTE } from "../../gdgraph/staleness";
 import { renderResolutionMarkdown } from "../../gdskills/resolve-context-command";
+import { clip } from "../../lib/clip";
 import {
   RANKING_SCORE_LABEL,
   formatRankingScore,
@@ -358,13 +359,16 @@ export function formatSkillsCatalog(result: SkillsCatalogResult): InteractiveToo
 
 /** Every skill with its category and path; its description and triggers cut to `length` characters each. */
 function skillsCatalogText(result: SkillsCatalogResult, length: number): string {
-  const clip = (text: string): string => (text.length > length ? `${text.slice(0, length).trimEnd()}…` : text);
+  const cut = (text: string): string => (text.length > length ? `${clip(text, length).trimEnd()}…` : text);
   const lines = result.skills.map((skill) => {
-    const triggers = skill.triggers !== undefined && skill.triggers.length > 0 ? ` [triggers: ${clip(skill.triggers.join(", "))}]` : "";
+    const triggers = skill.triggers !== undefined && skill.triggers.length > 0 ? ` [triggers: ${cut(skill.triggers.join(", "))}]` : "";
     const origin = skill.source === "project" ? ", project" : "";
-    return `  - ${skill.name} (${skill.category}${origin}) — ${clip(skill.description || "(no description)")}${triggers}\n    ${skill.path}`;
+    return `  - ${skill.name} (${skill.category}${origin}) — ${cut(skill.description || "(no description)")}${triggers}\n    ${skill.path}`;
   });
-  return [`Skills (${result.skills.length}):`, ...lines].join("\n");
+  const note = Number.isFinite(length)
+    ? `; descriptions and triggers longer than ${length} characters are cut and end in …, skill_load shows the whole text`
+    : "";
+  return [`Skills (${result.skills.length})${note}:`, ...lines].join("\n");
 }
 
 /** Render a structured `skillLoad` result as readable text for the model. */
@@ -1964,7 +1968,8 @@ export const METAPROJECT_OPERATIONS: MetaprojectOperation[] = [
     description:
       "List every skill discovered under .metaproject/skills/gdskills/ (bundled) and " +
       ".metaproject/project-skills/ (the project's own, marked `project`, with the module as category) — name, " +
-      "category, description, triggers and path for each. Use this instead of reading .metaproject/index.md or " +
+      "category, description, triggers and path for each. When the list would be too long, descriptions and " +
+      "triggers are cut and the first line says so. Use this instead of reading .metaproject/index.md or " +
       "catalog.md to find which skill applies to a task. No input.",
     inputSchema: {
       type: "object",

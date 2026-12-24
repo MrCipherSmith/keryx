@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
-import { terminalSafe } from "../lib/terminal-safe";
+import { terminalSafe, terminalSafeBlock, terminalSafeLines } from "../lib/terminal-safe";
 import { pathExists } from "../lib/fs";
 import { readJsonFile, readJsonFileOr } from "../lib/json";
 import { normalizeRouteText, routeTokens } from "../lib/route-tokens";
@@ -51,6 +51,7 @@ import {
   syncRuntimeSkillsToGlobal,
 } from "../gdskills/sync";
 import {
+  importHeaderValue,
   createProjectSkill,
   metaprojectRelative,
   normalizeProjectSkillFormat,
@@ -178,7 +179,7 @@ export async function skillsCommand(args: string[]): Promise<void> {
     try {
       await runResolveContextCommand(args.slice(1));
     } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
+      printError(error);
       process.exitCode = 1;
     }
     return;
@@ -209,7 +210,7 @@ export async function skillsCommand(args: string[]): Promise<void> {
       if (args.includes("--rules")) await runSkillsImportRulesCommand(args);
       else await runSkillsImportCommand(args);
     } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
+      printError(error);
       process.exitCode = 1;
     }
     return;
@@ -225,7 +226,7 @@ export async function skillsCommand(args: string[]): Promise<void> {
       if (args.includes("--rules")) await runSkillsUpdateRulesCommand(args);
       else await runSkillsUpdateCommand(args);
     } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
+      printError(error);
       process.exitCode = 1;
     }
     return;
@@ -236,7 +237,7 @@ export async function skillsCommand(args: string[]): Promise<void> {
       if (args.includes("--rule")) await runSkillsRemoveRuleCommand(args);
       else await runSkillsRemoveCommand(args);
     } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
+      printError(error);
       process.exitCode = 1;
     }
     return;
@@ -279,6 +280,11 @@ export async function skillsCommand(args: string[]): Promise<void> {
   console.error(`Unknown skills command: ${command}`);
   printSkillsHelp();
   process.exitCode = 1;
+}
+
+/** A message may name a file, a rule or a skill somebody else named, and may have lines of its own. */
+function printError(error: unknown): void {
+  console.error(terminalSafeBlock(error instanceof Error ? error.message : String(error)).text);
 }
 
 const OVERLAY_VALUE_FLAGS = ["--from", "--ref", "--path"];
@@ -862,11 +868,13 @@ async function listProjectSkills(args: string[]): Promise<void> {
     return;
   }
 
-  console.log("| Module | Skill | Target | Path |");
-  console.log("|---|---|---|---|");
-  for (const entry of registry) {
-    console.log(`| ${entry.module} | ${entry.name} | ${entry.target} | ${entry.path} |`);
-  }
+  console.log(
+    terminalSafeLines([
+      "| Module | Skill | Target | Path |",
+      "|---|---|---|---|",
+      ...registry.map((entry) => `| ${entry.module} | ${entry.name} | ${entry.target} | ${entry.path} |`),
+    ]),
+  );
 }
 
 async function inspectProjectSkill(args: string[]): Promise<void> {
@@ -916,17 +924,21 @@ async function inspectProjectSkill(args: string[]): Promise<void> {
     return;
   }
 
-  console.log(`Project skill: ${inspection.module}/${inspection.name}`);
-  console.log(`Target: ${inspection.target}`);
-  console.log(`Path: ${inspection.path}`);
-  console.log(`Version: ${inspection.version}`);
-  console.log(`Status: ${inspection.status}`);
-  console.log(`Last verified: ${inspection.lastVerified}`);
-  console.log("Files:");
-  console.log(`- SKILL.md: ${inspection.files.skill}`);
-  console.log(`- verification.md: ${inspection.files.verification}`);
-  console.log(`- skill-changelog.md: ${inspection.files.changelog}`);
-  console.log(`- latest report: ${inspection.files.latestReport}`);
+  console.log(
+    terminalSafeLines([
+      `Project skill: ${inspection.module}/${inspection.name}`,
+      `Target: ${inspection.target}`,
+      `Path: ${inspection.path}`,
+      `Version: ${inspection.version}`,
+      `Status: ${inspection.status}`,
+      `Last verified: ${inspection.lastVerified}`,
+      "Files:",
+      `- SKILL.md: ${inspection.files.skill}`,
+      `- verification.md: ${inspection.files.verification}`,
+      `- skill-changelog.md: ${inspection.files.changelog}`,
+      `- latest report: ${inspection.files.latestReport}`,
+    ]),
+  );
 }
 
 async function readProjectSkillRegistryFromManifest(): Promise<ProjectSkillRegistryEntry[]> {
@@ -962,9 +974,9 @@ function parseProjectSkillMetadata(content: string): {
   lastVerified?: string | undefined;
 } {
   return {
-    version: content.match(/^Version:\s*(.+)$/m)?.[1]?.trim(),
-    status: content.match(/^Status:\s*(.+)$/m)?.[1]?.trim(),
-    lastVerified: content.match(/^Last Verified:\s*(.+)$/m)?.[1]?.trim(),
+    version: importHeaderValue(content, "Version"),
+    status: importHeaderValue(content, "Status"),
+    lastVerified: importHeaderValue(content, "Last Verified"),
   };
 }
 
@@ -1044,9 +1056,9 @@ async function routeProjectSkills(args: string[]): Promise<void> {
   console.log("|---:|---|---|---|---|");
   for (const match of matches.slice(0, 10)) {
     const where = match.source === "catalog" ? `${match.module}/` : match.target;
-    console.log(`| ${match.score} | ${match.source} | ${match.name} | ${where} | ${match.reasons.join(", ")} |`);
+    console.log(terminalSafe(`| ${match.score} | ${match.source} | ${match.name} | ${where} | ${match.reasons.join(", ")} |`).text);
   }
-  console.log(`Next: ${matches[0]?.next}`);
+  console.log(terminalSafe(`Next: ${matches[0]?.next}`).text);
 }
 
 /**
@@ -1339,7 +1351,7 @@ async function syncSkillCommand(args: string[]): Promise<void> {
       console.log(`- ${filePath}`);
     }
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
   }
 }
@@ -1382,7 +1394,7 @@ async function exportSkillCommand(args: string[]): Promise<void> {
       console.log(`- ${filePath}`);
     }
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
   }
 }
@@ -1434,7 +1446,7 @@ async function learnSkillCommand(args: string[]): Promise<void> {
       }
     }
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
   }
 }
@@ -1463,7 +1475,7 @@ async function applyLearningProposalCommand(args: string[]): Promise<void> {
     console.log(`Changed sections: ${result.changedSections.join(", ")}`);
     console.log(`Audit: ${result.appliedReportPath}`);
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
   }
 }
@@ -1555,22 +1567,20 @@ async function verifySkillCommand(args: string[]): Promise<void> {
       return;
     }
 
-    console.log(`${report.dryRun ? "Would verify" : "Verified"} project skill: ${report.module}/${report.name}`);
-    console.log(`Status: ${report.status}`);
-    console.log(`Target: ${report.target}`);
-    console.log(`Report: ${report.reportPath}`);
-    console.log("Signals:");
-    for (const signal of report.signals) {
-      console.log(`- ${signal.status}: ${signal.name} - ${signal.message}`);
-    }
-    if (report.recommendations.length > 0) {
-      console.log("Recommendations:");
-      for (const recommendation of report.recommendations) {
-        console.log(`- ${recommendation}`);
-      }
-    }
+    console.log(
+      terminalSafeLines([
+        `${report.dryRun ? "Would verify" : "Verified"} project skill: ${report.module}/${report.name}`,
+        `Status: ${report.status}`,
+        `Target: ${report.target}`,
+        `Report: ${report.reportPath}`,
+        "Signals:",
+        ...report.signals.map((signal) => `- ${signal.status}: ${signal.name} - ${signal.message}`),
+        ...(report.recommendations.length > 0 ? ["Recommendations:"] : []),
+        ...report.recommendations.map((recommendation) => `- ${recommendation}`),
+      ]),
+    );
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
   }
 }
@@ -1634,7 +1644,7 @@ async function verifyAllProjectSkills(args: string[]): Promise<void> {
   try {
     manifest = await readJsonFile<MetaprojectManifest>(manifestPath);
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
     return;
   }
@@ -1663,7 +1673,7 @@ async function verifyAllProjectSkills(args: string[]): Promise<void> {
 
   console.log(`${args.includes("--dry-run") ? "Would verify" : "Verified"} project skills: ${reports.length}`);
   for (const report of reports) {
-    console.log(`- ${report.status}: ${report.module}/${report.name} -> ${report.reportPath}`);
+    console.log(terminalSafe(`- ${report.status}: ${report.module}/${report.name} -> ${report.reportPath}`).text);
   }
 }
 
@@ -1709,7 +1719,7 @@ async function createSkillCommand(args: string[]): Promise<void> {
       }
     }
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
   }
 }
@@ -1777,7 +1787,7 @@ async function contractsCommand(args: string[]): Promise<void> {
       }
       process.exitCode = 1;
     } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
+      printError(error);
       process.exitCode = 1;
     }
     return;

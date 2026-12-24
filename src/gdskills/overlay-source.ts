@@ -4,6 +4,7 @@ import { lstat, mkdtemp, readdir, readFile, realpath, rm, stat } from "node:fs/p
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isPathInside, toPosix } from "../lib/fs";
+import { OVERLAY_LAYOUTS, type OverlayLayout } from "./copy-state";
 import { inferModule, isDeprecated, portableOriginRef } from "./import-skills";
 import { OverlayError, redactCredentials } from "./overlay-error";
 import { hasProjectSkillSlug, projectSkillSlug, resolveOriginPath } from "./project-skills";
@@ -33,10 +34,18 @@ export type SkippedSource = { path: string; reason: string };
  * installed of them is left as it is. An absent `module` or `name` stands for
  * any; `under` is a rule's ref or a directory of rules, empty for all of them.
  */
-export type WithheldSource = SkippedSource &
-  ({ kind: "packages"; module?: string | undefined; name?: string | undefined } | { kind: "rules"; under: string });
+export type WithheldSource = SkippedSource & {
+  /** From a layout that was tried and passed over for the one that was read. */
+  passedOver?: boolean;
+} & ({ kind: "packages"; module?: string | undefined; name?: string | undefined } | { kind: "rules"; under: string });
+
+/** A directory of a layout this run does not read, which holds packages or rules. */
+export type OtherLayout = { layout: OverlayLayout; path: string };
 
 export type OverlayContents = {
+  /** The layout that was read; absent when none has anything that can be. */
+  layout?: OverlayLayout;
+  elsewhere?: OtherLayout[];
   packages: SourcePackage[];
   rules: SourceRule[];
   withheld: WithheldSource[];
@@ -56,6 +65,8 @@ export type ReadOverlaySourceOptions = {
   from: string;
   ref?: string | undefined;
   path?: string | undefined;
+  /** Read this layout only; default the first with something to read. */
+  layout?: OverlayLayout | undefined;
   /** Where a repository is cloned; default the system's temporary directory. */
   tempRoot?: string | undefined;
 };
@@ -64,10 +75,14 @@ type Locator = { kind: "git"; url: string } | { kind: "directory"; path: string 
 
 const CREDENTIAL_REFUSAL =
   "--from carries a credential. Give the URL without it and let git's own credential helper or SSH key supply it.";
+const QUERY_REFUSAL = "--from has a query or fragment, which can carry a credential. Give the plain repository URL.";
 // eslint-disable-next-line no-control-regex -- control characters and spaces are what is refused.
 const UNPRINTABLE = /[\u0000-\u0020\u007f]/;
 /** `user@…` or `token@…`, bare or after a scheme with too few slashes to be a URL. */
 const LEADING_USER_INFO = /^(?:[a-z][a-z0-9+.-]*:[/\\]*)?[^/\\]+@/i;
+
+/** Where a masked address could be cut short: quotes, brackets and commas are no part of a user name. */
+const UNMASKABLE = /['"`(),]/;
 
 /** What `--from` names. A refusal never quotes the value: it may hold a credential. */
 export function parseOverlayLocator(from: string): Locator {
@@ -83,7 +98,8 @@ export function parseOverlayLocator(from: string): Locator {
   const userInfo = /^([^/\\]+)@[^/\\:]+:/.exec(bare)?.[1];
   if (userInfo !== undefined) {
     if (userInfo.includes(":")) throw new OverlayError(CREDENTIAL_REFUSAL);
-    if (UNPRINTABLE.test(bare)) throw new OverlayError("--from is not a repository URL.");
+    if (/[?#]/.test(bare)) throw new OverlayError(QUERY_REFUSAL);
+    if (UNPRINTABLE.test(bare) || UNMASKABLE.test(userInfo)) throw new OverlayError("--from is not a repository URL.");
     return { kind: "git", url: bare };
   }
   return { kind: "directory", path: from };
@@ -93,14 +109,13 @@ function checkedUrl(url: string, scheme: string): string {
   if (scheme !== "https" && scheme !== "ssh" && scheme !== "file") {
     throw new OverlayError(`--from uses ${scheme}://; only https, ssh and file repositories are read.`);
   }
-  if (/[?#]/.test(url)) {
-    throw new OverlayError("--from has a query or fragment, which can carry a credential. Give the plain repository URL.");
-  }
+  if (/[?#]/.test(url)) throw new OverlayError(QUERY_REFUSAL);
   const authority = url.slice(scheme.length + 3).split("/")[0] ?? "";
   if (authority.includes("@")) {
     const userInfo = authority.slice(0, authority.lastIndexOf("@"));
     // An SSH URL names its user; anything else before the `@` is a secret.
     if (scheme !== "ssh" || /:|%3a/i.test(userInfo)) throw new OverlayError(CREDENTIAL_REFUSAL);
+    if (UNMASKABLE.test(userInfo)) throw new OverlayError("--from is not a repository URL.");
   }
   // With no host before the path, `https:///secret@host` hides its user info from the check above.
   const hostless = authority === "" && scheme !== "file";
@@ -115,8 +130,9 @@ function checkedRef(ref: string): string {
   return ref;
 }
 
-/** `--path` as the record keeps it: no leading `./`, no trailing slash. */
-export function checkedInnerPath(value: string): string {
+/** `--path` as the record keeps it: no leading `./`, no trailing slash; nothing for `.`, the root of the source. */
+export function checkedInnerPath(value: string): string | undefined {
+  if (/^\.(?:\/+\.?)*$/.test(value)) return undefined;
   const trimmed = value.replace(/^(\.\/)+/, "").replace(/\/+$/, "");
   const segments = trimmed.split("/");
   const unsafe = segments.some((part) => part === "" || part === "." || part === ".." || part.toLowerCase() === ".git");
@@ -150,7 +166,7 @@ export async function readOverlaySource(options: ReadOverlaySourceOptions): Prom
       if (LEADING_USER_INFO.test(options.from)) throw new OverlayError(CREDENTIAL_REFUSAL);
       throw new OverlayError("--from is not a directory or a repository URL.", 2);
     }
-    const contents = await readContents(directory, inner, (relative) =>
+    const contents = await readContents({ directory, inner, layout: options.layout }, (relative) =>
       portableOriginRef(path.join(directory, relative), options.projectRoot),
     );
     return { ...recorded, ...contents };
@@ -161,7 +177,7 @@ export async function readOverlaySource(options: ReadOverlaySourceOptions): Prom
   try {
     const checkout = path.join(workspace, "clone");
     const commit = await fetchRevision(workspace, checkout, locator.url, ref);
-    const contents = await readContents(checkout, inner, (relative) => `git+${locator.url}#${commit}:${relative}`);
+    const contents = await readContents({ directory: checkout, inner, layout: options.layout }, (relative) => `git+${locator.url}#${commit}:${relative}`);
     return { ...recorded, ...(ref === undefined ? {} : { ref }), commit, ...contents };
   } finally {
     await rm(workspace, { recursive: true, force: true });
@@ -178,7 +194,6 @@ function gitEnvironment(): NodeJS.ProcessEnv {
     GIT_ASKPASS: "",
     SSH_ASKPASS: "",
     GCM_INTERACTIVE: "never",
-    GIT_SSH_COMMAND: `${process.env.GIT_SSH_COMMAND ?? "ssh"} -oBatchMode=yes`,
     GIT_ALLOW_PROTOCOL: "https:ssh:file",
     GIT_LFS_SKIP_SMUDGE: "1",
   };
@@ -188,15 +203,28 @@ function gitEnvironment(): NodeJS.ProcessEnv {
   return env;
 }
 
-function git(cwd: string, args: string[]): Promise<string> {
-  const fixed = ["-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false", "-c", "protocol.ext.allow=never"];
+/** The same on every machine: no hooks, no other protocols, and the repository's own line ends. */
+const GIT_CONFIG = ["core.hooksPath=/dev/null", "submodule.recurse=false", "protocol.ext.allow=never", "core.autocrlf=false", "core.eol=lf"];
+
+function git(cwd: string, args: string[], environment: NodeJS.ProcessEnv = {}): Promise<string> {
+  const fixed = GIT_CONFIG.flatMap((setting) => ["-c", setting]);
+  const env = { ...gitEnvironment(), ...environment };
   return new Promise((resolve, reject) => {
-    execFile("git", [...fixed, ...args], { cwd, env: gitEnvironment(), timeout: GIT_TIMEOUT_MS }, (error, stdout, stderr) => {
+    execFile("git", [...fixed, ...args], { cwd, env, timeout: GIT_TIMEOUT_MS }, (error, stdout, stderr) => {
       if (error === null) return resolve(stdout);
       const fatal = stderr.split("\n").find((line) => /^(fatal|error):/.test(line));
       reject(new Error(redactCredentials(fatal ?? (error.killed ? "git timed out" : "git failed"))));
     });
   });
+}
+
+/** The SSH command git would run for this user, in git's own order, told never to prompt. */
+async function sshCommand(cwd: string): Promise<string> {
+  const { GIT_SSH_COMMAND: command, GIT_SSH: program } = process.env;
+  // `git config` fails when the key is not set.
+  const configured = command || (await git(cwd, ["config", "--get", "core.sshCommand"]).catch(() => "")).trim();
+  const base = configured || (program ? `'${program.replaceAll("'", "'\\''")}'` : "ssh");
+  return `${base} ${/plink/i.test(base) ? "-batch" : "-oBatchMode=yes"}`;
 }
 
 /** A one-commit checkout of `ref` (default: the repository's head) and the commit it resolved to. */
@@ -205,7 +233,7 @@ async function fetchRevision(workspace: string, checkout: string, url: string, r
     await git(workspace, ["init", "--quiet", "--template=", checkout]);
     await git(checkout, [
       "fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", "--end-of-options", url, ref ?? "HEAD",
-    ]);
+    ], { GIT_SSH_COMMAND: await sshCommand(checkout) });
     await git(checkout, ["checkout", "--quiet", "--detach", "FETCH_HEAD"]);
     return (await git(checkout, ["rev-parse", "--verify", "HEAD"])).trim();
   } catch (error) {
@@ -221,42 +249,92 @@ type Scan = {
   contents: OverlayContents;
 };
 
-/** The first layout under the source that holds anything: metaproject (root, then `.metaproject/`), then flat. */
+type LayoutPlace = { name: OverlayLayout; at: string; skills: string; rules: string; nested: boolean };
+
+function layoutsUnder(base: string): LayoutPlace[] {
+  const places: Record<OverlayLayout, Omit<LayoutPlace, "name">> = {
+    "project-skills": { at: base, skills: "project-skills", rules: "rules/project", nested: true },
+    ".metaproject/project-skills": { at: path.join(base, ".metaproject"), skills: "project-skills", rules: "rules/project", nested: true },
+    skills: { at: base, skills: "skills", rules: "rules", nested: false },
+  };
+  return OVERLAY_LAYOUTS.map((name) => ({ name, ...places[name] }));
+}
+
+type ReadScope = { directory: string; inner: string | undefined; layout: OverlayLayout | undefined };
+
+/** What one layout of the source holds: the recorded one, or else the first with a package or a rule that can be read. */
 async function readContents(
-  directory: string,
-  inner: string | undefined,
+  { directory, inner, layout: recorded }: ReadScope,
   originFor: (relative: string) => string,
 ): Promise<OverlayContents> {
   const root = await realpath(directory);
   const base = inner === undefined ? root : await innerDirectory(root, inner);
-  const layouts = [
-    { at: base, skills: "project-skills", rules: "rules/project", nested: true },
-    { at: path.join(base, ".metaproject"), skills: "project-skills", rules: "rules/project", nested: true },
-    { at: base, skills: "skills", rules: "rules", nested: false },
-  ];
-  // A layout directory that is there but not read hides what it holds from every layout.
-  const closed: WithheldSource[] = [];
-  for (const layout of layouts) {
-    const scan: Scan = { root, originFor, contents: { packages: [], rules: [], withheld: [], skipped: [] } };
-    const skills = await layoutDirectory(scan, path.join(layout.at, layout.skills));
-    if ("reason" in skills) closed.push({ ...skills, kind: "packages" });
-    else if ("directory" in skills && layout.nested) await scanModules(scan, skills.directory);
-    else if ("directory" in skills) await scanPackages(scan, skills.directory, undefined);
-    const rules = await layoutDirectory(scan, path.join(layout.at, layout.rules));
-    if ("reason" in rules) closed.push({ ...rules, kind: "rules", under: "" });
-    else if ("directory" in rules) await scanRules(scan, rules.directory, "");
-    const { packages, rules: found, withheld } = scan.contents;
-    if (packages.length + found.length + withheld.length > 0) {
-      refuseSharedNames(scan.contents);
-      return withClosed(scan.contents, closed);
+  const places = layoutsUnder(base);
+  const scanOf = (): Scan => ({ root, originFor, contents: { packages: [], rules: [], withheld: [], skipped: [] } });
+  const passedOver: OverlayContents[] = [];
+  for (const place of places) {
+    if (recorded !== undefined && place.name !== recorded) continue;
+    const scan = scanOf();
+    await scanLayout(scan, place);
+    const { contents } = scan;
+    if (recorded === undefined && contents.packages.length + contents.rules.length === 0) {
+      passedOver.push(contents);
+      continue;
     }
+    refuseSharedNames(contents);
+    // Tried before this one and already listed; a recorded layout was tried alone.
+    const others = places.filter((other) => other !== place && (recorded !== undefined || places.indexOf(other) > places.indexOf(place)));
+    const elsewhere: OtherLayout[] = [];
+    for (const other of others) elsewhere.push(...(await otherLayout(scanOf(), other, contents)));
+    return joinContents({ ...contents, layout: place.name, elsewhere }, passedOver);
   }
-  return withClosed({ packages: [], rules: [], withheld: [], skipped: [] }, closed);
+  return joinContents({ packages: [], rules: [], withheld: [], skipped: [] }, passedOver);
 }
 
-function withClosed(contents: OverlayContents, closed: readonly WithheldSource[]): OverlayContents {
-  const seen = new Map(closed.map(({ path: at, reason }) => [at, { path: at, reason }]));
-  return { ...contents, withheld: [...contents.withheld, ...closed], skipped: [...contents.skipped, ...seen.values()] };
+/** `contents` with what the layouts tried before it could not read, so that nothing installed counts as dropped for it. */
+function joinContents(contents: OverlayContents, passedOver: readonly OverlayContents[]): OverlayContents {
+  const withheld = passedOver.flatMap((other) => other.withheld).map((entry) => ({ ...entry, passedOver: true }));
+  const others = (contents.elsewhere ?? []).map(({ path: at, layout }) => ({
+    path: at,
+    reason: `another layout of the source (${layout}/); this run reads ${contents.layout}/`,
+  }));
+  const skipped = new Map(
+    [...contents.skipped, ...passedOver.flatMap((other) => other.skipped), ...others].map((entry) => [entry.path, entry]),
+  );
+  return { ...contents, withheld: [...contents.withheld, ...withheld], skipped: [...skipped.values()] };
+}
+
+async function scanLayout(scan: Scan, { at, skills, rules, nested }: LayoutPlace): Promise<void> {
+  const skillsAt = await layoutDirectory(scan, path.join(at, skills));
+  if ("reason" in skillsAt) withhold(scan, path.join(scan.root, skillsAt.path), skillsAt.reason, { kind: "packages" });
+  else if ("directory" in skillsAt && nested) await scanModules(scan, skillsAt.directory);
+  else if ("directory" in skillsAt) await scanPackages(scan, skillsAt.directory, undefined);
+  const rulesAt = await layoutDirectory(scan, path.join(at, rules));
+  if ("reason" in rulesAt) withhold(scan, path.join(scan.root, rulesAt.path), rulesAt.reason, { kind: "rules", under: "" });
+  else if ("directory" in rulesAt) await scanRules(scan, rulesAt.directory, "");
+}
+
+/** The directories of a layout this run does not read that hold a package or a rule `read` does not have. */
+async function otherLayout(scan: Scan, place: LayoutPlace, read: OverlayContents): Promise<OtherLayout[]> {
+  const at = (directory: string): OtherLayout => ({
+    layout: place.name,
+    path: relativeTo(scan, path.join(place.at, directory)),
+  });
+  try {
+    await scanLayout(scan, place);
+  } catch (error) {
+    // What would stop a run that reads this layout does not stop one that reads another.
+    if (error instanceof OverlayError) return [at(place.skills)];
+    throw error;
+  }
+  // The flat `rules/` holds the `rules/project/` of the layout at the root.
+  const known = new Set([...read.rules.map((rule) => rule.origin), ...read.withheld.map((entry) => entry.path)]);
+  const { packages, rules, withheld } = scan.contents;
+  const unread = (kind: WithheldSource["kind"]): boolean => withheld.some((entry) => entry.kind === kind && !known.has(entry.path));
+  return [
+    ...(packages.length > 0 || unread("packages") ? [at(place.skills)] : []),
+    ...(rules.some((rule) => !known.has(rule.origin)) || unread("rules") ? [at(place.rules)] : []),
+  ];
 }
 
 async function innerDirectory(root: string, inner: string): Promise<string> {

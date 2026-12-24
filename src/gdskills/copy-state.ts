@@ -20,17 +20,25 @@ export type CopyState = "local" | "unmodified" | "modified";
 /** Project-relative path of the record of the installed overlay. */
 export const OVERLAY_RECORD_PATH = `${PROJECT_SKILLS_DIR}/overlay.json`;
 
+/** The layouts a source may have, in the order they are tried, named by the directory that holds their skills. */
+export const OVERLAY_LAYOUTS = ["project-skills", ".metaproject/project-skills", "skills"] as const;
+export type OverlayLayout = (typeof OVERLAY_LAYOUTS)[number];
+
 export type OverlayPackageRecord = {
   module: string;
   name: string;
   /** Package-relative posix path to the {@link overlayFileHash} of the file as written. */
   files: Record<string, string>;
+  /** The {@link sourceTextHash} of each file the source has with a BOM or CRLF line ends. */
+  encoded?: Record<string, string>;
 };
 
 export type OverlayRuleRecord = {
   /** Project-relative posix path the rule was written to. */
   path: string;
   hash: string;
+  /** The {@link sourceTextHash}, when the source has the rule with a BOM or CRLF line ends. */
+  encoded?: string;
 };
 
 export type OverlayRecord = {
@@ -40,6 +48,8 @@ export type OverlayRecord = {
   commit?: string;
   /** The `--path` inside the source. */
   path?: string;
+  /** The layout of the source that was read; without it the documented order decides. */
+  layout?: OverlayLayout;
   packages: OverlayPackageRecord[];
   rules: OverlayRuleRecord[];
 };
@@ -47,6 +57,11 @@ export type OverlayRecord = {
 /** The hash the record keeps for one file. A SKILL.md is hashed without its header, which `skills verify` rewrites. */
 export function overlayFileHash(file: string, content: string): string {
   return hashInstalledText(file === "SKILL.md" ? stripImportHeader(content) : content);
+}
+
+/** The hash of the same text exactly as it is, line ends and BOM included; {@link overlayFileHash} when it has neither. */
+export function sourceTextHash(file: string, content: string): string {
+  return hashOriginContent(file === "SKILL.md" ? stripImportHeader(content) : content);
 }
 
 /** The file's text, or nothing when it is not there. */
@@ -152,13 +167,28 @@ function isHash(value: unknown): boolean {
   return typeof value === "string" && HASH.test(value);
 }
 
+function isHashedFiles(value: unknown): value is Record<string, string> {
+  return isObject(value) && Object.entries(value).every(([file, hash]) => isContainedPath(file) && isHash(hash));
+}
+
+function isRuleRecord(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    // An update deletes by this path: one outside the project's own rules makes the record invalid.
+    isContainedPath(value.path) &&
+    value.path.startsWith(`${PROJECT_RULES_DIR}/`) &&
+    isHash(value.hash) &&
+    (value.encoded === undefined || isHash(value.encoded))
+  );
+}
+
 function isPackageRecord(value: unknown): boolean {
   return (
     isObject(value) &&
     isDirectoryName(value.module) &&
     isDirectoryName(value.name) &&
-    isObject(value.files) &&
-    Object.entries(value.files).every(([file, hash]) => isContainedPath(file) && isHash(hash))
+    isHashedFiles(value.files) &&
+    (value.encoded === undefined || isHashedFiles(value.encoded))
   );
 }
 
@@ -169,13 +199,11 @@ function isOverlayRecord(value: unknown): value is OverlayRecord {
     typeof value.source === "string" &&
     value.source !== "" &&
     [value.ref, value.commit, value.path].every((field) => field === undefined || typeof field === "string") &&
+    (value.layout === undefined || OVERLAY_LAYOUTS.some((layout) => layout === value.layout)) &&
     Array.isArray(value.packages) &&
     value.packages.every(isPackageRecord) &&
     Array.isArray(value.rules) &&
-    // An update deletes by these paths: one outside the project's own rules makes the record invalid.
-    value.rules.every(
-      (rule) => isObject(rule) && isContainedPath(rule.path) && rule.path.startsWith(`${PROJECT_RULES_DIR}/`) && isHash(rule.hash),
-    )
+    value.rules.every(isRuleRecord)
   );
 }
 
@@ -198,6 +226,9 @@ export async function loadOverlayRecord(projectRoot: string): Promise<OverlayRec
   } catch (error) {
     throw new OverlayRecordError(`${OVERLAY_RECORD_PATH} is not JSON; fix or delete it`, { cause: error });
   }
+  if (isObject(parsed) && typeof parsed.schemaVersion === "number" && parsed.schemaVersion > 1) {
+    throw new OverlayRecordError(`${OVERLAY_RECORD_PATH} was written by a newer keryx; update keryx`);
+  }
   if (!isOverlayRecord(parsed)) {
     throw new OverlayRecordError(`${OVERLAY_RECORD_PATH} is not an overlay record; fix or delete it`);
   }
@@ -206,21 +237,20 @@ export async function loadOverlayRecord(projectRoot: string): Promise<OverlayRec
 
 export type OverlayRecordState = {
   record?: OverlayRecord;
-  /** Why the file that is there could not be read. */
+  /** Why the file that is there could not be used. */
   unreadable?: string;
 };
 
 /**
  * {@link loadOverlayRecord} for a caller that only reads and reports, so it
- * never throws: a file that is not a record reads as none, one that cannot be
- * read says why.
+ * never throws: a file that is there and cannot be read as a record says why.
  */
 export async function readOverlayRecordState(projectRoot: string): Promise<OverlayRecordState> {
   try {
     const record = await loadOverlayRecord(projectRoot);
     return record === undefined ? {} : { record };
   } catch (error) {
-    if (error instanceof OverlayRecordError) return {};
+    if (error instanceof OverlayRecordError) return { unreadable: error.message };
     return { unreadable: cannotRead(OVERLAY_RECORD_PATH, error instanceof Error ? (error.cause ?? error) : error) };
   }
 }

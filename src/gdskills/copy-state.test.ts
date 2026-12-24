@@ -270,7 +270,7 @@ describe("overlay packages", () => {
     expect(await readOverlayRecordState(cwd)).toEqual({ record: record() });
   });
 
-  test("an absent or malformed record is no record", async () => {
+  test("an absent record is no record, and a malformed one says why", async () => {
     expect(await readOverlayRecordState(cwd)).toEqual({});
     const good = record();
     const pkg = good.packages[0]!;
@@ -289,10 +289,12 @@ describe("overlay packages", () => {
       { ...good, packages: [{ ...pkg, files: { "/etc/hosts": hash } }] },
       { ...good, packages: [{ ...pkg, files: { "SKILL.md": "nope" } }] },
       { ...good, rules: [{ path: "../x.mdc", hash }] },
+      { ...good, layout: "elsewhere" },
+      { ...good, schemaVersion: 2 },
     ];
     for (const value of ["{", ...bad.map((entry) => JSON.stringify(entry))]) {
       await write(OVERLAY_RECORD_PATH, value);
-      expect({ value, state: await readOverlayRecordState(cwd) }).toEqual({ value, state: {} });
+      expect({ value, state: await readOverlayRecordState(cwd) }).toEqual({ value, state: { unreadable: expect.stringContaining("overlay.json") } });
     }
   });
 });

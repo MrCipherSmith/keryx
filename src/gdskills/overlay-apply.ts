@@ -5,7 +5,7 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { removeContained, renameContained, rmdirIfEmptyContained, writeContained } from "../lib/contained-write";
-import { OVERLAY_RECORD_PATH, overlayFileHash, type OverlayPackageRecord, type OverlayRuleRecord } from "./copy-state";
+import { OVERLAY_RECORD_PATH, overlayFileHash, sourceTextHash, type OverlayPackageRecord, type OverlayRuleRecord } from "./copy-state";
 import { projectRuleEntry } from "./import-rules";
 import { fileInTheWay, taskTypesOption, versionOption } from "./import-skills";
 import { collide, decideUnit, type FileHashes, type UnitAction, type UnitDecision } from "./overlay-decide";
@@ -29,7 +29,8 @@ import {
 export type RecordWriter = {
   packages: Map<string, OverlayPackageRecord>;
   rules: Map<string, OverlayRuleRecord>;
-  save: () => Promise<void>;
+  /** Writes nothing while there is no record and nothing to put in one, unless `evenEmpty`. */
+  save: (evenEmpty?: boolean) => Promise<void>;
 };
 
 /** A unit with what to do about it; no `plan` when the source's side of it is withheld. Paths are the unit's own. */
@@ -97,23 +98,35 @@ export async function decideUnits(options: SyncOverlayOptions, units: Units): Pr
   const decided: DecidedUnits = { packages: [], rules: [] };
   for (const unit of units.packages) {
     const recorded = unit.recorded === undefined ? undefined : new Map(Object.entries(unit.recorded.files));
-    decided.packages.push(await decide(options, { unit, root: `${packageRoot(unit)}/`, recorded, optional: unit.optional }));
+    const encoded = new Map(Object.entries(unit.recorded?.encoded ?? {}));
+    decided.packages.push(await decide(options, { unit, root: `${packageRoot(unit)}/`, recorded, encoded, optional: unit.optional }));
   }
   for (const unit of units.rules) {
     const recorded = unit.recorded === undefined ? undefined : new Map([[unit.recorded.path, unit.recorded.hash]]);
-    decided.rules.push(await decide(options, { unit, root: "", recorded, optional: new Set() }));
+    const encoded = new Map(unit.recorded?.encoded === undefined ? [] : [[unit.recorded.path, unit.recorded.encoded]]);
+    decided.rules.push(await decide(options, { unit, root: "", recorded, encoded, optional: new Set() }));
   }
   await refuseBlocked(projectRoot, decided);
   return decided;
 }
 
+type Undecided<Unit> = {
+  unit: Unit;
+  root: string;
+  recorded: FileHashes | undefined;
+  /** The record's `encoded` of the unit. */
+  encoded: FileHashes;
+  optional: Set<string>;
+};
+
 async function decide<Unit extends { source: SourceSide }>(
   options: SyncOverlayOptions,
-  { unit, root, recorded, optional }: { unit: Unit; root: string; recorded: FileHashes | undefined; optional: Set<string> },
+  { unit, root, recorded, encoded, optional }: Undecided<Unit>,
 ): Promise<Decided<Unit>> {
   if (unit.source.state === "withheld") return { unit };
   const { projectRoot } = options;
-  const desired = unit.source.state === "present" ? new Map([...unit.source.files].map(([file, { hash }]) => [file, hash])) : undefined;
+  const planned = unit.source.state === "present" ? unit.source.files : undefined;
+  const desired = planned && new Map([...planned].map(([file, { hash }]) => [file, hash]));
 
   const renames = new Map<string, string>();
   const added = [...(desired?.keys() ?? [])].filter((file) => recorded?.has(file) !== true);
@@ -123,13 +136,18 @@ async function decide<Unit extends { source: SourceSide }>(
     if (now !== undefined) renames.set(file, now);
   }
   const known = recorded && new Map([...recorded].map(([file, hash]) => [renames.get(file) ?? file, hash]));
+  const before = new Map([...(recorded ?? [])].map(([file, hash]) => [renames.get(file) ?? file, encoded.get(file) ?? hash]));
 
   const disk = new Map<string, string>();
+  const reencoded = new Set<string>();
   for (const file of new Set([...(known?.keys() ?? []), ...(desired?.keys() ?? [])])) {
     const content = await readIfPresent(path.join(projectRoot, root, file));
-    if (content !== undefined) disk.set(file, overlayFileHash(file, content));
+    if (content === undefined) continue;
+    disk.set(file, overlayFileHash(file, content));
+    const now = planned?.get(file)?.textHash;
+    if (now !== undefined && before.has(file) && before.get(file) !== now && sourceTextHash(file, content) !== now) reencoded.add(file);
   }
-  const decision = decideUnit({ recorded: known, desired, disk, force: options.force === true, optional });
+  const decision = decideUnit({ recorded: known, desired, disk, force: options.force === true, optional, reencoded });
   if (KEPT.has(decision.action)) return { unit, plan: { decision: { ...decision, record: recorded }, renames: new Map() } };
   const action = decision.action === "unchanged" && renames.size > 0 ? "update" : decision.action;
   return { unit, plan: { decision: { ...decision, action }, renames } };
@@ -250,8 +268,23 @@ export async function applyPackage(
   if (isRemoval(decision.action)) await unregisterProjectSkill(projectRoot, root);
   const key = projectSkillKey(unit);
   if (decision.record === undefined) writer.packages.delete(key);
-  else writer.packages.set(key, { module: unit.module, name: unit.name, files: sorted(decision.record) });
+  else writer.packages.set(key, { module: unit.module, name: unit.name, ...recordedFiles(unit.source, decision.record) });
   return row;
+}
+
+/** What the record's `encoded` says of `file`: the hash of the source's text when line ends or a BOM set it apart. */
+function encodedOf(side: SourceSide, file: string): string | undefined {
+  const planned = side.state === "present" ? side.files.get(file) : undefined;
+  return planned?.textHash === planned?.hash ? undefined : planned?.textHash;
+}
+
+function recordedFiles(side: SourceSide, files: FileHashes): Pick<OverlayPackageRecord, "files" | "encoded"> {
+  const encoded = new Map<string, string>();
+  for (const file of files.keys()) {
+    const hash = encodedOf(side, file);
+    if (hash !== undefined) encoded.set(file, hash);
+  }
+  return { files: sorted(files), ...(encoded.size === 0 ? {} : { encoded: sorted(encoded) }) };
 }
 
 const sorted = (files: FileHashes): Record<string, string> =>
@@ -311,6 +344,9 @@ async function applyRule(options: SyncOverlayOptions, { unit, plan }: Decided<Ru
   for (const file of renames.keys()) writer.rules.delete(file);
   const hash = decision.record?.get(unit.path);
   if (hash === undefined) writer.rules.delete(unit.path);
-  else writer.rules.set(unit.path, { path: unit.path, hash });
+  else {
+    const encoded = encodedOf(unit.source, unit.path);
+    writer.rules.set(unit.path, { path: unit.path, hash, ...(encoded === undefined ? {} : { encoded }) });
+  }
   return row;
 }

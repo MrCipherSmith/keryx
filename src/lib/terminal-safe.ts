@@ -124,6 +124,14 @@ export function selfAnsweredLine(question: string, answerLabel: string): string 
   return terminalSafe(`${shortQuestion} → ${answerLabel}`).text;
 }
 
+/**
+ * `value` for a command printed to be copied: itself when it is letters, digits, `.`, `-`, `_` and `/` alone, else
+ * `placeholder`. A name somebody else chose may hold what a shell would run.
+ */
+export function copyable(value: string, placeholder: string): string {
+  return /^(?!-)[A-Za-z0-9._/-]+$/.test(value) ? value : placeholder;
+}
+
 /** Output built line by line: a line break inside one of `lines` is escaped too, so a value cannot start a line of its own. */
 export function terminalSafeLines(lines: readonly string[]): string {
   return lines.map((line) => terminalSafe(line).text).join("\n");

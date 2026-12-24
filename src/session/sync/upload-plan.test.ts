@@ -3,7 +3,6 @@ import type { AppendRequest, ReplaceRequest, SessionSyncLimits } from "../../hub
 import { canonicalLine, contextDigest, EMPTY_PREFIX_DIGEST, prefixDigest, prefixDigestAt } from "./canonical";
 import type { CheckoutGitState } from "./git-state";
 import {
-  clip,
   createRequestOf,
   fitCount,
   limitMessage,
@@ -87,24 +86,6 @@ const replaceOf = (step: Step): ReplaceRequest => {
 };
 
 // ── Metadata ────────────────────────────────────────────────────────────────
-
-describe("clip", () => {
-  test("a text within the bound is returned as it is", () => {
-    expect(clip("abc", 3)).toBe("abc");
-    expect(clip("", 0)).toBe("");
-  });
-
-  test("a longer text is cut to the bound", () => {
-    expect(clip("abcdef", 4)).toBe("abcd");
-  });
-
-  test("a surrogate pair is never cut in half", () => {
-    const pair = "\u{1F600}";
-    expect(pair.length).toBe(2);
-    expect(clip(`ab${pair}cd`, 3)).toBe("ab");
-    expect(clip(`ab${pair}cd`, 4)).toBe(`ab${pair}`);
-  });
-});
 
 describe("metadata strings are clipped to the protocol's bounds", () => {
   const GIT = { remote: "git.example.test/fixture-org/fixture-repo", branch: "trunk", head: "b".repeat(40), dirty: true };

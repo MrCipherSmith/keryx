@@ -5,6 +5,10 @@ import { readJsonFileOr } from "../lib/json";
 import { relevantAcceptedMemory } from "../memory/relevant";
 import { wikiValidate } from "../wiki/service";
 import {
+  afterFrontmatter,
+  byteOrderMarkOf,
+  importHeaderRange,
+  importHeaderValue,
   PROJECT_SKILL_REPORTS_DIR,
   PROJECT_SKILLS_DIR,
   PROJECT_SKILLS_MANIFEST_PATH,
@@ -384,45 +388,37 @@ ${recommendations}
  */
 function parseSkillMetadata(skillMd: string, registryEntry?: ProjectSkillRegistryEntry): SkillMetadata {
   return {
-    version: readMetadataLine(skillMd, "Version") ?? parseSkillFrontmatter(skillMd).metadataVersion,
-    target: readMetadataLine(skillMd, "Target") ?? registryEntry?.target,
-    module: readMetadataLine(skillMd, "Module"),
-    status: readMetadataLine(skillMd, "Status"),
-    lastVerified: readMetadataLine(skillMd, "Last Verified"),
+    version: importHeaderValue(skillMd, "Version") ?? parseSkillFrontmatter(skillMd).metadataVersion,
+    target: importHeaderValue(skillMd, "Target") ?? registryEntry?.target,
+    module: importHeaderValue(skillMd, "Module"),
+    status: importHeaderValue(skillMd, "Status"),
+    lastVerified: importHeaderValue(skillMd, "Last Verified"),
   };
 }
 
-function readMetadataLine(content: string, label: string): string | undefined {
-  const match = content.match(new RegExp(`^${escapeRegExp(label)}:\\s*(.+)$`, "m"));
-  return match?.[1]?.trim();
+/** Record the verification in the header keryx wrote; the author's frontmatter and text are left alone. */
+function updateLastVerified(skillMd: string, verifiedAt: string): string {
+  const line = `Last Verified: ${verifiedAt}`;
+  const range = importHeaderRange(skillMd);
+  if (range !== undefined) {
+    const header = skillMd.slice(range.start, range.end);
+    const updated = /^Last Verified:/m.test(header)
+      ? header.replace(/^Last Verified:.*$/m, line)
+      : withLine(header, line);
+    return `${skillMd.slice(0, range.start)}${updated}${skillMd.slice(range.end)}`;
+  }
+  // No header at all: one is started where an import puts it.
+  const bom = byteOrderMarkOf(skillMd);
+  const at = afterFrontmatter(skillMd.slice(bom.length));
+  if (at === undefined) return skillMd;
+  const start = bom.length + at;
+  return `${withLine(skillMd.slice(0, start), line)}${skillMd.slice(start)}`;
 }
 
-function updateLastVerified(skillMd: string, verifiedAt: string): string {
-  if (/^Last Verified:/m.test(skillMd)) {
-    return skillMd.replace(/^Last Verified:.*$/m, `Last Verified: ${verifiedAt}`);
-  }
-
-  if (/^Status:.*$/m.test(skillMd)) {
-    return skillMd.replace(/^Status:.*$/m, (line) => `${line}\nLast Verified: ${verifiedAt}`);
-  }
-
-  // No Status line either — an imported skill from before the import kept the
-  // keryx header. Returning the file unchanged here is why such a skill stayed
-  // "last verified: never" after every verification. Put the line after the
-  // origin block, or straight after the frontmatter.
-  if (/^Imported At:.*$/m.test(skillMd)) {
-    return skillMd.replace(/^Imported At:.*$/m, (line) => `${line}\nLast Verified: ${verifiedAt}`);
-  }
-  if (skillMd.startsWith("---")) {
-    const end = skillMd.indexOf("\n---", 3);
-    if (end !== -1) {
-      const afterFence = end + "\n---".length;
-      const insertAt = skillMd[afterFence] === "\n" ? afterFence + 1 : afterFence;
-      return `${skillMd.slice(0, insertAt)}Last Verified: ${verifiedAt}\n${skillMd.slice(insertAt)}`;
-    }
-  }
-
-  return skillMd;
+/** `text` with `line` after its last one, with the line end the text has. */
+function withLine(text: string, line: string): string {
+  const lineEnd = text.includes("\r\n") ? "\r\n" : "\n";
+  return `${text}${text.endsWith("\n") ? "" : lineEnd}${line}${lineEnd}`;
 }
 
 function inferModuleFromPath(packageRoot: string): string {
@@ -430,8 +426,4 @@ function inferModuleFromPath(packageRoot: string): string {
   const index = parts.indexOf(path.posix.basename(PROJECT_SKILLS_DIR));
   const next = parts[index + 1];
   return index >= 0 && next ? next : "general";
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

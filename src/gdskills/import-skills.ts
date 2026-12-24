@@ -2,7 +2,7 @@ import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { optionValue, optionValues } from "../lib/args";
-import { terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
+import { copyable, terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { ContainedWriteError, writeContained } from "../lib/contained-write";
 import { pathExists, toPosix } from "../lib/fs";
 import { BUNDLED_GDSKILLS } from "./catalog";
@@ -383,7 +383,7 @@ async function refuseUncontainedWrites(label: string, projectRoot: string, paths
     await assertProjectWritesContained(projectRoot, paths);
   } catch (error) {
     if (error instanceof ContainedWriteError) {
-      throw new Error(`${label}: ${error.message}. Nothing was written.`, { cause: error });
+      throw new Error(`${label}: ${terminalSafe(error.message).text}. Nothing was written.`, { cause: error });
     }
     throw error;
   }
@@ -1077,7 +1077,7 @@ async function sourceFromDirectory(
         candidateList(candidates),
         "",
         "Example:",
-        `  ${label} --from ${options.from}${moduleFlag} --only '${example?.name ?? "<name>"}'`,
+        `  ${label} --from ${options.from}${moduleFlag} --only '${copyable(example?.name ?? "", "<name>")}'`,
       ].join("\n"),
     );
   }
@@ -1088,7 +1088,7 @@ async function sourceFromDirectory(
   for (const candidate of selected) {
     if (!skipped(candidate) && !hasProjectSkillSlug(candidate.name)) {
       throw new Error(
-        `${label}: package directory ${candidate.name} has no letter or digit to name it by. ${
+        `${label}: package directory ${terminalSafe(candidate.name).text} has no letter or digit to name it by. ${
           tree ? "Rename the directory, or leave it out with --only." : renameOrNameAdvice(options)
         }`,
       );

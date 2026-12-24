@@ -427,13 +427,14 @@ export function stripImportHeader(installed: string): string {
  * stamps its own, and a source's must not stand for them.
  */
 function dropOriginLines(text: string): string {
-  return (
-    text
-      .replace(/^(?:Origin Hash|Origin|Imported At):[^\n]*\n/gm, "")
-      // Only a recorded value: the words alone may be the author's prose.
-      .replace(/^Installed Hash: sha256:[0-9a-f]{64}\r?\n/gm, "")
-  );
+  const lines = text.split("\n");
+  // What follows the last line end is no whole line and stays.
+  const last = lines.pop() ?? "";
+  return [...lines.filter((line) => !ORIGIN_LINE.test(line)), last].join("\n");
 }
+
+/** `Installed Hash` only with a recorded value: the words alone may be the author's prose. */
+const ORIGIN_LINE = /^(?:(?:Origin Hash|Origin|Imported At):|Installed Hash: sha256:[0-9a-f]{64}\r?$)/;
 
 /**
  * Insert `header` right after the source's frontmatter.
@@ -465,6 +466,24 @@ export function stampImportHeader(source: string, header: string): string {
 export function importedBody(source: string): string {
   const bom = byteOrderMarkOf(source);
   return stripImportHeader(`${bom}${dropOriginLines(source.slice(bom.length))}`);
+}
+
+/**
+ * Where the header keryx wrote stands in `content`: the run of header lines
+ * after the frontmatter, else the one a scaffold without an origin has under
+ * its title, which opens with `Version`. Nothing when there is neither.
+ */
+export function importHeaderRange(content: string): { start: number; end: number } | undefined {
+  const bom = byteOrderMarkOf(content).length;
+  const text = content.slice(bom);
+  const top = afterFrontmatter(text) ?? 0;
+  const section = text.slice(top).search(/^## /m);
+  const version = text.slice(top, section === -1 ? undefined : top + section).search(/^Version:[ \t]/m);
+  for (const start of version === -1 ? [top] : [top, top + version]) {
+    const end = afterHeaderRun(text, start);
+    if (end > start) return { start: bom + start, end: bom + end };
+  }
+  return undefined;
 }
 
 /**

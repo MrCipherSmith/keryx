@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { OVERLAY_RECORD_PATH, loadOverlayRecord } from "./copy-state";
-import { syncOverlay, type SyncOverlayOptions } from "./overlay";
+import { syncOverlay, type OverlayResult, type SyncOverlayOptions } from "./overlay";
+import { maskUserInfo } from "./overlay-error";
+import { renderOverlayResult } from "./overlay-report";
 
 let base: string;
 let project: string;
@@ -155,6 +157,47 @@ describe("overlay from a git repository", () => {
     expect(existsSync(marker)).toBe(false);
   }, TIMEOUT);
 
+  /** A stand-in for ssh that notes its arguments and gives up. Its path needs quoting. */
+  async function sshProgram(): Promise<{ program: string; calls: () => Promise<string> }> {
+    const program = path.join(base, "it's here", "ssh");
+    const log = path.join(base, "ssh-calls");
+    await put(base, "it's here/ssh", `#!/bin/sh\necho "$@" >> "${log}"\nexit 1\n`);
+    await chmod(program, 0o755);
+    return { program, calls: () => readFile(log, "utf8") };
+  }
+  const NO_SSH = { GIT_SSH_COMMAND: "", GIT_SSH: "", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+
+  test.each(["GIT_SSH_COMMAND", "core.sshCommand", "GIT_SSH"])("the user's own %s is used, and told not to prompt", async (setting) => {
+    const { program, calls } = await sshProgram();
+    const command = `"${program}" -i key`;
+    await put(base, "gitconfig", `[core]\n\tsshCommand = ${JSON.stringify(command)}\n`);
+    const environment = {
+      GIT_SSH_COMMAND: { GIT_SSH_COMMAND: command },
+      "core.sshCommand": { GIT_CONFIG_GLOBAL: path.join(base, "gitconfig") },
+      GIT_SSH: { GIT_SSH: program },
+    }[setting];
+    await withEnvironment({ ...NO_SSH, ...environment }, () => failure({ from: "git@example.invalid:acme.git" }));
+    expect(await calls()).toContain("-oBatchMode=yes");
+    expect(await calls()).toContain("example.invalid");
+    if (setting !== "GIT_SSH") expect(await calls()).toContain("-i key");
+  }, TIMEOUT);
+
+  test.each([
+    ["s3cret-value@example.invalid:acme.git", "***@example.invalid:acme.git"],
+    ["ssh://s3cret-value@example.invalid/acme.git", "ssh://***@example.invalid/acme.git"],
+    ["git@example.invalid:acme.git", "git@example.invalid:acme.git"],
+  ])("a failure for %s prints %s", async (from, printed) => {
+    const message = await withEnvironment({ ...NO_SSH, GIT_SSH_COMMAND: "false" }, () => failure({ from }));
+    expect(message).toContain(`from ${printed}:`);
+    expect(message).not.toContain("s3cret-value");
+  }, TIMEOUT);
+
+  test("the user's line-ending configuration does not change what is installed", async () => {
+    await put(base, "gitconfig", "[core]\n\tautocrlf = true\n");
+    await withEnvironment({ GIT_CONFIG_GLOBAL: path.join(base, "gitconfig") }, () => run("install", { from: url(), path: "acme" }));
+    expect(await installed()).not.toContain("\r");
+  }, TIMEOUT);
+
   test("a git template does not decide what is checked out", async () => {
     await put(base, "template/config", "[core]\n\tsparseCheckout = true\n");
     await put(base, "template/info/sparse-checkout", "/nothing/\n");
@@ -187,6 +230,10 @@ describe("overlay from a git repository", () => {
     "ssh://user:s3cret-value@example.invalid/acme.git",
     "https://example.invalid/acme.git?access_token=s3cret-value",
     "user:s3cret-value@example.invalid:acme.git",
+    "git@example.invalid:acme.git?access_token=s3cret-value",
+    "git@example.invalid:acme.git#s3cret-value",
+    "it's3cret-value@example.invalid:acme.git",
+    "ssh://it's3cret-value@example.invalid/acme.git",
     "http://user:s3cret-value@example.invalid/acme.git",
     "git://user:s3cret-value@example.invalid/acme.git",
     "ext::sh -c 'echo s3cret-value'",
@@ -270,6 +317,23 @@ describe("overlay from a git repository", () => {
     expect(await loadOverlayRecord(project)).toMatchObject({ path: "acme" });
     expect(existsSync(path.join(project, OVERLAY_RECORD_PATH))).toBe(true);
   });
+});
+
+test("an address is shown with its user only when that is git", () => {
+  for (const [text, shown] of [
+    ["git+s3cret-value@example.invalid:acme.git#abc:skills/x/SKILL.md", "git+***@example.invalid:acme.git#abc:skills/x/SKILL.md"],
+    ["git+git@example.invalid:acme.git#abc:x", "git+git@example.invalid:acme.git#abc:x"],
+    ["fatal: 's3cret-value@example.invalid:acme.git' is gone", "fatal: '***@example.invalid:acme.git' is gone"],
+    ["(ssh://s3cret-value@example.invalid/a, path x)", "(ssh://***@example.invalid/a, path x)"],
+    ["skills/house@2: not read", "skills/house@2: not read"],
+  ] as const) {
+    expect(maskUserInfo(text)).toBe(shown);
+  }
+  const result: OverlayResult = {
+    schemaVersion: 1, outcome: "ok", command: "install", dryRun: false, force: false,
+    source: "s3cret-value@example.invalid:acme.git", packages: [], rules: [], skipped: [],
+  };
+  expect(renderOverlayResult(result)).toContain("Source: ***@example.invalid:acme.git");
 });
 
 describe("keryx skills overlay, from the command line", () => {
