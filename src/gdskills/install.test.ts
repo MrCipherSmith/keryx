@@ -138,8 +138,10 @@ test("a per-runtime build the bundle no longer ships is removed from an existing
       "SKILL.zed.md",
     ].map((stale) => `.metaproject/skills/gdskills/orchestration/job-orchestrator/${stale} was removed: a per-runtime build keryx no longer ships (that runtime now reads SKILL.md), which every later runtime export would otherwise have kept preferring over the current SKILL.md`));
     expect(result.warnings.filter((warning) => warning.includes("kept because"))).toEqual([]);
-    // A clean sweep asks nothing of the operator, so it warns about nothing.
-    expect(result.warnings).toEqual([]);
+    // A clean sweep asks nothing of the operator; the one warning is for the
+    // hand-written companion above, which the install saved before replacing.
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toStartWith("skills/gdskills/orchestration/job-orchestrator: SKILL.detail.md differed");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
