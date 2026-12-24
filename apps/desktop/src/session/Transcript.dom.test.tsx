@@ -358,3 +358,55 @@ test("a disabled Edit button says why: a turn is running", async () => {
   expect(edit?.disabled).toBe(true);
   expect(edit?.title).toBe("keryx is working — you can edit and resend when it finishes");
 });
+
+test("a card that comes up under the transcript keeps its end in view; a reader who scrolled up is left there", async () => {
+  const g = globalThis as { ResizeObserver?: unknown };
+  const native = g.ResizeObserver;
+  const observers: Array<{ observed: Element[]; fire: () => void }> = [];
+  g.ResizeObserver = class {
+    observed: Element[] = [];
+    constructor(callback: () => void) { observers.push({ observed: this.observed, fire: () => callback() }); }
+    observe(target: Element) { this.observed.push(target); }
+    unobserve() {}
+    disconnect() {}
+  };
+  const place = document.createElement("div");
+  document.body.append(place);
+  const { createRoot } = await import("react-dom/client");
+  const own = createRoot(place);
+  try {
+    await act(() => own.render(createElement(Transcript, { items: [{ kind: "agent", id: 1, text: "the last answer" }], busy: false, replaying: false, empty: null })));
+    const box = place.querySelector<HTMLElement>(".transcript")!;
+    const size = { box: 600 };
+    Object.defineProperty(box, "scrollHeight", { configurable: true, get: () => 2000 });
+    Object.defineProperty(box, "clientHeight", { configurable: true, get: () => size.box });
+    const observer = observers.find((o) => o.observed.includes(place.querySelector(".transcript-inner")!))!;
+    expect(observer.observed).toContain(box);
+    const scrolled = (top: number) => act(() => { box.scrollTop = top; box.dispatchEvent(new Event("scroll")); });
+    const jump = () => place.querySelector(".jump-latest");
+    await act(() => observer.fire());
+    await scrolled(1400);
+    expect(jump()).toBeNull();
+
+    // The card takes 230px. The scroll event of the pin before it arrives first, then the browser reports the new size.
+    size.box = 370;
+    await scrolled(1400);
+    expect(jump()).toBeNull();
+    box.scrollTop = 0;
+    await act(() => observer.fire());
+    expect(box.scrollTop).toBe(2000);
+
+    // The reader goes up; the card's going away and coming back does not pull them down.
+    await scrolled(300);
+    expect(jump()).not.toBeNull();
+    size.box = 600;
+    await act(() => observer.fire());
+    size.box = 370;
+    await act(() => observer.fire());
+    expect(box.scrollTop).toBe(300);
+  } finally {
+    await act(() => own.unmount());
+    place.remove();
+    g.ResizeObserver = native;
+  }
+});

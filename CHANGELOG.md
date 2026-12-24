@@ -55,6 +55,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- **Chats in Keryx Desktop: the last answer stays in view when a card comes up under it.** Opening the assistant chat with a card waiting left the end of the last answer below the visible part, with "Jump to latest" over it. The same held in a project session. A chat you scrolled up is still left where you are.
 - **Assistant chat: three remarks from the live check.** The assistant is told the permission mode of each turn, so it no longer asks you to switch to a mode the chat is in already; a Telegram message shows in an open Keryx Desktop chat as a message of its own, and the reply no longer runs on from the previous one; and the open cards, such as "Continue this session?", are no longer raised twice when the chat is opened again. The background service and Desktop have to be updated together.
 - Reviews: the previous round of a pull request on a host other than github.com is found however its address was written, and the review gate finds that pull request's comment record.
 - A dispatching `flow-next` trigger takes a task only if it is still free when the run starts. If, while the run was being prepared, someone opened an attempt, used up the attempts, recorded a lane, closed the task or blocked the flow, the run is refused before the model is called and the branch it created is removed.
