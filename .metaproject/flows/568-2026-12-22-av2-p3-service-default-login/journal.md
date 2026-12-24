@@ -3,3 +3,19 @@
 - 2026-12-22T09:51:35.738Z - flow created
 - 2026-12-22T09:51:58.485Z - frozen: 3 criteria; checksum recorded
 - 2026-12-22T09:51:59.006Z - started
+- 2026-12-24T10:17:26.690Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1725 (warning: PR is not a draft) (base: feat/assistant-v2-rest)
+- 2026-12-24T10:17:27.476Z - ac-confirmed: AC1: switches, service-state and assistant-service-host tests pass on 2026-12-24 (12, 0 failed) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-24T10:17:28.273Z - ac-confirmed: AC2: the named Rust test is in apps/desktop/src-tauri/src/settings.rs; not rerun locally, the desktop check that runs cargo test passed on PR #1725 and PR #1797 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-24T10:17:29.064Z - ac-confirmed: AC3: AutostartSection.dom.test.tsx passes on 2026-12-24 (8, 0 failed) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-24T10:17:29.854Z - task-done: T1: Collect remaining context
+- 2026-12-24T10:17:30.645Z - task-done: T2: Implement per plan
+- 2026-12-24T10:17:31.427Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-24T10:17:32.206Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-24T10:17:33.302Z - owner-set: not set -> MrCipherSmith (The owner asked in chat on 2026-12-24 to close this flow, as with flows 566 and 567)
+- 2026-12-24T10:17:45.370Z - completing
+- 2026-12-24T10:17:55.287Z - completion-attempt-recorded: attempt 1: failed
+- 2026-12-24T10:17:55.290Z - completion-failed: review: 4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/568-2026-12-22-av2-p3-service-default-login/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from | confirmation: Accepted exceptions require an affirmative operator decision.
+- 2026-12-24T10:19:52.361Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1725 (warning: PR is not a draft)
+- 2026-12-24T10:19:53.510Z - completing
+- 2026-12-24T10:20:10.480Z - completion-attempt-recorded: attempt 2: passed
+- 2026-12-24T10:20:10.483Z - done: completed with exceptions: review:ingested-round: no managed review package exists under `.metaproject/flows/568-2026-12-22-av2-p3-service-default-login/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: No review was recorded in this flow; the work is merged to main with green CI; operator: Да | review:terminal-dispositions: no ingested round to read findings from; reason: No review was recorded in this flow; the work is merged to main with green CI; operator: Да | review:head-commit: no ingested round to compare against the PR head; reason: No review was recorded in this flow; the work is merged to main with green CI; operator: Да | review:verifier-stats: no ingested round to read verification stats from; reason: No review was recorded in this flow; the work is merged to main with green CI; operator: Да

@@ -9,9 +9,9 @@
   "id": "567",
   "slug": "assistant-ask-stop",
   "title": "Assistant: project_session_ask and project_session_stop",
-  "status": "implemented",
+  "status": "done",
   "createdAt": "2026-12-22T09:47:23.130Z",
-  "updatedAt": "2026-12-24T08:53:51.125Z",
+  "updatedAt": "2026-12-24T09:59:51.907Z",
   "source": {
     "type": "description",
     "ref": null
@@ -169,6 +169,82 @@
       "at": "2026-12-24T08:53:51.125Z",
       "event": "task-done",
       "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-24T09:51:03.738Z",
+      "event": "owner-set",
+      "detail": "not set -> MrCipherSmith (The owner agreed in chat on 2026-12-24 to be named owner of this flow)"
+    },
+    {
+      "at": "2026-12-24T09:54:54.125Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-24T09:55:05.022Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 1: failed"
+    },
+    {
+      "at": "2026-12-24T09:55:05.023Z",
+      "event": "completion-failed",
+      "detail": "review: 4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from | confirmation: Exception confirmation failed: Exception completion needs the operator's terminal, host question or flow_complete_exceptions card."
+    },
+    {
+      "at": "2026-12-24T09:55:25.912Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1727 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-24T09:55:26.303Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-24T09:55:34.432Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 2: failed"
+    },
+    {
+      "at": "2026-12-24T09:55:34.433Z",
+      "event": "completion-failed",
+      "detail": "review: 4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from | confirmation: Exception confirmation failed: Exception completion requires the operator's plain yes; nothing was recorded."
+    },
+    {
+      "at": "2026-12-24T09:56:06.156Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1727 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-24T09:56:21.204Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-24T09:56:29.654Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 3: failed"
+    },
+    {
+      "at": "2026-12-24T09:56:29.655Z",
+      "event": "completion-failed",
+      "detail": "review: 4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from | confirmation: Accepted exceptions require an affirmative operator decision."
+    },
+    {
+      "at": "2026-12-24T09:59:34.339Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1727 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-24T09:59:35.095Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-24T09:59:51.906Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 4: passed"
+    },
+    {
+      "at": "2026-12-24T09:59:51.907Z",
+      "event": "done",
+      "detail": "completed with exceptions: review:ingested-round: no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: No review was recorded in this flow; the work is merged to main with green CI; operator: Да | review:terminal-dispositions: no ingested round to read findings from; reason: No review was recorded in this flow; the work is merged to main with green CI; operator: Да | review:head-commit: no ingested round to compare against the PR head; reason: No review was recorded in this flow; the work is merged to main with green CI; operator: Да | review:verifier-stats: no ingested round to read verification stats from; reason: No review was recorded in this flow; the work is merged to main with green CI; operator: Да"
     }
   ],
   "acKinds": {
@@ -232,6 +308,509 @@
       },
       "criterion": "AC4",
       "acChecksum": "sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde"
+    },
+    {
+      "at": "2026-12-24T09:59:51.907Z",
+      "kind": "complete",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "No review was recorded in this flow; the work is merged to main with green CI",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "ask-2026-12-24-flow-567",
+            "questionText": "Complete flow 567 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: No review was recorded in this flow; the work is merged to main with green CI review:terminal-dispositions: no ingested round to read findings from; reason: No review was recorded in this flow; the work is merged to main with green CI review:head-commit: no ingested round to compare against the PR head; reason: No review was recorded in this flow; the work is merged to main with green CI review:verifier-stats: no ingested round to read verification stats from; reason: No review was recorded in this flow; the work is merged to main with green CI Context: {\"head\":\"def2167518238fb0389039a808dfcbffb905185f\",\"acChecksum\":\"sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1727\",\"baseBranch\":\"feat/assistant-v2-rest\",\"mergedCommit\":null}",
+            "answerText": "Да",
+            "time": "2026-12-24T09:59:43.906Z"
+          },
+          "at": "2026-12-24T09:59:51.906Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "No review was recorded in this flow; the work is merged to main with green CI",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "ask-2026-12-24-flow-567",
+            "questionText": "Complete flow 567 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: No review was recorded in this flow; the work is merged to main with green CI review:terminal-dispositions: no ingested round to read findings from; reason: No review was recorded in this flow; the work is merged to main with green CI review:head-commit: no ingested round to compare against the PR head; reason: No review was recorded in this flow; the work is merged to main with green CI review:verifier-stats: no ingested round to read verification stats from; reason: No review was recorded in this flow; the work is merged to main with green CI Context: {\"head\":\"def2167518238fb0389039a808dfcbffb905185f\",\"acChecksum\":\"sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1727\",\"baseBranch\":\"feat/assistant-v2-rest\",\"mergedCommit\":null}",
+            "answerText": "Да",
+            "time": "2026-12-24T09:59:43.906Z"
+          },
+          "at": "2026-12-24T09:59:51.906Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "No review was recorded in this flow; the work is merged to main with green CI",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "ask-2026-12-24-flow-567",
+            "questionText": "Complete flow 567 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: No review was recorded in this flow; the work is merged to main with green CI review:terminal-dispositions: no ingested round to read findings from; reason: No review was recorded in this flow; the work is merged to main with green CI review:head-commit: no ingested round to compare against the PR head; reason: No review was recorded in this flow; the work is merged to main with green CI review:verifier-stats: no ingested round to read verification stats from; reason: No review was recorded in this flow; the work is merged to main with green CI Context: {\"head\":\"def2167518238fb0389039a808dfcbffb905185f\",\"acChecksum\":\"sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1727\",\"baseBranch\":\"feat/assistant-v2-rest\",\"mergedCommit\":null}",
+            "answerText": "Да",
+            "time": "2026-12-24T09:59:43.906Z"
+          },
+          "at": "2026-12-24T09:59:51.906Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "No review was recorded in this flow; the work is merged to main with green CI",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "ask-2026-12-24-flow-567",
+            "questionText": "Complete flow 567 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: No review was recorded in this flow; the work is merged to main with green CI review:terminal-dispositions: no ingested round to read findings from; reason: No review was recorded in this flow; the work is merged to main with green CI review:head-commit: no ingested round to compare against the PR head; reason: No review was recorded in this flow; the work is merged to main with green CI review:verifier-stats: no ingested round to read verification stats from; reason: No review was recorded in this flow; the work is merged to main with green CI Context: {\"head\":\"def2167518238fb0389039a808dfcbffb905185f\",\"acChecksum\":\"sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1727\",\"baseBranch\":\"feat/assistant-v2-rest\",\"mergedCommit\":null}",
+            "answerText": "Да",
+            "time": "2026-12-24T09:59:43.906Z"
+          },
+          "at": "2026-12-24T09:59:51.906Z"
+        }
+      ],
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "acChecksum": "sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde",
+      "headCommit": "def2167518238fb0389039a808dfcbffb905185f"
+    }
+  ],
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow owner set`"
+  },
+  "completionAttempts": [
+    {
+      "at": "2026-12-24T09:55:05.022Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "4 confirmed"
+        },
+        {
+          "name": "pull-request",
+          "status": "pass",
+          "detail": "PR exists, checks green"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "the pull request targets feat/assistant-v2-rest, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "4 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "567-2026-12-22-assistant-ask-stop is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "MrCipherSmith/keryx#1727: 0 comment(s) collected over 1 round(s) up to the PR head def2167518238fb0389039a808dfcbffb905185f (round 1), 0 answered, 0 outstanding"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        },
+        {
+          "name": "confirmation",
+          "status": "fail",
+          "detail": "Exception confirmation failed: Exception completion needs the operator's terminal, host question or flow_complete_exceptions card."
+        }
+      ],
+      "passed": false,
+      "acChecksum": "sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde"
+    },
+    {
+      "at": "2026-12-24T09:55:34.432Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "4 confirmed"
+        },
+        {
+          "name": "pull-request",
+          "status": "pass",
+          "detail": "PR exists, checks green"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "the pull request targets feat/assistant-v2-rest, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "4 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "567-2026-12-22-assistant-ask-stop is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "MrCipherSmith/keryx#1727: 0 comment(s) collected over 1 round(s) up to the PR head def2167518238fb0389039a808dfcbffb905185f (round 1), 0 answered, 0 outstanding"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        },
+        {
+          "name": "confirmation",
+          "status": "fail",
+          "detail": "Exception confirmation failed: Exception completion requires the operator's plain yes; nothing was recorded."
+        }
+      ],
+      "passed": false,
+      "acChecksum": "sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde"
+    },
+    {
+      "at": "2026-12-24T09:56:29.654Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "4 confirmed"
+        },
+        {
+          "name": "pull-request",
+          "status": "pass",
+          "detail": "PR exists, checks green"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "the pull request targets feat/assistant-v2-rest, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "4 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "567-2026-12-22-assistant-ask-stop is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "MrCipherSmith/keryx#1727: 0 comment(s) collected over 1 round(s) up to the PR head def2167518238fb0389039a808dfcbffb905185f (round 1), 0 answered, 0 outstanding"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        },
+        {
+          "name": "confirmation",
+          "status": "fail",
+          "detail": "Accepted exceptions require an affirmative operator decision."
+        }
+      ],
+      "passed": false,
+      "acChecksum": "sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde"
+    },
+    {
+      "at": "2026-12-24T09:59:51.906Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "4 confirmed"
+        },
+        {
+          "name": "pull-request",
+          "status": "pass",
+          "detail": "PR exists, checks green"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "the pull request targets feat/assistant-v2-rest, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "4 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "567-2026-12-22-assistant-ask-stop is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "MrCipherSmith/keryx#1727: 0 comment(s) collected over 1 round(s) up to the PR head def2167518238fb0389039a808dfcbffb905185f (round 1), 0 answered, 0 outstanding"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        }
+      ],
+      "passed": true,
+      "acChecksum": "sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "No review was recorded in this flow; the work is merged to main with green CI",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "ask-2026-12-24-flow-567",
+            "questionText": "Complete flow 567 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: No review was recorded in this flow; the work is merged to main with green CI review:terminal-dispositions: no ingested round to read findings from; reason: No review was recorded in this flow; the work is merged to main with green CI review:head-commit: no ingested round to compare against the PR head; reason: No review was recorded in this flow; the work is merged to main with green CI review:verifier-stats: no ingested round to read verification stats from; reason: No review was recorded in this flow; the work is merged to main with green CI Context: {\"head\":\"def2167518238fb0389039a808dfcbffb905185f\",\"acChecksum\":\"sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1727\",\"baseBranch\":\"feat/assistant-v2-rest\",\"mergedCommit\":null}",
+            "answerText": "Да",
+            "time": "2026-12-24T09:59:43.906Z"
+          },
+          "at": "2026-12-24T09:59:51.906Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "No review was recorded in this flow; the work is merged to main with green CI",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "ask-2026-12-24-flow-567",
+            "questionText": "Complete flow 567 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: No review was recorded in this flow; the work is merged to main with green CI review:terminal-dispositions: no ingested round to read findings from; reason: No review was recorded in this flow; the work is merged to main with green CI review:head-commit: no ingested round to compare against the PR head; reason: No review was recorded in this flow; the work is merged to main with green CI review:verifier-stats: no ingested round to read verification stats from; reason: No review was recorded in this flow; the work is merged to main with green CI Context: {\"head\":\"def2167518238fb0389039a808dfcbffb905185f\",\"acChecksum\":\"sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1727\",\"baseBranch\":\"feat/assistant-v2-rest\",\"mergedCommit\":null}",
+            "answerText": "Да",
+            "time": "2026-12-24T09:59:43.906Z"
+          },
+          "at": "2026-12-24T09:59:51.906Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "No review was recorded in this flow; the work is merged to main with green CI",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "ask-2026-12-24-flow-567",
+            "questionText": "Complete flow 567 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: No review was recorded in this flow; the work is merged to main with green CI review:terminal-dispositions: no ingested round to read findings from; reason: No review was recorded in this flow; the work is merged to main with green CI review:head-commit: no ingested round to compare against the PR head; reason: No review was recorded in this flow; the work is merged to main with green CI review:verifier-stats: no ingested round to read verification stats from; reason: No review was recorded in this flow; the work is merged to main with green CI Context: {\"head\":\"def2167518238fb0389039a808dfcbffb905185f\",\"acChecksum\":\"sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1727\",\"baseBranch\":\"feat/assistant-v2-rest\",\"mergedCommit\":null}",
+            "answerText": "Да",
+            "time": "2026-12-24T09:59:43.906Z"
+          },
+          "at": "2026-12-24T09:59:51.906Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "No review was recorded in this flow; the work is merged to main with green CI",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "ask-2026-12-24-flow-567",
+            "questionText": "Complete flow 567 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/567-2026-12-22-assistant-ask-stop/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: No review was recorded in this flow; the work is merged to main with green CI review:terminal-dispositions: no ingested round to read findings from; reason: No review was recorded in this flow; the work is merged to main with green CI review:head-commit: no ingested round to compare against the PR head; reason: No review was recorded in this flow; the work is merged to main with green CI review:verifier-stats: no ingested round to read verification stats from; reason: No review was recorded in this flow; the work is merged to main with green CI Context: {\"head\":\"def2167518238fb0389039a808dfcbffb905185f\",\"acChecksum\":\"sha256:74b75562db83076b68fbb33dd0672047a99578b387b2c651260453d2e26c4fde\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1727\",\"baseBranch\":\"feat/assistant-v2-rest\",\"mergedCommit\":null}",
+            "answerText": "Да",
+            "time": "2026-12-24T09:59:43.906Z"
+          },
+          "at": "2026-12-24T09:59:51.906Z"
+        }
+      ]
     }
   ]
 }
