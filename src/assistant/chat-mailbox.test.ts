@@ -28,8 +28,9 @@ import {
 } from "./chat-mailbox";
 import { assistantDirPath } from "./paths";
 import { saveProjectTopic } from "./project-topics";
-import { readSessionTopic } from "./session-topics";
-import { ensureSessionTopic, sendToAssistantTopic } from "./telegram-topic";
+import { readDrivenSessions } from "./driven-sessions";
+import { saveSessionTopic } from "./session-topics";
+import { sendToAssistantTopic } from "./telegram-topic";
 import { type KeshaRunner, VoiceError } from "./voice";
 import { DEADLINE_MS, makeDir, T0, TELEGRAM } from "./telegram.test-helpers";
 
@@ -257,17 +258,19 @@ describe("the chat process's bridge", () => {
     }
   });
 
-  test("a driven session gets one topic, named by its project and title, before anything is asked from it", async () => {
-    const bot = new FakeBotApi();
-    queueDrivenSession(dir, { sessionId: "f26be8c3-1111-2222", project: "/work/shop", title: "Cart bug" }, Date.now());
-    queueDrivenSession(dir, { sessionId: "f26be8c3-1111-2222", project: "/work/shop", title: "Cart bug" }, Date.now());
+  test("the sessions the chat process names are remembered once each, by project and title, and get no topic", () => {
+    const bug = { sessionId: "f26be8c3-1111-2222", project: "/work/shop", title: "Cart\n  bug" };
+    queueDrivenSession(dir, bug, Date.now());
+    queueDrivenSession(dir, bug, Date.now());
     queueDrivenSession(dir, { sessionId: "0a1b2c3d4e5f", project: "/work/shop" }, Date.now());
-    await flushDrivenSessions({ bot, dir, telegram: TELEGRAM });
-    expect(readSessionTopic(dir, "f26be8c3-1111-2222", TELEGRAM.chatId)?.name).toBe("shop · Cart bug");
+    flushDrivenSessions({ dir });
+    flushDrivenSessions({ dir });
     // No title known: the session id's first characters name it.
-    expect(readSessionTopic(dir, "0a1b2c3d4e5f", TELEGRAM.chatId)?.name).toBe("shop · 0a1b2c3d");
-    await flushDrivenSessions({ bot, dir, telegram: TELEGRAM });
-    expect(bot.calls.filter((call) => call.method === "createForumTopic")).toHaveLength(2);
+    const names = () => readDrivenSessions(dir).records.map((record) => record.name).sort();
+    expect(names()).toEqual(["shop · 0a1b2c3d", "shop · Cart bug"]);
+    queueDrivenSession(dir, { ...bug, title: "t".repeat(300) }, Date.now());
+    flushDrivenSessions({ dir });
+    expect(names().map((name) => name.length)).toEqual([15, 128]);
   });
 
   test("the chat process names a driven session only while it mirrors", () => {
@@ -309,7 +312,12 @@ describe("voice, reactions and project tasks from Telegram", () => {
   const handler = (voice?: KeshaRunner) =>
     createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS, now: () => Date.now(), ...(voice === undefined ? {} : { voice: { run: voice } }) });
   const machineTopic = async (): Promise<number> => (await sendToAssistantTopic({ bot: api, telegram: TELEGRAM, dir }, { text: "hi" })).threadId;
-  const sessionTopic = (): Promise<number> => ensureSessionTopic(api, dir, TELEGRAM.chatId, { sessionId: "sess-shop-1", project: "/work/shop", title: "Cart" });
+  /** A topic the earlier design opened for a session, not closed yet. */
+  const sessionTopic = async (): Promise<number> => {
+    const threadId = (await api.createForumTopic({ chatId: TELEGRAM.chatId, name: "shop · Cart" })).message_thread_id;
+    saveSessionTopic(dir, { sessionId: "sess-shop-1", project: "/work/shop", chatId: TELEGRAM.chatId, threadId, name: "shop · Cart" });
+    return threadId;
+  };
   const SHOP_SESSION =
     '[Telegram, topic of a project session you drive: project "shop" (/work/shop), session sess-shop-1 — the operator means this session. Do not send this text to the session unless the operator asks you to.]';
 
@@ -455,7 +463,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
   });
 
   test("the reply to a voice message is retold, queued, then spoken with its quote", async () => {
-    const threadId = await sessionTopic();
+    const threadId = await machineTopic();
     writeChatListener(dir, process.pid);
     api.registerFile("f5", new Uint8Array([1]));
     await handler(transcriber("status please")).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "f5", duration: 2, threadId })]);
@@ -481,7 +489,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
     turn.finish(false);
     await wait(() => listVoice(dir).length > 0, "the spoken recap to be queued");
     expect(recaps).toEqual(["s9:Two tests fail in shop. See `a.ts`."]);
-    expect(listVoice(dir).map((entry) => [entry.text, entry.session])).toEqual([["Two tests fail <b>in</b> shop.", "sess-shop-1"]]);
+    expect(listVoice(dir).map((entry) => entry.text)).toEqual(["Two tests fail <b>in</b> shop."]);
 
     const spoken: string[] = [];
     api.sent.length = 0;
@@ -595,28 +603,21 @@ describe("voice, reactions and project tasks from Telegram", () => {
     expect(listIncoming(dir)).toEqual([]);
   });
 
-  test("a reply about a driven session goes to the machine topic and to the session's topic, quoting only where it was asked", async () => {
+  test("a message written in a session topic of the earlier design is answered in the machine topic, without a quote", async () => {
     const mainThread = await machineTopic();
     const threadId = await sessionTopic();
+    writeChatListener(dir, process.pid);
+    await handler().handle([api.pushMessage({ fromId: OWNER_ID, text: "how is it going?", threadId })]);
+    const chat = createChatBridge({ env: {}, dir, relayAvailable: () => true, pollMs: 5 });
+    chat.listen(async () => ({ kind: "result", result: { accepted: true } }));
+    await wait(() => listIncoming(dir).length === 0, "the inbox to be taken");
+    const turn = chat.turnStarted(`${SHOP_SESSION} how is it going?`);
+    turn.text("Two tests fail.");
+    turn.finish(false);
+    chat.close();
     api.sent.length = 0;
-    queueMirror(dir, "assistant", "Two tests fail.", Date.now(), "sess-shop-1", { reply: { chatId: TELEGRAM.chatId, messageId: 77 }, fromSessionTopic: true });
-    queueMirror(dir, "assistant", "Machine news.", Date.now());
-    queueMirror(dir, "assistant", "Unknown session news.", Date.now(), "sess-without-topic");
-    queueVoice(dir, "Two tests fail.", "sess-shop-1", Date.now());
-    const deps = { bot: api, telegram: TELEGRAM, dir, now: () => Date.now(), voice: { run: sayRunner() } };
-    await flushMirror(deps);
-    await flushVoice(deps);
-    const copies = api.sent.filter((message) => message.text === "Two tests fail.");
-    expect(copies.map((message) => [message.messageThreadId, message.replyToMessageId])).toEqual([
-      [mainThread, undefined],
-      [threadId, 77],
-    ]);
-    // The voice note goes only where the message it answers was written.
-    expect(api.sentVoices.map((voice) => voice.messageThreadId)).toEqual([threadId]);
-    expect(api.sent.filter((message) => message.text.includes("Said aloud")).map((message) => message.messageThreadId)).toEqual([threadId]);
-    expect(api.sent.filter((message) => message.text.includes("Machine news.")).map((message) => message.messageThreadId)).toEqual([mainThread]);
-    // A session with no topic is not given one by a mirror line: the machine topic only.
-    expect(api.sent.filter((message) => message.text.includes("Unknown session news.")).map((message) => message.messageThreadId)).toEqual([mainThread]);
+    await flushMirror({ bot: api, telegram: TELEGRAM, dir, now: () => Date.now() });
+    expect(api.sent.map((message) => [message.text, message.messageThreadId, message.replyToMessageId])).toEqual([["Two tests fail.", mainThread, undefined]]);
   });
 
   test("a project topic of the earlier design gets no new posts: an old entry naming a project goes to the machine topic", async () => {
@@ -660,7 +661,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
   });
 
   test("a recap that cannot be spoken gets one note, and a secret is not queued", async () => {
-    queueVoice(dir, `The key is ${FAKE_SECRET} ok.`, undefined, Date.now());
+    queueVoice(dir, `The key is ${FAKE_SECRET} ok.`, Date.now());
     const box = path.join(assistantDirPath(dir), "chat-voice");
     expect(readdirSync(box).map((name) => readFileSync(path.join(box, name), "utf8")).join("")).not.toContain(FAKE_SECRET);
 
@@ -672,7 +673,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
     expect(api.sentVoices).toEqual([]);
     expect(listVoice(dir)).toEqual([]);
 
-    queueVoice(dir, "old", undefined, T0);
+    queueVoice(dir, "old", T0);
     await flushVoice({ bot: api, telegram: TELEGRAM, dir, now: () => T0 + MAILBOX_TTL_MS + 1, voice: { run: sayRunner() } });
     expect(listVoice(dir)).toEqual([]);
     expect(api.sentVoices).toEqual([]);
@@ -683,7 +684,7 @@ describe("flushing spoken recaps", () => {
   const deps = (run: KeshaRunner, now: () => number = () => Date.now()) => ({ bot: api, telegram: TELEGRAM, dir, now, voice: { run } });
 
   test("a second flush while one is running does nothing, and the daemon does not wait for it", async () => {
-    queueVoice(dir, "First.", undefined, Date.now());
+    queueVoice(dir, "First.", Date.now());
     let release: () => void = () => undefined;
     const gate = new Promise<void>((resolve) => (release = resolve));
     let started = 0;
@@ -703,7 +704,7 @@ describe("flushing spoken recaps", () => {
   });
 
   test("a 429 keeps the item until retryAfterSec has passed, and the speech is synthesized only once", async () => {
-    queueVoice(dir, "Hold on.", undefined, T0);
+    queueVoice(dir, "Hold on.", T0);
     const spoken: string[] = [];
     const run = sayRunner(spoken);
     await sendToAssistantTopic({ bot: api, telegram: TELEGRAM, dir }, { text: "warm up the topic" });
@@ -727,7 +728,7 @@ describe("flushing spoken recaps", () => {
   });
 
   test("a network error backs off before the next try", async () => {
-    queueVoice(dir, "Later.", undefined, T0);
+    queueVoice(dir, "Later.", T0);
     await sendToAssistantTopic({ bot: api, telegram: TELEGRAM, dir }, { text: "warm up the topic" });
     api.failNext("sendVoice", new BotApiError("network", "offline"));
     expect(await flushVoice(deps(sayRunner(), () => T0 + 1_000))).toBe(0);
@@ -737,7 +738,7 @@ describe("flushing spoken recaps", () => {
   });
 
   test("a note that was sent is not sent again when only the quote failed", async () => {
-    queueVoice(dir, "Once.", undefined, T0);
+    queueVoice(dir, "Once.", T0);
     await sendToAssistantTopic({ bot: api, telegram: TELEGRAM, dir }, { text: "warm up the topic" });
     api.failNext("sendMessage", new BotApiError("server", "boom"));
     expect(await flushVoice(deps(sayRunner(), () => T0 + 1_000))).toBe(0);
@@ -748,7 +749,7 @@ describe("flushing spoken recaps", () => {
   });
 
   test("a bot that cannot send voice gets the quote as text", async () => {
-    queueVoice(dir, "Text only.", undefined, Date.now());
+    queueVoice(dir, "Text only.", Date.now());
     const bare = new Proxy(api, { get: (target, key) => (key === "sendVoice" ? undefined : Reflect.get(target, key)) });
     expect(await flushVoice({ bot: bare, telegram: TELEGRAM, dir, now: () => Date.now(), voice: { run: sayRunner() } })).toBe(1);
     expect(api.sentVoices).toEqual([]);
@@ -760,8 +761,8 @@ describe("replies are sent as replies", () => {
   const TARGET = { chatId: TELEGRAM.chatId, messageId: 4_321 };
 
   test("the reply to a message of the topic answers that message, its voice note and quote too", async () => {
-    queueMirror(dir, "assistant", "Two tests fail in the cart module, both from the new price rounding.", T0, undefined, { reply: TARGET });
-    queueVoice(dir, "Two cart tests fail because of the rounding change.", undefined, T0, { reply: TARGET, replyText: "Two tests fail in the cart module, both from the new price rounding." });
+    queueMirror(dir, "assistant", "Two tests fail in the cart module, both from the new price rounding.", T0, { reply: TARGET });
+    queueVoice(dir, "Two cart tests fail because of the rounding change.", T0, { reply: TARGET, replyText: "Two tests fail in the cart module, both from the new price rounding." });
     await flush();
     expect(api.sent.at(-1)?.replyToMessageId).toBe(TARGET.messageId);
 
@@ -773,15 +774,15 @@ describe("replies are sent as replies", () => {
   });
 
   test("a recap that only repeats the reply is not quoted a second time", async () => {
-    queueVoice(dir, "Two tests fail in the cart module.", undefined, T0, { reply: TARGET, replyText: "**Two tests** fail in the cart module." });
+    queueVoice(dir, "Two tests fail in the cart module.", T0, { reply: TARGET, replyText: "**Two tests** fail in the cart module." });
     expect(listVoice(dir)[0]).toMatchObject({ quote: false, replyTo: TARGET.messageId });
   });
 
   test("the reply to a message typed in the app answers its 'You · in the app' message", async () => {
     const key = queueMirror(dir, "you", "run the tests", T0);
     expect(key).toBeString();
-    queueMirror(dir, "assistant", "All green.", T0, undefined, { reply: { key: key as string } });
-    queueVoice(dir, "All tests pass.", undefined, T0, { reply: { key: key as string } });
+    queueMirror(dir, "assistant", "All green.", T0, { reply: { key: key as string } });
+    queueVoice(dir, "All tests pass.", T0, { reply: { key: key as string } });
     await flush();
     const youMessage = api.sent[0];
     expect(youMessage?.text).toContain("You");
@@ -793,8 +794,8 @@ describe("replies are sent as replies", () => {
 
   test("each reply answers its own turn's message, whatever order the turns end in", async () => {
     // The old matching took turns first in, first out: a turn that ended early (or a follow-up turn) took another's line.
-    queueMirror(dir, "assistant", "second answer", T0, undefined, { reply: { chatId: TARGET.chatId, messageId: 4_400 } });
-    queueMirror(dir, "assistant", "first answer", T0, undefined, { reply: TARGET });
+    queueMirror(dir, "assistant", "second answer", T0, { reply: { chatId: TARGET.chatId, messageId: 4_400 } });
+    queueMirror(dir, "assistant", "first answer", T0, { reply: TARGET });
     queueMirror(dir, "assistant", "a relayed project reply", T0);
     await flush();
     expect(api.sent.map((message) => [message.text, message.replyToMessageId])).toEqual([
@@ -805,7 +806,7 @@ describe("replies are sent as replies", () => {
   });
 
   test("a reply waits while its turn's status message is not posted", async () => {
-    queueMirror(dir, "assistant", "held", T0, undefined, { reply: TARGET, turnId: "turn-1" });
+    queueMirror(dir, "assistant", "held", T0, { reply: TARGET, turnId: "turn-1" });
     let hold = true;
     const deps = { bot: api, telegram: TELEGRAM, dir, now: () => T0, holdTurn: (turnId: string) => turnId === "turn-1" && hold };
     expect(await flushMirror(deps)).toBe(0);
@@ -823,7 +824,7 @@ describe("replies are sent as replies", () => {
   });
 
   test("only the first part of a long reply answers the message", async () => {
-    queueMirror(dir, "assistant", "line of text\n\n".repeat(700), T0, undefined, { reply: TARGET });
+    queueMirror(dir, "assistant", "line of text\n\n".repeat(700), T0, { reply: TARGET });
     await flush();
     expect(api.sent.length).toBeGreaterThan(1);
     expect(api.sent.map((message) => message.replyToMessageId)).toEqual([TARGET.messageId, ...api.sent.slice(1).map(() => undefined)]);

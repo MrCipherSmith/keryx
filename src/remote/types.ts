@@ -94,13 +94,14 @@ export interface BotUpdate {
 export type InlineButtonStyle = "primary" | "success" | "danger";
 
 /**
- * One inline button: exactly one of `callback_data` (the usual form) or `copyText` (copies that text, 1-256
- * code points, to the clipboard; build it with `copyTextButton`). A copy button has no `callback_data`, so a
+ * One inline button: exactly one of `callback_data` (the usual form), `url` (opens it) or `copyText` (copies that text, 1-256
+ * code points, to the clipboard; build it with `copyTextButton`). Only the usual form has `callback_data`, so a
  * reader of `callback_data` must handle `undefined`.
  */
 export type InlineButton =
-  | { text: string; callback_data: string; style?: InlineButtonStyle; copyText?: never }
-  | { text: string; copyText: string; style?: InlineButtonStyle; callback_data?: never };
+  | { text: string; callback_data: string; style?: InlineButtonStyle; copyText?: never; url?: never }
+  | { text: string; copyText: string; style?: InlineButtonStyle; callback_data?: never; url?: never }
+  | { text: string; url: string; style?: InlineButtonStyle; callback_data?: never; copyText?: never };
 
 /** A copy-to-clipboard button. */
 export function copyTextButton(text: string, copyText: string, style?: InlineButtonStyle): InlineButton {

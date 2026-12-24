@@ -13,7 +13,7 @@ import { submitRequest } from "./broker";
 import { collectDigest, readDigest, type DigestSourceOptions } from "./digest-sources";
 import { assistantDrivenPath, assistantRequestsJournalPath, assistantShellAuditJournalPath, ensureAssistantDir, JOURNAL_DIRNAME } from "./paths";
 import { fileRequestStore, RequestRegistry } from "./request-registry";
-import { saveSessionTopic } from "./session-topics";
+import { rememberDrivenSession } from "./driven-sessions";
 import { fileShellAuditStore, ShellAuditJournal } from "./shell-audit";
 import { createErrandPublisher, ERRAND_IDLE_MS } from "./errand-publisher";
 import { startErrand } from "./errands";
@@ -168,15 +168,15 @@ describe("damage is news once", () => {
     expect(second.text).toContain("- gone: its folder did not answer");
   });
 
-  test("the other journals: request journal, inbox row, shell audit, session topics, a session, a delivery record", async () => {
+  test("the other journals: request journal, inbox row, shell audit, driven sessions, a session, a delivery record", async () => {
     const app = project("app");
     book({ path: app });
     const dataDir = path.join(base, "data");
     const driven = createSession({ cwd: app, title: "Cart", dataDir });
-    saveSessionTopic(dir, { sessionId: driven.summary.id, project: app, chatId: -1, threadId: 5, name: "app · cart" });
-    const topics = path.join(dir, "assistant", "session-topics.json");
-    const stored = JSON.parse(readFileSync(topics, "utf8")) as { records: unknown[] };
-    writeFileSync(topics, JSON.stringify({ ...stored, records: [...stored.records, { sessionId: 7 }] }), { mode: 0o600 });
+    rememberDrivenSession(dir, { sessionId: driven.summary.id, project: app });
+    const list = path.join(dir, "assistant", "driven-sessions.json");
+    const stored = JSON.parse(readFileSync(list, "utf8")) as { records: unknown[] };
+    writeFileSync(list, JSON.stringify({ ...stored, records: [...stored.records, { sessionId: 7 }] }), { mode: 0o600 });
     writeFileSync(path.join(driven.dir, "summary.json"), "{torn");
     ensureAssistantDir(dir, JOURNAL_DIRNAME);
     writeFileSync(assistantRequestsJournalPath(dir), "{torn\n", { mode: 0o600 });
@@ -220,7 +220,7 @@ describe("damage is news once", () => {
   test.each([
     ["request journal", () => assistantRequestsJournalPath(dir)],
     ["shell audit journal", () => assistantShellAuditJournalPath(dir)],
-    ["driven sessions", () => path.join(dir, "assistant", "session-topics.json")],
+    ["driven sessions", () => path.join(dir, "assistant", "driven-sessions.json")],
   ])("%s that cannot be read as a whole stays named in later digests", async (where, file) => {
     book();
     ensureAssistantDir(dir, JOURNAL_DIRNAME);
@@ -243,10 +243,10 @@ describe("damage is news once", () => {
     expect((await next(first.problems)).text).toContain("- app: the delivery record of its digest morning cannot be read");
   });
 
-  test("a whole session-topics file that is no JSON is named too", async () => {
+  test("a whole driven-sessions file that is no JSON is named too", async () => {
     book();
     ensureAssistantDir(dir);
-    writeFileSync(path.join(dir, "assistant", "session-topics.json"), "{torn", { mode: 0o600 });
+    writeFileSync(path.join(dir, "assistant", "driven-sessions.json"), "{torn", { mode: 0o600 });
     expect((await collectDigest(options())).problems.map((problem) => problem.where)).toEqual(["driven sessions"]);
   });
 });
@@ -260,7 +260,7 @@ describe("requests", () => {
     const app = project("hush-app");
     const dataDir = path.join(base, "data");
     const driven = createSession({ cwd: app, title: "Hush title", dataDir });
-    saveSessionTopic(dir, { sessionId: driven.summary.id, project: app, chatId: -1, threadId: 5, name: "hush" });
+    rememberDrivenSession(dir, { sessionId: driven.summary.id, project: app });
     const registry = RequestRegistry.load(fileRequestStore(dir), { owner: "77/x" }).registry;
     const open = (kind: "project-session" | "assistant-chat", text: string) =>
       registry.open({ source: { kind, sessionId: "s1", project: app }, kind: "question", question: { text, options: [] } }).id;
@@ -378,7 +378,7 @@ describe("the assistant's own work", () => {
     const dataDir = path.join(base, "data");
     const driven = createSession({ cwd: app, title: "Fix the cart", dataDir });
     createSession({ cwd: app, title: "The owner's own", dataDir });
-    saveSessionTopic(dir, { sessionId: driven.summary.id, project: app, chatId: -1, threadId: 5, name: "app · cart" });
+    rememberDrivenSession(dir, { sessionId: driven.summary.id, project: app });
     const now = Date.now();
     const recent = { since: new Date(now - 60_000), until: new Date(now + 60_000) };
     expect((await collectDigest(options(recent))).sessions.map((session) => `${session.project}: ${session.title}`)).toEqual(["app: Fix the cart"]);

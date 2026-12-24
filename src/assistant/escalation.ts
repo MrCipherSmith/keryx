@@ -89,7 +89,7 @@ import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
 import type { LimitChoice } from "./limit-card";
 import { loadRights } from "./rights";
 import type { AssistantTelegramConfig } from "./telegram-config";
-import { sendToTopics } from "./telegram-topic";
+import { hubTopicRow, sendToAssistantTopic } from "./telegram-topic";
 import { projectName, readableArgs, type ReadableArgs } from "./naming";
 import { isRequestId } from "./store";
 import { CLOSED_UNANSWERED_REASON, ANSWERED_BY_ASSISTANT_REASON, ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, isAssistantChatRequest, isFloorClass, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
@@ -206,11 +206,7 @@ async function tellCredentialQuestionWaits(row: AssistantRequest, deps: Escalati
   try {
     ensureAssistantDir(deps.dir, INBOX_DIRNAME);
     writeOwnerOnlyFileAtomic(mark, "{}\n");
-    await sendToTopics(
-      { bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram },
-      { text },
-      isAssistantChatRequest(row) ? undefined : row.sessionId,
-    );
+    await sendToAssistantTopic({ bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram }, { text });
     clearSendRetry(row.id, deps.dir);
   } catch (error) {
     deps.onEvent?.("send-failed", `${row.id}: ${describeError(error)}`);
@@ -236,7 +232,7 @@ async function tellCredentialQuestionWaits(row: AssistantRequest, deps: Escalati
 /** Leave `text`, a line about `row`, to the mirror's queue: posted when Telegram takes it, dropped when the request is closed first. */
 function queueRequestNote(row: AssistantRequest, text: string, deps: EscalationDeps, now: number): void {
   try {
-    queueMirror(deps.dir, "note", text, now, undefined, row.registryId === undefined ? {} : { requestId: row.registryId });
+    queueMirror(deps.dir, "note", text, now, row.registryId === undefined ? {} : { requestId: row.registryId });
   } catch {
     deps.onEvent?.("note-failed", row.id);
   }
@@ -418,9 +414,8 @@ export interface EscalationRecord {
   /** Failed transient attempts of the closing edit so far, kept so a restart does not reset the cap. */
   closeAttempts?: number;
   /**
-   * The copy of the message in the topic of the asking session, when that session is one the assistant chat drives
-   * (session-topics.ts). Its buttons are the same: the first answer, in either topic, counts, and every edit of the
-   * message is made to the copy as well.
+   * The copy of the message an earlier version posted in the assistant's own topic of the asking session
+   * (session-topics.ts). None is made any more; a card that has one still closes both.
    */
   copies?: EscalationCopy[];
   /**
@@ -1243,17 +1238,11 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
     const words = home === undefined || isAskRow(row) ? {} : { words: "approve" as const };
 
     let sent: { messageId: number; threadId: number };
-    let copies: EscalationCopy[] = [];
     try {
-      // The machine topic, and a copy in the topic of the asking session when the assistant chat drives it.
-      const posted = await sendToTopics(
+      sent = await sendToAssistantTopic(
         { bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram },
-        { text: rendered.text, parseMode: "HTML", inlineKeyboard: rendered.inlineKeyboard },
-        isAssistantChatRequest(row) ? undefined : row.sessionId,
-        { onCopyFailed: (error) => event("copy-failed", `${row.id}: ${describeError(error)}`) },
+        { text: rendered.text, parseMode: "HTML", inlineKeyboard: [...rendered.inlineKeyboard, ...hubTopicRow(deps.dir, isAssistantChatRequest(row) ? undefined : row.sessionId)] },
       );
-      sent = posted.main;
-      if (posted.copy !== undefined) copies = [{ chatId: deps.telegram.chatId, threadId: posted.copy.threadId, messageId: posted.copy.messageId }];
     } catch (error) {
       event("send-failed", `${row.id}: ${describeError(error)}`);
       // A refusal is final; a network, server or rate-limit failure is tried again, up to the cap.
@@ -1304,7 +1293,6 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
           verbs: rendered.verbs,
           ...(rendered.options.length > 0 ? { options: rendered.options } : {}),
           ...(Number.isSafeInteger(deadlineMs) && deadlineMs > 0 ? { deadlineMs } : {}),
-          ...(copies.length > 0 ? { copies } : {}),
         },
         deps.dir,
       );
@@ -1320,7 +1308,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
         // Somebody else closed the row first (the session settled it, or a press landed): theirs stands.
         event("record-failed-already-closed", `${row.id}: ${closed.reason}`);
       }
-      await editCardMessages(deps.bot, { chatId: deps.telegram.chatId, messageId: sent.messageId, copies }, {
+      await editCardMessages(deps.bot, { chatId: deps.telegram.chatId, messageId: sent.messageId }, {
         text: finalText({ text: rendered.text, headline }, "Closed", "this request could not be recorded; answer it where the session asks"),
         parseMode: "HTML",
       }).catch(() => undefined);

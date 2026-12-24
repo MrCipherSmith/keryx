@@ -33,9 +33,9 @@ import { callbackData, type TelegramEventSink } from "./escalation";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
 import { lateAnswerNotice, registryClosure } from "./registry-closure";
 import type { RequestRecord, RequestRegistry } from "./request-registry";
-import { readSessionTopic } from "./session-topics";
+import { drivenSessionName } from "./driven-sessions";
 import type { AssistantTelegramConfig } from "./telegram-config";
-import { sendToAssistantTopic } from "./telegram-topic";
+import { hubTopicRow, sendToAssistantTopic } from "./telegram-topic";
 
 export type DoneOutcome = "answered" | "failed" | "cancelled" | "closed";
 export type DoneChoice = "continue" | "dismiss";
@@ -82,8 +82,6 @@ interface DoneMessage {
   readonly chatId: number;
   readonly threadId: number;
   readonly messageId: number;
-  /** The message is in the topic of the card's session, not in the machine topic. */
-  readonly inSessionTopic: boolean;
   /** What was posted, without its closing line. */
   readonly text: string;
 }
@@ -194,9 +192,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 function parseMessage(value: unknown): DoneMessage | undefined {
   if (!isRecord(value)) return undefined;
-  const { chatId, threadId, messageId, inSessionTopic, text } = value;
+  const { chatId, threadId, messageId, text } = value;
   if (typeof chatId !== "number" || typeof threadId !== "number" || typeof messageId !== "number" || typeof text !== "string") return undefined;
-  return { chatId, threadId, messageId, text, inSessionTopic: inSessionTopic === true };
+  return { chatId, threadId, messageId, text };
 }
 
 function parseCard(id: string, value: unknown): DoneCard | undefined {
@@ -373,8 +371,7 @@ export type NotContinued = { readonly why: "other-session"; readonly open: strin
 
 function refusalWords(dir: string | undefined, card: DoneCard, refusal: NotContinued): string {
   if (refusal.why === "other-session") {
-    const topic = card.message === undefined ? undefined : readSessionTopic(dir, refusal.open, card.message.chatId)?.name;
-    return `${path.basename(card.project) || "the project"} has another session open: ${topic ?? `session ${refusal.open.slice(0, 8)}`}. Nothing was sent.`;
+    return `${path.basename(card.project) || "the project"} has another session open: ${drivenSessionName(dir, refusal.open) ?? `session ${refusal.open.slice(0, 8)}`}. Nothing was sent.`;
   }
   if (refusal.why === "no-desktop") return "no Keryx Desktop is attached. Open Keryx Desktop and write to the session again.";
   return refusal.why === "client-too-old"
@@ -442,7 +439,6 @@ export function answerDoneCard(input: DoneAnswerInput): { readonly ok: boolean; 
     queueIncoming(dir, continueText(id, project ?? "", sessionId), now, {
       // The chat's reply answers the card, in the topic the card is in.
       ...(message === undefined ? {} : { chatId: message.chatId, messageId: message.messageId, threadId: message.threadId }),
-      ...(message?.inSessionTopic === true ? { session: sessionId } : {}),
     });
   } catch {
     return { ok: false, message: "Continue could not be handed to the assistant chat. Write to it instead." };
@@ -524,8 +520,7 @@ export function createDoneCardPublisher(disk: { write: typeof writeCard; remove:
       sent = await sendToAssistantTopic(
         { bot: deps.bot, telegram, ...(dir === undefined ? {} : { dir }) },
         // Closed before it was posted (answered in Keryx Desktop, or a newer result): the owner still gets the message.
-        open ? { text, parseMode: "HTML", inlineKeyboard: keyboard(card) } : { text: closedText(text, record), parseMode: "HTML" },
-        card.sessionId === undefined ? undefined : { session: card.sessionId },
+        open ? { text, parseMode: "HTML", inlineKeyboard: [...keyboard(card), ...hubTopicRow(dir, card.sessionId)] } : { text: closedText(text, record), parseMode: "HTML" },
       );
     } catch (error) {
       deps.onEvent?.("done-card-failed", card.id);
@@ -543,8 +538,7 @@ export function createDoneCardPublisher(disk: { write: typeof writeCard; remove:
     postFailures = 0;
     if (!open) drop(dir, card.id);
     else {
-      const inSessionTopic = card.sessionId !== undefined && readSessionTopic(dir, card.sessionId, telegram.chatId)?.threadId === sent.threadId;
-      save(dir, { ...card, message: { chatId: telegram.chatId, threadId: sent.threadId, messageId: sent.messageId, inSessionTopic, text } });
+      save(dir, { ...card, message: { chatId: telegram.chatId, threadId: sent.threadId, messageId: sent.messageId, text } });
     }
     return true;
   };

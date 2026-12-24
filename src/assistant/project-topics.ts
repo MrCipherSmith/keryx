@@ -1,7 +1,7 @@
 // The project topics of the earlier design (operator choice 2026-12-17, replaced 2026-12-18 by one topic per driven
 // session, session-topics.ts). Nothing new is posted to them and none is created any more. What is kept: a message an
-// allowed user writes in one still reaches the assistant chat with its project named (callbacks.ts), and a topic
-// whose project folder is gone is renamed "(gone)" and closed like a session topic (topic-cleanup.ts).
+// allowed user writes in one still reaches the assistant chat with its project named (callbacks.ts), until the pass that
+// closes these topics has reached it (topic-migration.ts).
 //
 // The store is the assistant's own file, keyed by project PATH. Like the machine topic id, a record is read from disk
 // on every use, never cached.
@@ -37,16 +37,18 @@ export interface ProjectTopicRecord {
   chatId: number;
   threadId: number;
   name: string;
-  /** Renamed "(gone)" and closed. */
+  /** The last message, which says where to write now, is in the topic. */
+  movedNote?: true;
+  /** The topic is closed: nothing is read from it. */
   closed?: true;
 }
 
 function parse(value: unknown): ProjectTopicRecord | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const raw = value as Record<string, unknown>;
-  const { project, chatId, threadId, name, closed } = raw;
+  const { project, chatId, threadId, name, movedNote, closed } = raw;
   if (typeof project !== "string" || typeof name !== "string" || !Number.isFinite(chatId) || !Number.isFinite(threadId)) return undefined;
-  return { project, name, chatId: chatId as number, threadId: threadId as number, ...(closed === true ? { closed: true as const } : {}) };
+  return { project, name, chatId: chatId as number, threadId: threadId as number, ...(movedNote === true ? { movedNote: true as const } : {}), ...(closed === true ? { closed: true as const } : {}) };
 }
 
 /** A missing or unreadable file is an empty set: the topics are simply created again. */

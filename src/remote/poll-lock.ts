@@ -68,6 +68,13 @@ function parsePid(text: string): number {
   return Number.isInteger(pid) && pid > 0 ? pid : Number.NaN;
 }
 
+/** Whether a live process holds the lock now, for a reader that takes nothing: a hub of this machine runs. */
+export function pollerIsHeld(dir?: string): boolean {
+  const held = readConfigFile(pollerLockPath(dir));
+  const holder = held.ok ? parsePid(held.text) : Number.NaN;
+  return Number.isInteger(holder) && processIsAlive(holder);
+}
+
 function refusal(holder: number): PollLock {
   return {
     ok: false,

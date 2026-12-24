@@ -1,11 +1,10 @@
-// AV-5.2 and AV-5.4 (Continue): a project session the assistant drives finishes. The owner gets one card in that session's
-// Telegram topic, and the assistant's answer where they asked; Continue sends the session on; its next end, a failure, is one card again.
+// AV-5.2 and AV-5.4 (Continue): a project session the assistant drives finishes. The owner gets one card and the
+// assistant's answer, both in the assistant's topic; Continue sends the session on; its next end, a failure, is one card again.
 
 import { afterEach, expect, test } from "bun:test";
 import { KERYX_ACP_EXTENSION_METHODS } from "../../../src/acp/profile";
 import { KERYX_ASSISTANT_PROJECT_TURN_UPDATE, KERYX_REQUEST_UPDATE, KERYX_REQUESTS_METHOD } from "../../../src/acp/protocol";
 import { updates } from "../../../src/acp/shell-profile.test-helpers";
-import { readSessionTopic } from "../../../src/assistant/session-topics";
 import { OWNER_ID, until } from "../../../src/remote/remote.test-helpers";
 import { startWorld, type World } from "./harness";
 
@@ -18,15 +17,14 @@ afterEach(async () => {
 const SEND = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;
 const REPLY = KERYX_ACP_EXTENSION_METHODS.assistantProjectReply;
 
-test("answered, continued from Telegram, then failed: one card per end, in the session's topic, and the assistant's answer in its own", async () => {
+test("answered, continued from Telegram, then failed: one card per end and the assistant's answer, all in the assistant's topic", async () => {
   world = await startWorld({ scenario: "done-card", askUser: true, projects: true, doneCard: true });
-  const { chat, api, sessionId, dir } = world;
+  const { chat, api, sessionId, threadId: topic } = world;
   const finished = (): number => updates(chat.frames, KERYX_ASSISTANT_PROJECT_TURN_UPDATE).filter((u) => u["phase"] === "finished").length;
   const cards = (word: string) => api.sent.filter((message) => message.text.includes(`<b>${word}</b>`));
   const sends = () => chat.frames.filter((f) => f.method === SEND);
   /**
-   * The messages from `from` on that are not the chat's answers to the owner (to the task, Continue and "thanks"; each
-   * goes to both topics). An answer and its live status quote the message they answer; a follow-up quotes none.
+   * The messages from `from` on that are not the chat's answers to the owner (to the task, Continue and "thanks"). An answer and its live status quote the message they answer; a follow-up quotes none.
    */
   const besidesReplies = (from: number): string[] =>
     api.sent
@@ -41,9 +39,7 @@ test("answered, continued from Telegram, then failed: one card per end, in the s
   const send = await chat.waitFor((f) => f.method === SEND);
   chat.respond(send.id, { result: { opened: true, sessionId: "alpha-s1", title: "test run" } });
   await world.turnEnded(promptId);
-  await until(() => readSessionTopic(dir, "alpha-s1", api.chatId) !== undefined, "the session's topic");
   await until(() => world!.telegramMessages().some((message) => message.text.includes("Sent to alpha.")), "the chat's reply in Telegram");
-  const topic = readSessionTopic(dir, "alpha-s1", api.chatId)!.threadId;
 
   // The session finishes.
   const before = api.sent.length;
@@ -122,7 +118,7 @@ test("Continue while the project shows another session: nothing is sent, and the
   const cards = () => api.sent.filter((message) => message.text.includes("<b>Closed before it answered</b>"));
   await until(() => cards().length > 0, "the card");
   const card = cards()[0]!;
-  expect(card.messageThreadId).toBe(readSessionTopic(world.dir, "alpha-s1", api.chatId)!.threadId);
+  expect(card.messageThreadId).toBe(world.threadId);
 
   await until(() => updates(chat.frames, KERYX_ASSISTANT_PROJECT_TURN_UPDATE).some((u) => u["phase"] === "finished"), "the follow-up turn");
   // The view that showed the card in Desktop went away; the one that loads the chat next is asked again.

@@ -6,7 +6,7 @@
 //   - a reply that comes while the session is busy waits for that turn to end, and starts before its answer is written;
 //   - a failed, stopped or closed project turn comes back as a turn too, never silence;
 //   - a reply nobody waits on starts nothing;
-//   - the follow-up's answer is mirrored to Telegram (the machine topic, with a copy in the project session's topic),
+//   - the follow-up's answer is mirrored to Telegram (the machine topic),
 //     the framing never is.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
@@ -578,7 +578,7 @@ describe("a follow-up turn nobody watches is bounded (A-F01, A-F02, A-F07)", () 
 });
 
 describe("the chat bridge's follow-up turn", () => {
-  test("mirrors only the reply, named by the project session it is about", () => {
+  test("mirrors only the reply, and names the project session it is about", () => {
     const dir = tempDir("keryx-project-replies-bridge-");
     const bridge = createChatBridge({ env: {}, dir, relayAvailable: () => true, pollMs: 5 });
     const turn = bridge.followUpStarted("proj-session-1");
@@ -586,9 +586,7 @@ describe("the chat bridge's follow-up turn", () => {
     turn.text("alpha has 3 open review requests.");
     turn.finish(false);
     const entries = listMirror(dir);
-    expect(entries.map((entry) => [entry.kind, entry.text, (entry as { session?: string }).session])).toEqual([
-      ["assistant", "alpha has 3 open review requests.", "proj-session-1"],
-    ]);
+    expect(entries.map((entry) => [entry.kind, entry.text])).toEqual([["assistant", "alpha has 3 open review requests."]]);
     bridge.close();
   });
 });

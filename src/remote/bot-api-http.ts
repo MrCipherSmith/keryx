@@ -67,13 +67,15 @@ function safeJson(text: string): TelegramEnvelope | undefined {
   }
 }
 
-/** Telegram's wire form of a keyboard: `copyText` becomes `copy_text: { text }`, a style stays as is. */
+/** Telegram's wire form of a keyboard: `copyText` becomes `copy_text: { text }`, a link and a style stay as they are. */
 function wireKeyboard(keyboard: InlineKeyboard): Record<string, unknown>[][] {
   return keyboard.map((row) =>
     row.map((button) => {
       const wire: Record<string, unknown> = { text: button.text };
       if (button.copyText !== undefined) {
         wire.copy_text = { text: button.copyText };
+      } else if (button.url !== undefined) {
+        wire.url = button.url;
       } else {
         wire.callback_data = button.callback_data;
       }
