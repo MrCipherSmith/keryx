@@ -193,7 +193,7 @@ describe("the done card", () => {
       h.notify(REPLY, { requestId: send.id, status: "answered", projectSessionId: "alpha-s1", text: "All pass." });
       await until(() => updates(h.frames, KERYX_ASSISTANT_PROJECT_TURN_UPDATE).some((update) => update["phase"] === "finished"), "the follow-up turn");
       const stops = listMirror(box.dir).filter((entry) => entry.text.includes(STOPPED));
-      expect(stops).toMatchObject([{ kind: doneCard ? "note" : "assistant", session: "alpha-s1" }]);
+      expect(stops).toMatchObject([{ kind: doneCard ? "note" : "assistant" }]);
       expect(stops[0]?.text).toContain("the daily limit of $1.00 is reached");
       expect(stops[0]?.text.includes("is kept in the assistant chat")).toBe(doneCard);
       expect(listDoneCards(box.dir)).toHaveLength(doneCard ? 1 : 0);

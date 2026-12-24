@@ -36,7 +36,7 @@ The two bots may sit in the same supergroup in separate topics. They must be dif
 | `src/remote/channels.ts`, `pairing.ts`, `channel-record.ts`, `channel-control.ts` | Write `remote/bot-identity.json` on connect and start; same-bot guard on pairing/connect and in `startHubNow`; hub service-topic name check (`checkName`, `naming.ts`) refuses the assistant form | P1 |
 | `src/assistant/callbacks.ts` (`hintWhereToWrite`) | Treat hub session topics (registry) as foreign, not only hub service topics | P1 |
 | `src/assistant/session-topics.ts`, `topic-cleanup.ts` | No new records; one-time migration; cleanup no longer covers session topics | P2 |
-| New `src/assistant/hub-link.ts` *(planned)* | Read-only lookup of a session's live hub topic in `remote/sessions.json`, link via `telegramTopicUrl` (`src/remote/topic-url.ts`) | P2 |
+| `src/remote/hub-topics.ts` (`hubSessionTopicUrl`) | Read-only lookup of a session's live hub topic in `remote/sessions.json`, link via `telegramTopicUrl` (`src/remote/topic-url.ts`) | P2 |
 | `src/remote/hub.ts` (`archive`) | Archive on Desktop session archive/delete, not only on close and orphan | P2 |
 | `src/acp/telegram-approval.ts`, `src/remote/client.ts` (`closeByFor`), `src/remote/http-surface.ts` (close texts) | Carry the answering surface through to the close text | P3 |
 | `src/acp/assistant-leg.ts`, `src/assistant/callbacks.ts` | Record the settling surface on a `dropped` row; edit the assistant card to "Answered via …" | P3 |
@@ -76,10 +76,11 @@ No new file holds a token or a token hash.
 
 1. A session raises a question or approval; the assistant leg writes the inbox row *(exists)*.
 2. The assistant process classifies and escalates *(exists)*.
-3. *(planned)* `hubTopicFor(sessionId)` reads `remote/sessions.json`: a record with the same `sessionId`,
-   `status: "live"`, and a chat id the assistant can link to.
+3. `hubSessionTopicUrl(dir, sessionId)` (`src/remote/hub-topics.ts`) reads the hub's `sessions.json` while a hub
+   holds the poller lock: a record with the same `sessionId`, `status: "live"`, not closing, and a chat id that has
+   topic links (a supergroup).
 4. If found: the assistant posts in its general topic a short card — project, session, one-line summary, the
-   buttons it would offer today, and a link "Open the session's topic". No copy goes to any assistant session topic.
+   buttons it would offer today, and a link button "Open the session's topic". No copy goes to any assistant session topic.
 5. If not found (session not remote-controlled, hub down, or no bot): the same card without the link. This is the
    behaviour for every session when the hub is not configured.
 
@@ -90,7 +91,7 @@ The hub, independently, shows the same request in the session topic when that se
 | Where | Who acts |
 |---|---|
 | Assistant general topic | assistant chat *(exists)* |
-| Hub session topic | the session *(exists)*; the assistant stays silent *(planned: today it may hint, because it checks only hub service topics)* |
+| Hub session topic | the session *(exists)*; the assistant stays silent *(exists)* |
 | Hub service topic (Digest, intake) | hub service handler or nobody *(exists)*; assistant silent *(exists)* |
 | Migrated assistant session topic, before it is closed | assistant chat with session named *(exists)* |
 | General / unknown topic | assistant hint, rate-limited *(exists)* |
@@ -133,18 +134,22 @@ Kept rules (unchanged, tests must stay green):
 
 ## 5. Migration (P2)
 
-Runs once in the assistant process at start, idempotent, journaled as `topic-migrated` events.
+Runs in the assistant process once Telegram is connected (`src/assistant/topic-migration.ts`), idempotent, with a
+`topic-migrated` event for each topic. Before the first topic is closed the sessions are copied to
+`assistant/driven-sessions.json`, which the digest and the cards read.
 
 For every record in `assistant/session-topics.json` with `closed` not set and `chatId` equal to the configured chat:
 
 1. Look up the hub topic for `sessionId` (§4.1 step 3).
-2. Post a final message in the old topic: "This session's topic has moved. Talk to the assistant in
-   “<general topic name>”." plus, when a hub topic exists, "Work in the session here: <link>."
-3. Rename the topic to `<name> (moved)` (within 128 characters, same truncation as `goneName`) and close it.
-4. Mark the record `closed: true, migratedAt`.
+2. Post a final message in the old topic: "This topic is closed: the assistant no longer keeps a topic for each
+   session. Write to the assistant in “<general topic name>”." plus, when a hub topic exists, "Work in this session
+   here: <link>". Mark the record `movedNote`, so a later pass does not post it again.
+3. Rename the topic to `<name> (moved)` (within 128 characters) and close it.
+4. Mark the record `closed: true`.
 
-A network or 5xx failure leaves the record for the next start; a refusal that names the topic (deleted) marks it
-closed. Project topics (`project-topics.json`) get the same treatment *(planned; open question Q3)*.
+A network or 5xx failure leaves the record for the next pass, a minute later; a refusal by Telegram (the topic was
+deleted, the bot may not manage topics) marks it closed. Project topics (`project-topics.json`) get the same treatment,
+so the earlier "(gone)" cleanup is removed.
 
 Messages written in a migrated topic before it is closed still reach the assistant with the session named
 (`sessionOfThread`) *(exists)*. After closing, nothing is posted there.
@@ -207,9 +212,9 @@ stricter than comparing tokens.
 - Only the hub creates per-session topics. A test asserts no `createForumTopic` call from the assistant other than for
   its general topic.
 - Topic lifecycle is the hub's: archive on session close and orphan *(exists, `hub.ts` `archive`)*, and on Desktop
-  session archive/delete *(planned; assumption: the hub learns of a Desktop archive through the session owner's
-  detach — to confirm in `src/acp/telegram-session.ts` bindings)*. This settles the 2026-12-18 open item recorded in
-  `sessionTopicRetired`.
+  session archive/delete, through the detach of the Desktop connection that holds the session
+  (`TelegramSessionBindings.archived` and `release`, `src/acp/telegram-session.ts`). A session another process holds (a
+  terminal shell) keeps its topic until that process ends or is orphaned.
 
 ## 7. Phases
 

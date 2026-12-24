@@ -224,7 +224,7 @@ test("a reply to a paused errand starts no model call: its text is kept for the 
   expect(get(notes.id).links.turns).toHaveLength(2);
   // Telegram has the done card, and one line that the chat went no further.
   const notesSent = listMirror(box.dir).filter((entry) => entry.text.includes("This turn stops here"));
-  expect(notesSent).toMatchObject([{ kind: "note", session: "alpha-new" }]);
+  expect(notesSent).toMatchObject([{ kind: "note" }]);
   expect(notesSent[0]?.text).toContain(`errand ${notes.id} "Notes" is paused: ${REACHED}`);
   expect(listDoneCards(box.dir).map((card) => doneCardHold(box.dir, card.id))).toEqual([undefined]);
   await drive(h, chat, "what came of it?");

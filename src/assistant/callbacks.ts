@@ -1133,7 +1133,8 @@ export type StartedTelegramPoller =
 
 /**
  * Take the assistant's poller lock and start polling. The lock is the assistant's own
- * (`telegram-poller.lock`); the serve-side hub's token, config and lock are never read. A 409 from
+ * (`telegram-poller.lock`); the serve-side hub's token and config are never read, and its lock only to see
+ * whether a hub runs (`hubSessionTopicUrl`). A 409 from
  * Telegram ends the loop (another consumer owns the token) and shows as `conflict` in the status.
  */
 export function startTelegramPoller(options: TelegramPollerOptions): StartedTelegramPoller {

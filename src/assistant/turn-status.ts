@@ -18,8 +18,6 @@ export type TurnState = "running" | "done" | "failed" | "stopped";
 
 export interface TurnStatus {
   turnId: string;
-  /** The driven session whose topic the turn answers in (the message it answers was written there); absent: the machine topic. */
-  session?: string;
   /** The message the turn answers (see `replyFields`). */
   replyTo?: number;
   replyChat?: number;

@@ -55,6 +55,27 @@ test("session control binds the held root, emits state, and closes on connection
   expect(closed).toBe(1);
 });
 
+test.each([
+  ["archived", "_keryx/session_flags", { archived: true }],
+  ["moved to the trash", "_keryx/session_trash", {}],
+] as const)("a session %s in the app ends its topic at once; one that is only pinned keeps it", async (_what, method, change) => {
+  let closed = 0;
+  const h = harness({ profile: "shell", provider: {} as ProviderPort, telegramBindingTestOnly: { create: () => ({ start: async () => ({ ok: true, threadId: 123 }), close: async () => { closed++; }, reply: async () => true }) } });
+  const call = async (name: string, params: Record<string, unknown>) => {
+    const id = h.request(name, params);
+    return h.waitFor((frame) => frame.id === id);
+  };
+  try {
+    const sessionId = await open(h);
+    await call(ACP_TELEGRAM_SESSION_METHOD, { operation: "attach", sessionId });
+    expect((await call("_keryx/session_flags", { sessionId, cwd: h.projectDir, pinned: true })).error).toBeUndefined();
+    expect((await call(ACP_TELEGRAM_SESSION_METHOD, { operation: "status", sessionId })).result).toEqual({ sessionId, state: "active" });
+    expect(closed).toBe(0);
+    expect((await call(method, { sessionId, cwd: h.projectDir, ...change })).error).toBeUndefined();
+    expect(closed).toBe(1);
+  } finally { await h.end(); }
+});
+
 test("trusted inbound shares the ACP turn slot and refuses busy, duplicate and invalid actor", async () => {
   let onLine!: (text: string, meta: import("../remote/client").InboundMeta) => Promise<void>;
   let release!: () => void;

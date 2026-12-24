@@ -3,7 +3,7 @@
 // once.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { ServiceTopics } from "../remote/service-topics";
@@ -12,13 +12,11 @@ import { assistantTopicsPath } from "./paths";
 import { defaultTopicName, telegramFromConfig } from "./telegram-config";
 import {
   ensureAssistantTopic,
-  ensureSessionTopic,
   ensureWriteHerePinned,
   forgetAssistantTopic,
   isTopicGone,
   readAssistantTopicId,
   sendToAssistantTopic,
-  sendToTopics,
   WRITE_HERE_TEXT,
 } from "./telegram-topic";
 import { defaultAssistantConfig } from "./config";
@@ -118,13 +116,6 @@ describe("topic creation in flight (S-10)", () => {
     const ids = await Promise.all([ensureAssistantTopic(api, dir, TELEGRAM), ensureAssistantTopic(api, dir, TELEGRAM), sendToAssistantTopic({ bot: api, telegram: TELEGRAM, dir }, { text: "hi" })]);
     expect(api.callCount("createForumTopic")).toBe(1);
     expect(new Set([ids[0], ids[1], ids[2].threadId]).size).toBe(1);
-  });
-
-  test("a session topic is created once for concurrent callers", async () => {
-    const session = { sessionId: "s1", project: "/work/app", title: "refactor" };
-    const ids = await Promise.all([ensureSessionTopic(api, dir, TELEGRAM.chatId, session), ensureSessionTopic(api, dir, TELEGRAM.chatId, session)]);
-    expect(api.callCount("createForumTopic")).toBe(1);
-    expect(ids[0]).toBe(ids[1]);
   });
 
   test("a failed creation is not remembered: the next caller tries again", async () => {
@@ -238,6 +229,14 @@ describe("ensureWriteHerePinned", () => {
     expect(api.sentTo(second ?? 0).map((message) => message.text)).toEqual([WRITE_HERE_TEXT]);
   });
 
+  test("a topic that shows an earlier version's text gets today's, once", async () => {
+    const threadId = await ensureAssistantTopic(api, dir, TELEGRAM);
+    writeFileSync(path.join(dir, "assistant", "write-here-pinned.json"), JSON.stringify({ chatId: TELEGRAM.chatId, threadId }));
+    expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(true);
+    expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(false);
+    expect(WRITE_HERE_TEXT).not.toMatch(/gets its own topic/);
+  });
+
   test("a bot that may not pin still posts the message, once", async () => {
     api.failNext("pinChatMessage", new BotApiError("rejected", "pinChatMessage: 400 Bad Request: not enough rights", { status: 400 }));
     expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(true);
@@ -246,18 +245,7 @@ describe("ensureWriteHerePinned", () => {
   });
 });
 
-describe("sendToTopics", () => {
-  test("no session topic: the machine topic only; with one, a copy there, quoting only where asked", async () => {
-    const only = await sendToTopics(context(), { text: "news", replyToMessageId: 5 }, "no-such-session");
-    expect(only.copy).toBeUndefined();
-    const session = await ensureSessionTopic(api, dir, TELEGRAM.chatId, { sessionId: "s1", project: "/work/app", title: "Fix" });
-    const both = await sendToTopics(context(), { text: "news", replyToMessageId: 5 }, "s1", { replyIn: "session" });
-    expect(both.copy?.threadId).toBe(session);
-    const main = api.sent.find((message) => message.messageId === both.main.messageId);
-    const copy = api.sent.find((message) => message.messageId === both.copy?.messageId);
-    expect([main?.replyToMessageId, copy?.replyToMessageId]).toEqual([undefined, 5]);
-  });
-
+describe("a send to a known thread", () => {
   test("a message sent to a thread Telegram no longer has goes to the machine topic", async () => {
     const machine = await ensureAssistantTopic(api, dir, TELEGRAM);
     const sent = await sendToAssistantTopic(context(), { text: "hint" }, { threadId: 999_999 });

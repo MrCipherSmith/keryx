@@ -53,7 +53,7 @@ A button press on an approval makes the surface (`http-surface.ts`, `pressApprov
 
 ### Limits and orphans
 
-`orphanMs` (default 10 minutes): a session that stops heartbeating is announced in its topic, and the topic is archived (closing note, `closeForumTopic`, history stays readable) after the window; a heartbeat inside it cancels this. A clean exit (`deregister`) archives at once. Only channel Disconnect deletes topics. `runTimeoutMs` (default 30 minutes): a run started from Telegram is interrupted by the shell and the topic is told (`run-limits.ts`).
+`orphanMs` (default 10 minutes): a session that stops heartbeating is announced in its topic, and the topic is archived (closing note, `closeForumTopic`, history stays readable) after the window; a heartbeat inside it cancels this. A clean exit (`deregister`) archives at once, and so does archiving or trashing a Desktop session in the app that shares it (`TelegramSessionBindings.archived`, `release`). A session held by another process, such as a terminal shell, keeps its topic until that process ends or is orphaned. Only channel Disconnect deletes topics. `runTimeoutMs` (default 30 minutes): a run started from Telegram is interrupted by the shell and the topic is told (`run-limits.ts`).
 
 ### Session record (`remote` in the summary)
 

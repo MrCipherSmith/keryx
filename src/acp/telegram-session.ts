@@ -297,6 +297,11 @@ export class TelegramSessionBindings {
     return state;
   }
 
+  /** The person archived the session: its topic, when this connection shares it, ends with a closing note. */
+  async archived(sessionId: string): Promise<void> {
+    if (this.bindings.has(sessionId)) await this.detach(sessionId);
+  }
+
   /** Called by the owning ACP connection on release or shutdown, without a new lease lookup. */
   async release(sessionId: string, lease: object): Promise<void> {
     const binding = this.bindings.get(sessionId);

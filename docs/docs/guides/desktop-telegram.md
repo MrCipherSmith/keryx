@@ -64,7 +64,7 @@ You can attach several sessions in the same project. Each session gets a separat
 | Answer an approval request | Choose **Allow** or **Deny** under the request in the topic, or answer it in Desktop. See [Approve from the topic](#approve-from-the-topic). |
 | Send another command, such as `/history` | The topic refuses it and says why. The bot has one command menu for all its topics, and `/history` works only in the topic of a `keryx shell` session. |
 | Answer a question | Press an option under the question in the topic, or answer it in Desktop. For your own words, press **✍ Other answer** where the question offers it, and reply to the message that follows. See [Answer questions from the topic](#answer-questions-from-the-topic). |
-| Choose **Detach** in Desktop | Detach this session and close its topic for new work. Existing Telegram messages remain readable. To resume from Telegram, attach the session again. |
+| Choose **Detach**, archive the session or move it to the trash in Desktop | Detach this session and close its topic for new work. Existing Telegram messages remain readable. To resume from Telegram, attach the session again. |
 
 The integration sends final answers and limited progress messages. When a model call fails, for example because the provider account has no credit, the topic gets one short line with the reason. Tool results, internal reasoning and earlier history stay out of the topic. **The text of a command or a change does reach Telegram when it needs your approval,** and everyone in the forum can read it. Keep the forum private and grant access to people who can read the session's replies. Telegram turns use Ask mode and remain subject to project policies and Desktop confirmations.
 

@@ -1406,7 +1406,7 @@ its limit, to finish the errand or to cancel it.
 telegram set-token reads the bot token from standard input (pipe it) or asks for it without
 echo, and stores it in an owner-only file. The token is never printed. telegram set-chat saves
 the supergroup id and the Telegram user ids whose button presses count; nobody else can answer.
-telegram set-users replaces only the user ids; telegram set-topic names the machine's own topic (each project has one of its own).
+telegram set-users replaces only the user ids; telegram set-topic names the machine's own topic.
 
 config set changes one setting of config.json: ${SETTABLE_CONFIG_KEYS.join(", ")}. The value is
 checked exactly as the assistant checks the file; an unknown key or a bad value is refused by name

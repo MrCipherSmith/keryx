@@ -1957,7 +1957,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const errand = errandLinks?.sent({ errandId, turnErrand: turn?.errandId, chatSession: sessionId, projectSessionId, project, at: sentAt, ...(awaited ? { requestId, task: sentTask, origin: workOrigin } : {}) });
       spend.driven(sentAt, projectSessionId, project, errand);
       if (errand !== undefined && turn !== undefined) countTurnFor(turn, errand);
-      // The session gets a Telegram topic of its own, which gets a copy of everything about it.
+      // The digest and the cards name the sessions the chat drives.
       const title = typeof answer?.["title"] === "string" ? answer["title"] : undefined;
       chatBridge?.drivenSession({ sessionId: projectSessionId, project, ...(title === undefined ? {} : { title }) });
       if (awaited) {
@@ -5648,7 +5648,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     try {
       // Async: another process's flags lock is waited out without freezing this server's event loop.
       // The store applies this server's writes to one session in the order they arrive.
-      return await setSessionFlagsAsync(cwd, sessionId, change, options.dataDir, { timing: options.sessionFlagsLock });
+      const flags = await setSessionFlagsAsync(cwd, sessionId, change, options.dataDir, { timing: options.sessionFlagsLock });
+      // Not awaited: the session is archived whether or not Telegram answers.
+      if (change.archived === true) void telegramBindings.archived(sessionId);
+      return flags;
     } catch (error) {
       refuseStore(method, sessionId, error);
     }

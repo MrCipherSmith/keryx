@@ -8,7 +8,6 @@ import { KERYX_ACP_EXTENSION_METHODS } from "../../../src/acp/profile";
 import { ACP_CLIENT_METHODS, KERYX_ASSISTANT_PROJECT_TURN_UPDATE } from "../../../src/acp/protocol";
 import { updates } from "../../../src/acp/shell-profile.test-helpers";
 import { askViaAssistant } from "../../../src/assistant/answer-provider";
-import { readSessionTopic } from "../../../src/assistant/session-topics";
 import { press, request } from "../../../src/assistant/telegram.test-helpers";
 import { until } from "../../../src/remote/remote.test-helpers";
 import { startWorld, type World } from "./harness";
@@ -95,16 +94,16 @@ async function alphaPushes(before: number): Promise<void> {
   expect(await pushed).toMatchObject({ kind: "answered", answer: { decision: "allow" }, decidedBy: "operator" });
 }
 
-/** The session is done: its card is in its own topic, the assistant's answer in the topic the owner wrote in. */
+/** The session is done: its card and the assistant's answer are in the topic the owner wrote in. */
 async function alphaEnds(requestId: unknown): Promise<void> {
-  const { chat, api, dir, threadId } = world!;
+  const { chat, api, threadId } = world!;
   chat.notify(KERYX_ACP_EXTENSION_METHODS.assistantProjectReply, { requestId, status: "answered", projectSessionId: "alpha-s1", text: REPLY });
   const holding = (part: string) => api.sent.filter((message) => message.text.includes(part));
   await until(() => holding("alpha is fixed").length > 0 && holding("<b>Done</b>").length > 0, "the answer and the done card");
   expect(holding("alpha is fixed").map((message) => message.messageThreadId)).toEqual([threadId]);
   expect(holding(ANSWER)).toHaveLength(1);
   const [done] = holding("<b>Done</b>");
-  expect(done?.messageThreadId).toBe(readSessionTopic(dir, "alpha-s1", api.chatId)!.threadId);
+  expect(done?.messageThreadId).toBe(threadId);
   // What was asked, not the session's title; the Markdown as formatting, on its own lines.
   expect(done?.text).toContain("alpha · Fix the failing test");
   expect(done?.text).not.toContain("an older question");
