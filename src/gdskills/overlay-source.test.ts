@@ -12,6 +12,9 @@ let project: string;
 let repo: string;
 let clones: string;
 
+// Each of these starts git or the CLI several times; under load that passes the 5 s default.
+const TIMEOUT = 60_000;
+
 beforeEach(async () => {
   base = await mkdtemp(path.join(tmpdir(), "keryx-overlay-git-"));
   project = path.join(base, "project");
@@ -23,7 +26,7 @@ beforeEach(async () => {
   await mkdir(repo);
   git("init", "-q", "-b", "main");
   await commit("acme/skills/review-house/SKILL.md", skill("one"));
-});
+}, TIMEOUT);
 
 afterEach(async () => {
   await rm(base, { recursive: true, force: true });
@@ -90,7 +93,7 @@ describe("overlay from a git repository", () => {
     const record = await readOverlayRecord(project);
     expect(record).toMatchObject({ source: url(), ref: "main", path: "acme", commit: head });
     expect(await readdir(clones)).toEqual([]);
-  });
+  }, TIMEOUT);
 
   test("update re-reads the recorded source, and --ref pins another revision", async () => {
     const first = git("rev-parse", "HEAD");
@@ -109,7 +112,7 @@ describe("overlay from a git repository", () => {
     const bySha = await run("update", { ref: second });
     expect(bySha.commit).toBe(second);
     expect(await readdir(clones)).toEqual([]);
-  });
+  }, TIMEOUT);
 
   test("a hook the repository or a template would run is not run", async () => {
     const marker = path.join(base, "hook-ran");
@@ -117,18 +120,18 @@ describe("overlay from a git repository", () => {
     await chmod(path.join(repo, ".git/hooks/post-checkout"), 0o755);
     await run("install", { from: url(), path: "acme" });
     expect(existsSync(marker)).toBe(false);
-  });
+  }, TIMEOUT);
 
   test("a missing ref fails, changes nothing and leaves no clone", async () => {
     const message = await failure({ from: url(), ref: "no-such-branch" });
     expect(message).toContain("no-such-branch");
     await untouched();
-  });
+  }, TIMEOUT);
 
   test("a clone that fails changes nothing", async () => {
     await failure({ from: pathToFileURL(path.join(base, "absent")).href });
     await untouched();
-  });
+  }, TIMEOUT);
 
   test.each([
     "https://user:s3cret-value@example.invalid/acme.git",
@@ -172,7 +175,7 @@ describe("overlay from a git repository", () => {
     git("commit", "-q", "-m", "symlink");
     expect(await failure({ from: url(), path: "escape" })).toContain("--path");
     await untouched();
-  });
+  }, TIMEOUT);
 
   test("--ref with a directory source is refused", async () => {
     expect(await failure({ from: path.join(repo, "acme"), ref: "main" })).toContain("--ref");
@@ -207,5 +210,5 @@ describe("keryx skills overlay, from the command line", () => {
     const missing = keryx("update", "--ref", "no-such-branch", "--json");
     expect(missing.code).toBe(2);
     expect(JSON.parse(missing.out)).toMatchObject({ schemaVersion: 1, outcome: "error" });
-  });
+  }, TIMEOUT);
 });
