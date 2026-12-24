@@ -1,6 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { BUNDLED_GDSKILLS, bundledSkillMarkdownPath, packageRelativePath } from "../gdskills/catalog";
+import { projectSkillCopyState, readOverlayRecord, type CopyState } from "../gdskills/copy-state";
 import { hashOriginContent, PROJECT_SKILLS_DIR, resolveOriginPath } from "../gdskills/project-skills";
 import {
   familyFlagsByReviewer,
@@ -159,6 +160,10 @@ export type ProjectReviewer = {
   originHash?: string;
   importedAt?: string;
   drift: OriginDrift;
+  /** Whether the installed copy is still what was installed; `drift` is about the source. */
+  copyState: CopyState;
+  /** Acceptance of the copy is not tracked without a Hub, so none is claimed. */
+  accepted: null;
   /** See {@link BundledReviewer.supersedes}. A project overlay may supersede bundled reviewers. */
   supersedes?: string[];
   /** See {@link BundledReviewer.overlapGroup}. */
@@ -262,9 +267,9 @@ async function driftFor(
   if (!origin || !recordedHash) {
     return "none";
   }
-  // A remote Origin is re-checked by `keryx skills update`, not by listing.
-  // `review reviewers` must not open a socket.
-  if (/^https:\/\//i.test(origin)) {
+  // A remote Origin (a URL, or `git+<url>#<commit>:<path>`) is re-checked by an
+  // update, not by listing. `review reviewers` must not open a socket.
+  if (/^(https:\/\/|git\+)/i.test(origin)) {
     return "clean";
   }
   try {
@@ -384,6 +389,7 @@ export async function collectReviewers(projectRoot: string, deps: CollectReviewe
 
   const projectRoot_ = projectReviewersRoot(projectRoot);
   const project: ProjectReviewer[] = [];
+  const record = await readOverlayRecord(projectRoot);
   for (const name of await skillPackageNames(projectRoot_)) {
     const relative = path.posix.join(PROJECT_SKILLS_DIR, PROJECT_REVIEWER_MODULE, name);
     const content = await readFile(path.join(projectRoot_, name, "SKILL.md"), "utf8");
@@ -410,6 +416,15 @@ export async function collectReviewers(projectRoot: string, deps: CollectReviewe
       ...(originHash ? { originHash } : {}),
       ...(importedAt ? { importedAt } : {}),
       drift: await driftFor(projectRoot, origin, originHash),
+      copyState: await projectSkillCopyState(projectRoot, {
+        module: PROJECT_REVIEWER_MODULE,
+        name,
+        content,
+        origin,
+        originHash,
+        record,
+      }),
+      accepted: null,
       ...overlapFields(content),
     });
   }
@@ -471,6 +486,7 @@ export function renderReviewerInventoryMarkdown(inventory: ReviewerInventory): s
         ? "no recorded origin"
         : `${reviewer.origin ?? "?"} — ${reviewer.drift}`;
     lines.push(`- ${reviewer.name} (${provenance})`);
+    lines.push(`  - copy: ${reviewer.copyState}, accepted: ${reviewer.accepted}`);
     lines.push(
       `  - paths: ${reviewer.paths.length > 0 ? reviewer.paths.join(", ") : "none — dispatched on every round"} [${reviewer.pathsSource}]`,
     );

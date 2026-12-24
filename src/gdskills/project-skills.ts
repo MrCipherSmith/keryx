@@ -343,6 +343,99 @@ export async function readSkillOrigin(
 }
 
 /**
+ * The header keryx writes into an installed SKILL.md: `Version`, `Target`,
+ * `Module`, the origin lines, `Installed Hash`, `Status`, `Last Verified`, one
+ * `Label: value` per line, directly after the frontmatter.
+ */
+const IMPORT_HEADER_LABELS = [
+  "Version",
+  "Target",
+  "Module",
+  "Origin",
+  "Origin Hash",
+  "Installed Hash",
+  "Imported At",
+  "Status",
+  "Last Verified",
+];
+
+export const IMPORT_HEADER_LINE = new RegExp(`^(${IMPORT_HEADER_LABELS.join("|")}):\\s`);
+
+/** U+FEFF, which the frontmatter reader skips at the start of a file. */
+const BYTE_ORDER_MARK = 0xfeff;
+
+export function byteOrderMarkOf(text: string): string {
+  return text.charCodeAt(0) === BYTE_ORDER_MARK ? text.slice(0, 1) : "";
+}
+
+/**
+ * The offset just past the frontmatter's closing fence line — its line end
+ * included — or nothing when `text` does not open with a `---` line that is
+ * closed by another. The same fences `frontmatterLines` reads.
+ */
+export function afterFrontmatter(text: string): number | undefined {
+  const firstEnd = text.indexOf("\n");
+  if (firstEnd === -1 || text.slice(0, firstEnd).trimEnd() !== "---") return undefined;
+  let start = firstEnd + 1;
+  while (start <= text.length) {
+    const lineEnd = text.indexOf("\n", start);
+    const next = lineEnd === -1 ? text.length : lineEnd + 1;
+    if (text.slice(start, lineEnd === -1 ? text.length : lineEnd).trimEnd() === "---") return next;
+    if (lineEnd === -1) return undefined;
+    start = next;
+  }
+  return undefined;
+}
+
+/** The offset of the first line at or after `start` that is not an import header line. */
+export function afterHeaderRun(text: string, start: number): number {
+  let offset = start;
+  while (offset < text.length) {
+    const lineEnd = text.indexOf("\n", offset);
+    const line = text.slice(offset, lineEnd === -1 ? text.length : lineEnd);
+    if (!IMPORT_HEADER_LINE.test(line)) break;
+    offset = lineEnd === -1 ? text.length : lineEnd + 1;
+  }
+  return offset;
+}
+
+/**
+ * An installed SKILL.md without its import header: the run of header lines after
+ * the frontmatter (at the top when there is none). Nothing else is removed, so a
+ * header-like line added to the body is still there to be seen.
+ */
+export function stripImportHeader(installed: string): string {
+  const bom = byteOrderMarkOf(installed);
+  const text = installed.slice(bom.length);
+  const start = afterFrontmatter(text) ?? 0;
+  return `${bom}${text.slice(0, start)}${text.slice(afterHeaderRun(text, start))}`;
+}
+
+/** The hash the header records for the installed text, or nothing: no header, or one written before the line existed. */
+export function installedHashOf(content: string): string | undefined {
+  const text = content.slice(byteOrderMarkOf(content).length);
+  const start = afterFrontmatter(text) ?? 0;
+  return /^Installed Hash:[ \t]*(\S+)/m.exec(text.slice(start, afterHeaderRun(text, start)))?.[1];
+}
+
+/**
+ * `content` with its header recording the hash of its own text, header left out,
+ * so a later edit can be told from what was installed. `Origin Hash` stays the
+ * source's: it is what drift is computed from. A header with no `Origin Hash`
+ * has no source and is returned as it is.
+ */
+export function withInstalledHash(content: string): string {
+  const bom = byteOrderMarkOf(content);
+  const text = content.slice(bom.length);
+  const start = afterFrontmatter(text) ?? 0;
+  const end = afterHeaderRun(text, start);
+  const header = text.slice(start, end).replace(/^Installed Hash:.*\n/gm, "");
+  const line = `Installed Hash: ${hashOriginContent(stripImportHeader(content))}`;
+  const recorded = header.replace(/^Origin Hash:.*\n/m, (originHash) => `${originHash}${line}\n`);
+  return `${bom}${text.slice(0, start)}${recorded}${text.slice(end)}`;
+}
+
+/**
  * Whether a target can serve as a routing key.
  *
  * Deliberately permissive: a short concept ("auth flow"), a symbol
@@ -416,7 +509,8 @@ async function writeProjectSkillPackage({
   const write = (file: string, content: string): Promise<void> =>
     writeContained(projectRoot, `${packageRel}/${file}`, content);
 
-  await write("SKILL.md", output.content);
+  // Hashed after the gate, so the record is of the bytes on disk.
+  await write("SKILL.md", withInstalledHash(output.content));
 
   if (!(await pathExists(path.join(packageRoot, "skill-changelog.md")))) {
     await write("skill-changelog.md", renderSkillChangelog({ moduleName, skillName, target }));
@@ -546,6 +640,14 @@ function renderProjectSkill({
   const originLines = origin
     ? `\nOrigin: ${origin.ref}\nOrigin Hash: ${origin.hash}\nImported At: ${origin.importedAt}`
     : "";
+  const header = `Version: ${VERSION}
+Target: ${target}
+Module: ${moduleName}${originLines}
+Status: active
+Last Verified: never`;
+  // With an origin the header goes directly after the frontmatter, where an
+  // import puts it and where it is found when the installed text is hashed.
+  const [headerAfterFrontmatter, headerUnderTitle] = origin ? [`${header}\n`, ""] : ["", `${header}\n\n`];
   const filesToRead = evidence.targetPath
     ? `- \`${evidence.targetPath}\``
     : "- Resolve target with `keryx gdgraph affected <target>` or compact search before broad reads.";
@@ -565,16 +667,10 @@ function renderProjectSkill({
 name: ${moduleName}-${skillName}
 description: Use when working with ${target} in module ${moduleName}; prefer this project-local skill before generic guidance.
 ---
-
+${headerAfterFrontmatter}
 # ${titleize(skillName)} Skill
 
-Version: ${VERSION}
-Target: ${target}
-Module: ${moduleName}${originLines}
-Status: active
-Last Verified: never
-
-## Purpose
+${headerUnderTitle}## Purpose
 
 Provide project-local guidance for creating, changing, reviewing, and verifying work related to \`${target}\`.${noteLine}${referenceHint}
 

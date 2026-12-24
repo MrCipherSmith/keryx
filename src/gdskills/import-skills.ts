@@ -25,6 +25,12 @@ import {
   PROJECT_SKILLS_MANIFEST_PATH,
   projectSkillKey,
   projectSkillPackagePath,
+  afterFrontmatter,
+  afterHeaderRun,
+  byteOrderMarkOf,
+  IMPORT_HEADER_LINE,
+  stripImportHeader,
+  withInstalledHash,
   hashOriginContent,
   projectSkillSlug,
   projectSkillWritePaths,
@@ -1291,20 +1297,24 @@ function plannedSkillText(
   header: { name: string; module: string; origin: string },
 ): string {
   const version = parseSkillFrontmatter(content).metadataVersion ?? "0.1.0";
-  return stampImportHeader(
-    content,
-    [
-      `Version: ${version}`,
-      `Target: ${header.name}`,
-      `Module: ${header.module}`,
-      // `createProjectSkill` records the origin trimmed.
-      `Origin: ${header.origin.trim()}`,
-      `Origin Hash: ${hashOriginContent(content)}`,
-      `Imported At: ${new Date().toISOString()}`,
-      "Status: active",
-      "Last Verified: never",
-      "",
-    ].join("\n"),
+  // The installed hash is stamped here too, so the gate reads the line with the
+  // rest; `writeGatedSkill` recomputes it in case the gate redacted the text.
+  return withInstalledHash(
+    stampImportHeader(
+      content,
+      [
+        `Version: ${version}`,
+        `Target: ${header.name}`,
+        `Module: ${header.module}`,
+        // `createProjectSkill` records the origin trimmed.
+        `Origin: ${header.origin.trim()}`,
+        `Origin Hash: ${hashOriginContent(content)}`,
+        `Imported At: ${new Date().toISOString()}`,
+        "Status: active",
+        "Last Verified: never",
+        "",
+      ].join("\n"),
+    ),
   );
 }
 
@@ -1537,7 +1547,8 @@ async function writeUpdate(
 
 /**
  * Write the SKILL.md over the scaffold `createProjectSkill` just made: the text
- * planning already put through the gate, byte for byte.
+ * planning already put through the gate, byte for byte, with the header line that
+ * records the hash of that text.
  *
  * There is no second gate here, and none is needed. The scaffold is only the
  * source of the keryx header, whose values are the package's own name, module,
@@ -1550,7 +1561,7 @@ async function writeUpdate(
  * text, and a refusal happens before the first write.
  */
 async function writeGatedSkill(projectRoot: string, created: CreateProjectSkillResult, gate: WriteGate): Promise<void> {
-  await writeContained(projectRoot, toPosix(path.join(created.skillPath, "SKILL.md")), gate.content);
+  await writeContained(projectRoot, toPosix(path.join(created.skillPath, "SKILL.md")), withInstalledHash(gate.content));
 }
 
 /**
@@ -1563,19 +1574,6 @@ async function writeGatedSkill(projectRoot: string, created: CreateProjectSkillR
  * record a verification (no `Last Verified:` line to update). The source's
  * body stays byte-for-byte; the header is what makes it a project skill.
  */
-const IMPORT_HEADER_LABELS = [
-  "Version",
-  "Target",
-  "Module",
-  "Origin",
-  "Origin Hash",
-  "Imported At",
-  "Status",
-  "Last Verified",
-];
-
-const IMPORT_HEADER_LINE = new RegExp(`^(${IMPORT_HEADER_LABELS.join("|")}):\\s`);
-
 export function extractImportHeader(scaffold: string, version?: string): string {
   const lines = scaffold
     .split("\n")
@@ -1592,51 +1590,37 @@ export function extractImportHeader(scaffold: string, version?: string): string 
  * wherever they are, as before. Other labels deeper in the body are the
  * author's text and are left alone: a `Status:` line in a template is not ours.
  */
-/** U+FEFF, which the frontmatter reader skips at the start of a file. */
-const BYTE_ORDER_MARK = 0xfeff;
-
 export function stampImportHeader(source: string, header: string): string {
   if (!header) return source;
   // The frontmatter reader (skill-frontmatter.ts) accepts a leading BOM and
   // CRLF line ends, so the fences are found the same way here: the BOM stays in
   // front of the file, and the header goes after the whole closing fence line.
-  const bom = source.charCodeAt(0) === BYTE_ORDER_MARK ? source.slice(0, 1) : "";
-  const stripped = source
-    .slice(bom.length)
-    .replace(/^Origin Hash:.*\n/gm, "")
-    .replace(/^Origin:.*\n/gm, "")
-    .replace(/^Imported At:.*\n/gm, "");
+  const bom = byteOrderMarkOf(source);
+  const stripped = dropOriginLines(source.slice(bom.length));
   const insertAt = afterFrontmatter(stripped);
   if (insertAt === undefined) return `${bom}${header}${stripped}`;
-  let bodyStart = insertAt;
-  while (true) {
-    const lineEnd = stripped.indexOf("\n", bodyStart);
-    const line = stripped.slice(bodyStart, lineEnd === -1 ? stripped.length : lineEnd);
-    if (!IMPORT_HEADER_LINE.test(line)) break;
-    bodyStart = lineEnd === -1 ? stripped.length : lineEnd + 1;
-  }
+  const bodyStart = afterHeaderRun(stripped, insertAt);
   // A closing fence at the very end of the file has no line end of its own.
   const separator = insertAt > 0 && stripped[insertAt - 1] !== "\n" ? "\n" : "";
   return `${bom}${stripped.slice(0, insertAt)}${separator}${header}${stripped.slice(bodyStart)}`;
 }
 
 /**
- * The offset just past the frontmatter's closing fence line — its line end
- * included — or nothing when `text` does not open with a `---` line that is
- * closed by another. The same fences `frontmatterLines` reads.
+ * What {@link stripImportHeader} gives for an import of `source`: the import also
+ * drops the source's own origin lines and header run.
  */
-function afterFrontmatter(text: string): number | undefined {
-  const firstEnd = text.indexOf("\n");
-  if (firstEnd === -1 || text.slice(0, firstEnd).trimEnd() !== "---") return undefined;
-  let start = firstEnd + 1;
-  while (start <= text.length) {
-    const lineEnd = text.indexOf("\n", start);
-    const next = lineEnd === -1 ? text.length : lineEnd + 1;
-    if (text.slice(start, lineEnd === -1 ? text.length : lineEnd).trimEnd() === "---") return next;
-    if (lineEnd === -1) return undefined;
-    start = next;
-  }
-  return undefined;
+export function importedBody(source: string): string {
+  const bom = byteOrderMarkOf(source);
+  return stripImportHeader(`${bom}${dropOriginLines(source.slice(bom.length))}`);
+}
+
+function dropOriginLines(text: string): string {
+  return text
+    .replace(/^Origin Hash:.*\n/gm, "")
+    .replace(/^Origin:.*\n/gm, "")
+    .replace(/^Imported At:.*\n/gm, "")
+    // Only a recorded value: the words alone may be the author's prose.
+    .replace(/^Installed Hash: sha256:[0-9a-f]{64}\r?\n/gm, "");
 }
 
 /** The task types a skill declares (`metadata.task_types` or `taskTypes`, or the same at the top level). */

@@ -4,10 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   createProjectSkill,
+  hashOriginContent,
+  installedHashOf,
   parseProjectSkillCatalogRow,
   PROJECT_SKILLS_CATALOG_EMPTY_ROW,
   projectSkillCatalogRow,
   projectSkillPackagePath,
+  stripImportHeader,
+  withInstalledHash,
 } from "./project-skills";
 
 const AWS_KEY = "AKIAIOSFODNN7EXAMPLE";
@@ -123,6 +127,33 @@ describe("createProjectSkill security guard", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("the header of an installed skill", () => {
+  test("with an origin it sits directly after the frontmatter and records the hash of the rest", async () => {
+    const root = await makeProjectRoot();
+    try {
+      await writeFile(path.join(root, "profile.mdc"), "# profile\n", "utf8");
+      const result = await createProjectSkill(root, { target: "auth flow", module: "review", name: "house", origin: "profile.mdc" });
+      const written = await readFile(path.join(root, result.skillPath, "SKILL.md"), "utf8");
+      expect(written).toMatch(
+        /\n---\nVersion: .*\nTarget: auth flow\nModule: review\nOrigin: profile\.mdc\nOrigin Hash: sha256:.*\nInstalled Hash: sha256:.*\nImported At: .*\nStatus: active\nLast Verified: never\n\n# House Skill\n/,
+      );
+      expect(written).toContain(`Installed Hash: ${hashOriginContent(stripImportHeader(written))}\n`);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the recorded hash is replaced when the text is recorded again, and needs an origin hash", () => {
+    const text = "---\nname: x\n---\nOrigin Hash: sha256:a\nInstalled Hash: sha256:stale\n\n# X\n";
+    const recorded = withInstalledHash(text);
+    expect(recorded.match(/Installed Hash: /g)).toHaveLength(1);
+    expect(installedHashOf(recorded)).toBe(hashOriginContent(stripImportHeader(text)));
+    expect(withInstalledHash("# X\nOrigin Hash: in prose\n")).toBe("# X\nOrigin Hash: in prose\n");
+    // A line in the body is the author's text, not the record.
+    expect(installedHashOf("---\nname: x\n---\n\nInstalled Hash: sha256:b\n")).toBeUndefined();
   });
 });
 
