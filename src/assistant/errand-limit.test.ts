@@ -115,7 +115,7 @@ test("an errand without a limit, or limits switched off: nothing is paused, writ
   errand(A, "Notes", undefined, spent(500));
   await start().tick(() => true);
   errand(B, "Docs", 1, spent(500));
-  await start({ KERYX_SPEND_LEDGER: "1" }).tick(() => true);
+  await start({ KERYX_ASSISTANT_LIMITS: "0" }).tick(() => true);
   expect(changes).toEqual(["release"]);
   expect(api.sent).toEqual([]);
   expect(openCards()).toEqual([]);
@@ -137,7 +137,7 @@ describe("switched off after a pause", () => {
     expect(openCards()).toHaveLength(2);
     changes = [];
     writable = false;
-    const { tick } = start({ KERYX_SPEND_LEDGER: "1" });
+    const { tick } = start({ KERYX_ASSISTANT_LIMITS: "0" });
     await tick();
     expect(openCards()).toEqual([]);
     expect(answerLimitCard({ registry: registry(), id: notes ?? "", choice: "raise", where: "telegram" }).ok).toBe(false);

@@ -6,6 +6,7 @@ import { loadAssistantConfig } from "./config";
 import { setAssistantConfigValue } from "./config-write";
 import { assistantConfigPath, ensureAssistantDir } from "./paths";
 import { assistantSwitchOn, switchesFromEnv } from "./switches";
+import { ASSISTANT_SWITCHES } from "./types";
 
 let base: string;
 let count = 0;
@@ -15,25 +16,25 @@ const fresh = () => path.join(base, `start-${count++}`);
 beforeEach(() => { base = mkdtempSync(path.join(tmpdir(), "keryx-switches-")); });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
-test("with nothing saved the address book and the service are on, capabilities are off", () => {
+test("with nothing saved every switch is on but capabilities, which sends the owner every command and edit", () => {
   const dir = fresh();
-  expect([assistantSwitchOn("addressBook", {}, dir), assistantSwitchOn("service", {}, dir), assistantSwitchOn("capabilities", {}, dir)]).toEqual([true, true, false]);
+  expect(ASSISTANT_SWITCHES.filter((name) => !assistantSwitchOn(name, {}, dir))).toEqual(["capabilities"]);
 });
 
-test("the done card is off until it is turned on, by setting or environment", () => {
-  expect(assistantSwitchOn("doneCard", {}, fresh())).toBe(false);
-  expect(assistantSwitchOn("doneCard", { KERYX_ASSISTANT_DONE_CARD: "1" }, fresh())).toBe(true);
+test("the done card is on until it is turned off, by setting or environment", () => {
+  expect(assistantSwitchOn("doneCard", {}, fresh())).toBe(true);
+  expect(assistantSwitchOn("doneCard", { KERYX_ASSISTANT_DONE_CARD: "0" }, fresh())).toBe(false);
   const dir = fresh();
-  expect(setAssistantConfigValue("switches.doneCard", "on", dir, "false").ok).toBe(true);
-  expect(assistantSwitchOn("doneCard", {}, dir)).toBe(true);
+  expect(setAssistantConfigValue("switches.doneCard", "off", dir, "true").ok).toBe(true);
+  expect(assistantSwitchOn("doneCard", {}, dir)).toBe(false);
 });
 
-test("the approval card is off until it is turned on, by setting or environment", () => {
-  expect(assistantSwitchOn("approvalCard", {}, fresh())).toBe(false);
-  expect(assistantSwitchOn("approvalCard", { KERYX_ASSISTANT_APPROVAL_CARD: "1" }, fresh())).toBe(true);
+test("the approval card is on until it is turned off, by setting or environment", () => {
+  expect(assistantSwitchOn("approvalCard", {}, fresh())).toBe(true);
+  expect(assistantSwitchOn("approvalCard", { KERYX_ASSISTANT_APPROVAL_CARD: "0" }, fresh())).toBe(false);
   const dir = fresh();
-  expect(setAssistantConfigValue("switches.approvalCard", "on", dir, "false").ok).toBe(true);
-  expect(assistantSwitchOn("approvalCard", {}, dir)).toBe(true);
+  expect(setAssistantConfigValue("switches.approvalCard", "off", dir, "true").ok).toBe(true);
+  expect(assistantSwitchOn("approvalCard", {}, dir)).toBe(false);
 });
 
 test("a saved switch applies at the next start, not in the process that already read it", () => {

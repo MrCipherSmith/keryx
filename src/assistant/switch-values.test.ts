@@ -29,7 +29,7 @@ for (const [name, reader] of GUARDS) {
         for (const command of FORMS(name, value)) expect({ command, asks: touchesOperatorDecision(command) }).toEqual({ command, asks: !on });
       }
     }
-    expect(reader({})).toBe(false);
+    expect(reader({})).toBe(true);
     // A value with spaces is on for the reader. The floor also reads such a word as a command line, and asks: the safe side.
     expect([reader({ [name]: " 1 " }), touchesOperatorDecision(`${name}=' 1 ' keryx assistant start`)]).toEqual([true, true]);
     // What the shell has yet to expand is not known to be on.

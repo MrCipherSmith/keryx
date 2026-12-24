@@ -886,7 +886,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       })
     : undefined;
 
-  /** The spend ledger (ADR-0006 S1, `KERYX_SPEND_LEDGER=1`): one line per model call of this connection's sessions. */
+  /** The spend ledger (ADR-0006 S1, on unless `KERYX_SPEND_LEDGER=0`): one line per model call of this connection's sessions. */
   const spend = createAcpSpend({
     assistant: profile === "assistant",
     env: options.assistant?.env ?? process.env,

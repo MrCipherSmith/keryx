@@ -300,11 +300,11 @@ export interface AcpAssistantToolsInput extends ProjectClient {
   /** The project sessions of the project at folder `project` this chat sent work to, by id. */
   readonly drivenSessionsOf?: (project: string) => readonly string[];
   /**
-   * The owner's preferences (`assistant-preferences.ts`, ADR-0006): present only with `KERYX_ASSISTANT_PREFERENCES=1`;
+   * The owner's preferences (`assistant-preferences.ts`, ADR-0006): absent with `KERYX_ASSISTANT_PREFERENCES=0`;
    * absent → the preference tools are not offered at all.
    */
   readonly preferences?: PreferenceDeps;
-  /** The errands (`assistant-errands.ts`, ADR-0006): only with `KERYX_ASSISTANT_ERRANDS=1`; absent, no errand tool and no `errand` field. */
+  /** The errands (`assistant-errands.ts`, ADR-0006): not with `KERYX_ASSISTANT_ERRANDS=0`; absent, no errand tool and no `errand` field. */
   readonly errands?: ChatErrands;
 }
 

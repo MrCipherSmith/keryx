@@ -55,7 +55,7 @@ export interface WorldOptions {
   readonly operatorCards?: boolean;
   /** How long a permission or question of a turn nobody watches waits before it is denied, ms. */
   readonly permissionWaitMs?: number;
-  /** The owner's preferences are on (ADR-0006, `KERYX_ASSISTANT_PREFERENCES=1`). */
+  /** The owner's preferences are on (ADR-0006, `KERYX_ASSISTANT_PREFERENCES`). */
   readonly preferences?: boolean;
   /** The switch `doneCard` is on: a driven turn that ends is one card in Telegram (done-card.ts). */
   readonly doneCard?: boolean;
@@ -117,7 +117,7 @@ export async function startDaemon(options: { readonly voice?: VoiceDeps; readonl
 
   const api = new FakeBotApi();
   if (saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID], topicName: "scenario assistant" }, dir).ok !== true) throw new Error("scenario setup: telegram config refused");
-  if (options.approvalCard === true && setAssistantConfigValue("switches.approvalCard", "on", dir).ok !== true) throw new Error("scenario setup: the switch was refused");
+  if (setAssistantConfigValue("switches.approvalCard", options.approvalCard === true ? "on" : "off", dir).ok !== true) throw new Error("scenario setup: the switch was refused");
   const stopDaemon = new AbortController();
   const ticks: AssistantTick[] = [];
   const daemon = runAssistant({
@@ -201,9 +201,10 @@ export async function startWorld(options: WorldOptions): Promise<World> {
         env: {
           KERYX_HOME: path.join(base, "home"),
           KERYX_SPEND_LEDGER: options.spendLedger === true ? "1" : "0",
-          ...(options.preferences === true ? { KERYX_ASSISTANT_PREFERENCES: "1" } : {}),
-          ...(options.errands === true ? { KERYX_ASSISTANT_ERRANDS: "1" } : {}),
-          ...(options.doneCard === true ? { KERYX_ASSISTANT_DONE_CARD: "1" } : {}),
+          KERYX_ASSISTANT_PREFERENCES: options.preferences === true ? "1" : "0",
+          KERYX_ASSISTANT_ERRANDS: options.errands === true ? "1" : "0",
+          KERYX_ASSISTANT_LIMITS: "0",
+          KERYX_ASSISTANT_DONE_CARD: options.doneCard === true ? "1" : "0",
         },
         dir,
         relayAvailable: () => true,

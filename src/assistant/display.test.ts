@@ -108,7 +108,7 @@ test("a daily limit is in the status with the calls it does not count, and only 
     expect(renderStatusText(await view(LIMITS_ON))).toContain("\nDaily limit: $0.40 of $1.00 spent today, plus 1 call unpriced (10 in, 10 out tokens), not counted in dollars\n");
     damageLedger(dir);
     expect((await view(LIMITS_ON)).dailyLimit).toContain("$1.00, today's spend is unknown: ");
-    expect(await view({})).not.toHaveProperty("dailyLimit");
+    expect(await view({ KERYX_ASSISTANT_LIMITS: "0" })).not.toHaveProperty("dailyLimit");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

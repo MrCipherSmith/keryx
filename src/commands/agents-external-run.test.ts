@@ -196,7 +196,7 @@ describe("AC8 — named refusals before anything runs", () => {
       JSON.stringify({ type: "turn.completed", usage: { input_tokens: 70, output_tokens: 9 } }),
     ]).port;
     const ledger = path.join(root, "spend");
-    await run({}, spawn());
+    await run({ KERYX_SPEND_LEDGER: "0" }, spawn());
     expect(existsSync(ledger)).toBe(false);
     // Refused before the agent started: nothing was spent.
     await run({ KERYX_SPEND_LEDGER: "1" }, spawn(), async () => ({ binaryFound: false }));

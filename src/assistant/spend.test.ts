@@ -66,11 +66,16 @@ describe("recordSpend", () => {
   });
 
   test("with the flag off nothing is written, not even a folder", () => {
-    for (const env of [{}, { KERYX_SPEND_LEDGER: "0" }]) {
+    for (const env of [{ KERYX_SPEND_LEDGER: "" }, { KERYX_SPEND_LEDGER: "0" }]) {
       recordSpend(call(), { ...options(dec(20)), env });
       recordDrivenSession({ at: dec(20), sessionId: "s1", project: "/work/alpha" }, { ...options(dec(20)), env });
     }
     expect(readdirSync(dir)).toEqual([]);
+  });
+
+  test("with nothing set it is written: the ledger is on by default", () => {
+    recordSpend(call(), { ...options(dec(20)), env: {} });
+    expect(linesOf(dec(20))).toHaveLength(1);
   });
 
   test("a write that fails is reported and does not throw, even when the reporter does", () => {

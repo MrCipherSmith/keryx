@@ -28,7 +28,7 @@ import os from "node:os";
 import path from "node:path";
 import { appendOwnerOnlyLine, createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { withFileLock } from "../lib/file-lock";
-import { switchIsOn } from "../lib/switch-value";
+import { switchIsOnByDefault } from "../lib/switch-value";
 import { redactSensitiveText } from "../security/service";
 import { sanitiseNotifyText } from "../trigger/run-report";
 import { shortenFolders } from "./digest";
@@ -38,13 +38,13 @@ import { isLimitUsd, limitsOn, loadLimits } from "./limits";
 import { damageWords, spendOfCalls, spendWords, unpricedWords } from "./spend";
 import { localDay, SPEND_LEDGER_ENV, spendLedgerOn } from "./spend-ledger";
 
-/** The slice's flag (ADR-0006 S4), off by default: without it there is no errand tool, no file and no recovery. */
+/** The slice's flag (ADR-0006 S4), on by default: with it off (`=0`) there is no errand tool, no file and no recovery. */
 export const ERRANDS_ENV = "KERYX_ASSISTANT_ERRANDS";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
 export function errandsEnabled(env: Env = process.env): boolean {
-  return switchIsOn(env[ERRANDS_ENV]);
+  return switchIsOnByDefault(env[ERRANDS_ENV]);
 }
 
 /** Short enough that a Telegram card shows the name and the goal whole, so Allow is offered there. */

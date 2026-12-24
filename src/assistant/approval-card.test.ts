@@ -11,7 +11,7 @@ import { type CallbackDeps, createCallbackHandler } from "./callbacks";
 import { writeChatListener } from "./chat-mailbox";
 import { isEditSummary, readPatch, summarizeEdit } from "./diff-summary";
 import { type EscalationView, escalatePending, hasHiddenChars, headlineOf, kindVerbs, readEscalation, renderEscalation } from "./escalation";
-import { saveAssistantTelegramConfig } from "./config-write";
+import { saveAssistantTelegramConfig, setAssistantConfigValue } from "./config-write";
 import { assistantDirPath, assistantInboxDir } from "./paths";
 import { runAssistant } from "./process";
 import { DEADLINE_MS, makeDir, press, request, stubProvider, T0, TELEGRAM } from "./telegram.test-helpers";
@@ -399,8 +399,9 @@ describe("pressing the buttons", () => {
     }
   });
 
-  test("the assistant process posts today's card until the switch is on", async () => {
+  test("with the switch off the assistant process posts the plain Allow / Deny card", async () => {
     expect(process.env["KERYX_ASSISTANT_APPROVAL_CARD"]).toBeUndefined();
+    expect(setAssistantConfigValue("switches.approvalCard", "off", dir).ok).toBe(true);
     expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [...TELEGRAM.allowedUserIds], topicName: "t" }, dir).ok).toBe(true);
     expect(submitRequest(patchRow(THREE, { raisedAt: new Date().toISOString() }), dir).ok).toBe(true);
     const stop = new AbortController();

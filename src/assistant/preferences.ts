@@ -22,17 +22,17 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { withFileLock } from "../lib/file-lock";
-import { switchIsOn } from "../lib/switch-value";
+import { switchIsOnByDefault } from "../lib/switch-value";
 import { createMemoryService, memoryRootFor, parseEntry, writeCanonicalEntry } from "../memory/service";
 import { redactSensitiveText } from "../security/service";
 import { hasHiddenChars, plainSpaces } from "./escalation";
 import { assistantPreferencesPath, ensureAssistantDir } from "./paths";
 
-/** The slice's flag (ADR-0006 S2), off by default: without it the chat has no preference tool and no block. */
+/** The slice's flag (ADR-0006 S2), on by default: with it off (`=0`) the chat has no preference tool and no block. */
 export const PREFERENCES_ENV = "KERYX_ASSISTANT_PREFERENCES";
 
 export function preferencesEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  return switchIsOn(env[PREFERENCES_ENV]);
+  return switchIsOnByDefault(env[PREFERENCES_ENV]);
 }
 
 export const PREFERENCE_TAG = "assistant-preference";

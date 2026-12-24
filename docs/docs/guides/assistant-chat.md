@@ -123,7 +123,7 @@ When the chat sends text to a project session with `project_session_send`, Deskt
 
 #### One card when a session finishes
 
-With **One Telegram card when a session finishes** on ([Features](#features), off by default), the end of such a turn is a card in the session's topic (the machine topic when it has none). For work you started in Desktop it stands in for the chat's own words in Telegram. For work you asked for in Telegram the assistant also answers you, in the assistant's topic where you asked.
+With **One Telegram card when a session finishes** on ([Features](#features), on by default), the end of such a turn is a card in the session's topic (the machine topic when it has none). For work you started in Desktop it stands in for the chat's own words in Telegram. For work you asked for in Telegram the assistant also answers you, in the assistant's topic where you asked.
 
 - **What it says.** How the turn ended (Done, Failed, Stopped, Closed before it answered), the project and what the session was asked to do, and the first 500 characters of the session's final message, with its formatting and line breaks. Links in it are made unclickable, file names are shown as code, and secrets are masked, as in schedule notifications, and the project and home folders are written short. The chat in Keryx Desktop still gets the reply and comments on it there.
 - **Continue** puts a fixed line into the assistant chat, which then sends "Continue." to that session. Nothing of the session's message goes into it. If the chat is not open, the card says so and stays open. The text can reach only that session: when the project shows another one in Keryx Desktop, nothing is sent, and the card changes from "Continued" to "Not continued" with the name of the session that is open. A Keryx Desktop that cannot check this is sent nothing either.
@@ -222,7 +222,7 @@ To set up the bot, see the next section.
 
 ### What an edit changes, on the Telegram card
 
-With **Show what an edit changes in Telegram** on ([Features](#features), off by default), approval cards in Telegram change. Questions, and the cards in Keryx Desktop, stay as they are.
+With **Show what an edit changes in Telegram** on ([Features](#features), on by default), approval cards in Telegram change. Questions, and the cards in Keryx Desktop, stay as they are.
 
 - **What an edit does.** The card for a patch lists every file with the lines added and removed and what happens to it (create, modify, delete, rename, copy), the totals, and the diff. An edit that only names its file shows the path and says that no diff is available.
 - **A long diff.** When the diff does not fit, the card shows the start of the first change, says above the buttons what was cut, and names where the whole diff is: Keryx Desktop → project → session → Changes once it is applied, the session's own approval card before that. **Approve** stays only when every file the patch touches is listed. When one could not be listed (too many files, a very long path, a patch keryx cannot read for certain, such as one with timestamps after its file names), the card offers no **Approve**; answer in Keryx Desktop.
@@ -355,9 +355,9 @@ Five parts of the assistant can be turned on and off. A change applies after the
 | --- | --- | --- |
 | **Project address book** (`switches.addressBook`) | on | The chat knows every keryx project on this machine; type `@` to name one, or one of its live sessions. A new session in a project then opens after you confirm a card, unless you asked for it in Telegram yourself with the chat in trust or auto. |
 | **Run the chat in the background** (`switches.service`) | on | The chat runs in the background assistant and keeps answering in Telegram when the app is closed. The assistant has to be running. |
-| **Ask me for every shell command and edit** (`switches.capabilities`) | off | Commands and edits in the project sessions the assistant drives always come to you. |
-| **One Telegram card when a session finishes** (`switches.doneCard`) | off | A project session that finishes what the chat asked is one card in Telegram, with **Continue** and **Dismiss** (see [One card when a session finishes](#one-card-when-a-session-finishes)). |
-| **Show what an edit changes in Telegram** (`switches.approvalCard`) | off | A Telegram card for an edit lists its files, counts and diff; approval cards read **Approve**, **Reject** and **Ask** (see [What an edit changes, on the Telegram card](#what-an-edit-changes-on-the-telegram-card)). |
+| **Ask me for every shell command and edit** (`switches.capabilities`) | off | Commands and edits in the project sessions the assistant drives always come to you, also for work you asked for in Telegram. Off, the assistant approves the routine ones itself and only risky ones come to you. |
+| **One Telegram card when a session finishes** (`switches.doneCard`) | on | A project session that finishes what the chat asked is one card in Telegram, with **Continue** and **Dismiss** (see [One card when a session finishes](#one-card-when-a-session-finishes)). |
+| **Show what an edit changes in Telegram** (`switches.approvalCard`) | on | A Telegram card for an edit lists its files, counts and diff; approval cards read **Approve**, **Reject** and **Ask** (see [What an edit changes, on the Telegram card](#what-an-edit-changes-on-the-telegram-card)). |
 
 From the CLI: `keryx assistant config set switches.service off` turns the background chat off (it is on by default since assistant v2 P3). An environment variable (`KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_ASSISTANT_SERVICE`, `KERYX_ASSISTANT_CAPABILITIES`, `KERYX_ASSISTANT_DONE_CARD`, `KERYX_ASSISTANT_APPROVAL_CARD`), set to `1` or `0`, wins over the setting; the tab then shows its value and says so.
 
@@ -438,7 +438,7 @@ Every Settings write goes through one of these verbs. For full syntax and the st
 
 ## Preferences
 
-Off by default; set `KERYX_ASSISTANT_PREFERENCES=1` where the assistant chat starts (run `keryx assistant autostart on` again if the system starts it).
+On by default. To turn it off, set `KERYX_ASSISTANT_PREFERENCES=0` where the assistant chat starts (run `keryx assistant autostart on` again if the system starts it).
 
 Tell the chat how you want it to work ("answer in short messages", "always ask me before running commands") and it can propose to remember it. You get a card, in Keryx Desktop and in Telegram, with the exact text that will be stored. Nothing is saved until you say yes, in any permission mode. From the next turn on the chat reads your preferences in one block of at most 50 lines and 4 KB; the newest are kept when they do not all fit, and the block says how many were left out.
 
@@ -450,7 +450,7 @@ Tell the chat how you want it to work ("answer in short messages", "always ask m
 
 ## A daily limit
 
-Off by default; set `KERYX_ASSISTANT_LIMITS=1` and `KERYX_SPEND_LEDGER=1` (`true` and `on` mean the same, as for errands and preferences; anything else is off) where the assistant and Keryx Desktop start (run `keryx assistant autostart on` again if the system starts it), then `keryx assistant limits set --daily 5`. With no limit set nothing is checked.
+Set one with `keryx assistant limits set --daily 5`. With no limit set nothing is checked. The check itself is on by default and reads the spend ledger. To turn it off, set `KERYX_ASSISTANT_LIMITS=0` where the assistant and Keryx Desktop start (run `keryx assistant autostart on` again if the system starts it). For this variable, `KERYX_SPEND_LEDGER`, and those of errands and preferences, `1`, `true` and `on` mean on, any other value means off, and a variable that is not set leaves the default.
 
 What counts is the assistant total of `keryx assistant spend`: the chat, its subagents and the project sessions it drives. Your own sessions do not count.
 
@@ -472,7 +472,7 @@ The queue, its card and the kept messages need the background chat (`switches.se
 
 ## Errands
 
-Off by default; set `KERYX_ASSISTANT_ERRANDS=1` where the assistant starts (run `keryx assistant autostart on` again if the system starts it).
+On by default. To turn them off, set `KERYX_ASSISTANT_ERRANDS=0` where the assistant starts (run `keryx assistant autostart on` again if the system starts it).
 
 An errand is a small goal the chat sees through for you: "get the release notes of alpha written and checked". Ask for it, and the chat proposes it on a card, in Keryx Desktop and in Telegram, with its name and the exact goal. Nothing starts until you say yes, in any permission mode. You can also start one with `keryx assistant errands start "<name>" "<goal>"`.
 
@@ -490,7 +490,7 @@ An errand is a small goal the chat sees through for you: "get the release notes 
 
 ### The limit of an errand
 
-Needs the switches of errands and of the [daily limit](#a-daily-limit): `KERYX_ASSISTANT_ERRANDS=1`, `KERYX_ASSISTANT_LIMITS=1` and `KERYX_SPEND_LEDGER=1`. `keryx assistant limits set --per-errand 2` gives every errand started from then on a limit of $2. The chat can propose another one when you name it; the card you confirm shows the limit the errand starts with. `keryx assistant errands limit <id> <usd>` changes the limit of an open errand, and `none` takes it away. An errand without a limit runs as before.
+Needs errands, limits and the spend ledger, all on by default. `keryx assistant limits set --per-errand 2` gives every errand started from then on a limit of $2. The chat can propose another one when you name it; the card you confirm shows the limit the errand starts with. `keryx assistant errands limit <id> <usd>` changes the limit of an open errand, and `none` takes it away. An errand without a limit runs as before.
 
 - **At 80 %** you are told, once per errand, in the general Telegram topic and in a Keryx Desktop attached to the background assistant.
 - **At the limit** the errand is paused and a card asks:
@@ -503,7 +503,7 @@ Needs the switches of errands and of the [daily limit](#a-daily-limit): `KERYX_A
 - **With the daily limit reached too** you get the daily card only, and it names the errand (the first ten, and how many more). The errand's own card follows when the day goes on. The message that tells the chat to go on waits behind the daily limit like any other.
 - **The digest** lists the errands that are at their limit, whose spend is unknown, or that have unpriced calls.
 - **Keryx Desktop alone**, without the background assistant: nobody pauses the errand and no card asks. Its messages are refused at the limit all the same, and the refusal the chat gets says why and gives the command that raises the limit.
-- **With limits switched off again** (start the assistant and Keryx Desktop without `KERYX_ASSISTANT_LIMITS=1`) an open card is closed, an errand paused at its limit is active again, and nothing checks its limit. While the background assistant runs, it alone takes the pause back, so restart both. With errands switched off the same happens to open cards and pauses. An answer you gave before the restart still counts; the report of an errand it ended comes once errands are on again.
+- **With limits switched off again** (start the assistant and Keryx Desktop with `KERYX_ASSISTANT_LIMITS=0`) an open card is closed, an errand paused at its limit is active again, and nothing checks its limit. While the background assistant runs, it alone takes the pause back, so restart both. With errands switched off the same happens to open cards and pauses. An answer you gave before the restart still counts; the report of an errand it ended comes once errands are on again.
 - **What asks you.** An agent's `errands limit` and `limits set --per-errand` ask in every permission mode, like the daily limit, and `errands limit` runs only at a terminal. So does a command that starts keryx with errands, limits, the spend ledger or preferences switched off, or with the variable of an assistant switch set to any value (`KERYX_ASSISTANT_ERRANDS=0 keryx …`), or with an emptied environment (`env -i keryx …`). The variable asks whatever command it stands before, since that command may start keryx. Not seen, besides the gaps listed for [preferences](#preferences): a command inside a braced block of an `expect` script (`if 1 {spawn keryx …}`), and an environment changed there as a list (`array set env {…}`).
 
 ## Run it day to day
@@ -516,7 +516,7 @@ Needs the switches of errands and of the [daily limit](#a-daily-limit): `KERYX_A
 | Its log | The background assistant writes `assistant/assistant.log` in the keryx data folder; Desktop keeps the log of the chat it runs itself as `keryx-acp-assistant.log`. Turn timeouts ("was not answered within …"), model errors and denied cards are logged there. |
 | What it decided | `keryx assistant history` (relayed requests, outcome, where answered). |
 | What it ran in the shell | `keryx assistant audit [--since 24h] [--project <folder>] [--from chat\|subagent\|<label>] [--json]`: every `shell_exec` of the chat and of the subagents it spawned (named on the record), newest first, with the mode, how it was let run (by the mode or on a card, and where), and how it ended. Secrets are redacted; only the output's tail is kept. |
-| What it spent | `keryx assistant spend [--since 24h\|--day <date>\|--days <n>] [--by project\|session\|day] [--json]`: the chat and the project sessions it drives, with your own sessions beside them. Calls with no known price are said with their tokens, or as "tokens unknown", never as $0. Not in it: external agents you run in a terminal tab, and calls outside a session's own turns, such as review workers and digests. Off by default: start keryx (and Keryx Desktop) with `KERYX_SPEND_LEDGER=1` to record. |
+| What it spent | `keryx assistant spend [--since 24h\|--day <date>\|--days <n>] [--by project\|session\|day] [--json]`: the chat and the project sessions it drives, with your own sessions beside them. Calls with no known price are said with their tokens, or as "tokens unknown", never as $0. Not in it: external agents you run in a terminal tab, and calls outside a session's own turns, such as review workers and digests. On by default: start keryx (and Keryx Desktop) with `KERYX_SPEND_LEDGER=0` to record nothing. |
 | What it may do | `keryx assistant capabilities [--json]`: each of the chat's tools and operator cards, each keryx command in a project and each kind of project-session request, as `read` (it does it unasked), `change-with-card` (you confirm it on a card) or `never`. With `switches.capabilities` on (off by default) the capability, not the command's text, decides which project-session requests it answers itself: shell commands and edits then go to your card. |
 | Daily digest | At 09:00 local time the background assistant posts one message to its general Telegram topic: what waits on you, what failed, what ran and the spend (the assistant total of `keryx assistant spend`, when spend is recorded). Nothing comes on a day with nothing to report. Change the time with `keryx assistant config set digest.time 08:30`, turn it off with `keryx assistant config set digest.enabled false`; both apply at once. `keryx assistant digest --now` prints it, `--send` posts it now. |
 | What waits now | `keryx assistant pending --session <id>` or the Status panel. |

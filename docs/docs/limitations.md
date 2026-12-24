@@ -204,7 +204,7 @@ injected into the turn. A Telegram or web card for these approvals (the review a
 grants from a remote answer, and approvals for unattended trigger runs are not
 built. (A `keryx shell` session driven from a Telegram topic with `/remote-control`
 has its own Allow/Always/Deny buttons in the topic; that path has been exercised only
-against a fake Bot API, not real Telegram. In that path a topic holds at most 500
+against a fake Bot API. Desktop sessions in a topic were checked on real Telegram on 2026-12-23. In that path a topic holds at most 500
 undelivered lines, and a pure-collision batch after Telegram renumbers its updates,
 one whose ids are all ones already seen, cannot be told from a redelivery and is
 dropped. A turn from the topic runs in `trust` by default, so a person with an

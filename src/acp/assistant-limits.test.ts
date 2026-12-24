@@ -451,7 +451,7 @@ describe("inside a turn", () => {
     expect(turnLimit("checked", deps)?.(false)).toContain("This turn stops here");
     expect(turnLimit(undefined, deps)?.(true)).toContain("This turn stops here");
     expect(turnLimit("allowed", deps)).toBeUndefined();
-    expect(turnLimit(undefined, { ...deps, env: {} })?.(true)).toBeUndefined();
+    expect(turnLimit(undefined, { ...deps, env: { KERYX_ASSISTANT_LIMITS: "0" } })?.(true)).toBeUndefined();
   });
 
   test("a turn about an errand at its limit makes no model call, the allowed one included; the day is named first", () => {

@@ -5,7 +5,7 @@
 // `limits-state.json` beside it holds what the assistant process (`limit-guard.ts`, its only writer) did about the limit
 // today: the warning sent, the card on screen, the one turn allowed, the stop.
 //
-// Off unless `KERYX_ASSISTANT_LIMITS=1`, and with no limit file nothing is checked. What counts is the assistant total of
+// On unless `KERYX_ASSISTANT_LIMITS=0`; with no limit file nothing is checked. What counts is the assistant total of
 // the spend ledger (`spend.ts`): the assistant chat and the project sessions it drives.
 //
 // Spend that is not known never reads as under the limit: a damaged ledger, a ledger that is switched off and a limit file
@@ -14,7 +14,7 @@
 
 import { statSync } from "node:fs";
 import { isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
-import { switchIsOn } from "../lib/switch-value";
+import { switchIsOnByDefault } from "../lib/switch-value";
 import { assistantLimitsPath, assistantLimitsStatePath } from "./paths";
 import { DRIVEN_LIST, dayWindow, readAssistantSpend, unpricedWords } from "./spend";
 import { localDay, SPEND_LEDGER_ENV, spendLedgerOn } from "./spend-ledger";
@@ -27,7 +27,7 @@ const EPSILON = 1e-9;
 type Env = Readonly<Record<string, string | undefined>>;
 
 export function limitsOn(env: Env = process.env): boolean {
-  return switchIsOn(env[LIMITS_ENV]);
+  return switchIsOnByDefault(env[LIMITS_ENV]);
 }
 
 /** `limits.json`, version 1. */

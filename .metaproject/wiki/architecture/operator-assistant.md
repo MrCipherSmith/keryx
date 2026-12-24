@@ -28,7 +28,7 @@ The assistant has two parts under one name. The decider is a background process,
 - Automatic answers (A2) are not enabled: `answer` in the rights file loads and validates but is treated as `suggest-only`. Nothing is answered without an operator button press.
 - Rights file: `rights.json` has mode 0444, is opened read-only by the process, and is written only by `keryx assistant rights set` (`rights-write.ts`), never by an assistant tool. The mode check stops accidents and model-driven writes, not a deliberate `chmod` by the same user.
 - Journal: every answer, press and revocation is appended to the assistant's own `journal/decisions.jsonl` (`journal.ts`). `keryx assistant revoke <id>` revokes.
-- Telegram: its own bot token (`bot-token`), its own `getUpdates` lock (`telegram-lock.ts`) and its own topic named `<host> assistant`, stored in the shared service-topics file. It is never the bot of `keryx serve`; see `architecture/remote-control.md`. Callback data is `ast:<verb>:<requestId>`. A press is handled only when the row is pending and the sender id and chat id pass the single allow check. It honours proxy and extra root certificates (`telegram-proxy.ts`).
+- Telegram: its own bot token (`bot-token`), its own `getUpdates` lock (`telegram-lock.ts`) and its own topic named `<host> assistant`, stored in the assistant's own topic file. It is never the bot of `keryx serve`; see `architecture/remote-control.md`. Callback data is `ast:<verb>:<requestId>`. A press is handled only when the row is pending and the sender id and chat id pass the single allow check. It honours proxy and extra root certificates (`telegram-proxy.ts`).
 
 ### Settings writes
 
@@ -48,7 +48,7 @@ All settings go through CLI verbs (`config set`, `config set-chat-model`, `teleg
 ## Known gaps
 
 - Automatic answers (A2) are not enabled.
-- Verified against a fake Bot API only; no run against real Telegram.
+- Live checks on real Telegram: `docs/requirements/telegram-roles-split/live-verification-2026-12-23.md`. Still to run before the release: `docs/requirements/assistant-v2/before-release.md`.
 - Hub session sync drops the "assistant" source mark on a stored copy of a project session.
 - The model does not see the late-delivery note; only the operator does.
 - Saving the chat model waits on the config lock inside the ACP handler. The wait is bounded.

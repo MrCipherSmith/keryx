@@ -111,8 +111,8 @@ describe("a live run against the fake Bot API", () => {
     const topic = api.topics()[0];
     expect(topic?.name).toBe("live assistant");
     expect(message?.messageThreadId).toBe(topic?.messageThreadId);
-    // A permission offers Allow and Deny only: an own text means nothing to a permission.
-    expect((message?.inlineKeyboard ?? []).flat().map((button) => button.text)).toEqual(["✅ Allow", "❌ Deny"]);
+    // A permission offers its yes, its no and Ask: an own text means nothing to a permission.
+    expect((message?.inlineKeyboard ?? []).flat().map((button) => button.text)).toEqual(["✅ Approve", "❌ Reject", "💬 Ask"]);
     const id = listPending(dir)[0]?.id ?? "";
     expect(id.length).toBeGreaterThan(0);
     expect(claims).toEqual([]);
@@ -126,7 +126,7 @@ describe("a live run against the fake Bot API", () => {
     // The answer returned to the session exactly once, as the operator's.
     expect(claims).toEqual([{ decision: "allow" }]);
     expect(requestStatus(id, dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "allow" }, decidedBy: "operator" } });
-    expect(api.answeredCallbacks.map((entry) => entry.text)).toEqual(["Allowed.", "Already answered."]);
+    expect(api.answeredCallbacks.map((entry) => entry.text)).toEqual(["Approved.", "Already answered."]);
     expect(cardsSent(api)).toHaveLength(1);
     expect(api.message(message?.messageId ?? 0)?.inlineKeyboard).toBeUndefined();
     expect(listDecisions(dir).map((entry) => `${entry.outcome}:${entry.decidedBy}`)).toEqual(["escalated:assistant", "answered:operator"]);
@@ -231,7 +231,7 @@ describe("F-015: the deadline is read live", () => {
     controller.abort();
     await running;
 
-    expect(api.answeredCallbacks[0]?.text).toBe("Allowed.");
+    expect(api.answeredCallbacks[0]?.text).toBe("Approved.");
     expect(requestStatus("long1", dir)).toMatchObject({ ok: true, status: "answered", resolution: { decidedBy: "operator" } });
   });
 

@@ -61,7 +61,7 @@ async function ran(folder: string, trigger: string, over: Record<string, unknown
   expect((await appendTriggerRunRecord(folder, record as unknown as Omit<TriggerRunRecord, "v">)).status).toBe("appended");
 }
 
-const options = (over: Partial<DigestSourceOptions> = {}): DigestSourceOptions => ({ dir, since: SINCE, until: UNTIL, timeZone: "UTC", env: {}, isAlive: () => true, dataDir: path.join(base, "data"), ...over });
+const options = (over: Partial<DigestSourceOptions> = {}): DigestSourceOptions => ({ dir, since: SINCE, until: UNTIL, timeZone: "UTC", env: { KERYX_ASSISTANT_LIMITS: "0", KERYX_SPEND_LEDGER: "0" }, isAlive: () => true, dataDir: path.join(base, "data"), ...over });
 
 describe("scheduled runs", () => {
   test("of every project in the book, and only the window's", async () => {
@@ -444,7 +444,7 @@ describe("spend and secrets", () => {
       expect((await readDigest(options({ env }))).text).not.toContain("daily limit");
       limitOf(dir, 1);
       expect((await readDigest(options({ env }))).text).toMatch(/\nspend: .*\ndaily limit: \$0\.40 of \$1\.00 spent today, plus 1 call unpriced \(10 in, 10 out tokens\), not counted in dollars$/);
-      expect((await readDigest(options({ env: { KERYX_SPEND_LEDGER: "1" } }))).text).not.toContain("daily limit");
+      expect((await readDigest(options({ env: { KERYX_ASSISTANT_LIMITS: "0" } }))).text).not.toContain("daily limit");
     });
 
     test("the spend is said by project, and the errands at their limit under it", async () => {
@@ -464,7 +464,7 @@ describe("spend and secrets", () => {
       expect((await readDigest(options({ env: LIMITS_ON, errands }))).text).toEndWith(
         "\nby project: alpha $1.50 and 1 unpriced call; assistant chat $0.40\nerrand limits: Notes $2.10 of $2.00, at its limit; Fixes $0.50 of $2.00, plus 1 call unpriced; Lost (limit $2.00) spend unknown",
       );
-      expect((await readDigest(options({ env: { KERYX_SPEND_LEDGER: "1" }, errands }))).text).not.toContain("errand limits");
+      expect((await readDigest(options({ env: { KERYX_ASSISTANT_LIMITS: "0" }, errands }))).text).not.toContain("errand limits");
     });
 
     test("the limit's own card is not a request that waits on the owner", async () => {

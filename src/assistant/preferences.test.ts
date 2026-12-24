@@ -303,7 +303,7 @@ describe("tightening a right", () => {
   });
 });
 
-test("the flag is off unless set on", () => {
-  for (const value of [undefined, "", "0", "off", "false"]) expect(preferencesEnabled({ KERYX_ASSISTANT_PREFERENCES: value })).toBe(false);
-  for (const value of ["1", "true", "on"]) expect(preferencesEnabled({ KERYX_ASSISTANT_PREFERENCES: value })).toBe(true);
+test("preferences are on until a value that is not on turns them off", () => {
+  for (const value of ["", "0", "off", "false"]) expect(preferencesEnabled({ KERYX_ASSISTANT_PREFERENCES: value })).toBe(false);
+  for (const value of [undefined, "1", "true", "on"]) expect(preferencesEnabled({ KERYX_ASSISTANT_PREFERENCES: value })).toBe(true);
 });
