@@ -30,3 +30,8 @@ Set a small limit on the provider's side too, so that a failure of this check co
 
 The "still working" card. See
 [the record](../telegram-roles-split/live-verification-2026-12-23.md).
+
+## After the release: an answer in a session's topic
+
+Once the hub runs the released version, answer a Desktop session's request inside its hub topic. In the live check of
+session topics (2026-12-24) the hub was still 0.7.1, which cannot do it.
