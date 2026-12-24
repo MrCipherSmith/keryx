@@ -4,7 +4,7 @@
 
 **Scope**: project skills under `.metaproject/project-skills/`, project rules under `.metaproject/rules/project/`, the Hub document store and its proposals (`src/hub/`), Hub context sync into a checkout, the skill tools of `keryx shell`, `keryx update`, and every path that installs skills for a specific agent.
 
-Facts below were read on `main` at `b449fcb58`.
+Facts below were read on `main` at `b449fcb58` and checked again at `2dae1450e`.
 
 ---
 
