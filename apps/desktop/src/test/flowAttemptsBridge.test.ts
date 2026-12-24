@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { flowTaskAttempts } from "../../dev/flowAttempts";
+
+// Imported by a variable on purpose: a literal path makes `tsc` follow it through src/flow into keryx's sources,
+// which do not pass this package's stricter unused-variable checks.
+const bridgeModule: string = "../../dev/flowAttempts";
+const { flowTaskAttempts } = (await import(bridgeModule)) as {
+  flowTaskAttempts: (schemaVersion: unknown, task: Record<string, unknown>) => number;
+};
 
 type Case = { name: string; schemaVersion: number; task: Record<string, unknown>; attempts: number };
 
