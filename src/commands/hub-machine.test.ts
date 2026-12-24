@@ -14,7 +14,8 @@ async function withoutToolCallMarker(body: () => unknown): Promise<void> {
     try { await body(); }
     finally { if (saved !== undefined) process.env.KERYX_TOOL_CALL = saved; }
 }
-function dir() { const d = mkdtempSync(path.join(tmpdir(), 'machine-cli-')); dirs.push(d); return d; }
+// A short prefix: the owner-control socket lives in here, and a unix socket path is limited to 104 bytes on macOS.
+function dir() { const d = mkdtempSync(path.join(tmpdir(), 'm-')); dirs.push(d); return d; }
 test('pair accepts explicitly named environment code, saves no raw code and does not print secret', async () => {
     const stateDir = dir();
     const logs: string[] = [];

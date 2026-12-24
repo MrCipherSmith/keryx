@@ -1128,7 +1128,8 @@ describe("provenance limits", () => {
 
   test("a tracked diff over the git output cap, a total over the byte budget and an exhausted deadline each leave the treeHash out", async () => {
     await writeFile(path.join(tree, "calc.js"), `${CALC}${"// line\n".repeat(50)}`);
-    const diffOver = await worktreeProvenance(tree, { maxGitOutputBytes: 100 });
+    // Under the 400-byte diff, over git's other answers: one of them is the tree's absolute path, which can pass 100 bytes.
+    const diffOver = await worktreeProvenance(tree, { maxGitOutputBytes: 300 });
     expect(diffOver.head).toBeDefined();
     expect("treeHash" in diffOver).toBe(false);
     await git(tree, "checkout", "--", "calc.js");

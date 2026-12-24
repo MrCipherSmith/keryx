@@ -61,6 +61,11 @@ change behavior, add or update the co-located test in the same module.
 Keep tests deterministic and offline — no network, no model backends in the
 default path — consistent with the core philosophy above.
 
+Each `bun test` run gets its own temp directory (`$TMPDIR/kt-…`), and it is
+removed when the run ends. Build fixtures with `mkdtemp` under `os.tmpdir()`, not
+under a hard-coded `/tmp`. To look at the fixtures of a failed test, set
+`KERYX_TEST_KEEP_TMP=1`: the directory is kept and its path is printed.
+
 Pull request CI runs the root test suite in four offline core partitions and one
 partition for the remaining files. The core selection comes from `test:core` in
 `package.json`. Each job uploads its file list, Bun timings, and test log. The

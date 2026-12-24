@@ -23,7 +23,7 @@
 //
 // Wired through `bunfig.toml` `[test].preload`.
 
-import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -39,6 +39,37 @@ try {
   process.env.TMPDIR = realpathSync(tmpdir());
 } catch {
   // An unresolvable tmpdir keeps whatever the environment gave us.
+}
+
+// Give the whole run ONE temp directory, removed when the run ends.
+//
+// Over a thousand test files build fixtures with `mkdtemp(tmpdir())`, and many never remove them: one developer
+// machine held about 150 000 leftover `keryx-*` entries, all less than a week old. `os.tmpdir()` re-reads the
+// variable, so pointing it at a per-run directory contains every fixture, including those of tests not written yet.
+//
+// `test-preload-hooks.ts` removes the directory in a global `afterAll`; it lives there because this file is also
+// imported outside the test runner. A run that dies first (a kill, `--bail`) is swept by a later one, below.
+//
+// The name is short on purpose: a unix socket path is limited to 104 bytes on macOS, and `$TMPDIR` takes 56.
+// A `bun test` or a script started by a test inherits the directory and does not nest or remove one of its own.
+const RUN_PREFIX = "kt-";
+const OWNER_FILE = ".keryx-test-owner";
+const tempBase = tmpdir();
+const inheritedRun = process.env.KERYX_TEST_TMP_ROOT;
+const insideInheritedRun =
+  inheritedRun !== undefined &&
+  existsSync(inheritedRun) &&
+  (tempBase === inheritedRun || tempBase.startsWith(inheritedRun + path.sep));
+if (!insideInheritedRun) {
+  const runRoot = mkdtempSync(path.join(tempBase, RUN_PREFIX));
+  writeFileSync(path.join(runRoot, OWNER_FILE), String(process.pid));
+  process.env.KERYX_TEST_TMP_ROOT = runRoot;
+  process.env.KERYX_TEST_TMP_OWNER = String(process.pid);
+  process.env.TMPDIR = runRoot;
+  if (process.platform === "win32") {
+    process.env.TEMP = runRoot;
+    process.env.TMP = runRoot;
+  }
 }
 
 const root = mkdtempSync(path.join(tmpdir(), "keryx-test-config-"));
@@ -99,38 +130,40 @@ if (process.env.KERYX_SESSION_SYNC === undefined) {
   process.env.KERYX_SESSION_SYNC = "off";
 }
 
-// Sweep the roots left by earlier runs.
+// Sweep the run directories of earlier runs that never reached their `afterAll`.
 //
-// Without this every `bun test` left a directory behind — 23 had accumulated on
-// the machine a review measured. The obvious fix, an `exit` handler, does not
-// work: `bun test` fires neither `exit` nor `beforeExit`, verified directly
-// before writing this. So the cleanup runs at START and removes roots older
-// than an hour, which is far longer than any suite and therefore cannot touch a
-// concurrent run's directory.
-//
-// What that bounds, stated accurately: accumulation per HOUR, not to a single
-// leftover. A comment here claimed the latter and a review counted 16 live
-// roots to disprove it. Ten runs in ten minutes still leave ten directories
-// until the next run an hour later sweeps them.
+// Only a directory that carries the owner file is ours. It goes when its process is gone AND nothing was added to it
+// for an hour: the age covers a temp directory shared between containers, where another run's process is not visible.
 const STALE_MS = 60 * 60 * 1_000;
-try {
-  const now = Date.now();
-  for (const entry of readdirSync(tmpdir(), { withFileTypes: true })) {
-    if (!entry.isDirectory() || !entry.name.startsWith("keryx-test-config-")) {
-      continue;
-    }
-    const candidate = path.join(tmpdir(), entry.name);
-    if (candidate === root) {
-      continue;
-    }
-    try {
-      if (now - statSync(candidate).mtimeMs > STALE_MS) {
-        rmSync(candidate, { recursive: true, force: true });
-      }
-    } catch {
-      // Someone else's, already gone, or not ours to remove.
-    }
+
+function processIsGone(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    // EPERM means the process exists and belongs to someone else.
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
   }
-} catch {
-  // An unreadable tmpdir is not worth failing a test run over.
+}
+
+if (!insideInheritedRun) {
+  try {
+    const now = Date.now();
+    for (const entry of readdirSync(tempBase, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith(RUN_PREFIX)) {
+        continue;
+      }
+      const candidate = path.join(tempBase, entry.name);
+      try {
+        const owner = Number.parseInt(readFileSync(path.join(candidate, OWNER_FILE), "utf8"), 10);
+        if (owner > 0 && processIsGone(owner) && now - statSync(candidate).mtimeMs > STALE_MS) {
+          rmSync(candidate, { recursive: true, force: true });
+        }
+      } catch {
+        // Not a run directory, already gone, or not ours to remove.
+      }
+    }
+  } catch {
+    // An unreadable tmpdir is not worth failing a test run over.
+  }
 }
