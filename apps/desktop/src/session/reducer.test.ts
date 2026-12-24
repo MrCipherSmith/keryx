@@ -669,6 +669,14 @@ describe("Team Hub share", () => {
     expect(run(finished, { t: "updates", updates: [routed("s1", chunk("late", "user_message_chunk"))] })).toBe(finished);
   });
 
+  test("a line typed elsewhere in the hosted chat starts a message of its own, so the reply does not run on from the last one", () => {
+    const line = (text: string) => u({ sessionUpdate: "user_message_chunk", messageId: text, content: { type: "text", text }, _meta: { keryx: { typedElsewhere: true } } });
+    const shown = run(twoHeld, { t: "updates", updates: [
+      routed("s1", line("first")), routed("s1", chunk("One.")), routed("s1", line("second")), routed("s1", chunk("Two.")),
+    ] });
+    expect(shown.convs.s1?.items.map((i) => [i.kind, "text" in i ? i.text : ""])).toEqual([["user", "first"], ["agent", "One."], ["user", "second"], ["agent", "Two."]]);
+  });
+
   test("a finished with no started leaves the session idle, and a later turn still runs", () => {
     const orphan = run(twoHeld, { t: "updates", updates: [routed("s1", hubTurn("finished", "t1"))] });
     expect(orphan).toBe(twoHeld);

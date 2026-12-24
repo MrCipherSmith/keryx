@@ -531,6 +531,12 @@ function isTerminalContinuation(meta: unknown): boolean {
   return isRecord(keryx) && keryx["terminalContinuation"] === true;
 }
 
+/** `_meta.keryx.typedElsewhere`: the assistant service's line that began a turn this window did not send. */
+function isTypedElsewhere(meta: unknown): boolean {
+  const keryx = isRecord(meta) ? meta["keryx"] : undefined;
+  return isRecord(keryx) && keryx["typedElsewhere"] === true;
+}
+
 function replayDelegateNote(d: ConvState, n: { runId: string; agentId: string; turn: number; text: string }, startedAt?: number): boolean {
   d.items.push({ kind: "delegate", id: d.nextId, runId: n.runId, agentId: n.agentId, turn: n.turn, text: n.text });
   d.nextId += 1;
@@ -646,8 +652,9 @@ function applyUpdate(d: ConvState, u: SessionUpdate, at: number): boolean {
       return true;
     }
     case "user_message_chunk": {
-      if (!d.replaying && !d.remoteTurn) return false; // Desktop user text is added locally on send
       const c = u as ChunkUpdate;
+      // Desktop user text is added locally on send.
+      if (!d.replaying && !d.remoteTurn && !(d.held && isTypedElsewhere(c._meta))) return false;
       const note = delegateNoteOf((u as { _meta?: unknown })._meta);
       const terminal = terminalNoteOf(c._meta);
       const parentTurn = (c._meta as { keryx?: { parentTurn?: number } } | undefined)?.keryx?.parentTurn;
