@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { importedBody } from "./import-skills";
+import { PROJECT_RULES_DIR } from "./project-rules";
 import {
   hashOriginContent,
   installedHashOf,
@@ -147,24 +148,47 @@ function isOverlayRecord(value: unknown): value is OverlayRecord {
     Array.isArray(value.packages) &&
     value.packages.every(isPackageRecord) &&
     Array.isArray(value.rules) &&
-    value.rules.every((rule) => isObject(rule) && isContainedPath(rule.path) && isHash(rule.hash))
+    // An update deletes by these paths: one outside the project's own rules makes the record invalid.
+    value.rules.every(
+      (rule) => isObject(rule) && isContainedPath(rule.path) && rule.path.startsWith(`${PROJECT_RULES_DIR}/`) && isHash(rule.hash),
+    )
   );
 }
 
+/** The record file is there and is not an overlay record. */
+export class OverlayRecordError extends Error {
+  override readonly name = "OverlayRecordError";
+}
+
 /**
- * The record of the installed overlay. Nothing when there is none, and nothing
- * when the file is not one: the record is committed and hand-editable, and its
- * paths are read from and written to.
+ * The record of the installed overlay, or nothing when no overlay is installed.
+ * A file that is there and is not a record throws: a caller that writes or
+ * deletes must not read it as "no overlay".
  */
-export async function readOverlayRecord(projectRoot: string): Promise<OverlayRecord | undefined> {
+export async function loadOverlayRecord(projectRoot: string): Promise<OverlayRecord | undefined> {
   const text = await readIfPresent(path.join(projectRoot, OVERLAY_RECORD_PATH));
   if (text === undefined) return undefined;
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch {
-    // Malformed reads as no record, by contract.
-    return undefined;
+  } catch (error) {
+    throw new OverlayRecordError(`${OVERLAY_RECORD_PATH} is not JSON; fix or delete it`, { cause: error });
   }
-  return isOverlayRecord(parsed) ? parsed : undefined;
+  if (!isOverlayRecord(parsed)) {
+    throw new OverlayRecordError(`${OVERLAY_RECORD_PATH} is not an overlay record; fix or delete it`);
+  }
+  return parsed;
+}
+
+/**
+ * {@link loadOverlayRecord} for a caller that only reads and reports: a file
+ * that is not a record reads as none.
+ */
+export async function readOverlayRecord(projectRoot: string): Promise<OverlayRecord | undefined> {
+  try {
+    return await loadOverlayRecord(projectRoot);
+  } catch (error) {
+    if (error instanceof OverlayRecordError) return undefined;
+    throw error;
+  }
 }

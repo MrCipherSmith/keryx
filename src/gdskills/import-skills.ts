@@ -17,6 +17,7 @@ import {
   resolveRuleReference,
   ruleReferences,
 } from "./rule-references";
+import { loadOverlayRecord } from "./copy-state";
 import { frontmatterList, frontmatterScalar, metadataList, parseSkillFrontmatter } from "./skill-frontmatter";
 import {
   assertProjectWritesContained,
@@ -417,9 +418,12 @@ export async function updateProjectSkills(options: UpdateProjectSkillsOptions): 
 
   // Every origin is read first, then every destination is checked, then the
   // first file is written — as in the import.
+  const overlay = await loadOverlayRecord(options.projectRoot);
   const plans: UpdatePlan[] = [];
   for (const entry of selected) {
-    plans.push(await planUpdate(options, entry));
+    // An overlay package is one unit with its other files and its record, whatever its origin.
+    const listed = overlay?.packages.some((item) => item.module === entry.module && item.name === entry.name) === true;
+    plans.push(listed ? overlayOwnedRow(entry) : await planUpdate(options, entry));
   }
   // The templates beside each origin are read with it. An update takes the
   // source's version of every one, as it does of SKILL.md.
@@ -690,7 +694,7 @@ type ImportSource = {
 const DEPRECATED_REASON = "deprecated";
 
 /** `deprecated: true` in the frontmatter, top-level or under `metadata:`. */
-function isDeprecated(content: string): boolean {
+export function isDeprecated(content: string): boolean {
   const value = frontmatterScalar(content, "deprecated", "top") ?? frontmatterScalar(content, "deprecated", "metadata");
   return value !== undefined && /^true$/i.test(value);
 }
@@ -1292,7 +1296,7 @@ function gateNotes(gate: WriteGate, dryRun: boolean): string[] {
  * Only the header's values can differ from the written file, and they are the
  * package's own name, module, origin and hash.
  */
-function plannedSkillText(
+export function plannedSkillText(
   content: string,
   header: { name: string; module: string; origin: string },
 ): string {
@@ -1455,6 +1459,20 @@ function mergeNotes(
 }
 
 type RegistryEntry = { module: string; name: string; path: string };
+
+/** The row for a package `keryx skills overlay` installed, which this command does not rewrite. */
+function overlayOwnedRow(entry: RegistryEntry): { row: ImportedProjectSkill } {
+  return {
+    row: {
+      name: entry.name,
+      module: entry.module,
+      status: "skipped",
+      path: entry.path,
+      origin: "",
+      reason: "installed from the overlay; run `keryx skills overlay update`",
+    },
+  };
+}
 
 /** What an update does with one registry entry: a final row, or new content to write over it. */
 type UpdatePlan =
@@ -1624,7 +1642,7 @@ function dropOriginLines(text: string): string {
 }
 
 /** The task types a skill declares (`metadata.task_types` or `taskTypes`, or the same at the top level). */
-function taskTypesOption(content: string): { taskTypes?: string[] } {
+export function taskTypesOption(content: string): { taskTypes?: string[] } {
   for (const read of [
     () => metadataList(content, "task_types"),
     () => metadataList(content, "taskTypes"),
@@ -1637,7 +1655,7 @@ function taskTypesOption(content: string): { taskTypes?: string[] } {
   return {};
 }
 
-function versionOption(content: string): { version?: string } {
+export function versionOption(content: string): { version?: string } {
   const version = parseSkillFrontmatter(content).metadataVersion;
   return version ? { version } : {};
 }
@@ -1958,7 +1976,7 @@ async function listTemplateFiles(sourcePath: string): Promise<string[]> {
 type TemplateOptions = { projectRoot: string; dryRun?: boolean; allowFlagged?: boolean };
 
 /** The first existing parent of `target` (project-relative, posix) that resolves to something other than a directory; a link that leaves the project or dangles is the containment check's business. */
-async function fileInTheWay(projectRoot: string, target: string): Promise<string | undefined> {
+export async function fileInTheWay(projectRoot: string, target: string): Promise<string | undefined> {
   let current = projectRoot;
   let relative = "";
   for (const part of target.split("/").slice(0, -1)) {
@@ -2139,7 +2157,7 @@ function inferNameFromUrl(url: string): string {
   return parts[parts.length - 1] ?? "imported-skill";
 }
 
-function inferModule(name: string, content: string): string {
+export function inferModule(name: string, content: string): string {
   const category = frontmatterCategory(content);
   if (category) return category;
   if (name.startsWith("review-") || name.startsWith("code-")) return PROJECT_REVIEWER_MODULE;

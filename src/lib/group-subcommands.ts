@@ -331,6 +331,7 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
       "generate",
       "import",
       "update",
+      "overlay",
       "remove",
       "verify",
       "learn",

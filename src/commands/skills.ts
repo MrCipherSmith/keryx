@@ -75,6 +75,9 @@ import { printReferencesHelp, referencesCommand } from "./skills-references";
 import { printTierModelHelp, skillsTierModelCommand } from "./skills-tier-model";
 import { runSkillsRemoveRuleCommand } from "../gdskills/remove-rules";
 import { runSkillsUpdateRulesCommand } from "../gdskills/update-rules";
+import { OverlayError, syncOverlay } from "../gdskills/overlay";
+import { redactCredentials } from "../gdskills/overlay-error";
+import { printSkillsOverlayHelp, renderOverlayResult } from "../gdskills/overlay-report";
 import { printSkillsRemoveHelp, runSkillsRemoveCommand } from "../gdskills/remove-skill";
 import { verifyProjectSkill } from "../gdskills/verify";
 import {
@@ -211,6 +214,11 @@ export async function skillsCommand(args: string[]): Promise<void> {
     return;
   }
 
+  if (command === "overlay") {
+    await overlayCommand(args.slice(1));
+    return;
+  }
+
   if (command === "update") {
     try {
       if (args.includes("--rules")) await runSkillsUpdateRulesCommand(args);
@@ -270,6 +278,53 @@ export async function skillsCommand(args: string[]): Promise<void> {
   console.error(`Unknown skills command: ${command}`);
   printSkillsHelp();
   process.exitCode = 1;
+}
+
+const OVERLAY_VALUE_FLAGS = ["--from", "--ref", "--path"];
+const OVERLAY_FLAGS = [...OVERLAY_VALUE_FLAGS, "--dry-run", "--force", "--allow-flagged", "--json"];
+
+/** `args` after `skills overlay`. Exit 1: refused; 2: keryx could not tell. */
+async function overlayCommand(args: string[]): Promise<void> {
+  const [action, ...rest] = args;
+  if (action === undefined || args.includes("--help") || args.includes("-h")) {
+    printSkillsOverlayHelp();
+    return;
+  }
+  const json = args.includes("--json");
+  try {
+    if (action !== "install" && action !== "update") {
+      throw new OverlayError("keryx skills overlay takes install or update.");
+    }
+    rejectUnknownFlags(rest, OVERLAY_FLAGS, `skills overlay ${action}`, { valueFlags: OVERLAY_VALUE_FLAGS });
+    refusePositionals(rest);
+    const valueless = OVERLAY_VALUE_FLAGS.map((name) => valuelessFlagError(rest, name)).find(Boolean);
+    if (valueless !== undefined) throw new OverlayError(valueless);
+    const result = await syncOverlay({
+      projectRoot: process.cwd(),
+      command: action,
+      from: optionValue(rest, "--from"),
+      ref: optionValue(rest, "--ref"),
+      path: optionValue(rest, "--path"),
+      dryRun: rest.includes("--dry-run"),
+      force: rest.includes("--force"),
+      allowFlagged: rest.includes("--allow-flagged"),
+    });
+    console.log(json ? JSON.stringify(result, null, 2) : renderOverlayResult(result));
+    if (result.outcome === "refused" && !result.dryRun) process.exitCode = 1;
+  } catch (error) {
+    const message = redactCredentials(error instanceof Error ? error.message : String(error));
+    if (json) console.log(JSON.stringify({ schemaVersion: 1, outcome: "error", error: message }, null, 2));
+    else console.error(message);
+    // An unknown flag is a plain Error: a refusal, like the CLI's other usage errors.
+    const usage = error instanceof Error && error.message.startsWith("Unknown option");
+    process.exitCode = error instanceof OverlayError ? error.exitCode : usage ? 1 : 2;
+  }
+}
+
+/** A word that is no flag's value is refused without being quoted: it may be a URL with a credential. */
+function refusePositionals(args: readonly string[]): void {
+  const stray = args.some((arg, index) => !arg.startsWith("--") && !OVERLAY_VALUE_FLAGS.includes(args[index - 1] ?? ""));
+  if (stray) throw new OverlayError("keryx skills overlay takes no positional argument; name the source with --from.");
 }
 
 const LEGACY_INSTALL_PROFILES = new Set(["minimal", "recommended", "full", "custom"]);
@@ -1938,6 +1993,7 @@ const SKILLS_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
   ["generate", () => printCreateHelp("generate")],
   ["import", printSkillsImportHelp],
   ["update", printSkillsUpdateHelp],
+  ["overlay", printSkillsOverlayHelp],
   ["remove", printSkillsRemoveHelp],
   ["verify", printVerifyHelp],
   ["learn", printLearnHelp],
@@ -1980,6 +2036,10 @@ Usage:
   keryx skills import --from <dir|SKILL.md|https-url> [--module <module>] [--name <name>]
       [--only <glob>]... [--dry-run] [--force] [--json]
   keryx skills update [<module>/<name>|--all] [--from <origin>] [--dry-run] [--json]
+  keryx skills overlay install --from <dir|git-url> [--ref <ref>] [--path <dir>] [--dry-run] [--force]
+      [--allow-flagged] [--json]
+  keryx skills overlay update [--from <dir|git-url>] [--ref <ref>] [--path <dir>] [--dry-run] [--force]
+      [--allow-flagged] [--json]
   keryx skills remove <module>/<name> [--dry-run] [--json]
   keryx skills verify <skill-or-target>
   keryx skills verify --all
@@ -2032,6 +2092,7 @@ Commands:
   generate  Alias for create
   import    Copy a SKILL.md or overlay tree into project-skills
   update    Re-read a project-skill Origin and overwrite SKILL.md
+  overlay   Install or update a team's whole set of project skills and rules, keeping local edits
   remove    Remove a project skill: package directory, registry entry, catalog row and
             verification report. Bundled skills are refused (see uninstall).
   verify   Verify a project skill, or --bundled for the shipped skill tree

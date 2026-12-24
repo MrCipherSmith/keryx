@@ -879,6 +879,28 @@ keryx skills verify ${moduleName}/${skillName}
 `;
 }
 
+/** Add or replace one skill in the registry and the catalog, for a writer that wrote the package itself. */
+export async function registerProjectSkill(projectRoot: string, entry: ProjectSkillRegistryEntry): Promise<void> {
+  await withFileLock(path.join(projectRoot, PROJECT_SKILLS_LOCK_PATH), async () => {
+    await updateManifest(projectRoot, entry);
+    await updateSkillsCatalog(projectRoot);
+  });
+}
+
+/** Drop one skill from the registry and the catalog. The package's files are the caller's. */
+export async function unregisterProjectSkill(projectRoot: string, packagePath: string): Promise<void> {
+  await withFileLock(path.join(projectRoot, PROJECT_SKILLS_LOCK_PATH), async () => {
+    const manifest = await readJsonFileOr<MetaprojectManifest>(path.join(projectRoot, PROJECT_SKILLS_MANIFEST_PATH), {});
+    const gdskills = manifest.modules?.gdskills;
+    const registry = gdskills?.projectSkillRegistry;
+    if (gdskills === undefined || registry === undefined) return;
+    gdskills.projectSkillRegistry = registry.filter((entry) => entry.path !== packagePath);
+    if (gdskills.projectSkillRegistry.length === registry.length) return;
+    await writeContained(projectRoot, PROJECT_SKILLS_MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+    await updateSkillsCatalog(projectRoot);
+  });
+}
+
 async function updateManifest(
   projectRoot: string,
   entry: ProjectSkillRegistryEntry,

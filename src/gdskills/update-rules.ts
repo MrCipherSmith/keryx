@@ -2,6 +2,7 @@ import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeContained } from "../lib/contained-write";
 import { pathExists } from "../lib/fs";
+import { loadOverlayRecord } from "./copy-state";
 import { gateRowParts, gateText, portableOriginRef, type ImportSecurity } from "./import-skills";
 import { projectRuleEntry } from "./import-rules";
 import { readProjectRuleRegistry, sha256Hex, updateProjectRuleRegistry, type ProjectRuleMode, type ProjectRuleRegistryEntry } from "./project-rules";
@@ -61,11 +62,17 @@ export async function updateProjectRules(options: UpdateProjectRulesOptions): Pr
     PROJECT_SKILLS_MANIFEST_PATH,
   ]);
 
+  const overlay = await loadOverlayRecord(options.projectRoot);
+  const overlayRules = new Set(overlay?.rules.map((rule) => rule.path) ?? []);
   const dryRun = options.dryRun === true;
   const rows: UpdatedProjectRule[] = [];
   const upsert: ProjectRuleRegistryEntry[] = [];
   for (const entry of selected) {
     const base = { ref: entry.ref, mode: entry.mode, path: entry.path, origin: entry.origin, oldSha256: entry.sha256 };
+    if (overlayRules.has(entry.path)) {
+      rows.push({ ...base, status: "skipped", reason: "installed from the overlay; run `keryx skills overlay update`" });
+      continue;
+    }
     const originPath = resolveOriginPath(entry.origin, options.projectRoot);
     const originInfo = await lstat(originPath).catch(() => undefined);
     if (originInfo === undefined || !originInfo.isFile()) {
