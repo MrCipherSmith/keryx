@@ -41,21 +41,27 @@ Usage:
 Source layouts, the first that holds anything:
   project-skills/<module>/<name>/ and rules/project/, at the root or under
   .metaproject/; or skills/<name>/ with rules/ beside it, the module taken from
-  the SKILL.md category as \`keryx skills import\` takes it.
+  the SKILL.md category as \`keryx skills import\` takes it (without one, a
+  review-* or code-* name is module review; any other stops the whole run).
+Every file of a package is copied; of rules/, only *.md and *.mdc. A symlink or
+a non-UTF-8 file is listed as not read. A package marked deprecated is skipped,
+and counts as dropped if the overlay installed it before.
 
 --from:
   a directory, or an https, ssh or file:// repository URL. A repository is
   fetched into a temporary clone with hooks off and removed afterwards; git's
   own credentials are used. A URL that carries a credential is refused.
 --ref:
-  branch, tag or full commit of a repository (default: its head).
+  branch, tag or full commit of a repository (default: its head). Refused for a
+  directory; to read a local repository at a ref, use file://<absolute path>.
 --path:
-  a directory inside the source that holds the overlay.
+  a directory inside the source (folder or repository) that holds the overlay.
 
 The installed source, commit and file hashes are recorded in
 .metaproject/project-skills/overlay.json; commit it with the packages. One
 overlay per project: \`update --from\` moves to another source. \`update\` without
-options reads the recorded source, ref and path.
+options reads the recorded source, ref and path. \`install\` from the recorded
+source does what \`update\` does, removals included.
 
 Each package (all its files) and each rule:
   not in the project              installed
@@ -66,6 +72,10 @@ Each package (all its files) and each rule:
   there, but not from the overlay adopted when identical, else kept: \`local\`
 --force replaces \`modified\` and \`local\` ones; it never removes an \`orphaned\` one.
 Only recorded files that are unchanged are ever deleted.
+One edited file keeps its whole package as it is. The header of SKILL.md,
+verification.md and files you added do not count as edits. Deleting a whole
+package or rule, \`keryx skills remove\` included, gets it installed again by the
+next update while the source still has it.
 
 Every file goes through the security gate of \`keryx skills import\`. A finding
 that refuses one file withholds its whole package; the others are installed and
@@ -73,8 +83,12 @@ the command exits 1 (--allow-flagged overrides a prompt-injection refusal after
 you read the file). A package named like a bundled skill is always refused. A
 destination that leaves the project through a symlink refuses the whole run.
 
-Exit codes: 0 done (kept local edits included), 1 something was refused,
-2 keryx could not tell (unreadable record or source); nothing was written then.
---dry-run writes nothing and exits 0.
+Exit codes:
+  0  done, kept local edits included
+  1  something was refused, or the command was used wrongly
+  2  keryx could not tell: no .metaproject/, unreadable record, unreadable,
+     unreachable or empty source. A failed write also exits 2; run it again.
+--dry-run writes nothing. Its report exits 0 even with \`would-refuse\` rows; a
+run that cannot produce a report exits 1 or 2 as above.
 `);
 }

@@ -6238,6 +6238,9 @@ ${COMMENTS_USAGE}
                         same count when the flow has lanes; an unknown task id is refused.
   keryx review stack [--json]
   keryx review reviewers [--json]
+                        For a project reviewer, drift is about its source and copy
+                        about the installed file: local (no recorded origin),
+                        unmodified or modified. accepted is always null.
   keryx review import --from <package-dir|tree> [--only <glob>]... [--dry-run] [--force] [--json]
   keryx review status <review-id-or-path>
   keryx review report-parity <review-id-or-path>

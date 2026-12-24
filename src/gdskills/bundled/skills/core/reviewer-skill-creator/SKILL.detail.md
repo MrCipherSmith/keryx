@@ -10,6 +10,7 @@ section "Bulk import of overlay reviewers". Nothing here overrides SKILL.md.
   - 2. Dry-run first
   - 3. The real run, and what it writes
   - 4. Reading `keryx review reviewers`
+- A whole overlay at once
 - What is not a reviewer
 - Undo
 - Refresh when the origin moves
@@ -246,12 +247,14 @@ Per imported package, four things now exist:
   Module: review
   Origin: vendor/acme-overlay/skills/review-acme-api/SKILL.md
   Origin Hash: sha256:d6cfb23a47093ac46c5b1788bd1325cbba0c08b76e749c40f371f474589eef2f
+  Installed Hash: sha256:<hash of the installed text, header left out>
   Imported At: 2026-09-30T15:49:48.204Z
   Status: active
   Last Verified: never
   ```
 
-  `Origin`, `Origin Hash` and `Imported At` are what drift is computed from.
+  `Origin`, `Origin Hash` and `Imported At` are what drift is computed from,
+  and `Installed Hash` is what tells an edited copy from the installed one.
   `Origin` is recorded project-relative when the source is inside the project,
   as `~/…` when it is under the home directory, and absolute only otherwise — an
   absolute origin is true on one machine and reads as drift `missing` on every
@@ -429,18 +432,22 @@ $ keryx review reviewers
 ## project-local
 
 - review-acme-api (vendor/acme-overlay/skills/review-acme-api/SKILL.md — clean)
+  - copy: unmodified, accepted: null
   - paths: src/api/**, src/server/routes.ts [description]
   - flags: --acme, --acme-api, --api
   - family flags: --acme, --api — shared with another project reviewer: selects it, stays path-gated
 - review-acme-naming (vendor/acme-overlay/skills/review-acme-naming/SKILL.md — clean)
+  - copy: unmodified, accepted: null
   - paths: none — dispatched on every round [none]
   - flags: --acme-naming
 - review-acme-styling (vendor/acme-overlay/skills/review-acme-styling/SKILL.md — clean)
+  - copy: unmodified, accepted: null
   - paths: src/**/*.css, src/theme/** [metadata]
   - flags: --acme, --acme-styling
   - family flags: --acme — shared with another project reviewer: selects it, stays path-gated
   - warning: metadata.flags: "--acme_css" dropped — a flag is `--` and a name of lower-case letters, digits and dashes that starts with a letter
 - review-house-api (house/review-house-api/SKILL.md — clean)
+  - copy: unmodified, accepted: null
   - paths: src/api/** [description]
   - flags: --api
   - family flags: --api — shared with another project reviewer: selects it, stays path-gated
@@ -567,9 +574,23 @@ How each field of a `project` entry in `--json` is derived:
   `Origin` names against `Origin Hash`. It is the word after the dash on the
   reviewer's row. `none` means no origin was recorded — a reviewer made with
   `keryx skills create` and no `--origin` — and its row reads
-  `- <name> (no recorded origin)`, with no dash. A remote (`https://`) origin
-  always lists as `clean`: listing opens no connection, and `keryx skills
-  update` is what re-reads it.
+  `- <name> (no recorded origin)`, with no dash. A remote (`https://` or
+  `git+…`) origin always lists as `clean`: listing opens no connection, and an
+  update is what re-reads it.
+- **`copyState`** — whether the installed copy is still what was installed, on
+  the `copy:` row: `local` (no recorded origin), `unmodified` or `modified`.
+  It is judged by `Installed Hash`; a package installed by `keryx skills overlay`
+  is judged by the overlay record, all its recorded files included. Files you
+  added do not count.
+- **`accepted`** — always `null`: keryx does not track acceptance of a copy.
+
+## A whole overlay at once
+
+`keryx skills overlay install --from <dir|git-url>` installs every package and
+rule of a team's overlay, not only reviewers, and records them in
+`.metaproject/project-skills/overlay.json`. Take them forward with
+`keryx skills overlay update`, which keeps what you edited; `keryx skills update`
+skips them.
 
 ## What is not a reviewer
 

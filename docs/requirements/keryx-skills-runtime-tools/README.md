@@ -70,7 +70,8 @@ not as scope for this package.
   widening `MetaprojectOperation["module"]` to include `"gdskills"`.
 - A `MetaprojectPort` extension (`skillsCatalog`, `loadSkill`) and a reference
   adapter reading the consuming project's installed
-  `.metaproject/skills/catalog.md` + `skills/gdskills/**/SKILL.md` (not
+  `.metaproject/skills/catalog.md` + `skills/gdskills/**/SKILL.md` and the
+  project's own `project-skills/**/SKILL.md` (not
   keryx's own `src/gdskills/bundled/skills/`, which is the install-time
   source, not the runtime artifact).
 - An install-time step (`keryx init`/`keryx update`) that materializes every

@@ -2406,6 +2406,8 @@ export function printSkillsUpdateHelp(): void {
 Re-read a project-skill's Origin and overwrite SKILL.md when the source moved on.
 The templates/ directory beside a local Origin is re-read with it, and each
 file in it replaces the project's copy.
+Skills and rules installed by \`keryx skills overlay\` are skipped here; use
+\`keryx skills overlay update\`.
 
 Usage:
   keryx skills update <module>/<name> [--from <new-origin>] [--dry-run] [--allow-flagged] [--json]
