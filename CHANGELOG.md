@@ -27,7 +27,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 - A password or key on the line under its label could reach Telegram in a request card or a session topic. Such a request now stays where the session runs, and nothing shown masked can be allowed from Telegram.
 - Short passwords and keys (from six characters) after a label such as `password:`, `API key:` or `пароль:` are masked in texts sent to Telegram.
-- Passwords and keys written as `DB_PASS=...`, `DB_PASSWORD_PROD=...`, `--db-password ...`, SQL `PASSWORD '...'`, a `name:`/`value:` pair, a YAML block or `Пароль администратора: ...` are masked, also when the value is made of digits alone.
+- Passwords and keys written as `DB_PASS=...`, `DB_PASSWORD_PROD=...`, `--db-password ...`, SQL `PASSWORD '...'`, a `name:`/`value:` pair, a YAML block or `Пароль администратора: ...` are masked. So are names written as one word (`dbpass=`, `ADMINPASS=`), and values in `gh secret set --body ...` or piped into `gh secret set` and `docker login --password-stdin`.
 - A merge diff, a command with `127.0.0.1` and `PASSWORD="$(pass show db)"` no longer keep a request away from Telegram.
 - Passwords in `curl -su name:password`, in quotes with spaces, in `-dpassword=...`, in `7z -p...` and after a `\` line break are masked.
 - Ordinary patches no longer fail to reach Telegram because a git hash or a number in code looked like a phone number.
@@ -39,7 +39,7 @@ All notable changes to `keryx` are documented here. The format follows
 - At a spend limit, Telegram gets one clear line about a finished session's reply instead of "This turn stops here".
 - When Telegram refuses an approval or question card in a session topic, the topic says that it waits in Keryx Desktop.
 - A failed edit that closes an approval card in Telegram is tried again, and "Approval granted." is posted only once.
-- On Bun 1.3.14, a `keryx serve` started after a killed one takes over its `owner-control.sock` again, so `keryx hub machine recover` reaches it. A living serve is not displaced, also when it is too busy to answer.
+- On Bun 1.3.14, a `keryx serve` started after a killed one takes over its `owner-control.sock` again, so `keryx hub machine recover` reaches it. A living serve is not displaced, also when it is too busy to answer, and of several started at once exactly one takes over.
 - `keryx assistant config set switches.…` no longer says the change applies at once: it names the restart.
 - The spend line says unpriced calls are part of the count: "9 calls, 5 of them unpriced".
 - The Done card writes file names as they are, in the title and the text, without making them links.
