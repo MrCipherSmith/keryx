@@ -25,9 +25,6 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx review plan`, `slice`, `consolidate` and `next` quote paths in the commands they suggest. Under a directory whose name holds an emoji variation selector or a joiner these commands, `verify-run`, `estimate --confirm`, `blast-radius`, `release`, `keryx learn graduate apply` and `keryx skills scout --record` print a path relative to the directory they run in, so that it works when copied; elsewhere it is absolute as before (`next` prints it relative). `--json` always carries absolute paths.
 - `keryx review publish` says when the body it shows has escapes that the posted review does not have, and shows a CRLF line end as a line end.
 - `keryx skills route` names a skill in its `Next:` command, and in `next` of `--json`, only when the name is plain (letters, digits, `.`, `-`, `_`, `/`); otherwise it prints `<module>/<name>`.
-
-### Fixed
-
 - **Telegram.** When the connection to Telegram goes silent without an error, Keryx notices sooner. A message to the assistant or to a session is then about 16 seconds late at most instead of about 40, and reactions, edits and pins are given up after 10 seconds instead of 30.
 
 ## [1.0.1] - 2026-12-25
