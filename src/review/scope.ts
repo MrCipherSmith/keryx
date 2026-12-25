@@ -69,9 +69,13 @@
  *   multi-line string is still dropped.
  * - **Semantic indentation.** For whitespace-sensitive file types only trailing
  *   whitespace is normalised, so a re-indent of a Python block is a real change.
- * - **Move detection, rename-only diffs, mode changes, and submodule bumps.**
- *   They arrive as ordinary hunks or as no hunks; nothing special is claimed.
+ * - **Moves with an edit, and submodule bumps.** They arrive as ordinary hunks;
+ *   nothing special is claimed. A file git itself reports as moved, re-moded or
+ *   empty with no changed line is named as a `no-content-change` drop.
  */
+
+import { diffGitPath, diffHeaderPath, unquoteGitPath } from "../lib/git-path";
+import { HunkBodyTracker } from "../lib/hunk-body";
 
 /** Why the pre-filter removed something. One reason per drop, always recorded. */
 export const SCOPE_DROP_REASONS = [
@@ -83,6 +87,7 @@ export const SCOPE_DROP_REASONS = [
   "binary",
   "whitespace-only",
   "comment-only",
+  "no-content-change",
 ] as const;
 export type ScopeDropReason = (typeof SCOPE_DROP_REASONS)[number];
 
@@ -158,12 +163,12 @@ export type ScopedRegion = {
  * What each stage removed, in the form AC11 asks a review record to carry.
  *
  * `filesDropped` is `filesSeen - filesRetained` by construction, and it includes
- * three cases: a path-level rule matched (one `drops` row), the file was binary
+ * four cases: a path-level rule matched (one `drops` row), the file was binary
  * (one `drops` row), and every change block in the file was dropped
  * individually (one `drops` row per block, none for the file — counting the file
- * again would make the arithmetic double-count). A file whose diff carried no
- * hunks at all — a mode change, a pure rename — is in `filesDropped` with no
- * row, because it contained no changed line to hide.
+ * again would make the arithmetic double-count), or git's own headers say its
+ * content did not change — a mode change, a pure rename, an empty file (one
+ * `drops` row, so a pull request that lists the file can be accounted for).
  */
 export type ReviewScopeCounts = {
   filesSeen: number;
@@ -447,17 +452,48 @@ type ParsedLine = {
 
 type ParsedHunk = { header: string; lines: ParsedLine[] };
 
-type ParsedFile = { path: string; binary: boolean; hunks: ParsedHunk[]; blobs?: readonly [string, string]; regularChange?: "new" | "deleted" };
+type ParsedFile = {
+  path: string;
+  binary: boolean;
+  hunks: ParsedHunk[];
+  blobs?: readonly [string, string];
+  regularChange?: "new" | "deleted";
+  /** What the extended headers say: a rename or copy and whether it is exact, a mode change, an `index` line, an empty file. */
+  move?: { from: string; exact: boolean };
+  mode?: { from: string; to: string };
+  indexed?: boolean;
+  empty?: boolean;
+};
+
+/** Git's blob of an empty file (sha1, sha256): a file added or deleted with it has no line to read. */
+const EMPTY_BLOB = /^(?:e69de29|473a0f4)/;
 
 const HUNK_HEADER = /^@@+ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-function stripDiffPathPrefix(raw: string): string {
-  const withoutTimestamp = raw.split("\t")[0] ?? raw;
-  const trimmed = withoutTimestamp.trim();
-  if (trimmed === "/dev/null") {
-    return trimmed;
-  }
-  return /^[ab]\//.test(trimmed) ? trimmed.slice(2) : trimmed;
+/**
+ * Why a file entry holds nothing to read: git's own headers say its content did not change (a rename or copy at 100%, a
+ * mode alone) or that it is empty. Undefined for anything else without a hunk, which stays unaccounted.
+ */
+function noContentChange(file: ParsedFile): string | undefined {
+  if (file.binary || file.hunks.length > 0) return undefined;
+  const mode = file.mode === undefined ? "" : `mode ${file.mode.from} to ${file.mode.to}`;
+  if (file.move !== undefined) return file.move.exact ? `moved from ${file.move.from}${mode === "" ? "" : `, ${mode}`}` : undefined;
+  if (file.indexed === true) return file.empty === true ? "the file is empty" : undefined;
+  return mode === "" ? undefined : mode;
+}
+
+/** One extended header of a `diff --git` entry: `similarity index`, `rename|copy from|to`, `old|new mode`. */
+function readExtendedHeader(file: ParsedFile, line: string): void {
+  const header = /^(similarity index|(?:rename|copy) (?:from|to)|old mode|new mode) (.+)$/.exec(line);
+  const [key, value] = [header?.[1], header?.[2]];
+  if (key === undefined || value === undefined) return;
+  const move = file.move ?? { from: "", exact: false };
+  if (key === "similarity index") file.move = { ...move, exact: value === "100%" };
+  // A copy is new code under a new name, however exact: nothing says a reviewer read the original.
+  else if (key.endsWith(" from")) file.move = { from: unquoteGitPath(value), exact: move.exact && key.startsWith("rename") };
+  else if (key.endsWith(" to")) file.path = unquoteGitPath(value);
+  else if (key === "old mode") file.mode = { from: value, to: "" };
+  else if (file.mode !== undefined) file.mode.to = value;
 }
 
 /**
@@ -491,25 +527,26 @@ function parseUnifiedDiff(diff: string): ParsedFile[] {
     pendingOldPath = undefined;
   };
 
+  const body = new HunkBodyTracker();
   for (const line of diff.split(/\r?\n/)) {
+    // A removed `-- x` or an added `++ y` line is content, not a file header.
+    const inBody = body.consume(line);
     if (line.startsWith("diff --git ")) {
       closeFile();
-      const match = /^diff --git (.+?) (\S+)$/.exec(line);
-      const path = match ? stripDiffPathPrefix(match[2]!) : "";
-      current = { path, binary: false, hunks: [] };
+      current = { path: diffGitPath(line), binary: false, hunks: [] };
       continue;
     }
-    if (line.startsWith("--- ")) {
+    if (!inBody && line.startsWith("--- ")) {
       closeHunk();
-      pendingOldPath = stripDiffPathPrefix(line.slice(4));
+      pendingOldPath = diffHeaderPath(line.slice(4));
       if (current === undefined) {
         current = { path: pendingOldPath, binary: false, hunks: [] };
       }
       continue;
     }
-    if (line.startsWith("+++ ")) {
+    if (!inBody && line.startsWith("+++ ")) {
       closeHunk();
-      const newPath = stripDiffPathPrefix(line.slice(4));
+      const newPath = diffHeaderPath(line.slice(4));
       if (current === undefined) {
         current = { path: newPath, binary: false, hunks: [] };
       }
@@ -520,6 +557,9 @@ function parseUnifiedDiff(diff: string): ParsedFile[] {
       continue;
     }
     if (current !== undefined && hunk === undefined && line.startsWith("index ")) {
+      current.indexed = true;
+      const ids = /^index ([0-9a-f]+)\.\.([0-9a-f]+)/.exec(line);
+      current.empty = current.regularChange !== undefined && EMPTY_BLOB.test(ids?.[current.regularChange === "new" ? 2 : 1] ?? "");
       // Require the full object IDs emitted by Git and a regular file on both sides.
       const index = /^index ([0-9a-f]{40})\.\.([0-9a-f]{40})( 100(?:644|755))?$/.exec(line);
       if (index) {
@@ -535,6 +575,7 @@ function parseUnifiedDiff(diff: string): ParsedFile[] {
     if (current !== undefined && hunk === undefined) {
       const mode = /^(new|deleted) file mode 100(?:644|755)$/.exec(line)?.[1];
       if (mode === "new" || mode === "deleted") current.regularChange = mode;
+      else readExtendedHeader(current, line);
     }
     if (current !== undefined && (line.startsWith("Binary files ") || line.startsWith("GIT binary patch"))) {
       closeHunk();
@@ -546,6 +587,7 @@ function parseUnifiedDiff(diff: string): ParsedFile[] {
       closeHunk();
       newCursor = Number.parseInt(header[3]!, 10);
       hunk = { header: line, lines: [] };
+      body.open(line);
       continue;
     }
     if (hunk === undefined) {
@@ -1086,6 +1128,14 @@ export function buildReviewScope(diff: string, config?: Partial<ReviewScopeConfi
         granularity: "file",
         changedLines: 0,
       });
+      continue;
+    }
+
+    const unchanged = noContentChange(file);
+    if (unchanged !== undefined) {
+      counts.filesDropped += 1;
+      counts.droppedByReason["no-content-change"] += 1;
+      drops.push({ path: file.path, reason: "no-content-change", detail: `no-content-change: ${unchanged}`, granularity: "file", changedLines: 0 });
       continue;
     }
 

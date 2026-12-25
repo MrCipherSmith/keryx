@@ -139,7 +139,10 @@ test("a per-runtime build the bundle no longer ships is removed from an existing
     ].map((stale) => `.metaproject/skills/gdskills/orchestration/job-orchestrator/${stale} was removed: a per-runtime build keryx no longer ships (that runtime now reads SKILL.md), which every later runtime export would otherwise have kept preferring over the current SKILL.md`));
     expect(result.warnings.filter((warning) => warning.includes("kept because"))).toEqual([]);
     // A clean sweep asks nothing of the operator, so it warns about nothing.
-    expect(result.warnings).toEqual([]);
+    // The one warning is the companion edited above: it is replaced, and the operator is told where their version went.
+    expect(result.warnings).toEqual([
+      expect.stringContaining("skills/gdskills/orchestration/job-orchestrator/SKILL.detail.md was edited and was replaced"),
+    ]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

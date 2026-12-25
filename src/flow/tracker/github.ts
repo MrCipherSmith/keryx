@@ -3,41 +3,74 @@ import { githubEnv } from "../../lib/github-env-scope";
 
 // GitHub tracker adapter backed by the `gh` CLI (spec section 10).
 
-/** How long one `gh` call of a pull request read may take, so a dead connection cannot hang the command. */
-const PR_READ_TIMEOUT_MS = 20_000;
+/** How long one `gh` read may take, so a dead connection cannot hang the command. */
+const READ_TIMEOUT_MS = 20_000;
+/** A comment or a posted review gets longer: stopping a write leaves it unknown whether it happened. */
+const WRITE_TIMEOUT_MS = 60_000;
 
 /** First line of a message, printable and short: it goes into a one-line refusal. */
 function firstLine(text: string): string {
   return (text.trim().split("\n")[0] ?? "").replace(/\p{Cc}/gu, " ").trim().slice(0, 300);
 }
 
-async function gh(args: string[], timeoutMs?: number): Promise<{ stdout: string; stderr: string; exitCode: number; stopped: boolean }> {
+/** How long the output of a `gh` that has exited is still read. */
+const DRAIN_MS = 1_000;
+
+/** Reads a pipe as it fills, so what arrived can be taken without waiting for the pipe to close. */
+function collect(stream: ReadableStream<Uint8Array>): { done: Promise<void>; text: () => string; close: () => void } {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  const done = (async () => {
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) text += decoder.decode(chunk.value, { stream: true });
+  })().catch(() => {});
+  return { done, text: () => text, close: () => void reader.cancel().catch(() => {}) };
+}
+
+async function gh(
+  args: string[],
+  { timeoutMs = READ_TIMEOUT_MS, stdin }: { timeoutMs?: number; stdin?: string } = {},
+): Promise<{ stdout: string; stderr: string; exitCode: number; stopped: boolean }> {
   // Inside a project card the project's account (./lib/github-env-scope.ts); elsewhere this process's environment.
   const env = githubEnv();
   const proc = Bun.spawn(["gh", ...args], {
+    stdin: stdin === undefined ? "ignore" : new Blob([stdin]),
     stdout: "pipe",
     stderr: "pipe",
-    ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
+    timeout: timeoutMs,
     ...(env === undefined ? {} : { env: env as Record<string, string> }),
   });
-  const output = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  const out = collect(proc.stdout);
+  const err = collect(proc.stderr);
   const exitCode = await proc.exited;
-  // Its output is not waited for: a child it left behind can hold the pipes open.
-  if (proc.signalCode) return { stdout: "", stderr: `gh was stopped before it answered (${proc.signalCode})`, exitCode, stopped: true };
-  const [stdout, stderr] = await output;
-  return { stdout, stderr, exitCode, stopped: false };
+  // A child `gh` left behind can hold the pipes open for as long as it lives. What `gh` wrote is already there,
+  // so the pipes get a moment to be drained and are then closed, which also lets this process end.
+  if (!proc.signalCode) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.all([out.done, err.done]), new Promise((resolve) => (timer = setTimeout(resolve, DRAIN_MS)))]);
+    clearTimeout(timer);
+  }
+  out.close();
+  err.close();
+  if (proc.signalCode) {
+    const why = `gh was stopped before it answered (${proc.signalCode}): \`gh ${args.slice(0, 2).join(" ")}\` had ${timeoutMs / 1000} s`;
+    return { stdout: "", stderr: why, exitCode, stopped: true };
+  }
+  return { stdout: out.text(), stderr: err.text(), exitCode, stopped: false };
 }
 
 export const githubAdapter: TrackerAdapter = {
   id: "github",
 
-  async detect(): Promise<boolean> {
+  async detect({ timeoutMs }: { timeoutMs?: number } = {}): Promise<boolean> {
     if (!Bun.which("gh")) {
       return false;
     }
     try {
-      const result = await gh(["auth", "status"]);
-      return result.exitCode === 0;
+      const result = await gh(["auth", "status"], timeoutMs === undefined ? {} : { timeoutMs });
+      // No answer is not "signed out": the read that follows runs under its own limit and says what went wrong,
+      // where `false` would make callers go on as if there were no tracker at all.
+      return result.stopped || result.exitCode === 0;
     } catch {
       return false;
     }
@@ -74,7 +107,7 @@ export const githubAdapter: TrackerAdapter = {
     }
   },
 
-  async prStatus(url: string, { checks = true, timeoutMs = PR_READ_TIMEOUT_MS } = {}): Promise<{
+  async prStatus(url: string, { checks = true, timeoutMs = READ_TIMEOUT_MS } = {}): Promise<{
     exists: boolean;
     isDraft: boolean;
     checksGreen: boolean | null;
@@ -102,7 +135,7 @@ export const githubAdapter: TrackerAdapter = {
       // `baseRefName` IS a branch name, and that is what it is for: the
       // completion gate compares where the merge landed against the base the
       // flow recorded, and both sides of that comparison are names.
-      const view = await gh(["pr", "view", "--json", "isDraft,state,headRefOid,baseRefName,headRefName", "--", url], timeoutMs);
+      const view = await gh(["pr", "view", "--json", "isDraft,state,headRefOid,baseRefName,headRefName", "--", url], { timeoutMs });
       if (view.exitCode !== 0) {
         const cause = firstLine(view.stderr) || `gh exited ${view.exitCode}`;
         return { ...unread(cause), missing: /could not resolve to a (?:PullRequest|Repository)\b/i.test(cause) };
@@ -115,7 +148,7 @@ export const githubAdapter: TrackerAdapter = {
         state?: string;
       };
       // `gh pr checks` exits 0 when all checks pass, non-zero otherwise; stopped early, it said nothing.
-      const checked = checks ? await gh(["pr", "checks", "--", url], timeoutMs) : undefined;
+      const checked = checks ? await gh(["pr", "checks", "--", url], { timeoutMs }) : undefined;
       return {
         exists: true,
         isDraft: parsed.isDraft === true,
@@ -141,15 +174,10 @@ export const githubAdapter: TrackerAdapter = {
 
   async comment(ref: TrackerRef, body: string): Promise<boolean> {
     try {
-      const result = await gh([
-        "issue",
-        "comment",
-        String(ref.number),
-        "--repo",
-        ref.repo,
-        "--body",
-        body,
-      ]);
+      const result = await gh(
+        ["issue", "comment", String(ref.number), "--repo", ref.repo, "--body", body],
+        { timeoutMs: WRITE_TIMEOUT_MS },
+      );
       return result.exitCode === 0;
     } catch {
       return false;
@@ -174,9 +202,8 @@ export async function githubPostReview(url: string, event: "COMMENT" | "REQUEST_
   try {
     if (!Bun.which("gh")) return { ok: false, detail: "gh is not installed" };
     const flag = event === "APPROVE" ? "--approve" : event === "REQUEST_CHANGES" ? "--request-changes" : "--comment";
-    const env = githubEnv();
-    const proc = Bun.spawn(["gh", "pr", "review", flag, "--body-file", "-", "--", url], { stdin: new Blob([body]), stdout: "pipe", stderr: "pipe", ...(env === undefined ? {} : { env: env as Record<string, string> }) });
-    const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    const { stdout, stderr, exitCode, stopped } = await gh(["pr", "review", flag, "--body-file", "-", "--", url], { timeoutMs: WRITE_TIMEOUT_MS, stdin: body });
+    if (stopped) return { ok: false, detail: `${stderr}; the review may or may not have been posted, so look at the pull request before posting again` };
     return { ok: exitCode === 0, detail: (stderr.trim() || stdout.trim() || `gh exited ${exitCode}`).split("\n")[0]! };
   } catch (error) {
     return { ok: false, detail: error instanceof Error ? error.message : String(error) };

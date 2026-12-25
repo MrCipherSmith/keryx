@@ -33,6 +33,11 @@ export interface MirroredTurn {
   note(text: string): void;
   /** Another message tells Telegram what this turn did (an errand's report): its reply stays in the chat unless it breaks. */
   reported(): void;
+  /**
+   * A limit ended the turn, and the last `chars` of the reply are keryx's words about it: they stay in the chat, and the
+   * topic gets `note` instead, when there is one.
+   */
+  stopped(chars: number, note?: string): void;
   /** The turn ended: `cancelled` (stopped), else `failed` when it ended with an error, else done. */
   finish(cancelled: boolean, failed?: boolean): void;
   /** The project session the turn is about, when it is about one. */
@@ -209,6 +214,13 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
       noticed.add(key);
       queueMirror(dir, "note", text);
     };
+    const retract = (chars: number): void => {
+      reply = reply.slice(0, Math.max(0, reply.length - chars)).replace(/\n\n$/, "");
+      broken = true;
+    };
+    const note = (text: string): void => {
+      if (mirroring()) quietly(() => queueMirror(dir, "note", text));
+    };
     return {
       ...(session !== undefined ? { session } : {}),
       text(chunk) {
@@ -217,10 +229,7 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
         reply += chunk;
         record((recorder) => recorder.text(chunk));
       },
-      retract(chars) {
-        reply = reply.slice(0, Math.max(0, reply.length - chars)).replace(/\n\n$/, "");
-        broken = true;
-      },
+      retract,
       boundary() {
         broken = true;
       },
@@ -238,8 +247,11 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
         const said = errorText(text);
         if (said !== "") failure = said;
       },
-      note(text) {
-        if (mirroring()) quietly(() => queueMirror(dir, "note", text));
+      note,
+      stopped(chars, text) {
+        retract(chars);
+        if (text !== undefined) note(text);
+        if (reply.trim() === "") told = true;
       },
       reported() {
         told = true;

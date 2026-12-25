@@ -461,7 +461,8 @@ export interface UnsavedConversation {
 export interface LostSessionCopy {
   /**
    * Write the conversation to the copy, creating it when there is something the lost session does not have.
-   * Returns the operator line naming the copy once, when it is created. Never throws.
+   * Returns the operator line naming the copy once, when it is created, and {@link LOST_LEASE_INPUT_NOTICE} once when
+   * messages stop being kept. Never throws.
    */
   save(unsaved: UnsavedConversation): string | undefined;
   /** False once a copy could not be created or written: messages are not kept. */
@@ -484,6 +485,12 @@ export function createLostSessionCopy(opts: { dataDir?: string | undefined } = {
     });
     return { handle, lease: leaseSession(summary.projectPath, handle.summary, dataDir, resolveTiming(), false).handle };
   };
+  /** The save that finds out says so: the check before the next message would be one message late. */
+  const notKept = (): string | undefined => {
+    const said = !keeps;
+    keeps = false;
+    return said ? undefined : LOST_LEASE_INPUT_NOTICE;
+  };
   return {
     save(unsaved) {
       if (creationFailed) return undefined;
@@ -492,10 +499,7 @@ export function createLostSessionCopy(opts: { dataDir?: string | undefined } = {
       if (first && unsaved.archive.length <= unsaved.source.summary.archiveMessageCount) return undefined;
       try {
         copy ??= create(unsaved);
-        if (copy.lease.released || copy.lease.checkLost()) {
-          keeps = false;
-          return undefined;
-        }
+        if (copy.lease.released || copy.lease.checkLost()) return notKept();
         copy.handle = persistHistory(copy.handle, unsaved.context, {
           archive: unsaved.archive,
           ...(unsaved.provider !== undefined ? { provider: unsaved.provider } : {}),
@@ -503,10 +507,9 @@ export function createLostSessionCopy(opts: { dataDir?: string | undefined } = {
         });
         keeps = true;
       } catch {
-        keeps = false;
         // One attempt: retrying at every save could leave a trail of empty sessions.
         if (copy === undefined) creationFailed = true;
-        return undefined;
+        return notKept();
       }
       if (!first) return undefined;
       callDiagnostics.event("session.unsaved_copied", undefined, { sessionId: unsaved.source.summary.id });

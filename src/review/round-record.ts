@@ -61,6 +61,12 @@ export type RoundRecord = {
   secondLookHunks?: RoundHunk[] | undefined;
   /** Why the previous round counted as weak ("previous round weak: …"); set only when the unchanged code got the full round-1 treatment. */
   weakPrevious?: string | undefined;
+  /**
+   * Reviewers the whole change needs that have not read some of the unchanged code: reviewer to files. A change that grows
+   * past the light limits by deltas needs the full set, and code an earlier pass left unread is owed to every reviewer. A
+   * second-look slice that holds such a file is read by these reviewers too (`secondLookRoles`, round-split.ts).
+   */
+  catchUp?: Record<string, string[]> | undefined;
   /** Problems with the round's range the operator must see (an empty range: the base equals the head). */
   warnings?: string[] | undefined;
 };
@@ -319,8 +325,14 @@ export function roundRecordProblem(raw: Record<string, unknown>): string | undef
   if (raw.modeReason !== undefined && typeof raw.modeReason !== "string") return "modeReason is not text";
   if (raw.secondLookHunks !== undefined && !(Array.isArray(raw.secondLookHunks) && raw.secondLookHunks.every(isHunk))) return "secondLookHunks is not a list of hunks";
   if (raw.weakPrevious !== undefined && typeof raw.weakPrevious !== "string") return "weakPrevious is not text";
+  if (raw.catchUp !== undefined && !(record(raw.catchUp) !== undefined && Object.values(raw.catchUp as object).every(isStringList))) return "catchUp is not a map of reviewer to files";
   if (raw.warnings !== undefined && !isStringList(raw.warnings)) return "warnings is not a list of text";
   return undefined;
+}
+
+/** The unchanged files some reviewer reads in this round to catch up; they are in the round's slices, not in its scope files. */
+export function catchUpFiles(round: Pick<RoundRecord, "catchUp"> | undefined): string[] {
+  return [...new Set(Object.values(round?.catchUp ?? {}).flat())].sort();
 }
 
 /** Just the round number of round.json, read leniently; undefined without a usable one. */

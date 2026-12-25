@@ -11,6 +11,8 @@ import { createCallbackHandler } from "../assistant/callbacks";
 import { escalatePending, readEscalation, type CallbackVerb } from "../assistant/escalation";
 import { listDecisions } from "../assistant/journal";
 import { assistantDirPath } from "../assistant/paths";
+import { readResolution } from "../assistant/store";
+import { CLOSED_UNANSWERED_REASON } from "../assistant/types";
 import { press, stubProvider, TELEGRAM } from "../assistant/telegram.test-helpers";
 import { ASK_USER_CANCEL, type AskUserRequest } from "../lib/ask-user-contract";
 import { FakeBotApi } from "../remote/fake-bot-api";
@@ -383,6 +385,19 @@ describe("the question leg", () => {
     expect(cancelled).toBe(1);
   });
 
+  test("a question whose Desktop request fails (the app quit) is closed without an answer", async () => {
+    const desktop = Promise.withResolvers<AcpClientRequestOutcome>();
+    const raced = raceWithAssistant({
+      desktop: desktop.promise,
+      assistant: seamOf().askLeg({ sessionId: "s", project: "/work/app", request: ask, stateRef: "r" }),
+      cancelDesktop: () => undefined,
+    });
+    const row = await waitFor(() => listPending(dir)[0]);
+    desktop.reject(new Error("the client closed the connection"));
+    await expect(raced).rejects.toThrow("the client closed the connection");
+    expect(readResolution(row.id, dir)).toMatchObject({ resolution: { status: "dropped", reason: CLOSED_UNANSWERED_REASON } });
+  });
+
   test("the row carries the recommended flag and whether an own answer is allowed", async () => {
     const desktop = pendingDesktop();
     const raced = raceWithAssistant({
@@ -509,6 +524,16 @@ describe("each verb on each kind, pressed in Telegram", () => {
     const context = { sessionId: "sess1", project: "/work/app", tool: "read_file", input: "src/a.ts", reason: "read a file", stateRef: "s" };
     const start = (desktop: ReturnType<typeof pendingDesktop>) =>
       raceProjectedApproval({ desktop: () => desktop.promise, cancelDesktop: desktop.cancel, assistant: seamOf().approvalLeg(context), current: () => true, choices, turnSignal: new AbortController().signal });
+
+    test("a turn that ends with nobody's answer closes the card without an answer", async () => {
+      const turn = new AbortController();
+      const desktop = pendingDesktop();
+      const result = raceProjectedApproval({ desktop: () => desktop.promise, cancelDesktop: desktop.cancel, assistant: seamOf().approvalLeg(context), current: () => true, choices, turnSignal: turn.signal });
+      const row = await waitFor(() => listPending(dir)[0]);
+      turn.abort();
+      expect(await result).toBeUndefined();
+      expect(readResolution(row.id, dir)).toMatchObject({ resolution: { status: "dropped", reason: CLOSED_UNANSWERED_REASON } });
+    });
 
     test("allow: offered, recorded and acted on as allow_once", async () => {
       const api = new FakeBotApi();

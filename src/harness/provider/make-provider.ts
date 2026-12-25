@@ -27,6 +27,7 @@
 // the first account's), hands a codex account its own grant, and builds a further
 // compat account against its own endpoint when the caller passes no `baseUrl`.
 import { providerByName, resolveProviderBaseUrl } from "../../commands/providers";
+import { OPENAI_CODEX_PICKER } from "../../commands/subscription-models";
 import { extraRequestHeaders } from "../../lib/oauth/catalog";
 import { liveLoginAccess } from "../../lib/oauth/live-access";
 import { ensureOpenAiCodexGrant } from "../../lib/oauth/openai-subscription";
@@ -87,7 +88,10 @@ export interface MakeProviderOpts {
    * `FakeProvider`.
    */
   credentials?: Record<string, string | undefined>;
-  /** Ollama loopback base url (forwarded to `OllamaProvider` when present). */
+  /**
+   * The endpoint to use instead of the provider's own. Every adapter takes it or refuses the request: a named address is
+   * never passed over. The native adapters refuse a private or loopback host themselves.
+   */
   baseUrl?: string;
 }
 
@@ -131,13 +135,38 @@ export function makeProvider(name: string, _model: string, opts: MakeProviderOpt
           ...(forceRefresh === undefined ? {} : { forceRefresh }),
         })
       : undefined);
-    return new OpenAiCodexProvider({
+    const codexProvider = new OpenAiCodexProvider({
       fetch: opts.fetch,
       ...(authorize === undefined ? {} : { authorize }),
       reasoningProfile: storeProfileResolver(name, opts.configDir),
     });
+    if (opts.baseUrl === undefined || opts.baseUrl.replace(/\/+$/, "") === OPENAI_CODEX_PICKER.baseUrl) return codexProvider;
+    return refusingProvider(
+      codexProvider,
+      `the ${name} provider signs in to one service and cannot use another endpoint: remove --base-url, or use a provider that takes one`,
+    );
   }
   return makeKeyedProvider(name, type, env, opts);
+}
+
+/** `provider` as it describes itself, refusing every request with `message`. Nothing is sent anywhere. */
+function refusingProvider(provider: ProviderPort, message: string): ProviderPort {
+  return {
+    describe: (modelId) => provider.describe(modelId),
+    async *stream(_request, opts) {
+      yield { kind: "provider_error", error: { kind: "invalid_request", retryable: false, message }, sequence: 0, attemptId: opts.attemptId };
+    },
+  };
+}
+
+/**
+ * The endpoint a native adapter is built with: the caller's, else the one saved for a further account, else the
+ * `KERYX_<NAME>_BASE_URL` override the model lists already follow. Empty when the adapter keeps its own.
+ */
+function nativeEndpoint(name: string, type: string, env: Record<string, string | undefined>, opts: MakeProviderOpts): { baseUrl?: string } {
+  const entry = providerByName(type, opts.configDir);
+  const own = opts.baseUrl ?? (name === type ? undefined : providerByName(name, opts.configDir, env)?.baseUrl) ?? (entry === undefined ? undefined : resolveProviderBaseUrl(entry, env));
+  return own === undefined || own === entry?.baseUrl ? {} : { baseUrl: own };
 }
 
 /**
@@ -175,14 +204,14 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
-    return new AnthropicProvider({ fetch: opts.fetch, grant: { network: true, apiKey }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
+    return new AnthropicProvider({ fetch: opts.fetch, grant: { network: true, apiKey, ...nativeEndpoint(name, type, env, opts) }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
   }
   if (type === "openai") {
     const apiKey = env.OPENAI_API_KEY;
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
-    return new OpenAiProvider({ fetch: opts.fetch, grant: { network: true, apiKey }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
+    return new OpenAiProvider({ fetch: opts.fetch, grant: { network: true, apiKey, ...nativeEndpoint(name, type, env, opts) }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
   }
   if (type === "gemini") {
     // GEMINI_API_KEY preferred; GOOGLE_API_KEY as fallback when the former is
@@ -194,7 +223,7 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
-    return new GeminiProvider({ fetch: opts.fetch, grant: { network: true, apiKey }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
+    return new GeminiProvider({ fetch: opts.fetch, grant: { network: true, apiKey, ...nativeEndpoint(name, type, env, opts) }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
   }
   if (type === "ollama") {
     return new OllamaProvider({

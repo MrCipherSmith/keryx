@@ -242,6 +242,28 @@ describe("a failed edit never leaves live buttons behind", () => {
     expect(textsIn(threadId)).toHaveLength(sentBefore + 1);
   });
 
+  test("the edit is tried again: the message gets its final text, and the result is told once, also after a late press", async () => {
+    rig = makeRig();
+    await rig.startServe();
+    const { client, threadId } = await session("sess-ed-0031", "release");
+    const decision = client.requestApproval("Deploy?", 10_000);
+    const { message, allow } = await untilPrompt(threadId);
+    const refused = (method: "editMessageText" | "editMessageReplyMarkup", count: number): void =>
+      rig.api.failNext(method, new BotApiError("server", `${method}: 502 Bad Gateway`, { status: 502 }), count);
+    // Both edits of the outcome fail, and those of the late press.
+    refused("editMessageText", 2);
+    refused("editMessageReplyMarkup", 2);
+    press(threadId, allow, message.messageId);
+    expect(await decision).toBe("allow");
+    const granted = (): number => textsIn(threadId).filter((text) => text.startsWith("Approval granted")).length;
+    await until(() => granted() === 1, "the short reply");
+    expect(current(message.messageId).inlineKeyboard).toBeDefined();
+    press(threadId, allow, message.messageId);
+    await until(() => current(message.messageId).text.includes("Allowed by you"), "the edit, tried again", 8_000);
+    expect(current(message.messageId).inlineKeyboard).toBeUndefined();
+    expect(granted()).toBe(1);
+  }, 15_000);
+
   test("a network failure on the edit takes the same fallback", async () => {
     rig = makeRig();
     await rig.startServe();

@@ -3,8 +3,9 @@
 //
 // Each open topic of the configured chat gets a last message that says where to write, then the mark " (moved)", and
 // is closed; its history stays. Every step is recorded before the next topic is taken, so a restart goes on where it
-// stopped. A network or server error leaves the topic for a later pass, which does not post the message twice
-// (`movedNote`). A refusal by Telegram (the topic was deleted, the bot may not manage topics) is final.
+// stopped. A topic is recorded as closed only when Telegram closed it or it is gone: a network or server error, and a
+// refusal to close (the bot may not manage topics), leave it for a later pass, which does not post the message twice
+// (`movedNote`). A refusal of the message or of the mark is final: neither holds the close back.
 
 import { hubSessionTopicUrl } from "../remote/hub-topics";
 import { type BotApi, isBotApiError } from "../remote/types";
@@ -12,12 +13,16 @@ import { carryOverDrivenSessions } from "./driven-sessions";
 import { listProjectTopics, saveProjectTopic } from "./project-topics";
 import { listSessionTopics, saveSessionTopic } from "./session-topics";
 import type { AssistantTelegramConfig } from "./telegram-config";
+import { isTopicGone } from "./telegram-topic";
 
 const MOVED_SUFFIX = " (moved)";
 /** Telegram caps a forum topic name at 128 characters. */
 const TOPIC_NAME_MAX = 128;
 /** How long after a pass that could not finish the next one starts. */
 export const MIGRATION_RETRY_MS = 60_000;
+const MIGRATION_RETRY_MAX_MS = 60 * 60_000;
+/** The wait after `failures` unfinished passes in a row: a right the bot lacks may stay missing for days. */
+export const migrationRetryMs = (failures: number): number => Math.min(MIGRATION_RETRY_MS * 2 ** Math.max(0, failures - 1), MIGRATION_RETRY_MAX_MS);
 
 export interface TopicMigrationDeps {
   bot: BotApi;
@@ -49,6 +54,20 @@ async function settled(step: Promise<unknown>): Promise<void> {
   } catch (error) {
     if (!isBotApiError(error) || error.kind !== "rejected") throw error;
   }
+}
+
+/** True when the topic is closed now: Telegram closed it, had closed it before, or it is gone. A refusal is false. */
+async function topicClosed(bot: BotApi, params: { chatId: number; messageThreadId: number }, onRefused: (why: string) => void): Promise<boolean> {
+  try {
+    await bot.closeForumTopic(params);
+  } catch (error) {
+    if (!isBotApiError(error) || error.kind !== "rejected") throw error;
+    if (!isTopicGone(error) && !/TOPIC_NOT_MODIFIED/i.test(error.message)) {
+      onRefused(error.message);
+      return false;
+    }
+  }
+  return true;
 }
 
 function openTopics({ dir, telegram }: TopicMigrationDeps): OpenTopic[] {
@@ -83,17 +102,22 @@ export async function closeMovedTopics(deps: TopicMigrationDeps): Promise<boolea
   try {
     const topics = openTopics(deps);
     if (topics.length > 0) carryOverDrivenSessions(dir);
+    let allClosed = true;
     for (const { threadId, name, text, noted, save } of topics) {
       if (!noted) {
         await settled(bot.sendMessage({ chatId, messageThreadId: threadId, text }));
         save({ movedNote: true });
       }
       await settled(bot.editForumTopic({ chatId, messageThreadId: threadId, name: movedName(name) }));
-      await settled(bot.closeForumTopic({ chatId, messageThreadId: threadId }));
+      const refused = (why: string): void => onEvent?.("topic-migration-failed", `${threadId}: ${why}`);
+      if (!(await topicClosed(bot, { chatId, messageThreadId: threadId }, refused))) {
+        allClosed = false;
+        continue;
+      }
       save({ name: movedName(name), closed: true });
       onEvent?.("topic-migrated", String(threadId));
     }
-    return true;
+    return allClosed;
   } catch (error) {
     onEvent?.("topic-migration-failed", error instanceof Error ? error.message : String(error));
     return false;

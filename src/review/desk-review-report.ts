@@ -88,8 +88,26 @@ export const REPORT_COMPACTIONS: readonly ReportCompaction[] = [0, 1, 2, 3];
 const compactionNote: Record<Exclude<ReportCompaction, 0>, string> = {
   1: "Shortened to fit GitHub's review size limit: minor, pre-existing and scope findings show their claim only. The full evidence is in the review package.",
   2: "Shortened to fit GitHub's review size limit: minor, pre-existing and scope findings show their claim only, and blocker and major findings omit their evidence. The full evidence is in the review package.",
-  3: "Shortened to fit GitHub's review size limit: minor findings are counted, not listed, and blocker and major findings omit their evidence. The full list is in the review package.",
+  3: "Shortened to fit GitHub's review size limit: minor findings are counted, not listed, pre-existing and scope findings show their claim only, and blocker and major findings omit their evidence. The full list is in the review package.",
 };
+
+/** `value` with its last code fence closed when it was left open, so it cannot take in the body that follows it. */
+function closedFences(value: string): string {
+  let open: string | undefined;
+  for (const line of value.split("\n")) {
+    const [, fence, rest = ""] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.replace(/\r$/, "")) ?? [];
+    if (fence === undefined) continue;
+    if (open === undefined) open = fence.startsWith("`") && rest.includes("`") ? undefined : fence;
+    else if (fence.startsWith(open) && rest.trim() === "") open = undefined;
+  }
+  return open === undefined ? value : `${value}\n${open}`;
+}
+
+/** `label value`. A value that opens with a code block starts on its own line: a fence after the label opens nothing. */
+function labelled(label: string, value: string): string {
+  const block = /^(`{3,}[^`\r\n]*|~{3,}[^\r\n]*)(\r?\n|$)/.test(value);
+  return `${label}${block ? "\n\n" : " "}${closedFences(value)}`;
+}
 
 export function renderDeskFinding(finding: DeskReportFinding, revision: Revision, compaction: ReportCompaction = 0): string {
   const { file, line, locationClass } = finding;
@@ -104,10 +122,10 @@ export function renderDeskFinding(finding: DeskReportFinding, revision: Revision
     return "- " + [claim, finding.selectedAnswer && `**Selected answer:** ${singleLine(finding.selectedAnswer)}`].filter(Boolean).join(" ");
   }
   const details = [
-    compaction < 2 && finding.evidence && `Evidence: ${finding.evidence}`,
-    finding.impact && `Impact: ${finding.impact}`,
-    finding.suggested_fix && `Fix: ${finding.suggested_fix}`,
-    finding.selectedAnswer && `**Selected answer:** ${finding.selectedAnswer}`,
+    compaction < 2 && finding.evidence && labelled("Evidence:", finding.evidence),
+    finding.impact && labelled("Impact:", finding.impact),
+    finding.suggested_fix && labelled("Fix:", finding.suggested_fix),
+    finding.selectedAnswer && labelled("**Selected answer:**", finding.selectedAnswer),
   ].filter((part): part is string => !!part);
   return finding.severity === "minor"
     ? "- " + [claim, ...details.map(singleLine)].join(" ")

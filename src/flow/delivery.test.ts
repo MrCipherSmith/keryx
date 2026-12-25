@@ -550,6 +550,23 @@ describe("the flow branch", () => {
   );
 
   test(
+    "a name that differs from the default branch or the base only in letter case is refused",
+    async () => {
+      const root = await repo("main");
+      const id = await ready(root, "--delivery", "task-prs", "--base", "release/2");
+      const set = (branch: string) => keryx(root, "flow", "branch", "set", id, "--branch", branch, "--reason", "r");
+      for (const branch of ["Main", "MAIN", "Release/2", "releaſe/2", "refs/heads/MaIn"]) {
+        const refused = await set(branch);
+        expect(refused.code).toBe(1);
+        expect(refused.out).toContain("differ only in letter case");
+      }
+      expect((await record(root)).branch).toBeUndefined();
+      expect((await set("feat/Main")).code).toBe(0);
+    },
+    TIMEOUT,
+  );
+
+  test(
     "with another recorded base, `flow start` and `flow branch set` still refuse the default branch",
     async () => {
       const root = await repo("main");

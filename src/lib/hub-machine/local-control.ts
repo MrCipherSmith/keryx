@@ -81,15 +81,41 @@ const errno=(cause:unknown):string|undefined=>(cause as NodeJS.ErrnoException|nu
 function socketFingerprint(file:string):string|null{
  try{socketIdentity(file);const st=lstatSync(file,{bigint:true});return`${st.dev}:${st.ino}:${st.ctimeNs}`;}catch(cause){if(errno(cause)==='ENOENT')return null;throw cause;}
 }
-/** Only a refused connection proves that no process listens. A connection, a timeout or any other error counts as a live owner. */
+/**
+ * True when the connection says nobody listens. Bun reports that as ECONNREFUSED, and 1.3.14 as ENOENT, also for a socket file
+ * that is there. It is no proof on its own: a listener with a full backlog is reported the same way, so a start also needs the
+ * owner lock. A connection, a timeout or any other error counts as a live owner.
+ */
 function nobodyListens(file:string):Promise<boolean>{
- return new Promise(resolve=>{const socket=createConnection(file);const finish=(refused:boolean)=>{clearTimeout(timer);socket.destroy();resolve(refused);};const timer=setTimeout(()=>finish(false),PROBE_MS);socket.once('connect',()=>finish(false));socket.on('error',cause=>finish(errno(cause)==='ECONNREFUSED'));});
+ return new Promise(resolve=>{const socket=createConnection(file);const finish=(dead:boolean)=>{clearTimeout(timer);socket.destroy();resolve(dead);};const timer=setTimeout(()=>finish(false),PROBE_MS);socket.once('connect',()=>finish(false));socket.on('error',cause=>finish(errno(cause)==='ECONNREFUSED'||errno(cause)==='ENOENT'));});
 }
-/** The socket a killed owner left at `file`, or null when nothing is there. Anything that is not provably such a leftover refuses the start. */
-async function leftoverSocket(file:string):Promise<string|null>{
+/**
+ * The socket a killed owner left at `file`, or null when nothing is there. Anything that is not provably such a leftover refuses
+ * the start. `probe` is a test seam.
+ */
+export async function leftoverSocket(file:string,probe:(file:string)=>Promise<boolean>=nobodyListens):Promise<string|null>{
  const found=socketFingerprint(file);if(found===null)return null;
- if(!await nobodyListens(file))throw new MachineError('local-control-busy');
+ const dead=await probe(file);
+ // Look again: the file may have gone, or become another start's socket, between the first look and the connection.
+ const now=socketFingerprint(file);if(now===null)return null;
+ if(!dead||now!==found)throw new MachineError('local-control-busy');
  return found;
+}
+const heldOwnerLocks=new Map<string,Database>();
+/**
+ * The proof that an owner lives, which no connection error can give: an exclusive database lock held as long as the owner runs.
+ * The system ends it with the process, however the process ends. Returns its release.
+ */
+function holdOwnerLock(configDir:string):()=>void{
+ const file=path.join(configDir,'owner-control.owner.sqlite');
+ // Asked first: opening and closing the file again in this process would drop the lock it already holds on it.
+ if(heldOwnerLocks.has(file))throw new MachineError('local-control-busy');
+ try{protectedWrite(file,'',true);}catch(cause){if(errno(cause)!=='EEXIST')throw cause;}
+ validateProtectedFile(file,65536);const db=new Database(file,{create:false,strict:true});
+ // Without a short wait, starts at the same moment can refuse one another and leave no owner at all. A living owner never lets go.
+ try{db.exec('PRAGMA busy_timeout=250');db.exec('BEGIN EXCLUSIVE');}catch(cause){db.close();throw (errno(cause)??'').startsWith('SQLITE_BUSY')?new MachineError('local-control-busy',{cause}):cause;}
+ heldOwnerLocks.set(file,db);
+ return()=>{if(heldOwnerLocks.get(file)!==db)return;heldOwnerLocks.delete(file);db.close();};
 }
 /**
  * Serializes the replacement of a leftover across processes. The lock belongs to the database, not to a file's existence, so it ends
@@ -109,7 +135,11 @@ function publish(configDir:string,staging:string,file:string,leftover:string|nul
  withReplaceLock(configDir,()=>{const current=socketFingerprint(file);if(current!==null){if(current!==leftover)throw new MachineError('local-control-busy');unlinkSync(file);}linkSync(staging,file);});
 }
 export async function startLocalOwnerControl(options:{configDir:string;handle:(request:LocalOwnerRequest)=>Promise<LocalOwnerResult>}):Promise<{stop():Promise<void>}>{
- const file=checkedParent(options.configDir);const leftover=await leftoverSocket(file);const sockets=new Set<Socket>();
+ const file=checkedParent(options.configDir);const release=holdOwnerLock(options.configDir);
+ try{return await serveOwnerControl(options,file,release);}catch(cause){release();throw cause;}
+}
+async function serveOwnerControl(options:{configDir:string;handle:(request:LocalOwnerRequest)=>Promise<LocalOwnerResult>},file:string,release:()=>void):Promise<{stop():Promise<void>}>{
+ const leftover=await leftoverSocket(file);const sockets=new Set<Socket>();
  const server=createServer(socket=>{sockets.add(socket);socket.on('error',()=>socket.destroy());socket.once('close',()=>sockets.delete(socket));socket.setTimeout(DEADLINE_MS,()=>socket.destroy());let bytes=0,body='',settled=false;const decoder=new StringDecoder('utf8');
   const reply=(requestId:string,result:LocalOwnerResult)=>{let response=JSON.stringify({v:1,requestId,result:validLocalOwnerResult(result)?result:error('invalid-local-response')});if(Buffer.byteLength(response)>REPLY_BYTES)response=JSON.stringify({v:1,requestId,result:error('quota-exceeded')});socket.end(response+'\n');};
   socket.on('data',chunk=>{if(settled)return;bytes+=chunk.length;if(bytes>REQUEST_BYTES){settled=true;reply('invalid',error('quota-exceeded'));return;}body+=decoder.write(chunk);if(!body.includes('\n'))return;settled=true;socket.pause();const [line,...extra]=body.split('\n');const parsed=parseClosedJson(line??'',REQUEST_BYTES);if(extra.join('').trim()||!parsed.ok){reply('invalid',error('invalid-local-request'));return;}const request=parseLocalOwnerRequest(parsed.value);if(!request.ok){reply('invalid',request);return;}void Promise.resolve().then(()=>options.handle(request.value)).then(result=>reply(request.value.requestId,result),cause=>reply(request.value.requestId,error(machineFailure(cause,'local-control-failed').code)));});
@@ -120,7 +150,7 @@ export async function startLocalOwnerControl(options:{configDir:string;handle:(r
  const staging=path.join(options.configDir,'.o-'+randomBytes(8).toString('base64url'));
  try{await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(staging,()=>{server.off('error',reject);resolve();});});chmodSync(staging,0o600);publish(options.configDir,staging,file,leftover);unlinkSync(staging);}catch(cause){await new Promise<void>(resolve=>server.close(()=>resolve()));throw errno(cause)==='EEXIST'?new MachineError('local-control-busy',{cause}):machineFailure(cause,'local-control-failed');}
  const identity=socketIdentity(file);let stopped=false;
- return{async stop(){if(stopped)return;stopped=true;for(const socket of sockets)socket.destroy();await new Promise<void>((resolve,reject)=>server.close(cause=>cause?reject(cause):resolve()));if(!same(file,identity))throw new MachineError('local-control-owner-mismatch');unlinkSync(file);}};
+ return{async stop(){if(stopped)return;stopped=true;for(const socket of sockets)socket.destroy();await new Promise<void>((resolve,reject)=>server.close(cause=>cause?reject(cause):resolve()));try{if(!same(file,identity))throw new MachineError('local-control-owner-mismatch');unlinkSync(file);}finally{release();}}};
 }
 export async function requestLocalOwnerControl(configDir:string,input:unknown):Promise<LocalOwnerResult>{
  const checked=parseLocalOwnerRequest(input);if(!checked.ok)return checked;

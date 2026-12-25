@@ -11,7 +11,7 @@ import { projectReviewersRoot } from "../gdskills/project-reviewers";
 import { parseSkillModelTier } from "../gdskills/model-tier";
 import { readRoundNumber } from "./round-record";
 import { reviewAssignmentTier } from "./assignment-tier";
-import { roleDispatchWaves } from "./estimate";
+import { roleDispatchWaves } from "./waves";
 
 /** Flow 458 AC12: the reviewers of a package and the per-wave driver files `review slice --package` writes for them. */
 export const DRIVERS_DIR = "drivers";
@@ -67,8 +67,8 @@ export async function writeWaveDrivers(input: { packageDir: string; manifest: Sl
   const written: string[] = [];
   const round = readRoundNumber(packageDir) ?? 1;
   for (const reviewer of [...input.reviewers].sort()) {
-    // The estimate's own count (one kind per dispatch; a role that runs without slices gets one empty wave; a routed-out
-    // role none), so plan.json's dispatches equal the drivers written here.
+    // The estimate's own count (one kind per dispatch; a role whose work lies outside the slices gets one empty wave; one
+    // with no work none), so plan.json's dispatches equal the drivers written here.
     const waves = roleDispatchWaves(manifest, reviewer);
     const definition = [path.posix.join(projectDefinitions, reviewer, "SKILL.md"), ...DEFINITION_CANDIDATES(reviewer)]
       .find(candidate => existsSync(path.resolve(root, candidate)));

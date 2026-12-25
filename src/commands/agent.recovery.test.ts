@@ -59,6 +59,43 @@ test("maxRetries ends a lasting outage with the provider's error; the shell's de
   expect(f.system.join("")).toContain("Gave up after 2 retries");
 });
 
+test("maxTotalMs ends the turn before a wait that would pass it", async () => {
+  const f = fixture(Array.from({ length: 9 }, () => temporary()), { maxRounds: 1 });
+  const result = await f.run({ recovery: { ...f.recovery, maxTotalMs: 5_000 } });
+  // 750 + 1500 waited; the next wait of 3000 would make 5250.
+  expect(f.delays).toEqual([750, 1500]);
+  expect(f.requests).toHaveLength(3);
+  expect(result.providerError?.message).toContain("temporary provider outage");
+  expect(f.system.join("")).toContain("Gave up after 2 retries");
+});
+
+test("maxTotalMs bounds the time spent retrying, whatever the provider asks for, and a longer wait is named instead of waited", async () => {
+  const minutes = 60_000;
+  const limited = (f: ReturnType<typeof fixture>) => f.run({ recovery: { ...f.recovery, maxRetries: 12, maxTotalMs: 5 * minutes } });
+
+  const once = fixture([temporary("unavailable", 5 * minutes), ok], { maxRounds: 1 });
+  expect((await limited(once)).providerError).toBeUndefined();
+  expect(once.delays).toEqual([5 * minutes]);
+
+  const repeated = fixture(Array.from({ length: 5 }, () => temporary("rate_limit", 2 * minutes)), { maxRounds: 1 });
+  const stopped = await limited(repeated);
+  expect(repeated.delays).toEqual([2 * minutes, 2 * minutes]);
+  expect(stopped.providerError?.message).toMatch(/temporary provider outage\. The provider asks to wait 2 min: try again after \d\d:\d\d/);
+  expect(repeated.system.join("")).toContain("Gave up after 2 retries");
+
+  const long = fixture([temporary("rate_limit", 60 * minutes), ok], { maxRounds: 1 });
+  expect((await limited(long)).providerError?.message).toContain("asks to wait 60 min");
+  expect(long.requests).toHaveLength(1);
+  expect(long.system.join("")).toContain("[error] temporary provider outage. The provider asks to wait 60 min");
+
+  // Without a hint the backoff itself stays near the limit.
+  const down = fixture(Array.from({ length: 20 }, () => temporary()), { maxRounds: 1 });
+  await limited(down);
+  const waited = down.delays.reduce((sum, ms) => sum + ms, 0);
+  expect(waited).toBeGreaterThan(4 * minutes);
+  expect(waited).toBeLessThanOrEqual(5 * minutes);
+});
+
 test("a stream that always ends empty stops at maxRetries too", async () => {
   const f = fixture([], { maxRounds: 1 });
   const result = await f.run({ recovery: { ...f.recovery, maxRetries: 3 } });

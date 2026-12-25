@@ -116,6 +116,28 @@ export async function localBranchName(cwd: string, branch: string, command: stri
 }
 
 /**
+ * How two branch names are compared. A file system that ignores letter case
+ * keeps `main` and `Main` as one branch, so a commit on `Main` moves `main`.
+ * Git cannot say which it will be: loose refs follow the file system and packed
+ * refs do not. So names that differ only in case are one branch on every
+ * platform, which refuses a little more and never too little.
+ */
+// Up and then down is the full folding such a file system uses: `maſter` is `master`, and `STRASSE` is `straße`.
+const folded = (name: string): string => name.normalize("NFD").toUpperCase().toLowerCase();
+
+/** The entry of `names` that `name` can be, in any letter case. */
+function among(names: readonly string[], name: string): string | undefined {
+  return names.includes(name) ? name : names.find((other) => folded(other) === folded(name));
+}
+
+/** What a refusal adds when the two names differ only in letter case. */
+export function caseNote(written: string, other: string): string {
+  return written === other
+    ? ""
+    : ` ("${written}" and "${other}" differ only in letter case, and a file system that ignores case keeps them as one branch, so this is refused on every platform)`;
+}
+
+/**
  * What a local branch name is, when a flow or a lane may not take it: the
  * flow's recorded base, else the repository's default branch.
  * A recorded base does not free the default branch: task pull requests would
@@ -125,17 +147,21 @@ export async function baseBranchRole(
   cwd: string,
   flow: Pick<FlowState, "baseBranch">,
   name: string,
-): Promise<"recorded-base" | "default-branch" | undefined> {
-  if (flow.baseBranch !== undefined && (await branchNames(cwd, flow.baseBranch)).includes(name)) {
-    return "recorded-base";
+): Promise<{ with: "recorded-base" | "default-branch"; held: string } | undefined> {
+  if (flow.baseBranch !== undefined) {
+    const held = among(await branchNames(cwd, flow.baseBranch), name);
+    if (held !== undefined) return { with: "recorded-base", held };
   }
-  return (await defaultBranches(cwd)).includes(name) ? "default-branch" : undefined;
+  const held = among(await defaultBranches(cwd), name);
+  return held === undefined ? undefined : { with: "default-branch", held };
 }
 
 /** What already holds a branch that a flow wants to use as its base, its own branch or a lane. */
-export type BranchConflict =
-  | { with: "flow-branch" | "recorded-base" | "default-branch" }
-  | { with: "lane"; task: FlowTask };
+export type BranchConflict = {
+  /** The asked name and the held one, which may differ from it in letter case only. */
+  asked: string;
+  held: string;
+} & ({ with: "flow-branch" | "recorded-base" | "default-branch" } | { with: "lane"; task: FlowTask });
 
 /**
  * The one rule for a flow's branches: its base, its own branch and every lane
@@ -151,15 +177,24 @@ export async function branchConflict(
   names: readonly string[],
   own?: FlowTask,
 ): Promise<BranchConflict | undefined> {
-  if (role !== "flow" && flow.branch !== undefined && names.includes(flow.branch)) return { with: "flow-branch" };
+  if (role !== "flow" && flow.branch !== undefined) {
+    for (const name of names) {
+      if (among([flow.branch], name) !== undefined) return { with: "flow-branch", asked: name, held: flow.branch };
+    }
+  }
   if (role !== "base") {
     for (const name of names) {
       const base = await baseBranchRole(cwd, flow, name);
-      if (base !== undefined) return { with: base };
+      if (base !== undefined) return { ...base, asked: name };
     }
   }
-  const holder = flow.tasks.find((task) => task !== own && task.lane !== undefined && names.includes(task.lane.branch));
-  return holder === undefined ? undefined : { with: "lane", task: holder };
+  for (const task of flow.tasks) {
+    if (task === own || task.lane === undefined) continue;
+    for (const name of names) {
+      if (among([task.lane.branch], name) !== undefined) return { with: "lane", task, asked: name, held: task.lane.branch };
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -175,7 +210,7 @@ export async function checkFlowBranch(
   const name = await localBranchName(cwd, branch, command);
   const conflict = await branchConflict(cwd, flow, "flow", [name]);
   if (conflict?.with === "lane") {
-    throw new Error(`${command}: "${name}" is the lane of ${conflict.task.id} in flow ${flow.id}, and a lane cannot be the flow branch.`);
+    throw new Error(`${command}: "${name}" is the lane of ${conflict.task.id} in flow ${flow.id}, and a lane cannot be the flow branch${caseNote(name, conflict.held)}.`);
   }
   if (conflict !== undefined) {
     const isBase = conflict.with === "recorded-base";
@@ -183,7 +218,7 @@ export async function checkFlowBranch(
       ? `the recorded base branch of flow ${flow.id}, and the flow branch cannot be the base branch`
       : "the default branch of the repository, and task pull requests would merge straight into it";
     throw new Error(
-      `${command}: "${name}" is ${why}. Switch to a branch of its own ` +
+      `${command}: "${name}" is ${why}${caseNote(name, conflict.held)}. Switch to a branch of its own ` +
         `(git switch -c <branch>) and retry, or name one with \`keryx flow branch set ${flow.id} --branch <branch> --reason "<why>"\`` +
         `${isBase ? `; if the recorded base is wrong, change it with \`keryx flow base set ${flow.id}\`` : ""}.`,
     );

@@ -38,6 +38,7 @@
 
 import { estimateMessageTokens } from "../harness/provider/context-guard";
 import { isInsideToolOutputDir, writeToolOutputFile } from "../harness/tool/output-spill";
+import { linesOutsideHunks } from "../lib/hunk-body";
 import type { NormalizedMessage } from "../harness/provider/types";
 
 /** Newest tool-result tokens that are never pruned. */
@@ -72,7 +73,7 @@ function tokens(text: string): number {
 /** Paths a unified diff writes (`+++ b/path`, or `--- a/path` for a deletion). */
 export function patchPaths(patch: string): string[] {
   const out: string[] = [];
-  for (const line of patch.split("\n")) {
+  for (const line of linesOutsideHunks(patch)) {
     const m = /^(?:\+\+\+|---) (?:[ab]\/)?(\S+)/.exec(line);
     if (m !== null && m[1] !== undefined && m[1] !== "/dev/null") {
       out.push(m[1]);

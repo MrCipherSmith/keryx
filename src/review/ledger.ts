@@ -10,8 +10,8 @@ import { describeUnusableResult, holdsResultList, lenientReviewResult } from "./
 import { needsContextQuestions, readSliceIds, scopeFingerprint, sliceReadingNotes, type RetryState } from "./retry-plan";
 import { reviewerStatus } from "./reviewer-status";
 import { type SliceManifest, packWavesByKind, waveBytesOf } from "./slice";
-import { ALWAYS_ROLE, DEEP_ROLES, ROLES_RUN_WITHOUT_SLICES, isRoutedManifest } from "./slice-routing";
-import { hasSliceRoleRouting, requiredSlices, sliceGraph, summarizeWaves } from "./waves";
+import { ALWAYS_ROLE, DEEP_ROLES } from "./slice-routing";
+import { requiredSlices, roleDispatchWaves, sliceGraph, summarizeWaves } from "./waves";
 import { fixSliceCoverage, priorDispositionsOf } from "./round-split";
 import { type DispatchUsage, type RunUsage, type UsageTotals, isEmptyRecord, splitUsage, usageFrom, usageTotals } from "./dispatch-usage";
 
@@ -347,9 +347,9 @@ function scannedResult(raw: string): ParsedResult | undefined {
   const fencedResults = fenced.filter(isReviewerResult);
   if (fencedResults.length > 0) {
     const last = fencedResults[fencedResults.length - 1]!;
-    return bare.filter(isReviewerResult).some((value) => value.status !== last.status) ? undefined : last;
+    return bare.filter(isReviewerResult).some((value) => reviewerStatus(value.status) !== reviewerStatus(last.status)) ? undefined : last;
   }
-  if (new Set(bare.filter(hasStatus).map((value) => value.status)).size > 1) return undefined;
+  if (new Set(bare.filter(hasStatus).map((value) => reviewerStatus(value.status))).size > 1) return undefined;
   const accepted = bare.filter(isReviewerResult);
   return accepted[accepted.length - 1];
 }
@@ -760,9 +760,9 @@ function runUsage(mine: readonly RawFile[]): RunUsage | "unknown" {
   return { tokens_in: totals.tokens_in, tokens_out: totals.tokens_out, ...(model === undefined ? {} : { model }), dispatches: totals.dispatches, unknown: totals.unknown, ...(totals.partial === undefined ? {} : { partial: totals.partial }), ...(totals.reported === undefined ? {} : { reported: totals.reported }) };
 }
 
-/** A routable role that slice routing gave no slice, in a routed manifest; the regression reviewer always runs (scope B). */
+/** A role the manifest gives no work ({@link roleDispatchWaves}): `review next` never hands it out, so no result is owed. */
 function routedOut(manifest: SliceManifest, reviewer: string): boolean {
-  return isRoutedManifest(manifest) && hasSliceRoleRouting(manifest, reviewer) && !ROLES_RUN_WITHOUT_SLICES.has(reviewer) && requiredSlices(manifest, reviewer).length === 0;
+  return roleDispatchWaves(manifest, reviewer).length === 0;
 }
 
 function routingHash(manifest: SliceManifest): string {

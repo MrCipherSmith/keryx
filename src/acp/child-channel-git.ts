@@ -16,6 +16,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { withoutGitDiscoveryOverrides } from "../lib/git-env";
 import { revisionOperand } from "../lib/git-revision";
+import { HunkBodyTracker } from "../lib/hunk-body";
 import type { TurnCommit } from "../harness/external/child/envelope";
 import { rm } from "node:fs/promises";
 import { createWorktree, removeWorktree, type PrepareStep } from "../commands/worktree-mechanism";
@@ -165,9 +166,15 @@ export function createChildGitPort(options: { readonly git?: GitRunner; readonly
       const staged = await git(cwd, ["diff", "--cached", "--name-only", "-z"]);
       if (staged.code === 0 && staged.stdout.split("\0").every((name) => name.length === 0)) return { status: "none" };
       const diff = await git(cwd, ["diff", "--cached", "--no-color", "--no-ext-diff", "-U0"]);
+      // Counted by hunk: an added `++ token` line is `+++ token` here, and must reach the secret check.
+      const body = new HunkBodyTracker();
       const addedLines = diff.stdout
         .split("\n")
-        .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
+        .filter((line) => {
+          if (body.consume(line)) return line.startsWith("+");
+          body.open(line);
+          return line.startsWith("+") && !line.startsWith("+++");
+        })
         .map((line) => line.slice(1))
         .join("\n");
       let findings: readonly string[];

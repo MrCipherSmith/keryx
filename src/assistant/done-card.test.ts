@@ -167,7 +167,7 @@ describe("the post", () => {
     await processNow().flush();
     const [first, second] = api.sent.map((message) => message.text);
     expect(first).toMatch(/<pre>[^`]*notes\.txt[^`]*<\/pre>/);
-    expect(first).toContain("Created notes[.]txt:");
+    expect(first).toContain("Created <code>notes.txt</code>:");
     expect(first).not.toContain("```");
     expect(second).toMatch(/<pre>[^~]*https:\/\/evil\.example[^~]*<\/pre>/);
     expect(second).not.toContain("~~~");
@@ -273,6 +273,42 @@ describe("what the card carries", () => {
     expect(first).toContain("evil[.]example/sum");
     expect(first?.replace(/<(pre|code)\b[\s\S]*?<\/\1>/g, "")).not.toMatch(/https?:\/\/|evil\.example/);
     expect(second).not.toMatch(/https?:\/\/|evil\.example/);
+  });
+
+  test("a file name of any ordinary ending is written as it is, in the title and the body, also with a line number", async () => {
+    const names = ["sum.js", "app.vue", "Dockerfile.dev", ".env.local", "src/lib.rs:12", "run.sh", "notes.md", "a.tar.gz", "/tmp/x/main.py"];
+    const card = queue({ task: `add a sum function to ${names.slice(0, 5).join(" ")}`, text: names.map((name) => `Edited ${name}: done. Is ${name}?`).join("\n") });
+    await processNow().flush();
+    const text = api.sent[0]!.text;
+    expect(card.summary).not.toContain("[.]");
+    expect(card.task).not.toContain("[.]");
+    for (const name of names) expect(text).toContain(`<code>${name}</code>`);
+    expect(text.split("\n")[0]).toContain("<code>sum.js</code>");
+  });
+
+  test("a look-alike domain and a link stay disarmed, in the title and the body", async () => {
+    const hostile = "evil.com example.rs/path https://example.rs/a.js //host.sh/x www.evil.net user@host.sh host.sh:8080/x a.md?q=1 evil。com";
+    queue({ task: hostile.slice(0, 100), text: hostile });
+    await processNow().flush();
+    const outside = api.sent[0]!.text.replace(/<(pre|code)\b[\s\S]*?<\/\1>/g, " ");
+    expect(outside).not.toMatch(/[\w]\.(com|rs|sh|md|net)\b|:\/\//);
+    expect(api.sent[0]!.text).not.toMatch(/<code>[^<]*(evil\.com|example\.rs|host\.sh|evil\.net|a\.md)/);
+  });
+
+  test("a name in any alphabet is written as it is; a host or a link in one stays disarmed", async () => {
+    const names = ["analysis.ipynb", "report.docx", "App.csproj", "отчёт.txt", "мой_файл.md", "docs/ünï/naïve.py"];
+    queue({ text: names.map((name) => `Edited ${name}: done.`).join("\n") });
+    await processNow().flush();
+    for (const name of names) expect(api.sent[0]!.text).toContain(`<code>${name}</code>`);
+
+    api.sent.length = 0;
+    const hosts = ["пример.рф", "evil.shрф", "//пример.sh/x", "https://пример.рф/отчёт.md", "почта@пример.sh"];
+    queue({ text: hosts.join(" ") });
+    await processNow().flush();
+    const text = api.sent[0]!.text;
+    for (const host of hosts) expect(text).not.toContain(host);
+    expect(text).not.toMatch(/:\/\/|<code>[^<]*пример/);
+    expect(text).toContain("пример[.]рф");
   });
 
   test("at most 500 code points of the message: no link, no secret, no control character, no markup of its own", async () => {

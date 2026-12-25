@@ -21,6 +21,7 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import path, { join } from "node:path";
 import { optionValue, optionValues, rejectUnknownFlags } from "../lib/args";
 import { pathExists, toPosix, writeFileAtomic } from "../lib/fs";
+import { unquoteGitPath } from "../lib/git-path";
 import { assertGitRevision, revisionOperand } from "../lib/git-revision";
 // Through the security facade, not `security/redact` directly — same
 // discipline as `src/review/conform-jev.ts`/`conform-clauses.ts`.
@@ -61,7 +62,8 @@ import { type CheckSummary, collectPrContext, parseGhChecks } from "../review/co
 import { unjudgedMutants, runMutation, parseMutantSpec, renderMutationTable, writeMutationEvidence, MUTANTS_SPEC, EVIDENCE_DIR, BaselineError, SCRATCH_MODES, type ScratchMode } from "../review/mutate";
 import { compareReference, loadPackageEvidence, parseReferenceReport, renderComparison } from "../review/compare-reference";
 import { installedRosterRoles } from "../review/roster";
-import { DEPTH_REQUESTS, ROUND_DEPTH_FILE, decideRoundDepth, packageChangedLines, packageDepthBasis, packageHasBlastRadius, packageHasPrContext, packageScopeFiles, projectRootOfPackage, requiredReviewers, type DepthRequest } from "../review/coverage";
+import { decisionMaker } from "../review/operator-decisions";
+import { DEPTH_REQUESTS, ROUND_DEPTH_FILE, decideRoundDepth, wholeChange, packageChangedLines, packageDepthBasis, packageHasBlastRadius, packageHasPrContext, packageScopeFiles, projectRootOfPackage, requiredReviewers, type DepthRequest } from "../review/coverage";
 import { optInRolesFromArgs, optionalRolesLine, packageEnabledRoles, recordEnabledRoles } from "../review/role-switches";
 import { packageEstimateLine } from "../review/estimate-actual";
 import { CONFIRM_PLAN_TOOL, estimatePackage, planConfirmationFor, planConfirmed, renderEstimate, writePlanConfirmation } from "../review/estimate";
@@ -69,7 +71,7 @@ import { readJsonFileOr } from "../lib/json";
 import { structuralJsonPaths, type SliceManifest } from "../review/slice";
 import { printPlanHelp, runPlan } from "./review-plan";
 import { printPlanEvalHelp, runPlanEval } from "./review-plan-eval";
-import { FIRST_FILES } from "../review/coverage-complete";
+import { FIRST_FILES, recordScopeB } from "../review/coverage-complete";
 import { collectReviewers, renderReviewerInventoryMarkdown, type CollectReviewersDeps } from "../review/reviewers";
 import { printImportHelp, runImportReviewers } from "../review/import-reviewers";
 // flow 330/332/333: registration only. The command itself, and every helper
@@ -98,10 +100,10 @@ import { CHECKOUTS_FLAGS, CHECKOUTS_HELP, runReviewCheckouts } from "./review-ch
 import { printChunksHelp, printCoverageHelp, runChunks, runCoverage } from "./review-chunks";
 import { ensurePackageLayers, printLayersHelp, resolvePackageDir, runLayers } from "./review-layers";
 import { PackageGraphError, loadPackageGraph, readLayers } from "../review/layers";
-import { changedFilesArgv, radiusDiffArgv, radiusRange } from "../review/radius-range";
+import { changedFilesArgv, radiusDiffArgv, radiusRange, removedFilesArgv } from "../review/radius-range";
 import { findTextLinks, gitGrepSearcher, ripgrepSearcher } from "../review/text-links";
 import { detectTestCommand, writeTestsToRun } from "../review/tests-to-run";
-import { createGdgraphService, gitSourceReader, parseDiffHunks, workingTreeSourceReader } from "../gdgraph/service";
+import { createGdgraphService, gitSourceReader, parseDiffHunks, withRemovedFiles, workingTreeSourceReader } from "../gdgraph/service";
 import { keryxSelfCommand } from "../harness/tool/builtin/metaproject-tools";
 import { shellWord } from "../lib/shell-quote";
 import { layersSummaryLine } from "../review/layers-view";
@@ -144,7 +146,9 @@ import { DESK_REVIEW_PASS_ENV } from "../review/round-continuation";
 import { findPreviousRound, NOT_REVIEW_PACKAGES, skippedRound, type PriorRoundDeps, type PriorRoundResult, type PriorRoundTarget } from "../review/prior-round";
 import { recordFinishedRound } from "../review/round-registry";
 import { carryPremiseDecisions } from "../review/premise-question";
-import { renderRoundLine, ROUND_FILE, writeRoundRecord } from "../review/round-record";
+import { readRoundRecord, renderRoundLine, ROUND_FILE, writeRoundRecord } from "../review/round-record";
+import { packageReadFiles, roundCatchUp } from "../review/recorded-delta";
+import { isDeltaRound } from "../review/round-split";
 // Flow 328, AC6: attach the latest CACHED check-ac result to a review
 // package. Minimal, additive — this hook never triggers a fresh Jev call
 // (that spend only happens via `keryx flow check-ac`/the advisory notices in
@@ -1345,7 +1349,8 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   // Refused before any lookup: a path given as the id once made a nested `.metaproject` tree under the reviews root.
   const reviewIdRefusal = reviewId === undefined ? undefined : reviewIdProblem(reviewId);
   if (reviewIdRefusal !== undefined) throw new Error(`--review-id: ${reviewIdRefusal}`);
-  if (mode === "ingest" && targetKind === "pr" && reviewId === undefined) {
+  // `ingest` without --target records a `report` target, whose ref may still name the pull request of an open round.
+  if (mode === "ingest" && (targetKind === "pr" || targetKind === "report") && reviewId === undefined) {
     const refusal = await openRoundRefusal(cwd, targetRef, optionValue(args, "--head")?.trim() || undefined);
     if (refusal !== undefined) throw new Error(refusal);
   }
@@ -1500,7 +1505,8 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
     // to another head. That package existed before this command, so it is refused as it is, with no round record.
     const lateRefusal = roundLimit === undefined || detected === earlyRound?.detected ? undefined : roundLimitRefusal(detected.round.round, roundLimit, targetRef);
     if (lateRefusal !== undefined) throw new Error(lateRefusal.replace("no review package was created", `${result.path} was not given a round record`));
-    await writeRoundRecord(result.path, detected.round, detected.priorFindings, detected.identity);
+    const catchUp = await roundCatchUp(result.path, detected.round);
+    await writeRoundRecord(result.path, { ...detected.round, ...(catchUp === undefined ? {} : { catchUp }) }, detected.priorFindings, detected.identity);
     // Only an ACP-owned shell supplies this child context. Desktop's isolated worker owns its own attempt.
     const sessionId = process.env.KERYX_REVIEW_SESSION_ID;
     const sessionRoot = process.env.KERYX_REVIEW_SESSION_PROJECT_ROOT;
@@ -4133,7 +4139,10 @@ async function runRequired(args: string[]): Promise<void> {
     ? [...new Set([...scope.files, ...structured])]
     : packageFiles;
   const forceFull = args.includes("--all") ? "--all" : args.includes("--gating") ? "--gating" : undefined;
-  const decision = await decideRoundDepth(process.cwd(), depthArg, { files, changedLines, forceFull });
+  // A delta round is as deep as the whole change needs; its own files and lines are still what the decision is tied to.
+  const round = packageDir === undefined ? undefined : readRoundRecord(packageDir);
+  const whole = packageDir === undefined || !isDeltaRound(round) ? { files, changedLines } : await wholeChange(packageDir);
+  const decision = await decideRoundDepth(process.cwd(), depthArg, { files: whole?.files, changedLines: whole?.changedLines, forceFull });
   // The opt-in is the flags plus what the package recorded (`start --style`), so a later `required --package` cannot drop it.
   const optIn = [...new Set([...optInRolesFromArgs(args), ...(packageDir === undefined ? [] : await packageEnabledRoles(packageDir))])];
   const baseSet = await requiredReviewers(process.cwd(), mode, files, {
@@ -4148,7 +4157,8 @@ async function runRequired(args: string[]): Promise<void> {
         : packageDir !== undefined && packageHasPrContext(packageDir),
     depth: decision.depth,
   });
-  // A delta round's fix slices are read by the reviewers that authored the findings they answer (flow 458): they join the set.
+  // A delta round's fix slices are read by the reviewers that authored the findings they answer (flow 458), and scope B by
+  // review-regression: they join the set.
   const fixRoles = sliceManifest !== undefined && Array.isArray(sliceManifest.slices) ? (await installedRosterRoles(process.cwd(), sliceManifest)).filter((role) => !baseSet.required.includes(role)) : [];
   const set = fixRoles.length === 0 ? baseSet : { ...baseSet, required: [...baseSet.required, ...fixRoles].sort() };
   if (packageDir !== undefined) {
@@ -4169,7 +4179,7 @@ async function runRequired(args: string[]): Promise<void> {
   console.log(`depth: ${set.depth} (${decision.reason})`);
   console.log(`mode: ${set.mode}${set.filesKnown ? "" : " (no scope file list: path-gated reviewers stay required)"}`);
   console.log(`required (${set.required.length}): ${set.required.join(", ")}`);
-  if (fixRoles.length > 0) console.log(`fix slices add: ${fixRoles.join(", ")} (they authored findings a fix slice answers)`);
+  if (fixRoles.length > 0) console.log(`slices and blast radius add: ${fixRoles.join(", ")} (a fix or second-look slice, routed security code, or dependents in scope B)`);
   for (const item of set.excluded) console.log(`excluded: ${item.reviewer} - ${item.reason}`);
   for (const warning of warnings) console.log(`warning: ${warning}`);
 }
@@ -4767,13 +4777,15 @@ async function runBlastRadius(args: string[]): Promise<void> {
   const changedFiles =
     explicit !== undefined
       ? explicit.split(",").map((item) => item.trim()).filter(Boolean)
-      : (await gitLines(changedFilesArgv(range, ref))).filter(Boolean);
+      : (await gitLines(changedFilesArgv(range, ref))).filter(Boolean).map(unquoteGitPath);
+  // A deleted file and the old path of a rename may still be imported: they are walked, but are no file of the head.
+  const removedFiles = explicit !== undefined ? [] : (await gitLines(removedFilesArgv(range, ref))).filter(Boolean).map(unquoteGitPath);
 
   // Flow 451 AC7: a recount against a base that changes the file count past RECOUNT_RATIO x the package's own scope
   // (`--ref develop` turned 25 files into 1547) is refused, with both numbers, before anything is written.
   const recountPackage = optionValue(args, "--package");
   if (recountPackage !== undefined) {
-    const refusal = recountRefusal(changedFiles.length, (await packageScopeFiles(resolvePackageDir(args, cwd))) ?? [], recountPackage);
+    const refusal = recountRefusal(changedFiles.length, await packageReadFiles(resolvePackageDir(args, cwd)), recountPackage);
     if (refusal !== undefined) {
       console.error(refusal);
       process.exitCode = 1;
@@ -4786,11 +4798,12 @@ async function runBlastRadius(args: string[]): Promise<void> {
   const previous = previousPath === undefined ? undefined : await readPreviousRadius(previousPath);
   const decision = blastRadiusRecomputeDecision({
     changedFiles,
+    removedFiles,
     isFinalRound,
     previous:
       previous === undefined
         ? undefined
-        : { changedFiles: previous.changedFiles, depth: previous.depth, maxFiles: previous.maxFiles },
+        : { changedFiles: previous.changedFiles, removedFiles: previous.removedFiles, depth: previous.depth, maxFiles: previous.maxFiles },
     depth,
     maxFiles,
   });
@@ -4851,9 +4864,11 @@ async function runBlastRadius(args: string[]): Promise<void> {
           changedFiles,
           search: range === undefined ? ripgrepSearcher(projectRoot) : gitGrepSearcher(projectRoot, range.head),
         });
+  graph = await withRemovedFiles(projectRoot, graph, removedFiles);
   const radius = computeBlastRadius({
     graph,
     changedFiles,
+    removedFiles,
     testFiles,
     config: { depth, maxFiles, includeRelatedTests },
     symbols,
@@ -4867,7 +4882,7 @@ async function runBlastRadius(args: string[]): Promise<void> {
         buildDegradationConsumers({
           graph,
           changedExports: changedExportsOf(radius),
-          changedFiles: radius.changedFiles,
+          changedFiles: [...radius.changedFiles, ...(radius.removedFiles ?? [])],
           barrels: barrelsOf(radius),
           cap: degradationCap,
         }),
@@ -4898,6 +4913,8 @@ async function runBlastRadius(args: string[]): Promise<void> {
       console.error(planned);
     }
   }
+  // A radius computed after the cut changes who has work: the slice manifest names how much scope B there is to read.
+  if (packageOption !== undefined && !wantsDegradation) await recordScopeB(resolvePackageDir(args, cwd));
   if (radius.counts.changedFilesUnresolved > 0) {
     console.error(
       `unresolved: ${radius.counts.changedFilesUnresolved} changed file(s) are absent from the code graph; their blast radius is unknown, not empty.`,
@@ -5402,7 +5419,7 @@ async function runComplete(args: string[], seams?: ReviewCommandSeams): Promise<
   for (const warning of warnings) console.error(`warning: ${warning}`);
   if (coverageWaiver !== undefined) {
     const shown = coverageWaiver.files.slice(0, FIRST_FILES).join(", ");
-    console.log(`coverage waived by the operator (${coverageWaiver.time}): "${coverageWaiver.operatorQuote}"; ${coverageWaiver.files.length} file(s) not reviewed: ${shown}${coverageWaiver.files.length > FIRST_FILES ? ", …" : ""}`);
+    console.log(`coverage waived by ${decisionMaker(coverageWaiver.confirmedVia)} (${coverageWaiver.time}): "${coverageWaiver.operatorQuote}"; ${coverageWaiver.files.length} file(s) not reviewed: ${shown}${coverageWaiver.files.length > FIRST_FILES ? ", …" : ""}`);
   }
   console.log(`# managed review complete: ${manifest.reviewId}`);
   console.log(`status: ${manifest.status}`);

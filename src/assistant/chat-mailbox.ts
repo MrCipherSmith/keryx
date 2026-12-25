@@ -16,7 +16,7 @@ import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { escapeHtml } from "../remote/format-html";
 import { type BotApi, isBotApiError } from "../remote/types";
-import { redactSensitiveLines, redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
 import { linkedRecord } from "./registry-closure";
 import { processIsAlive } from "./telegram-runtime";
@@ -396,7 +396,7 @@ export function queueVoice(dir: string | undefined, recap: string, now: number =
   if (safe.length === 0) return;
   const spoken = normalizedForCompare(safe);
   // A recap taken from the reply's own first sentences says nothing new: quoting it would print the reply twice.
-  const repeats = spoken.length > 0 && turn.replyText !== undefined && normalizedForCompare(redactSensitiveText(turn.replyText)).includes(spoken);
+  const repeats = spoken.length > 0 && turn.replyText !== undefined && normalizedForCompare(redactSensitiveLines(turn.replyText)).includes(spoken);
   put(
     voiceBox(dir),
     dir,

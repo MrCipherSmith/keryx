@@ -52,12 +52,28 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 
 type Radius = { files?: Array<{ file?: unknown }>; dropped?: Array<{ file?: unknown; reason?: unknown; detail?: unknown }> };
 
-async function readManifest(packageDir: string): Promise<SliceManifest | undefined> {
+/** The slice manifest a package was reviewed by: its own, else the copy the ledger build left. */
+export async function readManifest(packageDir: string): Promise<SliceManifest | undefined> {
   for (const candidate of [path.join(packageDir, "slices", "manifest.json"), path.join(packageDir, SLICE_MANIFEST_COPY)]) {
     const found = await readJson<SliceManifest>(candidate);
     if (found !== undefined && Array.isArray(found.slices)) return found;
   }
   return undefined;
+}
+
+/** The files of scope B the package's blast radius holds (the ones its cap dropped are the chunk pass's); undefined without a record. */
+export async function scopeBFiles(packageDir: string): Promise<string[] | undefined> {
+  const radius = await readJson<Radius>(path.join(packageDir, "blast-radius.json"));
+  return radius === undefined ? undefined : [...new Set((radius.files ?? []).map((entry) => entry.file).filter(text))].sort();
+}
+
+/** Record the size of scope B in the package's slice manifest, when it has one: a radius computed after the cut changes who has work. */
+export async function recordScopeB(packageDir: string): Promise<void> {
+  const file = path.join(packageDir, "slices", "manifest.json");
+  const manifest = await readJson<SliceManifest>(file);
+  const files = await scopeBFiles(packageDir);
+  if (manifest === undefined || files === undefined || manifest.scopeBFiles === files.length) return;
+  await writeFileAtomic(file, `${JSON.stringify({ ...manifest, scopeBFiles: files.length }, null, 2)}\n`);
 }
 
 function coveredSliceIds(dispatch: Record<string, unknown> | undefined, retry: unknown): Set<string> {
@@ -77,7 +93,7 @@ function coveredSliceIds(dispatch: Record<string, unknown> | undefined, retry: u
 }
 
 function scopeBRunComplete(dispatch: Record<string, unknown> | undefined): boolean {
-  return dispatchRunRecords(dispatch).some((run) => run.reviewer === BLAST_RADIUS_SCOPE_REVIEWER && run.status === "complete" && run.scopeComplete !== false);
+  return dispatchRunRecords(dispatch).some((run) => run.reviewer === BLAST_RADIUS_SCOPE_REVIEWER && run.status === "complete" && run.scopeComplete !== false && run.routedOut !== true);
 }
 
 /**
@@ -117,7 +133,7 @@ export async function computeCoverage(packageDir: string, options: ComputeCovera
   const scopeA = (await packageScopeFiles(packageDir)) ?? [];
   const chunkPass: ChunkPass | null = hasChunkPlan(packageDir) ? await computeChunkPass(packageDir) : null;
 
-  const radiusFiles = (radius?.files ?? []).map((entry) => entry.file).filter(text);
+  const radiusFiles = await scopeBFiles(packageDir) ?? [];
   const dropped = (radius?.dropped ?? []).filter((entry) => text(entry.file));
   const capDropped = dropped.filter((entry) => isCapDrop(entry.reason)).map((entry) => entry.file as string);
   const preFiltered = new Map(dropped.filter((entry) => entry.reason === "pre-filter").map((entry) => [entry.file as string, text(entry.detail) ? `pre-filter: ${entry.detail}` : "pre-filter"]));

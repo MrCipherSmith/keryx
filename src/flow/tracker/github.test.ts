@@ -63,6 +63,30 @@ test("prStatus gives up on a gh that does not answer, and says so", async () => 
   expect(result).toMatchObject({ exists: false, state: null, error: expect.stringContaining("gh was stopped before it answered") });
 }, 15_000);
 
+// A dead `gh auth status` is not "signed out": callers would then skip the pull request checks.
+test("detect gives up on a gh that does not answer, and leaves the read to say so", async () => {
+  const detect = githubAdapter.detect as (options: { timeoutMs: number }) => Promise<boolean>;
+  const { result } = await withGh("sleep 30", () => detect({ timeoutMs: 300 }));
+  expect(result).toBe(true);
+}, 15_000);
+
+test("every gh call of the adapter has a time limit", async () => {
+  const spawn = spyOn(Bun, "spawn");
+  try {
+    await withGh(`echo '{}'`, async () => {
+      await githubAdapter.detect();
+      await githubAdapter.fetchIssue({ repo: "acme/app", number: 1 });
+      await githubAdapter.comment({ repo: "acme/app", number: 1 }, "body");
+      await githubPrFiles("u");
+      await githubPostReview("u", "COMMENT", "body");
+    });
+    const limits = spawn.mock.calls.map((call) => (call as unknown as [string[], { timeout?: number }])[1].timeout);
+    expect(limits).toEqual([20_000, 20_000, 60_000, 20_000, 60_000]);
+  } finally {
+    spawn.mockRestore();
+  }
+});
+
 test("both reads of prStatus are limited when the caller names no limit", async () => {
   const spawn = spyOn(Bun, "spawn");
   try {
@@ -116,3 +140,27 @@ test("the PR file list and the posted review pass the reference to gh as an oper
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// The pipes of a `gh` that is a wrapper script stay open while its child lives; neither the call nor the process waits.
+test.each([
+  ["a gh that hangs", "sleep 40", { exists: false }],
+  ["a gh that answered and left a child", "echo '{\"state\":\"OPEN\"}'; sleep 40 &", { exists: true, state: "OPEN" }],
+] as const)("%s does not keep the command running", async (_name, script, expected) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "keryx-gh-child-"));
+  try {
+    await writeFile(path.join(dir, "gh"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    const read = `const { githubAdapter } = await import(${JSON.stringify(path.join(import.meta.dir, "github.ts"))});
+      console.log(JSON.stringify(await githubAdapter.prStatus("u", { checks: false, timeoutMs: 2000 })));`;
+    const started = Date.now();
+    const proc = Bun.spawn([process.execPath, "-e", read], {
+      env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env["PATH"] ?? ""}` },
+      stdout: "pipe",
+    });
+    const out = await new Response(proc.stdout).text();
+    await proc.exited;
+    expect(Date.now() - started).toBeLessThan(20_000);
+    expect(JSON.parse(out)).toMatchObject(expected);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);

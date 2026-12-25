@@ -42,7 +42,7 @@ import {
   type ReviewFindingSeverity,
   type StructuredReviewFinding,
 } from "./types";
-import type { PremiseDecisionSubject, PremiseQuestionDecision } from "./operator-decisions";
+import { decisionMaker, type PremiseDecisionSubject, type PremiseQuestionDecision } from "./operator-decisions";
 
 /** The only properties a claim may carry. Anything else is a shape the judge has no authority over. */
 export const PREMISE_CLAIM_PROPERTIES = [
@@ -718,7 +718,7 @@ export function applyPremiseDecision<T extends object>(finding: T, decision: Pre
     ...(ownDismissal ? rest : record),
     premise: { ...premise, operator },
     ...(decision.answer === "dismiss" && open
-      ? { disposition: { state: "dismissed-incorrect", evidence: `operator (${decision.confirmedVia}${decision.hostQuestion === undefined ? "" : ` ${decision.hostQuestion.source}:${decision.hostQuestion.ref}`}, ${decision.at}) on the premise question: ${decision.reason}` } }
+      ? { disposition: { state: "dismissed-incorrect", evidence: `${decisionMaker(decision.confirmedVia) === "Auto mode" ? "Auto mode" : "operator"} (${decision.confirmedVia}${decision.hostQuestion === undefined ? "" : ` ${decision.hostQuestion.source}:${decision.hostQuestion.ref}`}, ${decision.at}) on the premise question: ${decision.reason}` } }
       : {}),
   } as unknown as T;
 }

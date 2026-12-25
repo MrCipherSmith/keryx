@@ -74,3 +74,85 @@ test("flow 467: a mention of a verb and the flag that is not one keryx invocatio
 test("flow 467: the floor's verb list is the operator commands that record a decision", () => {
   expect([...HOST_QUESTION_VERBS, "verify-run"].sort()).toEqual([...OPERATOR_COMMANDS].sort());
 });
+
+test("a quoted or escaped spelling of a forbidden flow command is refused like the plain one", () => {
+  for (const command of [
+    'keryx flow task "lane" 001 T2 --branch b',
+    "keryx flow task 'plan' 001 T2",
+    "keryx flow de\\livery set 001 task-prs --reason r",
+    `"keryx" 'flow' "task" 'lane' 001 T2`,
+    "keryx flow br''anch set 001 --branch b --reason r",
+    "keryx flow \\\n complete 001",
+    `sh -c 'keryx "flow" complete 001'`,
+    'keryx "flow" close 001',
+    'npm "publish"',
+  ]) {
+    expect(unattendedShellRefusal(command), command).toBeDefined();
+  }
+});
+
+test("an unattended run cannot choose task pull requests at flow init", () => {
+  for (const command of [
+    "keryx flow init --title x --delivery task-prs",
+    "keryx flow init --title x --delivery=task-prs",
+    'keryx flow init --delivery "task-prs" --title x',
+    "keryx flow init --title x '--delivery' task-prs",
+    'keryx flow init --title x --delivery "$MODE"',
+    "keryx flow init --title x --delivery",
+    "keryx flow init --title x --delivery single-pr --delivery task-prs",
+  ]) {
+    expect(unattendedShellRefusal(command), command).toContain("--delivery");
+  }
+  for (const command of [
+    "keryx flow init --title x",
+    "keryx flow init --title x --delivery single-pr",
+    "keryx flow init --title x --delivery=single-pr && keryx flow list",
+  ]) {
+    expect(unattendedShellRefusal(command), command).toBeUndefined();
+  }
+});
+
+/** Every way the shell lets a word be written, with a forbidden command (`true`) and an ordinary one (`false`). */
+test.each([
+  // A line break inside a quoted word does not hide what follows it.
+  ['keryx flow init --title "a\nb" --delivery task-prs', true],
+  ["keryx flow init --title 'a\nb' --delivery=task-prs", true],
+  ["keryx flow init --title $'a\nb' --delivery task-prs", true],
+  ["keryx flow init --title $'it\\'s; one' --delivery task-prs", true],
+  ['keryx flow init --title "a\nb" "--delivery" \'task-prs\'', true],
+  ["keryx flow init --delivery \\\ntask-prs", true],
+  ["keryx fl\\\now complete 001", true],
+  ['keryx "fl\\\now" complete 001', true],
+  ["keryx $'flow' $'\\x63omplete' 001", true],
+  ['keryx $"flow" complete 001', true],
+  // Redirections between the words.
+  ["keryx flow 2>/dev/null close 001", true],
+  ["keryx flow >x task lane 001 T2", true],
+  ["keryx >>log 2>&1 flow complete 001", true],
+  ["keryx flow &>x init --delivery task-prs", true],
+  ["keryx flow <in init --delivery task-prs", true],
+  // Scripts, substitutions, heredocs and pipes.
+  ["bash -c 'keryx \"flow\" complete 001'", true],
+  ['sh -c "keryx flow init --title \\"a\nb\\" --delivery task-prs"', true],
+  ["eval keryx '\"flow\"' complete 001", true],
+  ['echo "$(keryx \'flow\' complete 001)"', true],
+  ["echo 'keryx \"flow\" complete 001' | sh", true],
+  ["sh <<EOF\nkeryx \"flow\" complete 001\nEOF", true],
+  ["cat <<EOF\nit's text\nEOF\nkeryx \"flow\" complete 001", true],
+  ["# it's a note\nkeryx 'flow' complete 001", true],
+  ['echo x > fl""ow.json', true],
+  // Ordinary commands, all allowed by 1.0.0.
+  ['grep -n "flow" start.sh', false],
+  ["grep -rn 'flow \"close\"' src", false],
+  ["grep -rn \"flow 'start'\" docs", false],
+  ["git grep 'flow \"complete\"' src", false],
+  ['keryx flow init --title "explain --delivery flag"', false],
+  ['keryx flow init --title "two\nlines" --delivery single-pr', false],
+  ["keryx flow init --title x >out.txt 2>&1", false],
+  ["keryx flow status 001 2>/dev/null", false],
+  ['git commit -m "fix: flow \\"close\\" wording"', false],
+  ['git commit -m "first line\nit\'s the second"', false],
+  ["bun test src/flow/lane.test.ts", false],
+] as const)("the shell's reading of %j is refused: %p", (command, refused) => {
+  expect(unattendedShellRefusal(command) !== undefined).toBe(refused);
+});

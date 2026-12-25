@@ -17,6 +17,7 @@ import { flowCommand } from "../commands/flow";
 import { taskAttemptCount, taskResumeState } from "./machine";
 import { createFlowService } from "./service";
 import { migrateFlow } from "./store";
+import { nextAttempt } from "./task-plan";
 import type { AttemptOutcome, FlowService, FlowServiceDeps, FlowState, FlowTask, TrackerAdapter } from "./types";
 
 let ROOT = "";
@@ -325,4 +326,30 @@ test("Keryx Desktop's shared cases give the number flow status shows, also for a
     } as unknown as FlowState);
     expect({ name, attempts: taskAttemptCount(flow.tasks[0]!) }).toEqual({ name, attempts });
   }
+});
+
+test("a damaged entry in an attempt log is skipped by the resume state and the next attempt number", () => {
+  const at = "2026-01-02T08:00:00.000Z";
+  const task = {
+    status: "in-progress",
+    attempts: { count: 2, log: [{ at, outcome: "started" }, null] },
+  } as unknown as FlowTask;
+  expect(taskResumeState(task)).toMatchObject({ kind: "unresolved", reason: "log-incomplete", attempts: 2 });
+  expect(nextAttempt(task)).toBe(2);
+  const unreadable = { status: "todo", attempts: { count: 1, log: [null] } } as unknown as FlowTask;
+  expect(taskResumeState(unreadable)).toMatchObject({ kind: "unresolved", reason: "count-without-log", attempts: 1 });
+});
+
+test.each([[[null]], ["oops"], [5], [true]])("an attempt recorded on a task whose record is %j is stored", async (damaged) => {
+  await fresh();
+  const service = createFlowService(makeDeps());
+  const { id, dir } = await startedFlow(service);
+  const raw = await readRawFlow(dir);
+  (raw.tasks.find((task) => task.id === "T1") as { attempts?: unknown }).attempts = damaged;
+  await writeFile(path.join(ROOT, ".metaproject", "flows", dir, "flow.json"), JSON.stringify(raw), "utf8");
+  await service.taskAttempt({ cwd: ROOT, id, taskId: "T1", outcome: "started" });
+  expect((await readRawFlow(dir)).tasks.find((task) => task.id === "T1")?.attempts).toMatchObject({
+    count: 1,
+    log: [{ outcome: "started" }],
+  });
 });

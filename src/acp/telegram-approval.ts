@@ -3,7 +3,7 @@ import type { AcpPermissionOption, AcpRequestPermissionResponse } from "./protoc
 import type { PressedApproval } from "../remote/client";
 import type { LiveShellDecision } from "../remote-control/live-shell";
 import { ProjectedDecision, type DecisionSource } from "./telegram-decision";
-import { DESKTOP_ANSWERED } from "./assistant-leg";
+import { DESKTOP_ANSWERED, DESKTOP_UNANSWERED } from "./assistant-leg";
 import { CARD_CHOICE_OPTION_ID } from "./permission";
 
 /**
@@ -69,7 +69,10 @@ export async function raceProjectedApproval(options: {
       hubProjection.abort();
       // The assistant leg is told when the desktop's card selected an option (flow 541: "answered in the chat").
       const desktopSelected = outcome.kind === "answered" && outcome.source === "desktop" && outcome.value.outcome.outcome === "selected";
-      assistantProjection.abort(desktopSelected ? DESKTOP_ANSWERED : undefined);
+      // A decision that ended with nobody's answer (the turn or the app is gone, the card was dismissed) says so: its
+      // Telegram card must never claim an answer was given in the app.
+      const unanswered = outcome.kind !== "answered" || (outcome.source === "desktop" && !desktopSelected);
+      assistantProjection.abort(desktopSelected ? DESKTOP_ANSWERED : unanswered ? DESKTOP_UNANSWERED : undefined);
       if (outcome.kind !== "answered" || outcome.source !== "telegram") {
         // The topic says where it was answered (remote/client.ts `closeByFor`); nobody's answer is "cancelled".
         projection.abort(outcome.kind === "answered" ? outcome.source : "cancelled");

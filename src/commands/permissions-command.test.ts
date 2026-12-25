@@ -276,7 +276,7 @@ describe("keryx permissions (CLI)", () => {
 
   test("the verb is routed and its group has the subcommand vocabulary", () => {
     expect(CLI_ROUTES.permissions).toBeDefined();
-    expect(GROUP_SUBCOMMANDS.get("permissions")).toEqual(["list", "remove"]);
+    expect(GROUP_SUBCOMMANDS.get("permissions")).toEqual(["list", "remove", "rm", "help"]);
     expect(groupUsage("permissions")).toContain("keryx permissions list");
   });
 

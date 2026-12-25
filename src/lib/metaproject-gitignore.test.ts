@@ -61,6 +61,7 @@ test("the managed block ignores the recommendation journal", () => {
 
 test("the managed block ignores the mutation scratch directory", () => {
   expect(renderMetaprojectGitignoreBlock()).toContain(".metaproject/data/review/mutate-scratch/\n");
+    expect(renderMetaprojectGitignoreBlock()).toContain(".metaproject/data/gdskills/skill-backups/\n");
 });
 
 // The impact-evidence hook writes its per-session touch state and event log on a

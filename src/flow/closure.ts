@@ -261,6 +261,7 @@ export function closeQuestion(input: {
   pr: string | null;
   supersededBy?: string | undefined;
   signedBy?: string | undefined;
+  earlier?: number | undefined;
 }): string {
   const failing = input.gates.filter((gate) => gate.status === "fail").map((gate) => gate.name);
   return (
@@ -269,6 +270,7 @@ export function closeQuestion(input: {
     `Reason: ${input.reason}. ` +
     (input.supersededBy === undefined ? "" : `Superseded by: ${input.supersededBy}. `) +
     signerText(input.signedBy) +
+    earlierText(input.earlier) +
     closeContext(input)
   );
 }
@@ -278,6 +280,14 @@ function signerText(signedBy: string | undefined): string {
   return signedBy === undefined ? "" : `Signed by: ${signedBy}. `;
 }
 
+/**
+ * A flow that was closed and reopened before says so, so a yes given to the earlier question does not read as the
+ * current one: the operator's reopen undid that answer, and closing again is asked again.
+ */
+function earlierText(earlier: number | undefined): string {
+  return earlier ? `This flow was closed and reopened ${earlier} time(s) before. ` : "";
+}
+
 /** The `flow reopen` question: what comes back, what is undone, and why. */
 export function reopenQuestion(input: {
   id: string;
@@ -285,12 +295,14 @@ export function reopenQuestion(input: {
   reason: string;
   head: string | null;
   signedBy?: string | undefined;
+  earlier?: number | undefined;
 }): string {
   return (
     `Reopen flow ${input.id} as ${reopenStatus(input.closure)}? ` +
     `Closed as ${input.closure.kind}: ${input.closure.reason}. ` +
     `Reason: ${input.reason}. ` +
     signerText(input.signedBy) +
+    earlierText(input.earlier) +
     `Context: ${JSON.stringify({ head: input.head })}`
   );
 }

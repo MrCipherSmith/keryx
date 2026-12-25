@@ -25,7 +25,7 @@ import { isDesktopOwner } from "./protocol";
 // every approval it held. The shell side denies on timeout and on disconnect.
 
 import { randomBytes } from "node:crypto";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import type { RemoteHub, RemoteConsumer, HubTimers, CallbackDelivery, DeliverMeta } from "./hub";
 import { realTimers } from "./hub";
 import {
@@ -755,7 +755,7 @@ export class RemoteHttpSurface {
         if (data.startsWith(RESERVED_INTAKE_PREFIX)) {
           return { ok: false, message: `button data may not start with "${RESERVED_INTAKE_PREFIX}" (reserved for work intake).` };
         }
-        out.push({ text: redactSensitiveText(text), callback_data: data });
+        out.push({ text: redactSensitiveLines(text), callback_data: data });
       }
       keyboard.push(out);
     }
@@ -782,7 +782,7 @@ export class RemoteHttpSurface {
       }
       keyboard = parsed.keyboard;
     }
-    const sent = await hub.send(value.sessionId, redactSensitiveText(value.text), keyboard === undefined ? {} : { keyboard });
+    const sent = await hub.send(value.sessionId, redactSensitiveLines(value.text), keyboard === undefined ? {} : { keyboard });
     if (!sent) {
       return fail(404, "unknown-session", "This session is not registered for remote control; register again.");
     }
@@ -810,7 +810,7 @@ export class RemoteHttpSurface {
       if (typeof value.remember !== "string" || value.remember.length === 0 || value.remember.length > MAX_REMEMBER_PATTERN_CHARS || CONTROL_CHARS.test(value.remember)) {
         return invalid(`remember must be a string of 1 to ${MAX_REMEMBER_PATTERN_CHARS} characters without control characters.`);
       }
-      remember = redactSensitiveText(value.remember);
+      remember = redactSensitiveLines(value.remember);
     }
     const denyOnly = value.denyOnly === true;
     if (denyOnly && remember !== undefined) return invalid("a prompt with only Deny cannot offer to remember.");
@@ -848,7 +848,7 @@ export class RemoteHttpSurface {
     this.scheduleReminder("approval", approvalId);
     // The operator approves what is shown, so the prompt goes out as a code block: nothing in it is read as markup.
     const offer = remember === undefined ? "" : `\nAlways would remember:\n${asCodeBlock(remember)}`;
-    const sent = await hub.send(sessionId, `Approval needed:\n${asCodeBlock(redactSensitiveText(value.prompt))}${offer}`, {
+    const sent = await hub.send(sessionId, `Approval needed:\n${asCodeBlock(redactSensitiveLines(value.prompt))}${offer}`, {
       keyboard: [
         [
           ...(denyOnly ? [] : [{ text: "Allow", callback_data: approvalCallbackData(approvalId, "allow") }]),
@@ -859,6 +859,7 @@ export class RemoteHttpSurface {
       onSent: (info) => {
         if (hub.matchesOwner(sessionId, isDesktopOwner(value.owner) ? value.owner : undefined)) this.onApprovalSent(approvalId, sessionId, info.messageId, info.text);
       },
+      onDropped: () => this.sayNotShown("approval", approvalId),
     });
     if (!sent || !hub.matchesOwner(sessionId, isDesktopOwner(value.owner) ? value.owner : undefined)) {
       this.dropApproval(approvalId);
@@ -957,7 +958,7 @@ export class RemoteHttpSurface {
         if (typeof label !== "string" || label.length === 0 || label.length > MAX_BUTTON_TEXT_CHARS) {
           return invalid(`a label must be 1 to ${MAX_BUTTON_TEXT_CHARS} characters.`);
         }
-        labels.push(redactSensitiveText(label));
+        labels.push(redactSensitiveLines(label));
       }
       layout.push((row as unknown[]).length);
     }
@@ -1007,11 +1008,12 @@ export class RemoteHttpSurface {
     if (own) {
       keyboard.push([{ text: OWN_ANSWER_BUTTON_LABEL, callback_data: ownCallbackData(promptId) }]);
     }
-    const sent = await hub.send(sessionId, redactSensitiveText(value.text), {
+    const sent = await hub.send(sessionId, redactSensitiveLines(value.text), {
       keyboard,
       onSent: (info) => {
         if (hub.matchesOwner(sessionId, isDesktopOwner(value.owner) ? value.owner : undefined)) this.onChoiceSent(promptId, sessionId, info.messageId, info.text);
       },
+      onDropped: () => this.sayNotShown("question", promptId),
     });
     if (!sent || !hub.matchesOwner(sessionId, isDesktopOwner(value.owner) ? value.owner : undefined)) {
       this.dropChoice(promptId);
@@ -1774,6 +1776,24 @@ export class RemoteHttpSurface {
         ? "Sent to Keryx Desktop, not confirmed. If the request is still open, answer it in Keryx Desktop."
         : "Sent to the shell, not confirmed; it denies by itself if it did not receive it.",
     });
+  }
+
+  /**
+   * Telegram refused the message with the buttons for good: the topic says once that something waits and where to answer
+   * it, never what it is. A Desktop request has no other business here; a shell's keeps its record for the shell's own wait,
+   * without reminders of buttons that are not there.
+   */
+  private sayNotShown(kind: "approval" | "question", id: string): void {
+    const entry = kind === "approval" ? this.approvals.get(id) : this.choices.get(id);
+    if (entry === undefined || this.closed) return;
+    const what = kind === "approval" ? "permission request" : "question";
+    const where = entry.inDesktop === true ? "Keryx Desktop" : "the shell";
+    if (entry.inDesktop !== true) this.timers.clearTimeout(entry.reminder);
+    else if (kind === "approval") {
+      this.dropApproval(id);
+      this.rememberDecided(id, entry.sessionId);
+    } else this.dropChoice(id);
+    void this.hub?.send(entry.sessionId, `A ${what} waits in ${where}. It could not be shown here.`).catch(() => undefined);
   }
 
   /** Flow 419, AC3: arm the next reminder for an approval or question that is still open. */

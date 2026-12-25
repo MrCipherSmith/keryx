@@ -1,7 +1,7 @@
 // A round with many findings must still fit GitHub's review body: the report shortens itself in steps instead of
 // leaving publication refused (a 79-finding post-merge review on 2026-12-22 could not be published at all).
 import { describe, expect, test } from "bun:test";
-import { REPORT_COMPACTIONS, deskReportRecommendation, onlyMinorsOpen, renderDeskReviewReport, type DeskReportFinding, type ReportCompaction } from "./desk-review-report";
+import { REPORT_COMPACTIONS, deskReportRecommendation, onlyMinorsOpen, renderDeskFinding, renderDeskReviewReport, type DeskReportFinding, type ReportCompaction } from "./desk-review-report";
 
 const long = (label: string) => `${label} `.repeat(120).trim();
 const finding = (id: string, severity: DeskReportFinding["severity"], over: Partial<DeskReportFinding> = {}): DeskReportFinding => ({
@@ -52,6 +52,10 @@ describe("renderDeskReviewReport compaction", () => {
     expect(body).toContain("MAJ-1. Problem of MAJ-1");
   });
 
+  test("level 3 says that pre-existing and scope findings show their claim only", () => {
+    expect(render(3)).toContain("pre-existing and scope findings show their claim only");
+  });
+
   test("every level is shorter than the one before", () => {
     const lengths = REPORT_COMPACTIONS.map(level => render(level).length);
     for (let index = 1; index < lengths.length; index++) expect(lengths[index]!).toBeLessThan(lengths[index - 1]!);
@@ -92,5 +96,24 @@ describe("deskReportRecommendation", () => {
     expect(report(true)).toStartWith("**No blockers — 1 Minor.** Before approval, close each minor:");
     expect(report(true)).not.toContain("merge-ready");
     expect(report(false)).toStartWith("**Review comments — 1 Minor.**\n");
+  });
+});
+
+describe("renderDeskFinding with a code block in a detail", () => {
+  const revision = { repo: "o/r", head: "b".repeat(40) };
+
+  test("a detail that opens with a fence starts on its own line", () => {
+    const body = renderDeskFinding(finding("MAJ-1", "major", { evidence: "```ts\nconst a = 1;\n```", suggested_fix: "~~~\nb\n~~~" }), revision);
+    expect(body).toContain("Evidence:\n\n```ts\nconst a = 1;\n```");
+    expect(body).toContain("Fix:\n\n~~~\nb\n~~~");
+  });
+
+  test("an unclosed fence is closed, and inline code stays on the label's line", () => {
+    expect(renderDeskFinding(finding("MAJ-1", "major", { evidence: "```ts\nconst a = 1;" }), revision))
+      .toContain("Evidence:\n\n```ts\nconst a = 1;\n```\n\nImpact:");
+    expect(renderDeskFinding(finding("MAJ-1", "major", { evidence: "See:\n````\n```\nx" }), revision))
+      .toContain("Evidence: See:\n````\n```\nx\n````\n\n");
+    expect(renderDeskFinding(finding("MAJ-1", "major", { evidence: "```x``` is wrong" }), revision))
+      .toContain("Evidence: ```x``` is wrong\n\n");
   });
 });

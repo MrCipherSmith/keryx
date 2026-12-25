@@ -41,6 +41,7 @@ import {
 import { MessageComposer, QueueControls, messageDraftKey, prepareFlowMessageDraft, type MessageDraft } from "./work";
 import { ForkSession } from "./fork";
 import { LiveShells } from "./live-shells";
+import { SessionState } from "./session-state";
 import { usePushPresence } from "../push/presence";
 import { SessionTranscript } from "./session-transcript";
 import { Settings } from "./settings";
@@ -84,7 +85,7 @@ export function SessionsView() {
         <Panel
           key={s.sessionId}
           title={s.title}
-          description={t("states." + s.state, { defaultValue: s.state })}
+          description={<SessionState session={s} machineRevoked={machines.data?.machines.find(machine => machine.machineId === s.machineId)?.revoked === true} />}
         >
           <dl className="space-y-3">
             <Definition label={t("machine")}>
@@ -241,7 +242,7 @@ function CreateSession({ focusOnOpen = false }: { focusOnOpen?: boolean }) {
                 value={c.checkoutId}
                 disabled={!c.available || c.busy}
               >
-                {c.label}{!c.clean && ` · ${t("dirty")}`}{c.busy && ` · ${t("busy")}`}
+                {c.label}{!c.available ? ` · ${t("checkoutUnavailable")}` : !c.clean && ` · ${t("dirty")}`}{c.busy && ` · ${t("busy")}`}
               </option>
             ))}
         </Select>
@@ -261,11 +262,14 @@ function CreateSession({ focusOnOpen = false }: { focusOnOpen?: boolean }) {
                 p.adapter !== "keryx-native-v1" || p.readiness !== "ready"
               }
             >
-              {p.profileId} · {p.readiness} · {p.reason}
+              {p.profileId} · {t(p.readiness === "ready" ? "ready" : "setup")}{p.reason !== "none" && ` · ${p.reason}`}
             </option>
           ))}
         </Select>
       </Field>
+      {c?.agentProfiles.filter(p => p.reason !== "none").map(p => (
+        <Notice key={p.profileId}>{p.profileId}: {t("machineReasons." + p.reason, { defaultValue: p.reason })}</Notice>
+      ))}
       <Field label={t("title")}>
         <Input
           value={draft.title}
@@ -400,7 +404,8 @@ export function SessionSurface({
     <>
     {openingError && (
       <Notice tone="error">
-        {t("sessionOpeningRejected")} {t(openingError === "scope-denied" ? "sessionOpeningScope"
+        {t("sessionOpeningRejected")} {t(openingError === "scope-denied" || openingError === "ad-hoc-forbidden" ? "sessionOpeningScope"
+          : openingError === "workspace-conflict" ? "sessionOpeningBusy"
           : openingError === "recovery-required" ? "sessionOpeningRecovery" : "sessionOpeningNextStep")}
         {onNewSession && <Button variant="secondary" onClick={onNewSession}>{t("sessionOpeningCreateNew")}</Button>}
         <details>

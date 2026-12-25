@@ -56,6 +56,18 @@ export function releaseRecoveredCheckoutLease(cwd:string,owner:{hubId:string;run
     finally{closeSync(descriptor);}
     unlinkSync(file);return 'released';
 }
+/** Who the checkout's lease file names, or null when there is none. Evidence only: an unreadable file is refused, never repaired. */
+export function readCheckoutLease(cwd:string):{file:string;hubId:string;runId:string;daemonId:string}|null{
+    const canonical=realpathSync(cwd),admin=realpathSync(git(canonical,['rev-parse','--absolute-git-dir']).toString().trim()),file=path.join(admin,'keryx-machine-lease.json');
+    let descriptor:number;
+    try{descriptor=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW);}catch(cause){if((cause as NodeJS.ErrnoException).code==='ENOENT')return null;throw new MachineError('lease-owner-mismatch',{cause});}
+    try{const stat=fstatSync(descriptor);if(!stat.isFile()||stat.size>4096)throw new MachineError('lease-owner-mismatch');
+        const value=JSON.parse(readFileSync(descriptor,'utf8')) as Record<string,unknown>|null;
+        if(value===null||typeof value!=='object'||typeof value.hubId!=='string'||typeof value.runId!=='string'||typeof value.daemonId!=='string')throw new MachineError('lease-owner-mismatch');
+        return{file,hubId:value.hubId,runId:value.runId,daemonId:value.daemonId};}
+    catch(cause){throw cause instanceof MachineError?cause:new MachineError('lease-owner-mismatch',{cause});}
+    finally{closeSync(descriptor);}
+}
 export interface WorkspaceBaseline {
     head: string;
     digest: string;

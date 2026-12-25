@@ -54,13 +54,13 @@ import { errandView } from "../acp/assistant-errands";
 import { createErrandBook } from "../assistant/errand-book";
 import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
-import { ASSISTANT_SWITCHES, FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
+import { ASSISTANT_SWITCHES, FLOOR_CLASSES, type AssistantConfig, type AssistantSwitch } from "../assistant/types";
 import { runAssistant, startAssistant, stopAssistant, waitForAssistant, type RunAssistantOptions, type RunAssistantResult } from "../assistant/process";
 import { autostartState, startThroughAutostart, turnAutostartOff, turnAutostartOn } from "../assistant/autostart";
 import { assistantLogPath, trimAssistantLog } from "../assistant/log-file";
 import type { ScheduleHost } from "../trigger/install";
 import { assistantServiceEnabled, serviceSocketPath } from "../assistant/service-state";
-import { SWITCH_ENV, switchesFromEnv } from "../assistant/switches";
+import { SWITCH_ENV, switchesFromEnv, switchFromEnv } from "../assistant/switches";
 import { existsSync } from "node:fs";
 import { createConnection } from "node:net";
 import { spawnChatChild, startAssistantService } from "../acp/assistant-service";
@@ -845,11 +845,24 @@ function reportConfigSet(key: string, saved: ReturnType<typeof setAssistantConfi
   console.log(`Saved ${key} in config.json.`);
   // The deadline, the tiers and the topic name are read again on every request, press and poll (review r1 F-015);
   // the chat's own model is read when the assistant chat starts a session.
+  if (key.startsWith("switches.")) {
+    reportSwitchSet(key.slice("switches.".length) as AssistantSwitch);
+    return;
+  }
   console.log(
     key.startsWith("chat.")
       ? "The assistant chat reads it when it starts a chat session."
       : "This applies immediately: a running assistant uses the new value from its next request, press or poll; no restart is needed.",
   );
+}
+
+/** A switch is read once per process (switches.ts), so nothing that already runs sees the new value. */
+function reportSwitchSet(name: AssistantSwitch): void {
+  console.log(
+    "A running assistant, chat or session keeps the old value: a switch is read once, when a process starts. To apply it, run keryx assistant stop and then keryx assistant start, and start Keryx Desktop again if it is open.",
+  );
+  const env = switchFromEnv(name);
+  if (env !== undefined) console.log(`${SWITCH_ENV[name]} sets it to ${env} here, and that wins over the setting.`);
 }
 
 const CONFIG_SET_USAGE = `Usage: keryx assistant config set <key> <value> [--expected <value>]   (keys: ${SETTABLE_CONFIG_KEYS.join(", ")})`;
@@ -1045,7 +1058,7 @@ function classLines(entries: Record<string, string>, indent: string): string[] {
 
 /** What the rights leave to the assistant in work its owner asked for (assistant-hold.ts), whether a file exists or not. */
 const ASKED_IN_TELEGRAM =
-  "Work you ask the assistant for in Telegram: it answers that work's permission requests itself, unless the class is named here as never or suggest-only, is a floor class, or the request risks something.";
+  "Work you ask the assistant for in Telegram: it answers that work's permission requests itself, unless the class is named here as never (in every mode) or suggest-only (in Ask), is a floor class, or the request risks something.";
 
 function renderRightsText(view: Extract<RightsShowView, { outcome: "ok" }>): string {
   const lines = [
@@ -1411,7 +1424,8 @@ telegram set-users replaces only the user ids; telegram set-topic names the mach
 config set changes one setting of config.json: ${SETTABLE_CONFIG_KEYS.join(", ")}. The value is
 checked exactly as the assistant checks the file; an unknown key or a bad value is refused by name
 and the file is left as it was. A running assistant uses a new value from its next request, press
-or poll. With --expected (config set), --expected-chat and --expected-users (set-chat, both
+or poll, except a switch (switches.*): each process reads it once, so it applies when the assistant and
+Keryx Desktop start again. With --expected (config set), --expected-chat and --expected-users (set-chat, both
 together), --expected-users (set-users) or --expected-topic (set-topic), given the value you read
 with config show (an empty value, --flag=, for not set; user ids as a comma list), the write
 refuses with "(stale)" and writes nothing when that value changed since. chat.provider and chat.model choose the assistant chat's own model; they never

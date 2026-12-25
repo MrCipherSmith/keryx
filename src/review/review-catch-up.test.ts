@@ -150,6 +150,17 @@ describe("keryx review catch-up", () => {
         plan: `keryx review plan --target https://github.com/org/repo/pull/7 --ref ${A} --head ${C} --pass`,
       },
     });
+    // Pass 2 opened by the session and not finished: the turn for the next head names pass 3, from pass 2's head.
+    const pr = { repo: key.repo, number: 7, url: "https://github.com/org/repo/pull/7" };
+    await openReviewRound(root, { pr, viewer: "me", baseSha: A, headSha: B, sessionId: SESSION });
+    await openReviewRound(root, { pr, viewer: "me", baseSha: A, headSha: C, sessionId: SESSION });
+    const { listReviewStates } = await import("./review-state");
+    const records = async () => (await listReviewStates(root)).reviews;
+    const third = await catchUpReview({ repo: key.repo, number: 7, session: true }, deps(D, records).deps);
+    expect(third).toMatchObject({ action: "session-turn", pass: 3, from: { headSha: C } });
+    expect((third as { prompt: string }).prompt).toContain(`this is pass 3 of the same round, a delta from ${C.slice(0, 12)}`);
+    // The head did not move past pass 2: it is still pass 2.
+    expect(await catchUpReview({ repo: key.repo, number: 7, session: true }, deps(C, records).deps)).toMatchObject({ pass: 2, from: { headSha: B } });
     // A round no session owns has no turn to send.
     store.close();
     rmSync(path.join(root, "store"), { recursive: true, force: true });
