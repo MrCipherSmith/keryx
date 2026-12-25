@@ -65,7 +65,8 @@ test("prStatus gives up on a gh that does not answer, and says so", async () => 
 
 // A dead `gh auth status` is not "signed out": callers would then skip the pull request checks.
 test("detect gives up on a gh that does not answer, and leaves the read to say so", async () => {
-  const { result } = await withGh("sleep 30", () => githubAdapter.detect({ timeoutMs: 300 } as never));
+  const detect = githubAdapter.detect as (options: { timeoutMs: number }) => Promise<boolean>;
+  const { result } = await withGh("sleep 30", () => detect({ timeoutMs: 300 }));
   expect(result).toBe(true);
 }, 15_000);
 
