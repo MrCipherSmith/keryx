@@ -86,6 +86,42 @@ test("a long number under a secret's name is masked, whatever else it looks like
   same('{"max_tokens": 5550123456, "monkey": 5550123456}');
 });
 
+describe("a number under a secret's name, near it or in its place", () => {
+  const forms: ((n: string) => string)[] = [
+    (n) => `DB_PASSWORD_PROD=${n} ./x.sh`, (n) => `ENCRYPTION_KEY=${n} ./x.sh`, (n) => `DB_PW=${n}`, (n) => `ACCESS_CODE=${n}`, (n) => `password1 = ${n}`, (n) => `passwordValue = ${n}`, (n) => `const password: number = ${n};`,
+    (n) => `password === ${n}`, (n) => `setPassword(${n})`, (n) => `tool --otp ${n}`, (n) => `<password>${n}</password>`, (n) => `secretKey: ${n}`, (n) => `signingKey: ${n}`, (n) => `userPin: ${n}`, (n) => `OTP: ${n}`, (n) => `Passwort: ${n}`,
+    (n) => `password = [${n}]`, (n) => `password[0] = ${n}`, (n) => `password["db"] = ${n}`, (n) => `Verification code: ${n}`, (n) => `Encryption key: ${n}`, (n) => `- name: DB_PASSWORD\n  value: ${n}`, (n) => `password: |\n  ${n}`, (n) => `user,password\nann,${n}`,
+    (n) => `echo 'me:${n}' | chpasswd`, (n) => `echo ${n} | sudo -S ls`, (n) => `use ${n} as the password`, (n) => `password changed to ${n}`, (n) => `redis-cli -u redis://:${n}@h:6379`,
+    (n) => `@@ -1 +1 @@\n-DB_PASSWORD_PROD=1\n+DB_PASSWORD_PROD=${n}\n`, (n) => `@@ -1 +1,2 @@\n env:\n+  - name: DB_PASSWORD\n+    value: ${n}\n`, (n) => `@@ -1 +1 @@\n-a\n+  login("admin", "${n}");\n`,
+  ];
+  // 11 digits, a time in milliseconds, and 13 digits that are none.
+  test.each(["84720163112", "1798160066161", "8472016311254"])("is masked: %s", (number) => {
+    expect(forms.map((form) => form(number)).filter((text) => redactSensitiveText(text).includes(number) || redactSensitiveLines(text).includes(number))).toEqual([]);
+  });
+
+  test("a name that says something about a secret, or only sounds like one, is no reason", () => {
+    for (const text of ["tokenExpiresAt: 1798160066161", "password_changed_at = 1798160066161;", "const bypass = 1798160066161;", "compass: 1798160066161", "const token = read();\nconst at = 1798160066161;", '{"maxTokens": 5550123456}']) same(text);
+  });
+});
+
+describe("what is nobody's personal data", () => {
+  test("the index line of a merge", () => {
+    const next = numbers(11);
+    const name = (): string => Array.from({ length: 7 }, () => (next() % 10).toString()).join("");
+    for (let round = 0; round < 500; round += 1) same(`diff --cc a.ts\nindex ${name()},${name()}..${name()}\n--- a/a.ts\n+++ b/a.ts\n@@@ -1,1 -1,1 +1,1 @@@\n--x\n++y\n`);
+  });
+
+  test("an address of this machine itself; another one is masked", () => {
+    for (const text of ["curl http://127.0.0.1:3000/x", "curl http://[::1]:3000/x", "serve --host 0.0.0.0"]) same(text);
+    expect(redactSensitiveText("ssh 203.0.113.5")).toBe("ssh [REDACTED:ip]");
+  });
+
+  test("a password that a command prints; one that is written in the command is masked", () => {
+    for (const text of ['PASSWORD="$(pass show db)" ./x.sh', "export TOKEN=$(gh auth token)"]) same(text);
+    expect(redactSensitiveText('PASSWORD="$(echo hunter2x)" ./x.sh')).not.toContain("hunter2x");
+  });
+});
+
 test("the detector itself, which `keryx security scan` reads, reports as before", () => {
   expect(detectPii("id = 5550123456").some((match) => match.policyId === "pii.phone")).toBe(true);
 });
@@ -95,5 +131,7 @@ test("hostile text is read in linear time", () => {
   redactSensitiveText("index 5626123..1234567 100644\n".repeat(20_000));
   redactSensitiveText("id = 5550123456; ".repeat(20_000));
   redactSensitiveText(`@@ -1 +1 @@\n${"+5550123456 ".repeat(20_000)}`);
+  redactSensitiveText(`password ${"a=1798160066161,".repeat(6_000)}`);
+  redactSensitiveText("password 1798160066161 ".repeat(5_000));
   expect(performance.now() - started).toBeLessThan(5_000);
 });

@@ -69,11 +69,21 @@ export function redactDisplayLines(text: string, includeEntropy = true): string 
   return secrets.length === 0 ? text : applyRedaction(text, secrets);
 }
 
+/** An address of this machine itself is nobody's personal data. */
+const LOOPBACK = /^(?:127(?:\.\d{1,3}){3}|::1|0\.0\.0\.0)$/;
+
+/** `PASSWORD="$(pass show db)"`: the value is what a command prints, not a text. One that prints a text of its own stays masked. */
+function isSubstitution(text: string, { policyId, start }: DetectorMatch): boolean {
+  if (policyId !== "secrets.env-assignment" && policyId !== "secrets.credential-file-assignment") return false;
+  const command = /^\$\([^()\n]{1,200}\)(?=["'\s;&|)]|$)/.exec(text.slice(start, start + 210))?.[0];
+  return command !== undefined && !/\b(?:echo|printf|print|base64|xxd|tr|rev)\b|<<</.test(command);
+}
+
 function displayMatches(text: string, includeEntropy: boolean): DetectorMatch[] {
   if (text.length === 0) return [];
   return [
-    ...detectSecrets(text),
-    ...withoutPlainNumbers(text, detectPii(text)),
+    ...detectSecrets(text).filter((match) => !isSubstitution(text, match)),
+    ...withoutPlainNumbers(text, detectPii(text).filter((match) => match.policyId !== "pii.ip" || !LOOPBACK.test(match.value))),
     ...detectExfil(text),
     ...detectPasswordArguments(text),
     // F-REG-F3 (flow 355 review round): honours `backends.entropy.enabled`,

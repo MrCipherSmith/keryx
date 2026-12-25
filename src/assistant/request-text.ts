@@ -84,6 +84,10 @@ function literalsOf(text: string): string[] {
   return texts;
 }
 
+/** The words of a command as one line; a word with spaces in quotes. */
+const commandLine = (words: readonly unknown[]): string =>
+  words.filter((word) => typeof word === "string" || typeof word === "number").map((word) => (/\s/.test(String(word)) ? JSON.stringify(word) : String(word))).join(" ");
+
 /** Every text in `value`, and each one that has a name as `name: text`: the name may be the label that makes it a secret. */
 function textsIn(value: unknown, name: string | undefined, into: string[], depth = 0): void {
   if (value === undefined || value === null || typeof value === "boolean") return;
@@ -107,10 +111,19 @@ function textsIn(value: unknown, name: string | undefined, into: string[], depth
   }
   if (Array.isArray(value)) {
     for (const entry of value) textsIn(entry, name, into, depth + 1);
+    if (value.some((entry) => typeof entry === "string" && entry.startsWith("-"))) into.push(commandLine(value));
     return;
   }
   const record = value as Record<string, unknown>;
-  for (const [key, entry] of Object.entries(record)) textsIn(entry, key, into, depth + 1);
+  for (const [key, entry] of Object.entries(record)) {
+    textsIn(entry, key, into, depth + 1);
+    if (key === "value" && name !== undefined && typeof entry === "string") into.push(`${name}: ${entry}`);
+  }
+  // `{name: "DB_PASSWORD", value: "..."}`: the name stands beside its value.
+  const title = record["name"] ?? record["key"];
+  if (typeof title === "string" && ["string", "number"].includes(typeof record["value"])) into.push(`${title}: ${String(record["value"])}`);
+  // `{command: "curl", args: ["-u", "me:..."]}`, read as the command line it is.
+  if (typeof record["command"] === "string" && Array.isArray(record["args"])) into.push(commandLine([record["command"], ...record["args"]]));
   // An option of a question is shown as `id: label - description`.
   if (typeof record["id"] === "string" && typeof record["label"] === "string") into.push(`${record["id"]}: ${record["label"]}`);
 }
