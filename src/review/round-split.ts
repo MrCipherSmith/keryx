@@ -214,6 +214,12 @@ function splitRegions(regions: readonly ScopedRegion[], isOn: (file: string, wal
 /** The roles that read a second-look slice, once: logic and the code-level security reviewer. */
 export const SECOND_LOOK_ROLES: readonly string[] = [ALWAYS_ROLE, FIX_SECURITY_ROLE];
 
+/** Who reads a second-look slice of these files: {@link SECOND_LOOK_ROLES}, and every reviewer the round has catch one of them up. */
+export function secondLookRoles(files: readonly string[], round: Pick<RoundRecord, "catchUp"> | undefined): string[] {
+  const owed = Object.entries(round?.catchUp ?? {}).filter(([, unread]) => files.some((file) => unread.includes(file))).map(([role]) => role);
+  return [...new Set([...SECOND_LOOK_ROLES, ...owed])].sort();
+}
+
 /** Whether a region of the full range overlaps one of the second-look hunks (same file, intersecting new-side lines). */
 export function regionInSecondLook(region: { path: string; startLine: number; endLine: number }, hunks: readonly { file: string; startLine: number; endLine: number }[]): boolean {
   return hunks.some((hunk) => hunk.file === region.path && region.startLine <= hunk.endLine && region.endLine >= hunk.startLine);
@@ -245,16 +251,17 @@ export function partitionRegionsBySecondLook(regions: readonly ScopedRegion[], s
 }
 
 /**
- * Tag slices cut from the second-look regions: `kind: "second-look"`, read once by logic and security-code, deep. Audit and
- * escalation marks drop (they belong to light routing); findings from these slices are ordinary findings.
+ * Tag slices cut from the second-look regions: `kind: "second-look"`, read once by logic and security-code, and by the
+ * reviewers `round` has catch up ({@link secondLookRoles}), deep. Audit and escalation marks drop (they belong to light
+ * routing); findings from these slices are ordinary findings.
  */
-export function tagSecondLookSlices<T extends SliceEntry & { text: string }>(slices: readonly T[], previousRound: number): T[] {
+export function tagSecondLookSlices<T extends SliceEntry & { text: string }>(slices: readonly T[], previousRound: number, round?: Pick<RoundRecord, "catchUp">): T[] {
   return slices.map((slice) => {
     const { audit: _audit, escalated: _escalated, ...rest } = slice;
     return {
       ...(rest as T),
       kind: "second-look" as const,
-      roles: [...SECOND_LOOK_ROLES].sort(),
+      roles: secondLookRoles(slice.files, round),
       depth: "deep" as const,
       risk: { score: slice.risk?.score ?? 0.3, why: [...(slice.risk?.why ?? []).filter((why) => !why.startsWith("audit sample")), `second look: unchanged since round ${previousRound}, which may have missed something in it`] },
     };
@@ -374,14 +381,16 @@ export const ALWAYS_DISPATCHED_ROUTED_ROLES: ReadonlySet<string> = new Set(["rev
 
 /**
  * The roles a slice manifest adds to the round's required set: the roles of its fix and second-look slices
- * ({@link fixSliceRoles}), and each {@link ALWAYS_DISPATCHED_ROUTED_ROLES} role that slice routing gave any original
- * slice. The one roster extension the estimate (plan.json), the drivers, `review required` and `ledger build` share.
+ * ({@link fixSliceRoles}), each {@link ALWAYS_DISPATCHED_ROUTED_ROLES} role that slice routing gave any original
+ * slice, and the regression reviewer when scope B holds files: coverage asks for them at every depth, and a light round's
+ * path-only set names nobody to read them. The one roster extension the estimate (plan.json), the drivers, `review required` and `ledger build` share.
  * `installed` is the reviewer names the project's review tree holds ({@link effectiveSliceRoles}); callers with a root use
  * `installedRosterRoles` in coverage.ts.
  */
-export function manifestRosterRoles(manifest: { slices: readonly SliceEntry[] }, installed: ReadonlySet<string>): string[] {
+export function manifestRosterRoles(manifest: { slices: readonly SliceEntry[]; scopeBFiles?: number }, installed: ReadonlySet<string>): string[] {
   const routed = manifest.slices.filter((slice) => slice.retryOf === undefined).flatMap((slice) => effectiveSliceRoles(slice, installed).filter((role) => ALWAYS_DISPATCHED_ROUTED_ROLES.has(role)));
-  return [...new Set([...fixSliceRoles(manifest, installed), ...routed])].sort();
+  const scopeB = (manifest.scopeBFiles ?? 0) > 0 && installed.has(REGRESSION_ROLE) ? [REGRESSION_ROLE] : [];
+  return [...new Set([...fixSliceRoles(manifest, installed), ...routed, ...scopeB])].sort();
 }
 
 export type SplitCounts = { fix: number; new: number; secondLook?: number };

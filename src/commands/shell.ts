@@ -1894,7 +1894,9 @@ export async function runAgentRepl(
      * not an unknown command). Typed lines keep slash routing.
      */
     initialPrompt?: string;
-    /** Deterministic interactive recovery test seams. */
+    /** `--allow-tools`: a tool added after the roster was built is withheld unless it is named here. */
+    allowTools?: readonly string[] | undefined;
+    /** How failed model requests are retried: `--retry-limit`, and test seams. */
     recovery?: import("./agent").InteractiveRecovery;
     /**
      * True only when a person drives this REPL (a terminal, no `--print` one-shot prompt). Omitted
@@ -2740,7 +2742,8 @@ export async function runAgentRepl(
         // one-time rebuild `busJoined` already needed. `() => bus` is a live
         // getter over this closure's own `bus`, not a snapshot of `joined`,
         // matching `buildBusTools`'s own "read at every call" contract.
-        const rebuiltTools = [...deps.tools, ...buildBusTools(() => bus)];
+        // `--allow-tools` was applied when the roster was built, so tools added here answer to it here.
+        const rebuiltTools = [...deps.tools, ...buildBusTools(() => bus).filter((tool) => rich.allowTools?.includes(tool.definition.name) ?? true)];
         deps = {
           ...deps,
           tools: rebuiltTools,
@@ -3677,6 +3680,24 @@ export interface TuiStartup {
   detected: DetectedProvider[];
   /** Env var names populated from the persisted `auth.json` (never the values). */
   appliedKeys: string[];
+  /** Why the launch cannot go on; the shell prints it and stops. */
+  refused?: string;
+}
+
+/**
+ * What a launch with `--base-url` and no `--provider` may talk to: a model server answering at that address, and
+ * nothing else. A provider keryx would pick itself must not have its key posted to an address the person only gave.
+ */
+function modelServerAt(detected: readonly DetectedProvider[], baseUrl: string): DetectedProvider[] {
+  return detected.filter((d) => d.name === "ollama" && d.baseUrl === baseUrl);
+}
+
+function noModelServerMessage(baseUrl: string): string {
+  return `keryx shell: no model server answers at ${baseUrl}, so nothing was sent there. To call a provider at this address, name it: --provider <name> --base-url <url>.`;
+}
+
+function sameAddress(a: string | undefined, b: string): boolean {
+  return a !== undefined && a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
 }
 
 /**
@@ -3705,37 +3726,46 @@ export async function resolveTuiStartup(opts: {
   // (`refreshSavedGrants`, K-013), so the readline surface gets it too.
   const appliedKeys = applySavedApiKeys(opts.configDir);
   const { providerArg, modelArg, baseUrl } = opts;
-  if (providerArg !== undefined && modelArg !== undefined) {
-    return {
-      initial:
-        baseUrl === undefined
-          ? { provider: providerArg, model: modelArg }
-          : { provider: providerArg, model: modelArg, baseUrl },
-      detected: [],
-      appliedKeys,
-    };
-  }
-  if (
+  const saved =
     typeof savedCfg.provider === "string" &&
     savedCfg.provider.length > 0 &&
     typeof savedCfg.model === "string" &&
     savedCfg.model.length > 0
-  ) {
-    const savedBase = savedCfg.baseUrl ?? baseUrl;
+      ? { provider: savedCfg.provider, model: savedCfg.model }
+      : undefined;
+  if (providerArg !== undefined && (modelArg !== undefined || baseUrl !== undefined)) {
+    // A named provider with an address is the one called there, never the saved selection in its place.
+    const model =
+      modelArg ??
+      (saved?.provider === providerArg ? saved.model : undefined) ??
+      (await opts.detect()).find((d) => d.name === providerArg)?.models[0] ??
+      "fake-echo";
     return {
       initial:
-        savedBase === undefined
-          ? { provider: savedCfg.provider, model: savedCfg.model }
-          : { provider: savedCfg.provider, model: savedCfg.model, baseUrl: savedBase },
+        baseUrl === undefined ? { provider: providerArg, model } : { provider: providerArg, model, baseUrl },
       detected: [],
       appliedKeys,
     };
   }
+  if (saved !== undefined) {
+    const savedEndpoint = savedCfg.baseUrls?.[saved.provider] ?? savedCfg.baseUrl;
+    // `--base-url` takes the saved selection only when it already is at that address, or sends no key at all.
+    if (baseUrl === undefined || saved.provider === "ollama" || sameAddress(savedEndpoint, baseUrl)) {
+      const endpoint = baseUrl ?? savedEndpoint;
+      return {
+        initial: endpoint === undefined ? saved : { ...saved, baseUrl: endpoint },
+        detected: [],
+        appliedKeys,
+      };
+    }
+  }
   const detected = await opts.detect();
-  return {
-    detected: withSavedBaseUrls(detected, savedCfg),
-    appliedKeys,
-  };
+  if (baseUrl === undefined) return { detected: withSavedBaseUrls(detected, savedCfg), appliedKeys };
+  // The probed rows, not the saved endpoints: the server has to answer at the address the person gave.
+  const server = modelServerAt(detected, baseUrl);
+  return server.length === 0
+    ? { detected: [], appliedKeys, refused: noModelServerMessage(baseUrl) }
+    : { detected: server, appliedKeys };
 }
 
 /** Parsed flags for the interactive shell entrypoint. */
@@ -3787,6 +3817,13 @@ export interface ShellCliFlags {
    * must not leave the session with web search and a clear conscience.
    */
   denyTools?: readonly string[];
+  /**
+   * `--allow-tools <a,b>` — the only tools this session may have: every other one is withheld, connected MCP servers and
+   * tools added in later versions included. `--deny-tools` still removes from what is left.
+   */
+  allowTools?: readonly string[];
+  /** `--retry-limit <seconds>`: the longest one model request may spend waiting for retries. Default: until cancelled. */
+  retryLimitSeconds?: number;
   /**
    * `--print <prompt>` / `-p`: run exactly one agent turn on this prompt and
    * exit, instead of reading turns from stdin.
@@ -3914,6 +3951,8 @@ export function parseShellCliFlags(args: string[]): ShellCliFlags {
   let permissionModeFlag: PermissionMode | undefined;
   let reviewSystemFlag: ReviewSystem | undefined;
   let denyTools: string[] | undefined;
+  let allowTools: string[] | undefined;
+  let retryLimitSeconds: number | undefined;
   let printPromptArg: string | undefined;
   let eventsFile: string | undefined;
   let eventsMaxField: number | undefined;
@@ -3998,6 +4037,14 @@ export function parseShellCliFlags(args: string[]): ShellCliFlags {
         .filter((name) => name.length > 0);
       if (names.length === 0) invalid("--deny-tools needs at least one tool name");
       denyTools = [...(denyTools ?? []), ...names];
+    } else if (arg === "--allow-tools") {
+      const names = valueAfter(i++).split(",").map((name) => name.trim()).filter((name) => name.length > 0);
+      if (names.length === 0) invalid("--allow-tools needs at least one tool name");
+      allowTools = [...(allowTools ?? []), ...names];
+    } else if (arg === "--retry-limit") {
+      const parsed = Number(valueAfter(i++));
+      if (!Number.isInteger(parsed) || parsed < 0) invalid("--retry-limit must be a whole number of seconds");
+      retryLimitSeconds = parsed;
     } else if (arg === "-p" || arg === "--print") {
       // `valueAfter` rejects a value starting with `-`, which a prompt legitimately
       // may. Read it directly and reject only an absent or blank one.
@@ -4064,6 +4111,8 @@ export function parseShellCliFlags(args: string[]): ShellCliFlags {
     ...(permissionModeFlag !== undefined ? { permissionModeFlag } : {}),
     ...(reviewSystemFlag !== undefined ? { reviewSystemFlag } : {}),
     ...(denyTools !== undefined ? { denyTools } : {}),
+    ...(allowTools !== undefined ? { allowTools } : {}),
+    ...(retryLimitSeconds !== undefined ? { retryLimitSeconds } : {}),
     ...(printPromptArg !== undefined ? { printPrompt: printPromptArg } : {}),
     ...(initialPrompt !== undefined ? { initialPrompt } : {}),
     ...(eventsFile !== undefined ? { eventsFile } : {}),
@@ -4246,7 +4295,8 @@ export async function shellCommand(args: string[], runtime: ShellCommandRuntime 
   --help, -h                    Show this help without starting a session
   --provider <name>             Use this provider (otherwise choose interactively)
   --model <name>                Use this model
-  --base-url <url>              Override the provider endpoint
+  --base-url <url>              Override the provider endpoint. Without --provider only a model server
+                                answering there is used; no other provider's key is sent to it
   --agent | --chat              Choose agent (default) or chat mode
   --tui | --no-tui              Prefer TUI (default) or readline; last flag wins
   --continue, -c                Continue the most recent session no other shell has open
@@ -4256,6 +4306,9 @@ export async function shellCommand(args: string[], runtime: ShellCommandRuntime 
   --name <name>                 Join the agent bus under this name (lowercase, digits, -; not all/cli/system)
   --permission-mode <mode>      Agent permissions: ask, trust or auto
   --deny-tools <a,b>            Withhold these tools from the session entirely
+  --allow-tools <a,b>           Give the session these tools only; every other one is withheld
+  --retry-limit <seconds>       With --no-tui: the longest one model request waits for retries before the turn
+                                ends with its error (default: it keeps trying until you cancel)
   --ask | --trust | --auto       Permission shortcuts; last flag wins
   --review-system <mode>        inherit (default: approvals follow the permission mode) or review-auto
                                 (the review's own approval questions are answered automatically;
@@ -4384,6 +4437,9 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     const http = { fetch: oauthFetch, signal: AbortSignal.timeout(GRANT_REFRESH_TIMEOUT_MS) };
     const warnings = await refreshSavedGrants(http, runtime.cacheDir, providerArg === undefined ? undefined : [providerArg]);
     for (const warning of warnings) process.stderr.write(`keryx: ${warning}\n`);
+    const { subagentMaxPausedWarning } = await import("../harness/tool/builtin/reviewer-activity");
+    const capWarning = subagentMaxPausedWarning();
+    if (capWarning !== undefined) process.stderr.write(`keryx: ${capWarning}\n`);
   }
   const surface = chooseShellSurface(flags, runtime.isTty ?? process.stdout.isTTY === true);
   // Session sync (hub-session-sync 5.2): one sender per process, and only in a run a person drives. The full-screen
@@ -4648,6 +4704,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
             jobRegistry,
             mcp: getMcpRuntime(),
             ...(flags.denyTools !== undefined ? { denyTools: flags.denyTools } : {}),
+            ...(flags.allowTools !== undefined ? { allowTools: flags.allowTools } : {}),
             // Flow 274 (agent bus P3, T6/T7 contract); review r1 F2 (AC9): the
             // wrapper is passed whenever the caller (`tui-shell.ts`) even
             // attempts to join a bus — side workers pass `undefined` instead
@@ -4754,6 +4811,11 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       detect: redetect,
       ...(runtime.cacheDir !== undefined ? { configDir: runtime.cacheDir } : {}),
     });
+    if (startup.refused !== undefined) {
+      process.stderr.write(`${startup.refused}\n`);
+      process.exitCode = 1;
+      return;
+    }
     const tuiInitial = startup.initial;
     const tuiDetected = startup.detected;
     startLiveCodexModels();
@@ -5038,11 +5100,19 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
   try {
     if (providerArg === undefined) {
       // No provider flag: detect + interactively pick.
-      const detected = await detectProviders({
+      let detected = await detectProviders({
         fetch: globalThis.fetch,
         env: process.env,
         ...(baseUrl !== undefined ? { baseUrl } : {}),
       });
+      if (baseUrl !== undefined) {
+        detected = modelServerAt(detected, baseUrl);
+        if (detected.length === 0) {
+          process.stderr.write(`${noModelServerMessage(baseUrl)}\n`);
+          process.exitCode = 1;
+          return;
+        }
+      }
       const picked = await pickProviderModel(io, detected, { env: envWithSavedApiKeys(process.env) });
       provider = picked.provider;
       model = picked.model;
@@ -5274,6 +5344,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
             authorizeReviewAgentAction: ({ signal }) => readlineReviewAgentOpen && signal?.aborted !== true && busBox.current?.leaseView().held() !== true,
           }) } }),
           denyTools: [...flags.denyTools ?? [], ...(soloReview ? ["spawn_subagent"] : [])],
+          ...(flags.allowTools !== undefined ? { allowTools: flags.allowTools } : {}),
           // review r1 F2 (AC9): NO `bus` option here. `busBox` (declared
           // above) is always still empty at THIS point — the join itself
           // happens later, inside `runAgentRepl` — and `buildInteractiveAgentTools`
@@ -5377,7 +5448,8 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         const replInteractive = isInteractiveReplRun({ stdinIsTty: process.stdin.isTTY, oneShotPrompt });
         let endReason = "normal";
         try {
-          await runAgentRepl(replLines, { printPrompt, ...(decisionTerminal ? { decisionTerminal } : {}), safeBoundary: io.onSafeBoundary, signal: readlineAbort.signal, interactive: replInteractive, ...(readlineInitialPrompt !== undefined ? { initialPrompt: readlineInitialPrompt } : {}) }, agentDeps, metaprojectPort, session, flags.permissionModeFlag, slateSessionBox, events, runtime.cacheDir, orient, (agentIo) => { readlineReviewIo = agentIo; });
+          const replLimits = { allowTools: flags.allowTools, ...(flags.retryLimitSeconds === undefined ? {} : { recovery: { maxTotalMs: flags.retryLimitSeconds * 1_000 } }) };
+          await runAgentRepl(replLines, { printPrompt, ...(decisionTerminal ? { decisionTerminal } : {}), safeBoundary: io.onSafeBoundary, signal: readlineAbort.signal, interactive: replInteractive, ...replLimits, ...(readlineInitialPrompt !== undefined ? { initialPrompt: readlineInitialPrompt } : {}) }, agentDeps, metaprojectPort, session, flags.permissionModeFlag, slateSessionBox, events, runtime.cacheDir, orient, (agentIo) => { readlineReviewIo = agentIo; });
         } catch (cause) {
           endReason = "error";
           throw cause;

@@ -30,7 +30,7 @@ import { listPending } from "../assistant/broker";
 import { assistantMayAnswer, chatTakesText, requestCut, requestDetailView } from "../assistant/request-answer";
 import { askArgsOf, credentialVerdictOf, type AskRowOption } from "../assistant/escalation";
 import type { AskUserRequest } from "../lib/ask-user-contract";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import type { AssistantAnswer } from "../assistant/types";
 import { isAssistantChatRequest, type AssistantRequest } from "../assistant/types";
 import { joinOrigins, storedOrigin, type WorkOrigin } from "../harness/tool/builtin/work-origin";
@@ -576,14 +576,14 @@ export function operatorRelayCard(
   if (cut !== undefined && checked.answer.decision !== "deny") {
     return { ok: false, reason: `${cut}; only a deny can be relayed for it here, so the operator answers it in Keryx Desktop or Telegram` };
   }
-  const shownOption = checked.option === undefined ? undefined : view.options?.find((option) => option.id === redactSensitiveText(checked.option?.id ?? ""));
+  const shownOption = checked.option === undefined ? undefined : view.options?.find((option) => option.id === redactSensitiveLines(checked.option?.id ?? ""));
   let answerShown: string;
   if (checked.answer.decision === "allow") answerShown = "Allow";
   else if (checked.answer.decision === "deny") answerShown = view.requestKind === "question" ? "Cancel the question" : "Deny";
   else if (checked.option !== undefined) {
-    const label = shownOption?.label ?? redactSensitiveText(checked.option.label);
+    const label = shownOption?.label ?? redactSensitiveLines(checked.option.label);
     const description = shownOption?.description ?? "";
-    answerShown = `${shownOption?.id ?? redactSensitiveText(checked.option.id)}: ${label}${description.length > 0 ? ` (${description})` : ""}`;
-  } else answerShown = `"${redactSensitiveText(checked.answer.decision === "other" ? checked.answer.text : "")}" (own answer)`;
+    answerShown = `${shownOption?.id ?? redactSensitiveLines(checked.option.id)}: ${label}${description.length > 0 ? ` (${description})` : ""}`;
+  } else answerShown = `"${redactSensitiveLines(checked.answer.decision === "other" ? checked.answer.text : "")}" (own answer)`;
   return { ok: true, answerShown, detail: view.detail };
 }

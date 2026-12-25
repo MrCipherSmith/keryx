@@ -6,8 +6,8 @@
 
 import type { DetectorMatch } from "../types";
 
-/** The value: quoted, or up to the next space or quote. A variable or a `<placeholder>` is no secret by itself. */
-const VALUE = String.raw`(?:"([^"\n\\]+)"|'([^'\n]+)'|(?![$<\[-])([^\s"'\\;|&)]+))`;
+/** The value: quoted, or up to the next space or quote (one behind a backslash belongs to it). A variable or a `<placeholder>` is no secret by itself. */
+const VALUE = String.raw`(?:"((?:[^"\n\\]|\\[^\n])+)"|'([^'\n]+)'|(?![$<\[-])((?:[^\s"'\\;|&)]|\\[ !$&;|()#*?])+))`;
 /** Words that follow an option's name in prose and in a help text, where no value stands. */
 const PROSE = /^(string|str|value|text|password|passwd|passphrase|token|secret|key|flag|flags|option|options|argument|arguments|parameter|is|are|was|and|or|to|for|from|of|with|without|the|a|an|in|on|as|if|when|must|should|can|cannot|not|instead|here|there|stdin|file|env|true|false|null|none|undefined)[.,:]?$/i;
 /** The rest of one simple command, up to the option; bounded, so a long line costs little. */
@@ -30,6 +30,10 @@ const COMMAND = command(PREFIX);
 const RUNNERS = String.raw`(?:(?:xargs|nice|timeout)(?:[ \t]+(?:-[^\s"'|;&]+(?:[ \t]+(?:\d+[smhd]?|\{\}))?|\d+(?:\.\d+)?[smhd]?|\{\}))*[ \t]+)?`;
 const ZIP_COMMAND = command(`${PREFIX}${RUNNERS}`);
 
+/** curl's short options that take no value: they may stand before `u` or `d` in one word (`-sSu`, `-fsSLd`). */
+const CURL_FLAGS = "[#0-46aBfGgIijJklLMNnOpqRSsVvZ]*";
+const USER_OPTION = String.raw`\b(?:curl|https?)\s${REST}(?:-${CURL_FLAGS}[uU]|-a|--user|--proxy-user|--auth)(?:=|[ \t]*)`;
+
 const PATTERNS: readonly RegExp[] = [
   // Any program: an option whose name says it.
   String.raw`(?:^|[\s"'])--?(?:password|passwd|passphrase|passcode|auth-token|access-token|api-?key|client-secret|secret-key|token|secret)(?:=|[ \t]+)${VALUE}`,
@@ -47,12 +51,19 @@ const PATTERNS: readonly RegExp[] = [
   String.raw`${PROGRAM}ldap(?:search|modify|add|delete|whoami|passwd|compare|modrdn)\s${REST}-[A-Za-z]*w[ \t]*${VALUE}`,
   String.raw`(?=zip\s)${ZIP_COMMAND}zip\s${REST}-[A-Za-z]*P[ \t]*${VALUE}`,
   String.raw`${PROGRAM}unzip\s${REST}-[A-Za-z]*P[ \t]*${VALUE}`,
+  String.raw`${PROGRAM}7z[azr]?\s${REST}-p${VALUE}`,
   String.raw`${PROGRAM}openssl\s+(?:enc|aes[\w-]*|des[\w-]*|bf[\w-]*|camellia[\w-]*|chacha20)\s${REST}-k[ \t]+${VALUE}`,
+  String.raw`${PROGRAM}gh\s${REST}secret\s+set\s${REST}(?:-b|--body)(?:=|[ \t]*)${VALUE}`,
+  // `echo password | docker login --password-stdin`, and `echo value | gh secret set NAME`.
+  String.raw`${PROGRAM}(?:echo|printf)[ \t]+(?:-[neE]+[ \t]+|--[ \t]+)*(?:(?:"%s(?:\\n)?"|'%s(?:\\n)?'|%s)[ \t]+)?${VALUE}[ \t]*\|[^\n|;&]{0,400}?(?:\s--password-stdin(?![\w-])|\bgh\s[^\n|;&]{0,400}\bsecret\s+set\s)`,
   // `htpasswd -nb user password`, and `htpasswd -b file user password`.
   String.raw`\bhtpasswd${flagged("n")}${flagged("b")}${FLAG}+[ \t]+${WORD}[ \t]+${VALUE}`,
   String.raw`\bhtpasswd(?!${FLAG}*?[ \t]+-[A-Za-z]*n)${flagged("b")}${FLAG}+[ \t]+${WORD}[ \t]+${WORD}[ \t]+${VALUE}`,
   // `user:password`: the name stays readable.
-  String.raw`\b(?:curl|http|https)\s${REST}(?:-u|-U|-a|--user|--proxy-user|--auth)(?:=|[ \t]*)["']?[^\s"':]*:(?:(?![$<\[])([^\s"'\\;|&]+))`,
+  // In quotes the password may hold spaces, so those forms come first.
+  String.raw`${USER_OPTION}"[^"\n:]*:((?![$<\[])(?:[^"\n\\]|\\[^\n])+)"`,
+  String.raw`${USER_OPTION}'[^'\n:]*:((?![$<\[])[^'\n]+)'`,
+  String.raw`${USER_OPTION}["']?[^\s"':]*:${VALUE}`,
 ].map((source, i) => new RegExp(source, i === 0 ? "dgi" : "dg")); // a short option's case matters: mysql's -P is a port
 
 /**
@@ -66,9 +77,12 @@ const AUTHORIZATION: readonly RegExp[] = [
 ];
 
 /** One argument, quoted parts and all, of curl's or wget's options that hold a request body. */
-const BODY_ARGUMENT = /(?<=\s)(?:-[A-Za-z]*[dF]|--data[\w-]*|--form[\w-]*|--json|--post-data|--body-data)(?:=|[ \t]*)((?:"(?:\\[\s\S]|[^"\\]){0,4000}"|'[^']{0,4000}'|[^\s"'|;]+)+)/dg;
+const BODY_ARGUMENT = new RegExp(
+  String.raw`(?<=\s)(?:-${CURL_FLAGS}[dF]|--data[\w-]*|--form[\w-]*|--json|--post-data|--body-data)(?:=|[ \t]*)((?:"(?:\\[\s\S]|[^"\\]){0,4000}"|'[^']{0,4000}'|[^\s"'|;]+)+)`,
+  "dg",
+);
 /** A field of a form or JSON body whose name says it holds a password, and its value. */
-const BODY_FIELD = /(?:^|[&?{,"'\s[])[\w.[\]-]{0,80}?(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key)(?:_?confirmation)?\]?\\?["']?\s*[=:]\s*(?:\\"((?:[^"\\\n]|\\(?!"))+)\\"|"((?:\\.|[^"\\\n])+)"|'([^'\n]+)'|(?![$<[@{])([^\s"'&,}\\]+))/dgi;
+const BODY_FIELD = /(?:^|[&?{,"'\s[])[\w.[\]-]{0,80}?(?:password|passwd|(?<![A-Za-z])pass|pwd|passphrase|secret|token|api[_-]?key)(?:_?confirmation)?\]?\\?["']?\s*[=:]\s*(?:\\"((?:[^"\\\n]|\\(?!"))+)\\"|"((?:\\.|[^"\\\n])+)"|'([^'\n]+)'|(?<==\s*)(?![$<[@{])([^"'&\\\n]+)|(?![$<[@{])([^\s"'&,}\\]+))/dgi;
 
 /** Where `curl -d password=...` and its like hold a password. */
 function bodyFields(content: string): { start: number; end: number; value: string }[] {
@@ -93,10 +107,14 @@ const finding = (start: number, end: number, value: string): DetectorMatch => ({
 /** `content` with `; & |` inside quotes blanked, at the same length: a quoted URL or name does not end its command. */
 const quotedSeparatorsBlanked = (content: string): string => content.replace(/"(?:\\.|[^"\\\n])*"|'[^'\n]*'/g, (quoted) => quoted.replace(/[;&|]/g, "_"));
 
-export function detectPasswordArguments(content: string): DetectorMatch[] {
+/** `text` with each line that ends in `\` joined to the next one, at the same length: it is one command. */
+const linesJoined = (text: string): string => text.replace(/\\\r?\n/g, (mark) => " ".repeat(mark.length));
+
+export function detectPasswordArguments(written: string): DetectorMatch[] {
   const matches: DetectorMatch[] = [];
+  const content = linesJoined(written);
   // Every pattern needs one of these; most text has none.
-  if (!/pass|pwd|token|secret|key|mysql|mariadb|curl|wget|https?\s|redis-cli|security\s|login|authorization|mongo|ldap|zip|openssl/i.test(content)) return matches;
+  if (!/pass|pwd|token|secret|key|mysql|mariadb|curl|wget|https?\s|redis-cli|security\s|login|authorization|mongo|ldap|zip|\b7z|openssl/i.test(content)) return matches;
   const blanked = quotedSeparatorsBlanked(content);
   // As written first; then with quoted separators out of the way, for what that reading could not reach.
   for (const text of blanked === content ? [content] : [content, blanked]) {

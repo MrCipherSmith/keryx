@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { dispatchErrors } from "./dispatch";
 import { type LedgerInputs, type RawFile, auditRecord, buildLedger } from "./ledger";
 import type { SliceEntry, SliceManifest } from "./slice";
-import { requiredSlices } from "./waves";
+import { requiredSlices, roleDispatchWaves } from "./waves";
 
 function entry(id: string, files: string[], extra: Partial<SliceEntry> = {}): SliceEntry {
   return { id, path: `${id}.diff`, bytes: 100, contentHash: `hash-${id}`, files, domain: "src", split: "domain", ...extra };
@@ -102,6 +102,26 @@ describe("the ledger honours slice roles", () => {
     const { ledger } = buildLedger(inputs(noDeep, ["review-logic", "review-regression"], [raw("review-logic", ["slice-01", "slice-02"])]));
     const runs = ledger.dispatch.runs as Array<Record<string, unknown>>;
     expect(runs.find((run) => run.reviewer === "review-regression")?.status).toBe("not-run");
+  });
+
+  test("one source of work: what the ledger owes is what roleDispatchWaves hands out", () => {
+    const noDeep = manifestOf(ROUTED.slices.slice(0, 2));
+    const work = (manifest: SliceManifest, role: string): number => roleDispatchWaves(manifest, role).length;
+    expect(work(noDeep, "review-logic")).toBe(1);
+    expect(work(noDeep, "review-highload")).toBe(0);
+    // No slice for the regression reviewer: its work is scope B, unknown (an older manifest), empty, or some files.
+    expect(work(noDeep, "review-regression")).toBe(1);
+    expect(work({ ...noDeep, scopeBFiles: 0 }, "review-regression")).toBe(0);
+    expect(work({ ...noDeep, scopeBFiles: 3 }, "review-regression")).toBe(1);
+    // A slice for it is work whatever scope B holds.
+    expect(work({ ...ROUTED, scopeBFiles: 0 }, "review-regression")).toBe(1);
+    // Nothing was cut: nobody has work, except over the dependents.
+    expect(work({ ...manifestOf([]), scopeBFiles: 0 }, "review-logic")).toBe(0);
+    expect(work({ ...manifestOf([]), scopeBFiles: 1 }, "review-regression")).toBe(1);
+
+    const run = (manifest: SliceManifest) => (buildLedger(inputs(manifest, ["review-logic", "review-regression"], [raw("review-logic", ["slice-01", "slice-02"])])).ledger.dispatch.runs as Array<Record<string, unknown>>).find((entry) => entry.reviewer === "review-regression");
+    expect(run({ ...noDeep, scopeBFiles: 0 })).toMatchObject({ status: "complete", routedOut: true });
+    expect(run({ ...noDeep, scopeBFiles: 3 })?.status).toBe("not-run");
   });
 
   test("the ledger records the audit sample and what the audit's extra roles caught on it", () => {

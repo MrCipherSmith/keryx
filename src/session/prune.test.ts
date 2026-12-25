@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { renderSpillPreview } from "../harness/tool/output-spill";
 import type { NormalizedMessage } from "../harness/provider/types";
-import { CLEARED_PREFIX, PRUNE_MIN_SAVING_TOKENS, isClearedToolResult, planPrune, pruneToolOutputs } from "./prune";
+import { CLEARED_PREFIX, PRUNE_MIN_SAVING_TOKENS, isClearedToolResult, patchPaths, planPrune, pruneToolOutputs } from "./prune";
 import { pair, toolsOf, useTempDirs, user } from "./prune.test-helpers";
 
 // Flow 387 T11 (AC6): send-time pruning of old tool results. The only protected
@@ -138,4 +138,8 @@ test("without a session dir the placeholder carries no path", async () => {
 test("planPrune with a window larger than all tool output plans nothing", () => {
   const history = longFirstTurn(3, 40_000);
   expect(planPrune(history, { protectTokens: 1_000_000 }).entries).toEqual([]);
+});
+
+test("patchPaths takes no path from a removed `-- x` or an added `++ y` line", () => {
+  expect(patchPaths("--- a/a.sql\n+++ b/a.sql\n@@ -1 +1 @@\n--- old\n+++ new\n--- a/b.sql\n+++ /dev/null\n")).toEqual(["a.sql", "a.sql", "b.sql"]);
 });

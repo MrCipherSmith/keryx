@@ -336,7 +336,9 @@ describe("the chat's process stops during a project session's turn", () => {
     const second = chatProcess([textRound("Alpha: all tests pass.")], env);
     await load(second.h, sessionId);
     await until(() => followUps(second.h) === 1, "the reply's turn again", T);
-    expect(JSON.stringify(second.requests[0]?.messages)).toContain(PASSED);
+    // The stopped turn had saved the reply; the turn that brings it again does not keep it twice.
+    expect(JSON.stringify(second.requests[0]?.messages).split(PASSED)).toHaveLength(2);
+    expect(JSON.stringify(second.requests[0]?.messages)).not.toContain("got no reply");
     expect(readAwaitedReplies(dir)).toEqual([]);
     expect(listDoneCards(dir).map(({ id }) => id)).toEqual([card!.id]);
     await end(second.h);

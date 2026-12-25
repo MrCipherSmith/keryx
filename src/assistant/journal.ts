@@ -28,7 +28,7 @@
 // second line that points at it by request id.
 
 import { appendOwnerOnlyLine, isDefiniteAbsence, readTurnFile } from "../lib/config-dir";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { assistantJournalPath, ensureAssistantDir, JOURNAL_DIRNAME } from "./paths";
 import { isRequestId } from "./store";
 import { isRequestClass, type AssistantAnswer, type AssistantDecision, type AssistantRequest, type RequestClass } from "./types";
@@ -82,7 +82,7 @@ function clip(text: string, max: number): string {
 }
 
 function clean(text: string, max: number): string {
-  return clip(redactSensitiveText(text), max);
+  return clip(redactSensitiveLines(text), max);
 }
 
 function append(entry: JournalEntry, dir: string | undefined): void {

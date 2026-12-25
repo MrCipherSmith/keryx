@@ -14,7 +14,7 @@ triggers:
   - "review --hierarchical"
 metadata:
   author: "MrCipherSmith"
-  version: "1.21.0"
+  version: "1.21.1"
   category: "review"
   compatible_harnesses: "cursor,codex,zed,opencode,claude"
 license: "MIT"
@@ -62,7 +62,7 @@ license: "MIT"
    - [ ] Hand the saved file's path to **every** reviewer (Reviewer brief, line T), not only the testing reviewer.
    - [ ] Only when they cannot run at all (no installable dependencies, no test command): every brief and the report carry `Not run: tests-to-run (<reason>)`. A silent skip is a gap.
 4. Show the operator depth, estimate and merge risk (Preflight 4). Default soft thresholds are 160 dispatches and 400 estimated minutes; a project can set lower or higher `reviewPlan.maxDispatches` / `maxMinutes`. Desktop auto mode may authorize an expanded, pinned plan unless `reviewPlan.autoApprove` is `false` within its run budgets and the 800-dispatch / 1200-minute policy ceiling, recording `plan-confirmation.json` with `confirmedVia: auto-policy`. Other hosts may opt in with `routing.config.json` `reviewPlan.autoApprove: true`; optional `autoMaxDispatches` and `autoMaxMinutes` lower those ceilings, and explicit `maxDispatches` / `maxMinutes` are never exceeded automatically. Pinned full base/head SHAs are required. A changed plan or revision needs a fresh decision. Manual Desktop mode always asks. Otherwise, over threshold, the operator confirms: in keryx shell call the card `review_confirm_plan` (never send them to a terminal); outside it, ask them with the host's question tool, the plan's numbers in the question, and record it with `keryx review confirm-plan --package <package> --answered-by … --answer-text … --question-text …` ("Hosts"). `dispatch-check` and `ledger build` refuse an unconfirmed plan. Unattended without an applicable automatic policy: report the estimate and stop with `STATUS: BLOCKED plan_over_threshold`.
-5. Dispatch by slice roles from the drivers `slice` wrote: each role gets the slices that name it ("Slices, waves and results"). After each batch, read the pull request's head and act on a move (`SKILL.detail.md` § "Head moved"), then `keryx review next --package <package>` decides what is left, an `escalated` core-role dispatch on a light slice included; its `notice` that the PR is merged goes to the operator before the next dispatch.
+5. Dispatch by slice roles from the drivers `slice` wrote: each role gets the slices that name it ("Slices, waves and results"). After each batch, read the pull request's head and act on a move (`SKILL.detail.md` § "Head moved"), then `keryx review next --package <package>` decides what is left, an `escalated` core-role dispatch on a light slice included; its `notice` that the PR is merged or closed goes to the operator before the next dispatch.
 6. Verifier on the first blocker or major (Step 10). It runs no command itself: run `keryx review verify-run --package <package> --finding <id> -- <command>` and hand it the saved `research-evidence/verify-<id>-<n>.txt` as context. After it (no verifier ran: after the last reviewer), Wave D: `review-premise` (Step 10b).
 7. `keryx review verdict <package>` to the operator, then the tail: mutation pass, `ledger build`, `ingest` (with `--premises`), the operator's answer to each held finding (Wave D), `readiness`, `complete`.
 

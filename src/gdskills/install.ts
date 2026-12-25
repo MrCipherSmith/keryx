@@ -54,6 +54,7 @@ import {
   STACK_RULES_LAYER_DIR,
   stackPackComponent,
 } from "./stack-rules-install";
+import { plannedSkillFiles, skillBackups } from "./skill-backups";
 
 /**
  * `mkdirContained`, but a containment refusal becomes a warning string
@@ -154,6 +155,7 @@ export async function installGdskills(
     if (warning) skippedDestinationWarnings.push(warning);
   }
   let installedSkills = 0;
+  const backups = await skillBackups(metaprojectRoot);
 
   for (const skillEntry of skills) {
     const skillDir = path.join(skillsRoot, skillEntry.category, skillEntry.name);
@@ -191,15 +193,19 @@ export async function installGdskills(
       // with no escaping symlink anywhere on the way — belt-and-braces, not
       // gap-free (a symlink swapped in between the two calls is not caught),
       // the same narrowing every other TOCTOU note in this file accepts.
+      await backups.preserve(await plannedSkillFiles(metaprojectRoot, bundledSkillPath, skillDir));
       await copyDirectoryContained(bundledSkillPath, skillDir);
     } else {
-      await writeContained(metaprojectRoot, path.join(relSkillDir, "SKILL.md"), renderBundledSkill(skillEntry));
+      const rendered = renderBundledSkill(skillEntry);
+      const relSkill = path.join(relSkillDir, "SKILL.md");
+      await backups.preserve([{ rel: relSkill.split(path.sep).join("/"), next: Buffer.from(rendered) }]);
+      await writeContained(metaprojectRoot, relSkill, rendered);
     }
     installedSkills += 1;
   }
 
   const staleBuildOutcomes = await removeStaleRuntimeBuilds(skillsRoot);
-  const sharedWarning = await installBundledSharedSkills(skillsRoot, metaprojectRoot);
+  const sharedWarning = await installBundledSharedSkills(skillsRoot, metaprojectRoot, backups.preserve);
   if (sharedWarning !== null) {
     skippedDestinationWarnings.push(sharedWarning);
   }
@@ -229,6 +235,7 @@ export async function installGdskills(
   // bigger fact about this install than a leftover the sweep could not clear.
   const warnings = [
     ...skippedDestinationWarnings,
+    ...await backups.finish(),
     ...retiredRuleOutcomes
       .filter((outcome) => outcome.action !== "kept-pack-not-selected")
       .map((outcome) => retiredRuleWarning(outcome))
@@ -261,7 +268,11 @@ export async function installGdskills(
   };
 }
 
-async function installBundledSharedSkills(skillsRoot: string, metaprojectRoot: string): Promise<string | null> {
+async function installBundledSharedSkills(
+  skillsRoot: string,
+  metaprojectRoot: string,
+  preserve: Awaited<ReturnType<typeof skillBackups>>["preserve"],
+): Promise<string | null> {
   const sharedSource = bundledSharedSourcePath();
   if (!existsSync(sharedSource)) {
     return null;
@@ -280,6 +291,7 @@ async function installBundledSharedSkills(skillsRoot: string, metaprojectRoot: s
   if (mkdirWarning) {
     return mkdirWarning;
   }
+  await preserve(await plannedSkillFiles(metaprojectRoot, sharedSource, sharedTarget));
   await copyDirectoryContained(sharedSource, sharedTarget);
   return null;
 }

@@ -102,8 +102,9 @@ export interface OperatorConfirmSpec<P = unknown> {
    */
   readonly autoModeGrant?: boolean;
   /**
-   * Of a card with `autoModeGrant`: why Auto mode may not answer this one, from what `buildCard` prepared. The driver then
-   * asks the operator, as every other mode does. Undefined: Auto mode may answer it.
+   * Why Auto mode may not answer this card, from what `buildCard` prepared. The driver then asks the operator, as every
+   * other mode does, and the card says why. Undefined: Auto mode may answer it, when `autoModeGrant` is set; a card
+   * without that is always the operator's, and this is only the reason it shows.
    */
   autoModeLimit?(prepared: P | undefined): string | undefined;
   buildCard(input: Record<string, unknown>, ctx: OperatorConfirmContext): Promise<OperatorCardResult<P>>;

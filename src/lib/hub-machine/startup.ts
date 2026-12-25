@@ -19,7 +19,7 @@ export function startMachineOwnerControl(configDir: string, bridges: ReadonlyMap
 /** Called only after existing serve opt-in, credential, bind and policy gates succeed. Adds no network listener; the owner channel is a local Unix socket. */
 export async function startConfiguredMachineBridges(options: {
     configDir?: string;
-    onNotice?: (code: string) => void;
+    onNotice?: (code: string, checkoutId?: string) => void;
 } = {}): Promise<{
     count: number;
     stop(): Promise<void>;

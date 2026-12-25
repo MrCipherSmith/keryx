@@ -9,10 +9,10 @@
 // Request text is untrusted: it comes from an agent that may have read hostile content. It sits in one
 // delimited block as JSON, the delimiter text inside it is neutralised so it cannot close the block, and
 // the system text says it is data and must not be followed. Secrets are redacted with
-// `redactSensitiveText` before the text is built, and long values are cut so one large argument cannot
+// `redactSensitiveLines` before the text is built, and long values are cut so one large argument cannot
 // fill the context or the bill.
 
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 
 export const UNTRUSTED_OPEN = "<untrusted-request-data>";
 export const UNTRUSTED_CLOSE = "</untrusted-request-data>";
@@ -59,14 +59,14 @@ function stringify(value: unknown): string {
 /** Build the system and user text for one proposal. Pure. */
 export function buildProposalPrompt(input: ProposalInput): ProposalPrompt {
   const payload: Record<string, unknown> = {
-    kind: cut(redactSensitiveText(String(input.kind)), MAX_FIELD_CHARS),
-    tool: cut(redactSensitiveText(String(input.tool)), MAX_FIELD_CHARS),
-    arguments: cut(redactSensitiveText(stringify(input.args)), MAX_ARGUMENT_CHARS),
-    project: cut(redactSensitiveText(String(input.project)), MAX_FIELD_CHARS),
-    reason: cut(redactSensitiveText(String(input.reason)), MAX_FIELD_CHARS),
+    kind: cut(redactSensitiveLines(String(input.kind)), MAX_FIELD_CHARS),
+    tool: cut(redactSensitiveLines(String(input.tool)), MAX_FIELD_CHARS),
+    arguments: cut(redactSensitiveLines(stringify(input.args)), MAX_ARGUMENT_CHARS),
+    project: cut(redactSensitiveLines(String(input.project)), MAX_FIELD_CHARS),
+    reason: cut(redactSensitiveLines(String(input.reason)), MAX_FIELD_CHARS),
   };
   if (typeof input.sessionName === "string" && input.sessionName.length > 0) {
-    payload.sessionName = cut(redactSensitiveText(input.sessionName), MAX_FIELD_CHARS);
+    payload.sessionName = cut(redactSensitiveLines(input.sessionName), MAX_FIELD_CHARS);
   }
   // `<` is escaped so no request text can spell the closing delimiter; JSON readers decode it back.
   const body = JSON.stringify(payload).replace(/</g, "\\u003c");

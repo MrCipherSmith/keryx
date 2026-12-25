@@ -23,7 +23,7 @@
 // in later tasks. Duplicate detection is a check followed by an atomic write, so two submits of one
 // id at the same instant can both pass it; ids are minted by the asking session and are unique.
 
-import { detectPii, detectSecrets, redactSensitiveText } from "../security/service";
+import { wouldBeMasked } from "./request-text";
 import {
   isRequestId,
   listRequestIds,
@@ -42,36 +42,12 @@ export type SubmitResult =
   | { ok: true }
   | { ok: false; reason: "invalid-id" | "invalid-request" | "secret-in-request" | "duplicate" | "write-failed" };
 
-/** Whether the only thing the detectors see in this folder name is a phone number. */
-function readsOnlyAsPhone(segment: string): boolean {
-  const probe = `/${segment}/`;
-  return detectSecrets(probe).length === 0 && detectPii(probe).every((match) => match.policyId === "pii.phone");
-}
-
 /**
- * The text the secret gate reads: the request JSON with the digit-only folder names of the session's own
- * project path blanked, wherever that path (up to the folder) appears. A number anywhere else is still read.
+ * Whether `request` holds something that would be shown masked: it is then refused at the door. Its texts are judged as
+ * they are written, by the masking of the card and of the session topic (`request-text.ts`), never in their JSON form.
  */
-function gateText(text: string, project: string): string {
-  const segments = project.split("/");
-  let gated = text;
-  // Deepest first: blanking a parent would stop the longer prefix from matching.
-  for (let index = segments.length - 1; index >= 0; index -= 1) {
-    const segment = segments[index] ?? "";
-    if (!/^\d+$/.test(segment) || !readsOnlyAsPhone(segment)) continue;
-    const parent = JSON.stringify(segments.slice(0, index).join("/") + "/").slice(1, -1);
-    const prefix = `${parent}${segment}`;
-    gated = gated.replace(new RegExp(`${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.+-])`, "g"), () => `${parent}_`);
-  }
-  return gated;
-}
-
-/** Whether `request` holds something that reads as a secret: it is then refused at the door. */
 export function holdsSecret(request: AssistantRequest): boolean {
-  // The registry id is keryx's own UUID, not the session's text: its digit runs must not read as a phone number.
-  const { registryId: _registryId, ...judged } = request;
-  const gated = gateText(JSON.stringify(judged), request.project);
-  return redactSensitiveText(gated) !== gated;
+  return wouldBeMasked(request);
 }
 
 /** Put a request in the inbox. The row is `pending` until something resolves it. */

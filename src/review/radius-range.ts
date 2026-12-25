@@ -54,6 +54,14 @@ export function changedFilesArgv(range: RadiusRange | undefined, ref: string | u
   return ["git", "diff", "--name-only", "--diff-filter=d", ...revisionOperandOfRange(range, ref)];
 }
 
+/**
+ * `git diff` argv for the paths a range removes: deleted files and the old paths of renames (`--no-renames` splits a
+ * rename whatever `diff.renames` says). Their importers are dependents of the change like any other.
+ */
+export function removedFilesArgv(range: RadiusRange | undefined, ref: string | undefined): string[] {
+  return ["git", "diff", "--no-renames", "--name-only", "--diff-filter=D", ...revisionOperandOfRange(range, ref)];
+}
+
 /** `git diff` argv for the zero-context patch the symbol reach and the text links read. */
 export function radiusDiffArgv(range: RadiusRange | undefined, ref: string | undefined): string[] {
   return ["git", "diff", "--no-color", "--no-ext-diff", "--unified=0", ...revisionOperandOfRange(range, ref)];

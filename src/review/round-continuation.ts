@@ -80,6 +80,11 @@ export interface RoundStatus {
   sessionId: string | null;
   /** The round's recorded launch settings in review.json (R6), when it has a record. */
   settingsKey: string | null;
+  /**
+   * The last pass review.json holds for this round when it is later than the attempt store's: a session opened it and did
+   * not finish it, so it stands for nothing yet, but its number is taken.
+   */
+  recordedPass?: { pass: number; baseSha: string; headSha: string };
   /** The newest attempt of the round with launch options, for R6. */
   optionsAttempt?: DeskRun;
 }
@@ -144,6 +149,7 @@ export function roundStatus(attempts: readonly DeskRun[], records: readonly Revi
   if (!closed && recordRound) closed = recordClosure(records, recordRound, attempt.headSha);
   const optionsAttempt = newest(inRound.filter((run) => run.options !== undefined));
   const prRound = attempt.prRound ?? recordRound?.prRound;
+  const recorded = recordRound === undefined ? undefined : lastPassOf(recordRound);
   return {
     source: "store",
     ...(attempt.reviewId !== undefined && { reviewId: attempt.reviewId }),
@@ -151,6 +157,7 @@ export function roundStatus(attempts: readonly DeskRun[], records: readonly Revi
     ...(prRound !== undefined && { prRound }),
     passes: lastNumber,
     lastPass: { pass: lastNumber, baseSha: attempt.baseSha, headSha: attempt.headSha, inProgress: lastAttempts.some(inProgress), attempt },
+    ...(recorded !== undefined && recorded.number > lastNumber && { recordedPass: { pass: recorded.number, baseSha: recorded.baseSha, headSha: recorded.headSha } }),
     closed,
     sessionId: attempt.sessionId ?? inRound.find((run) => run.sessionId !== undefined)?.sessionId ?? recordRound?.sessionId ?? null,
     settingsKey: recordRound?.settingsKey ?? null,

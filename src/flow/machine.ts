@@ -184,19 +184,23 @@ export function isUnknownDisposition(task: FlowTask): boolean {
  * How many attempts (tries) a task has had: the number the `keryx flow` and `keryx review loop` commands show and the
  * trigger dispatcher compares with its cap.
  *
+ * A damaged record (hand-edited or truncated) is read the same way here and by Keryx Desktop, on the shared cases in
+ * apps/desktop/src-tauri/tests/fixtures/flows/attempt-counts.json.
+ *
  * The log holds one entry when an attempt starts and another when it ends, and the stored `attempts.count` is the
  * number of entries, so it says about twice the real number. An attempt is a `started` entry together with the entry
  * that closes it, or a closing entry recorded on its own.
  *
  * Both unclear cases take the higher number, the safe side for a cap:
- * - The stored count and the length of the log differ (a damaged record, or a count with no log): the larger of the two.
+ * - The stored count and the length of the log differ, or an entry of the log is not an object (a damaged record, or a
+ *   count with no log): the larger of the two.
  * - Two sessions overlapped (`started, started, failed, failed`): 3. The log cannot tell an overlap from an abandoned
  *   start, so the second end counts as an attempt of its own.
  */
 export function taskAttemptCount(task: Pick<FlowTask, "attempts">): number {
-  const log = task.attempts?.log ?? [];
-  const count = task.attempts?.count ?? 0;
-  if (count !== log.length) return Math.max(count, log.length);
+  const log = attemptLog(task);
+  const { count, length } = storedAttempts(task);
+  if (count !== length || log.length !== length) return Math.max(count, length);
   let attempts = 0;
   let open = false;
   for (const entry of log) {
@@ -209,6 +213,24 @@ export function taskAttemptCount(task: Pick<FlowTask, "attempts">): number {
     }
   }
   return attempts;
+}
+
+/** The entries of a task's attempt log that can be read: a damaged one (`null`, a bare value) is skipped. */
+export function attemptLog(task: Pick<FlowTask, "attempts">): AttemptEntry[] {
+  const log: unknown = task.attempts?.log;
+  if (!Array.isArray(log)) return [];
+  return log.filter((entry): entry is AttemptEntry => typeof entry === "object" && entry !== null && !Array.isArray(entry));
+}
+
+/**
+ * The stored counter and the length of the stored log, damaged entries included. A counter that is not a whole number
+ * is read on the higher side (`2.5` is 3, `"7"` is 7), and one that is no number at all is 0.
+ */
+export function storedAttempts(task: Pick<FlowTask, "attempts">): { count: number; length: number } {
+  const raw: unknown = task.attempts?.count;
+  const count = typeof raw === "number" ? raw : typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : 0;
+  const log: unknown = task.attempts?.log;
+  return { count: Number.isFinite(count) && count > 0 ? Math.ceil(count) : 0, length: Array.isArray(log) ? log.length : 0 };
 }
 
 /** Outcomes that leave an attempt OPEN: something began and never reported an end. */
@@ -284,9 +306,9 @@ export function taskResumeState(task: FlowTask): TaskResumeState {
   if (task.status === "done") {
     return { kind: "done" };
   }
-  const log = task.attempts?.log ?? [];
-  const count = task.attempts?.count ?? 0;
-  if (count === 0 && log.length === 0) {
+  const log = attemptLog(task);
+  const { count, length } = storedAttempts(task);
+  if (count === 0 && length === 0) {
     return { kind: "never-started" };
   }
   if (log.length === 0) {
@@ -295,7 +317,7 @@ export function taskResumeState(task: FlowTask): TaskResumeState {
     return { kind: "unresolved", reason: "count-without-log", attempts: taskAttemptCount(task) };
   }
   const last = log[log.length - 1] as AttemptEntry;
-  if (count !== log.length) {
+  if (count !== length || log.length !== length) {
     return {
       kind: "unresolved",
       reason: "log-incomplete",

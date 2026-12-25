@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { runCoverage } from "../commands/review-chunks";
 import { recordChunk } from "./chunks";
-import { COVERAGE_FILE, computeCoverage, coverageLine, readCoverage, writeCoverage } from "./coverage-complete";
+import { COVERAGE_FILE, computeCoverage, coverageLine, readCoverage, readManifest, recordScopeB, writeCoverage } from "./coverage-complete";
 
 let root: string;
 let pkg: string;
@@ -156,4 +156,23 @@ test("flow 457 AC2: reasoned omissions are omitted under their reason and owe no
   expect(report.files.find((entry) => entry.file === "src/uses-beta.ts")?.reason).toBe("unrelated-symbol: imports {beta} from src/a.ts; changed: {alpha}");
   expect(report.counts).toEqual({ inScope: 6, covered: 1, omitted: 4, uncovered: 1 });
   expect(Object.keys(report.omissionReasons).map((reason) => reason.split(":")[0]).sort()).toEqual(["hub-damped", "test-consumer", "text-hub", "unrelated-symbol"]);
+});
+
+test("a regression reviewer that slice routing left out read nothing, so it covers no file of scope B", async () => {
+  put("scope-files.json", { files: ["src/a.ts"] });
+  put("blast-radius.json", radius(["src/user.ts"], []));
+  put("slice-manifest.json", manifest([slice("s1", ["src/a.ts"])]));
+  put("research.json", dispatch([run("review-logic", { coveredSlices: ["s1"] }), run("review-regression", { routedOut: true })]));
+  expect((await computeCoverage(pkg)).counts).toMatchObject({ covered: 1, uncovered: 1 });
+  put("research.json", dispatch([run("review-logic", { coveredSlices: ["s1"] }), run("review-regression")]));
+  expect((await computeCoverage(pkg)).counts).toMatchObject({ covered: 2, uncovered: 0 });
+});
+
+test("a blast radius computed after the cut updates how much scope B the slice manifest holds", async () => {
+  put("slices/manifest.json", { ...manifest([]), scopeBFiles: 0 });
+  await recordScopeB(pkg);
+  expect((await readManifest(pkg))?.scopeBFiles).toBe(0);
+  put("blast-radius.json", radius(["src/user.ts", "src/other.ts"], []));
+  await recordScopeB(pkg);
+  expect((await readManifest(pkg))?.scopeBFiles).toBe(2);
 });

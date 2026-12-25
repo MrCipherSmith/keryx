@@ -15,7 +15,7 @@ import { findingStatus, quoteSha256, readRoundNumber } from "./round-record";
 import { recordFinishedRound } from "./round-registry";
 import { computeVerdict, premiseRecords, type VerdictFinding } from "./verdict";
 import { withSpendSection } from "./dispatch-usage";
-import type { PremiseQuestionDecision } from "./operator-decisions";
+import { decisionMaker, type PremiseQuestionDecision } from "./operator-decisions";
 import { laterPassOfAttempt, type LaterPass } from "./session-attempt";
 import { computeReadiness, failingItems, readinessRefusal, type ReadinessOptions, type ReadinessReport } from "./readiness";
 import { cardPressFields, type CardPress, type ConfirmedVia, type ManagedReviewManifest } from "./types";
@@ -165,7 +165,7 @@ export function withoutHeldSections(report: string): string {
 
 /**
  * What the posted review says about held findings, from findings.json and operator-decisions.json at the moment of
- * publishing: the findings still waiting for an answer, and the ones the operator has answered (and how). Empty when
+ * publishing: the findings still waiting for an answer, and the ones answered (how, and by the operator or by Auto mode). Empty when
  * there are neither.
  */
 export function heldSection(held: readonly VerdictFinding[], decisions: readonly PremiseQuestionDecision[]): string {
@@ -177,8 +177,12 @@ export function heldSection(held: readonly VerdictFinding[], decisions: readonly
   }
   if (latest.size > 0) {
     const shortId = (finding: string) => finding.slice(finding.lastIndexOf("#") + 1);
-    parts.push("### Decided by the operator", "", ...[...latest.values()].map((decision) =>
-      `- **${shortId(decision.finding)}**: ${decision.answer === "dismiss" ? "dismissed" : "upheld"}${decision.reason.trim() ? ` (${oneLine(decision.reason)})` : ""}`), "");
+    for (const who of ["the operator", "Auto mode"] as const) {
+      const theirs = [...latest.values()].filter((decision) => decisionMaker(decision.confirmedVia) === who);
+      if (theirs.length === 0) continue;
+      parts.push(who === "Auto mode" ? "### Decided by Auto mode, no person confirmed it" : "### Decided by the operator", "", ...theirs.map((decision) =>
+        `- **${shortId(decision.finding)}**: ${decision.answer === "dismiss" ? "dismissed" : "upheld"}${decision.reason.trim() ? ` (${oneLine(decision.reason)})` : ""}`), "");
+    }
   }
   return parts.length === 0 ? "" : `\n${parts.join("\n")}`;
 }

@@ -282,12 +282,26 @@ function withProviderAccountsSanitized(config: ShellConfig): ShellConfig {
   return { ...rest, providerAccounts: kept };
 }
 
+/** A local model server: the request carries no key, wherever it goes. */
+const KEYLESS_PROVIDER = /^ollama(?:-\d+)?$/;
+
+/**
+ * Drops a saved `baseUrl` that an earlier provider left behind (a save that names no endpoint keeps the old one).
+ * Nothing records whose it is, except `baseUrls`, where an endpoint chosen for a provider is stored under its name.
+ * So a provider that is sent a key gets the top-level one only when the two agree.
+ */
+function withOwnEndpoint(config: ShellConfig): ShellConfig {
+  const { baseUrl, ...rest } = config;
+  if (baseUrl === undefined || rest.provider === undefined || KEYLESS_PROVIDER.test(rest.provider)) return config;
+  return rest.baseUrls?.[rest.provider] === baseUrl ? config : rest;
+}
+
 function parseShellConfig(read: ConfigReadResult): ShellConfig {
   if (!read.ok) return {};
   try {
     const raw: unknown = JSON.parse(read.text);
     return raw !== null && typeof raw === "object" && !Array.isArray(raw)
-      ? withProviderAccountsSanitized(withLegacyKeyMigrated(raw as ShellConfig))
+      ? withProviderAccountsSanitized(withOwnEndpoint(withLegacyKeyMigrated(raw as ShellConfig)))
       : {};
   } catch {
     return {};

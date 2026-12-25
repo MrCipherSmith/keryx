@@ -398,7 +398,7 @@ async function runServe(args: string[]): Promise<void> {
       machineBridges = import("../lib/hub-machine/startup")
         .then(async ({ startConfiguredMachineBridges }) => {
           const bridges = await startConfiguredMachineBridges({
-            onNotice: (code) => console.log(`  ${style.yellow(symbols.bullet)} Hub machine: ${sanitizeForDisplay(machineNoticeText(code))}`),
+            onNotice: (code, checkoutId) => console.log(`  ${style.yellow(symbols.bullet)} Hub machine: ${sanitizeForDisplay(machineNoticeText(code, checkoutId))}`),
           });
           // The bridges connect after the listening line, so say when they are up (nothing is printed without an enrolled Hub).
           if (bridges.count > 0) console.log(`    ${style.dim(`machine bridges started: ${bridges.count}`)}`);

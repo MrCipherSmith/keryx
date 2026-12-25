@@ -6,9 +6,12 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { buildGraph, withRemovedFiles } from "../gdgraph/build";
+import { loadGraph } from "../gdgraph/query";
+import { computeBlastRadius } from "../review/blast-radius";
 import { computeSymbolReach, gitSourceReader, parseDiffHunks } from "../gdgraph/symbol-reach";
 import { defaultLayerDeps, resolveLayersBase } from "../review/layers";
-import { changedFilesArgv, radiusDiffArgv, radiusRange } from "../review/radius-range";
+import { changedFilesArgv, radiusDiffArgv, radiusRange, removedFilesArgv } from "../review/radius-range";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 /** The fixture commits take the committer from the environment (or git's own config); none is hard-coded here. */
@@ -207,4 +210,47 @@ describe("keryx review blast-radius --package (AC7, end to end)", () => {
     expect(JSON.parse(readFileSync(path.join(pkg, "tests-to-run.json"), "utf8"))).toEqual([{ file: "src/uses-alpha.test.ts", reason: "graph-consumer", symbols: ["a"] }]);
     expect(stderr).toContain("1 tests exercise the changed code — run them: `bun test src/uses-alpha.test.ts`");
   }, 120_000);
+});
+
+describe("a file the change removes", () => {
+  let root = "";
+  const put = (file: string, text: string): void => {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), text);
+  };
+  const run = (...args: string[]): string => execFileSync("git", args, { cwd: root, encoding: "utf8", env: { ...process.env, ...IDENTITY } }).trim();
+  const radius = async (graph: Awaited<ReturnType<typeof loadGraph>>, removed: string[], changed: string[], symbols: boolean) =>
+    computeBlastRadius({ graph: await withRemovedFiles(root, graph, removed), changedFiles: changed, removedFiles: removed, ...(symbols ? { symbols: { read: gitSourceReader(root, "HEAD", "HEAD~1") } } : {}) });
+
+  beforeAll(async () => {
+    root = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-radius-removed-")));
+    run("init", "-q", "-b", "main");
+    put("tsconfig.json", JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@/*": ["src/*"] } } }));
+    put("src/old.ts", "export const old = 1;\n");
+    put("src/relative.ts", 'import { old } from "./old";\nexport const a = old;\n');
+    put("src/alias.ts", 'import { old } from "@/old";\nexport const b = old;\n');
+    put("src/barrel.ts", 'export * from "./old";\n');
+    put("src/other.ts", "export const other = 1;\n");
+    put("src/lonely.ts", "export const lonely = 1;\n");
+    put("docs/a.md", "# a\n");
+    run("add", "."); run("commit", "-qm", "base");
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  test("its importers are dependents, whether the graph was built before the change or after it", async () => {
+    const before = (await buildGraph(root), await loadGraph(root));
+    run("mv", "src/old.ts", "src/new.ts"); run("rm", "-q", "src/lonely.ts", "docs/a.md"); run("commit", "-qm", "rename");
+    const after = (await buildGraph(root), await loadGraph(root));
+    const removed = run(...removedFilesArgv({ base: "HEAD~1", head: "HEAD", baseSource: "flag" }, undefined).slice(1)).split("\n");
+    expect(removed).toEqual(["docs/a.md", "src/lonely.ts", "src/old.ts"]);
+    for (const graph of [before, after]) for (const symbols of [true, false]) {
+      const found = await radius(graph, removed, ["src/new.ts"], symbols);
+      expect(found.files.map((entry) => [entry.file, entry.via])).toEqual([["src/alias.ts", "src/old.ts"], ["src/barrel.ts", "src/old.ts"], ["src/relative.ts", "src/old.ts"]]);
+      expect(found.changedFiles).toEqual(["src/new.ts"]);
+      expect(found.removedFiles).toEqual(removed);
+    }
+    // An importer the change also touches is read as a changed file, not as a dependent.
+    const touched = await radius(after, removed, ["src/new.ts", "src/alias.ts", "src/barrel.ts", "src/relative.ts"], true);
+    expect(touched.files).toEqual([]);
+  });
 });

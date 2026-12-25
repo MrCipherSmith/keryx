@@ -1,6 +1,7 @@
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {releaseStaleDaemonLock} from '../lib/hub-machine/daemon-lock';
+import {releaseStaleCheckout} from '../lib/hub-machine/stale-checkout';
 import {parseLocalOwnerRequest,requestLocalOwnerControl} from '../lib/hub-machine/local-control';
 import { keryxConfigDir } from '../lib/config-dir';
 import { nestedAgentCardRefusal } from './operator-confirm-tools';
@@ -23,7 +24,7 @@ interface CommandOptions {
     nativeCoverageDescriptor?: unknown;
 }
 /** Every `keryx hub machine` subcommand and the flags it accepts; the usage error and the help are checked against it. */
-const allowed: Record<string, string[]> = { pair: ['--url', '--code-env'], allow: ['--project', '--checkout', '--path', '--profile','--hub'], configure:['--hub','--candidate','--ad-hoc','--max-runs','--models'], readiness: [], recover: ['--hub','--action','--session','--native-session','--controller-lease','--controller-version','--session-version','--history-version','--workspace-baseline','--request-id','--run','--reconciliation','--command'], unpair: ['--hub'] };
+const allowed: Record<string, string[]> = { pair: ['--url', '--code-env'], allow: ['--project', '--checkout', '--path', '--profile','--hub'], configure:['--hub','--candidate','--ad-hoc','--max-runs','--models'], readiness: [], recover: ['--hub','--action','--session','--native-session','--controller-lease','--controller-version','--session-version','--history-version','--workspace-baseline','--request-id','--run','--reconciliation','--command','--checkout'], unpair: ['--hub'] };
 export const MACHINE_SUBCOMMANDS: readonly string[] = Object.keys(allowed);
 /** Subcommands that enroll this machine, widen what the Hub may run here, or drop the enrollment: the operator's own decision. */
 const OPERATOR_SUBCOMMANDS: ReadonlySet<string> = new Set(['pair', 'allow', 'configure', 'unpair']);
@@ -123,7 +124,7 @@ export async function hubMachineCommand(args: string[], options: CommandOptions 
     const enrollment=loadEnrollment(stateDir,flags.get('--hub'));
     if(!enrollment)throw new MachineError('not-paired');
     if(command==='recover'){
-        const action=flags.get('--action')??'inspect';if(!['inspect','release-expired-idle','confirm-run-absence','release-resolved-run','settle-crashed-command','release-stale-daemon'].includes(action))throw new MachineError('invalid-local-request');
+        const action=flags.get('--action')??'inspect';if(!['inspect','release-expired-idle','confirm-run-absence','release-resolved-run','settle-crashed-command','release-stale-daemon','release-stale-checkout'].includes(action))throw new MachineError('invalid-local-request');
         const integer=(key:string)=>{const raw=required(key);if(!/^[1-9][0-9]*$/.test(raw)||!Number.isSafeInteger(Number(raw)))throw new MachineError('invalid-local-request');return Number(raw);};
         const only=(keys:string[])=>{if([...flags.keys()].some(key=>!keys.includes(key)))throw new MachineError('invalid-local-request');};
         if(action==='inspect')only(['--hub','--action','--session','--request-id']);
@@ -131,6 +132,13 @@ export async function hubMachineCommand(args: string[], options: CommandOptions 
         if(action==='release-resolved-run')only(['--hub','--action','--run','--reconciliation','--request-id']);
         if(action==='settle-crashed-command')only(['--hub','--action','--command','--request-id']);
         if(action==='release-stale-daemon'){only(['--hub','--action']);write(JSON.stringify(releaseStaleDaemonLock(stateDir,enrollment.hubId)));return;}
+        if(action==='release-stale-checkout'){
+            only(['--hub','--action','--checkout']);const checkoutId=required('--checkout'),mapping=enrollment.mappings.find(m=>m.checkoutId===checkoutId);
+            if(!mapping)throw new MachineError('unknown-checkout');
+            const outcome=releaseStaleCheckout(stateDir,enrollment.hubId,mapping);write(JSON.stringify(outcome));
+            if(outcome.state==='unproven')throw new MachineError('checkout-lock-unproven');
+            return;
+        }
         const target=()=>action==='confirm-run-absence'?{runId:required('--run')}:action==='release-resolved-run'?{runId:required('--run'),reconciliationId:required('--reconciliation')}:action==='settle-crashed-command'?{commandId:required('--command')}
             :{sessionId:required('--session'),nativeSessionId:required('--native-session'),controllerLeaseId:required('--controller-lease'),controllerVersion:integer('--controller-version'),expectedSessionVersion:integer('--session-version'),expectedHistoryVersion:integer('--history-version'),expectedWorkspaceBaseline:required('--workspace-baseline')};
         const request=parseLocalOwnerRequest({v:1,hubId:enrollment.hubId,requestId:flags.get('--request-id')??(action==='inspect'?randomUUID():required('--request-id')),operation:action,

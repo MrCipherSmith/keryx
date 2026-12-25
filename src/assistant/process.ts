@@ -40,7 +40,7 @@ import { createErrandPublisher } from "./errand-publisher";
 import { type ErrandDeps, errandsEnabled } from "./errands";
 import { createLimitGuard, type LimitGate, type LimitGuard } from "./limit-guard";
 import type { LimitDeps } from "./limits";
-import { closeMovedTopics, MIGRATION_RETRY_MS } from "./topic-migration";
+import { closeMovedTopics, migrationRetryMs } from "./topic-migration";
 import { ensureWriteHerePinned } from "./telegram-topic";
 import { createTurnStatusPublisher } from "./turn-status-message";
 import type { VoiceDeps } from "./voice";
@@ -293,6 +293,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
   /** The pass that closes the topics the assistant opened before they moved to the hub (closeMovedTopics). */
   let closingMoved = false;
   let nextMovedPass = 0;
+  let movedFailures = 0;
   /** The pinned "write here" message in flight, if any: one at a time, and a tick never waits on it for long. */
   let pinning: Promise<void> | undefined;
   let telegram: TelegramRuntime | undefined;
@@ -495,7 +496,8 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
             if (!closingMoved && Date.now() >= nextMovedPass) {
               closingMoved = true;
               void closeMovedTopics(topicDeps).then((done) => {
-                nextMovedPass = done ? Number.POSITIVE_INFINITY : Date.now() + MIGRATION_RETRY_MS;
+                movedFailures = done ? 0 : movedFailures + 1;
+                nextMovedPass = done ? Number.POSITIVE_INFINITY : Date.now() + migrationRetryMs(movedFailures);
                 closingMoved = false;
               });
             }

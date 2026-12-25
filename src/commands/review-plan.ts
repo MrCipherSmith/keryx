@@ -9,8 +9,9 @@ import path from "node:path";
 import { optionValue } from "../lib/args";
 import { writeFileAtomic } from "../lib/fs";
 import { autoConfirmPlan, estimatePackage, planConfirmed, readPlanConfirmation, type RoundEstimate, CONFIRM_PLAN_TOOL } from "../review/estimate";
-import { readPriorFindings, readRoundRecord, renderRoundLine, type RoundRecord } from "../review/round-record";
+import { catchUpFiles, readPriorFindings, readRoundRecord, renderRoundLine, type RoundRecord } from "../review/round-record";
 import { isDeltaRound } from "../review/round-split";
+import { REGRESSION_ROLE } from "../review/slice-routing";
 import type { SliceEntry, SliceManifest } from "../review/slice";
 import { DESK_REVIEW_RESUME_PACKAGE, DESK_REVIEW_SHELL, deskReviewOptions } from "../review/autonomous-profile";
 import { collectDesktopPlanContext, prepareDesktopDispatch } from "./review-plan-desktop";
@@ -228,8 +229,12 @@ export async function runPlan(args: string[], deps: PlanDeps): Promise<void> {
   const delta = isDeltaRound(round) ? round : undefined;
   warnings.push(...(round?.warnings ?? []));
   if (round?.weakPrevious !== undefined) warnings.push(round.weakPrevious);
-  // Use the round’s resolved comparison base: the target base remains recorded separately for identity.
-  const baseRef = round?.range.base ?? base;
+  const caughtUp = Object.keys(round?.catchUp ?? {}).sort();
+  if (caughtUp.length > 0) warnings.push(`the whole change needs ${caughtUp.join(", ")}, which did not read all of it in the earlier passes: this round has them read ${catchUpFiles(round).length} unchanged file(s) too`);
+  // Use the round’s resolved comparison base: the target base remains recorded separately for identity. A delta over a
+  // weak round is sliced over the whole change (review-slice.ts `deltaSliceDiff`), so its scope and depth are too.
+  const wide = delta?.weakPrevious === undefined ? undefined : delta.mergeBase;
+  const baseRef = wide ?? round?.range.base ?? base;
 
   // 2. scope: the changed files of the round, recorded as scope-files.json (what required and estimate read).
   const scoped = await deps.run(["scope", "--json", ...(baseRef === undefined ? [] : ["--ref", baseRef, ...(head === undefined ? [] : ["--head", head])])]);
@@ -250,7 +255,9 @@ export async function runPlan(args: string[], deps: PlanDeps): Promise<void> {
 
   // 3. blast-radius: scope B. A graph that cannot be read is a warning, not the end of the plan: the regression reviewer
   //    then has no scope B, and the plan says so.
-  const radius = await deps.run(["blast-radius", "--package", packageDir, "--json", "--out", path.join(packageDir, "blast-radius.json"), ...(baseRef === undefined ? [] : ["--ref", baseRef])]);
+  //    A regression reviewer that catches the earlier passes up needs the consumers of the whole change, not of the delta.
+  const radiusRef = delta?.catchUp?.[REGRESSION_ROLE] === undefined ? baseRef : delta.mergeBase ?? baseRef;
+  const radius = await deps.run(["blast-radius", "--package", packageDir, "--json", "--out", path.join(packageDir, "blast-radius.json"), ...(radiusRef === undefined ? [] : ["--ref", radiusRef])]);
   if (radius.exitCode !== 0) warnings.push(`blast radius not computed (${(radius.stderr.trim() || radius.stdout.trim()).split("\n").pop() ?? `exit ${radius.exitCode}`})`);
 
   // 4. slice: a delta round cuts prevHead..head and tags each slice fix or new.

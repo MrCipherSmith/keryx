@@ -97,7 +97,8 @@ test('of several serves started at once after a crash exactly one takes the mach
 }, 60000);
 
 test('a notice keeps its code first and explains the ones that name no cause', () => {
-    for (const code of ['machine-busy', 'daemon-lock-unproven', 'local-control-busy', 'unsafe-local-control']) expect(machineNoticeText(code)).toStartWith(`${code} (`);
+    for (const code of ['machine-busy', 'daemon-lock-unproven', 'local-control-busy', 'unsafe-local-control', 'checkout-busy', 'local-policy', 'quota-exceeded']) expect(machineNoticeText(code)).toStartWith(`${code} (`);
     expect(machineNoticeText('machine-disconnected')).toBe('machine-disconnected');
     expect(machineNoticeText('toString')).toBe('toString');
+    expect(machineNoticeText('quota-exceeded', 'app')).toEndWith(' · checkout app');
 });

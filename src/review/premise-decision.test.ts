@@ -176,6 +176,13 @@ describe("applyPremiseDecision (pure)", () => {
     });
   });
 
+  test("a dismissal Auto mode gave does not say the operator gave it, also when an old record names them", () => {
+    for (const actor of ["auto-mode", "operator"]) {
+      const after = applyPremiseDecision(heldFinding(), { ...premiseAnswer(), actor, confirmedVia: "auto-mode" });
+      expect(disposition(after)?.evidence).toBe("Auto mode (auto-mode, 2026-10-16T12:00:00Z) on the premise question: platforms do not mirror media controls");
+    }
+  });
+
   test("an outcome somebody already recorded is not overwritten by a dismissal", () => {
     const outcome = { state: "acted-on", evidence: "fixed in abc1234" };
     const after = applyPremiseDecision(heldFinding({ disposition: outcome }), premiseAnswer());

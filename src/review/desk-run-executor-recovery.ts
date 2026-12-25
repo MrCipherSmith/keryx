@@ -1,5 +1,5 @@
 import { isNotFound, writeFileAtomic } from "../lib/fs";
-import { roleDispatchWaves } from "./estimate";
+import { roleDispatchWaves } from "./waves";
 import type { SliceManifest } from "./slice";
 // Called after the worker and its reviewer process group have exited.
 import { existsSync, lstatSync, fstatSync, openSync, readFileSync, readdirSync, readSync, closeSync, renameSync } from "node:fs";

@@ -1,6 +1,6 @@
 import { BUNDLED_PATH_GATES } from "./coverage";
-import type { SliceEntry, SliceManifest } from "./slice";
-import { ROUTABLE_ROLES } from "./slice-routing";
+import { packWavesByKind, waveBytesOf, type SliceEntry, type SliceManifest } from "./slice";
+import { ROLES_RUN_WITHOUT_SLICES, ROUTABLE_ROLES, isRoutedManifest } from "./slice-routing";
 
 export function hasSliceRoleRouting(manifest: Pick<SliceManifest, "projectRoles">, reviewer: string): boolean {
   return ROUTABLE_ROLES.has(reviewer) || manifest.projectRoles?.includes(reviewer) === true;
@@ -88,6 +88,26 @@ export function sliceGraph(manifest: SliceManifest, reviewer: string): SliceGrap
       return out;
     },
   };
+}
+
+/**
+ * The dispatches (waves) one role is owed over a manifest: its slices packed per kind at the wave budget; one dispatch with
+ * no slice when its work lies outside the slices; none when it has no work. The one source of what a round needs from a
+ * role: the estimate (plan.json), the drivers, `review next`, the ledger and readiness all ask here, so nothing is required
+ * that is never handed out.
+ *
+ * Without a slice, only the regression reviewer has work: the dependents in scope B. A manifest that does not record scope B
+ * (`scopeBFiles`) leaves that open, and the role is dispatched. A manifest without slice routing keeps one dispatch for
+ * every role.
+ */
+export function roleDispatchWaves(manifest: SliceManifest, role: string): SliceEntry[][] {
+  const ids = requiredSlices(manifest, role);
+  if (ids.length > 0) {
+    const waves = packWavesByKind(sliceGraph(manifest, role).open(ids, new Set()), waveBytesOf(manifest));
+    return waves.length === 0 ? [[]] : waves;
+  }
+  if (ROLES_RUN_WITHOUT_SLICES.has(role)) return manifest.scopeBFiles === 0 ? [] : [[]];
+  return isRoutedManifest(manifest) || manifest.slices.length === 0 ? [] : [[]];
 }
 
 export type WaveSummary = { slices: number; bytes: number; waves: number };

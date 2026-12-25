@@ -155,6 +155,18 @@ keryx hub machine recover --hub <hub-id> --action release-stale-daemon
 
 This runs offline, on the protected files only. It removes the lock only when the ledger holds the identity bound to that exact lock nonce and that daemon process is proven gone. It prints `{"kind":"daemon-lock","state":"released","daemonId":"..."}`, or `"state":"absent"` when there is no lock. A live daemon is refused with `daemon-live`; a lock without a recorded identity, or uncertain evidence, with `recovery-required`. It touches no run, lease or tombstone.
 
+### A checkout held by a session of an earlier pairing
+
+A session locks its checkout (`keryx-machine-lease.json` in the Git admin directory). Pairing again starts a new ledger, so the steps below can no longer name a session of the earlier pairing. The checkout then refuses every new session, and `serve` reports `checkout-busy`. Release that lock by the checkout's id:
+
+```sh
+keryx hub machine recover --hub <hub-id> --action release-stale-checkout --checkout <checkout-id>
+```
+
+This runs offline. It removes the lock only when a set-aside ledger (`control.<id>.sqlite`) holds the identity of the daemon the lock names and that process is proven gone. It prints `"state":"released"`, or `"state":"absent"` when there is no lock. A live daemon is refused with `daemon-live`. A lock of the current pairing is refused with `recovery-required`: follow the steps below.
+
+When no ledger knows the daemon, it prints `"state":"unproven"` with the lock's file as `lockFile`, leaves the lock and ends with `checkout-lock-unproven`. Make sure that no `keryx serve` and no agent of that time still runs, then move the file away yourself.
+
 ### 2. Confirm the absence of the run's processes
 
 Find the run in `recover` output (`uncertainRuns`) or in Hub. Choose a new request id and keep it.

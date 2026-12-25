@@ -18,7 +18,7 @@ import type { DesktopOwner, RegisterBody } from "./protocol";
 // away); a different live session asking for a held name is refused, never
 // handed the topic.
 
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { SESSION_LEASE_HEARTBEAT_MS, SESSION_LEASE_STALE_MS } from "../session/lease";
 import { loadRemoteConfig, type RemoteConfig } from "./config";
 import { isNotModified } from "./format-html";
@@ -206,6 +206,17 @@ const MAX_EVENTS = 50;
  * every other send's drops would otherwise stay for the life of the process (perimeter review, highload-22 F-001).
  */
 const MAX_DROPPED_REASONS = 256;
+
+/** The waits before a failed final edit of a message is tried again, and the longest one Telegram may ask for. */
+const SETTLE_RETRY_MS = [2_000, 10_000, 30_000] as const;
+const SETTLE_RETRY_AFTER_MAX_MS = 10 * 60_000;
+const MAX_SETTLED_MESSAGES = 200;
+
+/** The final text a message was given, and the pending retry of an edit that failed. */
+interface SettledMessage {
+  readonly text: string;
+  retry?: unknown;
+}
 /** How long a callback acknowledgement may take before it is abandoned. It is never worth holding anything for. */
 const ANSWER_CALLBACK_TIMEOUT_MS = 5_000;
 /** Flow 403: a press whose handler is still running after this long is answered with an "accepted" toast. */
@@ -245,7 +256,7 @@ function statusNoteText(note: StatusNote, text: string, hubLink: string | undefi
 }
 
 function describeError(error: unknown): string {
-  return redactSensitiveText(error instanceof Error ? error.message : String(error));
+  return redactSensitiveLines(error instanceof Error ? error.message : String(error));
 }
 
 function isThreadGone(error: BotApiError): boolean {
@@ -302,6 +313,8 @@ export class RemoteHub {
   private readonly dispatching = new Map<string, Promise<void>>();
   private readonly redispatch = new Set<string>();
   private readonly retryTimers = new Map<string, unknown>();
+  /** Messages put into their final state, by chat and message id: a result is told once, whatever became of the edit. */
+  private readonly settled = new Map<string, SettledMessage>();
   private lock: Promise<unknown> = Promise.resolve();
   private flushTimer: unknown;
   private sweepTimer: unknown;
@@ -487,6 +500,10 @@ export class RemoteHub {
       this.timers.clearTimeout(handle);
     }
     this.retryTimers.clear();
+    for (const { retry } of this.settled.values()) {
+      if (retry !== undefined) this.timers.clearTimeout(retry);
+    }
+    this.settled.clear();
     for (const handle of this.typing.values()) {
       this.timers.clearInterval(handle);
     }
@@ -801,12 +818,12 @@ export class RemoteHub {
   /**
    * Queue text for a session's topic and try to send it. False when the session is unknown.
    * `onSent` learns the id of the message once it is in the topic (in memory only), so the
-   * caller can edit it later.
+   * caller can edit it later. `onDropped`: it will never be in the topic.
    */
   async send(
     sessionId: string,
     text: string,
-    options: { keyboard?: InlineKeyboard; forceReply?: { placeholder?: string }; onSent?: (info: SentMessageInfo) => void } = {},
+    options: { keyboard?: InlineKeyboard; forceReply?: { placeholder?: string }; onSent?: (info: SentMessageInfo) => void; onDropped?: () => void } = {},
   ): Promise<boolean> {
     const record = this.registry.bySession(sessionId);
     if (record === undefined) {
@@ -819,6 +836,7 @@ export class RemoteHub {
       ...(options.keyboard === undefined ? {} : { keyboard: options.keyboard }),
       ...(options.forceReply === undefined ? {} : { forceReply: options.forceReply }),
       ...(options.onSent === undefined ? {} : { onSent: options.onSent }),
+      ...(options.onDropped === undefined ? {} : { onDropped: options.onDropped }),
     });
     await this.flushOutbound();
     return true;
@@ -916,6 +934,8 @@ export class RemoteHub {
    * gone (flow 387, AC21). If the edit fails, the buttons are removed on their own and ONE short
    * reply carries the result, so a prompt never keeps live buttons and never answers twice.
    * An edit that changes nothing (a replayed press on a settled message) counts as done.
+   * A failed edit is tried again a few times; the short reply is not posted again, also when a late press asks for the
+   * same final state.
    */
   async settleMessage(
     sessionId: string,
@@ -927,24 +947,52 @@ export class RemoteHub {
     if (record === undefined) {
       return "gone";
     }
+    const key = `${record.chatId}:${messageId}`;
+    const before = this.settled.get(key);
+    if (before?.retry !== undefined) this.timers.clearTimeout(before.retry);
+    const state: SettledMessage = { text };
+    this.settled.delete(key);
+    this.settled.set(key, state);
+    for (const [oldest, { retry }] of this.settled) {
+      if (this.settled.size <= MAX_SETTLED_MESSAGES) break;
+      if (retry !== undefined) this.timers.clearTimeout(retry);
+      this.settled.delete(oldest);
+    }
+    if (await this.editSettled(record, messageId, key, state, 0)) return "edited";
+    if (before?.text !== text) await this.send(sessionId, shortReply);
+    return "replied";
+  }
+
+  /** One attempt at the final edit of a message; a failed one plans the next. */
+  private async editSettled(record: { chatId: number; threadId: number }, messageId: number, key: string, state: SettledMessage, attempt: number): Promise<boolean> {
+    const { chatId, threadId } = record;
     try {
       await editRendered(
         this.api,
-        { chatId: record.chatId, messageId, text },
-        { state: this.rendering, onFallback: (fallback) => this.fallbackEvent(fallback, ` (topic ${record.threadId})`, "edited") },
+        { chatId, messageId, text: state.text },
+        { state: this.rendering, onFallback: (fallback) => this.fallbackEvent(fallback, ` (topic ${threadId})`, "edited") },
       );
-      return "edited";
+      return true;
     } catch (error) {
       if (isNotModified(error)) {
-        return "edited";
+        return true;
       }
+      let buttonsGone: boolean;
       try {
-        await this.api.editMessageReplyMarkup({ chatId: record.chatId, messageId });
-      } catch {
-        // Already gone or unchanged: the short reply below still carries the result.
+        await this.api.editMessageReplyMarkup({ chatId, messageId });
+        buttonsGone = true;
+      } catch (markupError) {
+        buttonsGone = isNotModified(markupError);
       }
-      await this.send(sessionId, shortReply);
-      return "replied";
+      const asked = isBotApiError(error) ? (error.retryAfterSec ?? 0) * 1_000 : 0;
+      const delay = SETTLE_RETRY_MS[attempt];
+      // A refusal for good is not repeated once the buttons are gone: the short reply carries the result.
+      if (delay === undefined || asked > SETTLE_RETRY_AFTER_MAX_MS || (buttonsGone && !isRetryable(error)) || this.stopped || this.settled.get(key) !== state) return false;
+      state.retry = this.timers.setTimeout(() => {
+        delete state.retry;
+        void this.editSettled(record, messageId, key, state, attempt + 1);
+      }, Math.max(delay, asked));
+      return false;
     }
   }
 
@@ -957,7 +1005,7 @@ export class RemoteHub {
     try {
       await editRendered(
         this.api,
-        { chatId, messageId, text: redactSensitiveText(text), ...(keyboard === undefined ? {} : { inlineKeyboard: keyboard }) },
+        { chatId, messageId, text: redactSensitiveLines(text), ...(keyboard === undefined ? {} : { inlineKeyboard: keyboard }) },
         { state: this.rendering, onFallback: (fallback) => this.fallbackEvent(fallback, " (service topic)", "edited") },
       );
       return true;
@@ -1069,7 +1117,7 @@ export class RemoteHub {
     const timeout = new Promise<void>((resolve) => {
       timer = this.timers.setTimeout(resolve, ANSWER_CALLBACK_TIMEOUT_MS);
     });
-    const shown = text === undefined || text.length === 0 ? undefined : redactSensitiveText(text).slice(0, MAX_CALLBACK_ANSWER_CHARS);
+    const shown = text === undefined || text.length === 0 ? undefined : redactSensitiveLines(text).slice(0, MAX_CALLBACK_ANSWER_CHARS);
     const answered = this.api.answerCallbackQuery({ callbackQueryId, ...(shown === undefined ? {} : { text: shown }) }).then(
       () => undefined,
       () => undefined,
@@ -1148,7 +1196,7 @@ export class RemoteHub {
   }
 
   private event(type: RemoteEventType, detail?: string): void {
-    this.emit({ at: this.now(), type, ...(detail === undefined ? {} : { detail: redactSensitiveText(detail) }) });
+    this.emit({ at: this.now(), type, ...(detail === undefined ? {} : { detail: redactSensitiveLines(detail) }) });
   }
 
   private markLive(record: RemoteSessionRecord): void {

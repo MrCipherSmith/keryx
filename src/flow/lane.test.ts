@@ -240,6 +240,8 @@ describe("flow task lane (AC6)", () => {
     [FLOW_BRANCH, "is the flow branch"],
     [`refs/heads/${FLOW_BRANCH}`, "is the flow branch"],
     ["main", "is the default branch of the repository"],
+    ["MAIN", "differ only in letter case"],
+    [FLOW_BRANCH.toUpperCase(), "is the flow branch"],
     ["HEAD", "is not a local branch name"],
     ["two words", "is not a local branch name"],
   ])("refuses %s as a lane branch", async (branch, why) => {
@@ -454,6 +456,11 @@ describe("samePullRequest", () => {
     [PR, "#7"],
     [GHE, `${GHE}/`],
     [GHE, "Acme/App#7"],
+    [GHE, "https://git.example.com:8443/acme/app/pull/7"],
+    ["https://git.example.com:8443/acme/app/pull/7", "https://git.example.com:8443/acme/app/pull/7/files"],
+    [GHE, "https://someone@git.example.com/acme/app/pull/7"],
+    [GHE, "https://someone:word@git.example.com:8443/acme/app/pull/7"],
+    [PR, "https://someone@www.github.com:443/acme/app/pull/7"],
     ["7", "acme/app#7"],
   ])("%s and %s are one, asked either way", (a, b) => {
     expect(samePullRequest(a, b)).toBe(true);
@@ -462,6 +469,10 @@ describe("samePullRequest", () => {
 
   test.each([
     [PR, GHE],
+    // What stands before the "@" is a user name, whatever it looks like: the host is git.example.com.
+    [PR, "https://github.com@git.example.com/acme/app/pull/7"],
+    [PR, "https://github.com:443@git.example.com/acme/app/pull/7"],
+    [GHE, "https://git.example.com:8443/acme/app/pull/8"],
     [PR, "https://github.com/acme/app/pull/77"],
     [PR, "https://github.com/acme/app/issues/7"],
     [PR, "acme/other#7"],

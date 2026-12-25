@@ -29,6 +29,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import {
   agentsStartedBy,
+  commandTouchesAgentCredentials,
   GIT_COMMANDS,
   GIT_GLOBAL_VALUE_OPTIONS,
   hcAgentLaunchesOf,
@@ -260,6 +261,36 @@ const PUBLISHES: readonly (readonly [command: string, operand?: RegExp])[] = [
 ];
 const DEPLOY_WORD = /(^|[^a-z])(deploy|release|publish)(?![a-z])/i;
 
+const BUCKET = /^(?:gs|s3):\/\//i;
+/** Programs that copy to and from cloud storage: the words that say it is a copy, and what a place in the storage looks like. */
+const STORAGE_COPIES: Readonly<Record<string, { readonly verb: RegExp; readonly place: RegExp }>> = {
+  aws: { verb: /(^| )s3 (.* )?cp( |$)/, place: BUCKET },
+  gsutil: { verb: /(^| )(cp|mv|rsync)( |$)/, place: BUCKET },
+  gcloud: { verb: /(^| )storage (cp|mv|rsync)( |$)/, place: BUCKET },
+  s3cmd: { verb: /(^| )(put|sync)( |$)/, place: BUCKET },
+  // `remote:path`, or `:s3:bucket`; one letter before the colon is a Windows drive.
+  rclone: { verb: /(^| )(copy|copyto|sync|bisync|move|moveto|copyurl|rcat)( |$)/, place: /^:?[^/:]{2,}:/ },
+  azcopy: { verb: /^(copy|cp|sync)( |$)/, place: /^https:\/\//i },
+};
+/** Options of those programs that take no value; after any other one the next word is read as its value. */
+const STORAGE_FLAGS = /^(-[A-Za-z]|-vv|--(recursive|quiet|verbose|progress|update|checksum|debug|follow-symlinks|no-[a-z-]+|only-show-errors|force-glacier-transfer|ignore-[a-z-]+|size-only|exact-timestamps|delete))$/;
+
+/**
+ * Whether `words` copy something INTO cloud storage: the last place in the storage they name has no plain word after it, so
+ * it is where the copy goes. `aws s3 cp s3://b/x .` is a download.
+ */
+function uploadsToStorage(name: string, words: readonly string[]): boolean {
+  if (words.some((word) => word === "--dryrun" || word === "--dry-run")) return false;
+  const operands = operandsOf(words).join(" ");
+  if (name === "az") return /(^| )storage (blob|file|fs file|fs directory) (upload|upload-batch|sync)( |$)/.test(operands);
+  const program = Object.hasOwn(STORAGE_COPIES, name) ? STORAGE_COPIES[name] : undefined;
+  if (program === undefined || !program.verb.test(operands)) return false;
+  const places = words.map((word, i) => (i > 0 && program.place.test(word) ? i : -1));
+  // With no place written out, a word the shell fills in may be one.
+  const last = Math.max(...(places.some((i) => i >= 0) ? places : words.map((word, i) => (i > 0 && word.startsWith("$") ? i : -1))));
+  return last > 0 && !words.some((word, i) => i > last && !word.startsWith("-") && (i === last + 1 || !words[i - 1]!.startsWith("-") || words[i - 1]!.includes("=") || STORAGE_FLAGS.test(words[i - 1]!)));
+}
+
 function publishRisk(words: readonly string[]): Risk | undefined {
   const name = base(words[0]);
   const operands = operandsOf(words);
@@ -274,6 +305,7 @@ function publishRisk(words: readonly string[]): Risk | undefined {
   for (const [command, operand] of PUBLISHES) if (name === command && (operand === undefined ? !words.slice(1).every((word) => ONLY_SAYS.has(word)) || words.length === 1 : operands.some((word) => operand.test(word)))) return publishes;
   if ((name === "make" || name === "just" || name === "task" || name === "mage") && operands.some((word) => DEPLOY_WORD.test(word))) return publishes;
   if (name === "aws" && operands.some((word) => /^(deploy|delete-.*|rm|mv|sync|put-.*|create-.*|update-.*|terminate-.*)$/.test(word))) return publishes;
+  if (uploadsToStorage(name, words)) return { kind: "publish", reason: "copies files to cloud storage" };
   if (name !== "gh" && name !== "glab") return undefined;
   // `gh pr -R owner/repo close 5`: the repository is no part of the command.
   const [area, action] = operandsOf(words.filter((_word, i) => !/^(-R|--repo)$/.test(words[i - 1] ?? "")));
@@ -840,7 +872,7 @@ function variantRisks(text: string, from: readonly string[], line: Line, depth: 
   const found: Risk[] = [];
   if (isDestructiveCommand(text)) found.push({ kind: "destroys", reason: "is a command keryx rates destructive" });
   if (isPublishCommand(text)) found.push({ kind: "publish", reason: "pushes, publishes or releases something" });
-  if (touchesAgentCredentials(text)) found.push({ kind: "credentials", reason: "touches keryx's own permissions or credentials" });
+  if (commandTouchesAgentCredentials(text)) found.push({ kind: "credentials", reason: "touches keryx's own permissions or credentials" });
   if (commandTouchesOwnerFiles(withoutPlainReads(text), from[0] ?? line.root)) found.push({ kind: "decision", reason: "changes keryx's own settings or rights" });
   if (touchesHumanConfirmation(text)) found.push({ kind: "decision", reason: "takes a decision only you take" });
   if (hcAgentLaunchesOf(text).length > 0) found.push({ kind: "agent", reason: "starts another agent" });

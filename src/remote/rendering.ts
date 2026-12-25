@@ -26,7 +26,7 @@
 // failures of the same message the part goes once as HTML, so a rich gateway that stays down
 // cannot stall the queue behind one table.
 
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { editHtml, isNotModified, sendHtml } from "./format-html";
 import { containsTable, renderRichMessage, RichRenderError } from "./format-rich";
 import { renderPlainText } from "./format-plain";
@@ -91,14 +91,14 @@ export class RenderingState {
   }
 
   record(step: FallbackStep, reason: string): RenderFallback {
-    this.last = { step, reason: capReason(redactSensitiveText(reason)), at: this.now() };
+    this.last = { step, reason: capReason(redactSensitiveLines(reason)), at: this.now() };
     return this.last;
   }
 
   /** Skip rich for `RICH_PAUSE_MS`. */
   pauseRich(reason: string): void {
     this.pausedUntil = this.now() + RICH_PAUSE_MS;
-    this.pauseReason = capReason(redactSensitiveText(reason));
+    this.pauseReason = capReason(redactSensitiveLines(reason));
   }
 
   /** Count one 5xx of rich for the message `key`; the count restarts when the message changes. */
@@ -158,9 +158,9 @@ function descriptionOf(error: BotApiError): string {
  */
 function describe(error: unknown): string {
   if (!isBotApiError(error)) {
-    return capReason(redactSensitiveText(error instanceof Error ? error.message : String(error)));
+    return capReason(redactSensitiveLines(error instanceof Error ? error.message : String(error)));
   }
-  const text = redactSensitiveText(descriptionOf(error));
+  const text = redactSensitiveLines(descriptionOf(error));
   const cut = text.search(/["\u201c\u00ab`]/);
   const head = (cut < 0 ? text : text.slice(0, cut)).replace(/[\s:,(]+$/, "");
   return capReason(error.status === undefined ? head : `${error.status} ${head}`);

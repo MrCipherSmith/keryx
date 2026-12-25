@@ -1587,6 +1587,20 @@ describe("AC7 (flow 352 audit) — makeSignalShutdown", () => {
   });
 });
 
+describe("--allow-tools and --retry-limit", () => {
+  test("parses the names like --deny-tools does, and refuses an empty list", () => {
+    expect(parseShellCliFlags(["--allow-tools", "read_file, list_dir", "--allow-tools", "search_code"]).allowTools).toEqual(["read_file", "list_dir", "search_code"]);
+    expect(parseShellCliFlags([]).allowTools).toBeUndefined();
+    expect(() => parseShellCliFlags(["--allow-tools", ","])).toThrow(/at least one tool name/);
+  });
+
+  test("the retry limit is a whole number of seconds", () => {
+    expect(parseShellCliFlags(["--retry-limit", "60"]).retryLimitSeconds).toBe(60);
+    expect(parseShellCliFlags(["--retry-limit", "0"]).retryLimitSeconds).toBe(0);
+    expect(() => parseShellCliFlags(["--retry-limit", "1.5"])).toThrow(/whole number of seconds/);
+  });
+});
+
 describe("--deny-tools", () => {
   test("parses a comma-separated list", () => {
     expect(parseShellCliFlags(["--deny-tools", "web_search,web_fetch"]).denyTools).toEqual([

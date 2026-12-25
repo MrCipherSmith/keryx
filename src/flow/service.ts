@@ -12,10 +12,12 @@ import {
   nextTask,
   taskAttemptCount,
   taskResumeState,
+  storedAttempts,
 } from "./machine";
 import { reviewGate } from "./review-gate";
 import {
   branchConflict,
+  caseNote,
   branchNames,
   checkFlowBranch,
   landsCode,
@@ -407,8 +409,12 @@ function recordAttempt(
   at: string,
   detail?: string | undefined,
 ): void {
-  const attempts = task.attempts ?? { count: 0, log: [] };
-  attempts.count += 1;
+  // Anything but an object holds no record, and a write onto a list would not be stored.
+  const stored: unknown = task.attempts;
+  const attempts = typeof stored === "object" && stored !== null && !Array.isArray(stored) ? task.attempts! : { count: 0, log: [] };
+  // A damaged counter or log is put right by the write: appending to it must not concatenate or throw.
+  attempts.count = storedAttempts(task).count + 1;
+  if (!Array.isArray(attempts.log)) attempts.log = [];
   attempts.log.push({ at, outcome, ...(detail?.trim() ? { detail: detail.trim() } : {}) });
   task.attempts = attempts;
 }
@@ -1748,8 +1754,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         if (conflict !== undefined) {
           throw new Error(
             conflict.with === "lane"
-              ? `flow base set: "${conflict.task.lane?.branch}" is the lane of ${conflict.task.id} in flow ${flow.id}, and a lane cannot be the base branch.`
-              : `flow base set: "${flow.branch}" is flow ${flow.id}'s own branch, and the base branch cannot be the flow branch.`,
+              ? `flow base set: "${conflict.task.lane?.branch}" is the lane of ${conflict.task.id} in flow ${flow.id}, and a lane cannot be the base branch${caseNote(conflict.asked, conflict.held)}.`
+              : `flow base set: "${flow.branch}" is flow ${flow.id}'s own branch, and the base branch cannot be the flow branch${caseNote(conflict.asked, conflict.held)}.`,
           );
         }
         const previous = flow.baseBranch ?? "not set";
@@ -1869,6 +1875,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       return mutate(input.cwd, input.id, async ({ dir, flow }) => {
         // Refusal 2: terminal statuses, before any gate runs.
         refuse(closeRefusal(flow));
+        refuse(await supersededByRefusal(input.cwd, flow.id, args.supersededBy));
         // Refusal 3: a flow that can complete normally is completed, not closed.
         const check = await completionCheck(input.cwd, dir, flow, undefined, undefined);
         refuse(closeRefusal(flow, check));
@@ -1880,6 +1887,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         const question = closeQuestion({
           id: flow.id, kind: args.kind, reason: args.reason, gates: check.gates, transition: check.transition,
           head, pr: args.pr ?? null, supersededBy: args.supersededBy, signedBy: args.signedBy,
+          earlier: flow.closureHistory?.length,
         });
         const answer = await input.confirm(question, { check, head, pr, tasks: flow.tasks });
         if (!answer) {
@@ -1922,7 +1930,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         refuse(reopenRefusal(flow));
         const closure = flow.closure as FlowClosure; // present: `reopenRefusal` refuses a closed flow without one
         const head = await workingTreeHead(input.cwd);
-        const answer = await input.confirm(reopenQuestion({ id: flow.id, closure, reason, head, signedBy }), closure);
+        const answer = await input.confirm(reopenQuestion({ id: flow.id, closure, reason, head, signedBy, earlier: flow.closureHistory?.length }), closure);
         if (!answer) {
           throw new Error(`flow reopen: the operator did not confirm reopening flow ${flow.id}; nothing was written.`);
         }
@@ -2525,6 +2533,22 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       return { ok: issues.length === 0, issues, warnings };
     },
   };
+}
+
+/**
+ * `--superseded-by` names another flow of this project, or a URL. Shared by `flow close` and its card, so neither
+ * asks the operator about a flow that replaces itself or does not exist.
+ */
+export async function supersededByRefusal(cwd: string, id: string, supersededBy: string | undefined): Promise<string | undefined> {
+  if (supersededBy === undefined || /^https?:\/\/\S+$/i.test(supersededBy)) return undefined;
+  const fix = "Give the id of another flow of this project (`keryx flow list`) or a URL; nothing was written.";
+  let other: string;
+  try {
+    other = await resolveFlowDir(cwd, supersededBy);
+  } catch (error) {
+    return `flow close: --superseded-by "${supersededBy}" names no one flow here (${error instanceof Error ? error.message.split("\n")[0] : String(error)}). ${fix}`;
+  }
+  return other === (await resolveFlowDir(cwd, id)) ? `flow close: flow ${id} cannot be superseded by itself. ${fix}` : undefined;
 }
 
 // Renumbering rewrites a flow's identity, so the old number must stay
