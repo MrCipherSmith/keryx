@@ -4,6 +4,7 @@ import path from "node:path";
 import { optionValue } from "../lib/args";
 import { writeFileAtomic } from "../lib/fs";
 import { assertGitRevision } from "../lib/git-revision";
+import { askInTerminal, printError } from "../lib/terminal-print";
 import {
   CONFIRMATION_CAVEAT,
   acCriterionKnown,
@@ -418,7 +419,7 @@ export async function flowCommand(args: string[]): Promise<void> {
         process.exitCode = 1;
     }
   } catch (error) {
-    console.error(`${style.red(symbols.cross)} ${error instanceof Error ? error.message : String(error)}`);
+    printError(error, { before: [[style.red, symbols.cross], " "] });
     process.exitCode = 1;
   }
 }
@@ -991,15 +992,7 @@ export const freezePromptIo: {
   // A test run or CI inherits a terminal without a human at it: never prompt there.
   interactive: () =>
     Boolean(process.stdin.isTTY && process.stdout.isTTY) && process.env["NODE_ENV"] !== "test" && !process.env["CI"],
-  ask: async (question) => {
-    const readline = await import("node:readline/promises");
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    try {
-      return freezeAnswerProceeds(await rl.question(question));
-    } finally {
-      rl.close();
-    }
-  },
+  ask: async (question) => freezeAnswerProceeds(await askInTerminal(question)),
 };
 
 /** The freeze prompt defaults to proceeding: an empty answer, y or yes freezes; only an explicit n or no cancels. */

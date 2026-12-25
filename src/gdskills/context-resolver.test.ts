@@ -555,6 +555,39 @@ test("the same file name under two project paths with different sha256 stays two
   expect(result.warnings.join("\n")).toMatch(/styling\.mdc.*different content/);
 });
 
+test("a project rule left at its old core/ place is not read beside the copy where keryx moved it, and a warning names both", async () => {
+  const root = await project();
+  await put(root, P("core/storybook-guidelines.mdc"), ruleText({ globs: "src/**", body: "old\n" }));
+  await put(root, P("stacks/storybook/storybook-guidelines.mdc"), ruleText({ globs: "src/**", body: "new\n" }));
+  await put(root, P("core/git-rules.mdc"), ruleText({ globs: "src/**", body: "old\n" }));
+  await put(root, P("process/git-rules.mdc"), ruleText({ globs: "docs/**", body: "new\n" }));
+  await put(root, P("overlay.mdc"), ruleText({ globs: "src/**", body: "See `core/storybook-guidelines.mdc` and `core/git-rules.mdc`.\n" }));
+  const result = await resolveProjectContext({ projectRoot: root, files: ["src/a.ts"], for: "implement" });
+  expect(result.entries.filter((entry) => entry.source === "project").map((entry) => [entry.path, entry.kind])).toEqual([
+    [P("stacks/storybook/storybook-guidelines.mdc"), "rule"],
+    [P("overlay.mdc"), "rule"],
+    [P("process/git-rules.mdc"), "contract"],
+  ]);
+  expect(result.warnings).toHaveLength(2);
+  for (const [old, moved] of [["core/git-rules.mdc", "process/git-rules.mdc"], ["core/storybook-guidelines.mdc", "stacks/storybook/storybook-guidelines.mdc"]]) {
+    expect(result.warnings.some((warning) => warning.includes(P(old!)) && warning.includes(P(moved!)))).toBe(true);
+  }
+});
+
+test("a project rule at its old core/ place is read while nothing is at the new one, and equal copies stay one entry", async () => {
+  const root = await project();
+  const text = ruleText({ globs: "src/**" });
+  await put(root, P("core/storybook-guidelines.mdc"), text);
+  const alone = await resolveProjectContext({ projectRoot: root, files: ["src/a.ts"], for: "implement" });
+  expect(alone.entries.filter((entry) => entry.source === "project").map((entry) => entry.path)).toEqual([P("core/storybook-guidelines.mdc")]);
+  await put(root, P("stacks/storybook/storybook-guidelines.mdc"), text);
+  const both = await resolveProjectContext({ projectRoot: root, files: ["src/a.ts"], for: "implement" });
+  const entries = both.entries.filter((entry) => entry.source === "project");
+  expect(entries).toHaveLength(1);
+  expect(entries[0]).toMatchObject({ path: P("core/storybook-guidelines.mdc"), also_at: [P("stacks/storybook/storybook-guidelines.mdc")] });
+  expect(both.warnings).toEqual([]);
+});
+
 test("a core/ citation finds the flat project rule, and a flat citation finds the core/ one, with no does-not-exist warning", async () => {
   const root = await project();
   await put(root, P("flat.mdc"), ruleText({ globs: "docs/**" }));
@@ -567,6 +600,31 @@ test("a core/ citation finds the flat project rule, and a flat citation finds th
   expect(result.warnings).toHaveLength(1);
   expect(result.warnings[0]).toContain("core/gone.mdc");
   expect(result.warnings[0]).toContain("does not exist");
+});
+
+test("a citation of a rule keryx moved out of core/ finds the project's copy at the new place, and at the old one while it is there", async () => {
+  const root = await project();
+  await put(root, P("process/git-rules.mdc"), ruleText({ globs: "docs/**" }));
+  await put(root, P("overlay.mdc"), ruleText({ globs: "src/**", body: "See `core/git-rules.mdc`.\n" }));
+  await put(root, P("other.mdc"), ruleText({ globs: "src/**", body: "See `git-rules.mdc`.\n" }));
+  const contracts = async () => {
+    const result = await resolveProjectContext({ projectRoot: root, files: ["src/a.ts"], for: "implement" });
+    expect(result.warnings).toEqual([]);
+    return result.entries.filter((entry) => entry.kind === "contract").map((entry) => entry.path);
+  };
+  expect(await contracts()).toEqual([P("process/git-rules.mdc")]);
+  await rm(path.join(root, P("process")), { recursive: true });
+  await put(root, P("core/git-rules.mdc"), ruleText({ globs: "docs/**" }));
+  expect(await contracts()).toEqual([P("core/git-rules.mdc")]);
+});
+
+test("a citation that spells a layer directory in other case names the one entry of the rule", async () => {
+  const root = await project();
+  await put(root, P("core/house.mdc"), ruleText({ globs: "src/**" }));
+  await put(root, P("overlay.mdc"), ruleText({ globs: "src/**", body: "See `Core/house.mdc`.\n" }));
+  const result = await resolveProjectContext({ projectRoot: root, files: ["src/a.ts"], for: "implement" });
+  expect(paths(result.entries).sort()).toEqual([P("core/house.mdc"), P("overlay.mdc")]);
+  expect(result.warnings).toEqual([]);
 });
 
 test("a core/ citation of a rule that is already selected adds no second entry", async () => {

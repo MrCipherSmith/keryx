@@ -1,6 +1,7 @@
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { canonicalRuleReference, projectRulePath } from "../gdskills/rule-references";
 import { isNotFound } from "../lib/fs";
 import { resolveMainCheckoutRoot } from "../lib/git-worktrees";
 import type { PublicationSettings } from "./desk-publication-types";
@@ -84,9 +85,10 @@ async function readProjectReviewOverlay(cwd: string): Promise<{ overlay?: Review
         return { overlayWarning: "The base Keryx template does not have the required overlay slots." };
       }
       const rules = meta.requires_rules ?? [];
-      if (!Array.isArray(rules) || !(await Promise.all(rules.map(rule =>
+      const ruleFile = (ref: string) => scopedFile(cwd, projectRulePath(ref), 128 * 1024);
+      if (!Array.isArray(rules) || !(await Promise.all(rules.map(async rule =>
         typeof rule === "string" && /^(?:[\w-]+\/)*[\w.-]+\.mdc$/.test(rule) &&
-        scopedFile(cwd, `.metaproject/rules/project/${rule}`, 128 * 1024)))).every(Boolean)) {
+        (await ruleFile(rule) || await ruleFile(canonicalRuleReference(rule)))))).every(Boolean)) {
         return { overlayWarning: "The project report overlay is missing a required project rule." };
       }
       return { overlay: { kind: "slots", source, id: entry.name, names,

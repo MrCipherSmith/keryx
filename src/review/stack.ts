@@ -50,6 +50,7 @@
  * routing table itself is prose in a skill body outside this module's reach.
  */
 
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { frontmatterScalar } from "../gdskills/skill-frontmatter";
 
 export const STACK_TAGS = ["nestjs", "react", "mobx", "prisma", "playwright", "sql", "http-server"] as const;
@@ -402,5 +403,5 @@ export function renderStackScopingMarkdown(detected: DetectedStack, decisions: r
       ? "No reviewer was excluded by stack scoping."
       : `Excluded (never run this round): ${excluded.map((decision) => decision.reviewer).join(", ")}.`,
   );
-  return lines.join("\n");
+  return terminalSafeLines(lines);
 }

@@ -6,6 +6,7 @@ import {
   buildJevSelectState,
   decideCandidates,
   isCoreMandatoryReviewer,
+  renderJevSelectMarkdown,
   summarizeDecisions,
   summarizeDiffForSelect,
   upsertJevSelectBlock,
@@ -85,6 +86,11 @@ describe("summarizeDecisions", () => {
     expect(result.summary).toContain("3 kept");
     expect(result.summary).toContain("1 skipped");
   });
+});
+
+test("renderJevSelectMarkdown shows a control character or a line break of a value as an escape", () => {
+  const result = summarizeDecisions([{ reviewer: "review-x\u001b[2K", decision: "keep", probability: 1, reason: "why\nFORGED" }], 0.15);
+  expect(renderJevSelectMarkdown(result)).toContain("| review-x\\x1b[2K | keep | 1.00 | why\\x0aFORGED |");
 });
 
 describe("summarizeDiffForSelect", () => {

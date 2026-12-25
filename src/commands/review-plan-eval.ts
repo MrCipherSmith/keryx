@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { printLine, printText } from "../lib/terminal-print";
 import { optionValue } from "../lib/args";
 import { assertGitRevision } from "../lib/git-revision";
 import { resolveProjectRoot } from "../lib/contained-path";
@@ -82,5 +83,10 @@ export async function runPlanEval(args: string[], deps: { rejectUnknownFlags: (a
     reach: await readNumberMap(optionValue(args, "--reach")),
     jevScores: await readNumberMap(optionValue(args, "--jev-scores")),
   });
-  console.log(args.includes("--json") ? JSON.stringify({ roles, ...result }, null, 2) : `roles (${roles.length}): ${roles.join(", ")}\n${renderPlanEval(result)}`);
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({ roles, ...result }, null, 2));
+    return;
+  }
+  printLine(`roles (${roles.length}): ${roles.join(", ")}`);
+  printText(renderPlanEval(result));
 }

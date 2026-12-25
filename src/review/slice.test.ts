@@ -13,6 +13,7 @@ import {
   resliceText,
   sliceDomainOf,
   sliceSourceFromDiff,
+  renderSliceSummary,
 } from "./slice";
 
 function gitFile(filePath: string, lines: string[]): string {
@@ -187,4 +188,10 @@ describe("waveBytesOf never returns NaN", () => {
     expect(() => waveBytesOf({ maxBytes: Number.NaN, waveBytes: Number.NaN })).toThrow("re-run `keryx review slice`");
     expect(manifestSizeProblem({ maxBytes: 1000 })).toBeUndefined();
   });
+});
+
+test("a line break in an omitted path starts no line of the summary", () => {
+  const { manifest } = buildSlices(sliceSourceFromDiff(gitFile("src/a.ts", ["x"])));
+  const text = renderSliceSummary({ ...manifest, omissions: [{ path: "a\nFORGED", reason: "binary", detail: "", bytes: 1 }] });
+  expect(text).toContain("- a\\x0aFORGED  binary  1 bytes");
 });

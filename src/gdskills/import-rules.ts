@@ -1,6 +1,8 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { optionValue } from "../lib/args";
+import { printLines, printText } from "../lib/terminal-print";
+import { terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { writeContained } from "../lib/contained-write";
 import {
   gateRowParts,
@@ -102,17 +104,18 @@ async function existingText(projectRoot: string, rel: string): Promise<{ text?: 
 }
 
 export function projectRuleEntry(
-  rule: { ref: string; content: string; writtenText: string; origin: string; originSha256: string },
+  /** `gatedText` is what the security gate returned: the entry is stored in metaproject.json. */
+  rule: { ref: string; gatedText: string; origin: string; originSha256: string },
   mode: ProjectRuleMode,
 ): ProjectRuleRegistryEntry {
-  const front = parseRuleFrontmatter(rule.content);
+  const front = parseRuleFrontmatter(rule.gatedText);
   return {
     kind: "rule",
     ref: rule.ref,
     path: projectRulePathFor(rule.ref),
     mode,
     origin: rule.origin,
-    sha256: mode === "link" ? rule.originSha256 : sha256Hex(rule.writtenText),
+    sha256: mode === "link" ? rule.originSha256 : sha256Hex(rule.gatedText),
     originSha256: rule.originSha256,
     description: front.description,
     globs: front.globs,
@@ -139,9 +142,9 @@ export async function importProjectRules(options: ImportProjectRulesOptions): Pr
   try {
     rootInfo = await lstat(root);
   } catch {
-    throw new Error(`${label}: ${options.from} does not exist (resolved to ${root})`);
+    throw new Error(`${label}: ${terminalSafe(options.from).text} does not exist (resolved to ${terminalSafe(root).text})`);
   }
-  if (!rootInfo.isDirectory()) throw new Error(`${label}: ${options.from} is not a directory`);
+  if (!rootInfo.isDirectory()) throw new Error(`${label}: ${terminalSafe(options.from).text} is not a directory`);
 
   const matchers = only.map(onlyMatcher);
   const selected = (await collectRules(root)).filter(
@@ -185,7 +188,7 @@ export async function importProjectRules(options: ImportProjectRulesOptions): Pr
     const parts = gateRowParts(verdict, dryRun);
     const gateNote = { ...(parts.reason !== undefined ? { reason: parts.reason } : {}), ...(parts.security ? { security: parts.security } : {}) };
     const originSha256 = sha256Hex(content);
-    const entry = projectRuleEntry({ ref: candidate.ref, content, writtenText: verdict.content, origin, originSha256 }, link ? "link" : "copy");
+    const entry = projectRuleEntry({ ref: candidate.ref, gatedText: verdict.content, origin, originSha256 }, link ? "link" : "copy");
     const existing = await existingText(options.projectRoot, target);
 
     if (existing.notRegular) {
@@ -235,7 +238,7 @@ export async function importProjectRules(options: ImportProjectRulesOptions): Pr
 
 export function renderImportProjectRulesMarkdown(result: ImportProjectRulesResult): string {
   const heading = result.dryRun ? "# skills import --rules (dry run)" : "# skills import --rules";
-  if (result.rules.length === 0) return `${heading}\n\nNo rules matched in ${result.from}.\n`;
+  if (result.rules.length === 0) return `${heading}\n\nNo rules matched in ${terminalSafe(result.from).text}.\n`;
   const counts = new Map<string, number>();
   for (const row of result.rules) counts.set(row.status, (counts.get(row.status) ?? 0) + 1);
   const summary = [...counts].map(([status, count]) => `${status}: ${count}`).join(" · ");
@@ -244,7 +247,7 @@ export function renderImportProjectRulesMarkdown(result: ImportProjectRulesResul
   );
   const refused = result.rules.some((row) => row.status === "refused" || row.status === "would-refuse");
   const note = refused ? "\nA refused file was not written. A prompt-injection refusal can be overridden after you read the file: run the command again with --allow-flagged.\n" : "";
-  return `${heading}\n\n${summary}\n\n${lines.join("\n")}\n${note}`;
+  return `${heading}\n\n${summary}\n\n${terminalSafeLines(lines)}\n${note}`;
 }
 
 export function exitNonZeroOnRuleRefusal(result: ImportProjectRulesResult): void {
@@ -268,12 +271,13 @@ export async function runSkillsImportRulesCommand(args: string[]): Promise<void>
     link: args.includes("--link"),
   });
   const json = args.includes("--json");
-  console.log(json ? JSON.stringify(result, null, 2) : renderImportProjectRulesMarkdown(result));
+  if (json) console.log(JSON.stringify(result, null, 2));
+  else printText(renderImportProjectRulesMarkdown(result));
   // Documents the imported rules cite but nothing declares: say how many, and how to start (flow 462).
   // Text output only, so --json stays one parseable document.
   if (!json) {
     const hint = await undeclaredCitationHint(process.cwd());
-    if (hint.length > 0) console.log(`\n${hint.join("\n")}`);
+    if (hint.length > 0) printLines(["", ...hint]);
   }
   exitNonZeroOnRuleRefusal(result);
 }

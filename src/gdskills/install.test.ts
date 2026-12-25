@@ -138,11 +138,10 @@ test("a per-runtime build the bundle no longer ships is removed from an existing
       "SKILL.zed.md",
     ].map((stale) => `.metaproject/skills/gdskills/orchestration/job-orchestrator/${stale} was removed: a per-runtime build keryx no longer ships (that runtime now reads SKILL.md), which every later runtime export would otherwise have kept preferring over the current SKILL.md`));
     expect(result.warnings.filter((warning) => warning.includes("kept because"))).toEqual([]);
-    // A clean sweep asks nothing of the operator, so it warns about nothing.
-    // The one warning is the companion edited above: it is replaced, and the operator is told where their version went.
-    expect(result.warnings).toEqual([
-      expect.stringContaining("skills/gdskills/orchestration/job-orchestrator/SKILL.detail.md was edited and was replaced"),
-    ]);
+    // A clean sweep asks nothing of the operator; the one warning is for the
+    // hand-written companion above, which the install saved before replacing.
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toStartWith("skills/gdskills/orchestration/job-orchestrator: SKILL.detail.md differed");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -2494,6 +2493,57 @@ test("P4 T-5: keryx update saves a hand-edited stack rule before replacing it an
     expect(fourth.warnings.filter((warning) => warning.startsWith("rules/stacks/"))[0]).toContain(
       "saved at .metaproject/data/gdskills/stack-rule-backups/ts-js-node/coding-style.mdc.1",
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a hand-edited stack rule that cannot be saved is left as it is, with a warning, and the next update tries again", async () => {
+  const { root, metaprojectRoot } = await projectWithStack(pkg({ typescript: "^5.6.0" }));
+  try {
+    await installGdskills(metaprojectRoot, "recommended");
+    const rules = path.join(metaprojectRoot, "rules", "stacks", "ts-js-node");
+    const data = path.join(metaprojectRoot, "data", "gdskills");
+    const installed = path.join(rules, "coding-style.mdc");
+    const bundled = await readFile(installed, "utf8");
+    const patterns = await readFile(path.join(rules, "patterns.mdc"), "utf8");
+    const key = ".metaproject/rules/stacks/ts-js-node/coding-style.mdc";
+    const recordPath = path.join(data, "stack-rules-installed.json");
+    // As an earlier version recorded it, so a wrong new entry would show.
+    const record = { ...(JSON.parse(await readFile(recordPath, "utf8")) as Record<string, string>), [key]: "0".repeat(64) };
+    await writeFile(recordPath, JSON.stringify(record));
+    await writeFile(installed, "our own team rule\n");
+    await rm(path.join(rules, "patterns.mdc"));
+    await writeFile(path.join(data, "stack-rule-backups"), "in the way");
+
+    const stackWarnings = async (): Promise<string[]> =>
+      (await installGdskills(metaprojectRoot, "recommended")).warnings.filter((warning) => warning.startsWith("rules/stacks/"));
+    const [warning, ...others] = await stackWarnings();
+    expect(others).toEqual([]);
+    expect(warning).toStartWith("rules/stacks/ts-js-node/coding-style.mdc was not updated: it differs from every version");
+    expect(warning).toContain("it is left as it is, and the next `keryx update` tries again");
+    expect(await readFile(installed, "utf8")).toBe("our own team rule\n");
+    // The pack's other rules are installed.
+    expect(await readFile(path.join(rules, "patterns.mdc"), "utf8")).toBe(patterns);
+    expect((JSON.parse(await readFile(recordPath, "utf8")) as Record<string, string>)[key]).toBe("0".repeat(64));
+
+    await rm(path.join(data, "stack-rule-backups"));
+    expect((await stackWarnings())[0]).toContain("your version is saved at");
+    expect(await readFile(installed, "utf8")).toBe(bundled);
+    expect(await readFile(path.join(data, "stack-rule-backups", "ts-js-node", "coding-style.mdc"), "utf8")).toBe("our own team rule\n");
+
+    // Line ends and a BOM alone are no edit.
+    await writeFile(installed, `\ufeff${bundled.replaceAll("\n", "\r\n")}`);
+    expect(await stackWarnings()).toEqual([]);
+
+    if (process.getuid?.() !== 0) {
+      await writeFile(installed, "unreadable\n");
+      await chmod(installed, 0o000);
+      const [unreadable] = await stackWarnings();
+      await chmod(installed, 0o644);
+      expect(unreadable).toContain("coding-style.mdc was not updated: it could not be read to be saved (EACCES)");
+      expect(await readFile(installed, "utf8")).toBe("unreadable\n");
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

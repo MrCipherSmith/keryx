@@ -1,6 +1,6 @@
 // Flow 313 (W4) review R2-F5 / R3-F7 / R3-F8, choke point d.
 import { describe, expect, test } from "bun:test";
-import { splitLogicalLines } from "./text-lines";
+import { splitLogicalLines, withPlainLineEndingBytes, withPlainLineEndings } from "./text-lines";
 
 describe("splitLogicalLines", () => {
   test("splits on LF", () => {
@@ -53,5 +53,23 @@ describe("splitLogicalLines", () => {
 
   test("empty input yields a single empty line", () => {
     expect(splitLogicalLines("")).toEqual([""]);
+  });
+});
+
+describe("plain line endings", () => {
+  test.each([
+    ["a\nb\n", "a\nb\n"],
+    ["a\r\nb\r\n", "a\nb\n"],
+    ["\ufeffa\r\n", "a\n"],
+    ["a\ufeff\rb\n", "a\ufeff\rb\n"],
+    ["ключ 😀\r\n", "ключ 😀\n"],
+    ["", ""],
+  ])("%j is %j, as text and as bytes", (given, plain) => {
+    expect(withPlainLineEndings(given)).toBe(plain);
+    expect(withPlainLineEndingBytes(Buffer.from(given)).toString("utf8")).toBe(plain);
+  });
+
+  test("bytes that are not UTF-8 stay as they are", () => {
+    expect([...withPlainLineEndingBytes(new Uint8Array([0xff, 0x0d, 0x0a, 0x81]))]).toEqual([0xff, 0x0a, 0x81]);
   });
 });

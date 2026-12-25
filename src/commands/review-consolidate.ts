@@ -4,10 +4,11 @@
 import { existsSync } from "node:fs";
 import { lstat, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { printLine } from "../lib/terminal-print";
 import { optionValue } from "../lib/args";
 import { placePathWithinSync, resolveProjectRoot } from "../lib/contained-path";
 import { isNotFound, writeFileAtomic, writeFileAtomicIfAbsent } from "../lib/fs";
-import { shellWord } from "../lib/shell-quote";
+import { printedPath, shellWord } from "../lib/shell-quote";
 import { mergeDuplicates } from "../review/dedupe";
 import { rawFindingKey } from "../review/finding-key";
 import { followUpsOf, type RawFile } from "../review/ledger";
@@ -230,8 +231,10 @@ export async function runConsolidate(args: string[], deps: { rejectUnknownFlags:
     console.log(JSON.stringify(summary, null, 2));
     return;
   }
-  console.log(`${dryRun ? "would consolidate" : "consolidated"} ${done.rawFindings} raw finding(s) from ${done.reviewers.length} reviewer(s) into ${done.findings.length} (${done.duplicates} duplicate(s) merged); ${done.followUps} follow-up(s) reported; no dispositions synthesized.`);
-  console.log(`${dryRun ? "findings (not written)" : "findings"}: ${findingsFile}\n${dryRun ? "dispositions (not written)" : "dispositions"}: ${dispositionsFile}`);
-  for (const line of summary.skipped) console.log(`not a reviewer result: ${line}`);
-  console.log(`next: keryx review ledger build --package ${shellWord(packageDir)} --findings ${shellWord(findingsFile)} --dispositions ${shellWord(dispositionsFile)}`);
+  printLine(`${dryRun ? "would consolidate" : "consolidated"} ${done.rawFindings} raw finding(s) from ${done.reviewers.length} reviewer(s) into ${done.findings.length} (${done.duplicates} duplicate(s) merged); ${done.followUps} follow-up(s) reported; no dispositions synthesized.`);
+  const shown = (file: string): string => printedPath(cwd, file);
+  printLine(`${dryRun ? "findings (not written)" : "findings"}: ${shown(findingsFile)}`);
+  printLine(`${dryRun ? "dispositions (not written)" : "dispositions"}: ${shown(dispositionsFile)}`);
+  for (const line of summary.skipped) printLine(`not a reviewer result: ${line}`);
+  printLine(`next: keryx review ledger build --package ${shellWord(shown(packageDir))} --findings ${shellWord(shown(findingsFile))} --dispositions ${shellWord(shown(dispositionsFile))}`);
 }

@@ -1,6 +1,8 @@
 import { existsSync, statSync } from "node:fs";
 import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { printErrorLine, printErrorText, printLine, printText } from "../lib/terminal-print";
+import { printedPath, shellWord } from "../lib/shell-quote";
 import { optionValue } from "../lib/args";
 import { resolveProjectRoot } from "../lib/contained-path";
 import { diffGitPath } from "../lib/git-path";
@@ -75,7 +77,7 @@ function guardPaths(command: string, args: string[]): (flag: string, fallback?: 
 }
 
 export function printSliceHelp(): void {
-  console.log(`keryx review slice — usage:
+  printText(`keryx review slice — usage:
 
   keryx review slice [--ref <base>] [--diff <file|->] [--context <n>]
                      [--max-bytes <n>] [--wave-bytes <n>] [--host ${REVIEW_HOSTS.join("|")}]
@@ -140,7 +142,7 @@ what is left to dispatch.
 }
 
 export function printDispatchCheckHelp(): void {
-  console.log(`keryx review dispatch-check — usage:
+  printText(`keryx review dispatch-check — usage:
 
   keryx review dispatch-check --payload <file|-> [--manifest <manifest.json>]
                               [--max-bytes <n>] [--pr-context] [--package <dir>] [--json]
@@ -173,7 +175,7 @@ Exit 0 ok, 1 payload refused, 2 payload or manifest unreadable.
 }
 
 export function printRetryPlanHelp(): void {
-  console.log(`keryx review retry-plan — usage:
+  printText(`keryx review retry-plan — usage:
 
   keryx review retry-plan --manifest <manifest.json> --result <file|->
                           [--reviewer <id>] [--slices a,b] [--covered a,b]
@@ -233,13 +235,13 @@ export async function runSlice(args: string[], deps: SliceDeps): Promise<void> {
   if (tampered !== undefined) throw new Error(`review slice refused: ${tampered}`);
   const round = packageFlag === undefined ? undefined : readRoundRecord(packageFlag);
   const delta = isDeltaRound(round) && diffFile === undefined ? round : undefined;
-  if (delta !== undefined && ref !== undefined) console.error(`--ref ${ref} ignored: the package's round ${delta.round} is a delta round, sliced over ${delta.range.base}..${delta.range.head}`);
+  if (delta !== undefined && ref !== undefined) printErrorLine(`--ref ${ref} ignored: the package's round ${delta.round} is a delta round, sliced over ${delta.range.base}..${delta.range.head}`);
   let diff: string;
   let undone: readonly string[] = [];
   if (diffFile !== undefined) diff = await deps.readDiffSource(diffFile);
   else if (delta !== undefined) {
     const cut = await deltaSliceDiff(delta, contextLines);
-    if (cut.note !== undefined) console.error(cut.note);
+    if (cut.note !== undefined) printErrorText(cut.note);
     diff = cut.diff;
     undone = cut.undone ?? [];
   } else diff = await deps.gitDiff(ref, contextLines, pinnedHead, ref !== undefined && pinnedHead !== undefined);
@@ -324,12 +326,13 @@ export async function runSlice(args: string[], deps: SliceDeps): Promise<void> {
     console.log(JSON.stringify({ ...manifest, dir: outDir, manifestPath, ...(packageOut === undefined ? {} : { drivers }) }, null, 2));
     return;
   }
-  console.log(renderSliceSummary(manifest));
-  console.log(renderRoutingSummary(summarizeRouting(manifest.slices)));
+  printText(renderSliceSummary(manifest));
+  printLine(renderRoutingSummary(summarizeRouting(manifest.slices)));
   const split = delta === undefined ? undefined : splitCounts(manifest);
-  if (delta !== undefined && split !== undefined) console.log(`round ${delta.round} delta ${delta.range.base!.slice(0, 12)}..${delta.range.head!.slice(0, 12)}: ${split.fix} fix slice(s) (logic, regression, finding authors, the fix lines' content roles), ${split.new} new slice(s)${split.secondLook === undefined ? "" : `, ${split.secondLook} second-look slice(s) (unchanged since round ${delta.round - 1}; logic and security-code read them once)`}`);
-  console.log(`\nmanifest: ${manifestPath}`);
-  if (packageOut !== undefined) console.log(`drivers: ${drivers.length} written to ${path.join(packageOut, "drivers")} (one per reviewer x wave; \`keryx review next --package <dir>\` lists what is left)`);
+  if (delta !== undefined && split !== undefined) printLine(`round ${delta.round} delta ${delta.range.base!.slice(0, 12)}..${delta.range.head!.slice(0, 12)}: ${split.fix} fix slice(s) (logic, regression, finding authors, the fix lines' content roles), ${split.new} new slice(s)${split.secondLook === undefined ? "" : `, ${split.secondLook} second-look slice(s) (unchanged since round ${delta.round - 1}; logic and security-code read them once)`}`);
+  console.log("");
+  printLine(`manifest: ${printedPath(process.cwd(), manifestPath)}`);
+  if (packageOut !== undefined) printLine(`drivers: ${drivers.length} written to ${printedPath(process.cwd(), path.join(packageOut, "drivers"))} (one per reviewer x wave; \`keryx review next --package <dir>\` lists what is left)`);
 }
 
 /** The files a git diff has an entry for, by the name the scope uses. */
@@ -437,7 +440,7 @@ async function readResult(source: string): Promise<ReviewerResult> {
 
 function failUnreadable(error: unknown): void {
   if (error instanceof UnreadableInput) {
-    console.error(error.message);
+    printErrorText(error.message);
     process.exitCode = 2;
     return;
   }
@@ -475,13 +478,13 @@ export async function runDispatchCheck(args: string[], deps: Pick<SliceDeps, "re
   if (packageDir === undefined) {
     const active = await resolveActiveReview(resolveProjectRoot(process.cwd()));
     if (active !== undefined && operatorGateApplies(active.dir)) {
-      throw new Error(`dispatch-check needs --package: review package ${path.relative(process.cwd(), active.dir) || active.dir} is open, and its plan gate is checked against the package. Pass --package ${path.relative(process.cwd(), active.dir) || active.dir}.`);
+      throw new Error(`dispatch-check needs --package: review package ${path.relative(process.cwd(), active.dir) || active.dir} is open, and its plan gate is checked against the package. Pass --package ${shellWord(printedPath(process.cwd(), active.dir))}.`);
     }
   }
   if (packageDir !== undefined) {
     // A dispatch starts from fresh layers: refresh them when the package has none for this head.
     const layers = await ensurePackageLayers(packageDir);
-    console.error(`layers: ${layersSummaryLine(layers)}`);
+    printErrorLine(`layers: ${layersSummaryLine(layers)}`);
   }
 
   try {
@@ -501,7 +504,8 @@ export async function runDispatchCheck(args: string[], deps: Pick<SliceDeps, "re
         return existsSync(file) ? statSync(file).size : undefined;
       },
     });
-    console.log(args.includes("--json") ? JSON.stringify(result, null, 2) : renderDispatchCheck(result));
+    if (args.includes("--json")) console.log(JSON.stringify(result, null, 2));
+    else printText(renderDispatchCheck(result));
     if (!result.ok) {
       process.exitCode = 1;
     }
@@ -579,24 +583,24 @@ export async function runRetryPlan(args: string[], deps: Pick<SliceDeps, "reject
       );
       return;
     }
-    console.log(`retry-plan: ${plan.decision} — ${reviewer} (${plan.status || "no status"}): ${plan.reason}`);
+    printLine(`retry-plan: ${plan.decision} — ${reviewer} (${plan.status || "no status"}): ${plan.reason}`);
     if (packageSource !== undefined) {
-      console.log(`collected late: ${late.collected}`);
+      printLine(`collected late: ${late.collected}`);
     }
     if (plan.remaining.slices > 0) {
-      console.log(`remaining: ${plan.remaining.slices} slice(s), ${plan.remaining.bytes} bytes, ${plan.remaining.waves} wave(s) including this one`);
+      printLine(`remaining: ${plan.remaining.slices} slice(s), ${plan.remaining.bytes} bytes, ${plan.remaining.waves} wave(s) including this one`);
     }
     for (const item of dispatch) {
-      console.log(`- dispatch ${item.reviewer} on ${item.slice} (${item.bytes} bytes): ${item.path}`);
+      printLine(`- dispatch ${item.reviewer} on ${item.slice} (${item.bytes} bytes): ${item.path}`);
     }
     for (const question of plan.needsContext ?? []) {
-      console.log(`- context ${reviewer}: ${question}`);
+      printLine(`- context ${reviewer}: ${question}`);
     }
     for (const item of plan.escalations) {
-      console.log(`- escalate ${item.slice}: ${item.severity} finding ${item.finding} from ${item.by} on a light slice; it is re-opened deep and every core role now owns it`);
+      printLine(`- escalate ${item.slice}: ${item.severity} finding ${item.finding} from ${item.by} on a light slice; it is re-opened deep and every core role now owns it`);
     }
     if (plan.reportLine !== undefined) {
-      console.log(plan.reportLine);
+      printLine(plan.reportLine);
     }
   } catch (error) {
     failUnreadable(error);

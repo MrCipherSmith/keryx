@@ -14,6 +14,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic, withFileLock } from "../lib/fs";
+import { terminalSafe } from "../lib/terminal-safe";
 import { publicReviewText } from "./desk-public-text";
 import { projectGithubEnvironment } from "./project-github-env";
 import { pullRequestOf } from "./prior-round";
@@ -993,7 +994,7 @@ async function defaultResolveRepo(
   ref: string,
 ): Promise<{ repo: string; number: number } | { reason: string }> {
   const pr = pullRequestOf(ref);
-  if (pr === undefined) return { reason: `not a pull request ref: ${ref}` };
+  if (pr === undefined) return { reason: `not a pull request ref: ${terminalSafe(ref).text}` };
   if (pr.repo !== "") return { repo: pr.repo, number: pr.number };
   if (Bun.which("gh") === null) return { reason: "gh is not installed" };
   try {

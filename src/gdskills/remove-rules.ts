@@ -1,6 +1,8 @@
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 import { removeContained, rmdirIfEmptyContained } from "../lib/contained-write";
+import { printText } from "../lib/terminal-print";
+import { terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { optionValue } from "../lib/args";
 import { assertProjectWritesContained, PROJECT_SKILLS_MANIFEST_PATH } from "./project-skills";
 import { PROJECT_RULES_DIR, projectRulePathFor, readProjectRuleRegistry, updateProjectRuleRegistry } from "./project-rules";
@@ -26,7 +28,7 @@ export type RemoveProjectRuleResult = {
 function safeRef(ref: string): void {
   const segments = ref.split("/");
   if (ref === "" || path.isAbsolute(ref) || ref.includes("\\") || segments.some((s) => s === ".." || s === "." || s === "" || s === ".git")) {
-    throw new Error(`${LABEL}: ${ref === "" ? "a ref is required" : `${ref} is not a path below ${PROJECT_RULES_DIR}/`}. Nothing was removed.`);
+    throw new Error(`${LABEL}: ${ref === "" ? "a ref is required" : `${terminalSafe(ref).text} is not a path below ${PROJECT_RULES_DIR}/`}. Nothing was removed.`);
   }
 }
 
@@ -41,11 +43,11 @@ export async function removeProjectRule(projectRoot: string, options: RemoveProj
   safeRef(options.ref);
   const entry = (await readProjectRuleRegistry(projectRoot)).find((candidate) => candidate.ref === options.ref);
   if (entry === undefined) {
-    throw new Error(`${LABEL}: ${options.ref} is not a rule imported with \`keryx skills import --rules\`; nothing was removed.`);
+    throw new Error(`${LABEL}: ${terminalSafe(options.ref).text} is not a rule imported with \`keryx skills import --rules\`; nothing was removed.`);
   }
   if (entry.path !== projectRulePathFor(entry.ref)) {
     throw new Error(
-      `${LABEL}: the registry's path for ${entry.ref} is ${entry.path}, not ${projectRulePathFor(entry.ref)}. Refusing to remove anything for it; fix the entry in ${PROJECT_SKILLS_MANIFEST_PATH} by hand.`,
+      `${LABEL}: the registry's path for ${terminalSafe(entry.ref).text} is ${terminalSafe(entry.path).text}, not ${terminalSafe(projectRulePathFor(entry.ref)).text}. Refusing to remove anything for it; fix the entry in ${PROJECT_SKILLS_MANIFEST_PATH} by hand.`,
     );
   }
   await assertProjectWritesContained(projectRoot, [entry.path, PROJECT_SKILLS_MANIFEST_PATH]);
@@ -57,7 +59,7 @@ export async function removeProjectRule(projectRoot: string, options: RemoveProj
   if (entry.mode === "copy") {
     const info = await lstat(target).catch(() => undefined);
     if (info !== undefined && !info.isFile()) {
-      throw new Error(`${LABEL}: ${entry.path} is not a regular file; nothing was removed.`);
+      throw new Error(`${LABEL}: ${terminalSafe(entry.path).text} is not a regular file; nothing was removed.`);
     }
     if (!dryRun && info !== undefined) await removeContained(projectRoot, entry.path);
     parts.push({ part: "rule-file", path: entry.path, status: info === undefined ? "absent" : dryRun ? "would-remove" : "removed" });
@@ -84,7 +86,7 @@ export function renderRemoveProjectRule(result: RemoveProjectRuleResult): string
   const heading = result.dryRun ? `# skills remove --rule ${result.ref} (dry run)` : `# skills remove --rule ${result.ref}`;
   const lines = result.parts.map((part) => `- ${part.status} ${part.part}: ${part.path}`);
   const note = result.mode === "link" ? "\nA linked rule has no copy; its origin file was not touched.\n" : "";
-  return `${heading}\n\n${lines.join("\n")}\n${note}`;
+  return `${terminalSafe(heading).text}\n\n${terminalSafeLines(lines)}\n${note}`;
 }
 
 export async function runSkillsRemoveRuleCommand(args: string[]): Promise<void> {
@@ -93,5 +95,6 @@ export async function runSkillsRemoveRuleCommand(args: string[]): Promise<void> 
     throw new Error(`Usage: keryx skills remove --rule <ref> [--dry-run] [--json]`);
   }
   const result = await removeProjectRule(process.cwd(), { ref, dryRun: args.includes("--dry-run") });
-  console.log(args.includes("--json") ? JSON.stringify(result, null, 2) : renderRemoveProjectRule(result));
+  if (args.includes("--json")) console.log(JSON.stringify(result, null, 2));
+  else printText(renderRemoveProjectRule(result));
 }

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { buildReviewScope, type ReviewScopeConfig, type ScopedRegion, type ScopeDrop } from "./scope";
 
 /** Per-reviewer ceiling for one slice, in bytes. A reviewer that must read more than this burns its round budget. */
@@ -564,5 +565,5 @@ export function renderSliceSummary(manifest: SliceManifest): string {
     `omitted: ${manifest.totals.omittedFiles} files (${manifest.totals.omittedBytes} bytes of diff)`,
     ...manifest.omissions.map((omission) => `- ${omission.path}  ${omission.reason}  ${omission.bytes} bytes`),
   ];
-  return lines.join("\n");
+  return terminalSafeLines(lines);
 }

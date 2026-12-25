@@ -67,6 +67,10 @@ test("an unsliced package has assignments = roles and one wave each", () => {
   expect(renderEstimate(e)).toContain("not sliced");
 });
 
+test("a line break in a role name starts no line of the estimate", () => {
+  expect(renderEstimate(estimateRound(["review-x\nFORGED"], undefined))).toContain("review-x\\x0aFORGED: ");
+});
+
 test("estimatePackage reads the manifest and the recorded depth from a package", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-estimate-"));
   try {

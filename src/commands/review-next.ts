@@ -1,4 +1,5 @@
 import { runBounded } from "../harness/parallel/bounded-run";
+import { printErrorLine, printErrorText, printLine, printText } from "../lib/terminal-print";
 import { optionValue } from "../lib/args";
 import { ENV_SESSION_MODEL, ENV_SESSION_PROVIDER, resolveCallerSession } from "../lib/caller-session";
 import { guardReviewPaths } from "../lib/review-path-flags";
@@ -13,7 +14,7 @@ import { resolvePackageDir, wantsHelp } from "./review-layers";
 export const NEXT_FLAGS = ["--package", "--reviewers", "--apply", "--run", "--after-merge", "--json", "--help", "-h"] as const;
 
 export function printNextHelp(): void {
-  console.log(`keryx review next — usage:
+  printText(`keryx review next — usage:
 
   keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--run] [--after-merge] [--json]
 
@@ -94,9 +95,10 @@ export async function runNext(args: string[], deps: RunNextDeps): Promise<void> 
     return;
   }
   const result = await withMergedNotice(await reviewNext({ packageDir, reviewers, apply: args.includes("--apply") }), deps);
-  console.log(json ? JSON.stringify(result, null, 2) : renderNext(result));
+  if (json) console.log(JSON.stringify(result, null, 2));
+  else printText(renderNext(result));
   const recorded = await recordWaveEvents(result);
-  for (const gap of recorded.idle) (json ? console.error : console.log)(idleLine(gap));
+  for (const gap of recorded.idle) (json ? printErrorLine : printLine)(idleLine(gap));
 }
 
 async function withMergedNotice(result: NextResult, deps: RunNextDeps): Promise<NextResult> {
@@ -138,14 +140,15 @@ async function runWave(input: { packageDir: string; reviewers: string[] | undefi
       },
     );
     const result = { ...ran, next: afterMerge ? ran.next : await withMergedNotice(ran.next, deps) };
-    console.log(json ? JSON.stringify(result, null, 2) : `${renderDispatchWave(result)}\n${renderNext(result.next)}`);
+    if (json) console.log(JSON.stringify(result, null, 2));
+    else printText(`${renderDispatchWave(result)}\n${renderNext(result.next)}`);
     const recorded = await recordWaveEvents(result.next);
-    for (const gap of recorded.idle) (json ? console.error : console.log)(idleLine(gap));
+    for (const gap of recorded.idle) (json ? printErrorLine : printLine)(idleLine(gap));
     if (result.results.some((entry) => entry.status === "failed" || entry.status === "empty" || entry.status === "rate_limited")) process.exitCode = 1;
   } catch (error) {
     if (!(error instanceof DispatchWaveRefused)) throw error;
     if (json) console.log(JSON.stringify({ schemaVersion: 1, outcome: error.outcome, message: error.message, next: error.next }, null, 2));
-    else console.error(`review next --run: ${error.message}`);
+    else printErrorText(`review next --run: ${error.message}`);
     process.exitCode = 1;
   }
 }

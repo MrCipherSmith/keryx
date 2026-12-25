@@ -11,6 +11,7 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import { withFileLock, writeFileAtomic } from "../lib/fs";
+import { terminalSafe } from "../lib/terminal-safe";
 import { readJsonFileOr } from "../lib/json";
 import { knownFindingList } from "./autonomous-summary";
 import { isPrBound } from "./complete-head-gate";
@@ -114,7 +115,7 @@ export async function registerSessionPackage(input: RegisterSessionInput): Promi
   if (manifest === undefined) return { skipped: "the package has no readable manifest.json" };
   if (!isPrBound(manifest.target)) return { skipped: "the package is not bound to a pull request" };
   const pr = pullRequestPath(manifest.target.ref);
-  if (pr === undefined) return { skipped: `the package target is not a GitHub pull request URL (${manifest.target.ref})` };
+  if (pr === undefined) return { skipped: `the package target is not a GitHub pull request URL (${terminalSafe(manifest.target.ref).text})` };
   const headSha = manifest.target.head ?? "";
   if (!FULL_SHA.test(headSha)) return { skipped: "the package does not record the full head commit it reviewed" };
   const report = await readFile(path.join(input.packageDir, "report.md"), "utf8").catch(() => "");

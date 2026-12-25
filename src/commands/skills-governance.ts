@@ -30,8 +30,10 @@ import { writeJudgeRecording, type JudgeRecordingEntry, type JudgeRecordingSampl
 import { recordScout, scoutImports, scoutSkill, scoutVetCandidate } from "../gdskills/governance/scout";
 import { runStocktake } from "../gdskills/governance/stocktake";
 import { defaultModelFor } from "../harness/provider/single-turn";
+import { printedPath } from "../lib/shell-quote";
+import { printError, printErrorLine, printErrorText, printLine } from "../lib/terminal-print";
 import { optionValue } from "../lib/args";
-import { buildEvalJudge, JudgeBuildError } from "./model-eval-judge";
+import { buildEvalJudge } from "./model-eval-judge";
 import { buildEvalRunner, RunnerBuildError, splitRunnerSpec } from "./model-eval-runner";
 
 /** Whether `name` was given at all, in either `--name value` or `--name=value` spelling — distinct from `optionValue`'s `undefined`, which also means "given with no usable value" (R2-8, flow 309 review round 2). */
@@ -134,7 +136,7 @@ export async function skillsGovernanceCommand(args: readonly string[], deps: Ski
     await stocktakeCommand(rest);
     return;
   }
-  console.error(`Unknown skills governance command: ${String(command)}`);
+  printErrorLine(`Unknown skills governance command: ${String(command)}`);
   process.exitCode = 1;
 }
 
@@ -217,14 +219,14 @@ async function scoutCommand(args: readonly string[]): Promise<void> {
   // the field `undefined` and proceeding as if the flag were never given.
   for (const flag of ["--record", "--justification", "--skill-name", "--candidate", "--origin", "--source-ref"] as const) {
     if (stringFlag(args, flag) === "missing-value") {
-      console.error(`${flag} requires a value`);
+      printErrorLine(`${flag} requires a value`);
       process.exitCode = 1;
       return;
     }
   }
   const scopeResult = parseScope(args);
   if (!scopeResult.ok) {
-    console.error(scopeResult.error);
+    printErrorLine(scopeResult.error);
     process.exitCode = 1;
     return;
   }
@@ -280,7 +282,7 @@ async function scoutCommand(args: readonly string[]): Promise<void> {
 
   const query = queryWords.join(" ");
   if (query.length === 0) {
-    console.error(
+    printErrorLine(
       "Usage: keryx skills scout <name-or-description> [--record <pack-dir>] [--skill-name <name>] [--justification <text>] " +
         "[--include-imports] [--candidate <dir>] [--scope bundled|all] [--origin learned --source-ref <id>] [--json]",
     );
@@ -304,12 +306,12 @@ async function scoutCommand(args: readonly string[]): Promise<void> {
     return;
   }
   if (origin !== undefined && !(SCOUT_ORIGIN_VALUES as readonly string[]).includes(origin)) {
-    console.error(`--origin must be one of ${SCOUT_ORIGIN_VALUES.join(", ")} (got ${JSON.stringify(origin)})`);
+    printErrorLine(`--origin must be one of ${SCOUT_ORIGIN_VALUES.join(", ")} (got ${JSON.stringify(origin)})`);
     process.exitCode = 1;
     return;
   }
   if (sourceRef !== undefined && !isValidScoutSourceRef(sourceRef)) {
-    console.error(`--source-ref ${JSON.stringify(sourceRef)} is not a valid learned-pattern or graduation-proposal id`);
+    printErrorLine(`--source-ref ${JSON.stringify(sourceRef)} is not a valid learned-pattern or graduation-proposal id`);
     process.exitCode = 1;
     return;
   }
@@ -372,35 +374,35 @@ async function scoutCommand(args: readonly string[]): Promise<void> {
     return;
   }
 
-  console.log(`Query: ${result.query}`);
-  console.log(`Decision: ${result.decision}`);
-  console.log(`Thresholds: use >= ${result.thresholds.use}, fork >= ${result.thresholds.fork}`);
+  printLine(`Query: ${result.query}`);
+  printLine(`Decision: ${result.decision}`);
+  printLine(`Thresholds: use >= ${result.thresholds.use}, fork >= ${result.thresholds.fork}`);
   if (result.matches.length === 0) {
     console.log("No matches.");
   } else {
     console.log("Matches:");
     for (const match of result.matches) {
-      console.log(`  ${match.skillId}  score=${match.overlapScore.toFixed(2)}  ${match.reason}`);
+      printLine(`  ${match.skillId}  score=${match.overlapScore.toFixed(2)}  ${match.reason}`);
     }
   }
   if (imports !== undefined) {
-    console.log(`Imports searched: ${imports.searched} (${imports.reason})`);
+    printLine(`Imports searched: ${imports.searched} (${imports.reason})`);
     if (imports.searched && imports.skipped.length > 0) {
-      console.log(`Imports skipped (failed re-verification): ${imports.skipped.length}`);
+      printLine(`Imports skipped (failed re-verification): ${imports.skipped.length}`);
       for (const skip of imports.skipped) {
-        console.log(`  ${skip.name}: ${skip.reason}`);
+        printLine(`  ${skip.name}: ${skip.reason}`);
       }
     }
   }
   if (vetting !== undefined) {
-    console.log(
+    printLine(
       vetting.available
         ? `Candidate vetting: ${vetting.summary?.findings ?? 0} finding(s)`
         : `Candidate vetting unavailable: ${vetting.reason}`,
     );
   }
   if (record !== undefined) {
-    console.log(`Recorded to ${path.join(path.resolve(root, record), "governance", "scout.json")}`);
+    printLine(`Recorded to ${printedPath(process.cwd(), path.join(path.resolve(root, record), "governance", "scout.json"))}`);
   }
 }
 
@@ -429,7 +431,7 @@ async function evalCommand(args: readonly string[], deps: SkillsGovernanceDeps =
   const buildJudge = deps.buildJudge ?? buildEvalJudge;
   const skillId = args[0];
   if (skillId === undefined || skillId.startsWith("--")) {
-    console.error(
+    printErrorText(
       "Usage: keryx skills eval <skill-id> [--strictness low|medium|high] [--trials N] [--runner <provider>] [--judge <provider>[:<model>]] [--scope bundled|all] [--model-grader] [--json]\n" +
         "   or: keryx skills eval --reverify <pack-dir> [--sample N] --judge <provider>[:<model>] [--json]",
     );
@@ -451,7 +453,7 @@ async function evalCommand(args: readonly string[], deps: SkillsGovernanceDeps =
     return;
   }
   if (strictnessRaw !== undefined && !isStrictness(strictnessRaw)) {
-    console.error(`--strictness must be one of low, medium, high (got ${JSON.stringify(strictnessRaw)})`);
+    printErrorLine(`--strictness must be one of low, medium, high (got ${JSON.stringify(strictnessRaw)})`);
     process.exitCode = 1;
     return;
   }
@@ -487,7 +489,7 @@ async function evalCommand(args: readonly string[], deps: SkillsGovernanceDeps =
     return;
   }
   if (scopeRaw !== undefined && scopeRaw !== "bundled" && scopeRaw !== "all") {
-    console.error(`--scope must be 'bundled' or 'all' (got ${JSON.stringify(scopeRaw)})`);
+    printErrorLine(`--scope must be 'bundled' or 'all' (got ${JSON.stringify(scopeRaw)})`);
     process.exitCode = 1;
     return;
   }
@@ -517,7 +519,7 @@ async function evalCommand(args: readonly string[], deps: SkillsGovernanceDeps =
     try {
       runner = buildEvalRunner(runnerName);
     } catch (error) {
-      console.error(
+      printErrorLine(
         error instanceof RunnerBuildError || error instanceof Error ? error.message : String(error),
       );
       process.exitCode = 1;
@@ -547,7 +549,7 @@ async function evalCommand(args: readonly string[], deps: SkillsGovernanceDeps =
     try {
       judge = buildJudge(judgeName, { skillId });
     } catch (error) {
-      console.error(error instanceof JudgeBuildError || error instanceof Error ? error.message : String(error));
+      printError(error);
       process.exitCode = 1;
       return;
     }
@@ -567,7 +569,7 @@ async function evalCommand(args: readonly string[], deps: SkillsGovernanceDeps =
       return normalized.endsWith(`/${skillId}/SKILL.md`);
     });
     if (unreadableMatch !== undefined) {
-      console.error(`skill ${skillId}: SKILL.md is unreadable: ${unreadableMatch.path} (${unreadableMatch.code})`);
+      printErrorLine(`skill ${skillId}: SKILL.md is unreadable: ${unreadableMatch.path} (${unreadableMatch.code})`);
       process.exitCode = 1;
       return;
     }
@@ -607,13 +609,13 @@ async function evalCommand(args: readonly string[], deps: SkillsGovernanceDeps =
     if (json) {
       console.log(JSON.stringify(report, null, 2));
     } else {
-      console.log(`Skill: ${report.skillId}`);
-      console.log(`Verdict: ${report.verdict}`);
-      console.log(
+      printLine(`Skill: ${report.skillId}`);
+      printLine(`Verdict: ${report.verdict}`);
+      printLine(
         `Trigger accuracy: TP=${report.triggerAccuracy.truePositive}/${report.triggerAccuracy.positives}  FP=${report.triggerAccuracy.falsePositive}/${report.triggerAccuracy.negatives}`,
       );
       for (const scenario of report.scenarios) {
-        console.log(`  [${scenario.kind}] ${scenario.id}  status=${scenario.status}  passRate=${scenario.passRate.toFixed(2)}`);
+        printLine(`  [${scenario.kind}] ${scenario.id}  status=${scenario.status}  passRate=${scenario.passRate.toFixed(2)}`);
       }
     }
     process.exitCode = report.verdict === "fail" ? 1 : 0;
@@ -623,7 +625,7 @@ async function evalCommand(args: readonly string[], deps: SkillsGovernanceDeps =
     // exit 1 on ANY eval failure, contract violation (`EvalContractError`)
     // or malformed `evals.json` (`EvalSpecError`, R3-1) alike. Written as a
     // plain assignment now that both branches agree.
-    console.error(error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
   }
 }
@@ -669,7 +671,7 @@ async function reverifyCommand(args: readonly string[], deps: SkillsGovernanceDe
   try {
     judge = buildJudge(judgeFlag, { skillId: `reverify:${path.basename(packDir)}` });
   } catch (error) {
-    console.error(error instanceof JudgeBuildError || error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
     return;
   }
@@ -678,7 +680,7 @@ async function reverifyCommand(args: readonly string[], deps: SkillsGovernanceDe
   try {
     result = await reverifyPackSample(packDir, judge, { sampleSize });
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
     return;
   }
@@ -686,11 +688,11 @@ async function reverifyCommand(args: readonly string[], deps: SkillsGovernanceDe
   if (json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
-    console.log(
+    printLine(
       `Pack: ${result.packId}  eligible=${result.totalEligible}  sampled=${result.sampleSize}  disagreements=${result.disagreements.length} (${(result.disagreementRate * 100).toFixed(1)}%)`,
     );
     for (const d of result.disagreements) {
-      console.log(`  MISMATCH ${d.skillId} ${d.scenarioId}#${d.trialIndex}: recorded=${d.recordedVerdict} live=${d.liveVerdict} (${d.liveReason})`);
+      printLine(`  MISMATCH ${d.skillId} ${d.scenarioId}#${d.trialIndex}: recorded=${d.recordedVerdict} live=${d.liveVerdict} (${d.liveReason})`);
     }
     if (result.thresholdExceeded) {
       console.log(`Disagreement rate exceeds the documented threshold (REVERIFY_DISAGREEMENT_THRESHOLD).`);
@@ -776,7 +778,7 @@ async function judgeCheckCommand(args: readonly string[], deps: SkillsGovernance
 
   const scopeResult = parseScope(args);
   if (!scopeResult.ok) {
-    console.error(scopeResult.error);
+    printErrorLine(scopeResult.error);
     process.exitCode = 1;
     return;
   }
@@ -796,7 +798,7 @@ async function judgeCheckCommand(args: readonly string[], deps: SkillsGovernance
   try {
     judge = buildJudge(judgeName, { skillId });
   } catch (error) {
-    console.error(error instanceof JudgeBuildError || error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
     return;
   }
@@ -809,7 +811,7 @@ async function judgeCheckCommand(args: readonly string[], deps: SkillsGovernance
       const normalized = entry.path.split(path.sep).join("/");
       return normalized.endsWith(`/${skillId}/SKILL.md`);
     });
-    console.error(
+    printErrorLine(
       unreadableMatch !== undefined
         ? `skill ${skillId}: SKILL.md is unreadable: ${unreadableMatch.path} (${unreadableMatch.code})`
         : `unknown skill id: ${skillId}`,
@@ -822,7 +824,7 @@ async function judgeCheckCommand(args: readonly string[], deps: SkillsGovernance
   try {
     spec = readSkillEvalSpec(skill.path);
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
     return;
   }
@@ -831,7 +833,7 @@ async function judgeCheckCommand(args: readonly string[], deps: SkillsGovernance
     scenario.expected_behavior.some((expected) => expected.grader === "judge"),
   );
   if (judgeScenarios.length === 0) {
-    console.error(`skill ${skillId}: no judge-graded scenarios in evals.json`);
+    printErrorLine(`skill ${skillId}: no judge-graded scenarios in evals.json`);
     process.exitCode = 1;
     return;
   }
@@ -922,7 +924,7 @@ async function judgeCheckCommand(args: readonly string[], deps: SkillsGovernance
   if (json) {
     console.log(JSON.stringify({ skillId, judge: provider, judgeModel, samples, recorded: record, rows }, null, 2));
   } else {
-    console.log(`Skill: ${skillId}  Judge: ${provider}/${judgeModel}  Samples: ${samples}`);
+    printLine(`Skill: ${skillId}  Judge: ${provider}/${judgeModel}  Samples: ${samples}`);
     const header = ["SCENARIO", "KIND", "EXPECT", "GOT", "REASON"];
     const gotFor = (row: JudgeCheckRow): string =>
       row.skipped ? "skipped" : row.samples.map((sample) => (sample.error !== undefined ? `${sample.verdict}!` : sample.verdict)).join(",");
@@ -933,14 +935,14 @@ async function judgeCheckCommand(args: readonly string[], deps: SkillsGovernance
     };
     const cellsFor = (row: JudgeCheckRow): readonly string[] => [row.scenarioId, row.kind, row.expect, gotFor(row), reasonFor(row)];
     const widths = header.map((title, col) => Math.max(title.length, ...rows.map((row) => cellsFor(row)[col]?.length ?? 0)));
-    const printRow = (cells: readonly string[]): void => console.log(cells.map((cell, i) => cell.padEnd(widths[i] as number)).join("  "));
+    const printRow = (cells: readonly string[]): void => printLine(cells.map((cell, i) => cell.padEnd(widths[i] as number)).join("  "));
     printRow(header);
     for (const row of rows) {
       printRow(cellsFor(row));
-      if (row.mismatch) console.log(`  <-- MISMATCH (${row.scenarioId}/${row.kind})`);
+      if (row.mismatch) printLine(`  <-- MISMATCH (${row.scenarioId}/${row.kind})`);
     }
     if (record) {
-      console.log(`Recorded ${recordingEntries.length} verdict(s) (${samples} sample(s) each) to ${skillId}'s judge recording.`);
+      printLine(`Recorded ${recordingEntries.length} verdict(s) (${samples} sample(s) each) to ${skillId}'s judge recording.`);
     }
   }
 
@@ -958,7 +960,7 @@ async function stocktakeCommand(args: readonly string[]): Promise<void> {
   }
   const scopeResult = parseScope(args);
   if (!scopeResult.ok) {
-    console.error(scopeResult.error);
+    printErrorLine(scopeResult.error);
     process.exitCode = 1;
     return;
   }
@@ -978,19 +980,19 @@ async function stocktakeCommand(args: readonly string[]): Promise<void> {
   for (const entry of report.entries) {
     counts[entry.verdict] = (counts[entry.verdict] ?? 0) + 1;
   }
-  console.log(`Stocktake (${report.scope}${quick ? ", quick" : ""}): ${report.entries.length} skill(s)`);
+  printLine(`Stocktake (${report.scope}${quick ? ", quick" : ""}): ${report.entries.length} skill(s)`);
   for (const [verdict, count] of Object.entries(counts).sort(([a], [b]) => a.localeCompare(b))) {
-    console.log(`  ${verdict}: ${count}`);
+    printLine(`  ${verdict}: ${count}`);
   }
-  console.log(`Cache: ${report.cache.hits} hit(s), ${report.cache.misses} miss(es)`);
+  printLine(`Cache: ${report.cache.hits} hit(s), ${report.cache.misses} miss(es)`);
   // R4-2 (flow 309 review round 4): `report.unreadable` (R3-4) used to be
   // JSON-only — a project skill with an unreadable SKILL.md silently
   // disappeared from the human stocktake output with no indication anything
   // was skipped. Named here the same way `--json` already names it.
   if (report.unreadable.length > 0) {
-    console.log(`Unreadable: ${report.unreadable.length}`);
+    printLine(`Unreadable: ${report.unreadable.length}`);
     for (const entry of report.unreadable) {
-      console.log(`  ${entry.path}: ${entry.code}`);
+      printLine(`  ${entry.path}: ${entry.code}`);
     }
   }
 }

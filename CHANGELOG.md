@@ -5,6 +5,26 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Skill overlays: `keryx skills overlay install|update`.** Installs a team's whole set of project skills and rules from a folder or a git repository (`--ref`, `--path`) and updates it later. What you edited is kept and reported, and `--force` replaces it. An entry of the source that cannot be read never counts as dropped. When the source gains another folder layout, the installed one is still read; only `overlay update --path` moves to the other. When installed skills or rules that you did not edit moved to another layout, the run stops, removes nothing and prints that command. A rule at a name keryx moved out of `core/` is installed where reviewers read it (`core/git-rules.mdc` as `process/git-rules.mdc`). The source, the layout read from it and the file hashes are recorded in `.metaproject/project-skills/overlay.json`. See [Skill overlays](docs/docs/cli-reference.md#skill-overlays).
+- **`keryx review reviewers` shows whether a project reviewer was edited:** `local`, `unmodified` or `modified`, on a `copy:` line and as `copyState` in `--json`. To tell, `keryx skills import`, `create` and `update` now record an `Installed Hash` line in the `SKILL.md` header of a skill with an origin.
+- The `skills_catalog` and `skill_load` tools of `keryx shell` see the project's own skills in `.metaproject/project-skills/`, marked `project`. A catalog too long for one tool result has its descriptions and triggers cut, and its first line says so. A name that two modules share is refused with the paths to load by.
+
+### Changed
+
+- `keryx skills update` and `keryx review reviewers` read `Origin` from the header keryx writes below the frontmatter, or from the text below when that header does not hold it, also after `keryx skills verify`. A skill with an `Origin:` only in its frontmatter now reads as having none, and `skills update --all` skips it: run `keryx skills update <module>/<name> --from <origin>` once to record it. `keryx skills verify` likewise writes `Last Verified:` only in that header; in a file without frontmatter it writes it where the labels stand. `keryx skills learn apply` and `keryx skills export` read `Version` the same way: a `Version:` in the frontmatter is not the skill's version there.
+- `keryx skills install`, `init` and `update` no longer replace a bundled skill file you edited when its copy cannot be saved, and the same now holds for an edited stack rule. Edits are named once per skill, a different line ending alone is not an edit, and the first update from a version before 1.0.1, which cannot tell your edits from older copies, reports one count with the backup directory instead of a list of files. Keep additions in a project skill.
+
+### Fixed
+
+- `keryx skills export --runtime plugin` describes the skill by its frontmatter `description`, or its first line of text. Before, every skill with frontmatter was described as `---`.
+- Control characters in a value that somebody else wrote (a name, path, version, glob, overlap group, target or a reviewer's reply) are shown (`\x1b`) instead of being sent to the terminal, and a line break in one no longer starts a line of its own. This holds for the text output of `keryx skills` and `keryx learn`, of the `keryx review` commands `plan`, `next`, `slice`, `consolidate`, `ledger`, `required`, `verdict`, `reviewers`, `publish`, `learn` and `jev-comments`, for the questions `review publish`, `waive-mutation`, `override-reviewers` and `decide-premise` ask at a terminal, for the review panel of the shell, and for what `keryx flow task done` prints and writes to the journal. Other `keryx review` commands are not converted yet. `--json` prints these values as they are. Two tests hold it: one reads the sources of `skills`, `learn` and `review*` and refuses a direct print outside a named list of files, the other runs one command per output style over a hostile project.
+- `keryx review plan`, `slice`, `consolidate` and `next` quote paths in the commands they suggest. Under a directory whose name holds an emoji variation selector or a joiner these commands, `verify-run`, `estimate --confirm`, `blast-radius`, `release`, `keryx learn graduate apply` and `keryx skills scout --record` print a path relative to the directory they run in, so that it works when copied; elsewhere it is absolute as before (`next` prints it relative). `--json` always carries absolute paths.
+- `keryx review publish` says when the body it shows has escapes that the posted review does not have, and shows a CRLF line end as a line end.
+- `keryx skills resolve-context` no longer gives an agent two versions of one project rule. When keryx moved a rule out of `core/` and the project has a different copy at each place, only the one at the new place is read, and a warning names the old file.
+- `keryx skills route` names a skill in its `Next:` command, and in `next` of `--json`, only when the name is plain (letters, digits, `.`, `-`, `_`, `/`); otherwise it prints `<module>/<name>`.
+
 ## [1.0.2] - 2026-12-26
 
 CLI 1.0.2 with Keryx Desktop 0.6.2. A small release: Telegram recovers sooner from a silent connection, and reviews treat open minor findings more strictly.

@@ -9,7 +9,7 @@
   "properties": {
     "name": {
       "type": "string",
-      "description": "The requested skill name or path, echoed back."
+      "description": "The requested skill name or path, echoed back. A name that is both a bundled and a project skill resolves to the bundled one; a name shared by several project skills only is not resolved, see ambiguousPaths."
     },
     "path": {
       "type": "string",
@@ -21,7 +21,12 @@
     },
     "found": {
       "type": "boolean",
-      "description": "False when name/path does not resolve to a known skill; content and path are empty rather than the call erroring (specification.md acceptance criterion AC3)."
+      "description": "False when name/path does not resolve to one known skill; content and path are empty rather than the call erroring (specification.md acceptance criterion AC3)."
+    },
+    "ambiguousPaths": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Present, with found false, when a bare name matches several project skills and no bundled one: the project-relative paths to load one of them by."
     }
   }
 }

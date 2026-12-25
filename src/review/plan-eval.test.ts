@@ -36,6 +36,11 @@ describe("review-418 (PR #940): old plan vs new plan", () => {
     expect(renderPlanEval(result)).toContain("blocker/major landed: new 3/3, old 3/3");
   });
 
+  test("a line break in a finding starts no line", () => {
+    const text = renderPlanEval({ ...result, findings: [{ ...result.findings[0]!, file: "a\nFORGED" }] });
+    expect(text).toContain("a\\x0aFORGED");
+  });
+
   test("findings of every severity land, minors included", () => {
     expect(result.bySeverity).toEqual({
       major: { total: 3, landed: 3, oldLanded: 3 },

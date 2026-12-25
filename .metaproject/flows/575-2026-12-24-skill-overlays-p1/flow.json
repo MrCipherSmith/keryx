@@ -1,0 +1,753 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "575",
+  "slug": "skill-overlays-p1",
+  "title": "Skill overlays P1: runtime gaps and whole-overlay install",
+  "status": "in-progress",
+  "createdAt": "2026-12-24T14:43:15.246Z",
+  "updatedAt": "2026-12-25T17:26:26.399Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:a3c4a89cf2c99d880f38e2da3504cf5a19627f7003651e2bbc50af6783eb5003",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T5-T8, one task per change"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "each implement task writes its own tests first"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T5",
+      "title": "Shell skill tools list and load project skills (AC1)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 2,
+        "log": [
+          {
+            "at": "2026-12-24T14:44:55.084Z",
+            "outcome": "started",
+            "detail": "575-T5"
+          },
+          {
+            "at": "2026-12-24T15:10:29.981Z",
+            "outcome": "started",
+            "detail": "575-T5 operator answers"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "keryx update backs up an edited bundled skill (AC2, AC3)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 2,
+        "log": [
+          {
+            "at": "2026-12-24T14:44:55.858Z",
+            "outcome": "started",
+            "detail": "575-T6"
+          },
+          {
+            "at": "2026-12-24T15:10:32.964Z",
+            "outcome": "started",
+            "detail": "575-T6 operator answers"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "review reviewers reports copy state and origin (AC4)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 2,
+        "log": [
+          {
+            "at": "2026-12-24T14:44:56.595Z",
+            "outcome": "started",
+            "detail": "575-T7"
+          },
+          {
+            "at": "2026-12-24T15:10:36.636Z",
+            "outcome": "started",
+            "detail": "575-T7 operator answers"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "skills overlay install and update from folder or repository (AC5-AC9)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T7"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-24T15:20:27.319Z",
+            "outcome": "started",
+            "detail": "575-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Document overlay commands and reviewer fields (AC10)",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [
+        "T8"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-24T16:02:53.097Z",
+            "outcome": "started",
+            "detail": "575-T9"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T10",
+      "title": "Run the overlay path end to end on a temporary project (AC11, AC12)",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [
+        "T5",
+        "T6",
+        "T7",
+        "T8"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [
+        ".metaproject/flows/575-2026-12-24-skill-overlays-p1/evidence/e2e-5b1dcc80b.txt"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T11",
+      "title": "Fix the findings of review round 1",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-24T17:20:32.193Z",
+            "outcome": "started",
+            "detail": "575-T11 review round 1 fixes"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T12",
+      "title": "Fix the findings of review round 2",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-24T20:11:34.430Z",
+            "outcome": "started",
+            "detail": "575-T12 review round 2 fixes"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T13",
+      "title": "Fix review round 3: one owner for the header of a SKILL.md",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-24T21:48:12.771Z",
+            "outcome": "started",
+            "detail": "575-T13 review round 3 fixes, header"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T14",
+      "title": "Fix review round 3: overlay layout, record and SSH command",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T13"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-25T00:17:57.983Z",
+            "outcome": "started",
+            "detail": "575-T14 review round 3 fixes, layout, record, SSH"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T15",
+      "title": "Fix review round 3: untrusted text in terminal output",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T14"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-25T01:18:13.244Z",
+            "outcome": "started",
+            "detail": "575-T15 review round 3 fixes, untrusted text"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T16",
+      "title": "Fix review round 4: what an overlay run counts as lost, records and stamps",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T15"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-25T06:26:31.237Z",
+            "outcome": "started",
+            "detail": "575-T16 review round 4 fixes, overlay"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T17",
+      "title": "Fix review round 4: terminal output guarded over the source",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T16"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-25T07:25:36.934Z",
+            "outcome": "started",
+            "detail": "575-T17 review round 4 fixes, terminal output"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T18",
+      "title": "Fix the confirmed defects of review round 5",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T17"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-25T14:22:57.675Z",
+            "outcome": "started",
+            "detail": "575-T18 review round 5 fixes"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T19",
+      "title": "Correct what the round 5 fixes broke",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T18"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-25T17:06:27.636Z",
+            "outcome": "started",
+            "detail": "575-T19 defects of the T18 check"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-24T14:43:15.246Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-24T14:44:02.114Z",
+      "event": "task-added",
+      "detail": "T5: Shell skill tools list and load project skills (AC1)"
+    },
+    {
+      "at": "2026-12-24T14:44:03.480Z",
+      "event": "task-added",
+      "detail": "T6: keryx update backs up an edited bundled skill (AC2, AC3)"
+    },
+    {
+      "at": "2026-12-24T14:44:03.980Z",
+      "event": "task-added",
+      "detail": "T7: review reviewers reports copy state and origin (AC4)"
+    },
+    {
+      "at": "2026-12-24T14:44:04.486Z",
+      "event": "task-added",
+      "detail": "T8: skills overlay install and update from folder or repository (AC5-AC9)"
+    },
+    {
+      "at": "2026-12-24T14:44:04.899Z",
+      "event": "task-added",
+      "detail": "T9: Document overlay commands and reviewer fields (AC10)"
+    },
+    {
+      "at": "2026-12-24T14:44:05.287Z",
+      "event": "task-added",
+      "detail": "T10: Run the overlay path end to end on a temporary project (AC11, AC12)"
+    },
+    {
+      "at": "2026-12-24T14:44:15.194Z",
+      "event": "frozen",
+      "detail": "12 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-24T14:44:15.613Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-24T14:44:16.455Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-24T14:44:16.869Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-24T14:44:17.278Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-24T14:44:55.084Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 575-T5"
+    },
+    {
+      "at": "2026-12-24T14:44:55.858Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 575-T6"
+    },
+    {
+      "at": "2026-12-24T14:44:56.595Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 575-T7"
+    },
+    {
+      "at": "2026-12-24T15:10:29.981Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 2) — 575-T5 operator answers"
+    },
+    {
+      "at": "2026-12-24T15:10:32.964Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 2) — 575-T6 operator answers"
+    },
+    {
+      "at": "2026-12-24T15:10:36.636Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 2) — 575-T7 operator answers"
+    },
+    {
+      "at": "2026-12-24T15:15:47.726Z",
+      "event": "task-done",
+      "detail": "T5: Shell skill tools list and load project skills (AC1)"
+    },
+    {
+      "at": "2026-12-24T15:20:08.375Z",
+      "event": "task-done",
+      "detail": "T6: keryx update backs up an edited bundled skill (AC2, AC3)"
+    },
+    {
+      "at": "2026-12-24T15:20:08.752Z",
+      "event": "task-done",
+      "detail": "T7: review reviewers reports copy state and origin (AC4)"
+    },
+    {
+      "at": "2026-12-24T15:20:27.319Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 575-T8"
+    },
+    {
+      "at": "2026-12-24T16:02:36.932Z",
+      "event": "task-done",
+      "detail": "T8: skills overlay install and update from folder or repository (AC5-AC9)"
+    },
+    {
+      "at": "2026-12-24T16:02:53.097Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 575-T9"
+    },
+    {
+      "at": "2026-12-24T16:14:40.290Z",
+      "event": "task-done",
+      "detail": "T9: Document overlay commands and reviewer fields (AC10)"
+    },
+    {
+      "at": "2026-12-24T17:20:18.638Z",
+      "event": "task-added",
+      "detail": "T11: Fix the findings of review round 1"
+    },
+    {
+      "at": "2026-12-24T17:20:32.193Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — 575-T11 review round 1 fixes"
+    },
+    {
+      "at": "2026-12-24T18:30:05.476Z",
+      "event": "task-done",
+      "detail": "T11: Fix the findings of review round 1"
+    },
+    {
+      "at": "2026-12-24T20:11:33.415Z",
+      "event": "task-added",
+      "detail": "T12: Fix the findings of review round 2"
+    },
+    {
+      "at": "2026-12-24T20:11:34.430Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — 575-T12 review round 2 fixes"
+    },
+    {
+      "at": "2026-12-24T21:08:31.969Z",
+      "event": "task-done",
+      "detail": "T12: Fix the findings of review round 2"
+    },
+    {
+      "at": "2026-12-24T21:48:10.214Z",
+      "event": "task-added",
+      "detail": "T13: Fix review round 3: one owner for the header of a SKILL.md"
+    },
+    {
+      "at": "2026-12-24T21:48:10.607Z",
+      "event": "task-added",
+      "detail": "T14: Fix review round 3: overlay layout, record and SSH command"
+    },
+    {
+      "at": "2026-12-24T21:48:10.992Z",
+      "event": "task-added",
+      "detail": "T15: Fix review round 3: untrusted text in terminal output"
+    },
+    {
+      "at": "2026-12-24T21:48:12.771Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — 575-T13 review round 3 fixes, header"
+    },
+    {
+      "at": "2026-12-25T00:17:57.251Z",
+      "event": "task-done",
+      "detail": "T13: Fix review round 3: one owner for the header of a SKILL.md"
+    },
+    {
+      "at": "2026-12-25T00:17:57.983Z",
+      "event": "task-attempt",
+      "detail": "T14: started (attempt 1) — 575-T14 review round 3 fixes, layout, record, SSH"
+    },
+    {
+      "at": "2026-12-25T01:18:12.570Z",
+      "event": "task-done",
+      "detail": "T14: Fix review round 3: overlay layout, record and SSH command"
+    },
+    {
+      "at": "2026-12-25T01:18:13.244Z",
+      "event": "task-attempt",
+      "detail": "T15: started (attempt 1) — 575-T15 review round 3 fixes, untrusted text"
+    },
+    {
+      "at": "2026-12-25T02:58:43.578Z",
+      "event": "task-done",
+      "detail": "T15: Fix review round 3: untrusted text in terminal output"
+    },
+    {
+      "at": "2026-12-25T06:26:29.265Z",
+      "event": "task-added",
+      "detail": "T16: Fix review round 4: what an overlay run counts as lost, records and stamps"
+    },
+    {
+      "at": "2026-12-25T06:26:29.601Z",
+      "event": "task-added",
+      "detail": "T17: Fix review round 4: terminal output guarded over the source"
+    },
+    {
+      "at": "2026-12-25T06:26:31.237Z",
+      "event": "task-attempt",
+      "detail": "T16: started (attempt 1) — 575-T16 review round 4 fixes, overlay"
+    },
+    {
+      "at": "2026-12-25T07:25:36.196Z",
+      "event": "task-done",
+      "detail": "T16: Fix review round 4: what an overlay run counts as lost, records and stamps"
+    },
+    {
+      "at": "2026-12-25T07:25:36.934Z",
+      "event": "task-attempt",
+      "detail": "T17: started (attempt 1) — 575-T17 review round 4 fixes, terminal output"
+    },
+    {
+      "at": "2026-12-25T08:47:15.038Z",
+      "event": "task-done",
+      "detail": "T17: Fix review round 4: terminal output guarded over the source"
+    },
+    {
+      "at": "2026-12-25T14:22:56.812Z",
+      "event": "task-added",
+      "detail": "T18: Fix the confirmed defects of review round 5"
+    },
+    {
+      "at": "2026-12-25T14:22:57.675Z",
+      "event": "task-attempt",
+      "detail": "T18: started (attempt 1) — 575-T18 review round 5 fixes"
+    },
+    {
+      "at": "2026-12-25T15:48:23.479Z",
+      "event": "task-done",
+      "detail": "T18: Fix the confirmed defects of review round 5"
+    },
+    {
+      "at": "2026-12-25T17:06:27.021Z",
+      "event": "task-added",
+      "detail": "T19: Correct what the round 5 fixes broke"
+    },
+    {
+      "at": "2026-12-25T17:06:27.636Z",
+      "event": "task-attempt",
+      "detail": "T19: started (attempt 1) — 575-T19 defects of the T18 check"
+    },
+    {
+      "at": "2026-12-25T17:25:42.013Z",
+      "event": "task-done",
+      "detail": "T19: Correct what the round 5 fixes broke"
+    },
+    {
+      "at": "2026-12-25T17:26:26.399Z",
+      "event": "task-done",
+      "detail": "T10: Run the overlay path end to end on a temporary project (AC11, AC12)"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/harness/tool/metaproject-adapter.test.ts src/harness/tool/metaproject-adapter-containment.test.ts src/harness/tool/metaproject-operations.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/gdskills/install-skill-backups.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/gdskills/install-skill-backups.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/review/reviewers.test.ts src/gdskills/copy-state.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/gdskills/overlay.test.ts"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/gdskills/overlay.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/gdskills/overlay.test.ts"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun test src/gdskills/overlay-source.test.ts"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun test src/gdskills/overlay.test.ts"
+    },
+    "AC10": {
+      "kind": "judged"
+    },
+    "AC11": {
+      "kind": "judged"
+    },
+    "AC12": {
+      "kind": "exec",
+      "check": "bun run typecheck && bun run lint"
+    }
+  }
+}

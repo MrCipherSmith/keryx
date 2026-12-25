@@ -2,13 +2,15 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { OVERLAY_RECORD_PATH, overlayFileHash } from "../gdskills/copy-state";
+import { importProjectSkills } from "../gdskills/import-skills";
 import { createProjectSkill } from "../gdskills/project-skills";
 import { parseSkillFrontmatter } from "../gdskills/skill-frontmatter";
+import { verifyProjectSkill } from "../gdskills/verify";
 import {
   collectReviewers,
   descriptionFlags,
   descriptionPathTriggers,
-  escapeRegexLiteral,
   renderReviewerInventoryMarkdown,
 } from "./reviewers";
 import { BUNDLED_GDSKILLS } from "../gdskills/catalog";
@@ -213,29 +215,6 @@ describe("renderReviewerInventoryMarkdown", () => {
     expect(rendered).toContain("not found");
     expect(rendered).not.toContain("none installed");
   });
-});
-
-test("escapeRegexLiteral escapes every regex metacharacter, so a label can never become a pattern", () => {
-  // The inlined version this replaced had a character class that closed at its
-  // first `]`, making the escape a complete no-op. It was invisible because all
-  // three real labels ("Origin", "Origin Hash", "Imported At") need no escaping
-  // at all — so this test drives the metacharacters directly rather than through
-  // the labels, which is the only way the difference shows.
-  for (const meta of [".", "*", "+", "?", "^", "$", "{", "}", "(", ")", "|", "[", "]", "\\"]) {
-    expect(escapeRegexLiteral(meta)).toBe(`\\${meta}`);
-  }
-
-  // The property that matters: an escaped literal matches ITSELF and nothing
-  // else. Unescaped, `a.b` would match `aXb`.
-  const pattern = new RegExp(`^${escapeRegexLiteral("a.b")}$`);
-  expect(pattern.test("a.b")).toBe(true);
-  expect(pattern.test("aXb")).toBe(false);
-
-  // And the real labels still pass through unchanged, so the fix cannot have
-  // altered today's behaviour.
-  for (const label of ["Origin", "Origin Hash", "Imported At"]) {
-    expect(escapeRegexLiteral(label)).toBe(label);
-  }
 });
 
 describe("project reviewer triggers", () => {
@@ -461,6 +440,22 @@ describe("project reviewer triggers", () => {
     expect(renderReviewerInventoryMarkdown(inventory)).toContain("- review-house-rules: core/absent.mdc");
   });
 
+  test("why a copy state is unknown is said without the user of the origin, and a bundled name is escaped", async () => {
+    await writeProjectReviewer("review-house-rules", "description: Reviews things.\n", "# x\n");
+    const inventory = await collectReviewers(cwd);
+    const [reviewer] = inventory.project;
+    const changed = { ...reviewer!, origin: "s3cret-value@example.invalid:x", drift: "changed" as const, copyStateReason: "overlay.json cannot be read" };
+    const rendered = renderReviewerInventoryMarkdown({ ...inventory, project: [changed] });
+    expect(rendered).toMatch(/copy: .*overlay\.json cannot be read/);
+    expect(rendered).toContain("`***@example.invalid:x` changed since");
+    expect(rendered).not.toContain("s3cret-value");
+
+    const [bundled] = inventory.bundled;
+    const none = renderReviewerInventoryMarkdown({ ...inventory, project: [], bundled: [{ ...bundled!, name: "review-\u001b[2K" }] });
+    expect(none).toContain("review-\\x1b[2K");
+    expect(none).not.toContain("\u001b");
+  });
+
   test("the unresolved-rules hint names a command a tree import accepts", async () => {
     await writeProjectReviewer("review-house-rules", "description: Reviews things.\n", "Standard: `core/absent.mdc`.\n");
     const rendered = renderReviewerInventoryMarkdown(await collectReviewers(cwd));
@@ -673,6 +668,79 @@ describe("descriptionPathTriggers", () => {
 
   test("descriptionFlags lists a repeated flag once", () => {
     expect(descriptionFlags("for --x, (--x) or --y, --x")).toEqual(["--x", "--y"]);
+  });
+});
+
+describe("copy state of a project reviewer", () => {
+  const SOURCE = "---\nname: review-house\ndescription: Reviews src/** changes.\n---\n\n# House\nrule one\n";
+  const installedPath = () => path.join(cwd, ".metaproject", "project-skills", "review", "review-house", "SKILL.md");
+
+  async function importHouse(): Promise<void> {
+    await mkdir(path.join(cwd, "overlay", "review-house"), { recursive: true });
+    await writeFile(path.join(cwd, "overlay", "review-house", "SKILL.md"), SOURCE, "utf8");
+    await importProjectSkills({ projectRoot: cwd, from: "overlay/review-house", module: "review" });
+  }
+
+  async function only() {
+    const [reviewer] = (await collectReviewers(cwd)).project;
+    return reviewer;
+  }
+
+  test("a hand-written reviewer is local, with no acceptance claimed", async () => {
+    await createProjectSkill(cwd, { target: "review profile", module: "review", name: "house-profile" });
+    expect(await only()).toMatchObject({ copyState: "local", accepted: null, drift: "none" });
+    const rendered = renderReviewerInventoryMarkdown(await collectReviewers(cwd));
+    expect(rendered).toContain("- house-profile (no recorded origin)\n  - copy: local, accepted: null");
+  });
+
+  test("an imported reviewer is unmodified, stays so through `skills verify`, and an edit turns it modified", async () => {
+    await importHouse();
+    expect(await only()).toMatchObject({ origin: "overlay/review-house/SKILL.md", copyState: "unmodified", accepted: null });
+
+    await verifyProjectSkill(cwd, { input: "review/review-house" });
+    expect(await readFile(installedPath(), "utf8")).not.toContain("Last Verified: never");
+    expect((await only())?.copyState).toBe("unmodified");
+
+    await writeFile(installedPath(), `${await readFile(installedPath(), "utf8")}rule two\n`, "utf8");
+    // The source did not move, so the two verdicts differ.
+    expect(await only()).toMatchObject({ copyState: "modified", drift: "clean" });
+    expect(renderReviewerInventoryMarkdown(await collectReviewers(cwd))).toContain("  - copy: modified, accepted: null");
+    expect(JSON.parse(JSON.stringify(await only()))).toMatchObject({ copyState: "modified", accepted: null });
+  });
+
+  test("a package listed in the overlay record is compared with every recorded file", async () => {
+    await importHouse();
+    const template = path.join(path.dirname(installedPath()), "templates", "report.md");
+    await mkdir(path.dirname(template), { recursive: true });
+    await writeFile(template, "report\n", "utf8");
+    const record = {
+      schemaVersion: 1,
+      source: "overlay",
+      packages: [
+        {
+          module: "review",
+          name: "review-house",
+          files: {
+            "SKILL.md": overlayFileHash("SKILL.md", await readFile(installedPath(), "utf8")),
+            "templates/report.md": overlayFileHash("templates/report.md", "report\n"),
+          },
+        },
+      ],
+      rules: [],
+    };
+    await writeFile(path.join(cwd, OVERLAY_RECORD_PATH), JSON.stringify(record), "utf8");
+    expect((await only())?.copyState).toBe("unmodified");
+
+    await writeFile(template, "edited\n", "utf8");
+    expect((await only())?.copyState).toBe("modified");
+  });
+
+  test("a git origin is not a path: drift is clean", async () => {
+    await importHouse();
+    const content = await readFile(installedPath(), "utf8");
+    const origin = "git+https://example.com/acme.git#0123abc:skills/review-house/SKILL.md";
+    await writeFile(installedPath(), content.replace(/^Origin: .*$/m, `Origin: ${origin}`), "utf8");
+    expect(await only()).toMatchObject({ origin, drift: "clean", copyState: "unmodified" });
   });
 });
 

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "../lib/fs";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { readRoundRecord, renderRoundLine } from "./round-record";
 import { isEmptyOutput, isReviewerResult, parseReviewResult } from "./ledger";
 import { dispatchSkips, skipLine } from "./coverage";
@@ -430,7 +431,7 @@ export function renderVerdict(verdict: InterimVerdict, reviewId: string): string
     for (const finding of verdict.minors) lines.push(findingLine(finding));
   }
   lines.push("", "Interim: written before ledger, mutation pass and `complete`; it does not replace the completion gate.");
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }
 
 /** Compute the interim verdict of a package, write `verdict-interim.md` into it, and return both. */

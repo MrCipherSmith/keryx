@@ -40,6 +40,12 @@ describe("decideRoleSwitches", () => {
     expect(off.get("review-performance")).toContain("--with-role review-performance");
   });
 
+  test("a role name a shell would run is not put into the command to copy", () => {
+    const evil = "review-x;touch y";
+    const { off } = decideRoleSwitches({ roster: [...ROSTER, evil], config: { ...NO_CONFIG, disabled: [evil] }, optIn: [], protectedRoles: CORE });
+    expect(off.get(evil)).toContain("(--with-role <role> turns it on)");
+  });
+
   test("an unknown name in the config is a warning, not a refusal", () => {
     const { off, warnings } = decideRoleSwitches({ roster: ROSTER, config: { ...NO_CONFIG, disabled: ["review-nope"] }, optIn: [], protectedRoles: CORE });
     expect(off.has("review-nope")).toBe(false);

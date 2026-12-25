@@ -330,6 +330,12 @@ test("AC4: learning a pull request nobody collected is refused, not reported as 
   expect(process.exitCode).toBe(1);
 });
 
+test("a repository name a shell would run is not put into the command to copy", async () => {
+  await project({ config: { ...CONFIG, repo: "o/r;touch" } });
+  await reviewCommand(["learn", "--pr", "9"]);
+  expect(output()).toContain("keryx review comments collect --repo <owner/repo> --pr 9");
+});
+
 // --- AC6: proposing writes nothing into the skill ----------------------------
 
 test("AC6: the proposal alone changes no skill — apply is still the only writer", async () => {

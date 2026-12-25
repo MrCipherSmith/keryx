@@ -8,6 +8,7 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { safeText } from "../lib/live-render";
 import { shellWord } from "../lib/shell-quote";
+import { terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { isDegradationReviewer } from "../review/degradation";
 import { listReviewPackages, type ListedReview } from "../review/bot/packages";
 import { decisionMaker, readOperatorDecisions } from "../review/operator-decisions";
@@ -258,7 +259,12 @@ export function layersDepthLines(view: ReviewLayersView | undefined): string[] {
   return lines;
 }
 
+/** The lines of one review, safe to draw: a reviewer name or an overlap group in them is somebody else's text. */
 export function formatReviewDepthRowLines(row: ReviewDepthRow): string[] {
+  return depthRowLines(row).map((line) => terminalSafe(line).text);
+}
+
+function depthRowLines(row: ReviewDepthRow): string[] {
   const head = `${row.pull}  ${row.reviewId}  mode ${row.mode}`;
   const lines = [head];
   const layers = [...readinessDepthLines(row.readiness), ...layersDepthLines(row.layersView), ...parityLines(row.parity), ...degradationLines(row.degradation), ...(row.timing === undefined ? [] : [row.timing])].map((line) => `  ${line}`);
@@ -278,7 +284,7 @@ export function formatReviewDepthRowLines(row: ReviewDepthRow): string[] {
 /** `/review layers` and the readline text: the one-line form and the full lines of every review. */
 export function renderReviewLayersText(rows: readonly ReviewDepthRow[]): string {
   if (rows.length === 0) return `${REVIEW_DEPTH_EMPTY}\n`;
-  const blocks = rows.map((row) => [`${row.pull}  ${row.reviewId}`, `  ${layersLine(row.layersView)}`, ...layersDepthLines(row.layersView).map((line) => `  ${line}`)].join("\n"));
+  const blocks = rows.map((row) => terminalSafeLines([`${row.pull}  ${row.reviewId}`, `  ${layersLine(row.layersView)}`, ...layersDepthLines(row.layersView).map((line) => `  ${line}`)]));
   return `Review layers\n${blocks.join("\n\n")}\n`;
 }
 
@@ -296,19 +302,19 @@ export function renderReviewDepthText(rows: readonly ReviewDepthRow[]): string {
 /** `/review parity` and the readline text: what each review left behind, one block per review that left anything. */
 export function renderReviewParityText(rows: readonly ReviewDepthRow[]): string {
   if (rows.length === 0) return `${REVIEW_DEPTH_EMPTY}\n`;
-  const blocks = rows.filter((row) => row.parity !== undefined).map((row) => [`${row.pull}  ${row.reviewId}`, ...parityLines(row.parity).map((line) => `  ${line}`)].join("\n"));
+  const blocks = rows.filter((row) => row.parity !== undefined).map((row) => terminalSafeLines([`${row.pull}  ${row.reviewId}`, ...parityLines(row.parity).map((line) => `  ${line}`)]));
   return `Review parity\n${blocks.length === 0 ? "No Not run candidates, held severity notes or open follow-ups." : blocks.join("\n\n")}\n`;
 }
 
 /** The degradation findings of every review that has any, one block per review. */
 export function renderReviewDegradationText(rows: readonly ReviewDepthRow[]): string {
-  const blocks = rows.filter((row) => row.degradation !== undefined).map((row) => [`${row.pull}  ${row.reviewId}`, ...degradationLines(row.degradation).map((line) => `  ${line}`)].join("\n"));
+  const blocks = rows.filter((row) => row.degradation !== undefined).map((row) => terminalSafeLines([`${row.pull}  ${row.reviewId}`, ...degradationLines(row.degradation).map((line) => `  ${line}`)]));
   return `Review degradation\n${blocks.length === 0 ? "No degradation findings." : blocks.join("\n\n")}\n`;
 }
 
 /** `/review readiness` and the readline text: the whole checklist of every managed review, as `keryx review readiness` prints it. */
 export function renderReviewReadinessText(rows: readonly ReviewDepthRow[]): string {
   if (rows.length === 0) return `${REVIEW_DEPTH_EMPTY}\n`;
-  const blocks = rows.map((row) => [`${row.pull}  ${row.reviewId}`, ...(row.readiness === undefined ? ["  readiness: not read"] : renderReadiness(row.readiness).map((line) => `  ${line}`))].join("\n"));
+  const blocks = rows.map((row) => terminalSafeLines([`${row.pull}  ${row.reviewId}`, ...(row.readiness === undefined ? ["  readiness: not read"] : renderReadiness(row.readiness).map((line) => `  ${line}`))]));
   return `Review readiness\n${blocks.join("\n\n")}\n`;
 }

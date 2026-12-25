@@ -2,6 +2,7 @@ import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathExists, toPosix } from "../lib/fs";
 import { readJsonFileOr } from "../lib/json";
+import { terminalSafe } from "../lib/terminal-safe";
 import type { ProjectSkillRegistryEntry } from "./project-skills";
 import { resolveProjectSkill } from "./resolve";
 import { exportPluginSkill } from "./export-plugin";
@@ -67,7 +68,7 @@ export async function resolveSkillBuild(
 
   const canonicalPath = path.join(packageRoot, "SKILL.md");
   if (!(await pathExists(canonicalPath))) {
-    throw new Error(`Skill package has no SKILL.md: ${packageRoot}`);
+    throw new Error(`Skill package has no SKILL.md: ${terminalSafe(packageRoot).text}`);
   }
 
   return { build: "SKILL.md", path: canonicalPath };
@@ -120,7 +121,7 @@ export async function exportProjectSkill(
   const registry = await readProjectSkillRegistry(projectRoot);
   const resolved = await resolveProjectSkill(projectRoot, options.input, registry);
   if (!resolved) {
-    throw new Error(`Project skill not found for: ${options.input}`);
+    throw new Error(`Project skill not found for: ${terminalSafe(options.input).text}`);
   }
 
   const moduleName = resolved.entry?.module ?? inferModuleFromPackageRoot(resolved.packageRoot);

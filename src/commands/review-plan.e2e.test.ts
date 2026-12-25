@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PLAN_FILE, type ReviewPlan } from "./review-plan";
@@ -14,6 +14,8 @@ import { DEFAULT_MAX_DISPATCHES } from "../review/estimate";
 import { commitFiles, git, initRepo } from "../review/git-fixture.test-helpers";
 import { computeReadiness } from "../review/readiness";
 import { requiredReviewers } from "../review/coverage";
+import { sessionReviewNames } from "../review/completion-gate";
+import { renderNext, reviewNext } from "../review/review-next";
 
 /** A child dispatch of `review plan` runs real git in a real repository: a minute is the ceiling, not the expectation. */
 const E2E_TIMEOUT_MS = 60_000;
@@ -88,6 +90,87 @@ describe("plan → ingest with an unplaceable quote → fix commit → plan", ()
     const diffs = await Promise.all(slices.filter(file => file.endsWith(".diff")).map(file => readFile(path.join(dir, "slices", file), "utf8")));
     expect(diffs.join("\n")).toContain("src/a.ts");
     expect(diffs.join("\n")).not.toContain("src/base-only.ts");
+  }, E2E_TIMEOUT_MS);
+
+  // Marks a directory name can hold that the terminal escape shows as text: an emoji's variation selector, the joiners.
+  test.each(["\ufe0f", "\u200d", "\u200c"])("under a directory named with %j every printed path and command works when copied", async (mark) => {
+    const marked = path.join(path.dirname(repo), `${path.basename(repo)} a${mark}b`);
+    await rename(repo, marked);
+    repo = marked;
+    process.chdir(repo);
+    const printed: string[] = [];
+    console.log = (...parts: unknown[]) => void printed.push(parts.join(" "));
+    const run = async (...args: string[]): Promise<string> => {
+      printed.length = 0;
+      await reviewCommand(args);
+      expect(process.exitCode ?? 0).toBe(0);
+      return printed.join("\n");
+    };
+    const lineOf = (text: string, label: string): string => new RegExp(`^${label}: (.+)$`, "m").exec(text)![1]!;
+
+    const text = await run("plan", "--target", "feature", "--ref", "main");
+    const pkg = lineOf(text, "plan");
+    expect(existsSync(path.join(pkg, PLAN_FILE))).toBe(true);
+    const named = sessionReviewNames(
+      [
+        { role: "assistant", toolCalls: [{ id: "p", name: "shell_exec", arguments: JSON.stringify({ command: "keryx review plan --target feature --ref main" }) }] },
+        { role: "tool", toolCallId: "p", content: text },
+      ],
+      process.cwd(),
+    );
+    expect(named.packageDirs).toEqual([path.resolve(pkg)]);
+
+    const next = await run("next", "--package", pkg);
+    expect(next).toContain(`keryx review next --package ${pkg}`);
+    // A driver is named from the package, the package from here.
+    expect(existsSync(path.join(pkg, / driver: (\S+)$/m.exec(next)![1]!))).toBe(true);
+    expect(next).toContain(`review_wave: {"package":"${pkg}"`);
+    expect(next).not.toContain("\\u");
+
+    const sliced = await run("slice", "--package", pkg, "--ref", "main");
+    expect(sliced).not.toContain("\\u");
+
+    await mkdir(path.join(pkg, "raw"), { recursive: true });
+    await writeFile(path.join(pkg, "raw/review-logic-w1.txt"), `\`\`\`REVIEW_RESULT\n${JSON.stringify({ status: "DONE", reviewer: "review-logic", slices: ["slice-01"], findings: [] })}\n\`\`\`\n`);
+    const consolidated = await run("consolidate", "--package", pkg);
+    expect(existsSync(lineOf(consolidated, "findings"))).toBe(true);
+    expect(existsSync(lineOf(consolidated, "dispositions"))).toBe(true);
+    expect(lineOf(consolidated, "next")).toContain(`ledger build --package ${pkg} --findings ${lineOf(consolidated, "findings")}`);
+
+    const verified = await run("verify-run", "--package", pkg, "--finding", "F-1", "--", "true");
+    expect(existsSync(/; saved to (.+)$/m.exec(verified)![1]!)).toBe(true);
+    printed.length = 0;
+    await reviewCommand(["estimate", "--package", pkg, "--confirm", "--quote", "go ahead"], { isTerminal: () => true });
+    expect(existsSync(/ recorded in (.+)$/m.exec(printed.join("\n"))![1]!)).toBe(true);
+    expect(existsSync(lineOf(await run("release", path.basename(pkg)), "path"))).toBe(true);
+  }, E2E_TIMEOUT_MS);
+
+  test("the printed plan binds the session to its package whatever the shell line changed directory with", async () => {
+    const printed: string[] = [];
+    console.log = (...parts: unknown[]) => void printed.push(parts.join(" "));
+    await reviewCommand(["plan", "--target", "feature", "--ref", "main"]);
+    const text = printed.join("\n");
+    const pkg = /^plan: (.+)$/m.exec(text)![1]!;
+    expect(path.isAbsolute(pkg)).toBe(true);
+    for (const cd of ["", "cd ~/x && ", 'cd "$HOME/x" && ', 'cd "$(git rev-parse --show-toplevel)" && ']) {
+      const named = sessionReviewNames(
+        [
+          { role: "assistant", toolCalls: [{ id: "p", name: "shell_exec", arguments: JSON.stringify({ command: `${cd}keryx review plan --target feature --ref main` }) }] },
+          { role: "tool", toolCallId: "p", content: text },
+        ],
+        process.cwd(),
+      );
+      expect(named.packageDirs).toEqual([pkg]);
+    }
+  }, E2E_TIMEOUT_MS);
+
+  test("a printed command quotes a package path a shell would split", async () => {
+    const recorded = await plan();
+    const away = path.join(repo, "my dir;x");
+    await mkdir(away);
+    const result = await reviewNext({ packageDir: recorded.package });
+    expect(renderNext({ ...result, package: path.join(away, "p") }, process.cwd())).toContain("--package 'my dir;x/p'");
+    await expect(reviewNext({ packageDir: path.join(away, "p") })).rejects.toThrow(`keryx review slice --package '${path.join(away, "p")}'`);
   }, E2E_TIMEOUT_MS);
 
   test("a light code-only change dispatches its testing reviewer on the actual diff", async () => {

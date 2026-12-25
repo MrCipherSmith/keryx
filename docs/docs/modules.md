@@ -87,7 +87,11 @@ opt-in `--mcp`, `--sac` (`--no-sac`) and `--treesitter`; `update` accepts
 `writeTextIfChanged`/`writeJsonIfChanged` (managed files reconciled to their
 rendered template), and `copyFileIfChanged`. The core invariant is **data vs
 service separation**: `init`/`update` regenerate templates, manifests, skills,
-hooks, and dashboards but never write under `.metaproject/data/`. `init` resolves
+hooks, and dashboards and leave data artifacts under `.metaproject/data/` alone.
+What they do write there is their own records, for example under `data/gdskills/`
+the stack rules they installed (`stack-rules-installed.json`) and backups of edited
+files they replaced (`stack-rule-backups/`, `skill-backups/`), and in
+`data/integrations/install-state/<runtime>.json` the hooks they installed. `init` resolves
 enablement for 9 modules (`gdgraph, gdctx, gdwiki, gdskills, health, testing,
 memory, tasks, security`), scaffolds base + per-module dirs, installs managed git hooks
 (injecting `# keryx:<id>:begin…:end` blocks), and writes a typed

@@ -11,6 +11,7 @@ import path from "node:path";
 import { validateAgainstSchemaObject } from "../contracts/validator";
 import { parseAgentFrontmatter } from "../agents/frontmatter";
 import { MEMORY_TYPES } from "../memory/types";
+import { OVERLAY_RECORD_PATH } from "../gdskills/copy-state";
 import hookConfigSchemaJson from "../../docs/requirements/keryx-agent-platform-expansion/schemas/hook-config.schema.json" with {
   type: "json",
 };
@@ -206,7 +207,10 @@ async function collectSkills(root: string, scope: BundleScope, skipped: ExportSk
     if (!existsSync(base)) continue;
     const files: { path: string; abs: string }[] = [];
     await walkFiles(base, baseDirName, files, skipped);
-    for (const f of files) candidates.push({ bundlePath: f.path, kind: "skill", absolutePath: f.abs });
+    for (const f of files) {
+      // The record of this project's installed overlay is not a skill.
+      if (`.metaproject/${f.path}` !== OVERLAY_RECORD_PATH) candidates.push({ bundlePath: f.path, kind: "skill", absolutePath: f.abs });
+    }
   }
   return candidates;
 }

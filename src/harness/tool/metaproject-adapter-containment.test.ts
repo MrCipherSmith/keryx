@@ -103,3 +103,58 @@ describe("harness wiki/skills containment RED scenarios", () => {
     expect(external.content).toBe("");
   });
 });
+
+describe("harness project-skills containment", () => {
+  async function projectSkillsFixture(): Promise<Fixture & { projectSkills: string }> {
+    current = await fixture();
+    const projectSkills = path.join(current.root, ".metaproject", "project-skills");
+    await mkdir(path.join(projectSkills, "acme"), { recursive: true });
+    return { ...current, projectSkills };
+  }
+
+  async function expectNotRead(root: string, names: string[]): Promise<void> {
+    const adapter = createMetaprojectAdapter(root);
+    const catalog = await adapter.skillsCatalog!({});
+    expect(catalog.skills.filter((entry) => entry.source === "project")).toEqual([]);
+    expect(JSON.stringify(catalog)).not.toContain(SENTINEL);
+    for (const name of names) {
+      const loaded = await adapter.loadSkill!({ name });
+      expect(loaded.found).toBe(false);
+      expect(loaded.content).toBe("");
+    }
+  }
+
+  const skillMd = (...segments: string[]) => [".metaproject", "project-skills", ...segments, "SKILL.md"].join("/");
+
+  test("a module or skill directory linked outside project-skills is not read", async () => {
+    const fx = await projectSkillsFixture();
+    await symlink(path.join(fx.outside, "category"), path.join(fx.projectSkills, "linked-module"));
+    await symlink(path.join(fx.outside, "category", "escape"), path.join(fx.projectSkills, "acme", "linked-skill"));
+    await expectNotRead(fx.root, [skillMd("linked-module", "escape"), skillMd("acme", "linked-skill"), "linked-skill"]);
+  });
+
+  test("a SKILL.md linked outside project-skills is not read", async () => {
+    const fx = await projectSkillsFixture();
+    await mkdir(path.join(fx.projectSkills, "acme", "leak"), { recursive: true });
+    await symlink(path.join(fx.outside, "secret.md"), path.join(fx.projectSkills, "acme", "leak", "SKILL.md"));
+    await expectNotRead(fx.root, ["leak", skillMd("acme", "leak")]);
+  });
+
+  test("a link from project-skills into the bundled tree leaves project-skills and is not read", async () => {
+    const fx = await projectSkillsFixture();
+    await symlink(path.join(fx.skills, "category", "inside"), path.join(fx.projectSkills, "acme", "borrowed"));
+    await expectNotRead(fx.root, ["borrowed", skillMd("acme", "borrowed")]);
+  });
+
+  test("a replaced project-skills root is refused", async () => {
+    const fx = await projectSkillsFixture();
+    await rm(fx.projectSkills, { recursive: true, force: true });
+    await symlink(fx.outside, fx.projectSkills);
+    await expectNotRead(fx.root, ["escape", skillMd("category", "escape")]);
+  });
+
+  test("a path that leaves project-skills is not read", async () => {
+    const fx = await projectSkillsFixture();
+    await expectNotRead(fx.root, [skillMd("..", "..", "..", "outside", "category", "escape")]);
+  });
+});

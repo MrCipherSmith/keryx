@@ -125,6 +125,20 @@ export function selfAnsweredLine(question: string, answerLabel: string): string 
 }
 
 /**
+ * `value` for a command printed to be copied: itself when it is letters, digits, `.`, `-`, `_` and `/` alone, else
+ * `placeholder`. A name somebody else chose may hold what a shell would run. A value that starts with `-` is replaced
+ * too: the command would read it as an option.
+ */
+export function commandArgOr(value: string, placeholder: string): string {
+  return /^(?!-)[A-Za-z0-9._/-]+$/.test(value) ? value : placeholder;
+}
+
+/** Output built line by line: a line break inside one of `lines` is escaped too, so a value cannot start a line of its own. */
+export function terminalSafeLines(lines: readonly string[]): string {
+  return lines.map((line) => terminalSafe(line).text).join("\n");
+}
+
+/**
  * `terminalSafe` for multi-line text such as a patch: `\n` and `\t` stay as they are,
  * everything else unsafe (ESC, a bare `\r` that could overwrite the line, ...) is escaped.
  */

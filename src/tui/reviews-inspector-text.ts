@@ -3,6 +3,7 @@
 
 import { loadReviewDepth, renderReviewDegradationText, renderReviewDepthText, renderReviewLayersText, renderReviewParityText, renderReviewReadinessText, type ReviewDepthRow } from "./review-panel";
 import { computeBotMetrics, formatRatio, renderBotMetrics, type BotMetrics, type ReviewRow } from "../review/bot/metrics";
+import { terminalSafe } from "../lib/terminal-safe";
 
 
 export const REVIEWS_COMMAND = "/reviews";
@@ -45,7 +46,7 @@ export function formatReviewRowLines(row: ReviewRow): string[] {
     `${row.pull}  round ${row.round}  head ${row.head === null ? "unknown" : row.head.slice(0, 7)}`,
     `  findings ${row.findings}: acted on ${row.actedOn}, dismissed ${row.dismissed}, answered ${row.answeredDisagree}, open ${row.unknown}`,
     `  precision ${formatRatio(row.precision)}   resolved before merge ${resolved}`,
-  ];
+  ].map((line) => terminalSafe(line).text);
 }
 
 /** One block per managed review, a blank line between blocks. */

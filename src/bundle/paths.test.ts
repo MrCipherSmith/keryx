@@ -117,6 +117,13 @@ describe("validateKindPath", () => {
     if (!result.ok) expect(result.refusal.reason).toBe("path-not-valid-for-scope");
   });
 
+  test("skill: the overlay record is never a target, whatever its case or a path below it", () => {
+    for (const target of ["project-skills/overlay.json", "project-skills/Overlay.JSON", "project-skills/overlay.json/SKILL.md"]) {
+      const result = validateKindPath("skill", "project", target);
+      expect({ target, ok: result.ok }).toEqual({ target, ok: false });
+    }
+  });
+
   test("rule: refused at user scope", () => {
     const result = validateKindPath("rule", "user", "rules/foo.md");
     expect(result.ok).toBe(false);

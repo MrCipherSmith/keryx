@@ -14,6 +14,7 @@ import { isDocumentCitation, loadReferences, normaliseCitedPath, REFERENCES_PATH
 import { PROJECT_RULES_DIR, projectRulePathFor, readProjectRuleRegistry, sha256Hex, type ProjectRuleRegistryEntry } from "./project-rules";
 import { PROJECT_SKILLS_MANIFEST_PATH, resolveOriginPath, type ProjectSkillRegistryEntry } from "./project-skills";
 import { MOVED_RULES, movedToPackId } from "./retired-rules";
+import { canonicalRuleReference, movedRuleReference } from "./rule-references";
 import { parseRuleFrontmatter, type RuleFrontmatter } from "./rule-frontmatter";
 import { frontmatterList, frontmatterScalar } from "./skill-frontmatter";
 import { readJsonFileOr } from "../lib/json";
@@ -486,6 +487,29 @@ async function bundledPaths(projectRoot: string, names: readonly string[]): Prom
   return map;
 }
 
+/**
+ * The selected rules without those left at the `core/` place keryx moved them
+ * from while the project has another version at the new one. The new place is
+ * the one every reference resolves to (`canonicalRuleReference`), and the one
+ * `keryx update` and `skills overlay` keep current. It counts whether or not
+ * the task selects it: a newer version may no longer apply to these files.
+ */
+function withoutSuperseded(selected: readonly Selected[], candidates: readonly RuleCandidate[], warnings: string[]): Selected[] {
+  const byRef = new Map(candidates.flatMap((candidate) => candidate.refs.map((ref) => [ref, candidate] as const)));
+  return selected.filter(({ candidate }) => {
+    const superseded = candidate.refs.flatMap((ref) => {
+      const newer = byRef.get(movedRuleReference(ref) ?? "");
+      return newer === undefined || newer === candidate ? [] : [{ old: projectRulePathFor(ref), newer: newer.path }];
+    });
+    // Equal files are one candidate: it stays while any of its places is current.
+    if (superseded.length < candidate.refs.length) return true;
+    for (const { old, newer } of superseded) {
+      warnings.push(`${old}: not read; keryx moved this rule, and the project's version at ${newer} is used. Merge what you need into that one, then remove the old one.`);
+    }
+    return false;
+  });
+}
+
 /** `.metaproject/rules/<movedTo>` → the name the rule had in `core/`, for every rule ADR-0001 P4 moved into a pack. */
 const MOVED_PACK_RULE_NAMES: ReadonlyMap<string, string> = new Map(
   MOVED_RULES.filter((entry) => entry.movedTo !== undefined && movedToPackId(entry.movedTo) !== undefined)
@@ -514,10 +538,12 @@ function withStackShadowKeys(map: Map<string, string>, stackPaths: readonly stri
 /** A backticked `.md`/`.mdc` path, with or without a `#heading` anchor; only the path is captured. */
 const CITATION = /`([^`\s#]+\.mdc?)(?:#[^`\s]*)?`/g;
 
-/** A rule cites `core/X.mdc` or `X.mdc` whichever way the project laid its rules out: the project rules folder as written, then with the `core/` prefix flipped, then the repo path as written. */
+/** A rule cites `core/X.mdc` or `X.mdc` whichever way the project laid its rules out: the project rules folder where keryx moved the rule, then as written, then with the `core/` prefix flipped, then the repo path as written. A layer directory is tried in keryx's spelling first. */
 function citationOptions(cite: string): string[] {
   const flipped = cite.startsWith("core/") ? cite.slice("core/".length) : `core/${cite}`;
-  return [`${PROJECT_RULES_DIR}/${cite}`, `${PROJECT_RULES_DIR}/${flipped}`, cite];
+  const moved = movedRuleReference(cite) ?? movedRuleReference(flipped);
+  const names = moved === undefined ? [canonicalRuleReference(cite), cite, flipped] : [moved, cite, flipped];
+  return [...names.map((name) => `${PROJECT_RULES_DIR}/${name}`), cite];
 }
 
 async function collectContracts(
@@ -593,7 +619,7 @@ export async function resolveProjectContext(input: ResolveContextInput): Promise
     stackRules.map((entry) => entry.path),
   );
   const candidates = await collectProjectRules(projectRoot, warnings);
-  const rules = selectRules(candidates, files, input.taskType, shadowable);
+  const rules = withoutSuperseded(selectRules(candidates, files, input.taskType, shadowable), candidates, warnings);
   const skills = await collectSkills(projectRoot, input.for, files, input.taskType);
   const declarations = await loadDeclarations(projectRoot, warnings);
 

@@ -66,6 +66,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { terminalSafe } from "../../lib/terminal-safe";
 import { loadSkillCatalog, type CatalogEntry, type CatalogScope } from "./catalog-index";
 import { isAllowlistedJudge, isAllowlistedRunner } from "./gate-policy";
 import { parseSkillFrontmatter } from "../skill-frontmatter";
@@ -292,7 +293,12 @@ export class EvalContractError extends Error {}
  * caller knows which `evals.json` to fix, never a raw `TypeError`/
  * `SyntaxError` (R3-6).
  */
-export class EvalSpecError extends Error {}
+/** One line: a scenario id in the message comes from the file, and may hold a line break. */
+export class EvalSpecError extends Error {
+  constructor(message: string) {
+    super(terminalSafe(message).text);
+  }
+}
 
 const VALID_GRADERS: readonly Grader[] = ["contains", "regex", "not-contains", "model"];
 const VALID_EXPECTATION_GRADERS: readonly string[] = [...VALID_GRADERS, "judge"];
@@ -730,7 +736,7 @@ export async function evalSkill(
   options: EvalOptions = {},
 ): Promise<EvalReport> {
   const skill = catalog.find((entry) => entry.id === skillId);
-  if (skill === undefined) throw new Error(`unknown skill id: ${skillId}`);
+  if (skill === undefined) throw new Error(`unknown skill id: ${terminalSafe(skillId).text}`);
 
   const strictness = options.strictness ?? "low";
   const trials = options.trials ?? 3;

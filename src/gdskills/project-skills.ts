@@ -5,6 +5,7 @@ import path from "node:path";
 import { assertWritableContained, writeContained } from "../lib/contained-write";
 import { pathExists, toPosix, withFileLock } from "../lib/fs";
 import { readJsonFileOr } from "../lib/json";
+import { withPlainLineEndings } from "../lib/text-lines";
 import { guardOutput, prepareOutputForPersistence } from "../security/guard";
 
 export type ProjectSkillFormat = "auto" | "single" | "package";
@@ -94,7 +95,8 @@ type Evidence = {
   wikiArtifacts: string[];
 };
 
-const VERSION = "0.1.0";
+/** The version of a skill whose source or header names none. */
+export const DEFAULT_SKILL_VERSION = "0.1.0";
 
 // The on-disk format a project skill is written in — project-relative, posix.
 // Exported so `keryx skills remove` (remove-skill.ts) undoes exactly what is
@@ -266,7 +268,7 @@ export async function createProjectSkill(
         name: skillName,
         target: options.target,
         path: relativeSkillPath,
-        version: options.version ?? VERSION,
+        version: options.version ?? DEFAULT_SKILL_VERSION,
         status: "active",
         ...(options.taskTypes !== undefined && options.taskTypes.length > 0 ? { taskTypes: options.taskTypes } : {}),
         updatedAt: new Date().toISOString(),
@@ -314,8 +316,24 @@ export function resolveOriginPath(ref: string, projectRoot: string): string {
   return path.resolve(projectRoot, trimmed);
 }
 
+/** Whether an Origin names something remote, a URL or `git+<url>#<commit>:<path>`: it is never opened as a path. */
+export function isRemoteOrigin(origin: string): boolean {
+  return /^(https:\/\/|git\+)/i.test(origin);
+}
+
+/** Whether two Origins name one file; which commit of a repository it was read at does not count. */
+export function isSameOrigin(a: string, b: string): boolean {
+  const withoutCommit = (origin: string): string => origin.replace(/^(git\+[^#]*#)[0-9a-f]+:/, "$1:");
+  return withoutCommit(a) === withoutCommit(b);
+}
+
 export function hashOriginContent(content: string): string {
   return `sha256:${createHash("sha256").update(content).digest("hex")}`;
+}
+
+/** The hash an installed text is compared by: line ends and a BOM alone do not change it. */
+export function hashInstalledText(content: string): string {
+  return hashOriginContent(withPlainLineEndings(content));
 }
 
 /**
@@ -340,6 +358,275 @@ export async function readSkillOrigin(
     );
   }
   return { ref: ref.trim(), hash: hashOriginContent(content), importedAt: now().toISOString() };
+}
+
+/**
+ * The header keryx writes into an installed SKILL.md: `Version`, `Target`,
+ * `Module`, the origin lines, `Installed Hash`, `Status`, `Last Verified`, one
+ * `Label: value` per line, directly after the frontmatter. A scaffold without
+ * an origin has it under its title instead.
+ *
+ * Everything that asks which lines the header is, or what a label says, goes
+ * through the functions below. Lines end at `\n` only, each is looked at once,
+ * and the frontmatter is never read: its labels are the author's.
+ */
+const IMPORT_HEADER_LABELS = [
+  "Version",
+  "Target",
+  "Module",
+  "Origin",
+  "Origin Hash",
+  "Installed Hash",
+  "Imported At",
+  "Status",
+  "Last Verified",
+] as const;
+
+type ImportHeaderLabel = (typeof IMPORT_HEADER_LABELS)[number];
+
+const IMPORT_HEADER_LINE = new RegExp(`^(${IMPORT_HEADER_LABELS.join("|")}):\\s`);
+
+/** Whether `line` is one of a header, wherever it stands. A label with nothing after it, its line end aside, is none. */
+export function isImportHeaderLine(line: string): boolean {
+  return IMPORT_HEADER_LINE.test(line.endsWith("\n") ? line.slice(0, -1) : line);
+}
+
+/** U+FEFF, which the frontmatter reader skips at the start of a file. */
+const BYTE_ORDER_MARK = 0xfeff;
+
+function byteOrderMarkOf(text: string): string {
+  return text.charCodeAt(0) === BYTE_ORDER_MARK ? text.slice(0, 1) : "";
+}
+
+/** The lines of `text` from `start` up to `end`, each with its line end. */
+function* linesOf(text: string, start: number, end = text.length): Generator<{ start: number; end: number; line: string }> {
+  let offset = start;
+  while (offset < end) {
+    const lineEnd = text.indexOf("\n", offset);
+    const next = lineEnd === -1 ? text.length : lineEnd + 1;
+    yield { start: offset, end: next, line: text.slice(offset, next) };
+    offset = next;
+  }
+}
+
+/**
+ * The offset just past the frontmatter's closing fence line, its line end
+ * included, or nothing when `text` does not open with a `---` line that is
+ * closed by another. The same fences `frontmatterLines` reads.
+ */
+function afterFrontmatter(text: string): number | undefined {
+  let opened = false;
+  for (const { end, line } of linesOf(text, 0)) {
+    const fence = line.trimEnd() === "---";
+    if (opened && fence) return end;
+    if (!opened && !fence) return undefined;
+    opened = true;
+  }
+  return undefined;
+}
+
+/** `content` without its BOM and its frontmatter. */
+export function withoutFrontmatter(content: string): string {
+  const { text, hasFrontmatter, start } = locateHeader(content);
+  return hasFrontmatter ? text.slice(start) : text;
+}
+
+/** The offset of the first line at or after `start` that is not a header line. */
+function afterHeaderRun(text: string, start: number): number {
+  let offset = start;
+  for (const { end, line } of linesOf(text, start)) {
+    if (!isImportHeaderLine(line)) break;
+    offset = end;
+  }
+  return offset;
+}
+
+type HeaderPlace = {
+  bom: string;
+  /** The content after the BOM; the offsets are into it. */
+  text: string;
+  hasFrontmatter: boolean;
+  /** The run of header lines after the frontmatter, at the top when there is none; `start === end` when it is empty. */
+  start: number;
+  end: number;
+};
+
+function locateHeader(content: string): HeaderPlace {
+  const bom = byteOrderMarkOf(content);
+  const text = content.slice(bom.length);
+  const frontmatterEnd = afterFrontmatter(text);
+  const start = frontmatterEnd ?? 0;
+  return { bom, text, hasFrontmatter: frontmatterEnd !== undefined, start, end: afterHeaderRun(text, start) };
+}
+
+/** The offset of the first `## ` heading at or after `start`, the end of the text when there is none. */
+function firstSection(text: string, start: number): number {
+  if (text.startsWith("## ", start)) return start;
+  const lineEnd = text.indexOf("\n## ", start);
+  return lineEnd === -1 ? text.length : lineEnd + 1;
+}
+
+/**
+ * Where `label` has its value, as offsets into the text after the BOM: in the
+ * run after the frontmatter; else above the first `## ` heading, where a
+ * scaffold and an older import have it; else, only in a file no import stamped,
+ * anywhere below. A run of nothing but `Last Verified` is no import's:
+ * `keryx skills verify` starts one in a file without a header, and what it
+ * writes must not change what the other labels read.
+ */
+function findHeaderValue({ text, start, end }: HeaderPlace, label: ImportHeaderLabel): { start: number; end: number } | undefined {
+  const within = (from: number, to: number): { start: number; end: number } | undefined => {
+    for (const { start: lineStart, line } of linesOf(text, from, to)) {
+      if (!line.startsWith(`${label}:`)) continue;
+      const [, gap = "", value = ""] = /^([ \t]*)(\S.*)/.exec(line.slice(label.length + 1)) ?? [];
+      const valueStart = lineStart + label.length + 1 + gap.length;
+      if (value !== "") return { start: valueStart, end: valueStart + value.trimEnd().length };
+    }
+    return undefined;
+  };
+  const recorded = within(start, end);
+  // The hash is of the text around the run it stands in: elsewhere the line is the author's.
+  if (recorded !== undefined || label === "Installed Hash") return recorded;
+  const stamped = [...linesOf(text, start, end)].some(({ line }) => !line.startsWith("Last Verified:"));
+  return within(end, stamped ? firstSection(text, end) : text.length);
+}
+
+/** What the header says for `label`: {@link findHeaderValue} has the order in which places are read. */
+export function importHeaderValue(content: string, label: ImportHeaderLabel): string | undefined {
+  const place = locateHeader(content);
+  const found = findHeaderValue(place, label);
+  return found && place.text.slice(found.start, found.end);
+}
+
+/** `content` with the value {@link importHeaderValue} reads for `label` replaced; as it is when there is none. */
+export function replaceImportHeaderValue(content: string, label: ImportHeaderLabel, value: string): string {
+  const place = locateHeader(content);
+  const found = findHeaderValue(place, label);
+  if (found === undefined) return content;
+  return `${place.bom}${place.text.slice(0, found.start)}${value}${place.text.slice(found.end)}`;
+}
+
+/** The run of header lines that opens at the first line in `from`..`to` that `opens` accepts. */
+function headerRunIn(text: string, { from, to }: { from: number; to: number }, opens: (line: string) => boolean): { start: number; end: number } | undefined {
+  for (const { start, line } of linesOf(text, from, to)) {
+    if (opens(line)) return { start, end: afterHeaderRun(text, start) };
+  }
+  return undefined;
+}
+
+/**
+ * The header `Last Verified` belongs to: the run after the frontmatter; else
+ * the one a scaffold has under its title, which opens with `Version`; else an
+ * empty one after the frontmatter. A file without frontmatter has no place to
+ * start one: there it is the run of its first `Last Verified`, or of its first
+ * label, below a heading too.
+ */
+function verifiedRun({ text, hasFrontmatter, start, end }: HeaderPlace): { start: number; end: number } | undefined {
+  if (start !== end) return { start, end };
+  const scaffolded = headerRunIn(text, { from: start, to: firstSection(text, start) }, (line) => /^Version:[ \t]/.test(line));
+  if (scaffolded !== undefined) return scaffolded;
+  if (hasFrontmatter) return { start, end };
+  const whole = { from: start, to: text.length };
+  return headerRunIn(text, whole, (line) => /^Last Verified:[ \t]/.test(line)) ?? headerRunIn(text, whole, isImportHeaderLine);
+}
+
+/**
+ * `content` with `Last Verified` recorded where {@link importHeaderValue}
+ * reads it: the line it reads now, when that is in the header or above it,
+ * else a new one at the end of the header. A file with neither frontmatter nor
+ * a label is returned as it is. The author's frontmatter and text are left
+ * alone.
+ */
+export function withLastVerified(content: string, verifiedAt: string): string {
+  const place = locateHeader(content);
+  const { bom, text } = place;
+  const run = verifiedRun(place);
+  if (run === undefined) return content;
+
+  const read = findHeaderValue(place, "Last Verified");
+  if (read !== undefined && read.start < run.end) return `${bom}${text.slice(0, read.start)}${verifiedAt}${text.slice(read.end)}`;
+  const entry = `Last Verified: ${verifiedAt}`;
+  for (const { start, line } of linesOf(text, run.start, run.end)) {
+    if (!line.startsWith("Last Verified:")) continue;
+    return `${bom}${text.slice(0, start)}${entry}${text.slice(start + line.replace(/\r?\n$/, "").length)}`;
+  }
+  const before = text.slice(0, run.end);
+  const lineEnd = before.includes("\r\n") ? "\r\n" : "\n";
+  return `${bom}${before}${before.endsWith("\n") ? "" : lineEnd}${entry}${lineEnd}${text.slice(run.end)}`;
+}
+
+/**
+ * An installed SKILL.md without its import header: the run of header lines after
+ * the frontmatter (at the top when there is none). Nothing else is removed, so a
+ * header-like line added to the body is still there to be seen.
+ */
+export function stripImportHeader(installed: string): string {
+  const { bom, text, start, end } = locateHeader(installed);
+  return `${bom}${text.slice(0, start)}${text.slice(end)}`;
+}
+
+/**
+ * The text with every origin line dropped, whatever its line end. An import
+ * stamps its own, and a source's must not stand for them.
+ */
+function dropOriginLines(text: string): string {
+  const lines = text.split("\n");
+  // What follows the last line end is no whole line and stays.
+  const last = lines.pop() ?? "";
+  return [...lines.filter((line) => !ORIGIN_LINE.test(line)), last].join("\n");
+}
+
+/** `Installed Hash` only with a recorded value: the words alone may be the author's prose. */
+const ORIGIN_LINE = /^(?:(?:Origin Hash|Origin|Imported At):|Installed Hash: sha256:[0-9a-f]{64}\r?$)/;
+
+/**
+ * Insert `header` right after the source's frontmatter.
+ *
+ * A header left by an earlier import — the run of header lines directly after
+ * the frontmatter — is replaced, not stacked. Origin lines are stripped
+ * wherever they are, as before. Other labels deeper in the body are the
+ * author's text and are left alone: a `Status:` line in a template is not ours.
+ */
+export function stampImportHeader(source: string, header: string): string {
+  if (!header) return source;
+  // The frontmatter reader (skill-frontmatter.ts) accepts a leading BOM and
+  // CRLF line ends, so the fences are found the same way here: the BOM stays in
+  // front of the file, and the header goes after the whole closing fence line.
+  const sourceBom = byteOrderMarkOf(source);
+  const { bom, text, hasFrontmatter, start, end } = locateHeader(`${sourceBom}${dropOriginLines(source.slice(sourceBom.length))}`);
+  if (!hasFrontmatter) return `${bom}${header}${text}`;
+  // A closing fence at the very end of the file has no line end of its own.
+  const separator = text[start - 1] === "\n" ? "" : "\n";
+  return `${bom}${text.slice(0, start)}${separator}${header}${text.slice(end)}`;
+}
+
+/**
+ * What {@link stripImportHeader} gives for an import of `source`: the import also
+ * drops the source's own origin lines and header run.
+ */
+export function importedBody(source: string): string {
+  const bom = byteOrderMarkOf(source);
+  return stripImportHeader(`${bom}${dropOriginLines(source.slice(bom.length))}`);
+}
+
+/** The hash the header records for the installed text, or nothing: no header, or one written before the line existed. */
+export function installedHashOf(content: string): string | undefined {
+  return importHeaderValue(content, "Installed Hash")?.split(/\s/, 1)[0];
+}
+
+/**
+ * `content` with its header recording the hash of its own text, header left out,
+ * so a later edit can be told from what was installed. `Origin Hash` stays the
+ * source's: it is what drift is computed from. A header with no `Origin Hash`
+ * has no source, so none is recorded there.
+ */
+export function withInstalledHash(content: string): string {
+  const { bom, text, start, end } = locateHeader(content);
+  const entry = `Installed Hash: ${hashInstalledText(stripImportHeader(content))}\n`;
+  const lines = [...linesOf(text, start, end)].map(({ line }) => line).filter((line) => !line.startsWith("Installed Hash:"));
+  const originHash = lines.findIndex((line) => line.startsWith("Origin Hash:") && line.endsWith("\n"));
+  if (originHash !== -1) lines.splice(originHash + 1, 0, entry);
+  return `${bom}${text.slice(0, start)}${lines.join("")}${text.slice(end)}`;
 }
 
 /**
@@ -416,7 +703,8 @@ async function writeProjectSkillPackage({
   const write = (file: string, content: string): Promise<void> =>
     writeContained(projectRoot, `${packageRel}/${file}`, content);
 
-  await write("SKILL.md", output.content);
+  // Hashed after the gate, so the record is of the bytes on disk.
+  await write("SKILL.md", withInstalledHash(output.content));
 
   if (!(await pathExists(path.join(packageRoot, "skill-changelog.md")))) {
     await write("skill-changelog.md", renderSkillChangelog({ moduleName, skillName, target }));
@@ -546,6 +834,14 @@ function renderProjectSkill({
   const originLines = origin
     ? `\nOrigin: ${origin.ref}\nOrigin Hash: ${origin.hash}\nImported At: ${origin.importedAt}`
     : "";
+  const header = `Version: ${DEFAULT_SKILL_VERSION}
+Target: ${target}
+Module: ${moduleName}${originLines}
+Status: active
+Last Verified: never`;
+  // With an origin the header goes directly after the frontmatter, where an
+  // import puts it and where it is found when the installed text is hashed.
+  const [headerAfterFrontmatter, headerUnderTitle] = origin ? [`${header}\n`, ""] : ["", `${header}\n\n`];
   const filesToRead = evidence.targetPath
     ? `- \`${evidence.targetPath}\``
     : "- Resolve target with `keryx gdgraph affected <target>` or compact search before broad reads.";
@@ -565,16 +861,10 @@ function renderProjectSkill({
 name: ${moduleName}-${skillName}
 description: Use when working with ${target} in module ${moduleName}; prefer this project-local skill before generic guidance.
 ---
-
+${headerAfterFrontmatter}
 # ${titleize(skillName)} Skill
 
-Version: ${VERSION}
-Target: ${target}
-Module: ${moduleName}${originLines}
-Status: active
-Last Verified: never
-
-## Purpose
+${headerUnderTitle}## Purpose
 
 Provide project-local guidance for creating, changing, reviewing, and verifying work related to \`${target}\`.${noteLine}${referenceHint}
 
@@ -783,6 +1073,45 @@ keryx skills verify ${moduleName}/${skillName}
 `;
 }
 
+/** Add or replace one skill in the registry and the catalog, for a writer that wrote the package itself. */
+export async function registerProjectSkill(projectRoot: string, entry: ProjectSkillRegistryEntry): Promise<void> {
+  await withFileLock(path.join(projectRoot, PROJECT_SKILLS_LOCK_PATH), async () => {
+    await updateManifest(projectRoot, entry);
+    await updateSkillsCatalog(projectRoot);
+  });
+}
+
+/** The registered project skills; none when the manifest is missing or lists none. */
+export async function readProjectSkillRegistry(projectRoot: string): Promise<ProjectSkillRegistryEntry[]> {
+  const manifest = await readJsonFileOr<MetaprojectManifest>(path.join(projectRoot, PROJECT_SKILLS_MANIFEST_PATH), {});
+  return manifest.modules?.gdskills?.projectSkillRegistry ?? [];
+}
+
+/** Drop one skill from the registry and the catalog. The package's files are the caller's. */
+export async function unregisterProjectSkill(projectRoot: string, packagePath: string): Promise<void> {
+  await withFileLock(path.join(projectRoot, PROJECT_SKILLS_LOCK_PATH), async () => {
+    const manifest = await readJsonFileOr<MetaprojectManifest>(path.join(projectRoot, PROJECT_SKILLS_MANIFEST_PATH), {});
+    const gdskills = manifest.modules?.gdskills;
+    const registry = gdskills?.projectSkillRegistry ?? [];
+    const kept = registry.filter((entry) => entry.path !== packagePath);
+    if (gdskills !== undefined && kept.length < registry.length) {
+      gdskills.projectSkillRegistry = kept;
+      await writeContained(projectRoot, PROJECT_SKILLS_MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+    } else if (!(await isInSkillsCatalog(projectRoot, packagePath))) {
+      return;
+    }
+    await updateSkillsCatalog(projectRoot);
+  });
+}
+
+/** Whether the catalog has a row for the package: a run that stopped after the registry left the two apart. */
+export async function isInSkillsCatalog(projectRoot: string, packagePath: string): Promise<boolean> {
+  const catalogPath = path.join(projectRoot, PROJECT_SKILLS_CATALOG_PATH);
+  if (!(await pathExists(catalogPath))) return false;
+  const lines = (await readFile(catalogPath, "utf8")).split("\n");
+  return lines.some((line) => parseProjectSkillCatalogRow(line)?.path === packagePath);
+}
+
 async function updateManifest(
   projectRoot: string,
   entry: ProjectSkillRegistryEntry,
@@ -803,10 +1132,8 @@ async function updateManifest(
 }
 
 async function updateSkillsCatalog(projectRoot: string): Promise<void> {
-  const manifestPath = path.join(projectRoot, PROJECT_SKILLS_MANIFEST_PATH);
   const catalogPath = path.join(projectRoot, PROJECT_SKILLS_CATALOG_PATH);
-  const manifest = await readJsonFileOr<MetaprojectManifest>(manifestPath, {});
-  const registry = manifest.modules?.gdskills?.projectSkillRegistry ?? [];
+  const registry = await readProjectSkillRegistry(projectRoot);
   const rows = registry.length > 0
     ? registry.map(projectSkillCatalogRow).join("\n")
     : PROJECT_SKILLS_CATALOG_EMPTY_ROW;

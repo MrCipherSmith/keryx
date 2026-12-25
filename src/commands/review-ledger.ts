@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
+import { printErrorLine, printText } from "../lib/terminal-print";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { optionValue } from "../lib/args";
 import { writeFileAtomic } from "../lib/fs";
 import { DISPATCH_KNOWN_ROLES, skipDecision, skipLine, type ReviewerSkip, packageRoundDepth, packageHasBlastRadius, packageHasPrContext, packageScopeFiles, projectRootOfPackage, requiredReviewers, installedReviewerNames, type ReviewMode } from "../review/coverage";
@@ -208,13 +210,13 @@ export function renderLedgerReport(ready: boolean, gaps: LedgerGap[], blockers: 
   for (const line of notRun) lines.push(`- ${line}`);
   if (models.length > 0) lines.push(`models: ${models.map((entry) => `${entry.reviewer} ${entry.model ?? "model not recorded"}`).join(", ")}`);
   if (usage !== undefined) lines.push(usageTotalsLine(usage));
-  for (const gap of gaps) lines.push(`- gap${gap.reviewer ? ` [${gap.reviewer}]` : ""}: ${gap.detail}\n    next: ${gap.next}`);
+  for (const gap of gaps) lines.push(`- gap${gap.reviewer ? ` [${gap.reviewer}]` : ""}: ${gap.detail}`, `    next: ${gap.next}`);
   const waves = gaps.filter((gap) => gap.reviewer !== undefined && gap.waves !== undefined && gap.waves > 0);
   if (waves.length > 0) lines.push(`remaining waves: ${waves.map((gap) => `${gap.reviewer} ${gap.waves}`).join(", ")}`);
   if (!ready) for (const blocker of blockers.slice(0, 10)) lines.push(`- gate: ${blocker}`);
   if (blockers.length > 10) lines.push(`- gate: … and ${blockers.length - 10} more`);
   if (ignored.length > 0) lines.push(`ignored (not reviewer results): ${ignored.join(", ")}`);
-  return lines.join("\n");
+  return terminalSafeLines(lines);
 }
 
 /** The model of each run that has a reviewer result: the recorded one, or none (`model not recorded` in the report). */
@@ -291,7 +293,7 @@ export async function runLedger(args: string[], deps: { rejectUnknownFlags: (arg
 
   const blastRadius = await packageHasBlastRadius(packageDir);
   const recordedDepth = await packageRoundDepth(packageDir);
-  if (recordedDepth?.stale !== undefined) console.error(`round-depth.json ignored (${recordedDepth.stale}); building the full round. Re-run \`keryx review required --package\` to decide again.`);
+  if (recordedDepth?.stale !== undefined) printErrorLine(`round-depth.json ignored (${recordedDepth.stale}); building the full round. Re-run \`keryx review required --package\` to decide again.`);
   const depth = recordedDepth?.depth;
   const required = await requiredReviewers(root, mode, files, { blastRadius, prContext: packageHasPrContext(packageDir), depth, enabledRoles: await packageEnabledRoles(packageDir) });
   const { payloadSlices, payloadDispatchCounts, ruleFiles, toolLogs: toolLogPaths, models, assignments, replies, dropped } = await readDrivers(inputDir, root);
@@ -314,7 +316,7 @@ export async function runLedger(args: string[], deps: { rejectUnknownFlags: (arg
     const unique = [...new Map(escalations.map((entry) => [entry.slice, entry])).values()];
     if (unique.length > 0) {
       manifest = applyEscalations(manifest, unique);
-      for (const item of unique) console.error(`escalate ${item.slice}: ${item.severity} finding ${item.finding} from ${item.by} on a light slice; it is re-opened deep and every core role now owns it`);
+      for (const item of unique) printErrorLine(`escalate ${item.slice}: ${item.severity} finding ${item.finding} from ${item.by} on a light slice; it is re-opened deep and every core role now owns it`);
       if (!rest.includes("--dry-run")) await writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     }
   }
@@ -363,6 +365,7 @@ export async function runLedger(args: string[], deps: { rejectUnknownFlags: (arg
     await writeFileAtomic(out, `${JSON.stringify(ledger, null, 2)}\n`);
     if (manifest !== undefined && path.resolve(packageDir) !== inputDir) await writeFileAtomic(path.join(packageDir, SLICE_MANIFEST_COPY), `${JSON.stringify(manifest, null, 2)}\n`);
   }
-  console.log(rest.includes("--json") ? JSON.stringify({ ready, out, gaps, blockers, ignored, ledger }, null, 2) : renderLedgerReport(ready, gaps, blockers, path.relative(process.cwd(), out) || out, ignored, { dryRun: rest.includes("--dry-run"), notRun: skipped.map(skipLine), models: modelsOf(ledger.dispatch.runs), usage: ledger.usage }));
+  if (rest.includes("--json")) console.log(JSON.stringify({ ready, out, gaps, blockers, ignored, ledger }, null, 2));
+  else printText(renderLedgerReport(ready, gaps, blockers, path.relative(process.cwd(), out) || out, ignored, { dryRun: rest.includes("--dry-run"), notRun: skipped.map(skipLine), models: modelsOf(ledger.dispatch.runs), usage: ledger.usage }));
   if (!ready) process.exitCode = 1;
 }

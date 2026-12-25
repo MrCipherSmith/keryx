@@ -2,7 +2,8 @@ import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { isPathInside, pathExists, toPosix, withFileLock, writeFileAtomic } from "../lib/fs";
 import { readJsonFile, readJsonFileOr } from "../lib/json";
-import type { ProjectSkillRegistryEntry } from "./project-skills";
+import { terminalSafe } from "../lib/terminal-safe";
+import { DEFAULT_SKILL_VERSION, importHeaderValue, replaceImportHeaderValue, type ProjectSkillRegistryEntry } from "./project-skills";
 
 export type LearningSourceType = "review" | "test" | "failure" | "health" | "memory";
 
@@ -71,7 +72,7 @@ export async function resolveRegisteredSkillTarget(
   }
   const skill = resolveSkillForLearning({ registry, explicitSkill: skillArg, source: "", sourcePath: "" });
   if (!skill) {
-    throw new Error(`Unable to resolve project skill "${skillArg}". Pass an existing "<module>/<name>".`);
+    throw new Error(`Unable to resolve project skill "${terminalSafe(skillArg).text}". Pass an existing "<module>/<name>".`);
   }
   return skill;
 }
@@ -87,7 +88,7 @@ export async function learnProjectSkill(
 
   const absoluteSourcePath = path.resolve(projectRoot, options.sourcePath);
   if (!(await pathExists(absoluteSourcePath))) {
-    throw new Error(`Learning source not found: ${options.sourcePath}`);
+    throw new Error(`Learning source not found: ${terminalSafe(options.sourcePath).text}`);
   }
 
   const manifest = await readManifest(projectRoot);
@@ -157,10 +158,10 @@ export async function applyLearningProposal(
 ): Promise<ApplyLearningProposalResult> {
   const absoluteProposalPath = path.resolve(projectRoot, proposalPath);
   if (!isPathInside(projectRoot, absoluteProposalPath)) {
-    throw new Error(`Learning proposal must be inside the project: ${proposalPath}`);
+    throw new Error(`Learning proposal must be inside the project: ${terminalSafe(proposalPath).text}`);
   }
   if (!(await pathExists(absoluteProposalPath))) {
-    throw new Error(`Learning proposal not found: ${proposalPath}`);
+    throw new Error(`Learning proposal not found: ${terminalSafe(proposalPath).text}`);
   }
 
   return withFileLock(path.join(projectRoot, ".metaproject", "data", "gdskills", "learn.lock"), async () => {
@@ -168,19 +169,19 @@ export async function applyLearningProposal(
     const skillRoot = path.resolve(projectRoot, proposal.skill.path);
     const projectSkillsRoot = path.resolve(projectRoot, ".metaproject", "project-skills");
     if (!isPathInside(projectSkillsRoot, skillRoot)) {
-      throw new Error(`Learning proposal skill path must be under .metaproject/project-skills: ${proposal.skill.path}`);
+      throw new Error(`Learning proposal skill path must be under .metaproject/project-skills: ${terminalSafe(proposal.skill.path).text}`);
     }
     const skillMdPath = path.join(skillRoot, "SKILL.md");
     const changelogPath = path.join(skillRoot, "skill-changelog.md");
     if (!(await pathExists(skillMdPath))) {
-      throw new Error(`Project skill SKILL.md not found: ${proposal.skill.path}`);
+      throw new Error(`Project skill SKILL.md not found: ${terminalSafe(proposal.skill.path).text}`);
     }
     if (!(await pathExists(changelogPath))) {
-      throw new Error(`Project skill changelog not found: ${proposal.skill.path}/skill-changelog.md`);
+      throw new Error(`Project skill changelog not found: ${terminalSafe(proposal.skill.path).text}/skill-changelog.md`);
     }
 
     const skillMd = await readFile(skillMdPath, "utf8");
-    const previousVersion = readVersion(skillMd) ?? "0.1.0";
+    const previousVersion = importHeaderValue(skillMd, "Version") ?? DEFAULT_SKILL_VERSION;
     const nextVersion = bumpPatchVersion(previousVersion);
     const changedSections = sectionsToApply(proposal);
     const nextSkillMd = applyLessonsToSkill(skillMd, proposal, nextVersion, changedSections);
@@ -195,7 +196,7 @@ export async function applyLearningProposal(
       `${proposal.proposalId}.applied.json`,
     );
     if (await pathExists(appliedReportPath)) {
-      throw new Error(`Learning proposal is already applied: ${proposal.proposalId}`);
+      throw new Error(`Learning proposal is already applied: ${terminalSafe(proposal.proposalId).text}`);
     }
 
     const result: ApplyLearningProposalResult = {
@@ -494,7 +495,7 @@ function applyLessonsToSkill(
   nextVersion: string,
   changedSections: string[],
 ): string {
-  let next = skillMd.replace(/^Version:\s*.+$/m, `Version: ${nextVersion}`);
+  let next = replaceImportHeaderValue(skillMd, "Version", nextVersion);
   for (const section of changedSections) {
     next = appendBulletsToSection(next, section, lessonsForSection(proposal, section));
   }
@@ -581,10 +582,6 @@ function appendChangelogEntry(
 `;
 
   return `${changelog.trimEnd()}\n\n${entry}`;
-}
-
-function readVersion(content: string): string | undefined {
-  return content.match(/^Version:\s*(.+)$/m)?.[1]?.trim();
 }
 
 function bumpPatchVersion(version: string): string {

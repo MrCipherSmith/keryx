@@ -8,6 +8,8 @@ import { type DriverFile, isReviewerInputPayload } from "./driver-read";
 import { packagePlanGate } from "./estimate";
 import { evaluateRetry, withProcessed } from "./retry-eval";
 import { writeFileAtomic } from "../lib/fs";
+import { pathFrom, printedPath, shellWord } from "../lib/shell-quote";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { parseReviewResult, sha, unreadableInputClaim, type ParsedResult } from "./ledger";
 import { type RetryPlan, type RetryState, type ReviewerResult, type ReviewerRetryState, applyEscalations, emptyRetryState, escalationsFor, needsContextQuestions, normalizeRetryState, scopeFingerprint } from "./retry-plan";
 import { reviewerStatus } from "./reviewer-status";
@@ -153,7 +155,7 @@ export async function reviewNext(input: { packageDir: string; reviewers?: readon
   const packageDir = path.resolve(input.packageDir);
   const sliceDir = path.join(packageDir, "slices");
   const manifestSource = path.join(sliceDir, "manifest.json");
-  if (!existsSync(manifestSource)) throw new Error(`${manifestSource} is missing: run \`keryx review slice --package ${packageDir}\` first.`);
+  if (!existsSync(manifestSource)) throw new Error(`${printedPath(process.cwd(), manifestSource)} is missing: run \`keryx review slice --package ${shellWord(printedPath(process.cwd(), packageDir))}\` first.`);
   let manifest = JSON.parse(await readFile(manifestSource, "utf8")) as SliceManifest;
   const statePath = path.join(sliceDir, "retry-state.json");
   let state: RetryState = existsSync(statePath) ? normalizeRetryState(JSON.parse(await readFile(statePath, "utf8"))) : emptyRetryState();
@@ -367,28 +369,31 @@ function describeDispatch(input: {
 export const CONTINUE_LINE = "plan authorized; continue the loop without asking the operator; stop only for the card list, for plan growth, or on done / Not run";
 
 export function renderNext(result: NextResult, relativeTo: string = process.cwd()): string {
-  const rel = (file: string): string => path.relative(relativeTo, file) || file;
+  // From inside the package a relative path names nothing elsewhere.
+  const rel = (file: string): string => (path.relative(relativeTo, file) === "" ? printedPath(relativeTo, file) : pathFrom(relativeTo, file));
+  const packageArg = shellWord(rel(result.package));
   const lines: string[] = [];
   if (result.dispatches.length === 0 && result.blocked.length === 0) {
-    lines.push(`review next: done — nothing is left to dispatch. Run \`keryx review ledger build --package ${rel(result.package)}\`.`);
+    lines.push(`review next: done — nothing is left to dispatch. Run \`keryx review ledger build --package ${packageArg}\`.`);
   } else {
     const reviewers = new Set(result.dispatches.map((entry) => entry.reviewer)).size;
-    lines.push(`review next: ${result.dispatches.length} dispatch(es) for ${reviewers} reviewer(s); dispatch them in one batch, save each reply under its result path, then run \`keryx review next --package ${rel(result.package)}\` again.`);
+    lines.push(`review next: ${result.dispatches.length} dispatch(es) for ${reviewers} reviewer(s); dispatch them in one batch, save each reply under its result path, then run \`keryx review next --package ${packageArg}\` again.`);
   }
   if (result.notice !== undefined) lines.push(`notice: ${result.notice}`);
   else if (result.continue) lines.push(CONTINUE_LINE);
   for (const entry of result.dispatches) {
     lines.push(`- ${entry.reviewer} wave ${entry.wave} (${entry.wavesLeft} left) [${entry.reason}] ${entry.slices.length === 0 ? "no slice, the blast radius" : entry.slices.join(", ")} (${entry.bytes} bytes) model: ${entry.model ?? "model not recorded"} · ${entry.tier} tier (${entry.modelClass}): ${entry.tierReason}`);
     lines.push(`    result: ${entry.result}${entry.driver === undefined ? "" : `  driver: ${entry.driver}`}`);
-    if (entry.reviewWave !== undefined) lines.push(`    review_wave: ${JSON.stringify({ package: rel(entry.reviewWave.package), pass: entry.reviewWave.pass })}`);
+    // Absolute from inside the package, also where the escape changes it: `\ufe0f` is the same character in JSON.
+    if (entry.reviewWave !== undefined) lines.push(`    review_wave: ${JSON.stringify({ package: path.relative(relativeTo, entry.reviewWave.package) || entry.reviewWave.package, pass: entry.reviewWave.pass })}`);
     lines.push(`    ${entry.detail}`);
     for (const question of entry.needsContext ?? []) lines.push(`    context: ${question}`);
-    if (entry.needsApply === true) lines.push(`    ${entry.recut} re-cut slice(s) are written by \`keryx review next --package ${rel(result.package)} --apply\``);
+    if (entry.needsApply === true) lines.push(`    ${entry.recut} re-cut slice(s) are written by \`keryx review next --package ${packageArg} --apply\``);
   }
   for (const item of result.escalated) lines.push(`- escalate ${item.slice}: finding ${item.finding} from ${item.by} on a light slice; it is re-opened deep and every core role now owns it`);
   for (const item of result.rejected) lines.push(`- rejected ${item.file} (${item.reviewer}): ${item.reason}`);
   for (const item of result.notRun) lines.push(`- **Not run:** ${item.reviewer} — ${item.reason}; never counted as a clean pass`);
   for (const item of result.blocked) lines.push(`- blocked ${item.reviewer}: ${item.message}`);
   if (!result.applied && result.dispatches.some((entry) => entry.needsApply === true)) lines.push("(--apply not given: the re-cut slices, the manifest and the retry state were not written)");
-  return lines.join("\n");
+  return terminalSafeLines(lines);
 }

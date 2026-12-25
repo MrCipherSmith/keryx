@@ -8,10 +8,10 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { checkConfirmationToken, confirmTokenPath } from "../flow/confirm-token";
 import { writeCleanReviewPackage } from "../flow/review-fixtures";
 import { createFlowService } from "../flow/service";
@@ -30,6 +30,7 @@ import { createSession, EXTERNAL_RUN_PROVIDER_PREFIX } from "../session/store";
 import { loadTriggersConfig } from "../trigger/config";
 import type { CommandResult, ScheduleHost } from "../trigger/install";
 import { confirmSchedule, draftSchedule, listSchedules } from "../trigger/schedules";
+import { learnCommand } from "./learn";
 import { otherConfirmSpecs, scheduleDecisionLogPath, type OtherConfirmSeams } from "./operator-confirm-other";
 import { operatorConfirmTool, operatorConfirmToolNames } from "./operator-confirm-tools";
 
@@ -601,6 +602,24 @@ describe("learn tools", () => {
       expect(existsSync(written!)).toBe(true);
       const decisions = await readDecisions(root, "project", { env: env as NodeJS.ProcessEnv });
       expect(decisions.find((d) => d.action === "graduate-apply")).toMatchObject({ id, confirmation: { confirmedVia: "tui-card", quote: `${card.title}: yes` } });
+    });
+
+    test("the terminal command prints a path that exists, also under a directory named with a joiner", async () => {
+      const id = await proposalId();
+      const marked = `${root} a\u200db`;
+      await rename(root, marked);
+      root = marked;
+      const printed: string[] = [];
+      const spy = spyOn(console, "log").mockImplementation((line: string) => void printed.push(line));
+      const cwd = process.cwd();
+      process.chdir(root);
+      try {
+        await learnCommand(["graduate", "apply", id], { cwd: root, env: env as NodeJS.ProcessEnv, isTerminal: true, readLine: async () => id });
+        expect(existsSync(/Agent candidate written to (.+)\.$/m.exec(printed.join("\n"))![1]!)).toBe(true);
+      } finally {
+        spy.mockRestore();
+        process.chdir(cwd);
+      }
     });
 
     test("a member pattern edited between the card and the yes is refused; no agent candidate is written", async () => {

@@ -23,6 +23,9 @@ import { optionValue, optionValues, rejectUnknownFlags } from "../lib/args";
 import { pathExists, toPosix, writeFileAtomic } from "../lib/fs";
 import { unquoteGitPath } from "../lib/git-path";
 import { assertGitRevision, revisionOperand } from "../lib/git-revision";
+import { type CapturedRun, captureConsole } from "../lib/capture-console";
+import { askInTerminal, printError, printErrorLine, printErrorText, printLine, printPatch, printText } from "../lib/terminal-print";
+import { commandArgOr } from "../lib/terminal-safe";
 // Through the security facade, not `security/redact` directly — same
 // discipline as `src/review/conform-jev.ts`/`conform-clauses.ts`.
 import { redactSensitiveText } from "../security/service";
@@ -105,7 +108,7 @@ import { findTextLinks, gitGrepSearcher, ripgrepSearcher } from "../review/text-
 import { detectTestCommand, writeTestsToRun } from "../review/tests-to-run";
 import { createGdgraphService, gitSourceReader, parseDiffHunks, withRemovedFiles, workingTreeSourceReader } from "../gdgraph/service";
 import { keryxSelfCommand } from "../harness/tool/builtin/metaproject-tools";
-import { shellWord } from "../lib/shell-quote";
+import { printedPath, shellWord } from "../lib/shell-quote";
 import { layersSummaryLine } from "../review/layers-view";
 import { printNextHelp, runNext } from "./review-next";
 import { type SliceDeps, printDispatchCheckHelp, printRetryPlanHelp, printSliceHelp, runDispatchCheck, runRetryPlan, runSlice } from "./review-slice";
@@ -816,34 +819,9 @@ const trackerPrLookup: PrLookup = withGitHeadFallback(
   (ref) => gitPullHead(defaultGitRunner(process.cwd(), { timeoutMs: 20_000 }), ref),
 );
 
-/**
- * Runs one `keryx review <args>` step in this process and returns what it printed, for `review plan`, which reads the
- * steps' results. console output and the exit code are captured and restored; nothing is spawned, so the step runs the
- * code of this build, not an installed one.
- */
-async function captureReviewStep(args: string[], seams?: ReviewCommandSeams): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  const out: string[] = [];
-  const err: string[] = [];
-  const original = { log: console.log, info: console.info, warn: console.warn, error: console.error, exitCode: process.exitCode };
-  const join = (parts: unknown[]): string => parts.map((part) => (typeof part === "string" ? part : String(part))).join(" ");
-  console.log = (...parts: unknown[]) => void out.push(join(parts));
-  console.info = (...parts: unknown[]) => void out.push(join(parts));
-  console.warn = (...parts: unknown[]) => void err.push(join(parts));
-  console.error = (...parts: unknown[]) => void err.push(join(parts));
-  process.exitCode = 0;
-  try {
-    await reviewCommand(args, seams);
-    return { stdout: out.join("\n"), stderr: err.join("\n"), exitCode: typeof process.exitCode === "number" ? process.exitCode : 0 };
-  } catch (error) {
-    err.push(error instanceof Error ? error.message : String(error));
-    return { stdout: out.join("\n"), stderr: err.join("\n"), exitCode: 1 };
-  } finally {
-    console.log = original.log;
-    console.info = original.info;
-    console.warn = original.warn;
-    console.error = original.error;
-    process.exitCode = original.exitCode;
-  }
+/** Runs one `keryx review <args>` step in this process and returns what it printed, for `review plan`, which reads the steps' results. */
+function captureReviewStep(args: string[], seams?: ReviewCommandSeams): Promise<CapturedRun> {
+  return captureConsole(() => reviewCommand(args, seams));
 }
 
 export async function reviewCommand(args: string[], seams?: ReviewCommandSeams): Promise<void> {
@@ -1179,11 +1157,12 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
       console.log("lightweight review mode: report-only; no managed review artifacts created");
       return;
     }
-    console.error(`Unknown review command: ${command}`);
+    printErrorLine(`Unknown review command: ${command}`);
     printHelp();
     process.exitCode = 1;
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    // A refused import names files of its source.
+    printError(error);
     process.exitCode = 1;
   }
 }
@@ -1250,7 +1229,7 @@ export async function refreshCreatedPackageLayers(
   try {
     if (timeoutSeconds <= 0) {
       const layers = await ensurePackageLayers(packageDir, { projectRoot: resolveProjectRoot(cwd), ...(head === undefined ? {} : { prHead: head }) });
-      console.log(`layers: ${layersSummaryLine(layers)}`);
+      printLine(`layers: ${layersSummaryLine(layers)}`);
       return;
     }
     const logFile = path.join(packageDir, LAYERS_REFRESH_LOG);
@@ -1264,17 +1243,17 @@ export async function refreshCreatedPackageLayers(
     if (timer !== undefined) clearTimeout(timer);
     if (outcome === "timeout") {
       child.unref();
-      console.log(
+      printLine(
         `layers: deferred — refresh continues in the background (log: ${logFile}); check with \`keryx review layers status --package ${shellWord(packageDir)}\``,
       );
       return;
     }
     const layers = await readLayers(packageDir);
-    if (outcome.code === 0 && layers !== null) console.log(`layers: ${layersSummaryLine(layers)}`);
-    else if (layers !== null) console.error(`layers: ${layersSummaryLine(layers)} (refresh exited ${outcome.code ?? "abnormally"}; log: ${logFile})`);
-    else console.error(`layers: not refreshed — refresh exited ${outcome.code ?? "abnormally"} (log: ${logFile})`);
+    if (outcome.code === 0 && layers !== null) printLine(`layers: ${layersSummaryLine(layers)}`);
+    else if (layers !== null) printErrorLine(`layers: ${layersSummaryLine(layers)} (refresh exited ${outcome.code ?? "abnormally"}; log: ${logFile})`);
+    else printErrorLine(`layers: not refreshed — refresh exited ${outcome.code ?? "abnormally"} (log: ${logFile})`);
   } catch (error) {
-    console.error(`layers: not refreshed — ${error instanceof Error ? error.message : String(error)}`);
+    printErrorText(`layers: not refreshed — ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -1306,7 +1285,7 @@ async function tickSessionReviewStage(command: string, args: string[]): Promise<
   if (ref === undefined) return;
   try {
     const progress = await mirrorSessionPackageProgress(await resolveReviewPackagePath(process.cwd(), ref), stage);
-    if (progress.ok) console.error(`progress comment: ${progress.url ?? `#${progress.commentId}`} (${stage})`);
+    if (progress.ok) printErrorLine(`progress comment: ${progress.url ?? `#${progress.commentId}`} (${stage})`);
   } catch { /* The comment is an observation of the review, never a reason to fail it. */ }
 }
 
@@ -1458,13 +1437,13 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
     earlyRound = { target: earlyTarget, head: earlyHead, detected };
   }
   const result = await createManagedReviewPackage(input);
-  console.log(`# managed review: ${result.reviewId}`);
+  printLine(`# managed review: ${result.reviewId}`);
   console.log("");
-  console.log(`mode: ${result.manifest.mode}`);
-  console.log(`status: ${result.manifest.status}`);
-  console.log(`path: ${result.path}`);
-  console.log(`flow: ${result.manifest.flow?.id ?? "none"}`);
-  for (const stray of await strayMetaprojectDirs(cwd)) console.error(strayMetaprojectWarning(stray, cwd));
+  printLine(`mode: ${result.manifest.mode}`);
+  printLine(`status: ${result.manifest.status}`);
+  printLine(`path: ${result.path}`);
+  printLine(`flow: ${result.manifest.flow?.id ?? "none"}`);
+  for (const stray of await strayMetaprojectDirs(cwd)) printErrorText(strayMetaprojectWarning(stray, cwd));
   if (result.premisesCarriedForward === true) console.log("premise claims: carried forward, the holds from this package's previous findings.json (no --premises given; the held findings are unchanged)");
   // KER-18: one PR progress comment at start (status=started). Soft-skips when gh/token/permission is missing.
   // Stage ticks (in_progress) and terminal statuses land from desk-run-service / review complete.
@@ -1478,9 +1457,9 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
       packageDir: result.path,
     });
     if (progress.ok) {
-      console.log(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
+      printLine(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
     } else {
-      console.error(`progress comment skipped: ${progress.reason}`);
+      printErrorText(`progress comment skipped: ${progress.reason}`);
     }
   }
   if (mode !== "ingest") {
@@ -1490,12 +1469,12 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
     if (mode === "review-flow") {
       await recordEnabledRoles(result.path, optIn);
       const roster = await requiredReviewers(cwd, "all", input.scope?.files === undefined ? undefined : [...input.scope.files], { enabledRoles: optIn });
-      for (const warning of roster.warnings ?? []) console.error(`warning: ${warning}`);
-      if (roster.rolesOff !== undefined && roster.rolesOff.length > 0) console.log(`roles off: ${roster.rolesOff.join(", ")} (--style or --with-role <role> at \`keryx review start|required\`, or reviewRoles in routing.config.json, brings them back)`);
+      for (const warning of roster.warnings ?? []) printErrorLine(`warning: ${warning}`);
+      if (roster.rolesOff !== undefined && roster.rolesOff.length > 0) printLine(`roles off: ${roster.rolesOff.join(", ")} (--style or --with-role <role> at \`keryx review start|required\`, or reviewRoles in routing.config.json, brings them back)`);
     }
-    console.log(`run mode: ${profile.mode} (${profile.declaredVia}), host ${profile.host}`);
-    console.log(`caller token: export ${ENV_REVIEW_CALLER_TOKEN}=${profile.callerToken} on this session's keryx calls so the readiness check can attribute them`);
-    for (const line of renderSkillDrift(reviewSkillDrift({ projectRoot: resolveProjectRoot(cwd), bundledRoot: defaultBundledReviewRoot() }))) console.error(line);
+    printLine(`run mode: ${profile.mode} (${profile.declaredVia}), host ${profile.host}`);
+    printLine(`caller token: export ${ENV_REVIEW_CALLER_TOKEN}=${profile.callerToken} on this session's keryx calls so the readiness check can attribute them`);
+    for (const line of renderSkillDrift(reviewSkillDrift({ projectRoot: resolveProjectRoot(cwd), bundledRoot: defaultBundledReviewRoot() }))) printErrorLine(line);
     const roundHead = result.manifest.target.head ?? null;
     const roundTarget = roundTargetOf(result.manifest.target);
     const detected = earlyRound !== undefined && result.manifest.flow?.path === undefined && sameRoundQuery(earlyRound, roundTarget, roundHead)
@@ -1524,17 +1503,17 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
         if (!taskToken || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(taskToken)) throw new Error("invalid session task identity");
         await registerSessionPackageForProject(sessionRoot, result.path, undefined, sessionId, owner, taskToken);
       } catch (error) {
-        console.error(`warning: review not registered in Desktop (${error instanceof Error ? error.message : String(error)})`);
+        printErrorText(`warning: review not registered in Desktop (${error instanceof Error ? error.message : String(error)})`);
       }
     }
     const previousPackage = detected.round.previous?.packagePath;
     if (detected.round.mode === "delta" && previousPackage !== undefined && detected.round.carried.length > 0) {
       const carriedAnswers = await carryPremiseDecisions(result.path, path.resolve(cwd, previousPackage), detected.round.carried.map((entry) => entry.findingId), previousPackage, { projectRoot: cwd });
-      if (carriedAnswers.length > 0) console.log(`premise answers carried from ${previousPackage}: ${carriedAnswers.join(", ")}`);
+      if (carriedAnswers.length > 0) printLine(`premise answers carried from ${previousPackage}: ${carriedAnswers.join(", ")}`);
     }
-    console.log(renderRoundLine(detected.round));
-    for (const warning of detected.round.warnings ?? []) console.error(`warning: ${warning}`);
-    console.log(
+    printLine(renderRoundLine(detected.round));
+    for (const warning of detected.round.warnings ?? []) printErrorLine(`warning: ${warning}`);
+    printLine(
       `round record: ${path.join(result.path, ROUND_FILE)} (${detected.round.mode}; ${detected.priorFindings.length} prior finding(s); fix hunks ${detected.round.fixHunks.length}, new hunks ${detected.round.newHunks.length})`,
     );
   }
@@ -1542,21 +1521,21 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
     // Flow 458: the flow loop starts round N+1 right after ingest, so a round past its draft (a scopeReviewed ledger)
     // is recorded in the machine-local round registry here, not only at complete/publish (review/round-registry.ts).
     const registered = recordFinishedRound(result.path, "ingest", { cwd });
-    if (registered.error !== undefined) console.error(`warning: round not recorded in the local round registry (${registered.error})`);
-    if (registered.warning !== undefined) console.error(`warning: ${registered.warning}`);
+    if (registered.error !== undefined) printErrorText(`warning: round not recorded in the local round registry (${registered.error})`);
+    if (registered.warning !== undefined) printErrorLine(`warning: ${registered.warning}`);
     if (targetKind === "pr" && process.env.KERYX_DESK_REVIEW_SHELL !== "1" &&
         await (await import("../review/session-attempt")).readSessionAttempt(result.path)) {
       try { await registerSessionPackageForProject(await sessionProjectRoot(cwd) ?? cwd, result.path); }
-      catch (error) { console.error(`warning: review not registered in Desktop (${error instanceof Error ? error.message : String(error)})`); }
+      catch (error) { printErrorText(`warning: review not registered in Desktop (${error instanceof Error ? error.message : String(error)})`); }
       // KER-18: ingest moves a running session review on, or (with its report) ends it; the PR comment follows.
       const progress = await mirrorSessionPackageProgress(result.path, "Recording reviewer findings");
-      if (progress.ok) console.log(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
+      if (progress.ok) printLine(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
     }
   }
   await refreshCreatedPackageLayers(result.path, result.manifest.target.head, cwd, { timeoutSeconds: graphTimeout });
   const startRadius = input.blastRadius as { dropped?: unknown } | undefined;
   if (mode === "review-flow" && Array.isArray(startRadius?.dropped) && startRadius.dropped.length > 0) {
-    console.log(await recordRadiusAndPlan(result.path, resolveProjectRoot(cwd), startRadius as unknown as BlastRadius, result.reviewId));
+    printText(await recordRadiusAndPlan(result.path, resolveProjectRoot(cwd), startRadius as unknown as BlastRadius, result.reviewId));
   }
   if (result.manifest.automatic === true) {
     console.log("run mode: automatic review");
@@ -1565,7 +1544,7 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   // completion gate compares this against the pull request's head, and a round
   // that recorded none fails that comparison as `unobserved`. An operator who
   // has to open manifest.json to find out reads silence as a match.
-  console.log(
+  printLine(
     `head: ${
       result.manifest.target.head ??
       "not recorded (no git checkout to ask, and no --head given; `flow complete` will refuse this round)"
@@ -1575,21 +1554,21 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   // stated in, so they are printed on every run rather than hidden in scope.md.
   const counts = result.verification;
   console.log("");
-  console.log(`verification_mode: ${counts.mode}`);
-  console.log(
+  printLine(`verification_mode: ${counts.mode}`);
+  printLine(
     `verdicts: confirmed=${counts.confirmed} refuted=${counts.refuted} unverifiable=${counts.unverifiable} unverified=${counts.unverified}`,
   );
-  console.log(
+  printLine(
     `findings: in=${counts.findingsIn} removed_by_verifier=${counts.findingsRefuted} retained=${counts.findingsRetained}`,
   );
   if (counts.rejected > 0) {
-    console.log(`verification claims discarded: ${counts.rejected} (see scope.md; every one leaves its finding in place)`);
+    printLine(`verification claims discarded: ${counts.rejected} (see scope.md; every one leaves its finding in place)`);
   }
   if (counts.capped > 0) {
-    console.log(`verdicts capped to unverifiable: ${counts.capped} (reasoning alone is not evidence)`);
+    printLine(`verdicts capped to unverifiable: ${counts.capped} (reasoning alone is not evidence)`);
   }
   const preFilter = input.scope;
-  console.log(
+  printLine(
     preFilter === undefined
       ? "pre-filter: not recorded (no --scope supplied; this is not `dropped 0`)"
       : `pre-filter: files_dropped=${preFilter.counts.filesDropped} blocks_dropped=${preFilter.counts.blocksDropped} changed_lines_dropped=${preFilter.counts.changedLinesDropped} drop_rows=${preFilter.drops.length}`,
@@ -1598,7 +1577,7 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   // Flow 207 AC1/AC3. The structured record is in `manifest.json`; this line is
   // the same object rendered, so the terminal and the file cannot disagree.
   // `not-measured` is printed where a count is absent, never `0`.
-  console.log(renderFilterStatsLine(result.filterStats));
+  printLine(renderFilterStatsLine(result.filterStats));
   reportFilterStatsProblems(result.filterStats, `${result.path}/manifest.json`);
 
   // Flow 209 AC2, the producer half. The block is now ON the manifest; the
@@ -1606,7 +1585,7 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   // `not recorded` when no `--cross-family-review` was supplied, because the
   // alternative — printing nothing — is what let a decision nobody made read as
   // a decision that came out single-family.
-  console.log(renderCrossFamilyReviewLine(result.manifest.cross_family_review));
+  printLine(renderCrossFamilyReviewLine(result.manifest.cross_family_review));
 
   // AC10: every cap says what it dropped, on the terminal as well as in
   // scope.md. A truncation an operator has to open a file to discover reads, on
@@ -1614,11 +1593,11 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   const caps = result.caps;
   const findingsCap = caps.findings;
   if (findingsCap !== undefined) {
-    console.log(
+    printLine(
       `findings cap: limit=${findingsCap.counts.limit}/reviewer truncated=${findingsCap.counts.truncated} exempt=${findingsCap.counts.exempt} reviewers_truncated=${findingsCap.counts.reviewersTruncated}`,
     );
     for (const drop of findingsCap.drops) {
-      console.log(`  truncated ${drop.truncated} from ${drop.reviewer}: ${drop.truncatedIds.join(", ")}`);
+      printLine(`  truncated ${drop.truncated} from ${drop.reviewer}: ${drop.truncatedIds.join(", ")}`);
     }
   }
 
@@ -1642,17 +1621,17 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
       );
     }
   } else {
-    console.log(
+    printLine(
       `scope-B screen: source=${scopeB.source} scope_b_findings=${scopeB.scopeBFindings} accepted=${scopeB.screen.accepted.length} rejected=${scopeB.screen.rejected.length} exempted=${scopeB.screen.exempted.length} min_severity=${scopeB.screen.minSeverity}`,
     );
     for (const rejection of scopeB.screen.rejected) {
-      console.log(`  rejected ${rejection.finding.id ?? "<unidentified>"} [${rejection.rule}]: ${rejection.detail}`);
+      printLine(`  rejected ${rejection.finding.id ?? "<unidentified>"} [${rejection.rule}]: ${rejection.detail}`);
     }
     // An acceptance a rule never judged is a fact about the round, on the same
     // rule as a rejection: `accepted=N` alone reads as "all three rules passed"
     // and for these it did not.
     for (const exemption of scopeB.screen.exempted) {
-      console.log(
+      printLine(
         `  exempted ${exemption.finding.id ?? "<unidentified>"} [${exemption.rule} not applied]: ${exemption.detail}`,
       );
     }
@@ -1660,18 +1639,18 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   // Flow 479: the degradation evidence screen, on the terminal as well as in scope.md. A downgrade nobody sees
   // reads as a reviewer that found less than it did.
   for (const line of renderDegradationScreenLines(result.degradationScreen)) {
-    console.log(line);
+    printLine(line);
   }
   // A chunk pass that raised findings is part of the round once ingested; say how many came in, so the count is not a silence.
   const chunkPass = result.chunkPass;
   if (chunkPass.brought.length > 0 || chunkPass.alreadyReported.length > 0) {
-    console.log(`chunk-pass findings: brought_in=${chunkPass.brought.length} already_in_report=${chunkPass.alreadyReported.length}`);
-    for (const id of chunkPass.brought) console.log(`  brought in ${id}`);
-    for (const line of chunkPass.alreadyReported) console.log(`  already in the report: ${line}`);
+    printLine(`chunk-pass findings: brought_in=${chunkPass.brought.length} already_in_report=${chunkPass.alreadyReported.length}`);
+    for (const id of chunkPass.brought) printLine(`  brought in ${id}`);
+    for (const line of chunkPass.alreadyReported) printLine(`  already in the report: ${line}`);
   }
   const concurrency = caps.concurrency;
   if (concurrency !== undefined) {
-    console.log(
+    printLine(
       `concurrency cap: cap=${concurrency.cap} effective=${concurrency.effective} waves=${concurrency.waves.length} queued=${concurrency.queued} holds_across_nesting=${
         concurrency.holdsAcrossNesting ? "yes (declared)" : "no"
       }`,
@@ -1682,22 +1661,22 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   // nobody standing behind the decision, and a learning loop that quietly
   // declined to learn is the silence this whole flow exists to end.
   for (const note of result.reviewNotes.written) {
-    console.log(`review-note: ${note.finding} -> ${note.path} (attested by ${note.attestation})`);
+    printLine(`review-note: ${note.finding} -> ${note.path} (attested by ${note.attestation})`);
   }
   for (const skip of result.reviewNotes.skipped) {
-    console.log(`review-note NOT written for ${skip.finding}: ${skip.reason}`);
+    printLine(`review-note NOT written for ${skip.finding}: ${skip.reason}`);
   }
 
   const spend = caps.spend;
   if (spend !== undefined) {
-    console.log(
+    printLine(
       `spend: ${spend.spent === undefined ? "not recorded" : spend.spent} / ${spend.ceiling} ${spend.currency} (${spend.status})`,
     );
     if (spend.stop) {
       // The package IS written — it is the record of the round running out of
       // money — and then the command refuses. A cap that deleted its own
       // evidence would be the failure this flow exists to end.
-      console.error(
+      printErrorLine(
         `STOP: spend ${spend.spent} ${spend.currency} has reached the ${spend.ceiling} ${spend.currency} ceiling (over by ${spend.overBy}). Ask the operator before another round. The package was written; it is the record of the stop.`,
       );
       process.exitCode = 1;
@@ -1753,13 +1732,13 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
             diffHash: cached.key.slice(cached.key.lastIndexOf(":") + 1),
           });
           await writeFileAtomic(acCheckPath, `${markdown}\n`);
-          console.log(`ac-check: attached (${result.path}/ac-check.md)`);
+          printLine(`ac-check: attached (${result.path}/ac-check.md)`);
         } else {
           await writeFileAtomic(
             acCheckPath,
             `# Acceptance-criteria check — STALE\n\nflow ${flowId}: the cached criteria check (checked ${cached.at}) was run against a different diff than this round's — run \`keryx flow check-ac ${flowId} --refresh\` and re-ingest for a current report.\n`,
           );
-          console.log(`ac-check: stale (${result.path}/ac-check.md) — cached check (${cached.at}) does not match this round's diff`);
+          printLine(`ac-check: stale (${result.path}/ac-check.md) — cached check (${cached.at}) does not match this round's diff`);
         }
       }
     } catch {
@@ -1836,33 +1815,33 @@ async function runBudget(args: string[]): Promise<void> {
 
   console.log("# review budget");
   console.log("");
-  console.log(`spend_ceiling: ${spend.ceiling} ${spend.currency}`);
-  console.log(`spent: ${spend.spent === undefined ? "not recorded" : spend.spent}`);
-  console.log(`spend_status: ${spend.status}`);
+  printLine(`spend_ceiling: ${spend.ceiling} ${spend.currency}`);
+  printLine(`spent: ${spend.spent === undefined ? "not recorded" : spend.spent}`);
+  printLine(`spend_status: ${spend.status}`);
   if (spend.status === "not-recorded") {
     console.log(
       "  `not recorded` is not `under`: nobody reported a spend, so staying inside the ceiling was never demonstrated.",
     );
   }
   console.log("");
-  console.log(`concurrency_cap: ${plan.cap}`);
-  console.log(`outstanding_declared: ${plan.outstanding === undefined ? "not recorded" : plan.outstanding}`);
-  console.log(`effective_wave_size: ${plan.effective}`);
-  console.log(`waves: ${plan.waves.length}`);
-  console.log(`reviewers_queued: ${plan.queued}`);
-  console.log(`holds_across_nesting: ${plan.holdsAcrossNesting ? "yes (against the declared count)" : "no"}`);
+  printLine(`concurrency_cap: ${plan.cap}`);
+  printLine(`outstanding_declared: ${plan.outstanding === undefined ? "not recorded" : plan.outstanding}`);
+  printLine(`effective_wave_size: ${plan.effective}`);
+  printLine(`waves: ${plan.waves.length}`);
+  printLine(`reviewers_queued: ${plan.queued}`);
+  printLine(`holds_across_nesting: ${plan.holdsAcrossNesting ? "yes (against the declared count)" : "no"}`);
   if (!plan.holdsAcrossNesting) {
     console.log(
       "  The cap bounds THIS plan only. Nothing declared how many subagents the main session still has running, and keryx cannot observe them. Pass --outstanding <n> to count them against the cap.",
     );
   }
   plan.waves.forEach((wave, index) => {
-    console.log(`  wave ${index + 1}: ${wave.join(", ")}`);
+    printLine(`  wave ${index + 1}: ${wave.join(", ")}`);
   });
 
   if (spend.stop) {
     console.error("");
-    console.error(
+    printErrorLine(
       `STOP: ${spend.spent} ${spend.currency} spent against a ${spend.ceiling} ${spend.currency} ceiling (over by ${spend.overBy}). Do NOT dispatch another round. Ask the operator to raise the ceiling with --ceiling or to end the review.`,
     );
     process.exitCode = 1;
@@ -2221,41 +2200,41 @@ async function runTier(args: string[], discover = tierCatalog, configDir?: strin
   }
 
   for (const notice of notices) {
-    console.error(`routing: ${notice}`);
+    printErrorLine(`routing: ${notice}`);
   }
 
   const discovery = decision.model_discovery;
   console.log("# review tier");
   console.log("");
-  console.log(`tier: ${decision.tier}`);
-  console.log(`tier_reasons: ${decision.tier_reasons.join(", ")}`);
-  console.log(`session_source: ${SESSION_SOURCE_LABELS[source]}`);
+  printLine(`tier: ${decision.tier}`);
+  printLine(`tier_reasons: ${decision.tier_reasons.join(", ")}`);
+  printLine(`session_source: ${SESSION_SOURCE_LABELS[source]}`);
   // Printed rather than assumed: `inherit` is an answer, and saying "not
   // resolved" would read as a failure — the next thing a reader does with a
   // failure is pick a model by hand.
   if (routed) {
-    console.log(`provider: ${decision.provider}`);
-    console.log(`model: ${decision.model}`);
-    console.log(`routed: true (routing decision ${routing.decision.decisionId})`);
-    if (modelClass !== undefined) console.log(`model_class: ${modelClass} (pass it as \`model_class\` on this reviewer's spawn_subagent call)`);
-    console.log(`routing_assignment: ${routing.decision.assignmentSource}`);
-    console.log(`routing_recommendation: ${routing.decision.recommendationSource}`);
+    printLine(`provider: ${decision.provider}`);
+    printLine(`model: ${decision.model}`);
+    printLine(`routed: true (routing decision ${routing.decision.decisionId})`);
+    if (modelClass !== undefined) printLine(`model_class: ${modelClass} (pass it as \`model_class\` on this reviewer's spawn_subagent call)`);
+    printLine(`routing_assignment: ${routing.decision.assignmentSource}`);
+    printLine(`routing_recommendation: ${routing.decision.recommendationSource}`);
   } else if (routingRefused === true) {
     console.log("dispatchable: false");
-    console.log(`routing_status: ${routing.decision.status}`);
-    if (routing.decision.status === "blocked") console.log(`routing_reason: ${routing.decision.reason}`);
+    printLine(`routing_status: ${routing.decision.status}`);
+    if (routing.decision.status === "blocked") printLine(`routing_reason: ${routing.decision.reason}`);
     console.log("model: none — routing did not authorize a dispatch target");
   } else if (pinsModel(decision)) {
-    console.log(`provider: ${decision.provider}`);
-    console.log(`model: ${decision.model}`);
+    printLine(`provider: ${decision.provider}`);
+    printLine(`model: ${decision.model}`);
   } else {
-    console.log(`model: inherit — ${ADAPTIVE_GUIDANCE[decision.tier]}`);
+    printLine(`model: inherit — ${ADAPTIVE_GUIDANCE[decision.tier]}`);
   }
-  console.log(`tier_resolution: ${decision.tier_resolution}`);
-  console.log(
+  printLine(`tier_resolution: ${decision.tier_resolution}`);
+  printLine(
     `model_discovery: provider=${discovery.provider === "" ? "none" : discovery.provider} candidates=${discovery.candidates.length} ranked=${discovery.ranked.length} session_rank=${discovery.session_rank ?? "none"}`,
   );
-  console.log(`fallback_reason: ${discovery.fallback_reason ?? "none (ranking was not refused)"}`);
+  printLine(`fallback_reason: ${discovery.fallback_reason ?? "none (ranking was not refused)"}`);
   console.log("");
   console.log("## model block");
   console.log("");
@@ -2498,13 +2477,13 @@ async function runCommentsCollect(args: string[]): Promise<void> {
     console.log(JSON.stringify({ ...result, findings, state: recorded }, null, 2));
     return;
   }
-  console.log(renderPrCommentsMarkdown({ repo, number, round, result }));
-  console.log(`findings: ${findings.length}${out === undefined ? "" : ` (written to ${out})`}`);
-  console.log(`collected against: ${sha} (round ${round})`);
+  printText(renderPrCommentsMarkdown({ repo, number, round, result }));
+  printLine(`findings: ${findings.length}${out === undefined ? "" : ` (written to ${out})`}`);
+  printLine(`collected against: ${sha} (round ${round})`);
   // The pull request itself, every time. This output used to carry the SHA we
   // were given and nothing about the pull request, so a collection against a
   // pre-merge head of a merged PR looked exactly like a current one.
-  console.log(`pull request: ${describePullRequest(result.pull)}`);
+  printLine(`pull request: ${describePullRequest(result.pull)}`);
   if (result.pull.state === "unknown") {
     console.log("WARNING: the pull request's state could not be read — `comments reply` will refuse this pull request.");
   } else if (result.pull.merged || result.pull.state === "closed") {
@@ -2513,11 +2492,11 @@ async function runCommentsCollect(args: string[]): Promise<void> {
     );
   }
   if (result.pull.headSha !== null && !shaMatchesHead(sha, result.pull.headSha)) {
-    console.log(
+    printLine(
       `WARNING: --sha ${sha} is not the pull request's head (${result.pull.headSha}) — this collection is stale, and \`comments reply\` refuses a SHA that is not the head.`,
     );
   }
-  console.log(
+  printLine(
     `unanswered so far: ${unansweredComments(recorded).length} — replies are posted ONCE, after the final round.`,
   );
 }
@@ -2608,16 +2587,16 @@ async function runCommentsReply(args: string[], seams?: ReviewCommandSeams): Pro
   if (refused !== undefined) throw new Error(refused);
   const { result, cwd, repo, number, state, dryRun } = await commentsReplyPass(args);
 
-  console.log(`# review comments reply (${dryRun ? "dry run" : "posted"})`);
+  printLine(`# review comments reply (${dryRun ? "dry run" : "posted"})`);
   console.log("");
   for (const request of result.requests) {
-    console.log(`${request.method} ${request.path}`);
-    console.log(`  ${(request.body as { body: string }).body}`);
+    printLine(`${request.method} ${request.path}`);
+    printText(`  ${(request.body as { body: string }).body}`);
   }
   console.log("");
-  console.log(`posted: ${result.posted.length}`);
-  console.log(`already answered (skipped): ${result.skipped.length}`);
-  console.log(`backlog beyond the reply cap: ${result.backlog.length}${result.backlog.length === 0 ? "" : ` — ${result.backlog.join(", ")}`}`);
+  printLine(`posted: ${result.posted.length}`);
+  printLine(`already answered (skipped): ${result.skipped.length}`);
+  printLine(`backlog beyond the reply cap: ${result.backlog.length}${result.backlog.length === 0 ? "" : ` — ${result.backlog.join(", ")}`}`);
   // flow 333, AC4: an ADDITIVE advisory-only hook — a comment's Jev label
   // (from the most recent `keryx review jev-comments` run, when there is
   // one) is printed for context beside comments this pass is still
@@ -2631,11 +2610,11 @@ async function runCommentsReply(args: string[], seams?: ReviewCommandSeams): Pro
     console.log("");
     console.log("advisory (review-jev-comments labels, informational only):");
     for (const comment of stillUnanswered) {
-      console.log(`  ${comment.id} (${comment.author}): ${advisoryLabels[comment.id]!.choice}`);
+      printLine(`  ${comment.id} (${comment.author}): ${advisoryLabels[comment.id]!.choice}`);
     }
   }
   if (result.escalated.length > 0) {
-    console.error(
+    printErrorLine(
       `ESCALATE: ${result.escalated.length} comment(s) block progress rather than report a problem and were NOT replied to: ${result.escalated.join(
         ", ",
       )}. Ask the operator now; answering these at the end would answer the wrong question late.`,
@@ -2794,7 +2773,7 @@ async function refuseWithoutCiTriageGate(cwd: string): Promise<boolean> {
   const { key } = resolveJevApiKeyResolution(process.env);
   const gate = await readCiTriageEnabledDetailed(cwd, { jevAvailable: key !== undefined && key.length > 0 });
   if (!gate.value) {
-    console.error(
+    printErrorLine(
       "`review.jev.ci_triage` is not enabled for this project (default: on when a Jev/OpenRouter credential is " +
         'available and /external is on). Enable it explicitly in .metaproject/tasks.config.json ' +
         '(`{"review":{"jev":{"ci_triage":true}}}`). CI triage sends a redacted log excerpt to OpenRouter/TypeSafe, ' +
@@ -2806,10 +2785,10 @@ async function refuseWithoutCiTriageGate(cwd: string): Promise<boolean> {
   // Flow 346, design §5: the one-time consent notice — only for a step that
   // is about to run BECAUSE OF the default, never for an explicit opt-in.
   if (gate.source === "default-because-jev-available" && shouldShowExternalDefaultNotice(cwd)) {
-    console.error(EXTERNAL_DEFAULT_NOTICE_TEXT);
+    printErrorText(EXTERNAL_DEFAULT_NOTICE_TEXT);
   }
   if (key === undefined || key.length === 0) {
-    console.error(
+    printErrorLine(
       "OPENROUTER_API_KEY is not set, and no openrouterKey is saved in the keryx shell config: CI triage needs a " +
         "Jev/OpenRouter credential (from either source) and made no network call.",
     );
@@ -2914,14 +2893,14 @@ async function runCiTriage(args: string[]): Promise<void> {
     );
     return;
   }
-  console.log(
+  printText(
     results
       .map((r) => renderCiTriageAdvisory({ runId: r.runId, jobName: r.job, testName: r.testName, verdict: r.verdict, signalLines: r.signalLines }))
       .join("\n\n"),
   );
   if (notTriaged.length > 0) {
     console.log("");
-    console.log(`not triaged (cap ${MAX_JOBS_TRIAGED}; use --job): ${notTriaged.join(", ")}`);
+    printLine(`not triaged (cap ${MAX_JOBS_TRIAGED}; use --job): ${notTriaged.join(", ")}`);
   }
 }
 
@@ -3041,15 +3020,15 @@ async function runCiTriageEval(cwd: string, args: string[], evalFile: string): P
   }
 
   const pct = (n: number): string => `${Math.round(n * 100)}%`;
-  console.log(`# CI triage evaluation (${live ? "LIVE" : "fixtures"}) — ${results.length} case(s)`);
+  printLine(`# CI triage evaluation (${live ? "LIVE" : "fixtures"}) — ${results.length} case(s)`);
   console.log("");
-  console.log(`before (flow 306, log only):     ${pct(accuracyOf(results, "correctBefore"))} correct, ~$${costOf(results, "usageBefore").toFixed(4)}`);
-  console.log(`after  (flow 307, log + signals): ${pct(accuracyOf(results, "correctAfter"))} correct, ~$${costOf(results, "usageAfter").toFixed(4)}`);
+  printLine(`before (flow 306, log only):     ${pct(accuracyOf(results, "correctBefore"))} correct, ~$${costOf(results, "usageBefore").toFixed(4)}`);
+  printLine(`after  (flow 307, log + signals): ${pct(accuracyOf(results, "correctAfter"))} correct, ~$${costOf(results, "usageAfter").toFixed(4)}`);
   console.log("");
   for (const r of results) {
     const beforeMark = r.correctBefore ? "OK" : "X ";
     const afterMark = r.correctAfter ? "OK" : "X ";
-    console.log(`  ${r.id}: truth=${r.truth}  before=${r.predictedBefore} [${beforeMark}]  after=${r.predictedAfter} [${afterMark}]`);
+    printLine(`  ${r.id}: truth=${r.truth}  before=${r.predictedBefore} [${beforeMark}]  after=${r.predictedAfter} [${afterMark}]`);
   }
 }
 
@@ -3189,7 +3168,7 @@ export interface ConformExplainRoute {
 async function resolveConformExplainModel(cwd: string, routingTask: string): Promise<ConformExplainRoute> {
   const settings = readRoutingSettings({ cwd });
   const routingConfig = normalizeRoutingConfig(settings.layers, ROUTING_NORMALIZATION);
-  for (const notice of settings.notices) console.error(`routing: ${notice}`);
+  for (const notice of settings.notices) printErrorLine(`routing: ${notice}`);
   {
     const session = resolveCallerSession();
     if (session.providerId === "" || session.modelId === "") {
@@ -3525,7 +3504,7 @@ async function runConform(args: string[]): Promise<void> {
 
   // AC9: opt-in per project, and refused before any network call.
   if (!(await readConformEnabled(cwd))) {
-    console.error(
+    printErrorLine(
       "`review.jev.conform` is not enabled for this project (.metaproject/tasks.config.json: " +
         '`{"review":{"jev":{"conform":true}}}`). Conformance checking sends redacted PR/report/hunk text to ' +
         "OpenRouter/TypeSafe, so it is opt-in — nothing was read and no network call was made.",
@@ -3535,7 +3514,7 @@ async function runConform(args: string[]): Promise<void> {
   }
   const apiKey = resolveJevApiKey(process.env);
   if (apiKey === undefined || apiKey.length === 0) {
-    console.error(
+    printErrorLine(
       "OPENROUTER_API_KEY is not set, and no openrouterKey is saved in the keryx shell config: conformance checking " +
         "needs a Jev/OpenRouter credential and made no network call.",
     );
@@ -3658,7 +3637,7 @@ async function runConform(args: string[]): Promise<void> {
     console.log(JSON.stringify(conformResultToJson(result, { maxHunks, detail }), null, 2));
     return;
   }
-  console.log(renderConformMarkdown(result, { maxHunks, detail }));
+  printText(renderConformMarkdown(result, { maxHunks, detail }));
 }
 
 async function readRecentConformDocs(cwd: string): Promise<readonly string[]> {
@@ -3887,7 +3866,7 @@ async function runLearn(args: string[]): Promise<void> {
   const cwd = process.cwd();
   const config = await loadReviewLearningConfig(cwd);
   if (config === null) {
-    console.log(
+    printLine(
       `no review learning configured: ${path.relative(cwd, reviewLearningConfigPath(cwd))} is absent, so this project does not learn from pull-request comments.`,
     );
     return;
@@ -3900,7 +3879,7 @@ async function runLearn(args: string[]): Promise<void> {
   const statePath = prCommentsStatePath(cwd, config.repo, number);
   if (!(await pathExists(statePath))) {
     throw new Error(
-      `No collected comments for ${config.repo}#${number}: ${path.relative(cwd, statePath)} does not exist. Run \`keryx review comments collect --repo ${config.repo} --pr ${number} --sha <head-sha>\` first — this command reads that record and never fetches from GitHub.`,
+      `No collected comments for ${config.repo}#${number}: ${path.relative(cwd, statePath)} does not exist. Run \`keryx review comments collect --repo ${commandArgOr(config.repo, "<owner/repo>")} --pr ${number} --sha <head-sha>\` first — this command reads that record and never fetches from GitHub.`,
     );
   }
 
@@ -3940,9 +3919,9 @@ async function runLearn(args: string[]): Promise<void> {
       );
       return;
     }
-    console.log(`nothing to learn from ${config.repo}#${number} — ${detail}.`);
-    console.log(`Source: ${relativeSourcePath}`);
-    console.log(`Record: ${toPosix(path.relative(cwd, recordPath))}`);
+    printLine(`nothing to learn from ${config.repo}#${number} — ${detail}.`);
+    printLine(`Source: ${relativeSourcePath}`);
+    printLine(`Record: ${toPosix(path.relative(cwd, recordPath))}`);
     return;
   }
 
@@ -3964,22 +3943,22 @@ async function runLearn(args: string[]): Promise<void> {
     return;
   }
 
-  console.log(`${proposal.dryRun ? "Would create" : "Created"} learning proposal: ${proposal.proposalId}`);
-  console.log(`Skill: ${proposal.skill.module}/${proposal.skill.name}`);
-  console.log(`Source: ${relativeSourcePath}`);
-  console.log(`Record: ${toPosix(path.relative(cwd, recordPath))}`);
-  console.log(`Authors: ${config.authors.join(", ")}`);
-  console.log(
+  printLine(`${proposal.dryRun ? "Would create" : "Created"} learning proposal: ${proposal.proposalId}`);
+  printLine(`Skill: ${proposal.skill.module}/${proposal.skill.name}`);
+  printLine(`Source: ${relativeSourcePath}`);
+  printLine(`Record: ${toPosix(path.relative(cwd, recordPath))}`);
+  printLine(`Authors: ${config.authors.join(", ")}`);
+  printLine(
     `Comments: ${selection.kept.length} used, ${selection.unconfigured.length} excluded as unconfigured, ${selection.bodyless.length} with no recorded body`,
   );
-  console.log(`Confidence: ${proposal.confidence}`);
-  console.log(`Proposal: ${proposal.proposalPath}`);
+  printLine(`Confidence: ${proposal.confidence}`);
+  printLine(`Proposal: ${proposal.proposalPath}`);
   console.log("Lessons:");
   for (const lesson of proposal.lessons) {
-    console.log(`- ${lesson}`);
+    printLine(`- ${lesson}`);
   }
-  console.log(
-    `Nothing was written to the skill. Apply with: keryx skills learn apply ${proposal.proposalPath}`,
+  printLine(
+    `Nothing was written to the skill. Apply with: keryx skills learn apply ${commandArgOr(proposal.proposalPath, "<proposal.json>")}`,
   );
 }
 
@@ -4009,10 +3988,10 @@ async function runLearnReviewer(args: string[], reviewerId: string): Promise<voi
     return;
   }
 
-  console.log(`${dryRun ? "Would write" : "Wrote"} reviewer profile: ${result.path}`);
-  console.log(`Reviewer: ${reviewerId}`);
-  console.log(`Version: ${result.version}`);
-  console.log(`Conventions added this pass: ${result.added}`);
+  printLine(`${dryRun ? "Would write" : "Wrote"} reviewer profile: ${result.path}`);
+  printLine(`Reviewer: ${reviewerId}`);
+  printLine(`Version: ${result.version}`);
+  printLine(`Conventions added this pass: ${result.added}`);
 }
 
 function counts(state: PrCommentState, selection: LearningSelection): Record<string, number> {
@@ -4046,9 +4025,9 @@ async function runLoop(args: string[]): Promise<void> {
       ? { rounds: await readFlowReviewRounds(cwd, flowRef) }
       : await readTaskReviewRounds({ cwd, flowRef, taskId }),
   );
-  console.log(renderLoopDetectionMarkdown(detection));
+  printText(renderLoopDetectionMarkdown(detection));
   if (detection.escalate) {
-    console.error(
+    printErrorLine(
       `ESCALATE: ${detection.signals.length} repetition signal(s) across ${detection.roundsSeen} rounds. Change strategy — do not spend the remaining rounds on the same approach. The round budget was deliberately not consulted.`,
     );
     process.exitCode = 1;
@@ -4100,7 +4079,7 @@ export async function runReviewers(args: string[], deps: CollectReviewersDeps = 
   if (args.includes("--json")) {
     console.log(JSON.stringify(inventory, null, 2));
   } else {
-    console.log(renderReviewerInventoryMarkdown(inventory));
+    printText(renderReviewerInventoryMarkdown(inventory));
   }
 
   // flow 347 T9: neither this project's installed review skills nor the
@@ -4176,12 +4155,12 @@ async function runRequired(args: string[]): Promise<void> {
     console.log(JSON.stringify({ ...shown, ...(fixRoles.length === 0 ? {} : { fixRoles }), depthReason: decision.reason, depthRequested: decision.requested }, null, 2));
     return;
   }
-  console.log(`depth: ${set.depth} (${decision.reason})`);
-  console.log(`mode: ${set.mode}${set.filesKnown ? "" : " (no scope file list: path-gated reviewers stay required)"}`);
-  console.log(`required (${set.required.length}): ${set.required.join(", ")}`);
-  if (fixRoles.length > 0) console.log(`slices and blast radius add: ${fixRoles.join(", ")} (a fix or second-look slice, routed security code, or dependents in scope B)`);
-  for (const item of set.excluded) console.log(`excluded: ${item.reviewer} - ${item.reason}`);
-  for (const warning of warnings) console.log(`warning: ${warning}`);
+  printLine(`depth: ${set.depth} (${decision.reason})`);
+  printLine(`mode: ${set.mode}${set.filesKnown ? "" : " (no scope file list: path-gated reviewers stay required)"}`);
+  printLine(`required (${set.required.length}): ${set.required.join(", ")}`);
+  if (fixRoles.length > 0) printLine(`slices and blast radius add: ${fixRoles.join(", ")} (a fix or second-look slice, routed security code, or dependents in scope B)`);
+  for (const item of set.excluded) printLine(`excluded: ${item.reviewer} - ${item.reason}`);
+  for (const warning of warnings) printLine(`warning: ${warning}`);
 }
 
 async function runEstimate(args: string[], seams?: ReviewCommandSeams): Promise<void> {
@@ -4201,10 +4180,15 @@ async function runEstimate(args: string[], seams?: ReviewCommandSeams): Promise<
   const estimate = await estimatePackage(packageDir, { manifest: placed("--manifest") });
   if (confirm) {
     const file = await writePlanConfirmation(packageDir, planConfirmationFor(estimate, quote!, "terminal"));
-    console.log(args.includes("--json") ? JSON.stringify({ ...estimate, confirmation: file }, null, 2) : `${renderEstimate(estimate)}\nconfirmed: plan ${estimate.planKey} recorded in ${file}`);
+    if (args.includes("--json")) console.log(JSON.stringify({ ...estimate, confirmation: file }, null, 2));
+    else {
+      printText(renderEstimate(estimate));
+      printLine(`confirmed: plan ${estimate.planKey} recorded in ${printedPath(process.cwd(), file)}`);
+    }
     return;
   }
-  console.log(args.includes("--json") ? JSON.stringify({ ...estimate, confirmed: planConfirmed(packageDir, estimate) }, null, 2) : renderEstimate(estimate));
+  if (args.includes("--json")) console.log(JSON.stringify({ ...estimate, confirmed: planConfirmed(packageDir, estimate) }, null, 2));
+  else printText(renderEstimate(estimate));
 }
 
 async function runCompareReference(args: string[]): Promise<void> {
@@ -4216,7 +4200,8 @@ async function runCompareReference(args: string[]): Promise<void> {
   if (items.length === 0) throw new Error(`${reference} holds no reference items (Major table rows, Cycle paragraphs, Minor and Question bullets)`);
   const inputArg = optionValue(args, "--input");
   const comparison = compareReference(items, await loadPackageEvidence(path.resolve(packageArg), inputArg === undefined ? undefined : path.resolve(inputArg)));
-  console.log(args.includes("--json") ? JSON.stringify(comparison, null, 2) : renderComparison(comparison));
+  if (args.includes("--json")) console.log(JSON.stringify(comparison, null, 2));
+  else printText(renderComparison(comparison));
 }
 
 async function runMutate(args: string[]): Promise<void> {
@@ -4254,7 +4239,10 @@ async function runMutate(args: string[]): Promise<void> {
   }
   const written = await writeMutationEvidence(packageDir, record);
   if (args.includes("--json")) console.log(JSON.stringify({ ...record, evidence: written }, null, 2));
-  else console.log(`${renderMutationTable(record)}\nevidence: ${written.md}`);
+  else {
+    printText(renderMutationTable(record));
+    printLine(`evidence: ${written.md}`);
+  }
 }
 
 /** CI checks from `--checks <file>`, else `gh pr checks`; undefined (CI status "unknown") when neither is available. */
@@ -4291,7 +4279,8 @@ async function runContextCollect(args: string[]): Promise<void> {
     console.log(JSON.stringify({ json: result.json, md: result.md, round: context.round, ci: context.ci.state, comments: context.comments.length, backendPins: context.backendPins.length }, null, 2));
     return;
   }
-  console.log(`${repo}#${number} round ${context.round}: ${context.comments.length} comment(s) in full, CI ${context.ci.state}, ${context.backendPins.length} backend pin(s)\npr_context: ${result.md}`);
+  printLine(`${repo}#${number} round ${context.round}: ${context.comments.length} comment(s) in full, CI ${context.ci.state}, ${context.backendPins.length} backend pin(s)`);
+  printLine(`pr_context: ${result.md}`);
 }
 
 async function runSeverityAudit(args: string[]): Promise<void> {
@@ -4303,9 +4292,9 @@ async function runSeverityAudit(args: string[]): Promise<void> {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  for (const c of result.changes) console.log(`${c.id}: ${c.from} -> ${c.to}${c.evidence ? ` (${c.evidence})` : ""}${c.label ? ` [${c.label}]` : ""}${c.held ? " [held]" : ""} - ${c.reason}`);
+  for (const c of result.changes) printLine(`${c.id}: ${c.from} -> ${c.to}${c.evidence ? ` (${c.evidence})` : ""}${c.label ? ` [${c.label}]` : ""}${c.held ? " [held]" : ""} - ${c.reason}`);
   const held = result.changes.filter((c) => c.held).length;
-  console.log(`${result.changes.length - held} of ${result.findings} finding(s) changed${held > 0 ? `, ${held} held (survivor does not show wrong behaviour)` : ""}${result.written ? "; findings.json rewritten" : result.changes.length ? " (not written: --dry-run)" : ""}.`);
+  printLine(`${result.changes.length - held} of ${result.findings} finding(s) changed${held > 0 ? `, ${held} held (survivor does not show wrong behaviour)` : ""}${result.written ? "; findings.json rewritten" : result.changes.length ? " (not written: --dry-run)" : ""}.`);
 }
 
 async function runStack(args: string[]): Promise<void> {
@@ -4318,7 +4307,7 @@ async function runStack(args: string[]): Promise<void> {
     console.log(JSON.stringify({ detected, decisions }, null, 2));
     return;
   }
-  console.log(renderStackScopingMarkdown(detected, decisions));
+  printText(renderStackScopingMarkdown(detected, decisions));
 }
 
 /**
@@ -4615,16 +4604,16 @@ async function runScope(args: string[]): Promise<void> {
   if (args.includes("--json")) {
     console.log(JSON.stringify(scope, null, 2));
   } else if (args.includes("--scoped-diff")) {
-    console.log(renderScopedDiff(scope));
+    printPatch(renderScopedDiff(scope));
   } else {
-    console.log(renderReviewScopeMarkdown(scope));
+    printText(renderReviewScopeMarkdown(scope));
     // The price, while it is still a decision. This is the only point in the
     // pipeline where the round has not been spent yet, so it is the only place
     // an estimate can change what happens. Human-readable output only: `--json`
     // is a contract other commands parse and `--scoped-diff` is what a reviewer
     // is handed, and neither is a place to put prose about money.
     console.log("");
-    console.log(renderScopeEstimate(renderScopedDiff(scope), reviewerList(args).length));
+    printText(renderScopeEstimate(renderScopedDiff(scope), reviewerList(args).length));
   }
 
   // AC5: the drop list belongs in the review record, not only on a terminal.
@@ -4704,7 +4693,7 @@ async function runFloor(args: string[]): Promise<void> {
     if (asJson) {
       console.log(JSON.stringify(floorCannotScan(message), null, 2));
     } else {
-      console.error(`cannot-scan: ${message}`);
+      printErrorText(`cannot-scan: ${message}`);
     }
     process.exitCode = 2;
     return;
@@ -4714,7 +4703,7 @@ async function runFloor(args: string[]): Promise<void> {
   if (asJson) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    console.log(renderFloorMarkdown(report));
+    printText(renderFloorMarkdown(report));
   }
 
   if (report.counts.total === 0) {
@@ -4724,10 +4713,10 @@ async function runFloor(args: string[]): Promise<void> {
     .map((kind) => `${kind}=${report.counts.byKind[kind]}`)
     .join(", ");
   if (args.includes("--report-only")) {
-    console.error(`floor: ${report.counts.total} finding(s) (${summary}); reported only, --report-only was given.`);
+    printErrorLine(`floor: ${report.counts.total} finding(s) (${summary}); reported only, --report-only was given.`);
     return;
   }
-  console.error(
+  printErrorLine(
     `floor: ${report.counts.total} finding(s) (${summary}). Each may be correct; none is self-evident. Say why in the diff, or re-run with --report-only to record them without failing.`,
   );
   process.exitCode = 1;
@@ -4772,8 +4761,8 @@ async function runBlastRadius(args: string[]): Promise<void> {
     radiusPackage === undefined || explicit !== undefined
       ? undefined
       : radiusRange({ ref, layers: await ensurePackageLayers(resolvePackageDir(args, cwd)) });
-  if (range?.warning !== undefined) console.error(range.warning);
-  if (range !== undefined) console.error(`range: ${range.base.slice(0, 12)}...${range.head.slice(0, 12)} (base from ${range.baseSource})`);
+  if (range?.warning !== undefined) printErrorLine(range.warning);
+  if (range !== undefined) printErrorLine(`range: ${range.base.slice(0, 12)}...${range.head.slice(0, 12)} (base from ${range.baseSource})`);
   const changedFiles =
     explicit !== undefined
       ? explicit.split(",").map((item) => item.trim()).filter(Boolean)
@@ -4787,7 +4776,7 @@ async function runBlastRadius(args: string[]): Promise<void> {
   if (recountPackage !== undefined) {
     const refusal = recountRefusal(changedFiles.length, await packageReadFiles(resolvePackageDir(args, cwd)), recountPackage);
     if (refusal !== undefined) {
-      console.error(refusal);
+      printErrorText(refusal);
       process.exitCode = 1;
       return;
     }
@@ -4812,7 +4801,7 @@ async function runBlastRadius(args: string[]): Promise<void> {
   const recomputeForDegradation = reuse && wantsDegradation;
   const recompute = decision.recompute || recomputeForDegradation;
   const recomputeReason = recomputeForDegradation ? "the degradation payload needs the graph" : decision.reason;
-  console.error(`recompute: ${recompute ? "yes" : "no"} — ${recomputeReason}`);
+  printErrorLine(`recompute: ${recompute ? "yes" : "no"} — ${recomputeReason}`);
   if (reuse && !wantsDegradation) {
     await emitBlastRadius(previous, args);
     return;
@@ -4892,31 +4881,31 @@ async function runBlastRadius(args: string[]): Promise<void> {
   const reasoned =
     (radius.counts.droppedUnrelatedSymbol ?? 0) + (radius.counts.droppedHubDamped ?? 0) + (radius.counts.droppedTextHub ?? 0) + (radius.counts.droppedTestConsumer ?? 0);
   if (reasoned > 0) {
-    console.error(
+    printErrorLine(
       `omitted with a reason: ${radius.counts.droppedUnrelatedSymbol ?? 0} unrelated-symbol, ${radius.counts.droppedHubDamped ?? 0} hub-damped, ${radius.counts.droppedTextHub ?? 0} text-hub, ${radius.counts.droppedTestConsumer ?? 0} test-consumer. ` +
         "They are context, not owed a chunk pass.",
     );
   }
   if (radius.testsToRun !== undefined) {
     const runLine = testsToRunLine(radius);
-    if (runLine !== undefined) console.error(runLine);
-    if (packageOption !== undefined) console.error(`tests to run: ${await writeTestsToRun(resolvePackageDir(args, cwd), radius)}`);
+    if (runLine !== undefined) printErrorLine(runLine);
+    if (packageOption !== undefined) printErrorLine(`tests to run: ${printedPath(process.cwd(), await writeTestsToRun(resolvePackageDir(args, cwd), radius))}`);
   }
   if (radius.counts.droppedByCap > 0) {
-    console.error(
+    printErrorLine(
       `cap: ${radius.counts.droppedByCap} of ${radius.counts.candidates} candidate files were NOT reviewed (blast_radius_max_files=${radius.maxFiles}). They are listed in the record. ` +
-        `Cut blast radius: run the waves — keryx review chunks plan --package ${packageOption ?? "<review>"}`,
+        `Cut blast radius: run the waves — keryx review chunks plan --package ${packageOption === undefined ? "<review>" : shellWord(packageOption)}`,
     );
     // The degradation payload is read-only: it must not overwrite the package's own record or re-cut its chunks.
     if (packageOption !== undefined && !wantsDegradation) {
       const planned = await recordRadiusAndPlan(resolvePackageDir(args, cwd), resolveProjectRoot(cwd), radius, packageOption);
-      console.error(planned);
+      printErrorText(planned);
     }
   }
   // A radius computed after the cut changes who has work: the slice manifest names how much scope B there is to read.
   if (packageOption !== undefined && !wantsDegradation) await recordScopeB(resolvePackageDir(args, cwd));
   if (radius.counts.changedFilesUnresolved > 0) {
-    console.error(
+    printErrorLine(
       `unresolved: ${radius.counts.changedFilesUnresolved} changed file(s) are absent from the code graph; their blast radius is unknown, not empty.`,
     );
   }
@@ -4924,13 +4913,13 @@ async function runBlastRadius(args: string[]): Promise<void> {
 
 async function emitBlastRadius(radius: BlastRadius, args: string[], degradationBrief?: string): Promise<void> {
   if (degradationBrief !== undefined) {
-    console.log(degradationBrief);
+    printText(degradationBrief);
   } else if (args.includes("--json")) {
     console.log(JSON.stringify(radius, null, 2));
   } else if (args.includes("--brief")) {
-    console.log(renderBlastRadiusDispatchBrief(radius));
+    printText(renderBlastRadiusDispatchBrief(radius));
   } else {
-    console.log(renderBlastRadiusMarkdown(radius));
+    printText(renderBlastRadiusMarkdown(radius));
   }
   const out = optionValue(args, "--out");
   if (out === undefined) {
@@ -5125,7 +5114,7 @@ async function runReportParity(args: string[]): Promise<void> {
   const ref = args[0];
   if (!ref) throw new Error("Usage: keryx review report-parity <review-id-or-path>");
   const markdown = renderParityReport(await readReviewParity(await resolveReviewPackagePath(process.cwd(), ref)));
-  console.log(markdown === "" ? "Nothing to carry into the report: no Not run candidates, held severity notes or open follow-ups." : markdown.trimEnd());
+  printText(markdown === "" ? "Nothing to carry into the report: no Not run candidates, held severity notes or open follow-ups." : markdown.trimEnd());
 }
 
 /** `keryx review verdict <review> [--json]`: the verdict of a round as it stands, before ingest, ledger, mutation or `complete`. Writes `verdict-interim.md` into the package. */
@@ -5140,8 +5129,8 @@ async function runVerdict(args: string[]): Promise<void> {
     console.log(JSON.stringify({ ...verdict, file: path.relative(process.cwd(), file) }, null, 2));
     return;
   }
-  console.log(markdown.trimEnd());
-  console.log(`written: ${path.relative(process.cwd(), file)}`);
+  printText(markdown.trimEnd());
+  printLine(`written: ${path.relative(process.cwd(), file)}`);
 }
 
 function printVerdictHelp(): void {
@@ -5168,20 +5157,20 @@ async function runStatus(args: string[]): Promise<void> {
     throw new Error("Usage: keryx review status <review-id-or-path>");
   }
   const manifest = await getManagedReviewStatus(process.cwd(), ref);
-  console.log(`# managed review: ${manifest.reviewId}`);
+  printLine(`# managed review: ${manifest.reviewId}`);
   console.log("");
-  console.log(`mode: ${manifest.mode}`);
-  console.log(`status: ${manifest.status}`);
-  console.log(`target: ${manifest.target.kind} ${manifest.target.ref}`);
-  console.log(`head: ${manifest.target.head ?? "not recorded (`flow complete` will refuse this round)"}`);
-  console.log(`flow: ${manifest.flow?.id ?? "none"}`);
-  console.log(`coverage: ${manifest.coverage.length}`);
+  printLine(`mode: ${manifest.mode}`);
+  printLine(`status: ${manifest.status}`);
+  printLine(`target: ${manifest.target.kind} ${manifest.target.ref}`);
+  printLine(`head: ${manifest.target.head ?? "not recorded (`flow complete` will refuse this round)"}`);
+  printLine(`flow: ${manifest.flow?.id ?? "none"}`);
+  printLine(`coverage: ${manifest.coverage.length}`);
   // What a round leaves behind that no count shows: Not run candidates, held severities, open follow-ups. Prints nothing when there are none.
-  for (const line of parityLines(await readReviewParity(await resolveReviewPackagePath(process.cwd(), ref)).catch(() => undefined))) console.log(line);
-  for (const line of readinessDepthLines(await computeReadiness(await resolveReviewPackagePath(process.cwd(), ref)).catch(() => undefined))) console.log(line);
+  for (const line of parityLines(await readReviewParity(await resolveReviewPackagePath(process.cwd(), ref)).catch(() => undefined))) printLine(line);
+  for (const line of readinessDepthLines(await computeReadiness(await resolveReviewPackagePath(process.cwd(), ref)).catch(() => undefined))) printLine(line);
   // The plan against the time the raw replies show, read-only; a round that is not closed says "so far".
   const timing = await packageEstimateLine(await resolveReviewPackagePath(process.cwd(), ref), { open: manifest.status !== "closed" }).catch(() => undefined);
-  if (timing !== undefined) console.log(timing);
+  if (timing !== undefined) printLine(timing);
 
   // Flow 207 AC3: the consumer. `filter_stats` is READ BACK HERE, out of the
   // manifest on disk, by a different invocation from the one that wrote it — and
@@ -5210,7 +5199,7 @@ async function runStatus(args: string[]): Promise<void> {
   // predates `filter_stats` can still carry a family decision, and returning
   // first would make this reader unreachable on exactly the old packages a
   // recall comparison most wants to group.
-  console.log(renderCrossFamilyReviewLine(manifest.cross_family_review));
+  printLine(renderCrossFamilyReviewLine(manifest.cross_family_review));
   if (manifest.automatic === true) {
     console.log("run mode: automatic review");
   }
@@ -5221,12 +5210,12 @@ async function runStatus(args: string[]): Promise<void> {
     console.log("filter_stats: not recorded — this package predates it. Re-ingest the round to record what it filtered.");
     return;
   }
-  console.log(renderFilterStatsLine(stats));
+  printLine(renderFilterStatsLine(stats));
   for (const row of stats.not_measured) {
-    console.log(`  ${row.stage}: not measured — ${row.reason}`);
+    printLine(`  ${row.stage}: not measured — ${row.reason}`);
   }
   for (const [key, value] of Object.entries(stats.by_reason).sort(([a], [b]) => a.localeCompare(b))) {
-    console.log(`  by_reason ${key}: ${value}`);
+    printLine(`  by_reason ${key}: ${value}`);
   }
   reportFilterStatsProblems(stats, `${ref}/manifest.json`);
 }
@@ -5260,7 +5249,7 @@ function reportCrossFamilyReviewProblems(decision: unknown, where: string): void
     return;
   }
   for (const problem of problems) {
-    console.error(`cross_family_review [${problem.code}] in ${where}: ${problem.message}`);
+    printErrorLine(`cross_family_review [${problem.code}] in ${where}: ${problem.message}`);
   }
   process.exitCode = 1;
 }
@@ -5271,7 +5260,7 @@ function reportFilterStatsProblems(stats: unknown, where: string): void {
     return;
   }
   for (const problem of problems) {
-    console.error(`filter_stats [${problem.code}] in ${where}: ${problem.message}`);
+    printErrorLine(`filter_stats [${problem.code}] in ${where}: ${problem.message}`);
   }
   process.exitCode = 1;
 }
@@ -5307,21 +5296,17 @@ async function runReadiness(args: string[], seams?: ReviewCommandSeams): Promise
   if (args.includes("--json")) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    for (const line of renderReadiness(report)) console.log(line);
+    for (const line of renderReadiness(report)) printLine(line);
   }
   if (report.verdict !== "READY") process.exitCode = 1;
 }
 
 const PUBLISH_FLAGS = ["--event", "--partial", "--yes"] as const;
 
-async function promptYes(question: string): Promise<boolean> {
-  const readline = await import("node:readline/promises");
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    return /^y(es)?$/i.test((await rl.question(question)).trim());
-  } finally {
-    rl.close();
-  }
+/** Shows a review body and says so when what is shown differs from what is posted. */
+function printReviewBody(body: string): void {
+  const escaped = printText(body.trimEnd());
+  if (escaped) console.log("(control and invisible characters are shown above as escapes; the review itself holds them as written)");
 }
 
 async function runPublish(args: string[], seams?: ReviewCommandSeams): Promise<void> {
@@ -5343,8 +5328,8 @@ async function runPublish(args: string[], seams?: ReviewCommandSeams): Promise<v
   }
   let shown = false;
   const confirm = seams?.confirmPublish ?? (async (body: string, target: string, kind: ReviewEvent): Promise<boolean> => {
-    console.log(`--- review body (${kind}) for ${target} ---`);
-    console.log(body.trimEnd());
+    printLine(`--- review body (${kind}) for ${target} ---`);
+    printReviewBody(body);
     console.log("--- end of review body ---");
     shown = true;
     if (yes) return true;
@@ -5352,12 +5337,12 @@ async function runPublish(args: string[], seams?: ReviewCommandSeams): Promise<v
       console.log("Not posted: the operator has not read the body. Inside keryx shell, call the review_publish tool: the operator reads the body and answers it as a card. Outside keryx shell, run this command in a terminal.");
       return false;
     }
-    return promptYes(`Post this ${kind} review to ${target}? [y/N] `);
+    return /^y(es)?$/i.test((await askInTerminal(`Post this ${kind} review to ${target}? [y/N] `)).trim());
   });
   const readiness = { prLookup: seams?.prLookup ?? trackerPrLookup, prFiles: seams?.prFiles ?? githubPrFiles };
   // Flow 521: the package is (re)registered as a Desktop Attempt first, so both publish paths share one receipt.
   const register = seams === undefined ? async (dir: string) => registerSessionPackageForProject(await sessionProjectRoot(process.cwd()) ?? process.cwd(), dir, readiness) : seams.registerSession;
-  const publication = await sessionPublication(packageDir, register, (text) => console.error(`warning: ${text}`));
+  const publication = await sessionPublication(packageDir, register, (text) => printErrorText(`warning: ${text}`));
   const result = await publishReview(packageDir, {
     event,
     partial,
@@ -5369,11 +5354,11 @@ async function runPublish(args: string[], seams?: ReviewCommandSeams): Promise<v
     findPublished: seams?.findPublished ?? githubFindPublished,
     confirm,
   });
-  console.log(readinessLine(result.readiness));
+  printLine(readinessLine(result.readiness));
   if (result.posted) {
-    console.log(`published: ${result.event}${result.partial ? " (partial review)" : ""}`);
+    printLine(`published: ${result.event}${result.partial ? " (partial review)" : ""}`);
   } else {
-    if (!shown) console.log(result.body.trimEnd());
+    if (!shown) printReviewBody(result.body);
     console.log("review not published");
     process.exitCode = 1;
   }
@@ -5416,13 +5401,13 @@ async function runComplete(args: string[], seams?: ReviewCommandSeams): Promise<
     warnings,
     estimateLine,
   } = await completeReviewGated(process.cwd(), ref, { hostQuestion, dispositions, prLookup: seams?.prLookup ?? trackerPrLookup, prFiles: seams?.prFiles ?? githubPrFiles, ...(readinessWaivers.length === 0 ? {} : { waiveReadiness: readinessWaivers }), ...(waiver?.value === undefined ? {} : { waiveCoverage: waiver.value }), ...(headFlag?.value === undefined ? {} : { head: headFlag.value }) });
-  for (const warning of warnings) console.error(`warning: ${warning}`);
+  for (const warning of warnings) printErrorLine(`warning: ${warning}`);
   if (coverageWaiver !== undefined) {
     const shown = coverageWaiver.files.slice(0, FIRST_FILES).join(", ");
-    console.log(`coverage waived by ${decisionMaker(coverageWaiver.confirmedVia)} (${coverageWaiver.time}): "${coverageWaiver.operatorQuote}"; ${coverageWaiver.files.length} file(s) not reviewed: ${shown}${coverageWaiver.files.length > FIRST_FILES ? ", …" : ""}`);
+    printLine(`coverage waived by ${decisionMaker(coverageWaiver.confirmedVia)} (${coverageWaiver.time}): "${coverageWaiver.operatorQuote}"; ${coverageWaiver.files.length} file(s) not reviewed: ${shown}${coverageWaiver.files.length > FIRST_FILES ? ", …" : ""}`);
   }
-  console.log(`# managed review complete: ${manifest.reviewId}`);
-  console.log(`status: ${manifest.status}`);
+  printLine(`# managed review complete: ${manifest.reviewId}`);
+  printLine(`status: ${manifest.status}`);
   // KER-18: terminal progress comment → completed (PR targets only). Soft-skips; never blocks complete.
   if (manifest.target.kind === "pr") {
     const progress = await finalizeProgressCommentForReview({
@@ -5434,31 +5419,31 @@ async function runComplete(args: string[], seams?: ReviewCommandSeams): Promise<
       ...(manifest.target.head === undefined ? {} : { headSha: manifest.target.head }),
     });
     if (progress.ok) {
-      console.log(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
+      printLine(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
     } else {
-      console.error(`progress comment skipped: ${progress.reason}`);
+      printErrorText(`progress comment skipped: ${progress.reason}`);
     }
   }
-  if (readiness !== undefined) console.log(readinessLine(readiness));
-  if (estimateLine !== undefined) console.log(estimateLine);
+  if (readiness !== undefined) printLine(readinessLine(readiness));
+  if (estimateLine !== undefined) printLine(estimateLine);
   const rolesLine = optionalRolesLine(rolesNotRun ?? []);
-  if (rolesLine !== undefined) console.log(rolesLine);
-  console.log(`dispositions recorded: ${dispositions.length}`);
+  if (rolesLine !== undefined) printLine(rolesLine);
+  printLine(`dispositions recorded: ${dispositions.length}`);
   // The price, now that both halves are known. This is the first moment the
   // round's cost and what survived it are on the same screen, and it is the
   // number the fan-out has to justify itself with. `not recorded` when nobody
   // measured — never `0`, which would read as a round that was free.
   for (const line of renderCostPerFinding(manifest.cost, manifest.filter_stats?.retained ?? 0)) {
-    console.log(line);
+    printLine(line);
   }
   // Flow 207 AC5/AC6, on the attended path. A `dismissed-incorrect` whose
   // evidence names nobody writes no note and says so here, rather than reaching
   // the learning loop as an unattributed claim that our own reviewer was wrong.
   for (const note of reviewNotes.written) {
-    console.log(`review-note: ${note.finding} -> ${note.path} (attested by ${note.attestation})`);
+    printLine(`review-note: ${note.finding} -> ${note.path} (attested by ${note.attestation})`);
   }
   for (const skip of reviewNotes.skipped) {
-    console.log(`review-note NOT written for ${skip.finding}: ${skip.reason}`);
+    printLine(`review-note NOT written for ${skip.finding}: ${skip.reason}`);
   }
   // Said out loud, because the silence is the failure mode: a corpus of unknowns
   // is what makes precision unmeasurable. Counted off the package rather than
@@ -5466,11 +5451,11 @@ async function runComplete(args: string[], seams?: ReviewCommandSeams): Promise<
   // still reads `unknown`" whenever no --disposition was passed, which was false
   // for every package dispositioned across more than one close, and a false
   // report of an unrecorded outcome destroys the signal the field exists for.
-  console.log(
+  printLine(
     `findings: ${tally.total} — ${tally.recorded} with a recorded disposition, ${tally.unknown} still \`unknown\``,
   );
   if (tally.unknown > 0) {
-    console.log(
+    printLine(
       `${tally.unknown} of ${tally.total} findings read \`unknown\` — nobody recorded an outcome for them.`,
     );
   }
@@ -5479,8 +5464,8 @@ async function runComplete(args: string[], seams?: ReviewCommandSeams): Promise<
     ? async (dir: string) => registerSessionPackageForProject(await sessionProjectRoot(process.cwd()) ?? process.cwd(), dir, { prLookup: trackerPrLookup, prFiles: githubPrFiles })
     : seams.registerSession;
   if (register !== undefined) {
-    const recorded = await sessionPublication(await resolveReviewPackagePath(process.cwd(), ref), register, (text) => console.error(`warning: ${text}`));
-    if (recorded !== undefined) console.log(`desktop attempt: ${recorded.id}`);
+    const recorded = await sessionPublication(await resolveReviewPackagePath(process.cwd(), ref), register, (text) => printErrorText(`warning: ${text}`));
+    if (recorded !== undefined) printLine(`desktop attempt: ${recorded.id}`);
   }
 }
 
@@ -5562,7 +5547,7 @@ function targetKindFromArgs(mode: ManagedReviewMode, args: string[]): ReviewTarg
 }
 
 function printScopeHelp(): void {
-  console.log(`keryx review scope — usage:
+  printText(`keryx review scope — usage:
 
   keryx review scope [--ref <base>] [--diff <file|->] [--path a,b] [--context <n>]
                      [--json | --scoped-diff] [--append <file>] [--reviewers a,b]
@@ -5578,7 +5563,7 @@ the printed cost estimate.
 }
 
 function printTierHelp(): void {
-  console.log(`keryx review tier — usage:
+  printText(`keryx review tier — usage:
 
   keryx review tier [--scope <scope>] [--fix-attempt <n>] [--forced-strategy-change]
                     [--findings <n>] [--diff-lines <n>] [--input-tokens <estimated context tokens>]
@@ -5645,7 +5630,7 @@ const COMMENTS_USAGE = `  keryx review comments collect --repo <owner/repo> --pr
                               [--flow-link <url>] [--allow-closed-pr] [--fixtures <dir>]`;
 
 function printCommentsHelp(): void {
-  console.log(`keryx review comments
+  printText(`keryx review comments
 
 Usage:
 ${COMMENTS_USAGE}
@@ -5655,7 +5640,7 @@ ${reviewHelpSection("comments")}
 }
 
 function printLearnHelp(): void {
-  console.log(`keryx review learn
+  printText(`keryx review learn
 
 Usage:
   keryx review learn --pr <n> [--dry-run] [--json]
@@ -5699,18 +5684,18 @@ run-scoped bridge grant and cannot combine it with the root environment.
  * subcommand, mutating or not; a subcommand with no entry gets the group help.
  */
 const REVIEW_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
-  ["accounts", () => console.log(ACCOUNTS_USAGE)],
-  ["board", () => console.log(BOARD_USAGE)],
-  ["reviews", () => console.log(REVIEWS_USAGE)],
-  ["advance", () => console.log(ADVANCE_USAGE)],
-  ["catch-up", () => console.log(CATCH_UP_HELP)],
-  ["state", () => console.log(STATE_USAGE)],
-  ["session-context", () => console.log(SESSION_CONTEXT_USAGE)],
-  ["rules", () => console.log(RULES_USAGE)],
-  ["watch", () => console.log(WATCH_USAGE)],
-  ["pr-context", () => console.log(PR_CONTEXT_USAGE)],
-  ["desk-run", () => console.log(DESK_USAGE)],
-  ["desk-publish", () => console.log(DESK_PUBLISH_USAGE)],
+  ["accounts", () => void printText(ACCOUNTS_USAGE)],
+  ["board", () => void printText(BOARD_USAGE)],
+  ["reviews", () => void printText(REVIEWS_USAGE)],
+  ["advance", () => void printText(ADVANCE_USAGE)],
+  ["catch-up", () => void printText(CATCH_UP_HELP)],
+  ["state", () => void printText(STATE_USAGE)],
+  ["session-context", () => void printText(SESSION_CONTEXT_USAGE)],
+  ["rules", () => void printText(RULES_USAGE)],
+  ["watch", () => void printText(WATCH_USAGE)],
+  ["pr-context", () => void printText(PR_CONTEXT_USAGE)],
+  ["desk-run", () => void printText(DESK_USAGE)],
+  ["desk-publish", () => void printText(DESK_PUBLISH_USAGE)],
   ["agents", printReviewAgentHelp],
   ["start", printStartHelp],
   ["ingest", printIngestHelp],
@@ -5735,11 +5720,11 @@ const REVIEW_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
   ["chunks", printChunksHelp],
   ["coverage", printCoverageHelp],
   ["tier", printTierHelp],
-  ["checkouts", () => console.log(CHECKOUTS_HELP)],
+  ["checkouts", () => void printText(CHECKOUTS_HELP)],
   ["comments", printCommentsHelp],
   ["learn", printLearnHelp],
   ["import", printImportHelp],
-  ["run", () => console.log(RUN_HELP)],
+  ["run", () => void printText(RUN_HELP)],
   ...OPERATOR_COMMANDS.map((name): [string, () => void] => [name, () => printOperatorCommandHelp(name)]),
 ]);
 
@@ -5760,7 +5745,7 @@ process; past the bound the package is still created, the command returns, and t
 (log: <package>/layers-refresh.log; check with \`keryx review layers status --package <dir>\`). The cap is ${MAX_GRAPH_TIMEOUT_SECONDS} s.`;
 
 function printStartHelp(): void {
-  console.log(`keryx review start --target <kind> --target-ref <ref> [--head <sha>] [--reviewers a,b] [--report <path>]
+  printText(`keryx review start --target <kind> --target-ref <ref> [--head <sha>] [--reviewers a,b] [--report <path>]
                    [--research <ledger.json>] [--review-id <id>] [--memory-query "<query>"] [--automatic]
                    [--graph-timeout <seconds>] [--unattended] [--host keryx-shell|claude-code|codex|other]
                    [--no-prior-round | --prior <package|reviewId>] [--style] [--with-role <role>] [--max-rounds <n>] [--pass]
@@ -5796,7 +5781,7 @@ ${GRAPH_TIMEOUT_HELP}`);
 }
 
 function printIngestHelp(): void {
-  console.log(`keryx review ingest --report <path> [--flow <id>] --target-ref <ref> [--head <sha>] [--research <ledger.json>]
+  printText(`keryx review ingest --report <path> [--flow <id>] --target-ref <ref> [--head <sha>] [--research <ledger.json>]
                     [--review-id <id>] [--automatic] [--verifications <file|->] [--verification-mode ${VERIFICATION_MODES.join("|")}]
                     [--premises <file|->]...
                     [--scope <scope.json>] [--blast-radius <blast-radius.json>] [--cross-family-review <file|->]
@@ -5905,7 +5890,7 @@ async function runRelease(args: string[]): Promise<void> {
       throw new Error(`package at ${packageDir} has no reviewId in manifest.json`);
     }
     if (manifest.status === "closed" && desktop === undefined) {
-      console.log(`# managed review released: ${manifest.reviewId}`);
+      printLine(`# managed review released: ${manifest.reviewId}`);
       console.log("status: already closed");
       return;
     }
@@ -5926,11 +5911,11 @@ async function runRelease(args: string[]): Promise<void> {
     ? [await releaseSessionReview(root, review)]
     : await Promise.all(sessions.map((session) => releaseSessionReview(root, review, session)));
   if (results.some((ok) => !ok)) throw new Error(`could not release review ${id}`);
-  console.log(`# managed review released: ${id}`);
-  if (desktop !== undefined) console.log(`desktop review: ${desktop.id}${round === undefined ? "" : ` (round ${round.number})`}`);
-  if (packageDir !== undefined) console.log(`path: ${packageDir}`);
-  console.log(`sessions: ${sessions.length === 0 ? "none bound (project pointer cleared)" : sessions.join(", ")}`);
-  console.log(packageDir === undefined ? "status: the round has no package; nothing was closed" : "status: draft (unbound; package not closed)");
+  printLine(`# managed review released: ${id}`);
+  if (desktop !== undefined) printLine(`desktop review: ${desktop.id}${round === undefined ? "" : ` (round ${round.number})`}`);
+  if (packageDir !== undefined) printLine(`path: ${printedPath(process.cwd(), packageDir)}`);
+  printLine(`sessions: ${sessions.length === 0 ? "none bound (project pointer cleared)" : sessions.join(", ")}`);
+  printLine(packageDir === undefined ? "status: the round has no package; nothing was closed" : "status: draft (unbound; package not closed)");
 }
 
 function printStatusHelp(): void {
@@ -5955,7 +5940,7 @@ blast-radius.json and pr-context.md when the matching flag is not given. ledger 
 }
 
 function printHelp(): void {
-  console.log(reviewHelpText());
+  printText(reviewHelpText());
 }
 
 function reviewHelpText(): string {
@@ -6255,6 +6240,9 @@ ${COMMENTS_USAGE}
                         same count when the flow has lanes; an unknown task id is refused.
   keryx review stack [--json]
   keryx review reviewers [--json]
+                        For a project reviewer, \`drift\` compares with its source;
+                        \`copy\` describes the installed file: local (no recorded
+                        origin), unmodified or modified. accepted is always null.
   keryx review import --from <package-dir|tree> [--only <glob>]... [--dry-run] [--force] [--json]
   keryx review status <review-id-or-path>
   keryx review report-parity <review-id-or-path>

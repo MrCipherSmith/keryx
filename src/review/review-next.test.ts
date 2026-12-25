@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { reviewCommand } from "../commands/review";
@@ -452,6 +452,24 @@ test("each dispatch names the review_wave of its original slice wave, so every w
   expect(renderNext(next, root)).toContain(`review_wave: {"package":".metaproject/reviews/r1","pass":"slices-001"}`);
   await writeFile(path.join(pkg, "manifest.json"), "{}");
   expect(await resolveReviewWave(root, first!.reviewWave)).toMatchObject({ ok: true });
+});
+test("printed from inside the package, the package is named absolute and never as a dot", async () => {
+  await slicePackage({ "src/m/a.ts": 400 }, 4000, 4000);
+  const text = renderNext(await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] }), pkg);
+  expect(text).toContain(`--package ${pkg}`);
+  await writeFile(path.join(pkg, "manifest.json"), "{}");
+  const wave: unknown = JSON.parse(/review_wave: (.+)$/m.exec(text)![1]!);
+  expect(await resolveReviewWave(root, wave)).toMatchObject({ ok: true });
+});
+test.each(["\ufe0f", "\u200d"])("printed from inside a package below a directory named with %j, review_wave still resolves", async (mark) => {
+  await slicePackage({ "src/m/a.ts": 400 }, 4000, 4000);
+  await writeFile(path.join(pkg, "manifest.json"), "{}");
+  const marked = path.join(root, `a${mark} b`);
+  const inside = path.join(marked, ".metaproject/reviews/r1");
+  await cp(pkg, inside, { recursive: true });
+  const text = renderNext(await reviewNext({ packageDir: inside, reviewers: ["review-logic"] }), inside);
+  const wave: unknown = JSON.parse(/review_wave: (.+)$/m.exec(text)![1]!);
+  expect(await resolveReviewWave(marked, wave)).toMatchObject({ ok: true });
 });
 test("a later wave of the same reviewer names a later slice pass", async () => {
   await slicePackage({ "src/m/a.ts": 400, "src/m/b.ts": 400, "src/m/c.ts": 400 }, 4000, 4000);

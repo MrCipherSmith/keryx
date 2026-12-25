@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { asRecord, dispatchRunRecords } from "./record";
 
 export type ComparisonClass = "A" | "B" | "C" | "D" | "E";
@@ -234,5 +235,5 @@ export function renderComparison(comparison: Comparison): string {
     `reproduced ${comparison.reproduced} of ${comparison.items.length}`,
     `A role not run ${t.A} | B role ran, finding absent ${t.B} | C lost after the answer ${t.C} | D kept ${t.D} | E execution pass not run ${t.E}`,
   );
-  return lines.join("\n");
+  return terminalSafeLines(lines);
 }

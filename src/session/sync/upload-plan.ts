@@ -24,6 +24,7 @@ import type {
   SyncLimitDetail,
   SyncLimitKind,
 } from "../../hub/session-sync/contract";
+import { clip } from "../../lib/clip";
 import { EMPTY_PREFIX_DIGEST, decideArchiveUpload, foldPrefixDigest, type AcknowledgedArchive } from "./canonical";
 import type { CheckoutGitState } from "./git-state";
 import type { SessionUpload } from "./upload-serializer";
@@ -71,13 +72,6 @@ export interface UploadMaterial {
 
 function bytesOf(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value), "utf8");
-}
-
-/** `text` cut to `max` UTF-16 units, never between the two halves of a surrogate pair. */
-export function clip(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const last = text.charCodeAt(max - 1);
-  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
 }
 
 /** A count the Hub accepts: a non-negative safe integer. The summary's counts may be fractions. */

@@ -647,7 +647,8 @@ export interface WikiBacklinksResult {
 }
 
 /**
- * One discovered skill under `.metaproject/skills/gdskills/` —
+ * One discovered skill, bundled (`.metaproject/skills/gdskills/`) or the
+ * project's own (`.metaproject/project-skills/`) —
  * skills-catalog-result.schema.json (docs/requirements/keryx-skills-runtime-tools).
  */
 export interface SkillsCatalogEntry {
@@ -655,17 +656,19 @@ export interface SkillsCatalogEntry {
   name: string;
   /** Project-relative path to the skill's SKILL.md. */
   path: string;
-  /** Category — the directory one level under `gdskills/` (core, orchestration, review, quality, planning, platform, shared). */
+  /** The directory above the skill: a gdskills category (core, orchestration, …) or a project skill's module. */
   category: string;
   /** From SKILL.md frontmatter `description`; "" when absent/unparsable. */
   description: string;
+  /** Which tree the skill was found in. */
+  source: "bundled" | "project";
   /** From SKILL.md frontmatter `triggers`, when present. */
   triggers?: string[];
 }
 
 /** Structured result of `skillsCatalog` — skills-catalog-result.schema.json. */
 export interface SkillsCatalogResult {
-  /** Every skill discovered under `.metaproject/skills/gdskills/`. */
+  /** Every bundled and project skill discovered, sorted by path. */
   skills: SkillsCatalogEntry[];
   /** ISO timestamp of the live read — never a cache-write timestamp. */
   generatedAt: string;
@@ -679,8 +682,13 @@ export interface SkillLoadResult {
   path: string;
   /** The SKILL.md body verbatim, including frontmatter; "" when not found. */
   content: string;
-  /** False when name/path did not resolve to a known skill — never a thrown error. */
+  /** False when name/path did not resolve to one skill — never a thrown error. */
   found: boolean;
+  /**
+   * Set, with `found` false, when the bare name matches several project skills
+   * and no bundled one: the project-relative paths to load one of them by.
+   */
+  ambiguousPaths?: string[];
 }
 
 /**
@@ -851,14 +859,19 @@ export interface MetaprojectPort {
 
   // --- additive OPTIONAL read operations: gdskills runtime discovery ---------
   // Same OPTIONAL contract as the batches above: an absent method is an
-  // "unavailable" operation (a structured result), never a throw. Gives
-  // `.metaproject/skills/gdskills/` a structured discovery/load path instead
+  // "unavailable" operation (a structured result), never a throw. Gives the
+  // bundled skills (`.metaproject/skills/gdskills/`) and the project's own
+  // (`.metaproject/project-skills/`) a structured discovery/load path instead
   // of relying solely on CLAUDE.md/index.md prose routing (docs/requirements/
   // keryx-skills-runtime-tools).
 
-  /** Every skill discovered under `.metaproject/skills/gdskills/` (gdskills). */
+  /** Every bundled and project skill, each marked with its `source` (gdskills). */
   skillsCatalog?(input: Record<string, never>): Promise<SkillsCatalogResult>;
-  /** One skill's full SKILL.md body, by name or exact path (gdskills). */
+  /**
+   * One skill's full SKILL.md body, by name or exact path (gdskills). A name in
+   * both trees is the bundled skill; one that only several project skills share
+   * is refused with their paths.
+   */
   loadSkill?(input: { name: string }): Promise<SkillLoadResult>;
   /** The project rules and skills a code-writing or test-writing worker must read for these files (gdskills). */
   skillsResolveContext?(input: {

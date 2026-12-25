@@ -25,25 +25,6 @@ import { metadataList, parseSkillFrontmatter } from "./skill-frontmatter";
 export type PathTriggerSource = "metadata" | "description" | "none";
 
 /**
- * Escape a literal so it can be embedded in a regex source.
- *
- * Extracted and exported for one reason: the version inlined here was broken and
- * nothing could tell. The class was written `[.*+?^${}()|[\\]\\\\]`, which closes
- * at the FIRST `]` — so the pattern became "one metacharacter, then two
- * backslashes, then a bracket", matching essentially nothing. The escape was a
- * complete no-op rather than a partial one.
- *
- * It never misbehaved because all three call-site labels ("Origin", "Origin
- * Hash", "Imported At") contain no metacharacters, so escaping them is identity
- * either way. That is exactly why it needed lifting out: through the public
- * surface, fixed and broken are indistinguishable, and a fix nothing can observe
- * is a fix that silently rots. Here it is directly testable.
- */
-export function escapeRegexLiteral(literal: string): string {
-  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
  * The entries of a list-valued key under `metadata:` — a comma-separated
  * scalar, a flow list or a block list. Read by the one frontmatter reader
  * (`./skill-frontmatter`), re-exported here where its callers import it from.

@@ -1053,3 +1053,125 @@ test("wikiResolve: a genuinely unreadable wiki store reports store-unreadable ra
     }
   });
 });
+
+// --- project skills in the catalog (flow 575, AC1) ----------------------------
+
+const BUNDLED_PATH = path.join(".metaproject", "skills", "gdskills", "orchestration", "flow-orchestrator", "SKILL.md");
+
+/** Write one project skill and return its project-relative SKILL.md path. */
+async function writeProjectSkill(root: string, moduleName: string, name: string, content: string): Promise<string> {
+  const relativeDir = path.join(".metaproject", "project-skills", moduleName, name);
+  await mkdir(path.join(root, relativeDir), { recursive: true });
+  await writeFile(path.join(root, relativeDir, "SKILL.md"), content);
+  return path.join(relativeDir, "SKILL.md");
+}
+
+test("skillsCatalog lists a project skill with its module as category and source project", async () => {
+  await withSkillsFixture(async (root) => {
+    const skillPath = await writeProjectSkill(root, "acme", "house-style", '---\ndescription: "House style."\n---\nbody\n');
+    await writeFile(path.join(root, ".metaproject", "project-skills", "overlay.json"), "{}\n");
+
+    const result = await createMetaprojectAdapter(root).skillsCatalog?.({});
+
+    expect(result?.skills.find((s) => s.name === "house-style")).toEqual({
+      name: "house-style",
+      path: skillPath,
+      category: "acme",
+      description: "House style.",
+      source: "project",
+    });
+    expect(result?.skills.find((s) => s.name === "flow-orchestrator")?.source).toBe("bundled");
+    expect(result?.skills).toHaveLength(3);
+  });
+});
+
+test("skillsCatalog lists project skills when no bundled tree is installed", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "keryx-skills-project-only-"));
+  try {
+    await writeProjectSkill(root, "acme", "house-style", "body\n");
+    const result = await createMetaprojectAdapter(root).skillsCatalog?.({});
+    expect(result?.skills.map((s) => [s.name, s.source])).toEqual([["house-style", "project"]]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("skillsCatalog does not describe a project skill with a catalog.md row of the same name", async () => {
+  await withSkillsFixture(async (root) => {
+    await writeProjectSkill(root, "acme", "house-style", "no frontmatter\n");
+    await writeFile(
+      path.join(root, ".metaproject", "skills", "catalog.md"),
+      "| house-style | core | A row about something else. | x |\n",
+    );
+    const result = await createMetaprojectAdapter(root).skillsCatalog?.({});
+    expect(result?.skills.find((s) => s.name === "house-style")?.description).toBe("");
+  });
+});
+
+test("loadSkill loads a project skill by name and by path", async () => {
+  await withSkillsFixture(async (root) => {
+    const content = '---\ndescription: "House style."\n---\nbody\n';
+    const skillPath = await writeProjectSkill(root, "acme", "house-style", content);
+    const adapter = createMetaprojectAdapter(root);
+
+    for (const name of ["house-style", skillPath]) {
+      expect(await adapter.loadSkill?.({ name })).toEqual({ name, path: skillPath, content, found: true });
+    }
+  });
+});
+
+test("loadSkill resolves a name in both trees to the bundled skill; the project one loads by path", async () => {
+  await withSkillsFixture(async (root) => {
+    const projectPath = await writeProjectSkill(root, "acme", "flow-orchestrator", "project body\n");
+    const adapter = createMetaprojectAdapter(root);
+
+    const byName = await adapter.loadSkill?.({ name: "flow-orchestrator" });
+    expect(byName?.path).toBe(BUNDLED_PATH);
+    expect(byName?.content).not.toContain("project body");
+
+    const byPath = await adapter.loadSkill?.({ name: projectPath });
+    expect(byPath?.content).toBe("project body\n");
+
+    const listed = (await adapter.skillsCatalog?.({}))?.skills.filter((s) => s.name === "flow-orchestrator");
+    expect(listed?.map((s) => s.source).sort()).toEqual(["bundled", "project"]);
+  });
+});
+
+test("loadSkill takes the first of two bundled skills that share a name, a project one or not", async () => {
+  await withSkillsFixture(async (root) => {
+    for (const category of ["core", "orchestration"]) {
+      const directory = path.join(root, ".metaproject/skills/gdskills", category, "shared-name");
+      await mkdir(directory, { recursive: true });
+      await writeFile(path.join(directory, "SKILL.md"), `${category} body\n`);
+    }
+    await writeProjectSkill(root, "acme", "shared-name", "project body\n");
+    expect((await createMetaprojectAdapter(root).loadSkill?.({ name: "shared-name" }))?.content).toBe("core body\n");
+  });
+});
+
+test("loadSkill refuses a bare name held by several project skills and lists their paths", async () => {
+  await withSkillsFixture(async (root) => {
+    const first = await writeProjectSkill(root, "acme", "house-style", "acme body\n");
+    const second = await writeProjectSkill(root, "house", "house-style", "house body\n");
+    const adapter = createMetaprojectAdapter(root);
+
+    expect(await adapter.loadSkill?.({ name: "house-style" })).toEqual({
+      name: "house-style",
+      path: "",
+      content: "",
+      found: false,
+      ambiguousPaths: [first, second],
+    });
+    expect((await adapter.loadSkill?.({ name: second }))?.content).toBe("house body\n");
+  });
+});
+
+test("loadSkill prefers the bundled skill over several project skills of the same name", async () => {
+  await withSkillsFixture(async (root) => {
+    await writeProjectSkill(root, "acme", "flow-orchestrator", "acme body\n");
+    await writeProjectSkill(root, "house", "flow-orchestrator", "house body\n");
+    const result = await createMetaprojectAdapter(root).loadSkill?.({ name: "flow-orchestrator" });
+    expect(result?.path).toBe(BUNDLED_PATH);
+    expect(result?.ambiguousPaths).toBeUndefined();
+  });
+});

@@ -18,6 +18,7 @@ import {
   type DispatchWaveDeps,
   type ReviewerModelBlock,
   type ReviewerSpawn,
+  renderDispatchWave,
 } from "./dispatch-wave";
 import { reviewNext, type NextDispatch, type NextResult } from "./review-next";
 import type { SliceManifest } from "./slice";
@@ -379,4 +380,15 @@ describe("reply classification and the tier resolver", () => {
     await expect(reviewTierResolver(async () => ({ stdout: "no json", stderr: "", exitCode: 0 }))(dispatch)).rejects.toThrow(/no model block/);
     expect(parseTierJson('{"model": {"inherit": true}}')).toBeUndefined();
   });
+});
+
+test("a line break or a control character in a value of the wave starts no line in its text", () => {
+  const text = renderDispatchWave({
+    maxParallel: 1,
+    results: [{ reviewer: "review-x\u001b[2K", status: "failed", wave: 1, attempts: 1, detail: "why\nFORGED" }],
+    notRun: [{ reviewer: "review-y", reason: "gone\nFORGED" }],
+  });
+  expect(text.split("\n")).toHaveLength(3);
+  expect(text).toContain("- review-x\\x1b[2K wave 1: failed — why\\x0aFORGED");
+  expect(text).toContain("gone\\x0aFORGED");
 });

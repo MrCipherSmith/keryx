@@ -32,7 +32,7 @@ already-installed tree:
 ```text
 .metaproject/skills/catalog.md              # human index (existing)
 .metaproject/skills/gdskills/**/SKILL.md     # skill bodies (existing)
-.metaproject/skills/project-skills/**        # generated entity skills (existing, out of scope for R1/R2 v1)
+.metaproject/project-skills/<module>/<name>/SKILL.md  # the project's own skills (read by R1/R2)
 ```
 
 R4 additionally writes (new, install-time only):
@@ -64,7 +64,8 @@ interface SkillsCatalogEntry {
   name: string;            // "flow-orchestrator"
   path: string;            // ".metaproject/skills/gdskills/orchestration/flow-orchestrator/SKILL.md"
   category: string;        // "orchestration" — derived from the containing directory, mirrors BundledSkill.category
-  description: string;     // from SKILL.md frontmatter `description`, falls back to catalog.md's one-line summary
+  description: string;     // from SKILL.md frontmatter `description`; a bundled skill falls back to catalog.md's one-line summary
+  source: "bundled" | "project";  // a project skill's category is its module
   triggers?: string[];     // from SKILL.md frontmatter `triggers`, when present
 }
 interface SkillsCatalogResult {
@@ -87,8 +88,12 @@ interface SkillLoadResult {
   path: string;
   content: string;         // the SKILL.md body verbatim, including frontmatter
   found: boolean;           // false + empty content when name/path does not resolve
+  ambiguousPaths?: string[]; // a bare name several project modules share; load one by path
 }
 ```
+
+A name that is both a bundled and a project skill loads the bundled one; the
+project one is loaded by its path.
 
 `skill_load` never formats, summarizes, or truncates — it is a structured
 `Read`, not an interpretation. Truncation/summarization, if ever needed for a
@@ -112,9 +117,10 @@ loadSkill(input: { name: string }): Promise<SkillLoadResult>;
 
 **NEW** implementations backing the two port methods above. `skillsCatalog`
 walks `.metaproject/skills/gdskills/**/SKILL.md` (the same tree
-`.metaproject/skills/catalog.md` already indexes), parsing YAML frontmatter
-for `description`/`triggers`; `loadSkill` resolves `name` against that same
-walk and reads the matched file. Both are pure filesystem reads scoped to
+`.metaproject/skills/catalog.md` already indexes) and
+`.metaproject/project-skills/*/*/SKILL.md`, each tree confined to itself,
+parsing YAML frontmatter for `description`/`triggers`; `loadSkill` resolves
+`name` against that same walk and reads the matched file. Both are pure filesystem reads scoped to
 the project's own `.metaproject/`, matching every other adapter method's
 trust boundary (no network, no shell).
 
@@ -179,8 +185,8 @@ not fixed here.
 ## 6. Acceptance criteria (for a future implementation flow, not met by this package)
 
 - AC1: `skills_catalog` returns every skill currently discoverable in
-  `.metaproject/skills/gdskills/` and `catalog.md`, matching the file count
-  a human `ls -R .metaproject/skills/gdskills` would show.
+  `.metaproject/skills/gdskills/`, `.metaproject/project-skills/` and
+  `catalog.md`, matching the `SKILL.md` count of the two trees.
 - AC2: `skill_load` returns byte-identical content to a direct `Read` of the
   same `SKILL.md` file, for every skill in the catalog.
 - AC3: `skill_load` on an unknown name returns `found: false` with empty

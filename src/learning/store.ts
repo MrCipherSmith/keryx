@@ -8,6 +8,7 @@ import path from "node:path";
 import { isAcceptCapability, type AcceptCapability } from "./accept-capability";
 import { pathExists, withFileLock } from "../lib/fs";
 import { writeContained } from "../lib/contained-write";
+import { printErrorLine } from "../lib/terminal-print";
 import {
   assertInsideLearningRoot,
   assertValidLearningId,
@@ -178,7 +179,7 @@ export async function listPatterns(
         record = await readPattern(root, id, scope, options);
       } catch (error) {
         if (error instanceof LearningStoreError && error.reason === "learning-record-identity-mismatch") {
-          console.error(`keryx learn: WARNING — skipping stored file for "${id}" (${scope}): ${error.message}`);
+          printErrorLine(`keryx learn: WARNING — skipping stored file for "${id}" (${scope}): ${error.message}`);
         }
         continue;
       }

@@ -265,6 +265,13 @@ test("an unresolvable ref exits 2 and says so as DATA under --json", async () =>
   expect(errors.join("\n")).toBe("");
 });
 
+test("a git failure of several lines keeps its lines on stderr", async () => {
+  await forkedRepo({ onBase: FOUR_ASSERTIONS, onBranch: ONE_ASSERTION });
+  await writeFile(path.join(ROOT, ".git", "index"), "not an index\n".repeat(20));
+  await reviewCommand(["floor"]);
+  expect([process.exitCode, errors.join("\n")]).toEqual([2, expect.stringMatching(/^cannot-scan: .*\n.*index/)]);
+});
+
 test("a diff file that cannot be read exits 2, distinct from a finding's 1", async () => {
   await reviewCommand(["floor", "--diff", path.join(ROOT, "nope", "missing.diff")]);
 

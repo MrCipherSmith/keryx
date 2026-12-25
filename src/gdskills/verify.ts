@@ -2,14 +2,17 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathExists, toPosix } from "../lib/fs";
 import { readJsonFileOr } from "../lib/json";
+import { terminalSafe } from "../lib/terminal-safe";
 import { relevantAcceptedMemory } from "../memory/relevant";
 import { wikiValidate } from "../wiki/service";
 import {
+  importHeaderValue,
   PROJECT_SKILL_REPORTS_DIR,
   PROJECT_SKILLS_DIR,
   PROJECT_SKILLS_MANIFEST_PATH,
   projectSkillReportFileName,
   type ProjectSkillRegistryEntry,
+  withLastVerified,
 } from "./project-skills";
 import { resolveProjectSkill } from "./resolve";
 import { parseSkillFrontmatter } from "./skill-frontmatter";
@@ -71,7 +74,7 @@ export async function verifyProjectSkill(
   const registry = manifest.modules?.gdskills?.projectSkillRegistry ?? [];
   const resolved = await resolveProjectSkill(projectRoot, options.input, registry);
   if (!resolved) {
-    throw new Error(`Project skill not found for: ${options.input}`);
+    throw new Error(`Project skill not found for: ${terminalSafe(options.input).text}`);
   }
 
   const skillMdPath = path.join(resolved.packageRoot, "SKILL.md");
@@ -111,7 +114,7 @@ export async function verifyProjectSkill(
     await mkdir(path.dirname(reportPath), { recursive: true });
     await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
     await writeFile(path.join(resolved.packageRoot, "verification.md"), renderVerificationMarkdown(report), "utf8");
-    await writeFile(skillMdPath, updateLastVerified(skillMd, verifiedAt), "utf8");
+    await writeFile(skillMdPath, withLastVerified(skillMd, verifiedAt), "utf8");
   }
 
   return report;
@@ -384,45 +387,12 @@ ${recommendations}
  */
 function parseSkillMetadata(skillMd: string, registryEntry?: ProjectSkillRegistryEntry): SkillMetadata {
   return {
-    version: readMetadataLine(skillMd, "Version") ?? parseSkillFrontmatter(skillMd).metadataVersion,
-    target: readMetadataLine(skillMd, "Target") ?? registryEntry?.target,
-    module: readMetadataLine(skillMd, "Module"),
-    status: readMetadataLine(skillMd, "Status"),
-    lastVerified: readMetadataLine(skillMd, "Last Verified"),
+    version: importHeaderValue(skillMd, "Version") ?? parseSkillFrontmatter(skillMd).metadataVersion,
+    target: importHeaderValue(skillMd, "Target") ?? registryEntry?.target,
+    module: importHeaderValue(skillMd, "Module"),
+    status: importHeaderValue(skillMd, "Status"),
+    lastVerified: importHeaderValue(skillMd, "Last Verified"),
   };
-}
-
-function readMetadataLine(content: string, label: string): string | undefined {
-  const match = content.match(new RegExp(`^${escapeRegExp(label)}:\\s*(.+)$`, "m"));
-  return match?.[1]?.trim();
-}
-
-function updateLastVerified(skillMd: string, verifiedAt: string): string {
-  if (/^Last Verified:/m.test(skillMd)) {
-    return skillMd.replace(/^Last Verified:.*$/m, `Last Verified: ${verifiedAt}`);
-  }
-
-  if (/^Status:.*$/m.test(skillMd)) {
-    return skillMd.replace(/^Status:.*$/m, (line) => `${line}\nLast Verified: ${verifiedAt}`);
-  }
-
-  // No Status line either — an imported skill from before the import kept the
-  // keryx header. Returning the file unchanged here is why such a skill stayed
-  // "last verified: never" after every verification. Put the line after the
-  // origin block, or straight after the frontmatter.
-  if (/^Imported At:.*$/m.test(skillMd)) {
-    return skillMd.replace(/^Imported At:.*$/m, (line) => `${line}\nLast Verified: ${verifiedAt}`);
-  }
-  if (skillMd.startsWith("---")) {
-    const end = skillMd.indexOf("\n---", 3);
-    if (end !== -1) {
-      const afterFence = end + "\n---".length;
-      const insertAt = skillMd[afterFence] === "\n" ? afterFence + 1 : afterFence;
-      return `${skillMd.slice(0, insertAt)}Last Verified: ${verifiedAt}\n${skillMd.slice(insertAt)}`;
-    }
-  }
-
-  return skillMd;
 }
 
 function inferModuleFromPath(packageRoot: string): string {
@@ -430,8 +400,4 @@ function inferModuleFromPath(packageRoot: string): string {
   const index = parts.indexOf(path.posix.basename(PROJECT_SKILLS_DIR));
   const next = parts[index + 1];
   return index >= 0 && next ? next : "general";
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

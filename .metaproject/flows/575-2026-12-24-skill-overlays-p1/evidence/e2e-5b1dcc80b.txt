@@ -1,0 +1,84 @@
+## install
+# skills overlay install
+
+Source: file://<tmp>/e2e.ec5h/ov, commit 45d6a25a248e98bd78867550263cab6006adf16f
+
+installed: 3
+
+- installed `review/review-acme`
+- installed `review/review-house`
+- installed `rule acme.md`
+
+exit=0
+## again
+# skills overlay install
+
+Source: file://<tmp>/e2e.ec5h/ov, commit 45d6a25a248e98bd78867550263cab6006adf16f
+
+unchanged: 3
+
+- unchanged `review/review-acme`
+- unchanged `review/review-house`
+- unchanged `rule acme.md`
+
+exit=0
+## reviewers
+- review-style
+- review-testing-practices
+- review-ui-ux
+- review-verifier
+
+## project-local
+
+- review-acme (git+file://<tmp>/e2e.ec5h/ov#45d6a25a248e98bd78867550263cab6006adf16f:project-skills/review/review-acme/SKILL.md — clean)
+  - copy: unmodified, accepted: null
+  - paths: src/** [metadata]
+- review-house (git+file://<tmp>/e2e.ec5h/ov#45d6a25a248e98bd78867550263cab6006adf16f:project-skills/review/review-house/SKILL.md — clean)
+  - copy: unmodified, accepted: null
+  - paths: none — dispatched on every round [none]
+
+verify=0
+## dry
+# skills overlay update (dry run)
+
+Source: file://<tmp>/e2e.ec5h/ov, commit 21a4b436cf38ac2384f8935132d3b5fa6924ae6e
+
+modified: 1 · would-update: 1 · would-remove: 1
+
+- modified `review/review-acme` — edited in the project and kept; --force replaces it
+- would-update `review/review-house`
+- would-remove `rule acme.md`
+
+exit=0
+## update
+# skills overlay update
+
+Source: file://<tmp>/e2e.ec5h/ov, commit 21a4b436cf38ac2384f8935132d3b5fa6924ae6e
+
+modified: 1 · updated: 1 · removed: 1
+
+- modified `review/review-acme` — edited in the project and kept; --force replaces it
+- updated `review/review-house`
+- removed `rule acme.md`
+
+exit=0
+
+Local line.
+## json
+review-acme modified None clean 0263cab6006adf16f:project-skills/review/review-acme/SKILL.md
+review-house unmodified None clean 32d3b5fa6924ae6e:project-skills/review/review-house/SKILL.md
+## force
+# skills overlay update
+
+Source: file://<tmp>/e2e.ec5h/ov, commit 21a4b436cf38ac2384f8935132d3b5fa6924ae6e
+
+updated: 1 · unchanged: 1
+
+- updated `review/review-acme` — replaced local changes (--force)
+- unchanged `review/review-house`
+
+exit=0
+## bad
+--from carries a credential. Give the URL without it and let git's own credential helper or SSH key supply it.
+exit=1
+<tmp>/e2e.ec5h

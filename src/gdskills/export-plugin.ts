@@ -10,6 +10,8 @@ import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path";
 import { pathExists, toPosix } from "../lib/fs";
 import { readJsonFileOr } from "../lib/json";
+import { DEFAULT_SKILL_VERSION, importHeaderValue, isImportHeaderLine, withoutFrontmatter } from "./project-skills";
+import { parseSkillFrontmatter } from "./skill-frontmatter";
 
 export interface PluginExportInput {
   packageRoot: string;
@@ -26,28 +28,17 @@ export interface PluginExportResult {
 
 const SAFE_DIRS = ["references", "templates", "assets", "scripts"];
 
-function skillTitle(skillMd: string, fallback: string): string {
-  const heading = skillMd.split("\n").find((line) => line.startsWith("# "));
-  return heading ? heading.slice(2).trim() : fallback;
-}
+const MAX_DESCRIPTION_LENGTH = 240;
 
+/** The frontmatter's description, else the first line of the text that is neither a heading nor a label. */
 function skillDescription(skillMd: string): string {
-  // First non-heading, non-metadata paragraph line.
-  for (const line of skillMd.split("\n")) {
-    const trimmed = line.trim();
-    if (
-      trimmed.length > 0 &&
-      !trimmed.startsWith("#") &&
-      !/^(Version|Status|Type|Last Verified|Module):/i.test(trimmed)
-    ) {
-      return trimmed.slice(0, 240);
-    }
-  }
-  return `Metaproject project skill: ${skillTitle(skillMd, "skill")}`;
-}
-
-function skillVersion(skillMd: string): string {
-  return skillMd.match(/^Version:\s*(.+)$/m)?.[1]?.trim() ?? "0.1.0";
+  const lines = withoutFrontmatter(skillMd).split("\n").map((line) => line.trim());
+  // A label with no value yet is no description either.
+  const isLabel = (line: string): boolean => isImportHeaderLine(`${line} `) || /^type:/i.test(line);
+  const paragraph = lines.find((line) => line !== "" && !line.startsWith("#") && !isLabel(line));
+  const title = lines.find((line) => line.startsWith("# "))?.slice(2).trim() ?? "skill";
+  const description = parseSkillFrontmatter(skillMd).description || paragraph || `Metaproject project skill: ${title}`;
+  return description.slice(0, MAX_DESCRIPTION_LENGTH);
 }
 
 async function listFiles(root: string): Promise<string[]> {
@@ -85,7 +76,7 @@ export async function exportPluginSkill(
   const skillMd = (await pathExists(skillMdPath)) ? await readFile(skillMdPath, "utf8") : "";
   const pluginName = `${input.module}-${input.name}`;
   const description = skillDescription(skillMd);
-  const version = skillVersion(skillMd);
+  const version = importHeaderValue(skillMd, "Version") ?? DEFAULT_SKILL_VERSION;
 
   const skillDir = path.join(input.outputRoot, "skills", input.name);
   const claudePluginDir = path.join(input.outputRoot, ".claude-plugin");

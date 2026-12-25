@@ -76,6 +76,7 @@ if (import.meta.main) {
 
 import { ShellFlagError } from "./commands/shell";
 import { formatUnknownCommandMessage } from "./lib/suggest";
+import { printError } from "./lib/terminal-print";
 // A-2 (flow 356, audit remediation 3): `CLI_ROUTES`, `printCommandHelp` and
 // everything else dispatch needs moved to `./cli-registry` to break a cycle
 // with `commands/help.ts` — see that file's header for the full reasoning.
@@ -212,7 +213,7 @@ export function exitCodeForError(error: unknown): number {
 
 if (import.meta.main) {
   main().catch((error: unknown) => {
-    console.error(error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = exitCodeForError(error);
   });
 }

@@ -1,6 +1,6 @@
 // Tests for terminalSafe (R1-02, flow 319 review round 1).
 import { describe, expect, test } from "bun:test";
-import { TerminalSafeTracker, selfAnsweredLine, terminalSafe, terminalSafeBlock } from "./terminal-safe";
+import { TerminalSafeTracker, commandArgOr, selfAnsweredLine, terminalSafe, terminalSafeBlock } from "./terminal-safe";
 
 describe("terminalSafe", () => {
   test("passes plain ASCII through unchanged, unescaped", () => {
@@ -192,4 +192,9 @@ describe("selfAnsweredLine", () => {
   test("leaves a question of exactly 100 code points whole", () => {
     expect(selfAnsweredLine("a".repeat(100), "ok")).toBe(`${"a".repeat(100)} → ok`);
   });
+});
+
+test("commandArgOr: only a plain name or path is put into a command for copying", () => {
+  for (const plain of ["house", "acme/v1.2_x-y", ".metaproject"]) expect(commandArgOr(plain, "<dir>")).toBe(plain);
+  for (const other of ["", "-x", "a b", "$(x)", "a'b", "a\nb", "имя"]) expect(commandArgOr(other, "<dir>")).toBe("<dir>");
 });

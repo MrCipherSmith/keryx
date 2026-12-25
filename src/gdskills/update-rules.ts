@@ -1,7 +1,11 @@
 import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeContained } from "../lib/contained-write";
+import { printText } from "../lib/terminal-print";
+import { terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { pathExists } from "../lib/fs";
+import { loadOverlayRecord } from "./copy-state";
+import { movedRulePath } from "./overlay-plan";
 import { gateRowParts, gateText, portableOriginRef, type ImportSecurity } from "./import-skills";
 import { projectRuleEntry } from "./import-rules";
 import { readProjectRuleRegistry, sha256Hex, updateProjectRuleRegistry, type ProjectRuleMode, type ProjectRuleRegistryEntry } from "./project-rules";
@@ -54,18 +58,25 @@ export async function updateProjectRules(options: UpdateProjectRulesOptions): Pr
   const registry = await readProjectRuleRegistry(options.projectRoot);
   const selected = options.ref === undefined ? registry : registry.filter((entry) => entry.ref === options.ref);
   if (options.ref !== undefined && selected.length === 0) {
-    throw new Error(`keryx skills update --rules: no imported rule ${options.ref}. Imported: ${registry.map((entry) => entry.ref).join(", ") || "none"}.`);
+    throw new Error(`keryx skills update --rules: no imported rule ${terminalSafe(options.ref).text}. Imported: ${registry.map((entry) => terminalSafe(entry.ref).text).join(", ") || "none"}.`);
   }
   await assertProjectWritesContained(options.projectRoot, [
     ...selected.filter((entry) => entry.mode === "copy").map((entry) => entry.path),
     PROJECT_SKILLS_MANIFEST_PATH,
   ]);
 
+  const overlay = await loadOverlayRecord(options.projectRoot);
+  // A copy `keryx update` moved out of core/ is still recorded at its old path until the next overlay update.
+  const overlayRules = new Set(overlay?.rules.flatMap((rule) => [rule.path, movedRulePath(rule.path) ?? rule.path]) ?? []);
   const dryRun = options.dryRun === true;
   const rows: UpdatedProjectRule[] = [];
   const upsert: ProjectRuleRegistryEntry[] = [];
   for (const entry of selected) {
     const base = { ref: entry.ref, mode: entry.mode, path: entry.path, origin: entry.origin, oldSha256: entry.sha256 };
+    if (overlayRules.has(entry.path)) {
+      rows.push({ ...base, status: "skipped", reason: "installed from the overlay; run `keryx skills overlay update`" });
+      continue;
+    }
     const originPath = resolveOriginPath(entry.origin, options.projectRoot);
     const originInfo = await lstat(originPath).catch(() => undefined);
     if (originInfo === undefined || !originInfo.isFile()) {
@@ -103,8 +114,7 @@ export async function updateProjectRules(options: UpdateProjectRulesOptions): Pr
     const next = projectRuleEntry(
       {
         ref: entry.ref,
-        content,
-        writtenText: verdict.content,
+        gatedText: verdict.content,
         origin: portableOriginRef(originPath, options.projectRoot),
         originSha256: newSha256,
       },
@@ -133,7 +143,7 @@ export function renderUpdateProjectRulesMarkdown(result: UpdateProjectRulesResul
     const hashes = row.newSha256 !== undefined && row.newSha256 !== row.oldSha256 ? ` ${row.oldSha256.slice(0, 8)} → ${row.newSha256.slice(0, 8)}` : "";
     return `- ${row.status} \`${row.ref}\` (${row.mode})${hashes}${row.reason !== undefined ? ` — ${row.reason}` : ""}`;
   });
-  return `${heading}\n\n${lines.join("\n")}\n`;
+  return `${heading}\n\n${terminalSafeLines(lines)}\n`;
 }
 
 export async function runSkillsUpdateRulesCommand(args: string[]): Promise<void> {
@@ -145,6 +155,7 @@ export async function runSkillsUpdateRulesCommand(args: string[]): Promise<void>
     force: args.includes("--force"),
     allowFlagged: args.includes("--allow-flagged"),
   });
-  console.log(args.includes("--json") ? JSON.stringify(result, null, 2) : renderUpdateProjectRulesMarkdown(result));
+  if (args.includes("--json")) console.log(JSON.stringify(result, null, 2));
+  else printText(renderUpdateProjectRulesMarkdown(result));
   if (result.rules.some((row) => row.status === "refused")) process.exitCode = 1;
 }

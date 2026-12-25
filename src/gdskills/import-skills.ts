@@ -2,6 +2,8 @@ import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { optionValue, optionValues } from "../lib/args";
+import { printText } from "../lib/terminal-print";
+import { commandArgOr, terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { ContainedWriteError, writeContained } from "../lib/contained-write";
 import { pathExists, toPosix } from "../lib/fs";
 import { BUNDLED_GDSKILLS } from "./catalog";
@@ -17,14 +19,19 @@ import {
   resolveRuleReference,
   ruleReferences,
 } from "./rule-references";
+import { loadOverlayRecord } from "./copy-state";
 import { frontmatterList, frontmatterScalar, metadataList, parseSkillFrontmatter } from "./skill-frontmatter";
 import {
   assertProjectWritesContained,
   createProjectSkill,
   hasProjectSkillSlug,
-  PROJECT_SKILLS_MANIFEST_PATH,
   projectSkillKey,
   projectSkillPackagePath,
+  DEFAULT_SKILL_VERSION,
+  importHeaderValue,
+  readProjectSkillRegistry,
+  stampImportHeader,
+  withInstalledHash,
   hashOriginContent,
   projectSkillSlug,
   projectSkillWritePaths,
@@ -377,7 +384,7 @@ async function refuseUncontainedWrites(label: string, projectRoot: string, paths
     await assertProjectWritesContained(projectRoot, paths);
   } catch (error) {
     if (error instanceof ContainedWriteError) {
-      throw new Error(`${label}: ${error.message}. Nothing was written.`, { cause: error });
+      throw new Error(`${label}: ${terminalSafe(error.message).text}. Nothing was written.`, { cause: error });
     }
     throw error;
   }
@@ -399,7 +406,7 @@ export type UpdateProjectSkillsOptions = {
  * moved on. A skill with no Origin is skipped, not guessed.
  */
 export async function updateProjectSkills(options: UpdateProjectSkillsOptions): Promise<ImportProjectSkillsResult> {
-  const registry = await readRegistry(options.projectRoot);
+  const registry = await readProjectSkillRegistry(options.projectRoot);
   const selected = selectForUpdate(registry, options);
   if (selected.length === 0) {
     throw new Error(
@@ -411,9 +418,12 @@ export async function updateProjectSkills(options: UpdateProjectSkillsOptions): 
 
   // Every origin is read first, then every destination is checked, then the
   // first file is written — as in the import.
+  const overlay = await loadOverlayRecord(options.projectRoot);
   const plans: UpdatePlan[] = [];
   for (const entry of selected) {
-    plans.push(await planUpdate(options, entry));
+    // An overlay package is one unit with its other files and its record, whatever its origin.
+    const listed = overlay?.packages.some((item) => item.module === entry.module && item.name === entry.name) === true;
+    plans.push(listed ? overlayOwnedRow(entry) : await planUpdate(options, entry));
   }
   // The templates beside each origin are read with it. An update takes the
   // source's version of every one, as it does of SKILL.md.
@@ -552,7 +562,7 @@ export function renderImportProjectSkillsMarkdown(result: ImportProjectSkillsRes
       "Non-review modules are registered for `keryx skills route`. They are NOT injected into flow-orchestrator's fixed pipeline — name the skill in a dispatch if you want it there.",
     );
   }
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }
 
 /** `keryx skills update`'s text output: the same rows and warnings as an import, in an update's words. */
@@ -603,7 +613,7 @@ export function renderUpdateProjectSkillsMarkdown(result: ImportProjectSkillsRes
       `Reviewers: \`keryx review reviewers\` must list every updated ${PROJECT_REVIEWER_MODULE}/* name. That is the same call review-orchestrator makes.`,
     );
   }
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }
 
 /** Which file the reviewer ends up reading, for the rows where that is not obvious from the status. */
@@ -684,7 +694,7 @@ type ImportSource = {
 const DEPRECATED_REASON = "deprecated";
 
 /** `deprecated: true` in the frontmatter, top-level or under `metadata:`. */
-function isDeprecated(content: string): boolean {
+export function isDeprecated(content: string): boolean {
   const value = frontmatterScalar(content, "deprecated", "top") ?? frontmatterScalar(content, "deprecated", "metadata");
   return value !== undefined && /^true$/i.test(value);
 }
@@ -705,9 +715,23 @@ const KNOWN_CATEGORIES = new Set([
   "testing",
 ]);
 
-/** `metadata.category`, else a top-level `category`, when it is a module keryx knows. */
+/** `metadata.category`, else a top-level `category`, as the skill has it. */
+function declaredCategory(content: string): string | undefined {
+  return frontmatterScalar(content, "category", "metadata") ?? frontmatterScalar(content, "category", "top");
+}
+
+/** What to correct in a SKILL.md whose module {@link inferModule} cannot tell; reads on from "belongs to". */
+export function categoryAdvice(content: string): string {
+  const known = [...KNOWN_CATEGORIES].join(", ");
+  const declared = declaredCategory(content);
+  return declared
+    ? `: its category "${declared}" is not one keryx knows; use one of ${known}`
+    : `; give its SKILL.md a metadata.category: one of ${known}`;
+}
+
+/** The declared category, when it is a module keryx knows. */
 function frontmatterCategory(content: string): string | undefined {
-  const value = frontmatterScalar(content, "category", "metadata") ?? frontmatterScalar(content, "category", "top");
+  const value = declaredCategory(content);
   return value !== undefined && KNOWN_CATEGORIES.has(value) ? value : undefined;
 }
 
@@ -868,7 +892,7 @@ function candidateList(candidates: PackageCandidate[]): string {
         : BUNDLED_NAMES.has(candidate.slug)
           ? " (bundled keryx skill name — skipped unless --force)"
           : "";
-      return `  - ${candidate.name}${note}`;
+      return `  - ${terminalSafe(candidate.name).text}${note}`;
     })
     .join("\n");
 }
@@ -900,7 +924,7 @@ function refuseSharedDestinations(label: string, picked: { directory: string; so
   for (const [destination, directories] of byDestination) {
     if (directories.length > 1) {
       throw new Error(
-        `${label}: ${directories.sort().join(" and ")} both import as ${destination}. Narrow --only to one of them, or rename one directory.`,
+        `${label}: ${directories.sort().map((name) => terminalSafe(name).text).join(" and ")} both import as ${destination}. Narrow --only to one of them, or rename one directory.`,
       );
     }
   }
@@ -1068,7 +1092,7 @@ async function sourceFromDirectory(
         candidateList(candidates),
         "",
         "Example:",
-        `  ${label} --from ${options.from}${moduleFlag} --only '${example?.name ?? "<name>"}'`,
+        `  ${label} --from ${options.from}${moduleFlag} --only '${commandArgOr(example?.name ?? "", "<name>")}'`,
       ].join("\n"),
     );
   }
@@ -1079,7 +1103,7 @@ async function sourceFromDirectory(
   for (const candidate of selected) {
     if (!skipped(candidate) && !hasProjectSkillSlug(candidate.name)) {
       throw new Error(
-        `${label}: package directory ${candidate.name} has no letter or digit to name it by. ${
+        `${label}: package directory ${terminalSafe(candidate.name).text} has no letter or digit to name it by. ${
           tree ? "Rename the directory, or leave it out with --only." : renameOrNameAdvice(options)
         }`,
       );
@@ -1286,25 +1310,29 @@ function gateNotes(gate: WriteGate, dryRun: boolean): string[] {
  * Only the header's values can differ from the written file, and they are the
  * package's own name, module, origin and hash.
  */
-function plannedSkillText(
+export function plannedSkillText(
   content: string,
   header: { name: string; module: string; origin: string },
 ): string {
-  const version = parseSkillFrontmatter(content).metadataVersion ?? "0.1.0";
-  return stampImportHeader(
-    content,
-    [
-      `Version: ${version}`,
-      `Target: ${header.name}`,
-      `Module: ${header.module}`,
-      // `createProjectSkill` records the origin trimmed.
-      `Origin: ${header.origin.trim()}`,
-      `Origin Hash: ${hashOriginContent(content)}`,
-      `Imported At: ${new Date().toISOString()}`,
-      "Status: active",
-      "Last Verified: never",
-      "",
-    ].join("\n"),
+  const version = parseSkillFrontmatter(content).metadataVersion ?? DEFAULT_SKILL_VERSION;
+  // The installed hash is stamped here too, so the gate reads the line with the
+  // rest; `writeGatedSkill` recomputes it in case the gate redacted the text.
+  return withInstalledHash(
+    stampImportHeader(
+      content,
+      [
+        `Version: ${version}`,
+        `Target: ${header.name}`,
+        `Module: ${header.module}`,
+        // `createProjectSkill` records the origin trimmed.
+        `Origin: ${header.origin.trim()}`,
+        `Origin Hash: ${hashOriginContent(content)}`,
+        `Imported At: ${new Date().toISOString()}`,
+        "Status: active",
+        "Last Verified: never",
+        "",
+      ].join("\n"),
+    ),
   );
 }
 
@@ -1414,8 +1442,9 @@ async function writeOne(
     note: `Imported from ${options.from}`,
     origin: source.origin,
     originContent: source.content,
-    ...versionOption(source.content),
-    ...taskTypesOption(source.content),
+    // From the text the gate returned: these go into metaproject.json.
+    ...versionOption(gate.content),
+    ...taskTypesOption(gate.content),
     format: "single",
   });
   await writeGatedSkill(options.projectRoot, created, gate);
@@ -1446,6 +1475,20 @@ function mergeNotes(
 
 type RegistryEntry = { module: string; name: string; path: string };
 
+/** The row for a package `keryx skills overlay` installed, which this command does not rewrite. */
+function overlayOwnedRow(entry: RegistryEntry): { row: ImportedProjectSkill } {
+  return {
+    row: {
+      name: entry.name,
+      module: entry.module,
+      status: "skipped",
+      path: entry.path,
+      origin: "",
+      reason: "installed from the overlay; run `keryx skills overlay update`",
+    },
+  };
+}
+
 /** What an update does with one registry entry: a final row, or new content to write over it. */
 type UpdatePlan =
   | { row: ImportedProjectSkill }
@@ -1454,7 +1497,7 @@ type UpdatePlan =
 async function planUpdate(options: UpdateProjectSkillsOptions, entry: RegistryEntry): Promise<UpdatePlan> {
   const skillMd = path.join(options.projectRoot, entry.path, "SKILL.md");
   const current = await readFile(skillMd, "utf8");
-  let origin = options.from ?? metadataLine(current, "Origin");
+  let origin = options.from ?? importHeaderValue(current, "Origin");
   const skippedRow = (reason: string, recorded: string): { row: ImportedProjectSkill } => ({
     row: { name: entry.name, module: entry.module, status: "skipped", path: entry.path, origin: recorded, reason },
   });
@@ -1519,8 +1562,8 @@ async function writeUpdate(
     note: `Updated from origin ${origin}`,
     origin,
     originContent: content,
-    ...versionOption(content),
-    ...taskTypesOption(content),
+    ...versionOption(gate.content),
+    ...taskTypesOption(gate.content),
     format: "single",
   });
   await writeGatedSkill(options.projectRoot, created, gate);
@@ -1537,7 +1580,8 @@ async function writeUpdate(
 
 /**
  * Write the SKILL.md over the scaffold `createProjectSkill` just made: the text
- * planning already put through the gate, byte for byte.
+ * planning already put through the gate, byte for byte, with the header line that
+ * records the hash of that text.
  *
  * There is no second gate here, and none is needed. The scaffold is only the
  * source of the keryx header, whose values are the package's own name, module,
@@ -1550,97 +1594,11 @@ async function writeUpdate(
  * text, and a refusal happens before the first write.
  */
 async function writeGatedSkill(projectRoot: string, created: CreateProjectSkillResult, gate: WriteGate): Promise<void> {
-  await writeContained(projectRoot, toPosix(path.join(created.skillPath, "SKILL.md")), gate.content);
-}
-
-/**
- * The keryx header an imported skill keeps: `Version`, `Target`, `Module`,
- * the three origin lines, `Status`, `Last Verified` — in the scaffold's order.
- *
- * The import used to keep only the origin lines and drop the rest with the
- * scaffold. `keryx skills verify` reads exactly those dropped labels, so every
- * imported skill verified as `stale` (no Version, no Target) and could never
- * record a verification (no `Last Verified:` line to update). The source's
- * body stays byte-for-byte; the header is what makes it a project skill.
- */
-const IMPORT_HEADER_LABELS = [
-  "Version",
-  "Target",
-  "Module",
-  "Origin",
-  "Origin Hash",
-  "Imported At",
-  "Status",
-  "Last Verified",
-];
-
-const IMPORT_HEADER_LINE = new RegExp(`^(${IMPORT_HEADER_LABELS.join("|")}):\\s`);
-
-export function extractImportHeader(scaffold: string, version?: string): string {
-  const lines = scaffold
-    .split("\n")
-    .filter((line) => IMPORT_HEADER_LINE.test(line))
-    .map((line) => (version && line.startsWith("Version:") ? `Version: ${version}` : line));
-  return lines.length > 0 ? `${lines.join("\n")}\n` : "";
-}
-
-/**
- * Insert `header` right after the source's frontmatter.
- *
- * A header left by an earlier import — the run of header lines directly after
- * the frontmatter — is replaced, not stacked. Origin lines are stripped
- * wherever they are, as before. Other labels deeper in the body are the
- * author's text and are left alone: a `Status:` line in a template is not ours.
- */
-/** U+FEFF, which the frontmatter reader skips at the start of a file. */
-const BYTE_ORDER_MARK = 0xfeff;
-
-export function stampImportHeader(source: string, header: string): string {
-  if (!header) return source;
-  // The frontmatter reader (skill-frontmatter.ts) accepts a leading BOM and
-  // CRLF line ends, so the fences are found the same way here: the BOM stays in
-  // front of the file, and the header goes after the whole closing fence line.
-  const bom = source.charCodeAt(0) === BYTE_ORDER_MARK ? source.slice(0, 1) : "";
-  const stripped = source
-    .slice(bom.length)
-    .replace(/^Origin Hash:.*\n/gm, "")
-    .replace(/^Origin:.*\n/gm, "")
-    .replace(/^Imported At:.*\n/gm, "");
-  const insertAt = afterFrontmatter(stripped);
-  if (insertAt === undefined) return `${bom}${header}${stripped}`;
-  let bodyStart = insertAt;
-  while (true) {
-    const lineEnd = stripped.indexOf("\n", bodyStart);
-    const line = stripped.slice(bodyStart, lineEnd === -1 ? stripped.length : lineEnd);
-    if (!IMPORT_HEADER_LINE.test(line)) break;
-    bodyStart = lineEnd === -1 ? stripped.length : lineEnd + 1;
-  }
-  // A closing fence at the very end of the file has no line end of its own.
-  const separator = insertAt > 0 && stripped[insertAt - 1] !== "\n" ? "\n" : "";
-  return `${bom}${stripped.slice(0, insertAt)}${separator}${header}${stripped.slice(bodyStart)}`;
-}
-
-/**
- * The offset just past the frontmatter's closing fence line — its line end
- * included — or nothing when `text` does not open with a `---` line that is
- * closed by another. The same fences `frontmatterLines` reads.
- */
-function afterFrontmatter(text: string): number | undefined {
-  const firstEnd = text.indexOf("\n");
-  if (firstEnd === -1 || text.slice(0, firstEnd).trimEnd() !== "---") return undefined;
-  let start = firstEnd + 1;
-  while (start <= text.length) {
-    const lineEnd = text.indexOf("\n", start);
-    const next = lineEnd === -1 ? text.length : lineEnd + 1;
-    if (text.slice(start, lineEnd === -1 ? text.length : lineEnd).trimEnd() === "---") return next;
-    if (lineEnd === -1) return undefined;
-    start = next;
-  }
-  return undefined;
+  await writeContained(projectRoot, toPosix(path.join(created.skillPath, "SKILL.md")), withInstalledHash(gate.content));
 }
 
 /** The task types a skill declares (`metadata.task_types` or `taskTypes`, or the same at the top level). */
-function taskTypesOption(content: string): { taskTypes?: string[] } {
+export function taskTypesOption(content: string): { taskTypes?: string[] } {
   for (const read of [
     () => metadataList(content, "task_types"),
     () => metadataList(content, "taskTypes"),
@@ -1653,7 +1611,7 @@ function taskTypesOption(content: string): { taskTypes?: string[] } {
   return {};
 }
 
-function versionOption(content: string): { version?: string } {
+export function versionOption(content: string): { version?: string } {
   const version = parseSkillFrontmatter(content).metadataVersion;
   return version ? { version } : {};
 }
@@ -1974,7 +1932,7 @@ async function listTemplateFiles(sourcePath: string): Promise<string[]> {
 type TemplateOptions = { projectRoot: string; dryRun?: boolean; allowFlagged?: boolean };
 
 /** The first existing parent of `target` (project-relative, posix) that resolves to something other than a directory; a link that leaves the project or dangles is the containment check's business. */
-async function fileInTheWay(projectRoot: string, target: string): Promise<string | undefined> {
+export async function fileInTheWay(projectRoot: string, target: string): Promise<string | undefined> {
   let current = projectRoot;
   let relative = "";
   for (const part of target.split("/").slice(0, -1)) {
@@ -2155,7 +2113,7 @@ function inferNameFromUrl(url: string): string {
   return parts[parts.length - 1] ?? "imported-skill";
 }
 
-function inferModule(name: string, content: string): string {
+export function inferModule(name: string, content: string): string {
   const category = frontmatterCategory(content);
   if (category) return category;
   if (name.startsWith("review-") || name.startsWith("code-")) return PROJECT_REVIEWER_MODULE;
@@ -2169,20 +2127,6 @@ function wiringNote(moduleName: string): string {
     return "review-orchestrator will dispatch this after `keryx review reviewers` lists it";
   }
   return "registered for `keryx skills route`; not auto-injected into flow-orchestrator";
-}
-
-function metadataLine(content: string, label: string): string | undefined {
-  const match = content.match(new RegExp(`^${label}:\\s*(.+)$`, "m"));
-  return match?.[1]?.trim();
-}
-
-async function readRegistry(projectRoot: string): Promise<RegistryEntry[]> {
-  const { readJsonFileOr } = await import("../lib/json");
-  const manifestPath = path.join(projectRoot, PROJECT_SKILLS_MANIFEST_PATH);
-  const manifest = await readJsonFileOr<{
-    modules?: { gdskills?: { projectSkillRegistry?: RegistryEntry[] } };
-  }>(manifestPath, {});
-  return manifest.modules?.gdskills?.projectSkillRegistry ?? [];
 }
 
 function selectForUpdate(registry: RegistryEntry[], options: UpdateProjectSkillsOptions): RegistryEntry[] {
@@ -2239,7 +2183,7 @@ export async function runSkillsImportCommand(args: string[]): Promise<void> {
   if (args.includes("--json")) {
     console.log(JSON.stringify(result, null, 2));
   } else {
-    console.log(renderImportProjectSkillsMarkdown(result));
+    printText(renderImportProjectSkillsMarkdown(result));
   }
   exitNonZeroOnRefusal(result);
 }
@@ -2265,7 +2209,7 @@ export async function runSkillsUpdateCommand(args: string[]): Promise<void> {
   if (args.includes("--json")) {
     console.log(JSON.stringify(result, null, 2));
   } else {
-    console.log(renderUpdateProjectSkillsMarkdown(result));
+    printText(renderUpdateProjectSkillsMarkdown(result));
   }
   exitNonZeroOnRefusal(result);
 }
@@ -2286,7 +2230,7 @@ package\`). A real run that refused anything exits 1 after printing every row; a
 dry run (\`would-refuse\`) exits 0. --json rows carry a \`security\` object.`;
 
 export function printSkillsImportHelp(): void {
-  console.log(`keryx skills import
+  printText(`keryx skills import
 
 Copy a SKILL.md (or a directory of them) into this project's
 .metaproject/project-skills/<module>/<name>/, recording Origin so drift is
@@ -2399,11 +2343,13 @@ Examples:
 }
 
 export function printSkillsUpdateHelp(): void {
-  console.log(`keryx skills update
+  printText(`keryx skills update
 
 Re-read a project-skill's Origin and overwrite SKILL.md when the source moved on.
 The templates/ directory beside a local Origin is re-read with it, and each
 file in it replaces the project's copy.
+Skills and rules installed by \`keryx skills overlay\` are skipped here; use
+\`keryx skills overlay update\`.
 
 Usage:
   keryx skills update <module>/<name> [--from <new-origin>] [--dry-run] [--allow-flagged] [--json]
