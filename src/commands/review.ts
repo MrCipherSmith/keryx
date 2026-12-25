@@ -103,7 +103,7 @@ import { PackageGraphError, loadPackageGraph, readLayers } from "../review/layer
 import { changedFilesArgv, radiusDiffArgv, radiusRange, removedFilesArgv } from "../review/radius-range";
 import { findTextLinks, gitGrepSearcher, ripgrepSearcher } from "../review/text-links";
 import { detectTestCommand, writeTestsToRun } from "../review/tests-to-run";
-import { createGdgraphService, gitSourceReader, parseDiffHunks, workingTreeSourceReader } from "../gdgraph/service";
+import { createGdgraphService, gitSourceReader, parseDiffHunks, withRemovedFiles, workingTreeSourceReader } from "../gdgraph/service";
 import { keryxSelfCommand } from "../harness/tool/builtin/metaproject-tools";
 import { shellWord } from "../lib/shell-quote";
 import { layersSummaryLine } from "../review/layers-view";
@@ -214,7 +214,6 @@ import {
   changedExportsOf,
   renderDegradationPayloadBrief,
 } from "../review/degradation-payload";
-import { withRemovedFiles } from "../gdgraph/build";
 import type { GraphData } from "../gdgraph/types";
 import { discoverSessionCatalogue, readCatalogueFile, readsHostCatalogue } from "./session-catalogue";
 import { resolveCallerSession, type SessionSource } from "../lib/caller-session";
