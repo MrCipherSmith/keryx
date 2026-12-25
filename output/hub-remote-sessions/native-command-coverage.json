@@ -812,7 +812,7 @@
         },
         {
           "path": "src/harness/tool/builtin/background-job-registry.ts",
-          "sha256": "09f83f50eeafd13b915d61f71b8d69f47151b1c09d06f0c5a084f208c4c8efea",
+          "sha256": "38209df7019beb1cfc77738cf44432a6fd7e9cacd31b2b325fb59a9bdad4f4a1",
           "anchor": "line:1"
         },
         {
@@ -13495,7 +13495,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "991af7516e0d47f0e19f633d53d5d81187dbeba08d55b9344516d41940c88c3f"
+      "receiptDigest": "e72c2293d030ae78ec677984d85f3dffac896c1bd769737abace5d262e6ca317"
     },
     {
       "variantId": "setup.refresh",
@@ -13503,7 +13503,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "7d45d928e2eb75802678c4e196bb5aff912fdd61e051acbd3cd6614343f9deb1"
+      "receiptDigest": "73238299061152ef157bd9e7896d76ea157e619ecf493baa83ca6ae85b91414b"
     },
     {
       "variantId": "setup.repair",
@@ -13511,7 +13511,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "a49ae6091baab51439a43ef2d357460f87df7b6eaaa1a34de11fa3adc13c20f9"
+      "receiptDigest": "c4d508c3a00e682cdd1db75db6ac1b02b903dde3a2c728d840ce7037352261f1"
     },
     {
       "variantId": "ac.cached",
@@ -14839,7 +14839,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "d7c61a46db742452d61df4f3f6d8a8eba67aa62b23bc6f21f3cb18e9210dc831"
+      "receiptDigest": "89f756f12164badbad22feddf8f41f168f280c72173639b0353a5c706aa12973"
     },
     {
       "variantId": "bus.modal",
@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "2ae067342317eb5bc8f7962655a3922f6d458d7eb4c3bcb73328d7678cc8ebce"
+      "receiptDigest": "90ca4c7b52343f4e29b9e58bd2d4cc5681b05537436e2a8407cb8476a03610ad"
     },
     {
       "variantId": "add-ref.folder",
