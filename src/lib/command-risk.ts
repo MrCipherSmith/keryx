@@ -27,6 +27,7 @@
 
 import { inlineCodeRisk } from "./inline-code-risk";
 import { optionValues } from "./args";
+import { type PlainCommand, withoutPlainCommands } from "./plain-mentions";
 import { switchIsOn } from "./switch-value";
 import { commandWord, splitSegments, splitWords, stripAssignments, stripHeredocBodies, structuralCommands, withoutRedirections } from "./shell-syntax";
 import type { Segment } from "./shell-syntax";
@@ -723,6 +724,36 @@ export function isPublishCommand(command: string): boolean {
  */
 export function touchesAgentCredentials(command: string): boolean {
   return textSpellings(command).some((text) => CREDENTIAL_MARKERS.some((marker) => text.includes(marker)));
+}
+
+/** The assistant's folder as a word names it: `~` or an absolute path, then the config or the data folder. */
+const ASSISTANT_FOLDER = /^(?:~|(?:\/[^/]+)+)\/(?:\.config|\.local\/share)\/keryx\/assistant/i;
+/** Its files that hold the owner's decisions and never a token or a key. */
+const ASSISTANT_DECISIONS = /^\/(?:rights|preferences|limits)\.json$/i;
+const ASSISTANT_NAMED = /\.(?:config|local\/share)\/keryx\/assistant(?![\w.-])/gi;
+
+/** Whether `plain` shows no credential: it only says the assistant's folder, lists it, or reads a file of decisions in it. */
+function showsNoCredential({ head, text, rest }: PlainCommand): boolean {
+  if (text.some((word) => touchesAgentCredentials(word.replace(ASSISTANT_NAMED, "")))) return false;
+  return rest.every((word) => {
+    if (!touchesAgentCredentials(word)) return true;
+    const folder = ASSISTANT_FOLDER.exec(word)?.[0];
+    if (folder === undefined || word.split("/").includes("..")) return false;
+    const inside = word.slice(folder.length);
+    if (head === "ls" || head === "stat") return inside === "" || inside === "/" || ASSISTANT_DECISIONS.test(inside);
+    return head !== "git commit" && ASSISTANT_DECISIONS.test(inside);
+  });
+}
+
+/**
+ * {@link touchesAgentCredentials} for a shell command that is about to run. The one difference: a plain read of what is
+ * no credential does not count, though it lies in a folder that holds some. That is a listing of the assistant's folder,
+ * its rights, preferences and limits, and a search pattern, an `echo` or a commit message that names the folder. A
+ * search THROUGH the folder and any other file in it still count: what they print is not known here. For a list of
+ * paths use {@link touchesAgentCredentials}: a file called `echo` is no command. Pure.
+ */
+export function commandTouchesAgentCredentials(command: string): boolean {
+  return touchesAgentCredentials(command) && touchesAgentCredentials(withoutPlainCommands(command, showsNoCredential));
 }
 
 /**
@@ -1798,13 +1829,32 @@ function changesAssistantSwitch(input: readonly string[]): boolean {
 }
 
 /**
+ * `keryx assistant rights set` and `preferences remove`: the rights say what the assistant may answer, and a preference is
+ * the owner's to remove (ADR-0006); `rights show` and `preferences list` stay ordinary reads. A search, an `echo` or a
+ * commit message that only says the words runs nothing and does not count (plain-mentions.ts).
+ */
+function changesOwnerDecisions(command: string): boolean {
+  return anySimpleCommand(withoutPlainCommands(command, () => true), (words) => {
+    const args = keryxArgs(words);
+    if (args === undefined) return false;
+    const lower = args.map((w) => w.toLowerCase());
+    const assistant = lower.indexOf("assistant");
+    if (assistant < 0 || (lower[0] === "ctx" && lower[1] === "rg")) return false;
+    const verb = (name: string): boolean => args.slice(assistant + 1).some((w) => w.toLowerCase() === name || wordIsOpaque(w));
+    return (lower.includes("rights") && verb("set")) || (lower.includes("preferences") && verb("remove"));
+  });
+}
+
+/**
  * Flow 456: `keryx learn accept|promote|graduate`, `keryx agents external apply`, the operator-only `keryx review` forms ({@link isOperatorReviewForm}), `keryx hub machine pair|allow|configure|unpair` and `keryx assistant answer` (it answers another session's pending request as the operator, PR #1633 review M1), `keryx assistant config set switches.*`, `keryx assistant rights set`, `keryx assistant limits set|clear`, an environment that changes one of its switches ({@link changesAssistantSwitch}) and `keryx assistant preferences remove` are decisions only the operator takes
  * (their CLI needs a terminal; inside keryx shell the operator answers a card instead). A `shell_exec` of one of them always
  * asks, in every permission mode, and no answer is remembered. Parsed words like {@link touchesReviewPublish}, so a split or
  * escaped spelling and a verb the shell assembles (`learn $V`, `keryx $H machine pair`) are seen too. Pure.
  */
 export function touchesOperatorDecision(raw: string): boolean {
-  return anySimpleCommand(joinContinuations(raw), (words, expands, rawWords) => {
+  const command = joinContinuations(raw);
+  if (changesOwnerDecisions(command)) return true;
+  return anySimpleCommand(command, (words, expands, rawWords) => {
     if (changesAssistantSwitch(rawWords)) return true;
     const args = keryxArgs(words);
     if (args === undefined) return false;
@@ -1829,15 +1879,11 @@ export function touchesOperatorDecision(raw: string): boolean {
     const assistant = lower.indexOf("assistant");
     if (assistant >= 0) {
       const rest = args.slice(assistant + 1);
-      // The switches decide what the assistant may do itself: an agent never flips one unasked. A preference is the owner's
-      // to remove (ADR-0006); `preferences list` stays an ordinary read.
-      if (lower.includes("preferences") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "remove" || wordIsOpaque(w))) return true;
       // An errand is the owner's to start, to limit and to cancel (ADR-0006); `errands list` and `show` stay ordinary reads.
       if (lower.includes("errands") && args.slice(assistant + 1).some((w) => ["start", "limit", "cancel"].includes(w.toLowerCase()) || wordIsOpaque(w))) return true;
-      // The rights say what the assistant may answer: `rights show` reads them, `rights set` replaces them.
-      if (lower.includes("rights") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "set" || wordIsOpaque(w))) return true;
       // The daily spend limit (ADR-0006 §3): `limits show` reads it.
       if (lower.includes("limits") && args.slice(assistant + 1).some((w) => ["set", "clear"].includes(w.toLowerCase()) || wordIsOpaque(w))) return true;
+      // The switches decide what the assistant may do itself: an agent never flips one unasked.
       if (lower.slice(assistant + 1).includes("answer") || (lower.includes("config") && lower.slice(assistant + 1).some((w) => w.startsWith("switches."))) || (rest[0] !== undefined && wordIsOpaque(rest[0]))) return true;
     }
     const external = lower.indexOf("external");

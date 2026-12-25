@@ -566,3 +566,10 @@ test("a deleted file is still reviewed — removing code is a change", () => {
   expect(scope.files).toEqual(["src/gone.ts"]);
   expect(scope.regions[0]!.text).toContain("-export const gone = 1;");
 });
+
+test("a removed `-- x` line replaced by a `++ y` line stays content of its file", () => {
+  const diff = [...fileHeader("db/a.sql"), ...hunk("@@ -1,3 +1,3 @@", " select 1;", "--- old", "+++ new", " select 2;"), ""].join("\n");
+  const scope = buildReviewScope(diff);
+  expect(scope.files).toEqual(["db/a.sql"]);
+  expect(JSON.stringify(scope)).toContain("+++ new");
+});

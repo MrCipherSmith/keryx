@@ -39,6 +39,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { type DiffHunk, HunkBodyTracker } from "../lib/hunk-body";
 import type { GraphData } from "./types";
 
 /** A node with at most this many importers is not damped. */
@@ -48,56 +49,7 @@ export const HUB_WEIGHT_CUTOFF = 0.5;
 
 const JS_TS = /\.(?:[cm]?[jt]sx?)$/i;
 
-export type DiffHunk = { oldStart: number; oldLines: number; newStart: number; newLines: number };
 export type FileDiff = { path: string; oldPath: string; hunks: DiffHunk[] };
-
-/**
- * Counts the body lines of the hunk being read, so a content line that starts with `--- ` or `+++ ` (a removed
- * `-- comment` or an added `++ x`) is never read as a file header. Header lines are parsed only while no hunk body
- * is open. Shared with `review/text-links.ts`.
- */
-export class HunkBodyTracker {
-  private oldLeft = 0;
-  private newLeft = 0;
-
-  /** True when `line` is a body line of the open hunk (and consumes it). */
-  consume(line: string): boolean {
-    if (this.oldLeft <= 0 && this.newLeft <= 0) return false;
-    // A body line starts with ' ', '+', '-' or '\'; anything else (`diff --git`, `@@`, a truncated hunk) ends the body.
-    if (line !== "" && !/^[ +\-\\]/.test(line)) {
-      this.reset();
-      return false;
-    }
-    if (line.startsWith("\\")) return true; // "\ No newline at end of file"
-    if (line.startsWith("-")) this.oldLeft -= 1;
-    else if (line.startsWith("+")) this.newLeft -= 1;
-    else {
-      this.oldLeft -= 1;
-      this.newLeft -= 1;
-    }
-    return true;
-  }
-
-  /** Opens a hunk body from its `@@` header; returns the parsed hunk, or undefined when `line` is not one. */
-  open(line: string): DiffHunk | undefined {
-    const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
-    if (match === null) return undefined;
-    const hunk = {
-      oldStart: Number(match[1]),
-      oldLines: match[2] === undefined ? 1 : Number(match[2]),
-      newStart: Number(match[3]),
-      newLines: match[4] === undefined ? 1 : Number(match[4]),
-    };
-    this.oldLeft = hunk.oldLines;
-    this.newLeft = hunk.newLines;
-    return hunk;
-  }
-
-  reset(): void {
-    this.oldLeft = 0;
-    this.newLeft = 0;
-  }
-}
 
 /** Unified diff text to per-file hunks, keyed by the head path. Deleted files are skipped. */
 export function parseDiffHunks(diff: string): Map<string, FileDiff> {

@@ -581,13 +581,13 @@ const EXPANDABLE_PATH = /(^|\s)(?:~|\.{1,2})?\/[A-Za-z0-9_./*?~-]*(?=\s|$)|(^|\s
 /** Output thrown away or joined to the other stream: it writes no file. */
 const DISCARDED_OUTPUT = /(^|\s)(?:[12]?>\s?\/dev\/null|2>&1)(?=\s|$)/g;
 
-/** A simple command that changes no file whatever its operands name: a plain read, or `git commit -m` with no pathspec. */
+/** A simple command that changes no file whatever its operands name: a plain read, or `git commit -m` (`-am`) with no pathspec. */
 function onlyReadsOrMentions(segment: Segment): boolean {
   const head = plainHead(segment);
   if (head === undefined) return false;
   const args = segment.words.slice(1);
   if (head === "git" && args[0] === "commit") {
-    const parsed = operandsOf(args.slice(1), GIT_VERBS.get("commit") ?? {});
+    const parsed = operandsOf(args.slice(1).filter((arg) => arg !== "-a").map((arg) => (arg === "-am" ? "-m" : arg)), GIT_VERBS.get("commit") ?? {});
     return parsed.ok && parsed.operands.length === 0;
   }
   return readOnlyHead(head, args) && simpleCommandRefusal(head, args, {}, 0, { folder: "." }) === undefined;

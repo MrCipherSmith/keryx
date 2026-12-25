@@ -32,7 +32,7 @@ import type { ApprovalCause } from "./approval-cause";
 import { validateAgainstSchemaObject } from "../contracts/validator";
 import { tracePhase } from "../lib/phase-trace";
 import { reviewPublishRefusal } from "../review/publish-guard";
-import { hcAgentLaunchesOf, hcGrantableLaunchesOf, isDestructiveCommand, isPublishCommand, touchesAgentCredentials, touchesHumanConfirmation } from "../lib/command-risk";
+import { hcAgentLaunchesOf, hcGrantableLaunchesOf, isDestructiveCommand, isPublishCommand, commandTouchesAgentCredentials, touchesHumanConfirmation } from "../lib/command-risk";
 import { classifyPatchRisk } from "../lib/patch-risk";
 import { isTrustRoutineCommand, isTrustRoutineTool, recordBunfigBaseline } from "../lib/trust-routine-command";
 import { DEFAULT_PERMISSION_MODE, resolveApprovalDecision, resolveQuestionAnswerer, type PermissionMode } from "./permission-mode";
@@ -203,6 +203,18 @@ const READ_ONLY_SHELL_TOOL = "shell_exec";
  */
 export const LOCAL_READ_TOOL_NAMES: ReadonlySet<string> = new Set([
   "shell_exec", "shell_task_output", "shell_task_wait", "shell_task_kill", "shell_job_output", "shell_job_kill", "read_file", "list_dir",
+]);
+
+/**
+ * The assistant chat's tools that bring back what somebody else wrote about the operator's own projects and work: a project
+ * command, a session and its replies, an errand, a subagent. Only the chat marks their results. After one a read-only shell
+ * command still runs without the operator, as after {@link LOCAL_READ_TOOL_NAMES}: what `shellReadOnly` lets through
+ * reads inside the chat's folder, writes nothing and calls no network, which is no more than `read_file` may do in the
+ * same turn unasked. Everything else is held back as after any other outside text. A web page, an MCP server's answer
+ * and a forwarded message are not here and hold a read-only command back too.
+ */
+export const CHAT_REPORT_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "keryx_query", "sessions_list", "project_session_send", "project_session_ask", "project_session_stop", "project_session_set_model", "errand_status", "spawn_subagent",
 ]);
 
 /** The `shell_exec` call's command is read-only (`shellReadOnly`); false when the input cannot be read. */
@@ -4156,6 +4168,8 @@ async function runAgentTurnCore(
   let projectRequestSeen = managedSessionPrompt;
   // Output of the chat's own shell and file tools (`LOCAL_READ_TOOL_NAMES`): it lifts a read-only shell command only.
   let localOutputSeen = false;
+  // What a tool of `CHAT_REPORT_TOOL_NAMES` brought back: it lifts a read-only shell command only.
+  let chatReportSeen = false;
   // keryx-external-child-channel D-27: `untrustedContentSeen` is the latch every non-read call obeys.
   // `untrustedFromOtherSources` is the same latch without what this session's own managed children said (their
   // messages and `child_wait`'s result). While only children's text is in the turn, the channel's own tools
@@ -5525,20 +5539,21 @@ async function runAgentTurnCore(
       const isPureReadTool = risk === "read" && !DURABLE_READ_TOOL_NAMES.has(call.name);
       // D-27: the channel's own tools are not held back by what this session's children said, only by other sources.
       // A read-only shell command in a turn whose only untrusted text is a project session's request, or what the chat's
-      // own shell and file tools read (never in an unattended run): a lookup, not an act.
+      // own shell and file tools read or its report tools brought back (never in an unattended run): a lookup, not an act.
       const isReadOnlyShell = (): boolean => call.name === READ_ONLY_SHELL_TOOL && readOnlyShellCommand(call.input, deps.cwd ?? process.cwd());
       const readOnlyShellLookup =
-        !untrustedFromOtherSources && !childTextSeen && (managedSessionPrompt || ((projectRequestSeen || localOutputSeen) && deps.unattended !== true)) && isReadOnlyShell();
+        !untrustedFromOtherSources && !childTextSeen && ((managedSessionPrompt && !chatReportSeen) || ((projectRequestSeen || localOutputSeen || chatReportSeen) && deps.unattended !== true)) && isReadOnlyShell();
+      const otherSourceSeen = untrustedFromOtherSources || chatReportSeen;
       const childChannelCallOnChildText =
         readOnlyShellLookup ||
-        (!untrustedFromOtherSources && !localOutputSeen &&
+        (!otherSourceSeen && !localOutputSeen &&
           ((CHILD_CHANNEL_TOOL_NAMES.has(call.name) && !projectRequestSeen) || (PROJECT_REQUEST_TOOL_NAMES.has(call.name) && !childTextSeen)));
       const untrustedOrigin =
         !isPureReadTool && untrustedContentSeen && !childChannelCallOnChildText && !isFloorExemptMcpCall(call, io.mcpFloorExempt);
       // No human can answer in unattended mode; neither auto nor a risk gate
       // may lift this floor. Interactive calls combine both asks in executeCall.
       // What the latch holds: only what this session's managed children said, or anything else as well.
-      const untrustedSource: UntrustedSource = untrustedFromOtherSources ? "external" : childTextSeen ? "child-message" : localOutputSeen ? "local-output" : "project-request";
+      const untrustedSource: UntrustedSource = otherSourceSeen ? "external" : childTextSeen ? "child-message" : localOutputSeen ? "local-output" : "project-request";
       if (untrustedOrigin && deps.unattended === true) {
         const result: InteractiveToolResult = {
           output: untrustedDenialText(untrustedSource, true),
@@ -5765,6 +5780,7 @@ async function runAgentTurnCore(
           const lookOnRequest = managedSessionPrompt && (call.name === "read_file" || call.name === "list_dir" || isReadOnlyShell());
           if (!lookOnRequest) localOutputSeen = true;
         }
+        else if (CHAT_REPORT_TOOL_NAMES.has(call.name)) chatReportSeen = true;
         else untrustedFromOtherSources = true;
       }
       if (options.slateSession !== undefined && options.slateSession.opened === true) {
@@ -7054,7 +7070,7 @@ async function executeCallUnbounded(
       if (operatorDenied(key)) return { output: REFUSED_EARLIER, isError: true };
     }
     const destructive = risk === "destructive" || isDestructiveCommand(command);
-    const credentials = touchesAgentCredentials(command) || commandTouchesOwnerFiles(withoutPlainReads(command), tool.workingDirectory ?? process.cwd());
+    const credentials = commandTouchesAgentCredentials(command) || commandTouchesOwnerFiles(withoutPlainReads(command), tool.workingDirectory ?? process.cwd());
     // Flow 299: SAC's `confirm-review` and `flow confirm` share this floor.
     const sacReviewConfirmation = touchesHumanConfirmation(command);
     // specification §4.4 / D-05: a `git-publish` pause lease targeting this

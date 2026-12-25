@@ -1045,7 +1045,7 @@ function classLines(entries: Record<string, string>, indent: string): string[] {
 
 /** What the rights leave to the assistant in work its owner asked for (assistant-hold.ts), whether a file exists or not. */
 const ASKED_IN_TELEGRAM =
-  "Work you ask the assistant for in Telegram: it answers that work's permission requests itself, unless the class is named here as never or suggest-only, is a floor class, or the request risks something.";
+  "Work you ask the assistant for in Telegram: it answers that work's permission requests itself, unless the class is named here as never (in every mode) or suggest-only (in Ask), is a floor class, or the request risks something.";
 
 function renderRightsText(view: Extract<RightsShowView, { outcome: "ok" }>): string {
   const lines = [

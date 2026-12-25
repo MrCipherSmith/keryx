@@ -15,7 +15,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import path from "node:path";
-import { touchesAgentCredentials, touchesSacConfirmReview } from "./command-risk";
+import { commandTouchesAgentCredentials, touchesAgentCredentials, touchesSacConfirmReview } from "./command-risk";
 import {
   isShellCommandAllowed,
   shellPermissionsFingerprint,
@@ -142,4 +142,44 @@ test("shellPermissionsFingerprint changes when the file changes, and is stable o
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// A plain read that can show no token does not ask; everything else in keryx's folders does.
+test("commandTouchesAgentCredentials lets only harmless reads of the assistant's folder through", () => {
+  for (const command of [
+    "ls ~/.config/keryx/assistant",
+    "ls -la ~/.local/share/keryx/assistant/ | head -5",
+    "cat ~/.config/keryx/assistant/rights.json",
+    "cat '/Users/x/.config/keryx/assistant/limits.json' | wc -l",
+    "head -20 ~/.config/keryx/assistant/preferences.json",
+    "grep never ~/.config/keryx/assistant/rights.json",
+    "rg '~/.config/keryx/assistant' src",
+    "echo 'see ~/.config/keryx/assistant/rights.json'",
+    "git commit -m 'rights.json is read from ~/.config/keryx/assistant'",
+  ]) expect(`${command} => ${commandTouchesAgentCredentials(command)}`).toBe(`${command} => false`);
+  for (const command of [
+    "ls ~/.config/keryx",
+    "cat ~/.config/keryx/auth.json",
+    "cat ~/.config/keryx/assistant/config.json",
+    "cat ~/.config/keryx/assistant/service.json",
+    "cat ~/.config/keryx/assistant/*.json",
+    "cat ~/.config/keryx/assistant/rights.json ~/.config/keryx/auth.json",
+    "cat ~/.config/keryx/assistant/rights.json && cat ~/.config/keryx/auth.json",
+    "cat ~/.config/keryx/assistant/../auth.json",
+    "cat ~/.config/keryx/assistant/rights.json/../../auth.json",
+    "cat ~/.config/keryx/assistant-old/rights.json",
+    "rg never ~/.config/keryx/assistant",
+    "rg -f ~/.config/keryx/auth.json src",
+    "grep -r token ~/.config/keryx/assistant",
+    "ls ~/.config/keryx/assistant | xargs cat",
+    "cd ~/.config/keryx/assistant && cat rights.json",
+    "cp ~/.config/keryx/assistant/rights.json /tmp/x",
+    "cat ~/.config/keryx/assistant/rights.json > /tmp/x",
+    "echo x > ~/.config/keryx/assistant/rights.json",
+    "rm ~/.config/keryx/assistant/rights.json",
+    "sh -c 'cat ~/.config/keryx/auth.json'",
+    "git commit -F ~/.config/keryx/auth.json",
+    "git commit -m x ~/.config/keryx/assistant/rights.json",
+    "rg 'auth.json' src",
+  ]) expect(`${command} => ${commandTouchesAgentCredentials(command)}`).toBe(`${command} => true`);
 });

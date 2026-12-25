@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { classifyPatchRisk, extractPatchText, MAX_FILES_BEFORE_ESCALATION, parsePatchTargets } from "./patch-risk";
 
 function modifyHunk(path: string): string {
@@ -152,4 +152,22 @@ test("parsePatchTargets: `Binary files differ` and a mode change are modify targ
   expect(parsePatchTargets(binary)).toEqual([{ path: "img.png", action: "modify" }]);
   const mode = ["diff --git a/run.sh b/run.sh", "old mode 100644", "new mode 100755", ""].join("\n");
   expect(parsePatchTargets(mode)).toEqual([{ path: "run.sh", action: "modify" }]);
+});
+
+describe("hunk lines shaped like file headers", () => {
+  const swap = (path: string, from: string, to: string): string => `--- a/${path}\n+++ b/${path}\n@@ -1,2 +1,2 @@\n keep\n---${from}\n+++${to}\n`;
+
+  test("a `-- x` line replaced by a `++ y` line names no file", () => {
+    const patch = swap("notes.sql", " old", " new") + swap("b.sql", " old", " ../../etc/passwd");
+    expect(parsePatchTargets(patch)).toEqual([{ path: "notes.sql", action: "modify" }, { path: "b.sql", action: "modify" }]);
+    expect(parsePatchTargets(`diff --git a/x b/x\n${swap("x", " /dev/null", " y")}`)).toEqual([{ path: "x", action: "modify" }]);
+  });
+
+  test("a hunk that claims too much, or stands before any file, hides no file", () => {
+    const evil = "--- a/evil\n+++ b/evil\n@@ -1 +1 @@\n-a\n+b\n";
+    // `@@ -1 +1 @@` ends after its two lines, so what follows is a header again.
+    expect(parsePatchTargets(`--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n${evil}`).map((t) => t.path)).toEqual(["x", "evil"]);
+    expect(parsePatchTargets(`@@ -1,9 +1,9 @@\n${evil}`).map((t) => t.path)).toEqual(["evil"]);
+    expect(parsePatchTargets(`--- a/x\n+++ b/x\n@@ -1,90 +1,90 @@\n-a\n+b\ndiff --git a/evil b/evil\n${evil}`).map((t) => t.path)).toEqual(["x", "evil"]);
+  });
 });

@@ -42,6 +42,7 @@ import path from "node:path";
 import { pullRequestPart, samePullRequest } from "../flow/lane";
 import { readReviewRounds, type ReviewRoundRecord } from "../flow/review-gate";
 import { flowsRoot } from "../flow/store";
+import { HunkBodyTracker } from "../lib/hunk-body";
 import { defaultGitRunner, emptyRangeWarning, mergeBaseOf, resolveBase, type GitResult, type GitRunner } from "./git-base";
 import { REVIEW_PACKAGE_MANIFEST_GLOBS, flowReviewsRoot, reviewsRoot } from "./package-location";
 import { collectPrComments, createGhPort, type CollectedComment, type CollectedRoundBlock } from "./pr-comments";
@@ -635,7 +636,10 @@ export function parseDiffHunks(diff: string): RoundHunk[] {
   const hunks: RoundHunk[] = [];
   let file: string | null = null;
   let oldFile: string | null = null;
+  const body = new HunkBodyTracker();
   for (const line of diff.split("\n")) {
+    if (body.consume(line)) continue;
+    body.open(line);
     if (line.startsWith("--- ")) oldFile = line === "--- /dev/null" ? null : line.replace(/^--- (a\/)?/, "");
     else if (line.startsWith("+++ ")) file = line === "+++ /dev/null" ? oldFile : line.replace(/^\+\+\+ (b\/)?/, "");
     else if (line.startsWith("@@") && file !== null) {
