@@ -88,7 +88,7 @@ test("a long number under a secret's name is masked, whatever else it looks like
 
 describe("a number under a secret's name, near it or in its place", () => {
   const forms: ((n: string) => string)[] = [
-    (n) => `DB_PASSWORD_PROD=${n} ./x.sh`, (n) => `ENCRYPTION_KEY=${n} ./x.sh`, (n) => `DB_PW=${n}`, (n) => `ACCESS_CODE=${n}`, (n) => `password1 = ${n}`, (n) => `passwordValue = ${n}`, (n) => `const password: number = ${n};`,
+    (n) => `DB_PASSWORD_PROD=${n} ./x.sh`, (n) => `ENCRYPTION_KEY=${n} ./x.sh`, (n) => `DB_PW=${n}`, (n) => `dbpass=${n} ./x.sh`, (n) => `ADMINPASS=${n}`, (n) => `ROOTPASS=${n}`, (n) => `userpass=${n}`, (n) => `keypass=${n}`, (n) => `storepass=${n}`, (n) => `smtppass: ${n}`, (n) => `rootpw=${n}`, (n) => `accesskey=${n}`, (n) => `x --dbpass ${n}`, (n) => `keytool -storepass ${n}`, (n) => `@@ -1 +1,2 @@\n a\n+dbpass=${n}\n`, (n) => `ACCESS_CODE=${n}`, (n) => `password1 = ${n}`, (n) => `passwordValue = ${n}`, (n) => `const password: number = ${n};`,
     (n) => `password === ${n}`, (n) => `setPassword(${n})`, (n) => `tool --otp ${n}`, (n) => `<password>${n}</password>`, (n) => `secretKey: ${n}`, (n) => `signingKey: ${n}`, (n) => `userPin: ${n}`, (n) => `OTP: ${n}`, (n) => `Passwort: ${n}`,
     (n) => `password = [${n}]`, (n) => `password[0] = ${n}`, (n) => `password["db"] = ${n}`, (n) => `Verification code: ${n}`, (n) => `Encryption key: ${n}`, (n) => `- name: DB_PASSWORD\n  value: ${n}`, (n) => `password: |\n  ${n}`, (n) => `user,password\nann,${n}`,
     (n) => `echo 'me:${n}' | chpasswd`, (n) => `echo ${n} | sudo -S ls`, (n) => `use ${n} as the password`, (n) => `password changed to ${n}`, (n) => `redis-cli -u redis://:${n}@h:6379`,
@@ -100,7 +100,7 @@ describe("a number under a secret's name, near it or in its place", () => {
   });
 
   test("a name that says something about a secret, or only sounds like one, is no reason", () => {
-    for (const text of ["tokenExpiresAt: 1798160066161", "password_changed_at = 1798160066161;", "const bypass = 1798160066161;", "compass: 1798160066161", "const token = read();\nconst at = 1798160066161;", '{"maxTokens": 5550123456}']) same(text);
+    for (const text of ["tokenExpiresAt: 1798160066161", "password_changed_at = 1798160066161;", "const bypass = 1798160066161;", "compass: 1798160066161", "renderPass: 1798160066161", "trespass = 1798160066161;", "const token = read();\nconst at = 1798160066161;", '{"maxTokens": 5550123456}']) same(text);
   });
 });
 

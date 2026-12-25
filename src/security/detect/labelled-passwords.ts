@@ -9,7 +9,7 @@
 // For text shown to a person (`redactDisplayLines`), not for tool output or `keryx security scan`. Pure.
 
 import type { DetectorMatch } from "../types";
-import { secretKindOf, type SecretKind } from "./secret-names";
+import { PASS_OF_WORK, secretKindOf, type SecretKind } from "./secret-names";
 
 /** `password`: any chosen word may be one. `key`: made by a program. `token`: also a word of parsers and counters. */
 type Kind = SecretKind;
@@ -19,7 +19,7 @@ const LABEL = new RegExp(
     String.raw`(?<password>pass[ _-]?(?:word|phrase|code)s?|passwd|pwd|passwort|passwörter|kennwort|contraseñas?|mot de passe|senha|密码|口令|identified[ \t]+by|(?:кодов|парольн)(?:ая|ой|ую)[ \t]фраз[аыу]|парол(?:ь|я|ем|ю|и|ей))`,
     String.raw`(?<key>(?:api|access|private|secret|auth|encryption|signing|master|recovery|jwt)[ _-]?key|(?:(?:client|app|shared)[ _-]?)?secret|секретный[ \t]ключ|ключ[ \t](?:api|шифрования|подписи|доступа)|api[ -]ключ|секрет)`,
     String.raw`(?<short>pass|pw)`,
-    String.raw`(?<code>pin(?:[ _-]?code)?|t?otp|(?:access|verification|backup|recovery|security)[ _-]?codes?|пин(?:-?код)?|код[ \t]доступа)`,
+    String.raw`(?<code>pin(?:[ _-]?code)?|(?<!ro)t?otp|(?:access|verification|backup|recovery|security)[ _-]?codes?|пин(?:-?код)?|код[ \t]доступа)`,
     String.raw`(?<token>token|токен)`,
   ].join("|"),
   "giu",
@@ -142,7 +142,11 @@ const STANDS_FOR_ANOTHER: readonly RegExp[] = [
   // A variable: `$NAME`, `%NAME%`, `:name`, `@name`, a tag or an anchor of YAML.
   /^(?:\$[A-Za-z_]\w*|[:@%&*][A-Za-z_]\w*%?|!{1,2}[A-Za-z_][\w.]*)$/,
   /^[\w.-]+=[^=]/,
-  /^\/.*\/[a-z]*$/,
+  /^\/.*\/[a-z]*(?:\.(?:test|exec|source))?$/,
+  // `src/token.ts#readToken`, `match[1]!`, `.repeat(40)` behind the quotes that hold the label.
+  /^[\w@.-]+\/[\w@./-]*\.[a-z]{1,4}#/,
+  /^[A-Za-z_$][\w$]*!?\[\d+\]!?$/,
+  /^\.[a-z]{2,20}\(/i,
   // `name@1.2.3`, a mail address, a colour, a hexadecimal number.
   /@[\^~]?v?\d+(?:\.\d+)*$/,
   /^[\w.+-]+@[\w-]+(?:\.[A-Za-z]{2,})+$/,
@@ -198,6 +202,13 @@ function looksChosen(value: string, kind: Kind): boolean {
 /** Nothing but the end of the sentence, the quotes or the cell follows. */
 const ENDS = /^(?:\\?["'`]|\*{1,3}|__)*[ \t]*(?:$|[\r\n\u23CE]|\\[nrt]|[.,;:!?)\]}|(]|<\/)/;
 const CODE = /[{};]|=>|\b(?:const|let|var|def|function|return|interface|class|public|readonly|func|fn)\b|[\w$]\(/;
+
+/** The name of a commit or a checksum. */
+const HASH = /^(?=\d*[a-f])[0-9a-f]{7,64}$/;
+/** The name of a source file or a document: in a list of checksums it stands where a label does. */
+const FILE_NAME = /\.(?:[cm]?[jt]sx?|mdx?|mdc|json|ya?ml|toml|py|rb|go|rs|java|kt|swift|sh|sql|s?css|html?|vue|svelte|snap)$/i;
+/** `GPIO13b`, `E1042x`, `SEC-12a`, `codes2x`: the name of a contact, an error or a constant. */
+const NUMBERED = /^(?:[A-Z]{1,5}-?\d{1,5}[a-z]|codes?\d{1,2}[a-z]?)$/;
 
 interface Place {
   readonly kind: Kind;
@@ -316,7 +327,9 @@ export function detectLabelledPasswords(written: string): DetectorMatch[] {
   for (const label of text.matchAll(LABEL)) {
     const start = label.index;
     let end = start + label[0].length;
-    if (!startsWord(text, start)) continue;
+    // `dbpass`, `accesstoken`: the label ends a word that is a secret's name.
+    const joined = startsWord(text, start) ? "" : /\p{L}{0,40}$/u.exec(text.slice(Math.max(0, start - 40), start))![0];
+    if (!startsWord(text, start) && secretKindOf(joined + label[0]) === undefined) continue;
     const near = text.slice(Math.max(0, start - LINE_MAX), start);
     const lineAt = start - near.length + near.lastIndexOf("\n") + 1;
     const before = text.slice(lineAt, start).replace(/^.*\u23CE ?/, "");
@@ -330,7 +343,7 @@ export function detectLabelledPasswords(written: string): DetectorMatch[] {
       if (named === undefined) continue;
       kind = named;
     }
-    const isOption = /(?:^|[\s"'`])--?(?:[\p{L}\p{N}]+[-_])*$/u.test(before);
+    const isOption = /(?:^|[\s"'`])--?(?:[\p{L}\p{N}]+[-_])*$/u.test(before.slice(0, before.length - joined.length));
 
     const closing = matchAt(CLOSING, text, end) ?? "";
     const tail = long ? "" : (matchAt(TAIL, text, end + closing.length) ?? "");
@@ -359,8 +372,17 @@ export function detectLabelledPasswords(written: string): DetectorMatch[] {
     const code = !quoted && !isOption && CODE.test(line.replace(value, ""));
     // `ALTER ROLE a PASSWORD 'value'`, `IDENTIFIED BY 'value'`.
     const sql = beside && gap.quote !== "`" && (/^(?:PASSWORD|identified)/.test(label[0]) || /\b(?:with|role|user)\b/i.test(before));
+    if (!long && isShort(label) && front !== "" && secretKindOf(front + label[0]) === undefined) continue; // `renderPass: "buffer2x"`
     const bareShort = isShort(label) && front === "" && !isOption;
     if (bareShort && NAME.test(piecesOf(value)[0] ?? "")) continue; // `pass: step2x`
+    if (bareShort && PASS_OF_WORK.test(/(\p{L}+)[ \t]+$/u.exec(before)?.[1]?.toLowerCase() ?? "")) continue; // `render pass: rgba16f`
+    if (bareShort && connector === undefined && !/^(?=.*\d)\S+$/.test(value)) continue; // Must pass `isTrustedRequest`.
+    if (kind === "code" && NUMBERED.test(value)) continue;
+    // `pin: <commit>`, `"src/refresh-token.ts": "<checksum>"`, `review-security-code:<id>`.
+    const name = text.slice(start - front.length, end);
+    if (HASH.test(value) && /^pin$/i.test(label[0])) continue;
+    if (FILE_NAME.test(name) && (HASH.test(value) || /\s/.test(value))) continue;
+    if (kind === "code" && front.endsWith("-") && !isOption && sure === ":" && gap.at === from + 1 && !/^\d{6,}$|\p{Lu}.*\p{Ll}|\p{Ll}.*\p{Lu}/u.test(value)) continue;
     const strict = code || bareShort || (sure === undefined && !sql && (gap.newLine || !(heads || closing.startsWith("**"))));
     const place = { kind, quoted, strict };
     // On a command line a word follows the value; so it does not say that the value is a word of a sentence.
