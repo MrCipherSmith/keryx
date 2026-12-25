@@ -60,6 +60,10 @@ export async function skillBackups(metaprojectRoot: string): Promise<{
       let backup = `${SKILL_BACKUPS}/${name}`;
       for (let n = 1; existsSync(path.join(metaprojectRoot, backup)); n += 1) backup = `${SKILL_BACKUPS}/${name}.${n}`;
       try {
+        // The folder ignores itself: `skills install` alone writes no ignore rules, and the copies are not for git.
+        if (!existsSync(path.join(metaprojectRoot, SKILL_BACKUPS, ".gitignore"))) {
+          await writeContained(metaprojectRoot, `${SKILL_BACKUPS}/.gitignore`, "*\n");
+        }
         await writeContained(metaprojectRoot, backup, current);
       } catch (error) {
         warnings.push(`${rel} was edited or is from another keryx version, and saving it to .metaproject/${backup} failed (${errorCodeOf(error)}); it was replaced by keryx's copy`);

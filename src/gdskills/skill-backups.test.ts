@@ -57,3 +57,13 @@ test("an untouched file an earlier keryx installed is updated without a warning"
   expect(named((await installGdskills(root, "full")).warnings)).toEqual([]);
   expect(await read(SKILL)).not.toContain("earlier keryx");
 });
+
+test("the saved copies are ignored by git, also after `skills install` alone", async () => {
+  const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: project }).stdout.toString();
+  git("init", "-q");
+  await installGdskills(root, "full");
+  await append(SKILL, "my line");
+  await installGdskills(root, "full");
+  expect(await read(BACKUP)).toContain("my line");
+  expect(git("status", "--porcelain", "--untracked-files=all")).not.toContain("skill-backups");
+});

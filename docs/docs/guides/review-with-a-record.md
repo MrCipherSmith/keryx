@@ -194,8 +194,10 @@ directory would delete exactly the signal a genuinely stuck round produces.
 One case is refused instead: `review ingest` (with `--target pr` or no `--target`) with no
 `--review-id` while a round that `review start` opened for the same pull request is still open.
 A round stays open until `review complete` closes it, also after findings were ingested into it.
-The pull request may be named by its address, `owner/repo#7`, `#7` or `7`; a number alone means
-the repository of `origin`. The message names the round; pass its id to record the findings
+The pull request may be named by its address (a port, `/files` or a query does not matter),
+`owner/repo#7`, `#7`, `pull/7`, `PR 7` or `7`; a number alone means the repository of `origin`, or
+of `upstream` in a fork. When neither remote names a repository, an open round with that number
+refuses too. The message names the round; pass its id to record the findings
 there, or a new id for a separate package.
 
 ## Who runs the round
