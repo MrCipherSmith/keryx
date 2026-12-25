@@ -38,7 +38,7 @@
 import path from "node:path";
 import { resolveApprovalDecision, type ApprovalGateDecision, type GatedToolRisk, type PermissionMode } from "../commands/permission-mode";
 import { confineToRoot } from "../harness/tool/builtin/interactive-tools";
-import { hcAgentLaunchesOf, isDestructiveCommand, isPublishCommand, touchesAgentCredentials, touchesHumanConfirmation } from "../lib/command-risk";
+import { commandTouchesAgentCredentials, hcAgentLaunchesOf, isDestructiveCommand, isPublishCommand, touchesAgentCredentials, touchesHumanConfirmation } from "../lib/command-risk";
 import { commandTouchesOwnerFiles, pathsTouchOwnerFiles } from "../lib/owner-files";
 import { withoutPlainReads } from "../assistant/shell-answerable";
 import type { JudgedCall } from "../assistant/owner-risk";
@@ -419,7 +419,7 @@ export function classifyChildRequest(request: ChildPermissionRequest, worktree: 
     case "execute": {
       const destructive = command.length > 0 && isDestructiveCommand(command);
       if (destructive) reasons.push("the command is classified destructive");
-      const credentials = pathCredentials || (command.length > 0 && (touchesAgentCredentials(command) || commandTouchesOwnerFiles(withoutPlainReads(command), cwd)));
+      const credentials = pathCredentials || (command.length > 0 && (commandTouchesAgentCredentials(command) || commandTouchesOwnerFiles(withoutPlainReads(command), cwd)));
       if (credentials) reasons.push("touches the agent's own permission or credential files");
       const sacReviewConfirmation = command.length > 0 && touchesHumanConfirmation(command);
       const hcAgentLaunch = command.length > 0 && hcAgentLaunchesOf(command).length > 0;

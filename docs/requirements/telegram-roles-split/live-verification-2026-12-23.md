@@ -84,3 +84,26 @@ says who answered and when, and the topic was closed when the session ended.
 7. The title on the chat's own cards is the chat's first message, from days before.
 8. The hub topic names the person who answered by their numeric Telegram id.
 9. Done cards show raw Markdown on one line, and file names as `sum[.]js`.
+
+## Third run, 2026-12-24: P2
+
+Build: the P2 branch (`c73344207`, later merged with #1808), with the owner's own bots and groups. The hub was the
+released 0.7.1.
+
+| Scenario | Result |
+| --- | --- |
+| Twelve old session topics get a last message and " (moved)", and are closed | pass; Telegram's rate limit made it take about 1.5 minutes. The last message was read in one topic only |
+| New pinned message in the assistant's topic | pass |
+| A message in a closed topic is answered with a hint where to write | pass |
+| Card in the general topic with **Open the session's topic**, approved there | pass; the link itself was not pressed |
+| Archiving a session in Desktop closes its hub topic | pass, within seconds |
+| Terminal session with `/remote-control`: a task from Telegram, an approval with buttons, Deny, the topic closed on exit | pass |
+| Second poller on the same machine | pass: refused, the holder named, no file changed, the running hub not disturbed. The remote service was started alone, not a second full `keryx serve` |
+
+Not run on real Telegram:
+
+- The same bot on another machine (409): it would interrupt the working bot. Covered by `src/remote/single-poller.test.ts`.
+- A stranger's message: no second account. Covered by `src/remote/allowlist.test.ts`.
+- Disconnecting the bot: it deletes the topics with their history. Covered by `src/remote/channels-disconnect.test.ts`.
+- Answering a Desktop request in the session's topic: hub 0.7.1 cannot do it. It passed on 2026-12-23 with a newer hub,
+  and is to be repeated after the release.

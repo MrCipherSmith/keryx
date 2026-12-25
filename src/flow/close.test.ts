@@ -222,13 +222,13 @@ describe("AC3: a confirmed close from blocked, implemented and in-progress", () 
     const hostQuestion = { source: "codex", ref: "q1", questionText: "q", answerText: "yes", time: "2026-12-22T10:00:00.000Z" };
     let question = "";
     await service.close({
-      cwd: ROOT, id, kind: "superseded", reason: "replaced by the rewrite", supersededBy: "566",
+      cwd: ROOT, id, kind: "superseded", reason: "replaced by the rewrite", supersededBy: "https://example.com/flows/566",
       confirm: async (q: string) => { question = q; return { operatorWords: "yes", confirmedVia: "host-question" as const, hostQuestion }; },
     });
     // The operator says yes to the pointer too: it is in the question, not only in the record.
-    expect(question).toContain("Reason: replaced by the rewrite. Superseded by: 566. Context: {");
+    expect(question).toContain("Reason: replaced by the rewrite. Superseded by: https://example.com/flows/566. Context: {");
     const flow = await onDisk(dir);
-    expect(flow.closure).toMatchObject({ kind: "superseded", supersededBy: "566", confirmedVia: "host-question", hostQuestion });
+    expect(flow.closure).toMatchObject({ kind: "superseded", supersededBy: "https://example.com/flows/566", confirmedVia: "host-question", hostQuestion });
     await expectSchemaValid(service, dir);
   });
 
@@ -840,7 +840,7 @@ describe("AC5: what the CLI shows for a closed flow", () => {
   test("status shows the closure block: kind, reason, author, channel, failing gates and the transition", async () => {
     const service = await fresh();
     const { id } = await blocked(service);
-    await service.close({ cwd: ROOT, id, kind: "superseded", reason: "folded into the rewrite", supersededBy: "566", confirm: YES });
+    await service.close({ cwd: ROOT, id, kind: "superseded", reason: "folded into the rewrite", supersededBy: "https://example.com/flows/566", confirm: YES });
     const { out } = await capture(["status", id]);
     // Only the block above the task list: the history line below repeats most of these words.
     const block = plain(out).split("Tasks (")[0]!;
@@ -848,7 +848,7 @@ describe("AC5: what the CLI shows for a closed flow", () => {
       "closed:  superseded (from blocked, before that in-progress)",
       "reason:     folded into the rewrite",
       "confirmed:  terminal; operator: yes",
-      "superseded by: 566",
+      "superseded by: https://example.com/flows/566",
       "transition: not allowed",
       "Undo with: keryx flow reopen",
     ]) expect(block).toContain(line);
@@ -901,14 +901,14 @@ describe("AC5: what the CLI shows for a closed flow", () => {
       expect(head).not.toBeNull();
       const check = await createFlowService(flowServiceDeps()).checkComplete({ cwd: ROOT, id });
       const question = closeQuestion({
-        id, kind: "superseded", reason: "folded", supersededBy: "566", gates: check.gates, transition: check.transition, head, pr: PR, signedBy: "Dana",
+        id, kind: "superseded", reason: "folded", supersededBy: "https://example.com/flows/566", gates: check.gates, transition: check.transition, head, pr: PR, signedBy: "Dana",
       });
       const host = (text: string, ref = "q1") => ["--answered-by", `codex:${ref}`, "--question-text", text, "--answer-text", "yes"];
-      const closed = await offline(() => capture(["close", id, "--kind", "superseded", "--reason", "folded", "--superseded-by", "566", "--pr", PR, "--signed-by", "Dana", ...host(question)]));
+      const closed = await offline(() => capture(["close", id, "--kind", "superseded", "--reason", "folded", "--superseded-by", "https://example.com/flows/566", "--pr", PR, "--signed-by", "Dana", ...host(question)]));
       expect(closed.err).toBe("");
       const flow = await onDisk(dir);
       expect(flow.closure).toMatchObject({
-        kind: "superseded", reason: "folded", supersededBy: "566", pr: { url: PR, state: "unverified" },
+        kind: "superseded", reason: "folded", supersededBy: "https://example.com/flows/566", pr: { url: PR, state: "unverified" },
         closedBy: { value: "Dana", basis: "stated" }, confirmedVia: "host-question", hostQuestion: { source: "codex", ref: "q1", questionText: question }, head,
       });
       expect(plain(closed.out)).toMatch(/failing gates at closing: .*tasks/);
@@ -1012,5 +1012,59 @@ describe("AC5: what the CLI shows for a closed flow", () => {
       expect(plain(err)).toMatch(refusal);
     }
     expect(await bytesOf(dir)).toEqual(before);
+  });
+});
+
+describe("what a flow may be superseded by, and whether an old answer closes it again", () => {
+  test("refuses the flow itself and a flow that does not exist, before the operator is asked", async () => {
+    const service = await fresh();
+    const { id, dir } = await inProgress(service);
+    const before = await bytesOf(dir);
+    let asked = 0;
+    const confirm = async () => {
+      asked += 1;
+      return { operatorWords: "yes", confirmedVia: "terminal" as const };
+    };
+    for (const [supersededBy, why] of [
+      [id, "cannot be superseded by itself"],
+      [dir, "cannot be superseded by itself"],
+      ["999", "names no one flow"],
+    ] as const) {
+      await expect(service.close({ cwd: ROOT, id, kind: "superseded", reason: "r", supersededBy, confirm })).rejects.toThrow(why);
+    }
+    expect(asked).toBe(0);
+    expect(await bytesOf(dir)).toEqual(before);
+
+    const other = await inProgress(service);
+    await service.close({ cwd: ROOT, id, kind: "superseded", reason: "r", supersededBy: other.id, confirm });
+    expect((await onDisk(dir)).closure?.supersededBy).toBe(other.id);
+  });
+
+  test("the question of a second close differs from the one already answered", async () => {
+    const service = await fresh();
+    const { id, dir } = await inProgress(service);
+    let first = "";
+    await service.close({
+      cwd: ROOT, id, kind: "abandoned", reason: "r",
+      confirm: async (question) => {
+        first = question;
+        return HOST("m1")(question);
+      },
+    });
+    await service.reopen({ cwd: ROOT, id, reason: "needed", confirm: YES });
+    // A host answer is bound to the question's exact text, so the first one no longer fits.
+    let second = "";
+    await expect(
+      service.close({
+        cwd: ROOT, id, kind: "abandoned", reason: "r",
+        confirm: async (question) => {
+          second = question;
+          return undefined;
+        },
+      }),
+    ).rejects.toThrow("did not confirm");
+    expect(second).not.toBe(first);
+    expect(second).toContain("closed and reopened 1 time(s) before");
+    expect((await onDisk(dir)).status).toBe("in-progress");
   });
 });

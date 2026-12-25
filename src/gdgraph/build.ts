@@ -422,6 +422,29 @@ function resolveImport(
   return null;
 }
 
+/**
+ * The graph as if the files a change removes (deleted, or renamed away) were still there: every import that names one
+ * points at it. A graph built after the change holds such an import as `unresolved`, one built before it as `imports`;
+ * both come out the same, by the resolution the build itself uses, so "nobody imports it" is never just the graph's age.
+ */
+export async function withRemovedFiles(projectRoot: string, graph: GraphData, removedFiles: readonly string[]): Promise<GraphData> {
+  if (removedFiles.length === 0) return graph;
+  const removed = new Set(removedFiles);
+  const fileSet = new Set([...graph.nodes.map((node) => node.path), ...removed]);
+  const resolvers = await loadResolvers(projectRoot);
+  const imported = new Set<string>();
+  const edges = graph.edges.map((edge) => {
+    const target = resolveImport(projectRoot, edge.from, edge.specifier, fileSet, pickResolver(resolvers, getLanguage(edge.from)));
+    if (target === null || !removed.has(target)) return edge;
+    imported.add(target);
+    return { ...edge, to: target, kind: "imports" as const };
+  });
+  const known = new Set(graph.nodes.map((node) => node.path));
+  const added = [...removed].filter((file) => !known.has(file) && imported.has(file))
+    .map((file): GraphNode => ({ id: file, kind: "file", path: file, language: getLanguage(file) }));
+  return { ...graph, nodes: [...graph.nodes, ...added], edges };
+}
+
 function resolveAssetImport(
   projectRoot: string,
   fromFile: string,

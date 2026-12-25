@@ -253,6 +253,13 @@ describe("fix slices in the manifest", () => {
     expect(splitCounts(manifest([plain(newSlice)]))).toBeUndefined();
   });
 
+  test("dependents in scope B add the regression reviewer at every depth, and only when it is installed", () => {
+    const m = { slices: [], scopeBFiles: 1 };
+    expect(manifestRosterRoles(m, new Set(["review-logic", "review-regression"]))).toEqual(["review-regression"]);
+    expect(manifestRosterRoles({ ...m, scopeBFiles: 0 }, new Set(["review-regression"]))).toEqual([]);
+    expect(manifestRosterRoles(m, new Set(["review-logic"]))).toEqual([]);
+  });
+
   test("a slice routed to the security reviewer adds it to the roster in a light round too; another routed role does not (SEC-R3-001)", () => {
     // A light round's required set is path-only: a new slice that spawns a process is routed to review-security-code by
     // its content, and the roster (drivers, plan.json, ledger) must dispatch it.

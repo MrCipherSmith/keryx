@@ -26,6 +26,8 @@ export const VERDICT_FILE = "verdict-interim.md";
 export const VERIFICATIONS_FILE = path.join("research-evidence", "verifications.json");
 /** Dispositions that say the finding was fixed: it is no longer an open blocker or major. */
 const RESOLVED_DISPOSITIONS: ReadonlySet<string> = new Set(["acted-on", "fixed"]);
+/** "Correct, but later": closes a minor that has a debt issue, never a blocker or a major (owner decision 2026-12-25). */
+const DEFERRED_DISPOSITION = "dismissed-deprioritised";
 
 const SEVERITIES = ["blocker", "major", "minor", "info"] as const;
 type Severity = (typeof SEVERITIES)[number];
@@ -146,7 +148,12 @@ function classify(loose: Loose, decisions: readonly PremiseQuestionDecision[]): 
   // Before a dismissal (review SEC2-002): a `dismissed*` disposition is text an agent can write, so it does not lift a
   // hold. An operator dismiss is in `decisions`, and then the hold state is `dismissed`, not `awaiting`. A hold still
   // `awaiting` has no answer: not an open blocker or major, listed for the operator instead.
-  if (premiseHoldState(record, decisions) === "awaiting") return { finding, state: "held" };
+  const hold = premiseHoldState(record, decisions);
+  if (hold === "awaiting") return { finding, state: "held" };
+  // Deferring does not close a blocker or a major. The operator's own premise dismissal is another decision and stands.
+  if (disposition === DEFERRED_DISPOSITION && hold !== "dismissed" && (finding.severity === "blocker" || finding.severity === "major")) {
+    return { finding, state: "kept" };
+  }
   if (disposition !== undefined && disposition.startsWith("dismissed")) return { finding, state: "dismissed" };
   return { finding, state: "kept" };
 }

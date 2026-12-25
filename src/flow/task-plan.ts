@@ -13,7 +13,7 @@ import { checkGraphStaleness, createGdgraphService } from "../gdgraph/service";
 import { assignTier, MODEL_TIERS, type ModelTier } from "../gdskills/model-tier";
 import { resolveTaskTierModel, type TaskTierModel } from "../gdskills/task-tier-model";
 import { parseAcKinds } from "./ac-kinds";
-import { taskAttemptCount } from "./machine";
+import { attemptLog, taskAttemptCount } from "./machine";
 import type { FlowTask, TaskKind } from "./types";
 
 export type TaskTierRecord = {
@@ -66,7 +66,7 @@ export type TaskTierSignals = {
  * when the last one has no recorded end, otherwise the one after it.
  */
 export function nextAttempt(task: Pick<FlowTask, "attempts">): number {
-  const last = task.attempts?.log.at(-1)?.outcome;
+  const last = attemptLog(task).at(-1)?.outcome;
   const open = last === "started" || last === "paused";
   return taskAttemptCount(task) + (open ? 0 : 1);
 }

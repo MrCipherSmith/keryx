@@ -1,8 +1,8 @@
 // Flow 567 (T5): the spawner `keryx review next --run` uses — each reviewer is a headless, read-only `keryx shell`.
 //
 // Outside a session there is no `spawn_subagent` to call, so each reviewer runs as its own `keryx shell --no-tui
-// --agent --print` child of THIS keryx build (`keryxSelfCommand`), with every tool that writes, runs a command, reaches
-// the network, asks a question or spawns further children denied by name. Its reply and token use are read
+// --agent --print` child of THIS keryx build (`keryxSelfCommand`), and it gets the tools on one list only: a tool added
+// to keryx later, or one of a connected server, is withheld until somebody puts it there. Its reply and token use are read
 // from its `--events-file`, never from the session it renders, and saved to the driver's `result`.
 
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -12,8 +12,21 @@ import { keryxSelfCommand } from "../harness/tool/builtin/metaproject-tools";
 import { saveDispatchRecord } from "../harness/tool/builtin/spawn-subagent-tool";
 import { classifyReply, type DispatchWaveDeps, type ReviewerSpawn, type SpawnReply } from "../review/dispatch-wave";
 
-/** Tools a reviewer child never gets: it reads, and nothing else. */
-export const REVIEWER_CHILD_DENIED_TOOLS = ["shell_exec", "apply_patch", "spawn_subagent", "review_dispatch", "web_fetch", "web_search", "ask_user"] as const;
+/**
+ * The only tools a reviewer child gets: what a read-only `spawn_subagent` child has, and the working memory of its own
+ * temporary session (`slate_note` writes there, never into the project).
+ */
+export const REVIEWER_CHILD_ALLOWED_TOOLS = [
+  "get_cwd", "list_dir", "read_file", "search_code", "graph_find", "graph_query", "graph_symbol", "graph_affected", "graph_path",
+  "repomap", "test_related", "health_status", "memory_search", "read_wiki", "wiki_ask", "wiki_evidence", "wiki_backlinks",
+  "wiki_freshness", "wiki_resolve", "flow_status", "skills_catalog", "skill_load", "skills_resolve_context",
+  "slate_read", "slate_note", "slate_trail", "recall_step", "history_search",
+] as const;
+/**
+ * The longest one model request of a reviewer child waits for retries. The wave retries a rate-limited reviewer itself,
+ * after the provider's `retry-after`, so a child that kept trying would hold every other reviewer's result.
+ */
+export const REVIEWER_CHILD_RETRY_LIMIT_SECONDS = 60;
 /** The longest one reviewer child may run. */
 export const REVIEWER_CHILD_TIMEOUT_MS = 15 * 60_000;
 /** The most of a child's stdout kept; the rest is dropped and marked. */
@@ -31,8 +44,10 @@ export function reviewerChildArgv(request: ReviewerSpawn, eventsFile: string): s
     "--no-tui",
     "--agent",
     "--ask",
-    "--deny-tools",
-    REVIEWER_CHILD_DENIED_TOOLS.join(","),
+    "--allow-tools",
+    REVIEWER_CHILD_ALLOWED_TOOLS.join(","),
+    "--retry-limit",
+    String(REVIEWER_CHILD_RETRY_LIMIT_SECONDS),
     ...(model.provider !== undefined && model.model !== undefined && model.inherit !== true ? ["--provider", model.provider, "--model", model.model] : []),
     "--events-file",
     eventsFile,

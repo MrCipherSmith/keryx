@@ -2,10 +2,11 @@
 // may carry; Continue and Dismiss from Telegram and from another process, each taking effect once.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { FakeBotApi } from "../remote/fake-bot-api";
+import { pollerLockPath } from "../remote/poll-lock";
 import { until } from "../remote/remote.test-helpers";
 import { BotApiError } from "../remote/types";
 import { createCallbackHandler } from "./callbacks";
@@ -15,7 +16,8 @@ import { answerDoneCard, clearNotContinued, continueTargetOf, continueText, CONT
 import { assistantDirPath } from "./paths";
 import { runAssistant } from "./process";
 import { fileRequestStore, RequestRegistry } from "./request-registry";
-import { saveSessionTopic } from "./session-topics";
+import { rememberDrivenSession } from "./driven-sessions";
+import { ensureAssistantTopic } from "./telegram-topic";
 import { cardsSent, DEADLINE_MS, makeDir, press, stubProvider, T0, TELEGRAM } from "./telegram.test-helpers";
 
 const ALPHA = "/work/alpha";
@@ -24,15 +26,14 @@ const SESSION = "alpha-s1";
 let dir: string;
 let api: FakeBotApi;
 let clock: number;
-/** The session's own topic. */
+/** The assistant's topic. */
 let topic: number;
 
 beforeEach(async () => {
   dir = makeDir("done-card");
   api = new FakeBotApi();
   clock = T0;
-  topic = (await api.createForumTopic({ chatId: api.chatId, name: "alpha · release notes" })).message_thread_id;
-  saveSessionTopic(dir, { sessionId: SESSION, project: ALPHA, chatId: TELEGRAM.chatId, threadId: topic, name: "alpha · release notes" });
+  topic = await ensureAssistantTopic(api, dir, TELEGRAM);
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -57,7 +58,7 @@ async function pressed(registry: RequestRegistry, verb: "continue" | "dismiss", 
 
 describe("the post", () => {
   for (const [status, word] of [["answered", "Done"], ["failed", "Failed"], ["cancelled", "Stopped"], ["closed", "Closed before it answered"]] as const) {
-    test(`${status}: exactly one message, in the session's topic, however often the daemon looks`, async () => {
+    test(`${status}: exactly one message, in the assistant's topic, however often the daemon looks`, async () => {
       queue({ status });
       const daemon = processNow();
       await daemon.flush();
@@ -71,6 +72,16 @@ describe("the post", () => {
       expect(buttonsOf(message!.messageId)).toEqual(["▶️ Continue", "Dismiss"]);
     });
   }
+
+  test("a shared session's card links to its hub topic, under Continue and Dismiss", async () => {
+    mkdirSync(path.join(dir, "remote"), { recursive: true });
+    writeFileSync(path.join(dir, "remote", "sessions.json"), JSON.stringify({ version: 2, records: [{ sessionId: SESSION, chatId: -1001234567890, threadId: 77, status: "live" }] }));
+    writeFileSync(pollerLockPath(dir), `${process.pid}\n`);
+    queue();
+    await processNow().flush();
+    expect(api.sent[0]?.inlineKeyboard?.at(-1)).toEqual([{ text: "Open the session's topic", url: "https://t.me/c/1234567890/77" }]);
+    expect(buttonsOf(api.sent[0]!.messageId)).toEqual(["▶️ Continue", "Dismiss", "Open the session's topic"]);
+  });
 
   test("a secret on the line after its label is masked, and the lines around it stay", async () => {
     const value = ["kD8f2LmQp9", "xZr4TvWn7Yb3"].join("");
@@ -111,16 +122,14 @@ describe("the post", () => {
     expect(cards()).toHaveLength(1);
   });
 
-  test("a session with no topic gets its card in the machine topic; one with no id offers no Continue", async () => {
+  test("a session with no title is named by its id; one with no id offers no Continue", async () => {
     const { task: _task, ...untitled } = { status: "answered", project: ALPHA, sessionId: "other-1", chatSession: "chat-1", text: "All tests pass.", task: "" } as const;
     queueDoneCard(dir, untitled, clock);
     clock += 1;
     const { sessionId: _none, ...unnamed } = { status: "closed", project: ALPHA, sessionId: SESSION, chatSession: "chat-1", text: "" } as const;
     queueDoneCard(dir, unnamed, clock);
     await processNow().flush();
-    const machine = api.topics().find((candidate) => candidate.messageThreadId !== topic)?.messageThreadId;
-    expect(machine).toBeDefined();
-    expect(api.sent.map((message) => message.messageThreadId)).toEqual([machine, machine]);
+    expect(api.sent.map((message) => message.messageThreadId)).toEqual([topic, topic]);
     expect(api.sent[0]?.text).toContain("alpha · other-1");
     expect(buttonsOf(api.sent[1]!.messageId)).toEqual(["Dismiss"]);
     expect(api.sent[1]?.text).toContain("no final message");
@@ -158,7 +167,7 @@ describe("the post", () => {
     await processNow().flush();
     const [first, second] = api.sent.map((message) => message.text);
     expect(first).toMatch(/<pre>[^`]*notes\.txt[^`]*<\/pre>/);
-    expect(first).toContain("Created notes[.]txt:");
+    expect(first).toContain("Created <code>notes.txt</code>:");
     expect(first).not.toContain("```");
     expect(second).toMatch(/<pre>[^~]*https:\/\/evil\.example[^~]*<\/pre>/);
     expect(second).not.toContain("~~~");
@@ -266,6 +275,42 @@ describe("what the card carries", () => {
     expect(second).not.toMatch(/https?:\/\/|evil\.example/);
   });
 
+  test("a file name of any ordinary ending is written as it is, in the title and the body, also with a line number", async () => {
+    const names = ["sum.js", "app.vue", "Dockerfile.dev", ".env.local", "src/lib.rs:12", "run.sh", "notes.md", "a.tar.gz", "/tmp/x/main.py"];
+    const card = queue({ task: `add a sum function to ${names.slice(0, 5).join(" ")}`, text: names.map((name) => `Edited ${name}: done. Is ${name}?`).join("\n") });
+    await processNow().flush();
+    const text = api.sent[0]!.text;
+    expect(card.summary).not.toContain("[.]");
+    expect(card.task).not.toContain("[.]");
+    for (const name of names) expect(text).toContain(`<code>${name}</code>`);
+    expect(text.split("\n")[0]).toContain("<code>sum.js</code>");
+  });
+
+  test("a look-alike domain and a link stay disarmed, in the title and the body", async () => {
+    const hostile = "evil.com example.rs/path https://example.rs/a.js //host.sh/x www.evil.net user@host.sh host.sh:8080/x a.md?q=1 evil。com";
+    queue({ task: hostile.slice(0, 100), text: hostile });
+    await processNow().flush();
+    const outside = api.sent[0]!.text.replace(/<(pre|code)\b[\s\S]*?<\/\1>/g, " ");
+    expect(outside).not.toMatch(/[\w]\.(com|rs|sh|md|net)\b|:\/\//);
+    expect(api.sent[0]!.text).not.toMatch(/<code>[^<]*(evil\.com|example\.rs|host\.sh|evil\.net|a\.md)/);
+  });
+
+  test("a name in any alphabet is written as it is; a host or a link in one stays disarmed", async () => {
+    const names = ["analysis.ipynb", "report.docx", "App.csproj", "отчёт.txt", "мой_файл.md", "docs/ünï/naïve.py"];
+    queue({ text: names.map((name) => `Edited ${name}: done.`).join("\n") });
+    await processNow().flush();
+    for (const name of names) expect(api.sent[0]!.text).toContain(`<code>${name}</code>`);
+
+    api.sent.length = 0;
+    const hosts = ["пример.рф", "evil.shрф", "//пример.sh/x", "https://пример.рф/отчёт.md", "почта@пример.sh"];
+    queue({ text: hosts.join(" ") });
+    await processNow().flush();
+    const text = api.sent[0]!.text;
+    for (const host of hosts) expect(text).not.toContain(host);
+    expect(text).not.toMatch(/:\/\/|<code>[^<]*пример/);
+    expect(text).toContain("пример[.]рф");
+  });
+
   test("at most 500 code points of the message: no link, no secret, no control character, no markup of its own", async () => {
     const card = queue({ text: `See https://evil.example/x?d=1 \u001b[31m<b>now</b>\u202E token ${SECRET} ${"\u{1F600}".repeat(600)}`, reason: "stopped at http://evil.example/y" });
     await processNow().flush();
@@ -302,7 +347,7 @@ describe("the answer", () => {
 
     const queued = listIncoming(dir, clock);
     expect(queued).toHaveLength(1);
-    expect(queued[0]).toMatchObject({ session: SESSION, threadId: topic, messageId: api.sent[0]?.messageId });
+    expect(queued[0]).toMatchObject({ threadId: topic, messageId: api.sent[0]?.messageId });
     expect(queued[0]?.text).toContain(SESSION);
     expect(queued[0]?.text).toContain(ALPHA);
     expect(queued[0]?.text).toContain('"Continue."');
@@ -432,7 +477,7 @@ describe("a Continue whose send was refused", () => {
 
   test("the card stops saying Continued and names the session that is open, once, also after a restart", async () => {
     const { card } = await continued();
-    saveSessionTopic(dir, { sessionId: OTHER, project: ALPHA, chatId: TELEGRAM.chatId, threadId: 999, name: "alpha · push <it>" });
+    rememberDrivenSession(dir, { sessionId: OTHER, project: ALPHA, title: "push <it>" });
     expect(noteNotContinued(dir, card.id, { why: "other-session", open: OTHER })).toBe("Not continued: alpha has another session open: alpha · push <it>. Nothing was sent.");
     const { flush } = processNow();
     await flush();
@@ -451,7 +496,7 @@ describe("a Continue whose send was refused", () => {
     expect(api.sent[0]?.text).toContain("Not continued: no Keryx Desktop is attached. Open Keryx Desktop and write to the session again.");
   });
 
-  test("a session with no topic is named by the start of its id; a second try that was taken takes the correction back", async () => {
+  test("a session the chat does not drive is named by the start of its id; a second try that was taken takes the correction back", async () => {
     const { card, flush } = await continued();
     expect(noteNotContinued(dir, card.id, { why: "other-session", open: OTHER })).toContain("session 5f0c1a2b.");
     clearNotContinued(dir, card.id);

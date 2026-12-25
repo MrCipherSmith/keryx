@@ -10,14 +10,14 @@ import { evaluateRetry, withProcessed } from "./retry-eval";
 import { writeFileAtomic } from "../lib/fs";
 import { pathFrom, printedPath, shellWord } from "../lib/shell-quote";
 import { terminalSafeLines } from "../lib/terminal-safe";
-import { parseReviewResult, sha, type ParsedResult } from "./ledger";
-import { type RetryState, type ReviewerResult, applyEscalations, emptyRetryState, escalationsFor, needsContextQuestions, normalizeRetryState, scopeFingerprint } from "./retry-plan";
+import { parseReviewResult, sha, unreadableInputClaim, type ParsedResult } from "./ledger";
+import { type RetryPlan, type RetryState, type ReviewerResult, type ReviewerRetryState, applyEscalations, emptyRetryState, escalationsFor, needsContextQuestions, normalizeRetryState, scopeFingerprint } from "./retry-plan";
 import { reviewerStatus } from "./reviewer-status";
 import { type SliceEntry, type SliceManifest } from "./slice";
 import { DRIVERS_DIR, RAW_DIR, packageReviewers } from "./wave-drivers";
 import { desktopPassAllocator } from "./desktop-review-passes";
 import { REVIEW_WAVE_ROUND } from "./wave-key";
-import { requiredSlices } from "./waves";
+import { requiredSlices, roleDispatchWaves } from "./waves";
 
 /**
  * Flow 458 AC12: `keryx review next --package <dir>`. One call answers what is left to dispatch for the whole package, for
@@ -127,6 +127,26 @@ const FINISHED = new Set(["DONE", "DONE_WITH_CONCERNS"]);
 
 const statusOf = (reply: Reply): string => reviewerStatus(reply.result.status);
 
+/** Whether a reply ends the work of a role that has no slice: what `ledger build` calls finished. */
+const endsSlicelessWork = (reply: Reply): boolean => FINISHED.has(statusOf(reply)) && needsContextQuestions(reply.result.needs_context).length === 0 && unreadableInputClaim(reply.result) === undefined;
+
+/** How many replies of a role with no slice may end unfinished before it is not run: the first, and one retry. */
+const SLICELESS_ATTEMPTS = 2;
+
+/** The next step of a role whose work lies outside the slices ({@link roleDispatchWaves}): one dispatch, and one retry. */
+function withoutSlice(replies: readonly Reply[], known: ReviewerRetryState | undefined): { step: "done" | "dispatch" | "not-run"; reason: string; entry: ReviewerRetryState } {
+  const seen = new Set(known?.processed ?? []);
+  const fresh = replies.filter((reply) => !seen.has(reply.hash));
+  const last = replies[replies.length - 1];
+  const finished = last !== undefined && endsSlicelessWork(last);
+  const attempt = finished ? 0 : (known?.attempt ?? 0) + fresh.length;
+  const status = last === undefined ? "" : statusOf(last);
+  const entry: ReviewerRetryState = { attempt, status, notRun: !finished && attempt >= SLICELESS_ATTEMPTS, processed: [...seen, ...fresh.map((reply) => reply.hash)] };
+  if (finished) return { step: "done", reason: "", entry };
+  if (entry.notRun) return { step: "not-run", reason: `${status || "no result"} after the allowed retry`, entry };
+  return { step: "dispatch", reason: `${status || "no result"}; no slice is routed to it, its work is the blast radius (scope B)`, entry };
+}
+
 /** A finished reply that lists no `slices` and asks nothing: it says nothing about what was covered, so nothing is taken from it. */
 const isSliceless = (reply: Reply): boolean => FINISHED.has(statusOf(reply)) && !Array.isArray(reply.result.slices) && needsContextQuestions(reply.result.needs_context).length === 0;
 
@@ -165,6 +185,14 @@ export async function reviewNext(input: { packageDir: string; reviewers?: readon
   const isCurrent = (): boolean => fingerprint !== undefined && state.scopeFingerprint === fingerprint;
   for (const reviewer of reviewers) {
     const replies = repliesOf.get(reviewer) ?? [];
+    if (requiredSlices(manifest, reviewer).length === 0) {
+      if (roleDispatchWaves(manifest, reviewer).length === 0) continue;
+      const { step, reason, entry } = withoutSlice(replies, isCurrent() ? state.reviewers[reviewer] : undefined);
+      state = { ...(isCurrent() ? state : { ...emptyRetryState(), ...(fingerprint === undefined ? {} : { scopeFingerprint: fingerprint }) }), reviewers: { ...(isCurrent() ? state.reviewers : {}), [reviewer]: entry } };
+      if (step === "not-run") notRun.push({ reviewer, reason });
+      if (step === "dispatch") dispatches.push(describeDispatch({ reviewer, plan: { wave: [], remaining: { waves: 1 }, reason, newSlices: [] }, reason: replies.length === 0 ? "missing" : "retry", reply: replies[replies.length - 1], sliceDir, driverFiles, round }));
+      continue;
+    }
     const seen = new Set(isCurrent() ? state.reviewers[reviewer]?.processed ?? [] : []);
     const fresh = replies.filter((reply) => !seen.has(reply.hash));
     const refused = fresh.filter(isSliceless);
@@ -201,11 +229,7 @@ export async function reviewNext(input: { packageDir: string; reviewers?: readon
       }
       const { plan } = evaluation;
       if (plan.decision === "not-run") { notRun.push({ reviewer, reason: plan.reason }); continue; }
-      if (plan.wave.length === 0) {
-        // A reviewer of the package that has no reply and no slice to be handed did no work: it is owed, not done.
-        if (replies.length === 0 && requiredSlices(manifest, reviewer).length === 0) notRun.push({ reviewer, reason: "no reply recorded and no slice routed to it, so it never ran" });
-        continue;
-      }
+      if (plan.wave.length === 0) continue;
       const reply = usable[usable.length - 1] ?? replies[replies.length - 1];
       const status = reply === undefined ? "" : statusOf(reply);
       const owned = newlyOwned.get(reviewer)!;
@@ -310,7 +334,7 @@ const driverSlices = (drivers: readonly DriverView[], reviewer: string): string[
 
 function describeDispatch(input: {
   reviewer: string;
-  plan: Awaited<ReturnType<typeof evaluateRetry>>["plan"];
+  plan: Pick<RetryPlan, "wave" | "reason" | "newSlices" | "needsContext"> & { remaining: Pick<RetryPlan["remaining"], "waves"> };
   reason: NextReason;
   reply: Reply | undefined;
   sliceDir: string;
@@ -320,7 +344,7 @@ function describeDispatch(input: {
   const { reviewer, plan, reason, reply, sliceDir, driverFiles, round } = input;
   const ids = plan.wave.map((entry) => entry.id);
   const mine = driverFiles.filter((driver) => driver.reviewer === reviewer);
-  const matching = mine.find((driver) => ids.length > 0 && ids.every((id) => driver.slices.includes(id)));
+  const matching = mine.find((driver) => (ids.length === 0 ? driver.slices.length === 0 : ids.every((id) => driver.slices.includes(id))));
   const wave = matching?.wave ?? mine.filter((driver) => driver.result !== undefined && existsSync(path.resolve(sliceDir, "..", driver.result))).length + 1;
   const model = [...mine].reverse().map((driver) => driver.model).find((value) => value !== undefined) ?? (typeof reply?.result.model === "string" && reply.result.model.trim() !== "" ? reply.result.model.trim() : undefined);
   return {
@@ -358,7 +382,7 @@ export function renderNext(result: NextResult, relativeTo: string = process.cwd(
   if (result.notice !== undefined) lines.push(`notice: ${result.notice}`);
   else if (result.continue) lines.push(CONTINUE_LINE);
   for (const entry of result.dispatches) {
-    lines.push(`- ${entry.reviewer} wave ${entry.wave} (${entry.wavesLeft} left) [${entry.reason}] ${entry.slices.join(", ")} (${entry.bytes} bytes) model: ${entry.model ?? "model not recorded"} · ${entry.tier} tier (${entry.modelClass}): ${entry.tierReason}`);
+    lines.push(`- ${entry.reviewer} wave ${entry.wave} (${entry.wavesLeft} left) [${entry.reason}] ${entry.slices.length === 0 ? "no slice, the blast radius" : entry.slices.join(", ")} (${entry.bytes} bytes) model: ${entry.model ?? "model not recorded"} · ${entry.tier} tier (${entry.modelClass}): ${entry.tierReason}`);
     lines.push(`    result: ${entry.result}${entry.driver === undefined ? "" : `  driver: ${entry.driver}`}`);
     // Absolute from inside the package, also where the escape changes it: `\ufe0f` is the same character in JSON.
     if (entry.reviewWave !== undefined) lines.push(`    review_wave: ${JSON.stringify({ package: path.relative(relativeTo, entry.reviewWave.package) || entry.reviewWave.package, pass: entry.reviewWave.pass })}`);

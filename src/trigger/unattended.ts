@@ -33,6 +33,7 @@
 import { parsePatchTargets } from "../lib/patch-risk";
 import { HOST_QUESTION_VERBS } from "../review/host-question-verbs";
 import { commandWord, splitSegments, stripAssignments } from "../lib/shell-syntax";
+import { shellCommands } from "./shell-words";
 import { isPublishCommand, touchesChunkEstimateAnswer, touchesCoverageWaiver } from "../lib/command-risk";
 
 /**
@@ -203,6 +204,65 @@ export function isUnattendedProtectedPath(p: string): boolean {
   );
 }
 
+/** Programs that run one of their arguments, or their input, as a command line. */
+const SCRIPT_RUNNERS: ReadonlySet<string> = new Set([...SHELL_WRAPPERS, "su", "script", "watch", "ssh", "parallel"]);
+
+/** What the shell would pass to the programs of a command line. */
+interface ShellReading {
+  /** The words of each program that can act. A word holding white space is text, not a command, and reads as `_`. */
+  readonly commands: string[][];
+  /** Files an output redirection names. */
+  readonly writes: string[];
+}
+
+/**
+ * {@link shellCommands} as the text rules below see it: `keryx "flow" 'task' la\ne` reads as `keryx flow task lane`,
+ * and so does the script of `sh -c '…'`. A program that only prints or searches is left out, so a `grep` for a flow
+ * word is not refused, unless a shell reads its output. The text as written is still matched besides.
+ */
+function asShellReads(text: string, depth = 0): ShellReading {
+  const reading: ShellReading = { commands: [], writes: [] };
+  if (depth > 3) return reading;
+  const nested = (script: string): void => {
+    const inner = asShellReads(script, depth + 1);
+    reading.commands.push(...inner.commands);
+    reading.writes.push(...inner.writes);
+  };
+  const all = shellCommands(text);
+  const baseName = (word: string): string => commandWord([word]);
+  const prints = (words: readonly string[]): boolean => {
+    const name = commandWord(words);
+    return PRINTING_COMMANDS.has(name) || (name === "git" && words[1] === "grep");
+  };
+  const runs = (words: readonly string[]): boolean => !prints(words) && words.some((w) => SCRIPT_RUNNERS.has(baseName(w)));
+  const piped = all.some((command) => command.pipedIn && runs(command.words));
+  for (const { words, writes, input } of all) {
+    reading.writes.push(...writes);
+    const printing = prints(words);
+    if (printing && !piped) continue;
+    if (printing) [...words, ...input].filter((w) => /\s/.test(w)).forEach(nested);
+    if (runs(words)) {
+      [...words.filter((w) => /[\s"'\\]/.test(w)), ...input].forEach(nested);
+      const evalAt = words.findIndex((w) => baseName(w) === "eval");
+      if (evalAt >= 0 && words.length > evalAt + 2) nested(words.slice(evalAt + 1).join(" "));
+    }
+    reading.commands.push(words.map((w) => (/\s/.test(w) ? "_" : w)));
+  }
+  return reading;
+}
+
+/**
+ * `flow init --delivery` with anything but the literal default. Only the operator turns task pull requests on, and a
+ * value this check cannot read (a variable, say) is refused with the rest.
+ */
+function choosesDelivery(words: readonly string[]): boolean {
+  const at = words.findIndex((word, i) => word === "flow" && words[i + 1] === "init");
+  if (at < 0) return false;
+  return words.slice(at + 2).some((word, i, rest) =>
+    word === "--delivery" ? rest[i + 1] !== "single-pr" : word.startsWith("--delivery=") && word !== "--delivery=single-pr",
+  );
+}
+
 /** Why an unattended run may not run `command`, or undefined when the floor has no objection. */
 export function unattendedShellRefusal(command: string): string | undefined {
   const text = command.trim();
@@ -212,11 +272,16 @@ export function unattendedShellRefusal(command: string): string | undefined {
     return "`--answered-by` records the operator's answer to a question the host asked — an unattended run has no operator to ask, so it never records one";
   }
 
+  const reading = asShellReads(text);
+  const readings = reading.commands.map((words) => words.join(" "));
   for (const pattern of FORBIDDEN_FLOW_VERBS) {
-    const match = pattern.exec(text);
-    if (match !== null) {
+    const match = [text, ...readings].map((reading) => pattern.exec(reading)).find((found) => found !== null);
+    if (match) {
       return `\`${match[0]}\` changes flow state, a schedule or a timer — only an operator (or the dispatcher itself) may change those`;
     }
+  }
+  if (reading.commands.some(choosesDelivery)) {
+    return "`flow init --delivery` chooses how a flow's code lands, and only an operator turns task pull requests on — an unattended run creates a flow without it";
   }
 
   // Operator-quote gates of the review (R2-40): derived from the confirmation floor, so the two lists cannot drift.
@@ -245,16 +310,16 @@ export function unattendedShellRefusal(command: string): string | undefined {
       }
     }
   }
-  const rawGit = RAW_GIT.exec(text);
-  if (rawGit !== null) {
+  const rawGit = [text, ...readings].map((reading) => RAW_GIT.exec(reading)).find((found) => found !== null);
+  if (rawGit) {
     return `\`git ${rawGit[1]}\` is never run unattended — the run's work stays on its own trigger branch for the operator`;
   }
 
-  if (isPublishCommand(text) || RAW_PUBLISH.some((pattern) => pattern.test(text))) {
+  if (isPublishCommand(text) || [text, ...readings].some((reading) => RAW_PUBLISH.some((pattern) => pattern.test(reading)))) {
     return "publishing (push, release, PR merge, package publish) is never done unattended";
   }
 
-  const lower = text.toLowerCase();
+  const lower = [text, ...readings, ...reading.writes].join("\n").toLowerCase();
   const marker = PROTECTED_TEXT_MARKERS.find((m) => lower.includes(m));
   if (marker !== undefined) {
     return `the command names \`${marker}\`, a file only the dispatcher or an operator writes (read it with read_file instead)`;

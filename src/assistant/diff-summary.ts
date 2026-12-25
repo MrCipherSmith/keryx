@@ -10,7 +10,7 @@
 // and escapes it.
 
 import { escapeHtml } from "../remote/format-html";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import type { DiffFile, EditSummary } from "./types";
 
 export const FILES_MAX = 40;
@@ -268,7 +268,7 @@ const clip = (text: string, max: number): string => (text.length > max ? `${text
 
 /** The first lines of a hunk. Redacted whole first: a key cut before its last line no longer reads as one. */
 function cutHunk(text: string): string {
-  const lines = redactSensitiveText(text).split("\n").slice(0, HUNK_LINES_MAX);
+  const lines = redactSensitiveLines(text).split("\n").slice(0, HUNK_LINES_MAX);
   let kept = "";
   for (const line of lines) {
     const next = `${kept === "" ? "" : `${kept}\n`}${clip(line, HUNK_LINE_MAX)}`;
@@ -315,10 +315,10 @@ export function summarizeEdit(tool: string, args: unknown, hasHidden: (text: str
   const read = readPatch(patch);
   if (read.files.length === 0 && !DIFF_LINE.test(patch)) return undefined;
   const paths = read.files.flatMap((file) => [file.path, ...(file.from === undefined ? [] : [file.from])]);
-  const shown = (path: string): string => clip(redactSensitiveText(path), PATH_MAX);
+  const shown = (path: string): string => clip(redactSensitiveLines(path), PATH_MAX);
   const files = read.files.slice(0, FILES_MAX).map((file) => ({ ...file, path: shown(file.path), ...(file.from === undefined ? {} : { from: shown(file.from) }) }));
   const sum = (of: "added" | "removed"): number => read.files.reduce((total, file) => total + file[of], 0);
-  const safeOther = redactSensitiveText(other);
+  const safeOther = redactSensitiveLines(other);
   return {
     files,
     total: read.files.length,
@@ -327,7 +327,7 @@ export function summarizeEdit(tool: string, args: unknown, hasHidden: (text: str
     lines: patch.split("\n").length - (patch.endsWith("\n") ? 1 : 0),
     ...(read.hunk === undefined ? {} : { hunk: { path: shown(read.hunk.path), text: cutHunk(read.hunk.text) } }),
     other: clip(safeOther, OTHER_MAX),
-    complete: read.understood && read.files.length <= FILES_MAX && paths.every((path) => path.length <= PATH_MAX && redactSensitiveText(path) === path) && safeOther.length <= OTHER_MAX,
+    complete: read.understood && read.files.length <= FILES_MAX && paths.every((path) => path.length <= PATH_MAX && redactSensitiveLines(path) === path) && safeOther.length <= OTHER_MAX,
     hidden: [patch, other, ...paths].some(hasHidden),
     ...(read.timestamp ? { timestamp: true as const } : {}),
   };

@@ -14,9 +14,9 @@ import { packageHasBlastRadius, packageHasPrContext, packageRoundDepth, packageS
 import { installedRosterRoles } from "./roster";
 import { packageEnabledRoles } from "./role-switches";
 import { operatorGateApplies, runProfileRefusal } from "./run-profile";
-import { manifestSizeProblem, packWavesByKind, waveBytesOf, type SliceEntry, type SliceManifest } from "./slice";
-import { ROLES_RUN_WITHOUT_SLICES, isRoutedManifest } from "./slice-routing";
-import { hasSliceRoleRouting, requiredSlices, sliceGraph } from "./waves";
+import { manifestSizeProblem, waveBytesOf, type SliceManifest } from "./slice";
+import { isRoutedManifest } from "./slice-routing";
+import { requiredSlices, roleDispatchWaves } from "./waves";
 import { splitCounts } from "./round-split";
 import { isHostQuestion, type HostQuestion } from "./types";
 import { deskReviewOptions } from "./autonomous-profile";
@@ -93,19 +93,6 @@ export function planKeyOf(estimate: Pick<RoundEstimate, "perRole" | "slicePlan">
   const roles = [...estimate.perRole].sort((a, b) => a.role.localeCompare(b.role)).map((entry) => ({ role: entry.role, waves: entry.waves }));
   const slices = [...estimate.slicePlan].sort((a, b) => a.id.localeCompare(b.id)).map((entry) => ({ id: entry.id, roles: [...entry.roles].sort(), depth: entry.depth ?? null }));
   return createHash("sha256").update(JSON.stringify({ roles, slices, waveBytes: estimate.waveBytes ?? null, parallelism: estimate.parallelism ?? null })).digest("hex").slice(0, 16);
-}
-
-/**
- * The dispatches (waves) one role needs over a manifest: its required slices packed per kind at the wave budget. A role a
- * routed manifest gives no slice is routed out (no dispatch) unless it runs without slices (the regression reviewer reads
- * scope B); any other role that owns nothing still gets one dispatch with no slice. The one count the estimate (and so
- * plan.json) and the drivers `review slice --package` writes share, so the plan's dispatches equal the drivers written.
- */
-export function roleDispatchWaves(manifest: SliceManifest, role: string): SliceEntry[][] {
-  const ids = requiredSlices(manifest, role);
-  if (ids.length === 0) return isRoutedManifest(manifest) && hasSliceRoleRouting(manifest, role) && !ROLES_RUN_WITHOUT_SLICES.has(role) ? [] : [[]];
-  const waves = packWavesByKind(sliceGraph(manifest, role).open(ids, new Set()), waveBytesOf(manifest));
-  return waves.length === 0 ? [[]] : waves;
 }
 
 export function estimateRound(

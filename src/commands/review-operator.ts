@@ -283,11 +283,16 @@ const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^\p{L}\p{
 const shortened = (text: string): string => JSON.stringify(text.trim().slice(0, 80));
 
 /** The `--answered-by` value as `<source>:<ref>`, split on the first colon (a ref may hold colons: a poll id plus a message id). */
+/** The help page that describes the host flags: a `flow` verb's is on the flow group, there is no `review flow-close`. */
+function hostHelp(command: HostVerb | FlowHostVerb | "complete"): string {
+  return command.startsWith("flow-") ? "keryx flow --help" : `keryx review ${command} --help`;
+}
+
 function parseAnsweredBy(raw: string | undefined, command: HostVerb | FlowHostVerb | "complete"): Pick<HostQuestion, "source" | "ref"> {
   const refuse = (why: string): never => {
     throw new Error(
       `--answered-by must be <source>:<ref>: <source> one of ${HOST_QUESTION_SOURCES.join(", ")} and <ref> the host's own id for the question, not empty, at most ${REF_MAX_LENGTH} characters, no control characters` +
-        `${raw === undefined ? " (the flag has no value)" : ` (got ${shortened(raw)}${why})`}. See \`keryx review ${command} --help\`.`,
+        `${raw === undefined ? " (the flag has no value)" : ` (got ${shortened(raw)}${why})`}. See \`${hostHelp(command)}\`.`,
     );
   };
   if (raw === undefined) return refuse("");
@@ -339,7 +344,7 @@ function refuseOtherChoice(answerText: string, answer: "uphold" | "dismiss"): vo
 }
 
 function requireText(flag: "--answer-text" | "--question-text", value: string | undefined, command: HostVerb | FlowHostVerb | "complete"): string {
-  if (value === undefined || value.trim() === "") throw new Error(`${flag} "<text>" is required and must not be blank: it holds ${flag === "--answer-text" ? "the operator's own words" : "the question as it was asked"}. See \`keryx review ${command} --help\`.`);
+  if (value === undefined || value.trim() === "") throw new Error(`${flag} "<text>" is required and must not be blank: it holds ${flag === "--answer-text" ? "the operator's own words" : "the question as it was asked"}. See \`${hostHelp(command)}\`.`);
   const limit = flag === "--question-text" && (command === "flow-complete" || command === "flow-close" || command === "flow-reopen" || command === "complete") ? 100_000 : MAX_OPERATOR_TEXT_LENGTH;
   if (value.length > limit) throw new Error(`${flag} is ${value.length} characters; at most ${limit} are recorded. Pass the operator's words or the question as asked, shortened. See \`keryx review ${command} --help\`.`);
   return value;

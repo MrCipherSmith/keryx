@@ -49,13 +49,24 @@ export function catchUpGate({ runs, current, prState, records, id }: CatchUpInpu
 
 const pullRequestUrl = (repo: string, number: number): string => `https://github.com/${repo}/pull/${number}`;
 
+/**
+ * The pass a session opens for `current`, and the revision it follows. A pass the session opened earlier and did not
+ * finish keeps its number, unless it is the pass for this very head.
+ */
+function sessionPass(status: RoundStatus, current: DeskRevision): { pass: number; from: DeskRevision } {
+  const recorded = status.recordedPass;
+  if (recorded !== undefined && recorded.headSha !== current.headSha) return { pass: recorded.pass + 1, from: { baseSha: recorded.baseSha, headSha: recorded.headSha } };
+  return { pass: recorded?.pass ?? status.passes + 1, from: { baseSha: status.lastPass.baseSha, headSha: status.lastPass.headSha } };
+}
+
 /** The commands a session runs for a pass of its own round (R7), and the turn that tells it to. */
 export function sessionPassTurn(key: Pick<DeskRunKey, "repo" | "number" | "viewer">, status: RoundStatus, current: DeskRevision): { state: string; plan: string; prompt: string } {
   const url = pullRequestUrl(key.repo, key.number);
   const state = `keryx review state round --review ${reviewStateId(key.repo, key.number, key.viewer)} --pass --base ${current.baseSha} --head ${current.headSha}`;
   const plan = `keryx review plan --target ${url} --ref ${current.baseSha} --head ${current.headSha} --pass`;
+  const next = sessionPass(status, current);
   const prompt = `The pull request ${url} moved to ${current.headSha} before round ${status.round} was published. Catch the round up: `
-    + `this is pass ${status.passes + 1} of the same round, a delta from ${status.lastPass.headSha.slice(0, 12)}. Run \`${state}\`, then \`${plan}\`, `
+    + `this is pass ${next.pass} of the same round, a delta from ${next.from.headSha.slice(0, 12)}. Run \`${state}\`, then \`${plan}\`, `
     + "and continue the review on that package as before; the round number and finding ids stay.";
   return { state, plan, prompt };
 }
@@ -100,7 +111,7 @@ export async function catchUpReview(args: CatchUpArgs, deps: AdvanceDeps): Promi
         "Run `keryx review catch-up` without --session to run the pass in the background.");
     }
     const turn = sessionPassTurn(key, status, current);
-    return { version: 1, ok: true, action: "session-turn", ...info, sessionId: status.sessionId, commands: { state: turn.state, plan: turn.plan }, prompt: turn.prompt };
+    return { version: 1, ok: true, action: "session-turn", ...info, ...sessionPass(status, current), sessionId: status.sessionId, commands: { state: turn.state, plan: turn.plan }, prompt: turn.prompt };
   }
   const options = statusOptions(status);
   const snapshot = await deps.start(key, current, options);

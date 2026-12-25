@@ -1,19 +1,20 @@
-// Topics: one per driven session (cards in the machine topic, a copy in the session's topic), presses and replies in
-// either topic, recreation, the "(gone)" cleanup, and the earlier design's project topics.
+// A session's card is in the machine topic and links to the hub's topic of that session. What is left of the assistant's
+// own session and project topics: cards that have a copy there, and the pass that closes them.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { FakeBotApi } from "../remote/fake-bot-api";
+import { pollerLockPath } from "../remote/poll-lock";
 import { OWNER_ID } from "../remote/remote.test-helpers";
 import { BotApiError } from "../remote/types";
 import { requestStatus, resolveRequest } from "./broker";
 import { createCallbackHandler, MAX_CLOSE_ATTEMPTS } from "./callbacks";
-import { readEscalation } from "./escalation";
+import { readDrivenSessions } from "./driven-sessions";
+import { readEscalation, writeEscalation } from "./escalation";
 import { listProjectTopics, repositoryRoot, saveProjectTopic } from "./project-topics";
-import { listSessionTopics, readSessionTopic, sessionTopicName } from "./session-topics";
-import { ensureSessionTopic } from "./telegram-topic";
-import { closeGoneTopics } from "./topic-cleanup";
+import { listSessionTopics, saveSessionTopic } from "./session-topics";
+import { closeMovedTopics, migrationRetryMs, movedName } from "./topic-migration";
 import { DEADLINE_MS, makeDir, post, press, T0, TELEGRAM } from "./telegram.test-helpers";
 import { ASSISTANT_CHAT_ASKER, SETTLED_BY_SESSION_REASON, type AssistantRequest } from "./types";
 
@@ -30,8 +31,20 @@ afterEach(() => {
 
 const topicOf = (threadId: number): string | undefined => api.topics().find((topic) => topic.messageThreadId === threadId)?.name;
 const handler = () => createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS, now: () => T0 + 30_000 });
-const drive = (sessionId: string, project = "/work/app", title?: string): Promise<number> =>
-  ensureSessionTopic(api, dir, TELEGRAM.chatId, { sessionId, project, ...(title === undefined ? {} : { title }) });
+/** A topic the earlier design opened for a session. */
+async function openTopic(sessionId: string, name: string): Promise<number> {
+  const threadId = (await api.createForumTopic({ chatId: TELEGRAM.chatId, name })).message_thread_id;
+  saveSessionTopic(dir, { sessionId, project: "/work/app", chatId: TELEGRAM.chatId, threadId, name });
+  return threadId;
+}
+/** A supergroup's chat id: only such a chat has links to its topics. */
+const LINKABLE = -1001234567890;
+/** A hub that runs (this process holds its lock) with these records in its registry. */
+function hubHolds(records: Record<string, unknown>[]): void {
+  mkdirSync(path.join(dir, "remote"), { recursive: true });
+  writeFileSync(path.join(dir, "remote", "sessions.json"), JSON.stringify({ version: 2, records }));
+  writeFileSync(pollerLockPath(dir), `${process.pid}\n`);
+}
 const unavailable = (method: string): BotApiError => new BotApiError("network", `${method}: request failed`);
 
 const ASK: Partial<AssistantRequest> = {
@@ -41,62 +54,72 @@ const ASK: Partial<AssistantRequest> = {
   args: { question: "Which?", options: [{ id: "a", label: "A", description: "", recommended: true }], allowFreeform: true },
 };
 
-describe("topic per driven session", () => {
-  test("a card of a session nobody drives goes to the machine topic only, and creates no topic of its own", async () => {
-    const posted = await post(api, dir, "r1", { sessionId: "free-session", project: "/work/app" });
-    expect(topicOf(posted.threadId)).toBe(TELEGRAM.topicName);
-    expect(api.topics()).toHaveLength(1);
-    expect(readEscalation("r1", dir)?.copies).toBeUndefined();
-  });
+/** A card of the earlier design: posted in the machine topic, with a copy in the session's topic. */
+async function postWithCopy(id: string, over: Partial<AssistantRequest> = {}): Promise<{ threadId: number; messageId: number }> {
+  const threadId = await openTopic("driven-1", "app · Cart bug");
+  await post(api, dir, id, { sessionId: "driven-1", project: "/work/app", ...over });
+  const record = readEscalation(id, dir)!;
+  const main = api.sent.find((message) => message.messageId === record.messageId)!;
+  const copy = await api.sendMessage({ chatId: TELEGRAM.chatId, messageThreadId: threadId, text: main.text, ...(main.inlineKeyboard === undefined ? {} : { inlineKeyboard: main.inlineKeyboard }) });
+  writeEscalation({ ...record, copies: [{ chatId: TELEGRAM.chatId, threadId, messageId: copy.message_id }] }, dir);
+  return { threadId, messageId: copy.message_id };
+}
 
-  test("a card of a driven session goes to the machine topic and a copy to the session's topic", async () => {
-    const sessionThread = await drive("driven-1", "/work/app", "Cart bug");
+describe("a card of a project session", () => {
+  test("goes to the machine topic only, whether or not the session had a topic; no topic is created for it", async () => {
+    const old = await openTopic("driven-1", "app · Cart bug");
     const posted = await post(api, dir, "r1", { sessionId: "driven-1", project: "/work/app" });
+    await post(api, dir, "r2", { sessionId: "free-session", project: "/work/app" });
     expect(topicOf(posted.threadId)).toBe(TELEGRAM.topicName);
-    expect(topicOf(sessionThread)).toBe("app · Cart bug");
-    const record = readEscalation("r1", dir);
-    expect(record?.copies?.map((copy) => copy.threadId)).toEqual([sessionThread]);
-    const main = api.sent.find((message) => message.messageId === posted.messageId);
-    const copy = api.sent.find((message) => message.messageId === record?.copies?.[0]?.messageId);
-    expect(copy?.text).toBe(main?.text as string);
-    expect(copy?.inlineKeyboard).toEqual(main?.inlineKeyboard as never);
-  });
-
-  test("the assistant's own chat never gets a copy, whatever its session id", async () => {
-    await drive("s1");
-    await post(api, dir, "r1", { asker: ASSISTANT_CHAT_ASKER, class: "self-request", sessionId: "s1" });
+    expect(api.sentTo(posted.threadId)).toHaveLength(2);
+    expect(api.sentTo(old)).toEqual([]);
+    expect(api.topics()).toHaveLength(2);
     expect(readEscalation("r1", dir)?.copies).toBeUndefined();
   });
 
-  test("a press in the session's topic answers, and both messages end the same way", async () => {
-    await drive("driven-1");
-    await post(api, dir, "r1", { sessionId: "driven-1" });
-    const copy = readEscalation("r1", dir)?.copies?.[0];
-    await handler().handle([press(api, "allow", "r1", { messageId: copy?.messageId ?? 0, threadId: copy?.threadId ?? 0 })]);
+  test("links to the hub's topic of the session while the hub runs, under its answer buttons", async () => {
+    hubHolds([{ sessionId: "shared-1", chatId: LINKABLE, threadId: 77, status: "live" }]);
+    const rows = async (id: string, over: Partial<AssistantRequest>) => {
+      const { messageId } = await post(api, dir, id, over);
+      return api.message(messageId)?.inlineKeyboard ?? [];
+    };
+    const linked = await rows("r1", { sessionId: "shared-1" });
+    const plain = await rows("r2", { sessionId: "free-session" });
+    expect(linked.at(-1)).toEqual([{ text: "Open the session's topic", url: "https://t.me/c/1234567890/77" }]);
+    expect(linked).toHaveLength(plain.length + 1);
+    // The assistant's own chat has no topic of the hub's, whatever its session id.
+    expect((await rows("r3", { asker: ASSISTANT_CHAT_ASKER, class: "self-request", sessionId: "shared-1" })).flat().some((button) => button.url !== undefined)).toBe(false);
+    rmSync(pollerLockPath(dir));
+    expect(await rows("r4", { sessionId: "shared-1" })).toHaveLength(plain.length);
+  });
+});
+
+describe("a card the earlier design copied into the session's topic", () => {
+  test("a press on the copy answers, and both messages end the same way", async () => {
+    const copy = await postWithCopy("r1");
+    await handler().handle([press(api, "allow", "r1", copy)]);
     expect(requestStatus("r1", dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "allow" } } });
     const record = readEscalation("r1", dir);
     const edited = api.edits.filter((edit) => edit.kind === "text").map((edit) => edit.messageId);
-    expect(edited.sort()).toEqual([record?.messageId ?? -1, copy?.messageId ?? -1].sort());
+    expect(edited.sort()).toEqual([record?.messageId ?? -1, copy.messageId].sort());
     // A second press, in the other topic, finds it answered: the first answer counts.
     await handler().handle([press(api, "deny", "r1", { messageId: record?.messageId ?? 0 })]);
     expect(requestStatus("r1", dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "allow" } } });
   });
 
   test("a copy whose closing edit failed on the network is recorded and edited by a later sweep, even after a restart", async () => {
-    await drive("driven-1");
-    await post(api, dir, "r1", { sessionId: "driven-1" });
-    const copy = readEscalation("r1", dir)?.copies?.[0];
+    const copy = await postWithCopy("r1");
     const realEdit = api.editMessageText.bind(api);
     let copyEditsFailing = true;
     api.editMessageText = async (params) => {
-      if (copyEditsFailing && params.messageId === copy?.messageId) throw unavailable("editMessageText");
+      if (copyEditsFailing && params.messageId === copy.messageId) throw unavailable("editMessageText");
       return realEdit(params);
     };
     await handler().handle([press(api, "allow", "r1")]);
     expect(requestStatus("r1", dir)).toMatchObject({ status: "answered" });
-    const copyEdited = () => api.edits.filter((edit) => edit.kind === "text" && edit.messageId === copy?.messageId);
+    const copyEdited = () => api.edits.filter((edit) => edit.kind === "text" && edit.messageId === copy.messageId);
     expect(copyEdited()).toEqual([]);
-    expect(readEscalation("r1", dir)?.copyEdit?.copies.map((owed) => owed.messageId)).toEqual([copy?.messageId ?? -1]);
+    expect(readEscalation("r1", dir)?.copyEdit?.copies.map((owed) => owed.messageId)).toEqual([copy.messageId]);
 
     // The network is back; a restarted process's sweep finds the owed edit on the record and makes it.
     copyEditsFailing = false;
@@ -109,13 +132,11 @@ describe("topic per driven session", () => {
   });
 
   test("a copy that keeps failing is given up after the attempt cap", async () => {
-    await drive("driven-1");
-    await post(api, dir, "r1", { sessionId: "driven-1" });
-    const copy = readEscalation("r1", dir)?.copies?.[0];
+    const copy = await postWithCopy("r1");
     const realEdit = api.editMessageText.bind(api);
     let copyTries = 0;
     api.editMessageText = async (params) => {
-      if (params.messageId === copy?.messageId) {
+      if (params.messageId === copy.messageId) {
         copyTries += 1;
         throw unavailable("editMessageText");
       }
@@ -129,136 +150,132 @@ describe("topic per driven session", () => {
   });
 
   test("a row its session closed elsewhere is closed in both topics by the sweep", async () => {
-    await drive("driven-1");
-    await post(api, dir, "r1", { sessionId: "driven-1" });
+    const copy = await postWithCopy("r1");
     resolveRequest("r1", { status: "dropped", reason: SETTLED_BY_SESSION_REASON }, dir);
     await handler().sweep();
-    const record = readEscalation("r1", dir);
     const edited = api.edits.filter((edit) => edit.kind === "text").map((edit) => edit.messageId);
-    expect(edited.sort()).toEqual([record?.messageId ?? -1, record?.copies?.[0]?.messageId ?? -1].sort());
+    expect(edited.sort()).toEqual([readEscalation("r1", dir)?.messageId ?? -1, copy.messageId].sort());
   });
 
   test("an Other answer prompt goes to the topic it was pressed in and takes the reply there", async () => {
-    const sessionThread = await drive("driven-1");
-    await post(api, dir, "r1", { ...ASK, sessionId: "driven-1" });
-    const copy = readEscalation("r1", dir)?.copies?.[0];
+    const copy = await postWithCopy("r1", ASK);
     const h = handler();
-    await h.handle([press(api, "other", "r1", { messageId: copy?.messageId ?? 0, threadId: sessionThread })]);
-    expect(api.sent.at(-1)?.messageThreadId).toBe(sessionThread);
+    await h.handle([press(api, "other", "r1", copy)]);
+    expect(api.sent.at(-1)?.messageThreadId).toBe(copy.threadId);
     expect(api.sent.at(-1)?.forceReply).toBeDefined();
-    await h.handle([api.pushMessage({ fromId: OWNER_ID, text: "own words", threadId: sessionThread })]);
+    await h.handle([api.pushMessage({ fromId: OWNER_ID, text: "own words", threadId: copy.threadId })]);
     expect(requestStatus("r1", dir)).toMatchObject({ resolution: { answer: { decision: "other", text: "own words" } } });
-  });
-
-  test("a session topic deleted in Telegram is created again under its name, and the card still goes out", async () => {
-    const first = await drive("driven-1", "/work/app", "Cart bug");
-    await api.deleteForumTopic({ chatId: TELEGRAM.chatId, messageThreadId: first });
-    await post(api, dir, "r1", { sessionId: "driven-1" });
-    const again = readSessionTopic(dir, "driven-1", TELEGRAM.chatId);
-    expect(again?.threadId).not.toBe(first);
-    expect(topicOf(again?.threadId ?? 0)).toBe("app · Cart bug");
-    expect(readEscalation("r1", dir)?.copies?.[0]?.threadId).toBe(again?.threadId as number);
-  });
-
-  test("a copy that cannot be posted does not stop the card", async () => {
-    await drive("driven-1");
-    await post(api, dir, "r0", { sessionId: "free" }); // the machine topic exists
-    // The machine topic's send goes through; the copy's send fails on the network.
-    const realSend = api.sendMessage.bind(api);
-    let sends = 0;
-    api.sendMessage = async (params) => {
-      sends += 1;
-      if (sends === 2) throw unavailable("sendMessage");
-      return realSend(params);
-    };
-    const posted = await post(api, dir, "r1", { sessionId: "driven-1" });
-    expect(posted.messageId).toBeGreaterThan(0);
-    expect(readEscalation("r1", dir)?.copies).toBeUndefined();
-  });
-
-  test("the name is the project folder and the title, or the session id's start, within Telegram's limit", () => {
-    expect(sessionTopicName({ sessionId: "abcdef0123456789", project: "/work/app" })).toBe("app · abcdef01");
-    expect(sessionTopicName({ sessionId: "x", project: "/work/app", title: "Fix\nthe   cart" })).toBe("app · Fix the cart");
-    expect(sessionTopicName({ sessionId: "x", project: "/work/app", title: "t".repeat(300) })).toHaveLength(128);
   });
 });
 
-describe("closeGoneTopics", () => {
-  // One set per test, as the assistant process keeps one for its life.
-  let missing: Set<string>;
-  beforeEach(() => {
-    missing = new Set();
-  });
-  /** Two passes: a folder must be missing on two consecutive ones before its topic is retired. */
-  const closeGone = async (): Promise<number[]> => [...(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })), ...(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing }))];
+describe("closeMovedTopics", () => {
+  const events: string[] = [];
+  beforeEach(() => events.splice(0));
+  const migrate = (telegram = TELEGRAM) => closeMovedTopics({ bot: api, telegram, dir, onEvent: (event, detail) => events.push(`${event}: ${detail}`) });
+  const textsIn = (threadId: number) => api.sentTo(threadId).map((message) => message.text);
 
-  test("a folder missing on one pass only is not retired: it may be back on the next", async () => {
-    const project = path.join(dir, "flaky");
-    const thread = await drive("s-flaky", project);
-    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })).toEqual([]);
-    mkdirSync(project);
-    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })).toEqual([]);
-    rmSync(project, { recursive: true });
-    // Missing again: this is a first sighting, not the second.
-    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })).toEqual([]);
-    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })).toEqual([thread]);
-    expect(api.closedTopics).toHaveLength(1);
-  });
+  test("each session and project topic gets one last message, the mark, and is closed; a second pass does nothing", async () => {
+    const session = await openTopic("s-1", "app · Cart bug");
+    const project = (await api.createForumTopic({ chatId: TELEGRAM.chatId, name: "legacy" })).message_thread_id;
+    saveProjectTopic(dir, { project: "/work/legacy", chatId: TELEGRAM.chatId, threadId: project, name: "legacy" });
 
-  test("a project on a volume that is not mounted (its parent folder missing too) is never retired", async () => {
-    await drive("s-volume", path.join(dir, "unmounted-volume", "code", "app"));
-    expect(await closeGone()).toEqual([]);
-    expect(await closeGone()).toEqual([]);
-    expect(api.renamedTopics).toEqual([]);
-    expect(api.closedTopics).toEqual([]);
-  });
-
-  test("renames and closes the topics of gone projects, session and earlier-design ones, once", async () => {
-    const live = path.join(dir, "live-project");
-    mkdirSync(live);
-    const liveThread = await drive("s-live", live, "Kept");
-    const goneThread = await drive("s-gone", path.join(dir, "gone-project"), "Old");
-    const oldProject = (await api.createForumTopic({ chatId: TELEGRAM.chatId, name: "legacy" })).message_thread_id;
-    saveProjectTopic(dir, { project: path.join(dir, "legacy-gone"), chatId: TELEGRAM.chatId, threadId: oldProject, name: "legacy" });
-
-    // The first pass only notes the missing folders.
-    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })).toEqual([]);
-    const closed = await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing });
-    expect(closed.sort()).toEqual([goneThread, oldProject].sort());
+    expect(await migrate()).toBe(true);
+    expect(textsIn(session)).toEqual([`This topic is closed: the assistant no longer keeps a topic for each session. Write to the assistant in “${TELEGRAM.topicName}”.`]);
+    expect(textsIn(project)).toEqual([`This topic is closed: the assistant no longer keeps a topic for each project. Write to the assistant in “${TELEGRAM.topicName}”.`]);
     expect(api.renamedTopics).toEqual([
-      { messageThreadId: goneThread, name: "gone-project · Old (gone)" },
-      { messageThreadId: oldProject, name: "legacy (gone)" },
+      { messageThreadId: session, name: "app · Cart bug (moved)" },
+      { messageThreadId: project, name: "legacy (moved)" },
     ]);
-    expect(api.closedTopics.map((topic) => topic.messageThreadId).sort()).toEqual([goneThread, oldProject].sort());
-    expect(listSessionTopics(dir).find((record) => record.threadId === liveThread)?.closed).toBeUndefined();
-    // Closed records are not offered for posting any more, and a second pass does nothing.
-    expect(readSessionTopic(dir, "s-gone", TELEGRAM.chatId)).toBeUndefined();
-    expect(listProjectTopics(dir)[0]?.closed).toBe(true);
-    expect(await closeGone()).toEqual([]);
+    expect(api.closedTopics.map((topic) => topic.messageThreadId)).toEqual([session, project]);
+    expect(listSessionTopics(dir)[0]).toMatchObject({ closed: true, name: "app · Cart bug (moved)" });
+    expect(listProjectTopics(dir)[0]).toMatchObject({ closed: true });
+    expect(events).toEqual([`topic-migrated: ${session}`, `topic-migrated: ${project}`]);
+    expect(api.callCount("deleteForumTopic")).toBe(0);
+
+    const calls = api.calls.length;
+    expect(await migrate()).toBe(true);
+    expect(api.calls).toHaveLength(calls);
   });
 
-  test("a network failure leaves the topic open for the next pass", async () => {
-    await drive("s-gone", path.join(dir, "gone"));
-    api.failNext("editForumTopic", unavailable("editForumTopic"));
-    expect(await closeGone()).toEqual([]);
-    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })).toHaveLength(1);
+  test("the last message links to the hub's topic of a shared session", async () => {
+    const session = await openTopic("shared-1", "app · Cart bug");
+    hubHolds([{ sessionId: "shared-1", chatId: LINKABLE, threadId: 77, status: "live" }]);
+    await migrate();
+    expect(textsIn(session)[0]).toEndWith("\nWork in this session here: https://t.me/c/1234567890/77");
+  });
+
+  test.each(["sendMessage", "editForumTopic", "closeForumTopic"] as const)("a network failure of %s leaves the topic for a later pass, and the message is posted once", async (method) => {
+    const session = await openTopic("s-1", "app · Cart bug");
+    api.failNext(method, unavailable(method));
+    expect(await migrate()).toBe(false);
+    expect(listSessionTopics(dir)[0]?.closed).toBeUndefined();
+    expect(await migrate()).toBe(true);
+    expect(textsIn(session)).toHaveLength(1);
+    expect(listSessionTopics(dir)[0]).toMatchObject({ closed: true, name: "app · Cart bug (moved)" });
+  });
+
+  test("a topic deleted in Telegram is marked closed and does not hold up the next one", async () => {
+    const gone = await openTopic("s-1", "app · One");
+    const second = await openTopic("s-2", "app · Two");
+    await api.deleteForumTopic({ chatId: TELEGRAM.chatId, messageThreadId: gone });
+    expect(await migrate()).toBe(true);
+    expect(api.closedTopics.map((topic) => topic.messageThreadId)).toContain(second);
+    expect(listSessionTopics(dir).every((record) => record.closed === true)).toBe(true);
+  });
+
+  test("a topic Telegram refuses to close stays open in the record and is closed by a later pass", async () => {
+    const first = await openTopic("s-1", "app · One");
+    const second = await openTopic("s-2", "app · Two");
+    api.failNext("closeForumTopic", new BotApiError("rejected", "closeForumTopic: Bad Request: not enough rights to manage topics", { status: 400 }));
+    expect(await migrate()).toBe(false);
+    expect(listSessionTopics(dir).map((record) => record.closed)).toEqual([undefined, true]);
+    expect(await migrate()).toBe(true);
+    expect(listSessionTopics(dir).every((record) => record.closed === true)).toBe(true);
+    expect(api.closedTopics.map((topic) => topic.messageThreadId)).toEqual([second, first]);
+    expect(textsIn(first)).toHaveLength(1);
+  });
+
+  test("a topic already closed in Telegram counts as closed, and the wait between unfinished passes grows to an hour", async () => {
+    await openTopic("s-1", "app · One");
+    api.failNext("closeForumTopic", new BotApiError("rejected", "closeForumTopic: Bad Request: TOPIC_NOT_MODIFIED", { status: 400 }));
+    expect(await migrate()).toBe(true);
+    expect(listSessionTopics(dir)[0]?.closed).toBe(true);
+    expect([1, 2, 3, 20].map(migrationRetryMs)).toEqual([60_000, 120_000, 240_000, 3_600_000]);
+  });
+
+  test("topics of another chat are not touched", async () => {
+    await openTopic("s-1", "app · One");
+    expect(await migrate({ ...TELEGRAM, chatId: TELEGRAM.chatId - 1 })).toBe(true);
+    expect(listSessionTopics(dir)[0]?.closed).toBeUndefined();
+    expect(api.sent).toEqual([]);
+  });
+
+  test("the sessions stay known as driven ones after their topics are closed", async () => {
+    await openTopic("s-1", "app · Cart bug");
+    await migrate();
+    expect(readDrivenSessions(dir).records).toEqual([{ sessionId: "s-1", project: "/work/app", name: "app · Cart bug" }]);
   });
 
   test("a message in a closed topic gets the hint instead of reaching the chat", async () => {
-    const thread = await drive("s-gone", path.join(dir, "gone"));
-    await closeGone();
+    const thread = await openTopic("s-1", "app · Cart bug");
+    await migrate();
     await handler().handle([api.pushMessage({ fromId: OWNER_ID, text: "still there?", threadId: thread })]);
     expect(api.sent.at(-1)?.text).toContain("The assistant does not read this topic");
     expect(api.sent.at(-1)?.messageThreadId).toBe(thread);
   });
 
-  test("a message in a topic of the remote hub's session gets no hint", async () => {
-    const topic = await api.createForumTopic({ chatId: TELEGRAM.chatId, name: "keryx-1234" });
-    mkdirSync(path.join(dir, "remote"), { recursive: true });
-    writeFileSync(path.join(dir, "remote", "sessions.json"), JSON.stringify({ version: 2, records: [{ name: "keryx-1234", chatId: TELEGRAM.chatId, threadId: topic.message_thread_id }] }));
-    await handler().handle([api.pushMessage({ fromId: OWNER_ID, text: "run the tests", threadId: topic.message_thread_id })]);
-    expect(api.sent).toHaveLength(0);
+  test("the mark fits Telegram's limit and is set once", () => {
+    expect(movedName("t".repeat(128))).toHaveLength(128);
+    expect(movedName("t".repeat(128))).toEndWith("… (moved)");
+    expect(movedName("app (moved)")).toBe("app (moved)");
   });
+});
+
+test("a message in a topic of the remote hub's session gets no hint", async () => {
+  const topic = await api.createForumTopic({ chatId: TELEGRAM.chatId, name: "keryx-1234" });
+  hubHolds([{ name: "keryx-1234", chatId: TELEGRAM.chatId, threadId: topic.message_thread_id }]);
+  await handler().handle([api.pushMessage({ fromId: OWNER_ID, text: "run the tests", threadId: topic.message_thread_id })]);
+  expect(api.sent).toHaveLength(0);
 });
 
 describe("repositoryRoot", () => {

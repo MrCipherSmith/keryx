@@ -64,7 +64,7 @@ You can attach several sessions in the same project. Each session gets a separat
 | Answer an approval request | Choose **Allow** or **Deny** under the request in the topic, or answer it in Desktop. See [Approve from the topic](#approve-from-the-topic). |
 | Send another command, such as `/history` | The topic refuses it and says why. The bot has one command menu for all its topics, and `/history` works only in the topic of a `keryx shell` session. |
 | Answer a question | Press an option under the question in the topic, or answer it in Desktop. For your own words, press **✍ Other answer** where the question offers it, and reply to the message that follows. See [Answer questions from the topic](#answer-questions-from-the-topic). |
-| Choose **Detach** in Desktop | Detach this session and close its topic for new work. Existing Telegram messages remain readable. To resume from Telegram, attach the session again. |
+| Choose **Detach**, archive the session or move it to the trash in Desktop | Detach this session and close its topic for new work. Existing Telegram messages remain readable. To resume from Telegram, attach the session again. |
 
 The integration sends final answers and limited progress messages. When a model call fails, for example because the provider account has no credit, the topic gets one short line with the reason. Tool results, internal reasoning and earlier history stay out of the topic. **The text of a command or a change does reach Telegram when it needs your approval,** and everyone in the forum can read it. Keep the forum private and grant access to people who can read the session's replies. Telegram turns use Ask mode and remain subject to project policies and Desktop confirmations.
 
@@ -76,13 +76,14 @@ When the session, a subagent or a child agent asks for approval, the topic gets 
 - **Only the paired account can answer,** once per request. There is no "Always" button.
 - **The first answer counts,** from the topic, Desktop, Team Hub or the assistant's bot. The other copies close, and the topic says where it was answered.
 - **Some requests stay in Desktop.** The topic then says that a request waits and why, without its text:
-  - a command Keryx marks as destructive, such as one with `sudo`, or `rm` on a home folder;
-  - one that publishes or sends a file to another machine, such as `git push`;
+  - a command Keryx marks as destructive, such as one with `sudo`, `git push --force`, or `rm -rf` on a home folder;
+  - one that publishes, or sends a file with a web request, by mail or to cloud storage, such as `git push`, `curl -F file=@…` or `aws s3 cp … s3://…`;
   - a start of another agent: an external child agent, or a known agent program in a command, such as `claude -p` or `codex exec`;
   - one that reads or passes on credentials: known files such as `.env`, `~/.aws/credentials` or an SSH key, known commands such as `gh auth token`, or a password on the command line (also `mongosh -p`, `htpasswd -b`, `ldapsearch -w`, `zip -P`, `openssl enc -k` and `curl -d password=…`; `mongo` and `zip` are read where they start a command, are written as a path or follow `docker … exec <name>`);
+  - one that holds a secret or personal data Keryx recognizes, such as a value under `password:` or `API key:`, or a phone number;
   - one whose program Keryx cannot read, such as downloaded or decoded text sent to a shell;
   - what needs a confirmation of its own.
-- **This recognizes known forms; it is not a guarantee.** A command can do the same in a form Keryx does not know, for example through a script in the project, and then it gets buttons. Other deletions, such as `rm` on a project folder, get buttons too. Read the command before you allow it.
+- **This recognizes known forms; it is not a guarantee.** A command can do the same in a form Keryx does not know, for example through a script in the project, and then it gets buttons. **Ordinary deletions and work on another machine get buttons too:** `rm -rf build`, `git reset --hard`, `git clean -fdx`, `git branch -D`, `docker rm -f`, a `DROP TABLE`, `ssh`, `scp` and `rsync`. Read the command before you allow it.
 - **The buttons expire** after an hour, or with the request when it has a shorter limit. An expired button approves nothing, and a request with no limit of its own stays open in Desktop. After **Detach** or a lost connection the buttons go away and approve nothing, and an open request waits in Desktop.
 - **A request that follows outside text,** such as a web page or a child agent's own request, says so. Check it with care.
 

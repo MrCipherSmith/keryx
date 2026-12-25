@@ -209,6 +209,21 @@ async function recordedPackageHead(packageDir: string): Promise<string | undefin
   }
 }
 
+/**
+ * The stamps `review start` put on this package's manifest, for the manifest an ingest writes over it. Without them the
+ * ingested package could no longer show that its round record is the one keryx wrote.
+ */
+async function recordedStamps(packageDir: string, target: ManagedReviewTarget): Promise<Pick<ManagedReviewManifest, "operatorGate" | "roundRecord">> {
+  const file = path.join(packageDir, "manifest.json");
+  if (!await pathExists(file)) return {};
+  const prior = JSON.parse(await readFile(file, "utf8")) as ManagedReviewManifest;
+  if (prior.target?.head !== target.head) return {};
+  return {
+    ...(prior.operatorGate === undefined ? {} : { operatorGate: prior.operatorGate }),
+    ...(prior.roundRecord === undefined ? {} : { roundRecord: prior.roundRecord }),
+  };
+}
+
 /** A named package keeps its checked PR revision across starts and ingests. */
 async function managedTarget(input: ManagedReviewIngestInput, packageDir: string, head: string | null): Promise<ManagedReviewTarget> {
   const requested = targetWithHead(input.target, head);
@@ -598,6 +613,7 @@ async function writeManagedReviewPackage(
     filterStats,
     repairs,
   });
+  if (input.mode === "ingest") Object.assign(manifest, await recordedStamps(packageDir, target));
 
   const validation = await validateManagedReviewManifest(input.cwd, manifest);
   if (!validation.valid) {

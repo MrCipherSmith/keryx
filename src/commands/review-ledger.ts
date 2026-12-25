@@ -108,7 +108,7 @@ export async function loadRaws(inputDir: string, replies: ReplyNames, resolveFil
   const ignored: string[] = [];
   const setAside: string[] = [];
   const dir = path.join(inputDir, "raw");
-  for (const name of (await readdir(dir)).filter((n) => n.endsWith(".txt")).sort()) {
+  for (const name of (existsSync(dir) ? await readdir(dir) : []).filter((n) => n.endsWith(".txt")).sort()) {
     const file = resolveFile(path.join(dir, name));
     const body = await readFile(file, "utf8");
     const result = isEmptyOutput(body) ? undefined : parseReviewResult(body);
@@ -244,7 +244,8 @@ export async function runLedger(args: string[], deps: { rejectUnknownFlags: (arg
   const target = positional(rest) ?? optionValue(rest, "--package");
   if (target === undefined) throw new Error("Missing <input-dir> (or --package <review-dir>, whose raw/ is then the input). See `keryx review ledger --help`.");
   const inputDir = path.resolve(target);
-  if (!existsSync(path.join(inputDir, "raw"))) throw new Error(`${inputDir} has no raw/ directory; pass the review input directory.`);
+  // A round that owes nobody a dispatch leaves no reply behind; its slice manifest shows it was planned.
+  if (!existsSync(path.join(inputDir, "raw")) && !existsSync(path.join(inputDir, "slices", "manifest.json"))) throw new Error(`${inputDir} has no raw/ directory; pass the review input directory.`);
   const packageArg = optionValue(rest, "--package");
   const packageDir = path.resolve(packageArg ?? inputDir);
   if (packageArg === undefined && !existsSync(path.join(inputDir, "scope-files.json"))) throw new Error("Pass --package <review-dir> (the managed package with scope-files.json and findings.json).");

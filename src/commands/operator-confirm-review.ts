@@ -195,7 +195,7 @@ function chunksAnswerSpec(): OperatorConfirmSpec<ChunksPrepared> {
       // The CLI records the estimate before it answers (`chunks estimate`), so a first answer finds a record to extend.
       await recordChunkEstimate(prepared.dir, estimate, chunkModeOf(prepared.dir));
       const record = await answerChunkEstimate(prepared.dir, prepared.answer, confirmation.quote, new Date(confirmation.at), confirmation.confirmedVia, cardPressFields(confirmation));
-      return { output: `chunk run answered ${record.answer?.value ?? prepared.answer} by the operator (${confirmation.confirmedVia}, ${confirmation.at}); ${estimate.chunks} pass(es) against a ceiling of ${estimate.maxPasses}` };
+      return { output: `chunk run answered ${record.answer?.value ?? prepared.answer} ${decidedBy(confirmation.confirmedVia, confirmation.at)}; ${estimate.chunks} pass(es) against a ceiling of ${estimate.maxPasses}` };
     },
   };
 }
@@ -387,6 +387,7 @@ function waiveReadinessSpec(seams: ReviewConfirmSeams): OperatorConfirmSpec<Read
   return {
     // No `autoModeGrant`: a failing readiness item says the review itself is not whole, so only a person accepts it.
     name: "review_waive_readiness",
+    autoModeLimit: () => "a failing readiness item says the review is not whole, and only a person accepts that",
     description:
       "Accept one failing item of the review readiness checklist as it is, so the review can complete or be published as a partial review. Pass the review package and the item (its number or id). " +
       "Same effect as `keryx review complete --waive <item>`: records the waiver (the operator's yes, the time) in the manifest and the report header; call review_complete afterwards to close the review.",
@@ -471,7 +472,7 @@ function decisionSpec(kind: OperatorDecisionKind): OperatorConfirmSpec<DecisionP
         return unrun !== undefined && unrun <= AUTO_MODE_MAX_UNRUN_MUTANTS ? undefined
           : `${unrun ?? "an unknown number of"} proposed mutants are unrun; it accepts at most ${AUTO_MODE_MAX_UNRUN_MUTANTS}`;
       },
-    } : {}),
+    } : { autoModeLimit: () => "only a person leaves out a required reviewer" }),
     description: mutation
       ? "Record the operator's waiver of the mutation pass: the proposed mutants stay unrun and the review records `Not run: mutation pass`. Pass the review package and the reason. " +
         "Same effect as `keryx review waive-mutation` at a terminal. A mutationWaiver quote you write into the dispatch is not accepted on its own."
@@ -666,7 +667,7 @@ function confirmPlanSpec(): OperatorConfirmSpec<PlanPrepared> {
       const estimate = await estimatePlan(prepared.dir);
       if (planKeyOf(estimate) !== prepared.planKey) return { output: "The plan changed after the card was shown; nothing was recorded. Ask again.", isError: true };
       const record = await recordPlanConfirmation(prepared.dir, estimate, { quote: confirmation.quote, confirmedVia: confirmation.confirmedVia, ...cardPressFields(confirmation), at: confirmation.at });
-      return { output: `plan confirmed by the operator (${record.confirmedVia}, ${record.at}): ${record.dispatches} dispatch(es), ${record.minutes[0]}-${record.minutes[1]} min` };
+      return { output: `plan confirmed ${decidedBy(record.confirmedVia, record.at)}: ${record.dispatches} dispatch(es), ${record.minutes[0]}-${record.minutes[1]} min` };
     },
   };
 }
@@ -819,12 +820,12 @@ async function completionFacts(dir: string): Promise<CompletionFacts> {
     reviewId?: string;
     status?: string;
     target?: { kind?: string; head?: unknown };
-    readiness_waivers?: Array<{ item: string; operator_quote: string }>;
+    readiness_waivers?: Array<{ item: string; operator_quote: string; confirmedVia?: string }>;
   };
   const recorded = typeof manifest.target?.head === "string" && manifest.target.head !== "" ? manifest.target.head : undefined;
   const report = readFileSync(path.join(dir, "report.md"), "utf8");
   const evidenceLine = evidenceLevelLine(report);
-  const waivers = (manifest.readiness_waivers ?? []).map((waiver) => `waiver: readiness item ${cardSafe(waiver.item)}: "${quoteWhole(waiver.operator_quote)}"`);
+  const waivers = (manifest.readiness_waivers ?? []).map((waiver) => `waiver: readiness item ${cardSafe(waiver.item)}: "${quoteWhole(waiver.operator_quote)}"${waiver.confirmedVia === "auto-mode" ? " (auto-mode)" : ""}`);
   let coverage: ReturnType<typeof readCoverageWaiver>;
   try {
     coverage = readCoverageWaiver((JSON.parse(readFileSync(path.join(dir, "research.json"), "utf8")) as { dispatch?: unknown }).dispatch);

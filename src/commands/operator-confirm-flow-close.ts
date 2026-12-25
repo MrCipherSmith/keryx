@@ -14,6 +14,7 @@ import {
   closeContext,
   closeDetails,
   closeQuestion,
+  supersededByRefusal,
   closeRefusal,
   parseCloseArguments,
   parseReopenReason,
@@ -133,6 +134,8 @@ export function flowCloseSpec(
       const flow = await flows.get({ cwd: ctx.projectRoot, id });
       const over = closeRefusal(flow);
       if (over !== undefined) return { refusal: over };
+      const unknown = await supersededByRefusal(ctx.projectRoot, flow.id, args.supersededBy);
+      if (unknown !== undefined) return { refusal: unknown };
       const check = await flows.checkComplete({ cwd: ctx.projectRoot, id });
       const completable = closeRefusal(flow, check);
       if (completable !== undefined) return { refusal: completable };
@@ -141,7 +144,7 @@ export function flowCloseSpec(
         args.pr === undefined ? Promise.resolve(undefined) : readPr(args.pr),
       ]);
       const bound = { gates: check.gates, transition: check.transition, head: treeHead, pr: args.pr ?? null };
-      const question = closeQuestion({ id: flow.id, kind: args.kind, reason: args.reason, supersededBy: args.supersededBy, ...bound });
+      const question = closeQuestion({ id: flow.id, kind: args.kind, reason: args.reason, supersededBy: args.supersededBy, earlier: flow.closureHistory?.length, ...bound });
       const lines = [
         ...closeDetails(check, { pr, tasks: flow.tasks }),
         `Reason: ${args.reason}`,

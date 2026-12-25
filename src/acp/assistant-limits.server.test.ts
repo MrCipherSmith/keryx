@@ -192,10 +192,13 @@ describe("the done card", () => {
       chatSpent(box.dataDir, 1.5);
       h.notify(REPLY, { requestId: send.id, status: "answered", projectSessionId: "alpha-s1", text: "All pass." });
       await until(() => updates(h.frames, KERYX_ASSISTANT_PROJECT_TURN_UPDATE).some((update) => update["phase"] === "finished"), "the follow-up turn");
-      const stops = listMirror(box.dir).filter((entry) => entry.text.includes(STOPPED));
-      expect(stops).toMatchObject([{ kind: doneCard ? "note" : "assistant", session: "alpha-s1" }]);
+      // The owner started no turn there: one line about the reply, and no "This turn stops here".
+      expect(listMirror(box.dir).filter((entry) => entry.text.includes("This turn stops here"))).toEqual([]);
+      const stops = listMirror(box.dir).filter((entry) => entry.text.includes("The assistant did not go on with what the session replied"));
+      expect(stops).toMatchObject([{ kind: "note" }]);
       expect(stops[0]?.text).toContain("the daily limit of $1.00 is reached");
-      expect(stops[0]?.text.includes("is kept in the assistant chat")).toBe(doneCard);
+      expect(stops[0]?.text).toContain("is kept in the assistant chat");
+      expect(listMirror(box.dir).filter((entry) => entry.text.includes("without a reply"))).toEqual([]);
       expect(listDoneCards(box.dir)).toHaveLength(doneCard ? 1 : 0);
       expect(model.requests).toHaveLength(2);
     }, 20_000);

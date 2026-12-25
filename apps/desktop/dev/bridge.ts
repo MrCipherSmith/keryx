@@ -351,7 +351,8 @@ function flowsGet(cwd: string, dirName: string): Json {
     }),
     tasks: tasks.map((t) => {
       const attempts = (t.attempts ?? {}) as { log?: Json[] };
-      const last = attempts.log?.[attempts.log.length - 1];
+      // A damaged entry is skipped, as keryx and the Rust reader skip it.
+  const last = Array.isArray(attempts.log) ? [...attempts.log].reverse().find((entry) => typeof entry === "object" && entry !== null) : undefined;
       return {
         id: str(t.id) ?? "?",
         title: str(t.title) ?? "",

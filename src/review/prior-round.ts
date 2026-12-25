@@ -37,11 +37,14 @@
  * only — the round falls back to a full review with its findings attached — and `sourcesTried` says why.
  */
 
+import { passProblem } from "./recorded-delta";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pullRequestPart, samePullRequest } from "../flow/lane";
 import { readReviewRounds, type ReviewRoundRecord } from "../flow/review-gate";
 import { flowsRoot } from "../flow/store";
+import { diffHeaderPath } from "../lib/git-path";
+import { HunkBodyTracker } from "../lib/hunk-body";
 import { defaultGitRunner, emptyRangeWarning, mergeBaseOf, resolveBase, type GitResult, type GitRunner } from "./git-base";
 import { REVIEW_PACKAGE_MANIFEST_GLOBS, flowReviewsRoot, reviewsRoot } from "./package-location";
 import { collectPrComments, createGhPort, type CollectedComment, type CollectedRoundBlock } from "./pr-comments";
@@ -635,9 +638,12 @@ export function parseDiffHunks(diff: string): RoundHunk[] {
   const hunks: RoundHunk[] = [];
   let file: string | null = null;
   let oldFile: string | null = null;
+  const body = new HunkBodyTracker();
   for (const line of diff.split("\n")) {
-    if (line.startsWith("--- ")) oldFile = line === "--- /dev/null" ? null : line.replace(/^--- (a\/)?/, "");
-    else if (line.startsWith("+++ ")) file = line === "+++ /dev/null" ? oldFile : line.replace(/^\+\+\+ (b\/)?/, "");
+    if (body.consume(line)) continue;
+    body.open(line);
+    if (line.startsWith("--- ")) oldFile = line === "--- /dev/null" ? null : diffHeaderPath(line.slice(4));
+    else if (line.startsWith("+++ ")) file = line === "+++ /dev/null" ? oldFile : diffHeaderPath(line.slice(4));
     else if (line.startsWith("@@") && file !== null) {
       const match = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
       if (match === null) continue;
@@ -744,11 +750,13 @@ export async function splitDelta(
 /**
  * Why the previous round counts as weak (empty: it does not): it did not complete, its own record shows uncovered slices,
  * skipped required reviewers or "Not run" lines, or it reviewed a scope narrower than the current merge-base..head (its
- * recorded merge-base is not the current one and not an ancestor of it).
+ * recorded merge-base is not the current one and not an ancestor of it). `unproven` is why its package cannot vouch for
+ * the code this round leaves out (./recorded-delta.ts `passProblem`): a delta that relied on it could not be completed.
  */
-export async function weakReasons(git: GitRunner, previous: RoundCandidate, base: { ref: string; sha: string }): Promise<string[]> {
+export async function weakReasons(git: GitRunner, previous: RoundCandidate, base: { ref: string; sha: string }, unproven?: string): Promise<string[]> {
   const reasons: string[] = [];
   if (previous.completed !== undefined && !previous.completed.ok) reasons.push(`not completed (${previous.completed.why})`);
+  else if (unproven !== undefined) reasons.push(unproven);
   reasons.push(...(previous.weak ?? ["no package record of the round's coverage (only a published block or flow record was found)"]));
   const was = previous.prevMergeBase;
   if (was === null) reasons.push("it recorded no merge-base, so the scope it reviewed is unknown");
@@ -932,7 +940,8 @@ export async function findPreviousRound(target: PriorRoundTarget, head: string |
     if (base !== null && emptyRangeWarning(base, head) === undefined) {
       const unchanged = subtractHunks(await allHunks(git, base.sha, head), [...fixHunks, ...newHunks]);
       if (unchanged.length > 0) {
-        const reasons = await weakReasons(git, previous, base);
+        const unproven = previous.packagePath === undefined ? undefined : passProblem(path.resolve(deps.cwd, previous.packagePath), deps.cwd);
+        const reasons = await weakReasons(git, previous, base, unproven);
         if (reasons.length === 0) secondLookHunks = unchanged;
         else {
           weakPrevious = reasons.join("; ");

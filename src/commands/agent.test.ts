@@ -518,6 +518,24 @@ test("finishWithBudgetSummary's wrap-up request also carries deps.reasoningEffor
   expect(stopMsg?.content).not.toContain("[system]");
 });
 
+test("a wrap-up that fails leaves the message marked as not answered", async () => {
+  const round = [
+    { kind: "tool_call_start" as const, toolCallId: "c1", toolName: "get_cwd" },
+    { kind: "tool_call_end" as const, toolCallId: "c1", input: "{}" },
+    { kind: "model_end" as const },
+  ];
+  const { provider } = scriptedProvider([
+    round, round, round, round,
+    [{ kind: "provider_error", error: { kind: "authentication", retryable: false, message: "401" } }],
+  ]);
+  const deps: AgentDeps = { provider, providerId: "scripted", modelId: "m", tools: builtinReadOnlyTools(tmpdir()), systemInstruction: "sys", idSeq: fixedIdSeq() };
+  const history: NormalizedMessage[] = [];
+  const result = await runAgentTurn(collectingIo().io, deps, history, "loop forever");
+  expect(result.providerError).toBeDefined();
+  expect(history.at(-1)?.content).toContain("failed after the tool calls above");
+  expect(history.at(-1)?.provenance).toBe("harness");
+});
+
 test("AC6 (flow 352 audit): finishWithBudgetSummary's wrap-up request carries the TURN's real abort signal", async () => {
   // Same no-progress trigger as the test above — the only thing this test
   // adds is passing a real `signal` into `runAgentTurn` and checking that the

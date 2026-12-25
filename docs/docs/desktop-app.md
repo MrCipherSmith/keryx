@@ -236,7 +236,15 @@ the review waits for you to confirm its final draft.
 
 The review suggests a verdict based on its findings and coverage. You can
 change it or choose **Use recommendation** to keep updating the verdict as the
-findings change. **Approve with suggestions** sends a GitHub approval with the
+findings change. In the code the pull request changed:
+
+- a blocker or major finding suggests **Request changes**;
+- an open minor finding suggests **Comment only**, and the review says how to
+  close it;
+- once each minor is fixed, declined with a reason, or deferred to a debt issue,
+  a complete review suggests an approval.
+
+**Approve with suggestions** sends a GitHub approval with the
 selected review text. An incomplete review can be sent as a comment or request
 changes. When the report gives you options for a finding, select the answer you
 want to include with that finding. Other questions let you keep or dismiss the
@@ -648,7 +656,8 @@ The assistant chat shows its approvals in the same card, above its message box.
 
 A permission request that is not answered within 30 minutes is withdrawn: the
 card closes, the call is denied and the chat says why. Set
-`KERYX_ACP_PERMISSION_TIMEOUT_MS` to change the limit.
+`KERYX_ACP_PERMISSION_TIMEOUT_MS` to change the limit: milliseconds, or a time
+such as `90s`, `30m` or `2h`.
 
 When the model provider fails for a moment (an overload, a 5xx, a stream cut
 short), the session retries inside the same turn for about five minutes; you do
@@ -664,6 +673,9 @@ unanswered message when you send something else, unless you repeat it, build on
 it or ask it to continue. There is no Retry while a turn runs, on a message
 whose attachments the saved history does not keep, or on a review request:
 start the review again instead.
+Your message is saved when its turn starts. If keryx is closed, stopped or killed
+during the turn, the message is still in the session, and the agent is told that
+it was not answered and to check what was already done.
 A message that came from Telegram, Team Hub or the assistant has the note without
 the button: send it again from where it was written.
 

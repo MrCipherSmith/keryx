@@ -44,7 +44,7 @@ export interface ProjectReply {
 
 /**
  * A send keryx waits on: which assistant session asked, for which project. The follow-up's Telegram mirror goes to
- * the machine topic and to the project session's own topic (session-topics.ts), named by the reply or the request.
+ * the machine topic.
  */
 export interface ProjectReplyWait {
   readonly sessionId: string;

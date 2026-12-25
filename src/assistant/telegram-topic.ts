@@ -1,6 +1,6 @@
-// The assistant's forum topics: created once, verified before every send (flow 540, task T7, AC10). The machine
-// topic takes everything; a project session the assistant chat drives has a topic of its own (session-topics.ts),
-// which gets a copy of what concerns that session (`sendToTopics`).
+// The assistant's one forum topic per machine: created once, verified before every send (flow 540, task T7, AC10).
+// Everything the assistant says goes there. It opens no topic for a session: those belong to the remote hub, and a
+// card about a shared session links to that topic (`hubTopicRow`).
 //
 // The topic id lives in the assistant's own store, `assistant/topics.json` (the format of the serve-side hub's service
 // topics). This module never keeps the id in memory:
@@ -28,8 +28,8 @@ import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { isAssistantTopicName } from "../remote/naming";
 import { type ServiceTopicRecord, ServiceTopics } from "../remote/service-topics";
 import { assistantDirPath, assistantTopicsPath, ensureAssistantDir } from "./paths";
+import { hubSessionTopicUrl } from "../remote/hub-topics";
 import { type BotApi, isBotApiError, type InlineKeyboard } from "../remote/types";
-import { type DrivenSession, forgetSessionTopic, readSessionTopic, saveSessionTopic, sessionTopicName } from "./session-topics";
 import type { AssistantTelegramConfig } from "./telegram-config";
 
 export interface TopicContext {
@@ -94,7 +94,7 @@ export function forgetAssistantTopic(dir: string | undefined, telegram: Pick<Ass
 
 /** The message pinned at the top of the machine topic when it is created. */
 export const WRITE_HERE_TEXT =
-  "✍️ Write to the assistant here. Each project session the assistant drives gets its own topic: what you write there reaches the assistant with that session named.";
+  "✍️ Write to the assistant here. Its cards and replies about every project session come here too. A session you share with the remote bot has a topic of its own: what you write there goes to that session.";
 
 /**
  * Topic creations in flight in this process, by store and topic. The pinned message, the mirror, a card and a voice
@@ -135,18 +135,19 @@ export async function ensureAssistantTopic(bot: BotApi, dir: string | undefined,
 const pinnedMarkPath = (dir: string | undefined): string => path.join(assistantDirPath(dir), "write-here-pinned.json");
 
 /**
- * The machine topic's pinned "write here" message: posted and pinned once per topic (a topic created again gets it
- * again). Called by the assistant process on its tick. Best effort: a bot that may not pin still has its topic, and
- * the mark is written only once the message is out, so a failed send is tried on a later tick. A stored topic that
- * Telegram no longer has is forgotten (false), so it is created again instead of failing the same way every tick.
+ * The machine topic's pinned "write here" message: posted and pinned once per topic and wording (a topic created
+ * again gets it again, and so does one that shows an earlier version's text). Called by the assistant process on its
+ * tick. Best effort: a bot that may not pin still has its topic, and the mark is written only once the message is out,
+ * so a failed send is tried on a later tick. A stored topic that Telegram no longer has is forgotten (false), so it is
+ * created again instead of failing the same way every tick.
  */
 export async function ensureWriteHerePinned(bot: BotApi, dir: string | undefined, telegram: Pick<AssistantTelegramConfig, "chatId" | "topicName">): Promise<boolean> {
   const threadId = await ensureAssistantTopic(bot, dir, telegram);
   const read = readConfigFile(pinnedMarkPath(dir));
   if (read.ok) {
     try {
-      const mark = JSON.parse(read.text) as { chatId?: unknown; threadId?: unknown } | null;
-      if (mark?.chatId === telegram.chatId && mark.threadId === threadId) return false;
+      const mark = JSON.parse(read.text) as { chatId?: unknown; threadId?: unknown; text?: unknown } | null;
+      if (mark?.chatId === telegram.chatId && mark.threadId === threadId && mark.text === WRITE_HERE_TEXT) return false;
     } catch {
       // Unreadable: post again.
     }
@@ -166,22 +167,8 @@ export async function ensureWriteHerePinned(bot: BotApi, dir: string | undefined
     // Only a sign; the message is there either way.
   }
   ensureAssistantDir(dir);
-  writeOwnerOnlyFileAtomic(pinnedMarkPath(dir), `${JSON.stringify({ chatId: telegram.chatId, threadId })}\n`);
+  writeOwnerOnlyFileAtomic(pinnedMarkPath(dir), `${JSON.stringify({ chatId: telegram.chatId, threadId, text: WRITE_HERE_TEXT })}\n`);
   return true;
-}
-
-/** The topic of a driven session in the configured chat, creating it on first use. */
-export async function ensureSessionTopic(bot: BotApi, dir: string | undefined, chatId: number, session: DrivenSession): Promise<number> {
-  const existing = readSessionTopic(dir, session.sessionId, chatId);
-  if (existing !== undefined) return existing.threadId;
-  return singleFlight(`session\0${dir ?? ""}\0${chatId}\0${session.sessionId}`, async () => {
-    const stored = readSessionTopic(dir, session.sessionId, chatId);
-    if (stored !== undefined) return stored.threadId;
-    const name = session.name ?? sessionTopicName(session);
-    const created = await bot.createForumTopic({ chatId, name });
-    saveSessionTopic(dir, { sessionId: session.sessionId, project: session.project, chatId, name, threadId: created.message_thread_id });
-    return created.message_thread_id;
-  });
 }
 
 export interface TopicMessage {
@@ -199,11 +186,16 @@ export interface TopicSendResult {
 }
 
 /**
- * Where a message goes: the machine topic (nothing), the topic of a driven session (`session`; the machine topic when
- * that session has no open topic), or a thread the caller already knows (`threadId`, the one a press came from; the
- * machine topic when that thread is gone).
+ * Where a message goes: the machine topic (nothing), or a thread the caller already knows (`threadId`, the one a press
+ * came from; the machine topic when that thread is gone).
  */
-export type TopicTarget = { session: string } | { threadId: number } | undefined;
+type TopicTarget = { threadId: number } | undefined;
+
+/** The keyboard row that opens the hub's topic of `sessionId`; no row for a session that has none now. */
+export function hubTopicRow(dir: string | undefined, sessionId: string | undefined): InlineKeyboard {
+  const url = sessionId === undefined ? undefined : hubSessionTopicUrl(dir, sessionId);
+  return url === undefined ? [] : [[{ text: "Open the session's topic", url }]];
+}
 
 async function post(context: TopicContext, threadId: number, message: TopicMessage): Promise<TopicSendResult> {
   const { bot, telegram } = context;
@@ -227,8 +219,7 @@ async function post(context: TopicContext, threadId: number, message: TopicMessa
  */
 export async function sendToAssistantTopic(context: TopicContext, message: TopicMessage, target?: TopicTarget): Promise<TopicSendResult> {
   const { bot, dir, telegram } = context;
-  const session = target !== undefined && "session" in target ? readSessionTopic(dir, target.session, telegram.chatId) : undefined;
-  if (target !== undefined && "threadId" in target) {
+  if (target !== undefined) {
     try {
       return await post(context, target.threadId, message);
     } catch (error) {
@@ -237,49 +228,12 @@ export async function sendToAssistantTopic(context: TopicContext, message: Topic
     return sendToAssistantTopic(context, message);
   }
   for (let attempt = 0; ; attempt += 1) {
-    const threadId =
-      session === undefined ? await ensureAssistantTopic(bot, dir, telegram) : await ensureSessionTopic(bot, dir, telegram.chatId, session);
+    const threadId = await ensureAssistantTopic(bot, dir, telegram);
     try {
       return await post(context, threadId, message);
     } catch (error) {
       if (attempt > 0 || !isTopicGone(error)) throw error;
-      if (session === undefined) forgetAssistantTopic(dir, telegram);
-      else forgetSessionTopic(dir, session.sessionId, telegram.chatId);
+      forgetAssistantTopic(dir, telegram);
     }
-  }
-}
-
-export interface TopicsSendResult {
-  /** The message in the machine topic. */
-  main: TopicSendResult;
-  /** The copy in the session's topic, when it has one and the copy went out. */
-  copy?: TopicSendResult;
-}
-
-/**
- * Send one message to the machine topic and, when `session` has an open topic, a copy there (owner decision
- * 2026-12-18: everything about a driven session is in both places). The machine topic's send decides the outcome; a
- * copy that fails is reported through `onCopyFailed` and does not fail the send. `replyIn` says which of the two
- * messages quotes `replyToMessageId`: a quote only works in the topic the quoted message is in.
- */
-export async function sendToTopics(
-  context: TopicContext,
-  message: TopicMessage,
-  session: string | undefined,
-  options: { replyIn?: "main" | "session"; onCopyFailed?: (error: unknown) => void } = {},
-): Promise<TopicsSendResult> {
-  const { replyToMessageId, ...plain } = message;
-  const replyIn = options.replyIn ?? "main";
-  const quoted = (where: "main" | "session"): TopicMessage => (replyToMessageId !== undefined && replyIn === where ? { ...plain, replyToMessageId } : plain);
-  const copyTo = session === undefined ? undefined : readSessionTopic(context.dir, session, context.telegram.chatId);
-  const main = await sendToAssistantTopic(context, quoted("main"));
-  if (copyTo === undefined || session === undefined) return { main };
-  try {
-    const copy = await sendToAssistantTopic(context, quoted("session"), { session });
-    // A session whose topic could not be had falls back to the machine topic: that is not a copy.
-    return copy.threadId === main.threadId ? { main } : { main, copy };
-  } catch (error) {
-    options.onCopyFailed?.(error);
-    return { main };
   }
 }

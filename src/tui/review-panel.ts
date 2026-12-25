@@ -11,6 +11,7 @@ import { shellWord } from "../lib/shell-quote";
 import { terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { isDegradationReviewer } from "../review/degradation";
 import { listReviewPackages, type ListedReview } from "../review/bot/packages";
+import { decisionMaker, readOperatorDecisions } from "../review/operator-decisions";
 import { packageHasBlastRadius, packageHasPrContext, packageScopeFiles, requiredReviewers, type RequiredSet, type ReviewMode } from "../review/coverage";
 import { packageEnabledRoles } from "../review/role-switches";
 import { computeChunkPass, hasChunkPlan, type ChunkPass } from "../review/chunks";
@@ -81,6 +82,8 @@ export type ReviewDepthRow = {
   mutation: ReviewDepthMutation;
   /** The operator's recorded waiver of the mutation pass, when there is one. */
   mutationWaived: boolean;
+  /** Who waived it, when the record says it was Auto mode; absent: the operator. */
+  mutationWaivedBy?: string | undefined;
   layersView?: ReviewLayersView;
   /** Not run candidates, held severity notes and open follow-ups; absent when the package has none. */
   parity?: ReviewParityView;
@@ -196,7 +199,7 @@ export async function loadReviewDepth(cwd: string, listed?: readonly ListedRevie
     const parity = await readReviewParity(review.dir);
     const degradation = await readDegradationFindings(review.dir);
     const timing = await packageEstimateLine(review.dir, { open: review.manifest.status !== "closed" });
-    const base = { reviewId: review.reviewId, pull: pullLabel(review), selected, mutation: await mutationOf(review.dir), mutationWaived, layersView: await layersViewOf(review.dir, dispatch), readiness: await computeReadiness(review.dir).catch(() => undefined), ...(parityIsEmpty(parity) ? {} : { parity }), ...(degradation.length === 0 ? {} : { degradation }), ...(timing === undefined ? {} : { timing }) };
+    const base = { reviewId: review.reviewId, pull: pullLabel(review), selected, mutation: await mutationOf(review.dir), mutationWaived, ...(mutationWaived ? { mutationWaivedBy: await mutationWaiverOf(review.dir) } : {}), layersView: await layersViewOf(review.dir, dispatch), readiness: await computeReadiness(review.dir).catch(() => undefined), ...(parityIsEmpty(parity) ? {} : { parity }), ...(degradation.length === 0 ? {} : { degradation }), ...(timing === undefined ? {} : { timing }) };
     if (mode === undefined) {
       rows.push({ ...base, mode: "unrecorded", required: [], excluded: [], missing: [], filesKnown: false });
       continue;
@@ -208,9 +211,15 @@ export async function loadReviewDepth(cwd: string, listed?: readonly ListedRevie
   return rows;
 }
 
-function mutationLine(m: ReviewDepthMutation, waived: boolean): string {
+/** Who took the mutation waiver that stands, by the package's decision record. */
+async function mutationWaiverOf(packageDir: string): Promise<string> {
+  const decisions = await readOperatorDecisions(packageDir);
+  return decisionMaker(decisions.filter((decision) => decision.kind === "mutation-waiver").at(-1)?.confirmedVia);
+}
+
+function mutationLine(m: ReviewDepthMutation, waivedBy: string | undefined): string {
   if (m.passes === 0) {
-    const waiver = waived ? " (waived by the operator)" : "";
+    const waiver = waivedBy === undefined ? "" : ` (waived by ${waivedBy})`;
     return m.pending > 0 ? `mutation: not run, ${m.pending} proposed mutant(s) pending${waiver}` : `mutation: not run, no mutants proposed${waiver}`;
   }
   const { killed, survived, invalid, timeout } = m.totals;
@@ -246,7 +255,7 @@ export function layersDepthLines(view: ReviewLayersView | undefined): string[] {
     for (const chunk of view.chunks.chunks) lines.push(`  ${chunk.id}: ${chunk.state}, ${chunk.files.length} file(s), ${chunk.attempts} attempt(s)`);
   } else lines.push("chunk pass: no plan (no dropped files)");
   lines.push(view.coverage);
-  if (view.waiver !== undefined) lines.push(`coverage waived by the operator (${view.waiver.time}): "${view.waiver.operatorQuote}"; ${view.waiver.files.length} file(s) not reviewed`);
+  if (view.waiver !== undefined) lines.push(`coverage waived by ${decisionMaker(view.waiver.confirmedVia)} (${view.waiver.time}): "${view.waiver.operatorQuote}"; ${view.waiver.files.length} file(s) not reviewed`);
   return lines;
 }
 
@@ -260,7 +269,7 @@ function depthRowLines(row: ReviewDepthRow): string[] {
   const lines = [head];
   const layers = [...readinessDepthLines(row.readiness), ...layersDepthLines(row.layersView), ...parityLines(row.parity), ...degradationLines(row.degradation), ...(row.timing === undefined ? [] : [row.timing])].map((line) => `  ${line}`);
   if (row.mode === "unrecorded") {
-    lines.push("  no dispatch record: the reviewer set is not known", `  ${mutationLine(row.mutation, row.mutationWaived)}`, ...layers);
+    lines.push("  no dispatch record: the reviewer set is not known", `  ${mutationLine(row.mutation, row.mutationWaived ? row.mutationWaivedBy ?? "the operator" : undefined)}`, ...layers);
     return lines;
   }
   const covered = row.required.length - row.missing.length;
@@ -268,7 +277,7 @@ function depthRowLines(row: ReviewDepthRow): string[] {
   if (row.missing.length > 0) lines.push(`  missing: ${row.missing.join(", ")}`);
   if (row.rolesOff !== undefined && row.rolesOff.length > 0) lines.push(`  roles off: ${row.rolesOff.join(", ")} (--style or --with-role <role> at \`keryx review start|required\`, or reviewRoles in routing.config.json, brings them back)`);
   for (const e of row.excluded) lines.push(`  excluded ${e.reviewer}: ${e.reason}`);
-  lines.push(`  ${mutationLine(row.mutation, row.mutationWaived)}`, ...layers);
+  lines.push(`  ${mutationLine(row.mutation, row.mutationWaived ? row.mutationWaivedBy ?? "the operator" : undefined)}`, ...layers);
   return lines;
 }
 

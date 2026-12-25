@@ -9,6 +9,7 @@
 // nothing here ever blocks on its own.
 
 import { touchesAgentCredentials } from "./command-risk";
+import { linesOutsideHunks } from "./hunk-body";
 import { pathsTouchOwnerFiles, type OwnerFilesDeps } from "./owner-files";
 
 /** One file touched by a patch, and what the patch does to it. */
@@ -110,12 +111,13 @@ function sectionTargets(section: PatchSection): PatchTarget[] {
  * or non-diff input simply yields no targets. Reads the `diff --git` extended
  * headers (`deleted file mode`, `rename from/to`, `copy to`, `Binary files …
  * differ`) as well as the `---`/`+++` pair, so a section with no hunk is seen.
+ * A hunk's own lines are counted by its header, never read as file headers.
  */
 export function parsePatchTargets(patch: string): PatchTarget[] {
   const sections: PatchSection[] = [];
   let section = newSection();
   sections.push(section);
-  for (const line of patch.split(/\r?\n/)) {
+  for (const line of linesOutsideHunks(patch)) {
     const gitMatch = GIT_SECTION_HEADER.exec(line);
     if (gitMatch) {
       section = newSection(gitMatch[1]!);

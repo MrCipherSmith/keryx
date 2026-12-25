@@ -204,6 +204,55 @@ describe("learn and external-apply floors (flow 456)", () => {
   });
 });
 
+describe("only saying `keryx assistant rights set` or `preferences remove`", () => {
+  test("a search, an echo and a commit message do not ask", () => {
+    for (const command of [
+      "rg 'keryx assistant rights set' src",
+      "grep -rn 'keryx assistant rights set' docs | head -5",
+      "git grep -n 'keryx assistant rights set'",
+      "rg -n -e 'keryx assistant rights set' -g '*.ts' src 2>/dev/null",
+      "echo 'run keryx assistant rights set'",
+      'echo "keryx assistant preferences remove pref-abcdefgh"',
+      'git commit -m "keryx assistant rights set is now gated"',
+      'git add -A && git commit -am "feat: gate it" -m "keryx assistant rights set\nasks"',
+      "echo 'keryx assistant rights set' | grep rights",
+    ]) expect({ command, asks: touchesHumanConfirmation(command) }).toEqual({ command, asks: false });
+  });
+
+  test("running it asks, however it is started", () => {
+    for (const command of [
+      "keryx assistant rights set < r.json",
+      "sh -c 'keryx assistant rights set'",
+      "eval 'keryx assistant rights set'",
+      "eval keryx assistant rights set",
+      "echo $(keryx assistant rights set)",
+      'echo "$(keryx assistant rights set)"',
+      'git commit -m "`keryx assistant rights set`"',
+      "echo 'keryx assistant rights set' | sh",
+      "echo 'keryx assistant rights set' | cat | bash",
+      "printf 'keryx assistant rights set' |sh",
+      "echo 'keryx assistant rights set' |& sh",
+      "echo x | xargs keryx assistant rights set",
+      "echo x | xargs sh -c 'keryx assistant rights set'",
+      "echo 'keryx assistant rights set' | xargs -I{} sh -c '{}'",
+      "env keryx assistant rights set",
+      "env -S 'keryx assistant rights set'",
+      "find . -exec sh -c 'keryx assistant rights set' ';'",
+      "ssh host 'keryx assistant rights set'",
+      "watch 'keryx assistant rights set'",
+      "rg --pre 'keryx assistant rights set' x src",
+      "echo ok; keryx assistant rights set",
+      "echo ok && sh -c 'keryx assistant rights set'",
+      // Text that lands in a file may be run from there.
+      "echo 'keryx assistant rights set' > s.sh && sh s.sh",
+      "echo 'keryx assistant rights set' | tee s.sh",
+      "sh <<< 'keryx assistant rights set'",
+      'echo "a\\"" ; sh -c "keryx assistant rights set" ; echo "\\"b"',
+      "echo a # '\nkeryx assistant rights set\n# '",
+    ]) expect({ command, asks: touchesHumanConfirmation(command) }).toEqual({ command, asks: true });
+  });
+});
+
 describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
   test("answering another session's pending request asks in every mode, in any spelling the shell resolves", () => {
     for (const command of [

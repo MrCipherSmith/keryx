@@ -4,18 +4,17 @@ Version: 0.1.0
 
 ## Status
 
-**P1 and P3 are on `main`. P0 and P4 are partly done. P2 is not started.** Compared with the code on 2026-12-24
-(`fff9a1003`). The other files of this package are the plan as written on 2026-12-19; this table is the current state.
+**P1, P2 and P3 are on `main`, not released yet. P0 and P4 are partly done.** P1, P3 and P4 were compared with the code on 2026-12-24 (`fff9a1003`). The other files of this package are the plan as written on 2026-12-19; this table is the current state.
 
 | Phase | State | What is there, what is missing |
 | --- | --- | --- |
-| P0 live hub check | partly | [live-verification-2026-12-23.md](live-verification-2026-12-23.md): Desktop sessions in a topic were checked on real Telegram, including Allow, Deny, options and a service restart. Not run: a terminal session shared with `/remote-control`, a second poller (409), a stranger's message, detach, disconnect. AC1.4 therefore still holds P2 back. |
+| P0 live hub check | partly | [live-verification-2026-12-23.md](live-verification-2026-12-23.md): Desktop sessions in a topic were checked on real Telegram, including Allow, Deny, options and a service restart. A terminal session shared with `/remote-control` and a second poller on the same machine were checked on 2026-12-24. Not run on real Telegram: a poller on another machine (409), a stranger's message, disconnect, detach. The first three are covered by automated tests, and the owner accepted that before P2 was merged (AC1.4 asked for the live checks before its start). |
 | P1 distinct bots and topics | done | Each side refuses the other's bot, at setup and at start (`src/remote/bot-identity.ts`). The assistant keeps its topic id in its own store, the old record is moved over once, and the hub refuses names of the assistant's form (`src/remote/naming.ts`). |
-| P2 session topics belong to the hub | **not started** | The assistant still opens a topic for each project session it drives (`ensureSessionTopic`, `src/assistant/telegram-topic.ts`). Its cards do not link to the hub's topic. There is no migration of its existing session topics. AC4.1, AC4.2, AC4.4 and AC4.5 are open. |
+| P2 session topics belong to the hub | done | Merged on 2026-12-24 (#1808) and [checked on real Telegram](live-verification-2026-12-23.md#third-run-2026-12-24-p2). The assistant opens no topic but its own. A card about a session with a live hub topic has a link button (`hubSessionTopicUrl`, `src/remote/hub-topics.ts`); without one the card is the same, with no link. The old session and project topics are closed once with " (moved)" (`src/assistant/topic-migration.ts`). Archiving or trashing a session in Desktop closes its hub topic, when that Desktop holds the session. |
 | P3 one card, one answer | done, in other words than planned | The first answer wins and the other copies close (request registry, ADR-0001). A Desktop session's topic says "Answered in Keryx Desktop", "Answered through the assistant" or "Answered in Team Hub" (`src/remote/http-surface.ts`), without the time that AC5.3 asked for. |
-| P4 docs and Desktop | partly | Both settings screens name the other bot and show a conflict. The guides for the assistant and for Desktop sessions state the split. Open: the role table in the opening section of every page AC6.1 lists, and AC6.3, whose pinned text can change only with P2. |
+| P4 docs and Desktop | partly | Both settings screens name the other bot and show a conflict. The guides for the assistant and for Desktop sessions state the split. The pinned text no longer promises a topic per session (AC6.3, with P2). Open: the role table in the opening section of every page AC6.1 lists. |
 
-P2 needs the owner's answers to Q1, Q2, Q3 and Q5 in [open-questions.md](open-questions.md), and the missing P0 scenarios.
+The owner answered Q1, Q2, Q3 and Q5 on 2026-12-24; see [open-questions.md](open-questions.md).
 
 ## Purpose
 

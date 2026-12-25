@@ -29,16 +29,18 @@ export type KnownHashes = {
  * Hashes of every version keryx is known to have put under `prefix`: the
  * record at `recordPath` (`recorded`), plus what a `keryx skills install
  * --target keryx-shell` recorded in its install-state (in `all` only). A record
- * that is missing or is not a JSON object counts as no record.
+ * that is missing or is not a JSON object counts as no record. `keysBelow` is
+ * the directory the record's own keys are relative to, with its trailing `/`.
  */
-export async function readKnownHashes(projectRoot: string, recordPath: string, prefix: string): Promise<KnownHashes> {
+export async function readKnownHashes(projectRoot: string, recordPath: string, prefix: string, keysBelow = ""): Promise<KnownHashes> {
   const recorded: Record<string, string> = {};
   const all = new Map<string, Set<string>>();
   const add = (rel: string, hash: string): void => void all.set(rel, (all.get(rel) ?? new Set()).add(hash));
   const raw = await readJsonFileOr<unknown>(path.join(projectRoot, recordPath), null);
   const hasRecord = typeof raw === "object" && raw !== null && !Array.isArray(raw);
   if (hasRecord) {
-    for (const [rel, hash] of Object.entries(raw as Record<string, unknown>)) {
+    for (const [key, hash] of Object.entries(raw as Record<string, unknown>)) {
+      const rel = `${keysBelow}${key}`;
       if (typeof hash !== "string" || !rel.startsWith(prefix)) continue;
       recorded[rel] = hash;
       add(rel, hash);

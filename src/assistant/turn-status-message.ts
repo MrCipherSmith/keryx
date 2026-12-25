@@ -205,7 +205,6 @@ export function createTurnStatusPublisher(): TurnStatusPublisher {
       const sent = await sendToAssistantTopic(
         { bot: deps.bot, telegram: deps.telegram, ...(deps.dir === undefined ? {} : { dir: deps.dir }) },
         { text, parseMode: "HTML", ...(replyToMessageId === undefined ? {} : { replyToMessageId }) },
-        status.session === undefined ? undefined : { session: status.session },
       );
       entry.messageId = sent.messageId;
       entry.signature = signature;

@@ -33,6 +33,8 @@ export { estimateTokens } from "./repomap";
 // Flow 457: the symbol-reach source readers and diff-hunk parser, re-exported so
 // `commands/review.ts`'s blast radius reaches them through this facade.
 export { gitSourceReader, parseDiffHunks, workingTreeSourceReader } from "./symbol-reach";
+/** The review blast radius walks the importers of files a change removes. */
+export { withRemovedFiles } from "./build";
 
 export interface GdgraphService {
   build(cwd: string): Promise<{ nodes: number; edges: number; summaryPath: string }>;

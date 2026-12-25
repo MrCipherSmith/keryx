@@ -28,6 +28,7 @@
 import { randomUUID } from "node:crypto";
 import { TranscriptRecorder, type ShellTranscript } from "./shell-transcript";
 import type { InteractiveTool, InteractiveToolResult } from "./interactive-tools";
+import { parseEnvDurationMs } from "../../../lib/env-duration";
 import { resolveShellEnv, resolveShellSpawn } from "../../process/shell-spawn";
 
 /** One background process, abstracted so tests can inject a fake (no real subprocess). */
@@ -387,10 +388,10 @@ export const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 function parseEnvMs(raw: string | undefined): number | undefined {
   if (raw === undefined || raw.trim().length === 0) return undefined;
-  const n = Number.parseInt(raw.trim(), 10);
+  const n = parseEnvDurationMs(raw);
   // Malformed/negative is NOT "disabled" — the caller falls back to the
   // default, mirroring `resolveShellTimeoutMs`. An explicit `0` disables.
-  if (!Number.isFinite(n) || n < 0) return Number.NaN;
+  if (n === undefined) return Number.NaN;
   return Math.min(n, MAX_TIMER_DELAY_MS);
 }
 

@@ -20,7 +20,7 @@ import { watch as watchDirectory } from "node:fs";
 import path from "node:path";
 import { appendOwnerOnlyLine, isDefiniteAbsence, readTurnFileFrom } from "../lib/config-dir";
 import { assistantRequestsJournalPath, ensureAssistantDir, JOURNAL_DIRNAME } from "./paths";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 
 export type RequestState = "open" | "answered" | "withdrawn" | "expired";
 export type SettledState = Exclude<RequestState, "open">;
@@ -146,7 +146,7 @@ function clip(text: string, max: number): string {
 }
 
 function clean(text: string, max: number): string {
-  return clip(redactSensitiveText(text), max);
+  return clip(redactSensitiveLines(text), max);
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

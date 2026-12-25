@@ -6,7 +6,8 @@ import { writeFileAtomic } from "../lib/fs";
 import { terminalSafeLines } from "../lib/terminal-safe";
 import { deskReviewOptions, sessionReviewOptions } from "./autonomous-profile";
 import { PR_CONTEXT_MD } from "./context-collect";
-import { projectRootOfPackage } from "./coverage";
+import { packageScopeFiles, projectRootOfPackage } from "./coverage";
+import { scopeBFiles } from "./coverage-complete";
 import { checkDispatch } from "./dispatch-check";
 import { parseReviewResult } from "./ledger";
 import { reviewNext, type NextDispatch, type NextResult } from "./review-next";
@@ -90,7 +91,7 @@ export type DispatchWaveDeps = {
   /** Runs every item, at most `maxParallel` in flight, and answers by id (both front ends pass the wave scheduler's). */
   runWave: <T, R>(items: readonly { id: string; value: T }[], maxParallel: number, run: (value: T) => Promise<R>) => Promise<Map<string, R>>;
   /** Asked once, when there is something to dispatch and before any input is built: why no reviewer could run, if so. */
-  blocked?: () => string | undefined;
+  blocked?: () => string | undefined | Promise<string | undefined>;
   /** Injected wait for the backoff before the retry. Default: a timer. */
   wait?: (ms: number) => Promise<void>;
   /** Default: the real `reviewNext`. */
@@ -206,7 +207,7 @@ export async function dispatchWave(options: DispatchWaveOptions, deps: DispatchW
     return { schemaVersion: DISPATCH_WAVE_SCHEMA_VERSION, package: packageDir, maxParallel, results: [], notRun: [...before.notRun], next: before };
   }
 
-  const blocked = deps.blocked?.();
+  const blocked = await deps.blocked?.();
   if (blocked !== undefined) throw new DispatchWaveRefused(`${blocked}; nothing was spawned`, before, "blocked");
 
   const projectRoot = projectRootOfPackage(packageDir);
@@ -316,6 +317,11 @@ type PrepareInput = {
   resolveModel: DispatchWaveDeps["resolveModel"];
 };
 
+/** What a reviewer with no slice reads: the changed files and the dependents in the blast radius. */
+async function outsideSlices(packageDir: string): Promise<string[]> {
+  return [...new Set([...(await packageScopeFiles(packageDir) ?? []), ...(await scopeBFiles(packageDir) ?? [])])].sort();
+}
+
 /** The reviewer's input, validated and written, its driver's `model` filled, and the spawn request; or why not. */
 async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refused: string; paths: { input?: string } }> {
   const { dispatch, packageDir, projectRoot, manifest, round } = input;
@@ -333,7 +339,7 @@ async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refuse
 
   const slices = manifest.slices.filter((entry) => dispatch.slices.includes(entry.id));
   const fix = slices.length > 0 && slices.every((entry) => entry.kind === "fix");
-  const files = [...new Set(slices.flatMap((entry) => entry.files))].sort();
+  const files = dispatch.slices.length === 0 ? await outsideSlices(packageDir) : [...new Set(slices.flatMap((entry) => entry.files))].sort();
   const findingIds = [...new Set(slices.flatMap((entry) => entry.findingIds ?? []))];
   // Any package with a previous one carries its findings (prior_findings.json), a later pass of round 1 included
   // (flow 566, R1): the round number alone does not say whether there is an earlier review to answer.

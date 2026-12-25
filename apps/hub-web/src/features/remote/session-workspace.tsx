@@ -25,6 +25,7 @@ import type { SessionChatUsage } from "../../../../../src/remote-control/chat-us
 import { useCardAnswers } from "./card-answers";
 import { Confirmation } from "./settings";
 import { SessionRunContext } from "./session-run-context";
+import { SessionState } from "./session-state";
 import "./session-workspace.css";
 
 const copy = {
@@ -521,7 +522,7 @@ function SessionNavigator({
                 <span>{s.title}</span>
                 <small>
                   <Circle size={6} />
-                  {t("states." + s.state, { defaultValue: s.state })}
+                  <SessionState session={s} machineRevoked={machine?.revoked === true} />
                 </small>
               </button>
             ))}

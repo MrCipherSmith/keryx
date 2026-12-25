@@ -68,11 +68,19 @@ function parsePid(text: string): number {
   return Number.isInteger(pid) && pid > 0 ? pid : Number.NaN;
 }
 
+/** Whether a live process holds the lock now, for a reader that takes nothing: a hub of this machine runs. */
+export function pollerIsHeld(dir?: string): boolean {
+  const held = readConfigFile(pollerLockPath(dir));
+  const holder = held.ok ? parsePid(held.text) : Number.NaN;
+  return Number.isInteger(holder) && processIsAlive(holder);
+}
+
 function refusal(holder: number): PollLock {
   return {
     ok: false,
     holderPid: holder,
-    reason: `another keryx serve (pid ${holder}) already polls this bot token on this machine; this one will not poll. Stop it, or use a different bot.`,
+    // Said whether or not a bot is set up: the lock is per keryx folder, and is taken before the bot is looked for.
+    reason: `another keryx serve (pid ${holder}) already runs remote control on this machine; this one will not poll. Stop it first, or keep using it.`,
   };
 }
 

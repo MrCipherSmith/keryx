@@ -22,7 +22,7 @@
 // the row does not carry what the permission layer knew (its `ApprovalMeta`).
 
 import { isDestructiveCommand, isPublishCommand } from "../lib/command-risk";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { awaitResolution, submitRequest, type SubmitResult } from "./broker";
 import { currentDeadlineMs, loadAssistantConfig } from "./config";
 import { journalUndelivered } from "./journal";
@@ -220,7 +220,7 @@ function journalRefusal(request: AssistantRequest, reason: Extract<SubmitResult,
   try {
     journalUndelivered(
       {
-        request: { id: request.id, sessionId: redactSensitiveText(request.sessionId), project: redactSensitiveText(request.project), class: request.class },
+        request: { id: request.id, sessionId: redactSensitiveLines(request.sessionId), project: redactSensitiveLines(request.project), class: request.class },
         ruleMatched: null,
         rightsVersion: null,
         model: null,

@@ -2,7 +2,7 @@
 //
 //   scheduled runs     each project's `runs.jsonl` (trigger/record.ts), for the projects of the address book
 //   waits, expired     the request registry's journal; a relayed request with no registry record from the broker's rows
-//   driven sessions    the sessions with a topic of their own (session-topics.ts), dated by the session store
+//   driven sessions    the sessions the assistant chat sent a text to (driven-sessions.ts), dated by the session store
 //   shell commands     the assistant chat's shell audit journal
 //   project digests    each digest schedule's delivery state
 //
@@ -28,7 +28,7 @@ import { loadAssistantConfig } from "./config";
 import { buildDigest, isProjectDigest, type Digest, type DigestExpired, type DigestInput, type DigestProblem, type DigestRun, type DigestSession, type DigestSpend, type DigestWaiting, type DigestWithheld } from "./digest";
 import { isDoneRecord } from "./done-card";
 import { fileRequestStore, RequestRegistry, type RequestRecord } from "./request-registry";
-import { readSessionTopics } from "./session-topics";
+import { readDrivenSessions } from "./driven-sessions";
 import { fileShellAuditStore, readShellAudit } from "./shell-audit";
 import { type ErrandBook, errandLimitRows } from "./errand-limit";
 import { isLimitRecord } from "./limit-card";
@@ -277,14 +277,11 @@ function collectRequests(options: DigestSourceOptions, relayOn: boolean, problem
 }
 
 function collectSessions(options: DigestSourceOptions, relayOn: boolean, problems: Problems, inWindow: InWindow): DigestSession[] {
-  const topics = readSessionTopics(options.dir);
-  if (topics.unusable !== undefined) problems.missing("session-topics", topics.unusable, "driven sessions", "their list cannot be read, so sessions may be missing here");
-  if (topics.damage !== undefined) problems.damage("session-topics", topics.damage, "driven sessions", "their list is damaged, so sessions may be missing here");
+  const driven = readDrivenSessions(options.dir);
+  if (driven.unusable !== undefined) problems.missing("driven-sessions", driven.unusable, "driven sessions", "their list cannot be read, so sessions may be missing here");
+  if (driven.damage !== undefined) problems.damage("driven-sessions", driven.damage, "driven sessions", "their list is damaged, so sessions may be missing here");
   const byProject = new Map<string, Set<string>>();
-  for (const topic of topics.records) {
-    if (topic.closed === true) continue;
-    byProject.set(topic.project, (byProject.get(topic.project) ?? new Set<string>()).add(topic.sessionId));
-  }
+  for (const { project, sessionId } of driven.records) byProject.set(project, (byProject.get(project) ?? new Set<string>()).add(sessionId));
   const sessions: DigestSession[] = [];
   for (const [folder, ids] of byProject) {
     const project = path.basename(folder);

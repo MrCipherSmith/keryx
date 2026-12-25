@@ -392,6 +392,8 @@ describe("the FIX / NEW split of a delta round", () => {
       ],
     });
     // A round with proven coverage: only then is its unchanged code a second look rather than a full re-read.
+    const start = git("merge-base", "main", B);
+    write(".metaproject/reviews/r1/round.json", JSON.stringify({ v: 1, round: 1, source: "none", sourcesTried: [], previous: null, mode: "first", range: { base: start, head: B }, fixHunks: [], newHunks: [], carried: [], mergeBase: start }));
     write(".metaproject/reviews/r1/research.json", JSON.stringify({ version: 1, scopeReviewed: true, obligations: [], dispatch: { runs: [] } }));
     const base = lines(20).replace("line 5\n", "line five\n");
     commit("insert above", { "src/a.ts": base.replace("line 2\n", "line 2\nextra a\nextra b\n") });
@@ -433,6 +435,11 @@ describe("the FIX / NEW split of a delta round", () => {
       { file: "x.ts", startLine: 21, endLine: 21 },
       { file: "gone.ts", startLine: 1, endLine: 1 },
     ]);
+  });
+
+  test("a removed `-- x` and an added `++ y` line are no file headers", () => {
+    const diff = "--- a/a.sql\n+++ b/a.sql\n@@ -1 +1 @@\n--- old\n+++ new\n@@ -9 +9 @@\n-a\n+b\n";
+    expect(parseDiffHunks(diff)).toEqual([{ file: "a.sql", startLine: 1, endLine: 1 }, { file: "a.sql", startLine: 9, endLine: 9 }]);
   });
 
   test("relocation prefers the quote, then the symbol, then the recorded line", () => {

@@ -6,7 +6,7 @@
  * completion gates already use. Every path that cannot establish a fact refuses
  * and names the cause: an unread pull request is never taken as a merged one.
  */
-import { branchConflict, git, localBranchName, readDelivery } from "./delivery";
+import { branchConflict, caseNote, git, localBranchName, readDelivery } from "./delivery";
 import type { FlowState, FlowTask, TaskDisposition, TrackerAdapter } from "./types";
 
 export type TaskLane = {
@@ -17,6 +17,8 @@ export type TaskLane = {
 };
 
 type PullRequestUrl = { host: string; repo: string; number: number; url: string };
+/** A pull request as a reference names it: what the reference does not say is absent. */
+export type PullRequestName = { host?: string; repo?: string; number: number };
 
 /** A pull request URL in its canonical form, or `undefined` for anything else (`#12`, an issue, an option). */
 function parsePullRequestUrl(raw: string): PullRequestUrl | undefined {
@@ -31,12 +33,24 @@ function parsePullRequestUrl(raw: string): PullRequestUrl | undefined {
   };
 }
 
-/** What a reference says of a pull request: `11` and `#11` name neither a repository nor a host, `acme/app#11` no host. */
-function parsePullRequestRef(raw: string): { host?: string; repo?: string; number: number } | undefined {
+/**
+ * What a reference says of a pull request: `11`, `#11`, `pull/11` and `PR 11` name neither a repository nor a host,
+ * `acme/app#11` no host. A user name and a port in the address are left out: they say how a host is reached, not which
+ * pull request it is.
+ */
+export function parsePullRequestRef(raw: string): PullRequestName | undefined {
   const ref = raw.trim();
-  const short = /^(?:([^\s/#]+\/[^\s/#]+)#|#)?(\d+)$/.exec(ref);
+  const short = /^(?:([^\s/#]+\/[^\s/#]+)#|#|pull\/|pr\s*#?\s*)?(\d+)$/i.exec(ref);
   if (short) return { ...(short[1] === undefined ? {} : { repo: short[1].toLowerCase() }), number: Number(short[2]) };
-  return parsePullRequestUrl(ref.replace(/^(?:https?:\/\/)?(?:www\.(?=github\.com\/))?/i, "https://"));
+  return parsePullRequestUrl(
+    ref.replace(/^(?:https?:\/\/)?(?:[^\s/@]*@)?(?:www\.(?=github\.com(?::\d+)?\/))?/i, "https://").replace(/^(https:\/\/[^\s/:]+):\d+(?=\/)/, "$1"),
+  );
+}
+
+/** Whether two readings can be the same pull request: what one of them leaves out is not held against the other. */
+export function pullRequestNamesAgree(left: PullRequestName, right: PullRequestName): boolean {
+  const agree = (x: string | undefined, y: string | undefined): boolean => x === undefined || y === undefined || x === y;
+  return left.number === right.number && agree(left.repo, right.repo) && agree(left.host, right.host);
 }
 
 /**
@@ -46,9 +60,7 @@ function parsePullRequestRef(raw: string): { host?: string; repo?: string; numbe
  */
 export function samePullRequest(a: string, b: string): boolean {
   const [left, right] = [parsePullRequestRef(a), parsePullRequestRef(b)];
-  if (left === undefined || right === undefined) return false;
-  const agree = (x: string | undefined, y: string | undefined): boolean => x === undefined || y === undefined || x === y;
-  return left.number === right.number && agree(left.repo, right.repo) && agree(left.host, right.host);
+  return left !== undefined && right !== undefined && pullRequestNamesAgree(left, right);
 }
 
 /** A pull request address on any host, also inside other text: a report's ref may be a sentence. */
@@ -80,6 +92,18 @@ function parseRemoteUrl(raw: string): { host: string; repo: string; ssh: boolean
  */
 function isGithubAlias(host: string): boolean {
   return !host.includes(".") || /^(?:ssh\.)?github\.com(?:$|[-_])/.test(host);
+}
+
+/**
+ * The repository a remote URL stands for, for a reference that names a number alone. The host of an SSH remote other
+ * than github.com is left out: it may be an alias from the user's SSH config, for any host.
+ */
+export function remoteRepository(url: string): { host?: string; repo: string } | undefined {
+  const remote = parseRemoteUrl(url.trim());
+  if (remote === undefined) return undefined;
+  const { host, repo, ssh } = remote;
+  if (!ssh) return { host: host.replace(/^www\.(?=github\.com$)/, ""), repo };
+  return /^(?:ssh\.)?github\.com$/.test(host) ? { host: "github.com", repo } : { repo };
 }
 
 /** Why the pull request is not one of a repository this checkout has a remote for, or `undefined` when it is. */
@@ -230,13 +254,13 @@ export async function resolveLane(
       "recorded-base": `the recorded base branch of flow ${flow.id}`,
       "default-branch": "the default branch of the repository",
     }[conflict.with];
-    throw new Error(`${command}: "${branch}" is ${what}; a lane needs a branch of its own.`);
+    throw new Error(`${command}: "${branch}" is ${what}; a lane needs a branch of its own${caseNote(conflict.asked, conflict.held)}.`);
   }
   // Two tasks on one branch would both close on one merge, whichever of them it held.
   if (conflict !== undefined) {
     const holder = conflict.task;
     throw new Error(
-      `${command}: "${branch}" is already the lane of ${holder.id}; a lane needs a branch of its own.` +
+      `${command}: "${branch}" is already the lane of ${holder.id}; a lane needs a branch of its own${caseNote(conflict.asked, conflict.held)}.` +
         (isCompleted(holder)
           ? ""
           : ` If it was recorded there by mistake: keryx flow task lane ${flow.id} ${holder.id} --clear --reason "<why>".`),

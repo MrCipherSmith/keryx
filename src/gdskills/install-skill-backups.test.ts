@@ -68,7 +68,7 @@ test("an unedited skill of an earlier recorded version is replaced with no backu
     const older = "# an earlier release of this skill\n";
     const recordPath = path.join(metaprojectRoot, RECORD);
     const record = JSON.parse(await readFile(recordPath, "utf8")) as Record<string, string>;
-    record[`.metaproject/${SKILL}/SKILL.md`] = sha256(older);
+    record[`${SKILL}/SKILL.md`] = sha256(older);
     await writeFile(recordPath, JSON.stringify(record));
     await writeFile(installed, older);
 
@@ -77,6 +77,23 @@ test("an unedited skill of an earlier recorded version is replaced with no backu
     expect(await readFile(installed, "utf8")).toBe(await bundled());
     expect(skillWarnings(result.warnings)).toEqual([]);
     expect(existsSync(path.join(root, BACKUPS))).toBe(false);
+  });
+}, TIMEOUT);
+
+test("the record of keryx 1.0.1 is read and kept in its form, and the copies stay out of git", async () => {
+  await withProject(async (root, metaprojectRoot) => {
+    const record = JSON.parse(await readFile(path.join(metaprojectRoot, RECORD), "utf8")) as Record<string, string>;
+    // 1.0.1 names each file relative to `.metaproject`.
+    expect(record[`${SKILL}/SKILL.md`]).toBe(sha256(await bundled()));
+    expect(Object.keys(record).filter((key) => !key.startsWith("skills/gdskills/"))).toEqual([]);
+
+    Bun.spawnSync(["git", "init", "-q"], { cwd: root });
+    await writeFile(path.join(metaprojectRoot, SKILL, "SKILL.md"), "# mine\n");
+    await installGdskills(metaprojectRoot, "recommended");
+    expect(existsSync(path.join(root, BACKUPS, "orchestration", "task-implementer", "SKILL.md"))).toBe(true);
+    const status = Bun.spawnSync(["git", "status", "--porcelain", "--untracked-files=all"], { cwd: root }).stdout.toString();
+    expect(status).toContain("SKILL.md");
+    expect(status).not.toContain("skill-backups");
   });
 }, TIMEOUT);
 
@@ -111,8 +128,8 @@ test("a file whose backup cannot be written is not updated, the rest of its skil
     const shippedMain = await readFile(main, "utf8");
     // SKILL.md: an earlier recorded version. The others: hand edits.
     const record = await readRecord(metaprojectRoot);
-    const recordedDetail = record[`.metaproject/${JOB}/SKILL.detail.md`];
-    record[`.metaproject/${JOB}/SKILL.md`] = sha256("# older\n");
+    const recordedDetail = record[`${JOB}/SKILL.detail.md`];
+    record[`${JOB}/SKILL.md`] = sha256("# older\n");
     await writeFile(path.join(metaprojectRoot, RECORD), JSON.stringify(record));
     await writeFile(main, "# older\n");
     await writeFile(detail, "# acme detail\n");
@@ -130,7 +147,7 @@ test("a file whose backup cannot be written is not updated, the rest of its skil
       `${JOB}/SKILL.detail.md was not updated: it differs from every version keryx installed there, and saving it to ${BACKUPS}/orchestration/job-orchestrator/SKILL.detail.md failed (`,
     );
     expect(warnings[1]).toStartWith("skills/gdskills/shared/git-merge-base.md was not updated:");
-    expect((await readRecord(metaprojectRoot))[`.metaproject/${JOB}/SKILL.detail.md`]).toBe(recordedDetail);
+    expect((await readRecord(metaprojectRoot))[`${JOB}/SKILL.detail.md`]).toBe(recordedDetail);
 
     await rm(path.join(root, BACKUPS));
     const retried = skillWarnings((await installGdskills(metaprojectRoot, "recommended")).warnings);
@@ -154,7 +171,7 @@ test("on the first run a file that cannot be saved is left as it is, in the one 
     expect(first[0]).toContain("1 skill file under skills/gdskills was not updated");
     expect(first[0]).toContain(`${SKILL}/SKILL.md (`);
     expect(first[0]).not.toContain("edited");
-    expect((await readRecord(metaprojectRoot))[`.metaproject/${SKILL}/SKILL.md`]).toBeUndefined();
+    expect((await readRecord(metaprojectRoot))[`${SKILL}/SKILL.md`]).toBeUndefined();
 
     const second = skillWarnings((await installGdskills(metaprojectRoot, "recommended")).warnings);
     expect(await readFile(installed, "utf8")).toBe("# one\n");
@@ -205,7 +222,7 @@ test("a skill file that only got CRLF line ends and a BOM is no edit; an edited 
     const shared = path.join(metaprojectRoot, "skills", "gdskills", "shared", "git-merge-base.md");
     const older = "# an earlier release\n";
     const record = await readRecord(metaprojectRoot);
-    record[".metaproject/skills/gdskills/shared/git-merge-base.md"] = sha256(older);
+    record["skills/gdskills/shared/git-merge-base.md"] = sha256(older);
     await writeFile(path.join(metaprojectRoot, RECORD), JSON.stringify(record));
     await writeFile(installed, crlf(await bundled()));
     await writeFile(shared, crlf(older));

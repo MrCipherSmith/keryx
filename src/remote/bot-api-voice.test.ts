@@ -40,7 +40,7 @@ async function failureOf(run: () => Promise<unknown>): Promise<BotApiError> {
 }
 
 describe("inline buttons", () => {
-  test("style and copy_text reach the wire; plain buttons are unchanged", async () => {
+  test("style, copy_text and url reach the wire; plain buttons are unchanged", async () => {
     const calls: Call[] = [];
     const api = http({ fetchImpl: stub(calls, () => ok({ message_id: 1 })) });
     await api.sendMessage({
@@ -52,6 +52,7 @@ describe("inline buttons", () => {
           { text: "Deny", callback_data: "ap:2" },
         ],
         [copyTextButton("Copy", "abc", "primary")],
+        [{ text: "Open", url: "https://t.me/c/1/2" }],
       ],
     });
     const body = JSON.parse(String(calls[0]?.init?.body)) as { reply_markup: { inline_keyboard: unknown } };
@@ -61,6 +62,7 @@ describe("inline buttons", () => {
         { text: "Deny", callback_data: "ap:2" },
       ],
       [{ text: "Copy", copy_text: { text: "abc" }, style: "primary" }],
+      [{ text: "Open", url: "https://t.me/c/1/2" }],
     ]);
   });
 

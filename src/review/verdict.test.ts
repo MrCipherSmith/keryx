@@ -279,3 +279,28 @@ describe("raw directory, verifier results and dispositions", () => {
     expect(verdict.headline).toContain("major");
   });
 });
+
+describe("deferred findings", () => {
+  const deferred = { reviewer: "review-logic", disposition: { state: "dismissed-deprioritised", evidence: "operator: alice, debt issue #12" } };
+
+  test("deferring closes a minor but not a blocker or a major", async () => {
+    const dir = await pkg();
+    await writeFile(path.join(dir, "findings.json"), JSON.stringify([
+      finding("F-1", "blocker", "crash", deferred), finding("F-2", "major", "wrong value", deferred), finding("F-3", "minor", "dead code", deferred),
+    ]));
+    const verdict = await computeVerdict(dir);
+    expect(verdict.open.map((f) => f.id)).toEqual(["F-1", "F-2"]);
+    expect(verdict.minors).toEqual([]);
+    expect(verdict.dismissed).toBe(1);
+  });
+
+  test("the operator's premise dismissal still closes a deferred major", async () => {
+    const dir = await pkg();
+    const record = heldFinding({ id: "LY-1", global_id: undefined, severity: "major", disposition: deferred.disposition });
+    await writeFile(path.join(dir, "findings.json"), JSON.stringify([record]));
+    await recordPremiseDecision(dir, premiseAnswerInput(record, { answer: "dismiss", reason: "platforms do not mirror it" }));
+    const verdict = await computeVerdict(dir);
+    expect(verdict.open).toEqual([]);
+    expect(verdict.dismissed).toBe(1);
+  });
+});

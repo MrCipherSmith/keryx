@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { replyFields, type TurnReplyTarget } from "./chat-mailbox";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
 
@@ -18,8 +18,6 @@ export type TurnState = "running" | "done" | "failed" | "stopped";
 
 export interface TurnStatus {
   turnId: string;
-  /** The driven session whose topic the turn answers in (the message it answers was written there); absent: the machine topic. */
-  session?: string;
   /** The message the turn answers (see `replyFields`). */
   replyTo?: number;
   replyChat?: number;
@@ -104,7 +102,7 @@ function removeFile(file: string): void {
 
 /** One line, redacted, at most `max` characters. */
 export function statusLine(text: string, max: number = STATUS_LINE_MAX): string {
-  const flat = redactSensitiveText(text).replace(/\s+/g, " ").trim();
+  const flat = redactSensitiveLines(text).replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 

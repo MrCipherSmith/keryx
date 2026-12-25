@@ -59,7 +59,7 @@
 // deadline stays `dropped` (nobody waits any more; nothing failed to arrive), while a failed delivery is
 // `undelivered` in the row AND in the journal (`journalUndelivered`), so the two always agree.
 //
-// Everything shown to the operator is redacted with `redactSensitiveText` and then escaped for
+// Everything shown to the operator is redacted with `redactSensitiveLines` and then escaped for
 // Telegram HTML; the request text is data and never markup.
 //
 // A row the assistant's own chat raised (asker `assistant-chat`, flow 541 R22) skips the provider: no
@@ -76,7 +76,7 @@ import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { CARD_CHOICE_LABEL_MAX } from "../lib/operator-card";
 import { escapeHtml } from "../remote/format-html";
 import { copyTextButton, isBotApiError, type BotApi, type InlineButtonStyle, type InlineKeyboard } from "../remote/types";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { decidedBeforeModel, effectiveClass, type AnswerOutcome, type AnswerProvider } from "./answer-provider";
 import { listPending, requestStatus, resolveRequest } from "./broker";
 import { queueMirror } from "./chat-mailbox";
@@ -89,8 +89,9 @@ import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
 import type { LimitChoice } from "./limit-card";
 import { loadRights } from "./rights";
 import type { AssistantTelegramConfig } from "./telegram-config";
-import { sendToTopics } from "./telegram-topic";
+import { hubTopicRow, sendToAssistantTopic } from "./telegram-topic";
 import { projectName, readableArgs, type ReadableArgs } from "./naming";
+import { requestMask, wouldBeMasked } from "./request-text";
 import { isRequestId } from "./store";
 import { CLOSED_UNANSWERED_REASON, ANSWERED_BY_ASSISTANT_REASON, ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, isAssistantChatRequest, isFloorClass, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
 
@@ -206,11 +207,7 @@ async function tellCredentialQuestionWaits(row: AssistantRequest, deps: Escalati
   try {
     ensureAssistantDir(deps.dir, INBOX_DIRNAME);
     writeOwnerOnlyFileAtomic(mark, "{}\n");
-    await sendToTopics(
-      { bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram },
-      { text },
-      isAssistantChatRequest(row) ? undefined : row.sessionId,
-    );
+    await sendToAssistantTopic({ bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram }, { text });
     clearSendRetry(row.id, deps.dir);
   } catch (error) {
     deps.onEvent?.("send-failed", `${row.id}: ${describeError(error)}`);
@@ -236,7 +233,7 @@ async function tellCredentialQuestionWaits(row: AssistantRequest, deps: Escalati
 /** Leave `text`, a line about `row`, to the mirror's queue: posted when Telegram takes it, dropped when the request is closed first. */
 function queueRequestNote(row: AssistantRequest, text: string, deps: EscalationDeps, now: number): void {
   try {
-    queueMirror(deps.dir, "note", text, now, undefined, row.registryId === undefined ? {} : { requestId: row.registryId });
+    queueMirror(deps.dir, "note", text, now, row.registryId === undefined ? {} : { requestId: row.registryId });
   } catch {
     deps.onEvent?.("note-failed", row.id);
   }
@@ -418,9 +415,8 @@ export interface EscalationRecord {
   /** Failed transient attempts of the closing edit so far, kept so a restart does not reset the cap. */
   closeAttempts?: number;
   /**
-   * The copy of the message in the topic of the asking session, when that session is one the assistant chat drives
-   * (session-topics.ts). Its buttons are the same: the first answer, in either topic, counts, and every edit of the
-   * message is made to the copy as well.
+   * The copy of the message an earlier version posted in the assistant's own topic of the asking session
+   * (session-topics.ts). None is made any more; a card that has one still closes both.
    */
   copies?: EscalationCopy[];
   /**
@@ -670,7 +666,7 @@ export function sessionClosure(status: ResolvedStatus, resolution: AssistantReso
     return { label: "Answered", closing: `${answerWords(resolution)} by the assistant`, notice: "Already answered by the assistant." };
   }
   if (resolution?.reason === CLOSED_UNANSWERED_REASON) {
-    return { label: "Closed", closing: "closed in Keryx Desktop without an answer", notice: "Already closed without an answer." };
+    return { label: "Closed without an answer", closing: "closed in Keryx Desktop without an answer", notice: "Already closed without an answer." };
   }
   const closing = resolution?.reason === SETTLED_BY_SESSION_REASON ? "settled in the session (answered there or cancelled)" : (resolution?.reason ?? status);
   return { label: "Closed", closing, notice: `Already ${status}.` };
@@ -691,7 +687,7 @@ export const DETAIL_MAX = 1_500;
 
 function oneLine(text: string, max: number): string {
   // Hidden characters are made visible before whitespace is folded (`\s` also matches U+FEFF and U+2028).
-  const flat = markHidden(redactSensitiveText(plainSpaces(text))).replace(/\s+/g, " ").trim();
+  const flat = markHidden(redactSensitiveLines(plainSpaces(text))).replace(/\s+/g, " ").trim();
   return flat.length > max ? `${clipSafe(flat, max - 1)}…` : flat;
 }
 
@@ -797,14 +793,15 @@ export interface ShownRequest {
 /** The rules of a request's own text on a card, for a surface that draws the card itself (`acp/topic-approval.ts`). */
 export function shownRequest(request: AssistantRequest): ShownRequest {
   const { main, rest } = fullRequest(request);
-  const shown = (text: string): string => markHidden(redactSensitiveText(text));
+  const mask = requestMask(request.project);
+  const shown = (text: string): string => markHidden(mask(text));
   const raw = fullRequestText(request);
   const full = shown(raw);
   const whole = full.length <= DETAIL_MAX;
   return {
     main: shown(main), rest: shown(rest),
     excerpt: whole ? full : `${clipSafe(full, DETAIL_MAX)}…`,
-    whole, hidden: requestHasHiddenChars(request), redacted: redactSensitiveText(raw) !== raw,
+    whole, hidden: requestHasHiddenChars(request), redacted: mask(raw) !== raw || wouldBeMasked(request),
   };
 }
 
@@ -893,7 +890,8 @@ function shortPath(path: string, project: string, home: string): string {
 /** What an edit changes, for its approval card. Undefined for any other request, and for one that cannot be summarised. */
 function editBody(request: AssistantRequest, home: string): EditBody | undefined {
   if (request.kind !== "edit" || isAskRow(request)) return undefined;
-  const shown = (text: string): string => markHidden(redactSensitiveText(text));
+  const mask = requestMask(request.project);
+  const shown = (text: string): string => markHidden(mask(text));
   // A patch is shown as it is, its paths and its text: a path in it counts from the project folder, so there is nothing to
   // shorten, and a changed line must read as it is written.
   const show = { text: shown, path: (path: string): string => shown(flattenLines(path)) };
@@ -901,6 +899,9 @@ function editBody(request: AssistantRequest, home: string): EditBody | undefined
   if (summary === undefined) return renderPathsBody(request.args, { ...show, path: (path) => show.path(shortPath(path, request.project, home)) }, DETAIL_MAX);
   return renderEditBody(summary, request.edit === undefined ? patchArgs(request.args) : undefined, show, DETAIL_MAX);
 }
+
+/** The summary of a patch too long for its row was masked before the row was written. */
+const summaryIsMasked = (edit: AssistantRequest["edit"]): boolean => edit !== undefined && /\[REDACTED:\w+\]/.test(`${edit.hunk?.text ?? ""}\n${edit.other}`);
 
 /** The message text (Telegram HTML), the buttons and the verbs they offer. Pure. */
 export function renderEscalation(request: AssistantRequest, view: EscalationView): RenderedEscalation {
@@ -912,7 +913,8 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   const task = oneLine(short(request.sessionTask ?? ""), TASK_MAX);
   const raw = fullRequestText(request);
   const hiddenChars = requestHasHiddenChars(request);
-  const shownText = (text: string): string => markHidden(redactSensitiveText(isAskRow(request) ? plainSpaces(text) : text));
+  const mask = requestMask(request.project);
+  const shownText = (text: string): string => markHidden(mask(isAskRow(request) ? plainSpaces(text) : text));
   const full = shownText(raw);
   const askArgs = telegramAskArgsOf(request);
   // A row the session leg cut is not shown in full however short it is now (logic F-001, SEC-R2-001).
@@ -921,14 +923,17 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   // A question always shows its whole option list; only its own text may be cut. Anything else is cut as one block.
   const edit = approval === undefined ? undefined : editBody(request, approval.home);
   const fitsHere = edit !== undefined ? edit.whole : askBody === undefined ? full.length <= DETAIL_MAX : !askBody.questionCut && !askBody.descriptionsCut;
-  const fullyShown = fitsHere && !cutBySession;
+  // The door refuses a request that would be shown masked (`holdsSecret`). A row that is here all the same gets no Allow:
+  // the operator would approve what the card does not show.
+  const masked = mask(raw) !== raw || wouldBeMasked(request) || summaryIsMasked(request.edit);
+  const fullyShown = fitsHere && !cutBySession && !masked;
   const ask = isAskRow(request);
   // Option buttons: one per option, for any class, when every option is shown whole (`optionButtonsWithheld`).
   const optionIds = kindVerbs(request).includes("opt") && askArgs !== undefined ? askArgs.options.map((option) => option.id) : [];
   // kindVerbs already drops Allow for a cut question and for hidden characters; the length is checked here. With option
   // buttons a question needs no Allow: the recommended option has its own (★) button.
   const verbs = kindVerbs(request).filter((verb) => {
-    if (verb === "allow" || verb === "alt") return (fullyShown || edit?.enough === true) && !hiddenChars && optionIds.length === 0;
+    if (verb === "allow" || verb === "alt") return (fullyShown || edit?.enough === true) && !masked && !hiddenChars && optionIds.length === 0;
     if (verb === "ask") return approval !== undefined;
     if (verb === "opt") return optionIds.length > 0;
     // A question's Other answer is an own answer; without option buttons it also takes an option id or label.
@@ -1010,7 +1015,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   });
   const optionRows = (askArgs?.options ?? [])
     .filter((_, index) => index < optionIds.length)
-    // `oneLine` redacts (redactSensitiveText) and marks hidden characters: a label is the session's text.
+    // `oneLine` redacts (redactSensitiveLines) and marks hidden characters: a label is the session's text.
     .map((option, index) => [{ text: `${option.recommended ? "★ " : ""}${oneLine(option.label, OPTION_BUTTON_LABEL_MAX)}`, callback_data: callbackData("opt", request.id, index) }]);
   const plain = verbs.filter((verb): verb is Exclude<CallbackVerb, "opt"> => verb !== "opt");
   const firstRow = plain.filter((verb) => verb !== "other" && verb !== "alt").map(button);
@@ -1243,17 +1248,11 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
     const words = home === undefined || isAskRow(row) ? {} : { words: "approve" as const };
 
     let sent: { messageId: number; threadId: number };
-    let copies: EscalationCopy[] = [];
     try {
-      // The machine topic, and a copy in the topic of the asking session when the assistant chat drives it.
-      const posted = await sendToTopics(
+      sent = await sendToAssistantTopic(
         { bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram },
-        { text: rendered.text, parseMode: "HTML", inlineKeyboard: rendered.inlineKeyboard },
-        isAssistantChatRequest(row) ? undefined : row.sessionId,
-        { onCopyFailed: (error) => event("copy-failed", `${row.id}: ${describeError(error)}`) },
+        { text: rendered.text, parseMode: "HTML", inlineKeyboard: [...rendered.inlineKeyboard, ...hubTopicRow(deps.dir, isAssistantChatRequest(row) ? undefined : row.sessionId)] },
       );
-      sent = posted.main;
-      if (posted.copy !== undefined) copies = [{ chatId: deps.telegram.chatId, threadId: posted.copy.threadId, messageId: posted.copy.messageId }];
     } catch (error) {
       event("send-failed", `${row.id}: ${describeError(error)}`);
       // A refusal is final; a network, server or rate-limit failure is tried again, up to the cap.
@@ -1304,7 +1303,6 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
           verbs: rendered.verbs,
           ...(rendered.options.length > 0 ? { options: rendered.options } : {}),
           ...(Number.isSafeInteger(deadlineMs) && deadlineMs > 0 ? { deadlineMs } : {}),
-          ...(copies.length > 0 ? { copies } : {}),
         },
         deps.dir,
       );
@@ -1320,7 +1318,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
         // Somebody else closed the row first (the session settled it, or a press landed): theirs stands.
         event("record-failed-already-closed", `${row.id}: ${closed.reason}`);
       }
-      await editCardMessages(deps.bot, { chatId: deps.telegram.chatId, messageId: sent.messageId, copies }, {
+      await editCardMessages(deps.bot, { chatId: deps.telegram.chatId, messageId: sent.messageId }, {
         text: finalText({ text: rendered.text, headline }, "Closed", "this request could not be recorded; answer it where the session asks"),
         parseMode: "HTML",
       }).catch(() => undefined);

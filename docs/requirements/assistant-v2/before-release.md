@@ -1,6 +1,7 @@
 # Assistant v2: checks left before the release
 
-Status: open. Written 2026-12-24. The owner releases later, together with other features, as a major version.
+Status: open. Written 2026-12-24. The owner released 1.0.0 on 2026-12-24, before these checks were finished; its release
+notes say so. The 24-hour run was going on at that time. Both checks are still to be done.
 
 The program is on `main` and its features are on by default. Two checks were put off by the owner on 2026-12-24. Run
 them before the release, and write the result into the `### Live check` section of that release in `CHANGELOG.md`.
@@ -30,3 +31,8 @@ Set a small limit on the provider's side too, so that a failure of this check co
 
 The "still working" card. See
 [the record](../telegram-roles-split/live-verification-2026-12-23.md).
+
+## After the release: an answer in a session's topic
+
+Once the hub runs the released version, answer a Desktop session's request inside its hub topic. In the live check of
+session topics (2026-12-24) the hub was still 0.7.1, which cannot do it.

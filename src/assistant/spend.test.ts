@@ -316,7 +316,7 @@ describe("readSpend", () => {
 describe("words", () => {
   test("an unpriced call is said with its tokens and never reads as $0", () => {
     const totals = { calls: 3, usd: 1.5, unpricedCalls: 1, tokens: { in: 3000, out: 60 }, unpricedTokens: { in: 1200, out: 34 }, unpricedWithoutTokens: 0 };
-    expect(spendWords(totals)).toBe("$1.50 (3 calls), plus 1 call unpriced (1.2K in, 34 out tokens)");
+    expect(spendWords(totals)).toBe("$1.50 (3 calls, 1 of them unpriced: 1.2K in, 34 out tokens)");
     expect(spendWords({ ...totals, calls: 1, usd: null })).toBe("price unknown: 1 call unpriced (1.2K in, 34 out tokens)");
     expect(spendWords({ ...totals, usd: 0.0004, unpricedCalls: 0 })).toBe("$0.0004 (3 calls)");
   });

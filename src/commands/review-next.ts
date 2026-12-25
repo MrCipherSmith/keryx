@@ -11,12 +11,12 @@ import { idleLine, recordWaveEvents } from "../review/wave-events";
 import { cliReviewerSpawner } from "./review-next-run";
 import { resolvePackageDir, wantsHelp } from "./review-layers";
 
-export const NEXT_FLAGS = ["--package", "--reviewers", "--apply", "--run", "--json", "--help", "-h"] as const;
+export const NEXT_FLAGS = ["--package", "--reviewers", "--apply", "--run", "--after-merge", "--json", "--help", "-h"] as const;
 
 export function printNextHelp(): void {
   printText(`keryx review next — usage:
 
-  keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--run] [--json]
+  keryx review next --package <review-dir> [--reviewers a,b] [--apply] [--run] [--after-merge] [--json]
 
 Answers, for the WHOLE package at once, what is left to dispatch: every reviewer's next wave, so
 the orchestrator runs this once after each batch instead of polling \`review retry-plan\` per
@@ -36,8 +36,9 @@ recorded for this plan) and there is something to dispatch, it adds a line after
 the orchestrator goes on without asking. --json carries the same as "planAuthorized" (true, false,
 or null when the plan could not be evaluated) and "continue".
 
-When the pull request is merged and reviewers are still to be dispatched, a "notice" line (and field in
---json) says so: ask the operator whether to finish the waves or close the round with what was reviewed.
+When the pull request is merged or closed and reviewers are still to be dispatched, a "notice" line (and field
+in --json) says so: ask the operator whether to finish the waves or close the round with what was reviewed.
+--run then spawns nothing and exits 1 with that notice; add --after-merge to run the wave all the same.
 
 Read-only by default: a reply already counted is remembered by hash, so asking again changes
 nothing, and it appends an event to tool-calls/wave-events.jsonl (the only file it writes without
@@ -70,7 +71,7 @@ export type RunNextDeps = {
   rejectUnknownFlags: (args: readonly string[], allowed: readonly string[], usage: string) => void;
   /** `--run`: runs one `keryx review <args>` and captures it (`review tier --json` for each reviewer's model). */
   runReviewStep?: (args: string[]) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
-  /** Reads the pull request's state, for the notice that it is merged. */
+  /** Reads the pull request's state, for the notice that it is merged or closed. */
   prLookup?: PrLookup;
   /** Test seam: replaces the spawner, the model resolver, the wait or `next` of `--run`. */
   dispatch?: Partial<DispatchWaveDeps>;
@@ -90,7 +91,7 @@ export async function runNext(args: string[], deps: RunNextDeps): Promise<void> 
   const reviewers = listed === undefined ? undefined : listed.split(",").map((item) => item.trim()).filter(Boolean);
   const json = args.includes("--json");
   if (args.includes("--run")) {
-    await runWave({ packageDir, reviewers, json, deps });
+    await runWave({ packageDir, reviewers, json, afterMerge: args.includes("--after-merge"), deps });
     return;
   }
   const result = await withMergedNotice(await reviewNext({ packageDir, reviewers, apply: args.includes("--apply") }), deps);
@@ -113,11 +114,19 @@ function sessionModelMissing(): string | undefined {
     : `the session model is not known, and every reviewer's model is routed from it: set ${ENV_SESSION_PROVIDER} and ${ENV_SESSION_MODEL}, or run this inside keryx shell`;
 }
 
-async function runWave(input: { packageDir: string; reviewers: string[] | undefined; json: boolean; deps: RunNextDeps }): Promise<void> {
-  const { packageDir, reviewers, json, deps } = input;
+async function runWave(input: { packageDir: string; reviewers: string[] | undefined; json: boolean; afterMerge: boolean; deps: RunNextDeps }): Promise<void> {
+  const { packageDir, reviewers, json, afterMerge, deps } = input;
   const seams = deps.dispatch ?? {};
   const resolveModel = seams.resolveModel ?? (deps.runReviewStep === undefined ? undefined : reviewTierResolver(deps.runReviewStep));
   if (resolveModel === undefined) throw new Error("review next --run has no `review tier` runner in this build");
+  // An injected resolver does not read the session.
+  const unroutable = seams.resolveModel === undefined ? seams.blocked ?? sessionModelMissing : undefined;
+  const blocked = async (): Promise<string | undefined> => {
+    const problem = await unroutable?.();
+    if (problem !== undefined || afterMerge || deps.prLookup === undefined) return problem;
+    const notice = await mergedNotice(packageDir, deps.prLookup);
+    return notice === undefined ? undefined : `${notice} (add --after-merge)`;
+  };
   try {
     const ran = await dispatchWave(
       { packageDir, ...(reviewers === undefined ? {} : { reviewers }) },
@@ -125,13 +134,12 @@ async function runWave(input: { packageDir: string; reviewers: string[] | undefi
         spawn: seams.spawn ?? cliReviewerSpawner(),
         resolveModel,
         runWave: seams.runWave ?? runBounded,
-        // An injected resolver does not read the session.
-        ...(seams.resolveModel === undefined ? { blocked: seams.blocked ?? sessionModelMissing } : {}),
+        blocked,
         ...(seams.wait === undefined ? {} : { wait: seams.wait }),
         ...(seams.next === undefined ? {} : { next: seams.next }),
       },
     );
-    const result = { ...ran, next: await withMergedNotice(ran.next, deps) };
+    const result = { ...ran, next: afterMerge ? ran.next : await withMergedNotice(ran.next, deps) };
     if (json) console.log(JSON.stringify(result, null, 2));
     else printText(`${renderDispatchWave(result)}\n${renderNext(result.next)}`);
     const recorded = await recordWaveEvents(result.next);

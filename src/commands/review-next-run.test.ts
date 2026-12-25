@@ -5,11 +5,16 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createDefaultSearchProviderController } from "../harness/search";
+import { builtinReadOnlyTools, type InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+import { builtinMetaprojectTools, makeKeryxRunner } from "../harness/tool/builtin/metaproject-tools";
+import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import type { ReviewerModelBlock, ReviewerSpawn } from "../review/dispatch-wave";
 import { splitUsage } from "../review/dispatch-usage";
+import { buildInteractiveAgentTools } from "./interactive-agent-tools";
 import { reviewCommand } from "./review";
 import { NEXT_FLAGS, printNextHelp, runNext } from "./review-next";
-import { REVIEWER_CHILD_DENIED_TOOLS, cliReviewerSpawner, readReviewerChildEvents, reviewerChildArgv } from "./review-next-run";
+import { REVIEWER_CHILD_ALLOWED_TOOLS, REVIEWER_CHILD_RETRY_LIMIT_SECONDS, cliReviewerSpawner, readReviewerChildEvents, reviewerChildArgv } from "./review-next-run";
 
 const ORIGINAL_CWD = process.cwd();
 const realLog = console.log;
@@ -110,17 +115,60 @@ test("without --run, `review next` spawns nothing and prints its usual answer", 
   expect(JSON.parse(logs.join("\n")).dispatches).toHaveLength(1);
 });
 
-test("the reviewer child is a headless keryx shell with every writing, running, network and spawning tool denied", () => {
+test("a merged or closed pull request is said before the wave: nothing is spawned until --after-merge", async () => {
+  await writeFile(path.join(pkg, "manifest.json"), JSON.stringify({ target: { kind: "pr", ref: "https://github.com/example/project/pull/7" } }), "utf8");
+  let spawned = 0;
+  const run = async (state: string, ...flags: string[]) => {
+    logs = [];
+    spawned = 0;
+    process.exitCode = 0;
+    await runNext(["--package", pkg, "--reviewers", "review-logic", "--run", "--json", ...flags], {
+      rejectUnknownFlags,
+      prLookup: async () => ({ exists: true, state }),
+      dispatch: { resolveModel: async () => ({ model: MODEL }), wait: async () => {}, spawn: async () => { spawned += 1; return { text: "" }; } },
+    });
+    return JSON.parse(logs.join("\n")) as { outcome?: string; message?: string };
+  };
+  for (const [state, words] of [["MERGED", "is merged"], ["CLOSED", "closed without a merge"]] as const) {
+    const refused = await run(state);
+    expect(spawned).toBe(0);
+    expect(process.exitCode).toBe(1);
+    expect(refused).toMatchObject({ outcome: "blocked" });
+    expect(refused.message).toContain(words);
+    expect(refused.message).toContain("--after-merge");
+    await run(state, "--after-merge");
+    expect(spawned).toBeGreaterThan(0);
+  }
+  await run("OPEN");
+  expect(spawned).toBeGreaterThan(0);
+});
+
+test("the reviewer child is a headless keryx shell that gets the tools on one list and no other", () => {
   const request = { reviewer: "review-logic", task: "review this", model: { ...MODEL, inherit: false, provider: "anthropic", model: "claude-test" } } as ReviewerSpawn;
   const argv = reviewerChildArgv(request, "/tmp/events.ndjson");
   expect(argv[argv.indexOf("--events-file") + 1]).toBe("/tmp/events.ndjson");
   expect(argv.slice(0, 4)).toEqual(["shell", "--no-tui", "--agent", "--ask"]);
-  const denied = argv[argv.indexOf("--deny-tools") + 1]!.split(",");
-  for (const tool of ["shell_exec", "apply_patch", "spawn_subagent", "review_dispatch", "web_fetch", "web_search"]) expect(denied).toContain(tool);
-  expect(denied).toEqual([...REVIEWER_CHILD_DENIED_TOOLS]);
+  expect(argv[argv.indexOf("--allow-tools") + 1]!.split(",")).toEqual([...REVIEWER_CHILD_ALLOWED_TOOLS]);
+  expect(argv[argv.indexOf("--retry-limit") + 1]).toBe(String(REVIEWER_CHILD_RETRY_LIMIT_SECONDS));
   expect(argv).toContain("--provider");
   expect(argv.slice(-2)).toEqual(["--print", "review this"]);
   expect(reviewerChildArgv({ ...request, model: MODEL }, "/tmp/events.ndjson")).not.toContain("--provider");
+});
+
+test("the list holds what a read-only subagent has and the session's own working memory: nothing that writes, runs, spawns or reaches out", () => {
+  const spawnTool = { definition: { name: "spawn_subagent", description: "", inputSchema: {}, risk: "delegate" }, invoke: async () => ({ output: "", isError: false }) } as InteractiveTool;
+  const port = createMetaprojectAdapter(root);
+  const mcp = { catalog: () => ({ tools: [] }), servers: () => [] } as unknown as NonNullable<Parameters<typeof buildInteractiveAgentTools>[0]["mcp"]>;
+  const session = { cwd: root, metaprojectPort: port, spawnTool, mcp, searchController: createDefaultSearchProviderController() };
+  const all = buildInteractiveAgentTools(session).map((tool) => tool.definition.name);
+  expect(all).toContain("workspace_create");
+  const given = buildInteractiveAgentTools({ ...session, allowTools: REVIEWER_CHILD_ALLOWED_TOOLS }).map((tool) => tool.definition.name);
+  const memory = ["slate_read", "slate_note", "slate_trail", "recall_step", "history_search"];
+  const readOnlyChild = [...builtinReadOnlyTools(root), ...builtinMetaprojectTools(root, makeKeryxRunner(root), port)].map((tool) => tool.definition.name);
+  expect<string[]>([...REVIEWER_CHILD_ALLOWED_TOOLS].sort()).toEqual([...readOnlyChild, ...memory].sort());
+  for (const name of given) expect(REVIEWER_CHILD_ALLOWED_TOOLS as readonly string[]).toContain(name);
+  for (const name of ["read_file", "search_code", "recall_step"]) expect(given).toContain(name);
+  expect(() => buildInteractiveAgentTools({ ...session, allowTools: ["read_flie"] })).toThrow(/--allow-tools: read_flie/);
 });
 
 const REPLY = `STATUS: DONE\n\nREVIEW_RESULT: ${JSON.stringify({ reviewer: "review-logic", status: "DONE", slices: ["slice-01"], findings: [] })}`;

@@ -480,3 +480,42 @@ test("a later wave of the same reviewer names a later slice pass", async () => {
   const w2 = after.dispatches.find((entry) => entry.reviewer === "review-logic");
   expect(w2?.reviewWave?.pass).toMatch(/^slices-00[2-9]$/);
 });
+
+/** A package whose regression reviewer has no slice; `scopeB` files depend on the change. */
+async function regressionWithoutSlice(scopeB: number): Promise<void> {
+  await slicePackage({ "src/m/a.ts": 40 });
+  const file = path.join(pkg, "slices", "manifest.json");
+  const manifest = JSON.parse(await readFile(file, "utf8")) as { slices: Array<{ roles?: string[] }> };
+  await writeFile(file, JSON.stringify({ ...manifest, scopeBFiles: scopeB, slices: manifest.slices.map((entry) => ({ ...entry, roles: ["review-logic"] })) }));
+}
+const regression = () => reviewNext({ packageDir: pkg, reviewers: ["review-regression"], apply: true });
+const regressionReply = (body: Record<string, unknown>): Promise<void> => writeFile(path.join(pkg, "raw", "review-regression-w1.txt"), reply({ reviewer: "review-regression", findings: [], ...body }));
+
+test("a role with no slice is handed out for its dependents, ends with one finished reply, and is not asked for a slices list", async () => {
+  await regressionWithoutSlice(2);
+  const first = await regression();
+  expect(first.dispatches).toMatchObject([{ reviewer: "review-regression", slices: [], reason: "missing" }]);
+  expect(renderNext(first)).toContain("no slice, the blast radius");
+  await regressionReply({ status: "DONE" });
+  expect(await regression()).toMatchObject({ done: true, dispatches: [], notRun: [], rejected: [] });
+});
+
+test("a role with no slice gets one retry, then it is not run", async () => {
+  await regressionWithoutSlice(2);
+  await regressionReply({ status: "BLOCKED", summary: "first" });
+  expect((await regression()).dispatches).toMatchObject([{ reason: "retry", result: expect.stringContaining("raw/review-regression-w") }]);
+  // Asking again without a new reply spends nothing.
+  expect((await regression()).dispatches).toHaveLength(1);
+  await regressionReply({ status: "BLOCKED", summary: "second" });
+  const last = await regression();
+  expect(last.dispatches).toEqual([]);
+  expect(last.notRun).toMatchObject([{ reviewer: "review-regression" }]);
+  // A finished reply that arrives later still counts.
+  await regressionReply({ status: "DONE" });
+  expect(await regression()).toMatchObject({ done: true, notRun: [] });
+});
+
+test("a role with no slice and no dependents has nothing to do, and is not reported as not run", async () => {
+  await regressionWithoutSlice(0);
+  expect(await regression()).toMatchObject({ done: true, dispatches: [], notRun: [] });
+});

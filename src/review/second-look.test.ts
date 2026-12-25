@@ -99,6 +99,8 @@ describe("a delta round's second look, on a throwaway repository", () => {
   const writePackage = (id: string, extra: Record<string, unknown> = {}): void => {
     write(`.metaproject/reviews/${id}/manifest.json`, JSON.stringify({ schemaVersion: 1, reviewId: id, mode: "review-flow", status: "closed", target: { kind: "pr", ref: PR, head: reviewed }, createdAt: "2026-10-01T00:00:00.000Z" }));
     write(`.metaproject/reviews/${id}/findings.json`, "[]");
+    // The record `review start` leaves: without its merge-base nobody knows what the round read, and it counts as weak.
+    write(`.metaproject/reviews/${id}/round.json`, JSON.stringify({ v: 1, round: 1, source: "none", sourcesTried: [], previous: null, mode: "first", range: { base, head: reviewed }, fixHunks: [], newHunks: [], carried: [], mergeBase: base }));
     for (const [file, content] of Object.entries(extra)) write(`.metaproject/reviews/${id}/${file}`, JSON.stringify(content));
   };
 
@@ -117,7 +119,7 @@ describe("a delta round's second look, on a throwaway repository", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  const GOOD_LEDGER = { "research.json": { version: 1, scopeReviewed: true, rawReconciled: true, obligations: [], dispatch: { runs: [] } }, "round.json": { v: 1, round: 1, mergeBase: undefined } };
+  const GOOD_LEDGER = { "research.json": { version: 1, scopeReviewed: true, rawReconciled: true, obligations: [], dispatch: { runs: [] } } };
 
   test("a previous round with no ledger dispatch block, or an unproven scopeReviewed, or a null merge-base, is weak", async () => {
     writePackage("r1", {});

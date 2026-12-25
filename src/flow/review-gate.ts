@@ -673,7 +673,7 @@ function shasIn(text: string | undefined): string[] {
  * |---|---|---|
  * | `acted-on` | `fixed` | a commit SHA in the disposition evidence AND a verifier `refuted` verdict whose own evidence cites that SHA |
  * | `dismissed-incorrect` | `refuted` | a verifier `refuted` verdict with a method and evidence |
- * | `dismissed-wont-fix` / `-out-of-scope` / `-deprioritised` | `dismissed` | evidence naming a human decision |
+ * | `dismissed-wont-fix` / `-out-of-scope` / `-deprioritised` | `dismissed` | evidence naming a human decision; `-deprioritised` never closes a blocker or a major |
  * | `answered-disagree` | (AC10) | a reply: `external_ref.reply_url`, or evidence naming one |
  * | `unknown`, absent, anything else | — | not terminal |
  *
@@ -786,6 +786,13 @@ export function findingVerdict(finding: GateFinding): FindingVerdict {
         "`answered-disagree` with no reply on the record — this state exists precisely because our verifier " +
         "refuted somebody else's comment, and refuting it is not answering it. Record the reply " +
         "(`external_ref.reply_url`) or say in the evidence where it was posted.",
+    };
+  }
+
+  if (state === "dismissed-deprioritised" && (finding.severity === "blocker" || finding.severity === "major")) {
+    return {
+      terminal: false,
+      reason: `a ${finding.severity} cannot be deferred (\`${state}\`) — fix it, or record why it will not be fixed`,
     };
   }
 

@@ -213,7 +213,7 @@ describe("the status message", () => {
   test("a turn that ended before its message was posted gets the summary, before its reply", async () => {
     const publisher = createTurnStatusPublisher();
     writeTurnStatus(dir, status({ state: "done", endedAt: iso(T0 + 2_000) }));
-    queueMirror(dir, "assistant", "All green.", T0 + 2_000, undefined, { reply: TARGET, turnId: "turn-1" });
+    queueMirror(dir, "assistant", "All green.", T0 + 2_000, { reply: TARGET, turnId: "turn-1" });
     const deps = { bot: api, telegram: TELEGRAM, dir, now: () => T0 + 2_500 };
     const mirrorDeps = { ...deps, holdTurn: (turnId: string) => publisher.holdTurn(dir, turnId, T0 + 2_500) };
     await flushMirror(mirrorDeps);

@@ -497,6 +497,8 @@ export type CoverageOptions = {
   packageDir?: string | undefined;
   /** Recomputes the scope's files and changed lines for the light check; undefined when the diff cannot be resolved. Defaults to git, from the package manifest's target. */
   diffStats?: (() => Promise<{ files: string[]; changedLines: number } | undefined>) | undefined;
+  /** Reviewers the whole change needs that read some earlier part of it neither in an earlier pass nor in this one (./recorded-delta.ts). */
+  unread?: ReadonlyMap<string, readonly string[]> | undefined;
 };
 
 type DiffStats = { files: string[]; changedLines: number };
@@ -660,16 +662,63 @@ export function widestDiff(diffs: readonly DiffStats[]): DiffStats {
   return { files: [...new Set(diffs.flatMap((diff) => diff.files))], changedLines: Math.max(0, ...diffs.map((diff) => diff.changedLines)) };
 }
 
+/** The pathspec of `cwd` (a git top level) that leaves out the review packages of the project at `root`. */
+async function withoutReviewPackages(cwd: string, root: string): Promise<string[]> {
+  // git prints its top level with symlinks resolved: the project root is resolved the same way, or a project reached
+  // through a symlink (macOS /tmp -> /private/tmp) yields a `../..` pathspec that excludes no review package.
+  const realRoot = await realpath(path.resolve(root)).catch(() => path.resolve(root));
+  return notReviewPackagesAt(path.relative(cwd, realRoot));
+}
+
+/** What a commit range changes: every path, where a moved one came from, and what the pre-filter keeps of them. */
+export type RangeStats = DiffStats & { changed: ReadonlySet<string>; moved: ReadonlyMap<string, string> };
+
+/** What `base..head` changes, for a base that is an ancestor of the head. */
+export async function rangeStats(packageDir: string, root: string, base: string, head: string): Promise<RangeStats | { error: string }> {
+  const cwd = (await gitTopLevel(packageDir)) ?? (await gitTopLevel(root));
+  if (cwd === undefined) return { error: "the package is not inside a git work tree" };
+  const pathspec = await withoutReviewPackages(cwd, root);
+  const stats = await gitDiffAt(cwd, base, head, pathspec);
+  if ("error" in stats) return stats;
+  const names = await defaultGitRunner(cwd, { timeoutMs: GIT_TIMEOUT_MS })(["diff", "--name-status", "-z", "--no-color", "--no-ext-diff", "--end-of-options", base, head, "--", ...pathspec]);
+  if (names.exitCode !== 0) return { error: `git exited ${names.exitCode}` };
+  // `<status>\0<path>\0`, and `R<score>\0<from>\0<to>\0` for a move (`C…` for a copy, whose source stays where it was).
+  const changed = new Set<string>();
+  const moved = new Map<string, string>();
+  const fields = names.stdout.split("\0");
+  for (let at = 0; at + 1 < fields.length;) {
+    const [status, first, second] = [fields[at]!, fields[at + 1]!, fields[at + 2]];
+    const two = /^[RC]/.test(status) && second !== undefined;
+    changed.add(two ? second : first);
+    if (two && status.startsWith("R")) moved.set(second, first);
+    at += two ? 3 : 2;
+  }
+  return { ...stats, changed, moved };
+}
+
+/**
+ * The size a delta round's reviewer set is decided by: the whole change of the package's target, as the coverage gate
+ * measures it. A change that needs the full set keeps it for its small deltas, and one that grew past the light limits by
+ * deltas gets it. Undefined when git cannot tell, which decides a full round.
+ */
+export async function wholeChange(packageDir: string): Promise<DiffStats | undefined> {
+  const stats = await packageDiffStats({ root: projectRootOfPackage(packageDir), packageDir });
+  return "error" in stats ? undefined : stats;
+}
+
+/** Which files a reviewer reads by its path gate: the project reviewer's own `paths`, else the bundled gate, else every file. */
+export async function reviewerGates(root: string): Promise<(reviewer: string, file: string) => boolean> {
+  const project = new Map((await collectReviewers(root)).project.filter((reviewer) => reviewer.pathsSource !== "none" && reviewer.paths.length > 0).map((reviewer) => [reviewer.name, reviewer.paths.map(globToRegExp)]));
+  return (reviewer, file) => project.get(reviewer)?.some((pattern) => pattern.test(file)) ?? BUNDLED_PATH_GATES[reviewer]?.(file) ?? true;
+}
+
 async function diffOfTarget({ packageDir, root, target }: DiffRequest): Promise<DiffStats | { error: string }> {
   const cwd = (await gitTopLevel(packageDir)) ?? (await gitTopLevel(root));
   const where = (base: string | undefined): string => `cwd ${cwd ?? packageDir}, base ${base ?? "unresolved"}, head ${target.head}`;
   if (cwd === undefined) return { error: `${UNRESOLVED}: the package is not inside a git work tree (${where(target.recordedBase)})` };
   const resolved = await resolveDiffBases(cwd, target);
   if ("error" in resolved) return { error: `${UNRESOLVED}: ${resolved.error} (${where(target.recordedBase)})` };
-  // git prints its top level with symlinks resolved: the project root is resolved the same way, or a project reached
-  // through a symlink (macOS /tmp -> /private/tmp) yields a `../..` pathspec that excludes no review package.
-  const realRoot = await realpath(path.resolve(root)).catch(() => path.resolve(root));
-  const pathspec = notReviewPackagesAt(path.relative(cwd, realRoot));
+  const pathspec = await withoutReviewPackages(cwd, root);
   // At most three bases, each a full diff: they run side by side, and the first failure in base order is the one reported.
   const results = await Promise.all(resolved.bases.map((base) => gitDiffAt(cwd, base, target.head, pathspec)));
   const diffs: DiffStats[] = [];
@@ -856,9 +905,9 @@ async function reviewerSetErrors(dispatch: unknown, options: CoverageOptions, ef
   const decided = await skipDecision(options.packageDir, skips.map((skip) => skip.reviewer));
   if (decided.ok) for (const skip of skips) selected.add(skip.reviewer);
   const missing = need.required.filter((name) => !selected.has(name));
-  if (!missing.length) return [];
+  if (!missing.length) return unreadErrors(options, selectedNow, new Set(decided.ok ? skips.map((skip) => skip.reviewer) : []));
   if (!decided.ok) return [`dispatch.skipped is not accepted: ${decided.refusal}`];
-  if (await overrideRecorded(options.packageDir, selectedNow, missing)) return [];
+  if (await overrideRecorded(options.packageDir, selectedNow, missing)) return unreadErrors(options, selectedNow, new Set([...missing, ...skips.map((skip) => skip.reviewer)]));
   const repair = operatorGateApplies(options.packageDir)
     ? `Dispatch them, or have the operator leave them out (${writersFor("reviewer-override", options.packageDir)})`
     : "Dispatch them, or record an operator override {operatorQuote, reason}";
@@ -867,6 +916,20 @@ async function reviewerSetErrors(dispatch: unknown, options: CoverageOptions, ef
       repair +
       "; `keryx review required` prints the set" +
       (effective?.refused === undefined ? "" : `. The dispatch says depth light, but the full set applies: ${effective.refused}`),
+  ];
+}
+
+/**
+ * A delta round reads only what changed, so the round is complete only when every reviewer the change needs as a whole has
+ * also read the rest. One the operator left out of this round (`skipped`, or a recorded override) is accounted for.
+ */
+async function unreadErrors(options: CoverageOptions, selected: readonly string[], skipped: ReadonlySet<string>): Promise<string[]> {
+  const unread = [...(options.unread ?? [])].filter(([reviewer]) => !skipped.has(reviewer));
+  if (unread.length === 0 || await overrideRecorded(options.packageDir, selected, unread.map(([reviewer]) => reviewer))) return [];
+  const files = [...new Set(unread.flatMap(([, list]) => list))].sort();
+  return [
+    `the whole change needs ${unread.map(([reviewer]) => reviewer).join(", ")}, and no pass has had ${unread.length === 1 ? "it" : "them"} read ${files.slice(0, 5).join(", ")}${files.length > 5 ? `, … (+${files.length - 5})` : ""}: ` +
+      "run what `keryx review next --package <review-dir>` lists, or, when it lists nothing, open a pass that reads them: `keryx review plan --pass --target <the review target>`",
   ];
 }
 

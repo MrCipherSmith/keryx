@@ -475,6 +475,18 @@ describe("turn commits (§2.7)", () => {
     expect(JSON.stringify(envelope)).not.toContain("SECRET_TOKEN_abcdef");
   }, T);
 
+  test("AC38 a secret on an added line that starts with `++ ` is seen too", async () => {
+    const root = await repo();
+    const spawn = scriptedSpawn((call) => editTurn(call, "IN_PROGRESS", "notes.txt", "++ SECRET_TOKEN_abcdef\n"));
+    const scan = async (_cwd: string, text: string) => (text.includes("SECRET_TOKEN_") ? ["fake-token-rule (critical)"] : []);
+    const { createChildGitPort } = await import("./child-channel-git");
+    const h = harness(root, { spawn, git: createChildGitPort({ scan }) });
+    await start(h);
+    await h.channel.settled();
+    const [envelope] = inboxEnvelopes(h.channel.drain());
+    expect(envelope!.escalation.reasons).toEqual(["commit_refused"]);
+  }, T);
+
   test("AC38 with isolation shared no turn commit is made", async () => {
     const root = await repo();
     const spawn = scriptedSpawn((call) => editTurn(call, "DONE"));

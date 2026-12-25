@@ -146,6 +146,14 @@ describe("output", () => {
     expect(handoff).not.toContain("deep");
   });
 
+  test("a large context without a target or a flow says how to get a prompt, a small one does not", async () => {
+    await runReviewSessionContext(["--limit", "1"], session(5));
+    expect(logged.join("\n")).toContain("for a prompt that starts the work in a new session, say what it is: --target");
+    logged.length = 0;
+    await runReviewSessionContext(["--limit", "9"], session(5));
+    expect(logged.join("\n")).not.toContain("--target");
+  });
+
   test("the text output names the verdict, the size and the prompt", async () => {
     await runReviewSessionContext(["--limit", "1", "--target", PR], session(5));
     const lines = logged.join("\n").split("\n");

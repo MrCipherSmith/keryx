@@ -486,10 +486,17 @@ describe("F-064 — the assistant chat has its own model, apart from keryx shell
   });
 
   test("chat.provider equal to keryx shell's saved provider runs on the shell's saved endpoint", async () => {
-    const dir = configDir({ provider: "deepseek", model: "deepseek-chat", baseUrl: GATEWAY });
+    const dir = configDir({ provider: "deepseek", model: "deepseek-chat", baseUrl: GATEWAY, baseUrls: { deepseek: GATEWAY } });
     const made = recordingFactory();
     await resolveAcpProvider({}, { configDir: dir, assistantChat: { provider: "deepseek", model: "deepseek-reasoner" }, makeProvider: made.make, loadFixture: neverFixture });
     expect(made.calls).toEqual([{ name: "deepseek", model: "deepseek-reasoner", baseUrl: GATEWAY }]);
+  });
+
+  test("a saved baseUrl no baseUrls entry gives to the provider is not applied: it may be another one's", async () => {
+    const dir = configDir({ provider: "deepseek", model: "deepseek-chat", baseUrl: GATEWAY });
+    const made = recordingFactory();
+    await resolveAcpProvider({}, { configDir: dir, assistantChat: { provider: "deepseek", model: "deepseek-reasoner" }, makeProvider: made.make, loadFixture: neverFixture });
+    expect(made.calls).toEqual([{ name: "deepseek", model: "deepseek-reasoner", baseUrl: undefined }]);
   });
 
   test("another provider's saved endpoint is never applied, and --base-url still wins", async () => {

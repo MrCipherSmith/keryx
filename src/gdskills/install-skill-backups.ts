@@ -4,6 +4,7 @@
  */
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { writeContained } from "../lib/contained-write";
 import { copyDirectoryContained } from "./guarded-fs-ops";
 import { preserveBeforeReplace, readKnownHashes, sha256Bytes, writeHashRecord, type KnownHashes } from "./install-backups";
 
@@ -15,6 +16,8 @@ const SKILLS_RECORD = ".metaproject/core/gdskills/skills-installed.json";
 /** Where a differing skill file is saved before `keryx update` replaces it. */
 const SKILL_BACKUPS = ".metaproject/data/gdskills/skill-backups";
 const SKILLS_PREFIX = ".metaproject/skills/gdskills/";
+/** The record's keys are relative to this directory, as keryx 1.0.1 writes them. */
+const RECORD_KEYS_BELOW = ".metaproject/";
 const PROJECT_ADDITIONS = "put project additions in a project skill of your own under "
   + ".metaproject/project-skills/<module>/<name>/, which `keryx update` does not rewrite";
 
@@ -119,8 +122,14 @@ function firstRunWarnings(saved: number, unsaved: readonly Unsaved[]): string[] 
   return parts.length === 0 ? [] : [`${parts.join("; ")} — ${PROJECT_ADDITIONS}`];
 }
 
+/** The backups ignore themselves: `keryx skills install` alone writes no ignore rules, and the copies are not for git. */
+async function ignoreBackups(projectRoot: string): Promise<void> {
+  // The backup itself was just written beside it; without this file the copies only show up in `git status`.
+  await writeContained(projectRoot, `${SKILL_BACKUPS}/.gitignore`, "*\n").catch(() => undefined);
+}
+
 export async function openSkillBackups(projectRoot: string): Promise<SkillBackupSession> {
-  const known: KnownHashes = await readKnownHashes(projectRoot, SKILLS_RECORD, SKILLS_PREFIX);
+  const known: KnownHashes = await readKnownHashes(projectRoot, SKILLS_RECORD, SKILLS_PREFIX, RECORD_KEYS_BELOW);
   const record: Record<string, string> = { ...known.recorded };
   const warnings: string[] = [];
   let firstRunSaved = 0;
@@ -149,6 +158,7 @@ export async function openSkillBackups(projectRoot: string): Promise<SkillBackup
         if (outcome.status === "failed") unsaved.push({ file, backup: outcome.backup, code: outcome.code });
         if (outcome.status === "unreadable") unsaved.push({ file, backup: null, code: outcome.code });
       }
+      if (saved.length > 0) await ignoreBackups(projectRoot);
       const where = `skills/gdskills/${skillPath}`;
       const kept = new Set(unsaved.map((entry) => entry.file));
       // The file-by-file copy that keeping requires skips these, so say so.
@@ -166,7 +176,8 @@ export async function openSkillBackups(projectRoot: string): Promise<SkillBackup
 
     async finish() {
       warnings.push(...firstRunWarnings(firstRunSaved, firstRunUnsaved));
-      const code = await writeHashRecord(projectRoot, SKILLS_RECORD, record);
+      const byKey = Object.fromEntries(Object.entries(record).map(([rel, hash]) => [rel.slice(RECORD_KEYS_BELOW.length), hash]));
+      const code = await writeHashRecord(projectRoot, SKILLS_RECORD, byKey);
       if (code !== null) {
         warnings.push(`${SKILLS_RECORD} could not be written (${code}); the next \`keryx update\` cannot tell an edited skill from an older keryx version of it`);
       }

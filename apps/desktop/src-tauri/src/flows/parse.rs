@@ -187,8 +187,13 @@ fn attempt_count(t: &Value, version_1: bool) -> usize {
         return usize::from(version_1 && t.get("status").and_then(Value::as_str) != Some("todo"));
     };
     let log = attempts.get("log").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    let count = attempts.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
-    if count != log.len() {
+    // A damaged record is read as keryx reads it: a counter that is not a whole number goes up, not down.
+    let count = match attempts.get("count") {
+        Some(Value::Number(n)) => n.as_f64().map_or(0, |n| n.ceil().max(0.0) as usize),
+        Some(Value::String(s)) if s.bytes().all(|b| b.is_ascii_digit()) => s.parse().unwrap_or(0),
+        _ => 0,
+    };
+    if count != log.len() || !log.iter().all(Value::is_object) {
         return count.max(log.len());
     }
     let mut tries = 0;
@@ -205,7 +210,7 @@ fn attempt_count(t: &Value, version_1: bool) -> usize {
 
 fn parse_task(t: &Value, version_1: bool) -> TaskRow {
     let log = t.get("attempts").and_then(|a| a.get("log")).and_then(Value::as_array);
-    let last_attempt = log.and_then(|l| l.last()).map(|a| Attempt {
+    let last_attempt = log.and_then(|l| l.iter().rev().find(|e| e.is_object())).map(|a| Attempt {
         at: field(a, "at").unwrap_or_default(),
         outcome: field(a, "outcome").unwrap_or_default(),
         detail: field(a, "detail"),

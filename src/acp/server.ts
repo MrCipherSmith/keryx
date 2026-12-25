@@ -36,13 +36,15 @@ import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
 import { addRestoreOriginNote, isRestoreOriginNoteLine } from "../session/sync/restore-note";
-import { redactSensitiveLines, redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { ACP_TELEGRAM_SESSION_METHOD, modelFailureNotice, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
 import {
   agentContextWindow,
   buildAgentSystemInstruction,
+  endsInInterruptedCopy,
   generateControlNonce,
   harnessEnvelopePrefix,
+  interruptedTurnEntry,
   isReasoningEffortLevel,
   REASONING_EFFORT_LEVELS,
   resolveMaxAutoWake,
@@ -67,6 +69,7 @@ import {
   type SessionFlagsChange,
   type TrashOptions,
 } from "../session/organize";
+import { isOperatorMessage } from "../session/compact";
 import { sessionDir } from "../session/paths";
 import { isRestoredSystemLine, restoredSystemLineText } from "../session/restored-history";
 import { hubSessionLinkOf } from "../session/sync/hub-link";
@@ -307,6 +310,7 @@ import {
   type ShellCommandHost,
   type ShellCommandOutcome,
 } from "./shell-command-runners";
+import { subagentMaxPausedWarning } from "../harness/tool/builtin/reviewer-activity";
 import { permissionTimeoutNote, resolveAcpPermissionTimeoutMs } from "./permission-timeout";
 import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import type { MetaprojectPort } from "../harness/tool/metaproject-port";
@@ -505,8 +509,9 @@ const KERYX_MCP_RUNTIME: AcpKeryxMcpSource = {
  */
 const SHUTDOWN_TURN_GRACE_MS = 2_000;
 
-/** Retries of one model round before a provider failure ends a Desktop turn: with the capped backoff, five to seven minutes. */
+/** Retries of one model round before a provider failure ends a Desktop turn, and the most time they take, whatever the provider asks for. */
 const DESKTOP_RECOVERY_MAX_RETRIES = 12;
+const DESKTOP_RECOVERY_MAX_MS = 5 * 60_000;
 
 /** `raceProjectedApproval`'s Desktop answer that its claim could not use (slice 5): the record follows what the tool got. */
 const RACED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the decision was settled; it was not used" } as const;
@@ -690,8 +695,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     isBusy: (sessionId) => activeTurns.has(sessionId),
     onInput: async (input) => {
       if (activeTurns.has(input.sessionId) || opening.has(input.sessionId) || childWakes.isWaking(input.sessionId)) return "busy";
-      if (stopping || !registry.canPersist(input.sessionId)) return "refused";
-      const task = handleSessionPrompt({ sessionId: input.sessionId, prompt: [{ type: "text", text: input.text }] }, { source: "telegram", ...input });
+      if (stopping || inputEnded || !registry.canPersist(input.sessionId)) return "refused";
+      const task = tracked(handleSessionPrompt({ sessionId: input.sessionId, prompt: [{ type: "text", text: input.text }] }, { source: "telegram", ...input }));
       void task.catch(() => telegramBindings.send(input.sessionId, input.generation, "The Telegram turn failed.").catch(() => false));
       return "accepted";
     },
@@ -972,6 +977,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     readonly controller: AbortController;
     cancelled: boolean;
     operatorStopped?: boolean;
+    /** keryx's own end cut the turn short, not a Stop: its message is marked as unanswered. */
+    interrupted?: true;
     readonly permissionRequestIds: Set<string>;
     readonly telegramGeneration?: string;
     /** The user prompt this turn is working on: the assistant card's context, and the session a Continue is held to. */
@@ -1032,13 +1039,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     turn: (sessionId) => activeTurns.get(sessionId),
     opening: (sessionId) => opening.has(sessionId),
     stopping: () => stopping || inputEnded,
-    submit: (sessionId, text) => {
-      // Tracked like a client's own prompt: the end of the connection waits for it, so it persists before its session is released.
-      const task = handleSessionPrompt({ sessionId, prompt: [{ type: "text", text }] }, { source: "hub", text });
-      inflight.add(task);
-      void task.finally(() => inflight.delete(task)).catch(() => undefined);
-      return task;
-    },
+    submit: (sessionId, text) => tracked(handleSessionPrompt({ sessionId, prompt: [{ type: "text", text }] }, { source: "hub", text })),
     stop: (sessionId, turn) => {
       const active = activeTurns.get(sessionId);
       if (active === turn) cancelTurn(active);
@@ -1206,11 +1207,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * client is told with `_keryx/child_wake`. Consecutive wakes are capped by `resolveMaxAutoWake()`.
    */
   const childWakes = new ChildWakeController({
-    canStart: (sessionId) => !stopping && !activeTurns.has(sessionId) && !opening.has(sessionId)
+    canStart: (sessionId) => !stopping && !inputEnded && !activeTurns.has(sessionId) && !opening.has(sessionId)
       && registry.get(sessionId) !== undefined && registry.canPersist(sessionId),
     pending: (sessionId) => sessionChildChannels.get(sessionId)?.pending() ?? 0,
     maxAutoWake: () => resolveMaxAutoWake({ ...(options.childWakeEnv ?? process.env) }),
-    startTurn: (sessionId) => handleSessionPrompt({ sessionId, prompt: [] }, undefined, { origin: "child-message" }),
+    startTurn: (sessionId) => tracked(handleSessionPrompt({ sessionId, prompt: [] }, undefined, { origin: "child-message" })),
     notify: (notice) => {
       const state = registry.get(notice.sessionId);
       if (stopping || state === undefined || !clientManagesChildren(state.clientCapabilities)) return;
@@ -1327,7 +1328,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * session that is only opening (a load) is looked at again shortly.
    */
   const startFollowUp = (sessionId: string): void => {
-    if (stopping || !projectReplies.holds(sessionId)) return;
+    if (stopping || inputEnded || !projectReplies.holds(sessionId)) return;
     const state = registry.get(sessionId);
     if (state === undefined || !registry.canPersist(sessionId)) {
       drivenSessions.dropAssistantSession(sessionId);
@@ -1361,7 +1362,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const awaited = awaitedReplies.get(followUp.reply?.requestId ?? "");
     if (awaited !== undefined) onAwaited("updated", () => updateAwaitedReply(brokerDir, awaited.requestId, { tries: (awaited.tries ?? 0) + 1 }));
     // The prologue up to the turn's slot runs synchronously: the client hears the turn start before any later line.
-    void handleSessionPrompt({ sessionId, prompt: projectFollowUpPrompt(followUp) }, { source: "project-reply", followUp }).catch((error: unknown) => {
+    void tracked(handleSessionPrompt({ sessionId, prompt: projectFollowUpPrompt(followUp) }, { source: "project-reply", followUp })).catch((error: unknown) => {
       // Refused before it was a turn; one that ran has told the card already.
       doneCards?.followUpEnded(followUp, false);
       requestToOwner(followUp);
@@ -1957,7 +1958,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const errand = errandLinks?.sent({ errandId, turnErrand: turn?.errandId, chatSession: sessionId, projectSessionId, project, at: sentAt, ...(awaited ? { requestId, task: sentTask, origin: workOrigin } : {}) });
       spend.driven(sentAt, projectSessionId, project, errand);
       if (errand !== undefined && turn !== undefined) countTurnFor(turn, errand);
-      // The session gets a Telegram topic of its own, which gets a copy of everything about it.
+      // The digest and the cards name the sessions the chat drives.
       const title = typeof answer?.["title"] === "string" ? answer["title"] : undefined;
       chatBridge?.drivenSession({ sessionId: projectSessionId, project, ...(title === undefined ? {} : { title }) });
       if (awaited) {
@@ -2833,7 +2834,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return why === undefined && shown.kind === "card" ? shown : undefined;
   }
 
-  const desktopPermissionTimeoutMs = resolveAcpPermissionTimeoutMs(options.permissionTimeoutMs);
+  const desktopPermissionTimeoutMs = resolveAcpPermissionTimeoutMs(options.permissionTimeoutMs, process.env, (message) => options.logError(`acp: ${message}`));
+  const pausedCapWarning = subagentMaxPausedWarning();
+  if (pausedCapWarning !== undefined) options.logError(`acp: ${pausedCapWarning}`);
   /** The permission wait of a watched turn: the Desktop cap, with the operator told why the call was denied. */
   const desktopPermissionWait = (sessionId: string): NonNullable<AcpActiveTurn["permissionWait"]> => ({
     ms: desktopPermissionTimeoutMs,
@@ -4293,7 +4296,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (!shellProfile || !UNNAMED_SESSION_TITLES.has(state.handle.summary.title) || prompt.trim().length === 0) return;
     if (!registry.canPersist(sessionId)) return;
     try {
-      registry.updateHandle(sessionId, renameSession(state.handle, titleFromPrompt(redactSensitiveText(prompt)), requestFromPrompt(prompt)));
+      registry.updateHandle(sessionId, renameSession(state.handle, titleFromPrompt(redactSensitiveLines(prompt)), requestFromPrompt(prompt)));
     } catch (cause) {
       options.logError(`acp: session title not saved: ${cause instanceof Error ? cause.message : String(cause)}`);
       return;
@@ -5070,7 +5073,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     /** Whether the turn came back without an error: the chat mirror's status says failed otherwise. */
     let turnReturned = false;
     /** What the chat said when a spend limit ended this turn. */
-    let limitStopText: string | undefined;
+    let limitStop: { why: string; text: string } | undefined;
+    /** The start of the turn named the session; its end tells the client. */
+    let titled = false;
     try {
       // The operator continues a review that a Stop or a turn end left paused: it is in progress again, in review.json
       // and in the Reviews list. Best effort; a round this session does not own is left as it is.
@@ -5234,7 +5239,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       spend.tap(io, { sessionId, projectRoot: state.resolvedRoot, turnId: hubTurnId });
       const turnErrand = turn.errandId;
       const limited = profile === "assistant" ? turnLimit(limitMark, limitDeps, turnErrand === undefined || errandLimit === undefined ? undefined : () => errandLimit.turn(turnErrand)) : undefined;
-      if (limited !== undefined) io.haltBeforeModelCall = (first) => (limitStopText = limited(first));
+      if (limited !== undefined) io.haltBeforeModelCall = (first) => (limitStop = limited(first))?.text;
       // Flow 387 review r1 F-001 / r2 F-021: `persistHistory` without an archive writes the
       // CONTEXT as the archive, so this host keeps the originals itself (`state.archive`). It is
       // synced on every history change (the shells' `onHistoryChange` contract) and its cursor is
@@ -5264,7 +5269,37 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           now: () => new Date().toISOString(),
         }) > 0) syncAcpArchive(archive, state.history);
       }
-      io.onHistoryChange = () => syncAcpArchive(archive, state.history);
+      // A turn somebody's message began, a project's included; a wake or a Run's results bring none.
+      const messageTurn = wake === undefined && terminalResults === undefined;
+      const interruptedMark = () => interruptedTurnEntry(state.history, {
+        outsideText: rendered.untrusted, controlNonce: controlNonceFor(sessionId), ts: new Date().toISOString(),
+      });
+      // keryx was killed while it answered this same reply, and nothing of that turn is left but the message: this turn
+      // brings it again, so it is not kept twice.
+      if (projectReply !== undefined && endsInInterruptedCopy(state.history, userLine) && endsInInterruptedCopy(archive.messages, userLine)) {
+        state.history.splice(-2);
+        archive.messages.splice(-2);
+        archive.next = state.history.length;
+      }
+      const lastBefore = state.history.at(-1);
+      let messageStored = !messageTurn;
+      io.onHistoryChange = () => {
+        syncAcpArchive(archive, state.history);
+        const message = state.history.at(-1);
+        if (messageStored || message === undefined || message === lastBefore || !isOperatorMessage(message) || !registry.canPersist(sessionId)) return;
+        messageStored = true;
+        // The message is on disk before the first model call, and marked as cut short there only: the turn's end writes
+        // the file again without the mark, and a killed process leaves it for the next one to read.
+        const mark = interruptedMark();
+        const marked = mark === undefined ? [] : [mark];
+        try {
+          const stored = persistHistory(state.handle, [...state.history, ...marked], { provider: providerId, model: modelId, archive: [...archive.messages, ...marked] });
+          titled = stored.summary.title !== state.handle.summary.title;
+          registry.updateHandle(sessionId, stored);
+        } catch (error) {
+          options.logError(`acp: session ${sessionId}: the message could not be saved at the start of its turn: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      };
       deps.onContextCompaction = (r) => {
         archive.next = state.history.length;
         if (r.kind !== "prune") io.onSystem?.(`[context] compacted ${r.removed} messages\n`);
@@ -5305,7 +5340,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // Desktop review stopped on each 403/504 and waited for the operator to type "continue" (five times, 2026-12-22).
         // Cancelling the turn aborts the wait. Bounded, unlike the shell's: nobody may be watching a Desktop session, so
         // a provider that stays down ends the turn with its error rather than leaving it probing for good.
-        recovery: { maxRetries: DESKTOP_RECOVERY_MAX_RETRIES },
+        recovery: { maxRetries: DESKTOP_RECOVERY_MAX_RETRIES, maxTotalMs: DESKTOP_RECOVERY_MAX_MS },
         reviewSessionId: sessionId,
         ...(managedReview && { hasReadySoloReview: async () =>
           registry.canPersist(sessionId)
@@ -5326,6 +5361,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // with one. Nothing once another instance took the lease.
         ...(shellProfile ? { planDir: () => (registry.canPersist(sessionId) ? state.handle.dir : undefined) } : {}),
       });
+      const cutShort = turn.interrupted === true && messageTurn ? interruptedMark() : undefined;
+      if (cutShort !== undefined) state.history.push(cutShort);
       syncAcpArchive(archive, state.history);
       if (result.providerError !== undefined) {
         // Said in the chat already (its `[error]` note); stderr keeps it for the app's log, and the mirror reports the turn failed.
@@ -5355,7 +5392,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const pendingIssuePreparation = bound && (launchId !== undefined || resumePreparation)
         ? !issueQuestionsToRestore(state.handle.dir).length && await issuePreparationIncomplete(state.handle.dir, bound)
         : undefined;
-      if (shellProfile && updatedHandle.summary.title !== state.handle.summary.title) {
+      if (shellProfile && (titled || updatedHandle.summary.title !== state.handle.summary.title)) {
         sendUpdate(sessionId, {
           sessionUpdate: "session_info_update",
           title: updatedHandle.summary.title,
@@ -5383,8 +5420,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         const errandFinished = projectReply.errand !== undefined && turn.finishedErrands?.has(projectReply.errand.id) === true;
         // The errand's report tells Telegram of this end: the turn's own words stay in the chat.
         if (errandFinished) chatTurn?.reported();
-        // Telegram has the session's done card only, which reads as if the chat went on from there.
-        else if (limitStopText !== undefined && cardTells && !askedByOwner) chatTurn?.note(followUpStoppedNote(limitStopText));
+        // The owner started no turn there, so Telegram is told what became of the session's reply, not that a turn stopped.
+        // A request needs no line: its card is with the owner.
+        else if (limitStop !== undefined) chatTurn?.stopped(limitStop.text.length, projectReply.request === undefined ? followUpStoppedNote(limitStop.why) : undefined);
         doneCards?.followUpEnded(projectReply, errandFinished);
         // A turn cut short because this process ends told nobody: the next process starts it again.
         if ((turnReturned && !turn.cancelled) || (!stopping && !inputEnded)) replyDone(projectReply.reply?.requestId);
@@ -5648,7 +5686,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     try {
       // Async: another process's flags lock is waited out without freezing this server's event loop.
       // The store applies this server's writes to one session in the order they arrive.
-      return await setSessionFlagsAsync(cwd, sessionId, change, options.dataDir, { timing: options.sessionFlagsLock });
+      const flags = await setSessionFlagsAsync(cwd, sessionId, change, options.dataDir, { timing: options.sessionFlagsLock });
+      // Not awaited: the session is archived whether or not Telegram answers.
+      if (change.archived === true) void telegramBindings.archived(sessionId);
+      return flags;
     } catch (error) {
       refuseStore(method, sessionId, error);
     }
@@ -6252,6 +6293,15 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * may land in completion order.
    */
   const inflight = new Set<Promise<unknown>>();
+  /**
+   * A turn no request of the client started. The end of the connection waits for it like for the client's own prompt, so
+   * it is saved before its session is released.
+   */
+  function tracked<T>(turn: Promise<T>): Promise<T> {
+    inflight.add(turn);
+    void turn.finally(() => inflight.delete(turn)).catch(() => undefined);
+    return turn;
+  }
   const dispatch = (line: string): void => {
     const task = dispatcher.handleLine(line).then(handleOutcome, (error: unknown) => {
       // `handleLine` is documented as total, so this is a floor, not a path.
@@ -6299,6 +6349,15 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     else shutdown.addEventListener("abort", begin, { once: true });
   });
 
+  /** Abort every running turn because the process ends; one the operator had stopped already stays a stopped one. */
+  const cutTurnsShort = (): void => {
+    for (const turn of activeTurns.values()) {
+      if (!turn.cancelled) turn.interrupted = true;
+      turn.cancelled = true;
+      turn.controller.abort();
+    }
+  };
+
   // What every session still held is ended with (its `SessionEnd`). A read
   // loop that throws ends them as a closed connection.
   let endReason = "connection-closed";
@@ -6320,10 +6379,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // aborts one, and waited for — briefly — so it unwinds and persists
       // while its session is still held (PR #1213 review logic-w8
       // LOGIC-W8-001). The process is about to exit, so the wait is bounded.
-      for (const turn of activeTurns.values()) {
-        turn.cancelled = true;
-        turn.controller.abort();
-      }
+      cutTurnsShort();
       for (const runs of sessionExternalRuns.values()) {
         runs.stop("keryx acp is shutting down");
         runs.dispose();
@@ -6335,10 +6391,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // turn would keep acting unattended. Aborted the way a Stop aborts it,
       // then drained below so it still unwinds and replies.
       if (shellProfile) {
-        for (const turn of activeTurns.values()) {
-          turn.cancelled = true;
-          turn.controller.abort();
-        }
+        cutTurnsShort();
         for (const runs of sessionExternalRuns.values()) {
         runs.stop("the client closed the connection");
         runs.dispose();

@@ -40,7 +40,7 @@ import { createErrandPublisher } from "./errand-publisher";
 import { type ErrandDeps, errandsEnabled } from "./errands";
 import { createLimitGuard, type LimitGate, type LimitGuard } from "./limit-guard";
 import type { LimitDeps } from "./limits";
-import { closeGoneTopics, GONE_CHECK_MS } from "./topic-cleanup";
+import { closeMovedTopics, migrationRetryMs } from "./topic-migration";
 import { ensureWriteHerePinned } from "./telegram-topic";
 import { createTurnStatusPublisher } from "./turn-status-message";
 import type { VoiceDeps } from "./voice";
@@ -290,10 +290,10 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
 
   const pollMs = Math.max(1, options.pollMs ?? DEFAULT_POLL_MS);
   let ticks = 0;
-  /** When topics of gone projects were last looked for (closeGoneTopics). */
-  let lastGoneCheck = 0;
-  /** The topics whose project folder the last gone check found missing: a second miss in a row retires them. */
-  const missingFolders = new Set<string>();
+  /** The pass that closes the topics the assistant opened before they moved to the hub (closeMovedTopics). */
+  let closingMoved = false;
+  let nextMovedPass = 0;
+  let movedFailures = 0;
   /** The pinned "write here" message in flight, if any: one at a time, and a tick never waits on it for long. */
   let pinning: Promise<void> | undefined;
   let telegram: TelegramRuntime | undefined;
@@ -450,15 +450,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       if (telegram !== undefined && tick.error === undefined) {
         try {
           const current = liveTelegram();
-          // The topics of newly driven sessions first, so a card of such a session already finds its topic.
-          if (current !== undefined) {
-            await flushDrivenSessions({
-              bot: telegram.bot,
-              telegram: current,
-              ...(options.dir === undefined ? {} : { dir: options.dir }),
-              ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
-            });
-          }
+          flushDrivenSessions({ ...(options.dir === undefined ? {} : { dir: options.dir }), ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }) });
           const escalation =
             current === undefined
               ? undefined
@@ -500,6 +492,15 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
               ...(options.dir === undefined ? {} : { dir: options.dir }),
               ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
             };
+            // Not awaited: with many old topics Telegram's rate limit can hold this for minutes. One pass runs at a time.
+            if (!closingMoved && Date.now() >= nextMovedPass) {
+              closingMoved = true;
+              void closeMovedTopics(topicDeps).then((done) => {
+                movedFailures = done ? 0 : movedFailures + 1;
+                nextMovedPass = done ? Number.POSITIVE_INFINITY : Date.now() + migrationRetryMs(movedFailures);
+                closingMoved = false;
+              });
+            }
             // A reply waits for the status message of its turn; the status of a typed turn answers the "You · in the
             // app" message, which the first flush posts. So: the chat's lines, the turns' statuses, then the replies.
             const mirrorDeps = { ...topicDeps, holdTurn: (turnId: string) => turnStatus.holdTurn(options.dir, turnId) };
@@ -520,11 +521,6 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
             // After the text of the reply, so the voice note and its quote follow what they retell.
             // Not awaited: a synthesis can take minutes, and the sweep and the poll must not wait for it.
             // flushVoice is single-flight, so a tick that finds one running skips it.
-            // Topics whose project folder is gone: renamed "(gone)" and closed, at most every few minutes.
-            if (Date.now() - lastGoneCheck >= GONE_CHECK_MS) {
-              lastGoneCheck = Date.now();
-              await closeGoneTopics({ ...topicDeps, missing: missingFolders });
-            }
             void flushVoice({ ...topicDeps, ...(options.voice === undefined ? {} : { voice: options.voice }) }).catch((error: unknown) => {
               options.onTelegramEvent?.("voice-flush-failed", error instanceof Error ? error.message : String(error));
             });

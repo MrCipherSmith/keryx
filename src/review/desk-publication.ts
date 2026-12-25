@@ -11,13 +11,13 @@ import { DeskRunStore } from "./desk-run-store";
 import { recordDeskPublication } from "./desk-publication-record";
 import { PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_REQUEST_LIMIT, PUBLICATION_SKIPPED, receiptVerdict, type PublicationAnswer, type PublicationOptionId, type PublicationRequest, type PublicationSettings, type PublicationState, type PublicationVerdict } from "./desk-publication-types";
 import type { DeskRunKey } from "./desk-run-types";
-import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskReportFinding, deskReportRecommendation, projectReportSlots, projectReviewOverlay, renderDeskFinding,
+import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskReportFinding, deskReportRecommendation, onlyMinorsOpen, projectReportSlots, projectReviewOverlay, renderDeskFinding,
   renderDeskReviewReport, REPORT_COMPACTIONS, reportFindingMetadata, reportTemplateFingerprint, scopedFile, type DeskReportFinding,
   type ReportCompaction } from "./desk-review-report";
 import { namedGithubEnvironment, reviewCommandOptions, reviewTool } from "./github-cli";
 import { callGitHub, createGhPort, parseGhJson, renderRoundBlock } from "./pr-comments";
 import { premiseHoldState } from "./premise";
-import { beginPublicationReceipt, confirmPublicationReceipt, dropPublicationReceipt, headMovedLine, mergedLine, publicationMarker, readPublicationReceipt, receiptPublished } from "./publication-guard";
+import { beginPublicationReceipt, confirmPublicationReceipt, dropPublicationReceipt, headMovedLine, mergedLine, publicationMarker, readPublicationReceipt, receiptPublished, type PublicationReceipt } from "./publication-guard";
 import { buildRoundBlock, PUBLISHED_BODY_LIMIT, type ReviewEvent } from "./publish";
 import { computeReadiness, failingItems } from "./readiness";
 import { readRoundNumber } from "./round-record";
@@ -35,7 +35,7 @@ type Draft = { settings: PublicationSettings; savedAt: string };
 /** How many earlier attempts an update round looks through for a draft to take answers from. */
 const answerSourceLimit = 8;
 type Operation = PublicationRequest | { kind: "automatic"; id: string; settings: PublicationSettings };
-type Receipt = { url?: string };
+type Receipt = PublicationReceipt;
 type Prepared = { state: PublicationState; comments: ReviewComment[]; publicationBody: string; visibleBody: string; discussion?: string };
 type Subject = Awaited<ReturnType<typeof verifyDeskSubject>>;
 type HeadMoved = NonNullable<PublicationState["headMoved"]>;
@@ -346,7 +346,7 @@ async function prepare(input: {
       findings: settings.general ? publishable : publishable.filter(finding => !inBody.includes(finding)),
       bodyFindings: settings.general ? inBody : [], inlineCount: comments.length, omittedCount: settings.general ? 0 : inBody.length,
       evidenceLevel: deskReportEvidence(report), coverageNote: [coverageNote, passNote, autoDecisionsNote(readiness.autoDecisions ?? [])].filter(Boolean).join("\n\n"),
-      slots,
+      slots, minorsOnly: !headMoved && !merged && onlyMinorsOpen(complete, publishable),
       ...(settings.general && { refuted }),
       howRun: `${solo ? "Single reviewer" : "Review orchestrator"} · ${run.options?.mode === "auto" ? "Auto" : "Manual"}.${reported}`,
       compaction,
@@ -374,7 +374,10 @@ async function prepare(input: {
   const nonEnglish = nonEnglishLine([visibleBody, ...comments.map(comment => comment.body)].join("\n"));
   const templateChanged = request.kind === "automatic" &&
     await json<string>(directory, DESK_TEMPLATE_SELECTION, 128) !== reportTemplateFingerprint(overlay);
+  // A receipt that says posted without an address is a publication too, as the board reads it.
+  const published = !!publishedUrl || receiptPublished(receipt);
   const blockedReason = publishedUrl ? "This review has already been published."
+    : published ? "This review has already been published. Its address is unknown."
     : receipt ? "A previous submission has an unknown result. Check the pull request before sending another review."
     // A closed pull request comes first: no round of this review can publish then (T16 B2). A base-only move is not a
     // revision move (flow 566, R2); a head the reviewed commit is no longer in is.
@@ -403,8 +406,8 @@ async function prepare(input: {
     ...(overlay?.requiresApproval && { overlayRequiresApproval: true }),
     canSubmit: !blockedReason, digest, ...(blockedReason ? { blockedReason } : {}),
     ...(overlayWarning ? { overlayWarning } : emptyOverlay ? { overlayWarning: "This draft has no project overlay content. Only the Keryx template is shown." } : {}),
-    ...(draft ? { savedAt: draft.savedAt } : {}), ...(publishedUrl ? { publishedUrl } : skipped ? { skipped: true } : {}),
-    ...(catchUp && !publishedUrl && { catchUp }), ...(headMoved && { headMoved }), ...(laterPass && { laterPass }),
+    ...(draft ? { savedAt: draft.savedAt } : {}), ...(published ? { published: true as const, ...(publishedUrl && { publishedUrl }) } : skipped ? { skipped: true } : {}),
+    ...(catchUp && !published && { catchUp }), ...(headMoved && { headMoved }), ...(laterPass && { laterPass }),
     ...(merged && { merged: true as const }) },
     comments, publicationBody: body, visibleBody, ...(discussion && { discussion }) };
 }
@@ -522,7 +525,7 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
   return withFileLock(path.join(directory, "publication.lock"), async () => {
     const { state, comments, publicationBody, visibleBody, discussion } = await render();
     if (request.kind === "skip") {
-      if (state.publishedUrl) return state;
+      if (state.published) return state;
       await writeFileAtomic(path.join(directory, PUBLICATION_SKIPPED), "true", { mode: 0o600 });
       // A skipped round is closed (D-C1): it is no longer caught up. review.json records it too, so a session's `state
       // open` treats the round as closed; a failure to record it never undoes the skip.
@@ -548,7 +551,7 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
     const save = () => writeFileAtomic(path.join(directory, PUBLICATION_DRAFT), encoded, { mode: 0o600 });
     if (request.kind === "save") {
       // A posted review's settings are its record: a later save would change the verdict the board shows for it.
-      if (state.publishedUrl) throw new Error("configuration: This review has already been published.");
+      if (state.published) throw new Error("configuration: This review has already been published.");
       verifyGithubBindingUnchanged(connection);
       await save();
       return { ...state, savedAt };
@@ -624,7 +627,7 @@ async function publication(cwd: string, key: DeskRunKey, request: Operation,
     // After the receipt: the post stands whatever recording does, and a failure to record is reported with it.
     const recorded = await recordPublished(state.settings.verdict, publishedUrl);
     const { skipped: _skipped, ...published } = state;
-    return { ...published, savedAt, publishedUrl, canSubmit: false, blockedReason: "This review has already been published.",
+    return { ...published, savedAt, published: true, publishedUrl, canSubmit: false, blockedReason: "This review has already been published.",
       ...(recorded.kind === "failed" && { reviewStateWarning: recorded.note }) };
   });
 }

@@ -1,5 +1,6 @@
 import { dispatchErrors } from "./dispatch";
 import { pendingMutants } from "./mutate";
+import { unreadByReviewer } from "./recorded-delta";
 import { coverageErrors, packageChangedLines, packageHasBlastRadius, packageHasPrContext, packageScopeFiles, projectRootOfPackage } from "./coverage";
 import { coverageGateErrors } from "./coverage-complete";
 import { readFile } from "node:fs/promises";
@@ -110,6 +111,7 @@ export async function packageCoverageErrors(packageDir: string, dispatch: unknow
     blastRadius: await packageHasBlastRadius(packageDir),
     prContext: packageHasPrContext(packageDir),
     pendingMutants: (await pendingMutants(packageDir)).length,
+    unread: await unreadByReviewer(packageDir, dispatch),
   });
 }
 

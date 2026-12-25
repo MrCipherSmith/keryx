@@ -16,12 +16,12 @@ import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { escapeHtml } from "../remote/format-html";
 import { type BotApi, isBotApiError } from "../remote/types";
-import { redactSensitiveLines, redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
 import { linkedRecord } from "./registry-closure";
 import { processIsAlive } from "./telegram-runtime";
-import { ensureAssistantTopic, ensureSessionTopic, sendToAssistantTopic, sendToTopics, type TopicTarget } from "./telegram-topic";
-import { type DrivenSession, readSessionTopic } from "./session-topics";
+import { ensureAssistantTopic, sendToAssistantTopic } from "./telegram-topic";
+import { type DrivenSession, rememberDrivenSession } from "./driven-sessions";
 import type { AssistantTelegramConfig } from "./telegram-config";
 import { synthesizeSpeech, type VoiceDeps, VoiceError } from "./voice";
 import { type MirrorEntry, type MirrorKind, renderMirror } from "./mirror-render";
@@ -40,7 +40,7 @@ export interface IncomingEntry {
   threadId?: number;
   /** The repository root of the (earlier design's) project topic it was written in; absent for any other topic. */
   project?: string;
-  /** The driven session whose topic it was written in; absent for the machine topic. */
+  /** The session of the (earlier design's) session topic it was written in; absent for the machine topic. */
   session?: string;
 }
 
@@ -126,8 +126,6 @@ export interface TurnReplyTarget {
 export interface MirrorTurnRef {
   /** The message the turn answers. */
   reply?: TurnReplyTarget;
-  /** The message the turn answers was written in the session's topic (`session` of `queueMirror`), not the machine topic. */
-  fromSessionTopic?: boolean;
   /** The turn's id: its reply waits until the turn's status message is in the topic (turn-status.ts). */
   turnId?: string;
   /** The registry record of the request a note is about: the note is not posted once that request is closed. */
@@ -157,17 +155,14 @@ function normalizedForCompare(text: string): string {
 }
 
 /**
- * Queue one line of the chat for the topic. Redacted here, so a secret never reaches the outbox. It goes to the machine
- * topic, and when `session` is a driven session with a topic of its own, a copy goes there too (owner decision
- * 2026-12-18). `turn`: the turn it ends, the message that turn answers and the topic that message is in. Returns the key
- * of a "you" line, which the turn it starts answers.
+ * Queue one line of the chat for the topic. Redacted here, so a secret never reaches the outbox. `turn`: the turn it
+ * ends and the message that turn answers. Returns the key of a "you" line, which the turn it starts answers.
  */
 export function queueMirror(
   dir: string | undefined,
   kind: MirrorKind,
   text: string,
   now: number = Date.now(),
-  session?: string,
   turn: MirrorTurnRef = {},
 ): string | undefined {
   const safe = redactSensitiveLines(text).trim();
@@ -182,10 +177,8 @@ export function queueMirror(
         kind,
         text: clipped,
         at: new Date(now).toISOString(),
-        ...(session === undefined ? {} : { session }),
         ...(key === undefined ? {} : { key }),
         ...(kind === "assistant" ? replyFields(turn.reply) : {}),
-        ...(kind === "assistant" && turn.fromSessionTopic === true ? { replyIn: "session" } : {}),
         ...(turn.turnId === undefined ? {} : { turnId: turn.turnId }),
         ...(turn.requestId === undefined ? {} : { requestId: turn.requestId }),
       }) satisfies MirrorEntry & Record<string, unknown>,
@@ -259,9 +252,6 @@ export async function flushMirror(deps: MirrorDeps): Promise<number> {
   let sent = 0;
   for (const { file, value } of entries(box)) {
     const entry = value as unknown as MirrorEntry;
-    // An entry queued before the session topics (`project`) goes to the machine topic.
-    const session = typeof value["session"] === "string" ? value["session"] : undefined;
-    const replyIn = value["replyIn"] === "session" && session !== undefined ? "session" : "main";
     const about = typeof value["requestId"] === "string" ? linkedRecord({ registryId: value["requestId"] }, deps.dir) : undefined;
     if (stale(entry.at, now(), about === undefined ? MAILBOX_TTL_MS : REQUEST_NOTE_TTL_MS) || (about !== undefined && about.state !== "open")) {
       removeMirrorItem(file);
@@ -277,15 +267,13 @@ export async function flushMirror(deps: MirrorDeps): Promise<number> {
       let first = done === 0;
       for (const [index, message] of parts.entries()) {
         if (index < done) continue;
-        const sent = await sendToTopics(
+        const posted = await sendToAssistantTopic(
           { bot: deps.bot, telegram: deps.telegram, ...(deps.dir === undefined ? {} : { dir: deps.dir }) },
           { ...message, ...(first && replyToMessageId !== undefined ? { replyToMessageId } : {}) },
-          session,
-          { replyIn, onCopyFailed: () => deps.onEvent?.("mirror-copy-failed", path.basename(file)) },
         );
         if (first && key !== undefined) {
           try {
-            recordYouSent(deps.dir, key, sent.main.messageId);
+            recordYouSent(deps.dir, key, posted.messageId);
           } catch {
             // Only spares the quote of the reply.
           }
@@ -315,7 +303,7 @@ export async function flushMirror(deps: MirrorDeps): Promise<number> {
 /** Longest a 429 can hold the mirror back, whatever Telegram asks. */
 const MIRROR_RETRY_AFTER_MAX_MS = 10 * 60_000;
 
-/** The assistant chat drives `session` now (it sent it a text): the assistant process gives the session its topic. */
+/** The assistant chat drives `session` now (it sent it a text): the assistant process remembers it. */
 export function queueDrivenSession(dir: string | undefined, session: DrivenSession, now: number = Date.now()): void {
   put(
     driven(dir),
@@ -325,18 +313,19 @@ export function queueDrivenSession(dir: string | undefined, session: DrivenSessi
   );
 }
 
-/** Create the topic of every driven session that has none. A network or server error is tried again next poll. */
-export async function flushDrivenSessions(deps: MirrorDeps): Promise<void> {
+/** Put the sessions the chat process named into the list of driven ones (driven-sessions.ts). */
+export function flushDrivenSessions(deps: Pick<MirrorDeps, "dir" | "now" | "onEvent">): void {
   const now = deps.now ?? Date.now;
   for (const { file, value } of entries(driven(deps.dir))) {
     const project = value["project"];
     const title = typeof value["title"] === "string" ? value["title"] : undefined;
     if (!stale(value.at, now()) && typeof project === "string" && value.text !== "") {
       try {
-        await ensureSessionTopic(deps.bot, deps.dir, deps.telegram.chatId, { sessionId: value.text, project, ...(title === undefined ? {} : { title }) });
-      } catch (error) {
-        deps.onEvent?.("session-topic-failed", path.basename(file));
-        if (!isBotApiError(error) || error.kind !== "rejected") break;
+        rememberDrivenSession(deps.dir, { sessionId: value.text, project, ...(title === undefined ? {} : { title }) });
+      } catch {
+        // Tried again next poll.
+        deps.onEvent?.("driven-session-failed", path.basename(file));
+        break;
       }
     }
     remove(file);
@@ -386,8 +375,6 @@ export interface VoiceEntry {
   /** The recap to speak. Redacted before it reaches the disk. */
   text: string;
   at: string;
-  /** The driven session whose topic the note goes to (the message it answers was written there); absent: the machine topic. */
-  session?: string;
   /** The message of the topic the note and its quote answer. Absent in entries queued before this field. */
   replyTo?: number;
   replyChat?: number;
@@ -404,19 +391,18 @@ export interface VoiceTurn {
 }
 
 /** Queue a spoken recap for the topic. Redacted here, so a secret never reaches the disk or the speech engine. */
-export function queueVoice(dir: string | undefined, recap: string, session: string | undefined, now: number = Date.now(), turn: VoiceTurn = {}): void {
+export function queueVoice(dir: string | undefined, recap: string, now: number = Date.now(), turn: VoiceTurn = {}): void {
   const safe = redactSensitiveLines(recap).trim();
   if (safe.length === 0) return;
   const spoken = normalizedForCompare(safe);
   // A recap taken from the reply's own first sentences says nothing new: quoting it would print the reply twice.
-  const repeats = spoken.length > 0 && turn.replyText !== undefined && normalizedForCompare(redactSensitiveText(turn.replyText)).includes(spoken);
+  const repeats = spoken.length > 0 && turn.replyText !== undefined && normalizedForCompare(redactSensitiveLines(turn.replyText)).includes(spoken);
   put(
     voiceBox(dir),
     dir,
     () => ({
       text: safe,
       at: new Date(now).toISOString(),
-      ...(session === undefined ? {} : { session }),
       ...replyFields(turn.reply),
       ...(repeats ? { quote: false } : {}),
     }),
@@ -515,10 +501,8 @@ async function flushVoiceItems(deps: VoiceFlushDeps): Promise<number> {
     const replyToMessageId = replyTarget(deps.dir, entry as unknown as Record<string, unknown>, deps.telegram.chatId);
     const reply = replyToMessageId === undefined ? {} : { replyToMessageId };
     let voiceSent = existsSync(sentMarkOf(file));
-    const target: TopicTarget = entry.session === undefined ? undefined : { session: entry.session };
     try {
-      const session = entry.session === undefined ? undefined : readSessionTopic(deps.dir, entry.session, deps.telegram.chatId);
-      const threadId = session === undefined ? await ensureAssistantTopic(deps.bot, deps.dir, deps.telegram) : session.threadId;
+      const threadId = await ensureAssistantTopic(deps.bot, deps.dir, deps.telegram);
       if (!voiceSent && deps.bot.sendVoice !== undefined) {
         await deps.bot.sendChatAction({ chatId: deps.telegram.chatId, action: "record_voice", messageThreadId: threadId });
         const audio = await voiceAudio(deps, file, entry.text);
@@ -532,7 +516,7 @@ async function flushVoiceItems(deps: VoiceFlushDeps): Promise<number> {
       }
       const quoted = entry.text.length > SAID_ALOUD_MAX ? `${entry.text.slice(0, SAID_ALOUD_MAX - 1)}…` : entry.text;
       if (entry.quote !== false) {
-        await sendToAssistantTopic(context, { text: `🔊 <b>Said aloud</b>\n<blockquote expandable>${escapeHtml(quoted)}</blockquote>`, parseMode: "HTML", ...reply }, target);
+        await sendToAssistantTopic(context, { text: `🔊 <b>Said aloud</b>\n<blockquote expandable>${escapeHtml(quoted)}</blockquote>`, parseMode: "HTML", ...reply });
       }
       sent += 1;
     } catch (error) {
@@ -544,7 +528,7 @@ async function flushVoiceItems(deps: VoiceFlushDeps): Promise<number> {
       if (!voiceSent) {
         const reason = error instanceof VoiceError ? error.message : isBotApiError(error) ? "Telegram refused the voice note" : "the speech step failed";
         try {
-          await sendToAssistantTopic(context, { text: `ℹ️ <i>${escapeHtml(`The reply could not be spoken: ${reason}.`)}</i>`, parseMode: "HTML" }, target);
+          await sendToAssistantTopic(context, { text: `ℹ️ <i>${escapeHtml(`The reply could not be spoken: ${reason}.`)}</i>`, parseMode: "HTML" });
         } catch {
           // One note, and only when it can be sent.
         }
