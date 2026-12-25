@@ -10,6 +10,10 @@ All notable changes to `keryx` are documented here. The format follows
 - Reviews: an open minor finding in the changed code now suggests **Comment only** instead of an approval, and the report says how to close it: fix it, decline it with a reason, or link the debt issue that tracks it. After that a complete review suggests an approval. You can still choose another verdict. Run `keryx skills install` in a project to update its review instructions.
 - Reviews: `dismissed-deprioritised` no longer closes a blocker or major finding, in the review verdict or in the review gate of a flow. A saved review with such a finding counts it as open again.
 
+### Fixed
+
+- **Telegram.** When the connection to Telegram goes silent without an error, Keryx notices sooner. A message to the assistant or to a session is then about 16 seconds late at most instead of about 40, and reactions, edits and pins are given up after 10 seconds instead of 30.
+
 ## [1.0.1] - 2026-12-25
 
 CLI 1.0.1 with Keryx Desktop 0.6.1. A fix release: every change of 1.0.0 was tested again on the built program, and what was found is fixed here.
