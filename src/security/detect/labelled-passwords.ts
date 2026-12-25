@@ -207,7 +207,7 @@ function isSecret(value: string, after: string, { kind, quoted, strict }: Place)
 /** A changed line of a patch: the mark in front of it is no part of its text. */
 const PATCH_LINE = /(?:^|\u23CE )@@ -\d/m;
 
-const matchOf = (text: string, start: number, value: string): DetectorMatch => ({
+const matchOf = (start: number, value: string): DetectorMatch => ({
   category: "secret",
   policyId: "secrets.labelled-value",
   severity: "high",
@@ -248,7 +248,7 @@ function columnValues(text: string, lineAt: number, start: number, kind: Kind): 
     const cell = cells[column] ?? "";
     const value = cell.trim().replace(/^(?:[*`"']|__){1,4}/, "").replace(/(?:[*`"']|__){1,4}$/, "");
     if (row === 0 || value === "" || !isSecret(value, "", { kind, quoted: true, strict: false })) continue;
-    values.push(matchOf(text, from + cells.slice(0, column).join("|").length + 1 + cell.indexOf(value), value));
+    values.push(matchOf(from + cells.slice(0, column).join("|").length + 1 + cell.indexOf(value), value));
   }
   return values;
 }
@@ -289,12 +289,12 @@ export function detectLabelledPasswords(text: string): DetectorMatch[] {
     const code = !quoted && CODE.test(line.replace(value, ""));
     const strict = code || (sure === undefined && (gap.newLine || !(heads || closing.startsWith("**"))));
     const place = { kind, quoted, strict };
-    if (isSecret(value, text.slice(stop, stop + 12), place)) matches.push(matchOf(text, gap.at, value));
+    if (isSecret(value, text.slice(stop, stop + 12), place)) matches.push(matchOf(gap.at, value));
     // The old value on a removed line, and the new one on the added line below it.
     const added = patch && gap.newLine ? /^[^\r\n\u23CE]{0,20}(?:\r?\n|\u23CE )\+[ \t]*(?:[-*][ \t]+)?["'`]?/.exec(text.slice(stop, stop + GAP_MAX))?.[0] : undefined;
     if (added === undefined || !/(?:\n|\u23CE )-[^\n\u23CE]*$/.test(text.slice(Math.max(0, gap.at - LINE_MAX), gap.at))) continue;
     const next = valueAt(text, stop + added.length, /["'`]$/.exec(added)?.[0] ?? "");
-    if (isSecret(next, text.slice(stop + added.length + next.length, stop + added.length + next.length + 12), place)) matches.push(matchOf(text, stop + added.length, next));
+    if (isSecret(next, text.slice(stop + added.length + next.length, stop + added.length + next.length + 12), place)) matches.push(matchOf(stop + added.length, next));
   }
   return matches;
 }
