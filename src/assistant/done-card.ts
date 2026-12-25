@@ -149,7 +149,7 @@ const defangOutsideCode = (line: string): string =>
     .map((part, i) => (i % 2 === 1 ? part : defangBesideNames(part, (name) => `\`${name}\``)))
     .join("");
 /** For one line that is not Markdown (the card's title): the names stay bare here and are marked as code when rendered. */
-const cleanTitle = (text: string, max: number): string => sanitiseNotifyText(text, max, redactSensitiveText, (inside) => defangBesideNames(inside, (name) => name));
+const cleanTitle = (text: string, max: number): string => sanitiseNotifyText(text, max, redactSensitiveLines, (inside) => defangBesideNames(inside, (name) => name));
 /** A title as Telegram HTML: its file names as code, so that Telegram makes no link of them. */
 const titleHtml = (title: string): string =>
   title

@@ -8,6 +8,7 @@ import { autoDecisionsNote, autoModeDecisions } from "./auto-decisions";
 import { readPremiseDecisions, recordOperatorDecision, recordPremiseDecision, type PremiseQuestionDecision } from "./operator-decisions";
 import { heldSection } from "./publish";
 import { partialHeader } from "./readiness";
+import type { ConfirmedVia } from "./types";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -69,7 +70,7 @@ describe("what the review says about it", () => {
   });
 
   test("a waiver Auto mode gave does not head the report as the operator's", () => {
-    const line = (confirmedVia?: string) => partialHeader([{ item: "ledger", operator_quote: "q q q q q", time: at, ...(confirmedVia === undefined ? {} : { confirmedVia }) }])[0];
+    const line = (confirmedVia?: ConfirmedVia) => partialHeader([{ item: "ledger", operator_quote: "q q q q q", time: at, ...(confirmedVia === undefined ? {} : { confirmedVia }) }])[0];
     expect(line("auto-mode")).toStartWith("Partial review: ledger waived by Auto mode");
     expect(line("tui-card")).toStartWith("Partial review: ledger waived by the operator");
     expect(line()).toStartWith("Partial review: ledger waived by the operator");

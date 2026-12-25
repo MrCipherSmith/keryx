@@ -165,7 +165,7 @@ test("the list holds what a read-only subagent has and the session's own working
   const given = buildInteractiveAgentTools({ ...session, allowTools: REVIEWER_CHILD_ALLOWED_TOOLS }).map((tool) => tool.definition.name);
   const memory = ["slate_read", "slate_note", "slate_trail", "recall_step", "history_search"];
   const readOnlyChild = [...builtinReadOnlyTools(root), ...builtinMetaprojectTools(root, makeKeryxRunner(root), port)].map((tool) => tool.definition.name);
-  expect([...REVIEWER_CHILD_ALLOWED_TOOLS].sort()).toEqual([...readOnlyChild, ...memory].sort());
+  expect<string[]>([...REVIEWER_CHILD_ALLOWED_TOOLS].sort()).toEqual([...readOnlyChild, ...memory].sort());
   for (const name of given) expect(REVIEWER_CHILD_ALLOWED_TOOLS as readonly string[]).toContain(name);
   for (const name of ["read_file", "search_code", "recall_step"]) expect(given).toContain(name);
   expect(() => buildInteractiveAgentTools({ ...session, allowTools: ["read_flie"] })).toThrow(/--allow-tools: read_flie/);
