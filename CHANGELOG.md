@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-26
+
+CLI 1.0.2 with Keryx Desktop 0.6.2. A small release: Telegram recovers sooner from a silent connection, and reviews treat open minor findings more strictly.
+
 ### Changed
 
 - Reviews: an open minor finding in the changed code now suggests **Comment only** instead of an approval, and the report says how to close it: fix it, decline it with a reason, or link the debt issue that tracks it. After that a complete review suggests an approval. You can still choose another verdict. Run `keryx skills install` in a project to update its review instructions.
@@ -13,6 +17,21 @@ All notable changes to `keryx` are documented here. The format follows
 ### Fixed
 
 - **Telegram.** When the connection to Telegram goes silent without an error, Keryx notices sooner. A message to the assistant or to a session is then about 16 seconds late at most instead of about 40, and reactions, edits and pins are given up after 10 seconds instead of 30.
+
+Before you update:
+
+- Update the CLI, Keryx Desktop and the background service (`keryx serve`) together.
+
+### Live check
+
+- Run by: the release agent, on the maintainer's request
+- Build: the assistant from the source of the Telegram fix (`6bc2e85e5`); the packed keryx 1.0.2 and Keryx Desktop 0.6.2 were not run
+- Result: skipped: the five steps were not repeated for this release. They all passed on 1.0.1 on 2026-12-25, and cards and approvals have not changed since. What was checked live is the Telegram fix: with one connection made silent on purpose, a real message was received after 16 seconds and answered after 20
+
+Not checked at the release:
+
+- The Telegram fix in the Hub's own bot. It uses the same client.
+- The changed review verdicts were checked by tests, not on a real pull request.
 
 ## [1.0.1] - 2026-12-25
 
