@@ -16,6 +16,7 @@ import {
 import { reviewGate } from "./review-gate";
 import {
   branchConflict,
+  caseNote,
   branchNames,
   checkFlowBranch,
   landsCode,
@@ -1748,8 +1749,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         if (conflict !== undefined) {
           throw new Error(
             conflict.with === "lane"
-              ? `flow base set: "${conflict.task.lane?.branch}" is the lane of ${conflict.task.id} in flow ${flow.id}, and a lane cannot be the base branch.`
-              : `flow base set: "${flow.branch}" is flow ${flow.id}'s own branch, and the base branch cannot be the flow branch.`,
+              ? `flow base set: "${conflict.task.lane?.branch}" is the lane of ${conflict.task.id} in flow ${flow.id}, and a lane cannot be the base branch${caseNote(conflict.asked, conflict.held)}.`
+              : `flow base set: "${flow.branch}" is flow ${flow.id}'s own branch, and the base branch cannot be the flow branch${caseNote(conflict.asked, conflict.held)}.`,
           );
         }
         const previous = flow.baseBranch ?? "not set";
