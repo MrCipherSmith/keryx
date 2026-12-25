@@ -827,7 +827,7 @@ describe("runAgentRepl bus delivery wiring (flow 274 T7, source-text audit)", ()
     const disabledBlock = replBody.slice(disabledIdx, successIdx);
     expect(disabledBlock).not.toContain("busInbox");
     // Widened for review r1 F2's tools-rebuild comment/code ahead of these fields.
-    const successBlock = replBody.slice(successIdx, successIdx + 1700);
+    const successBlock = replBody.slice(successIdx, successIdx + 1900);
     expect(successBlock).toContain("busInbox,");
     expect(successBlock).toContain("busAck: (events) => joined.ack(events),");
   });
@@ -836,7 +836,7 @@ describe("runAgentRepl bus delivery wiring (flow 274 T7, source-text audit)", ()
     const successIdx = replBody.indexOf("bus = joined;");
     // Widened for review r1 F2's tools-rebuild comment/code ahead of these
     // fields, and again for flow 275 T8's busLeases: busLeasesFromClient(...) line.
-    const successBlock = replBody.slice(successIdx, successIdx + 2200);
+    const successBlock = replBody.slice(successIdx, successIdx + 2400);
     expect(successBlock).toContain("systemInstruction: buildAgentSystemInstruction(orient, {");
     expect(successBlock).toContain("busJoined: true,");
   });
@@ -847,8 +847,8 @@ describe("runAgentRepl bus delivery wiring (flow 274 T7, source-text audit)", ()
   // ever grows them here, once, right after a real join succeeds.
   test("the join success rebuild splices bus_list/bus_send into deps.tools via buildBusTools(() => bus)", () => {
     const successIdx = replBody.indexOf("bus = joined;");
-    const successBlock = replBody.slice(successIdx, successIdx + 2200);
-    expect(successBlock).toContain("const rebuiltTools = [...deps.tools, ...buildBusTools(() => bus)];");
+    const successBlock = replBody.slice(successIdx, successIdx + 2400);
+    expect(successBlock).toContain("const rebuiltTools = [...deps.tools, ...buildBusTools(() => bus).filter(");
     expect(successBlock).toContain("tools: rebuiltTools,");
     expect(successBlock).toContain("toolNames: interactiveAgentToolNames(rebuiltTools),");
   });

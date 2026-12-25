@@ -18,6 +18,9 @@ const CODE_LINE = /[{};]|=>|\b(?:const|let|var|return|def|function|func|case)\b|
 /** What stands before a number that is assigned or compared, or given to an option or a JSON key. */
 const ASSIGNED = /(?:[\w$\])"'][ \t]{0,20}(?:[=!<>]=?=?|:=)|--[\w-]{1,60}[ \t=]|["'][ \t]{0,20}:)[ \t]{0,20}-?$/;
 const OPERAND = /(?:[=<>+*%?&|!,[(:-]|\b(?:return|case))[ \t]{0,20}$/;
+/** The name of a secret with its value next: such a number is masked, whatever else it looks like. */
+const SECRET_NAMED =
+  /(?:pass(?:word|wd|phrase|code)?|pwd|secret|token|api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|credentials?|(?<![a-z])pin(?:[-_ ]?code)?|парол[ья]|секрет|токен|пин-?код)["'\]]{0,2}[ \t]{0,20}(?:[=:]=?|:=|[ \t])[ \t]{0,20}["']?[+-]?$/iu;
 /** How much of a line is read on each side of a number. */
 const LINE_MAX = 300;
 
@@ -53,12 +56,13 @@ export function withoutPlainNumbers(written: string, matches: DetectorMatch[]): 
     if (inHunk && match.policyId === "pii.phone" && /^[\d\s+-]*\n[\d\s+-]*$/.test(value)) return ABOUT_PHONES.test(line);
     const digits = value.replace(/^[+-]/, "");
     if (!/^\d+$/.test(digits)) return true;
+    const before = line.slice(0, match.start - from);
+    if (SECRET_NAMED.test(before)) return true;
     if (EPOCH.test(digits)) return false;
     if (match.policyId !== "pii.phone" || ABOUT_PHONES.test(line)) return true;
     // `+` is a country code, unless it is the mark of an added line.
     if (value.startsWith("+") && !(inHunk && match.start === from)) return true;
     if (inHunk) return false;
-    const before = line.slice(0, match.start - from);
     return !(ASSIGNED.test(before) || (CODE_LINE.test(line) && OPERAND.test(before)));
   });
 }

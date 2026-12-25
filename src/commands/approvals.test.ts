@@ -163,7 +163,7 @@ describe("keryx approvals allow|deny", () => {
 describe("the real CLI route", () => {
   test("CLI_ROUTES dispatches the verb, and the group has its subcommand vocabulary", () => {
     expect(CLI_ROUTES.approvals).toBeDefined();
-    expect(GROUP_SUBCOMMANDS.get("approvals")).toEqual(["list", "allow", "deny"]);
+    expect(GROUP_SUBCOMMANDS.get("approvals")).toEqual(["list", "allow", "deny", "help"]);
     expect(groupUsage("approvals")).toContain("keryx approvals list");
   });
 

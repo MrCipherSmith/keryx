@@ -71,6 +71,21 @@ describe("a phone number is still masked", () => {
   });
 });
 
+test("a long number under a secret's name is masked, whatever else it looks like", () => {
+  for (const text of [
+    '{"password": 5550123456}',
+    "password = 1798160066123;",
+    "const api_key = 5550123456;",
+    "--token 5550123456",
+    "@@ -1 +1 @@\n+pin: 5550123456",
+    "пароль: 5550123456",
+  ]) {
+    expect(redactSensitiveText(text)).not.toContain("5550123456");
+    expect(redactSensitiveText(text)).not.toContain("1798160066123");
+  }
+  same('{"max_tokens": 5550123456, "monkey": 5550123456}');
+});
+
 test("the detector itself, which `keryx security scan` reads, reports as before", () => {
   expect(detectPii("id = 5550123456").some((match) => match.policyId === "pii.phone")).toBe(true);
 });
