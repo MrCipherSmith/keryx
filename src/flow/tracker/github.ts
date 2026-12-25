@@ -13,6 +13,20 @@ function firstLine(text: string): string {
   return (text.trim().split("\n")[0] ?? "").replace(/\p{Cc}/gu, " ").trim().slice(0, 300);
 }
 
+/** How long the output of a `gh` that has exited is still read. */
+const DRAIN_MS = 1_000;
+
+/** Reads a pipe as it fills, so what arrived can be taken without waiting for the pipe to close. */
+function collect(stream: ReadableStream<Uint8Array>): { done: Promise<void>; text: () => string; close: () => void } {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  const done = (async () => {
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) text += decoder.decode(chunk.value, { stream: true });
+  })().catch(() => {});
+  return { done, text: () => text, close: () => void reader.cancel().catch(() => {}) };
+}
+
 async function gh(
   args: string[],
   { timeoutMs = READ_TIMEOUT_MS, stdin }: { timeoutMs?: number; stdin?: string } = {},
@@ -26,15 +40,23 @@ async function gh(
     timeout: timeoutMs,
     ...(env === undefined ? {} : { env: env as Record<string, string> }),
   });
-  const output = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  const out = collect(proc.stdout);
+  const err = collect(proc.stderr);
   const exitCode = await proc.exited;
-  // Its output is not waited for: a child it left behind can hold the pipes open.
+  // A child `gh` left behind can hold the pipes open for as long as it lives. What `gh` wrote is already there,
+  // so the pipes get a moment to be drained and are then closed, which also lets this process end.
+  if (!proc.signalCode) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.all([out.done, err.done]), new Promise((resolve) => (timer = setTimeout(resolve, DRAIN_MS)))]);
+    clearTimeout(timer);
+  }
+  out.close();
+  err.close();
   if (proc.signalCode) {
     const why = `gh was stopped before it answered (${proc.signalCode}): \`gh ${args.slice(0, 2).join(" ")}\` had ${timeoutMs / 1000} s`;
     return { stdout: "", stderr: why, exitCode, stopped: true };
   }
-  const [stdout, stderr] = await output;
-  return { stdout, stderr, exitCode, stopped: false };
+  return { stdout: out.text(), stderr: err.text(), exitCode, stopped: false };
 }
 
 export const githubAdapter: TrackerAdapter = {

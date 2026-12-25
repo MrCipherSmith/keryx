@@ -706,7 +706,8 @@ export async function routingCommand(args: string[], deps: RoutingCommandDeps = 
     await listRouting(config, location, deps, true, explainRequest(readRoutingJson(file)), notices);
     return;
   }
-  if (command === "pilot" && args[1] !== undefined && args.length === 2) {
+  if (command === "pilot") {
+    if (args[1] === undefined || args.length !== 2) throw new Error("Usage: keryx routing pilot <observations.json|journal.jsonl>.");
     const result = summarizeRoutingPilot(args[1].endsWith(".jsonl")
       ? pilotJournal(args[1])
       : pilotObservations(readRoutingJson(args[1])));

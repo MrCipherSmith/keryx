@@ -339,3 +339,17 @@ test("a damaged entry in an attempt log is skipped by the resume state and the n
   const unreadable = { status: "todo", attempts: { count: 1, log: [null] } } as unknown as FlowTask;
   expect(taskResumeState(unreadable)).toMatchObject({ kind: "unresolved", reason: "count-without-log", attempts: 1 });
 });
+
+test.each([[[null]], ["oops"], [5], [true]])("an attempt recorded on a task whose record is %j is stored", async (damaged) => {
+  await fresh();
+  const service = createFlowService(makeDeps());
+  const { id, dir } = await startedFlow(service);
+  const raw = await readRawFlow(dir);
+  (raw.tasks.find((task) => task.id === "T1") as { attempts?: unknown }).attempts = damaged;
+  await writeFile(path.join(ROOT, ".metaproject", "flows", dir, "flow.json"), JSON.stringify(raw), "utf8");
+  await service.taskAttempt({ cwd: ROOT, id, taskId: "T1", outcome: "started" });
+  expect((await readRawFlow(dir)).tasks.find((task) => task.id === "T1")?.attempts).toMatchObject({
+    count: 1,
+    log: [{ outcome: "started" }],
+  });
+});

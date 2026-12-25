@@ -555,7 +555,7 @@ describe("the flow branch", () => {
       const root = await repo("main");
       const id = await ready(root, "--delivery", "task-prs", "--base", "release/2");
       const set = (branch: string) => keryx(root, "flow", "branch", "set", id, "--branch", branch, "--reason", "r");
-      for (const branch of ["Main", "MAIN", "Release/2", "refs/heads/MaIn"]) {
+      for (const branch of ["Main", "MAIN", "Release/2", "releaſe/2", "refs/heads/MaIn"]) {
         const refused = await set(branch);
         expect(refused.code).toBe(1);
         expect(refused.out).toContain("differ only in letter case");

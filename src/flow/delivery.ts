@@ -122,7 +122,8 @@ export async function localBranchName(cwd: string, branch: string, command: stri
  * refs do not. So names that differ only in case are one branch on every
  * platform, which refuses a little more and never too little.
  */
-const folded = (name: string): string => name.normalize("NFC").toLowerCase();
+// Up and then down is the full folding such a file system uses: `maſter` is `master`, and `STRASSE` is `straße`.
+const folded = (name: string): string => name.normalize("NFD").toUpperCase().toLowerCase();
 
 /** The entry of `names` that `name` can be, in any letter case. */
 function among(names: readonly string[], name: string): string | undefined {
