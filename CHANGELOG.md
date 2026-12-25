@@ -14,6 +14,7 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx shell --base-url` now wins over the endpoint saved with the provider selection.
 - `keryx shell --base-url` without `--provider` uses the model server that answers at that address, or stops. It no longer sends the key of a provider Keryx picked itself there. A model server on a private-network address needs `--provider`.
 - A gateway address saved in the old form, without its provider, is no longer used. Save it again with `/connect`.
+- A light review also runs `review-regression` when files outside the change depend on it.
 - A catch-up pass of a review uses the reviewer set of the whole pull request, also when the new commit is small.
 - Copying a local file to cloud storage (`aws s3 cp`, `gsutil cp`, `gcloud storage cp`, `az storage blob upload`, `rclone copy` and close relatives) now asks you first, as `aws s3 sync` does. Downloads do not ask for this.
 - `review next --run` starts nothing on a merged or closed pull request; add `--after-merge` (`after_merge: true` for `review_dispatch`) to run the wave all the same.
@@ -53,6 +54,8 @@ All notable changes to `keryx` are documented here. The format follows
 - A catch-up pass after a new commit can be completed and published without waivers when the earlier passes are complete. Reviewers that become required as the pull request grows also read the files of the earlier passes, and the review is not ready before that.
 - A file that was waived in one pass of a review is not counted as reviewed in the next one.
 - A renamed file, a changed file mode and a file name with non-ASCII letters no longer need a waiver in a review.
+- A review can always be finished without a waiver once every reviewer `review next` hands out has answered. Before, `review-regression` could be asked for with nothing to give it: after a commit with only docs, tests, configuration or a rename, in a first review of docs only, and in a small change to code that other files use.
+- A commit that removes most of a pull request no longer leaves files uncovered in the review.
 - `review ingest` keeps the stamp of the round record, so a changed `round.json` is still noticed after it.
 - A reviewer reply with two results counts as its least finished one also when the other says `COMPLETE` or `FINISHED`.
 - What Auto mode decided in a review is no longer shown or recorded as the operator's decision.
