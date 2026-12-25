@@ -52,7 +52,8 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 
 type Radius = { files?: Array<{ file?: unknown }>; dropped?: Array<{ file?: unknown; reason?: unknown; detail?: unknown }> };
 
-async function readManifest(packageDir: string): Promise<SliceManifest | undefined> {
+/** The slice manifest a package was reviewed by: its own, else the copy the ledger build left. */
+export async function readManifest(packageDir: string): Promise<SliceManifest | undefined> {
   for (const candidate of [path.join(packageDir, "slices", "manifest.json"), path.join(packageDir, SLICE_MANIFEST_COPY)]) {
     const found = await readJson<SliceManifest>(candidate);
     if (found !== undefined && Array.isArray(found.slices)) return found;

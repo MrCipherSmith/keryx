@@ -39,6 +39,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { diffHeaderPath } from "../lib/git-path";
 import { type DiffHunk, HunkBodyTracker } from "../lib/hunk-body";
 import type { GraphData } from "./types";
 
@@ -66,7 +67,7 @@ export function parseDiffHunks(diff: string): Map<string, FileDiff> {
     }
     if (line.startsWith("--- ")) {
       const value = line.slice(4).trim();
-      oldPath = value === "/dev/null" ? "" : value.replace(/^a\//, "");
+      oldPath = value === "/dev/null" ? "" : diffHeaderPath(value);
       continue;
     }
     if (line.startsWith("+++ ")) {
@@ -75,7 +76,7 @@ export function parseDiffHunks(diff: string): Map<string, FileDiff> {
         current = undefined;
         continue;
       }
-      const head = value.replace(/^b\//, "");
+      const head = diffHeaderPath(value);
       current = files.get(head) ?? { path: head, oldPath: oldPath ?? head, hunks: [] };
       files.set(head, current);
       continue;

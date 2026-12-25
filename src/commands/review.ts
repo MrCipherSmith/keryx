@@ -21,6 +21,7 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import path, { join } from "node:path";
 import { optionValue, optionValues, rejectUnknownFlags } from "../lib/args";
 import { pathExists, toPosix, writeFileAtomic } from "../lib/fs";
+import { unquoteGitPath } from "../lib/git-path";
 import { assertGitRevision, revisionOperand } from "../lib/git-revision";
 // Through the security facade, not `security/redact` directly — same
 // discipline as `src/review/conform-jev.ts`/`conform-clauses.ts`.
@@ -62,7 +63,7 @@ import { unjudgedMutants, runMutation, parseMutantSpec, renderMutationTable, wri
 import { compareReference, loadPackageEvidence, parseReferenceReport, renderComparison } from "../review/compare-reference";
 import { installedRosterRoles } from "../review/roster";
 import { decisionMaker } from "../review/operator-decisions";
-import { DEPTH_REQUESTS, ROUND_DEPTH_FILE, decideRoundDepth, packageChangedLines, packageDepthBasis, packageHasBlastRadius, packageHasPrContext, packageScopeFiles, projectRootOfPackage, requiredReviewers, type DepthRequest } from "../review/coverage";
+import { DEPTH_REQUESTS, ROUND_DEPTH_FILE, decideRoundDepth, wholeChange, packageChangedLines, packageDepthBasis, packageHasBlastRadius, packageHasPrContext, packageScopeFiles, projectRootOfPackage, requiredReviewers, type DepthRequest } from "../review/coverage";
 import { optInRolesFromArgs, optionalRolesLine, packageEnabledRoles, recordEnabledRoles } from "../review/role-switches";
 import { packageEstimateLine } from "../review/estimate-actual";
 import { CONFIRM_PLAN_TOOL, estimatePackage, planConfirmationFor, planConfirmed, renderEstimate, writePlanConfirmation } from "../review/estimate";
@@ -145,7 +146,9 @@ import { DESK_REVIEW_PASS_ENV } from "../review/round-continuation";
 import { findPreviousRound, NOT_REVIEW_PACKAGES, skippedRound, type PriorRoundDeps, type PriorRoundResult, type PriorRoundTarget } from "../review/prior-round";
 import { recordFinishedRound } from "../review/round-registry";
 import { carryPremiseDecisions } from "../review/premise-question";
-import { renderRoundLine, ROUND_FILE, writeRoundRecord } from "../review/round-record";
+import { readRoundRecord, renderRoundLine, ROUND_FILE, writeRoundRecord } from "../review/round-record";
+import { packageReadFiles, roundCatchUp } from "../review/recorded-delta";
+import { isDeltaRound } from "../review/round-split";
 // Flow 328, AC6: attach the latest CACHED check-ac result to a review
 // package. Minimal, additive — this hook never triggers a fresh Jev call
 // (that spend only happens via `keryx flow check-ac`/the advisory notices in
@@ -1502,7 +1505,8 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
     // to another head. That package existed before this command, so it is refused as it is, with no round record.
     const lateRefusal = roundLimit === undefined || detected === earlyRound?.detected ? undefined : roundLimitRefusal(detected.round.round, roundLimit, targetRef);
     if (lateRefusal !== undefined) throw new Error(lateRefusal.replace("no review package was created", `${result.path} was not given a round record`));
-    await writeRoundRecord(result.path, detected.round, detected.priorFindings, detected.identity);
+    const catchUp = await roundCatchUp(result.path, detected.round);
+    await writeRoundRecord(result.path, { ...detected.round, ...(catchUp === undefined ? {} : { catchUp }) }, detected.priorFindings, detected.identity);
     // Only an ACP-owned shell supplies this child context. Desktop's isolated worker owns its own attempt.
     const sessionId = process.env.KERYX_REVIEW_SESSION_ID;
     const sessionRoot = process.env.KERYX_REVIEW_SESSION_PROJECT_ROOT;
@@ -4135,7 +4139,10 @@ async function runRequired(args: string[]): Promise<void> {
     ? [...new Set([...scope.files, ...structured])]
     : packageFiles;
   const forceFull = args.includes("--all") ? "--all" : args.includes("--gating") ? "--gating" : undefined;
-  const decision = await decideRoundDepth(process.cwd(), depthArg, { files, changedLines, forceFull });
+  // A delta round is as deep as the whole change needs; its own files and lines are still what the decision is tied to.
+  const round = packageDir === undefined ? undefined : readRoundRecord(packageDir);
+  const whole = packageDir === undefined || !isDeltaRound(round) ? { files, changedLines } : await wholeChange(packageDir);
+  const decision = await decideRoundDepth(process.cwd(), depthArg, { files: whole?.files, changedLines: whole?.changedLines, forceFull });
   // The opt-in is the flags plus what the package recorded (`start --style`), so a later `required --package` cannot drop it.
   const optIn = [...new Set([...optInRolesFromArgs(args), ...(packageDir === undefined ? [] : await packageEnabledRoles(packageDir))])];
   const baseSet = await requiredReviewers(process.cwd(), mode, files, {
@@ -4769,13 +4776,13 @@ async function runBlastRadius(args: string[]): Promise<void> {
   const changedFiles =
     explicit !== undefined
       ? explicit.split(",").map((item) => item.trim()).filter(Boolean)
-      : (await gitLines(changedFilesArgv(range, ref))).filter(Boolean);
+      : (await gitLines(changedFilesArgv(range, ref))).filter(Boolean).map(unquoteGitPath);
 
   // Flow 451 AC7: a recount against a base that changes the file count past RECOUNT_RATIO x the package's own scope
   // (`--ref develop` turned 25 files into 1547) is refused, with both numbers, before anything is written.
   const recountPackage = optionValue(args, "--package");
   if (recountPackage !== undefined) {
-    const refusal = recountRefusal(changedFiles.length, (await packageScopeFiles(resolvePackageDir(args, cwd))) ?? [], recountPackage);
+    const refusal = recountRefusal(changedFiles.length, await packageReadFiles(resolvePackageDir(args, cwd)), recountPackage);
     if (refusal !== undefined) {
       console.error(refusal);
       process.exitCode = 1;

@@ -1,6 +1,6 @@
 import { dispatchErrors } from "./dispatch";
 import { pendingMutants } from "./mutate";
-import { recordedDelta } from "./recorded-delta";
+import { unreadByReviewer } from "./recorded-delta";
 import { coverageErrors, packageChangedLines, packageHasBlastRadius, packageHasPrContext, packageScopeFiles, projectRootOfPackage } from "./coverage";
 import { coverageGateErrors } from "./coverage-complete";
 import { readFile } from "node:fs/promises";
@@ -103,7 +103,6 @@ export function researchErrors(value: unknown, findings: unknown): string[] {
  * or the round depth (flow 460).
  */
 export async function packageCoverageErrors(packageDir: string, dispatch: unknown): Promise<string[]> {
-  const proven = await recordedDelta(packageDir);
   return coverageErrors(dispatch, {
     root: projectRootOfPackage(packageDir),
     packageDir,
@@ -112,7 +111,7 @@ export async function packageCoverageErrors(packageDir: string, dispatch: unknow
     blastRadius: await packageHasBlastRadius(packageDir),
     prContext: packageHasPrContext(packageDir),
     pendingMutants: (await pendingMutants(packageDir)).length,
-    ...(proven !== undefined && "delta" in proven ? { delta: proven.delta } : {}),
+    unread: await unreadByReviewer(packageDir, dispatch),
   });
 }
 

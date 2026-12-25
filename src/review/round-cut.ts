@@ -44,7 +44,7 @@ export function deltaRoundCut(input: { source: SliceSource; delta: RoundRecord; 
   const { source, delta, prior, sizes, routing } = input;
   const routeAsDelta = (slices: BuiltSlice[]): BuiltSlice[] => classifyDeltaSlices(routeSlices(slices, routing), delta, prior);
   /** A second-look slice is routed by the head alone, then tagged with the round it answers. */
-  const routeAsSecondLook = (slices: BuiltSlice[]): BuiltSlice[] => tagSecondLookSlices(routeSlices(slices, { head: routing.head }), delta.round - 1);
+  const routeAsSecondLook = (slices: BuiltSlice[]): BuiltSlice[] => tagSecondLookSlices(routeSlices(slices, { head: routing.head }), delta.round - 1, delta);
   const ledgers = ledgerOmissions(source.regions);
   const retained = withoutOmitted(source.regions, ledgers);
   // Structural JSON uses pointers and synthetic anchors, so Git line-based fix

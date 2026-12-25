@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parseScopedDiff, type SliceEntry, type SliceManifest } from "./slice";
 import { routeSliceRegions } from "./slice-routing";
-import { expectedFixRoles, fixClaimBacked, fixContextOf, SECOND_LOOK_ROLES, secondLookClaimBacked, type FixContext } from "./round-split";
+import { expectedFixRoles, fixClaimBacked, fixContextOf, secondLookClaimBacked, secondLookRoles, type FixContext } from "./round-split";
 
 export type NarrowedSlice = { id: string; missingRoles: string[]; depth?: { recorded: string; needed: "deep" } };
 
@@ -33,10 +33,10 @@ export function narrowedSlices(manifest: Pick<SliceManifest, "slices">, readText
     // fix hunk (flow 460 L6) — so the fix roster never covers new code; a claim it does not back is judged as a new slice
     // (round-1 routing).
     const backedFix = fixClaimBacked(entry, fix, text);
-    // A second-look slice (unchanged code, one more pass) is read by logic and security-code only: the round must back the
-    // claim, and then the narrower roster is the right one. An unbacked claim is judged as a new slice.
+    // A second-look slice (unchanged code, one more pass) is read by logic, security-code and the reviewers the round
+    // has catch up: the round must back the claim, and then the narrower roster is the right one. An unbacked claim is judged as a new slice.
     const backedSecondLook = secondLookClaimBacked(entry, fix, text);
-    const roles = backedSecondLook ? [...SECOND_LOOK_ROLES] : backedFix ? expectedFixRoles(entry, fix!, text) : needed.roles;
+    const roles = backedSecondLook ? secondLookRoles(entry.files, fix?.round) : backedFix ? expectedFixRoles(entry, fix!, text) : needed.roles;
     const recorded = new Set(entry.roles ?? []);
     const missingRoles = roles.filter((role) => !recorded.has(role)).sort();
     const shallow = (backedFix || backedSecondLook || needed.depth === "deep") && entry.depth !== "deep";
