@@ -34,7 +34,7 @@ export interface HttpBotApiOptions {
   /** Injectable for tests and for pointing a smoke run at a local fake server. */
   baseUrl?: string;
   fetchImpl?: typeof fetch;
-  /** Ceiling for any call other than a long poll. Default 30 s. */
+  /** Ceiling for any call other than a long poll. Default 30 s; a call in `REPEATABLE` waits at most `REPEATABLE_TIMEOUT_MS`. */
   requestTimeoutMs?: number;
 }
 
@@ -105,6 +105,30 @@ async function readRetryAfter(response: Response): Promise<number | undefined> {
 /** The codes of a fetch that made no connection (Bun's own names, and the system's). Any other failure may come after the send. */
 const NO_CONNECTION: ReadonlySet<string> = new Set(["ConnectionRefused", "FailedToOpenSocket", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETDOWN", "ENETUNREACH", "EHOSTUNREACH"]);
 
+/** What a long poll may take on top of its own `timeout` before it counts as lost. */
+export const LONG_POLL_GRACE_MS = 5_000;
+
+/**
+ * The calls that may be made twice without the chat showing it. On a connection that went silent (no answer and no
+ * error) they are given up early, so the next call opens a new one. A call that posts something is not here: it may
+ * have arrived, and a repeat would show twice, so it keeps the full ceiling.
+ */
+const REPEATABLE: ReadonlySet<string> = new Set([
+  "answerCallbackQuery",
+  "editMessageReplyMarkup",
+  "editMessageText",
+  "getChat",
+  "getChatMember",
+  "getFile",
+  "getMe",
+  "pinChatMessage",
+  "sendChatAction",
+  "setMessageReaction",
+  "setMyCommands",
+  "unpinChatMessage",
+]);
+export const REPEATABLE_TIMEOUT_MS = 10_000;
+
 export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
   const { token } = options;
   if (token.length === 0) {
@@ -116,7 +140,8 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
   const scrub = scrubber(token);
 
   async function call<T>(method: string, body: Record<string, unknown> | FormData, signal?: AbortSignal, timeoutMs?: number): Promise<T> {
-    const timeout = AbortSignal.timeout(timeoutMs ?? requestTimeoutMs);
+    const ceilingMs = REPEATABLE.has(method) ? Math.min(REPEATABLE_TIMEOUT_MS, requestTimeoutMs) : requestTimeoutMs;
+    const timeout = AbortSignal.timeout(timeoutMs ?? ceilingMs);
     const effective = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
     let response: Response;
     try {
@@ -183,7 +208,7 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
       if (params.limit !== undefined) {
         body.limit = params.limit;
       }
-      const updates = await call<BotUpdate[]>("getUpdates", body, params.signal, (timeoutSec + 15) * 1000);
+      const updates = await call<BotUpdate[]>("getUpdates", body, params.signal, timeoutSec * 1000 + LONG_POLL_GRACE_MS);
       return Array.isArray(updates) ? updates : [];
     },
     async sendMessage(params: SendMessageParams) {

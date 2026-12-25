@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { FakeBotApi } from "./fake-bot-api";
-import { UpdatePoller } from "./poller";
+import { DEFAULT_LONG_POLL_SEC, UpdatePoller } from "./poller";
 import { BotApiError } from "./types";
 
 test("readiness waits for a successful runtime response, including an empty batch", async () => {
@@ -34,7 +34,7 @@ test("the first batch is held until admission, and abandoned batches are never a
     let calls = 0;
     api.getUpdates = async ({ offset, signal, timeoutSec }) => {
       calls += 1;
-      expect(timeoutSec).toBe(calls === 1 ? 0 : 25);
+      expect(timeoutSec).toBe(calls === 1 ? 0 : DEFAULT_LONG_POLL_SEC);
       if (calls === 1) return [{ update_id: 42 }];
       confirm(offset);
       return await new Promise((resolve) => { signal?.addEventListener("abort", () => resolve([]), { once: true }); });

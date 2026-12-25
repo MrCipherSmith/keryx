@@ -40,10 +40,16 @@ export const POLLER_CONFLICT_REASON =
 
 const SHORT_POLL_PAUSE_MS = 1_000;
 
+/**
+ * How long one getUpdates waits for something to come. A connection can go silent without an error, and an update sent
+ * into it is seen only by the next call: this, the client's grace and the first backoff are the longest it can be late.
+ */
+export const DEFAULT_LONG_POLL_SEC = 10;
+
 export interface UpdatePollerOptions {
   api: BotApi;
   sink: UpdateSink;
-  /** Long-poll seconds per call. Default 25. */
+  /** Long-poll seconds per call. Default `DEFAULT_LONG_POLL_SEC`. */
   timeoutSec?: number;
   /** Abortable sleep. Injectable so tests never wait on a real clock. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -88,7 +94,7 @@ export class UpdatePoller {
   constructor(options: UpdatePollerOptions) {
     this.api = options.api;
     this.sink = options.sink;
-    this.timeoutSec = options.timeoutSec ?? 25;
+    this.timeoutSec = options.timeoutSec ?? DEFAULT_LONG_POLL_SEC;
     this.sleep = options.sleep ?? defaultSleep;
     this.backoffMs = options.backoffMs !== undefined && options.backoffMs.length > 0 ? options.backoffMs : [1_000, 2_000, 5_000, 15_000, 30_000];
     this.onStatus = options.onStatus ?? (() => undefined);
