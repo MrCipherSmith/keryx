@@ -156,8 +156,20 @@ afterAll(() => {
 });
 
 const TEST_FILE = 'import { expect, test } from "bun:test";\ntest("a", () => expect(1).toBe(1));\n';
+const importNew = (): void => write("src/user.ts", readFileSync(at("src/user.ts"), "utf8").replace("./m1", "./n1"));
+/** Changes that remove a path other files may import; `importers` are the unchanged files that still do. */
+const REMOVALS: Array<{ name: string; change: () => void; importers: string[] }> = [
+  { name: "a rename whose importer still names the old path", change: () => renameSync(at("src/m1.ts"), at("src/n1.ts")), importers: ["src/user.ts"] },
+  { name: "a rename with an edit whose importer still names the old path", change: () => { renameSync(at("src/m1.ts"), at("src/n1.ts")); append("src/n1.ts", "export const z = 1;\n"); }, importers: ["src/user.ts"] },
+  { name: "a deletion of an imported file", change: () => rmSync(at("src/m1.ts")), importers: ["src/user.ts"] },
+  { name: "a rename that updates its importer", change: () => { renameSync(at("src/m1.ts"), at("src/n1.ts")); importNew(); }, importers: [] },
+  { name: "a rename of a file nobody imports", change: () => renameSync(at("src/m3.ts"), at("src/n3.ts")), importers: [] },
+];
+const dependents = (dir: string): string[] => (readJson(path.join(dir, "blast-radius.json")).files as Array<{ file: string }>).map((entry) => entry.file);
+
 /** Deltas by what they change; `code` names the files whose changed code every reviewer of a full round has to read. */
-const DELTAS: Array<{ name: string; change: () => void; code?: string[] }> = [
+const DELTAS: Array<{ name: string; change: () => void; code?: string[]; importers?: string[] }> = [
+  ...REMOVALS,
   { name: "docs", change: () => write("docs/guide.md", "# Guide\n\nText.\n") },
   { name: "a test", change: () => write("src/m1.test.ts", TEST_FILE) },
   { name: "yml", change: () => write("src/ci.yml", "name: x\non: push\n") },
@@ -165,8 +177,6 @@ const DELTAS: Array<{ name: string; change: () => void; code?: string[] }> = [
   { name: "a comment", change: () => append("src/m1.ts", "// a note\n") },
   { name: "white space", change: () => write("src/m1.ts", readFileSync(at("src/m1.ts"), "utf8").replace("  return a", "    return a")) },
   { name: "a lockfile", change: () => write("bun.lock", "{}\n") },
-  { name: "a rename", change: () => renameSync(at("src/m3.ts"), at("src/n3.ts")) },
-  { name: "a rename with dependents", change: () => renameSync(at("src/m1.ts"), at("src/n1.ts")) },
   { name: "a mode change", change: () => chmodSync(at("src/m2.ts"), 0o755) },
   { name: "docs merged from main", change: () => {
     git(repo, "checkout", "-q", "main");
@@ -187,13 +197,15 @@ const DELTAS: Array<{ name: string; change: () => void; code?: string[] }> = [
 
 for (const size of ["light", "full"] as const) {
   describe(`a commit after a reviewed ${size} change`, () => {
-    for (const { name, change, code } of DELTAS) {
+    for (const { name, change, code, importers } of DELTAS) {
       test(name, async () => {
         restore(size);
         change();
         if (!name.startsWith("nothing")) commit(name);
         const dir = await plan(true);
+        if (importers !== undefined) expect(dependents(dir)).toEqual(importers);
         const { roles, readBy } = await review(dir, { early: true });
+        if (importers !== undefined && importers.length > 0) expect(roles).toContain("review-regression");
         const full = size === "full" || name.startsWith("growth");
         for (const file of code ?? []) expect(readBy(file)).toEqual(expect.arrayContaining(full ? FOR_CODE : ["review-logic", "review-testing-practices"]));
         expect(roles).toContain("review-logic");
@@ -230,22 +242,26 @@ test("a delta that deletes more files than the change still holds", async () => 
 }, E2E_TIMEOUT_MS);
 
 describe("a first pass", () => {
-  const FIRST: Array<{ name: string; change: () => void; read: boolean }> = [
+  const FIRST: Array<{ name: string; change: () => void; read?: boolean; importers?: string[] }> = [
+    ...REMOVALS,
     { name: "seven docs files", change: () => { for (let n = 1; n <= 7; n += 1) write(`docs/d${n}.md`, `# Page ${n}\n`); }, read: true },
     { name: "seven tests", change: () => { for (let n = 1; n <= 7; n += 1) write(`src/t${n}.test.ts`, TEST_FILE); }, read: true },
     { name: "one docs file", change: () => write("docs/one.md", "# One\n"), read: true },
-    { name: "seven renames, one with dependents", change: () => { for (let n = 1; n <= 7; n += 1) renameSync(at(`src/m${n}.ts`), at(`src/n${n}.ts`)); }, read: false },
+    { name: "seven renames, two of them still imported", change: () => { for (let n = 1; n <= 7; n += 1) renameSync(at(`src/m${n}.ts`), at(`src/n${n}.ts`)); }, importers: ["src/user.ts"] },
     { name: "a lockfile alone", change: () => write("bun.lock", "{}\n"), read: false },
   ];
-  for (const { name, change, read } of FIRST) {
+  for (const { name, change, read, importers } of FIRST) {
     test(name, async () => {
       git(repo, "checkout", "-q", "-f", "feature");
       git(repo, "reset", "-q", "--hard", "main");
       rmSync(reviews(), { recursive: true, force: true });
       change();
       commit(name);
-      const { roles } = await review(await plan(false), { early: true });
-      if (read) expect(roles).toContain("review-logic");
+      const dir = await plan(false);
+      if (importers !== undefined) expect(dependents(dir)).toEqual(importers);
+      const { roles } = await review(dir, { early: true });
+      if (importers !== undefined && importers.length > 0) expect(roles).toContain("review-regression");
+      if (read === true) expect(roles).toContain("review-logic");
     }, E2E_TIMEOUT_MS);
   }
 });

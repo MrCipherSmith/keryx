@@ -282,6 +282,11 @@ export type BlastRadius = {
   maxFiles: number;
   /** The changed-file set this radius was computed from, sorted. */
   changedFiles: string[];
+  /**
+   * The paths the change removes: deleted files and the old paths of renames. Walked like changed files, but kept apart:
+   * `changedFiles` is compared with the package's scope and the pull request's file list, which do not hold them.
+   */
+  removedFiles?: string[];
   /** The reviewed set, closest first. */
   files: BlastRadiusEntry[];
   dropped: BlastRadiusDrop[];
@@ -392,6 +397,8 @@ function rankOrder(a: Pick<Candidate, "hop" | "fanIn" | "file">, b: Pick<Candida
 export function computeBlastRadius(input: {
   graph: GraphData;
   changedFiles: readonly string[];
+  /** Deleted files and the old paths of renames; `graph` then has to come from `withRemovedFiles`. */
+  removedFiles?: readonly string[] | undefined;
   testFiles?: readonly string[] | undefined;
   config?: BlastRadiusConfigOverrides | undefined;
   /**
@@ -409,7 +416,8 @@ export function computeBlastRadius(input: {
   const nodePaths = new Set(graph.nodes.map((node) => node.path));
 
   const changedFiles = [...new Set(input.changedFiles.map(normalizeFile).filter((file) => file.length > 0))].sort();
-  const changedSet = new Set(changedFiles);
+  const removedFiles = [...new Set((input.removedFiles ?? []).map(normalizeFile).filter((file) => file.length > 0 && !changedFiles.includes(file)))].sort();
+  const changedSet = new Set([...changedFiles, ...removedFiles]);
   const unresolved: BlastRadiusUnresolved[] = [];
   const seeds: string[] = [];
 
@@ -435,6 +443,10 @@ export function computeBlastRadius(input: {
     seeds.push(file);
   }
 
+  const changedSeeds = seeds.length;
+  // A removed file without a node is imported by nobody (`withRemovedFiles` adds one for each that is).
+  seeds.push(...removedFiles.filter((file) => nodePaths.has(file) && classifyPath(file, config.scope) === null));
+
   const closer = closerNeighbours(graph);
   const best = new Map<string, Candidate>();
   const reasoned = new Map<string, BlastRadiusDrop>();
@@ -445,7 +457,8 @@ export function computeBlastRadius(input: {
     const result = computeSymbolReach({
       graph,
       seeds,
-      changedFiles,
+      changedFiles: [...changedSet],
+      removedFiles: new Set(removedFiles),
       diff: input.symbols.diff,
       read: input.symbols.read,
       depth: config.depth,
@@ -543,7 +556,7 @@ export function computeBlastRadius(input: {
   const testFiles = input.testFiles ?? [];
   if (config.includeRelatedTests && testFiles.length > 0) {
     const normalizedTests = testFiles.map(normalizeFile);
-    for (const seed of changedFiles) {
+    for (const seed of changedSet) {
       for (const test of relatedByNamingAndDirectory(seed, normalizedTests)) {
         if (changedSet.has(test) || best.has(test) || classifyPath(test, config.scope) !== null) {
           continue;
@@ -648,12 +661,13 @@ export function computeBlastRadius(input: {
     depth: config.depth,
     maxFiles: config.maxFiles,
     changedFiles,
+    ...(removedFiles.length === 0 ? {} : { removedFiles }),
     files,
     dropped,
     unresolved,
     counts: {
       changedFilesSeen: changedFiles.length,
-      changedFilesResolved: seeds.length - ambiguousSeeds,
+      changedFilesResolved: changedSeeds - ambiguousSeeds,
       changedFilesUnresolved: unresolved.length,
       candidates: best.size,
       retained: files.length,
@@ -762,13 +776,15 @@ export type BlastRadiusRecomputeDecision = {
 export function blastRadiusRecomputeDecision(input: {
   changedFiles: readonly string[];
   isFinalRound: boolean;
-  previous?: { changedFiles: readonly string[]; depth: number; maxFiles: number } | undefined;
+  /** Deleted files and the old paths of renames: a change of theirs moves the set too. */
+  removedFiles?: readonly string[] | undefined;
+  previous?: { changedFiles: readonly string[]; removedFiles?: readonly string[] | undefined; depth: number; maxFiles: number } | undefined;
   depth?: number | undefined;
   maxFiles?: number | undefined;
 }): BlastRadiusRecomputeDecision {
-  const now = [...new Set(input.changedFiles.map(normalizeFile).filter((file) => file.length > 0))].sort();
+  const now = [...new Set([...input.changedFiles, ...(input.removedFiles ?? [])].map(normalizeFile).filter((file) => file.length > 0))].sort();
   const previous = input.previous;
-  const before = previous === undefined ? [] : [...new Set(previous.changedFiles.map(normalizeFile))].sort();
+  const before = previous === undefined ? [] : [...new Set([...previous.changedFiles, ...(previous.removedFiles ?? [])].map(normalizeFile))].sort();
   const added = now.filter((file) => !before.includes(file));
   const removed = before.filter((file) => !now.includes(file));
 
@@ -1103,8 +1119,9 @@ export function screenBlastRadiusFindings<T extends Partial<StructuredReviewFind
 ): BlastRadiusScreenResult<T> {
   const minSeverity = options?.minSeverity ?? "major";
   const floor = severityRank(minSeverity);
-  const inScope = new Set<string>([...radius.files.map((entry) => entry.file), ...radius.changedFiles.map(normalizeFile)]);
-  const tokens = changeTokens(radius.changedFiles);
+  const changed = [...radius.changedFiles, ...(radius.removedFiles ?? [])];
+  const inScope = new Set<string>([...radius.files.map((entry) => entry.file), ...changed.map(normalizeFile)]);
+  const tokens = changeTokens(changed);
 
   const accepted: T[] = [];
   const rejected: BlastRadiusRejection[] = [];
@@ -1238,6 +1255,7 @@ export function renderBlastRadiusMarkdown(radius: BlastRadius): string {
   lines.push(`max_files: ${radius.maxFiles}`);
   lines.push(`graph: ${radius.graph.nodes} nodes, ${radius.graph.edges} edges`);
   lines.push(`changed_files: ${radius.counts.changedFilesSeen}`);
+  if (radius.removedFiles !== undefined) lines.push(`removed_files: ${radius.removedFiles.length}`);
   lines.push(`changed_files_unresolved: ${radius.counts.changedFilesUnresolved}`);
   lines.push(`candidates: ${radius.counts.candidates}`);
   lines.push(`retained: ${radius.counts.retained}`);
@@ -1436,6 +1454,7 @@ export function renderBlastRadiusDispatchBrief(radius: BlastRadius): string {
   lines.push("regression claim.");
   lines.push("");
   lines.push(`CHANGED (${radius.changedFiles.length}): ${radius.changedFiles.join(", ") || "none"}`);
+  if (radius.removedFiles !== undefined) lines.push(`DELETED OR RENAMED AWAY (${radius.removedFiles.length}): ${radius.removedFiles.join(", ")}`);
   lines.push("");
   // The header states the bound the entries actually obey. Related tests are
   // ranked one hop beyond the graph depth so the cap reaches them first, so a
