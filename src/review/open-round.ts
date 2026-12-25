@@ -1,5 +1,7 @@
 import path from "node:path";
 import { listReviewPackages, pullFromTarget } from "./bot/packages";
+import { defaultGitRunner, type GitRunner } from "./git-base";
+import { remoteRepo } from "./pr-head-fallback";
 import { readRoundRecord } from "./round-record";
 
 /**
@@ -8,24 +10,37 @@ import { readRoundRecord } from "./round-record";
  * open round stayed empty. Undefined when no such round is open, or when `head` names a commit no open round reviewed.
  * A package that a later one continues (its round.json names it as `previous`: a later pass of the round, flow 566, or the
  * next round) is not the open round, whatever its status says; the newest open package is named first.
+ * A round stays open until it is completed: an ingest into it turns its mode to `ingest` but leaves the round.json that
+ * `start` wrote. An imported package has no round.json and never refuses.
+ * The pull request may be spelled as its address, `owner/repo#7`, `#7` or `7`; a number alone means the repository of
+ * `origin`, and matches nothing elsewhere.
  */
-export async function openRoundRefusal(cwd: string, ref: string, head: string | undefined): Promise<string | undefined> {
-  const wanted = pullFromTarget({ ref });
+export async function openRoundRefusal(cwd: string, ref: string, head: string | undefined,
+  git: GitRunner = defaultGitRunner(cwd, { timeoutMs: 20_000 })): Promise<string | undefined> {
+  const origin = await git(["remote", "get-url", "origin"]).then(
+    (result) => (result.exitCode === 0 ? remoteRepo(result.stdout) : undefined), () => undefined);
+  const wanted = pullFromTarget({ ref: ref.trim(), repository: origin });
   const given = head?.toLowerCase();
   const listed = await listReviewPackages(cwd);
   const continued = new Set<string>();
+  const started = new Set<string>();
   for (const { dir } of listed) {
     let previous: string | undefined;
     try {
-      previous = readRoundRecord(dir)?.previous?.packagePath;
+      const record = readRoundRecord(dir);
+      if (record !== undefined) started.add(dir);
+      previous = record?.previous?.packagePath;
     } catch {
-      previous = undefined; // a malformed round.json names no earlier package
+      started.add(dir); // a malformed round.json is still one `start` wrote; it names no earlier package
     }
     if (previous !== undefined) continued.add(path.resolve(cwd, previous));
   }
-  const open = listed.filter(({ dir, manifest, repo, number }) => {
-    if (manifest.mode !== "review-flow" || manifest.status === "closed" || continued.has(path.resolve(dir))) return false;
-    const same = wanted === null ? manifest.target.ref === ref : number === wanted.number && repo?.toLowerCase() === wanted.repo.toLowerCase();
+  const open = listed.filter(({ dir, manifest }) => {
+    if ((manifest.mode !== "review-flow" && !started.has(dir)) || manifest.status === "closed" || continued.has(path.resolve(dir))) return false;
+    const stored = pullFromTarget({ ref: manifest.target.ref, repository: manifest.target.repository ?? origin });
+    const same = wanted === null || stored === null
+      ? manifest.target.ref === ref
+      : stored.number === wanted.number && stored.repo.toLowerCase() === wanted.repo.toLowerCase();
     const recorded = manifest.target.head?.toLowerCase();
     return same && (given === undefined || recorded === undefined || recorded.startsWith(given) || given.startsWith(recorded));
   });

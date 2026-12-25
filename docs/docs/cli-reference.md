@@ -4552,6 +4552,8 @@ keryx skills judge-check <skill-id> --judge <provider>[:<model>] [--scope bundle
 keryx skills stocktake [--scope bundled|all] [--quick] [--json]
 ```
 
+`keryx skills install --profile minimal|recommended|full|custom` (also run by `keryx init` and `keryx update`) refreshes the bundled skill files under `.metaproject/skills/gdskills/`. A file you have not touched is updated. A file you edited is replaced too, but first your version is copied to `.metaproject/data/gdskills/skill-backups/` (an earlier backup is never overwritten) and the install names both paths in its warnings. `skills-installed.json` in `.metaproject/core/gdskills/` records what keryx wrote; without that record (the first run after an upgrade) every file that differs from the bundled copy is copied and named, whether you edited it or an earlier version installed it. Your own files and skill folders are left alone.
+
 | Subcommand | Flags / args | Description |
 |---|---|---|
 | `status` | `--json` | Print the local gdskills install status summary. |

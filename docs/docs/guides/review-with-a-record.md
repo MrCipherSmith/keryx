@@ -191,9 +191,12 @@ The cost of the choice, stated: running `review ingest` twice with no
 what the record says happened, and it is the safe direction — reusing the
 directory would delete exactly the signal a genuinely stuck round produces.
 
-One case is refused instead: `review ingest --target pr` with no `--review-id` while a round
-that `review start` opened for the same pull request is still open. The message names the
-round; pass its id to record the findings there, or a new id for a separate package.
+One case is refused instead: `review ingest` (with `--target pr` or no `--target`) with no
+`--review-id` while a round that `review start` opened for the same pull request is still open.
+A round stays open until `review complete` closes it, also after findings were ingested into it.
+The pull request may be named by its address, `owner/repo#7`, `#7` or `7`; a number alone means
+the repository of `origin`. The message names the round; pass its id to record the findings
+there, or a new id for a separate package.
 
 ## Who runs the round
 

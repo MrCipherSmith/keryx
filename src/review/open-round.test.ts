@@ -24,6 +24,37 @@ test("an open round of the same pull request is named, with the flag that record
   expect(await openRoundRefusal(cwd, REF, HEAD.slice(0, 12))).toContain("r1");
 });
 
+const git = (origin: string | undefined) => async () =>
+  ({ stdout: origin ?? "", stderr: "", exitCode: origin === undefined ? 2 : 0 });
+const ORIGIN = git("git@github.com:Example/project.git");
+
+test("the pull request is found however it is named", async () => {
+  await round("r1");
+  for (const ref of [REF, `${REF}/files`, "example/project#7", "#7", "7", " 7 "]) {
+    expect(await openRoundRefusal(cwd, ref, undefined, ORIGIN)).toContain("round r1");
+  }
+});
+
+test("a round started by number is found by the address", async () => {
+  await round("r1", { target: { kind: "pr", ref: "7", head: HEAD } });
+  expect(await openRoundRefusal(cwd, REF, undefined, ORIGIN)).toContain("round r1");
+  expect(await openRoundRefusal(cwd, "https://github.com/other/project/pull/7", undefined, ORIGIN)).toBeUndefined();
+});
+
+test("a number alone means the repository of origin only", async () => {
+  await round("r1");
+  expect(await openRoundRefusal(cwd, "7", undefined, git("https://github.com/other/project.git"))).toBeUndefined();
+  expect(await openRoundRefusal(cwd, "7", undefined, git(undefined))).toBeUndefined();
+});
+
+test("a round stays open after an ingest into it, until it is completed", async () => {
+  await round("r1", { mode: "ingest" });
+  await continues("r1", "gone");
+  expect(await openRoundRefusal(cwd, REF, undefined, ORIGIN)).toContain("round r1");
+  await round("r1", { mode: "ingest", status: "closed" });
+  expect(await openRoundRefusal(cwd, REF, undefined, ORIGIN)).toBeUndefined();
+});
+
 test("a closed round, an imported package, another pull request or another commit does not refuse", async () => {
   await round("closed", { status: "closed" });
   await round("imported", { mode: "ingest" });

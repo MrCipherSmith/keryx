@@ -10,7 +10,7 @@ const PR_URL = /github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/;
 const FULL_SHA = /^[0-9a-f]{40}$/i;
 
 /** `owner/name` of a GitHub remote URL (https, ssh or scp form), lowercased; undefined for anything else. */
-function remoteRepo(url: string): string | undefined {
+export function remoteRepo(url: string): string | undefined {
   const match = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
   return match ? `${match[1]}/${match[2]}`.toLowerCase() : undefined;
 }
