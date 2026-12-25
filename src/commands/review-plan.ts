@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { pathFrom, shellWord } from "../lib/shell-quote";
+import { printedPath, shellWord } from "../lib/shell-quote";
 import { printText } from "../lib/terminal-print";
 import { terminalSafeLines } from "../lib/terminal-safe";
 import { optionValue } from "../lib/args";
@@ -116,10 +116,9 @@ export function nextStepOf(estimate: Pick<RoundEstimate, "overThreshold">, confi
   return estimate.overThreshold && !confirmed ? `confirm plan (card ${CONFIRM_PLAN_TOOL} / keryx review confirm-plan)` : "dispatch";
 }
 
-/** Paths are printed relative to `cwd`: they are copied from here, and an escaped directory name would not work. */
 export function renderPlanSummary(plan: ReviewPlan, cwd: string = process.cwd()): string {
   const lines = [
-    `plan: ${pathFrom(cwd, plan.package)}`,
+    `plan: ${printedPath(cwd, plan.package)}`,
     plan.round.line,
     `slices: fix ${plan.slices.fix.length}, new ${plan.slices.new.length}${plan.slices.secondLook === undefined ? "" : `, second-look ${plan.slices.secondLook.length}`}`,
     ...(plan.split === undefined || plan.split === null ? [] : [`dispatches: fix: ${plan.split.fix.slices} slices / ${plan.split.fix.dispatches} dispatches, new: ${plan.split.new.slices} slices / ${plan.split.new.dispatches} dispatches${plan.split.secondLook === undefined ? "" : `, second-look: ${plan.split.secondLook.slices} slices / ${plan.split.secondLook.dispatches} dispatches`}`]),
@@ -127,8 +126,8 @@ export function renderPlanSummary(plan: ReviewPlan, cwd: string = process.cwd())
     `estimate: ${plan.dispatches} dispatches, ${plan.minutes.min}-${plan.minutes.max} min${plan.overThreshold ? ` — over threshold (${plan.overReasons.join("; ")})` : ""}`,
     ...plan.warnings.map((warning) => `warning: ${warning}`),
     `next: ${plan.next}`,
-    ...(plan.desktopDispatch ? [`Read ${pathFrom(cwd, plan.desktopDispatch)} with read_file and pass each path in assignments to spawn_subagent as its sole assignment argument. All payloads passed dispatch-check.`] : []),
-    `written: ${pathFrom(cwd, path.join(plan.package, PLAN_FILE))}`,
+    ...(plan.desktopDispatch ? [`Read ${printedPath(cwd, plan.desktopDispatch)} with read_file and pass each path in assignments to spawn_subagent as its sole assignment argument. All payloads passed dispatch-check.`] : []),
+    `written: ${printedPath(cwd, path.join(plan.package, PLAN_FILE))}`,
   ];
   return terminalSafeLines(lines);
 }
@@ -294,7 +293,7 @@ export async function runPlan(args: string[], deps: PlanDeps): Promise<void> {
   // them again now, for the roster the estimate counts: one driver per dispatch, so `review next` and plan.json agree.
   const plannedRoles = estimate.perRole.map(entry => entry.role);
   const drivers = await writeWaveDrivers({ packageDir, manifest, sliceDir: path.dirname(manifestPath), reviewers: plannedRoles });
-  if (drivers.length !== estimate.dispatches) warnings.push(`${drivers.length} driver(s) written for ${estimate.dispatches} planned dispatch(es); re-run \`keryx review slice --package ${shellWord(pathFrom(cwd, packageDir))}\``);
+  if (drivers.length !== estimate.dispatches) warnings.push(`${drivers.length} driver(s) written for ${estimate.dispatches} planned dispatch(es); re-run \`keryx review slice --package ${shellWord(printedPath(cwd, packageDir))}\``);
   const confirmed = planConfirmed(packageDir, estimate) || (!desktopMode && await autoConfirmPlan(packageDir, estimate, "project-auto"));
   if (confirmed && readPlanConfirmation(packageDir)?.confirmedVia === "auto-policy") warnings.push("Plan automatically authorized by the bounded review policy; see plan-confirmation.json.");
   const byKind = slicesByKind(manifest);

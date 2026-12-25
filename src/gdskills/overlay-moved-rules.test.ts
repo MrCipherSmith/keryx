@@ -9,7 +9,7 @@ import { projectRuleEntry } from "./import-rules";
 import { syncOverlay, type OverlayResult, type SyncOverlayOptions } from "./overlay";
 import { migrateMovedRuleRegistry, readProjectRuleRegistry, sha256Hex, updateProjectRuleRegistry } from "./project-rules";
 import { MOVED_RULES } from "./retired-rules";
-import { resolveRuleReference, ruleReferences } from "./rule-references";
+import { resolveRuleReference, ruleReferences, unresolvedRuleReferences } from "./rule-references";
 import { updateProjectRules } from "./update-rules";
 
 // A rule of the source at a name keryx moved out of `core/`: one copy, where a citation is resolved.
@@ -246,6 +246,62 @@ describe("an install made before the rule followed its move", () => {
       const own = (await updateProjectRules({ projectRoot: project })).rules.find((rule) => rule.ref.endsWith("git-rules.mdc"));
       expect(own).toMatchObject({ status: "skipped", reason: expect.stringContaining("overlay") });
     }
+  });
+});
+
+describe("a copy at the old place that the overlay did not install", () => {
+  /** What `keryx skills import --rules` leaves: the file under `core/` and its registry entry. */
+  async function ownCopy(text: string): Promise<void> {
+    await put(project, OLD, text);
+    const entry = projectRuleEntry({ ref: "core/git-rules.mdc", gatedText: text, origin: "elsewhere/git-rules.mdc", originSha256: sha256Hex(text) }, "copy");
+    await updateProjectRuleRegistry(project, { upsert: [entry] });
+  }
+
+  test("with the source's text it is adopted, as the one copy at the new place", async () => {
+    await ownCopy("one\n");
+    expect(row(await run("install", { dryRun: true }))).toEqual([{ ref: "process/git-rules.mdc", path: NEW, status: "adopted" }]);
+    expect(copies()).toEqual([OLD]);
+    expect(row(await run("install"))).toEqual([{ ref: "process/git-rules.mdc", path: NEW, status: "adopted" }]);
+    await expectOneCopy("one\n");
+    expect(row(await run("update"))[0]?.status).toBe("unchanged");
+  });
+
+  test("with another text it is local and stays the only copy, until --force", async () => {
+    await ownCopy("mine\n");
+    for (const command of ["install", "update"] as const) {
+      expect(row(await run(command))).toEqual([{ ref: "core/git-rules.mdc", path: OLD, status: "local" }]);
+      expect(copies()).toEqual([OLD]);
+      expect(await read(OLD)).toBe("mine\n");
+    }
+    expect((await run("update", { force: true })).rules.find((rule) => rule.path === NEW)).toMatchObject({ status: "updated", reason: expect.stringContaining("--force") });
+    await expectOneCopy("one\n");
+  });
+
+  test("beside a copy at the new place it is left alone", async () => {
+    await ownCopy("mine\n");
+    await put(project, NEW, "one\n");
+    expect(row(await run("install"))).toEqual([{ ref: "process/git-rules.mdc", path: NEW, status: "adopted" }]);
+    expect(await read(OLD)).toBe("mine\n");
+  });
+});
+
+describe("a source that spells a layer directory in other letter case", () => {
+  test("its rules go where a citation is read, and other directories keep their case", async () => {
+    await put(source, "rules/Process/house.mdc", "house\n");
+    await put(source, "rules/House/own.mdc", "own\n");
+    const result = await run("install");
+    expect(result.rules.map((rule) => rule.path)).toContain(`${RULES}/process/house.mdc`);
+    expect(result.rules.map((rule) => rule.path)).toContain(`${RULES}/House/own.mdc`);
+    expect((await loadOverlayRecord(project))?.rules.map((entry) => entry.path)).toContain(`${RULES}/process/house.mdc`);
+    expect(await unresolvedRuleReferences(project, "Read `Process/house.mdc`.")).toEqual([]);
+  });
+
+  test("one that is not read keeps the rules installed from it", async () => {
+    await put(source, "rules/Process/house.mdc", "house\n");
+    await run("install");
+    await rm(path.join(source, "rules/Process"), { recursive: true });
+    await symlink("nowhere", path.join(source, "rules/Process"));
+    expect((await run("update")).rules.find((rule) => rule.ref === "process/house.mdc")?.status).toBe("skipped");
   });
 });
 

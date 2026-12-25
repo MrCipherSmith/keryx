@@ -6,6 +6,11 @@ import { PassThrough } from "node:stream";
 import { sha256Hex } from "../gdskills/project-rules";
 import { createFlowService } from "../flow/service";
 import { git } from "../review/layers.test-helpers";
+import { finalizeProgressCommentForReview, type ProgressGitHubPort } from "../review/pr-progress-comment";
+import { registerSessionPackage } from "../review/session-attempt";
+import { computeBotMetrics } from "../review/bot/metrics";
+import { printErrorText } from "../lib/terminal-print";
+import { renderReviewsText } from "../tui/reviews-inspector-text";
 import { formatReviewDepthLines, loadReviewDepth, renderReviewDegradationText, renderReviewDepthText, renderReviewLayersText, renderReviewParityText, renderReviewReadinessText } from "../tui/review-panel";
 import { flowCommand } from "./flow";
 import { learnCommand } from "./learn";
@@ -275,6 +280,25 @@ test("keryx review publish asks about a hostile pull request in one line, and sa
   expect(printed.join("\n")).not.toContain("escapes");
 });
 
+test("review publish and review complete show a line break in the pull request of a package as an escape in their warnings", async () => {
+  await put(`${PACKAGE}/manifest.json`, { reviewId: "pr-7", target: { kind: "pr", ref: `acme/app#7${BREAK}` } });
+  const registered = await registerSessionPackage({ cwd: project, packageDir: path.join(project, PACKAGE), resolveKey: async () => { throw new Error("not reached"); } });
+  const progress = await finalizeProgressCommentForReview({ cwd: project, targetRef: `acme/app#7x${BREAK}`, reviewId: "pr-7", status: "completed", stageLabel: "review complete", port: {} as ProgressGitHubPort });
+  for (const reason of ["skipped" in registered ? registered.skipped : "", progress.ok ? "" : progress.reason]) {
+    expect(reason).toContain(SHOWN);
+    printed.length = 0;
+    printErrorText(`warning: ${reason}`);
+    expectSafe(printed.join("\n"));
+  }
+});
+
+test("skills update --rules refuses a registered path outside the project in one line", async () => {
+  await put(".metaproject/metaproject.json", { modules: { gdskills: { projectRuleRegistry: [{ kind: "rule", ref: "r.mdc", mode: "copy", sha256: SHA, path: `../r${BREAK}.mdc`, origin: "x" }] } } });
+  await skillsCommand(["update", "--rules"]);
+  expect(printed.join("\n")).toContain("path segment");
+  expectSafe(printed.join("\n"));
+});
+
 test("skills sync lists the files it copies with control characters made visible", async () => {
   await skillsCommand(["export", SKILL, "--runtime", "codex"]);
   printed.length = 0;
@@ -301,7 +325,14 @@ test("a command printed for copying never carries a registry name a shell would 
 });
 
 test("the review panel and the /review texts show a package with control characters made visible", async () => {
+  const manifest = JSON.parse(await readFile(path.join(project, PACKAGE, "manifest.json"), "utf8")) as object;
+  await put(`${PACKAGE}/manifest.json`, { ...manifest, target: { kind: "pr", ref: `https://github.com/a${EVIL}/b/pull/1`, head: "\u001b[2J\nFORGED" } });
+  const metrics = await computeBotMetrics(project);
+  expect(metrics.rows).toHaveLength(1);
   const rows = await loadReviewDepth(project);
+  const reviews = renderReviewsText(metrics, rows);
+  expect(reviews).toContain(`a${SHOWN}/b#1  round 1  head \\x1b[2J\\x0a`);
+  expectSafe(reviews);
   const evil = { reviewer: `review-x${BREAK}`, reason: `overlap group group${BREAK}` };
   const row = { ...rows[0]!, excluded: [evil], missing: [evil.reviewer], rolesOff: [evil.reviewer], timing: `timing${BREAK}`,
     parity: { notRun: 1, cap: undefined, notRunIds: [`m${BREAK}`], held: [], followUps: [{ id: "review-x:fu1", text: `do${BREAK}`, state: "open" as const }] },

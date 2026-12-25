@@ -30,6 +30,7 @@ import { writeJudgeRecording, type JudgeRecordingEntry, type JudgeRecordingSampl
 import { recordScout, scoutImports, scoutSkill, scoutVetCandidate } from "../gdskills/governance/scout";
 import { runStocktake } from "../gdskills/governance/stocktake";
 import { defaultModelFor } from "../harness/provider/single-turn";
+import { printedPath } from "../lib/shell-quote";
 import { printError, printErrorLine, printErrorText, printLine } from "../lib/terminal-print";
 import { optionValue } from "../lib/args";
 import { buildEvalJudge } from "./model-eval-judge";
@@ -401,7 +402,7 @@ async function scoutCommand(args: readonly string[]): Promise<void> {
     );
   }
   if (record !== undefined) {
-    printLine(`Recorded to ${path.join(path.resolve(root, record), "governance", "scout.json")}`);
+    printLine(`Recorded to ${printedPath(process.cwd(), path.join(path.resolve(root, record), "governance", "scout.json"))}`);
   }
 }
 

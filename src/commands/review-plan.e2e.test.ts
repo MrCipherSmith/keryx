@@ -136,6 +136,32 @@ describe("plan → ingest with an unplaceable quote → fix commit → plan", ()
     expect(existsSync(lineOf(consolidated, "findings"))).toBe(true);
     expect(existsSync(lineOf(consolidated, "dispositions"))).toBe(true);
     expect(lineOf(consolidated, "next")).toContain(`ledger build --package ${pkg} --findings ${lineOf(consolidated, "findings")}`);
+
+    const verified = await run("verify-run", "--package", pkg, "--finding", "F-1", "--", "true");
+    expect(existsSync(/; saved to (.+)$/m.exec(verified)![1]!)).toBe(true);
+    printed.length = 0;
+    await reviewCommand(["estimate", "--package", pkg, "--confirm", "--quote", "go ahead"], { isTerminal: () => true });
+    expect(existsSync(/ recorded in (.+)$/m.exec(printed.join("\n"))![1]!)).toBe(true);
+    expect(existsSync(lineOf(await run("release", path.basename(pkg)), "path"))).toBe(true);
+  }, E2E_TIMEOUT_MS);
+
+  test("the printed plan binds the session to its package whatever the shell line changed directory with", async () => {
+    const printed: string[] = [];
+    console.log = (...parts: unknown[]) => void printed.push(parts.join(" "));
+    await reviewCommand(["plan", "--target", "feature", "--ref", "main"]);
+    const text = printed.join("\n");
+    const pkg = /^plan: (.+)$/m.exec(text)![1]!;
+    expect(path.isAbsolute(pkg)).toBe(true);
+    for (const cd of ["", "cd ~/x && ", 'cd "$HOME/x" && ', 'cd "$(git rev-parse --show-toplevel)" && ']) {
+      const named = sessionReviewNames(
+        [
+          { role: "assistant", toolCalls: [{ id: "p", name: "shell_exec", arguments: JSON.stringify({ command: `${cd}keryx review plan --target feature --ref main` }) }] },
+          { role: "tool", toolCallId: "p", content: text },
+        ],
+        process.cwd(),
+      );
+      expect(named.packageDirs).toEqual([pkg]);
+    }
   }, E2E_TIMEOUT_MS);
 
   test("a printed command quotes a package path a shell would split", async () => {
@@ -144,7 +170,7 @@ describe("plan → ingest with an unplaceable quote → fix commit → plan", ()
     await mkdir(away);
     const result = await reviewNext({ packageDir: recorded.package });
     expect(renderNext({ ...result, package: path.join(away, "p") }, process.cwd())).toContain("--package 'my dir;x/p'");
-    await expect(reviewNext({ packageDir: path.join(away, "p") })).rejects.toThrow("keryx review slice --package 'my dir;x/p'");
+    await expect(reviewNext({ packageDir: path.join(away, "p") })).rejects.toThrow(`keryx review slice --package '${path.join(away, "p")}'`);
   }, E2E_TIMEOUT_MS);
 
   test("a light code-only change dispatches its testing reviewer on the actual diff", async () => {

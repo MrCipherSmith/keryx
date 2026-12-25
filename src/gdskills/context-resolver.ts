@@ -14,6 +14,7 @@ import { isDocumentCitation, loadReferences, normaliseCitedPath, REFERENCES_PATH
 import { PROJECT_RULES_DIR, projectRulePathFor, readProjectRuleRegistry, sha256Hex, type ProjectRuleRegistryEntry } from "./project-rules";
 import { PROJECT_SKILLS_MANIFEST_PATH, resolveOriginPath, type ProjectSkillRegistryEntry } from "./project-skills";
 import { MOVED_RULES, movedToPackId } from "./retired-rules";
+import { canonicalRuleReference, movedRuleReference } from "./rule-references";
 import { parseRuleFrontmatter, type RuleFrontmatter } from "./rule-frontmatter";
 import { frontmatterList, frontmatterScalar } from "./skill-frontmatter";
 import { readJsonFileOr } from "../lib/json";
@@ -514,10 +515,12 @@ function withStackShadowKeys(map: Map<string, string>, stackPaths: readonly stri
 /** A backticked `.md`/`.mdc` path, with or without a `#heading` anchor; only the path is captured. */
 const CITATION = /`([^`\s#]+\.mdc?)(?:#[^`\s]*)?`/g;
 
-/** A rule cites `core/X.mdc` or `X.mdc` whichever way the project laid its rules out: the project rules folder as written, then with the `core/` prefix flipped, then the repo path as written. */
+/** A rule cites `core/X.mdc` or `X.mdc` whichever way the project laid its rules out: the project rules folder as written, then with the `core/` prefix flipped, then where keryx moved the rule, then the repo path as written. A layer directory is tried in keryx's spelling first. */
 function citationOptions(cite: string): string[] {
   const flipped = cite.startsWith("core/") ? cite.slice("core/".length) : `core/${cite}`;
-  return [`${PROJECT_RULES_DIR}/${cite}`, `${PROJECT_RULES_DIR}/${flipped}`, cite];
+  const moved = movedRuleReference(cite) ?? movedRuleReference(flipped);
+  const names = moved === undefined ? [canonicalRuleReference(cite), cite, flipped] : [cite, flipped, moved];
+  return [...names.map((name) => `${PROJECT_RULES_DIR}/${name}`), cite];
 }
 
 async function collectContracts(

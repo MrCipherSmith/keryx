@@ -2887,7 +2887,10 @@ warning names the file and the backup. A file that cannot be saved, or cannot be
 read, is **not** replaced: the warning says it was not updated, and the next
 `keryx update` tries again. Keep project additions in a project skill under
 `.metaproject/project-skills/<module>/<name>/`, which `update` does not rewrite.
-Files you added to a bundled skill's directory are left alone.
+Files you added to a bundled skill's directory are left alone, except a
+`SKILL.<runtime>.md` (`claude`, `codex`, `cursor`, `zed` or `opencode`): these are
+keryx's own build files, and one that keryx does not ship is removed without a
+backup.
 
 What keryx wrote is recorded in `.metaproject/core/gdskills/skills-installed.json`.
 A project with no record yet (the first update from an older version) cannot tell
@@ -4651,7 +4654,9 @@ with hooks off, using git's own credentials and your own SSH command
 (`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH`); git never prompts. How SSH is
 told not to prompt follows the program's name (`plink` and `tortoiseplink` take
 their own option), or `GIT_SSH_VARIANT` or `ssh.variant` when you set one. A value that
-carries a credential, a query or a fragment is refused and not printed. In text
+carries a credential, a query or a fragment is refused and not printed. An `@`
+inside the path of an `https` or `ssh` URL without a user name counts as a
+credential, except in a scope such as `/@acme/repo.git`; write it `%40`. In text
 output, in error messages and in the `Origin` line of an installed `SKILL.md` the
 user name of an address is shown as `***` unless it is `git`; `--json`,
 `overlay.json` and the rule entries in `metaproject.json` hold the address as you
@@ -4673,7 +4678,9 @@ source, read only that one; what another layout holds is listed as not read. The
 flat layout never reads `rules/project/`, which belongs to the layout at the root.
 
 When the recorded layout holds nothing any more, the run stops with exit `2` and
-removes nothing. It does the same when it would remove skills or rules that the
+removes nothing. Skills marked `deprecated: true` there are something: when only
+such skills are left, the installed ones are dropped like any other, but the run
+still stops when it would remove one without the mark, or a rule. It does the same when it would remove skills or rules that the
 source only moved: when the recorded layout lost all installed skills, or all
 installed rules, and another layout holds some, whatever else was added to the
 recorded one; and when a single one it lost is in another layout under the same
@@ -4698,7 +4705,9 @@ Rules are the `*.md` and `*.mdc` files, copied
 to `.metaproject/rules/project/`. A rule named like one keryx moved out of `core/`
 goes where a citation of it is read: a `git-rules.mdc` under `core/` is installed as
 `process/git-rules.mdc`. A copy an older keryx installed under `core/` follows on
-the next `overlay update`. When the source has both names, neither is installed and
+the next `overlay update`. Your own copy there is judged as if it stood at the new
+place: an identical one is `adopted` and moved, another one is `local` and stays.
+A `Core/`, `Process/` or `Activity/` directory is installed in lower case. When the source has both names, neither is installed and
 the row reads `refused`. A package marked `deprecated: true` is skipped,
 and counts as dropped when the overlay installed it earlier.
 
@@ -4770,7 +4779,7 @@ exits `1` or `2` like a real run.
 | `--ref needs a repository URL` | Give the local repository as `file://<absolute path>`. |
 | `cannot tell which module … belongs to` | Add `metadata.category` to that `SKILL.md`. |
 | `cannot fetch … from …` (exit `2`) | Check the URL and ref, and that `git` can reach the repository without prompting. |
-| `nothing to install` (exit `2`) | The source matches no layout, or nothing in it could be read; check `--path` and the entries the message names. When the message names the recorded layout and another one that now holds something, the source was reorganised: run the `update --path` command it prints. Nothing is removed. |
+| `nothing to install` (exit `2`) | The source matches no layout, or nothing in it could be read, or a skill without the `deprecated: true` mark or a rule is gone from a layout that has only marked skills left; check `--path` and the entries the message names. When the message names the recorded layout and another one that now holds something, the source was reorganised: run the `update --path` command it prints. Nothing is removed. |
 | `the source was reorganised` (exit `2`) | Installed skills or rules that you did not edit are now in another layout of the source. Run the `update --path` command it prints, with `--dry-run` first: it reads the first layout that has something and removes what that one lacks. If the source is split between two layouts, put all of it into one first. If the source dropped it on purpose, delete it from the other layout too, or mark the skill `deprecated: true` where it was. |
 | `the source has it twice` (a `refused` row) | The source has a rule under its old `core/` name and under the one keryx moved it to. Keep one of the two files; until then the installed copy stays as it is. |
 | `overlay.json is not JSON` or `not an overlay record` | Restore the file from git. If you cannot, delete it and install again: packages that differ from the source then read `local`, edited or not, and packages the source dropped are no longer tracked. Check them before you use `--force`. |

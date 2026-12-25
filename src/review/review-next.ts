@@ -8,7 +8,7 @@ import { type DriverFile, isReviewerInputPayload } from "./driver-read";
 import { packagePlanGate } from "./estimate";
 import { evaluateRetry, withProcessed } from "./retry-eval";
 import { writeFileAtomic } from "../lib/fs";
-import { pathFrom, shellWord } from "../lib/shell-quote";
+import { pathFrom, printedPath, shellWord } from "../lib/shell-quote";
 import { terminalSafeLines } from "../lib/terminal-safe";
 import { parseReviewResult, sha, type ParsedResult } from "./ledger";
 import { type RetryState, type ReviewerResult, applyEscalations, emptyRetryState, escalationsFor, needsContextQuestions, normalizeRetryState, scopeFingerprint } from "./retry-plan";
@@ -135,7 +135,7 @@ export async function reviewNext(input: { packageDir: string; reviewers?: readon
   const packageDir = path.resolve(input.packageDir);
   const sliceDir = path.join(packageDir, "slices");
   const manifestSource = path.join(sliceDir, "manifest.json");
-  if (!existsSync(manifestSource)) throw new Error(`${pathFrom(process.cwd(), manifestSource)} is missing: run \`keryx review slice --package ${shellWord(pathFrom(process.cwd(), packageDir))}\` first.`);
+  if (!existsSync(manifestSource)) throw new Error(`${printedPath(process.cwd(), manifestSource)} is missing: run \`keryx review slice --package ${shellWord(printedPath(process.cwd(), packageDir))}\` first.`);
   let manifest = JSON.parse(await readFile(manifestSource, "utf8")) as SliceManifest;
   const statePath = path.join(sliceDir, "retry-state.json");
   let state: RetryState = existsSync(statePath) ? normalizeRetryState(JSON.parse(await readFile(statePath, "utf8"))) : emptyRetryState();
@@ -345,7 +345,8 @@ function describeDispatch(input: {
 export const CONTINUE_LINE = "plan authorized; continue the loop without asking the operator; stop only for the card list, for plan growth, or on done / Not run";
 
 export function renderNext(result: NextResult, relativeTo: string = process.cwd()): string {
-  const rel = (file: string): string => pathFrom(relativeTo, file);
+  // From inside the package a relative path names nothing: `review_wave` is resolved from the project root.
+  const rel = (file: string): string => (path.relative(relativeTo, file) === "" ? printedPath(relativeTo, file) : pathFrom(relativeTo, file));
   const packageArg = shellWord(rel(result.package));
   const lines: string[] = [];
   if (result.dispatches.length === 0 && result.blocked.length === 0) {

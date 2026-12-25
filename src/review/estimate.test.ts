@@ -231,7 +231,7 @@ describe("plan confirmation", () => {
       expect(planConfirmed(pkg, estimate)).toBe(false);
       const refusal = planGateRefusal(estimate, planConfirmed(pkg, estimate), pkg)!;
       expect(refusal).toContain(CONFIRM_PLAN_TOOL);
-      expect(refusal).toContain(`keryx review estimate --package ${path.relative(process.cwd(), pkg)} --confirm --quote`);
+      expect(refusal).toContain(`keryx review estimate --package ${pkg} --confirm --quote`);
 
       await writePlanConfirmation(pkg, planConfirmationFor(estimate, "go ahead, 50 is fine", "tui-card", new Date("2026-10-16T00:00:00Z")));
       expect(readPlanConfirmation(pkg)).toEqual({ planKey: estimate.planKey, dispatches: 250, minutes: [estimate.minutes.min, estimate.minutes.max], quote: "go ahead, 50 is fine", confirmedVia: "tui-card", at: "2026-10-16T00:00:00.000Z" });

@@ -21,6 +21,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { printedPath } from "../lib/shell-quote";
 import { askInTerminal, printError, printErrorLine, printLine, printText } from "../lib/terminal-print";
 import { terminalSafe } from "../lib/terminal-safe";
 import { readStdinBounded, LEARN_OBSERVE_MAX_STDIN_BYTES } from "../lib/bounded-stdin";
@@ -609,7 +610,7 @@ async function runGraduateApply(args: readonly string[], deps: LearnCommandDeps)
       now: resolveNow(deps),
       ...storeOptionsOf(deps),
     });
-    printLine(`keryx learn graduate apply: "${proposalId}" applied. Agent candidate written to ${result.path}.`);
+    printLine(`keryx learn graduate apply: "${proposalId}" applied. Agent candidate written to ${printedPath(process.cwd(), result.path)}.`);
   } catch (error) {
     reportError(error);
   }

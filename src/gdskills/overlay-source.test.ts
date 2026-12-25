@@ -294,6 +294,25 @@ describe("overlay from a git repository", () => {
     expect((await run("update")).packages[0]?.status).toBe("unchanged");
   });
 
+  test("a repository below a scope that starts with @ is still fetched", async () => {
+    // The proxy is closed, so nothing is asked of the network.
+    const offline = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.proxy", GIT_CONFIG_VALUE_0: "http://127.0.0.1:9" };
+    await withEnvironment(offline, async () => {
+      expect(await failure({ from: "https://example.invalid/@scope/repo.git" })).toContain("cannot fetch the default branch from https://example.invalid/@scope/repo.git");
+    });
+    await untouched();
+  }, TIMEOUT);
+
+  test.each(["-overlay", "team@acme:skills", "~", "acme"])("the next plain update reads the directory %s of the project again", async (name) => {
+    await put(project, `${name}/skills/review-house/SKILL.md`, skill("one"));
+    await run("install", { from: `./${name}` });
+    expect((await loadOverlayRecord(project))?.source).toBe(name === "acme" ? "acme" : `./${name}`);
+    await put(project, `${name}/skills/review-house/SKILL.md`, skill("two"));
+    expect((await run("update")).packages[0]?.status).toBe("updated");
+    expect(await installed()).toContain("two");
+    expect((await run("install", { from: `./${name}` })).packages[0]?.status).toBe("unchanged");
+  });
+
   test("the user's line-ending configuration does not change what is installed", async () => {
     await put(base, "gitconfig", "[core]\n\tautocrlf = true\n");
     await withEnvironment({ GIT_CONFIG_GLOBAL: path.join(base, "gitconfig") }, () => run("install", { from: url(), path: "acme" }));
@@ -346,6 +365,10 @@ describe("overlay from a git repository", () => {
     "https:s3cret-value@example.invalid/acme.git",
     "https:\\\\s3cret-value@example.invalid/acme.git",
     "https:///s3cret-value@example.invalid/acme.git",
+    "https://s3cret-value/x@example.invalid/acme.git",
+    "https://x/s3cret-value@example.invalid/acme.git",
+    "https://x/s3cret-value/@example.invalid/acme.git",
+    "ssh://x/s3cret-value@example.invalid/acme.git",
     "git+s3cret-value@example.invalid/acme.git",
     "s3cret-value",
   ])("refuses %s without printing the credential", async (from) => {

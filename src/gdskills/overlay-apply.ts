@@ -14,6 +14,7 @@ import { compareInstalled, movedRulePath, refOf, type PackageUnit, type RuleUnit
 import type { OverlayPackageRow, OverlayRowStatus, OverlayRuleRow, RowOutcome, SyncOverlayOptions } from "./overlay-types";
 import {
   PROJECT_RULES_DIR,
+  projectRulePathFor,
   readProjectRuleRegistry,
   sha256Hex,
   updateProjectRuleRegistry,
@@ -33,6 +34,7 @@ import {
   registerProjectSkill,
   unregisterProjectSkill,
 } from "./project-skills";
+import { preMoveRuleReferences } from "./rule-references";
 
 /** The record being built, saved after each unit that changes it. */
 export type RecordWriter = {
@@ -113,9 +115,21 @@ export async function decideUnits(options: SyncOverlayOptions, units: Units): Pr
   const registry = await readProjectRuleRegistry(projectRoot);
   for (const unit of units.rules) {
     const { recorded, sourceHashes, left } = await recordedCopies(projectRoot, unit, registry);
-    decided.rules.push(await decide(options, { unit, root: "", recorded, sourceHashes, optional: new Set(), left }));
+    const older = await unrecordedOlderCopy(projectRoot, unit);
+    if (older !== undefined) await refuseUncontained(projectRoot, [older]);
+    decided.rules.push(await decide(options, { unit, root: "", recorded, sourceHashes, optional: new Set(), left, older }));
   }
   return decided;
+}
+
+/** The project's own copy of a rule at the place keryx moved it from, while nothing is recorded of the rule or at its new place. */
+async function unrecordedOlderCopy(projectRoot: string, { recorded, ref, path: target }: RuleUnit): Promise<string | undefined> {
+  if (recorded !== undefined) return undefined;
+  const isThere = async (file: string): Promise<boolean> => (await lstat(path.join(projectRoot, file)).catch(() => undefined)) !== undefined;
+  for (const older of preMoveRuleReferences(ref).map(projectRulePathFor)) {
+    if ((await isThere(older)) && !(await isThere(target))) return older;
+  }
+  return undefined;
 }
 
 type RecordedCopies = Pick<Undecided<RuleUnit>, "recorded" | "sourceHashes" | "left">;
@@ -161,11 +175,13 @@ type Undecided<Unit> = {
   sourceHashes: FileHashes;
   optional: Set<string>;
   left?: ReadonlySet<string> | undefined;
+  /** Where an unrecorded copy of the unit's one file is, when not at its place: it is judged as if it were there. */
+  older?: string | undefined;
 };
 
 async function decide<Unit extends { source: SourceSide }>(
   options: SyncOverlayOptions,
-  { unit, root, recorded, sourceHashes, optional, left }: Undecided<Unit>,
+  { unit, root, recorded, sourceHashes, optional, left, older }: Undecided<Unit>,
 ): Promise<Decided<Unit>> {
   if (unit.source.state === "withheld") return { unit };
   const { projectRoot } = options;
@@ -179,6 +195,7 @@ async function decide<Unit extends { source: SourceSide }>(
     const renamedTo = await respelling(path.join(projectRoot, root), file, added);
     if (renamedTo !== undefined) renames.set(file, renamedTo);
   }
+  if (older !== undefined) for (const file of added) renames.set(older, file);
   const known = recorded && new Map([...recorded].map(([file, hash]) => [renames.get(file) ?? file, hash]));
   const recordedSourceHashes = new Map(
     [...(recorded ?? [])].map(([file, hash]) => [renames.get(file) ?? file, sourceHashes.get(file) ?? hash]),
@@ -186,7 +203,7 @@ async function decide<Unit extends { source: SourceSide }>(
 
   const installed = new Map<string, string>();
   for (const file of new Set([...(known?.keys() ?? []), ...(desired?.keys() ?? [])])) {
-    const content = await readIfPresent(path.join(projectRoot, root, file));
+    const content = await readIfPresent(path.join(projectRoot, root, older ?? file));
     if (content !== undefined) installed.set(file, content);
   }
   const { disk, outdated } = compareInstalled({ installed, planned, recordedSourceHashes });
@@ -382,7 +399,7 @@ async function applyRule(options: SyncOverlayOptions, { unit, plan }: Decided<Ru
 
   const { decision } = plan;
   await writeUnit(projectRoot, plan, { side: unit.source, root: "", stop: PROJECT_RULES_DIR });
-  await registerRule(projectRoot, { unit, decision });
+  await registerRule(projectRoot, { unit, plan });
 
   if (unit.recorded !== undefined) writer.rules.delete(unit.recorded.path);
   const hash = decision.record?.get(unit.path);
@@ -397,6 +414,7 @@ async function applyRule(options: SyncOverlayOptions, { unit, plan }: Decided<Ru
 /** Where the copy a row speaks of is: at the old place of a moved rule while it is kept, or was removed, there. */
 async function shownPath(projectRoot: string, { unit, decision }: { unit: RuleUnit; decision: UnitDecision | undefined }): Promise<string> {
   const { recorded, path: target } = unit;
+  if (decision?.action === "local") return (await unrecordedOlderCopy(projectRoot, unit)) ?? target;
   if (recorded === undefined || movedRulePath(recorded.path) !== target) return target;
   if (decision !== undefined && isRemoval(decision.action)) {
     return decision.deletes.includes(target) || decision.deletes.length === 0 ? target : recorded.path;
@@ -410,7 +428,8 @@ async function shownPath(projectRoot: string, { unit, decision }: { unit: RuleUn
 }
 
 /** Bring the registry to what is on disk of the rule, also after a run that stopped before it got here. */
-async function registerRule(projectRoot: string, { unit, decision }: { unit: RuleUnit; decision: UnitDecision }): Promise<void> {
+async function registerRule(projectRoot: string, { unit, plan }: { unit: RuleUnit; plan: NonNullable<Decided<RuleUnit>["plan"]> }): Promise<void> {
+  const { decision, renames } = plan;
   const registry = await readProjectRuleRegistry(projectRoot);
   const recordedRef = unit.recorded === undefined ? unit.ref : refOf(unit.recorded);
   const isRegistered = (ref: string): boolean => registry.some((entry) => entry.ref === ref);
@@ -418,7 +437,8 @@ async function registerRule(projectRoot: string, { unit, decision }: { unit: Rul
   if (planned !== undefined && unit.item !== undefined) {
     const { ref, content, origin } = unit.item;
     const next = projectRuleEntry({ ref, gatedText: planned.content, origin, originSha256: sha256Hex(content) }, "copy");
-    const former = recordedRef !== ref && isRegistered(recordedRef) ? [recordedRef] : [];
+    const left = new Set([recordedRef, ...[...renames.keys()].map((file) => refOf({ path: file }))]);
+    const former = [...left].filter((other) => other !== ref && isRegistered(other));
     const known = registry.find((entry) => entry.ref === ref);
     const current =
       known?.mode === next.mode && known.sha256 === next.sha256 && known.originSha256 === next.originSha256 && isSameOrigin(known.origin, origin);

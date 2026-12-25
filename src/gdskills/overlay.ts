@@ -31,6 +31,7 @@ import { checkedInnerPath, overlaySourceId, readOverlaySource, type OverlaySourc
 import type { OverlayPackageRow, OverlayResult, SyncOverlayOptions } from "./overlay-types";
 import { projectRulePathFor } from "./project-rules";
 import { PROJECT_SKILLS_MANIFEST_PATH, projectSkillKey } from "./project-skills";
+import { canonicalRuleReference } from "./rule-references";
 
 export { OverlayError } from "./overlay-error";
 
@@ -77,14 +78,16 @@ const removes = ({ plan }: { plan?: { decision: UnitDecision } }): boolean => pl
 /**
  * Nothing was read, and nothing installed is waiting for an entry that could
  * not be: a mistyped source, not an emptied one. A run of the recorded layout
- * goes on when all it does is keep what was edited.
+ * goes on when all it does is keep what was edited and remove what is marked
+ * deprecated there.
  */
 function refuseEmpty({ source, units, layout, moveCommand }: Reorganised): void {
   if (source.packages.length + source.rules.length > 0) return;
   const all = [...units.packages, ...units.rules];
   if (all.some(({ unit }) => unit.source.state === "withheld")) return;
-  const keepsEdited = all.some(({ plan }) => plan?.decision.action === "orphaned") && !all.some(removes);
-  if (layout !== undefined && keepsEdited) return;
+  const explained = source.deprecated.length > 0 || all.some(({ plan }) => plan?.decision.action === "orphaned");
+  const loses = units.rules.some(removes) || units.packages.some((entry) => removes(entry) && !isDeprecated(source, entry.unit));
+  if (layout !== undefined && explained && !loses) return;
   const unread = source.skipped.map((entry) => `${entry.path} (${entry.reason})`).join(", ");
   const notRead = unread === "" ? "" : ` that are read; not read: ${unread}`;
   if (layout === undefined) {
@@ -107,20 +110,24 @@ type LostUnit = {
   removed: boolean;
 };
 
+const isDeprecated = (source: OverlaySource, { module, name }: { module: string; name: string }): boolean =>
+  source.deprecated.some((entry) => entry.name === name && (entry.module === undefined || entry.module === module));
+
+/** This run brings the unit into the project: one that is refused, or `local`, is no new place of a lost one. */
+const arrives = ({ unit, plan }: { unit: { recorded?: unknown }; plan?: { decision: UnitDecision } }): boolean =>
+  unit.recorded === undefined && plan !== undefined && plan.decision.action !== "local";
+
 /** The installed units the source no longer has: neither dropped on purpose nor there under another module or spelling. */
 function lostUnits(source: OverlaySource, units: DecidedUnits): Record<"packages" | "rules", LostUnit[]> {
-  const installed = new Set(units.packages.flatMap(({ unit }) => (unit.recorded === undefined ? [] : [projectSkillKey(unit)])));
-  const changedModule = new Set(source.packages.filter((item) => !installed.has(projectSkillKey(item))).map((item) => item.name));
-  const isDeprecated = ({ module, name }: { module: string; name: string }): boolean =>
-    source.deprecated.some((entry) => entry.name === name && (entry.module === undefined || entry.module === module));
-  const newRules = new Set(units.rules.flatMap(({ unit }) => (unit.recorded === undefined ? [folded(unit.ref)] : [])));
+  const changedModule = new Set(units.packages.filter(arrives).map(({ unit }) => unit.name));
+  const newRules = new Set(units.rules.filter(arrives).map(({ unit }) => folded(unit.ref)));
   return {
     packages: units.packages
-      .filter(({ unit }) => unit.source.state === "absent" && !isDeprecated(unit) && !changedModule.has(unit.name))
+      .filter(({ unit }) => unit.source.state === "absent" && !isDeprecated(source, unit) && !changedModule.has(unit.name))
       .map((entry) => ({ shown: projectSkillKey(entry.unit), name: entry.unit.name, removed: removes(entry) })),
     rules: units.rules
       .filter(({ unit }) => unit.source.state === "absent" && !newRules.has(folded(unit.ref)))
-      .map((entry) => ({ shown: `rule ${entry.unit.ref}`, name: entry.unit.ref, removed: removes(entry) })),
+      .map((entry) => ({ shown: `rule ${entry.unit.ref}`, name: canonicalRuleReference(entry.unit.ref), removed: removes(entry) })),
   };
 }
 

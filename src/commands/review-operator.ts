@@ -21,6 +21,7 @@ import { completionExceptionQuestion, type CompletionExceptionContext } from "..
 
 import { DECISION_SOURCES, MAX_OPERATOR_TEXT_LENGTH, answerDecision, openDecision, resolveFlowContext } from "../decisions/service";
 import { optionValue } from "../lib/args";
+import { printedPath } from "../lib/shell-quote";
 import { askInTerminal, printLine, printText } from "../lib/terminal-print";
 import { operatorDecisionSubject } from "../review/coverage";
 import { readOperatorDecisions, readPremiseDecisions, recordOperatorDecision, type OperatorDecisionKind } from "../review/operator-decisions";
@@ -144,7 +145,7 @@ export async function runOperatorCommand(command: OperatorCommand, args: string[
     const timeoutMs = timeout === undefined ? undefined : Number(timeout) * 1000;
     if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs <= 0)) throw new Error("--timeout must be a positive number of seconds");
     const result = await verifyRun({ packageDir, finding, argv: separator === -1 ? [] : args.slice(separator + 1), cwd, timeoutMs });
-    log(`verify-run: exit ${result.exitCode}${result.timedOut ? " (timed out)" : ""}; saved to ${result.file}`);
+    log(`verify-run: exit ${result.exitCode}${result.timedOut ? " (timed out)" : ""}; saved to ${printedPath(cwd, result.file)}`);
     log("Hand that file to the verifier (context_files) and have it cite the file in the claim's evidence.");
     return 0;
   }

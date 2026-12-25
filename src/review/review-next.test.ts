@@ -453,6 +453,14 @@ test("each dispatch names the review_wave of its original slice wave, so every w
   await writeFile(path.join(pkg, "manifest.json"), "{}");
   expect(await resolveReviewWave(root, first!.reviewWave)).toMatchObject({ ok: true });
 });
+test("printed from inside the package, the package is named absolute and never as a dot", async () => {
+  await slicePackage({ "src/m/a.ts": 400 }, 4000, 4000);
+  const text = renderNext(await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] }), pkg);
+  expect(text).toContain(`--package ${pkg}`);
+  await writeFile(path.join(pkg, "manifest.json"), "{}");
+  const wave: unknown = JSON.parse(/review_wave: (.+)$/m.exec(text)![1]!);
+  expect(await resolveReviewWave(root, wave)).toMatchObject({ ok: true });
+});
 test("a later wave of the same reviewer names a later slice pass", async () => {
   await slicePackage({ "src/m/a.ts": 400, "src/m/b.ts": 400, "src/m/c.ts": 400 }, 4000, 4000);
   const before = await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] });

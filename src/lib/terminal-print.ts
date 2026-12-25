@@ -8,6 +8,7 @@
  * src/commands/terminal-output-source-guard.test.ts reads the sources and refuses another.
  */
 import { createInterface } from "node:readline/promises";
+import { ContainedWriteError } from "./contained-write";
 import { terminalSafe, terminalSafeBlock, terminalSafeLines } from "./terminal-safe";
 import { banner, heading, note, style, symbols } from "./ui";
 
@@ -61,12 +62,12 @@ export function printErrorText(text: string): void {
 }
 
 /**
- * The message of a failure, which may have lines of its own. That of a file operation has none: a line break in it is
- * part of a file name. `before` and `after` stand on the line with it.
+ * The message of a failure, which may have lines of its own. That of a file operation, or of a refused write, has
+ * none: a line break in it is part of a file name. `before` and `after` stand on the line with it.
  */
 export function printError(error: unknown, around: { before?: readonly RowPart[]; after?: string } = {}): void {
   const message = error instanceof Error ? error.message : String(error);
-  const oneLine = error instanceof Error && "syscall" in error;
+  const oneLine = error instanceof ContainedWriteError || (error instanceof Error && "syscall" in error);
   const shown = oneLine ? terminalSafe(message).text : renderText(message).text;
   console.error(`${renderRow(around.before ?? [])}${shown}${terminalSafe(around.after ?? "").text}`);
 }

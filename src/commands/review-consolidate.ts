@@ -8,7 +8,7 @@ import { printLine } from "../lib/terminal-print";
 import { optionValue } from "../lib/args";
 import { placePathWithinSync, resolveProjectRoot } from "../lib/contained-path";
 import { isNotFound, writeFileAtomic, writeFileAtomicIfAbsent } from "../lib/fs";
-import { pathFrom, shellWord } from "../lib/shell-quote";
+import { printedPath, shellWord } from "../lib/shell-quote";
 import { mergeDuplicates } from "../review/dedupe";
 import { rawFindingKey } from "../review/finding-key";
 import { followUpsOf, type RawFile } from "../review/ledger";
@@ -232,8 +232,7 @@ export async function runConsolidate(args: string[], deps: { rejectUnknownFlags:
     return;
   }
   printLine(`${dryRun ? "would consolidate" : "consolidated"} ${done.rawFindings} raw finding(s) from ${done.reviewers.length} reviewer(s) into ${done.findings.length} (${done.duplicates} duplicate(s) merged); ${done.followUps} follow-up(s) reported; no dispositions synthesized.`);
-  // Relative, so that a directory name the terminal escape would change is not part of what is copied from here.
-  const shown = (file: string): string => pathFrom(cwd, file);
+  const shown = (file: string): string => printedPath(cwd, file);
   printLine(`${dryRun ? "findings (not written)" : "findings"}: ${shown(findingsFile)}`);
   printLine(`${dryRun ? "dispositions (not written)" : "dispositions"}: ${shown(dispositionsFile)}`);
   for (const line of summary.skipped) printLine(`not a reviewer result: ${line}`);

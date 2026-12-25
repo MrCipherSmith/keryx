@@ -9,7 +9,7 @@ import { inferModule, isDeprecated, portableOriginRef } from "./import-skills";
 import { redactCredentials } from "../lib/url-credentials";
 import { OverlayError } from "./overlay-error";
 import { hasProjectSkillSlug, projectSkillSlug, resolveOriginPath } from "./project-skills";
-import { movedRuleReference } from "./rule-references";
+import { canonicalRuleReference } from "./rule-references";
 
 export type SourcePackage = {
   module: string;
@@ -25,7 +25,7 @@ export type SourcePackage = {
 };
 
 export type SourceRule = {
-  /** Posix path below `rules/project/`: the one below the source's rules directory, a rule keryx moved out of `core/` at its new place. */
+  /** Posix path below `rules/project/`: the one below the source's rules directory, spelled as a citation of it is read: {@link canonicalRuleReference}. */
   ref: string;
   /** Posix path below the root of the source. */
   path: string;
@@ -99,6 +99,12 @@ const LEADING_USER_INFO = /^(?:[a-z][a-z0-9+.-]*:[/\\]*)?[^/\\]+@/i;
 /** Where a masked address could be cut short: quotes, brackets and commas are no part of a user name. */
 const UNMASKABLE = /['"`(),]/;
 
+/**
+ * An `@` behind a slash that can end a user info with that slash in it. One that starts a name without a dot or a port
+ * is a scope (`/@acme/repo.git`), not a host; any other `@` in a path is written `%40`.
+ */
+const LATE_USER_INFO = /\/(?:[^/@]+@|@[^/]*[.:])/;
+
 /** What `--from` names. A refusal never quotes the value: it may hold a credential. */
 export function parseOverlayLocator(from: string): Locator {
   const bare = from.replace(/^git\+/i, "");
@@ -131,6 +137,8 @@ function checkedUrl(url: string, scheme: string): string {
     // An SSH URL names its user; anything else before the `@` is a secret.
     if (scheme !== "ssh" || /:|%3a/i.test(userInfo)) throw new OverlayError(CREDENTIAL_REFUSAL);
     if (UNMASKABLE.test(userInfo)) throw new OverlayError(URL_REFUSAL);
+  } else if (scheme !== "file" && LATE_USER_INFO.test(url.slice(scheme.length + 3 + authority.length))) {
+    throw new OverlayError(CREDENTIAL_REFUSAL);
   }
   // With no host before the path, `https:///secret@host` hides its user info from the check above.
   const hostless = authority === "" && scheme !== "file";
@@ -161,7 +169,21 @@ export function checkedInnerPath(value: string): string | undefined {
 /** How the record spells the source `from` names, for comparing one run's source with the recorded one. */
 export function overlaySourceId(projectRoot: string, from: string): string {
   const locator = parseOverlayLocator(from);
-  return locator.kind === "git" ? locator.url : portableOriginRef(resolveOriginPath(locator.path, projectRoot), projectRoot);
+  if (locator.kind === "git") return locator.url;
+  const directory = resolveOriginPath(locator.path, projectRoot);
+  const id = portableOriginRef(directory, projectRoot);
+  return isPathInside(path.resolve(projectRoot), directory) && !namesDirectory(id, directory, projectRoot) ? `./${id}` : id;
+}
+
+/** Whether the next run reads `id` as `directory`, and not as an option, an address or a place below the home directory. */
+function namesDirectory(id: string, directory: string, projectRoot: string): boolean {
+  try {
+    const locator = parseOverlayLocator(id);
+    return locator.kind === "directory" && resolveOriginPath(locator.path, projectRoot) === directory;
+  } catch (error) {
+    if (error instanceof OverlayError) return false;
+    throw error;
+  }
 }
 
 /** Read the whole overlay into memory. A repository's clone is gone again when this returns or throws. */
@@ -385,7 +407,7 @@ async function otherLayout(scan: Scan, place: LayoutPlace, read: OverlayContents
     if (known.has(entry.path)) continue;
     // An entry that stands for any package has no name; the empty one matches none.
     if (entry.kind === "packages") unitNames.packages.add(entry.name ?? "");
-    else unitNames.rules.add(movedRuleReference(entry.under) ?? entry.under);
+    else unitNames.rules.add(canonicalRuleReference(entry.under));
   }
   return (["packages", "rules"] as const).flatMap((kind) => {
     if (unitNames[kind].size === 0) return [];
@@ -613,7 +635,7 @@ async function scanRules(scan: Scan, { directory, prefix, except }: RulesDirecto
       const file = await readText(entry, absolute);
       if ("text" in file) {
         const at = relativeTo(scan, absolute);
-        scan.contents.rules.push({ ref: movedRuleReference(ref) ?? ref, path: at, content: file.text, origin: scan.originFor(at) });
+        scan.contents.rules.push({ ref: canonicalRuleReference(ref), path: at, content: file.text, origin: scan.originFor(at) });
       } else {
         withhold(scan, { kind: "rules", under: ref }, { at: absolute, reason: file.reason });
       }

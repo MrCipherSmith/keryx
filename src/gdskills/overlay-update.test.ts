@@ -492,6 +492,20 @@ describe("which layout of the source a run reads", () => {
     await expect(run("update")).rejects.toMatchObject({ exitCode: 2, message: expect.stringContaining("no longer has bb/house.") });
   });
 
+  test.each([
+    ["kept as the project's own", () => put(project, ".metaproject/project-skills/bb/house/SKILL.md", skill("house", "mine"))],
+    ["refused by the gate", () => put(source, "project-skills/bb/house/SKILL.md", skill("house", INJECTION))],
+  ])("a namesake in another module that is %s is not the new place of a skill that moved to another layout", async (_label, withhold) => {
+    for (const at of ["aa/house", "bb/house", "cc/other"]) await put(source, `project-skills/${at}/SKILL.md`, skill(path.basename(at), at));
+    await withhold();
+    await run("install");
+    expect((await record()).packages.map((entry) => entry.module)).toEqual(["aa", "cc"]);
+    const before = await snapshot();
+    await move(["project-skills/aa/house", ".metaproject/project-skills/aa/house"])();
+    await expect(run("update")).rejects.toMatchObject({ exitCode: 2, message: expect.stringContaining("no longer has aa/house.") });
+    expect(await snapshot()).toEqual(before);
+  });
+
   test("a stop for a reorganised source comes before one for a file in the way", async () => {
     await flatSource();
     await run("install");
@@ -524,6 +538,39 @@ describe("which layout of the source a run reads", () => {
     await put(source, "skills/review-house/SKILL.md", skill("review-house", "one").replace("name:", "deprecated: true\nname:"));
     const result = await run("update");
     expect([pkg(result)?.status, pkg(result, "house-helper")?.status]).toEqual(["removed", "unchanged"]);
+  });
+
+  describe("a recorded layout with nothing but skills marked deprecated", () => {
+    const HELPER_PKG = ".metaproject/project-skills/quality/house-helper";
+    const deprecate = (name: string, category: string): Promise<void> =>
+      put(source, `skills/${name}/SKILL.md`, skill(name, "one", category).replace("name:", "deprecated: true\nname:"));
+
+    beforeEach(async () => {
+      await flatSource();
+      await drop("rules");
+      await run("install");
+      await deprecate("review-house", "review");
+    });
+
+    test("the unedited ones are removed, an edited one stays, and the next run has nothing to do", async () => {
+      await deprecate("house-helper", "quality");
+      await put(project, `${HELPER_PKG}/SKILL.md`, `${await read(`${HELPER_PKG}/SKILL.md`)}mine\n`);
+      const result = await run("update");
+      expect([pkg(result)?.status, pkg(result, "house-helper")?.status]).toEqual(["removed", "orphaned"]);
+      expect([there(PKG), there(`${HELPER_PKG}/SKILL.md`)]).toEqual([false, true]);
+      await rm(path.join(project, HELPER_PKG), { recursive: true });
+      expect((await run("update")).packages.map((row) => row.status)).toEqual(["removed"]);
+      expect((await run("update")).packages).toEqual([]);
+    });
+
+    test("one that is gone without the mark stops the run, and so does a source with nothing at all", async () => {
+      const before = await snapshot();
+      await drop("skills/house-helper");
+      await expect(run("update")).rejects.toMatchObject({ exitCode: 2, message: expect.stringContaining("nothing to install") });
+      await drop("skills/review-house");
+      await expect(run("update")).rejects.toMatchObject({ exitCode: 2, message: expect.stringContaining("nothing to install") });
+      expect(await snapshot()).toEqual(before);
+    });
   });
 
   test("all skills, or all rules, that the source dropped are removed while no other layout holds any", async () => {

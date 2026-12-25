@@ -21,7 +21,7 @@ import {
   replaceImportHeaderValue,
   withInstalledHash,
 } from "./project-skills";
-import { movedRuleReference, preMoveRuleReferences } from "./rule-references";
+import { canonicalRuleReference, movedRuleReference, preMoveRuleReferences } from "./rule-references";
 
 const CHANGELOG_FILE = "skill-changelog.md";
 const BUNDLED_NAMES = new Set(BUNDLED_GDSKILLS.map((entry) => entry.name));
@@ -115,10 +115,12 @@ export function withheldPackage(source: OverlaySource, recorded: OverlayPackageR
 
 export function withheldRule(source: OverlaySource, recorded: OverlayRuleRecord): WithheldSource | undefined {
   const ref = refOf(recorded);
-  const moved = movedRuleReference(ref) ?? ref;
+  const moved = canonicalRuleReference(ref);
   // The source may have it at its old name still.
   const names = [ref, moved, ...preMoveRuleReferences(moved)];
-  return source.withheld.find((entry) => entry.kind === "rules" && names.some((name) => isAtOrBelow(name, entry.under)));
+  // The slash has a layer directory itself (`Core`) spelled like a rule below it.
+  const at = (under: string): string => canonicalRuleReference(`${under}/`).slice(0, -1);
+  return source.withheld.find((entry) => entry.kind === "rules" && names.some((name) => isAtOrBelow(name, entry.under) || isAtOrBelow(name, at(entry.under))));
 }
 
 /** Where a copy at `rulePath` belongs, when keryx moved the rule of that name out of `core/`. */
@@ -128,7 +130,7 @@ export function movedRulePath(rulePath: string): string | undefined {
 }
 
 /** The ref of a recorded rule, as the source spells it. */
-export const refOf = (recorded: OverlayRuleRecord): string => recorded.path.slice(PROJECT_RULES_DIR.length + 1);
+export const refOf = (recorded: Pick<OverlayRuleRecord, "path">): string => recorded.path.slice(PROJECT_RULES_DIR.length + 1);
 const isAtOrBelow = (file: string, at: string): boolean => at === "" || file === at || file.startsWith(`${at}/`);
 
 function notRead(entry: { path: string; reason: string } | undefined): SourceSide {

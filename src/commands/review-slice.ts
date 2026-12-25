@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { printErrorLine, printErrorText, printLine, printText } from "../lib/terminal-print";
-import { pathFrom, shellWord } from "../lib/shell-quote";
+import { printedPath, shellWord } from "../lib/shell-quote";
 import { optionValue } from "../lib/args";
 import { resolveProjectRoot } from "../lib/contained-path";
 import { writeFileAtomic } from "../lib/fs";
@@ -322,8 +322,8 @@ export async function runSlice(args: string[], deps: SliceDeps): Promise<void> {
   const split = delta === undefined ? undefined : splitCounts(manifest);
   if (delta !== undefined && split !== undefined) printLine(`round ${delta.round} delta ${delta.range.base!.slice(0, 12)}..${delta.range.head!.slice(0, 12)}: ${split.fix} fix slice(s) (logic, regression, finding authors, the fix lines' content roles), ${split.new} new slice(s)${split.secondLook === undefined ? "" : `, ${split.secondLook} second-look slice(s) (unchanged since round ${delta.round - 1}; logic and security-code read them once)`}`);
   console.log("");
-  printLine(`manifest: ${pathFrom(process.cwd(), manifestPath)}`);
-  if (packageOut !== undefined) printLine(`drivers: ${drivers.length} written to ${pathFrom(process.cwd(), path.join(packageOut, "drivers"))} (one per reviewer x wave; \`keryx review next --package <dir>\` lists what is left)`);
+  printLine(`manifest: ${printedPath(process.cwd(), manifestPath)}`);
+  if (packageOut !== undefined) printLine(`drivers: ${drivers.length} written to ${printedPath(process.cwd(), path.join(packageOut, "drivers"))} (one per reviewer x wave; \`keryx review next --package <dir>\` lists what is left)`);
 }
 
 /**
@@ -463,7 +463,7 @@ export async function runDispatchCheck(args: string[], deps: Pick<SliceDeps, "re
   if (packageDir === undefined) {
     const active = await resolveActiveReview(resolveProjectRoot(process.cwd()));
     if (active !== undefined && operatorGateApplies(active.dir)) {
-      throw new Error(`dispatch-check needs --package: review package ${path.relative(process.cwd(), active.dir) || active.dir} is open, and its plan gate is checked against the package. Pass --package ${shellWord(pathFrom(process.cwd(), active.dir))}.`);
+      throw new Error(`dispatch-check needs --package: review package ${path.relative(process.cwd(), active.dir) || active.dir} is open, and its plan gate is checked against the package. Pass --package ${shellWord(printedPath(process.cwd(), active.dir))}.`);
     }
   }
   if (packageDir !== undefined) {

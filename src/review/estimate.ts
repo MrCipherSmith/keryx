@@ -8,7 +8,7 @@ import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { pathExists, writeFileAtomic } from "../lib/fs";
 import { readJsonFileOr, readJsonObjectFile } from "../lib/json";
-import { pathFrom, shellWord } from "../lib/shell-quote";
+import { printedPath, shellWord } from "../lib/shell-quote";
 import { terminalSafeLines } from "../lib/terminal-safe";
 import { packageHasBlastRadius, packageHasPrContext, packageRoundDepth, packageScopeFiles, projectRootOfPackage, requiredReviewers, type RoundDepth } from "./coverage";
 import { installedRosterRoles } from "./roster";
@@ -332,7 +332,7 @@ export async function writePlanConfirmation(packageDir: string, confirmation: Pl
 
 /** The terminal command that records a confirmation for a package. */
 export function confirmPlanCommand(packageDir: string): string {
-  return `keryx review estimate --package ${shellWord(pathFrom(process.cwd(), packageDir))} --confirm --quote "<the operator's words>"`;
+  return `keryx review estimate --package ${shellWord(printedPath(process.cwd(), packageDir))} --confirm --quote "<the operator's words>"`;
 }
 
 /** Why a dispatch of this plan is refused, or undefined when it is under the threshold or confirmed. */

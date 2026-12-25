@@ -106,7 +106,7 @@ import { findTextLinks, gitGrepSearcher, ripgrepSearcher } from "../review/text-
 import { detectTestCommand, writeTestsToRun } from "../review/tests-to-run";
 import { createGdgraphService, gitSourceReader, parseDiffHunks, workingTreeSourceReader } from "../gdgraph/service";
 import { keryxSelfCommand } from "../harness/tool/builtin/metaproject-tools";
-import { shellWord } from "../lib/shell-quote";
+import { printedPath, shellWord } from "../lib/shell-quote";
 import { layersSummaryLine } from "../review/layers-view";
 import { printNextHelp, runNext } from "./review-next";
 import { type SliceDeps, printDispatchCheckHelp, printRetryPlanHelp, printSliceHelp, runDispatchCheck, runRetryPlan, runSlice } from "./review-slice";
@@ -4173,7 +4173,7 @@ async function runEstimate(args: string[], seams?: ReviewCommandSeams): Promise<
     if (args.includes("--json")) console.log(JSON.stringify({ ...estimate, confirmation: file }, null, 2));
     else {
       printText(renderEstimate(estimate));
-      printLine(`confirmed: plan ${estimate.planKey} recorded in ${file}`);
+      printLine(`confirmed: plan ${estimate.planKey} recorded in ${printedPath(process.cwd(), file)}`);
     }
     return;
   }
@@ -4874,7 +4874,7 @@ async function runBlastRadius(args: string[]): Promise<void> {
   if (radius.testsToRun !== undefined) {
     const runLine = testsToRunLine(radius);
     if (runLine !== undefined) printErrorLine(runLine);
-    if (packageOption !== undefined) printErrorLine(`tests to run: ${await writeTestsToRun(resolvePackageDir(args, cwd), radius)}`);
+    if (packageOption !== undefined) printErrorLine(`tests to run: ${printedPath(process.cwd(), await writeTestsToRun(resolvePackageDir(args, cwd), radius))}`);
   }
   if (radius.counts.droppedByCap > 0) {
     printErrorLine(
@@ -5896,7 +5896,7 @@ async function runRelease(args: string[]): Promise<void> {
   if (results.some((ok) => !ok)) throw new Error(`could not release review ${id}`);
   printLine(`# managed review released: ${id}`);
   if (desktop !== undefined) printLine(`desktop review: ${desktop.id}${round === undefined ? "" : ` (round ${round.number})`}`);
-  if (packageDir !== undefined) printLine(`path: ${packageDir}`);
+  if (packageDir !== undefined) printLine(`path: ${printedPath(process.cwd(), packageDir)}`);
   printLine(`sessions: ${sessions.length === 0 ? "none bound (project pointer cleared)" : sessions.join(", ")}`);
   printLine(packageDir === undefined ? "status: the round has no package; nothing was closed" : "status: draft (unbound; package not closed)");
 }

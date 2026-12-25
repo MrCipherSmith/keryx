@@ -569,6 +569,31 @@ test("a core/ citation finds the flat project rule, and a flat citation finds th
   expect(result.warnings[0]).toContain("does not exist");
 });
 
+test("a citation of a rule keryx moved out of core/ finds the project's copy at the new place, and at the old one while it is there", async () => {
+  const root = await project();
+  await put(root, P("process/git-rules.mdc"), ruleText({ globs: "docs/**" }));
+  await put(root, P("overlay.mdc"), ruleText({ globs: "src/**", body: "See `core/git-rules.mdc`.\n" }));
+  await put(root, P("other.mdc"), ruleText({ globs: "src/**", body: "See `git-rules.mdc`.\n" }));
+  const contracts = async () => {
+    const result = await resolveProjectContext({ projectRoot: root, files: ["src/a.ts"], for: "implement" });
+    expect(result.warnings).toEqual([]);
+    return result.entries.filter((entry) => entry.kind === "contract").map((entry) => entry.path);
+  };
+  expect(await contracts()).toEqual([P("process/git-rules.mdc")]);
+  await rm(path.join(root, P("process")), { recursive: true });
+  await put(root, P("core/git-rules.mdc"), ruleText({ globs: "docs/**" }));
+  expect(await contracts()).toEqual([P("core/git-rules.mdc")]);
+});
+
+test("a citation that spells a layer directory in other case names the one entry of the rule", async () => {
+  const root = await project();
+  await put(root, P("core/house.mdc"), ruleText({ globs: "src/**" }));
+  await put(root, P("overlay.mdc"), ruleText({ globs: "src/**", body: "See `Core/house.mdc`.\n" }));
+  const result = await resolveProjectContext({ projectRoot: root, files: ["src/a.ts"], for: "implement" });
+  expect(paths(result.entries).sort()).toEqual([P("core/house.mdc"), P("overlay.mdc")]);
+  expect(result.warnings).toEqual([]);
+});
+
 test("a core/ citation of a rule that is already selected adds no second entry", async () => {
   const root = await project();
   await put(root, P("styling.mdc"), ruleText({ globs: "src/**" }));
