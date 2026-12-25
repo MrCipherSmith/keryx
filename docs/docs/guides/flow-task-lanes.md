@@ -58,7 +58,9 @@ The flow needs a branch of its own: create it from the base and switch to it
 before `keryx flow start`, which records the checkout's branch. keryx refuses the
 flow's recorded base branch and the repository's default branch (`origin/HEAD`,
 else `main` and `master`), also when another base is recorded, and says which of
-the two it is. Check the `branch:` line of `keryx flow status <id>`; if it is
+the two it is. Names that differ only in letter case (`Main` and `main`) are one
+branch for these checks on every platform, because a file system that ignores
+case stores them as one. Check the `branch:` line of `keryx flow status <id>`; if it is
 missing, or names a branch you did not create for this flow, record the right
 one:
 

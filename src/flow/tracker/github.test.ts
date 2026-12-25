@@ -63,6 +63,29 @@ test("prStatus gives up on a gh that does not answer, and says so", async () => 
   expect(result).toMatchObject({ exists: false, state: null, error: expect.stringContaining("gh was stopped before it answered") });
 }, 15_000);
 
+// A dead `gh auth status` is not "signed out": callers would then skip the pull request checks.
+test("detect gives up on a gh that does not answer, and leaves the read to say so", async () => {
+  const { result } = await withGh("sleep 30", () => githubAdapter.detect({ timeoutMs: 300 } as never));
+  expect(result).toBe(true);
+}, 15_000);
+
+test("every gh call of the adapter has a time limit", async () => {
+  const spawn = spyOn(Bun, "spawn");
+  try {
+    await withGh(`echo '{}'`, async () => {
+      await githubAdapter.detect();
+      await githubAdapter.fetchIssue({ repo: "acme/app", number: 1 });
+      await githubAdapter.comment({ repo: "acme/app", number: 1 }, "body");
+      await githubPrFiles("u");
+      await githubPostReview("u", "COMMENT", "body");
+    });
+    const limits = spawn.mock.calls.map((call) => (call as unknown as [string[], { timeout?: number }])[1].timeout);
+    expect(limits).toEqual([20_000, 20_000, 60_000, 20_000, 60_000]);
+  } finally {
+    spawn.mockRestore();
+  }
+});
+
 test("both reads of prStatus are limited when the caller names no limit", async () => {
   const spawn = spyOn(Bun, "spawn");
   try {

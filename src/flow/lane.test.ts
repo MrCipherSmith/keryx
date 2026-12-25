@@ -240,6 +240,8 @@ describe("flow task lane (AC6)", () => {
     [FLOW_BRANCH, "is the flow branch"],
     [`refs/heads/${FLOW_BRANCH}`, "is the flow branch"],
     ["main", "is the default branch of the repository"],
+    ["MAIN", "differ only in letter case"],
+    [FLOW_BRANCH.toUpperCase(), "is the flow branch"],
     ["HEAD", "is not a local branch name"],
     ["two words", "is not a local branch name"],
   ])("refuses %s as a lane branch", async (branch, why) => {

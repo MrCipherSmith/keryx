@@ -6,7 +6,7 @@
  * completion gates already use. Every path that cannot establish a fact refuses
  * and names the cause: an unread pull request is never taken as a merged one.
  */
-import { branchConflict, git, localBranchName, readDelivery } from "./delivery";
+import { branchConflict, caseNote, git, localBranchName, readDelivery } from "./delivery";
 import type { FlowState, FlowTask, TaskDisposition, TrackerAdapter } from "./types";
 
 export type TaskLane = {
@@ -230,13 +230,13 @@ export async function resolveLane(
       "recorded-base": `the recorded base branch of flow ${flow.id}`,
       "default-branch": "the default branch of the repository",
     }[conflict.with];
-    throw new Error(`${command}: "${branch}" is ${what}; a lane needs a branch of its own.`);
+    throw new Error(`${command}: "${branch}" is ${what}; a lane needs a branch of its own${caseNote(conflict.asked, conflict.held)}.`);
   }
   // Two tasks on one branch would both close on one merge, whichever of them it held.
   if (conflict !== undefined) {
     const holder = conflict.task;
     throw new Error(
-      `${command}: "${branch}" is already the lane of ${holder.id}; a lane needs a branch of its own.` +
+      `${command}: "${branch}" is already the lane of ${holder.id}; a lane needs a branch of its own${caseNote(conflict.asked, conflict.held)}.` +
         (isCompleted(holder)
           ? ""
           : ` If it was recorded there by mistake: keryx flow task lane ${flow.id} ${holder.id} --clear --reason "<why>".`),

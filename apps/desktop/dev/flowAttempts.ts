@@ -7,8 +7,6 @@ import { taskAttemptCount } from "../../../src/flow/machine";
 export function flowTaskAttempts(schemaVersion: unknown, task: Record<string, unknown>): number {
   // A version 1 package may have no attempt records: keryx reads a task that left `todo` as one try.
   if (schemaVersion === 1 && task.attempts === undefined) return task.status === "todo" ? 0 : 1;
-  const raw = (task.attempts ?? {}) as { count?: unknown; log?: unknown };
-  return taskAttemptCount({
-    attempts: { count: typeof raw.count === "number" ? raw.count : 0, log: Array.isArray(raw.log) ? raw.log : [] },
-  });
+  // keryx's own reader takes a damaged record as it is, so the bridge passes it through untouched.
+  return taskAttemptCount({ attempts: task.attempts } as Parameters<typeof taskAttemptCount>[0]);
 }

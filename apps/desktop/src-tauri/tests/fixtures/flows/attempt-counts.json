@@ -14,5 +14,16 @@
   {"name": "old package, task not started", "schemaVersion": 1, "task": {"status": "todo"}, "attempts": 0},
   {"name": "old package, task under way", "schemaVersion": 1, "task": {"status": "in-progress"}, "attempts": 1},
   {"name": "old package, task done", "schemaVersion": 1, "task": {"status": "done"}, "attempts": 1},
-  {"name": "old package with a log", "schemaVersion": 1, "task": {"status": "in-progress", "attempts": {"count": 2, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}]}}, "attempts": 1}
+  {"name": "old package with a log", "schemaVersion": 1, "task": {"status": "in-progress", "attempts": {"count": 2, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}]}}, "attempts": 1},
+  {"name": "a null entry in the log", "schemaVersion": 2, "task": {"status": "todo", "attempts": {"count": 3, "log": [null, {"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}]}}, "attempts": 3},
+  {"name": "a null entry with a smaller count", "schemaVersion": 2, "task": {"status": "todo", "attempts": {"count": 1, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "started"}, null]}}, "attempts": 2},
+  {"name": "bare values in the log", "schemaVersion": 2, "task": {"status": "todo", "attempts": {"count": 2, "log": ["x", 7]}}, "attempts": 2},
+  {"name": "only a null entry", "schemaVersion": 2, "task": {"status": "todo", "attempts": {"count": 0, "log": [null]}}, "attempts": 1},
+  {"name": "a count written as text, no list", "schemaVersion": 2, "task": {"status": "todo", "attempts": {"count": "7", "log": "zzz"}}, "attempts": 7},
+  {"name": "a count written as text, short log", "schemaVersion": 2, "task": {"status": "todo", "attempts": {"count": "7", "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}]}}, "attempts": 7},
+  {"name": "a fractional count", "schemaVersion": 2, "task": {"status": "todo", "attempts": {"count": 2.5, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}, {"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}]}}, "attempts": 3},
+  {"name": "a negative count", "schemaVersion": 2, "task": {"status": "todo", "attempts": {"count": -4, "log": [{"at": "2026-01-02T08:00:00.000Z", "outcome": "failed"}]}}, "attempts": 1},
+  {"name": "a count that is no number", "schemaVersion": 2, "task": {"status": "todo", "attempts": {"count": "many", "log": []}}, "attempts": 0},
+  {"name": "a record that is not an object", "schemaVersion": 2, "task": {"status": "todo", "attempts": "lost"}, "attempts": 0},
+  {"name": "a null record", "schemaVersion": 2, "task": {"status": "todo", "attempts": null}, "attempts": 0}
 ]

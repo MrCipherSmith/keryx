@@ -397,17 +397,17 @@ describe("the flow_close card", () => {
     const asked: string[] = [];
     const spec = flowCloseSpec(async () => service, async (url) => { asked.push(url); return { url, state: "open" }; });
     const pr = "https://github.com/acme/app/pull/1";
-    const card = await spec.buildCard({ flow_id: "469", kind: "superseded", reason: "folded", pr, superseded_by: "566" }, ctx);
+    const card = await spec.buildCard({ flow_id: "469", kind: "superseded", reason: "folded", pr, superseded_by: "https://example.com/flows/566" }, ctx);
     if ("refusal" in card) throw new Error(card.refusal);
     expect(asked).toEqual([pr]);
     expect(card.lines).toContain(`PR: ${pr} (open)`);
     expect(card.lines.filter((line) => line.startsWith("PR: "))).toHaveLength(1);
-    expect(card.lines).toContain("Superseded by: 566");
+    expect(card.lines).toContain("Superseded by: https://example.com/flows/566");
     expect(card.lines).toContain("- T1: started 2026-12-22T09:00:00.000Z, no end recorded");
     expect(card.lines.join("\n")).not.toContain("- T2");
     expect(card.lines.at(-1)).toContain(`"pr":"${pr}"`);
     expect((await spec.apply({}, ctx, { answer: "yes" } as never, card.prepared)).isError).toBe(false);
-    expect(calls.closeInput).toMatchObject({ id: "469", kind: "superseded", reason: "folded", pr, supersededBy: "566" });
+    expect(calls.closeInput).toMatchObject({ id: "469", kind: "superseded", reason: "folded", pr, supersededBy: "https://example.com/flows/566" });
   });
 
   test("apply passes on an error that is not about a stale card, and does not offer a new card", async () => {
