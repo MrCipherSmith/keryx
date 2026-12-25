@@ -111,3 +111,48 @@ test("an unattended run cannot choose task pull requests at flow init", () => {
     expect(unattendedShellRefusal(command), command).toBeUndefined();
   }
 });
+
+/** Every way the shell lets a word be written, with a forbidden command (`true`) and an ordinary one (`false`). */
+test.each([
+  // A line break inside a quoted word does not hide what follows it.
+  ['keryx flow init --title "a\nb" --delivery task-prs', true],
+  ["keryx flow init --title 'a\nb' --delivery=task-prs", true],
+  ["keryx flow init --title $'a\nb' --delivery task-prs", true],
+  ["keryx flow init --title $'it\\'s; one' --delivery task-prs", true],
+  ['keryx flow init --title "a\nb" "--delivery" \'task-prs\'', true],
+  ["keryx flow init --delivery \\\ntask-prs", true],
+  ["keryx fl\\\now complete 001", true],
+  ['keryx "fl\\\now" complete 001', true],
+  ["keryx $'flow' $'\\x63omplete' 001", true],
+  ['keryx $"flow" complete 001', true],
+  // Redirections between the words.
+  ["keryx flow 2>/dev/null close 001", true],
+  ["keryx flow >x task lane 001 T2", true],
+  ["keryx >>log 2>&1 flow complete 001", true],
+  ["keryx flow &>x init --delivery task-prs", true],
+  ["keryx flow <in init --delivery task-prs", true],
+  // Scripts, substitutions, heredocs and pipes.
+  ["bash -c 'keryx \"flow\" complete 001'", true],
+  ['sh -c "keryx flow init --title \\"a\nb\\" --delivery task-prs"', true],
+  ["eval keryx '\"flow\"' complete 001", true],
+  ['echo "$(keryx \'flow\' complete 001)"', true],
+  ["echo 'keryx \"flow\" complete 001' | sh", true],
+  ["sh <<EOF\nkeryx \"flow\" complete 001\nEOF", true],
+  ["cat <<EOF\nit's text\nEOF\nkeryx \"flow\" complete 001", true],
+  ["# it's a note\nkeryx 'flow' complete 001", true],
+  ['echo x > fl""ow.json', true],
+  // Ordinary commands, all allowed by 1.0.0.
+  ['grep -n "flow" start.sh', false],
+  ["grep -rn 'flow \"close\"' src", false],
+  ["grep -rn \"flow 'start'\" docs", false],
+  ["git grep 'flow \"complete\"' src", false],
+  ['keryx flow init --title "explain --delivery flag"', false],
+  ['keryx flow init --title "two\nlines" --delivery single-pr', false],
+  ["keryx flow init --title x >out.txt 2>&1", false],
+  ["keryx flow status 001 2>/dev/null", false],
+  ['git commit -m "fix: flow \\"close\\" wording"', false],
+  ['git commit -m "first line\nit\'s the second"', false],
+  ["bun test src/flow/lane.test.ts", false],
+] as const)("the shell's reading of %j is refused: %p", (command, refused) => {
+  expect(unattendedShellRefusal(command) !== undefined).toBe(refused);
+});

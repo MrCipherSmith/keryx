@@ -140,3 +140,27 @@ test("the PR file list and the posted review pass the reference to gh as an oper
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// The pipes of a `gh` that is a wrapper script stay open while its child lives; neither the call nor the process waits.
+test.each([
+  ["a gh that hangs", "sleep 40", { exists: false }],
+  ["a gh that answered and left a child", "echo '{\"state\":\"OPEN\"}'; sleep 40 &", { exists: true, state: "OPEN" }],
+] as const)("%s does not keep the command running", async (_name, script, expected) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "keryx-gh-child-"));
+  try {
+    await writeFile(path.join(dir, "gh"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    const read = `const { githubAdapter } = await import(${JSON.stringify(path.join(import.meta.dir, "github.ts"))});
+      console.log(JSON.stringify(await githubAdapter.prStatus("u", { checks: false, timeoutMs: 2000 })));`;
+    const started = Date.now();
+    const proc = Bun.spawn([process.execPath, "-e", read], {
+      env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env["PATH"] ?? ""}` },
+      stdout: "pipe",
+    });
+    const out = await new Response(proc.stdout).text();
+    await proc.exited;
+    expect(Date.now() - started).toBeLessThan(20_000);
+    expect(JSON.parse(out)).toMatchObject(expected);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);

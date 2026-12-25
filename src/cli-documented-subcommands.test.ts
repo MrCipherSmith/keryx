@@ -93,6 +93,7 @@ test("the documented routing, providers and learn subcommands reach their handle
       ["routing", "migrate", "--dry-run"],
       ["routing", "explain", "--request", request, "--json"],
       ["routing", "pilot", request],
+      ["routing", "pilot"],
       ["providers", "rename"],
       ["learn", "probe", "--help"],
     ]) {

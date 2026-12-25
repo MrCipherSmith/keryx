@@ -409,7 +409,9 @@ function recordAttempt(
   at: string,
   detail?: string | undefined,
 ): void {
-  const attempts = task.attempts ?? { count: 0, log: [] };
+  // Anything but an object holds no record, and a write onto a list would not be stored.
+  const stored: unknown = task.attempts;
+  const attempts = typeof stored === "object" && stored !== null && !Array.isArray(stored) ? task.attempts! : { count: 0, log: [] };
   // A damaged counter or log is put right by the write: appending to it must not concatenate or throw.
   attempts.count = storedAttempts(task).count + 1;
   if (!Array.isArray(attempts.log)) attempts.log = [];
