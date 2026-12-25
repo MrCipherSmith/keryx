@@ -45,7 +45,7 @@ import { askAllowTarget, askArgsOf, hasHiddenChars, matchAskText } from "../assi
 import { loadAssistantConfig } from "../assistant/config";
 import { journalDropped } from "../assistant/journal";
 import { editTargets } from "../assistant/edit-paths";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
 import { ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, ASSISTANT_CHAT_ASKER, CLOSED_UNANSWERED_REASON, REQUEST_ARGS_MAX, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest, type EditSummary } from "../assistant/types";
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
@@ -287,7 +287,7 @@ const UNNAMED_TITLES: ReadonlySet<string> = new Set(["", "New session", "Untitle
  */
 function sessionNameField(title: string | undefined): { sessionName?: string } {
   const name = clip(title?.trim() ?? "", 200);
-  return UNNAMED_TITLES.has(name) || redactSensitiveText(name) !== name ? {} : { sessionName: name };
+  return UNNAMED_TITLES.has(name) || redactSensitiveLines(name) !== name ? {} : { sessionName: name };
 }
 
 /** Longest {@link AssistantRequest.ownerRisk} a row carries, in characters. */
@@ -296,7 +296,7 @@ const OWNER_RISK_MAX = 300;
 /** Longest task text a card carries, in characters. */
 export const SESSION_TASK_MAX = 280;
 
-const taskLine = (task: string | undefined): string => redactSensitiveText(task ?? "").replace(/\s+/g, " ").trim();
+const taskLine = (task: string | undefined): string => redactSensitiveLines(task ?? "").replace(/\s+/g, " ").trim();
 
 /** Whether `sessionTaskField` cuts `task`: the field alone cannot tell, since a text may end with an ellipsis of its own. */
 export const sessionTaskClipped = (task: string): boolean => taskLine(task).length > SESSION_TASK_MAX;

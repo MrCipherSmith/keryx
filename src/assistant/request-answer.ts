@@ -62,7 +62,7 @@ import { callOwnerRisk, writesFiles, type JudgedCall, type OwnerRiskContext } fr
 import { shellAnswerable, type ShellContext } from "./shell-answerable";
 import { capabilityApprovalEnabled, requestCapability } from "./capabilities";
 import { processIsAlive } from "./telegram-runtime";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import {
   ANSWERED_BY_ASSISTANT_REASON,
   ANSWERED_CONFIRMED_IN_CHAT_REASON,
@@ -151,7 +151,7 @@ export function projectShellContext(project: string): ShellContext {
 export function requestCut(request: AssistantRequest): string | undefined {
   if (typeof request.args === "string" && request.args.length >= REQUEST_ARGS_MAX) return "its arguments were cut before they reached the assistant";
   if (askArgsOf(request)?.truncated === true) return "the question was cut before it reached the assistant";
-  if (markHidden(redactSensitiveText(fullRequestText(request))).length > DETAIL_VIEW_MAX) return "it is longer than the assistant is shown";
+  if (markHidden(redactSensitiveLines(fullRequestText(request))).length > DETAIL_VIEW_MAX) return "it is longer than the assistant is shown";
   return undefined;
 }
 
@@ -459,7 +459,7 @@ export interface RequestDetailView {
 }
 
 function shown(text: string, max: number, prose = false): string {
-  const clean = markHidden(redactSensitiveText(prose ? plainSpaces(text) : text));
+  const clean = markHidden(redactSensitiveLines(prose ? plainSpaces(text) : text));
   return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
 }
 

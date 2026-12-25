@@ -25,7 +25,7 @@ import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { checkTelegramHtml, escapeHtml, isNotModified, renderTelegramHtml } from "../remote/format-html";
 import { type BotApi, type InlineKeyboard, isBotApiError } from "../remote/types";
-import { redactSensitiveLines, redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { RUN_REPORT_BLOCK_REASON_MAX, RUN_REPORT_SUMMARY_MAX, defangLinks, sanitiseNotifyText } from "../trigger/run-report";
 import { queueIncoming } from "./chat-mailbox";
 import { shortenFolders } from "./digest";
@@ -117,7 +117,7 @@ const CHOICE_DONE: Readonly<Record<DoneChoice, string>> = { continue: "continued
 
 const cardsDir = (dir: string | undefined): string => path.join(assistantDirPath(dir), DONE_CARDS_DIRNAME);
 const cardFile = (dir: string | undefined, id: string): string => path.join(cardsDir(dir), `${id}.json`);
-const clean = (text: string, max: number): string => sanitiseNotifyText(text, max, redactSensitiveText);
+const clean = (text: string, max: number): string => sanitiseNotifyText(text, max, redactSensitiveLines);
 
 /**
  * Endings of ordinary files. Several are top-level domains too (`.sh`, `.md`, `.rs`, `.py`), so Telegram would link such a
@@ -165,7 +165,7 @@ function cleanLines(text: string, max: number): string {
     .map((line) => {
       const fence = FENCE_LINE.test(line);
       if (fence) fenced = !fenced;
-      const shown = sanitiseNotifyText(line, max, redactSensitiveText, fenced || fence ? (inside) => inside : defangOutsideCode);
+      const shown = sanitiseNotifyText(line, max, redactSensitiveLines, fenced || fence ? (inside) => inside : defangOutsideCode);
       return `${/^[ \t]*/.exec(line)?.[0] ?? ""}${shown}`.trimEnd();
     });
   const points = Array.from(lines.join("\n").replace(/\n{3,}/g, "\n\n").trim());

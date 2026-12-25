@@ -36,7 +36,7 @@ import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
 import { addRestoreOriginNote, isRestoreOriginNoteLine } from "../session/sync/restore-note";
-import { redactSensitiveLines, redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { ACP_TELEGRAM_SESSION_METHOD, modelFailureNotice, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession, type TelegramBindingDependencies } from "./telegram-session";
 import {
   agentContextWindow,
@@ -4293,7 +4293,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (!shellProfile || !UNNAMED_SESSION_TITLES.has(state.handle.summary.title) || prompt.trim().length === 0) return;
     if (!registry.canPersist(sessionId)) return;
     try {
-      registry.updateHandle(sessionId, renameSession(state.handle, titleFromPrompt(redactSensitiveText(prompt)), requestFromPrompt(prompt)));
+      registry.updateHandle(sessionId, renameSession(state.handle, titleFromPrompt(redactSensitiveLines(prompt)), requestFromPrompt(prompt)));
     } catch (cause) {
       options.logError(`acp: session title not saved: ${cause instanceof Error ? cause.message : String(cause)}`);
       return;

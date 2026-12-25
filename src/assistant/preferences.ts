@@ -24,7 +24,7 @@ import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../
 import { withFileLock } from "../lib/file-lock";
 import { switchIsOnByDefault } from "../lib/switch-value";
 import { createMemoryService, memoryRootFor, parseEntry, writeCanonicalEntry } from "../memory/service";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { hasHiddenChars, plainSpaces } from "./escalation";
 import { assistantPreferencesPath, ensureAssistantDir } from "./paths";
 
@@ -121,7 +121,7 @@ function oneLine(raw: unknown, what: string, max: number): PreferenceResult<stri
   if (/[\r\n\u2028\u2029]/u.test(raw.trim())) return no(`\`${what}\` must be one line`);
   const text = raw.replace(/\s+/gu, " ").trim();
   if (text.length > max) return no(`\`${what}\` is ${text.length} characters; the most is ${max}`);
-  if (redactSensitiveText(text) !== text) return no(`\`${what}\` holds something that looks like a secret; a preference never stores one`);
+  if (redactSensitiveLines(text) !== text) return no(`\`${what}\` holds something that looks like a secret; a preference never stores one`);
   return { ok: true, value: text };
 }
 

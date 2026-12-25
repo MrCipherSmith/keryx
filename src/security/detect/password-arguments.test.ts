@@ -52,6 +52,24 @@ const MASKED: string[] = [
   `find . -print0 | xargs -0 -n 1 zip -P ${PW} a`,
   `timeout -k 1 5s zip -P ${PW} out.zip a`,
   `nice -n 10 zip -P ${PW} out.zip a`,
+  `7z a -p${PW} out.7z dir`,
+  `curl -d 'user=ann&pass=${PW}' https://x.dev/login`,
+  // Short options written together, with the user option last.
+  `curl -su deploy:${PW} https://x.dev/v1`,
+  `curl -sSu deploy:${PW} https://x.dev/v1`,
+  `curl -fsSLu deploy:${PW} https://x.dev/v1`,
+  `curl -fsSLudeploy:${PW} https://x.dev/v1`,
+  `curl -sSu 'deploy:${PW}' https://x.dev/v1`,
+  // The value joined to the option, and one with spaces in quotes.
+  `curl -dpassword=${PW} https://x.dev/login`,
+  `curl -sSdpassword=${PW} https://x.dev/login`,
+  `curl -u "deploy:two words ${PW}" https://x.dev/v1`,
+  `curl --user 'deploy:two words ${PW}' https://x.dev/v1`,
+  `mysql -u root --password="two words ${PW}" db`,
+  // An option on the next line of the same command.
+  `curl -s \\\n  -u deploy:${PW} \\\n  https://x.dev/v1`,
+  `curl https://x.dev/login \\\r\n  -d password=${PW}`,
+  `mongosh -u app \\\n  -p ${PW}`,
 ];
 
 const UNTOUCHED: string[] = [
@@ -74,6 +92,14 @@ const UNTOUCHED: string[] = [
   "curl -d password=<password> https://x.dev/a",
   "curl --data-binary @password.json https://x.dev/a",
   "grep -d skip password=abc file",
+  "curl -sSLo out.json https://x.dev/a",
+  "curl -fsSL https://x.dev:8443/a",
+  "curl -sSu $USER:$PASSWORD https://x.dev/a",
+  "curl -s \\\n  -o out:file.json \\\n  https://x.dev/a",
+  "sort -su a:b",
+  "7z a -p out.7z dir",
+  "curl -d 'bypass=cache1' https://x.dev/a",
+  "tar -czf out.tgz \\\n  src",
 ];
 
 describe("a password on a command line", () => {

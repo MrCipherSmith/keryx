@@ -1051,6 +1051,11 @@ allow-shapes (a 40-hex git commit SHA, a 7–12-hex short SHA, a UUID, an
 small Cyrillic/Greek confusables map (plus length-preserving NFKC) before
 matching and its phrase gaps now allow a line break, so a trigger phrase split
 across a wrapped line or spelled with a homoglyph is still caught.
+`redactSensitiveLines`, for text a person reads (Telegram above all), also masks
+a value of six characters or more that stands under a label such as `password:`,
+`API key:` or `пароль:` (`detect/labelled-passwords.ts`); tool output keeps the
+narrower rules. Neither masks git object names and plain numbers of a patch or
+of code as phone or card numbers (`detect/plain-numbers.ts`).
 `web_fetch`/`web_search` (`harness/web/outbound-secret.ts`) run the same
 pattern-and-entropy floor on the model-supplied URL/query BEFORE any network
 connection, refusing with `outbound secret-shaped content` and recording an

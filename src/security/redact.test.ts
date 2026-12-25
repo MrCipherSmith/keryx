@@ -435,7 +435,9 @@ describe("redactSensitiveLines: a secret parted from its label by a line break o
   test("it masks what redactSensitiveText masks, honours the entropy switch, and stays fast on hostile text", () => {
     expect(redactSensitiveLines(`password: ${value}`)).toBe(redactSensitiveText(`password: ${value}`));
     setEntropyBackendEnabledForTests(false);
-    expect(redactSensitiveLines(`password:\n${value}`)).toBe(`password:\n${value}`);
+    expect(redactSensitiveLines(`credential:\n${value}`)).toBe(`credential:\n${value}`);
+    // What the label itself names does not depend on the switch, as with `PASSWORD=...`.
+    expect(redactSensitiveLines(`password:\n${value}`)).toBe("password:\n[REDACTED:secret]");
     setEntropyBackendEnabledForTests(true);
     const started = performance.now();
     redactSensitiveLines(`${"token\n```\n".repeat(20_000)}${"-key".repeat(20_000)}token${" ".repeat(200_000)}`);
