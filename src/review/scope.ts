@@ -73,6 +73,8 @@
  *   They arrive as ordinary hunks or as no hunks; nothing special is claimed.
  */
 
+import { HunkBodyTracker } from "../lib/hunk-body";
+
 /** Why the pre-filter removed something. One reason per drop, always recorded. */
 export const SCOPE_DROP_REASONS = [
   "lockfile",
@@ -491,7 +493,10 @@ function parseUnifiedDiff(diff: string): ParsedFile[] {
     pendingOldPath = undefined;
   };
 
+  const body = new HunkBodyTracker();
   for (const line of diff.split(/\r?\n/)) {
+    // A removed `-- x` or an added `++ y` line is content, not a file header.
+    const inBody = body.consume(line);
     if (line.startsWith("diff --git ")) {
       closeFile();
       const match = /^diff --git (.+?) (\S+)$/.exec(line);
@@ -499,7 +504,7 @@ function parseUnifiedDiff(diff: string): ParsedFile[] {
       current = { path, binary: false, hunks: [] };
       continue;
     }
-    if (line.startsWith("--- ")) {
+    if (!inBody && line.startsWith("--- ")) {
       closeHunk();
       pendingOldPath = stripDiffPathPrefix(line.slice(4));
       if (current === undefined) {
@@ -507,7 +512,7 @@ function parseUnifiedDiff(diff: string): ParsedFile[] {
       }
       continue;
     }
-    if (line.startsWith("+++ ")) {
+    if (!inBody && line.startsWith("+++ ")) {
       closeHunk();
       const newPath = stripDiffPathPrefix(line.slice(4));
       if (current === undefined) {
@@ -546,6 +551,7 @@ function parseUnifiedDiff(diff: string): ParsedFile[] {
       closeHunk();
       newCursor = Number.parseInt(header[3]!, 10);
       hunk = { header: line, lines: [] };
+      body.open(line);
       continue;
     }
     if (hunk === undefined) {

@@ -435,6 +435,11 @@ describe("the FIX / NEW split of a delta round", () => {
     ]);
   });
 
+  test("a removed `-- x` and an added `++ y` line are no file headers", () => {
+    const diff = "--- a/a.sql\n+++ b/a.sql\n@@ -1 +1 @@\n--- old\n+++ new\n@@ -9 +9 @@\n-a\n+b\n";
+    expect(parseDiffHunks(diff)).toEqual([{ file: "a.sql", startLine: 1, endLine: 1 }, { file: "a.sql", startLine: 9, endLine: 9 }]);
+  });
+
   test("relocation prefers the quote, then the symbol, then the recorded line", () => {
     const content = "a\nfunction load() {}\nb\nconst x = load();\n";
     const base = { id: "F", reviewer: "r", severity: "major", file: "f.ts", problem: "", status: "open", source: "local-package" as const };

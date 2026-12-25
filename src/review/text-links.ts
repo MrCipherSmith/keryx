@@ -13,7 +13,7 @@
 // after `-e` and every operand after `--`, so a key from a diff can never be
 // read as an option (pattern: src/harness/tool/builtin/spill-search.ts).
 
-import { HunkBodyTracker } from "../gdgraph/symbol-reach";
+import { HunkBodyTracker } from "../lib/hunk-body";
 
 export const TEXT_LINK_KINDS =["i18n-key", "event", "css-class", "config-key"] as const;
 export type TextLinkKind = (typeof TEXT_LINK_KINDS)[number];
