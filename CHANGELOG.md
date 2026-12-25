@@ -13,8 +13,6 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
-- Reviews: an open minor finding in the changed code now suggests **Comment only** instead of an approval, and the report says how to close it: fix it, decline it with a reason, or link the debt issue that tracks it. After that a complete review suggests an approval. You can still choose another verdict. Run `keryx skills install` in a project to update its review instructions.
-- Reviews: `dismissed-deprioritised` no longer closes a blocker or major finding, in the review verdict or in the review gate of a flow. A saved review with such a finding counts it as open again.
 - `keryx skills update` and `keryx review reviewers` read `Origin` from the header keryx writes below the frontmatter, or from the text below when that header does not hold it, also after `keryx skills verify`. A skill with an `Origin:` only in its frontmatter now reads as having none, and `skills update --all` skips it: run `keryx skills update <module>/<name> --from <origin>` once to record it. `keryx skills verify` likewise writes `Last Verified:` only in that header; in a file without frontmatter it writes it where the labels stand. `keryx skills learn apply` and `keryx skills export` read `Version` the same way: a `Version:` in the frontmatter is not the skill's version there.
 - `keryx skills install`, `init` and `update` no longer replace a bundled skill file you edited when its copy cannot be saved, and the same now holds for an edited stack rule. Edits are named once per skill, a different line ending alone is not an edit, and the first update from a version before 1.0.1, which cannot tell your edits from older copies, reports one count with the backup directory instead of a list of files. Keep additions in a project skill.
 
@@ -26,7 +24,34 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx review publish` says when the body it shows has escapes that the posted review does not have, and shows a CRLF line end as a line end.
 - `keryx skills resolve-context` no longer gives an agent two versions of one project rule. When keryx moved a rule out of `core/` and the project has a different copy at each place, only the one at the new place is read, and a warning names the old file.
 - `keryx skills route` names a skill in its `Next:` command, and in `next` of `--json`, only when the name is plain (letters, digits, `.`, `-`, `_`, `/`); otherwise it prints `<module>/<name>`.
+
+## [1.0.2] - 2026-12-26
+
+CLI 1.0.2 with Keryx Desktop 0.6.2. A small release: Telegram recovers sooner from a silent connection, and reviews treat open minor findings more strictly.
+
+### Changed
+
+- Reviews: an open minor finding in the changed code now suggests **Comment only** instead of an approval, and the report says how to close it: fix it, decline it with a reason, or link the debt issue that tracks it. After that a complete review suggests an approval. You can still choose another verdict. Run `keryx skills install` in a project to update its review instructions.
+- Reviews: `dismissed-deprioritised` no longer closes a blocker or major finding, in the review verdict or in the review gate of a flow. A saved review with such a finding counts it as open again.
+
+### Fixed
+
 - **Telegram.** When the connection to Telegram goes silent without an error, Keryx notices sooner. A message to the assistant or to a session is then about 16 seconds late at most instead of about 40, and reactions, edits and pins are given up after 10 seconds instead of 30.
+
+Before you update:
+
+- Update the CLI, Keryx Desktop and the background service (`keryx serve`) together.
+
+### Live check
+
+- Run by: the release agent, on the maintainer's request
+- Build: the assistant from the source of the Telegram fix (`6bc2e85e5`); the packed keryx 1.0.2 and Keryx Desktop 0.6.2 were not run
+- Result: skipped: the five steps were not repeated for this release. They all passed on 1.0.1 on 2026-12-25, and cards and approvals have not changed since. What was checked live is the Telegram fix: with one connection made silent on purpose, a real message was received after 16 seconds and answered after 20
+
+Not checked at the release:
+
+- The Telegram fix in the Hub's own bot. It uses the same client.
+- The changed review verdicts were checked by tests, not on a real pull request.
 
 ## [1.0.1] - 2026-12-25
 
