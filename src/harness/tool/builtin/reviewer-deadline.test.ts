@@ -8,6 +8,7 @@ import {
   ENV_SUBAGENT_MAX_PAUSED_MS,
   reviewerDeadline,
   resolveSubagentMaxPausedMs,
+  subagentMaxPausedWarning,
   type OperatorWaitSource,
 } from "./reviewer-activity";
 import { invokeWithBackstop } from "./spawn-subagent-tool";
@@ -37,6 +38,12 @@ test("the paused-time cap defaults to 60 minutes; the env sets it in ms and 0 re
   }
   expect(resolveSubagentMaxPausedMs({ [ENV_SUBAGENT_MAX_PAUSED_MS]: "90000" })).toBe(90_000);
   expect(resolveSubagentMaxPausedMs({ [ENV_SUBAGENT_MAX_PAUSED_MS]: "0" })).toBe(0);
+  expect(resolveSubagentMaxPausedMs({ [ENV_SUBAGENT_MAX_PAUSED_MS]: "30m" })).toBe(30 * 60_000);
+  for (const value of ["90", "30x"]) {
+    expect(resolveSubagentMaxPausedMs({ [ENV_SUBAGENT_MAX_PAUSED_MS]: value })).toBe(DEFAULT_SUBAGENT_MAX_PAUSED_MS);
+    expect(subagentMaxPausedWarning({ [ENV_SUBAGENT_MAX_PAUSED_MS]: value })).toContain("is not used");
+  }
+  for (const value of ["0", "2h", " "]) expect(subagentMaxPausedWarning({ [ENV_SUBAGENT_MAX_PAUSED_MS]: value })).toBeUndefined();
 });
 
 test("pauses are summed over every report: short pauses that add up past the cap stop the deadline", async () => {

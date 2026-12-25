@@ -62,6 +62,8 @@ export interface OutboundMessage {
    * sent. Not durable: a restart resends the entry without it, and the caller must cope.
    */
   onSent?: (info: SentMessageInfo) => void;
+  /** Called once, in memory only, instead of `onSent`: the message was dropped and will never be sent (refused, or the queue was full). */
+  onDropped?: () => void;
 }
 
 export interface FlushResult {
@@ -122,7 +124,7 @@ export class OutboundQueue {
   private readonly onFallback: (entry: OutboundEntry, fallback: RenderFallback) => void;
   private readonly rendering: RenderingState;
   private readonly retryDelayMs: number;
-  private readonly sentHooks = new Map<string, (info: SentMessageInfo) => void>();
+  private readonly sentHooks = new Map<string, Pick<OutboundMessage, "onSent" | "onDropped">>();
   private blockedUntil = 0;
   private flushing: Promise<FlushResult> | undefined;
 
@@ -171,14 +173,11 @@ export class OutboundQueue {
         ...(message.forceReply === undefined || index !== parts.length - 1 ? {} : { forceReply: message.forceReply }),
         createdAt: this.now(),
       };
-      if (message.onSent !== undefined && index === parts.length - 1) {
-        this.sentHooks.set(entry.id, message.onSent);
+      if ((message.onSent !== undefined || message.onDropped !== undefined) && index === parts.length - 1) {
+        this.sentHooks.set(entry.id, message);
       }
       const { dropped } = this.log.add(entry);
-      for (const gone of dropped) {
-        this.sentHooks.delete(gone.id);
-        this.onDrop(gone, "outbound queue is full; oldest message dropped");
-      }
+      for (const gone of dropped) this.drop(gone, "outbound queue is full; oldest message dropped");
       entries.push(entry);
     });
     return entries;
@@ -207,12 +206,21 @@ export class OutboundQueue {
     return this.flushing;
   }
 
+  /** Report an entry that left the queue unsent. */
+  private drop(entry: OutboundEntry, reason: string): void {
+    const hook = this.sentHooks.get(entry.id)?.onDropped;
+    this.sentHooks.delete(entry.id);
+    this.onDrop(entry, reason);
+    // Whoever is told queues a line of its own: after this flush is over, or that line would wait for the next one.
+    if (hook !== undefined) setTimeout(hook, 0);
+  }
+
   private notifySent(entry: OutboundEntry, messageId: number): void {
-    const hook = this.sentHooks.get(entry.id);
+    const hook = this.sentHooks.get(entry.id)?.onSent;
+    this.sentHooks.delete(entry.id);
     if (hook === undefined) {
       return;
     }
-    this.sentHooks.delete(entry.id);
     try {
       hook({
         messageId,
@@ -263,9 +271,8 @@ export class OutboundQueue {
           return { sent, dropped, remaining: this.log.size, retryInMs: this.retryDelayMs, stoppedBy: description };
         }
         this.log.ack(entry.id);
-        this.sentHooks.delete(entry.id);
         dropped += 1;
-        this.onDrop(entry, description);
+        this.drop(entry, description);
       }
     }
   }

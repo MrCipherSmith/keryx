@@ -1035,8 +1035,9 @@ outcome (the client closing the question without deciding), an unrecognised
 option id, a malformed answer, a JSON-RPC error answer, or the client simply
 going away all deny it, and the tool call is left unexecuted. A request nobody
 answers is withdrawn and the call denied after 30 minutes;
-`KERYX_ACP_PERMISSION_TIMEOUT_MS` changes that (held between 1 second and 24
-hours), and the model is told that nobody answered, not that the operator
+`KERYX_ACP_PERMISSION_TIMEOUT_MS` changes that (milliseconds, or a time such as
+`90s`, `30m` or `2h`; at least 1 second, at most 24 hours; a value that cannot be
+used is ignored with a warning), and the model is told that nobody answered, not that the operator
 refused. After any other denial the turn
 continues (or ends) exactly as it would after a local denial — same message,
 same history entry, same next steps — so a client cannot distinguish "the
@@ -1602,8 +1603,8 @@ session state and still see recent context about the busy main turn.
   (`max_rounds`, default 40, capped at 200), its wall-clock deadline
   (`KERYX_SUBAGENT_TIMEOUT_MS` can tighten it; `0` disables it) and the
   no-progress detector. The deadline pauses while the child waits on the
-  operator, for at most 60 minutes in total (`KERYX_SUBAGENT_MAX_PAUSED_MS`;
-  `0` removes the cap); past it the child stops with a timeout that names the
+  operator, for at most 60 minutes in total (`KERYX_SUBAGENT_MAX_PAUSED_MS`,
+  in milliseconds or as `30m`, `2h`; `0` removes the cap); past it the child stops with a timeout that names the
   cap. The `max_tool_calls` value the parent model passes
   is advisory: it never stops the child. A hard tool-call cap applies only
   when the operator sets `KERYX_SUBAGENT_MAX_TOOL_CALLS` to a positive

@@ -4410,6 +4410,9 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     const http = { fetch: oauthFetch, signal: AbortSignal.timeout(GRANT_REFRESH_TIMEOUT_MS) };
     const warnings = await refreshSavedGrants(http, runtime.cacheDir, providerArg === undefined ? undefined : [providerArg]);
     for (const warning of warnings) process.stderr.write(`keryx: ${warning}\n`);
+    const { subagentMaxPausedWarning } = await import("../harness/tool/builtin/reviewer-activity");
+    const capWarning = subagentMaxPausedWarning();
+    if (capWarning !== undefined) process.stderr.write(`keryx: ${capWarning}\n`);
   }
   const surface = chooseShellSurface(flags, runtime.isTty ?? process.stdout.isTTY === true);
   // Session sync (hub-session-sync 5.2): one sender per process, and only in a run a person drives. The full-screen
@@ -5405,7 +5408,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         const replInteractive = isInteractiveReplRun({ stdinIsTty: process.stdin.isTTY, oneShotPrompt });
         let endReason = "normal";
         try {
-          const replLimits = { allowTools: flags.allowTools, ...(flags.retryLimitSeconds === undefined ? {} : { recovery: { maxWaitMs: flags.retryLimitSeconds * 1_000 } }) };
+          const replLimits = { allowTools: flags.allowTools, ...(flags.retryLimitSeconds === undefined ? {} : { recovery: { maxTotalMs: flags.retryLimitSeconds * 1_000 } }) };
           await runAgentRepl(replLines, { printPrompt, ...(decisionTerminal ? { decisionTerminal } : {}), safeBoundary: io.onSafeBoundary, signal: readlineAbort.signal, interactive: replInteractive, ...replLimits, ...(readlineInitialPrompt !== undefined ? { initialPrompt: readlineInitialPrompt } : {}) }, agentDeps, metaprojectPort, session, flags.permissionModeFlag, slateSessionBox, events, runtime.cacheDir, orient, (agentIo) => { readlineReviewIo = agentIo; });
         } catch (cause) {
           endReason = "error";

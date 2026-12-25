@@ -10,6 +10,7 @@ import { approvalCallbackData, OWN_ANSWER_BUTTON_LABEL, parseApprovalCallback } 
 import type { FakeSentMessage } from "../remote/fake-bot-api";
 import { makeRig, type Rig } from "../remote/remote.http.test-helpers";
 import { OWNER_ID, STRANGER_ID, until } from "../remote/remote.test-helpers";
+import { BotApiError } from "../remote/types";
 import type { AcpServerOptions } from "./server";
 import type { Frame } from "./server-harness.test-helpers";
 import { removeFixtureFiles, shellHarness, textRound, toolRound, type Round } from "./shell-profile.test-helpers";
@@ -74,6 +75,29 @@ async function attached(input: { rounds?: readonly Round[]; serverOptions?: Part
     withdrawn: (ask: Frame): boolean => h.frames.some((frame) => frame.method === "$/cancel_request" && JSON.stringify(frame.params).includes(JSON.stringify(ask.id))),
   };
 }
+
+/** The topic's next message is refused, in its HTML form and in the plain one tried after it. */
+const refuseNextMessage = async (c: Awaited<ReturnType<typeof attached>>): Promise<void> => {
+  await until(() => c.said("Remote control on"), "the first line of the topic");
+  c.rig.api.failNext("sendMessage", new BotApiError("rejected", "sendMessage: 403 Forbidden: bot is not allowed to post", { status: 403 }), 2);
+};
+
+test("Telegram refuses the card for good: the topic gets one line that says where the request waits, and Desktop still answers", async () => {
+  const c = await attached({ rounds: command("touch refused.txt") });
+  await refuseNextMessage(c);
+  const turn = c.run();
+  const ask = await c.ask();
+  const line = "A permission request waits in Keryx Desktop. It could not be shown here.";
+  await until(() => c.said(line), "the line about it");
+  c.h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
+  await turn;
+  expect(c.file("refused.txt")).toBe(true);
+  await Bun.sleep(50);
+  const lines = c.rig.api.sentTo(c.threadId).map((message) => message.text);
+  expect(lines.filter((text) => text.includes(line))).toHaveLength(1);
+  expect(lines.join("\n")).not.toContain("refused.txt");
+  expect(lines.join("\n")).not.toContain("Answered in");
+}, T);
 
 const command = (line: string): Round[] => [toolRound("run", "shell_exec", { command: line }), textRound("Done.")];
 
@@ -318,6 +342,19 @@ test("the assistant's copy of a question and the topic's settle together, whiche
   await turn;
   await until(() => c.textOf(second()!).includes("Answered through the assistant at "), "where it was answered");
   expect([c.toldModel("left-id"), c.toldModel("right-id")]).toEqual([true, true]);
+}, T);
+
+test("Telegram refuses the question's card: the topic says once that it waits in Desktop", async () => {
+  const c = await attached({ rounds: asking() });
+  await refuseNextMessage(c);
+  const turn = c.run();
+  const ask = await c.question();
+  await until(() => c.said("A question waits in Keryx Desktop. It could not be shown here."), "the line about it");
+  c.h.respond(ask.id, { result: { outcome: "answered", answers: ["Left"] } });
+  await turn;
+  await Bun.sleep(50);
+  expect(c.rig.api.sentTo(c.threadId).filter((message) => message.text.includes("A question waits"))).toHaveLength(1);
+  expect(c.said("Answered in")).toBe(false);
 }, T);
 
 test("a question the topic never got: the topic is told that it waits, and Desktop still answers it", async () => {

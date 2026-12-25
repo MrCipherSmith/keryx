@@ -25,24 +25,25 @@ export type TurnLimitMark = "checked" | "allowed";
 export const turnLimitMark = (value: unknown): TurnLimitMark | undefined => (value === "checked" || value === "allowed" ? value : undefined);
 
 /**
- * `AgentIO.haltBeforeModelCall` for one turn of the chat; undefined for the turn the owner allowed. `errand`: why the errand
+ * `AgentIO.haltBeforeModelCall` for one turn of the chat (`text`, and the reason alone); undefined for the turn the owner allowed. `errand`: why the errand
  * this turn is about may start no more work; it holds in the allowed turn too, which is about the day's limit only.
  */
-export function turnLimit(mark: TurnLimitMark | undefined, deps: LimitDeps, errand?: () => string | undefined): ((first: boolean) => string | undefined) | undefined {
+export function turnLimit(mark: TurnLimitMark | undefined, deps: LimitDeps, errand?: () => string | undefined): ((first: boolean) => { why: string; text: string } | undefined) | undefined {
   if (mark === "allowed" && errand === undefined) return undefined;
   return (first) => {
     const day = mark === "allowed" || (first && mark === "checked") ? undefined : limitStop(deps);
     if (day === undefined) {
       const stopped = errand?.();
-      if (stopped !== undefined) return errandTurnStoppedText(stopped);
+      if (stopped !== undefined) return { why: stopped, text: errandTurnStoppedText(stopped) };
     }
     const why = day;
-    return why === undefined ? undefined : turnStoppedText(why);
+    return why === undefined ? undefined : { why, text: turnStoppedText(why) };
   };
 }
 
-/** What Telegram is told when a limit stops the turn about a session's end, whose own words the done card replaces there. */
-export const followUpStoppedNote = (stopText: string): string => `${stopText} What the session replied is kept in the assistant chat for its next turn.`;
+/** What Telegram is told when a limit stops the turn about a session's end. The owner asked for no turn there, so it speaks of the reply. */
+export const followUpStoppedNote = (why: string): string =>
+  `⏸ The assistant did not go on with what the session replied: ${why}. The reply is kept in the assistant chat for its next turn.`;
 
 /** Tools that put work into a project session: its turns are the assistant's spend, and "Allow one turn" is not about them. */
 const REACHES_A_SESSION: ReadonlySet<string> = new Set(["project_session_send", "project_session_ask", "project_session_stop"]);

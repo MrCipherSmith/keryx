@@ -448,8 +448,8 @@ describe("inside a turn", () => {
     const deps: LimitDeps = { dir: box.dir, dataDir: box.dataDir, env: LIMITS_ON };
     // The queue checked it: its first call is made. Nobody checked a project's reply, or a chat with no service.
     expect(turnLimit("checked", deps)?.(true)).toBeUndefined();
-    expect(turnLimit("checked", deps)?.(false)).toContain("This turn stops here");
-    expect(turnLimit(undefined, deps)?.(true)).toContain("This turn stops here");
+    expect(turnLimit("checked", deps)?.(false)?.text).toContain("This turn stops here");
+    expect(turnLimit(undefined, deps)?.(true)?.text).toContain("This turn stops here");
     expect(turnLimit("allowed", deps)).toBeUndefined();
     expect(turnLimit(undefined, { ...deps, env: { KERYX_ASSISTANT_LIMITS: "0" } })?.(true)).toBeUndefined();
   });
@@ -457,10 +457,10 @@ describe("inside a turn", () => {
   test("a turn about an errand at its limit makes no model call, the allowed one included; the day is named first", () => {
     const deps: LimitDeps = { dir: box.dir, dataDir: box.dataDir, env: LIMITS_ON };
     let stopped: string | undefined = 'errand e-1 "Notes" is paused';
-    for (const mark of [undefined, "checked", "allowed"] as const) expect(turnLimit(mark, deps, () => stopped)?.(true)).toContain('This turn stops here: errand e-1 "Notes" is paused');
+    for (const mark of [undefined, "checked", "allowed"] as const) expect(turnLimit(mark, deps, () => stopped)?.(true)?.text).toContain('This turn stops here: errand e-1 "Notes" is paused');
     overLimit();
-    expect(turnLimit(undefined, deps, () => stopped)?.(true)).toContain("the daily limit of $1.00 is reached");
-    expect(turnLimit("allowed", deps, () => stopped)?.(false)).toContain('errand e-1 "Notes"');
+    expect(turnLimit(undefined, deps, () => stopped)?.(true)?.text).toContain("the daily limit of $1.00 is reached");
+    expect(turnLimit("allowed", deps, () => stopped)?.(false)?.text).toContain('errand e-1 "Notes"');
     stopped = undefined;
     expect(turnLimit("allowed", deps, () => stopped)?.(false)).toBeUndefined();
   });

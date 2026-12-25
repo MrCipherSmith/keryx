@@ -222,8 +222,9 @@ test("a reply to a paused errand starts no model call: its text is kept for the 
   expect(model.requests).toHaveLength(2);
   expect(get(notes.id).links).toMatchObject({ sessions: [{ sends: [], last: { status: "answered" } }] });
   expect(get(notes.id).links.turns).toHaveLength(2);
-  // Telegram has the done card, and one line that the chat went no further.
-  const notesSent = listMirror(box.dir).filter((entry) => entry.text.includes("This turn stops here"));
+  // Telegram has the done card, and one line about the session's reply. The owner started no turn, so none "stops" there.
+  expect(listMirror(box.dir).filter((entry) => entry.text.includes("This turn stops here"))).toEqual([]);
+  const notesSent = listMirror(box.dir).filter((entry) => entry.text.includes("The assistant did not go on with what the session replied"));
   expect(notesSent).toMatchObject([{ kind: "note" }]);
   expect(notesSent[0]?.text).toContain(`errand ${notes.id} "Notes" is paused: ${REACHED}`);
   expect(listDoneCards(box.dir).map((card) => doneCardHold(box.dir, card.id))).toEqual([undefined]);

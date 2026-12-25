@@ -859,6 +859,7 @@ export class RemoteHttpSurface {
       onSent: (info) => {
         if (hub.matchesOwner(sessionId, isDesktopOwner(value.owner) ? value.owner : undefined)) this.onApprovalSent(approvalId, sessionId, info.messageId, info.text);
       },
+      onDropped: () => this.sayNotShown("approval", approvalId),
     });
     if (!sent || !hub.matchesOwner(sessionId, isDesktopOwner(value.owner) ? value.owner : undefined)) {
       this.dropApproval(approvalId);
@@ -1012,6 +1013,7 @@ export class RemoteHttpSurface {
       onSent: (info) => {
         if (hub.matchesOwner(sessionId, isDesktopOwner(value.owner) ? value.owner : undefined)) this.onChoiceSent(promptId, sessionId, info.messageId, info.text);
       },
+      onDropped: () => this.sayNotShown("question", promptId),
     });
     if (!sent || !hub.matchesOwner(sessionId, isDesktopOwner(value.owner) ? value.owner : undefined)) {
       this.dropChoice(promptId);
@@ -1774,6 +1776,24 @@ export class RemoteHttpSurface {
         ? "Sent to Keryx Desktop, not confirmed. If the request is still open, answer it in Keryx Desktop."
         : "Sent to the shell, not confirmed; it denies by itself if it did not receive it.",
     });
+  }
+
+  /**
+   * Telegram refused the message with the buttons for good: the topic says once that something waits and where to answer
+   * it, never what it is. A Desktop request has no other business here; a shell's keeps its record for the shell's own wait,
+   * without reminders of buttons that are not there.
+   */
+  private sayNotShown(kind: "approval" | "question", id: string): void {
+    const entry = kind === "approval" ? this.approvals.get(id) : this.choices.get(id);
+    if (entry === undefined || this.closed) return;
+    const what = kind === "approval" ? "permission request" : "question";
+    const where = entry.inDesktop === true ? "Keryx Desktop" : "the shell";
+    if (entry.inDesktop !== true) this.timers.clearTimeout(entry.reminder);
+    else if (kind === "approval") {
+      this.dropApproval(id);
+      this.rememberDecided(id, entry.sessionId);
+    } else this.dropChoice(id);
+    void this.hub?.send(entry.sessionId, `A ${what} waits in ${where}. It could not be shown here.`).catch(() => undefined);
   }
 
   /** Flow 419, AC3: arm the next reminder for an approval or question that is still open. */

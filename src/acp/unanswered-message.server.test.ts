@@ -5,7 +5,7 @@ import { afterEach, expect, test } from "bun:test";
 import path from "node:path";
 import { FORWARDED_TAG, forwardedTurn } from "../assistant/forwarded-message";
 import { createSession, persistHistory } from "../session";
-import { driveTurn, recordingProvider, removeFixtureFiles, shellHarness, textRound, type Round } from "./shell-profile.test-helpers";
+import { driveTurn, recordingProvider, removeFixtureFiles, shellHarness, textRound, toolRound, type Round } from "./shell-profile.test-helpers";
 
 afterEach(removeFixtureFiles);
 
@@ -30,6 +30,24 @@ test("after a failed model call the next request tells the model to leave the ol
     expect(requests[2]!.messages.filter((m) => m.content.includes(NOTE))).toHaveLength(1);
     // The client is never shown the note.
     expect(JSON.stringify(h.frames)).not.toContain(NOTE);
+  } finally {
+    await h.end();
+  }
+});
+
+test("a model call that fails after tools ran marks the message too, and says that work was done", async () => {
+  const { provider, requests } = recordingProvider([toolRound("t1", "list_dir", { path: "." }), refused, textRound("ok")]);
+  const h = shellHarness({ serverOptions: { provider } });
+  try {
+    await h.initialize();
+    const { sessionId } = await h.newSession();
+    await driveTurn(h, sessionId, "send the report");
+    await driveTurn(h, sessionId, "what time is it?");
+    const asked = requests[2]!.messages.map((m) => m.content);
+    expect(asked.some((text) => text.includes(NOTE))).toBe(true);
+    const at = asked.findIndex((text) => text.includes("failed after the tool calls above"));
+    expect(at).toBeGreaterThan(requests[2]!.messages.findIndex((m) => m.role === "tool"));
+    expect(asked[at + 1]).toContain("what time is it?");
   } finally {
     await h.end();
   }
