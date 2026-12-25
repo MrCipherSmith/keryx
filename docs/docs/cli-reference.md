@@ -3150,12 +3150,14 @@ mode, a text floor denies: `git push` (any form), `git merge`, `git tag`, `git
 update-ref`, `git branch -f|-D|-m|…`, `gh pr merge`, `gh release`, `gh api`
 with a mutating method or a body, `npm publish`, `bun publish`; `keryx flow
 freeze`, `flow start`, `flow ac update|reseal|confirm`, `flow base set`,
-`flow branch set`, `flow delivery set`, `flow implemented`, `flow confirm`, `flow complete`, `flow recover`, `flow
+`flow branch set`, `flow delivery set`, `flow init --delivery` (anything but
+`single-pr`), `flow implemented`, `flow confirm`, `flow complete`, `flow recover`, `flow
 close|reopen`, `flow renumber`, `flow block|unblock`, `flow task
 add|plan|depends|done|attempt|skip|lane`, `keryx trigger run` (no nested dispatch); and
 any write — by `apply_patch` or by a command that names them — to
 `flow.json`, `acceptance-criteria.md`, `.metaproject/triggers.json` or
-`.metaproject/data/trigger/**`. **The floor is defence in depth, not the
+`.metaproject/data/trigger/**`. A command is matched both as written and as the
+shell reads it, so quoting or escaping a word changes nothing. **The floor is defence in depth, not the
 boundary**: it is text matching, a shell can spell a command in ways it does
 not see (quoting, `$(…)`, aliases, `bun -e`/`python3 -c`), and it is
 deliberately over-broad (a commit message containing "tag" is refused). The
@@ -5051,7 +5053,7 @@ keryx flow schema [--out <path>]
 | `task plan <id> <taskId>` | `--files <a,b,…>` (required), `--ac AC1,AC2`, `--security`, `--tier light\|standard\|deep\|auto` with `--reason "<why>"` | Record the task's files, compute its tier and resolve the tier's model. See [task plan](#task-plan-files-tier-and-model). |
 | `task lane <id> <taskId>` | `--branch <branch>` (required), `--pr <url>`; or `--clear --reason "<why>"` | Record the task's own branch and pull request, or take a mistaken lane off. See [the lane and the `task done` gate](#the-lane-and-the-task-done-gate). |
 | `delivery set <id> <mode>` | `single-pr\|task-prs`, `--reason "<why>"` (required) | Change how code tasks land. Refused once a task has an attempt or a lane, or a code task (`implement`, `test`, `docs`) is done. `single-pr` drops the recorded flow branch. |
-| `branch set <id>` | `--branch <branch>`, `--reason "<why>"` (both required) | Record or repair the flow branch of a `task-prs` flow. Refused for a `single-pr` flow, for the flow's recorded base branch or the repository's default branch (`origin/HEAD`, else `main` and `master`), also when another base is recorded (the message says which of the two it is), for a name that is not a local branch name, and for a branch that is a task's lane. |
+| `branch set <id>` | `--branch <branch>`, `--reason "<why>"` (both required) | Record or repair the flow branch of a `task-prs` flow. Refused for a `single-pr` flow, for the flow's recorded base branch or the repository's default branch (`origin/HEAD`, else `main` and `master`), also when another base is recorded (the message says which of the two it is), for a name that is not a local branch name, and for a branch that is a task's lane. A name that differs from one of these only in letter case counts as the same branch, on every platform. |
 | `base set <id>` | `--base <branch>`, `--reason "<why>"` (both required) | Change the base branch the flow must land on. In a `task-prs` flow it refuses the flow branch, also written with a remote prefix, and a task's lane branch. Refused on a [closed flow](#a-closed-flow). |
 | `task add <id>` | `--title "<t>"` (required), `--kind context\|implement\|test\|review\|docs`, `--depends T1,T2` | Append a task. `--depends` is read by `flow next` and validated by `flow check`. |
 | `task done <id> <taskId>` | `--disposition completed\|blocked\|failed\|skipped`, `--reason "<why>"` | Mark a task `done`. In a `task-prs` flow a task with a lane is [refused until its pull request is merged](#the-lane-and-the-task-done-gate). A `failed` or `blocked` close **records an attempt automatically** — those two dispositions are attempts by definition, and requiring a second command is why the counter read zero across seven flows. |

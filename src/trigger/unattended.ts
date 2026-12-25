@@ -203,6 +203,22 @@ export function isUnattendedProtectedPath(p: string): boolean {
   );
 }
 
+/**
+ * Each simple command of `text` as the shell would hand it over: quotes and escapes removed, continued lines joined,
+ * words separated by one space. So `keryx "flow" 'task' la\ne` reads as `keryx flow task lane`, and so does the
+ * command inside `sh -c '…'`. The text rules below are matched against these as well as against the command as written.
+ */
+function asShellReads(text: string): string[] {
+  const joined = text.replace(/\\\r?\n/g, "").replace(/\$(?=["'])/g, "");
+  return splitSegments(joined).map((segment) => segment.words.join(" ").replace(/["'\\]/g, ""));
+}
+
+/**
+ * `flow init --delivery` with anything but the literal default. Only the operator turns task pull requests on, and a
+ * value this text check cannot read (a variable, say) is refused with the rest. Matched against one simple command.
+ */
+const FLOW_INIT_DELIVERY = /\bflow\s+init\b.*--delivery(?![=\s]+single-pr(?![^\s)`]))/;
+
 /** Why an unattended run may not run `command`, or undefined when the floor has no objection. */
 export function unattendedShellRefusal(command: string): string | undefined {
   const text = command.trim();
@@ -212,11 +228,15 @@ export function unattendedShellRefusal(command: string): string | undefined {
     return "`--answered-by` records the operator's answer to a question the host asked — an unattended run has no operator to ask, so it never records one";
   }
 
+  const readings = asShellReads(text);
   for (const pattern of FORBIDDEN_FLOW_VERBS) {
-    const match = pattern.exec(text);
-    if (match !== null) {
+    const match = [text, ...readings].map((reading) => pattern.exec(reading)).find((found) => found !== null);
+    if (match) {
       return `\`${match[0]}\` changes flow state, a schedule or a timer — only an operator (or the dispatcher itself) may change those`;
     }
+  }
+  if (readings.some((reading) => FLOW_INIT_DELIVERY.test(reading))) {
+    return "`flow init --delivery` chooses how a flow's code lands, and only an operator turns task pull requests on — an unattended run creates a flow without it";
   }
 
   // Operator-quote gates of the review (R2-40): derived from the confirmation floor, so the two lists cannot drift.
@@ -245,16 +265,16 @@ export function unattendedShellRefusal(command: string): string | undefined {
       }
     }
   }
-  const rawGit = RAW_GIT.exec(text);
-  if (rawGit !== null) {
+  const rawGit = [text, ...readings].map((reading) => RAW_GIT.exec(reading)).find((found) => found !== null);
+  if (rawGit) {
     return `\`git ${rawGit[1]}\` is never run unattended — the run's work stays on its own trigger branch for the operator`;
   }
 
-  if (isPublishCommand(text) || RAW_PUBLISH.some((pattern) => pattern.test(text))) {
+  if (isPublishCommand(text) || [text, ...readings].some((reading) => RAW_PUBLISH.some((pattern) => pattern.test(reading)))) {
     return "publishing (push, release, PR merge, package publish) is never done unattended";
   }
 
-  const lower = text.toLowerCase();
+  const lower = [text, ...readings].join("\n").toLowerCase();
   const marker = PROTECTED_TEXT_MARKERS.find((m) => lower.includes(m));
   if (marker !== undefined) {
     return `the command names \`${marker}\`, a file only the dispatcher or an operator writes (read it with read_file instead)`;

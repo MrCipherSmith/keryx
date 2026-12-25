@@ -74,3 +74,40 @@ test("flow 467: a mention of a verb and the flag that is not one keryx invocatio
 test("flow 467: the floor's verb list is the operator commands that record a decision", () => {
   expect([...HOST_QUESTION_VERBS, "verify-run"].sort()).toEqual([...OPERATOR_COMMANDS].sort());
 });
+
+test("a quoted or escaped spelling of a forbidden flow command is refused like the plain one", () => {
+  for (const command of [
+    'keryx flow task "lane" 001 T2 --branch b',
+    "keryx flow task 'plan' 001 T2",
+    "keryx flow de\\livery set 001 task-prs --reason r",
+    `"keryx" 'flow' "task" 'lane' 001 T2`,
+    "keryx flow br''anch set 001 --branch b --reason r",
+    "keryx flow \\\n complete 001",
+    `sh -c 'keryx "flow" complete 001'`,
+    'keryx "flow" close 001',
+    'npm "publish"',
+  ]) {
+    expect(unattendedShellRefusal(command), command).toBeDefined();
+  }
+});
+
+test("an unattended run cannot choose task pull requests at flow init", () => {
+  for (const command of [
+    "keryx flow init --title x --delivery task-prs",
+    "keryx flow init --title x --delivery=task-prs",
+    'keryx flow init --delivery "task-prs" --title x',
+    "keryx flow init --title x '--delivery' task-prs",
+    'keryx flow init --title x --delivery "$MODE"',
+    "keryx flow init --title x --delivery",
+    "keryx flow init --title x --delivery single-pr --delivery task-prs",
+  ]) {
+    expect(unattendedShellRefusal(command), command).toContain("--delivery");
+  }
+  for (const command of [
+    "keryx flow init --title x",
+    "keryx flow init --title x --delivery single-pr",
+    "keryx flow init --title x --delivery=single-pr && keryx flow list",
+  ]) {
+    expect(unattendedShellRefusal(command), command).toBeUndefined();
+  }
+});
