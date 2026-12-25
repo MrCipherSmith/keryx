@@ -26,7 +26,7 @@ Before you update:
 ### Live check
 
 - Run by: the release agent, on the maintainer's request
-- Build: keryx 1.0.1 and Keryx Desktop 0.6.1, built locally from `801680f07` for Apple Silicon; only versions and notes changed after it
+- Build: keryx 1.0.1 and Keryx Desktop 0.6.1, built locally from `801680f07` for Apple Silicon; after it only one review fix, versions and notes changed
 - Result: skipped: the five steps were not repeated on this build, because installing it would end the 24-hour run of 1.0.0 on the maintainer's machine. On 1.0.0 the steps were run on the same day: steps 1 to 4 passed (the Desktop card in step 1 was not looked at) and step 5 failed only on the wording of the Telegram card, which is fixed here
 
 Not checked at the release:
@@ -34,6 +34,7 @@ Not checked at the release:
 - The fixes for Telegram ran against a stand-in for the Telegram service, not the real one. The new Desktop build was not opened by hand.
 - A command written to get around the unattended check, for example with `trap` or `$(...)` in a here-document, can still pass it.
 - Some rare forms of a secret are not masked, for example `docker login --password-stdin <<< ...`.
+- When you waive files that no reviewer has read, a later small commit does not bring them back.
 - A message sent less than about a third of a second before Keryx is killed can still be lost.
 
 ### Changed
@@ -53,6 +54,7 @@ Not checked at the release:
 
 ### Fixed
 
+- A pull request that renames or deletes a file other files still import is no longer ready without a review: `review-regression` has to read those files.
 - A password or key on the line under its label could reach Telegram in a request card or a session topic. Such a request now stays where the session runs, and nothing shown masked can be allowed from Telegram.
 - Short passwords and keys (from six characters) after a label such as `password:`, `API key:` or `пароль:` are masked in texts sent to Telegram.
 - Passwords and keys written as `DB_PASS=...`, `DB_PASSWORD_PROD=...`, `--db-password ...`, SQL `PASSWORD '...'`, a `name:`/`value:` pair, a YAML block or `Пароль администратора: ...` are masked. So are names written as one word (`dbpass=`, `ADMINPASS=`), and values in `gh secret set --body ...` or piped into `gh secret set` and `docker login --password-stdin`.

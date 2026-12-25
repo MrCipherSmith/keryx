@@ -1114,7 +1114,7 @@ function findingText(finding: Partial<StructuredReviewFinding>): string {
  */
 export function screenBlastRadiusFindings<T extends Partial<StructuredReviewFinding>>(
   findings: readonly T[],
-  radius: Pick<BlastRadius, "files" | "changedFiles">,
+  radius: Pick<BlastRadius, "files" | "changedFiles" | "removedFiles">,
   options?: { minSeverity?: ReviewFindingSeverity | undefined; chunkPass?: ((finding: T) => boolean) | undefined },
 ): BlastRadiusScreenResult<T> {
   const minSeverity = options?.minSeverity ?? "major";
