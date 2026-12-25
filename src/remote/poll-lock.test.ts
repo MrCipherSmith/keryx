@@ -36,6 +36,8 @@ describe("acquirePollLock", () => {
       expect(second.holderPid).toBe(41_002);
       expect(second.reason).toContain("41002");
       expect(second.reason).toContain("will not poll");
+    // Also said with no bot set up, so it speaks of none.
+    expect(second.reason).not.toMatch(/\bbot\b|token/);
     }
   });
 

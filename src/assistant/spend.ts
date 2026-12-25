@@ -371,10 +371,13 @@ function count(n: number): string {
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** The calls keryx could not price, with their tokens. */
-export function unpricedWords({ unpricedCalls, unpricedTokens, unpricedWithoutTokens }: SpendTotals): string {
+export function unpricedWords(totals: SpendTotals): string {
+  return `${plural(totals.unpricedCalls, "call")} unpriced (${unpricedTokenWords(totals)})`;
+}
+
+function unpricedTokenWords({ unpricedCalls, unpricedTokens, unpricedWithoutTokens }: SpendTotals): string {
   const known = `${count(unpricedTokens.in)} in, ${count(unpricedTokens.out)} out tokens`;
-  const tokens = unpricedWithoutTokens === unpricedCalls ? "tokens unknown" : unpricedWithoutTokens === 0 ? known : `${known}; tokens unknown for ${unpricedWithoutTokens}`;
-  return `${plural(unpricedCalls, "call")} unpriced (${tokens})`;
+  return unpricedWithoutTokens === unpricedCalls ? "tokens unknown" : unpricedWithoutTokens === 0 ? known : `${known}; tokens unknown for ${unpricedWithoutTokens}`;
 }
 
 /**
@@ -385,9 +388,10 @@ export function spendWords(totals: SpendTotals, incomplete = false): string {
   if (incomplete) return totals.calls === 0 ? "unknown, the ledger could not be read in full" : `${spendWords(totals)}, incomplete`;
   const { usd, calls, unpricedCalls } = totals;
   if (calls === 0) return "$0.00 (no calls)";
-  const unpriced = unpricedWords(totals);
-  if (usd === null) return `price unknown: ${unpriced}`;
-  return `${dollars(usd)} (${plural(calls, "call")})${unpricedCalls === 0 ? "" : `, plus ${unpriced}`}`;
+  if (usd === null) return `price unknown: ${unpricedWords(totals)}`;
+  // The count holds the unpriced calls, so they are said as part of it and never as added to it.
+  const unpriced = unpricedCalls === 0 ? "" : `, ${unpricedCalls} of them unpriced: ${unpricedTokenWords(totals)}`;
+  return `${dollars(usd)} (${plural(calls, "call")}${unpriced})`;
 }
 
 /** The assistant total, as `keryx assistant spend` and the digest say it. */

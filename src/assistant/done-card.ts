@@ -119,13 +119,42 @@ const cardsDir = (dir: string | undefined): string => path.join(assistantDirPath
 const cardFile = (dir: string | undefined, id: string): string => path.join(cardsDir(dir), `${id}.json`);
 const clean = (text: string, max: number): string => sanitiseNotifyText(text, max, redactSensitiveText);
 
-/** A bare name of a source file (`src/sum.js`), not part of a link: shown as code, so that Telegram makes no link of it. */
-const FILE_NAME = /(?<![\w./:@~?=&%-])(?:~\/|\.{1,2}\/)?(?:[\w-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:js|jsx|mjs|cjs|ts|tsx|mts|cts|json|md|py|rs|go|rb|sh|java|kt|swift|css|html|toml|yaml|yml|txt|sql)(?![\w/:@?=&%-]|\.\w)/g;
-/** Links made unclickable, except inside `code`, where Telegram makes none. */
+/**
+ * Endings of ordinary files. Several are top-level domains too (`.sh`, `.md`, `.rs`, `.py`), so Telegram would link such a
+ * name. The common web endings (com, net, org, io, app, ai, dev) are left out: `evil.com` is a host, not a file.
+ */
+const FILE_ENDINGS =
+  "astro|bash|bat|bz2|c|cc|cfg|cjs|clj|cmake|conf|cpp|cs|css|csv|cts|cxx|dart|diff|ejs|elm|env|erb|erl|ex|example|exs|fish|gif|go|gql|gradle|graphql|gz|h|hbs|hcl|hpp|hs|htm|html|ico|ini|java|jpeg|jpg|js|json|jsonc|jsonl|jsx|kt|kts|less|lock|lockb|log|lua|m|map|md|mdc|mdx|mjs|mm|mts|nim|nix|patch|pdf|php|pl|plist|png|prisma|properties|proto|ps1|py|pyi|r|rb|rs|rst|sass|scala|scss|sh|snap|so|sql|sqlite|svelte|svg|swift|tar|tf|tfvars|toml|ts|tsv|tsx|txt|vue|wasm|webp|xml|yaml|yml|zig|zip|zsh";
+/**
+ * A bare file name or path (`src/sum.js`, `~/.config/x.toml`, `sum.js:12`, `Dockerfile.dev`, `.env.local`), not part of a link
+ * or of a host: a scheme, a `//host`, a path under a dotted name or a query after it leaves it to be defanged.
+ */
+const FILE_NAME = new RegExp(
+  "((?<![\\w./:@~?=&%-])(?:~/|\\.{1,2}/|/)?(?:\\.?[\\w-]+(?:\\.\\d[\\w-]*)*/)*" +
+    `(?:(?:[Dd]ockerfile|Containerfile|Makefile)(?:\\.[\\w-]+)+|\\.env(?:\\.[\\w-]+)+|\\.?[\\w-]+(?:\\.[\\w-]+)*\\.(?:${FILE_ENDINGS}))` +
+    "(?::\\d+){0,2}(?![\\w/@=&%-]|\\.\\w|:/|:\\w|\\?[\\w=&%]))",
+  "g",
+);
+/** Links made unclickable, file names left as they are: `show` says how a name is written. */
+const defangBesideNames = (text: string, show: (name: string) => string): string =>
+  text
+    .replace(/[\u3002\uff0e\uff61]/g, ".")
+    .split(FILE_NAME)
+    .map((piece, i) => (i % 2 === 1 ? show(piece) : defangLinks(piece)))
+    .join("");
+/** Links made unclickable, except inside `code`, where Telegram makes none; a bare file name is made code. */
 const defangOutsideCode = (line: string): string =>
   line
     .split(/(`[^`]+`)/)
-    .map((part, i) => (i % 2 === 1 ? part : part.replace(FILE_NAME, "`$&`").split(/(`[^`]+`)/).map((piece, j) => (j % 2 === 1 ? piece : defangLinks(piece))).join("")))
+    .map((part, i) => (i % 2 === 1 ? part : defangBesideNames(part, (name) => `\`${name}\``)))
+    .join("");
+/** For one line that is not Markdown (the card's title): the names stay bare here and are marked as code when rendered. */
+const cleanTitle = (text: string, max: number): string => sanitiseNotifyText(text, max, redactSensitiveText, (inside) => defangBesideNames(inside, (name) => name));
+/** A title as Telegram HTML: its file names as code, so that Telegram makes no link of them. */
+const titleHtml = (title: string): string =>
+  title
+    .split(FILE_NAME)
+    .map((piece, i) => (i % 2 === 1 ? `<code>${escapeHtml(piece)}</code>` : escapeHtml(piece)))
     .join("");
 
 /** As `clean`, with the line breaks and the code kept. Redacted whole first: a secret may run over several lines. */
@@ -254,7 +283,7 @@ export function queueDoneCard(dir: string | undefined, input: DoneCardInput, now
   // An absolute path names the owner's account, so it leaves the machine as the digest writes it.
   const short = (text: string): string => shortenFolders(text, { projects: [input.project], home: os.homedir() });
   const reason = input.reason === undefined ? "" : clean(short(input.reason), RUN_REPORT_BLOCK_REASON_MAX);
-  const task = input.task === undefined ? "" : clean(short(input.task), TASK_MAX);
+  const task = input.task === undefined ? "" : cleanTitle(short(input.task), TASK_MAX);
   const card: DoneCard = {
     id: `done-${String(now).padStart(15, "0")}-${randomBytes(4).toString("hex")}`,
     at: new Date(now).toISOString(),
@@ -297,7 +326,7 @@ export function releaseDoneCard(dir: string | undefined, id: string, drop: boole
  */
 function cardLabel(card: Pick<DoneCard, "project" | "sessionId" | "task">): string {
   const folder = path.basename(card.project) || card.project;
-  return clean(`${folder} · ${card.task ?? card.sessionId?.slice(0, 8) ?? "session"}`, LABEL_MAX);
+  return cleanTitle(`${folder} · ${card.task ?? card.sessionId?.slice(0, 8) ?? "session"}`, LABEL_MAX);
 }
 
 /** The session's message as a reply is shown: folded in a quote, unless it holds code or a quote, which cannot nest there. */
@@ -314,7 +343,7 @@ function summaryHtml(summary: string): string {
 export function renderDoneCard(card: DoneCard): string {
   const { icon, word } = OUTCOME[card.status];
   return [
-    `${icon} <b>${word}</b> · ${escapeHtml(cardLabel(card))}`,
+    `${icon} <b>${word}</b> · ${titleHtml(cardLabel(card))}`,
     ...(card.reason === undefined ? [] : [`<i>${escapeHtml(card.reason)}</i>`]),
     card.summary === "" ? "<i>The session left no final message.</i>" : summaryHtml(card.summary),
   ].join("\n");

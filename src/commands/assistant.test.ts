@@ -497,6 +497,14 @@ describe("config set and telegram set-users|set-topic (AC7)", () => {
     return text;
   }
 
+  test.each(["addressBook", "service", "capabilities", "doneCard", "approvalCard"])("config set switches.%s says it takes a restart, never that it applies at once", async (name) => {
+    seedConfig();
+    out.length = 0;
+    await assistantCommand(["config", "set", `switches.${name}`, "off", "--dir", dir]);
+    expect(printed()).toContain("keryx assistant stop and then keryx assistant start");
+    expect(printed()).not.toContain("applies immediately");
+  });
+
   test("each settable key is written, validated by the loader, and the other keys keep their values", async () => {
     seedConfig();
     for (const [key, value] of [
@@ -1175,7 +1183,7 @@ describe("spend (the spend ledger, ADR-0006)", () => {
     out.length = 0;
     await assistantCommand(["spend", "--since", "24h", "--dir", dir], { env: { KERYX_SPEND_LEDGER: "1" } });
     const words = spendWords(read.assistantTotal);
-    expect(words).toBe("$0.50 (2 calls), plus 1 call unpriced (1.2K in, 34 out tokens)");
+    expect(words).toBe("$0.50 (2 calls, 1 of them unpriced: 1.2K in, 34 out tokens)");
     expect(printed()).toContain(`Assistant total: ${words}`);
     expect(printed()).toContain("your own sessions: $3.00 (1 call)");
     expect(printed()).not.toContain("the spend ledger is off");
@@ -1196,9 +1204,9 @@ describe("spend (the spend ledger, ADR-0006)", () => {
     spent(2, 0.5, chat);
     spent(1, undefined, chat);
     spent(1, 3);
-    expect(await both()).toBe("$0.50 (2 calls), plus 1 call unpriced (1.2K in, 34 out tokens)");
+    expect(await both()).toBe("$0.50 (2 calls, 1 of them unpriced: 1.2K in, 34 out tokens)");
     appendFileSync(path.join(spendDirPath(dir), `${localDay(new Date(Date.now() - HOUR))}.jsonl`), '{"v":1,"at":"20');
-    expect(await both()).toBe("$0.50 (2 calls), plus 1 call unpriced (1.2K in, 34 out tokens), incomplete");
+    expect(await both()).toBe("$0.50 (2 calls, 1 of them unpriced: 1.2K in, 34 out tokens), incomplete");
   });
 
   test("--by lists projects (the default), sessions or days", async () => {

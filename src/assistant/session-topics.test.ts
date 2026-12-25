@@ -14,7 +14,7 @@ import { readDrivenSessions } from "./driven-sessions";
 import { readEscalation, writeEscalation } from "./escalation";
 import { listProjectTopics, repositoryRoot, saveProjectTopic } from "./project-topics";
 import { listSessionTopics, saveSessionTopic } from "./session-topics";
-import { closeMovedTopics, movedName } from "./topic-migration";
+import { closeMovedTopics, migrationRetryMs, movedName } from "./topic-migration";
 import { DEADLINE_MS, makeDir, post, press, T0, TELEGRAM } from "./telegram.test-helpers";
 import { ASSISTANT_CHAT_ASKER, SETTLED_BY_SESSION_REASON, type AssistantRequest } from "./types";
 
@@ -221,6 +221,26 @@ describe("closeMovedTopics", () => {
     expect(await migrate()).toBe(true);
     expect(api.closedTopics.map((topic) => topic.messageThreadId)).toContain(second);
     expect(listSessionTopics(dir).every((record) => record.closed === true)).toBe(true);
+  });
+
+  test("a topic Telegram refuses to close stays open in the record and is closed by a later pass", async () => {
+    const first = await openTopic("s-1", "app · One");
+    const second = await openTopic("s-2", "app · Two");
+    api.failNext("closeForumTopic", new BotApiError("rejected", "closeForumTopic: Bad Request: not enough rights to manage topics", { status: 400 }));
+    expect(await migrate()).toBe(false);
+    expect(listSessionTopics(dir).map((record) => record.closed)).toEqual([undefined, true]);
+    expect(await migrate()).toBe(true);
+    expect(listSessionTopics(dir).every((record) => record.closed === true)).toBe(true);
+    expect(api.closedTopics.map((topic) => topic.messageThreadId)).toEqual([second, first]);
+    expect(textsIn(first)).toHaveLength(1);
+  });
+
+  test("a topic already closed in Telegram counts as closed, and the wait between unfinished passes grows to an hour", async () => {
+    await openTopic("s-1", "app · One");
+    api.failNext("closeForumTopic", new BotApiError("rejected", "closeForumTopic: Bad Request: TOPIC_NOT_MODIFIED", { status: 400 }));
+    expect(await migrate()).toBe(true);
+    expect(listSessionTopics(dir)[0]?.closed).toBe(true);
+    expect([1, 2, 3, 20].map(migrationRetryMs)).toEqual([60_000, 120_000, 240_000, 3_600_000]);
   });
 
   test("topics of another chat are not touched", async () => {
