@@ -131,7 +131,7 @@ With **One Telegram card when a session finishes** on ([Features](#features), on
 - **Where to answer.** The same card shows in the assistant chat in Keryx Desktop; the first answer wins, and the Telegram message then says what was chosen and where. A second press is refused with that text. In Desktop, **Decline** only hides the card there.
 - **When it closes by itself.** After a day, or when the same session finishes again: only its newest result can be continued.
 
-A card written while the background assistant is off is posted when it starts, up to a day later. If the assistant is killed in the instant between Telegram taking the message and the assistant noting it, the card can be posted twice. If the assistant chat's own process restarts while the session is still working, that turn gets no card: the chat no longer waits for its reply, and the result is only in the session itself.
+A card written while the background assistant is off is posted when it starts, up to a day later. If the assistant is killed in the instant between Telegram taking the message and the assistant noting it, the card can be posted twice. If the assistant chat's own process restarts while the session is still working, the chat reads the result from the session's own files once the turn is over: you get the card and the chat tells you. A turn whose session was closed before it finished is reported as closed.
 
 ### Sessions the assistant drives
 
