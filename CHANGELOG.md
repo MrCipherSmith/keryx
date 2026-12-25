@@ -26,6 +26,10 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx review publish` says when the body it shows has escapes that the posted review does not have, and shows a CRLF line end as a line end.
 - `keryx skills route` names a skill in its `Next:` command, and in `next` of `--json`, only when the name is plain (letters, digits, `.`, `-`, `_`, `/`); otherwise it prints `<module>/<name>`.
 
+### Fixed
+
+- **Telegram.** When the connection to Telegram goes silent without an error, Keryx notices sooner. A message to the assistant or to a session is then about 16 seconds late at most instead of about 40, and reactions, edits and pins are given up after 10 seconds instead of 30.
+
 ## [1.0.1] - 2026-12-25
 
 CLI 1.0.1 with Keryx Desktop 0.6.1. A fix release: every change of 1.0.0 was tested again on the built program, and what was found is fixed here.
