@@ -248,24 +248,24 @@ describe("terminalResultNote", () => {
   });
 
   test("LG2-001: a desktop tail at the cap that redaction lengthens still keeps its last line", () => {
-    // The desktop sends the last 16 KiB; `127.0.0.1` grows to `[REDACTED:ip]`, so the redacted text is over the cap.
+    // The desktop sends the last 16 KiB; `10.0.0.12` grows to `[REDACTED:ip]`, so the redacted text is over the cap.
     const last = "SUMMARY 3 failed";
-    const head = "vite dev server listening on http://127.0.0.1:5173\n";
+    const head = "vite dev server listening on http://10.0.0.12:5173\n";
     const filler = "x".repeat(TERMINAL_RESULT_MAX_BYTES - Buffer.byteLength(head + last, "utf8") - 1);
     const output = `${head}${filler}\n${last}`;
     expect(Buffer.byteLength(output, "utf8")).toBe(TERMINAL_RESULT_MAX_BYTES);
     const stored = parseTerminalResultNote(terminalResultNote(accepted(exited({ exitCode: 1, output })), NONCE))?.output ?? "";
     expect(stored.endsWith(`\n${last}`)).toBe(true);
     expect(stored).not.toContain("truncated");
-    expect(stored).not.toContain("127.0.0.1");
+    expect(stored).not.toContain("10.0.0.12");
     expect(stored).toStartWith("[… 4 earlier bytes not kept]\n");
   });
 
   test("R2-LG-004: the desktop's cut line stays first through keryx's own cut, and keryx's marker claims no total", () => {
     // A combined-format request log: the desktop's byte cap fired, so it sent its cut line and the last
-    // 16 KiB; every `127.0.0.1` grows by 4 bytes under redaction, so keryx has to cut again.
-    const last = "127.0.0.1 - - \"GET /api/health HTTP/1.1\" 200 2 \"-\" \"curl/8.4\" SUMMARY";
-    const line = "127.0.0.1 - - [25/Nov/2026:10:00:00 +0000] \"GET /api/items?page=2 HTTP/1.1\" 200 5120 \"-\" \"Mozilla/5.0\"";
+    // 16 KiB; every `10.0.0.12` grows by 4 bytes under redaction, so keryx has to cut again.
+    const last = "10.0.0.12 - - \"GET /api/health HTTP/1.1\" 200 2 \"-\" \"curl/8.4\" SUMMARY";
+    const line = "10.0.0.12 - - [25/Nov/2026:10:00:00 +0000] \"GET /api/items?page=2 HTTP/1.1\" 200 5120 \"-\" \"Mozilla/5.0\"";
     const room = TERMINAL_RESULT_MAX_BYTES - Buffer.byteLength(`${TERMINAL_OUTPUT_CUT_LINE}\n\n${last}`, "utf8");
     const lines = Array.from({ length: Math.floor(room / (line.length + 1)) }, () => line);
     const padding = "x".repeat(room - Buffer.byteLength(lines.join("\n"), "utf8") - 1);
@@ -276,7 +276,7 @@ describe("terminalResultNote", () => {
     expect(first).toBe(TERMINAL_OUTPUT_CUT_LINE);
     expect(second).toMatch(/^\[… \d+ more bytes cut here\]$/);
     expect(stored).not.toContain("earlier bytes not kept");
-    expect(stored).not.toContain("127.0.0.1");
+    expect(stored).not.toContain("10.0.0.12");
     expect(stored.endsWith("\"curl/8.4\" SUMMARY")).toBe(true);
     // What follows keryx's marker is at most what the cap leaves after the cut line.
     const kept = stored.slice(`${first}\n${second}\n`.length);
