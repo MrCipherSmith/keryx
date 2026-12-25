@@ -22,10 +22,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
-- a password or key on the line under its label could reach Telegram in a request card or a session topic. Such a request now stays where the session runs, and nothing shown masked can be allowed from Telegram.
-- short passwords and keys (from six characters) after a label such as `password:`, `API key:` or `пароль:` are masked in texts sent to Telegram.
-- passwords in `curl -su name:password`, in quotes with spaces, in `-dpassword=...`, in `7z -p...` and after a `\` line break are masked.
-- ordinary patches no longer fail to reach Telegram because a git hash or a number in code looked like a phone number.
+- A password or key on the line under its label could reach Telegram in a request card or a session topic. Such a request now stays where the session runs, and nothing shown masked can be allowed from Telegram.
+- Short passwords and keys (from six characters) after a label such as `password:`, `API key:` or `пароль:` are masked in texts sent to Telegram.
+- Passwords in `curl -su name:password`, in quotes with spaces, in `-dpassword=...`, in `7z -p...` and after a `\` line break are masked.
+- Ordinary patches no longer fail to reach Telegram because a git hash or a number in code looked like a phone number.
 - A message that came from Telegram, from a project's reply or typed in Desktop is kept, and marked as not answered, when Keryx is closed, stopped or killed during its turn.
 - The first message that cannot be saved after another shell took the session over now brings the "Not saved" notice.
 - `KERYX_ACP_PERMISSION_TIMEOUT_MS` and `KERYX_SUBAGENT_MAX_PAUSED_MS` accept `90s`, `30m` or `2h`; a value that cannot be used is ignored with a warning instead of being read as milliseconds.
