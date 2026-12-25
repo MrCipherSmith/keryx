@@ -31,12 +31,17 @@ function parsePullRequestUrl(raw: string): PullRequestUrl | undefined {
   };
 }
 
-/** What a reference says of a pull request: `11` and `#11` name neither a repository nor a host, `acme/app#11` no host. */
+/**
+ * What a reference says of a pull request: `11` and `#11` name neither a repository nor a host, `acme/app#11` no host.
+ * A user name and a port in the address are left out: they say how a host is reached, not which pull request it is.
+ */
 function parsePullRequestRef(raw: string): { host?: string; repo?: string; number: number } | undefined {
   const ref = raw.trim();
   const short = /^(?:([^\s/#]+\/[^\s/#]+)#|#)?(\d+)$/.exec(ref);
   if (short) return { ...(short[1] === undefined ? {} : { repo: short[1].toLowerCase() }), number: Number(short[2]) };
-  return parsePullRequestUrl(ref.replace(/^(?:https?:\/\/)?(?:www\.(?=github\.com\/))?/i, "https://"));
+  return parsePullRequestUrl(
+    ref.replace(/^(?:https?:\/\/)?(?:[^\s/@]*@)?(?:www\.(?=github\.com(?::\d+)?\/))?/i, "https://").replace(/^(https:\/\/[^\s/:]+):\d+(?=\/)/, "$1"),
+  );
 }
 
 /**

@@ -6210,7 +6210,8 @@ The verdict is `small` (at or under `--limit`, 250000 by default, 400000 with `-
 `unknown`, with a `reason`: `no-session-id` (not a Claude Code session),
 `invalid-session-id`, `no-transcript`, `no-usage` or `unreadable`. For `large` with
 `--target` it also prints a prompt for a new session, made of the target and the checkout
-path; with `--flow` the prompt resumes that flow with `flow-orchestrator` instead. `--json` prints `{ schemaVersion: 1, verdict, tokens, limit, reason, handoff }`,
+path; with `--flow` the prompt resumes that flow with `flow-orchestrator` instead. With neither, it says to name one:
+keryx does not know what the session is working on, so it writes no prompt. `--json` prints `{ schemaVersion: 1, verdict, tokens, limit, reason, handoff }`,
 with `null` where a field does not apply. All three verdicts exit 0; refused arguments
 exit 1, without repeating the argument. The `review-orchestrator` skill runs it once a round is
 needed (Preflight 2a), and `flow-orchestrator` before each task and each review round.
@@ -7201,7 +7202,7 @@ reviewer (a Claude Code review of a 151-file PR made 132 such polls, mostly with
 change). It reads the manifest and its routing, `raw/` (every valid reply of each
 reviewer), the late results the drivers name and the retry state, and decides every
 reviewer with `retry-plan`'s own logic. While dispatches are left and the pull request is
-merged, it adds a `notice` line (a field in `--json`). A reviewer's replies are counted in wave order
+merged or closed, it adds a `notice` line (a field in `--json`). A reviewer's replies are counted in wave order
 (the number in `-w<n>`, or the driver's `wave`; the file mtime only orders replies with no
 number), so a slice covered in `-w1` stays covered when `-w2` is the newer file, and a
 major finding in an older reply still escalates its slice. Files matching `*.prev*.txt`
@@ -7225,7 +7226,7 @@ attempt. `--reviewers a,b` limits the answer; `--json` prints the whole result.
 
 `--run` also dispatches the wave (it implies `--apply`). keryx builds each reviewer input from its driver and the slice
 manifest, validates it against `reviewer-input.schema.json`, writes it to `<package>/inputs/<reviewer>-w<n>.json`, fills
-each driver's `model` from `review tier`, and runs every reviewer as a read-only `keryx shell --print` child, at most
+each driver's `model` from `review tier`, and runs every reviewer as a read-only `keryx shell --print` child (it gets the reading tools on one list and no other), at most
 `maxParallel` at once (`plan.json` `launchOptions.maxParallel`, else the Desktop or session review options, else 10).
 Each reply is saved to the driver's `result`: the reviewer's final text, then a `KERYX_USAGE` line with its token use,
 which `review ledger build` adds up. A reviewer's session is temporary, so it does not appear among the project's
@@ -7236,8 +7237,13 @@ package, maxParallel, results, notRun, next}`; each entry of `results` has `revi
 confirmed; in the last case nothing is spawned. `--run` needs the session model, which `review tier` routes every
 reviewer's model from. keryx shell and Desktop name it for the commands they run; from a plain terminal set
 `KERYX_SESSION_PROVIDER` and `KERYX_SESSION_MODEL`, otherwise `--run` says so once, spawns nothing and exits 1
-(`outcome: "blocked"` with `--json`). Inside keryx shell the `review_dispatch` tool does the same through
-`spawn_subagent`.
+(`outcome: "blocked"` with `--json`). When the pull request is already merged or closed, `--run` says so before the
+wave, spawns nothing and exits 1 the same way; `--after-merge` runs the wave all the same (a post-merge audit, or an
+unattended run). Inside keryx shell the `review_dispatch` tool does the same through `spawn_subagent`; its argument for
+that is `after_merge: true`.
+
+A rate-limited reviewer child gives up once its retries of one request would wait longer than 60 seconds in all, and the
+wave then retries it once, after the provider's `retry-after` (at most 5 minutes, 30 seconds when it names none).
 
 When the plan covers what is dispatched (`keryx review estimate` asks for no confirmation, or
 a confirmation is recorded for this plan) and there is something to dispatch, `next` adds a

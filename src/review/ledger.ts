@@ -347,9 +347,9 @@ function scannedResult(raw: string): ParsedResult | undefined {
   const fencedResults = fenced.filter(isReviewerResult);
   if (fencedResults.length > 0) {
     const last = fencedResults[fencedResults.length - 1]!;
-    return bare.filter(isReviewerResult).some((value) => value.status !== last.status) ? undefined : last;
+    return bare.filter(isReviewerResult).some((value) => reviewerStatus(value.status) !== reviewerStatus(last.status)) ? undefined : last;
   }
-  if (new Set(bare.filter(hasStatus).map((value) => value.status)).size > 1) return undefined;
+  if (new Set(bare.filter(hasStatus).map((value) => reviewerStatus(value.status))).size > 1) return undefined;
   const accepted = bare.filter(isReviewerResult);
   return accepted[accepted.length - 1];
 }

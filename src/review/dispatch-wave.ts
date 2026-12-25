@@ -89,7 +89,7 @@ export type DispatchWaveDeps = {
   /** Runs every item, at most `maxParallel` in flight, and answers by id (both front ends pass the wave scheduler's). */
   runWave: <T, R>(items: readonly { id: string; value: T }[], maxParallel: number, run: (value: T) => Promise<R>) => Promise<Map<string, R>>;
   /** Asked once, when there is something to dispatch and before any input is built: why no reviewer could run, if so. */
-  blocked?: () => string | undefined;
+  blocked?: () => string | undefined | Promise<string | undefined>;
   /** Injected wait for the backoff before the retry. Default: a timer. */
   wait?: (ms: number) => Promise<void>;
   /** Default: the real `reviewNext`. */
@@ -205,7 +205,7 @@ export async function dispatchWave(options: DispatchWaveOptions, deps: DispatchW
     return { schemaVersion: DISPATCH_WAVE_SCHEMA_VERSION, package: packageDir, maxParallel, results: [], notRun: [...before.notRun], next: before };
   }
 
-  const blocked = deps.blocked?.();
+  const blocked = await deps.blocked?.();
   if (blocked !== undefined) throw new DispatchWaveRefused(`${blocked}; nothing was spawned`, before, "blocked");
 
   const projectRoot = projectRootOfPackage(packageDir);

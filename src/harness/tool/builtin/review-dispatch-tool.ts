@@ -151,6 +151,7 @@ export function reviewDispatchTool(deps: ReviewDispatchToolDeps): InteractiveToo
         properties: {
           package: { type: "string", description: "The review package directory (inside the project), as `keryx review start` printed it." },
           reviewers: { type: "array", items: { type: "string" }, description: "Limit the wave to these reviewers. Default: every reviewer `review next` names." },
+          after_merge: { type: "boolean", description: "Run the wave although the pull request is merged or closed. Only after the operator chose to go on, or in an unattended run. Without it such a wave is refused before any reviewer is spawned." },
         },
         required: ["package"],
         additionalProperties: false,
@@ -172,18 +173,23 @@ export function reviewDispatchTool(deps: ReviewDispatchToolDeps): InteractiveToo
       const reviewers = Array.isArray(input.reviewers)
         ? input.reviewers.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "").map((entry) => entry.trim())
         : undefined;
+      const prLookup = input.after_merge === true ? undefined : deps.prLookup;
       try {
         const result = await dispatchWave(
           { packageDir, ...(reviewers === undefined || reviewers.length === 0 ? {} : { reviewers }) },
           {
             spawn: spawnToolSpawner(spawnTool, ctx),
             runWave: runBounded,
+            blocked: async () => {
+              const notice = prLookup === undefined ? undefined : await mergedNotice(packageDir, prLookup);
+              return notice === undefined ? undefined : `${notice} (call again with after_merge: true)`;
+            },
             resolveModel: deps.resolveModel ?? reviewTierResolver(keryxReviewRunner(root, deps.jobRegistry)),
             ...(deps.wait === undefined ? {} : { wait: deps.wait }),
             ...(deps.next === undefined ? {} : { next: deps.next }),
           },
         );
-        const notice = deps.prLookup === undefined || result.next.dispatches.length === 0 ? undefined : await mergedNotice(packageDir, deps.prLookup);
+        const notice = prLookup === undefined || result.next.dispatches.length === 0 ? undefined : await mergedNotice(packageDir, prLookup);
         const next = notice === undefined ? result.next : { ...result.next, continue: false, notice };
         return { output: JSON.stringify({ ...result, next, package: path.relative(root, result.package) || "." }, null, 2), isError: false };
       } catch (error) {

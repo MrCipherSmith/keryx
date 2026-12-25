@@ -1,4 +1,5 @@
 import type { ParsedResult } from "./ledger";
+import { reviewerStatus } from "./reviewer-status";
 
 /**
  * Flow 458 AC12: the tolerant half of reading a reviewer reply. The strict reader (`parseReviewResult` in ledger.ts) keeps
@@ -78,10 +79,10 @@ export function resultsIn(value: unknown, depth = 0): Array<ParsedResult & { sta
   return out;
 }
 
-/** Worst first: a merged wave set is only as finished as its least finished result. An unknown status ranks worst. */
+/** Best first, by the word a status means (`COMPLETE` is DONE): a merged wave set is only as finished as its least finished result. An unknown status ranks worst. */
 const STATUS_RANK = ["DONE", "DONE_WITH_CONCERNS", "INCOMPLETE", "NEEDS_CONTEXT", "BLOCKED"];
 const rankOf = (status: string): number => {
-  const at = STATUS_RANK.indexOf(status.toUpperCase());
+  const at = STATUS_RANK.indexOf(reviewerStatus(status));
   return at === -1 ? STATUS_RANK.length : at;
 };
 
@@ -162,7 +163,7 @@ export function lenientReviewResult(raw: string): ParsedResult | undefined {
   const groups = candidateGroups(raw);
   if (groups === undefined || groups.length === 0) return undefined;
   if (groups.length > 1) {
-    const statuses = new Set(groups.map((group) => group.map((item) => item.status).join("|")));
+    const statuses = new Set(groups.map((group) => group.map((item) => reviewerStatus(item.status)).join("|")));
     if (statuses.size > 1) return undefined;
   }
   return mergeResults(groups.flat());

@@ -7,9 +7,10 @@ import type { ManagedReviewManifest } from "./types";
 const LOOKUP_TIMEOUT_MS = 10_000;
 
 /**
- * What `review next` and `review_dispatch` say when the package's pull request is merged while reviewers are still to be
- * dispatched; undefined otherwise. Advice, never a refusal: a post-merge audit is a legitimate round, and only the operator
- * knows whether they want one. A package with no pull request, or a tracker that does not answer, says nothing.
+ * What `review next` and `review_dispatch` say when the package's pull request is merged or closed while reviewers are
+ * still to be dispatched; undefined otherwise. The two commands that spawn say it before the wave and spawn nothing until
+ * they are told to go on: a post-merge audit is a legitimate round, and only the operator knows whether they want one. A
+ * package with no pull request, or a tracker that does not answer, says nothing.
  */
 export async function mergedNotice(packageDir: string, lookup: PrLookup, timeoutMs: number = LOOKUP_TIMEOUT_MS): Promise<string | undefined> {
   let target: ManagedReviewManifest["target"] | undefined;
@@ -22,6 +23,7 @@ export async function mergedNotice(packageDir: string, lookup: PrLookup, timeout
   try { pr = await Promise.race([lookup(target.ref), late]); }
   catch { return undefined; }
   finally { clearTimeout(timer); }
-  if (pr?.state?.toUpperCase() !== "MERGED") return undefined;
-  return "the pull request is merged. Unless the operator already chose a post-merge audit, ask them before the next dispatch: finish the remaining waves, or stop here and close the round with what was reviewed. In an unattended run, continue";
+  const state = pr?.state?.toUpperCase();
+  if (state !== "MERGED" && state !== "CLOSED") return undefined;
+  return `the pull request is ${state === "MERGED" ? "merged" : "closed without a merge"}. Unless the operator already chose ${state === "MERGED" ? "a post-merge audit" : "to finish this review"}, ask them before the next dispatch: finish the remaining waves, or stop here and close the round with what was reviewed. In an unattended run, continue`;
 }

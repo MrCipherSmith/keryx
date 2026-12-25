@@ -497,6 +497,8 @@ export type CoverageOptions = {
   packageDir?: string | undefined;
   /** Recomputes the scope's files and changed lines for the light check; undefined when the diff cannot be resolved. Defaults to git, from the package manifest's target. */
   diffStats?: (() => Promise<{ files: string[]; changedLines: number } | undefined>) | undefined;
+  /** The package's proven delta (./recorded-delta.ts). A light round is measured by it when, with `covered`, it accounts for the whole change. */
+  delta?: { files: readonly string[]; changedLines: number; changed: ReadonlySet<string>; covered: ReadonlySet<string> } | undefined;
 };
 
 type DiffStats = { files: string[]; changedLines: number };
@@ -660,16 +662,33 @@ export function widestDiff(diffs: readonly DiffStats[]): DiffStats {
   return { files: [...new Set(diffs.flatMap((diff) => diff.files))], changedLines: Math.max(0, ...diffs.map((diff) => diff.changedLines)) };
 }
 
+/** The pathspec of `cwd` (a git top level) that leaves out the review packages of the project at `root`. */
+async function withoutReviewPackages(cwd: string, root: string): Promise<string[]> {
+  // git prints its top level with symlinks resolved: the project root is resolved the same way, or a project reached
+  // through a symlink (macOS /tmp -> /private/tmp) yields a `../..` pathspec that excludes no review package.
+  const realRoot = await realpath(path.resolve(root)).catch(() => path.resolve(root));
+  return notReviewPackagesAt(path.relative(cwd, realRoot));
+}
+
+/** What `base..head` changes, for a base that is an ancestor of the head: every path, and what the pre-filter keeps of them. */
+export async function rangeStats(packageDir: string, root: string, base: string, head: string): Promise<(DiffStats & { changed: ReadonlySet<string> }) | { error: string }> {
+  const cwd = (await gitTopLevel(packageDir)) ?? (await gitTopLevel(root));
+  if (cwd === undefined) return { error: "the package is not inside a git work tree" };
+  const pathspec = await withoutReviewPackages(cwd, root);
+  const stats = await gitDiffAt(cwd, base, head, pathspec);
+  if ("error" in stats) return stats;
+  const names = await defaultGitRunner(cwd, { timeoutMs: GIT_TIMEOUT_MS })(["diff", "--name-only", "-z", "--no-color", "--no-ext-diff", "--end-of-options", base, head, "--", ...pathspec]);
+  if (names.exitCode !== 0) return { error: `git exited ${names.exitCode}` };
+  return { ...stats, changed: new Set(names.stdout.split("\0").filter((file) => file !== "")) };
+}
+
 async function diffOfTarget({ packageDir, root, target }: DiffRequest): Promise<DiffStats | { error: string }> {
   const cwd = (await gitTopLevel(packageDir)) ?? (await gitTopLevel(root));
   const where = (base: string | undefined): string => `cwd ${cwd ?? packageDir}, base ${base ?? "unresolved"}, head ${target.head}`;
   if (cwd === undefined) return { error: `${UNRESOLVED}: the package is not inside a git work tree (${where(target.recordedBase)})` };
   const resolved = await resolveDiffBases(cwd, target);
   if ("error" in resolved) return { error: `${UNRESOLVED}: ${resolved.error} (${where(target.recordedBase)})` };
-  // git prints its top level with symlinks resolved: the project root is resolved the same way, or a project reached
-  // through a symlink (macOS /tmp -> /private/tmp) yields a `../..` pathspec that excludes no review package.
-  const realRoot = await realpath(path.resolve(root)).catch(() => path.resolve(root));
-  const pathspec = notReviewPackagesAt(path.relative(cwd, realRoot));
+  const pathspec = await withoutReviewPackages(cwd, root);
   // At most three bases, each a full diff: they run side by side, and the first failure in base order is the one reported.
   const results = await Promise.all(resolved.bases.map((base) => gitDiffAt(cwd, base, target.head, pathspec)));
   const diffs: DiffStats[] = [];
@@ -703,7 +722,9 @@ async function effectiveDepth(record: Record<string, unknown>, options: Coverage
   if (options.packageDir !== undefined || options.diffStats !== undefined) {
     const stats = await packageDiffStats(options);
     if ("error" in stats) return { depth: "full", refused: stats.error };
-    input = { files: stats.files, changedLines: stats.changedLines };
+    const { delta } = options;
+    const accounted = delta !== undefined && stats.files.every((file) => delta.changed.has(file) || delta.covered.has(file));
+    input = accounted ? { files: delta.files, changedLines: delta.changedLines } : { files: stats.files, changedLines: stats.changedLines };
   }
   const decision = await decideRoundDepth(options.root, "auto", input);
   return decision.depth === "light" ? { depth: "light" } : { depth: "full", refused: decision.reason.replace(/^auto: /, "") };

@@ -124,6 +124,8 @@ export type InteractiveAgentToolsInput = {
    * roster to be the same as another tool's.
    */
   denyTools?: readonly string[];
+  /** `--allow-tools`: the only tools the session may have. Everything built here and not named is withheld. */
+  allowTools?: readonly string[];
   /**
    * Flow 274 T6 (specification §7.1); review r1 F2: when `client()` resolves
    * to a live `BusClient` AT THE MOMENT this factory runs, `bus_list` and
@@ -211,13 +213,13 @@ export function denyInteractiveTools(
  * conscience. The error lists what is deniable, because a name the operator cannot
  * look up is a name they will get wrong again.
  */
-export function assertDeniableTools(tools: readonly InteractiveTool[], denied: readonly string[]): void {
+export function assertDeniableTools(tools: readonly InteractiveTool[], denied: readonly string[], flag = "--deny-tools"): void {
   const known = new Set(tools.map((tool) => tool.definition.name));
   const unknown = denied.filter((name) => !known.has(name));
   if (unknown.length > 0) {
     throw new Error(
-      `unknown tool name(s) in --deny-tools: ${unknown.sort().join(", ")} — ` +
-        `deniable tools are: ${[...known].sort().join(", ")}`,
+      `unknown tool name(s) in ${flag}: ${unknown.sort().join(", ")} — ` +
+        `${flag === "--deny-tools" ? "deniable tools" : "the tools"} are: ${[...known].sort().join(", ")}`,
     );
   }
 }
@@ -319,7 +321,9 @@ export function buildInteractiveAgentTools(input: InteractiveAgentToolsInput): I
   // "unknown" in a plain repository would make the same command line fail in one
   // directory and pass in the next.
   assertDeniableTools(built, denied);
-  const offered = built.filter((tool) => !metaprojectTools.includes(tool) || projectOffered.includes(tool));
+  if (input.allowTools !== undefined) assertDeniableTools(built, input.allowTools, "--allow-tools");
+  const allowed = input.allowTools === undefined ? undefined : new Set(input.allowTools);
+  const offered = built.filter((tool) => (!metaprojectTools.includes(tool) || projectOffered.includes(tool)) && (allowed === undefined || allowed.has(tool.definition.name)));
   return denyInteractiveTools(offered, denied);
 }
 

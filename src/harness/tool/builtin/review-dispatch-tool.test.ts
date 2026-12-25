@@ -202,6 +202,23 @@ describe("a child asks its owner about what the parent's turn asks about", () =>
   }
 });
 
+test("a merged or closed pull request is refused before the wave; after_merge runs it", async () => {
+  await writeFile(path.join(pkg, "manifest.json"), JSON.stringify({ target: { kind: "pr", ref: "https://github.com/example/project/pull/7" } }), "utf8");
+  for (const state of ["MERGED", "CLOSED"]) {
+    const calls: Array<Record<string, unknown>> = [];
+    const tool = reviewDispatchTool({ cwd: root, spawnTool: fakeSpawn(calls), resolveModel: async () => ({ model: MODEL }), wait: async () => {}, prLookup: async () => ({ exists: true, state }) });
+    const input = { package: ".metaproject/reviews/r1", reviewers: ["review-logic"] };
+    const refused = await tool.invoke(input);
+    expect(refused.isError).toBe(true);
+    expect(refused.output).toContain(state === "MERGED" ? "the pull request is merged" : "closed without a merge");
+    expect(refused.output).toContain("after_merge: true");
+    expect(calls).toEqual([]);
+    expect((await tool.invoke({ ...input, after_merge: true })).isError).toBe(false);
+    expect(calls).toHaveLength(1);
+    await rm(path.join(pkg, "raw", "review-logic-w1.txt"), { force: true });
+  }
+});
+
 test("a package outside the project, or one with no manifest, is refused without spawning", async () => {
   const calls: Array<Record<string, unknown>> = [];
   const tool = reviewDispatchTool({ cwd: root, spawnTool: fakeSpawn(calls), resolveModel: async () => ({ model: MODEL }) });
