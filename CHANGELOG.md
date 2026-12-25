@@ -12,11 +12,14 @@ All notable changes to `keryx` are documented here. The format follows
 ### Changed
 
 - `keryx shell --base-url` now wins over the endpoint saved with the provider selection.
+- `keryx shell --base-url` without `--provider` uses the model server that answers at that address, or stops. It no longer sends the key of a provider Keryx picked itself there. A model server on a private-network address needs `--provider`.
+- A gateway address saved in the old form, without its provider, is no longer used. Save it again with `/connect`.
+- A catch-up pass of a review uses the reviewer set of the whole pull request, also when the new commit is small.
 - Copying a local file to cloud storage (`aws s3 cp`, `gsutil cp`, `gcloud storage cp`, `az storage blob upload`, `rclone copy` and close relatives) now asks you first, as `aws s3 sync` does. Downloads do not ask for this.
 - `review next --run` starts nothing on a merged or closed pull request; add `--after-merge` (`after_merge: true` for `review_dispatch`) to run the wave all the same.
 - `keryx shell` has `--allow-tools <a,b>` (these tools only) and `--retry-limit <seconds>` (how long a failed model request is retried).
 - `review session-context` without `--target` or `--flow` says how to get the prompt for a new session.
-- `keryx skills install`, `init` and `update` keep a copy of a bundled skill file you edited under `.metaproject/data/gdskills/skill-backups/` and name it before replacing it. The first run after an upgrade also copies and names files that only differ because an earlier version installed them.
+- `keryx skills install`, `init` and `update` keep a copy of a bundled skill file you edited under `.metaproject/data/gdskills/skill-backups/`, which git ignores, and name it before replacing it. The first run after an upgrade also copies and names files that only differ because an earlier version installed them.
 - An unattended run cannot choose the delivery mode with `flow init --delivery`.
 - After a reopen, closing or reopening the flow again needs an answer to a new question.
 
@@ -24,6 +27,8 @@ All notable changes to `keryx` are documented here. The format follows
 
 - A password or key on the line under its label could reach Telegram in a request card or a session topic. Such a request now stays where the session runs, and nothing shown masked can be allowed from Telegram.
 - Short passwords and keys (from six characters) after a label such as `password:`, `API key:` or `пароль:` are masked in texts sent to Telegram.
+- Passwords and keys written as `DB_PASS=...`, `DB_PASSWORD_PROD=...`, `--db-password ...`, SQL `PASSWORD '...'`, a `name:`/`value:` pair, a YAML block or `Пароль администратора: ...` are masked, also when the value is made of digits alone.
+- A merge diff, a command with `127.0.0.1` and `PASSWORD="$(pass show db)"` no longer keep a request away from Telegram.
 - Passwords in `curl -su name:password`, in quotes with spaces, in `-dpassword=...`, in `7z -p...` and after a `\` line break are masked.
 - Ordinary patches no longer fail to reach Telegram because a git hash or a number in code looked like a phone number.
 - A message that came from Telegram, from a project's reply or typed in Desktop is kept, and marked as not answered, when Keryx is closed, stopped or killed during its turn.
@@ -45,7 +50,9 @@ All notable changes to `keryx` are documented here. The format follows
 - After the assistant looks at your projects, sessions or a subagent's reply, a plain read-only command such as `ls` or `git status` no longer asks.
 - `apply_patch` names the right files when a patch changes a line that starts with `--` or `++`.
 - The secret check before a child agent's commit now also reads added lines that start with `++`.
-- A catch-up pass after a new commit can be completed and published without waivers: readiness and the required reviewers are judged by the files of the delta when the earlier pass is complete and covered the rest.
+- A catch-up pass after a new commit can be completed and published without waivers when the earlier passes are complete. Reviewers that become required as the pull request grows also read the files of the earlier passes, and the review is not ready before that.
+- A file that was waived in one pass of a review is not counted as reviewed in the next one.
+- A renamed file, a changed file mode and a file name with non-ASCII letters no longer need a waiver in a review.
 - `review ingest` keeps the stamp of the round record, so a changed `round.json` is still noticed after it.
 - A reviewer reply with two results counts as its least finished one also when the other says `COMPLETE` or `FINISHED`.
 - What Auto mode decided in a review is no longer shown or recorded as the operator's decision.
@@ -54,15 +61,15 @@ All notable changes to `keryx` are documented here. The format follows
 - A review round is found again when the pull request address has a port or a user name.
 - `review catch-up --session` names the right pass after an unfinished one.
 - One rate-limited reviewer no longer holds a whole wave for many minutes.
-- `keryx review ingest` without `--review-id` refuses while a round of the same pull request is open however the pull request is named (`7`, `#7`, `owner/repo#7`, the address, with or without `--target`), also after findings were ingested into the round. A number alone means the repository of `origin`.
+- `keryx review ingest` without `--review-id` refuses while a round of the same pull request is open however the pull request is named (`7`, `#7`, `pull/7`, `owner/repo#7`, any form of the address, with or without `--target`), also after findings were ingested into the round. A number alone means the repository of `origin` or `upstream`; when neither names one, an open round with that number refuses the ingest.
 - The note on a shortened review body says that pre-existing and scope findings show their claim only, also at the last step.
 - A review posted without a link reads as published in Desktop's publish dialog too, with the address unknown.
 - A finding whose evidence, impact or fix starts with a code block no longer breaks the formatting of the posted review.
 - `keryx routing classes`, `settings`, `explain`, `pilot` and `migrate`, `keryx providers add` and `rename`, and `keryx learn probe` no longer answer "Unknown command".
-- A flow branch, lane or base that differs from another only in letter case (`Main` for `main`) is refused.
-- An unattended run can no longer get a refused flow command past the check by quoting or escaping a word.
-- A `gh` that does not answer no longer hangs a flow command.
-- A damaged attempt log no longer breaks `flow status` or `flow next`, and Keryx Desktop counts it the same way as the CLI.
+- A flow branch, lane or base that differs from another only in letter case (`Main` for `main`), or that a file system folds into it, is refused.
+- An unattended run can no longer get a refused flow command past the check by quoting or escaping a word, a line break in quotes or a redirection.
+- A `gh` that does not answer, or leaves a child process behind, no longer hangs a flow command.
+- A damaged attempt log no longer breaks `flow status` or `flow next`, a new attempt is stored in it, and Keryx Desktop counts it the same way as the CLI.
 - `flow close --kind superseded` refuses the flow itself and a flow that does not exist.
 - Refusals of `flow close`, `reopen` and `complete` point to a help page that exists.
 
