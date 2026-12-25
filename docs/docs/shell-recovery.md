@@ -28,10 +28,11 @@ In the shell there is no short attempt-count cutoff: a recoverable outage keeps
 probing until success, cancellation, a permanent failure or a hard resource
 limit. These are runtime defaults, not new environment settings.
 
-A Desktop session may run with nobody watching, so it stops after 12 retries of
-one model round, usually five to seven minutes (longer when the provider sends
-`Retry-After`). The turn then prints `[recovering] Gave up after 12 retries.` and
-ends with the provider's error. Stopping the turn ends the wait at once.
+A Desktop session may run with nobody watching, so it retries one model round for
+about five minutes, at most 12 times. The turn then prints `[recovering] Gave up
+after N retries.` and ends with the provider's error. When the provider's
+`Retry-After` asks for a longer wait than is left, the turn stops at once and says
+when to try again. Stopping the turn ends the wait at once.
 
 In both, OpenAI's exact "servers are currently overloaded" 403 is retried at most
 three times per model round.

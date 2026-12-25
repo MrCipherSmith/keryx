@@ -30,10 +30,22 @@ describe("resolveAcpPermissionTimeoutMs", () => {
     for (const value of ["", "  ", "soon", "0", "-5"]) expect(of(value)).toBe(DEFAULT_ACP_PERMISSION_TIMEOUT_MS);
   });
 
-  test("reads the env value in ms, held to [1 s, 24 h]", () => {
+  test("reads the env value in ms or with a unit, at most 24 h", () => {
     expect(of("120000")).toBe(120_000);
-    expect(of("5")).toBe(ACP_PERMISSION_TIMEOUT_MIN_MS);
+    expect(of("30m")).toBe(30 * 60_000);
+    expect(of("2s")).toBe(2_000);
+    expect(of(String(ACP_PERMISSION_TIMEOUT_MIN_MS))).toBe(ACP_PERMISSION_TIMEOUT_MIN_MS);
+    expect(of("48h")).toBe(ACP_PERMISSION_TIMEOUT_MAX_MS);
     expect(of(String(10 * 24 * 60 * 60_000))).toBe(ACP_PERMISSION_TIMEOUT_MAX_MS);
+  });
+
+  test("a value that is no time, or too short to answer in, is not used, and a warning says so", () => {
+    for (const value of ["soon", "30x", "90", "0", "-5"]) {
+      const warnings: string[] = [];
+      expect(resolveAcpPermissionTimeoutMs(undefined, { [ENV_ACP_PERMISSION_TIMEOUT_MS]: value }, (message) => warnings.push(message))).toBe(DEFAULT_ACP_PERMISSION_TIMEOUT_MS);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(`${ENV_ACP_PERMISSION_TIMEOUT_MS}="${value}" is not used`);
+    }
   });
 
   test("the server option wins and is used as given", () => {

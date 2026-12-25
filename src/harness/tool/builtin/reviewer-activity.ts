@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
+import { envDurationIgnored, parseEnvDurationMs } from "../../../lib/env-duration";
 import { publicReadFile, publicReviewText, publicReviewerOutput, reviewerContextRequest } from "../../../review/desk-public-text";
 import { isReviewAssignmentTier } from "../../../review/assignment-tier";
 import type { DeskReviewPool } from "../../../review/desk-run-options";
@@ -87,8 +88,9 @@ export async function desktopReviewerDispatchRoute(
 export type OperatorWaitSource = { onWait(listener: (waiting: boolean) => void): () => void };
 
 /**
- * Env override for the absolute cap on the time a child's deadline may stay paused, in ms, summed over every pause.
- * Unset, blank, non-numeric or negative keeps the default; `0` removes the cap (pauses extend the deadline unbounded,
+ * Env override for the absolute cap on the time a child's deadline may stay paused, summed over every pause: milliseconds,
+ * or a time with a unit (`30m`, `2h`). Unset or blank keeps the default, and so does a value that is no time or is under a
+ * second (`subagentMaxPausedWarning`); `0` removes the cap (pauses extend the deadline unbounded,
  * the behaviour before flow 567).
  */
 export const ENV_SUBAGENT_MAX_PAUSED_MS = "KERYX_SUBAGENT_MAX_PAUSED_MS";
@@ -100,11 +102,25 @@ export const ENV_SUBAGENT_MAX_PAUSED_MS = "KERYX_SUBAGENT_MAX_PAUSED_MS";
  */
 export const DEFAULT_SUBAGENT_MAX_PAUSED_MS = 60 * 60_000;
 
+/** The env value as given: undefined when unset or blank, NaN when it cannot be used. */
+function subagentMaxPausedFromEnv(env: Record<string, string | undefined>): number | undefined {
+  const raw = env[ENV_SUBAGENT_MAX_PAUSED_MS] ?? "";
+  if (raw.trim() === "") return undefined;
+  const ms = parseEnvDurationMs(raw);
+  return ms === undefined || (ms > 0 && ms < 1_000) ? Number.NaN : ms;
+}
+
 /** Resolve the paused-time cap; `0` = none. */
 export function resolveSubagentMaxPausedMs(env: Record<string, string | undefined> = process.env): number {
-  const raw = env[ENV_SUBAGENT_MAX_PAUSED_MS]?.trim();
-  const n = raw === undefined || raw === "" ? Number.NaN : Number.parseInt(raw, 10);
-  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_SUBAGENT_MAX_PAUSED_MS;
+  const ms = subagentMaxPausedFromEnv(env);
+  return ms === undefined || Number.isNaN(ms) ? DEFAULT_SUBAGENT_MAX_PAUSED_MS : ms;
+}
+
+/** What to tell the operator once, where a session starts, when the env value cannot be used. */
+export function subagentMaxPausedWarning(env: Record<string, string | undefined> = process.env): string | undefined {
+  return Number.isNaN(subagentMaxPausedFromEnv(env))
+    ? envDurationIgnored(ENV_SUBAGENT_MAX_PAUSED_MS, env[ENV_SUBAGENT_MAX_PAUSED_MS] ?? "", "at least one second (0 removes the limit)", "60 minutes")
+    : undefined;
 }
 
 /** Why a deadline expired: its own execution time ran out, or the child stayed paused past the cap. */

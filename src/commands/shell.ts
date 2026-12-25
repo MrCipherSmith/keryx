@@ -4384,6 +4384,9 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
     const http = { fetch: oauthFetch, signal: AbortSignal.timeout(GRANT_REFRESH_TIMEOUT_MS) };
     const warnings = await refreshSavedGrants(http, runtime.cacheDir, providerArg === undefined ? undefined : [providerArg]);
     for (const warning of warnings) process.stderr.write(`keryx: ${warning}\n`);
+    const { subagentMaxPausedWarning } = await import("../harness/tool/builtin/reviewer-activity");
+    const capWarning = subagentMaxPausedWarning();
+    if (capWarning !== undefined) process.stderr.write(`keryx: ${capWarning}\n`);
   }
   const surface = chooseShellSurface(flags, runtime.isTty ?? process.stdout.isTTY === true);
   // Session sync (hub-session-sync 5.2): one sender per process, and only in a run a person drives. The full-screen

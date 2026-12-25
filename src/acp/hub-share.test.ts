@@ -911,10 +911,12 @@ describe("a turn the Hub started", () => {
       s.hub.send({ id: operationId(), kind: "message", text: message });
       // The turn is running, parked on its ask, when the client goes away.
       await s.h.waitFor(isAsk);
-      // The session is named from the request at once (summary `title`/`request`); the history is not written yet.
-      expect(storedText(path.join(s.h.projectDir, "data"), true)).not.toContain(message);
+      // The message is in the history from the start of its turn; what the turn did is not there yet.
+      expect(storedText(path.join(s.h.projectDir, "data"), true)).toContain(message);
+      expect(storedText(path.join(s.h.projectDir, "data"), true)).not.toContain('"toolCalls"');
       await s.h.end();
       expect(storedText(path.join(s.h.projectDir, "data"), true)).toContain(message);
+      expect(storedText(path.join(s.h.projectDir, "data"), true)).toContain('"toolCalls"');
       expect(s.h.stderr.filter((line) => line.includes("a turn started from Team Hub failed"))).toEqual([]);
       expect(existsSync(runLog(s))).toBe(false);
     } finally {

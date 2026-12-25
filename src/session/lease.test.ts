@@ -9,6 +9,7 @@ import { callDiagnostics } from "../lib/call-diagnostics";
 import { readLeaseOwnerSync } from "../lib/fs";
 import {
   createLostSessionCopy,
+  LOST_LEASE_INPUT_NOTICE,
   describeLeaseLoss,
   gateBoxByLease,
   type LeaseLossWatch,
@@ -560,7 +561,8 @@ describe("a lost lease (review F1)", () => {
     const file = path.join(dataDir, "not-a-directory");
     writeFileSync(file, "");
     const failing = createLostSessionCopy({ dataDir: file });
-    expect(failing.save({ source, context, archive: context })).toBeUndefined();
+    // Said by the first message that is not saved, and once.
+    expect(failing.save({ source, context, archive: context })).toBe(LOST_LEASE_INPUT_NOTICE);
     expect(failing.keeps).toBe(false);
     rmSync(file);
     expect(failing.save({ source, context, archive: context })).toBeUndefined();
@@ -574,7 +576,8 @@ describe("a lost lease (review F1)", () => {
     const copy = listSessions(cwd, dataDir).find((entry) => entry.parentSessionId === source.summary.id)!;
     takeOverOnDisk(copy.id);
     const later: NormalizedMessage[] = [...context, { role: "user", content: "typed later" }];
-    watch.saveRefused({ source, context: later, archive: later });
+    expect(watch.saveRefused({ source, context: later, archive: later })).toBe(LOST_LEASE_INPUT_NOTICE);
+    expect(watch.saveRefused({ source, context: later, archive: later })).toBeUndefined();
     expect(readFileSync(path.join(path.dirname(source.dir), copy.id, "archive.jsonl"), "utf8")).not.toContain("typed later");
     expect(watch.keepsMessages()).toBe(false);
   });
