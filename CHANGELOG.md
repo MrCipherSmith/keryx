@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+- **Assistant in Telegram.** A card whose question or approval ended with nobody's answer, for example because Keryx Desktop was closed, now reads "Closed without an answer" instead of "Answered in the app".
+- **Hub sessions.** When a machine refuses a session, the Hub says why. A checkout in use is named as such, a machine whose policy does not cover its new model says how to update it, and a checkout that is too large is shown as unavailable instead of "Uncommitted changes". The `keryx serve` log names the exact cause. A session the machine refused reads "Could not open" in every list instead of "Opening".
+- **Hub machine.** `keryx hub machine recover --action release-stale-checkout` releases the lock that a session of an earlier pairing left in a checkout, when its process is proven gone.
+
 ## [1.0.0] - 2026-12-24
 
 CLI 1.0.0 with Keryx Desktop 0.6.0.

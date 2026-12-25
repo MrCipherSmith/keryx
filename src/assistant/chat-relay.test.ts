@@ -361,7 +361,7 @@ describe("AC6: failure paths", () => {
     expect(closed).toMatchObject({ status: "dropped", resolution: { reason: "answered-in-chat" } });
   });
 
-  test("a chat card that is cancelled, not answered, closes the row as settled by the session", async () => {
+  test("a chat card that is cancelled, not answered, closes the row and the card without an answer", async () => {
     const api = new FakeBotApi();
     const desktop = pendingDesktop();
     const turn = new AbortController();
@@ -376,10 +376,10 @@ describe("AC6: failure paths", () => {
       const status = requestStatus(row.id, dir);
       return status.ok && status.status !== "pending" ? status : undefined;
     });
-    expect(closed).toMatchObject({ status: "dropped", resolution: { reason: "settled-by-session" } });
+    expect(closed).toMatchObject({ status: "dropped", resolution: { reason: "closed-unanswered" } });
     const swept = await createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS }).sweep();
     expect(swept.settledInChat).toEqual([row.id]);
-    expect(api.message(record.messageId)?.text).toContain("↩️ <b>Answered in the app</b>");
+    expect(api.message(record.messageId)?.text).toContain("⏹️ <b>Closed without an answer</b>");
     expect(api.message(record.messageId)?.inlineKeyboard ?? []).toEqual([]);
     expect(allowOrDenyRecorded()).toEqual([]);
   });

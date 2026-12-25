@@ -19,6 +19,9 @@ test('a grant the Hub denies because the delivery ran out of time is an expired 
  // Only that answer is about the time: another cause keeps its own word on an expired delivery.
  expect(refusalBeforeStart('local-policy',true)).toEqual({run:'forbidden',session:'ad-hoc-forbidden'});
 });
+test('a held checkout is named as such, never as an unfinished run to recover',()=>{
+ expect(refusalBeforeStart('checkout-busy',false)).toEqual({run:'machine-busy',session:'workspace-conflict'});
+});
 test('an item that is no longer waiting is over whatever the code; a suspended one always waits for a person',()=>{
  for(const state of ['applied','rejected','removed','admitted'] as const)expect(admissionOutcome({kind:'config',state},'session-busy')).toBe('over');
  expect(admissionOutcome({kind:'message',state:'suspended'},'session-busy')).toBe('person');

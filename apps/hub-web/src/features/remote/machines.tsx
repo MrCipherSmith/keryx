@@ -30,6 +30,7 @@ import {
 } from "../../components/ui";
 import { ActionFeedback, Feedback, useOperator } from "./shared";
 import { groupMachineSessions, shortActorId } from "./machine-sessions";
+import { SessionState } from "./session-state";
 import "./machine-cards.css";
 
 type SessionPageRequest = { projectId: string; cursor: number };
@@ -423,14 +424,14 @@ function MachineCard({
               <span>{projectName(checkout.projectId)}</span>
               <code>{checkout.headSha.slice(0, 12)}</code>
               <span>
-                {checkout.clean ? "" : t("dirty")}{" "}
+                {!checkout.available ? t("checkoutUnavailable") : checkout.clean ? "" : t("dirty")}{" "}
                 {checkout.busy ? t("busy") : ""}
               </span>
               {checkout.agentProfiles.map((profile) => (
                 <p key={profile.profileId}>
                   {profile.profileId} ·{" "}
                   {t(profile.readiness === "ready" ? "ready" : "setup")}{" "}
-                  {profile.reason !== "none" && "· " + profile.reason}
+                  {profile.reason !== "none" && "· " + t("machineReasons." + profile.reason, { defaultValue: profile.reason })}
                 </p>
               ))}
             </div>
@@ -545,7 +546,7 @@ function MachineSessionRow({
             "machine-session-state " + (attention ? "needs-action" : "")
           }
         >
-          {t("states." + (record?.state ?? session.state))}
+          {record ? t("states." + record.state) : <SessionState session={session} machineRevoked={machine.revoked} />}
         </span>
         <span>{session.agentProfileId}</span>
         <span title={t("baseline") + ": " + candidateId}>{modelLabel}</span>

@@ -665,7 +665,7 @@ export function sessionClosure(status: ResolvedStatus, resolution: AssistantReso
     return { label: "Answered", closing: `${answerWords(resolution)} by the assistant`, notice: "Already answered by the assistant." };
   }
   if (resolution?.reason === CLOSED_UNANSWERED_REASON) {
-    return { label: "Closed", closing: "closed in Keryx Desktop without an answer", notice: "Already closed without an answer." };
+    return { label: "Closed without an answer", closing: "closed in Keryx Desktop without an answer", notice: "Already closed without an answer." };
   }
   const closing = resolution?.reason === SETTLED_BY_SESSION_REASON ? "settled in the session (answered there or cancelled)" : (resolution?.reason ?? status);
   return { label: "Closed", closing, notice: `Already ${status}.` };

@@ -460,6 +460,33 @@ test("a rejected opening offers to create a new session and keeps the error code
   expect(machine).toBeVisible();
   await waitFor(() => expect(machine).toHaveFocus());
 });
+test("the session list says a session the machine refused could not open", async () => {
+  navigate({ tab: "sessions", sessionId: undefined }, true);
+  const original = vi.mocked(globalThis.fetch).getMockImplementation()!;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    const path = String(url);
+    if (path.endsWith("/sessions/s/opening-status")) return Response.json({ errorCode: "workspace-conflict" });
+    const response = await original(url, init);
+    if (!path.split("?")[0]!.endsWith("/sessions")) return response;
+    const page = await response.json() as { sessions: object[] };
+    return Response.json({ ...page, sessions: [{ ...sessionFixture, state: "opening", controller: null }] });
+  });
+  show();
+  expect(await screen.findByText("Could not open")).toBeVisible();
+  expect(screen.queryByText("Opening")).not.toBeInTheDocument();
+});
+test("an opening refused for a checkout in use says so, not that a run is unfinished", async () => {
+  navigate({ tab: "sessions", sessionId: "s" }, true);
+  const original = vi.mocked(globalThis.fetch).getMockImplementation()!;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    const path = String(url);
+    if (path.endsWith("/sessions/s/opening-status")) return Response.json({ errorCode: "workspace-conflict" });
+    if (path.endsWith("/sessions/s")) return Response.json({ ...sessionFixture, state: "opening", controller: null });
+    return original(url, init);
+  });
+  show();
+  expect(await screen.findByText(/The checkout is held by another session/)).toBeVisible();
+});
 test("a session says which of the machine's reports the Hub could not record, and why", async () => {
   navigate({ tab: "sessions", sessionId: "s" }, true);
   const original = vi.mocked(globalThis.fetch).getMockImplementation()!;

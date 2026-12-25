@@ -595,13 +595,15 @@ export async function raceWithAssistant<D>(options: {
   desktopAnswered?: (value: D) => boolean | undefined;
 }): Promise<AssistantRace<D>> {
   const controller = new AbortController();
-  let settledBy: string | undefined;
+  // Until somebody answers, nobody has: a desktop request that ends by failing (its app quit) is closed without an answer.
+  let settledBy: string | undefined = DESKTOP_UNANSWERED;
   const assistant = options.assistant(controller.signal).catch(() => undefined).then((answer) =>
     answer === undefined ? new Promise<AssistantRace<D>>(() => undefined) : ({ from: "assistant", answer } as AssistantRace<D>),
   );
   const desktop = options.desktop.then((value): AssistantRace<D> => ({ from: "desktop", value }));
   try {
     const first = await Promise.race([desktop, assistant]);
+    settledBy = undefined;
     if (first.from === "assistant") {
       options.cancelDesktop();
       // The desktop request settles as cancelled; its late result is dropped.

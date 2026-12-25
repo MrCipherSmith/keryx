@@ -16,6 +16,8 @@ const BEFORE_START: Readonly<Record<string, RefusalCodes>> = {
     'payload-conflict': { run: 'payload-conflict', session: 'payload-conflict' },
     'stale-reference': { run: 'stale-reference', session: 'stale-version' },
     'machine-busy': { run: 'machine-busy', session: 'session-busy' },
+    // Another session, or a lock an earlier daemon left, holds the checkout. A queued turn may find it free later; a session cannot open now.
+    'checkout-busy': { run: 'machine-busy', session: 'workspace-conflict' },
     'quota-exceeded': { run: 'quota-exceeded', session: 'session-busy' },
     'checkout-dirty': CHECKOUT_CHANGED, 'workspace-conflict': CHECKOUT_CHANGED,
     'local-policy': { run: 'forbidden', session: 'ad-hoc-forbidden' },

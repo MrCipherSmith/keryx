@@ -64,7 +64,8 @@ export interface MachineBridgeOptions {
     enrollment: MachineEnrollment;
     policy: Control['LocalMachinePolicy'];
     resolveProfile?: (mapping: CheckoutMapping) => Promise<MachineResult<MachineProfile>>;
-    onNotice?: (code: string) => void;
+    /** `checkoutId`: the mapped checkout the code is about, when it is about one. */
+    onNotice?: (code: string, checkoutId?: string) => void;
     runLogByteLimit?: number;
     /** Shortens how long hosted approvals and confirmation cards stay answerable; absent keeps the frozen 120 s. */
     decisionTtlMs?: number;
@@ -150,6 +151,14 @@ export class MachineBridge {
     baseline(sessionId: string): string | undefined { return this.hosted.get(sessionId)?.workspace.baseline().digest; }
     get connected(): boolean { return this.ready && this.connection?.connected === true; }
     get hubId(): string { return this.options.enrollment.hubId; }
+    /** Why each mapped checkout takes no session, as last told to the operator: Hub's closed list of reasons cannot name every cause. */
+    private readonly reportedUnready = new Map<string, string>();
+    private reportReadiness(checkoutId: string, reason: string | undefined): void {
+        if (this.reportedUnready.get(checkoutId) === reason) return;
+        if (reason === undefined) { this.reportedUnready.delete(checkoutId); return; }
+        this.reportedUnready.set(checkoutId, reason);
+        this.options.onNotice?.(reason, checkoutId);
+    }
     private notice(cause: unknown): void { this.options.onNotice?.(machineNoticeCode(cause, this.stopped)); }
     async start(): Promise<void> {
         const e = this.options.enrollment;
@@ -397,6 +406,7 @@ export class MachineBridge {
                 }
             }
             const reason = this.errors.get(m.checkoutId);
+            this.reportReadiness(m.checkoutId, profile && available ? undefined : reason ?? 'adapter-unsupported');
             checkouts.push({ projectId: m.projectId, checkoutId: m.checkoutId, localBindingId: canonicalDigest([this.options.enrollment.hubId, m.checkoutId]), label: m.checkoutId, headSha, clean, available, busy: false, agentProfiles: [{ profileId: m.profileId, adapter: 'keryx-native-v1', readiness: profile && available ? 'ready' : 'setup-required', reason: profile && available ? 'none' : reason === 'containment-missing' ? 'containment-missing' : reason === 'local-policy' ? 'local-policy' : reason === 'provider-setup' ? 'provider-setup' : available ? 'adapter-unsupported' : 'checkout-unavailable', capabilityDigest: profile?.capabilityDigest ?? canonicalDigest([]), policyDigest: profile?.policyDigest ?? canonicalDigest(this.options.policy) }] });
         }
         const pages: UnversionedCapabilityPage[] = [];
