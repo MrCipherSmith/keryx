@@ -443,6 +443,13 @@ test("AC-C4 — the orchestrator cannot dismiss on its own authority", () => {
     },
   };
   expect(findingVerdict(humanDismissal)).toEqual({ terminal: true, kind: "dismissed" });
+
+  // Deferring to a debt issue closes a minor, never a blocker or a major, whoever decided it.
+  const deferred = { state: "dismissed-deprioritised", evidence: "human: alice, debt issue #12" };
+  for (const severity of ["blocker", "major"]) {
+    expect(findingVerdict({ ...humanDismissal, severity, disposition: deferred })).toMatchObject({ terminal: false, reason: expect.stringContaining("cannot be deferred") });
+  }
+  expect(findingVerdict({ ...humanDismissal, severity: "minor", disposition: deferred })).toEqual({ terminal: true, kind: "dismissed" });
 });
 
 test("AC10 — `answered-disagree` is terminal once a reply exists, and never before", () => {

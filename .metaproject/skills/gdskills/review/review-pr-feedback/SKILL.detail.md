@@ -210,7 +210,7 @@ Verdict from Step 6 maps to disposition:
 | `already-fixed` | `acted-on` | which commit already fixed it |
 | `disagree`, `not-reproducible` | `answered-disagree` | why not, and a link to where that is written down |
 | `out-of-scope` | `dismissed-out-of-scope` | where it was recorded instead |
-| `valid` but deferred by the operator | `dismissed-deprioritised` | where the backlog entry is |
+| `valid` but deferred by the operator | `dismissed-deprioritised` | where the backlog entry is; a `blocker` or `major` stays open in the review verdict |
 | `unverified` | `answered-disagree` | what could not be established, and what would settle it |
 | `needs-clarification` (arrived during the loop) | `answered-disagree` | the two readings, and that a follow-up will act on the answer |
 | a comment excluded by the injection screen | `answered-disagree` | that it was not acted on, and that the operator was shown it |

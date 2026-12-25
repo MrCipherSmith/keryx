@@ -236,7 +236,15 @@ the review waits for you to confirm its final draft.
 
 The review suggests a verdict based on its findings and coverage. You can
 change it or choose **Use recommendation** to keep updating the verdict as the
-findings change. **Approve with suggestions** sends a GitHub approval with the
+findings change. In the code the pull request changed:
+
+- a blocker or major finding suggests **Request changes**;
+- an open minor finding suggests **Comment only**, and the review says how to
+  close it;
+- once each minor is fixed, declined with a reason, or deferred to a debt issue,
+  a complete review suggests an approval.
+
+**Approve with suggestions** sends a GitHub approval with the
 selected review text. An incomplete review can be sent as a comment or request
 changes. When the report gives you options for a finding, select the answer you
 want to include with that finding. Other questions let you keep or dismiss the

@@ -1076,6 +1076,11 @@ dismissals (`dismissed-wont-fix`, `dismissed-out-of-scope`,
 Everything except `unknown` must cite where the outcome is written down, and a
 recorded state and its citation cannot be overwritten by a later close.
 
+An open minor holds back the approval that Keryx Desktop suggests. To defer one,
+record `dismissed-deprioritised` and cite the debt issue that tracks it. The same
+state on a blocker or major does not close it: the review verdict still counts it
+as open.
+
 The same applies to what a round raised and then threw away — pass it at ingest
 rather than describing it in prose nobody can count:
 

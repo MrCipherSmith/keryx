@@ -57,11 +57,24 @@ export function deskReportFinding(entry: VerdictFinding, raw: Record<string, unk
   };
 }
 
+const inChangedCode = (finding: DeskReportFinding) =>
+  finding.locationClass !== "pre-existing" && finding.locationClass !== "pr-process";
+
+/**
+ * The verdict the findings ask for. An open minor is a Comment, not an approval (owner decision 2026-12-25): an approval
+ * lets the author merge with the minor unanswered. It is approved once each minor is fixed, declined with a reason, or
+ * deferred to a debt issue, because `computeVerdict` then no longer lists it as open.
+ */
 export function deskReportRecommendation(complete: boolean, findings: readonly DeskReportFinding[]): PublicationSettings["verdict"] {
-  const changed = findings.filter(finding => finding.locationClass !== "pre-existing" && finding.locationClass !== "pr-process");
+  const changed = findings.filter(inChangedCode);
   if (changed.some(finding => finding.severity === "blocker" || finding.severity === "major")) return "changes";
-  if (!complete) return "comment";
-  return changed.some(finding => finding.severity !== "info" || finding.question) ? "suggestions" : "approve";
+  if (!complete || changed.some(finding => finding.severity === "minor")) return "comment";
+  return changed.some(finding => finding.question) ? "suggestions" : "approve";
+}
+
+/** Whether open minors are all that keeps a complete review from an approval, so its report can say so. */
+export function onlyMinorsOpen(complete: boolean, findings: readonly DeskReportFinding[]): boolean {
+  return complete && deskReportRecommendation(complete, findings) === "comment";
 }
 
 /**
@@ -123,6 +136,8 @@ export function reviewReportDisclosure(label: string, content: string, open = fa
   return `<details${open ? " open" : ""}><summary><b>${label}</b></summary>\n\n${content}\n\n</details>`;
 }
 
+const MINORS_TO_CLOSE = "Before approval, close each minor: fix it, decline it with a reason, or link the debt issue that tracks it.";
+
 export function renderDeskReviewReport(input: Revision & {
   base: string;
   round: number;
@@ -136,11 +151,13 @@ export function renderDeskReviewReport(input: Revision & {
   refuted?: readonly { id: string; decision: string }[];
   howRun: string;
   slots?: ReportSlots;
+  /** {@link onlyMinorsOpen}: a Comment then says there are no blockers and how to close the minors. */
+  minorsOnly?: boolean;
   /** Set by publication when the full body does not fit GitHub's limit; see {@link ReportCompaction}. */
   compaction?: ReportCompaction;
 }): string {
   const { findings, bodyFindings = findings, verdict, round, compaction = 0 } = input;
-  const changed = findings.filter(finding => finding.locationClass !== "pre-existing" && finding.locationClass !== "pr-process");
+  const changed = findings.filter(inChangedCode);
   const counts = severities.flatMap(severity => {
     const count = changed.filter(finding => finding.severity === severity).length;
     return count ? [`${count} ${labels[severity]}`] : [];
@@ -149,7 +166,7 @@ export function renderDeskReviewReport(input: Revision & {
   if (questions.length) counts.push(`${questions.length} ${questions.length === 1 ? "question" : "questions"}`);
   const counted = counts.length ? ` — ${counts.join(", ")}` : "";
   const heading = verdict === "changes" ? `Changes requested${counted}`
-    : verdict === "comment" ? `Review comments${counted}`
+    : verdict === "comment" ? `${input.minorsOnly ? "No blockers" : "Review comments"}${counted}`
     : `No blockers, merge-ready${verdict === "suggestions" ? counted : ""}`;
   const format = (rows: readonly DeskReportFinding[]) => rows.map(finding => renderDeskFinding(finding, input, compaction))
     .join(compaction >= 1 && rows.every(row => row.severity === "minor" || row.severity === "info") ? "\n" : "\n\n");
@@ -168,7 +185,7 @@ export function renderDeskReviewReport(input: Revision & {
   const scope = bodyFindings.filter(finding => finding.locationClass === "pr-process");
   return [
     input.slots?.["pre-verdict"],
-    `**${heading}.**\n\nReviewed \`${input.head.slice(0, 12)}\` against \`${input.base.slice(0, 12)}\` · package round ${round}.\n\nEvidence level: ${input.evidenceLevel}`,
+    `**${heading}.**${verdict === "comment" && input.minorsOnly ? ` ${MINORS_TO_CLOSE}` : ""}\n\nReviewed \`${input.head.slice(0, 12)}\` against \`${input.base.slice(0, 12)}\` · package round ${round}.\n\nEvidence level: ${input.evidenceLevel}`,
     input.slots?.["after-verdict"], input.coverageNote, compaction ? `_${compactionNote[compaction]}_` : "", ...groups,
     questions.length && `### Questions\n\n${questions.map((finding, index) => `${index + 1}. ${singleLine(finding.problem)}`).join("\n")}`,
     !!input.refuted?.length && `### Refuted and narrowed\n\n${input.refuted.map(item => `- **${bold(item.id)}.** ${singleLine(item.decision)}`).join("\n")}`,

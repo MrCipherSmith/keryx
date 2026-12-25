@@ -11,7 +11,7 @@ import { DeskRunStore } from "./desk-run-store";
 import { recordDeskPublication } from "./desk-publication-record";
 import { PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_REQUEST_LIMIT, PUBLICATION_SKIPPED, receiptVerdict, type PublicationAnswer, type PublicationOptionId, type PublicationRequest, type PublicationSettings, type PublicationState, type PublicationVerdict } from "./desk-publication-types";
 import type { DeskRunKey } from "./desk-run-types";
-import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskReportFinding, deskReportRecommendation, projectReportSlots, projectReviewOverlay, renderDeskFinding,
+import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskReportFinding, deskReportRecommendation, onlyMinorsOpen, projectReportSlots, projectReviewOverlay, renderDeskFinding,
   renderDeskReviewReport, REPORT_COMPACTIONS, reportFindingMetadata, reportTemplateFingerprint, scopedFile, type DeskReportFinding,
   type ReportCompaction } from "./desk-review-report";
 import { namedGithubEnvironment, reviewCommandOptions, reviewTool } from "./github-cli";
@@ -346,7 +346,7 @@ async function prepare(input: {
       findings: settings.general ? publishable : publishable.filter(finding => !inBody.includes(finding)),
       bodyFindings: settings.general ? inBody : [], inlineCount: comments.length, omittedCount: settings.general ? 0 : inBody.length,
       evidenceLevel: deskReportEvidence(report), coverageNote: [coverageNote, passNote, autoDecisionsNote(readiness.autoDecisions ?? [])].filter(Boolean).join("\n\n"),
-      slots,
+      slots, minorsOnly: !headMoved && !merged && onlyMinorsOpen(complete, publishable),
       ...(settings.general && { refuted }),
       howRun: `${solo ? "Single reviewer" : "Review orchestrator"} · ${run.options?.mode === "auto" ? "Auto" : "Manual"}.${reported}`,
       compaction,
