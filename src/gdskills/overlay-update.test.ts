@@ -372,13 +372,133 @@ describe("which layout of the source a run reads", () => {
     expect([pkg(result)?.status, pkg(result, "house-helper")?.status, rule(result)?.status]).toEqual(["skipped", "unchanged", "skipped"]);
   });
 
-  test("skills the source replaced by others in the same layout are removed, whatever another layout holds", async () => {
+  test.each([
+    ["skills", async () => {
+      await move(["skills/review-house", "project-skills/review/review-home"], ["skills/house-helper", "project-skills/quality/home-helper"])();
+      await put(source, "skills/review-new/SKILL.md", skill("review-new", "one"));
+    }, "review/review-house"],
+    ["rules", async () => {
+      await move(["rules/core/naming.mdc", "rules/project/core/names.mdc"])();
+      await put(source, "rules/fresh.mdc", "fresh\n");
+    }, "rule core/naming.mdc"],
+  ])("all installed %s that moved under new names stop the run, whatever the recorded layout has gained", async (_kind, change, lost) => {
+    await flatSource();
+    await run("install");
+    const before = await snapshot();
+    await change();
+    await expect(run("update")).rejects.toMatchObject({ exitCode: 2, message: expect.stringContaining(lost) });
+    expect(await snapshot()).toEqual(before);
+  });
+
+  test.each([
+    ["marked deprecated", () => put(source, "skills/house-helper/SKILL.md", skill("house-helper", "one", "quality").replace("name:", "deprecated: true\nname:")), "removed"],
+    ["not read", () => linkInPlace("skills/house-helper"), "skipped"],
+  ] as const)("with another skill still there but %s, a dropped one is removed", async (_label, change, status) => {
     await flatSource();
     await run("install");
     await nested("review-other");
-    await drop("skills");
-    await put(source, "skills/review-new/SKILL.md", skill("review-new", "one"));
-    expect((await run("update")).packages.map((row) => row.status)).toEqual(["removed", "removed", "installed"]);
+    await change();
+    await drop("skills/review-house");
+    const result = await run("update");
+    expect([pkg(result)?.status, pkg(result, "house-helper")?.status]).toEqual(["removed", status]);
+  });
+
+  test("an edited skill the source keeps elsewhere is orphaned and the rest updated, on every later run", async () => {
+    await flatSource();
+    await run("install");
+    await put(project, `${PKG}/SKILL.md`, `${await read(`${PKG}/SKILL.md`)}mine\n`);
+    await move(HELPER, RULES)();
+    await expect(run("update")).rejects.toMatchObject({ exitCode: 2 });
+    expect(pkg(await run("update", { path: "." }))?.status).toBe("orphaned");
+    for (const [command, body] of [["update", "two"], ["install", "three"], ["update", "four"]] as const) {
+      await put(source, "project-skills/quality/house-helper/SKILL.md", skill("house-helper", body, "quality"));
+      const result = await run(command);
+      expect([pkg(result)?.status, pkg(result, "house-helper")?.status]).toEqual(["orphaned", "updated"]);
+    }
+    expect(await read(`${PKG}/SKILL.md`)).toContain("mine");
+  });
+
+  test("an edited rule the source keeps elsewhere is orphaned, on every later run", async () => {
+    await flatSource();
+    await run("install");
+    await put(project, RULE, "mine\n");
+    await move(RULES)();
+    await put(source, "rules/fresh.mdc", "fresh\n");
+    for (const command of ["update", "install", "update"] as const) expect(rule(await run(command))?.status).toBe("orphaned");
+    expect(await read(RULE)).toBe("mine\n");
+  });
+
+  test("a recorded layout that is empty now does not stop a run in which everything installed was edited", async () => {
+    await flatSource();
+    await run("install");
+    for (const file of [`${PKG}/SKILL.md`, ".metaproject/project-skills/quality/house-helper/SKILL.md", RULE]) {
+      await put(project, file, `${await read(file)}mine\n`);
+    }
+    await move(HOUSE, HELPER, RULES)();
+    const result = await run("update");
+    expect([...result.packages, ...result.rules].map((row) => row.status)).toEqual(["orphaned", "orphaned", "orphaned"]);
+    // Not when another place was asked for: an empty one is a mistyped one.
+    await mkdir(path.join(source, "empty"));
+    await expect(run("update", { path: "empty" })).rejects.toThrow("nothing to install");
+  });
+
+  test("a skill deleted from the project does not stop the run, wherever the source has it now", async () => {
+    await flatSource();
+    await run("install");
+    await rm(path.join(project, PKG), { recursive: true });
+    await move(HOUSE)();
+    expect(pkg(await run("update"))).toMatchObject({ status: "removed", reason: "already deleted from the project" });
+  });
+
+  test("a skill that only changed its module is moved there, a copy of it in another layout or not", async () => {
+    await flatSource();
+    await run("install");
+    await nested("review-house");
+    await put(source, "skills/review-house/SKILL.md", skill("review-house", "one", "quality"));
+    const rows = (await run("update")).packages.map((row) => [row.module, row.name, row.status]);
+    expect(rows).toEqual([["quality", "house-helper", "unchanged"], ["quality", "review-house", "installed"], ["review", "review-house", "removed"]]);
+  });
+
+  test("a rule that only changed the case of its name is not lost, though another layout has the old one", async () => {
+    await flatSource();
+    await run("install");
+    await put(source, "rules/project/core/naming.mdc", "old\n");
+    await drop("rules/core/naming.mdc");
+    await put(source, "rules/core/Naming.mdc", "new\n");
+    expect(rule(await run("update"), "core/Naming.mdc")?.status).toBe(caseInsensitive ? "updated" : "installed");
+    expect((await record()).rules.map((entry) => path.basename(entry.path))).toEqual(["Naming.mdc"]);
+  });
+
+  /** Two modules with a skill of one name, and a third skill that stays. */
+  async function namesakes(): Promise<void> {
+    for (const at of ["aa/house", "bb/house", "cc/other"]) await put(source, `project-skills/${at}/SKILL.md`, skill(path.basename(at), at));
+    await run("install");
+  }
+
+  test("a package marked deprecated says nothing about one of its name in another module", async () => {
+    await namesakes();
+    const before = await snapshot();
+    await put(source, "project-skills/aa/house/SKILL.md", skill("house", "x").replace("name:", "deprecated: true\nname:"));
+    await move(["project-skills/bb/house", ".metaproject/project-skills/bb/house"])();
+    await expect(run("update")).rejects.toMatchObject({ exitCode: 2, message: expect.stringContaining("no longer has bb/house.") });
+    expect(await snapshot()).toEqual(before);
+    await move([".metaproject/project-skills/bb/house", "project-skills/bb/house"])();
+    expect((await run("update")).packages.map((row) => row.status)).toEqual(["removed", "unchanged", "unchanged"]);
+  });
+
+  test("an installed namesake in another module does not hide a skill that moved to another layout", async () => {
+    await namesakes();
+    await move(["project-skills/bb/house", ".metaproject/project-skills/bb/house"])();
+    await expect(run("update")).rejects.toMatchObject({ exitCode: 2, message: expect.stringContaining("no longer has bb/house.") });
+  });
+
+  test("a stop for a reorganised source comes before one for a file in the way", async () => {
+    await flatSource();
+    await run("install");
+    await move(HOUSE)();
+    await put(source, "rules/extra.mdc", "x\n");
+    await put(project, ".metaproject/rules/project/extra.mdc/mine", "mine\n");
+    await expect(run("update")).rejects.toMatchObject({ exitCode: 2 });
   });
 
   test("rules in another layout do not stop an overlay that installed none", async () => {
@@ -445,6 +565,13 @@ describe("which layout of the source a run reads", () => {
     const failed = await run("install", { path: "a;b" }).then(renderOverlayResult, String);
     expect(failed).toContain("`keryx skills overlay update --path <dir>`");
     expect(failed).not.toContain("--path a;b");
+  });
+
+  test.each(["a;b", "$(x)"])("nor is the ref %s", async (ref) => {
+    await put(source, "acme/skills/review-house/SKILL.md", skill("review-house", "one"));
+    await run("install", { path: "acme" });
+    const failed = await run("install", { path: "house", ref }).then(renderOverlayResult, String);
+    expect(failed).toContain("`keryx skills overlay update --path house --ref <ref>`");
   });
 
   test("update --path chooses the layout again", async () => {
@@ -1063,6 +1190,81 @@ describe("the registries", () => {
     await put(source, "skills/review-house/SKILL.md", "---\nname: review-house\nmetadata:\n  category: review\n  version: 1.4.0\n  task_types: fix\n---\n# House\n");
     await run("install");
     expect((await readProjectSkillRegistry(project))[0]).toMatchObject({ name: "review-house", version: "1.4.0", taskTypes: ["fix"] });
+  });
+
+  const CATALOG = ".metaproject/skills/catalog.md";
+  const typed = (name: string, version: string, taskType: string): string =>
+    `---\nname: ${name}\nmetadata:\n  category: review\n  version: ${version}\n  task_types: ${taskType}\n---\n# House\n`;
+  /** Every file of the project but the times in them. */
+  const timeless = async (): Promise<Record<string, string>> =>
+    Object.fromEntries(Object.entries(await snapshot()).map(([file, text]) => [file, text.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<time>")]));
+
+  // Each: what a run had not written when it stopped. It writes the files, metaproject.json, catalog.md and overlay.json, in that order.
+  test.each([
+    ["the registry", [MANIFEST, CATALOG, OVERLAY_RECORD_PATH]],
+    ["the catalog", [CATALOG, OVERLAY_RECORD_PATH]],
+    ["the record", [OVERLAY_RECORD_PATH]],
+  ])("updates and removals that stopped before %s are finished by the next run", async (_label, unwritten) => {
+    await flatSource();
+    await put(source, "skills/review-house/SKILL.md", typed("review-house", "1.0.0", "fix"));
+    await put(source, "skills/review-kind/SKILL.md", typed("review-kind", "1.0.0", "fix"));
+    await put(source, "skills/review-old/SKILL.md", skill("review-old", "old"));
+    await put(source, "rules/old.mdc", "old\n");
+    await run("install");
+    const old = await snapshot();
+    await put(source, "skills/review-house/SKILL.md", typed("review-house", "2.0.0", "fix"));
+    await put(source, "skills/review-kind/SKILL.md", typed("review-kind", "1.0.0", "mixed"));
+    await put(source, "rules/core/naming.mdc", "---\ndescription: two\n---\n# naming\n");
+    await drop("skills/review-old");
+    await drop("rules/old.mdc");
+    await run("update");
+    const wanted = await timeless();
+    for (const file of unwritten) await put(project, file, old[file] ?? "");
+    await run("update");
+    expect(await timeless()).toEqual(wanted);
+    const registered = (await readProjectSkillRegistry(project)).map(({ name, version, taskTypes }) => [name, version, taskTypes]);
+    expect(registered).toEqual([["house-helper", expect.any(String), undefined], ["review-house", "2.0.0", ["fix"]], ["review-kind", "1.0.0", ["mixed"]]]);
+  });
+
+  test("a skill the catalog does not list is put there, though nothing of it changed", async () => {
+    await flatSource();
+    await run("install");
+    const listed = await read(CATALOG);
+    await rm(path.join(project, CATALOG));
+    expect((await run("update")).packages.map((row) => row.status)).toEqual(["unchanged", "unchanged"]);
+    expect(await read(CATALOG)).toBe(listed);
+  });
+
+  test("a removal that stopped before the catalog is finished when it was the last skill", async () => {
+    await flatSource();
+    await run("install");
+    const old = await snapshot();
+    await drop("skills");
+    await run("update");
+    for (const file of [CATALOG, OVERLAY_RECORD_PATH]) await put(project, file, old[file] ?? "");
+    await run("update");
+    expect(await read(CATALOG)).not.toContain("review-house");
+  });
+
+  test("a rule written over a linked one is registered as a copy, though the run stopped in between", async () => {
+    await flatSource();
+    await importProjectRules({ projectRoot: project, from: path.join(source, "rules"), link: true });
+    const linked = await read(MANIFEST);
+    await run("install");
+    await put(project, MANIFEST, linked);
+    await rm(path.join(project, OVERLAY_RECORD_PATH));
+    await run("install");
+    expect((await readProjectRuleRegistry(project))[0]?.mode).toBe("copy");
+  });
+
+  test("a registered hash that is not the copy's, as a stop before the registry leaves it, is corrected", async () => {
+    await flatSource();
+    await run("install");
+    const manifest = await read(MANIFEST);
+    await put(project, MANIFEST, manifest.replace(/"sha256": "[0-9a-f]{64}"/, '"sha256": "0"'));
+    await run("update");
+    const [entry] = await readProjectRuleRegistry(project);
+    expect(entry?.sha256).toBe(entry?.originSha256);
   });
 
   test("a removed rule takes its emptied directory with it", async () => {

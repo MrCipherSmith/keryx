@@ -106,6 +106,10 @@ const SHAPES: [string, string, Values][] = [
   ["Version only below the first section", `${AUTHOR}\n# House\n\n## About\n\nVersion: 4.0.0\n`, { Version: "4.0.0" }],
   ["no frontmatter, the header under the title", `# House\n\n${FULL}\nbody\n`, { ...origins, ...scaffold }],
   ["no frontmatter, the header at the top", `${FULL}\n# House\n`, { ...origins, ...scaffold, "Installed Hash": "sha256:y" }],
+  ["no frontmatter, the labels in a section", `# House\n\nbody\n\n## Metadata\n\n${SCAFFOLD}\n## Rules\n\nbody\n`, scaffold],
+  ["no frontmatter, the labels in a section without Last Verified", "# House\n\n## Metadata\n\nVersion: 1.2.3\nStatus: active\n\n## Rules\n", { Version: "1.2.3", Status: "active" }],
+  ["Last Verified above the other labels under the title", `${AUTHOR}\n# House\n\nLast Verified: never\nVersion: 1.2.3\nTarget: house\n${REPORT}`, { Version: "1.2.3", Target: "house", Status: "<status>" }],
+  ["the same without frontmatter", "# House\n\nLast Verified: never\n\nVersion: 1.2.3\n", { Version: "1.2.3" }],
   ["no header", `${AUTHOR}\n# House\n\nbody\n`, {}],
   ["a lone Last Verified of an earlier verify", `${AUTHOR}Last Verified: 2026-01-02T00:00:00Z\n\n# House\n\n${ORIGIN}\n${SCAFFOLD}`, { ...origins, ...scaffold }],
 ];
@@ -177,6 +181,8 @@ describe("where Last Verified is written", () => {
     ["a header that ends the file", `${AUTHOR}Version: 1.0.0`, `${AUTHOR}Version: 1.0.0\n${line}\n`],
     ["a Last Verified that ends the file", `${AUTHOR}Last Verified: never`, `${AUTHOR}${line}`],
     ["neither frontmatter nor a header", "# House\n\nbody\n", "# House\n\nbody\n"],
+    ["no frontmatter, a label in a section", "# House\n\n## About\n\nStatus: active\n\nbody\n", `# House\n\n## About\n\nStatus: active\n${line}\n\nbody\n`],
+    ["no frontmatter, the labels in two sections", "# House\n\n## A\n\nStatus: active\n\n## B\n\nLast Verified: never\n", `# House\n\n## A\n\nStatus: active\n\n## B\n\n${line}\n`],
     ["labels only in a section", `${AUTHOR}${section}`, `${AUTHOR}${line}\n${section}`],
     ["the author's own line above the sections", `${AUTHOR}\n# House\n\nLast Verified: by hand\n`, `${AUTHOR}${line}\n\n# House\n\nLast Verified: by hand\n`],
   ])("%s", (_label, before, after) => {
@@ -214,15 +220,25 @@ describe("the other users of Version", () => {
     expect(replaceImportHeaderValue("# House\n", "Version", "2.0.0")).toBe("# House\n");
   });
 
+  async function exported(content: string): Promise<{ version: string; description: string }> {
+    await put(`${PKG}/SKILL.md`, content);
+    const outputRoot = path.join(root, "out");
+    await exportPluginSkill({ packageRoot: path.join(root, PKG), module: "review", name: "review-house", projectRoot: root, outputRoot });
+    return JSON.parse(await readFile(path.join(outputRoot, ".claude-plugin/plugin.json"), "utf8"));
+  }
+
   test("a plugin export carries the version of the header, and the default without one", async () => {
-    const exported = async (content: string): Promise<unknown> => {
-      await put(`${PKG}/SKILL.md`, content);
-      const outputRoot = path.join(root, "out");
-      await exportPluginSkill({ packageRoot: path.join(root, PKG), module: "review", name: "review-house", projectRoot: root, outputRoot });
-      return JSON.parse(await readFile(path.join(outputRoot, ".claude-plugin/plugin.json"), "utf8")).version;
-    };
-    expect(await exported(skill)).toBe("1.2.3");
-    expect(await exported("---\nname: x\nVersion: 7.0.0\n---\n# House\n")).toBe("0.1.0");
+    expect((await exported(skill)).version).toBe("1.2.3");
+    expect((await exported("---\nname: x\nVersion: 7.0.0\n---\n# House\n")).version).toBe("0.1.0");
+  });
+
+  test.each([
+    ["the frontmatter's own", `${AUTHOR}${FULL}\n# House\n\nbody\n`, "d"],
+    ["without one, the first line of text", `---\nname: x\n---\n${ORIGIN}\n# House\n\n${SCAFFOLD}\nbody\n`, "body"],
+    ["the same in a file without frontmatter", `# House\n\nType: x\n${FULL}\nbody\n`, "body"],
+    ["a file with neither", "# House\n", "Metaproject project skill: House"],
+  ])("a plugin export describes the skill by %s", async (_label, content, description) => {
+    for (const [, encode] of ENCODINGS) expect((await exported(encode(content))).description).toBe(description);
   });
 });
 

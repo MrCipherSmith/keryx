@@ -4,6 +4,7 @@ import { writeContained } from "../lib/contained-write";
 import { terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { pathExists } from "../lib/fs";
 import { loadOverlayRecord } from "./copy-state";
+import { movedRulePath } from "./overlay-plan";
 import { gateRowParts, gateText, portableOriginRef, type ImportSecurity } from "./import-skills";
 import { projectRuleEntry } from "./import-rules";
 import { readProjectRuleRegistry, sha256Hex, updateProjectRuleRegistry, type ProjectRuleMode, type ProjectRuleRegistryEntry } from "./project-rules";
@@ -64,7 +65,8 @@ export async function updateProjectRules(options: UpdateProjectRulesOptions): Pr
   ]);
 
   const overlay = await loadOverlayRecord(options.projectRoot);
-  const overlayRules = new Set(overlay?.rules.map((rule) => rule.path) ?? []);
+  // A copy `keryx update` moved out of core/ is still recorded at its old path until the next overlay update.
+  const overlayRules = new Set(overlay?.rules.flatMap((rule) => [rule.path, movedRulePath(rule.path) ?? rule.path]) ?? []);
   const dryRun = options.dryRun === true;
   const rows: UpdatedProjectRule[] = [];
   const upsert: ProjectRuleRegistryEntry[] = [];

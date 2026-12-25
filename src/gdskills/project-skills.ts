@@ -386,6 +386,11 @@ type ImportHeaderLabel = (typeof IMPORT_HEADER_LABELS)[number];
 
 const IMPORT_HEADER_LINE = new RegExp(`^(${IMPORT_HEADER_LABELS.join("|")}):\\s`);
 
+/** Whether `line` is one of a header, wherever it stands. A label with nothing after it, its line end aside, is none. */
+export function isImportHeaderLine(line: string): boolean {
+  return IMPORT_HEADER_LINE.test(line.endsWith("\n") ? line.slice(0, -1) : line);
+}
+
 /** U+FEFF, which the frontmatter reader skips at the start of a file. */
 const BYTE_ORDER_MARK = 0xfeff;
 
@@ -420,12 +425,17 @@ function afterFrontmatter(text: string): number | undefined {
   return undefined;
 }
 
+/** `content` without its BOM and its frontmatter. */
+export function withoutFrontmatter(content: string): string {
+  const { text, hasFrontmatter, start } = locateHeader(content);
+  return hasFrontmatter ? text.slice(start) : text;
+}
+
 /** The offset of the first line at or after `start` that is not a header line. */
 function afterHeaderRun(text: string, start: number): number {
   let offset = start;
   for (const { end, line } of linesOf(text, start)) {
-    // Without its line end: a label with nothing after it is no header line.
-    if (!IMPORT_HEADER_LINE.test(line.endsWith("\n") ? line.slice(0, -1) : line)) break;
+    if (!isImportHeaderLine(line)) break;
     offset = end;
   }
   return offset;
@@ -496,33 +506,53 @@ export function replaceImportHeaderValue(content: string, label: ImportHeaderLab
   return `${place.bom}${place.text.slice(0, found.start)}${value}${place.text.slice(found.end)}`;
 }
 
+/** The run of header lines that opens at the first line in `from`..`to` that `opens` accepts. */
+function headerRunIn(text: string, { from, to }: { from: number; to: number }, opens: (line: string) => boolean): { start: number; end: number } | undefined {
+  for (const { start, line } of linesOf(text, from, to)) {
+    if (opens(line)) return { start, end: afterHeaderRun(text, start) };
+  }
+  return undefined;
+}
+
 /**
- * `content` with `Last Verified` recorded in the header keryx wrote: the run
- * after the frontmatter, else the one a scaffold has under its title, which
- * opens with `Version`. With neither, a header is started after the
- * frontmatter; a file that has no frontmatter either is returned as it is. The
- * author's frontmatter and text are left alone.
+ * The header `Last Verified` belongs to: the run after the frontmatter; else
+ * the one a scaffold has under its title, which opens with `Version`; else an
+ * empty one after the frontmatter. A file without frontmatter has no place to
+ * start one: there it is the run of its first `Last Verified`, or of its first
+ * label, below a heading too.
+ */
+function verifiedRun({ text, hasFrontmatter, start, end }: HeaderPlace): { start: number; end: number } | undefined {
+  if (start !== end) return { start, end };
+  const scaffolded = headerRunIn(text, { from: start, to: firstSection(text, start) }, (line) => /^Version:[ \t]/.test(line));
+  if (scaffolded !== undefined) return scaffolded;
+  if (hasFrontmatter) return { start, end };
+  const whole = { from: start, to: text.length };
+  return headerRunIn(text, whole, (line) => /^Last Verified:[ \t]/.test(line)) ?? headerRunIn(text, whole, isImportHeaderLine);
+}
+
+/**
+ * `content` with `Last Verified` recorded where {@link importHeaderValue}
+ * reads it: the line it reads now, when that is in the header or above it,
+ * else a new one at the end of the header. A file with neither frontmatter nor
+ * a label is returned as it is. The author's frontmatter and text are left
+ * alone.
  */
 export function withLastVerified(content: string, verifiedAt: string): string {
-  const { bom, text, hasFrontmatter, start: top, end: topEnd } = locateHeader(content);
-  let [start, end] = [top, topEnd];
-  if (start === end) {
-    for (const { start: lineStart, line } of linesOf(text, top, firstSection(text, top))) {
-      if (!/^Version:[ \t]/.test(line)) continue;
-      [start, end] = [lineStart, afterHeaderRun(text, lineStart)];
-      break;
-    }
-  }
-  if (start === end && !hasFrontmatter) return content;
+  const place = locateHeader(content);
+  const { bom, text } = place;
+  const run = verifiedRun(place);
+  if (run === undefined) return content;
 
+  const read = findHeaderValue(place, "Last Verified");
+  if (read !== undefined && read.start < run.end) return `${bom}${text.slice(0, read.start)}${verifiedAt}${text.slice(read.end)}`;
   const entry = `Last Verified: ${verifiedAt}`;
-  for (const { start: lineStart, line } of linesOf(text, start, end)) {
+  for (const { start, line } of linesOf(text, run.start, run.end)) {
     if (!line.startsWith("Last Verified:")) continue;
-    return `${bom}${text.slice(0, lineStart)}${entry}${text.slice(lineStart + line.replace(/\r?\n$/, "").length)}`;
+    return `${bom}${text.slice(0, start)}${entry}${text.slice(start + line.replace(/\r?\n$/, "").length)}`;
   }
-  const before = text.slice(0, end);
+  const before = text.slice(0, run.end);
   const lineEnd = before.includes("\r\n") ? "\r\n" : "\n";
-  return `${bom}${before}${before.endsWith("\n") ? "" : lineEnd}${entry}${lineEnd}${text.slice(end)}`;
+  return `${bom}${before}${before.endsWith("\n") ? "" : lineEnd}${entry}${lineEnd}${text.slice(run.end)}`;
 }
 
 /**
@@ -1062,13 +1092,24 @@ export async function unregisterProjectSkill(projectRoot: string, packagePath: s
   await withFileLock(path.join(projectRoot, PROJECT_SKILLS_LOCK_PATH), async () => {
     const manifest = await readJsonFileOr<MetaprojectManifest>(path.join(projectRoot, PROJECT_SKILLS_MANIFEST_PATH), {});
     const gdskills = manifest.modules?.gdskills;
-    const registry = gdskills?.projectSkillRegistry;
-    if (gdskills === undefined || registry === undefined) return;
-    gdskills.projectSkillRegistry = registry.filter((entry) => entry.path !== packagePath);
-    if (gdskills.projectSkillRegistry.length === registry.length) return;
-    await writeContained(projectRoot, PROJECT_SKILLS_MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+    const registry = gdskills?.projectSkillRegistry ?? [];
+    const kept = registry.filter((entry) => entry.path !== packagePath);
+    if (gdskills !== undefined && kept.length < registry.length) {
+      gdskills.projectSkillRegistry = kept;
+      await writeContained(projectRoot, PROJECT_SKILLS_MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+    } else if (!(await isInSkillsCatalog(projectRoot, packagePath))) {
+      return;
+    }
     await updateSkillsCatalog(projectRoot);
   });
+}
+
+/** Whether the catalog has a row for the package: a run that stopped after the registry left the two apart. */
+export async function isInSkillsCatalog(projectRoot: string, packagePath: string): Promise<boolean> {
+  const catalogPath = path.join(projectRoot, PROJECT_SKILLS_CATALOG_PATH);
+  if (!(await pathExists(catalogPath))) return false;
+  const lines = (await readFile(catalogPath, "utf8")).split("\n");
+  return lines.some((line) => parseProjectSkillCatalogRow(line)?.path === packagePath);
 }
 
 async function updateManifest(

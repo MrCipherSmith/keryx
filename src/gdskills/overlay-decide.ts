@@ -30,6 +30,8 @@ export type UnitState = {
   force: boolean;
   /** Files of `desired` keryx made up itself: a different one already there is kept and not recorded. */
   optional: ReadonlySet<string>;
+  /** Files of `recorded` the unit has moved away from: `force` removes an edited one, which any other dropped file survives. */
+  left?: ReadonlySet<string> | undefined;
   /** Files to write although their hash is the desired one: what changed in them, the hashes do not show. */
   outdated?: ReadonlySet<string> | undefined;
 };
@@ -118,7 +120,8 @@ function install(state: UnitState, desired: FileHashes, intent: "install" | "upd
   const deletes = [...recorded.keys()].filter((file) => {
     if (desired.has(file) || !state.disk.has(file)) return false;
     // An edited file goes only where the new version needs its place.
-    return state.disk.get(file) === recorded.get(file) || (state.force && wanted.some((other) => collide(file, other)));
+    if (state.disk.get(file) === recorded.get(file)) return true;
+    return state.force && (state.left?.has(file) === true || wanted.some((other) => collide(file, other)));
   });
   return { action: settledAction(intent, writes, deletes), writes, deletes, record, replaced: false };
 }

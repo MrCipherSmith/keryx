@@ -4,9 +4,11 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFil
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { collectReviewers } from "../review/reviewers";
 import { OVERLAY_RECORD_PATH, loadOverlayRecord } from "./copy-state";
 import { syncOverlay, type OverlayResult, type SyncOverlayOptions } from "./overlay";
 import { renderOverlayResult } from "./overlay-report";
+import { importHeaderValue, replaceImportHeaderValue } from "./project-skills";
 
 let base: string;
 let project: string;
@@ -209,6 +211,7 @@ describe("overlay from a git repository", () => {
     ["plink after an assignment", "plink", (program) => ({ GIT_SSH_COMMAND: `X='a b' "${program}"` }), [PLINK]],
     ["TortoisePlink.exe in GIT_SSH", "TortoisePlink.exe", (program) => ({ GIT_SSH: program }), [PLINK]],
     ["GIT_SSH_VARIANT=putty", "ssh", (program) => ({ GIT_SSH: program, GIT_SSH_VARIANT: "putty" }), [PLINK]],
+    ["GIT_SSH_VARIANT=tortoiseplink", "ssh", (program) => ({ GIT_SSH: program, GIT_SSH_VARIANT: "tortoiseplink" }), [PLINK]],
     ["GIT_SSH_VARIANT=ssh", "plink", (program) => ({ GIT_SSH: program, GIT_SSH_VARIANT: "ssh" }), [OPENSSH]],
     ["GIT_SSH_VARIANT=auto", "plink", (program) => ({ GIT_SSH: program, GIT_SSH_VARIANT: "auto" }), [PLINK]],
     ["ssh.variant=plink", "ssh", (program) => ({ GIT_SSH: program, GIT_CONFIG_GLOBAL: path.join(base, "gitconfig") }), [PLINK]],
@@ -242,6 +245,54 @@ describe("overlay from a git repository", () => {
     expect(message).toContain(`from ${printed}:`);
     expect(message).not.toContain("s3cret-value");
   }, TIMEOUT);
+
+  /** Run with an ssh that serves the test's repository, whatever host and path it is asked for. */
+  async function overSsh<T>(body: () => Promise<T>): Promise<T> {
+    const program = path.join(base, "ssh-serving");
+    await put(base, "ssh-serving", `#!/bin/sh\nexec git upload-pack "${repo}"\n`);
+    await chmod(program, 0o755);
+    return withEnvironment({ ...NO_SSH, GIT_SSH_COMMAND: program, GIT_SSH_VARIANT: "simple" }, body);
+  }
+  const AT = "acme/skills/review-house/SKILL.md";
+  const originLine = async () => importHeaderValue(await installed(), "Origin");
+
+  test.each([
+    ["git@example.com:acme/overlay.git", "git+git@example.com:acme/overlay.git"],
+    ["house@example.com:acme/overlay.git", "git+***@example.com:acme/overlay.git"],
+    ["ssh://git@example.com/acme/overlay.git", "git+ssh://git@example.com/acme/overlay.git"],
+    ["ssh://house@example.com/acme/overlay.git", "git+ssh://***@example.com/acme/overlay.git"],
+  ])("from %s the Origin is %s, and a new commit alone rewrites nothing", async (from, shown) => {
+    await overSsh(async () => {
+      const first = git("rev-parse", "HEAD");
+      const result = await run("install", { from, path: "acme" });
+      expect(result.packages[0]).toMatchObject({ status: "installed" });
+      expect(result.packages[0]?.reason).toBeUndefined();
+      expect(await originLine()).toBe(`${shown}#${first}:${AT}`);
+      expect((await loadOverlayRecord(project))?.source).toBe(from);
+      expect((await collectReviewers(project)).project[0]).toMatchObject({ drift: "clean", copyState: "unmodified" });
+
+      const before = await installed();
+      await commit("README.md", "x\n");
+      expect((await run("update")).packages[0]?.status).toBe("unchanged");
+      expect(await installed()).toBe(before);
+
+      // As installed while the gate still rewrote the line.
+      await put(project, SKILL_MD, replaceImportHeaderValue(before, "Origin", `[REDACTED:email]:acme/overlay.git#${first}:${AT}`));
+      expect((await run("update")).packages[0]?.status).toBe("updated");
+      expect(await originLine()).toBe(`${shown}#${git("rev-parse", "HEAD")}:${AT}`);
+      expect((await run("update")).packages[0]?.status).toBe("unchanged");
+    });
+  }, TIMEOUT);
+
+  test("an address in the path of a local source is kept, one in a name of the source is masked, also in the Origin", async () => {
+    const local = path.join(base, "team house@example.com:1");
+    await put(local, "for bob@example.com/skills/review-house/SKILL.md", skill("mail bob@example.com"));
+    const result = await run("install", { from: local, path: "for bob@example.com" });
+    expect(result.packages[0]?.reason).toContain("redacted");
+    expect(await originLine()).toBe(`${local}/for [REDACTED:email]/skills/review-house/SKILL.md`);
+    expect(await installed()).not.toContain("bob@");
+    expect((await run("update")).packages[0]?.status).toBe("unchanged");
+  });
 
   test("the user's line-ending configuration does not change what is installed", async () => {
     await put(base, "gitconfig", "[core]\n\tautocrlf = true\n");

@@ -102,9 +102,11 @@ describe("projectSkillCopyState from the import header", () => {
   });
 
   test("a remote or git origin is never read as a path", async () => {
-    const installed = `${stampImportHeader(SOURCE, HEADER)}rule two\n`;
+    // Not edited, and the source is at the path the origin would be read from: only its form decides.
+    const installed = stampImportHeader(withOwnHeader, HEADER);
     for (const origin of ["https://example.com/SKILL.md", "git+https://example.com/acme.git#abc:SKILL.md"]) {
-      expect(await state(installed, { origin, originHash: hashOriginContent(SOURCE) })).toBe("modified");
+      await write(origin, withOwnHeader);
+      expect(await state(installed, { origin, originHash: hashOriginContent(withOwnHeader) })).toBe("modified");
     }
   });
 });

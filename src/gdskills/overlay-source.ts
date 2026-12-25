@@ -9,12 +9,15 @@ import { inferModule, isDeprecated, portableOriginRef } from "./import-skills";
 import { redactCredentials } from "../lib/url-credentials";
 import { OverlayError } from "./overlay-error";
 import { hasProjectSkillSlug, projectSkillSlug, resolveOriginPath } from "./project-skills";
+import { movedRuleReference } from "./rule-references";
 
 export type SourcePackage = {
   module: string;
   name: string;
-  /** What the installed SKILL.md records as its `Origin`. */
+  /** The address of the source and `path` in it: what the installed SKILL.md records as its `Origin`. */
   origin: string;
+  /** Posix path of its SKILL.md below the root of the source. */
+  path: string;
   /** Package-relative posix path to the file's text. Always holds `SKILL.md`. */
   files: Map<string, string>;
   /** Files and directories of the package that were not read, and why. */
@@ -22,8 +25,10 @@ export type SourcePackage = {
 };
 
 export type SourceRule = {
-  /** Posix path below the source's rules directory, and below `rules/project/`. */
+  /** Posix path below `rules/project/`: the one below the source's rules directory, a rule keryx moved out of `core/` at its new place. */
   ref: string;
+  /** Posix path below the root of the source. */
+  path: string;
   content: string;
   origin: string;
 };
@@ -46,7 +51,7 @@ export type OtherLayout = {
   path: string;
   kind: WithheldSource["kind"];
   /** The names of its packages or the refs of its rules, those that could not be read included. */
-  units: ReadonlySet<string>;
+  unitNames: ReadonlySet<string>;
 };
 
 export type OverlayContents = {
@@ -55,8 +60,8 @@ export type OverlayContents = {
   elsewhere?: OtherLayout[];
   packages: SourcePackage[];
   rules: SourceRule[];
-  /** The names of the packages marked deprecated: the source has them and drops them. */
-  deprecated: string[];
+  /** The packages marked deprecated: the source has them and drops them. No `module` in the flat layout, where it is not known. */
+  deprecated: { module?: string | undefined; name: string }[];
   withheld: WithheldSource[];
   skipped: SkippedSource[];
 };
@@ -236,13 +241,13 @@ const gitSetting = async (cwd: string, key: string): Promise<string> =>
 
 /** The SSH command git would run for this user, in git's own order, told never to prompt. */
 async function sshCommand(cwd: string): Promise<string> {
-  const { GIT_SSH_COMMAND: command, GIT_SSH: program, GIT_SSH_VARIANT: variant } = process.env;
-  const [configured, kind] = await Promise.all([
+  const { GIT_SSH_COMMAND: command, GIT_SSH: program, GIT_SSH_VARIANT: variantOverride } = process.env;
+  const [configured, variant] = await Promise.all([
     command || gitSetting(cwd, "core.sshCommand"),
-    variant ?? gitSetting(cwd, "ssh.variant").then((setting) => setting || "auto"),
+    variantOverride ?? gitSetting(cwd, "ssh.variant").then((setting) => setting || "auto"),
   ]);
   const base = configured || (program ? `'${program.replaceAll("'", "'\\''")}'` : "ssh");
-  return [base, ...batchOption(kind, programName(base))].join(" ");
+  return [base, ...batchOption(variant, programName(base))].join(" ");
 }
 
 /** What tells the program not to prompt. `variant` is git's own setting for which options it takes; `simple` takes none. */
@@ -364,24 +369,28 @@ async function scanLayout(scan: Scan, { at, skills, rules, nested, foreignRules 
   else if ("directory" in rulesAt) await scanRules(scan, { directory: rulesAt.directory, prefix: "", except: foreignRules });
 }
 
-/** The directories of a layout this run does not read that hold a package or a rule `read` does not have. */
+/**
+ * The directories of a layout this run does not read that hold packages or
+ * rules, whether `read` has them too or not; an entry that both scans could
+ * not read is one entry, not two.
+ */
 async function otherLayout(scan: Scan, place: LayoutPlace, read: OverlayContents): Promise<OtherLayout[]> {
   await scanLayout(scan, place);
   // Two layouts share `rules/`: when that is a symlink, say, both scans meet it.
   const known = new Set(read.withheld.map((entry) => entry.path));
-  const units = { packages: new Set<string>(), rules: new Set<string>() };
-  for (const { name } of scan.contents.packages) units.packages.add(name);
-  for (const { ref } of scan.contents.rules) units.rules.add(ref);
+  const unitNames = { packages: new Set<string>(), rules: new Set<string>() };
+  for (const { name } of scan.contents.packages) unitNames.packages.add(name);
+  for (const { ref } of scan.contents.rules) unitNames.rules.add(ref);
   for (const entry of scan.contents.withheld) {
     if (known.has(entry.path)) continue;
     // An entry that stands for any package has no name; the empty one matches none.
-    if (entry.kind === "packages") units.packages.add(entry.name ?? "");
-    else units.rules.add(entry.under);
+    if (entry.kind === "packages") unitNames.packages.add(entry.name ?? "");
+    else unitNames.rules.add(movedRuleReference(entry.under) ?? entry.under);
   }
   return (["packages", "rules"] as const).flatMap((kind) => {
-    if (units[kind].size === 0) return [];
+    if (unitNames[kind].size === 0) return [];
     const directory = path.join(place.at, kind === "packages" ? place.skills : place.rules);
-    return [{ layout: place.name, path: relativeTo(scan, directory), kind, units: units[kind] }];
+    return [{ layout: place.name, path: relativeTo(scan, directory), kind, unitNames: unitNames[kind] }];
   });
 }
 
@@ -538,7 +547,7 @@ async function scanPackage(scan: Scan, directory: string, module: string | undef
   const skill = await readText(skillEntry, skillMd);
   if (!("text" in skill)) return withhold(scan, self, { at: skillMd, reason: skill.reason });
   if (isDeprecated(skill.text)) {
-    scan.contents.deprecated.push(name);
+    scan.contents.deprecated.push({ module: moduleName, name });
     return skip(scan, directory, "deprecated");
   }
 
@@ -550,6 +559,7 @@ async function scanPackage(scan: Scan, directory: string, module: string | undef
     module: moduleName ?? moduleOf(name, skill.text, relativeTo(scan, directory)),
     name,
     origin: scan.originFor(relativeTo(scan, skillMd)),
+    path: relativeTo(scan, skillMd),
     files,
     unread,
   });
@@ -602,7 +612,8 @@ async function scanRules(scan: Scan, { directory, prefix, except }: RulesDirecto
     } else {
       const file = await readText(entry, absolute);
       if ("text" in file) {
-        scan.contents.rules.push({ ref, content: file.text, origin: scan.originFor(relativeTo(scan, absolute)) });
+        const at = relativeTo(scan, absolute);
+        scan.contents.rules.push({ ref: movedRuleReference(ref) ?? ref, path: at, content: file.text, origin: scan.originFor(at) });
       } else {
         withhold(scan, { kind: "rules", under: ref }, { at: absolute, reason: file.reason });
       }

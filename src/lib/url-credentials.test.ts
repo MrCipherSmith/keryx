@@ -7,6 +7,7 @@ test("an address is shown with its user only when that is git", () => {
     ["git+git@example.invalid:acme.git#abc:x", "git+git@example.invalid:acme.git#abc:x"],
     ["fatal: 's3cret-value@example.invalid:acme.git' is gone", "fatal: '***@example.invalid:acme.git' is gone"],
     ["(ssh://s3cret-value@example.invalid/a, path x)", "(ssh://***@example.invalid/a, path x)"],
+    ["ssh://git@example.invalid/a.git", "ssh://git@example.invalid/a.git"],
     ["skills/house@2: not read", "skills/house@2: not read"],
   ] as const) {
     expect(maskUserInfo(text)).toBe(shown);

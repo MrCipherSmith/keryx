@@ -51,12 +51,15 @@ non-UTF-8 file and one that cannot be read are listed as not read; what was
 installed from one before stays (\`skipped\`). A package marked deprecated is
 skipped, and counts as dropped if the overlay installed it before. Scripts are
 installed without their executable bit.
+A rule named like one keryx moved out of core/ is installed at its new name:
+git-rules.mdc under core/ as process/git-rules.mdc. A source with both is refused there.
 The layout is recorded. Later runs read only that one and list what another
 holds as not read; only \`update --path\` chooses the layout again. When all
 installed skills or all installed rules left that layout and another has some, or
-one of them is in another under the same name, the run stops with exit 2, removes
-nothing and prints the command to run. rules/project/ is never read as part of
-the skills/ layout.
+one of them is in another under the same name, a run that would remove any of
+them stops with exit 2, removes nothing and prints the command to run; those you
+edited are kept and do not stop it. rules/project/ is never read as part of the
+skills/ layout.
 
 --from:
   a directory, or an https, ssh or file:// repository URL. A repository is
@@ -87,7 +90,7 @@ Each package (all its files) and each rule:
 --force replaces \`modified\` and \`local\` ones; it never removes an \`orphaned\` one.
 Only recorded files that are unchanged are deleted; --force also deletes an
 edited one where the new version needs its place (a file that became a
-directory, or the reverse).
+directory, or the reverse), and an edited rule at its old core/ name.
 One edited file keeps its whole package as it is. The header of SKILL.md,
 verification.md, files you added and line endings do not count as edits; a source
 file that changed only in line endings is still installed. Deleting a whole

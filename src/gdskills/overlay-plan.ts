@@ -3,6 +3,7 @@
  * source through the security gate, joined with what the record lists. Reads
  * the source already in memory and the gate's configuration; writes nothing.
  */
+import { maskUserInfo } from "../lib/url-credentials";
 import type { SecurityAction } from "../security/types";
 import { BUNDLED_GDSKILLS } from "./catalog";
 import { overlayFileHash, sourceTextHash, type OverlayPackageRecord, type OverlayRecord, type OverlayRuleRecord } from "./copy-state";
@@ -11,7 +12,16 @@ import type { FileHashes } from "./overlay-decide";
 import type { OverlaySource, SourcePackage, SourceRule, WithheldSource } from "./overlay-source";
 import type { SyncOverlayOptions } from "./overlay-types";
 import { PROJECT_RULES_DIR, projectRulePathFor } from "./project-rules";
-import { importHeaderValue, isSameOrigin, projectSkillKey, projectSkillPackagePath, withInstalledHash } from "./project-skills";
+import {
+  importHeaderValue,
+  isRemoteOrigin,
+  isSameOrigin,
+  projectSkillKey,
+  projectSkillPackagePath,
+  replaceImportHeaderValue,
+  withInstalledHash,
+} from "./project-skills";
+import { movedRuleReference, preMoveRuleReferences } from "./rule-references";
 
 const CHANGELOG_FILE = "skill-changelog.md";
 const BUNDLED_NAMES = new Set(BUNDLED_GDSKILLS.map((entry) => entry.name));
@@ -87,7 +97,7 @@ export type RuleUnit = {
   ref: string;
   source: SourceSide;
   item?: SourceRule;
-  /** Its `path` is another spelling of the unit's when only the case of the name changed. */
+  /** Its `path` is not the unit's when only the case of the name changed, or keryx moved the rule: {@link movedRulePath}. */
   recorded?: OverlayRuleRecord;
 };
 
@@ -105,7 +115,16 @@ export function withheldPackage(source: OverlaySource, recorded: OverlayPackageR
 
 export function withheldRule(source: OverlaySource, recorded: OverlayRuleRecord): WithheldSource | undefined {
   const ref = refOf(recorded);
-  return source.withheld.find((entry) => entry.kind === "rules" && isAtOrBelow(ref, entry.under));
+  const moved = movedRuleReference(ref) ?? ref;
+  // The source may have it at its old name still.
+  const names = [ref, moved, ...preMoveRuleReferences(moved)];
+  return source.withheld.find((entry) => entry.kind === "rules" && names.some((name) => isAtOrBelow(name, entry.under)));
+}
+
+/** Where a copy at `rulePath` belongs, when keryx moved the rule of that name out of `core/`. */
+export function movedRulePath(rulePath: string): string | undefined {
+  const ref = movedRuleReference(rulePath.slice(PROJECT_RULES_DIR.length + 1));
+  return ref === undefined ? undefined : projectRulePathFor(ref);
 }
 
 /** The ref of a recorded rule, as the source spells it. */
@@ -138,10 +157,18 @@ export async function planUnits(options: SyncOverlayOptions, { source, record, r
     packages.set(key, { module, name, recorded, optional: new Set(), source: notRead(withheldPackage(source, recorded)) });
   }
 
+  return {
+    packages: [...packages.values()].sort((a, b) => projectSkillKey(a).localeCompare(projectSkillKey(b))),
+    rules: (await planRules(options, { source, record, respelled })).sort((a, b) => a.path.localeCompare(b.path)),
+  };
+}
+
+async function planRules(options: SyncOverlayOptions, { source, record, respelled }: PlanInput): Promise<RuleUnit[]> {
   const rules = new Map<string, RuleUnit>();
   for (const item of source.rules) {
     const target = projectRulePathFor(item.ref);
-    rules.set(target, { path: target, ref: item.ref, item, source: await planRule(options, item) });
+    const twin = rules.get(target)?.item;
+    rules.set(target, { path: target, ref: item.ref, item, source: twin === undefined ? await planRule(options, item) : sharedPlace(twin, item) });
   }
   const renamed: OverlayRuleRecord[] = [];
   for (const recorded of record?.rules ?? []) {
@@ -149,19 +176,29 @@ export async function planUnits(options: SyncOverlayOptions, { source, record, r
     if (unit !== undefined) unit.recorded = recorded;
     else renamed.push(recorded);
   }
-  for (const recorded of renamed) {
+  // The moved ones last: a record that has a rule at both of its places keeps the new one for the unit there.
+  for (const recorded of renamed.sort((a, b) => Number(movedRulePath(a.path) !== undefined) - Number(movedRulePath(b.path) !== undefined))) {
     const free = [...rules.values()].filter((unit) => unit.recorded === undefined).map((unit) => unit.path);
-    const unit = rules.get((await respelled(recorded.path, free)) ?? "");
-    if (unit !== undefined) unit.recorded = recorded;
-    else {
-      const side = notRead(withheldRule(source, recorded));
-      rules.set(recorded.path, { path: recorded.path, ref: refOf(recorded), recorded, source: side });
+    const moved = movedRulePath(recorded.path);
+    const target = moved !== undefined && free.includes(moved) ? moved : await respelled(recorded.path, free);
+    const unit = rules.get(target ?? "");
+    if (unit !== undefined) {
+      unit.recorded = recorded;
+      continue;
     }
+    const newer = moved === undefined ? undefined : rules.get(moved);
+    const at = moved === undefined || newer !== undefined ? recorded.path : moved;
+    // Beside a unit that is left as it is, so is the older copy of the same rule.
+    const side = newer?.source.state === "withheld" ? newer.source : notRead(withheldRule(source, recorded));
+    rules.set(at, { path: at, ref: at.slice(PROJECT_RULES_DIR.length + 1), recorded, source: side });
   }
-  return {
-    packages: [...packages.values()].sort((a, b) => projectSkillKey(a).localeCompare(projectSkillKey(b))),
-    rules: [...rules.values()].sort((a, b) => a.path.localeCompare(b.path)),
-  };
+  return [...rules.values()];
+}
+
+/** Two files of the source for one place in the project: which one is meant is not keryx's to decide. */
+function sharedPlace(first: SourceRule, second: SourceRule): SourceSide {
+  const reason = `the source has it twice, at ${first.path} and ${second.path}, which install as one rule; keep one of them`;
+  return { state: "withheld", status: "refused", reason };
 }
 
 type GateReport = { reason?: string; security?: ImportSecurity };
@@ -225,15 +262,14 @@ async function planPackage(
   const refusals: (GateReport & { file: string })[] = [];
   const notes: (GateReport & { file: string })[] = [];
   for (const [file, content] of item.files) {
-    const text = file === "SKILL.md" ? plannedSkillText(content, item) : content;
-    const gated = await gateFile(options, `${root}/${file}`, text);
+    const isSkill = file === "SKILL.md";
+    const gated = await gateFile(options, `${root}/${file}`, isSkill ? plannedSkillText(content, { ...item, origin: item.path }) : content);
     if (gated.content === undefined) {
       refusals.push({ file, ...gated.report });
       continue;
     }
     notes.push({ file, ...gated.report });
-    const written = file === "SKILL.md" ? withInstalledHash(gated.content) : gated.content;
-    files.set(file, planned(file, written));
+    files.set(file, planned(file, isSkill ? withInstalledHash(withFullOrigin(gated.content, item)) : gated.content));
   }
   if (refusals.length > 0) {
     const { reason = "refused by the security gate", security } = joinReports(refusals);
@@ -245,6 +281,19 @@ async function planPackage(
     optional.add(CHANGELOG_FILE);
   }
   return { ...unit, source: { state: "present", files, ...joinReports(notes) } };
+}
+
+/**
+ * The gated SKILL.md, whose Origin is the path within the source, with the
+ * address of the source put before that. The address is the user's own `--from`
+ * and never went through the gate, which would take `git@host` for an e-mail
+ * address; a user name in it other than `git` is masked.
+ */
+function withFullOrigin(gated: string, { origin, path: within }: SourcePackage): string {
+  const gatedPath = importHeaderValue(gated, "Origin");
+  if (gatedPath === undefined || !origin.endsWith(within)) return gated;
+  const address = origin.slice(0, -within.length);
+  return replaceImportHeaderValue(gated, "Origin", `${isRemoteOrigin(origin) ? maskUserInfo(address) : address}${gatedPath}`);
 }
 
 /**

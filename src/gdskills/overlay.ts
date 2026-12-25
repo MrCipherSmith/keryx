@@ -16,14 +16,17 @@ import {
   applyPackage,
   applyRules,
   decideUnits,
+  folded,
   readIfPresent,
+  refuseBlocked,
   refuseUncontained,
   respelling,
   type DecidedUnits,
   type RecordWriter,
 } from "./overlay-apply";
+import type { UnitDecision } from "./overlay-decide";
 import { OverlayError } from "./overlay-error";
-import { planUnits, refOf, withheldPackage, withheldRule } from "./overlay-plan";
+import { movedRulePath, planUnits, withheldPackage, withheldRule } from "./overlay-plan";
 import { checkedInnerPath, overlaySourceId, readOverlaySource, type OverlaySource } from "./overlay-source";
 import type { OverlayPackageRow, OverlayResult, SyncOverlayOptions } from "./overlay-types";
 import { projectRulePathFor } from "./project-rules";
@@ -47,11 +50,13 @@ export async function syncOverlay(options: SyncOverlayOptions): Promise<OverlayR
       throw new OverlayError("the installed overlay changed while the source was read; run the command again.", 2);
     }
     const moveCommand = moveCommandFor({ inner: request.path, ref: options.ref });
-    refuseEmpty(source, record, { layout: request.layout, moveCommand });
-    if (request.layout !== undefined && record !== undefined) refuseMoved(source, record, { layout: request.layout, moveCommand });
     const respelled = (recorded: string, wanted: readonly string[]) => respelling(projectRoot, recorded, wanted);
-    const units = await planUnits(options, { source, record, respelled });
-    return apply(options, { source, record, units: await decideUnits(options, units) });
+    const units = await decideUnits(options, await planUnits(options, { source, record, respelled }));
+    const decided = { source, units, layout: request.layout, moveCommand };
+    refuseEmpty(decided);
+    refuseReorganisedSource(decided);
+    await refuseBlocked(projectRoot, units);
+    return apply(options, { source, record, units });
   };
   if (options.dryRun === true) return decideAndApply();
   // A sibling name: the lock itself is a directory while another run holds it.
@@ -59,17 +64,27 @@ export async function syncOverlay(options: SyncOverlayOptions): Promise<OverlayR
   return withFileLock(path.join(projectRoot, LOCK_PATH), decideAndApply);
 }
 
-/** Nothing was read, and nothing installed is waiting for an entry that could not be: a mistyped source, not an emptied one. */
-function refuseEmpty(
-  source: OverlaySource,
-  record: OverlayRecord | undefined,
-  { layout, moveCommand }: { layout: OverlayLayout | undefined; moveCommand: string },
-): void {
+type Reorganised = {
+  source: OverlaySource;
+  units: DecidedUnits;
+  /** The recorded layout, when this run reads that one alone. */
+  layout: OverlayLayout | undefined;
+  moveCommand: string;
+};
+
+const removes = ({ plan }: { plan?: { decision: UnitDecision } }): boolean => plan?.decision.action === "remove";
+
+/**
+ * Nothing was read, and nothing installed is waiting for an entry that could
+ * not be: a mistyped source, not an emptied one. A run of the recorded layout
+ * goes on when all it does is keep what was edited.
+ */
+function refuseEmpty({ source, units, layout, moveCommand }: Reorganised): void {
   if (source.packages.length + source.rules.length > 0) return;
-  const kept =
-    record?.packages.some((entry) => withheldPackage(source, entry) !== undefined) === true ||
-    record?.rules.some((entry) => withheldRule(source, entry) !== undefined) === true;
-  if (kept) return;
+  const all = [...units.packages, ...units.rules];
+  if (all.some(({ unit }) => unit.source.state === "withheld")) return;
+  const keepsEdited = all.some(({ plan }) => plan?.decision.action === "orphaned") && !all.some(removes);
+  if (layout !== undefined && keepsEdited) return;
   const unread = source.skipped.map((entry) => `${entry.path} (${entry.reason})`).join(", ");
   const notRead = unread === "" ? "" : ` that are read; not read: ${unread}`;
   if (layout === undefined) {
@@ -84,30 +99,48 @@ function refuseEmpty(
   );
 }
 
-/**
- * Installed packages or rules left the recorded layout and another one has
- * them: a source that was reorganised, not one that dropped them. It has them
- * when it holds one of the same name, or when nothing of the kind is left in
- * the recorded layout and the other holds any, since they may be renamed too.
- */
-function refuseMoved(source: OverlaySource, record: OverlayRecord, { layout, moveCommand }: { layout: OverlayLayout; moveCommand: string }): void {
-  const read = { packages: new Set(source.packages.map(projectSkillKey)), rules: new Set(source.rules.map((rule) => rule.ref)) };
-  const missing = {
-    packages: record.packages
-      .filter((entry) => !read.packages.has(projectSkillKey(entry)) && !source.deprecated.includes(entry.name))
-      .filter((entry) => withheldPackage(source, entry) === undefined)
-      .map((entry) => ({ shown: projectSkillKey(entry), unit: entry.name })),
-    rules: record.rules
-      .filter((entry) => !read.rules.has(refOf(entry)) && withheldRule(source, entry) === undefined)
-      .map((entry) => ({ shown: `rule ${refOf(entry)}`, unit: refOf(entry) })),
+type LostUnit = {
+  shown: string;
+  /** What another layout would have it under. */
+  name: string;
+  /** This run removes it from the project; not when it was edited or is gone there already. */
+  removed: boolean;
+};
+
+/** The installed units the source no longer has: neither dropped on purpose nor there under another module or spelling. */
+function lostUnits(source: OverlaySource, units: DecidedUnits): Record<"packages" | "rules", LostUnit[]> {
+  const installed = new Set(units.packages.flatMap(({ unit }) => (unit.recorded === undefined ? [] : [projectSkillKey(unit)])));
+  const changedModule = new Set(source.packages.filter((item) => !installed.has(projectSkillKey(item))).map((item) => item.name));
+  const isDeprecated = ({ module, name }: { module: string; name: string }): boolean =>
+    source.deprecated.some((entry) => entry.name === name && (entry.module === undefined || entry.module === module));
+  const newRules = new Set(units.rules.flatMap(({ unit }) => (unit.recorded === undefined ? [folded(unit.ref)] : [])));
+  return {
+    packages: units.packages
+      .filter(({ unit }) => unit.source.state === "absent" && !isDeprecated(unit) && !changedModule.has(unit.name))
+      .map((entry) => ({ shown: projectSkillKey(entry.unit), name: entry.unit.name, removed: removes(entry) })),
+    rules: units.rules
+      .filter(({ unit }) => unit.source.state === "absent" && !newRules.has(folded(unit.ref)))
+      .map((entry) => ({ shown: `rule ${entry.unit.ref}`, name: entry.unit.ref, removed: removes(entry) })),
   };
-  const holders = (source.elsewhere ?? []).filter(({ kind, units }) => {
-    const allMissing = read[kind].size === 0 && missing[kind].length === record[kind].length;
-    return missing[kind].length > 0 && (allMissing || missing[kind].some(({ unit }) => units.has(unit)));
+}
+
+/**
+ * Stop a run that would remove installed, unedited units the source did not
+ * drop but moved to a layout this run does not read. It moved them when that
+ * layout has one of the same name, or when the recorded one has lost every
+ * installed unit of the kind and the other holds any: they may be renamed too.
+ */
+function refuseReorganisedSource({ source, units, layout, moveCommand }: Reorganised): void {
+  if (layout === undefined) return;
+  const lost = lostUnits(source, units);
+  const holders = (source.elsewhere ?? []).filter(({ kind, unitNames }) => {
+    const atRisk = lost[kind].filter((unit) => unit.removed);
+    const installed = units[kind].filter(({ unit }) => unit.recorded !== undefined).length;
+    return atRisk.length > 0 && (lost[kind].length === installed || atRisk.some(({ name }) => unitNames.has(name)));
   });
   if (holders.length === 0) return;
   const kinds = new Set(holders.map((entry) => entry.kind));
-  const shown = [...kinds].flatMap((kind) => missing[kind].map((entry) => entry.shown)).join(", ");
+  const shown = [...kinds].flatMap((kind) => lost[kind].map((unit) => unit.shown)).join(", ");
   const held = holders
     .map((entry) => `${entry.kind === "packages" ? "skill packages" : "rules"} in ${entry.path}/ (the ${entry.layout}/ layout)`)
     .join(" and ");
@@ -210,7 +243,7 @@ function settledLayout(source: OverlaySource, record: OverlayRecord | undefined)
   const rules = new Set(source.rules.map((rule) => projectRulePathFor(rule.ref)));
   const waiting =
     record?.packages.some((entry) => !packages.has(projectSkillKey(entry)) && withheldPackage(source, entry)?.passedOver === true) === true ||
-    record?.rules.some((entry) => !rules.has(entry.path) && withheldRule(source, entry)?.passedOver === true) === true;
+    record?.rules.some((entry) => !rules.has(movedRulePath(entry.path) ?? entry.path) && withheldRule(source, entry)?.passedOver === true) === true;
   return waiting ? undefined : source.layout;
 }
 

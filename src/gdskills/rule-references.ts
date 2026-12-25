@@ -75,12 +75,15 @@ export function preMoveRuleReferences(ref: string): string[] {
   return MOVED_RULES.filter((entry) => entry.movedTo === ref).map((entry) => `core/${entry.fileName}`);
 }
 
+/** Where keryx moved the rule `ref` names, when it is a `core/` rule that was moved. */
+export function movedRuleReference(ref: string): string | undefined {
+  const spelled = withKeryxDirSpelling(ref);
+  return MOVED_RULES.find((entry) => `core/${entry.fileName}` === spelled)?.movedTo;
+}
+
 /** `Core/x.mdc` -> `core/x.mdc`, then a moved `core/<name>` -> its new layer path. */
 export function canonicalRuleReference(ref: string): string {
-  const spelled = withKeryxDirSpelling(ref);
-  if (!spelled.startsWith("core/")) return spelled;
-  const moved = MOVED_RULES.find((entry) => `core/${entry.fileName}` === spelled);
-  return moved === undefined ? spelled : moved.movedTo;
+  return movedRuleReference(ref) ?? withKeryxDirSpelling(ref);
 }
 
 /**
