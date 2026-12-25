@@ -295,6 +295,22 @@ describe("what the card carries", () => {
     expect(api.sent[0]!.text).not.toMatch(/<code>[^<]*(evil\.com|example\.rs|host\.sh|evil\.net|a\.md)/);
   });
 
+  test("a name in any alphabet is written as it is; a host or a link in one stays disarmed", async () => {
+    const names = ["analysis.ipynb", "report.docx", "App.csproj", "отчёт.txt", "мой_файл.md", "docs/ünï/naïve.py"];
+    queue({ text: names.map((name) => `Edited ${name}: done.`).join("\n") });
+    await processNow().flush();
+    for (const name of names) expect(api.sent[0]!.text).toContain(`<code>${name}</code>`);
+
+    api.sent.length = 0;
+    const hosts = ["пример.рф", "evil.shрф", "//пример.sh/x", "https://пример.рф/отчёт.md", "почта@пример.sh"];
+    queue({ text: hosts.join(" ") });
+    await processNow().flush();
+    const text = api.sent[0]!.text;
+    for (const host of hosts) expect(text).not.toContain(host);
+    expect(text).not.toMatch(/:\/\/|<code>[^<]*пример/);
+    expect(text).toContain("пример[.]рф");
+  });
+
   test("at most 500 code points of the message: no link, no secret, no control character, no markup of its own", async () => {
     const card = queue({ text: `See https://evil.example/x?d=1 \u001b[31m<b>now</b>\u202E token ${SECRET} ${"\u{1F600}".repeat(600)}`, reason: "stopped at http://evil.example/y" });
     await processNow().flush();

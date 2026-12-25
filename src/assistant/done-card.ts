@@ -124,16 +124,19 @@ const clean = (text: string, max: number): string => sanitiseNotifyText(text, ma
  * name. The common web endings (com, net, org, io, app, ai, dev) are left out: `evil.com` is a host, not a file.
  */
 const FILE_ENDINGS =
-  "astro|bash|bat|bz2|c|cc|cfg|cjs|clj|cmake|conf|cpp|cs|css|csv|cts|cxx|dart|diff|ejs|elm|env|erb|erl|ex|example|exs|fish|gif|go|gql|gradle|graphql|gz|h|hbs|hcl|hpp|hs|htm|html|ico|ini|java|jpeg|jpg|js|json|jsonc|jsonl|jsx|kt|kts|less|lock|lockb|log|lua|m|map|md|mdc|mdx|mjs|mm|mts|nim|nix|patch|pdf|php|pl|plist|png|prisma|properties|proto|ps1|py|pyi|r|rb|rs|rst|sass|scala|scss|sh|snap|so|sql|sqlite|svelte|svg|swift|tar|tf|tfvars|toml|ts|tsv|tsx|txt|vue|wasm|webp|xml|yaml|yml|zig|zip|zsh";
+  "astro|bash|bat|bz2|c|cc|cfg|cjs|clj|cmake|conf|cpp|cs|csproj|css|csv|cts|cxx|dart|diff|docx|ejs|elm|env|erb|erl|ex|example|exs|fish|gif|go|gql|gradle|graphql|gz|h|hbs|hcl|hpp|hs|htm|html|ico|ini|ipynb|java|jpeg|jpg|js|json|jsonc|jsonl|jsx|kt|kts|less|lock|lockb|log|lua|m|map|md|mdc|mdx|mjs|mm|mts|nim|nix|patch|pdf|php|pl|plist|png|prisma|properties|proto|ps1|py|pyi|r|rb|rs|rst|sass|scala|scss|sh|snap|so|sql|sqlite|svelte|svg|swift|tar|tf|tfvars|toml|ts|tsv|tsx|txt|vue|wasm|webp|xml|yaml|yml|zig|zip|zsh";
 /**
  * A bare file name or path (`src/sum.js`, `~/.config/x.toml`, `sum.js:12`, `Dockerfile.dev`, `.env.local`), not part of a link
  * or of a host: a scheme, a `//host`, a path under a dotted name or a query after it leaves it to be defanged.
  */
+// A name may use the letters of any alphabet. The same set bounds it on both sides, so a name is never cut out of a
+// longer word: a host under a non-Latin top level stays one word and is disarmed with the rest of the text.
+const W = "\\p{L}\\p{N}\\p{M}_";
 const FILE_NAME = new RegExp(
-  "((?<![\\w./:@~?=&%-])(?:~/|\\.{1,2}/|/)?(?:\\.?[\\w-]+(?:\\.\\d[\\w-]*)*/)*" +
-    `(?:(?:[Dd]ockerfile|Containerfile|Makefile)(?:\\.[\\w-]+)+|\\.env(?:\\.[\\w-]+)+|\\.?[\\w-]+(?:\\.[\\w-]+)*\\.(?:${FILE_ENDINGS}))` +
-    "(?::\\d+){0,2}(?![\\w/@=&%-]|\\.\\w|:/|:\\w|\\?[\\w=&%]))",
-  "g",
+  `((?<![${W}./:@~?=&%-])(?:~/|\\.{1,2}/|/)?(?:\\.?[${W}-]+(?:\\.\\d[${W}-]*)*/)*` +
+    `(?:(?:[Dd]ockerfile|Containerfile|Makefile)(?:\\.[${W}-]+)+|\\.env(?:\\.[${W}-]+)+|\\.?[${W}-]+(?:\\.[${W}-]+)*\\.(?:${FILE_ENDINGS}))` +
+    `(?::\\d+){0,2}(?![${W}/@=&%-]|\\.[${W}]|:/|:[${W}]|\\?[${W}=&%]))`,
+  "gu",
 );
 /** Links made unclickable, file names left as they are: `show` says how a name is written. */
 const defangBesideNames = (text: string, show: (name: string) => string): string =>
