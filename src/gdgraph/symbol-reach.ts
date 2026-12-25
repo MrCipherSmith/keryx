@@ -689,6 +689,8 @@ export type SymbolReachInput = {
   seeds: readonly string[];
   /** Every changed file: none is reported as reached. */
   changedFiles: readonly string[];
+  /** Seeds that no longer exist at the head: everything they exported is gone, and a file that only re-exports it is reached too. */
+  removedFiles?: ReadonlySet<string> | undefined;
   /** Per changed file, its hunks; a changed file with none falls back to the file edge. */
   diff?: ReadonlyMap<string, FileDiff> | undefined;
   read: SourceReader;
@@ -837,7 +839,9 @@ export function computeSymbolReach(input: SymbolReachInput): SymbolReachResult {
   }
   const damp = (file: string): number => Math.min(1, free / Math.log2(2 + (fanIn.get(file) ?? 0)));
 
-  const seeds = [...new Set(input.seeds)].sort().map((file) => seedNames(file, input.diff?.get(file), input.read));
+  const seeds = [...new Set(input.seeds)].sort().map((file): SymbolReachSeed => (input.removedFiles?.has(file) === true
+    ? { file, names: "*", mode: "file-edge", detail: "deleted or renamed away: every importer is reached" }
+    : seedNames(file, input.diff?.get(file), input.read)));
   type Item = { file: string; hop: number; weight: number; names: ChangedNames; via: string; path: string[]; mode: "symbol" | "file-edge" };
   const queue: Item[] = seeds.map((seed) => ({
     file: seed.file,
@@ -913,6 +917,8 @@ export function computeSymbolReach(input: SymbolReachInput): SymbolReachResult {
         continue;
       }
       if (!verdict.consumer) {
+        // A barrel of a removed file is broken itself, whether anybody imports it or not.
+        if (input.removedFiles?.has(item.file) === true) record({ file: importer, hop, weight, via: item.via, path, names: namesOut(verdict.next), uses: "*", mode: "symbol" }, importerFanIn);
         // A pure barrel: the names pass through at the same hop.
         barrels.add(importer);
         queue.push({ file: importer, hop: item.hop, weight, names: verdict.passThrough as ChangedNames, via: item.via, path, mode: "symbol" });

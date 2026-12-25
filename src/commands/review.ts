@@ -100,7 +100,7 @@ import { CHECKOUTS_FLAGS, CHECKOUTS_HELP, runReviewCheckouts } from "./review-ch
 import { printChunksHelp, printCoverageHelp, runChunks, runCoverage } from "./review-chunks";
 import { ensurePackageLayers, printLayersHelp, resolvePackageDir, runLayers } from "./review-layers";
 import { PackageGraphError, loadPackageGraph, readLayers } from "../review/layers";
-import { changedFilesArgv, radiusDiffArgv, radiusRange } from "../review/radius-range";
+import { changedFilesArgv, radiusDiffArgv, radiusRange, removedFilesArgv } from "../review/radius-range";
 import { findTextLinks, gitGrepSearcher, ripgrepSearcher } from "../review/text-links";
 import { detectTestCommand, writeTestsToRun } from "../review/tests-to-run";
 import { createGdgraphService, gitSourceReader, parseDiffHunks, workingTreeSourceReader } from "../gdgraph/service";
@@ -214,6 +214,7 @@ import {
   changedExportsOf,
   renderDegradationPayloadBrief,
 } from "../review/degradation-payload";
+import { withRemovedFiles } from "../gdgraph/build";
 import type { GraphData } from "../gdgraph/types";
 import { discoverSessionCatalogue, readCatalogueFile, readsHostCatalogue } from "./session-catalogue";
 import { resolveCallerSession, type SessionSource } from "../lib/caller-session";
@@ -4778,6 +4779,8 @@ async function runBlastRadius(args: string[]): Promise<void> {
     explicit !== undefined
       ? explicit.split(",").map((item) => item.trim()).filter(Boolean)
       : (await gitLines(changedFilesArgv(range, ref))).filter(Boolean).map(unquoteGitPath);
+  // A deleted file and the old path of a rename may still be imported: they are walked, but are no file of the head.
+  const removedFiles = explicit !== undefined ? [] : (await gitLines(removedFilesArgv(range, ref))).filter(Boolean).map(unquoteGitPath);
 
   // Flow 451 AC7: a recount against a base that changes the file count past RECOUNT_RATIO x the package's own scope
   // (`--ref develop` turned 25 files into 1547) is refused, with both numbers, before anything is written.
@@ -4796,11 +4799,12 @@ async function runBlastRadius(args: string[]): Promise<void> {
   const previous = previousPath === undefined ? undefined : await readPreviousRadius(previousPath);
   const decision = blastRadiusRecomputeDecision({
     changedFiles,
+    removedFiles,
     isFinalRound,
     previous:
       previous === undefined
         ? undefined
-        : { changedFiles: previous.changedFiles, depth: previous.depth, maxFiles: previous.maxFiles },
+        : { changedFiles: previous.changedFiles, removedFiles: previous.removedFiles, depth: previous.depth, maxFiles: previous.maxFiles },
     depth,
     maxFiles,
   });
@@ -4861,9 +4865,11 @@ async function runBlastRadius(args: string[]): Promise<void> {
           changedFiles,
           search: range === undefined ? ripgrepSearcher(projectRoot) : gitGrepSearcher(projectRoot, range.head),
         });
+  graph = await withRemovedFiles(projectRoot, graph, removedFiles);
   const radius = computeBlastRadius({
     graph,
     changedFiles,
+    removedFiles,
     testFiles,
     config: { depth, maxFiles, includeRelatedTests },
     symbols,
@@ -4877,7 +4883,7 @@ async function runBlastRadius(args: string[]): Promise<void> {
         buildDegradationConsumers({
           graph,
           changedExports: changedExportsOf(radius),
-          changedFiles: radius.changedFiles,
+          changedFiles: [...radius.changedFiles, ...(radius.removedFiles ?? [])],
           barrels: barrelsOf(radius),
           cap: degradationCap,
         }),

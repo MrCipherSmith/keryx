@@ -7109,7 +7109,7 @@ a depth and a file cap, closest first.
 
 | Flag | Description |
 |---|---|
-| `--ref <base>` | Take the changed-file list from `git diff --name-only` against this base. |
+| `--ref <base>` | Take the changed-file list from `git diff --name-only` against this base. A deleted file and the old path of a rename count too: the files that still import them are dependents (`removedFiles` in the record). |
 | `--changed a,b` | Use this changed-file list instead of asking git. |
 | `--depth <n>` | Edge distance kept. Default **2**. |
 | `--max-files <n>` | File cap, closest first. Default **40**. |
