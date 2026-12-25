@@ -29,7 +29,7 @@ import path from "node:path";
 import { appendOwnerOnlyLine, createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { withFileLock } from "../lib/file-lock";
 import { switchIsOnByDefault } from "../lib/switch-value";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { sanitiseNotifyText } from "../trigger/run-report";
 import { shortenFolders } from "./digest";
 import { hasHiddenChars, plainSpaces } from "./escalation";
@@ -187,7 +187,7 @@ function oneLine(raw: unknown, what: string, max: number): ErrandResult<string> 
   if (/[\r\n\u2028\u2029]/u.test(raw.trim())) return no(`\`${what}\` must be one line`);
   const text = raw.replace(/\s+/gu, " ").trim();
   if (text.length > max) return no(`\`${what}\` is ${text.length} characters; the most is ${max}`);
-  if (redactSensitiveText(text) !== text) return no(`\`${what}\` holds something that looks like a secret; an errand never stores one`);
+  if (redactSensitiveLines(text) !== text) return no(`\`${what}\` holds something that looks like a secret; an errand never stores one`);
   return { ok: true, value: text };
 }
 
@@ -206,7 +206,7 @@ export function checkErrand(name: unknown, goal: unknown): ErrandResult<{ name: 
 function reportText(raw: unknown, what: string, max: number, errand: Errand): ErrandResult<string> {
   if (typeof raw !== "string") return no(`\`${what}\` is empty`);
   const short = shortenFolders(raw, { projects: errand.links.sessions.map((link) => link.project), home: os.homedir() });
-  const text = sanitiseNotifyText(short, max, redactSensitiveText);
+  const text = sanitiseNotifyText(short, max, redactSensitiveLines);
   return text === "" ? no(`\`${what}\` is empty`) : { ok: true, value: text };
 }
 
@@ -286,7 +286,7 @@ export function readErrands(dir?: string, skip?: ReadonlySet<string>): ErrandsRe
   for (const name of names) {
     const id = name.slice(0, -".json".length);
     if (!isErrandId(id)) {
-      problems.push(`errands/${sanitiseNotifyText(name, 80, redactSensitiveText)} is not an errand's file`);
+      problems.push(`errands/${sanitiseNotifyText(name, 80, redactSensitiveLines)} is not an errand's file`);
       continue;
     }
     if (skip?.has(id) === true) continue;
@@ -413,7 +413,7 @@ export function errandTakesWork(id: string, dir?: string): ErrandResult<Errand> 
 
 /** Pause an active errand: no work is sent for it until `limitErrand`. `by`: what paused it. */
 export function pauseErrand(id: string, reason: string, deps: ErrandDeps = {}, by?: "limit"): ErrandResult<Errand> {
-  const why = sanitiseNotifyText(reason, REASON_MAX, redactSensitiveText);
+  const why = sanitiseNotifyText(reason, REASON_MAX, redactSensitiveLines);
   const paused = change(id, deps, (errand, at) => (errand.state === "active" ? { ok: true, value: { ...errand, state: "paused", paused: { at, reason: why, ...(by === undefined ? {} : { by }) } } } : no(`errand ${id} ${STATE_WORDS[errand.state]}`)));
   if (paused.ok) journal(deps, id, "paused", { reason: why });
   return paused;

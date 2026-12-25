@@ -25,7 +25,7 @@ import { isDesktopOwner } from "./protocol";
 // every approval it held. The shell side denies on timeout and on disconnect.
 
 import { randomBytes } from "node:crypto";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import type { RemoteHub, RemoteConsumer, HubTimers, CallbackDelivery, DeliverMeta } from "./hub";
 import { realTimers } from "./hub";
 import {
@@ -755,7 +755,7 @@ export class RemoteHttpSurface {
         if (data.startsWith(RESERVED_INTAKE_PREFIX)) {
           return { ok: false, message: `button data may not start with "${RESERVED_INTAKE_PREFIX}" (reserved for work intake).` };
         }
-        out.push({ text: redactSensitiveText(text), callback_data: data });
+        out.push({ text: redactSensitiveLines(text), callback_data: data });
       }
       keyboard.push(out);
     }
@@ -782,7 +782,7 @@ export class RemoteHttpSurface {
       }
       keyboard = parsed.keyboard;
     }
-    const sent = await hub.send(value.sessionId, redactSensitiveText(value.text), keyboard === undefined ? {} : { keyboard });
+    const sent = await hub.send(value.sessionId, redactSensitiveLines(value.text), keyboard === undefined ? {} : { keyboard });
     if (!sent) {
       return fail(404, "unknown-session", "This session is not registered for remote control; register again.");
     }
@@ -810,7 +810,7 @@ export class RemoteHttpSurface {
       if (typeof value.remember !== "string" || value.remember.length === 0 || value.remember.length > MAX_REMEMBER_PATTERN_CHARS || CONTROL_CHARS.test(value.remember)) {
         return invalid(`remember must be a string of 1 to ${MAX_REMEMBER_PATTERN_CHARS} characters without control characters.`);
       }
-      remember = redactSensitiveText(value.remember);
+      remember = redactSensitiveLines(value.remember);
     }
     const denyOnly = value.denyOnly === true;
     if (denyOnly && remember !== undefined) return invalid("a prompt with only Deny cannot offer to remember.");
@@ -848,7 +848,7 @@ export class RemoteHttpSurface {
     this.scheduleReminder("approval", approvalId);
     // The operator approves what is shown, so the prompt goes out as a code block: nothing in it is read as markup.
     const offer = remember === undefined ? "" : `\nAlways would remember:\n${asCodeBlock(remember)}`;
-    const sent = await hub.send(sessionId, `Approval needed:\n${asCodeBlock(redactSensitiveText(value.prompt))}${offer}`, {
+    const sent = await hub.send(sessionId, `Approval needed:\n${asCodeBlock(redactSensitiveLines(value.prompt))}${offer}`, {
       keyboard: [
         [
           ...(denyOnly ? [] : [{ text: "Allow", callback_data: approvalCallbackData(approvalId, "allow") }]),
@@ -957,7 +957,7 @@ export class RemoteHttpSurface {
         if (typeof label !== "string" || label.length === 0 || label.length > MAX_BUTTON_TEXT_CHARS) {
           return invalid(`a label must be 1 to ${MAX_BUTTON_TEXT_CHARS} characters.`);
         }
-        labels.push(redactSensitiveText(label));
+        labels.push(redactSensitiveLines(label));
       }
       layout.push((row as unknown[]).length);
     }
@@ -1007,7 +1007,7 @@ export class RemoteHttpSurface {
     if (own) {
       keyboard.push([{ text: OWN_ANSWER_BUTTON_LABEL, callback_data: ownCallbackData(promptId) }]);
     }
-    const sent = await hub.send(sessionId, redactSensitiveText(value.text), {
+    const sent = await hub.send(sessionId, redactSensitiveLines(value.text), {
       keyboard,
       onSent: (info) => {
         if (hub.matchesOwner(sessionId, isDesktopOwner(value.owner) ? value.owner : undefined)) this.onChoiceSent(promptId, sessionId, info.messageId, info.text);

@@ -13,7 +13,7 @@ import type { ApprovalMeta } from "../commands/agent";
 import type { PermissionMode } from "../commands/permission-mode";
 import { suggestShellPatterns } from "../lib/shell-permissions";
 import type { RemotePermissionMode } from "./config";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { APPROVAL_INPUT_PREVIEW_CHARS, MAX_REMEMBER_PATTERN_CHARS } from "./protocol";
 
 /** Where the mode in force came from. */
@@ -84,7 +84,7 @@ export function telegramRememberOffer(ev: ShellApprovalEval): RememberOffer | un
   // prefix (`git *`): that would grant far more than the prompt showed. No Always for it at all.
   // The topic shows the pattern redacted. When redaction changes it, what is shown is not what would be
   // stored, so it is not offered: the operator never grants a pattern they could not read.
-  const shownAsStored = (pattern: string): boolean => redactSensitiveText(pattern) === pattern;
+  const shownAsStored = (pattern: string): boolean => redactSensitiveLines(pattern) === pattern;
   if (offerExact) {
     return exact.length <= MAX_REMEMBER_PATTERN_CHARS && shownAsStored(exact) ? { pattern: exact, kind: "exact" } : undefined;
   }

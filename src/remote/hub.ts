@@ -18,7 +18,7 @@ import type { DesktopOwner, RegisterBody } from "./protocol";
 // away); a different live session asking for a held name is refused, never
 // handed the topic.
 
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { SESSION_LEASE_HEARTBEAT_MS, SESSION_LEASE_STALE_MS } from "../session/lease";
 import { loadRemoteConfig, type RemoteConfig } from "./config";
 import { isNotModified } from "./format-html";
@@ -245,7 +245,7 @@ function statusNoteText(note: StatusNote, text: string, hubLink: string | undefi
 }
 
 function describeError(error: unknown): string {
-  return redactSensitiveText(error instanceof Error ? error.message : String(error));
+  return redactSensitiveLines(error instanceof Error ? error.message : String(error));
 }
 
 function isThreadGone(error: BotApiError): boolean {
@@ -957,7 +957,7 @@ export class RemoteHub {
     try {
       await editRendered(
         this.api,
-        { chatId, messageId, text: redactSensitiveText(text), ...(keyboard === undefined ? {} : { inlineKeyboard: keyboard }) },
+        { chatId, messageId, text: redactSensitiveLines(text), ...(keyboard === undefined ? {} : { inlineKeyboard: keyboard }) },
         { state: this.rendering, onFallback: (fallback) => this.fallbackEvent(fallback, " (service topic)", "edited") },
       );
       return true;
@@ -1069,7 +1069,7 @@ export class RemoteHub {
     const timeout = new Promise<void>((resolve) => {
       timer = this.timers.setTimeout(resolve, ANSWER_CALLBACK_TIMEOUT_MS);
     });
-    const shown = text === undefined || text.length === 0 ? undefined : redactSensitiveText(text).slice(0, MAX_CALLBACK_ANSWER_CHARS);
+    const shown = text === undefined || text.length === 0 ? undefined : redactSensitiveLines(text).slice(0, MAX_CALLBACK_ANSWER_CHARS);
     const answered = this.api.answerCallbackQuery({ callbackQueryId, ...(shown === undefined ? {} : { text: shown }) }).then(
       () => undefined,
       () => undefined,
@@ -1148,7 +1148,7 @@ export class RemoteHub {
   }
 
   private event(type: RemoteEventType, detail?: string): void {
-    this.emit({ at: this.now(), type, ...(detail === undefined ? {} : { detail: redactSensitiveText(detail) }) });
+    this.emit({ at: this.now(), type, ...(detail === undefined ? {} : { detail: redactSensitiveLines(detail) }) });
   }
 
   private markLive(record: RemoteSessionRecord): void {

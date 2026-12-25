@@ -16,7 +16,7 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { appendOwnerOnlyLine, isDefiniteAbsence, readTurnFile } from "../lib/config-dir";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { assistantShellAuditJournalPath, ensureAssistantDir, JOURNAL_DIRNAME } from "./paths";
 
 const JOURNAL_VERSION = 1;
@@ -128,7 +128,7 @@ export function memoryShellAuditStore(lines: string[] = []): ShellAuditStore & {
 
 /** The command as stored: redacted, then clipped. */
 export function auditCommand(command: string): { command: string; truncated: boolean } {
-  const redacted = redactSensitiveText(command);
+  const redacted = redactSensitiveLines(command);
   return redacted.length > SHELL_AUDIT_COMMAND_MAX_CHARS
     ? { command: `${redacted.slice(0, SHELL_AUDIT_COMMAND_MAX_CHARS)}…`, truncated: true }
     : { command: redacted, truncated: false };
@@ -137,7 +137,7 @@ export function auditCommand(command: string): { command: string; truncated: boo
 /** The output as stored: its last `max` characters, redacted over a wider window first. */
 export function auditOutputTail(output: string, max = SHELL_AUDIT_TAIL_MAX_CHARS): { tail: string; truncated: boolean } {
   const window = output.length > max * TAIL_WINDOW_FACTOR ? output.slice(-max * TAIL_WINDOW_FACTOR) : output;
-  const redacted = redactSensitiveText(window);
+  const redacted = redactSensitiveLines(window);
   const truncated = output.length > max || redacted.length > max;
   return { tail: redacted.length > max ? redacted.slice(-max) : redacted, truncated };
 }

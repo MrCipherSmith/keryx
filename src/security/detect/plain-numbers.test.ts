@@ -1,0 +1,84 @@
+// Plain numbers of a patch or of code are not shown masked as phone or card numbers; a phone number still is.
+
+import { describe, expect, test } from "bun:test";
+import { detectPii, redactSensitiveLines, redactSensitiveText } from "../service";
+
+/** The same pseudo-random numbers on every run. */
+function numbers(seed: number): () => number {
+  let state = seed;
+  return () => (state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0) >>> 16;
+}
+
+const same = (text: string): void => {
+  expect(redactSensitiveText(text)).toBe(text);
+  expect(redactSensitiveLines(text)).toBe(text);
+};
+
+const PHONES = ["5550123456", "+1 555 012 3456", "(555) 012-3456", "555-012-3456", "+79161234567"];
+
+describe("git's index line", () => {
+  test("no pair of object names is read as personal data", () => {
+    const next = numbers(7);
+    const wrong: string[] = [];
+    let seenByTheDetector = 0;
+    for (let round = 0; round < 3_000; round += 1) {
+      // Half of the pairs are digits alone, the form the phone and card rules take for their own.
+      const base = round % 2 === 0 ? 10 : 16;
+      const length = [7, 9, 40][round % 3]!;
+      const name = (): string => Array.from({ length }, () => (next() % base).toString(16)).join("");
+      const zero = "0".repeat(length);
+      const pair = [`${zero}..${name()}`, `${name()}..${zero}`, `${name()}..${name()}`, `${name()}..${name()}`][Math.floor(round / 6) % 4]!;
+      const patch = `diff --git a/x.ts b/x.ts\nindex ${pair} 100644\n--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-old\n+new\n`;
+      if (detectPii(patch).length > 0) seenByTheDetector += 1;
+      if (redactSensitiveLines(patch) !== patch || redactSensitiveText(patch) !== patch) wrong.push(pair);
+    }
+    expect(wrong).toEqual([]);
+    expect(seenByTheDetector).toBeGreaterThan(200);
+  });
+
+  test("also where a card writes the patch on one line", () => {
+    same("diff --git a/x b/x ⏎ index 5626123..1234567 100644 ⏎ --- a/x ⏎ +++ b/x");
+  });
+});
+
+describe("numbers in code", () => {
+  test.each([
+    "const startedAt = 1798160066123;",
+    "+const ALLOWED_ID = 5550123456;",
+    "@@ -1,2 +1,2 @@\n-  id: 5550123455,\n+  id: 5550123456,",
+    "setTimeout(done, 1798160066);",
+    "if (row.id === 5550123456) return;",
+    '{"createdAt": 1798160066123, "id": 5550123456}',
+  ])("stay: %s", (text) => {
+    same(text);
+  });
+});
+
+describe("a phone number is still masked", () => {
+  test.each(PHONES)("in ordinary text: %s", (phone) => {
+    for (const text of [`Call ${phone} now.`, `My number is ${phone}`, `телефон ${phone}`, `write to ${phone}, please`]) {
+      expect(redactSensitiveText(text)).toContain("[REDACTED:phone]");
+      expect(redactSensitiveLines(text)).toContain("[REDACTED:phone]");
+    }
+  });
+
+  test("in code, where the line speaks of phones or the number is written as one", () => {
+    for (const text of ["const phone = 5550123456;", '+  phone: "+1 555 012 3456",', 'const p = "555-012-3456";']) expect(redactSensitiveLines(text)).toContain("[REDACTED:phone]");
+  });
+
+  test("on the line below an index line", () => {
+    expect(redactSensitiveLines("index 5626123..1234567 100644\nCall 5550123456 now.")).toBe("index 5626123..1234567 100644\nCall [REDACTED:phone] now.");
+  });
+});
+
+test("the detector itself, which `keryx security scan` reads, reports as before", () => {
+  expect(detectPii("id = 5550123456").some((match) => match.policyId === "pii.phone")).toBe(true);
+});
+
+test("hostile text is read in linear time", () => {
+  const started = performance.now();
+  redactSensitiveText("index 5626123..1234567 100644\n".repeat(20_000));
+  redactSensitiveText("id = 5550123456; ".repeat(20_000));
+  redactSensitiveText(`@@ -1 +1 @@\n${"+5550123456 ".repeat(20_000)}`);
+  expect(performance.now() - started).toBeLessThan(5_000);
+});

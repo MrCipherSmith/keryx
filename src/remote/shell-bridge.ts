@@ -20,7 +20,7 @@
 // Nothing here prints the shell token or reads it: that stays in `client.ts`.
 
 import { approvalCauseLine, classifyApprovalCause, type ApprovalCause } from "../commands/approval-cause";
-import { redactSensitiveLines, redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import type { AskUserAnswer, AskUserRequest } from "../harness/tool/builtin/ask-user-tool";
 import { type ClientStatus, type InboundMeta, RemoteClient, type RemoteClientOptions, type StartResult } from "./client";
 import { DEFAULT_ROUTER_LIMITS, type RemoteCommandHost, RemoteCommandRouter } from "./command-router";
@@ -193,7 +193,7 @@ export const HISTORY_PACE_MS = 2_000;
 export type EnableResult = StartResult | { ok: false; code: "already-on"; message: string; retrying: false };
 
 function preview(text: string): string {
-  const one = redactSensitiveText(text).replace(/\s+/g, " ").trim();
+  const one = redactSensitiveLines(text).replace(/\s+/g, " ").trim();
   return one.length > EVENT_PREVIEW_CHARS ? `${one.slice(0, EVENT_PREVIEW_CHARS - 1)}…` : one;
 }
 

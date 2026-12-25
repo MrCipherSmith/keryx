@@ -11,7 +11,7 @@
 // `projects`: the raw project paths the rights file is keyed by, which the operator's own Settings needs exact.
 
 import { listProjects } from "../lib/project-registry";
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { listPending } from "./broker";
 import { requestDetailView, type RequestDetailView } from "./request-answer";
 import { loadAssistantConfig } from "./config";
@@ -103,7 +103,7 @@ export interface AssistantStatusView {
 }
 
 function clean(text: string): string {
-  const redacted = redactSensitiveText(text);
+  const redacted = redactSensitiveLines(text);
   return redacted.length > VIEW_TEXT_MAX ? `${redacted.slice(0, VIEW_TEXT_MAX - 1)}…` : redacted;
 }
 

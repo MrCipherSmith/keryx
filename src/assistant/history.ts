@@ -4,7 +4,7 @@
 // command text, so the request is read from its inbox row; a row that is gone leaves the entry without it.
 // Read-only, and the same redaction as the other views: no secret, no Telegram user id.
 
-import { redactSensitiveText } from "../security/service";
+import { redactSensitiveLines } from "../security/service";
 import { markHidden, plainSpaces } from "./escalation";
 import { listDecisions, type DecisionView } from "./journal";
 import { projectName, readableArgs } from "./naming";
@@ -46,7 +46,7 @@ export interface HistoryView {
 }
 
 function clean(text: string): string {
-  const flat = markHidden(redactSensitiveText(plainSpaces(text))).replace(/\s+/g, " ").trim();
+  const flat = markHidden(redactSensitiveLines(plainSpaces(text))).replace(/\s+/g, " ").trim();
   return flat.length > TEXT_MAX ? `${flat.slice(0, TEXT_MAX - 1)}…` : flat;
 }
 
