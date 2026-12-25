@@ -71,7 +71,7 @@ import { readJsonFileOr } from "../lib/json";
 import { structuralJsonPaths, type SliceManifest } from "../review/slice";
 import { printPlanHelp, runPlan } from "./review-plan";
 import { printPlanEvalHelp, runPlanEval } from "./review-plan-eval";
-import { FIRST_FILES } from "../review/coverage-complete";
+import { FIRST_FILES, recordScopeB } from "../review/coverage-complete";
 import { collectReviewers, renderReviewerInventoryMarkdown, type CollectReviewersDeps } from "../review/reviewers";
 import { printImportHelp, runImportReviewers } from "../review/import-reviewers";
 // flow 330/332/333: registration only. The command itself, and every helper
@@ -4157,7 +4157,8 @@ async function runRequired(args: string[]): Promise<void> {
         : packageDir !== undefined && packageHasPrContext(packageDir),
     depth: decision.depth,
   });
-  // A delta round's fix slices are read by the reviewers that authored the findings they answer (flow 458): they join the set.
+  // A delta round's fix slices are read by the reviewers that authored the findings they answer (flow 458), and scope B by
+  // review-regression: they join the set.
   const fixRoles = sliceManifest !== undefined && Array.isArray(sliceManifest.slices) ? (await installedRosterRoles(process.cwd(), sliceManifest)).filter((role) => !baseSet.required.includes(role)) : [];
   const set = fixRoles.length === 0 ? baseSet : { ...baseSet, required: [...baseSet.required, ...fixRoles].sort() };
   if (packageDir !== undefined) {
@@ -4178,7 +4179,7 @@ async function runRequired(args: string[]): Promise<void> {
   console.log(`depth: ${set.depth} (${decision.reason})`);
   console.log(`mode: ${set.mode}${set.filesKnown ? "" : " (no scope file list: path-gated reviewers stay required)"}`);
   console.log(`required (${set.required.length}): ${set.required.join(", ")}`);
-  if (fixRoles.length > 0) console.log(`fix slices add: ${fixRoles.join(", ")} (they authored findings a fix slice answers)`);
+  if (fixRoles.length > 0) console.log(`slices and blast radius add: ${fixRoles.join(", ")} (a fix or second-look slice, routed security code, or dependents in scope B)`);
   for (const item of set.excluded) console.log(`excluded: ${item.reviewer} - ${item.reason}`);
   for (const warning of warnings) console.log(`warning: ${warning}`);
 }
@@ -4907,6 +4908,8 @@ async function runBlastRadius(args: string[]): Promise<void> {
       console.error(planned);
     }
   }
+  // A radius computed after the cut changes who has work: the slice manifest names how much scope B there is to read.
+  if (packageOption !== undefined && !wantsDegradation) await recordScopeB(resolvePackageDir(args, cwd));
   if (radius.counts.changedFilesUnresolved > 0) {
     console.error(
       `unresolved: ${radius.counts.changedFilesUnresolved} changed file(s) are absent from the code graph; their blast radius is unknown, not empty.`,

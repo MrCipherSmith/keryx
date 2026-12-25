@@ -14,8 +14,8 @@ import { testsNotRunWarning } from "./tests-to-run";
 import { writeFileAtomic } from "../lib/fs";
 import { readJsonFileOr } from "../lib/json";
 import { isCapDrop, isReasonedDrop } from "./blast-radius";
-import { computeCoverage } from "./coverage-complete";
-import { roleDispatchWaves } from "./estimate";
+import { computeCoverage, readManifest } from "./coverage-complete";
+import { roleDispatchWaves } from "./waves";
 import type { SliceManifest } from "./slice";
 import { hasChunkPlan } from "./chunks";
 import { packageScopeFiles } from "./coverage";
@@ -232,9 +232,10 @@ async function reviewersCheck(ctx: Context): Promise<Verdict> {
   const runs = dispatchRuns(ctx.research);
   const selected = Array.isArray(dispatch.selected) ? dispatch.selected.filter(text) : [];
   const ran = new Set(runs.map((run) => run.reviewer));
-  // An optional role that received no slice is a skip. A fixed light-round obligation still needs a real review.
+  // An optional role that received no slice is a skip. A fixed light-round obligation still needs a real review, unless nothing in the change is left to read.
+  const hasSlices = ((await readManifest(ctx.dir))?.slices.length ?? 1) > 0;
   const unfinished = runs.filter((run) => run.status !== "complete" || run.scopeComplete === false
-    || (run.routedOut === true && dispatch.depth === "light" && selected.includes(run.reviewer) && LIGHT_FIXED_REVIEWERS.includes(run.reviewer))).map((run) => run.reviewer);
+    || (run.routedOut === true && hasSlices && dispatch.depth === "light" && selected.includes(run.reviewer) && LIGHT_FIXED_REVIEWERS.includes(run.reviewer))).map((run) => run.reviewer);
   const unplanned = selected.filter((name) => !ran.has(name));
   const lost = await runsMissingResultFile(ctx.dir, runs);
   const gate = problems.length === 0 ? await coverageGateOf(ctx, dispatch) : { errors: [], note: "" };

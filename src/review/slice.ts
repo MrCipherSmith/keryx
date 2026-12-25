@@ -72,6 +72,8 @@ export type SliceManifest = {
   source: "diff" | "scoped-diff";
   /** Project roles whose slice assignments were recorded by this version of the slicer. */
   projectRoles?: readonly string[];
+  /** How many files scope B (the package's blast radius) holds; absent when the package has none recorded. */
+  scopeBFiles?: number;
   /** JSON paths whose whole-file omissions were replaced by structural evidence. */
   structuralJsonFiles?: string[];
   slices: SliceEntry[];

@@ -20,7 +20,7 @@ import { BATCH_LOOKUPS } from "../review/reviewer-brief";
 import { finishedDesktopAssignment } from "../review/desktop-assignment-result";
 import { scopedFile } from "../review/report-overlay";
 import type { NextDispatch } from "../review/review-next";
-import { roleDispatchWaves } from "../review/estimate";
+import { roleDispatchWaves } from "../review/waves";
 import { createPinnedSourceInput, prepareBlastInput } from "./review-plan-desktop-context";
 import type { PlanDeps, ReviewPlan } from "./review-plan";
 

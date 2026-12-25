@@ -5,7 +5,8 @@ import { AGENT_CONDUCT_DISPATCH_CONSTRAINT } from "../lib/agent-conduct";
 import { writeFileAtomic } from "../lib/fs";
 import { deskReviewOptions, sessionReviewOptions } from "./autonomous-profile";
 import { PR_CONTEXT_MD } from "./context-collect";
-import { projectRootOfPackage } from "./coverage";
+import { packageScopeFiles, projectRootOfPackage } from "./coverage";
+import { scopeBFiles } from "./coverage-complete";
 import { checkDispatch } from "./dispatch-check";
 import { parseReviewResult } from "./ledger";
 import { reviewNext, type NextDispatch, type NextResult } from "./review-next";
@@ -315,6 +316,11 @@ type PrepareInput = {
   resolveModel: DispatchWaveDeps["resolveModel"];
 };
 
+/** What a reviewer with no slice reads: the changed files and the dependents in the blast radius. */
+async function outsideSlices(packageDir: string): Promise<string[]> {
+  return [...new Set([...(await packageScopeFiles(packageDir) ?? []), ...(await scopeBFiles(packageDir) ?? [])])].sort();
+}
+
 /** The reviewer's input, validated and written, its driver's `model` filled, and the spawn request; or why not. */
 async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refused: string; paths: { input?: string } }> {
   const { dispatch, packageDir, projectRoot, manifest, round } = input;
@@ -332,7 +338,7 @@ async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refuse
 
   const slices = manifest.slices.filter((entry) => dispatch.slices.includes(entry.id));
   const fix = slices.length > 0 && slices.every((entry) => entry.kind === "fix");
-  const files = [...new Set(slices.flatMap((entry) => entry.files))].sort();
+  const files = dispatch.slices.length === 0 ? await outsideSlices(packageDir) : [...new Set(slices.flatMap((entry) => entry.files))].sort();
   const findingIds = [...new Set(slices.flatMap((entry) => entry.findingIds ?? []))];
   // Any package with a previous one carries its findings (prior_findings.json), a later pass of round 1 included
   // (flow 566, R1): the round number alone does not say whether there is an earlier review to answer.
