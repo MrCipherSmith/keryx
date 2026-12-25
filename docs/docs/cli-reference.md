@@ -4713,6 +4713,9 @@ goes where a citation of it is read: a `git-rules.mdc` under `core/` is installe
 `process/git-rules.mdc`. A copy an older keryx installed under `core/` follows on
 the next `overlay update`. Your own copy there is judged as if it stood at the new
 place: an identical one is `adopted` and moved, another one is `local` and stays.
+When the project has a file at both places, only the new one is updated. Once they
+differ, `skills resolve-context` reads the new one and names the old one in a
+warning, so you can delete it.
 A `Core/`, `Process/` or `Activity/` directory is installed in lower case. When the source has both names, neither is installed and
 the row reads `refused`. A package marked `deprecated: true` is skipped,
 and counts as dropped when the overlay installed it earlier.
@@ -4783,7 +4786,7 @@ exits `1` or `2` like a real run.
 | `an overlay from another directory of this source is installed` | `keryx skills overlay update --path <dir>`, or `--path .` for the root of the source |
 | `no overlay is installed` | Run `overlay install --from <dir\|git-url>` first. |
 | `--ref needs a repository URL` | Give the local repository as `file://<absolute path>`. |
-| `cannot tell which module … belongs to` | Add `metadata.category` to that `SKILL.md`. |
+| `cannot tell which module … belongs to` | Give that `SKILL.md` one of the `metadata.category` values the message lists. |
 | `cannot fetch … from …` (exit `2`) | Check the URL and ref, and that `git` can reach the repository without prompting. |
 | `nothing to install` (exit `2`) | The source matches no layout, or nothing in it could be read, or a skill without the `deprecated: true` mark or a rule is gone from a layout that has only marked skills left; check `--path` and the entries the message names. When the message names the recorded layout and another one that now holds something, the source was reorganised: run the `update --path` command it prints. Nothing is removed. |
 | `the source was reorganised` (exit `2`) | Installed skills or rules that you did not edit are now in another layout of the source. Run the `update --path` command it prints, with `--dry-run` first: it reads the first layout that has something and removes what that one lacks. If the source is split between two layouts, put all of it into one first. If the source dropped it on purpose, delete it from the other layout too, or mark the skill `deprecated: true` where it was. |

@@ -715,9 +715,23 @@ const KNOWN_CATEGORIES = new Set([
   "testing",
 ]);
 
-/** `metadata.category`, else a top-level `category`, when it is a module keryx knows. */
+/** `metadata.category`, else a top-level `category`, as the skill has it. */
+function declaredCategory(content: string): string | undefined {
+  return frontmatterScalar(content, "category", "metadata") ?? frontmatterScalar(content, "category", "top");
+}
+
+/** What to correct in a SKILL.md whose module {@link inferModule} cannot tell; reads on from "belongs to". */
+export function categoryAdvice(content: string): string {
+  const known = [...KNOWN_CATEGORIES].join(", ");
+  const declared = declaredCategory(content);
+  return declared
+    ? `: its category "${declared}" is not one keryx knows; use one of ${known}`
+    : `; give its SKILL.md a metadata.category: one of ${known}`;
+}
+
+/** The declared category, when it is a module keryx knows. */
 function frontmatterCategory(content: string): string | undefined {
-  const value = frontmatterScalar(content, "category", "metadata") ?? frontmatterScalar(content, "category", "top");
+  const value = declaredCategory(content);
   return value !== undefined && KNOWN_CATEGORIES.has(value) ? value : undefined;
 }
 

@@ -104,6 +104,16 @@ describe("overlay install", () => {
     expect((await readProjectRuleRegistry(project)).map((entry) => entry.ref)).toEqual(["core/naming.mdc"]);
   });
 
+  test("a flat source's skill without a module keryx can tell stops the run, and the message says what is wrong with its category", async () => {
+    await flatSource();
+    const before = await snapshot();
+    await put(source, "skills/house-report/SKILL.md", skill("house-report", "body", "analysis"));
+    await expect(run("install")).rejects.toThrow(/skills\/house-report belongs to: .*"analysis" is not one keryx knows; use one of review, quality, /);
+    await put(source, "skills/house-report/SKILL.md", "---\nname: house-report\n---\n\nbody\n");
+    await expect(run("install")).rejects.toThrow(/skills\/house-report belongs to; give its SKILL\.md a metadata\.category: one of review, quality, /);
+    expect(await snapshot()).toEqual(before);
+  });
+
   test("installs the metaproject layout, at the root and under .metaproject/", async () => {
     for (const base of ["", ".metaproject/"]) {
       await rm(source, { recursive: true, force: true });

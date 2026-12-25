@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { isPathInside, toPosix } from "../lib/fs";
 import { OVERLAY_LAYOUTS, type OverlayLayout } from "./copy-state";
-import { inferModule, isDeprecated, portableOriginRef } from "./import-skills";
+import { categoryAdvice, inferModule, isDeprecated, portableOriginRef } from "./import-skills";
 import { redactCredentials } from "../lib/url-credentials";
 import { OverlayError } from "./overlay-error";
 import { hasProjectSkillSlug, projectSkillSlug, resolveOriginPath } from "./project-skills";
@@ -594,7 +594,7 @@ function moduleOf(name: string, content: string, shownPath: string): string {
     return inferModule(name, content);
   } catch (error) {
     throw new OverlayError(
-      `cannot tell which module ${shownPath} belongs to; give its SKILL.md a metadata.category.`,
+      `cannot tell which module ${shownPath} belongs to${categoryAdvice(content)}.`,
       1,
       { cause: error },
     );
