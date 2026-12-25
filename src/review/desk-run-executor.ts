@@ -26,7 +26,7 @@ import { DESK_REPORT_OVERLAY_FILE, DESK_REVIEW_HEAD, DESK_REVIEW_PROJECT_ROOT, D
 import { isReviewPackageDir } from "./package-location";
 import { DESK_RELATED_PRS, linkedReviewPulls, relatedPullGitDir, type RelatedReviewPull } from "./desk-related-prs";
 import { finishAutoDesktopReview } from "./desk-auto-finalize";
-import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskReportFinding, deskReportRecommendation, projectReportSlots, projectReviewOverlay,
+import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskReportFinding, deskReportRecommendation, onlyMinorsOpen, projectReportSlots, projectReviewOverlay,
   renderDeskReviewReport, reportFindingMetadata, reportTemplateFingerprint, reviewReportDisclosure, scopedFile } from "./desk-review-report";
 import { readRoundNumber } from "./round-record";
 import { recordPartialRound } from "./round-registry";
@@ -486,7 +486,7 @@ async function collectResult(options: DeskExecutionOptions, checkout: string, su
         const recommendation = deskReportRecommendation(complete, findings);
         formatted = applyReviewOverlay(renderDeskReviewReport({
           repo: options.repo, base: options.baseSha, head: options.headSha, round,
-          verdict: recommendation, findings, evidenceLevel: deskReportEvidence(report),
+          verdict: recommendation, minorsOnly: onlyMinorsOpen(complete, findings), findings, evidenceLevel: deskReportEvidence(report),
           slots: projectReportSlots(overlay, report, round, recommendation, !solo),
           coverageNote: complete ? "" : solo ? "**Single-reviewer coverage.**" : "**Partial review.**",
           howRun: `${solo ? "Single reviewer" : "Review orchestrator"} · ${options.options?.mode === "auto" ? "Auto" : "Manual"}.${reported}`,

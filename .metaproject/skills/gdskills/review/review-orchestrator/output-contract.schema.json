@@ -75,7 +75,7 @@
             },
             "visible_verdict": {
               "type": "string",
-              "enum": ["changes-requested", "merge-ready"]
+              "enum": ["changes-requested", "minors-open", "merge-ready"]
             },
             "questions": {
               "type": "integer",

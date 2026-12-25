@@ -19,13 +19,30 @@ counts as a review and not as a comment stream:
 | Machine `verdict` | Review state |
 |---|---|
 | `REQUEST_CHANGES` | Request changes, if the reviewer may; on the reviewer's own PR GitHub rejects it, so Comment |
-| `APPROVE` / `APPROVE_WITH_SUGGESTIONS` | Approve, if the reviewer may approve; else Comment |
-| PR already merged or closed | not posted: `keryx review publish` refuses it, as Desktop does; the report stays local |
+| `APPROVE_WITH_SUGGESTIONS` with an open Minor in the changed code | Comment, until each Minor is closed (*Closing a Minor*) |
+| `APPROVE`, or `APPROVE_WITH_SUGGESTIONS` with questions only | Approve, if the reviewer may approve; else Comment |
+| any, PR already merged | Comment only: `keryx review publish` refuses the other events, as Desktop does |
+| any, PR closed without a merge | not posted; the report stays local |
 
 One report per round, posted once. The `keryx:findings` block is never posted;
 it lives in the copy `keryx review ingest` reads. If the body would exceed
 GitHub's 65,536-character limit, post the visible part and link the follow-up
 file for the rest.
+
+### Closing a Minor
+
+An approval lets the author merge, so an open Minor holds it back. A Minor is
+closed when it is one of:
+
+- **fixed**: `acted-on`, citing the commit;
+- **declined**: `dismissed-incorrect`, `dismissed-wont-fix` or
+  `dismissed-out-of-scope`, citing the reason;
+- **deferred**: `dismissed-deprioritised`, citing the debt issue that tracks it.
+
+Fix by default. Defer only when the fix leaves the PR's scope, needs its own
+decision, or risks more than it gains now. The author or the operator opens the
+issue; you may draft its text. A Blocker or a Major cannot be deferred: it stays
+open and the review state stays Request changes.
 
 ## The skeleton
 
@@ -61,7 +78,8 @@ Map the machine verdict, do not invent a fourth one:
 |---|---|
 | `REQUEST_CHANGES` | `**Changes requested — N Blocker, N Major, N Minor, N questions.**` |
 | `APPROVE` | `**No blockers, merge-ready.**` |
-| `APPROVE_WITH_SUGGESTIONS` | `**No blockers, merge-ready — N Minor, N questions.**` |
+| `APPROVE_WITH_SUGGESTIONS` with an open Minor | `**No blockers — N Minor, N questions.** Before approval, close each minor: fix it, decline it with a reason, or link the debt issue that tracks it.` |
+| `APPROVE_WITH_SUGGESTIONS` with questions only | `**No blockers, merge-ready — N questions.**` |
 
 `N` counts findings **in the changed code** at that severity. A
 `location_class: pre-existing` finding is not counted and does not flip the
@@ -228,7 +246,7 @@ base section, add a severity level, or change the verdict mapping.
 | `verified-clean` | end of Verified clean | the project's mandatory checks, each with how it was checked |
 | `how-run` | end of How this review was run | project orchestrator name, overlays selected and skipped, project packages applied, rule files read |
 
-An overlay may also map the review state more strictly (for example "any Major
+An overlay may also map the review state more strictly (for example "any Minor
 → Request changes"), never more loosely than the table in *Where it is posted*.
 An empty slot leaves no trace in the output. The `<!-- slot:… -->` markers are
 rendering guides and are not posted.

@@ -5,6 +5,11 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Reviews: an open minor finding in the changed code now suggests **Comment only** instead of an approval, and the report says how to close it: fix it, decline it with a reason, or link the debt issue that tracks it. After that a complete review suggests an approval. You can still choose another verdict. Run `keryx skills install` in a project to update its review instructions.
+- Reviews: `dismissed-deprioritised` no longer closes a blocker or major finding, in the review verdict or in the review gate of a flow. A saved review with such a finding counts it as open again.
+
 ## [1.0.0] - 2026-12-24
 
 CLI 1.0.0 with Keryx Desktop 0.6.0.
