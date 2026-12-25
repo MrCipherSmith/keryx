@@ -19,7 +19,7 @@ import { roleDispatchWaves } from "./estimate";
 import type { SliceManifest } from "./slice";
 import { hasChunkPlan } from "./chunks";
 import { packageScopeFiles } from "./coverage";
-import { deltaLeavesOut, recordedDelta } from "./recorded-delta";
+import { deltaAccount, packageReadFiles, recordedDelta } from "./recorded-delta";
 import { completeHeadGate, isPrBound, type PrLookup } from "./complete-head-gate";
 import { dispatchErrors } from "./dispatch";
 import { ORCHESTRATOR_LOG, memoryCalls, readToolLog } from "./layers-usage";
@@ -432,15 +432,17 @@ async function prFilesCheck(ctx: Context, options: ReadinessOptions): Promise<Ve
 
   const proven = list === null || missing.length + extra.length === 0 || filtered ? undefined : await recordedDelta(ctx.dir);
   const delta = proven !== undefined && "delta" in proven ? proven.delta : undefined;
-  const leftOut = delta === undefined ? missing : await deltaLeavesOut(ctx.dir, delta, have, prFiles);
+  const account = delta === undefined ? undefined : await deltaAccount(ctx.dir, delta, have, prFiles);
+  const leftOut = account?.leftOut ?? missing;
   // The delta may change a file the pull request no longer does: a reverted one, or one merged in from the base branch.
   const foreign = delta === undefined ? extra : extra.filter((file) => !delta.changed.has(file));
 
   const recountMatchesPr = filtered && recounted?.length === prFiles.size &&
     new Set(recounted).size === prFiles.size && recounted.every((file: unknown) => text(file) && prFiles.has(file));
-  if (recounted !== undefined && scope.length > 0 && recounted.length > RECOUNT_RATIO * scope.length && !recountMatchesPr) {
+  const readFiles = (await packageReadFiles(ctx.dir)).length;
+  if (recounted !== undefined && scope.length > 0 && recounted.length > RECOUNT_RATIO * readFiles && !recountMatchesPr) {
     return bad(
-      `blast-radius.json was computed for ${recounted.length} changed file(s) but the package scope holds ${scope.length}: more than ${RECOUNT_RATIO}x, which a recount against the wrong base produces`,
+      `blast-radius.json was computed for ${recounted.length} changed file(s) but the package scope holds ${readFiles}: more than ${RECOUNT_RATIO}x, which a recount against the wrong base produces`,
       `restore the recorded scope and recount from the PR's own file list: keryx review blast-radius --package ${ctx.arg} --changed <the PR's files, comma-separated>`,
     );
   }
@@ -448,8 +450,10 @@ async function prFilesCheck(ctx: Context, options: ReadinessOptions): Promise<Ve
   if (list === null) return ok(`${scope.length} changed file(s) in scope; the PR's own file list could not be read`);
   if (missing.length === 0 && extra.length === 0) return ok(`${scope.length} changed file(s), equal to the PR's file list`);
   if (filtered) return ok(`${scope.length} changed file(s) in scope and ${missing.length} intentionally filtered (${some(missing)}), equal to the PR's file list`);
-  if (delta !== undefined && leftOut.length === 0 && foreign.length === 0) {
-    return ok(`${scope.length} changed file(s) in the delta ${delta.base.slice(0, 12)}..${delta.head.slice(0, 12)}; every other file of the PR's ${prFiles.size} was covered by the earlier pass ${delta.previous}`);
+  if (delta !== undefined && account !== undefined && leftOut.length === 0 && foreign.length === 0) {
+    const caughtUp = account.caughtUp.length === 0 ? "" : `; ${account.caughtUp.length} unchanged file(s) read in this pass too, by reviewers that had not read them (${some(account.caughtUp)})`;
+    const intended = account.filtered.length === 0 ? "" : `; ${account.filtered.length} intentionally filtered (${some(account.filtered)})`;
+    return ok(`${scope.length} changed file(s) in the delta ${delta.base.slice(0, 12)}..${delta.head.slice(0, 12)}${caughtUp}${intended}; every other file of the PR's ${prFiles.size} was covered by the earlier pass ${delta.previous}`);
   }
   if (proven !== undefined && "refused" in proven && missing.length > 0) {
     return bad(
