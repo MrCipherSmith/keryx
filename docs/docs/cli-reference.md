@@ -301,7 +301,7 @@ keryx shell [-c|--continue] [-r|--resume [id]] [--fork|--take-over]
 | `--fork` | With `-r <id>`: fork a session another shell has open, and continue in the fork. |
 | `--take-over` | With `-r <id>`: take over a session whose holder is stale — on this host, process alive, but no longer heartbeating. Refused while the holder is live. |
 | `--provider <p>`, `--model <m>` | Skip the provider/model picker. |
-| `--base-url <url>` | Point the provider at a custom endpoint. |
+| `--base-url <url>` | Point the provider at a custom endpoint, given without the `/v1` path. `openai`, `anthropic` and `gemini` send their requests there but refuse a private or loopback host (for a server on this machine use `ollama` or an OpenAI-compatible provider); `openai-codex` refuses another endpoint. |
 | `--agent` / `--chat` | Agent mode with tools, or chat without them. |
 | `--tui` / `--no-tui` | Force the full-screen renderer, or fall back to the line-based readline shell. |
 | `--debug` | Record the session to `~/.local/share/keryx/debug/<run>/` (`shell.ndjson`: terminal-input state, stdin calls with stacks, key names but never typed text, dialogs, tools, agent state) and start a watcher process (`watcher.ndjson`) that re-arms terminal input if the shell stops reading it. The newest run is named in `debug/latest.txt`. |

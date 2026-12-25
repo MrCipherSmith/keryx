@@ -3721,7 +3721,8 @@ export async function resolveTuiStartup(opts: {
     typeof savedCfg.model === "string" &&
     savedCfg.model.length > 0
   ) {
-    const savedBase = savedCfg.baseUrl ?? baseUrl;
+    // `--base-url` wins over the endpoint saved with the selection.
+    const savedBase = baseUrl ?? savedCfg.baseUrls?.[savedCfg.provider] ?? savedCfg.baseUrl;
     return {
       initial:
         savedBase === undefined

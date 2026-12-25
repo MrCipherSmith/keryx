@@ -282,12 +282,25 @@ function withProviderAccountsSanitized(config: ShellConfig): ShellConfig {
   return { ...rest, providerAccounts: kept };
 }
 
+/** Providers with one host of their own, and their further accounts: another endpoint for them is only ever a chosen one. */
+const OWN_HOST_PROVIDER = /^(?:openai|openai-codex|anthropic|gemini)(?:-\d+)?$/;
+
+/**
+ * Drops a saved `baseUrl` that an earlier provider left behind (a save that names no endpoint keeps the old one). One
+ * chosen for these providers is under `baseUrls`; sending their key anywhere the top-level field happens to point is not.
+ */
+function withOwnEndpoint(config: ShellConfig): ShellConfig {
+  const { baseUrl, ...rest } = config;
+  if (baseUrl === undefined || rest.provider === undefined || !OWN_HOST_PROVIDER.test(rest.provider)) return config;
+  return rest.baseUrls?.[rest.provider] === baseUrl ? config : rest;
+}
+
 function parseShellConfig(read: ConfigReadResult): ShellConfig {
   if (!read.ok) return {};
   try {
     const raw: unknown = JSON.parse(read.text);
     return raw !== null && typeof raw === "object" && !Array.isArray(raw)
-      ? withProviderAccountsSanitized(withLegacyKeyMigrated(raw as ShellConfig))
+      ? withProviderAccountsSanitized(withOwnEndpoint(withLegacyKeyMigrated(raw as ShellConfig)))
       : {};
   } catch {
     return {};
