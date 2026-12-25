@@ -1345,7 +1345,8 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   // Refused before any lookup: a path given as the id once made a nested `.metaproject` tree under the reviews root.
   const reviewIdRefusal = reviewId === undefined ? undefined : reviewIdProblem(reviewId);
   if (reviewIdRefusal !== undefined) throw new Error(`--review-id: ${reviewIdRefusal}`);
-  if (mode === "ingest" && targetKind === "pr" && reviewId === undefined) {
+  // `ingest` without --target records a `report` target, whose ref may still name the pull request of an open round.
+  if (mode === "ingest" && (targetKind === "pr" || targetKind === "report") && reviewId === undefined) {
     const refusal = await openRoundRefusal(cwd, targetRef, optionValue(args, "--head")?.trim() || undefined);
     if (refusal !== undefined) throw new Error(refusal);
   }

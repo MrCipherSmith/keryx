@@ -177,7 +177,7 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
 
   const busy = pending !== null;
   const writing = pending !== null && pending !== "preview";
-  const posted = Boolean(draft?.publishedUrl);
+  const posted = Boolean(draft?.published || draft?.publishedUrl);
   const questions = draft?.questions ?? [];
   const question = questions[Math.min(questionIndex, questions.length - 1)];
   const unanswered = questions.filter(item => !choicesFor(item).some(choice => choice.id === settings?.answers[item.id])).length;
@@ -341,9 +341,10 @@ export function ReviewPublishDialog({ cwd, target, id, desktopRound, command = r
       }</p>}
       {!busy && !error && !posted && draft?.blockedReason && <p className="review-detail-muted" role="status">{draft.blockedReason}</p>}
       {!posted && !previewStale && draft?.savedAt && <p className="review-detail-muted" role="status">Last saved locally · {absoluteTime(draft.savedAt)}</p>}
-      {draft?.publishedUrl && <p className="review-detail-meta" role="status">
+      {posted && <p className="review-detail-meta" role="status">
         Review published on GitHub.
-        {draft.publishedUrl.startsWith(`https://github.com/${target.repo}/pull/${target.number}#pullrequestreview-`) &&
+        {!draft?.publishedUrl && " Its address is unknown."}
+        {draft?.publishedUrl?.startsWith(`https://github.com/${target.repo}/pull/${target.number}#pullrequestreview-`) &&
           <button type="button" className="link-btn"
             onClick={() => void openExternal(draft.publishedUrl!).catch(cause => setError(errMessage(cause)))}>Open published review</button>}
       </p>}

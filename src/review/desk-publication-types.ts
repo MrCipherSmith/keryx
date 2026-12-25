@@ -50,6 +50,8 @@ export interface PublicationState {
   blockedReason?: string;
   digest: string;
   savedAt?: string;
+  /** Present once GitHub accepted the review. Without {@link publishedUrl} GitHub named no address for it. */
+  published?: true;
   publishedUrl?: string;
   /** Present when the review was published but the pull request's review.json could not record it. The post stands. */
   reviewStateWarning?: string;

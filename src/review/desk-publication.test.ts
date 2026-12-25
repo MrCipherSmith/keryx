@@ -1518,6 +1518,17 @@ test("flow 567 AC7: the publishers and the Desktop board judge a url-less receip
   expect(outcome()).toBe("published");
 });
 
+test("a url-less post reads as published in the dialog too, with the address unknown, and takes no second post", async () => {
+  writeFileSync(path.join(directory, "publication-receipt.json"), JSON.stringify({ posted: true, event: "COMMENT" }));
+  const preview = await requestDeskPublication(project, key, { kind: "preview", id });
+  expect(preview.published).toBe(true);
+  expect(preview.publishedUrl).toBeUndefined();
+  expect(preview.blockedReason).toBe("This review has already been published. Its address is unknown.");
+  expect(preview.canSubmit).toBe(false);
+  await expect(requestDeskPublication(project, key, { kind: "save", id, settings: preview.settings })).rejects.toThrow("already been published");
+  expect((await requestDeskPublication(project, key, { kind: "skip", id })).skipped).toBeUndefined();
+});
+
 test("flow 566 with flow 567 AC7: a later pass publishes into its round once, at the pass head, whatever its base", async () => {
   const reviewId = await managedReview();
   // The round's second pass, caught up to a new head on a base that moved meanwhile.
