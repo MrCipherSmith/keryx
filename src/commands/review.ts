@@ -22,8 +22,9 @@ import path, { join } from "node:path";
 import { optionValue, optionValues, rejectUnknownFlags } from "../lib/args";
 import { pathExists, toPosix, writeFileAtomic } from "../lib/fs";
 import { assertGitRevision, revisionOperand } from "../lib/git-revision";
-import { printError, printErrorLine, printErrorText, printLine, printText } from "../lib/terminal-print";
-import { commandArgOr, terminalSafeBlock } from "../lib/terminal-safe";
+import { type CapturedRun, captureConsole } from "../lib/capture-console";
+import { askInTerminal, printError, printErrorLine, printErrorText, printLine, printPatch, printText } from "../lib/terminal-print";
+import { commandArgOr } from "../lib/terminal-safe";
 // Through the security facade, not `security/redact` directly — same
 // discipline as `src/review/conform-jev.ts`/`conform-clauses.ts`.
 import { redactSensitiveText } from "../security/service";
@@ -814,34 +815,9 @@ const trackerPrLookup: PrLookup = withGitHeadFallback(
   (ref) => gitPullHead(defaultGitRunner(process.cwd(), { timeoutMs: 20_000 }), ref),
 );
 
-/**
- * Runs one `keryx review <args>` step in this process and returns what it printed, for `review plan`, which reads the
- * steps' results. console output and the exit code are captured and restored; nothing is spawned, so the step runs the
- * code of this build, not an installed one.
- */
-async function captureReviewStep(args: string[], seams?: ReviewCommandSeams): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  const out: string[] = [];
-  const err: string[] = [];
-  const original = { log: console.log, info: console.info, warn: console.warn, error: console.error, exitCode: process.exitCode };
-  const join = (parts: unknown[]): string => parts.map((part) => (typeof part === "string" ? part : String(part))).join(" ");
-  console.log = (...parts: unknown[]) => void out.push(join(parts));
-  console.info = (...parts: unknown[]) => void out.push(join(parts));
-  console.warn = (...parts: unknown[]) => void err.push(join(parts));
-  console.error = (...parts: unknown[]) => void err.push(join(parts));
-  process.exitCode = 0;
-  try {
-    await reviewCommand(args, seams);
-    return { stdout: out.join("\n"), stderr: err.join("\n"), exitCode: typeof process.exitCode === "number" ? process.exitCode : 0 };
-  } catch (error) {
-    err.push(error instanceof Error ? error.message : String(error));
-    return { stdout: out.join("\n"), stderr: err.join("\n"), exitCode: 1 };
-  } finally {
-    console.log = original.log;
-    console.info = original.info;
-    console.warn = original.warn;
-    console.error = original.error;
-    process.exitCode = original.exitCode;
-  }
+/** Runs one `keryx review <args>` step in this process and returns what it printed, for `review plan`, which reads the steps' results. */
+function captureReviewStep(args: string[], seams?: ReviewCommandSeams): Promise<CapturedRun> {
+  return captureConsole(() => reviewCommand(args, seams));
 }
 
 export async function reviewCommand(args: string[], seams?: ReviewCommandSeams): Promise<void> {
@@ -1478,7 +1454,7 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
     if (progress.ok) {
       printLine(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
     } else {
-      printErrorLine(`progress comment skipped: ${progress.reason}`);
+      printErrorText(`progress comment skipped: ${progress.reason}`);
     }
   }
   if (mode !== "ingest") {
@@ -1529,7 +1505,7 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
       const carriedAnswers = await carryPremiseDecisions(result.path, path.resolve(cwd, previousPackage), detected.round.carried.map((entry) => entry.findingId), previousPackage, { projectRoot: cwd });
       if (carriedAnswers.length > 0) printLine(`premise answers carried from ${previousPackage}: ${carriedAnswers.join(", ")}`);
     }
-    printText(renderRoundLine(detected.round));
+    printLine(renderRoundLine(detected.round));
     for (const warning of detected.round.warnings ?? []) printErrorLine(`warning: ${warning}`);
     printLine(
       `round record: ${path.join(result.path, ROUND_FILE)} (${detected.round.mode}; ${detected.priorFindings.length} prior finding(s); fix hunks ${detected.round.fixHunks.length}, new hunks ${detected.round.newHunks.length})`,
@@ -1539,7 +1515,7 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
     // Flow 458: the flow loop starts round N+1 right after ingest, so a round past its draft (a scopeReviewed ledger)
     // is recorded in the machine-local round registry here, not only at complete/publish (review/round-registry.ts).
     const registered = recordFinishedRound(result.path, "ingest", { cwd });
-    if (registered.error !== undefined) printErrorLine(`warning: round not recorded in the local round registry (${registered.error})`);
+    if (registered.error !== undefined) printErrorText(`warning: round not recorded in the local round registry (${registered.error})`);
     if (registered.warning !== undefined) printErrorLine(`warning: ${registered.warning}`);
     if (targetKind === "pr" && process.env.KERYX_DESK_REVIEW_SHELL !== "1" &&
         await (await import("../review/session-attempt")).readSessionAttempt(result.path)) {
@@ -1595,7 +1571,7 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   // Flow 207 AC1/AC3. The structured record is in `manifest.json`; this line is
   // the same object rendered, so the terminal and the file cannot disagree.
   // `not-measured` is printed where a count is absent, never `0`.
-  printText(renderFilterStatsLine(result.filterStats));
+  printLine(renderFilterStatsLine(result.filterStats));
   reportFilterStatsProblems(result.filterStats, `${result.path}/manifest.json`);
 
   // Flow 209 AC2, the producer half. The block is now ON the manifest; the
@@ -1603,7 +1579,7 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   // `not recorded` when no `--cross-family-review` was supplied, because the
   // alternative — printing nothing — is what let a decision nobody made read as
   // a decision that came out single-family.
-  printText(renderCrossFamilyReviewLine(result.manifest.cross_family_review));
+  printLine(renderCrossFamilyReviewLine(result.manifest.cross_family_review));
 
   // AC10: every cap says what it dropped, on the terminal as well as in
   // scope.md. A truncation an operator has to open a file to discover reads, on
@@ -2803,7 +2779,7 @@ async function refuseWithoutCiTriageGate(cwd: string): Promise<boolean> {
   // Flow 346, design §5: the one-time consent notice — only for a step that
   // is about to run BECAUSE OF the default, never for an explicit opt-in.
   if (gate.source === "default-because-jev-available" && shouldShowExternalDefaultNotice(cwd)) {
-    console.error(EXTERNAL_DEFAULT_NOTICE_TEXT);
+    printErrorText(EXTERNAL_DEFAULT_NOTICE_TEXT);
   }
   if (key === undefined || key.length === 0) {
     printErrorLine(
@@ -3897,7 +3873,7 @@ async function runLearn(args: string[]): Promise<void> {
   const statePath = prCommentsStatePath(cwd, config.repo, number);
   if (!(await pathExists(statePath))) {
     throw new Error(
-      `No collected comments for ${config.repo}#${number}: ${path.relative(cwd, statePath)} does not exist. Run \`keryx review comments collect --repo ${config.repo} --pr ${number} --sha <head-sha>\` first — this command reads that record and never fetches from GitHub.`,
+      `No collected comments for ${config.repo}#${number}: ${path.relative(cwd, statePath)} does not exist. Run \`keryx review comments collect --repo ${commandArgOr(config.repo, "<owner/repo>")} --pr ${number} --sha <head-sha>\` first — this command reads that record and never fetches from GitHub.`,
     );
   }
 
@@ -4194,10 +4170,15 @@ async function runEstimate(args: string[], seams?: ReviewCommandSeams): Promise<
   const estimate = await estimatePackage(packageDir, { manifest: placed("--manifest") });
   if (confirm) {
     const file = await writePlanConfirmation(packageDir, planConfirmationFor(estimate, quote!, "terminal"));
-    console.log(args.includes("--json") ? JSON.stringify({ ...estimate, confirmation: file }, null, 2) : terminalSafeBlock(`${renderEstimate(estimate)}\nconfirmed: plan ${estimate.planKey} recorded in ${file}`).text);
+    if (args.includes("--json")) console.log(JSON.stringify({ ...estimate, confirmation: file }, null, 2));
+    else {
+      printText(renderEstimate(estimate));
+      printLine(`confirmed: plan ${estimate.planKey} recorded in ${file}`);
+    }
     return;
   }
-  console.log(args.includes("--json") ? JSON.stringify({ ...estimate, confirmed: planConfirmed(packageDir, estimate) }, null, 2) : terminalSafeBlock(renderEstimate(estimate)).text);
+  if (args.includes("--json")) console.log(JSON.stringify({ ...estimate, confirmed: planConfirmed(packageDir, estimate) }, null, 2));
+  else printText(renderEstimate(estimate));
 }
 
 async function runCompareReference(args: string[]): Promise<void> {
@@ -4209,7 +4190,8 @@ async function runCompareReference(args: string[]): Promise<void> {
   if (items.length === 0) throw new Error(`${reference} holds no reference items (Major table rows, Cycle paragraphs, Minor and Question bullets)`);
   const inputArg = optionValue(args, "--input");
   const comparison = compareReference(items, await loadPackageEvidence(path.resolve(packageArg), inputArg === undefined ? undefined : path.resolve(inputArg)));
-  console.log(args.includes("--json") ? JSON.stringify(comparison, null, 2) : terminalSafeBlock(renderComparison(comparison)).text);
+  if (args.includes("--json")) console.log(JSON.stringify(comparison, null, 2));
+  else printText(renderComparison(comparison));
 }
 
 async function runMutate(args: string[]): Promise<void> {
@@ -4247,7 +4229,10 @@ async function runMutate(args: string[]): Promise<void> {
   }
   const written = await writeMutationEvidence(packageDir, record);
   if (args.includes("--json")) console.log(JSON.stringify({ ...record, evidence: written }, null, 2));
-  else printText(`${renderMutationTable(record)}\nevidence: ${written.md}`);
+  else {
+    printText(renderMutationTable(record));
+    printLine(`evidence: ${written.md}`);
+  }
 }
 
 /** CI checks from `--checks <file>`, else `gh pr checks`; undefined (CI status "unknown") when neither is available. */
@@ -4284,7 +4269,8 @@ async function runContextCollect(args: string[]): Promise<void> {
     console.log(JSON.stringify({ json: result.json, md: result.md, round: context.round, ci: context.ci.state, comments: context.comments.length, backendPins: context.backendPins.length }, null, 2));
     return;
   }
-  printText(`${repo}#${number} round ${context.round}: ${context.comments.length} comment(s) in full, CI ${context.ci.state}, ${context.backendPins.length} backend pin(s)\npr_context: ${result.md}`);
+  printLine(`${repo}#${number} round ${context.round}: ${context.comments.length} comment(s) in full, CI ${context.ci.state}, ${context.backendPins.length} backend pin(s)`);
+  printLine(`pr_context: ${result.md}`);
 }
 
 async function runSeverityAudit(args: string[]): Promise<void> {
@@ -4608,8 +4594,7 @@ async function runScope(args: string[]): Promise<void> {
   if (args.includes("--json")) {
     console.log(JSON.stringify(scope, null, 2));
   } else if (args.includes("--scoped-diff")) {
-    // The patch itself, for a reviewer or a file: escaping it would change the code under review.
-    console.log(renderScopedDiff(scope));
+    printPatch(renderScopedDiff(scope));
   } else {
     printText(renderReviewScopeMarkdown(scope));
     // The price, while it is still a decision. This is the only point in the
@@ -4698,7 +4683,7 @@ async function runFloor(args: string[]): Promise<void> {
     if (asJson) {
       console.log(JSON.stringify(floorCannotScan(message), null, 2));
     } else {
-      printErrorLine(`cannot-scan: ${message}`);
+      printErrorText(`cannot-scan: ${message}`);
     }
     process.exitCode = 2;
     return;
@@ -4894,7 +4879,7 @@ async function runBlastRadius(args: string[]): Promise<void> {
   if (radius.counts.droppedByCap > 0) {
     printErrorLine(
       `cap: ${radius.counts.droppedByCap} of ${radius.counts.candidates} candidate files were NOT reviewed (blast_radius_max_files=${radius.maxFiles}). They are listed in the record. ` +
-        `Cut blast radius: run the waves — keryx review chunks plan --package ${packageOption ?? "<review>"}`,
+        `Cut blast radius: run the waves — keryx review chunks plan --package ${packageOption === undefined ? "<review>" : shellWord(packageOption)}`,
     );
     // The degradation payload is read-only: it must not overwrite the package's own record or re-cut its chunks.
     if (packageOption !== undefined && !wantsDegradation) {
@@ -5197,7 +5182,7 @@ async function runStatus(args: string[]): Promise<void> {
   // predates `filter_stats` can still carry a family decision, and returning
   // first would make this reader unreachable on exactly the old packages a
   // recall comparison most wants to group.
-  printText(renderCrossFamilyReviewLine(manifest.cross_family_review));
+  printLine(renderCrossFamilyReviewLine(manifest.cross_family_review));
   if (manifest.automatic === true) {
     console.log("run mode: automatic review");
   }
@@ -5208,7 +5193,7 @@ async function runStatus(args: string[]): Promise<void> {
     console.log("filter_stats: not recorded — this package predates it. Re-ingest the round to record what it filtered.");
     return;
   }
-  printText(renderFilterStatsLine(stats));
+  printLine(renderFilterStatsLine(stats));
   for (const row of stats.not_measured) {
     printLine(`  ${row.stage}: not measured — ${row.reason}`);
   }
@@ -5301,14 +5286,10 @@ async function runReadiness(args: string[], seams?: ReviewCommandSeams): Promise
 
 const PUBLISH_FLAGS = ["--event", "--partial", "--yes"] as const;
 
-async function promptYes(question: string): Promise<boolean> {
-  const readline = await import("node:readline/promises");
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    return /^y(es)?$/i.test((await rl.question(question)).trim());
-  } finally {
-    rl.close();
-  }
+/** Shows a review body and says so when what is shown differs from what is posted. */
+function printReviewBody(body: string): void {
+  const escaped = printText(body.trimEnd());
+  if (escaped) console.log("(control and invisible characters are shown above as escapes; the review itself holds them as written)");
 }
 
 async function runPublish(args: string[], seams?: ReviewCommandSeams): Promise<void> {
@@ -5331,7 +5312,7 @@ async function runPublish(args: string[], seams?: ReviewCommandSeams): Promise<v
   let shown = false;
   const confirm = seams?.confirmPublish ?? (async (body: string, target: string, kind: ReviewEvent): Promise<boolean> => {
     printLine(`--- review body (${kind}) for ${target} ---`);
-    printText(body.trimEnd());
+    printReviewBody(body);
     console.log("--- end of review body ---");
     shown = true;
     if (yes) return true;
@@ -5339,12 +5320,12 @@ async function runPublish(args: string[], seams?: ReviewCommandSeams): Promise<v
       console.log("Not posted: the operator has not read the body. Inside keryx shell, call the review_publish tool: the operator reads the body and answers it as a card. Outside keryx shell, run this command in a terminal.");
       return false;
     }
-    return promptYes(`Post this ${kind} review to ${target}? [y/N] `);
+    return /^y(es)?$/i.test((await askInTerminal(`Post this ${kind} review to ${target}? [y/N] `)).trim());
   });
   const readiness = { prLookup: seams?.prLookup ?? trackerPrLookup, prFiles: seams?.prFiles ?? githubPrFiles };
   // Flow 521: the package is (re)registered as a Desktop Attempt first, so both publish paths share one receipt.
   const register = seams === undefined ? async (dir: string) => registerSessionPackageForProject(await sessionProjectRoot(process.cwd()) ?? process.cwd(), dir, readiness) : seams.registerSession;
-  const publication = await sessionPublication(packageDir, register, (text) => printErrorLine(`warning: ${text}`));
+  const publication = await sessionPublication(packageDir, register, (text) => printErrorText(`warning: ${text}`));
   const result = await publishReview(packageDir, {
     event,
     partial,
@@ -5360,7 +5341,7 @@ async function runPublish(args: string[], seams?: ReviewCommandSeams): Promise<v
   if (result.posted) {
     printLine(`published: ${result.event}${result.partial ? " (partial review)" : ""}`);
   } else {
-    if (!shown) printText(result.body.trimEnd());
+    if (!shown) printReviewBody(result.body);
     console.log("review not published");
     process.exitCode = 1;
   }
@@ -5423,7 +5404,7 @@ async function runComplete(args: string[], seams?: ReviewCommandSeams): Promise<
     if (progress.ok) {
       printLine(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
     } else {
-      printErrorLine(`progress comment skipped: ${progress.reason}`);
+      printErrorText(`progress comment skipped: ${progress.reason}`);
     }
   }
   if (readiness !== undefined) printLine(readinessLine(readiness));
@@ -5466,7 +5447,7 @@ async function runComplete(args: string[], seams?: ReviewCommandSeams): Promise<
     ? async (dir: string) => registerSessionPackageForProject(await sessionProjectRoot(process.cwd()) ?? process.cwd(), dir, { prLookup: trackerPrLookup, prFiles: githubPrFiles })
     : seams.registerSession;
   if (register !== undefined) {
-    const recorded = await sessionPublication(await resolveReviewPackagePath(process.cwd(), ref), register, (text) => printErrorLine(`warning: ${text}`));
+    const recorded = await sessionPublication(await resolveReviewPackagePath(process.cwd(), ref), register, (text) => printErrorText(`warning: ${text}`));
     if (recorded !== undefined) printLine(`desktop attempt: ${recorded.id}`);
   }
 }
@@ -5549,7 +5530,7 @@ function targetKindFromArgs(mode: ManagedReviewMode, args: string[]): ReviewTarg
 }
 
 function printScopeHelp(): void {
-  console.log(`keryx review scope — usage:
+  printText(`keryx review scope — usage:
 
   keryx review scope [--ref <base>] [--diff <file|->] [--path a,b] [--context <n>]
                      [--json | --scoped-diff] [--append <file>] [--reviewers a,b]
@@ -5565,7 +5546,7 @@ the printed cost estimate.
 }
 
 function printTierHelp(): void {
-  console.log(`keryx review tier — usage:
+  printText(`keryx review tier — usage:
 
   keryx review tier [--scope <scope>] [--fix-attempt <n>] [--forced-strategy-change]
                     [--findings <n>] [--diff-lines <n>] [--input-tokens <estimated context tokens>]
@@ -5632,7 +5613,7 @@ const COMMENTS_USAGE = `  keryx review comments collect --repo <owner/repo> --pr
                               [--flow-link <url>] [--allow-closed-pr] [--fixtures <dir>]`;
 
 function printCommentsHelp(): void {
-  console.log(`keryx review comments
+  printText(`keryx review comments
 
 Usage:
 ${COMMENTS_USAGE}
@@ -5642,7 +5623,7 @@ ${reviewHelpSection("comments")}
 }
 
 function printLearnHelp(): void {
-  console.log(`keryx review learn
+  printText(`keryx review learn
 
 Usage:
   keryx review learn --pr <n> [--dry-run] [--json]
@@ -5686,18 +5667,18 @@ run-scoped bridge grant and cannot combine it with the root environment.
  * subcommand, mutating or not; a subcommand with no entry gets the group help.
  */
 const REVIEW_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
-  ["accounts", () => console.log(ACCOUNTS_USAGE)],
-  ["board", () => console.log(BOARD_USAGE)],
-  ["reviews", () => console.log(REVIEWS_USAGE)],
-  ["advance", () => console.log(ADVANCE_USAGE)],
-  ["catch-up", () => console.log(CATCH_UP_HELP)],
-  ["state", () => console.log(STATE_USAGE)],
-  ["session-context", () => console.log(SESSION_CONTEXT_USAGE)],
-  ["rules", () => console.log(RULES_USAGE)],
-  ["watch", () => console.log(WATCH_USAGE)],
-  ["pr-context", () => console.log(PR_CONTEXT_USAGE)],
-  ["desk-run", () => console.log(DESK_USAGE)],
-  ["desk-publish", () => console.log(DESK_PUBLISH_USAGE)],
+  ["accounts", () => void printText(ACCOUNTS_USAGE)],
+  ["board", () => void printText(BOARD_USAGE)],
+  ["reviews", () => void printText(REVIEWS_USAGE)],
+  ["advance", () => void printText(ADVANCE_USAGE)],
+  ["catch-up", () => void printText(CATCH_UP_HELP)],
+  ["state", () => void printText(STATE_USAGE)],
+  ["session-context", () => void printText(SESSION_CONTEXT_USAGE)],
+  ["rules", () => void printText(RULES_USAGE)],
+  ["watch", () => void printText(WATCH_USAGE)],
+  ["pr-context", () => void printText(PR_CONTEXT_USAGE)],
+  ["desk-run", () => void printText(DESK_USAGE)],
+  ["desk-publish", () => void printText(DESK_PUBLISH_USAGE)],
   ["agents", printReviewAgentHelp],
   ["start", printStartHelp],
   ["ingest", printIngestHelp],
@@ -5722,11 +5703,11 @@ const REVIEW_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
   ["chunks", printChunksHelp],
   ["coverage", printCoverageHelp],
   ["tier", printTierHelp],
-  ["checkouts", () => console.log(CHECKOUTS_HELP)],
+  ["checkouts", () => void printText(CHECKOUTS_HELP)],
   ["comments", printCommentsHelp],
   ["learn", printLearnHelp],
   ["import", printImportHelp],
-  ["run", () => console.log(RUN_HELP)],
+  ["run", () => void printText(RUN_HELP)],
   ...OPERATOR_COMMANDS.map((name): [string, () => void] => [name, () => printOperatorCommandHelp(name)]),
 ]);
 
@@ -5747,7 +5728,7 @@ process; past the bound the package is still created, the command returns, and t
 (log: <package>/layers-refresh.log; check with \`keryx review layers status --package <dir>\`). The cap is ${MAX_GRAPH_TIMEOUT_SECONDS} s.`;
 
 function printStartHelp(): void {
-  console.log(`keryx review start --target <kind> --target-ref <ref> [--head <sha>] [--reviewers a,b] [--report <path>]
+  printText(`keryx review start --target <kind> --target-ref <ref> [--head <sha>] [--reviewers a,b] [--report <path>]
                    [--research <ledger.json>] [--review-id <id>] [--memory-query "<query>"] [--automatic]
                    [--graph-timeout <seconds>] [--unattended] [--host keryx-shell|claude-code|codex|other]
                    [--no-prior-round | --prior <package|reviewId>] [--style] [--with-role <role>] [--max-rounds <n>] [--pass]
@@ -5783,7 +5764,7 @@ ${GRAPH_TIMEOUT_HELP}`);
 }
 
 function printIngestHelp(): void {
-  console.log(`keryx review ingest --report <path> [--flow <id>] --target-ref <ref> [--head <sha>] [--research <ledger.json>]
+  printText(`keryx review ingest --report <path> [--flow <id>] --target-ref <ref> [--head <sha>] [--research <ledger.json>]
                     [--review-id <id>] [--automatic] [--verifications <file|->] [--verification-mode ${VERIFICATION_MODES.join("|")}]
                     [--premises <file|->]...
                     [--scope <scope.json>] [--blast-radius <blast-radius.json>] [--cross-family-review <file|->]
@@ -5942,7 +5923,7 @@ blast-radius.json and pr-context.md when the matching flag is not given. ledger 
 }
 
 function printHelp(): void {
-  console.log(reviewHelpText());
+  printText(reviewHelpText());
 }
 
 function reviewHelpText(): string {

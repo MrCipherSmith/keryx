@@ -20,9 +20,9 @@
 // curated allowlist of tool entries, and this file adds none there.
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createInterface } from "node:readline/promises";
 import path from "node:path";
-import { printErrorLine, printErrorText, printLine } from "../lib/terminal-print";
+import { askInTerminal, printError, printErrorLine, printLine, printText } from "../lib/terminal-print";
+import { terminalSafe } from "../lib/terminal-safe";
 import { readStdinBounded, LEARN_OBSERVE_MAX_STDIN_BYTES } from "../lib/bounded-stdin";
 import { resolveProjectRoot } from "../lib/contained-path";
 import {
@@ -137,7 +137,7 @@ function resolveNow(deps: LearnCommandDeps): Date {
 }
 
 function fail(message: string): void {
-  printErrorText(`keryx learn: ${message}`);
+  printErrorLine(`keryx learn: ${message}`);
   process.exitCode = 1;
 }
 
@@ -149,23 +149,14 @@ function reportError(error: unknown): void {
     error instanceof LearningGraduateError
       ? ` [${error.reason}]`
       : "";
-  printErrorText(`keryx learn: ${error instanceof Error ? error.message : String(error)}${reason}`);
+  printError(error, { before: ["keryx learn: "], after: reason });
   process.exitCode = 1;
-}
-
-async function defaultReadLine(prompt: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    return await rl.question(prompt);
-  } finally {
-    rl.close();
-  }
 }
 
 /** `confirm: () => Promise<boolean>` (the shape `promotePattern`/`applyGraduation` expect): prompts the operator to type `id` back exactly. */
 function makeTypedIdConfirm(id: string, label: string, deps: LearnCommandDeps): () => Promise<boolean> {
   return async () => {
-    const readLine = deps.readLine ?? defaultReadLine;
+    const readLine = deps.readLine ?? askInTerminal;
     const answer = await readLine(`Type the ${label} id "${id}" to confirm: `);
     return answer.trim() === id;
   };
@@ -174,7 +165,7 @@ function makeTypedIdConfirm(id: string, label: string, deps: LearnCommandDeps): 
 function parseEnumFlag<T extends string>(value: string | undefined, flag: string, allowed: readonly T[]): T | undefined {
   if (value === undefined) return undefined;
   if (!allowed.includes(value as T)) {
-    throw new Error(`${flag} must be one of ${allowed.join(", ")}, not "${value}"`);
+    throw new Error(`${flag} must be one of ${allowed.join(", ")}, not "${terminalSafe(value ?? "").text}"`);
   }
   return value as T;
 }
@@ -212,7 +203,7 @@ function wantsHelp(args: readonly string[]): boolean {
 
 /** Prints just this verb's usage line and returns — exit code stays 0, nothing is read or written. */
 function printVerbHelp(verb: keyof typeof VERB_USAGE): void {
-  console.log(`Usage:\n  ${VERB_USAGE[verb]}`);
+  printText(`Usage:\n  ${VERB_USAGE[verb]}`);
 }
 
 /** `undefined` when `parsed.positionals.length` is within `[min, max]`; otherwise the "unexpected/missing argument" message the caller should `fail()` with. */
@@ -705,7 +696,7 @@ export async function learnCommand(args: string[] = [], deps: LearnCommandDeps =
 }
 
 export function printLearnHelp(): void {
-  console.log(`keryx learn — the self-learning loop's consent CLI (observe, extract, review, accept, apply, promote, graduate, prune)
+  printText(`keryx learn — the self-learning loop's consent CLI (observe, extract, review, accept, apply, promote, graduate, prune)
 
 Usage:
   keryx learn observe [--hook claude]

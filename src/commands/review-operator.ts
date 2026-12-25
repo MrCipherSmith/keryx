@@ -19,9 +19,9 @@ import { completionExceptionQuestion, type CompletionExceptionContext } from "..
 // host's question: it records what the agent reports, and says so in the record, the review report and `keryx decisions`.
 // An unattended run and a nested keryx (`KERYX_TOOL_CALL=1`) refuse the flag; `review complete` does not take it at all.
 
-import { createInterface } from "node:readline/promises";
 import { DECISION_SOURCES, MAX_OPERATOR_TEXT_LENGTH, answerDecision, openDecision, resolveFlowContext } from "../decisions/service";
 import { optionValue } from "../lib/args";
+import { askInTerminal, printLine, printText } from "../lib/terminal-print";
 import { operatorDecisionSubject } from "../review/coverage";
 import { readOperatorDecisions, readPremiseDecisions, recordOperatorDecision, type OperatorDecisionKind } from "../review/operator-decisions";
 import { estimatePlan, readPlanConfirmation, recordPlanConfirmation } from "../review/plan-confirmation";
@@ -114,16 +114,7 @@ Runs a verification command in this (the parent's) session and saves its stdout,
 claim whose evidence cites it is recorded as executed (method execution), not reasoning. One argument after --
 runs through sh -c. Default timeout 600 s.`,
   };
-  console.log(lines[command]);
-}
-
-async function terminalAsk(question: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    return await rl.question(question);
-  } finally {
-    rl.close();
-  }
+  printText(lines[command]);
 }
 
 function requireTerminal(command: Exclude<OperatorCommand, "verify-run">, isTerminal: () => boolean): void {
@@ -136,7 +127,7 @@ function requireTerminal(command: Exclude<OperatorCommand, "verify-run">, isTerm
 
 /** Returns the exit code. */
 export async function runOperatorCommand(command: OperatorCommand, args: string[], seams: OperatorCommandSeams = {}): Promise<number> {
-  const log = seams.log ?? ((line: string) => console.log(line));
+  const log = seams.log ?? printLine;
   if (args.includes("--help") || args.includes("-h")) {
     printOperatorCommandHelp(command);
     return 0;
@@ -165,7 +156,7 @@ export async function runOperatorCommand(command: OperatorCommand, args: string[
 
   const isTerminal = seams.isTerminal ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true);
   requireTerminal(command, isTerminal);
-  const ask = seams.ask ?? terminalAsk;
+  const ask = seams.ask ?? askInTerminal;
   const at = new Date().toISOString();
 
   if (command === "confirm-plan") {

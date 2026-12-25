@@ -93,13 +93,13 @@ describe("what metaproject.json takes from an imported file", () => {
   });
 });
 
-test("a name with control characters is printed with them made visible", async () => {
-  await writeRule("a\u001b[2K\rb.mdc", DESIGN);
+test("a name with control characters or a line break is printed with them made visible", async () => {
+  await writeRule("a\u001b[2K\r\nFORGED.mdc", DESIGN);
   const imported = await importProjectRules({ projectRoot: cwd, from: source });
   const packageDir = path.join(source, "skills", "review-house");
   await mkdir(path.join(packageDir, "templates"), { recursive: true });
   await writeFile(path.join(packageDir, "SKILL.md"), "---\nname: review-house\n---\n# House\n");
-  await writeFile(path.join(packageDir, "templates", "c\u001b[2K.md"), "x\n");
+  await writeFile(path.join(packageDir, "templates", "c\u001b[2K\nFORGED.md"), "x\n");
   const skills = await importProjectSkills({ projectRoot: cwd, from: packageDir });
   const ref = imported.rules[0]?.ref ?? "";
   const printed = [
@@ -108,11 +108,10 @@ test("a name with control characters is printed with them made visible", async (
     renderImportProjectSkillsMarkdown(skills),
     renderRemoveProjectRule(await removeProjectRule(cwd, { ref, dryRun: true })),
   ];
-  expect(printed[0]).toContain("a\\x1b[2K\\x0db.mdc");
-  expect(printed[2]).toContain("c\\x1b[2K.md");
-  expect(printed[3]).toContain("a\\x1b[2K\\x0db.mdc");
+  for (const index of [0, 1, 3]) expect(printed[index]).toContain("a\\x1b[2K\\x0d\\x0aFORGED.mdc");
+  expect(printed[2]).toContain("c\\x1b[2K\\x0aFORGED.md");
   // eslint-disable-next-line no-control-regex -- control characters are what must be absent.
-  for (const text of printed) expect(text).not.toMatch(/[\u0000-\u0009\u000b-\u001f]/);
+  for (const text of printed) expect(text).not.toMatch(/[\u0000-\u0009\u000b-\u001f]|^FORGED/m);
 });
 
 describe("--rules copies", () => {

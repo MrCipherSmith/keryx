@@ -2,6 +2,7 @@ import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { optionValue, optionValues } from "../lib/args";
+import { printText } from "../lib/terminal-print";
 import { commandArgOr, terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { ContainedWriteError, writeContained } from "../lib/contained-write";
 import { pathExists, toPosix } from "../lib/fs";
@@ -2168,7 +2169,7 @@ export async function runSkillsImportCommand(args: string[]): Promise<void> {
   if (args.includes("--json")) {
     console.log(JSON.stringify(result, null, 2));
   } else {
-    console.log(renderImportProjectSkillsMarkdown(result));
+    printText(renderImportProjectSkillsMarkdown(result));
   }
   exitNonZeroOnRefusal(result);
 }
@@ -2194,7 +2195,7 @@ export async function runSkillsUpdateCommand(args: string[]): Promise<void> {
   if (args.includes("--json")) {
     console.log(JSON.stringify(result, null, 2));
   } else {
-    console.log(renderUpdateProjectSkillsMarkdown(result));
+    printText(renderUpdateProjectSkillsMarkdown(result));
   }
   exitNonZeroOnRefusal(result);
 }
@@ -2215,7 +2216,7 @@ package\`). A real run that refused anything exits 1 after printing every row; a
 dry run (\`would-refuse\`) exits 0. --json rows carry a \`security\` object.`;
 
 export function printSkillsImportHelp(): void {
-  console.log(`keryx skills import
+  printText(`keryx skills import
 
 Copy a SKILL.md (or a directory of them) into this project's
 .metaproject/project-skills/<module>/<name>/, recording Origin so drift is
@@ -2328,7 +2329,7 @@ Examples:
 }
 
 export function printSkillsUpdateHelp(): void {
-  console.log(`keryx skills update
+  printText(`keryx skills update
 
 Re-read a project-skill's Origin and overwrite SKILL.md when the source moved on.
 The templates/ directory beside a local Origin is re-read with it, and each

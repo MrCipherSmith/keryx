@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { printErrorLine, printErrorText, printLine, printText } from "../lib/terminal-print";
-import { terminalSafeBlock } from "../lib/terminal-safe";
+import { pathFrom, shellWord } from "../lib/shell-quote";
 import { optionValue } from "../lib/args";
 import { resolveProjectRoot } from "../lib/contained-path";
 import { writeFileAtomic } from "../lib/fs";
@@ -75,7 +75,7 @@ function guardPaths(command: string, args: string[]): (flag: string, fallback?: 
 }
 
 export function printSliceHelp(): void {
-  console.log(`keryx review slice — usage:
+  printText(`keryx review slice — usage:
 
   keryx review slice [--ref <base>] [--diff <file|->] [--context <n>]
                      [--max-bytes <n>] [--wave-bytes <n>] [--host ${REVIEW_HOSTS.join("|")}]
@@ -140,7 +140,7 @@ what is left to dispatch.
 }
 
 export function printDispatchCheckHelp(): void {
-  console.log(`keryx review dispatch-check — usage:
+  printText(`keryx review dispatch-check — usage:
 
   keryx review dispatch-check --payload <file|-> [--manifest <manifest.json>]
                               [--max-bytes <n>] [--pr-context] [--package <dir>] [--json]
@@ -173,7 +173,7 @@ Exit 0 ok, 1 payload refused, 2 payload or manifest unreadable.
 }
 
 export function printRetryPlanHelp(): void {
-  console.log(`keryx review retry-plan — usage:
+  printText(`keryx review retry-plan — usage:
 
   keryx review retry-plan --manifest <manifest.json> --result <file|->
                           [--reviewer <id>] [--slices a,b] [--covered a,b]
@@ -318,11 +318,12 @@ export async function runSlice(args: string[], deps: SliceDeps): Promise<void> {
     return;
   }
   printText(renderSliceSummary(manifest));
-  printText(renderRoutingSummary(summarizeRouting(manifest.slices)));
+  printLine(renderRoutingSummary(summarizeRouting(manifest.slices)));
   const split = delta === undefined ? undefined : splitCounts(manifest);
   if (delta !== undefined && split !== undefined) printLine(`round ${delta.round} delta ${delta.range.base!.slice(0, 12)}..${delta.range.head!.slice(0, 12)}: ${split.fix} fix slice(s) (logic, regression, finding authors, the fix lines' content roles), ${split.new} new slice(s)${split.secondLook === undefined ? "" : `, ${split.secondLook} second-look slice(s) (unchanged since round ${delta.round - 1}; logic and security-code read them once)`}`);
-  printText(`\nmanifest: ${manifestPath}`);
-  if (packageOut !== undefined) printLine(`drivers: ${drivers.length} written to ${path.join(packageOut, "drivers")} (one per reviewer x wave; \`keryx review next --package <dir>\` lists what is left)`);
+  console.log("");
+  printLine(`manifest: ${pathFrom(process.cwd(), manifestPath)}`);
+  if (packageOut !== undefined) printLine(`drivers: ${drivers.length} written to ${pathFrom(process.cwd(), path.join(packageOut, "drivers"))} (one per reviewer x wave; \`keryx review next --package <dir>\` lists what is left)`);
 }
 
 /**
@@ -462,7 +463,7 @@ export async function runDispatchCheck(args: string[], deps: Pick<SliceDeps, "re
   if (packageDir === undefined) {
     const active = await resolveActiveReview(resolveProjectRoot(process.cwd()));
     if (active !== undefined && operatorGateApplies(active.dir)) {
-      throw new Error(`dispatch-check needs --package: review package ${path.relative(process.cwd(), active.dir) || active.dir} is open, and its plan gate is checked against the package. Pass --package ${path.relative(process.cwd(), active.dir) || active.dir}.`);
+      throw new Error(`dispatch-check needs --package: review package ${path.relative(process.cwd(), active.dir) || active.dir} is open, and its plan gate is checked against the package. Pass --package ${shellWord(pathFrom(process.cwd(), active.dir))}.`);
     }
   }
   if (packageDir !== undefined) {
@@ -488,7 +489,8 @@ export async function runDispatchCheck(args: string[], deps: Pick<SliceDeps, "re
         return existsSync(file) ? statSync(file).size : undefined;
       },
     });
-    console.log(args.includes("--json") ? JSON.stringify(result, null, 2) : terminalSafeBlock(renderDispatchCheck(result)).text);
+    if (args.includes("--json")) console.log(JSON.stringify(result, null, 2));
+    else printText(renderDispatchCheck(result));
     if (!result.ok) {
       process.exitCode = 1;
     }

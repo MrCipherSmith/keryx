@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { createInterface } from "node:readline/promises";
 import { promisify } from "node:util";
 import {
   parseLearnArgs, loadLearningConfig, buildProbePlan, hashProbeBytes,
@@ -9,6 +8,7 @@ import {
   readPattern, type ProbeTaskSet,
 } from "../learning/service";
 import { loadShellConfig } from "../lib/shell-config";
+import { askInTerminal, printError, printErrorText, printText } from "../lib/terminal-print";
 
 export const PROBE_BASELINE = "Investigate this repository with read-only tools. Return only FILE: <relative-path> SYMBOL: <symbol>.";
 export interface LearnProbeDeps {
@@ -26,14 +26,18 @@ const idPattern = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 export const PROBE_HELP = "keryx learn probe <id> --task <task-id> [--task-set <path>] [--runs <n>] [--model <id>] [--provider <name>] [--max-usd <n>] [--dry-run] [--json]";
 
 export async function runLearnProbe(args: readonly string[], deps: LearnProbeDeps): Promise<number> {
-  const out = deps.stdout ?? console.log;
-  const err = deps.stderr ?? console.error;
+  const out = deps.stdout ?? printText;
+  const err = deps.stderr ?? printErrorText;
+  const outJson = (value: object): void => {
+    if (deps.stdout) deps.stdout(JSON.stringify(value));
+    else console.log(JSON.stringify(value));
+  };
   if (args.includes("--help") || args.includes("-h")) { out(PROBE_HELP); return 0; }
   const parsed = parseLearnArgs(args, { boolean: ["--dry-run", "--json"],
     value: ["--task", "--task-set", "--runs", "--model", "--provider", "--max-usd"] });
   const json = parsed.flags.has("--json");
   const refuse = (reason: string): number => {
-    if (json) out(JSON.stringify({ schemaVersion: 1, refusal: reason }));
+    if (json) outJson({ schemaVersion: 1, refusal: reason });
     else err(`keryx learn probe: ${reason}`);
     return 2;
   };
@@ -82,18 +86,14 @@ export async function runLearnProbe(args: readonly string[], deps: LearnProbeDep
       environment: { provider, model, commit, baseRef: "HEAD", taskSetDigest: hashProbeBytes(bytes),
         baselineDigest: hashProbeBytes(JSON.stringify([PROBE_BASELINE, ["get_cwd", "list_dir", "read_file"], "probe-score-v1"])) } });
     if (dryRun) {
-      out(json ? JSON.stringify({ schemaVersion: 1, dryRun: true, plan }) : JSON.stringify(plan, null, 2));
+      if (json) outJson({ schemaVersion: 1, dryRun: true, plan });
+      else out(JSON.stringify(plan, null, 2));
       return 0;
     }
     if (!(deps.isTerminal ?? (process.stdin.isTTY === true && process.stdout.isTTY === true))) return refuse("probe-no-tty");
     err(JSON.stringify(plan, null, 2));
     const prompt = `Type pattern id "${id}" to run both arms (${runs} seeds each), ceiling $${budget}: `;
-    let answer: string;
-    if (deps.readLine) answer = await deps.readLine(prompt);
-    else {
-      const terminal = createInterface({ input: process.stdin, output: process.stderr });
-      try { answer = await terminal.question(prompt); } finally { terminal.close(); }
-    }
+    const answer = await (deps.readLine ? deps.readLine(prompt) : askInTerminal(prompt, process.stderr));
     if (answer.trim() !== id) return refuse("probe-invalid-arguments");
     const { runNativeProbe } = await import("../harness/probe/native-turn");
     const task = taskSet.tasks.find((entry) => entry.id === taskId);
@@ -103,10 +103,12 @@ export async function runLearnProbe(args: readonly string[], deps: LearnProbeDep
       err(result.message); return 1;
     }
     const { comparison, finalization } = result.value;
-    out(json ? JSON.stringify({ schemaVersion: 1, comparison, finalization }) : `${comparison.verdict}: ${comparison.reason ?? "measured"}`);
+    if (json) outJson({ schemaVersion: 1, comparison, finalization });
+    else out(`${comparison.verdict}: ${comparison.reason ?? "measured"}`);
     return comparison.verdict === "unmeasurable" || finalization.evidence === "skipped" ? 3 : 0;
   } catch (error) {
-    err(`keryx learn probe: ${error instanceof Error ? error.message : String(error)}`);
+    if (deps.stderr) deps.stderr(`keryx learn probe: ${error instanceof Error ? error.message : String(error)}`);
+    else printError(error, { before: ["keryx learn probe: "] });
     return 1;
   }
 }

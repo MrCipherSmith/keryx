@@ -5,6 +5,7 @@
 import { BUNDLED_GDSKILLS } from "../gdskills/catalog";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { resolveMainCheckoutRoot } from "../lib/git-worktrees";
+import { printError, printErrorLine, printLines, printText } from "../lib/terminal-print";
 import { claudeConfigDir, createClaudeAdapter } from "../metrics/skill-runs/claude-transcript";
 import { WEIGHTS } from "../metrics/skill-runs/pricing";
 import { ACTIVE_WINDOW_MS, collectSkillCost, type Group, type SkillCost } from "../metrics/skill-runs/report";
@@ -33,7 +34,7 @@ export interface SkillsCostDeps {
 }
 
 export function printSkillsCostHelp(): void {
-  console.log(`keryx skills cost
+  printText(`keryx skills cost
 
 What the runs of a bundled skill spend, by step, read from this project's Claude Code
 transcripts (the main checkout and its .claude/worktrees). Writes nothing.
@@ -94,7 +95,7 @@ export async function skillsCostCommand(args: string[], deps: SkillsCostDeps = {
   try {
     options = parseArguments(args, known);
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
     return;
   }
@@ -115,12 +116,13 @@ export async function skillsCostCommand(args: string[], deps: SkillsCostDeps = {
   } catch (error) {
     // A system error's message names a file; only its kind is printed.
     const kind = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "unexpected error";
-    console.error(`keryx skills cost: the transcripts could not be scanned (${kind}).`);
+    printErrorLine(`keryx skills cost: the transcripts could not be scanned (${kind}).`);
     process.exitCode = 2;
     return;
   }
 
-  console.log(options.json ? renderJson(options, cost) : renderText(options, cost));
+  if (options.json) console.log(JSON.stringify(jsonReport(options, cost), null, 2));
+  else printLines(textReport(options, cost));
   if (cost.outcome === "no-usable-runs") process.exitCode = 2;
 }
 
@@ -133,21 +135,17 @@ function noRunsLine(cost: SkillCost): string {
     : "No usable main-session runs, and some transcripts could not be read (see skipped). The cost is unknown.";
 }
 
-function renderJson(options: Arguments, cost: SkillCost): string {
-  return JSON.stringify(
-    {
-      schemaVersion: SKILLS_COST_SCHEMA_VERSION,
-      outcome: cost.outcome,
-      skill: options.skill,
-      days: options.days,
-      main: cost.main,
-      ...(options.subagents && { subagents: cost.subagents }),
-      skipped: cost.skipped,
-      caveats: SKILLS_COST_CAVEATS,
-    },
-    null,
-    2,
-  );
+function jsonReport(options: Arguments, cost: SkillCost): object {
+  return {
+    schemaVersion: SKILLS_COST_SCHEMA_VERSION,
+    outcome: cost.outcome,
+    skill: options.skill,
+    days: options.days,
+    main: cost.main,
+    ...(options.subagents && { subagents: cost.subagents }),
+    skipped: cost.skipped,
+    caveats: SKILLS_COST_CAVEATS,
+  };
 }
 
 const percent = (part: number, whole: number) => `${((whole === 0 ? 0 : part / whole) * 100).toFixed(1)}%`;
@@ -180,7 +178,7 @@ function groupLines(group: Group): string[] {
   ];
 }
 
-function renderText(options: Arguments, cost: SkillCost): string {
+function textReport(options: Arguments, cost: SkillCost): string[] {
   const lines = [`skill: ${options.skill}`, `period: sessions with a file changed in the last ${options.days} days`];
   if (cost.main === null) {
     lines.push(noRunsLine(cost));
@@ -200,5 +198,5 @@ function renderText(options: Arguments, cost: SkillCost): string {
     "",
     ...SKILLS_COST_CAVEATS,
   );
-  return lines.join("\n");
+  return lines;
 }

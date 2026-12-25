@@ -305,12 +305,12 @@ async function scoutCommand(args: readonly string[]): Promise<void> {
     return;
   }
   if (origin !== undefined && !(SCOUT_ORIGIN_VALUES as readonly string[]).includes(origin)) {
-    console.error(`--origin must be one of ${SCOUT_ORIGIN_VALUES.join(", ")} (got ${JSON.stringify(origin)})`);
+    printErrorLine(`--origin must be one of ${SCOUT_ORIGIN_VALUES.join(", ")} (got ${JSON.stringify(origin)})`);
     process.exitCode = 1;
     return;
   }
   if (sourceRef !== undefined && !isValidScoutSourceRef(sourceRef)) {
-    console.error(`--source-ref ${JSON.stringify(sourceRef)} is not a valid learned-pattern or graduation-proposal id`);
+    printErrorLine(`--source-ref ${JSON.stringify(sourceRef)} is not a valid learned-pattern or graduation-proposal id`);
     process.exitCode = 1;
     return;
   }
@@ -452,7 +452,7 @@ async function evalCommand(args: readonly string[], deps: SkillsGovernanceDeps =
     return;
   }
   if (strictnessRaw !== undefined && !isStrictness(strictnessRaw)) {
-    console.error(`--strictness must be one of low, medium, high (got ${JSON.stringify(strictnessRaw)})`);
+    printErrorLine(`--strictness must be one of low, medium, high (got ${JSON.stringify(strictnessRaw)})`);
     process.exitCode = 1;
     return;
   }
@@ -488,7 +488,7 @@ async function evalCommand(args: readonly string[], deps: SkillsGovernanceDeps =
     return;
   }
   if (scopeRaw !== undefined && scopeRaw !== "bundled" && scopeRaw !== "all") {
-    console.error(`--scope must be 'bundled' or 'all' (got ${JSON.stringify(scopeRaw)})`);
+    printErrorLine(`--scope must be 'bundled' or 'all' (got ${JSON.stringify(scopeRaw)})`);
     process.exitCode = 1;
     return;
   }

@@ -124,3 +124,11 @@ describe("compareReference", () => {
     expect(text).toContain("E execution pass not run 0");
   });
 });
+
+test("a line break in a compared entry starts no line", () => {
+  const comparison: Parameters<typeof renderComparison>[0] = {
+    items: [{ item: { ...parseReferenceReport(REPORT)[0]! }, class: "B", detail: "why\nFORGED" }],
+    totals: { A: 0, B: 1, C: 0, D: 0, E: 0 }, reproduced: 0,
+  };
+  expect(renderComparison(comparison)).toContain("why\\x0aFORGED");
+});

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { AGENT_CONDUCT_DISPATCH_CONSTRAINT } from "../lib/agent-conduct";
 import { writeFileAtomic } from "../lib/fs";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { deskReviewOptions, sessionReviewOptions } from "./autonomous-profile";
 import { PR_CONTEXT_MD } from "./context-collect";
 import { projectRootOfPackage } from "./coverage";
@@ -479,11 +480,11 @@ export function parseTierJson(stdout: string): ResolvedModel | undefined {
 }
 
 /** The lines `review next --run` prints without `--json`. */
-export function renderDispatchWave(result: DispatchWaveResult): string {
+export function renderDispatchWave(result: Pick<DispatchWaveResult, "maxParallel" | "results" | "notRun">): string {
   const lines = [`review dispatch: ${result.results.length} reviewer(s), at most ${result.maxParallel} at once`];
   for (const entry of result.results) {
     lines.push(`- ${entry.reviewer} wave ${entry.wave}: ${entry.status}${entry.attempts > 1 ? " (after one retry)" : ""}${entry.detail === undefined ? "" : ` — ${entry.detail}`}${entry.result === undefined ? "" : `  result: ${entry.result}`}`);
   }
   for (const entry of result.notRun) lines.push(`- **Not run:** ${entry.reviewer} — ${entry.reason}; never counted as a clean pass`);
-  return lines.join("\n");
+  return terminalSafeLines(lines);
 }

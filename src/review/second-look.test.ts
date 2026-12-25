@@ -432,9 +432,10 @@ describe("review plan summary names the second look", () => {
       overThreshold: false,
       overReasons: [],
       planKey: "k",
-      warnings: [],
+      warnings: ["why\nFORGED"],
       next: "dispatch",
     });
+    expect(text).toContain("warning: why\\x0aFORGED");
     expect(text).toContain("second-look: 1 slices / 1 dispatches");
   });
 });

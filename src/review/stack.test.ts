@@ -425,6 +425,11 @@ test("renderStackScopingMarkdown says explicitly when nothing was excluded", () 
   expect(markdown).toContain("No reviewer was excluded by stack scoping.");
 });
 
+test("renderStackScopingMarkdown shows a control character or a line break of a value as an escape", () => {
+  const decision = { ...scopeReviewerByStack("review-frontend", ["react"], CERTAIN_REACT), reviewer: "review-x\u001b[2K", reason: "why\nFORGED" };
+  expect(renderStackScopingMarkdown(CERTAIN_REACT, [decision])).toContain("| review-x\\x1b[2K | react | yes | why\\x0aFORGED |");
+});
+
 test("renderStackScopingMarkdown on uncertain detection says so and never claims a tag list", () => {
   const markdown = renderStackScopingMarkdown(UNCERTAIN, [scopeReviewerByStack("review-backend", ["nestjs"], UNCERTAIN)]);
   expect(markdown).toContain("uncertain");

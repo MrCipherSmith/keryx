@@ -692,6 +692,13 @@ describe("buildLedger", () => {
     expect(waves).not.toContain("retry-plan --manifest slices/manifest.json --reviewer review-x");
   });
 
+  test("a manifest path a shell would split is quoted in the commands to copy", async () => {
+    const base = { ...(await inputs()), manifestPath: "my slices/m;x.json" };
+    const next = (extra: object): string => buildLedger({ ...base, ...extra }).gaps.find((g) => g.reviewer === "review-logic")!.next!;
+    expect(next({ payloadSlices: { ...base.payloadSlices, "review-logic": ["slice-01"] } })).toContain("--manifest 'my slices/m;x.json' ");
+    expect(next({ raws: [raw("review-logic", "NEEDS_CONTEXT", { needs_context: ["why?"] })] })).toContain("--manifest 'my slices/m;x.json' ");
+  });
+
   test("uncovered slices name the waves left and the exact next-wave command", async () => {
     const base = await inputs();
     const result = buildLedger({ ...base, payloadSlices: { ...base.payloadSlices, "review-logic": ["slice-01"] } });

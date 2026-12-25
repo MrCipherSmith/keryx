@@ -6,7 +6,9 @@
 import { existsSync } from "node:fs";
 import { readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { terminalSafeBlock } from "../lib/terminal-safe";
+import { pathFrom, shellWord } from "../lib/shell-quote";
+import { printText } from "../lib/terminal-print";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { optionValue } from "../lib/args";
 import { writeFileAtomic } from "../lib/fs";
 import { autoConfirmPlan, estimatePackage, planConfirmed, readPlanConfirmation, type RoundEstimate, CONFIRM_PLAN_TOOL } from "../review/estimate";
@@ -58,7 +60,7 @@ export type ReviewPlan = {
 };
 
 export function printPlanHelp(): void {
-  console.log(`keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host ${REVIEW_HOSTS.join("|")}]
+  printText(`keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host ${REVIEW_HOSTS.join("|")}]
                   [--memory-query "<query>"] [--unattended] [--max-rounds <n>] [--pass] [--json]
 
 The round plan in one command; it never dispatches. Runs, in this order: \`review start\` (which finds the previous round
@@ -114,9 +116,10 @@ export function nextStepOf(estimate: Pick<RoundEstimate, "overThreshold">, confi
   return estimate.overThreshold && !confirmed ? `confirm plan (card ${CONFIRM_PLAN_TOOL} / keryx review confirm-plan)` : "dispatch";
 }
 
-export function renderPlanSummary(plan: ReviewPlan): string {
+/** Paths are printed relative to `cwd`: they are copied from here, and an escaped directory name would not work. */
+export function renderPlanSummary(plan: ReviewPlan, cwd: string = process.cwd()): string {
   const lines = [
-    `plan: ${plan.package}`,
+    `plan: ${pathFrom(cwd, plan.package)}`,
     plan.round.line,
     `slices: fix ${plan.slices.fix.length}, new ${plan.slices.new.length}${plan.slices.secondLook === undefined ? "" : `, second-look ${plan.slices.secondLook.length}`}`,
     ...(plan.split === undefined || plan.split === null ? [] : [`dispatches: fix: ${plan.split.fix.slices} slices / ${plan.split.fix.dispatches} dispatches, new: ${plan.split.new.slices} slices / ${plan.split.new.dispatches} dispatches${plan.split.secondLook === undefined ? "" : `, second-look: ${plan.split.secondLook.slices} slices / ${plan.split.secondLook.dispatches} dispatches`}`]),
@@ -124,10 +127,10 @@ export function renderPlanSummary(plan: ReviewPlan): string {
     `estimate: ${plan.dispatches} dispatches, ${plan.minutes.min}-${plan.minutes.max} min${plan.overThreshold ? ` — over threshold (${plan.overReasons.join("; ")})` : ""}`,
     ...plan.warnings.map((warning) => `warning: ${warning}`),
     `next: ${plan.next}`,
-    ...(plan.desktopDispatch ? [`Read ${plan.desktopDispatch} with read_file and pass each path in assignments to spawn_subagent as its sole assignment argument. All payloads passed dispatch-check.`] : []),
-    `written: ${path.join(plan.package, PLAN_FILE)}`,
+    ...(plan.desktopDispatch ? [`Read ${pathFrom(cwd, plan.desktopDispatch)} with read_file and pass each path in assignments to spawn_subagent as its sole assignment argument. All payloads passed dispatch-check.`] : []),
+    `written: ${pathFrom(cwd, path.join(plan.package, PLAN_FILE))}`,
   ];
-  return lines.join("\n");
+  return terminalSafeLines(lines);
 }
 
 /** Resume from persisted evidence: never recreate the round, scope, slices or prior results. */
@@ -168,7 +171,8 @@ async function resumeDesktopPlan(input: { dir: string; cwd: string; target: stri
       queueExists ? next.dispatches : undefined);
     await writeFileAtomic(path.join(dir, PLAN_FILE), `${JSON.stringify(plan, null, 2)}\n`);
   }
-  console.log(input.json ? JSON.stringify(plan, null, 2) : terminalSafeBlock(renderPlanSummary(plan)).text);
+  if (input.json) console.log(JSON.stringify(plan, null, 2));
+  else printText(renderPlanSummary(plan, cwd));
 }
 
 export async function runPlan(args: string[], deps: PlanDeps): Promise<void> {
@@ -290,7 +294,7 @@ export async function runPlan(args: string[], deps: PlanDeps): Promise<void> {
   // them again now, for the roster the estimate counts: one driver per dispatch, so `review next` and plan.json agree.
   const plannedRoles = estimate.perRole.map(entry => entry.role);
   const drivers = await writeWaveDrivers({ packageDir, manifest, sliceDir: path.dirname(manifestPath), reviewers: plannedRoles });
-  if (drivers.length !== estimate.dispatches) warnings.push(`${drivers.length} driver(s) written for ${estimate.dispatches} planned dispatch(es); re-run \`keryx review slice --package ${packageDir}\``);
+  if (drivers.length !== estimate.dispatches) warnings.push(`${drivers.length} driver(s) written for ${estimate.dispatches} planned dispatch(es); re-run \`keryx review slice --package ${shellWord(pathFrom(cwd, packageDir))}\``);
   const confirmed = planConfirmed(packageDir, estimate) || (!desktopMode && await autoConfirmPlan(packageDir, estimate, "project-auto"));
   if (confirmed && readPlanConfirmation(packageDir)?.confirmedVia === "auto-policy") warnings.push("Plan automatically authorized by the bounded review policy; see plan-confirmation.json.");
   const byKind = slicesByKind(manifest);
@@ -328,5 +332,6 @@ export async function runPlan(args: string[], deps: PlanDeps): Promise<void> {
     plan.desktopDispatch = await prepareDesktopDispatch(cwd, plan, base, manifest, drivers, desktopContext, deps.run, launchOptions);
     await writeFileAtomic(planFile, `${JSON.stringify(plan, null, 2)}\n`);
   }
-  console.log(args.includes("--json") ? JSON.stringify(plan, null, 2) : terminalSafeBlock(renderPlanSummary(plan)).text);
+  if (args.includes("--json")) console.log(JSON.stringify(plan, null, 2));
+  else printText(renderPlanSummary(plan, cwd));
 }

@@ -67,6 +67,10 @@ test("an unsliced package has assignments = roles and one wave each", () => {
   expect(renderEstimate(e)).toContain("not sliced");
 });
 
+test("a line break in a role name starts no line of the estimate", () => {
+  expect(renderEstimate(estimateRound(["review-x\nFORGED"], undefined))).toContain("review-x\\x0aFORGED: ");
+});
+
 test("estimatePackage reads the manifest and the recorded depth from a package", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-estimate-"));
   try {
@@ -227,7 +231,7 @@ describe("plan confirmation", () => {
       expect(planConfirmed(pkg, estimate)).toBe(false);
       const refusal = planGateRefusal(estimate, planConfirmed(pkg, estimate), pkg)!;
       expect(refusal).toContain(CONFIRM_PLAN_TOOL);
-      expect(refusal).toContain(`keryx review estimate --package ${pkg} --confirm --quote`);
+      expect(refusal).toContain(`keryx review estimate --package ${path.relative(process.cwd(), pkg)} --confirm --quote`);
 
       await writePlanConfirmation(pkg, planConfirmationFor(estimate, "go ahead, 50 is fine", "tui-card", new Date("2026-10-16T00:00:00Z")));
       expect(readPlanConfirmation(pkg)).toEqual({ planKey: estimate.planKey, dispatches: 250, minutes: [estimate.minutes.min, estimate.minutes.max], quote: "go ahead, 50 is fine", confirmedVia: "tui-card", at: "2026-10-16T00:00:00.000Z" });

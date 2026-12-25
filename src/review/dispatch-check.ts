@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { commandArgOr } from "../lib/terminal-safe";
+import { commandArgOr, terminalSafeLines } from "../lib/terminal-safe";
 import reviewContextSchema from "../gdskills/bundled/skills/review/review-orchestrator/review-context.schema.json";
 import reviewFindingSchema from "../gdskills/contracts/review-finding.schema.json";
 import reviewerInputSchema from "../gdskills/bundled/skills/review/review-orchestrator/reviewer-input.schema.json";
@@ -204,8 +204,8 @@ export function renderDispatchCheck(result: DispatchCheckResult): string {
   if (result.ok) {
     return `dispatch-check: ${result.checked} payload(s) ok (ceiling ${result.maxBytes} bytes)`;
   }
-  return [
+  return terminalSafeLines([
     `dispatch-check: ${result.errors.length} problem(s) in ${result.checked} payload(s)`,
     ...result.errors.map((error) => `- ${error.code}  ${error.reviewer}${error.path === undefined ? "" : ` ${error.path}`}: ${error.message}`),
-  ].join("\n");
+  ]);
 }

@@ -9,7 +9,7 @@ import path from "node:path";
 import { runLedger } from "../commands/review-ledger";
 import { runDispatchCheck } from "../commands/review-slice";
 import { writeActiveReview } from "./active-review";
-import { checkDispatch, loadReviewerInputSchema } from "./dispatch-check";
+import { checkDispatch, renderDispatchCheck, loadReviewerInputSchema } from "./dispatch-check";
 import { CONFIRM_PLAN_TOOL, packagePlanGate, planConfirmationFor, writePlanConfirmation } from "./estimate";
 import { narrowedSlices, packageRoutingRefusal, sliceTextReader } from "./routing-check";
 import { parseScopedDiff, type SliceManifest } from "./slice";
@@ -109,6 +109,19 @@ describe("checkDispatch model block", () => {
     expect(Object.keys(loaded.properties.model.properties)).toContain("routed");
     expect(Object.keys(loaded.properties.model.properties)).toContain("dispatchable");
   });
+});
+
+test("checkDispatch does not put a reviewer name a shell would run into the command to copy", async () => {
+  const large = { ...payload(ROUTED_MODEL), reviewer: "review-x;touch y", scope_mode: "diff", slices: ["s1"] };
+  const result = await checkDispatch([large], { maxBytes: 10, pathBytes: () => 11 });
+  expect(result.errors.find((error) => error.code === "REVIEWER_INPUT_TOO_LARGE")?.message).toContain("--manifest <manifest> --reviewer <reviewer> --next-wave");
+});
+
+test("renderDispatchCheck starts no line at a line break in a reviewer name", async () => {
+  const result = await checkDispatch([{ ...payload(ROUTED_MODEL), reviewer: "review-x\nFORGED", scope_mode: "diff" }]);
+  expect(result.ok).toBe(false);
+  expect(renderDispatchCheck(result)).toContain("review-x\\x0aFORGED");
+  expect(renderDispatchCheck(result)).not.toMatch(/^FORGED/m);
 });
 
 describe("checkDispatch path fields", () => {

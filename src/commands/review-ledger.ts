@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
-import { printErrorLine } from "../lib/terminal-print";
-import { terminalSafeBlock } from "../lib/terminal-safe";
+import { printErrorLine, printText } from "../lib/terminal-print";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { optionValue } from "../lib/args";
 import { writeFileAtomic } from "../lib/fs";
 import { DISPATCH_KNOWN_ROLES, skipDecision, skipLine, type ReviewerSkip, packageRoundDepth, packageHasBlastRadius, packageHasPrContext, packageScopeFiles, projectRootOfPackage, requiredReviewers, installedReviewerNames, type ReviewMode } from "../review/coverage";
@@ -210,13 +210,13 @@ export function renderLedgerReport(ready: boolean, gaps: LedgerGap[], blockers: 
   for (const line of notRun) lines.push(`- ${line}`);
   if (models.length > 0) lines.push(`models: ${models.map((entry) => `${entry.reviewer} ${entry.model ?? "model not recorded"}`).join(", ")}`);
   if (usage !== undefined) lines.push(usageTotalsLine(usage));
-  for (const gap of gaps) lines.push(`- gap${gap.reviewer ? ` [${gap.reviewer}]` : ""}: ${gap.detail}\n    next: ${gap.next}`);
+  for (const gap of gaps) lines.push(`- gap${gap.reviewer ? ` [${gap.reviewer}]` : ""}: ${gap.detail}`, `    next: ${gap.next}`);
   const waves = gaps.filter((gap) => gap.reviewer !== undefined && gap.waves !== undefined && gap.waves > 0);
   if (waves.length > 0) lines.push(`remaining waves: ${waves.map((gap) => `${gap.reviewer} ${gap.waves}`).join(", ")}`);
   if (!ready) for (const blocker of blockers.slice(0, 10)) lines.push(`- gate: ${blocker}`);
   if (blockers.length > 10) lines.push(`- gate: … and ${blockers.length - 10} more`);
   if (ignored.length > 0) lines.push(`ignored (not reviewer results): ${ignored.join(", ")}`);
-  return lines.join("\n");
+  return terminalSafeLines(lines);
 }
 
 /** The model of each run that has a reviewer result: the recorded one, or none (`model not recorded` in the report). */
@@ -364,6 +364,7 @@ export async function runLedger(args: string[], deps: { rejectUnknownFlags: (arg
     await writeFileAtomic(out, `${JSON.stringify(ledger, null, 2)}\n`);
     if (manifest !== undefined && path.resolve(packageDir) !== inputDir) await writeFileAtomic(path.join(packageDir, SLICE_MANIFEST_COPY), `${JSON.stringify(manifest, null, 2)}\n`);
   }
-  console.log(rest.includes("--json") ? JSON.stringify({ ready, out, gaps, blockers, ignored, ledger }, null, 2) : terminalSafeBlock(renderLedgerReport(ready, gaps, blockers, path.relative(process.cwd(), out) || out, ignored, { dryRun: rest.includes("--dry-run"), notRun: skipped.map(skipLine), models: modelsOf(ledger.dispatch.runs), usage: ledger.usage })).text);
+  if (rest.includes("--json")) console.log(JSON.stringify({ ready, out, gaps, blockers, ignored, ledger }, null, 2));
+  else printText(renderLedgerReport(ready, gaps, blockers, path.relative(process.cwd(), out) || out, ignored, { dryRun: rest.includes("--dry-run"), notRun: skipped.map(skipLine), models: modelsOf(ledger.dispatch.runs), usage: ledger.usage }));
   if (!ready) process.exitCode = 1;
 }

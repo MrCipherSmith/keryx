@@ -1,8 +1,8 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
-import { printError, printErrorLine, printErrorText, printLine, printText } from "../lib/terminal-print";
-import { commandArgOr, terminalSafe, terminalSafeBlock, terminalSafeLines } from "../lib/terminal-safe";
+import { printBanner, printError, printErrorLine, printErrorText, printLine, printLines, printNextSteps, printNote, printRow, printText, type RowPart } from "../lib/terminal-print";
+import { commandArgOr } from "../lib/terminal-safe";
 import { redactCredentials } from "../lib/url-credentials";
 import { pathExists } from "../lib/fs";
 import { readJsonFile, readJsonFileOr } from "../lib/json";
@@ -36,7 +36,8 @@ import {
   type HarnessId,
   type InstallPlan,
 } from "../gdskills/manifest";
-import { banner, heading, note, style, symbols, nextSteps } from "../lib/ui";
+import { heading, style, symbols } from "../lib/ui";
+import { shellWord } from "../lib/shell-quote";
 import {
   applyLearningProposal,
   learnProjectSkill,
@@ -312,7 +313,8 @@ async function overlayCommand(args: string[]): Promise<void> {
       force: rest.includes("--force"),
       allowFlagged: rest.includes("--allow-flagged"),
     });
-    console.log(json ? JSON.stringify(result, null, 2) : terminalSafeBlock(renderOverlayResult(result)).text);
+    if (json) console.log(JSON.stringify(result, null, 2));
+    else printText(renderOverlayResult(result));
     if (result.outcome === "refused" && !result.dryRun) process.exitCode = 1;
   } catch (error) {
     const message = redactCredentials(error instanceof Error ? error.message : String(error));
@@ -513,22 +515,20 @@ async function installSkillsCommand(args: string[]): Promise<void> {
 async function installGdskillsLegacy(profileArg: string | undefined): Promise<void> {
   const profile = normalizeGdskillsProfile(profileArg);
   const metaprojectRoot = path.join(process.cwd(), ".metaproject");
-  banner("keryx skills install", `Profile: ${profile}`);
+  printBanner("keryx skills install", `Profile: ${profile}`);
   if (!(await pathExists(metaprojectRoot))) {
-    console.log(`  ${style.red(symbols.cross)} Metaproject is not initialized.`);
-    console.log(`  ${style.cyan(symbols.arrow)} Run ${style.cyan("keryx init")} first.`);
+    printRow("  ", [style.red, symbols.cross], " Metaproject is not initialized.");
+    printRow("  ", [style.cyan, symbols.arrow], " Run ", [style.cyan, "keryx init"], " first.");
     process.exitCode = 1;
     return;
   }
 
   const result = await installGdskills(metaprojectRoot, profile);
-  console.log(
-    `  ${style.green(symbols.ok)} Installed ${style.bold(String(result.installedSkills))} skills for profile ${style.bold(result.profile)}`,
-  );
+  printRow("  ", [style.green, symbols.ok], " Installed ", [style.bold, String(result.installedSkills)], " skills for profile ", [style.bold, result.profile]);
   heading("Locations");
-  note(`skills   ${relativeToCwd(result.skillsRoot)}`);
-  note(`catalog  ${relativeToCwd(result.catalogPath)}`);
-  note(`manifest ${relativeToCwd(result.manifestPath)}`);
+  printNote(`skills   ${relativeToCwd(result.skillsRoot)}`);
+  printNote(`catalog  ${relativeToCwd(result.catalogPath)}`);
+  printNote(`manifest ${relativeToCwd(result.manifestPath)}`);
   // Notices first and under their own heading: they are work that succeeded
   // (files the sweep removed), and mixing them into "Warnings" buries the
   // entries that actually need the operator.
@@ -544,9 +544,9 @@ async function installGdskillsLegacy(profileArg: string | undefined): Promise<vo
       printLine(`- ${warning}`);
     }
   }
-  nextSteps([
-    `Browse the catalog: ${style.cyan("keryx skills catalog")}.`,
-    `Route a request: ${style.cyan("keryx skills route <target>")}.`,
+  printNextSteps([
+    ["Browse the catalog: ", [style.cyan, "keryx skills catalog"], "."],
+    ["Route a request: ", [style.cyan, "keryx skills route <target>"], "."],
   ]);
 }
 
@@ -596,20 +596,20 @@ async function readStackDetectionForInstall(
 }
 
 function printInstallPlanHuman(plan: InstallPlan): void {
-  banner("keryx skills install", `Profile: ${plan.profile} · Target: ${plan.target}`);
+  printBanner("keryx skills install", `Profile: ${plan.profile} · Target: ${plan.target}`);
   if (plan.components.length > 0) {
     heading("Components");
     for (const component of plan.components) {
-      const icon = component.included ? style.green(symbols.ok) : style.red(symbols.cross);
-      note(`${icon} ${component.id} — ${component.reason}`);
+      const icon: RowPart = component.included ? [style.green, symbols.ok] : [style.red, symbols.cross];
+      printRow("  ", icon, [style.dim, ` ${component.id} — ${component.reason}`]);
     }
   }
   heading("Modules");
   if (plan.modules.length === 0) {
-    note("(none resolved)");
+    printNote("(none resolved)");
   }
   for (const module of plan.modules) {
-    note(`${module.id} (${module.kind}, ${module.files.length} file(s), cost ${module.cost}, ${module.stability})`);
+    printNote(`${module.id} (${module.kind}, ${module.files.length} file(s), cost ${module.cost}, ${module.stability})`);
   }
   if (plan.errors.length > 0) {
     console.log("Errors:");
@@ -617,10 +617,6 @@ function printInstallPlanHuman(plan: InstallPlan): void {
       printLine(`- ${error}`);
     }
   }
-}
-
-function shellWord(value: string): string {
-  return /^[\w:./@=+-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 /**
@@ -674,17 +670,14 @@ async function installFromManifest(opts: {
     } else {
       printInstallPlanHuman(plan);
       if (plan.ok) {
-        nextSteps([
-          `Apply this plan: ${style.cyan(
-            installApplyCommand({
-              profile: plan.profile,
-              target: plan.target,
-              withValues: opts.withValues,
-              withoutValues: opts.withoutValues,
-              includeDeprecated: opts.includeDeprecated,
-            }),
-          )}`,
-        ]);
+        const command = installApplyCommand({
+          profile: plan.profile,
+          target: plan.target,
+          withValues: opts.withValues,
+          withoutValues: opts.withoutValues,
+          includeDeprecated: opts.includeDeprecated,
+        });
+        printNextSteps([["Apply this plan: ", [style.cyan, command]]]);
       }
     }
     if (!plan.ok) process.exitCode = 1;
@@ -707,14 +700,16 @@ async function installFromManifest(opts: {
     console.log(JSON.stringify({ plan, result }, null, 2));
   } else {
     printInstallPlanHuman(plan);
-    console.log(`  ${style.green(symbols.ok)} Wrote ${result.written.length} file(s) for target "${plan.target}".`);
+    printRow("  ", [style.green, symbols.ok], ` Wrote ${result.written.length} file(s) for target "${plan.target}".`);
     if (result.alreadyPresent.length > 0) {
-      console.log(
-        `  ${style.green(symbols.ok)} ${result.alreadyPresent.length} file(s) already present with the bundled content ` +
+      printRow(
+        "  ",
+        [style.green, symbols.ok],
+        ` ${result.alreadyPresent.length} file(s) already present with the bundled content ` +
           "(written by keryx init/update) — left alone and not recorded, so uninstall will not remove them.",
       );
     }
-    for (const line of renderSkippedInstallFiles(result.skipped, style.cyan)) console.log(line);
+    for (const line of renderSkippedInstallFiles(result.skipped)) printLine(line);
     if (result.errors.length > 0) {
       console.log("Errors:");
       for (const error of result.errors) {
@@ -730,16 +725,13 @@ async function installFromManifest(opts: {
  * file `keryx init`/`update` publish is fixed by `keryx update`; any other by
  * `--force`. Exported so the grouping is pinned by a test.
  */
-export function renderSkippedInstallFiles(
-  skipped: readonly ApplySkippedFile[],
-  highlight: (text: string) => string = (text) => text,
-): string[] {
+export function renderSkippedInstallFiles(skipped: readonly ApplySkippedFile[]): string[] {
   const keryxPublished = skipped.filter((file) => file.keryxPublished === true);
   const others = skipped.filter((file) => file.keryxPublished !== true);
   const lines: string[] = [];
   if (keryxPublished.length > 0) {
     lines.push(
-      `Skipped (keryx init/update publish these and they differ from this keryx's copy — an older version's or a local edit; run ${highlight("keryx update")} first, then re-run — it overwrites local edits, so move yours to rules/project/ or project-skills/ first):`,
+      "Skipped (keryx init/update publish these and they differ from this keryx's copy — an older version's or a local edit; run keryx update first, then re-run — it overwrites local edits, so move yours to rules/project/ or project-skills/ first):",
     );
     lines.push(...keryxPublished.map((file) => `- ${file.path}`));
     if (keryxPublished.some((file) => file.path.startsWith(".metaproject/skills/"))) {
@@ -778,19 +770,19 @@ async function doctorSkillsCommand(args: string[]): Promise<void> {
   if (json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    banner("keryx skills doctor", `Target: ${target}`);
+    printBanner("keryx skills doctor", `Target: ${target}`);
     if (report.invalidState.length > 0) {
       console.log("Invalid install-state (refusing to trust it):");
       for (const reason of report.invalidState) {
         printLine(`- ${reason}`);
       }
     } else if (report.entries.length === 0) {
-      note("Nothing recorded for this target.");
+      printNote("Nothing recorded for this target.");
     }
     for (const entry of report.entries) {
-      const icon = entry.status === "ok" ? style.green(symbols.ok) : style.red(symbols.cross);
+      const icon: RowPart = entry.status === "ok" ? [style.green, symbols.ok] : [style.red, symbols.cross];
       const moduleLabel = entry.moduleId !== undefined ? ` (${entry.moduleId})` : "";
-      note(`${icon} [${entry.status}] ${entry.path}${moduleLabel}`);
+      printRow("  ", icon, [style.dim, ` [${entry.status}] ${entry.path}${moduleLabel}`]);
     }
   }
   if (!report.ok) process.exitCode = 1;
@@ -825,11 +817,11 @@ async function uninstallSkillsCommand(args: string[]): Promise<void> {
   if (json) {
     console.log(JSON.stringify(result, null, 2));
   } else {
-    banner("keryx skills uninstall", `Target: ${target}${moduleId !== undefined ? ` · Module: ${moduleId}` : ""}`);
+    printBanner("keryx skills uninstall", `Target: ${target}${moduleId !== undefined ? ` · Module: ${moduleId}` : ""}`);
     if (result.error !== undefined) {
-      console.log(`  ${style.red(symbols.cross)} ${terminalSafe(result.error).text}`);
+      printRow("  ", [style.red, symbols.cross], ` ${result.error}`);
     }
-    console.log(`  ${style.green(symbols.ok)} Removed ${result.removed.length} file(s).`);
+    printRow("  ", [style.green, symbols.ok], ` Removed ${result.removed.length} file(s).`);
     if (result.keptShared !== undefined) {
       console.log("Kept (another owner holds them — another installed module, or keryx init/update):");
       for (const kept of result.keptShared) {
@@ -864,13 +856,11 @@ async function listProjectSkills(args: string[]): Promise<void> {
     return;
   }
 
-  console.log(
-    terminalSafeLines([
-      "| Module | Skill | Target | Path |",
-      "|---|---|---|---|",
-      ...registry.map((entry) => `| ${entry.module} | ${entry.name} | ${entry.target} | ${entry.path} |`),
-    ]),
-  );
+  printLines([
+    "| Module | Skill | Target | Path |",
+    "|---|---|---|---|",
+    ...registry.map((entry) => `| ${entry.module} | ${entry.name} | ${entry.target} | ${entry.path} |`),
+  ]);
 }
 
 async function inspectProjectSkill(args: string[]): Promise<void> {
@@ -920,21 +910,19 @@ async function inspectProjectSkill(args: string[]): Promise<void> {
     return;
   }
 
-  console.log(
-    terminalSafeLines([
-      `Project skill: ${inspection.module}/${inspection.name}`,
-      `Target: ${inspection.target}`,
-      `Path: ${inspection.path}`,
-      `Version: ${inspection.version}`,
-      `Status: ${inspection.status}`,
-      `Last verified: ${inspection.lastVerified}`,
-      "Files:",
-      `- SKILL.md: ${inspection.files.skill}`,
-      `- verification.md: ${inspection.files.verification}`,
-      `- skill-changelog.md: ${inspection.files.changelog}`,
-      `- latest report: ${inspection.files.latestReport}`,
-    ]),
-  );
+  printLines([
+    `Project skill: ${inspection.module}/${inspection.name}`,
+    `Target: ${inspection.target}`,
+    `Path: ${inspection.path}`,
+    `Version: ${inspection.version}`,
+    `Status: ${inspection.status}`,
+    `Last verified: ${inspection.lastVerified}`,
+    "Files:",
+    `- SKILL.md: ${inspection.files.skill}`,
+    `- verification.md: ${inspection.files.verification}`,
+    `- skill-changelog.md: ${inspection.files.changelog}`,
+    `- latest report: ${inspection.files.latestReport}`,
+  ]);
 }
 
 async function readProjectSkillRegistryFromManifest(): Promise<ProjectSkillRegistryEntry[]> {
@@ -1563,18 +1551,16 @@ async function verifySkillCommand(args: string[]): Promise<void> {
       return;
     }
 
-    console.log(
-      terminalSafeLines([
-        `${report.dryRun ? "Would verify" : "Verified"} project skill: ${report.module}/${report.name}`,
-        `Status: ${report.status}`,
-        `Target: ${report.target}`,
-        `Report: ${report.reportPath}`,
-        "Signals:",
-        ...report.signals.map((signal) => `- ${signal.status}: ${signal.name} - ${signal.message}`),
-        ...(report.recommendations.length > 0 ? ["Recommendations:"] : []),
-        ...report.recommendations.map((recommendation) => `- ${recommendation}`),
-      ]),
-    );
+    printLines([
+      `${report.dryRun ? "Would verify" : "Verified"} project skill: ${report.module}/${report.name}`,
+      `Status: ${report.status}`,
+      `Target: ${report.target}`,
+      `Report: ${report.reportPath}`,
+      "Signals:",
+      ...report.signals.map((signal) => `- ${signal.status}: ${signal.name} - ${signal.message}`),
+      ...(report.recommendations.length > 0 ? ["Recommendations:"] : []),
+      ...report.recommendations.map((recommendation) => `- ${recommendation}`),
+    ]);
   } catch (error) {
     printError(error);
     process.exitCode = 1;
@@ -2173,7 +2159,7 @@ Examples:
 }
 
 function printResolveContextHelp(): void {
-  console.log(`keryx skills resolve-context
+  printText(`keryx skills resolve-context
 
 Decides which project rules and project skills a worker must read before it
 writes code or tests, project first, bundled second. Reads files on disk only;
@@ -2219,7 +2205,7 @@ Examples:
 }
 
 function printCreateHelp(command: "create" | "generate"): void {
-  console.log(`keryx skills ${command}
+  printText(`keryx skills ${command}
 
 Usage:
   keryx skills ${command} <target> --module <module> --name <skill-name>
@@ -2333,7 +2319,7 @@ function printSyncHelp(): void {
     return `  ${runtime.padEnd(9)} ${documented}`;
   }).join("\n");
 
-  console.log(`keryx skills sync
+  printText(`keryx skills sync
 
 Usage:
   keryx skills sync --runtime <runtime> --target <dir> [--dry-run] [--json]
@@ -2360,7 +2346,7 @@ Examples:
 function printContractsHelp(): void {
   const schemas = CONTRACTS.map((contract) => `  ${contract.name}`).join("\n");
 
-  console.log(`keryx skills contracts
+  printText(`keryx skills contracts
 
 Usage:
   keryx skills contracts list

@@ -21,6 +21,7 @@
 // Through the security facade, not `security/redact` directly (import-policy
 // ratchet is at its cap; see `src/review/jev-rules.ts`'s identical note).
 
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { redactSensitiveText } from "../security/service";
 import { estimateTokens } from "./cost";
 import type { ScopedRegion } from "./scope";
@@ -265,7 +266,7 @@ export function renderJevCommentsMarkdown(result: JevCommentsRunResult): string 
   ];
   if (result.findings.length === 0) {
     lines.push("_no still-open or escalation-worthy comments_");
-    return `${lines.join("\n")}\n`;
+    return `${terminalSafeLines(lines)}\n`;
   }
   for (const finding of result.findings) {
     lines.push(`## [${finding.id}] ${finding.severity} — ${finding.file ?? "(no file)"}${finding.line !== null ? `:${finding.line}` : ""}`);
@@ -278,7 +279,7 @@ export function renderJevCommentsMarkdown(result: JevCommentsRunResult): string 
     lines.push(`- **Quote**: \`${finding.quote}\``);
     lines.push("");
   }
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }
 
 /**

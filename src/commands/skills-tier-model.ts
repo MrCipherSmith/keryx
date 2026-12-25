@@ -12,6 +12,7 @@ import { isFreeVariantModelId, isModelDerivable, isNonChatModelId, loadModelProf
 import type { FlatPickerProvider } from "../harness/routing/table";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { resolveCallerSession } from "../lib/caller-session";
+import { printError, printErrorLine, printLine } from "../lib/terminal-print";
 import { detectReviewHost } from "../review/host-profile";
 import { discoverSessionCatalogue, readCatalogueFile } from "./session-catalogue";
 import { routeTaskTierModel } from "./subagent-routing";
@@ -157,17 +158,17 @@ file are refused.
 function printRecord(record: TaskTierModel): void {
   console.log("# skills tier-model");
   console.log("");
-  console.log(`tier: ${record.tier}`);
-  console.log(`host: ${record.host}`);
-  console.log(`provider: ${record.provider ?? "none named"}`);
-  console.log(`model: ${record.model ?? "none named"}${record.inherit ? " (inherited from the session)" : ""}`);
-  console.log(`source: ${record.source}`);
-  console.log(`reason: ${record.reason_id}: ${record.reason}`);
+  printLine(`tier: ${record.tier}`);
+  printLine(`host: ${record.host}`);
+  printLine(`provider: ${record.provider ?? "none named"}`);
+  printLine(`model: ${record.model ?? "none named"}${record.inherit ? " (inherited from the session)" : ""}`);
+  printLine(`source: ${record.source}`);
+  printLine(`reason: ${record.reason_id}: ${record.reason}`);
   if (record.placement !== null) {
     const placed = MODEL_TIERS.map((tier) => `${tier}=${record.placement?.tiers[tier] ?? "the session's model"}`);
-    console.log(`placement: ${placed.join(" ")}`);
+    printLine(`placement: ${placed.join(" ")}`);
   }
-  if (record.excluded.length > 0) console.log(`set aside: ${record.excluded.join(" ")}`);
+  if (record.excluded.length > 0) printLine(`set aside: ${record.excluded.join(" ")}`);
 }
 
 export async function skillsTierModelCommand(args: string[], env: Env = process.env): Promise<void> {
@@ -205,11 +206,11 @@ export async function skillsTierModelCommand(args: string[], env: Env = process.
       ...(host === undefined ? {} : { host }),
       ...(supplied === undefined ? {} : { discover: async () => supplied }),
     });
-    for (const line of notes) console.error(`note: ${line}`);
+    for (const line of notes) printErrorLine(`note: ${line}`);
     if (args.includes("--json")) console.log(JSON.stringify(record, null, 2));
     else printRecord(record);
   } catch (error) {
-    console.error(`keryx skills tier-model: ${error instanceof Error ? error.message : String(error)}`);
+    printError(error, { before: ["keryx skills tier-model: "] });
     process.exitCode = 1;
   }
 }

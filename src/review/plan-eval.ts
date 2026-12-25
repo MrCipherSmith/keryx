@@ -7,6 +7,7 @@
 // when given): a finding "lands" under a plan when one of those slices is owned by its reviewer, or is deep. A
 // blocker/major that lands under the old plan but not the new one is a routing regression the eval exists to show.
 
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { estimateRound, type RoundEstimate } from "./estimate";
 import { type BuiltSlice, type SliceManifest, buildSlices, parseScopedDiff, sliceSourceFromDiff } from "./slice";
 import { ROUTABLE_ROLES, routeSlices, type RoutingOptions } from "./slice-routing";
@@ -204,5 +205,5 @@ export function renderPlanEval(result: PlanEval): string {
       lines.push(`- ${f.id} [${f.severity}] ${f.reviewer ?? "(no reviewer)"} ${f.file}${f.line === undefined ? "" : `:${f.line}`}: ${f.landed ? "lands" : "MISSES"} (${f.how}; slices ${f.slices.join(", ") || "none"})${f.oldLanded ? "" : "; old plan missed it too"}`);
     }
   }
-  return lines.join("\n");
+  return terminalSafeLines(lines);
 }

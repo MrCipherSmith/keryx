@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { withFileLock, writeFileAtomic } from "../lib/fs";
+import { shellWord } from "../lib/shell-quote";
 import { type BlastRadius, BLAST_RADIUS_SCOPE_REVIEWER, DEFAULT_BLAST_RADIUS_MAX_FILES, isCapDrop } from "./blast-radius";
 import { type RetryDecision, type RetryState, emptyRetryState, planRetry, scopeFingerprint } from "./retry-plan";
 import { KNOWN_REVIEWER_STATUSES, reviewerStatus } from "./reviewer-status";
@@ -456,7 +457,7 @@ export async function recordRadiusAndPlan(packageDir: string, projectRoot: strin
   try {
     const plan = await ensureChunkPlan(packageDir, projectRoot);
     if (plan === null) return "chunk plan: nothing dropped, no waves needed";
-    return `chunk plan: ${plan.chunks.length} chunk(s) for ${plan.dropped} dropped file(s) written to chunks.json; next: keryx review chunks estimate --package ${packageArg}`;
+    return `chunk plan: ${plan.chunks.length} chunk(s) for ${plan.dropped} dropped file(s) written to chunks.json; next: keryx review chunks estimate --package ${shellWord(packageArg)}`;
   } catch (error) {
     return `chunk plan NOT written: ${error instanceof Error ? error.message : String(error)}`;
   }

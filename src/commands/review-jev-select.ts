@@ -10,7 +10,7 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { printLine, printText } from "../lib/terminal-print";
+import { printErrorText, printLine, printText } from "../lib/terminal-print";
 import { optionValue } from "../lib/args";
 import { revisionOperand } from "../lib/git-revision";
 import { pathExists, writeFileAtomic } from "../lib/fs";
@@ -204,7 +204,7 @@ export async function runJevSelect(args: string[]): Promise<void> {
   // Flow 346, design §5: the one-time consent notice — only when this round
   // is running BECAUSE OF the default, never for an explicit opt-in.
   if (selectGate?.source === "default-because-jev-available" && shouldShowExternalDefaultNotice(cwd)) {
-    console.error(EXTERNAL_DEFAULT_NOTICE_TEXT);
+    printErrorText(EXTERNAL_DEFAULT_NOTICE_TEXT);
   }
 
   if (fixturesDir === undefined) {

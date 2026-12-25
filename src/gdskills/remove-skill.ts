@@ -4,7 +4,8 @@ import path from "node:path";
 import { removeContained, rmdirIfEmptyContained, writeContained } from "../lib/contained-write";
 import { isPathInside, pathExists, toPosix, withFileLock } from "../lib/fs";
 import { readJsonFile, readJsonFileOr } from "../lib/json";
-import { commandArgOr } from "../lib/terminal-safe";
+import { printText } from "../lib/terminal-print";
+import { commandArgOr, terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { BUNDLED_GDSKILLS } from "./catalog";
 import { isMissingPathError } from "./guarded-fs-ops";
 import {
@@ -112,6 +113,11 @@ const LABEL = "keryx skills remove";
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const UNCHANGED = "Nothing was changed.";
 
+/** Every refusal here is one line, whatever the names from the registry, the directory or the command line hold. */
+function refusal(message: string, options?: ErrorOptions): Error {
+  return new Error(terminalSafe(message).text, options);
+}
+
 type Target = {
   module: string;
   name: string;
@@ -185,7 +191,7 @@ function applyFailure(plan: Plan, done: readonly RemovedPart[], failedIndex: num
     .map((planned) => planned.part)
     .filter((part) => part.status === "would-remove")
     .map(describeRemaining);
-  return new Error(
+  return refusal(
     `${LABEL}: could not remove the ${failed === undefined ? "next part" : describe(failed)}: ${cause}. ` +
       `Removed so far: ${removed.length > 0 ? removed.join(", ") : "nothing"}. ` +
       `Still in place: ${remaining.join(", ")}. ` +
@@ -274,7 +280,7 @@ async function planRemoval(projectRoot: string, input: string): Promise<Plan> {
   if (packageStats === undefined) {
     const variant = await packageUnderAnotherSpelling(root, target, registry);
     if (variant !== undefined) {
-      throw new Error(
+      throw refusal(
         `${LABEL}: the package of ${key} is on disk as ${variant}, not ${target.packagePath}. ` +
           `Skill names are case-sensitive, and on a filesystem that ignores case the two are one directory: ` +
           `removing ${key} now would drop its registry entry and catalog row and leave that package in place, still found as a skill. ` +
@@ -395,7 +401,7 @@ async function resolveTarget(
     // are about to name a directory to delete recursively and a report file:
     // they are two plain segments, or the entry is not acted on (F-007).
     if (!addressable) {
-      throw new Error(
+      throw refusal(
         `${LABEL}: the registry entry ${JSON.stringify(key)} is not a <module>/<name> pair of plain path segments. ` +
           `Refusing to remove anything for it. Fix or delete the entry in ${PROJECT_SKILLS_MANIFEST_PATH} by hand. ${UNCHANGED}`,
       );
@@ -405,7 +411,7 @@ async function resolveTarget(
     // package, a directory outside project-skills — is somebody else's (F-002).
     const recorded = (entry as { path?: unknown }).path;
     if (typeof recorded !== "string" || toPosix(recorded).replace(/\/+$/, "") !== packagePath) {
-      throw new Error(
+      throw refusal(
         `${LABEL}: the registry entry for ${key} has "path": ${JSON.stringify(recorded)}, not its own package directory ${packagePath}. ` +
           `Refusing to remove anything for it. Fix the entry's "path" in ${PROJECT_SKILLS_MANIFEST_PATH} and retry. ${UNCHANGED}`,
       );
@@ -432,7 +438,7 @@ async function resolveTarget(
     .map(registryKey)
     .filter((entry): entry is string => entry !== undefined && entry !== key && entry.toLowerCase() === key.toLowerCase());
   if (spelledOtherwise.length > 0) {
-    throw new Error(
+    throw refusal(
       `${LABEL}: ${input} is not registered under that spelling; the registered spelling is ${spelledOtherwise.join(" or ")}. ` +
         `Skill names are case-sensitive: run \`keryx skills remove ${commandArgOr(spelledOtherwise[0] ?? "", "<module>/<name>")}\`. ${UNCHANGED}`,
     );
@@ -441,7 +447,7 @@ async function resolveTarget(
   const bundled = BUNDLED_GDSKILLS.find((skill) => skill.name === key || `${skill.category}/${skill.name}` === key);
   const installedBundled = addressable && (await lstatExact(root, `.metaproject/skills/gdskills/${moduleName}/${skillName}`)) !== undefined;
   if (bundled || installedBundled) {
-    throw new Error(
+    throw refusal(
       `${LABEL}: ${input} is a bundled skill, not a project skill. ` +
         "Bundled skills are managed by `keryx skills install` / `keryx skills uninstall`; " +
         "this command removes only what `keryx skills create` or `keryx skills import` registered.",
@@ -449,7 +455,7 @@ async function resolveTarget(
   }
 
   const known = registry.map(registryKey).filter((entry): entry is string => entry !== undefined);
-  throw new Error(
+  throw refusal(
     `${LABEL}: project skill not found: ${input}. ` +
       (known.length > 0
         ? `Pass <module>/<name>. Registered: ${known.join(", ")}.`
@@ -510,7 +516,7 @@ async function linkTarget(link: string): Promise<string> {
 }
 
 function symlinkRefusal(relativePath: string, resolved: string): Error {
-  return new Error(
+  return refusal(
     `${LABEL}: ${relativePath} is a symlink (to ${resolved}). This command deletes only real directories under the project's own ` +
       `.metaproject/ and will not delete through, or unlink, a link. ${UNCHANGED} Remove the link by hand if that is what you want, then retry.`,
   );
@@ -534,7 +540,7 @@ async function isRealDirectoryChain(root: string, relativePath: string): Promise
       throw symlinkRefusal(shown, await linkTarget(current));
     }
     if (!stats.isDirectory()) {
-      throw new Error(`${LABEL}: ${shown} is not a directory. ${UNCHANGED}`);
+      throw refusal(`${LABEL}: ${shown} is not a directory. ${UNCHANGED}`);
     }
   }
   return true;
@@ -559,15 +565,15 @@ async function locateRewritable(root: string, relativePath: string): Promise<Rew
   if ((await lstatOrMissing(lexical)) === undefined) return undefined;
   const absolute = await realpath(lexical).catch(() => undefined);
   if (absolute === undefined) {
-    throw new Error(`${LABEL}: ${relativePath} is a broken symlink. ${UNCHANGED}`);
+    throw refusal(`${LABEL}: ${relativePath} is a broken symlink. ${UNCHANGED}`);
   }
   if (absolute === root || !isPathInside(root, absolute)) {
-    throw new Error(
+    throw refusal(
       `${LABEL}: ${relativePath} resolves to ${absolute}, outside the project. Refusing to rewrite a file the project does not own. ${UNCHANGED}`,
     );
   }
   if (!(await lstat(absolute)).isFile()) {
-    throw new Error(`${LABEL}: ${relativePath} is not a regular file. ${UNCHANGED}`);
+    throw refusal(`${LABEL}: ${relativePath} is not a regular file. ${UNCHANGED}`);
   }
   const resolvedPath = toPosix(path.relative(root, absolute));
   return resolvedPath === relativePath ? { absolute } : { absolute, resolvedPath };
@@ -676,7 +682,7 @@ export function renderRemoveProjectSkill(result: RemoveProjectSkillResult): stri
   if (result.dryRun) {
     lines.push("Dry run: nothing was changed.");
   }
-  return lines.join("\n");
+  return terminalSafeLines(lines);
 }
 
 const REMOVE_FLAGS = new Set(["--dry-run", "--json"]);
@@ -692,7 +698,7 @@ export async function runSkillsRemoveCommand(args: string[], projectRoot: string
   // or `--all` silently ignored would read as having been honoured.
   const unknown = rest.find((arg) => arg.startsWith("-") && !REMOVE_FLAGS.has(arg));
   if (unknown !== undefined) {
-    throw new Error(`${LABEL}: Unknown option: ${unknown}. Usage: keryx skills remove <module>/<name> [--dry-run] [--json]`);
+    throw refusal(`${LABEL}: Unknown option: ${unknown}. Usage: keryx skills remove <module>/<name> [--dry-run] [--json]`);
   }
   const positional = rest.filter((arg) => !arg.startsWith("-"));
   const skill = positional[0];
@@ -701,7 +707,7 @@ export async function runSkillsRemoveCommand(args: string[], projectRoot: string
     throw new Error("Usage: keryx skills remove <module>/<name> [--dry-run] [--json]");
   }
   if (positional.length > 1) {
-    throw new Error(`${LABEL}: removes one skill per call; got ${positional.join(", ")}.`);
+    throw refusal(`${LABEL}: removes one skill per call; got ${positional.join(", ")}.`);
   }
 
   const result = await removeProjectSkill(projectRoot, { skill, dryRun: rest.includes("--dry-run") });
@@ -709,7 +715,7 @@ export async function runSkillsRemoveCommand(args: string[], projectRoot: string
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  console.log(renderRemoveProjectSkill(result));
+  printText(renderRemoveProjectSkill(result));
 }
 
 export function printSkillsRemoveHelp(): void {

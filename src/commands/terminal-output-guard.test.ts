@@ -1,20 +1,23 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { sha256Hex } from "../gdskills/project-rules";
 import { createFlowService } from "../flow/service";
 import { git } from "../review/layers.test-helpers";
-import { formatReviewDepthLines, loadReviewDepth, renderReviewDepthText, renderReviewLayersText, renderReviewParityText, renderReviewReadinessText } from "../tui/review-panel";
+import { formatReviewDepthLines, loadReviewDepth, renderReviewDegradationText, renderReviewDepthText, renderReviewLayersText, renderReviewParityText, renderReviewReadinessText } from "../tui/review-panel";
 import { flowCommand } from "./flow";
+import { learnCommand } from "./learn";
 import { reviewCommand } from "./review";
 import { skillsCommand } from "./skills";
 
 // One project in which every name somebody else chooses is hostile: a skill, a
 // reviewer, a rule, a glob, a path, a version, an overlap group, a target, an
 // origin. Whatever a command prints of it as text must not act on the terminal
-// and must not start a line of its own. A new command that prints such a value
-// belongs in COMMANDS.
+// and must not start a line of its own. There is one case per output style, not
+// one per command: terminal-output-source-guard.test.ts reads the sources for the
+// rest. A command that prints in a new style belongs in COMMANDS.
 const EVIL = "\u001b[2K\u202e";
 const SHOWN = "\\x1b[2K\\u202e";
 /** For a value that can hold a line break: a JSON string or a file name. */
@@ -24,6 +27,8 @@ const RUN = ";touch x";
 const SKILLS = ".metaproject/project-skills/review";
 const RULE = `.metaproject/rules/project/r${BREAK}.mdc`;
 const PACKAGE = ".metaproject/reviews/pr-7";
+const REPLY = `${PACKAGE}/raw/review-x-w1.txt`;
+const SHA = "a".repeat(64);
 const PROPOSAL = ".metaproject/data/gdskills/proposals/p.json";
 const start = process.cwd();
 const startExitCode = process.exitCode;
@@ -85,6 +90,24 @@ beforeEach(async () => {
       skipped: [{ reviewer: `review-y${BREAK}`, reason: `why${BREAK}` }],
     },
   });
+  await put(`${PACKAGE}/slices/manifest.json`, { maxBytes: 1000, waveBytes: 1000, slices: [{ id: "s1", path: "s1.diff", files: ["src/a.ts"], bytes: 5, roles: [`review-x${BREAK}`, "review-logic"] }] });
+  await put(`${PACKAGE}/slices/s1.diff`, "+ a\n");
+  // A reviewer whose name breaks the line, and who asks a question that does.
+  await put(REPLY, `\`\`\`REVIEW_RESULT\n${JSON.stringify({ status: "NEEDS_CONTEXT", reviewer: `review-x${BREAK}`, slices: [], findings: [], needs_context: [`which${BREAK}?`] })}\n\`\`\`\n`);
+  await put(`.metaproject/data/gdskills/reports/r${BREAK}-verification.json`, { skillPath: `${SKILLS}/review-one` });
+  await put(`.claude/skills/f${BREAK}.md`, "x\n");
+  await put(".metaproject/data/skills/install-state/keryx-shell.json", {
+    schemaVersion: "1.0.0", target: "keryx-shell", recordedAt: "2026-01-01T00:00:00.000Z",
+    installedModules: [{ moduleId: "review", writtenPaths: [`../x${BREAK}`], sha256: { [`../x${BREAK}`]: SHA }, managedSentinel: true }],
+  });
+  const pattern = {
+    schemaVersion: 1, id: "testing.house-ab12cd34", trigger: `trigger${BREAK}`, action: `action${BREAK}`, domain: "testing", scope: "project",
+    project: { identity: SHA, identityKind: "path-hash" }, confidence: 0.4, confidenceLevel: "low", status: "candidate", supersededBy: null,
+    evidence: [{ kind: "reinforcement", sourceType: "observation", sourceRef: `ref${BREAK}`, observedAt: "2026-01-01T00:00:00.000Z", weight: 1 }],
+    reviewerProfile: null, redaction: { scanned: true, findings: [] }, graduation: null, provenance: { extractor: "house", extractorKind: "deterministic" },
+    ttl: { expiresAt: "2099-01-01T00:00:00.000Z" }, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  await put(".metaproject/data/learning/candidates/testing.house-ab12cd34.json", pattern);
   process.chdir(project);
   printed = [];
   const keep = (...parts: unknown[]): void => void printed.push(parts.join(" "));
@@ -126,7 +149,28 @@ const COMMANDS: [string, string[]][] = [
   ["review", ["reviewers"]],
   ["review", ["required", "--scope", "scope.json", "--depth", "full"]],
   ["review", ["verdict", "pr-7"]],
+  ["skills", ["doctor"]],
+  ["skills", ["doctor", "--target", "keryx-shell"]],
+  ["skills", ["uninstall", "--target", "keryx-shell"]],
+  ["skills", ["uninstall", "--module", `m${BREAK}`]],
+  ["skills", ["create", `house${EVIL}`]],
+  ["skills", ["scout", "house", "--scope", "all"]],
+  ["skills", ["eval", `no${BREAK}`]],
+  ["skills", ["remove", "review/review-one", "--dry-run"]],
+  ["skills", ["remove", "nope"]],
+  ["review", ["consolidate", "--package", PACKAGE, "--out", `${PACKAGE}/f${BREAK}.json`]],
+  ["review", ["next", "--package", PACKAGE]],
+  ["review", ["ledger", "build", "--package", PACKAGE, "--dry-run"]],
+  ["review", ["retry-plan", "--manifest", `${PACKAGE}/slices/manifest.json`, "--result", REPLY, "--dry-run"]],
+  ["learn", ["list", "--domain", `d${BREAK}`]],
+  ["learn", ["review", "testing.house-ab12cd34"]],
 ];
+
+// eslint-disable-next-line no-control-regex -- keryx's own colour codes are taken off first.
+const uncoloured = (text: string): string => text.replace(/\u001b\[\d+m/g, "");
+
+const run = (area: string, args: string[]): Promise<void> =>
+  area === "skills" ? skillsCommand(args) : area === "learn" ? learnCommand(args, { cwd: project, env: { KERYX_HOME: base } }) : reviewCommand(args);
 
 test.each([
   ["verify", ["verify", SKILL, "--dry-run"]],
@@ -139,8 +183,96 @@ test.each([
 });
 
 test.each(COMMANDS)("keryx %s %p prints a hostile project with control characters made visible", async (area, args) => {
-  await (area === "skills" ? skillsCommand(args) : reviewCommand(args));
-  expectSafe(printed.join("\n"));
+  await run(area, args);
+  expectSafe(uncoloured(printed.join("\n")));
+});
+
+test("keryx skills stocktake, eval and references suggest show a value of a broken file with control characters made visible", async () => {
+  await mkdir(path.join(project, SKILLS, `unread${BREAK}`));
+  await symlink("gone.md", path.join(project, SKILLS, `unread${BREAK}`, "SKILL.md"));
+  await put(`${SKILLS}/review-two/evals.json`, { scenarios: [{ id: `s${BREAK}` }] });
+  await put(".metaproject/rules/project/references.json", { schemaVersion: 1, references: [{ path: `docs/${BREAK}.md`, [`k${BREAK}`]: 1 }] });
+  for (const args of [["stocktake", "--scope", "all"], ["eval", "review/review-two"], ["references", "suggest"]]) {
+    printed.length = 0;
+    await skillsCommand(args);
+    expectSafe(uncoloured(printed.join("\n")));
+  }
+}, 60_000);
+
+test("skills remove --rule names a rule it cannot remove with control characters made visible", async () => {
+  for (const ref of [`no${BREAK}`, `../no${BREAK}`]) {
+    printed.length = 0;
+    await skillsCommand(["remove", "--rule", ref]);
+    expectSafe(printed.join("\n"));
+  }
+});
+
+/** Runs `step` as if at a terminal whose operator answers `answer`, and returns what the terminal showed. */
+async function atTerminal(step: () => Promise<void>, answer = ""): Promise<string> {
+  const saved = (["stdin", "stdout"] as const).map((name) => [name, Object.getOwnPropertyDescriptor(process, name)!] as const);
+  const input = Object.assign(new PassThrough(), { isTTY: true });
+  const output = Object.assign(new PassThrough(), { isTTY: true, columns: 4000 });
+  let shown = "";
+  let answered = false;
+  output.on("data", (chunk: Buffer) => {
+    shown += chunk.toString("utf8");
+    // What is typed is echoed here too, so the answer is given once.
+    if (answered || !/(decline:|\[y\/N\]) /.test(shown)) return;
+    answered = true;
+    input.write(`${answer}\r`);
+  });
+  Object.defineProperty(process, "stdin", { value: input, configurable: true });
+  Object.defineProperty(process, "stdout", { value: output, configurable: true });
+  try {
+    await step();
+  } finally {
+    for (const [name, descriptor] of saved) Object.defineProperty(process, name, descriptor);
+  }
+  // eslint-disable-next-line no-control-regex -- readline's own cursor moves (column, erase to the end) are taken off first.
+  return shown.replace(/\u001b\[(\d+G|0J)/g, "");
+}
+
+test.each([
+  ["waive-mutation", ["waive-mutation", "--package", PACKAGE, "--reason", `r${BREAK}`]],
+  ["override-reviewers", ["override-reviewers", "--package", PACKAGE, "--reason", "r", "--selected", "review-logic"]],
+  ["decide-premise", ["decide-premise", "--package", PACKAGE, "--finding", "LY-1", "--answer", "dismiss", "--reason", `r${BREAK}`]],
+])("the terminal question of keryx review %s is one line with control characters made visible", async (_name, args) => {
+  await put(`${PACKAGE}/manifest.json`, { reviewId: "pr-7", createdAt: "2026-10-12T10:00:00Z", target: { kind: "pr", ref: "acme/app#7", head: `abc${BREAK}` } });
+  await put(`${PACKAGE}/findings.json`, [{ id: "LY-1", reviewer: "review-logic", severity: "major", problem: `p${EVIL}`, file: "src/a.ts", line: 1, premise: { verdict: "challenged", judge: "review-premise", question: `q${BREAK}` } }]);
+  const question = await atTerminal(() => reviewCommand(args));
+  expect(question).toContain("Type your own words to confirm");
+  // eslint-disable-next-line no-control-regex -- control characters are what must be absent.
+  expect(question.trimEnd()).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202e]/);
+  if (args[0] !== "decide-premise") expect(question).toContain(SHOWN);
+  expect(printed.join("\n")).toContain("not confirmed; nothing was recorded");
+});
+
+test("keryx review publish asks about a hostile pull request in one line, and says when the body it shows is not the posted one", async () => {
+  const manifest = {
+    schemaVersion: 1, reviewId: "pr-7", mode: "review-flow", status: "draft", createdAt: "2026-10-12T10:00:00Z", coverage: [],
+    artifacts: { scope: "scope.md", coverage: "coverage.md", report: "report.md", findings: "findings.json", learning: "learning.md", decisions: "decisions.md" },
+  };
+  const target = (ref: string): Promise<void> => put(`${PACKAGE}/manifest.json`, { ...manifest, target: { kind: "pr", ref } });
+  const publish = (body: string): Promise<string> => {
+    printed.length = 0;
+    return put(`${PACKAGE}/report.md`, body).then(() =>
+      atTerminal(() => reviewCommand(["publish", "pr-7", "--partial"], { postReview: async () => ({ ok: true, detail: "ok" }), prLookup: async () => null, prFiles: async () => null }), "n"),
+    );
+  };
+  await target(`acme/app#7${BREAK}`);
+  const question = await publish(`# Review\r\n\r\nBad${EVIL}\r\n`);
+  expect(printed.join("\n")).toContain("--- review body");
+  expect(question).toContain("Post this COMMENT review to ");
+  expectSafe(question.trimEnd());
+  const text = printed.join("\n");
+  expectSafe(text);
+  expect(text).toContain("control and invisible characters are shown above as escapes");
+  expect(text).toContain("review not published");
+
+  await target("acme/app#7");
+  await publish("# Review\r\n\r\nFine\r\n");
+  expect(printed.join("\n")).toContain("# Review\n\nFine\n");
+  expect(printed.join("\n")).not.toContain("escapes");
 });
 
 test("skills sync lists the files it copies with control characters made visible", async () => {
@@ -171,14 +303,14 @@ test("a command printed for copying never carries a registry name a shell would 
 test("the review panel and the /review texts show a package with control characters made visible", async () => {
   const rows = await loadReviewDepth(project);
   const evil = { reviewer: `review-x${BREAK}`, reason: `overlap group group${BREAK}` };
-  const row = { ...rows[0]!, excluded: [evil], missing: [evil.reviewer], rolesOff: [evil.reviewer], timing: `timing${BREAK}` };
+  const row = { ...rows[0]!, excluded: [evil], missing: [evil.reviewer], rolesOff: [evil.reviewer], timing: `timing${BREAK}`,
+    parity: { notRun: 1, cap: undefined, notRunIds: [`m${BREAK}`], held: [], followUps: [{ id: "review-x:fu1", text: `do${BREAK}`, state: "open" as const }] },
+    degradation: [{ id: `F${BREAK}`, severity: "major", degradationClass: undefined, evidenceKind: undefined, unproven: false, originalSeverity: undefined, file: undefined }] };
   const lines = formatReviewDepthLines([row]);
   expect(lines.filter((line) => line.includes("\n"))).toEqual([]);
   expectSafe(lines.join("\n"));
-  for (const render of [renderReviewDepthText, renderReviewLayersText, renderReviewParityText, renderReviewReadinessText]) {
-    expect(render([row])).toContain("Review ");
-    // Without a parity record that text names no review, so the absence is what counts.
-    expectSafe(`${SHOWN}${render([row])}`);
+  for (const render of [renderReviewDepthText, renderReviewLayersText, renderReviewParityText, renderReviewDegradationText, renderReviewReadinessText]) {
+    expectSafe(render([row]));
   }
 });
 

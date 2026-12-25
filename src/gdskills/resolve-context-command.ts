@@ -1,6 +1,7 @@
 import { optionValue, optionValues } from "../lib/args";
 import { writeContained } from "../lib/contained-write";
-import { terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
+import { printErrorLine, printLine, printText } from "../lib/terminal-print";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { type ContextFor, type ProjectContextResolution, recordLastResolve, resolveProjectContext } from "./context-resolver";
 
 const USAGE =
@@ -53,11 +54,14 @@ export async function runResolveContextCommand(args: string[], projectRoot: stri
   const json = `${JSON.stringify(result, null, 2)}\n`;
   const outPath = optionValue(args, "--out");
   if (outPath !== undefined && outPath !== "") await writeContained(projectRoot, outPath, json);
-  for (const warning of result.warnings) console.error(terminalSafe(`warning: ${warning}`).text);
-  if (args.includes("--json")) console.log(json.trimEnd());
+  for (const warning of result.warnings) printErrorLine(`warning: ${warning}`);
+  if (args.includes("--json")) console.log(JSON.stringify(result, null, 2));
   else {
-    console.log(renderResolutionMarkdown(result).trimEnd());
-    if (outPath !== undefined && outPath !== "") console.log(`\nResolved context written to ${outPath}`);
+    printText(renderResolutionMarkdown(result).trimEnd());
+    if (outPath !== undefined && outPath !== "") {
+      console.log("");
+      printLine(`Resolved context written to ${outPath}`);
+    }
   }
   return result;
 }

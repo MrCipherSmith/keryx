@@ -2,7 +2,7 @@
 // conditional-read declarations in `.metaproject/rules/project/references.json`.
 // The router in skills.ts dispatches here; the analysis is gdskills/references-check.ts.
 
-import { printErrorLine } from "../lib/terminal-print";
+import { printErrorLine, printText } from "../lib/terminal-print";
 import { terminalSafeLines } from "../lib/terminal-safe";
 import { checkReferences, suggestReferences, type ReferencesCheckReport } from "../gdskills/references-check";
 
@@ -48,7 +48,8 @@ export async function referencesCommand(args: string[], projectRoot: string = pr
 
   if (action === "check") {
     const report = await checkReferences(projectRoot);
-    console.log(args.includes("--json") ? JSON.stringify(report, null, 2) : renderReferencesReport(report));
+    if (args.includes("--json")) console.log(JSON.stringify(report, null, 2));
+    else printText(renderReferencesReport(report));
     if (!report.ok) process.exitCode = 1;
     return;
   }

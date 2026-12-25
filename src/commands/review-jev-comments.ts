@@ -28,6 +28,8 @@ import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { optionValue } from "../lib/args";
 import { pathExists, writeFileAtomic } from "../lib/fs";
+import { printErrorLine, printErrorText, printText } from "../lib/terminal-print";
+import { commandArgOr } from "../lib/terminal-safe";
 import { hunkRegionsFromDiff } from "../review/conform-state";
 import type { ScopedRegion } from "../review/scope";
 import { createFixtureConformPrPort, createGhConformPrPort, type ConformPrInfo, type ConformPrPort } from "../review/conform-pr-port";
@@ -445,7 +447,7 @@ export async function runJevComments(args: string[]): Promise<void> {
   // AC5: opt-in per project, refused before any read or network call.
   const refusal = await jevCommentsGateRefusal(cwd);
   if (refusal !== undefined) {
-    console.error(refusal);
+    printErrorText(refusal);
     process.exitCode = 1;
     return;
   }
@@ -455,8 +457,8 @@ export async function runJevComments(args: string[]): Promise<void> {
 
   const ledgerFile = prCommentsStatePath(cwd, repo, number);
   if (fixturesDir === undefined && !(await pathExists(ledgerFile))) {
-    console.error(
-      `No comment ledger at ${ledgerFile} — run \`keryx review comments collect --repo ${repo} --pr ${number} --sha <sha>\` first. ` +
+    printErrorLine(
+      `No comment ledger at ${ledgerFile} — run \`keryx review comments collect --repo ${commandArgOr(repo, "<owner/repo>")} --pr ${number} --sha <sha>\` first. ` +
         "review-jev-comments reads the existing ledger; it never collects from GitHub itself.",
     );
     process.exitCode = 1;
@@ -473,5 +475,5 @@ export async function runJevComments(args: string[]): Promise<void> {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  console.log(renderJevCommentsMarkdown(result));
+  printText(renderJevCommentsMarkdown(result));
 }

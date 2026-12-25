@@ -133,4 +133,13 @@ describe("commentsFindingStats / renderJevCommentsMarkdown", () => {
     expect(markdown).toContain("# review-jev-comments");
     expect(markdown).toContain(finding.id);
   });
+
+  test("a line break in a comment's file name starts no line, with findings and without", () => {
+    const finding = synthesizeCommentFinding(facts({ path: "a\nFORGED" }), "still-open")!;
+    const run = { status: "DONE", reviewer: "review-jev-comments", summary: "s\nFORGED", stats: commentsFindingStats([]) } as const;
+    expect(renderJevCommentsMarkdown({ ...run, findings: [] })).toContain("s\\x0aFORGED\n");
+    const markdown = renderJevCommentsMarkdown({ ...run, findings: [finding] });
+    expect(markdown).toContain("a\\x0aFORGED");
+    expect(markdown).not.toMatch(/^FORGED/m);
+  });
 });

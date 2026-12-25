@@ -72,7 +72,7 @@ export async function resolveRegisteredSkillTarget(
   }
   const skill = resolveSkillForLearning({ registry, explicitSkill: skillArg, source: "", sourcePath: "" });
   if (!skill) {
-    throw new Error(`Unable to resolve project skill "${skillArg}". Pass an existing "<module>/<name>".`);
+    throw new Error(`Unable to resolve project skill "${terminalSafe(skillArg).text}". Pass an existing "<module>/<name>".`);
   }
   return skill;
 }
@@ -88,7 +88,7 @@ export async function learnProjectSkill(
 
   const absoluteSourcePath = path.resolve(projectRoot, options.sourcePath);
   if (!(await pathExists(absoluteSourcePath))) {
-    throw new Error(`Learning source not found: ${options.sourcePath}`);
+    throw new Error(`Learning source not found: ${terminalSafe(options.sourcePath).text}`);
   }
 
   const manifest = await readManifest(projectRoot);
@@ -158,10 +158,10 @@ export async function applyLearningProposal(
 ): Promise<ApplyLearningProposalResult> {
   const absoluteProposalPath = path.resolve(projectRoot, proposalPath);
   if (!isPathInside(projectRoot, absoluteProposalPath)) {
-    throw new Error(`Learning proposal must be inside the project: ${proposalPath}`);
+    throw new Error(`Learning proposal must be inside the project: ${terminalSafe(proposalPath).text}`);
   }
   if (!(await pathExists(absoluteProposalPath))) {
-    throw new Error(`Learning proposal not found: ${proposalPath}`);
+    throw new Error(`Learning proposal not found: ${terminalSafe(proposalPath).text}`);
   }
 
   return withFileLock(path.join(projectRoot, ".metaproject", "data", "gdskills", "learn.lock"), async () => {
