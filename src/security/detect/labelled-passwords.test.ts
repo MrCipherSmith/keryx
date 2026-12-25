@@ -58,6 +58,15 @@ const FORMS: Record<string, (value: string) => string> = {
   "a patch on a card's one line": (v) => `@@ -1 +1,3 @@ ⏎ -old ⏎ +Password: ⏎ + ⏎ +${v} ⏎ `,
   "a suffix": (v) => `DB_PASSWORD_PROD=${v} ./x.sh`,
   "a short name in the environment": (v) => `DB_PASS=${v} ./x.sh`,
+  "one word": (v) => `dbpass=${v} ./x.sh`,
+  "one word in capitals": (v) => `ADMINPASS=${v} ./x.sh`,
+  "one word that holds another label": (v) => `ROOTPASS=${v} ./x.sh`,
+  "one word in YAML": (v) => `smtppass: ${v}`,
+  "one word, pw": (v) => `rootpw=${v}`,
+  "one word, password": (v) => `dbpassword: ${v}`,
+  "one word in a patch": (v) => `@@ -1 +1,2 @@\n a\n+userpass=${v}\n`,
+  "an option of one word": (v) => `x --dbpass ${v}`,
+  "an option of one word with one dash": (v) => `keytool -storepass ${v} -list`,
   "DB_PW": (v) => `export DB_PW='${v}'`,
   "a number behind the name": (v) => `password1 = ${v}`,
   "a word behind the name": (v) => `passwordValue: ${v}`,
@@ -96,6 +105,9 @@ const KEY_FORMS: Record<string, (value: string) => string> = {
   "beside the label in quotes": (v) => `password "${v}"`,
   "PIN": (v) => `PIN: ${v}`,
   "access code": (v) => `Access code: ${v}`,
+  "accesskey": (v) => `accesskey=${v}`,
+  "authtoken": (v) => `authtoken=${v}`,
+  "an environment's RENDER_PASS": (v) => `RENDER_PASS=${v}`,
   "a key with a suffix": (v) => `API_KEY_PROD=${v}`,
   "encryption key": (v) => `ENCRYPTION_KEY=${v}`,
   "set by a call": (v) => `user.setPassword("${v}");`,
@@ -116,6 +128,12 @@ const KEY_FORMS: Record<string, (value: string) => string> = {
 
 /** Ordinary text and code: not one character of it changes. */
 const READABLE: string[] = [
+  // A commit, a checksum, an id, a step of some work, a contact or an error by its number.
+  "echo 'pin: 5f1c09a' >> notes.md", "Release pin: `5f1c09ab77de42015f1c09ab77de42015f1c09ab`", "pin: \"5f1c09ab77de42015f1c09ab77de42015f1c09ab\"", "keryx review show review-security-code:9f41c07ab2de", "\"id\": \"review-security-code-w7:S-1301\"", "review-security-code:routed-out:f475fe3bc833",
+  "\"src/api/refresh-token.ts\": \"5f1c09ab77de42015f1c09ab77de42015f1c09ab77de42015f1c09ab77de4201\"", "\"src/auth/reset-password.ts\": \"5f1c09ab77de42015f1c09ab77de42015f1c09ab77de42015f1c09ab77de4201\"", "login-password.tsx: 3f9a1c2",
+  "pin: \"GPIO13b\"", "access_code: \"E1042x\"", "security codes: SEC-12a", "renderPass: \"gbuffer2x\"", "render pass: rgba16f", "mutation pass: M-E02-5a, 5b", "\"pass_criteria\": [\n  \"Pins `some-org/action@v2` to a commit such as 3c9e41d7ab.\"\n]",
+  "bypass=Zq8vLm3xTr", "const compass = Zq8vLm3xTr;", "multipass: ubuntu22x", "monkey: banana2x",
+  "src/a.ts#readToken=>src/lib/b2.ts#open", "{\"id\":\"a.ts#globToken=>/[a-z0-9]{4,}/.test\"}", "const token = match![1]!;", "f(\"password:\".repeat(40_000));",
   // Prose.
   "password: required", "Password: required, at least 8 characters", "the password: field is empty", "The password is required.", "The password is stored in the keychain.", "password: see README.md",
   "password: must contain 12 characters", "Password: 8-64 characters", "Password: 12characters minimum", "password: optional", "Password: not set", "Password:\nrequired", "Password:\n\n- at least 12 characters\n- one digit",

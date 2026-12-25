@@ -53,6 +53,9 @@ const PATTERNS: readonly RegExp[] = [
   String.raw`${PROGRAM}unzip\s${REST}-[A-Za-z]*P[ \t]*${VALUE}`,
   String.raw`${PROGRAM}7z[azr]?\s${REST}-p${VALUE}`,
   String.raw`${PROGRAM}openssl\s+(?:enc|aes[\w-]*|des[\w-]*|bf[\w-]*|camellia[\w-]*|chacha20)\s${REST}-k[ \t]+${VALUE}`,
+  String.raw`${PROGRAM}gh\s${REST}secret\s+set\s${REST}(?:-b|--body)(?:=|[ \t]*)${VALUE}`,
+  // `echo password | docker login --password-stdin`, and `echo value | gh secret set NAME`.
+  String.raw`${PROGRAM}(?:echo|printf)[ \t]+(?:-[neE]+[ \t]+|--[ \t]+)*(?:(?:"%s(?:\\n)?"|'%s(?:\\n)?'|%s)[ \t]+)?${VALUE}[ \t]*\|[^\n|;&]{0,400}?(?:\s--password-stdin(?![\w-])|\bgh\s[^\n|;&]{0,400}\bsecret\s+set\s)`,
   // `htpasswd -nb user password`, and `htpasswd -b file user password`.
   String.raw`\bhtpasswd${flagged("n")}${flagged("b")}${FLAG}+[ \t]+${WORD}[ \t]+${VALUE}`,
   String.raw`\bhtpasswd(?!${FLAG}*?[ \t]+-[A-Za-z]*n)${flagged("b")}${FLAG}+[ \t]+${WORD}[ \t]+${WORD}[ \t]+${VALUE}`,

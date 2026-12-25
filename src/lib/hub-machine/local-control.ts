@@ -112,7 +112,8 @@ function holdOwnerLock(configDir:string):()=>void{
  if(heldOwnerLocks.has(file))throw new MachineError('local-control-busy');
  try{protectedWrite(file,'',true);}catch(cause){if(errno(cause)!=='EEXIST')throw cause;}
  validateProtectedFile(file,65536);const db=new Database(file,{create:false,strict:true});
- try{db.exec('PRAGMA busy_timeout=0');db.exec('BEGIN EXCLUSIVE');}catch(cause){db.close();throw (errno(cause)??'').startsWith('SQLITE_BUSY')?new MachineError('local-control-busy',{cause}):cause;}
+ // Without a short wait, starts at the same moment can refuse one another and leave no owner at all. A living owner never lets go.
+ try{db.exec('PRAGMA busy_timeout=250');db.exec('BEGIN EXCLUSIVE');}catch(cause){db.close();throw (errno(cause)??'').startsWith('SQLITE_BUSY')?new MachineError('local-control-busy',{cause}):cause;}
  heldOwnerLocks.set(file,db);
  return()=>{if(heldOwnerLocks.get(file)!==db)return;heldOwnerLocks.delete(file);db.close();};
 }

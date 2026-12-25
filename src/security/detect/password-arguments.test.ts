@@ -7,6 +7,17 @@ import { redactSensitiveText } from "../service";
 const PW = ["Zq8", "vLm2", "Rt"].join("");
 
 const MASKED: string[] = [
+  `gh secret set NAME --body ${PW}`,
+  `gh secret set NAME --body="${PW}" --repo o/r`,
+  `gh secret set -R o/r NAME -b'${PW}'`,
+  `echo ${PW} | docker login ghcr.io -u me --password-stdin`,
+  `echo -n '${PW}' | docker login --password-stdin`,
+  `echo "${PW}" \\\n  | sudo docker login --password-stdin`,
+  `printf ${PW}|docker login --password-stdin`,
+  `printf '%s\\n' "${PW}" | docker login --password-stdin`,
+  `echo ${PW} | gh secret set NAME`,
+  `printf '%s' '${PW}' | gh secret set NAME --repo o/r`,
+  `echo "${PW}" | gh -R o/r secret set NAME`,
   `mongosh -u app -p ${PW}`,
   `mongo --host db -p${PW}`,
   `mongosh --password '${PW}'`,
@@ -73,6 +84,17 @@ const MASKED: string[] = [
 ];
 
 const UNTOUCHED: string[] = [
+  "gh secret set NAME < value.txt",
+  'gh secret set NAME --body "$VALUE"',
+  "gh secret set -f .env",
+  'echo "$VALUE" | gh secret set NAME',
+  "echo done1 | tee log.txt; gh secret set NAME",
+  "echo step1 | gh issue create --title secret",
+  "gh pr create --title 'secret set' --body text",
+  'echo "$VALUE" | docker login --password-stdin',
+  "echo ${{ secrets.VALUE }} | docker login --password-stdin",
+  "cat value.txt | docker login --password-stdin",
+  "echo done | tee log.txt; docker login --password-stdin",
   "mongosh --port 27017 db",
   "docker run -d --name mongo -p 27017:27017 mongo:7",
   "docker compose run mongo -p 27017",

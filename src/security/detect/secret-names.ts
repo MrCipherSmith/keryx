@@ -13,7 +13,13 @@ const CODE = /^(?:pin|otp|totp|pincode|passcode|пин|пинкод)$|passcodes?
 const KEY_OF = /^(?:api|access|private|secret|auth|encryption|signing|master|recovery|jwt|session|service|deploy|webhook|доступа)$/u;
 const CODE_OF = /^(?:access|verification|backup|recovery|security|auth|login|sms|confirmation|pin|код|пин)$/u;
 /** Behind the secret's name these make it a name of something else. */
-const ABOUT = /^(?:at|on|expir\w*|ttl|age|time|timeout|timestamp|date|created|updated|changed|issued|last|count|counts|number|limit|limits|length|len|size|max|min|total|usage|used|budget|cost|version|ids?|name|names|type|kind|hash|hashed|salt|policy|reset|rule|rules|field|input|element|el|ref|label|hint|error|errors|message|msg|title|placeholder|regex|re|pattern|format|prefix|suffix|file|path|dir|url|uri|index|offset|position|pos|line|column|attempts|tries|strength|required|enabled|visible|is|manager|store|provider|service|schema|format|algorithm|rounds|iterations|хеш|политика)$/u;
+const ABOUT = /^(?:at|on|expir\w*|ttl|age|time|timeout|timestamp|date|created|updated|changed|issued|last|count|counts|number|limit|limits|length|len|size|max|min|total|usage|used|budget|cost|version|criteria|criterion|rate|ratio|threshold|ids?|name|names|type|kind|hash|hashed|salt|policy|reset|rule|rules|field|input|element|el|ref|label|hint|error|errors|message|msg|title|placeholder|regex|re|pattern|format|prefix|suffix|file|path|dir|url|uri|index|offset|position|pos|line|column|attempts|tries|strength|required|enabled|visible|is|manager|store|provider|service|schema|format|algorithm|rounds|iterations|хеш|политика)$/u;
+
+/** Names written as one word: `dbpass`, `ADMINPASS`, `rootpw`; `accesskey`. Words that only end the same are none. */
+const ONE_WORD = /^(?!(?:by|com|kom|encom|sur|tres|over|under|pre|sub|multi|re|render|shader)pass$)\p{Ll}{2,20}(?:pass|pw)$/u;
+const ONE_WORD_KEY = /^(?:api|access|private|secret|auth|encryption|signing|master|recovery|jwt|session|service|deploy|webhook)key$/u;
+/** With one of these in front a pass is a step of some work: `renderPass`, `first pass`. */
+export const PASS_OF_WORK = /^(?:render|shader|shadow|depth|compiler|first|second|third|review|lint|mutate|mutation)$/u;
 
 const piecesOf = (name: string): string[] => (name.match(/\p{Lu}?\p{Ll}+|\p{Lu}+(?!\p{Ll})|\d+/gu) ?? []).map((piece) => piece.toLowerCase());
 
@@ -24,9 +30,11 @@ export function secretKindOf(name: string): SecretKind | undefined {
     const piece = pieces[at]!;
     const before = pieces[at - 1] ?? "";
     let kind: SecretKind | undefined;
-    if (PASSWORD.test(piece)) kind = "password";
+    // `RENDER_PASS` of an environment is a password.
+    if (piece === "pass" && PASS_OF_WORK.test(before) && /\p{Ll}/u.test(name)) return undefined;
+    if (PASSWORD.test(piece) || ONE_WORD.test(piece)) kind = "password";
     else if (CODE.test(piece) || (/^(?:codes?|код)$/u.test(piece) && CODE_OF.test(before)) || (piece === "доступа" && before === "код")) kind = "code";
-    else if (KEY.test(piece) || (/^(?:key|ключ)$/u.test(piece) && KEY_OF.test(before))) kind = "key";
+    else if (KEY.test(piece) || ONE_WORD_KEY.test(piece) || (/^(?:key|ключ)$/u.test(piece) && KEY_OF.test(before))) kind = "key";
     else if (TOKEN.test(piece)) kind = "token";
     if (kind !== undefined) return kind;
     if (ABOUT.test(piece)) return undefined;
