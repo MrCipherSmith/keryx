@@ -40,15 +40,15 @@
 // deliberately excluded here too, so this module never fights that
 // existing special-casing.
 export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map([
-  ["issues", ["viewer", "origin", "list", "detail", "comments", "project", "move", "workspace", "open-session", "prepare-flow"]],
+  ["issues", ["viewer", "origin", "list", "detail", "comments", "project", "move", "workspace", "open-session", "prepare-flow", "help"]],
   // commands/modules.ts:98,142,149,165
   ["modules", ["status", "list", "enable", "on", "disable", "off", "interactive", "help"]],
   // commands/projects.ts:26,39,56,61
   ["projects", ["list", "register", "forget", "help"]],
   // commands/providers.ts:1310-1326
-  ["providers", ["list", "status", "cross-family", "test", "remove"]],
-  // commands/routing.ts:373-393
-  ["routing", ["list", "set", "unset", "trust", "profile", "stats"]],
+  ["providers", ["list", "status", "cross-family", "test", "remove", "add", "rename"]],
+  // commands/routing.ts routingCommand
+  ["routing", ["list", "set", "unset", "trust", "profile", "stats", "classes", "settings", "explain", "pilot", "migrate"]],
   // commands/model.ts modelCommand
   ["model", ["show", "probe"]],
   // commands/external.ts:142-150
@@ -56,9 +56,9 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
   // commands/auth.ts:24-36
   ["auth", ["list", "login", "logout", "status"]],
   // commands/approvals.ts (flow 369): list (also the bare default), allow, deny
-  ["approvals", ["list", "allow", "deny"]],
+  ["approvals", ["list", "allow", "deny", "help"]],
   // commands/permissions-command.ts (flow 396): list (also the bare default), remove
-  ["permissions", ["list", "remove"]],
+  ["permissions", ["list", "remove", "rm", "help"]],
   // commands/app.ts appCommand switch
   ["app", ["status", "install", "update", "build", "help"]],
   // commands/version.ts:19 (`args[0] !== "check"` is refused)
@@ -293,7 +293,7 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
   // commands/intake.ts (intakeCommand dispatch)
   ["intake", ["status", "list", "pause", "resume", "poll", "report"]],
   // commands/research-sync.ts (researchCommand dispatch)
-  ["research", ["sync"]],
+  ["research", ["sync", "help"]],
   // commands/product.ts (productCommand dispatch)
   ["product", ["index", "open"]],
   // commands/hooks.ts:1247-1271 (excludes the unrelated hook-event-name switch earlier in the same file)
@@ -301,12 +301,12 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
   // commands/bundle.ts:52-68
   ["bundle", ["export", "import", "inspect", "verify", "uninstall"]],
   // commands/learn.ts:684-693
-  ["learn", ["observe", "extract", "list", "review", "accept", "reject", "apply", "promote", "graduate", "prune"]],
+  ["learn", ["observe", "extract", "list", "review", "accept", "reject", "apply", "promote", "graduate", "prune", "probe"]],
   // commands/sessions.ts:18-155; "session" (singular) routes to the SAME handler
   ["sessions", ["list", "fork", "export", "path", "sync", "pull", "share", "forget", "help"]],
   ["session", ["list", "fork", "export", "path", "sync", "pull", "share", "forget", "help"]],
   // commands/serve.ts:159-167 (top level only — "token"/"config" have their own nested subcommands this file does not check)
-  ["serve", ["status", "token", "config"]],
+  ["serve", ["status", "token", "config", "help"]],
   // commands/bus.ts:72-116
   ["bus", ["list", "log", "send", "pause", "resume", "prune", "help"]],
   // commands/dashboard.ts:20-28
