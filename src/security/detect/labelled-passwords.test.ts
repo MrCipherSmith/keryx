@@ -56,6 +56,35 @@ const FORMS: Record<string, (value: string) => string> = {
   "a changed line of a patch": (v) => `@@ -1,2 +1,2 @@\n-password: old\n+password: ${v}\n`,
   "a card's one line": (v) => `echo ⏎ Password: ⏎ ${v} ⏎ next`,
   "a patch on a card's one line": (v) => `@@ -1 +1,3 @@ ⏎ -old ⏎ +Password: ⏎ + ⏎ +${v} ⏎ `,
+  "a suffix": (v) => `DB_PASSWORD_PROD=${v} ./x.sh`,
+  "a short name in the environment": (v) => `DB_PASS=${v} ./x.sh`,
+  "DB_PW": (v) => `export DB_PW='${v}'`,
+  "a number behind the name": (v) => `password1 = ${v}`,
+  "a word behind the name": (v) => `passwordValue: ${v}`,
+  "an option": (v) => `./x.sh --db-password ${v} --port 1`,
+  "a short option name": (v) => `./x.sh --pass ${v}`,
+  "SQL": (v) => `psql -c "ALTER ROLE a PASSWORD '${v}'"`,
+  "SQL, a new user": (v) => `CREATE USER a WITH PASSWORD '${v}';`,
+  "SQL, identified by": (v) => `CREATE USER 'a'@'%' IDENTIFIED BY '${v}';`,
+  "name and value in YAML": (v) => `env:\n  - name: DB_PASSWORD\n    value: ${v}\n`,
+  "name and value in JSON": (v) => JSON.stringify({ name: "DB_PASSWORD", value: v }, null, 2),
+  "name and value in a tag": (v) => `<add key="password" value="${v}"/>`,
+  "name and value in a patch": (v) => `@@ -1 +1,3 @@\n env:\n+  - name: DB_PASSWORD\n+    value: ${v}\n`,
+  "a changed value in a patch": (v) => `@@ -1,2 +1,2 @@\n   - name: DB_PASSWORD\n-    value: old\n+    value: ${v}\n`,
+  "a YAML block": (v) => `password: |\n  ${v}`,
+  "a folded YAML block": (v) => `password: >-\n    ${v}\n`,
+  "a YAML block in a patch": (v) => `@@ -1,2 +1,2 @@\n password: |\n-  old\n+  ${v}\n`,
+  "a YAML anchor": (v) => `password: &pw ${v}`,
+  "a tag": (v) => `<password>${v}</password>`,
+  "tags of a page": (v) => `<b>Password:</b> <code>${v}</code>`,
+  "a no-break space": (v) => `password:\u00a0${v}`,
+  "a list": (v) => `Passwords:\n- ${v}\n`,
+  "a JSON list": (v) => JSON.stringify({ passwords: [v] }),
+  "set to": (v) => `password set to ${v}`,
+  "German": (v) => `Passwort: ${v}`,
+  "Spanish": (v) => `contraseña: ${v}`,
+  "Russian, whose password": (v) => `Пароль администратора: ${v}`,
+  "Russian, a list": (v) => `Пароли:\n- ${v}`,
   "passphrase": (v) => `Passphrase: ${v}`,
   "Russian": (v) => `пароль: ${v}`,
   "Russian, next line": (v) => `Пароль:\n${v}`,
@@ -63,6 +92,13 @@ const FORMS: Record<string, (value: string) => string> = {
   "Russian, words before the colon": (v) => `Пароль от базы: ${v}`,
 };
 const KEY_FORMS: Record<string, (value: string) => string> = {
+  "pass": (v) => `pass: ${v}`,
+  "beside the label in quotes": (v) => `password "${v}"`,
+  "PIN": (v) => `PIN: ${v}`,
+  "access code": (v) => `Access code: ${v}`,
+  "a key with a suffix": (v) => `API_KEY_PROD=${v}`,
+  "encryption key": (v) => `ENCRYPTION_KEY=${v}`,
+  "set by a call": (v) => `user.setPassword("${v}");`,
   "API key": (v) => `API key: ${v}`,
   "API key, next line": (v) => `API key:\n${v}`,
   "API key, code block": (v) => `API key:\n${FENCE}\n${v}\n${FENCE}`,
@@ -101,6 +137,10 @@ const READABLE: string[] = [
   "interface Login { user: string; password: string; token?: string }", "def login(user: str, password: str) -> None:", "password: Option<String>,", "pub password: String,", "password string `json:\"password\"`", "@Column() password: string;", "password: { type: String, required: true }", "password: Joi.string().min(12)", "password: Type.String({ minLength: 8 })",
   "expect(form.password).toBe(password2)", "password: undefined as string2", "props: { token: Token; onClose(): void }", "const token = tokens[index + 1];", "token = next_token2()", "token: T extends Token2 ? A : B", "password=${PASSWORD1}", "export token=$TOKEN2", "password: () => prompt2()", "password: this.form.value.password2,", "password: req.body.password1",
   "password: secrets.DB_PASSWORD1", "password: ${{ secrets.DB_PASSWORD1 }}", "password: vault:db/app1", "password: file:./pw1.txt", "-  password: string;\n+  password: string | null;", "@@ -1,2 +1,2 @@\n-const password = readPassword1();\n+const password = readPassword2();",
+  // Names that say something about a secret, and words that only hold one of its letters.
+  "passwordHash: ab12cd34", "passwordField: input2x", "PASSWORD_MIN_LENGTH=12", "password_changed_at: 2026-12-24", "tokenExpiresAt: 1798160066161", "passwordPolicy: strong2x", "bypass: route2x", "compass: north2x", "passed: 12", "pass: 12, fail: 0", "pass: true", "pass: step2x",
+  "pin: M9 4h6l", 'pin: "M9 4h6l-1 5 4 3v2H6v-2l4-3zM12 14v7"', "kinds = i === 0 ? 'pass':i===1 ? 'fail' : 'none';", "--password-file db1.txt", "--no-password", "tool --pass", "- name: DB_HOST\n  value: db1.example", "- name: DB_PASSWORD\n  valueFrom:\n    secretKeyRef: db2", "- name: DB_PASSWORD\n  value: ${DB_PASSWORD1}",
+  "password: |\n  required", "<password>required</password>", "<label>Password</label>", "Пароль администратора: обязателен", "Политика пароля: 12 символов", "password should be long", "Password set to expire.", "WITH PASSWORD '${DB_PASSWORD1}'", "password \"required\"",
   // Commands.
   "grep -rn \"password: \" src2/app", "rg 'token:' src/auth2", "git commit -m \"password: explain the field\"", "git log --grep=password | head2", "keryx ctx rg \"password\" src/acp2", "sort token | uniq2", "docker login --password-stdin", "cat password.txt | base64",
   // Tables and lists.
@@ -160,6 +200,11 @@ test("tool output is not masked by its labels: the rule is for text shown to a p
 test("hostile text is read in linear time", () => {
   const started = performance.now();
   detectLabelledPasswords("token ".repeat(40_000));
+  detectLabelledPasswords("password".repeat(40_000));
+  detectLabelledPasswords("DB_PASS_".repeat(40_000));
+  detectLabelledPasswords("name: password ".repeat(20_000));
+  detectLabelledPasswords(`пароль ${"слово ".repeat(40_000)}`);
+  detectLabelledPasswords("password:<br ".repeat(20_000));
   detectLabelledPasswords("password:".repeat(40_000));
   detectLabelledPasswords(`${"password for the ".repeat(20_000)}:`);
   detectLabelledPasswords(`password:${" ".repeat(200_000)}x`);

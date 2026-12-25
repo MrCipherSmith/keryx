@@ -9,14 +9,17 @@
 // For text shown to a person (`redactDisplayLines`), not for tool output or `keryx security scan`. Pure.
 
 import type { DetectorMatch } from "../types";
+import { secretKindOf, type SecretKind } from "./secret-names";
 
 /** `password`: any chosen word may be one. `key`: made by a program. `token`: also a word of parsers and counters. */
-type Kind = "password" | "key" | "token";
+type Kind = SecretKind;
 
 const LABEL = new RegExp(
   [
-    String.raw`(?<password>pass[ _-]?(?:word|phrase|code)|passwd|pwd|(?:кодов|парольн)(?:ая|ой|ую)[ \t]фраз[аыу]|парол(?:ь|я|ем|ю))`,
-    String.raw`(?<key>(?:api|access|private|secret|auth|encryption)[ _-]?key|(?:(?:client|app|shared)[ _-]?)?secret|секретный[ \t]ключ|ключ[ \t](?:api|доступа)|api[ -]ключ|секрет)`,
+    String.raw`(?<password>pass[ _-]?(?:word|phrase|code)s?|passwd|pwd|passwort|passwörter|kennwort|contraseñas?|mot de passe|senha|密码|口令|identified[ \t]+by|(?:кодов|парольн)(?:ая|ой|ую)[ \t]фраз[аыу]|парол(?:ь|я|ем|ю|и|ей))`,
+    String.raw`(?<key>(?:api|access|private|secret|auth|encryption|signing|master|recovery|jwt)[ _-]?key|(?:(?:client|app|shared)[ _-]?)?secret|секретный[ \t]ключ|ключ[ \t](?:api|шифрования|подписи|доступа)|api[ -]ключ|секрет)`,
+    String.raw`(?<short>pass|pw)`,
+    String.raw`(?<code>pin(?:[ _-]?code)?|t?otp|(?:access|verification|backup|recovery|security)[ _-]?codes?|пин(?:-?код)?|код[ \t]доступа)`,
     String.raw`(?<token>token|токен)`,
   ].join("|"),
   "giu",
@@ -26,9 +29,20 @@ const LABEL = new RegExp(
 const CLOSING = /(?:\\?["'`]|\*{1,3}|__){0,3}/y;
 /** `Password for the staging database:`, `Password (new):`, `Password 2:`, `пароль от базы:`. */
 const TAIL =
-  /[ \t]+(?:\([^()\n]{1,40}\)|\d{1,2}|(?:is|was|now)(?:[ \t]+(?:now|set[ \t]+to|as[ \t]+follows|this|below))?|(?:for|on|of|to|in|at|from|от|для|к|на|в|из)(?![\p{L}\p{N}])(?:[ \t]+[\p{L}\p{N}_.'()-]{1,30}){0,6})[ \t]*(?:\*{1,3}|__|["'`])?(?=[ \t]*[:：])/uy;
+  /[ \t]+(?:\([^()\n]{1,40}\)|\d{1,2}|(?:is|was|now)(?:[ \t]+(?:now|set[ \t]+to|as[ \t]+follows|this|below))?|(?:for|on|of|to|in|at|from|от|для|к|на|в|из)(?![\p{L}\p{N}])(?:[ \t]+[\p{L}\p{N}_.'()-]{1,30}){0,6}|\p{Script=Cyrillic}{3,20}(?:[ \t]+\p{Script=Cyrillic}{2,20}){0,3})[ \t]*(?:\*{1,3}|__|["'`])?(?=[ \t]*[:：—–])/uy;
 const COLON = /[ \t]*(?::=|[:：](?!:)|=(?![=>~]))/y;
-const VERB = /[ \t]+(?:is|was|equals|это|теперь)(?:[ \t]+(?:now|set[ \t]+to|теперь))?(?=[ \t\r\n])/iy;
+const VERB = /[ \t]+(?:(?:is|was|equals|это|теперь)(?:[ \t]+(?:now|(?:set|changed|reset)[ \t]+to|теперь))?|(?:should[ \t]+be|(?:set|changed|reset)[ \t]+to))(?=[ \t\r\n])/iy;
+/** The rest of a name that goes on behind the label: `DB_PASSWORD_PROD`, `password1`, `passwordValue`. */
+const NAME_REST = /(?:[_.-]?[\p{L}\p{N}]{1,30}){1,6}/uy;
+/** `<password>value</password>`, and the space between an option and its value: `--db-pass value`. */
+const TAG_END = />(?=[^\s<])/y;
+/** `setPassword("value")`. */
+const CALL_START = /\((?=["'`])/y;
+const OPTION_GAP = /[ \t]+(?=[^\s-])/y;
+/** In front of a value in YAML: a block that starts on the next line, an anchor, a type; and the start of a list. */
+const VALUE_MARK = /[|>][+-]?\d?(?=[ \t]*(?:[\r\n]|\\n|\u23CE))|&[\w-]{1,40}(?=[ \t])|!!\w{1,10}(?=[ \t])|\[(?=[ \t\r\n]*["'])/y;
+/** Tags of a page between a label and its value. */
+const PAGE_TAG = /<\/?(?:b|i|em|strong|code|pre|br|p|span|td|dt|dd|li|div)(?:[ \t][^<>\n]{0,40})?\/?>/iy;
 const DASH = /[ \t]*(?:—|–|→|->|=>|(?<=[ \t])--?(?=[ \t]))/y;
 const CELL = /[ \t]*\|/y;
 const FENCE = /(?:`{3,}|~{3,})[\w+#.-]*(?=[ \t]*[\r\n])/y;
@@ -72,7 +86,7 @@ function gapAt(text: string, from: number, patch: boolean): Gap | undefined {
       if (patch && /[-+]/.test(text[at] ?? "")) at += 1;
       continue;
     }
-    const passed = matchAt(/[ \t]+/y, text, at) ?? matchAt(FENCE, text, at) ?? (lineStart ? matchAt(LINE_MARK, text, at) : undefined) ?? matchAt(BOLD, text, at) ?? (newLine ? undefined : matchAt(SECOND_CONNECTOR, text, at));
+    const passed = matchAt(/[ \t]+/y, text, at) ?? matchAt(FENCE, text, at) ?? matchAt(VALUE_MARK, text, at) ?? matchAt(PAGE_TAG, text, at) ?? (lineStart ? matchAt(LINE_MARK, text, at) : undefined) ?? matchAt(BOLD, text, at) ?? (newLine ? undefined : matchAt(SECOND_CONNECTOR, text, at));
     if (passed !== undefined) {
       at += passed.length;
       continue;
@@ -96,7 +110,7 @@ function valueAt(text: string, at: number, quote: string): string {
   }
   const run = /^\S*/.exec(rest)![0];
   // The next field of a query, a form or an argument list ends it, and so does a line break written `\n`.
-  let value = run.slice(0, /[&,;]["']?[A-Za-z_][\w.-]*["']?[=:]|\\[nrt]/.exec(run)?.index ?? run.length);
+  let value = run.slice(0, /[&,;]["']?[A-Za-z_][\w.-]*["']?[=:]|\\[nrt]|<\//.exec(run)?.index ?? run.length);
   while (value !== "" && "\"'`*|.,;:)]}\\".includes(value[value.length - 1]!)) value = value.slice(0, -1);
   return value;
 }
@@ -122,7 +136,7 @@ function readsAsWords(value: string): boolean {
 
 /** Forms that stand for a value and are none, whatever quotes they stand in. */
 const STANDS_FOR_ANOTHER: readonly RegExp[] = [
-  /REDACTED|\$\{|\{\{|:\/\/|\.\.\.|…|\(\)/,
+  /REDACTED|[=!]==|\$\{|\{\{|:\/\/|\.\.\.|…|\(\)/,
   /^(.)\1+$/u,
   /^(?:[<{[(\\?]|\$\(|%\(|[\^~<>=]|--?[a-z]|\+\+)/,
   // A variable: `$NAME`, `%NAME%`, `:name`, `@name`, a tag or an anchor of YAML.
@@ -175,6 +189,7 @@ function looksChosen(value: string, kind: Kind): boolean {
   if (kind === "token") return false;
   const single = /^(\p{Lu}?\p{Ll}{2,}|\p{Lu}{3,})(\d{1,4})\p{L}{0,3}$/u.exec(value);
   if (single !== null) return single[2]!.length >= 3 || !NAME.test(single[1]!);
+  if (kind === "code") return /^\d{6,18}$/.test(value);
   if (kind !== "password" || SAYS_SOMETHING.test(value)) return false;
   if (/^\d{6,18}$/.test(value)) return true;
   return (JOINED_WORDS.test(value) || CHOSEN_PHRASE.test(value)) && !holdsName(value);
@@ -196,7 +211,7 @@ function isSecret(value: string, after: string, { kind, quoted, strict }: Place)
   if (bare.length < 6 || value.length > 128) return false;
   if (/\s/.test(value)) {
     // Quoted, with spaces: a phrase that holds a random word.
-    return kind !== "token" && value.split(/\s+/).some((word) => word.length >= 8 && !standsForAnother(word, true) && looksRandom(word));
+    return kind !== "token" && kind !== "code" && value.split(/\s+/).some((word) => word.length >= 8 && !standsForAnother(word, true) && looksRandom(word));
   }
   // The name of a function that is called, or a key of the next level.
   if (!quoted && /^(?:[([]|:(?:\s|$))/.test(after)) return false;
@@ -219,14 +234,21 @@ const matchOf = (start: number, value: string): DetectorMatch => ({
   remediation: "Do not write a password or a key into text; keep it in a secrets store.",
 });
 
-const kindOf = (label: RegExpMatchArray): Kind => (label.groups?.["password"] !== undefined ? "password" : label.groups?.["key"] !== undefined ? "key" : "token");
+/** `pass` and `pw` are words of tests and commands too: alone, only a value that looks random counts. */
+const isShort = (label: RegExpMatchArray): boolean => label.groups?.["short"] !== undefined;
+const kindOf = ({ groups }: RegExpMatchArray): Kind =>
+  groups?.["password"] !== undefined || groups?.["short"] !== undefined ? "password" : groups?.["key"] !== undefined ? "key" : groups?.["code"] !== undefined ? "code" : "token";
 
-/** Whether the label is a word of its own, or the last word of `dbPassword` or `db_password`. */
-function isOwnWord(text: string, start: number, end: number): boolean {
+/** Whether a word starts at `start`, also in `dbPassword` and `db_password`. */
+function startsWord(text: string, start: number): boolean {
   const before = text[start - 1] ?? "";
-  if (/[\p{L}\p{N}]/u.test(before) && !(/[\p{Ll}\p{N}]/u.test(before) && /\p{Lu}/u.test(text[start]!))) return false;
+  return !/[\p{L}\p{N}]/u.test(before) || (/[\p{Ll}\p{N}]/u.test(before) && /\p{Lu}/u.test(text[start]!));
+}
+
+/** Whether a word ends at `end`. */
+function endsWord(text: string, end: number): boolean {
   const after = text.slice(end, end + 2);
-  return !/^(?:[\p{L}\p{N}]|-[\p{L}\p{N}])/u.test(after) && (!after.startsWith("_") || after === "__");
+  return !/^(?:[\p{L}\p{N}]|[-.][\p{L}\p{N}])/u.test(after) && (!after.startsWith("_") || after === "__");
 }
 
 const TABLE_LINE = /^[ \t>]*\|.*\|[ \t]*\r?$/;
@@ -256,40 +278,94 @@ function columnValues(text: string, lineAt: number, start: number, kind: Kind): 
 /** Whether only marks and a word like `your` stand before a label on its line. */
 const HEADS_LINE = /^[\s>#*_`+-]*(?:\d{1,2}[.)][\s*_`]*)?(?:(?:the|your|my|new|admin|root|user|db|database|ваш|новый|твой)[ \t]+)?$/i;
 
-/** Every password, key or token of `text` that its label names. */
-export function detectLabelledPasswords(text: string): DetectorMatch[] {
+/** Spaces that are none of ASCII's, as plain ones at the same length: `password:` can have one before its value. */
+const withPlainSpaces = (text: string): string => text.replace(/[\u00a0\u2000-\u200b\u202f\u205f\u2060\u3000\ufeff]/g, " ").replace(/[\u0085\u2028\u2029]/g, "\n");
+
+/** `name: DB_PASSWORD` with its `value:`, in YAML, JSON or as attributes of a tag. */
+const NAMED_VALUE =
+  /(?<![\p{L}\p{N}_])(?:name|key)\\?["']?[ \t]{0,20}[:=][ \t]{0,20}\\?["']?([\p{L}\p{N}_.-]{1,80})\\?["']?[\s,+\u23CE-]{0,60}\\?["']?value\\?["']?[ \t]{0,20}[:=]/giu;
+/** From an old value on a removed line to the new one on the added line below it. */
+const ADDED_VALUE = /^["']?[ \t\r]{0,20}(?:\n|\u23CE )\+[ \t]*value[ \t]*:/;
+
+/** The values of `name`/`value` pairs whose name is the name of a secret. */
+function namedValues(text: string): DetectorMatch[] {
   const matches: DetectorMatch[] = [];
+  for (const pair of text.matchAll(NAMED_VALUE)) {
+    const kind = secretKindOf(pair[1]!);
+    if (kind === undefined) continue;
+    let from: number | undefined = pair.index + pair[0].length;
+    while (from !== undefined) {
+      const gap = gapAt(text, from, false);
+      from = undefined;
+      if (gap === undefined) break;
+      const value = valueAt(text, gap.at, gap.quote);
+      const stop = gap.at + value.length;
+      if (isSecret(value, "", { kind, quoted: true, strict: false })) matches.push(matchOf(gap.at, value));
+      const added = ADDED_VALUE.exec(text.slice(stop, stop + GAP_MAX))?.[0];
+      if (added !== undefined) from = stop + added.length;
+    }
+  }
+  return matches;
+}
+
+/** Every password, key or token of `text` that its label names. */
+export function detectLabelledPasswords(written: string): DetectorMatch[] {
+  const text = withPlainSpaces(written);
+  const matches: DetectorMatch[] = namedValues(text);
   const isPatch = PATCH_LINE.test(text);
   for (const label of text.matchAll(LABEL)) {
     const start = label.index;
-    const end = start + label[0].length;
-    if (!isOwnWord(text, start, end)) continue;
-    const kind = kindOf(label);
+    let end = start + label[0].length;
+    if (!startsWord(text, start)) continue;
     const near = text.slice(Math.max(0, start - LINE_MAX), start);
     const lineAt = start - near.length + near.lastIndexOf("\n") + 1;
     const before = text.slice(lineAt, start).replace(/^.*\u23CE ?/, "");
+    const front = /[\p{L}\p{N}_-]{0,40}$/u.exec(before)![0];
+    let kind = kindOf(label);
+    const long = !endsWord(text, end);
+    if (long) {
+      // The name goes on: it counts when it is still the name of a secret and the value follows directly.
+      end += matchAt(NAME_REST, text, end)?.length ?? 0;
+      const named = endsWord(text, end) ? secretKindOf(text.slice(start - front.length, end)) : undefined;
+      if (named === undefined) continue;
+      kind = named;
+    }
+    const isOption = /(?:^|[\s"'`])--?(?:[\p{L}\p{N}]+[-_])*$/u.test(before);
 
     const closing = matchAt(CLOSING, text, end) ?? "";
-    const tail = matchAt(TAIL, text, end + closing.length) ?? "";
+    const tail = long ? "" : (matchAt(TAIL, text, end + closing.length) ?? "");
     const from = end + closing.length + tail.length;
-    const sure = matchAt(COLON, text, from) ?? matchAt(VERB, text, from) ?? (/^[ \t>]*\|(?:.*\|)?[\s*_`]*$/.test(before) ? matchAt(CELL, text, from) : undefined);
+    const sure =
+      matchAt(COLON, text, from) ??
+      (/<[\w:.-]*$/.test(before) ? matchAt(TAG_END, text, from) : undefined) ??
+      (/(?:set|change|update|with)_?$/i.test(front) ? matchAt(CALL_START, text, from) : undefined) ??
+      (isOption && closing === "" ? matchAt(OPTION_GAP, text, from) : undefined) ??
+      (long ? undefined : (matchAt(VERB, text, from) ?? (/^[ \t>]*\|(?:.*\|)?[\s*_`]*$/.test(before) ? matchAt(CELL, text, from) : undefined)));
+    if (long && sure === undefined) continue;
     if (sure?.endsWith("|")) matches.push(...columnValues(text, lineAt, start, kind));
     const connector = sure ?? matchAt(DASH, text, from);
     const patch = isPatch || /^[-+]/.test(before);
     const gap = gapAt(text, from + (connector?.length ?? 0), patch);
     if (gap === undefined) continue;
     const heads = HEADS_LINE.test(before);
-    // Without a connector: in backticks beside the label, or on the line below a label that is a line of its own.
-    if (connector === undefined && !(gap.newLine ? heads : gap.quote === "`")) continue;
+    // Without a connector: in quotes or backticks beside the label, or on the line below a label that is a line of its own.
+    const beside = connector === undefined && !gap.newLine && gap.quote !== "" && (gap.quote === "`" || (closing === "" && tail === ""));
+    if (connector === undefined && !(gap.newLine ? heads : beside)) continue;
 
     const value = valueAt(text, gap.at, gap.quote);
     const quoted = gap.quote !== "";
     const stop = gap.at + value.length;
     const line = `${before}${/^[^\n]*/.exec(text.slice(start, start + LINE_MAX))![0]}`;
-    const code = !quoted && CODE.test(line.replace(value, ""));
-    const strict = code || (sure === undefined && (gap.newLine || !(heads || closing.startsWith("**"))));
+    const code = !quoted && !isOption && CODE.test(line.replace(value, ""));
+    // `ALTER ROLE a PASSWORD 'value'`, `IDENTIFIED BY 'value'`.
+    const sql = beside && gap.quote !== "`" && (/^(?:PASSWORD|identified)/.test(label[0]) || /\b(?:with|role|user)\b/i.test(before));
+    const bareShort = isShort(label) && front === "" && !isOption;
+    if (bareShort && NAME.test(piecesOf(value)[0] ?? "")) continue; // `pass: step2x`
+    const strict = code || bareShort || (sure === undefined && !sql && (gap.newLine || !(heads || closing.startsWith("**"))));
     const place = { kind, quoted, strict };
-    if (isSecret(value, text.slice(stop, stop + 12), place)) matches.push(matchOf(gap.at, value));
+    // On a command line a word follows the value; so it does not say that the value is a word of a sentence.
+    const after = isOption || (sure === "=" && !code) ? "" : text.slice(stop, stop + 12);
+    if (isSecret(value, after, place)) matches.push(matchOf(gap.at, value));
     // The old value on a removed line, and the new one on the added line below it.
     const added = patch && gap.newLine ? /^[^\r\n\u23CE]{0,20}(?:\r?\n|\u23CE )\+[ \t]*(?:[-*][ \t]+)?["'`]?/.exec(text.slice(stop, stop + GAP_MAX))?.[0] : undefined;
     if (added === undefined || !/(?:\n|\u23CE )-[^\n\u23CE]*$/.test(text.slice(Math.max(0, gap.at - LINE_MAX), gap.at))) continue;

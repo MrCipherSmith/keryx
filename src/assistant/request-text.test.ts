@@ -45,6 +45,9 @@ const SECRET_COMMANDS = [
 const HEAD = "diff --git a/x.ts b/x.ts\n";
 const PLAIN: AssistantRequest[] = [
   command("bun test src"),
+  command("curl http://127.0.0.1:3000/x"),
+  command('PASSWORD="$(pass show db)" ./x.sh'),
+  patch(`diff --cc x.ts\nindex 5626123,5550123..1234567\n--- a/x.ts\n+++ b/x.ts\n@@@ -1,1 -1,1 +1,1 @@@\n--old\n++new\n`),
   command("echo 'password: required'"),
   command("grep -rn 'password: string' src"),
   command("curl -sSL -o out.json https://api.example.com/v1"),
@@ -80,6 +83,12 @@ describe("a request that would be shown masked", () => {
       task: { sessionTask: text },
       name: { sessionName: `password: ${PW}` },
       "JSON inside a card's text": { args: `Call: tool ${JSON.stringify({ note: text })}` },
+      "a name beside its value": { args: { name: "DB_PASSWORD", value: PW } },
+      "a value inside its name": { args: { password: { value: PW } } },
+      "a list under its name": { args: { passwords: [PW] } },
+      "an option in a list": { args: ["--password", PW] },
+      "a command and its list": { args: { command: "curl", args: ["-u", `me:${PW}`, "https://x.dev"] } },
+      "a number": { args: { name: "DB_PASSWORD", value: 84720163112 } },
       "JSON cut to its limit": { args: JSON.stringify({ note: `${text}\nand more` }).slice(0, -6) },
     };
     expect(Object.entries(places).filter(([, over]) => !holdsSecret(row(over))).map(([name]) => name)).toEqual([]);

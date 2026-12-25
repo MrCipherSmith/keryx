@@ -1053,9 +1053,11 @@ matching and its phrase gaps now allow a line break, so a trigger phrase split
 across a wrapped line or spelled with a homoglyph is still caught.
 `redactSensitiveLines`, for text a person reads (Telegram above all), also masks
 a value of six characters or more that stands under a label such as `password:`,
-`API key:` or `пароль:` (`detect/labelled-passwords.ts`); tool output keeps the
-narrower rules. Neither masks git object names and plain numbers of a patch or
-of code as phone or card numbers (`detect/plain-numbers.ts`).
+`DB_PASS=`, `name: DB_PASSWORD` with its `value:` or `пароль:`
+(`detect/labelled-passwords.ts`); tool output keeps the narrower rules. Neither
+masks git object names and plain numbers of a patch or of code as phone or card
+numbers, unless the number stands under the name of a secret
+(`detect/plain-numbers.ts`, `detect/secret-names.ts`), nor a loopback address.
 `web_fetch`/`web_search` (`harness/web/outbound-secret.ts`) run the same
 pattern-and-entropy floor on the model-supplied URL/query BEFORE any network
 connection, refusing with `outbound secret-shaped content` and recording an
