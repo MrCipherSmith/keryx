@@ -2853,9 +2853,11 @@ catalog; "ещё не запускалась" before the first run).
 ## update
 
 Refresh managed "service" files (templates, manifests, skills, hooks, dashboard)
-to match the current runtime. It leaves data artifacts under `.metaproject/data/`
-alone; what it writes there is the record and backups of the stack rules and the
-backups of bundled skill files, under `data/gdskills/`.
+to match the current runtime. It leaves the data your modules collected under
+`.metaproject/data/` alone and keeps its own records and backups there, for example
+the record and backups of the stack rules and the backups of bundled skill files
+in `data/gdskills/`, and the hooks it installed in
+`data/integrations/install-state/<runtime>.json`.
 Also self-updates the runtime it was launched from and backfills newly added
 modules. Errors with exit code `1` if `.metaproject/` does not exist.
 
@@ -4646,7 +4648,9 @@ keryx skills overlay update
 **Source.** A directory, or an `https`, `ssh` or `file://` repository URL (also
 `git+…` and `user@host:path`). A repository is fetched into a temporary clone
 with hooks off, using git's own credentials and your own SSH command
-(`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH`); git never prompts. A value that
+(`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH`); git never prompts. How SSH is
+told not to prompt follows the program's name (`plink` and `tortoiseplink` take
+their own option), or `GIT_SSH_VARIANT` or `ssh.variant` when you set one. A value that
 carries a credential, a query or a fragment is refused and not printed. The user
 name of an address is printed as `***` unless it is `git`. `--ref` takes a branch,
 tag or full commit of a repository (default: its head) and is refused for a
@@ -4663,9 +4667,17 @@ directory inside the source, folder or repository, that holds the overlay;
 | flat | `skills/<name>/` | `rules/` | `metadata.category`; without one, a `review-*` or `code-*` name is `review` and any other name stops the whole run |
 
 The record keeps which layout that was. `update`, and `install` from the recorded
-source, read only that one; what another layout holds is listed as not read. When
-the recorded layout holds nothing any more, the run stops with exit `2` and
-removes nothing. Only `overlay update --path <dir>` (`--path .` for the root)
+source, read only that one; what another layout holds is listed as not read. The
+flat layout never reads `rules/project/`, which belongs to the layout at the root.
+
+When the source was reorganised, the run stops with exit `2`, removes nothing and
+prints the command to run. That is when the recorded layout holds nothing any
+more; when it lost all installed skills, or all installed rules, and another
+layout holds some; and when a single one it lost is in another layout under the
+same name (for a rule, the same path). Anything else the recorded layout lost
+counts as dropped.
+
+Only `overlay update --path <dir>` (`--path .` for the root)
 chooses the layout again, also when it names the recorded path: it moves to the
 first layout there, and what the old one installed counts as dropped. `install`
 never changes the layout, with `--path` or without.
@@ -4747,6 +4759,7 @@ exits `1` or `2` like a real run.
 | `cannot tell which module … belongs to` | Add `metadata.category` to that `SKILL.md`. |
 | `cannot fetch … from …` (exit `2`) | Check the URL and ref, and that `git` can reach the repository without prompting. |
 | `nothing to install` (exit `2`) | The source matches no layout, or nothing in it could be read; check `--path` and the entries the message names. When the message names the recorded layout and another one that now holds something, the source was reorganised: run the `update --path` command it prints. Nothing is removed. |
+| `the source was reorganised` (exit `2`) | Installed skills or rules are now in another layout of the source. Run the `update --path` command it prints, with `--dry-run` first: it reads the first layout that has something and removes what that one lacks. If the source is split between two layouts, put all of it into one first. If the source dropped it on purpose, delete it from the other layout too. |
 | `overlay.json is not JSON` or `not an overlay record` | Restore the file from git. If you cannot, delete it and install again: packages that differ from the source then read `local`, edited or not, and packages the source dropped are no longer tracked. Check them before you use `--force`. |
 | `overlay.json was written by a newer keryx` | Update keryx. |
 | a row reads `skipped` | The source's entry could not be read; the reason names it. Replace a symlink with the file itself, or fix its encoding or permissions. |

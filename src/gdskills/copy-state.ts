@@ -30,7 +30,7 @@ export type OverlayPackageRecord = {
   /** Package-relative posix path to the {@link overlayFileHash} of the file as written. */
   files: Record<string, string>;
   /** The {@link sourceTextHash} of each file the source has with a BOM or CRLF line ends. */
-  encoded?: Record<string, string>;
+  sourceHashes?: Record<string, string>;
 };
 
 export type OverlayRuleRecord = {
@@ -38,7 +38,7 @@ export type OverlayRuleRecord = {
   path: string;
   hash: string;
   /** The {@link sourceTextHash}, when the source has the rule with a BOM or CRLF line ends. */
-  encoded?: string;
+  sourceHash?: string;
 };
 
 export type OverlayRecord = {
@@ -178,7 +178,7 @@ function isRuleRecord(value: unknown): boolean {
     isContainedPath(value.path) &&
     value.path.startsWith(`${PROJECT_RULES_DIR}/`) &&
     isHash(value.hash) &&
-    (value.encoded === undefined || isHash(value.encoded))
+    (value.sourceHash === undefined || isHash(value.sourceHash))
   );
 }
 
@@ -188,7 +188,7 @@ function isPackageRecord(value: unknown): boolean {
     isDirectoryName(value.module) &&
     isDirectoryName(value.name) &&
     isHashedFiles(value.files) &&
-    (value.encoded === undefined || isHashedFiles(value.encoded))
+    (value.sourceHashes === undefined || isHashedFiles(value.sourceHashes))
   );
 }
 

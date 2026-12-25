@@ -344,6 +344,11 @@ function formatWikiResolve(result: WikiResolveResult): InteractiveToolResult {
   }
 }
 
+/** The longest description a catalog keeps on the first cut; each further cut halves it. */
+const CATALOG_CUT_FIRST_CHARS = 400;
+/** No cut goes below this: a shorter description says nothing, and the result spills instead. */
+const CATALOG_CUT_MIN_CHARS = 25;
+
 /** Render a structured `skillsCatalog` result as readable text for the model. */
 export function formatSkillsCatalog(result: SkillsCatalogResult): InteractiveToolResult {
   if (result.skills.length === 0) {
@@ -351,22 +356,22 @@ export function formatSkillsCatalog(result: SkillsCatalogResult): InteractiveToo
   }
   let output = skillsCatalogText(result, Number.POSITIVE_INFINITY);
   // A spilled result shows only its head and tail: shorter descriptions keep every skill in sight.
-  for (let length = 400; exceedsSpillThreshold(output) && length >= 25; length /= 2) {
-    output = skillsCatalogText(result, length);
+  for (let maxChars = CATALOG_CUT_FIRST_CHARS; exceedsSpillThreshold(output) && maxChars >= CATALOG_CUT_MIN_CHARS; maxChars /= 2) {
+    output = skillsCatalogText(result, maxChars);
   }
   return { output, isError: false };
 }
 
-/** Every skill with its category and path; its description and triggers cut to `length` characters each. */
-function skillsCatalogText(result: SkillsCatalogResult, length: number): string {
-  const cut = (text: string): string => (text.length > length ? `${clip(text, length).trimEnd()}…` : text);
+/** Every skill with its category and path; its description and triggers cut to `maxChars` characters each. */
+function skillsCatalogText(result: SkillsCatalogResult, maxChars: number): string {
+  const cut = (text: string): string => (text.length > maxChars ? `${clip(text, maxChars).trimEnd()}…` : text);
   const lines = result.skills.map((skill) => {
     const triggers = skill.triggers !== undefined && skill.triggers.length > 0 ? ` [triggers: ${cut(skill.triggers.join(", "))}]` : "";
     const origin = skill.source === "project" ? ", project" : "";
     return `  - ${skill.name} (${skill.category}${origin}) — ${cut(skill.description || "(no description)")}${triggers}\n    ${skill.path}`;
   });
-  const note = Number.isFinite(length)
-    ? `; descriptions and triggers longer than ${length} characters are cut and end in …, skill_load shows the whole text`
+  const note = Number.isFinite(maxChars)
+    ? `; descriptions and triggers longer than ${maxChars} characters are cut and end in …, skill_load shows the whole text`
     : "";
   return [`Skills (${result.skills.length})${note}:`, ...lines].join("\n");
 }

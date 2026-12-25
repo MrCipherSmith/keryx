@@ -11,7 +11,7 @@ import path from "node:path";
 import { writeContained } from "../lib/contained-write";
 import { pathExists, withFileLock } from "../lib/fs";
 import { copyable } from "../lib/terminal-safe";
-import { loadOverlayRecord, OVERLAY_RECORD_PATH, OverlayRecordError, type OverlayLayout, type OverlayRecord } from "./copy-state";
+import { loadOverlayRecord, OVERLAY_LAYOUTS, OVERLAY_RECORD_PATH, OverlayRecordError, type OverlayLayout, type OverlayRecord } from "./copy-state";
 import {
   applyPackage,
   applyRules,
@@ -23,7 +23,7 @@ import {
   type RecordWriter,
 } from "./overlay-apply";
 import { OverlayError } from "./overlay-error";
-import { planUnits, withheldPackage, withheldRule } from "./overlay-plan";
+import { planUnits, refOf, withheldPackage, withheldRule } from "./overlay-plan";
 import { checkedInnerPath, overlaySourceId, readOverlaySource, type OverlaySource } from "./overlay-source";
 import type { OverlayPackageRow, OverlayResult, SyncOverlayOptions } from "./overlay-types";
 import { projectRulePathFor } from "./project-rules";
@@ -46,9 +46,12 @@ export async function syncOverlay(options: SyncOverlayOptions): Promise<OverlayR
     if (JSON.stringify(sourceRequest(options, record)) !== JSON.stringify(request)) {
       throw new OverlayError("the installed overlay changed while the source was read; run the command again.", 2);
     }
-    refuseEmpty(source, request, record);
-    const units = await planUnits(options, source, record, (recorded, wanted) => respelling(projectRoot, recorded, wanted));
-    return apply(options, source, await decideUnits(options, units), record);
+    const moveCommand = moveCommandFor({ inner: request.path, ref: options.ref });
+    refuseEmpty(source, record, { layout: request.layout, moveCommand });
+    if (request.layout !== undefined && record !== undefined) refuseMoved(source, record, { layout: request.layout, moveCommand });
+    const respelled = (recorded: string, wanted: readonly string[]) => respelling(projectRoot, recorded, wanted);
+    const units = await planUnits(options, { source, record, respelled });
+    return apply(options, { source, record, units: await decideUnits(options, units) });
   };
   if (options.dryRun === true) return decideAndApply();
   // A sibling name: the lock itself is a directory while another run holds it.
@@ -57,7 +60,11 @@ export async function syncOverlay(options: SyncOverlayOptions): Promise<OverlayR
 }
 
 /** Nothing was read, and nothing installed is waiting for an entry that could not be: a mistyped source, not an emptied one. */
-function refuseEmpty(source: OverlaySource, request: SourceRequest, record: OverlayRecord | undefined): void {
+function refuseEmpty(
+  source: OverlaySource,
+  record: OverlayRecord | undefined,
+  { layout, moveCommand }: { layout: OverlayLayout | undefined; moveCommand: string },
+): void {
   if (source.packages.length + source.rules.length > 0) return;
   const kept =
     record?.packages.some((entry) => withheldPackage(source, entry) !== undefined) === true ||
@@ -65,21 +72,58 @@ function refuseEmpty(source: OverlaySource, request: SourceRequest, record: Over
   if (kept) return;
   const unread = source.skipped.map((entry) => `${entry.path} (${entry.reason})`).join(", ");
   const notRead = unread === "" ? "" : ` that are read; not read: ${unread}`;
-  if (request.layout === undefined) {
+  if (layout === undefined) {
     throw new OverlayError(`nothing to install: the source has no skill packages and no rules in any layout${notRead}.`, 2);
   }
-  const now = [...new Set((source.elsewhere ?? []).map((entry) => `${entry.layout}/`))].join(" and ");
+  const presentLayouts = [...new Set((source.elsewhere ?? []).map((entry) => `${entry.layout}/`))].join(" and ");
   throw new OverlayError(
-    `nothing to install: the overlay was installed from the source's ${request.layout}/ layout, which has no skill packages ` +
+    `nothing to install: the overlay was installed from the source's ${layout}/ layout, which has no skill packages ` +
       `and no rules any more${notRead}. Nothing was removed.` +
-      (now === "" ? "" : ` The source now has ${now}; to read that, run \`${moveCommand(request.path)}\`.`),
+      (presentLayouts === "" ? "" : ` The source now has ${presentLayouts}; to read that, run \`${moveCommand}\`.`),
     2,
   );
 }
 
-/** The command that reads the recorded source at `inner` and chooses the layout there again. */
-function moveCommand(inner: string | undefined): string {
-  return `keryx skills overlay update --path ${inner === undefined ? "." : copyable(inner, "<dir>")}`;
+/**
+ * Installed packages or rules left the recorded layout and another one has
+ * them: a source that was reorganised, not one that dropped them. It has them
+ * when it holds one of the same name, or when nothing of the kind is left in
+ * the recorded layout and the other holds any, since they may be renamed too.
+ */
+function refuseMoved(source: OverlaySource, record: OverlayRecord, { layout, moveCommand }: { layout: OverlayLayout; moveCommand: string }): void {
+  const read = { packages: new Set(source.packages.map(projectSkillKey)), rules: new Set(source.rules.map((rule) => rule.ref)) };
+  const missing = {
+    packages: record.packages
+      .filter((entry) => !read.packages.has(projectSkillKey(entry)) && !source.deprecated.includes(entry.name))
+      .filter((entry) => withheldPackage(source, entry) === undefined)
+      .map((entry) => ({ shown: projectSkillKey(entry), unit: entry.name })),
+    rules: record.rules
+      .filter((entry) => !read.rules.has(refOf(entry)) && withheldRule(source, entry) === undefined)
+      .map((entry) => ({ shown: `rule ${refOf(entry)}`, unit: refOf(entry) })),
+  };
+  const holders = (source.elsewhere ?? []).filter(({ kind, units }) => {
+    const allMissing = read[kind].size === 0 && missing[kind].length === record[kind].length;
+    return missing[kind].length > 0 && (allMissing || missing[kind].some(({ unit }) => units.has(unit)));
+  });
+  if (holders.length === 0) return;
+  const kinds = new Set(holders.map((entry) => entry.kind));
+  const shown = [...kinds].flatMap((kind) => missing[kind].map((entry) => entry.shown)).join(", ");
+  const held = holders
+    .map((entry) => `${entry.kind === "packages" ? "skill packages" : "rules"} in ${entry.path}/ (the ${entry.layout}/ layout)`)
+    .join(" and ");
+  throw new OverlayError(
+    `the source was reorganised: the overlay was installed from its ${layout}/ layout, which no longer has ${shown}. ` +
+      `The source now has ${held}. Nothing was removed. To choose the layout again, run \`${moveCommand}\`. ` +
+      `It reads the first of ${OVERLAY_LAYOUTS.map((name) => `${name}/`).join(", ")} that has something to read and removes what that one ` +
+      "does not have, so put a source split between two layouts into one first, and try --dry-run.",
+    2,
+  );
+}
+
+/** The command that reads the recorded source at `inner` and chooses the layout there again; `ref` is the one asked for. */
+function moveCommandFor({ inner, ref }: { inner: string | undefined; ref: string | undefined }): string {
+  const at = inner === undefined ? "." : copyable(inner, "<dir>");
+  return `keryx skills overlay update --path ${at}${ref === undefined ? "" : ` --ref ${copyable(ref, "<ref>")}`}`;
 }
 
 async function requireMetaproject(projectRoot: string): Promise<void> {
@@ -119,7 +163,7 @@ function sourceRequest(options: SyncOverlayOptions, record: OverlayRecord | unde
   const inner = options.path === undefined ? undefined : checkedInnerPath(options.path);
   if (command === "install") {
     if (from === undefined) throw new OverlayError("install needs --from <dir|git-url>.");
-    if (record !== undefined) refuseMove(record, { source: overlaySourceId(projectRoot, from), inner });
+    if (record !== undefined) refuseMove(record, { source: overlaySourceId(projectRoot, from), inner, ref });
     return { from, ref: ref ?? record?.ref, path: inner, layout: record?.layout };
   }
   if (record === undefined) {
@@ -137,7 +181,10 @@ function sourceRequest(options: SyncOverlayOptions, record: OverlayRecord | unde
 }
 
 /** `install` never moves an installed overlay; the refusal names the command that does. */
-function refuseMove(record: OverlayRecord, { source, inner }: { source: string; inner: string | undefined }): void {
+function refuseMove(
+  record: OverlayRecord,
+  { source, inner, ref }: { source: string; inner: string | undefined; ref: string | undefined },
+): void {
   const installed = `${record.source}${record.path === undefined ? "" : `, path ${record.path}`}`;
   if (source !== record.source) {
     throw new OverlayError(
@@ -148,7 +195,7 @@ function refuseMove(record: OverlayRecord, { source, inner }: { source: string; 
   if (inner !== record.path) {
     throw new OverlayError(
       `an overlay from another directory of this source is installed (${installed}). ` +
-        `To move to ${inner === undefined ? "the source's root" : "this one"} run \`${moveCommand(inner)}\`.`,
+        `To move to ${inner === undefined ? "the source's root" : "this one"} run \`${moveCommandFor({ inner, ref })}\`.`,
     );
   }
 }
@@ -193,12 +240,9 @@ function recordWriter(options: SyncOverlayOptions, source: OverlaySource, record
   return { packages, rules, save };
 }
 
-async function apply(
-  options: SyncOverlayOptions,
-  source: OverlaySource,
-  units: DecidedUnits,
-  record: OverlayRecord | undefined,
-): Promise<OverlayResult> {
+type ApplyInput = { source: OverlaySource; record: OverlayRecord | undefined; units: DecidedUnits };
+
+async function apply(options: SyncOverlayOptions, { source, record, units }: ApplyInput): Promise<OverlayResult> {
   const writer = recordWriter(options, source, record);
   const packages: OverlayPackageRow[] = [];
   for (const unit of units.packages) {

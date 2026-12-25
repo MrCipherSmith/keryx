@@ -52,7 +52,11 @@ installed from one before stays (\`skipped\`). A package marked deprecated is
 skipped, and counts as dropped if the overlay installed it before. Scripts are
 installed without their executable bit.
 The layout is recorded. Later runs read only that one and list what another
-holds as not read; only \`update --path\` chooses the layout again.
+holds as not read; only \`update --path\` chooses the layout again. When all
+installed skills or all installed rules left that layout and another has some, or
+one of them is in another under the same name, the run stops with exit 2, removes
+nothing and prints the command to run. rules/project/ is never read as part of
+the skills/ layout.
 
 --from:
   a directory, or an https, ssh or file:// repository URL. A repository is
@@ -100,7 +104,7 @@ Exit codes:
   0  done, kept local edits included
   1  something was refused, or the command was used wrongly
   2  keryx could not tell: no .metaproject/, unreadable record, unreadable,
-     unreachable or empty source, or one with nothing readable. A failed write also exits 2; run it again.
+     unreachable, reorganised or empty source, or one with nothing readable. A failed write also exits 2; run it again.
 --dry-run writes nothing. Its report exits 0 even with \`would-refuse\` rows; a
 run that cannot produce a report exits 1 or 2 as above.
 `);

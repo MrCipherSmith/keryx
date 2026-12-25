@@ -18,6 +18,7 @@ const SKILLS_PREFIX = ".metaproject/skills/gdskills/";
 const PROJECT_ADDITIONS = "put project additions in a project skill of your own under "
   + ".metaproject/project-skills/<module>/<name>/, which `keryx update` does not rewrite";
 
+type Saved = { file: string; backup: string };
 type Unsaved = { file: string; backup: string | null; code: string };
 const RETRY = "it is left as it is, and the next `keryx update` tries again";
 
@@ -56,18 +57,21 @@ async function isBehindSymlink(skillDir: string, file: string): Promise<boolean>
   return false;
 }
 
+type InstalledDirectory = {
+  source: string;
+  target: string;
+  /** The files of `source`, by their path inside it. */
+  files: ReadonlyMap<string, Uint8Array>;
+  kept: ReadonlySet<string>;
+};
+
 /**
  * Copy the bundled directory `source` over `target`, leaving the files in
  * `kept` alone. With nothing kept this is the whole-tree copy; otherwise each
  * other file is copied on its own, and none through a symlinked directory,
  * which the whole-tree copy would refuse.
  */
-export async function replaceInstalledDirectory(
-  source: string,
-  target: string,
-  files: ReadonlyMap<string, Uint8Array>,
-  kept: ReadonlySet<string>,
-): Promise<void> {
+export async function replaceInstalledDirectory({ source, target, files, kept }: InstalledDirectory): Promise<void> {
   if (kept.size === 0) {
     await copyDirectoryContained(source, target);
     return;
@@ -76,6 +80,43 @@ export async function replaceInstalledDirectory(
     if (kept.has(file) || await isBehindSymlink(target, file)) continue;
     await copyDirectoryContained(path.join(source, file), path.join(target, file));
   }
+}
+
+/** What to say of one skill's edited files, when the record tells an edit from an older version. */
+function skillWarnings(where: string, { saved, unsaved }: { saved: readonly Saved[]; unsaved: readonly Unsaved[] }): string[] {
+  const replaced = saved.length === 0 ? [] : [
+    `${where}: ${saved.map((entry) => entry.file).join(", ")} differed from every version keryx installed there and was replaced by keryx's copy; `
+      + `your version is saved at ${saved.map((entry) => entry.backup).join(", ")} — ${PROJECT_ADDITIONS}`,
+  ];
+  const left = unsaved.map((entry) => {
+    const why = entry.backup === null
+      ? `it could not be read to be saved (${entry.code})`
+      : `it differs from every version keryx installed there, and saving it to ${entry.backup} failed (${entry.code})`;
+    return `${where}/${entry.file} was not updated: ${why}; ${RETRY} — ${PROJECT_ADDITIONS}`;
+  });
+  return [...replaced, ...left];
+}
+
+/** One line for every skill together, when there is no record yet and each differing file may be only older. */
+function firstRunWarnings(saved: number, unsaved: readonly Unsaved[]): string[] {
+  const count = (n: number): string => `${n} skill file${n === 1 ? "" : "s"}`;
+  const was = (n: number): string => (n === 1 ? "was" : "were");
+  const parts: string[] = [];
+  if (saved > 0) {
+    parts.push(
+      `${count(saved)} under skills/gdskills differ${saved === 1 ? "s" : ""} from this keryx version's copies and `
+        + `${was(saved)} replaced (there is no record yet of what an earlier keryx wrote); the previous versions are saved under ${SKILL_BACKUPS}/`,
+    );
+  }
+  const failed = unsaved.length;
+  if (failed > 0) {
+    parts.push(
+      `${count(failed)}${saved === 0 ? " under skills/gdskills" : " more"} ${was(failed)} not updated, because saving under ${SKILL_BACKUPS}/ was not possible: `
+        + `${unsaved.map((entry) => `${entry.file} (${entry.code})`).join(", ")}; `
+        + `${failed === 1 ? RETRY : "they are left as they are, and the next `keryx update` tries again"}`,
+    );
+  }
+  return parts.length === 0 ? [] : [`${parts.join("; ")} — ${PROJECT_ADDITIONS}`];
 }
 
 export async function openSkillBackups(projectRoot: string): Promise<SkillBackupSession> {
@@ -87,7 +128,7 @@ export async function openSkillBackups(projectRoot: string): Promise<SkillBackup
 
   return {
     async preserve(skillPath, files) {
-      const saved: { file: string; backup: string }[] = [];
+      const saved: Saved[] = [];
       const unsaved: Unsaved[] = [];
       const linked: string[] = [];
       for (const [file, incoming] of files) {
@@ -119,40 +160,12 @@ export async function openSkillBackups(projectRoot: string): Promise<SkillBackup
         firstRunUnsaved.push(...unsaved.map((entry) => ({ ...entry, file: `${where}/${entry.file}` })));
         return kept;
       }
-      if (saved.length > 0) {
-        warnings.push(
-          `${where}: ${saved.map((entry) => entry.file).join(", ")} differed from every version keryx installed there and was replaced by keryx's copy; `
-            + `your version is saved at ${saved.map((entry) => entry.backup).join(", ")} — ${PROJECT_ADDITIONS}`,
-        );
-      }
-      for (const entry of unsaved) {
-        const why = entry.backup === null
-          ? `it could not be read to be saved (${entry.code})`
-          : `it differs from every version keryx installed there, and saving it to ${entry.backup} failed (${entry.code})`;
-        warnings.push(`${where}/${entry.file} was not updated: ${why}; ${RETRY} — ${PROJECT_ADDITIONS}`);
-      }
+      warnings.push(...skillWarnings(where, { saved, unsaved }));
       return kept;
     },
 
     async finish() {
-      const count = (n: number): string => `${n} skill file${n === 1 ? "" : "s"}`;
-      const was = (n: number): string => (n === 1 ? "was" : "were");
-      const parts: string[] = [];
-      if (firstRunSaved > 0) {
-        parts.push(
-          `${count(firstRunSaved)} under skills/gdskills differ${firstRunSaved === 1 ? "s" : ""} from this keryx version's copies and `
-            + `${was(firstRunSaved)} replaced (there is no record yet of what an earlier keryx wrote); the previous versions are saved under ${SKILL_BACKUPS}/`,
-        );
-      }
-      const failed = firstRunUnsaved.length;
-      if (failed > 0) {
-        parts.push(
-          `${count(failed)}${firstRunSaved === 0 ? " under skills/gdskills" : " more"} ${was(failed)} not updated, because saving under ${SKILL_BACKUPS}/ was not possible: `
-            + `${firstRunUnsaved.map((entry) => `${entry.file} (${entry.code})`).join(", ")}; `
-            + `${failed === 1 ? RETRY : "they are left as they are, and the next `keryx update` tries again"}`,
-        );
-      }
-      if (parts.length > 0) warnings.push(`${parts.join("; ")} — ${PROJECT_ADDITIONS}`);
+      warnings.push(...firstRunWarnings(firstRunSaved, firstRunUnsaved));
       const code = await writeHashRecord(projectRoot, SKILLS_RECORD, record);
       if (code !== null) {
         warnings.push(`${SKILLS_RECORD} could not be written (${code}); the next \`keryx update\` cannot tell an edited skill from an older keryx version of it`);

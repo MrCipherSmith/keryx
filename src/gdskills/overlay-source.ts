@@ -40,7 +40,13 @@ export type WithheldSource = SkippedSource & {
 } & ({ kind: "packages"; module?: string | undefined; name?: string | undefined } | { kind: "rules"; under: string });
 
 /** A directory of a layout this run does not read, which holds packages or rules. */
-export type OtherLayout = { layout: OverlayLayout; path: string };
+export type OtherLayout = {
+  layout: OverlayLayout;
+  path: string;
+  kind: WithheldSource["kind"];
+  /** The names of its packages or the refs of its rules, those that could not be read included. */
+  units: ReadonlySet<string>;
+};
 
 export type OverlayContents = {
   /** The layout that was read; absent when none has anything that can be. */
@@ -48,6 +54,8 @@ export type OverlayContents = {
   elsewhere?: OtherLayout[];
   packages: SourcePackage[];
   rules: SourceRule[];
+  /** The names of the packages marked deprecated: the source has them and drops them. */
+  deprecated: string[];
   withheld: WithheldSource[];
   skipped: SkippedSource[];
 };
@@ -76,6 +84,7 @@ type Locator = { kind: "git"; url: string } | { kind: "directory"; path: string 
 const CREDENTIAL_REFUSAL =
   "--from carries a credential. Give the URL without it and let git's own credential helper or SSH key supply it.";
 const QUERY_REFUSAL = "--from has a query or fragment, which can carry a credential. Give the plain repository URL.";
+const URL_REFUSAL = "--from is not a repository URL.";
 // eslint-disable-next-line no-control-regex -- control characters and spaces are what is refused.
 const UNPRINTABLE = /[\u0000-\u0020\u007f]/;
 /** `user@…` or `token@…`, bare or after a scheme with too few slashes to be a URL. */
@@ -99,7 +108,7 @@ export function parseOverlayLocator(from: string): Locator {
   if (userInfo !== undefined) {
     if (userInfo.includes(":")) throw new OverlayError(CREDENTIAL_REFUSAL);
     if (/[?#]/.test(bare)) throw new OverlayError(QUERY_REFUSAL);
-    if (UNPRINTABLE.test(bare) || UNMASKABLE.test(userInfo)) throw new OverlayError("--from is not a repository URL.");
+    if (UNPRINTABLE.test(bare) || UNMASKABLE.test(userInfo)) throw new OverlayError(URL_REFUSAL);
     return { kind: "git", url: bare };
   }
   return { kind: "directory", path: from };
@@ -115,11 +124,11 @@ function checkedUrl(url: string, scheme: string): string {
     const userInfo = authority.slice(0, authority.lastIndexOf("@"));
     // An SSH URL names its user; anything else before the `@` is a secret.
     if (scheme !== "ssh" || /:|%3a/i.test(userInfo)) throw new OverlayError(CREDENTIAL_REFUSAL);
-    if (UNMASKABLE.test(userInfo)) throw new OverlayError("--from is not a repository URL.");
+    if (UNMASKABLE.test(userInfo)) throw new OverlayError(URL_REFUSAL);
   }
   // With no host before the path, `https:///secret@host` hides its user info from the check above.
   const hostless = authority === "" && scheme !== "file";
-  if (hostless || UNPRINTABLE.test(url) || !URL.canParse(url)) throw new OverlayError("--from is not a repository URL.");
+  if (hostless || UNPRINTABLE.test(url) || !URL.canParse(url)) throw new OverlayError(URL_REFUSAL);
   return url;
 }
 
@@ -161,10 +170,11 @@ export async function readOverlaySource(options: ReadOverlaySourceOptions): Prom
       throw new OverlayError("--ref needs a repository URL; for a local repository use file://<absolute path>.");
     }
     const directory = resolveOriginPath(locator.path, options.projectRoot);
-    const info = await stat(directory).catch(() => undefined);
-    if (info?.isDirectory() !== true) {
+    const found = await directoryAt(directory);
+    if (!("directory" in found)) {
       if (LEADING_USER_INFO.test(options.from)) throw new OverlayError(CREDENTIAL_REFUSAL);
-      throw new OverlayError("--from is not a directory or a repository URL.", 2);
+      const problem = found.unreadable === undefined ? "is not a directory or a repository URL" : found.unreadable;
+      throw new OverlayError(`--from ${problem}.`, 2, { cause: found.cause });
     }
     const contents = await readContents({ directory, inner, layout: options.layout }, (relative) =>
       portableOriginRef(path.join(directory, relative), options.projectRoot),
@@ -176,7 +186,7 @@ export async function readOverlaySource(options: ReadOverlaySourceOptions): Prom
   const workspace = await mkdtemp(path.join(options.tempRoot ?? tmpdir(), "keryx-overlay-"));
   try {
     const checkout = path.join(workspace, "clone");
-    const commit = await fetchRevision(workspace, checkout, locator.url, ref);
+    const commit = await fetchRevision({ workspace, checkout, url: locator.url, ref });
     const contents = await readContents({ directory: checkout, inner, layout: options.layout }, (relative) => `git+${locator.url}#${commit}:${relative}`);
     return { ...recorded, ...(ref === undefined ? {} : { ref }), commit, ...contents };
   } finally {
@@ -213,22 +223,49 @@ function git(cwd: string, args: string[], environment: NodeJS.ProcessEnv = {}): 
     execFile("git", [...fixed, ...args], { cwd, env, timeout: GIT_TIMEOUT_MS }, (error, stdout, stderr) => {
       if (error === null) return resolve(stdout);
       const fatal = stderr.split("\n").find((line) => /^(fatal|error):/.test(line));
+      // Without `error` as its cause: that one quotes the whole output, unmasked.
       reject(new Error(redactCredentials(fatal ?? (error.killed ? "git timed out" : "git failed"))));
     });
   });
 }
 
+/** The user's setting, or nothing: `git config` fails when the key is not set. */
+const gitSetting = async (cwd: string, key: string): Promise<string> =>
+  (await git(cwd, ["config", "--get", key]).catch(() => "")).trim();
+
 /** The SSH command git would run for this user, in git's own order, told never to prompt. */
 async function sshCommand(cwd: string): Promise<string> {
-  const { GIT_SSH_COMMAND: command, GIT_SSH: program } = process.env;
-  // `git config` fails when the key is not set.
-  const configured = command || (await git(cwd, ["config", "--get", "core.sshCommand"]).catch(() => "")).trim();
+  const { GIT_SSH_COMMAND: command, GIT_SSH: program, GIT_SSH_VARIANT: variant } = process.env;
+  const [configured, kind] = await Promise.all([
+    command || gitSetting(cwd, "core.sshCommand"),
+    variant ?? gitSetting(cwd, "ssh.variant").then((setting) => setting || "auto"),
+  ]);
   const base = configured || (program ? `'${program.replaceAll("'", "'\\''")}'` : "ssh");
-  return `${base} ${/plink/i.test(base) ? "-batch" : "-oBatchMode=yes"}`;
+  return [base, ...batchOption(kind, programName(base))].join(" ");
 }
 
+/** What tells the program not to prompt. `variant` is git's own setting for which options it takes; `simple` takes none. */
+function batchOption(variant: string, program: string): string[] {
+  if (variant === "simple") return [];
+  const plink = variant === "auto" ? ["plink", "tortoiseplink"].includes(program) : ["plink", "putty", "tortoiseplink"].includes(variant);
+  return [plink ? "-batch" : "-oBatchMode=yes"];
+}
+
+/** The program a shell starts for `command`, without its directory and `.exe`: the first word that is no assignment. */
+function programName(command: string): string {
+  const words = command.match(/(?:[^\s'"\\]|\\.|'[^']*'|"(?:[^"\\]|\\.)*")+/gs) ?? [];
+  const word = words.find((candidate) => !/^[a-z_]\w*=/i.test(candidate)) ?? "";
+  const program = word.replace(
+    /'([^']*)'|"((?:[^"\\]|\\.)*)"|\\(.)/gs,
+    (_quoted, single?: string, double?: string, escaped?: string) => single ?? double?.replace(/\\([$`"\\])/g, "$1") ?? escaped ?? "",
+  );
+  return (program.split(/[\\/]/).at(-1) ?? "").toLowerCase().replace(/\.exe$/, "");
+}
+
+type Revision = { workspace: string; checkout: string; url: string; ref: string | undefined };
+
 /** A one-commit checkout of `ref` (default: the repository's head) and the commit it resolved to. */
-async function fetchRevision(workspace: string, checkout: string, url: string, ref: string | undefined): Promise<string> {
+async function fetchRevision({ workspace, checkout, url, ref }: Revision): Promise<string> {
   try {
     await git(workspace, ["init", "--quiet", "--template=", checkout]);
     await git(checkout, [
@@ -238,7 +275,7 @@ async function fetchRevision(workspace: string, checkout: string, url: string, r
     return (await git(checkout, ["rev-parse", "--verify", "HEAD"])).trim();
   } catch (error) {
     const reason = error instanceof Error ? error.message : "git failed";
-    throw new OverlayError(`cannot fetch ${ref ?? "the default branch"} from ${redactCredentials(url)}: ${reason}`, 2);
+    throw new OverlayError(`cannot fetch ${ref ?? "the default branch"} from ${redactCredentials(url)}: ${reason}`, 2, { cause: error });
   }
 }
 
@@ -247,15 +284,25 @@ type Scan = {
   root: string;
   originFor: (relative: string) => string;
   contents: OverlayContents;
+  /** Of a layout this run does not read: a package that would stop a run is withheld instead. */
+  survey: boolean;
 };
 
-type LayoutPlace = { name: OverlayLayout; at: string; skills: string; rules: string; nested: boolean };
+type LayoutPlace = {
+  name: OverlayLayout;
+  at: string;
+  skills: string;
+  rules: string;
+  nested: boolean;
+  /** An entry of `rules` that is the rules directory of another layout. */
+  foreignRules?: string;
+};
 
 function layoutsUnder(base: string): LayoutPlace[] {
   const places: Record<OverlayLayout, Omit<LayoutPlace, "name">> = {
     "project-skills": { at: base, skills: "project-skills", rules: "rules/project", nested: true },
     ".metaproject/project-skills": { at: path.join(base, ".metaproject"), skills: "project-skills", rules: "rules/project", nested: true },
-    skills: { at: base, skills: "skills", rules: "rules", nested: false },
+    skills: { at: base, skills: "skills", rules: "rules", nested: false, foreignRules: "project" },
   };
   return OVERLAY_LAYOUTS.map((name) => ({ name, ...places[name] }));
 }
@@ -270,11 +317,13 @@ async function readContents(
   const root = await realpath(directory);
   const base = inner === undefined ? root : await innerDirectory(root, inner);
   const places = layoutsUnder(base);
-  const scanOf = (): Scan => ({ root, originFor, contents: { packages: [], rules: [], withheld: [], skipped: [] } });
+  const emptyScan = (survey: boolean): Scan => ({
+    root, originFor, survey, contents: { packages: [], rules: [], deprecated: [], withheld: [], skipped: [] },
+  });
   const passedOver: OverlayContents[] = [];
   for (const place of places) {
     if (recorded !== undefined && place.name !== recorded) continue;
-    const scan = scanOf();
+    const scan = emptyScan(false);
     await scanLayout(scan, place);
     const { contents } = scan;
     if (recorded === undefined && contents.packages.length + contents.rules.length === 0) {
@@ -285,10 +334,10 @@ async function readContents(
     // Tried before this one and already listed; a recorded layout was tried alone.
     const others = places.filter((other) => other !== place && (recorded !== undefined || places.indexOf(other) > places.indexOf(place)));
     const elsewhere: OtherLayout[] = [];
-    for (const other of others) elsewhere.push(...(await otherLayout(scanOf(), other, contents)));
+    for (const other of others) elsewhere.push(...(await otherLayout(emptyScan(true), other, contents)));
     return joinContents({ ...contents, layout: place.name, elsewhere }, passedOver);
   }
-  return joinContents({ packages: [], rules: [], withheld: [], skipped: [] }, passedOver);
+  return joinContents({ packages: [], rules: [], deprecated: [], withheld: [], skipped: [] }, passedOver);
 }
 
 /** `contents` with what the layouts tried before it could not read, so that nothing installed counts as dropped for it. */
@@ -304,46 +353,58 @@ function joinContents(contents: OverlayContents, passedOver: readonly OverlayCon
   return { ...contents, withheld: [...contents.withheld, ...withheld], skipped: [...skipped.values()] };
 }
 
-async function scanLayout(scan: Scan, { at, skills, rules, nested }: LayoutPlace): Promise<void> {
+async function scanLayout(scan: Scan, { at, skills, rules, nested, foreignRules }: LayoutPlace): Promise<void> {
   const skillsAt = await layoutDirectory(scan, path.join(at, skills));
-  if ("reason" in skillsAt) withhold(scan, path.join(scan.root, skillsAt.path), skillsAt.reason, { kind: "packages" });
+  if ("reason" in skillsAt) withhold(scan, { kind: "packages" }, { at: path.join(scan.root, skillsAt.path), reason: skillsAt.reason });
   else if ("directory" in skillsAt && nested) await scanModules(scan, skillsAt.directory);
   else if ("directory" in skillsAt) await scanPackages(scan, skillsAt.directory, undefined);
   const rulesAt = await layoutDirectory(scan, path.join(at, rules));
-  if ("reason" in rulesAt) withhold(scan, path.join(scan.root, rulesAt.path), rulesAt.reason, { kind: "rules", under: "" });
-  else if ("directory" in rulesAt) await scanRules(scan, rulesAt.directory, "");
+  if ("reason" in rulesAt) withhold(scan, { kind: "rules", under: "" }, { at: path.join(scan.root, rulesAt.path), reason: rulesAt.reason });
+  else if ("directory" in rulesAt) await scanRules(scan, { directory: rulesAt.directory, prefix: "", except: foreignRules });
 }
 
 /** The directories of a layout this run does not read that hold a package or a rule `read` does not have. */
 async function otherLayout(scan: Scan, place: LayoutPlace, read: OverlayContents): Promise<OtherLayout[]> {
-  const at = (directory: string): OtherLayout => ({
-    layout: place.name,
-    path: relativeTo(scan, path.join(place.at, directory)),
-  });
-  try {
-    await scanLayout(scan, place);
-  } catch (error) {
-    // What would stop a run that reads this layout does not stop one that reads another.
-    if (error instanceof OverlayError) return [at(place.skills)];
-    throw error;
+  await scanLayout(scan, place);
+  // Two layouts share `rules/`: when that is a symlink, say, both scans meet it.
+  const known = new Set(read.withheld.map((entry) => entry.path));
+  const units = { packages: new Set<string>(), rules: new Set<string>() };
+  for (const { name } of scan.contents.packages) units.packages.add(name);
+  for (const { ref } of scan.contents.rules) units.rules.add(ref);
+  for (const entry of scan.contents.withheld) {
+    if (known.has(entry.path)) continue;
+    // An entry that stands for any package has no name; the empty one matches none.
+    if (entry.kind === "packages") units.packages.add(entry.name ?? "");
+    else units.rules.add(entry.under);
   }
-  // The flat `rules/` holds the `rules/project/` of the layout at the root.
-  const known = new Set([...read.rules.map((rule) => rule.origin), ...read.withheld.map((entry) => entry.path)]);
-  const { packages, rules, withheld } = scan.contents;
-  const unread = (kind: WithheldSource["kind"]): boolean => withheld.some((entry) => entry.kind === kind && !known.has(entry.path));
-  return [
-    ...(packages.length > 0 || unread("packages") ? [at(place.skills)] : []),
-    ...(rules.some((rule) => !known.has(rule.origin)) || unread("rules") ? [at(place.rules)] : []),
-  ];
+  return (["packages", "rules"] as const).flatMap((kind) => {
+    if (units[kind].size === 0) return [];
+    const directory = path.join(place.at, kind === "packages" ? place.skills : place.rules);
+    return [{ layout: place.name, path: relativeTo(scan, directory), kind, units: units[kind] }];
+  });
+}
+
+/** Whether a directory is at `file`, links followed. `unreadable`: something is, or may be, but it could not be told. */
+async function directoryAt(file: string): Promise<{ directory: string } | { cause?: unknown; unreadable?: string }> {
+  try {
+    const directory = await realpath(file);
+    return (await stat(directory)).isDirectory() ? { directory } : {};
+  } catch (error) {
+    const absent = codeOf(error) === "ENOENT" || codeOf(error) === "ENOTDIR";
+    return { cause: error, ...(absent ? {} : { unreadable: unreadableReason(error) }) };
+  }
 }
 
 async function innerDirectory(root: string, inner: string): Promise<string> {
-  const resolved = await realpath(path.join(root, inner)).catch(() => undefined);
-  if (resolved === undefined || (resolved !== root && !isPathInside(root, resolved))) {
-    throw new OverlayError(`--path ${inner} is not a directory inside the source.`);
+  const found = await directoryAt(path.join(root, inner));
+  if (!("directory" in found)) {
+    const { cause, unreadable } = found;
+    if (unreadable !== undefined) throw new OverlayError(`--path ${inner} ${unreadable}.`, 2, { cause });
+    throw new OverlayError(`--path ${inner} is not a directory inside the source.`, 1, { cause });
   }
-  if (!(await stat(resolved)).isDirectory()) throw new OverlayError(`--path ${inner} is not a directory inside the source.`);
-  return resolved;
+  const { directory } = found;
+  if (directory === root || isPathInside(root, directory)) return directory;
+  throw new OverlayError(`--path ${inner} is not a directory inside the source.`);
 }
 
 type LayoutDirectory = { directory: string } | { absent: true } | SkippedSource;
@@ -390,17 +451,17 @@ function skip(scan: Scan, absolute: string, reason: string): void {
 
 type Withheld = { kind: "packages"; module?: string | undefined; name?: string | undefined } | { kind: "rules"; under: string };
 
-/** Report `absolute` as not read, and keep what is installed of it. */
-function withhold(scan: Scan, absolute: string, reason: string, what: Withheld): void {
-  skip(scan, absolute, reason);
-  scan.contents.withheld.push({ ...what, path: relativeTo(scan, absolute), reason });
+/** Report the entry `at` as not read, and keep what is installed of it. */
+function withhold(scan: Scan, what: Withheld, { at, reason }: { at: string; reason: string }): void {
+  skip(scan, at, reason);
+  scan.contents.withheld.push({ ...what, path: relativeTo(scan, at), reason });
 }
 
 /** The entries of `directory`; one that cannot be listed is withheld as `what`. */
 async function listOrWithhold(scan: Scan, directory: string, what: Withheld): Promise<Dirent[]> {
   const listing = await entriesOf(directory);
   if ("entries" in listing) return listing.entries;
-  withhold(scan, directory, listing.reason, what);
+  withhold(scan, what, { at: directory, reason: listing.reason });
   return [];
 }
 
@@ -435,7 +496,7 @@ async function scanModules(scan: Scan, directory: string): Promise<void> {
     const absolute = path.join(directory, entry.name);
     const problem = entry.isSymbolicLink() ? LINK_REASON : nameProblem(entry.name);
     if (problem === undefined) await scanPackages(scan, absolute, entry.name);
-    else withhold(scan, absolute, problem, { kind: "packages", module: projectSkillSlug(entry.name) });
+    else withhold(scan, { kind: "packages", module: projectSkillSlug(entry.name) }, { at: absolute, reason: problem });
   }
 }
 
@@ -444,19 +505,29 @@ async function scanPackages(scan: Scan, directory: string, module: string | unde
   const moduleName = module === undefined ? undefined : projectSkillSlug(module);
   for (const entry of await listOrWithhold(scan, directory, { kind: "packages", module: moduleName })) {
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-    const absolute = path.join(directory, entry.name);
+    const at = path.join(directory, entry.name);
+    const self: Withheld = { kind: "packages", module: moduleName, name: projectSkillSlug(entry.name) };
     const problem = entry.isSymbolicLink() ? LINK_REASON : nameProblem(entry.name);
-    if (problem === undefined) await scanPackage(scan, absolute, entry.name, module);
-    else withhold(scan, absolute, problem, { kind: "packages", module: moduleName, name: projectSkillSlug(entry.name) });
+    if (problem !== undefined) {
+      withhold(scan, self, { at, reason: problem });
+      continue;
+    }
+    try {
+      await scanPackage(scan, at, module);
+    } catch (error) {
+      if (!scan.survey || !(error instanceof OverlayError)) throw error;
+      withhold(scan, self, { at, reason: error.message });
+    }
   }
 }
 
-async function scanPackage(scan: Scan, directory: string, directoryName: string, module: string | undefined): Promise<void> {
+async function scanPackage(scan: Scan, directory: string, module: string | undefined): Promise<void> {
+  const directoryName = path.basename(directory);
   const name = projectSkillSlug(directoryName);
   const moduleName = module === undefined ? undefined : projectSkillSlug(module);
   const self: Withheld = { kind: "packages", module: moduleName, name };
   const listing = await entriesOf(directory);
-  if ("reason" in listing) return withhold(scan, directory, listing.reason, self);
+  if ("reason" in listing) return withhold(scan, self, { at: directory, reason: listing.reason });
   const skillEntry = listing.entries.find((entry) => entry.name === "SKILL.md");
   if (skillEntry === undefined) return skip(scan, directory, "no SKILL.md");
   if (!hasProjectSkillSlug(directoryName) || (module !== undefined && !hasProjectSkillSlug(module))) {
@@ -464,15 +535,18 @@ async function scanPackage(scan: Scan, directory: string, directoryName: string,
   }
   const skillMd = path.join(directory, "SKILL.md");
   const skill = await readText(skillEntry, skillMd);
-  if (!("text" in skill)) return withhold(scan, skillMd, skill.reason, self);
-  if (isDeprecated(skill.text)) return skip(scan, directory, "deprecated");
+  if (!("text" in skill)) return withhold(scan, self, { at: skillMd, reason: skill.reason });
+  if (isDeprecated(skill.text)) {
+    scan.contents.deprecated.push(name);
+    return skip(scan, directory, "deprecated");
+  }
 
   const files = new Map<string, string>();
   const unread: SkippedSource[] = [];
   await collectFiles(directory, "", { files, unread });
   for (const { path: file, reason } of unread) skip(scan, path.join(directory, file), reason);
   scan.contents.packages.push({
-    module: moduleName ?? moduleOf(scan, directory, name, skill.text),
+    module: moduleName ?? moduleOf(name, skill.text, relativeTo(scan, directory)),
     name,
     origin: scan.originFor(relativeTo(scan, skillMd)),
     files,
@@ -480,12 +554,12 @@ async function scanPackage(scan: Scan, directory: string, directoryName: string,
   });
 }
 
-function moduleOf(scan: Scan, directory: string, name: string, content: string): string {
+function moduleOf(name: string, content: string, shownPath: string): string {
   try {
     return inferModule(name, content);
   } catch (error) {
     throw new OverlayError(
-      `cannot tell which module ${relativeTo(scan, directory)} belongs to; give its SKILL.md a metadata.category.`,
+      `cannot tell which module ${shownPath} belongs to; give its SKILL.md a metadata.category.`,
       1,
       { cause: error },
     );
@@ -513,12 +587,15 @@ async function collectFiles(directory: string, prefix: string, into: Pick<Source
 
 const RULE_EXTENSIONS = new Set([".md", ".mdc"]);
 
-async function scanRules(scan: Scan, directory: string, prefix: string): Promise<void> {
+type RulesDirectory = { directory: string; prefix: string; except?: string | undefined };
+
+async function scanRules(scan: Scan, { directory, prefix, except }: RulesDirectory): Promise<void> {
   for (const entry of await listOrWithhold(scan, directory, { kind: "rules", under: prefix })) {
+    if (entry.name === except) continue;
     const absolute = path.join(directory, entry.name);
     const ref = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
     if (entry.isDirectory() && pathProblem(entry) === undefined) {
-      await scanRules(scan, absolute, ref);
+      await scanRules(scan, { directory: absolute, prefix: ref });
     } else if (entry.isFile() && !RULE_EXTENSIONS.has(path.extname(entry.name))) {
       skip(scan, absolute, "not a *.md or *.mdc rule");
     } else {
@@ -526,7 +603,7 @@ async function scanRules(scan: Scan, directory: string, prefix: string): Promise
       if ("text" in file) {
         scan.contents.rules.push({ ref, content: file.text, origin: scan.originFor(relativeTo(scan, absolute)) });
       } else {
-        withhold(scan, absolute, file.reason, { kind: "rules", under: ref });
+        withhold(scan, { kind: "rules", under: ref }, { at: absolute, reason: file.reason });
       }
     }
   }

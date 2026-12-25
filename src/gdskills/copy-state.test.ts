@@ -290,7 +290,8 @@ describe("overlay packages", () => {
       { ...good, packages: [{ ...pkg, files: { "SKILL.md": "nope" } }] },
       { ...good, rules: [{ path: "../x.mdc", hash }] },
       { ...good, layout: "elsewhere" },
-      { ...good, schemaVersion: 2 },
+      { ...good, packages: [{ ...pkg, sourceHashes: { "SKILL.md": "nope" } }] },
+      { ...good, rules: [{ ...good.rules[0], sourceHash: "nope" }] },
     ];
     for (const value of ["{", ...bad.map((entry) => JSON.stringify(entry))]) {
       await write(OVERLAY_RECORD_PATH, value);

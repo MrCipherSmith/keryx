@@ -7,10 +7,11 @@ import type { SecurityAction } from "../security/types";
 import { BUNDLED_GDSKILLS } from "./catalog";
 import { overlayFileHash, sourceTextHash, type OverlayPackageRecord, type OverlayRecord, type OverlayRuleRecord } from "./copy-state";
 import { gateRowParts, gateText, plannedSkillText, type ImportSecurity } from "./import-skills";
+import type { FileHashes } from "./overlay-decide";
 import type { OverlaySource, SourcePackage, SourceRule, WithheldSource } from "./overlay-source";
 import type { SyncOverlayOptions } from "./overlay-types";
 import { PROJECT_RULES_DIR, projectRulePathFor } from "./project-rules";
-import { projectSkillKey, projectSkillPackagePath, withInstalledHash } from "./project-skills";
+import { importHeaderValue, isSameOrigin, projectSkillKey, projectSkillPackagePath, withInstalledHash } from "./project-skills";
 
 const CHANGELOG_FILE = "skill-changelog.md";
 const BUNDLED_NAMES = new Set(BUNDLED_GDSKILLS.map((entry) => entry.name));
@@ -21,14 +22,51 @@ export type Planned = {
   /** What an installed copy is compared by: {@link overlayFileHash}. */
   hash: string;
   /** What two versions of the source are compared by: {@link sourceTextHash}. */
-  textHash: string;
+  sourceHash: string;
 };
 
 const planned = (file: string, content: string): Planned => ({
   content,
   hash: overlayFileHash(file, content),
-  textHash: sourceTextHash(file, content),
+  sourceHash: sourceTextHash(file, content),
 });
+
+export type InstalledUnit = {
+  /** The text of every file of the unit that is on disk. */
+  installed: ReadonlyMap<string, string>;
+  /** The files as they would be written; absent when the source dropped the unit. */
+  planned: ReadonlyMap<string, Planned> | undefined;
+  /** The `sourceHash` of every recorded file. */
+  recordedSourceHashes: FileHashes;
+};
+
+/** The hashes the decision compares on disk, and the files it has to write although those hashes are the wanted ones. */
+export function compareInstalled({ installed, planned: files, recordedSourceHashes }: InstalledUnit): { disk: FileHashes; outdated: Set<string> } {
+  const disk = new Map([...installed].map(([file, content]) => [file, overlayFileHash(file, content)]));
+  const outdated = new Set<string>();
+  for (const [file, content] of installed) {
+    const next = files?.get(file);
+    const recorded = recordedSourceHashes.get(file);
+    if (next === undefined || recorded === undefined) continue;
+    const sourceChanged = recorded !== next.sourceHash;
+    const reencoded = sourceChanged && sourceTextHash(file, content) !== next.sourceHash;
+    if (reencoded || hasMovedOrigin(content, next.content)) outdated.add(file);
+  }
+  return { disk, outdated };
+}
+
+/**
+ * Whether the origin lines of an installed SKILL.md no longer say what the
+ * source is. The hashes leave the header out, so they do not show it; in any
+ * other file the same hash means the same lines. A copy without an Origin,
+ * adopted as it was, has none to correct.
+ */
+function hasMovedOrigin(installed: string, next: string): boolean {
+  const origin = importHeaderValue(installed, "Origin");
+  if (origin === undefined) return false;
+  const sameHash = importHeaderValue(installed, "Origin Hash") === importHeaderValue(next, "Origin Hash");
+  return !sameHash || !isSameOrigin(origin, importHeaderValue(next, "Origin") ?? "");
+}
 
 /** What the source has for one unit: files to install, a reason it is left as it is, or nothing. */
 export type SourceSide =
@@ -70,7 +108,8 @@ export function withheldRule(source: OverlaySource, recorded: OverlayRuleRecord)
   return source.withheld.find((entry) => entry.kind === "rules" && isAtOrBelow(ref, entry.under));
 }
 
-const refOf = (recorded: OverlayRuleRecord): string => recorded.path.slice(PROJECT_RULES_DIR.length + 1);
+/** The ref of a recorded rule, as the source spells it. */
+export const refOf = (recorded: OverlayRuleRecord): string => recorded.path.slice(PROJECT_RULES_DIR.length + 1);
 const isAtOrBelow = (file: string, at: string): boolean => at === "" || file === at || file.startsWith(`${at}/`);
 
 function notRead(entry: { path: string; reason: string } | undefined): SourceSide {
@@ -78,13 +117,14 @@ function notRead(entry: { path: string; reason: string } | undefined): SourceSid
   return { state: "withheld", status: "skipped", reason: `kept: the source's ${entry.path} is not read, ${entry.reason}` };
 }
 
-/** `respelled` finds the source's rule a recorded one became when only its name's case changed. */
-export async function planUnits(
-  options: SyncOverlayOptions,
-  source: OverlaySource,
-  record: OverlayRecord | undefined,
-  respelled: (recorded: string, wanted: readonly string[]) => Promise<string | undefined>,
-): Promise<Units> {
+export type PlanInput = {
+  source: OverlaySource;
+  record: OverlayRecord | undefined;
+  /** Finds the source's rule a recorded one became when only its name's case changed. */
+  respelled: (recorded: string, wanted: readonly string[]) => Promise<string | undefined>;
+};
+
+export async function planUnits(options: SyncOverlayOptions, { source, record, respelled }: PlanInput): Promise<Units> {
   const packages = new Map<string, PackageUnit>();
   for (const item of source.packages) {
     const key = projectSkillKey(item);

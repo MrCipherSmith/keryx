@@ -286,6 +286,167 @@ describe("which layout of the source a run reads", () => {
     expect(pkg(await run("update", { path: "acme" }), "review-other")?.status).toBe("installed");
   });
 
+  /** The skills and the rule of {@link flatSource} in a metaproject layout below `at`. */
+  async function nestedSource(at = ""): Promise<void> {
+    await put(source, `${at}project-skills/review/review-house/SKILL.md`, skill("review-house", "rule one"));
+    await put(source, `${at}project-skills/quality/house-helper/SKILL.md`, skill("house-helper", "rule one", "quality"));
+    await put(source, `${at}rules/project/core/naming.mdc`, "# naming\n\nrule one\n");
+  }
+
+  /** Move each `[from, to]` inside the source. */
+  const move = (...pairs: [string, string][]) => async (): Promise<void> => {
+    for (const [from, to] of pairs) {
+      await mkdir(path.dirname(path.join(source, to)), { recursive: true });
+      await rename(path.join(source, from), path.join(source, to));
+    }
+  };
+  const HOUSE: [string, string] = ["skills/review-house", "project-skills/review/review-house"];
+  const HELPER: [string, string] = ["skills/house-helper", "project-skills/quality/house-helper"];
+  const RULES: [string, string] = ["rules/core", "rules/project/core"];
+  const back = ([from, to]: [string, string]): [string, string] => [to, from];
+
+  // Each: the source as installed, what changes, the layout the units leave and the one that has them now.
+  const moves: [string, () => Promise<void>, () => Promise<void>, string, string][] = [
+    ["skills and rules, from flat to the root", flatSource, move(HOUSE, HELPER, RULES), "skills", "project-skills"],
+    ["only the skills, from flat to the root", flatSource, move(HOUSE, HELPER), "skills", "project-skills"],
+    ["only the rules, from flat to the root", flatSource, move(RULES), "skills", "project-skills"],
+    ["only the skills, from the root to flat, rules/project left", nestedSource, move(back(HOUSE), back(HELPER)), "project-skills", "skills"],
+    ["only the rules, from the root to flat", nestedSource, move(back(RULES)), "project-skills", "skills"],
+    ["only the skills, from flat to .metaproject", flatSource, move(HOUSE, HELPER, ["project-skills", ".metaproject/project-skills"]), "skills", ".metaproject/project-skills"],
+    ["only the rules, from .metaproject to the root", () => nestedSource(".metaproject/"), move([".metaproject/rules", "rules"]), ".metaproject/project-skills", "project-skills"],
+    ["one skill of two, into another module", flatSource, move(["skills/review-house", "project-skills/house/review-house"]), "skills", "project-skills"],
+    ["the skills, renamed on the way", flatSource, move(["skills/review-house", "project-skills/review/review-home"], ["skills/house-helper", "project-skills/quality/home-helper"]), "skills", "project-skills"],
+    ["one skill of two, to where it names no module", nestedSource, async () => {
+      await drop("project-skills/quality");
+      await put(source, "skills/house-helper/SKILL.md", "---\nname: house-helper\n---\n# Helper\n");
+    }, "project-skills", "skills"],
+    ["the rules, to a layout with a skill that names no module", nestedSource, async () => {
+      await move(back(RULES))();
+      await put(source, "skills/plain/SKILL.md", "---\nname: plain\n---\n# Plain\n");
+    }, "project-skills", "skills"],
+  ];
+
+  test.each(moves)("%s: the run stops, removes nothing and names both layouts", async (_label, build, change, old, now) => {
+    await build();
+    await run("install");
+    const before = await snapshot();
+    await change();
+    for (const [command, extra] of [["update", {}], ["install", {}], ["update", { force: true }], ["update", { dryRun: true }]] as const) {
+      const failed = await run(command, extra).then(renderOverlayResult, (error: unknown) => error);
+      expect(failed).toMatchObject({ exitCode: 2 });
+      const message = String(failed);
+      expect(message).toContain(` ${old}/ layout`);
+      expect(message).toContain(` ${now}/`);
+      expect(message).toContain("`keryx skills overlay update --path .`");
+      expect(await snapshot()).toEqual(before);
+    }
+  });
+
+  test("the stop says what is missing, and the printed command keeps what the other layout has", async () => {
+    await flatSource();
+    await run("install");
+    await move(HOUSE, HELPER, RULES)();
+    await put(source, "rules/other.mdc", "other\n");
+    await expect(run("update")).rejects.toThrow("no longer has quality/house-helper, review/review-house, rule core/naming.mdc");
+    const moved = await run("update", { path: "." });
+    expect([...moved.packages, ...moved.rules].map((row) => row.status)).toEqual(["updated", "updated", "unchanged"]);
+    expect((await record()).layout).toBe("project-skills");
+  });
+
+  test("a skill the source dropped is removed although another layout holds an unrelated one", async () => {
+    await flatSource();
+    await run("install");
+    await nested("review-other");
+    await drop("skills/review-house");
+    const result = await run("update");
+    expect([pkg(result)?.status, pkg(result, "house-helper")?.status]).toEqual(["removed", "unchanged"]);
+  });
+
+  test("what the recorded layout has but cannot be read is kept, a copy of it in another layout or not", async () => {
+    await flatSource();
+    await run("install");
+    await nestedSource();
+    await linkInPlace("skills/review-house");
+    await linkInPlace("rules/core/naming.mdc");
+    const result = await run("update");
+    expect([pkg(result)?.status, pkg(result, "house-helper")?.status, rule(result)?.status]).toEqual(["skipped", "unchanged", "skipped"]);
+  });
+
+  test("skills the source replaced by others in the same layout are removed, whatever another layout holds", async () => {
+    await flatSource();
+    await run("install");
+    await nested("review-other");
+    await drop("skills");
+    await put(source, "skills/review-new/SKILL.md", skill("review-new", "one"));
+    expect((await run("update")).packages.map((row) => row.status)).toEqual(["removed", "removed", "installed"]);
+  });
+
+  test("rules in another layout do not stop an overlay that installed none", async () => {
+    await put(source, "skills/review-house/SKILL.md", skill("review-house", "one"));
+    await run("install");
+    await put(source, "rules/project/extra.mdc", "extra\n");
+    expect(pkg(await run("update"))?.status).toBe("unchanged");
+  });
+
+  test("a symlinked rules directory that two layouts share is listed once", async () => {
+    await flatSource();
+    await run("install");
+    await linkInPlace("rules");
+    const result = await run("update");
+    expect(result.skipped.map((entry) => entry.path)).toEqual(["rules"]);
+    expect(rule(result)?.status).toBe("skipped");
+  });
+
+  test("a skill marked deprecated is dropped, a copy of it in another layout or not", async () => {
+    await flatSource();
+    await run("install");
+    await nested("review-house");
+    await put(source, "skills/review-house/SKILL.md", skill("review-house", "one").replace("name:", "deprecated: true\nname:"));
+    const result = await run("update");
+    expect([pkg(result)?.status, pkg(result, "house-helper")?.status]).toEqual(["removed", "unchanged"]);
+  });
+
+  test("all skills, or all rules, that the source dropped are removed while no other layout holds any", async () => {
+    await flatSource();
+    await run("install");
+    await drop("skills");
+    expect((await run("update")).packages.map((row) => row.status)).toEqual(["removed", "removed"]);
+    await flatSource();
+    await run("update");
+    await drop("rules");
+    expect(rule(await run("update"))?.status).toBe("removed");
+  });
+
+  test("rules/project is never read as rules of the flat layout", async () => {
+    await flatSource();
+    await run("install");
+    const before = await snapshot();
+    await put(source, "rules/project/extra.mdc", "extra\n");
+    const result = await run("update");
+    expect(result.rules.map((row) => row.ref)).toEqual(["core/naming.mdc"]);
+    expect(result.skipped).toEqual([{ path: "rules/project", reason: expect.stringContaining("another layout") }]);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  test.each([
+    ["package", "project-skills/review/review-linked/SKILL.md", "project-skills/review/review-linked", "project-skills"],
+    ["rule", "rules/project/linked.mdc", "rules/project/linked.mdc", "rules/project"],
+  ])("a %s of another layout that could not be read has that layout listed", async (_label, file, link, listed) => {
+    await flatSource();
+    await run("install");
+    await put(source, file, skill("review-linked", "one"));
+    await linkInPlace(link);
+    expect((await run("update")).skipped).toEqual([{ path: listed, reason: expect.stringContaining("another layout") }]);
+  });
+
+  test("a path that is not plain is not put into the printed command", async () => {
+    await put(source, "acme/skills/review-house/SKILL.md", skill("review-house", "one"));
+    await run("install", { path: "acme" });
+    const failed = await run("install", { path: "a;b" }).then(renderOverlayResult, String);
+    expect(failed).toContain("`keryx skills overlay update --path <dir>`");
+    expect(failed).not.toContain("--path a;b");
+  });
+
   test("update --path chooses the layout again", async () => {
     await flatSource();
     await run("install");
@@ -325,6 +486,20 @@ describe("which layout of the source a run reads", () => {
       const result = await run("update");
       expect([pkg(result)?.status, pkg(result, "house-helper")?.status]).toEqual(["skipped", helper]);
       expect(there(`${PKG}/SKILL.md`)).toBe(true);
+    }
+  });
+
+  test("nor is an installed rule, on this run or the next", async () => {
+    await put(source, ".metaproject/rules/project/core/naming.mdc", "one\n");
+    await run("install");
+    const { layout: _layout, ...old } = await record();
+    await put(project, OVERLAY_RECORD_PATH, JSON.stringify(old));
+    await linkInPlace(".metaproject/rules/project/core/naming.mdc");
+    await put(source, "skills/house-helper/SKILL.md", skill("house-helper", "flat", "quality"));
+    for (const helper of ["installed", "unchanged"] as const) {
+      const result = await run("update");
+      expect([rule(result)?.status, pkg(result, "house-helper")?.status]).toEqual(["skipped", helper]);
+      expect(there(RULE)).toBe(true);
     }
   });
 
@@ -462,6 +637,14 @@ describe("names from the source", () => {
     expect(result.skipped.map((row) => row.path)).toContain("rules/b\u001b[2K\nfake.md");
   });
 
+  test("a module directory with a control character in its name is not read", async () => {
+    await put(source, "project-skills/review/review-house/SKILL.md", skill("review-house", "one"));
+    await put(source, "project-skills/bad\nmodule/review-x/SKILL.md", skill("review-x", "x"));
+    const result = await run("install");
+    expect(result.packages.map((row) => row.name)).toEqual(["review-house"]);
+    expect(result.skipped).toEqual([{ path: "project-skills/bad\nmodule", reason: "a control character in the name" }]);
+  });
+
   test("files named like members of every object are installed and tracked", async () => {
     await flatSource();
     await run("install");
@@ -534,6 +717,22 @@ describe("line endings", () => {
       const again = await run("update");
       expect([pkg(again)?.status, rule(again)?.status]).toEqual(["unchanged", "unchanged"]);
     }
+  });
+
+  test("a file not from the overlay that differs only in line ends is adopted as it is", async () => {
+    await flatSource();
+    const own = crlf("# naming\n\nrule one\n");
+    await put(project, RULE, own);
+    expect(rule(await run("install"))?.status).toBe("adopted");
+    expect(await read(RULE)).toBe(own);
+  });
+
+  test("a copy that already has the source's new line ends is unchanged", async () => {
+    await flatSource();
+    await run("install");
+    await put(source, "rules/core/naming.mdc", crlf("# naming\n\nrule one\n"));
+    await put(project, RULE, crlf(await read(RULE)));
+    expect(rule(await run("update"))?.status).toBe("unchanged");
   });
 
   test("a copy of a CRLF source that only lost its line ends is left as it is", async () => {

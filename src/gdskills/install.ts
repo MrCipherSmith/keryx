@@ -8,7 +8,7 @@ import { pathExists } from "../lib/fs";
 import { ContainedWriteError, mkdirContained, writeContained } from "../lib/contained-write";
 import { CONTRACTS, contractPath } from "./contracts";
 import { preserveBeforeReplace, readKnownHashes, sha256Bytes, writeHashRecord } from "./install-backups";
-import { openSkillBackups, readBundledFiles, replaceInstalledDirectory, type SkillBackupSession } from "./install-skill-records";
+import { openSkillBackups, readBundledFiles, replaceInstalledDirectory, type SkillBackupSession } from "./install-skill-backups";
 import {
   type GdskillsProfile,
   getBundledSkillsForProfile,
@@ -196,7 +196,7 @@ export async function installGdskills(
       // the same narrowing every other TOCTOU note in this file accepts.
       const files = await readBundledFiles(bundledSkillPath);
       const kept = await backups.preserve(skillPath, files);
-      await replaceInstalledDirectory(bundledSkillPath, skillDir, files, kept);
+      await replaceInstalledDirectory({ source: bundledSkillPath, target: skillDir, files, kept });
     } else {
       const rendered = renderBundledSkill(skillEntry);
       const kept = await backups.preserve(skillPath, new Map([["SKILL.md", Buffer.from(rendered)]]));
@@ -292,7 +292,7 @@ async function installBundledSharedSkills(
     return mkdirWarning;
   }
   const files = await readBundledFiles(sharedSource);
-  await replaceInstalledDirectory(sharedSource, sharedTarget, files, await backups.preserve("shared", files));
+  await replaceInstalledDirectory({ source: sharedSource, target: sharedTarget, files, kept: await backups.preserve("shared", files) });
   return null;
 }
 
@@ -520,7 +520,7 @@ async function installStackPackRules(
     warnings.push(...preserved.warnings);
     // See the note in installGdskills's per-skill loop: containment is
     // confirmed by mkdirContainedOrWarn before the recursive copy.
-    await replaceInstalledDirectory(source, target, files, preserved.kept);
+    await replaceInstalledDirectory({ source, target, files, kept: preserved.kept });
     // A rule left as it is keeps its old record entry, so it is seen as differing again.
     for (const [file, bytes] of files) {
       if (!preserved.kept.has(file)) record[stackRuleRel(pack, file)] = sha256Bytes(bytes);

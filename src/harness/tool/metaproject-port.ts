@@ -859,14 +859,19 @@ export interface MetaprojectPort {
 
   // --- additive OPTIONAL read operations: gdskills runtime discovery ---------
   // Same OPTIONAL contract as the batches above: an absent method is an
-  // "unavailable" operation (a structured result), never a throw. Gives
-  // `.metaproject/skills/gdskills/` a structured discovery/load path instead
+  // "unavailable" operation (a structured result), never a throw. Gives the
+  // bundled skills (`.metaproject/skills/gdskills/`) and the project's own
+  // (`.metaproject/project-skills/`) a structured discovery/load path instead
   // of relying solely on CLAUDE.md/index.md prose routing (docs/requirements/
   // keryx-skills-runtime-tools).
 
-  /** Every skill discovered under `.metaproject/skills/gdskills/` (gdskills). */
+  /** Every bundled and project skill, each marked with its `source` (gdskills). */
   skillsCatalog?(input: Record<string, never>): Promise<SkillsCatalogResult>;
-  /** One skill's full SKILL.md body, by name or exact path (gdskills). */
+  /**
+   * One skill's full SKILL.md body, by name or exact path (gdskills). A name in
+   * both trees is the bundled skill; one that only several project skills share
+   * is refused with their paths.
+   */
   loadSkill?(input: { name: string }): Promise<SkillLoadResult>;
   /** The project rules and skills a code-writing or test-writing worker must read for these files (gdskills). */
   skillsResolveContext?(input: {
