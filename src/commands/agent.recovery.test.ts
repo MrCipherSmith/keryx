@@ -59,6 +59,16 @@ test("maxRetries ends a lasting outage with the provider's error; the shell's de
   expect(f.system.join("")).toContain("Gave up after 2 retries");
 });
 
+test("maxWaitMs ends the turn before a wait that would pass it", async () => {
+  const f = fixture(Array.from({ length: 9 }, () => temporary()), { maxRounds: 1 });
+  const result = await f.run({ recovery: { ...f.recovery, maxWaitMs: 5_000 } });
+  // 750 + 1500 waited; the next wait of 3000 would make 5250.
+  expect(f.delays).toEqual([750, 1500]);
+  expect(f.requests).toHaveLength(3);
+  expect(result.providerError?.message).toContain("temporary provider outage");
+  expect(f.system.join("")).toContain("Gave up after 2 retries");
+});
+
 test("a stream that always ends empty stops at maxRetries too", async () => {
   const f = fixture([], { maxRounds: 1 });
   const result = await f.run({ recovery: { ...f.recovery, maxRetries: 3 } });

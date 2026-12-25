@@ -228,8 +228,10 @@ export async function runPlan(args: string[], deps: PlanDeps): Promise<void> {
   const delta = isDeltaRound(round) ? round : undefined;
   warnings.push(...(round?.warnings ?? []));
   if (round?.weakPrevious !== undefined) warnings.push(round.weakPrevious);
-  // Use the round’s resolved comparison base: the target base remains recorded separately for identity.
-  const baseRef = round?.range.base ?? base;
+  // Use the round’s resolved comparison base: the target base remains recorded separately for identity. A delta over a
+  // weak round is sliced over the whole change (review-slice.ts `deltaSliceDiff`), so its scope and depth are too.
+  const wide = delta?.weakPrevious === undefined ? undefined : delta.mergeBase;
+  const baseRef = wide ?? round?.range.base ?? base;
 
   // 2. scope: the changed files of the round, recorded as scope-files.json (what required and estimate read).
   const scoped = await deps.run(["scope", "--json", ...(baseRef === undefined ? [] : ["--ref", baseRef, ...(head === undefined ? [] : ["--head", head])])]);

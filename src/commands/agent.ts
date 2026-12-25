@@ -1086,6 +1086,11 @@ export interface InteractiveRecovery {
    * operator cancels, which suits a terminal somebody watches.
    */
   maxRetries?: number;
+  /**
+   * The longest one round may wait for its retries, all waits added up: a wait that would pass it is not started and the
+   * failure ends the turn, as with {@link maxRetries}. Absent: no such limit.
+   */
+  maxWaitMs?: number;
 }
 
 export const RECOVERY_MAX_DELAY_MS = 60_000;
@@ -4614,6 +4619,7 @@ async function runAgentTurnCore(
     let roundTransportCause: unknown;
 
     let recoveryAttempt = 0;
+    let recoveryWaitedMs = 0;
     // Separate from generic recovery; reset only after a completed round.
     let overload403Retries = 0;
     for (;;) {
@@ -4794,6 +4800,11 @@ async function runAgentTurnCore(
             system(`\n[recovering] Gave up after ${recoveryAttempt} retries.\n`);
             retryable = false;
           }
+          const delay = recoveryDelayMs(recoveryAttempt + 1, attemptError?.retryAfterMs, recovery.random ?? Math.random);
+          if (retryable && recovery.maxWaitMs !== undefined && recoveryWaitedMs + delay > recovery.maxWaitMs) {
+            system(`\n[recovering] Gave up after ${recoveryAttempt} retries: the next wait of ${(delay / 1_000).toFixed(1)}s would pass the limit of ${recovery.maxWaitMs / 1_000}s.\n`);
+            retryable = false;
+          }
           if (retryable) {
             if (attemptError?.detail?.transientOverload403 === true) {
               if (overload403Retries >= 3) {
@@ -4807,7 +4818,7 @@ async function runAgentTurnCore(
               return { finishReason: "budget" };
             }
             recoveryAttempt += 1;
-            const delay = recoveryDelayMs(recoveryAttempt, attemptError?.retryAfterMs, recovery.random ?? Math.random);
+            recoveryWaitedMs += delay;
             system(`\n[recovering] Attempt ${recoveryAttempt} interrupted. Next probe in ${(delay / 1_000).toFixed(1)}s; cancel to stop.\n`);
             io.onRecovering?.({ attempt: recoveryAttempt, delayMs: delay });
             try {

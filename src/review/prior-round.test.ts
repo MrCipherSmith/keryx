@@ -392,6 +392,8 @@ describe("the FIX / NEW split of a delta round", () => {
       ],
     });
     // A round with proven coverage: only then is its unchanged code a second look rather than a full re-read.
+    const start = git("merge-base", "main", B);
+    write(".metaproject/reviews/r1/round.json", JSON.stringify({ v: 1, round: 1, source: "none", sourcesTried: [], previous: null, mode: "first", range: { base: start, head: B }, fixHunks: [], newHunks: [], carried: [], mergeBase: start }));
     write(".metaproject/reviews/r1/research.json", JSON.stringify({ version: 1, scopeReviewed: true, obligations: [], dispatch: { runs: [] } }));
     const base = lines(20).replace("line 5\n", "line five\n");
     commit("insert above", { "src/a.ts": base.replace("line 2\n", "line 2\nextra a\nextra b\n") });

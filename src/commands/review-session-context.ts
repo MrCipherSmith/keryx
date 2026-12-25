@@ -40,7 +40,8 @@ Usage:
   keryx review session-context [--limit <tokens>] [--target <pull request URL or ref> | --flow <id>] [--json]
 
   --limit <tokens>   The largest context still called small (default ${DEFAULT_CONTEXT_LIMIT_TOKENS}, with --flow ${FLOW_CONTEXT_LIMIT_TOKENS}).
-  --target <target>  What the round reviews; a large context then also prints a prompt for a new session.
+  --target <target>  What the round reviews; a large context then also prints a prompt for a new session
+                     (without --target or --flow it only says how to get one).
   --flow <id>        The flow to go on with, instead of a target; the prompt then resumes that flow.
   --json             { schemaVersion, verdict, tokens, limit, reason, handoff }; null where it does not apply.
 
@@ -160,6 +161,7 @@ function renderText(report: SessionContextReport): string {
     `context: ${report.tokens === null ? "not measured" : `${report.tokens} tokens`} (limit ${report.limit})`,
   ];
   if (report.handoff !== null) lines.push("prompt for a new session:", report.handoff);
+  else if (report.verdict === "large") lines.push("for a prompt that starts the work in a new session, say what it is: --target <pull request URL or ref>, or --flow <id>");
   return lines.join("\n");
 }
 

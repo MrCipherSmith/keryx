@@ -10,9 +10,10 @@ beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), "gd-merged-noti
 afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 const target = (value: unknown) => writeFile(path.join(dir, "manifest.json"), JSON.stringify({ target: value }), "utf8");
 
-test("a merged pull request is said, an open one is not", async () => {
+test("a merged or closed pull request is said, an open one is not", async () => {
   await target({ kind: "pr", ref: REF });
   expect(await mergedNotice(dir, async () => ({ exists: true, state: "MERGED" }))).toContain("the pull request is merged");
+  expect(await mergedNotice(dir, async () => ({ exists: true, state: "CLOSED" }))).toContain("the pull request is closed without a merge");
   expect(await mergedNotice(dir, async () => ({ exists: true, state: "OPEN" }))).toBeUndefined();
 });
 

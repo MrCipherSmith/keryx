@@ -46,6 +46,11 @@ const VIAS: readonly OperatorDecisionVia[] = ["tui-card", "remote-card", "deskto
 
 /** Who answers a premise question. Both writers record this one label; how it was confirmed is `confirmedVia`. */
 export const PREMISE_DECISION_ACTOR = "operator";
+/** The actor of an answer Auto mode gave itself, and the `confirmedVia` that says so in every record. */
+export const AUTO_MODE_ACTOR = "auto-mode";
+
+/** Who decided, for a person to read, from how the decision was confirmed: Auto mode is never called the operator. */
+export const decisionMaker = (confirmedVia: string | undefined): "Auto mode" | "the operator" => (confirmedVia === AUTO_MODE_ACTOR ? "Auto mode" : "the operator");
 
 /**
  * What the card or the terminal showed the operator (security review M4): the head the package was at, and the
@@ -85,7 +90,10 @@ export type PremiseQuestionDecision = {
   reason: string;
   quote: string;
   at: string;
-  /** Always {@link PREMISE_DECISION_ACTOR}: a label, not an identity. */
+  /**
+   * Who answered, as a label and not an identity: {@link PREMISE_DECISION_ACTOR}, or {@link AUTO_MODE_ACTOR}. An
+   * older record says `operator` for both, so who decided is read with {@link decisionMaker}, never from here.
+   */
   actor: string;
   confirmedVia: OperatorDecisionVia;
   subject: PremiseDecisionSubject;
@@ -245,7 +253,7 @@ export async function recordPremiseDecisionAfter<A>(
     reason: typeof input.reason === "string" ? input.reason.trim() : input.reason,
     quote: typeof input.quote === "string" ? input.quote.trim() : input.quote,
     at: input.at,
-    actor: PREMISE_DECISION_ACTOR,
+    actor: input.confirmedVia === AUTO_MODE_ACTOR ? AUTO_MODE_ACTOR : PREMISE_DECISION_ACTOR,
     confirmedVia: input.confirmedVia,
     ...cardPressFields(input),
     subject: input.subject,

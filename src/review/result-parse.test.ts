@@ -86,6 +86,28 @@ describe("lenient reviewer results", () => {
     expect(mergeResults([one(), one({ reviewer: "review-style" })])).toBeUndefined();
   });
 
+  test("a word that means finished never hides an unfinished result, in either order", () => {
+    for (const done of ["COMPLETE", "FINISHED", "completed", "DONE"]) {
+      for (const open of ["BLOCKED", "INCOMPLETE", "NEEDS_CONTEXT"]) {
+        for (const pair of [[done, open], [open, done]]) {
+          expect(parseReviewResult(JSON.stringify(pair.map((status) => one({ status }))))?.status).toBe(open);
+        }
+      }
+    }
+  });
+
+  test("an unknown word still ranks worst", () => {
+    for (const other of ["DONE", "COMPLETE", "BLOCKED"]) {
+      expect(parseReviewResult(JSON.stringify([one({ status: other }), one({ status: "SUCCESS" })]))?.status).toBe("SUCCESS");
+    }
+  });
+
+  test("two results outside one list agree when their words mean the same, and are ambiguous when they do not", () => {
+    const two = (a: string, b: string) => parseReviewResult(`${JSON.stringify(one({ status: a }))}\n${JSON.stringify(one({ status: b }))}`);
+    expect(two("DONE", "COMPLETE")).toBeDefined();
+    expect(two("COMPLETE", "BLOCKED")).toBeUndefined();
+  });
+
   test("separate lists with different statuses are ambiguous and give nothing", () => {
     expect(parseReviewResult(`${JSON.stringify([one()])}\n${JSON.stringify([one({ status: "BLOCKED" })])}`)).toBeUndefined();
   });
