@@ -5,9 +5,36 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-25
+
+CLI 1.0.1 with Keryx Desktop 0.6.1. A fix release: every change of 1.0.0 was tested again on the built program, and what was found is fixed here.
+
+- **Telegram.** More forms of passwords and keys stay out of Telegram, and ordinary patches no longer wait in Desktop without need. A message sent to a session is kept when Keryx is closed or killed during its turn.
 - **Assistant in Telegram.** A card whose question or approval ended with nobody's answer, for example because Keryx Desktop was closed, now reads "Closed without an answer" instead of "Answered in the app".
 - **Hub sessions.** When a machine refuses a session, the Hub says why. A checkout in use is named as such, a machine whose policy does not cover its new model says how to update it, and a checkout that is too large is shown as unavailable instead of "Uncommitted changes". The `keryx serve` log names the exact cause. A session the machine refused reads "Could not open" in every list instead of "Opening".
 - **Hub machine.** `keryx hub machine recover --action release-stale-checkout` releases the lock that a session of an earlier pairing left in a checkout, when its process is proven gone.
+- **Reviews.** A pull request that grows by new commits is read by every reviewer it needs, and a review no longer gets stuck so that only a waiver ends it.
+- **Provider address.** `keryx shell --base-url` no longer sends the key of a provider you did not name to that address.
+
+Before you update:
+
+- Update the CLI, Keryx Desktop and the background service (`keryx serve`) together.
+- A gateway address saved in the old form, without its provider, is no longer used. Save it again with `/connect`.
+- A model server on a private-network address needs `--provider` next to `--base-url`.
+- Run `keryx skills install` in a project to update its review instructions. Files you edited are copied first.
+
+### Live check
+
+- Run by: the release agent, on the maintainer's request
+- Build: keryx 1.0.1 and Keryx Desktop 0.6.1, built locally from `801680f07` for Apple Silicon; only versions and notes changed after it
+- Result: skipped: the five steps were not repeated on this build, because installing it would end the 24-hour run of 1.0.0 on the maintainer's machine. On 1.0.0 the steps were run on the same day: steps 1 to 4 passed (the Desktop card in step 1 was not looked at) and step 5 failed only on the wording of the Telegram card, which is fixed here
+
+Not checked at the release:
+
+- The fixes for Telegram ran against a stand-in for the Telegram service, not the real one. The new Desktop build was not opened by hand.
+- A command written to get around the unattended check, for example with `trap` or `$(...)` in a here-document, can still pass it.
+- Some rare forms of a secret are not masked, for example `docker login --password-stdin <<< ...`.
+- A message sent less than about a third of a second before Keryx is killed can still be lost.
 
 ### Changed
 
