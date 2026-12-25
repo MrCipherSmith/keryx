@@ -22,6 +22,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import path from "node:path";
+import { printErrorLine, printErrorText, printLine } from "../lib/terminal-print";
 import { readStdinBounded, LEARN_OBSERVE_MAX_STDIN_BYTES } from "../lib/bounded-stdin";
 import { resolveProjectRoot } from "../lib/contained-path";
 import {
@@ -136,7 +137,7 @@ function resolveNow(deps: LearnCommandDeps): Date {
 }
 
 function fail(message: string): void {
-  console.error(`keryx learn: ${message}`);
+  printErrorText(`keryx learn: ${message}`);
   process.exitCode = 1;
 }
 
@@ -148,7 +149,7 @@ function reportError(error: unknown): void {
     error instanceof LearningGraduateError
       ? ` [${error.reason}]`
       : "";
-  console.error(`keryx learn: ${error instanceof Error ? error.message : String(error)}${reason}`);
+  printErrorText(`keryx learn: ${error instanceof Error ? error.message : String(error)}${reason}`);
   process.exitCode = 1;
 }
 
@@ -270,7 +271,7 @@ async function runObserveManual(deps: LearnCommandDeps): Promise<void> {
   const root = resolveRoot(deps);
   const today = resolveNow(deps).toISOString().slice(0, 10);
   const lines = await countObservationLines(observationFilePath(root, today));
-  console.log(`keryx learn observe: ${lines} line(s) in today's observation file (${today}.jsonl).`);
+  printLine(`keryx learn observe: ${lines} line(s) in today's observation file (${today}.jsonl).`);
   console.log("writer is unbuffered; nothing to flush.");
 }
 
@@ -313,15 +314,15 @@ async function runExtractCommand(args: readonly string[], deps: LearnCommandDeps
       console.log(JSON.stringify(report, null, 2));
       return;
     }
-    console.log(
+    printLine(
       `keryx learn extract: created ${report.created.length}, reinforced ${report.reinforced.length}, decayed ${report.decayed.length}, refused ${report.refused.length}, skipped (already decided) ${report.skippedDecided.length}.`,
     );
     for (const [signal, count] of Object.entries(report.signals)) {
-      console.log(`  ${signal}: ${count}`);
+      printLine(`  ${signal}: ${count}`);
     }
-    for (const id of report.created) console.log(`  + ${id}`);
-    for (const id of report.reinforced) console.log(`  ~ ${id}`);
-    for (const refusal of report.refused) console.log(`  refused (${refusal.signal}): ${refusal.categories.join(", ")}`);
+    for (const id of report.created) printLine(`  + ${id}`);
+    for (const id of report.reinforced) printLine(`  ~ ${id}`);
+    for (const refusal of report.refused) printLine(`  refused (${refusal.signal}): ${refusal.categories.join(", ")}`);
   } catch (error) {
     reportError(error);
   }
@@ -363,12 +364,12 @@ async function runList(args: readonly string[], deps: LearnCommandDeps): Promise
     } else if (records.length === 0) {
       console.log("keryx learn list: no records match.");
     } else {
-      for (const record of records) console.log(formatRecordRow(record));
+      for (const record of records) printLine(formatRecordRow(record));
     }
 
     const flagged = await auditAcceptedRecords(root, storeOptions);
     for (const entry of flagged) {
-      console.error(
+      printErrorLine(
         `keryx learn list: WARNING — accepted record "${entry.id}" (${entry.scope}) has no matching accept decision recorded (integrity check).`,
       );
     }
@@ -382,14 +383,14 @@ async function runList(args: readonly string[], deps: LearnCommandDeps): Promise
 // ---------------------------------------------------------------------------
 
 function printRecordDetail(record: LearnedPattern): void {
-  console.log(`${record.id}  [${record.status}, ${record.scope}]`);
-  console.log(`  domain: ${record.domain}`);
-  console.log(`  trigger: ${record.trigger}`);
-  console.log(`  action: ${record.action}`);
-  console.log(`  confidence: ${record.confidence}${record.confidenceLevel !== undefined ? ` (${record.confidenceLevel})` : ""}`);
+  printLine(`${record.id}  [${record.status}, ${record.scope}]`);
+  printLine(`  domain: ${record.domain}`);
+  printLine(`  trigger: ${record.trigger}`);
+  printLine(`  action: ${record.action}`);
+  printLine(`  confidence: ${record.confidence}${record.confidenceLevel !== undefined ? ` (${record.confidenceLevel})` : ""}`);
   console.log("  evidence:");
   for (const item of record.evidence) {
-    console.log(`    - ${item.kind}/${item.sourceType} ${item.sourceRef} @ ${item.observedAt}`);
+    printLine(`    - ${item.kind}/${item.sourceType} ${item.sourceRef} @ ${item.observedAt}`);
   }
 }
 
@@ -460,7 +461,7 @@ async function runAccept(args: readonly string[], deps: LearnCommandDeps): Promi
       now: () => resolveNow(deps),
       ...storeOptionsOf(deps),
     });
-    console.log(
+    printLine(
       `keryx learn accept: "${result.id}" (${result.scope}) is now accepted.${result.indexUpdated ? " Index entry written/refreshed." : ""}`,
     );
   } catch (error) {
@@ -484,7 +485,7 @@ async function runReject(args: readonly string[], deps: LearnCommandDeps): Promi
       now: () => resolveNow(deps),
       ...storeOptionsOf(deps),
     });
-    console.log(`keryx learn reject: "${result.id}" (${result.scope}) is now rejected.`);
+    printLine(`keryx learn reject: "${result.id}" (${result.scope}) is now rejected.`);
   } catch (error) {
     reportError(error);
   }
@@ -509,9 +510,9 @@ async function runApply(args: readonly string[], deps: LearnCommandDeps): Promis
     const dryRun = parsed.flags.has("--dry-run");
     const result = await applyLearnedPattern(root, id, { skill, dryRun, ...storeOptionsOf(deps) });
     if (dryRun) {
-      console.log(`keryx learn apply: dry run — "${id}" would update skill "${skill}" (${result.applied.previousVersion} -> ${result.applied.nextVersion}). Nothing written.`);
+      printLine(`keryx learn apply: dry run — "${id}" would update skill "${skill}" (${result.applied.previousVersion} -> ${result.applied.nextVersion}). Nothing written.`);
     } else {
-      console.log(
+      printLine(
         `keryx learn apply: "${id}" applied to "${skill}" (${result.applied.previousVersion} -> ${result.applied.nextVersion}). ` +
           `Changed sections: ${result.applied.changedSections.join(", ") || "(none)"}.`,
       );
@@ -551,7 +552,7 @@ async function runPromote(args: readonly string[], deps: LearnCommandDeps): Prom
       now: resolveNow(deps),
       ...storeOptionsOf(deps),
     });
-    console.log(`keryx learn promote: "${result.id}" promoted to scope "${result.scope}" as status "${result.status}".`);
+    printLine(`keryx learn promote: "${result.id}" promoted to scope "${result.scope}" as status "${result.status}".`);
   } catch (error) {
     reportError(error);
   }
@@ -575,17 +576,17 @@ async function runGraduateRun(args: readonly string[], deps: LearnCommandDeps): 
       console.log(JSON.stringify(report, null, 2));
       return;
     }
-    console.log(
+    printLine(
       `keryx learn graduate: ${report.proposals.length} new proposal(s), ${report.alreadyProposed.length} already proposed, ${report.refused.length} refused.`,
     );
     for (const proposal of report.proposals) {
-      console.log(`  + ${proposal.proposalId} (${proposal.target}, domain=${proposal.domain}) members: ${proposal.members.join(", ")}`);
-      console.log(`    ${proposal.summary}`);
-      for (const step of proposal.nextSteps) console.log(`    next: ${step}`);
+      printLine(`  + ${proposal.proposalId} (${proposal.target}, domain=${proposal.domain}) members: ${proposal.members.join(", ")}`);
+      printLine(`    ${proposal.summary}`);
+      for (const step of proposal.nextSteps) printLine(`    next: ${step}`);
     }
-    for (const id of report.alreadyProposed) console.log(`  = ${id} (already proposed)`);
+    for (const id of report.alreadyProposed) printLine(`  = ${id} (already proposed)`);
     for (const refusal of report.refused) {
-      console.log(`  refused (${refusal.categories.join(", ")}): members ${refusal.memberIds.join(", ")}`);
+      printLine(`  refused (${refusal.categories.join(", ")}): members ${refusal.memberIds.join(", ")}`);
     }
   } catch (error) {
     reportError(error);
@@ -617,7 +618,7 @@ async function runGraduateApply(args: readonly string[], deps: LearnCommandDeps)
       now: resolveNow(deps),
       ...storeOptionsOf(deps),
     });
-    console.log(`keryx learn graduate apply: "${proposalId}" applied. Agent candidate written to ${result.path}.`);
+    printLine(`keryx learn graduate apply: "${proposalId}" applied. Agent candidate written to ${result.path}.`);
   } catch (error) {
     reportError(error);
   }
@@ -655,14 +656,14 @@ async function runPrune(args: readonly string[], deps: LearnCommandDeps): Promis
     // the two apart).
     const verb = dryRun ? "would delete" : "deleted";
     const expireVerb = dryRun ? "would expire" : "expired";
-    console.log(
+    printLine(
       `keryx learn prune: ${verb} ${report.deletedObservationFiles.length} observation file(s), ${expireVerb} ${report.expired.length} candidate(s)${
         report.errors.length > 0 ? `, ${report.errors.length} error(s)` : ""
       }.${dryRun ? " (dry run — nothing written)" : ""}`,
     );
-    for (const file of report.deletedObservationFiles) console.log(`  - observations/${file}`);
-    for (const entry of report.expired) console.log(`  - ${entry.id} (${entry.scope})`);
-    for (const message of report.errors) console.error(`keryx learn prune: WARNING — ${message}`);
+    for (const file of report.deletedObservationFiles) printLine(`  - observations/${file}`);
+    for (const entry of report.expired) printLine(`  - ${entry.id} (${entry.scope})`);
+    for (const message of report.errors) printErrorLine(`keryx learn prune: WARNING — ${message}`);
   } catch (error) {
     reportError(error);
   }

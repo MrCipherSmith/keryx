@@ -6,7 +6,6 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { OVERLAY_RECORD_PATH, loadOverlayRecord } from "./copy-state";
 import { syncOverlay, type OverlayResult, type SyncOverlayOptions } from "./overlay";
-import { maskUserInfo } from "./overlay-error";
 import { renderOverlayResult } from "./overlay-report";
 
 let base: string;
@@ -389,16 +388,7 @@ describe("overlay from a git repository", () => {
   });
 });
 
-test("an address is shown with its user only when that is git", () => {
-  for (const [text, shown] of [
-    ["git+s3cret-value@example.invalid:acme.git#abc:skills/x/SKILL.md", "git+***@example.invalid:acme.git#abc:skills/x/SKILL.md"],
-    ["git+git@example.invalid:acme.git#abc:x", "git+git@example.invalid:acme.git#abc:x"],
-    ["fatal: 's3cret-value@example.invalid:acme.git' is gone", "fatal: '***@example.invalid:acme.git' is gone"],
-    ["(ssh://s3cret-value@example.invalid/a, path x)", "(ssh://***@example.invalid/a, path x)"],
-    ["skills/house@2: not read", "skills/house@2: not read"],
-  ] as const) {
-    expect(maskUserInfo(text)).toBe(shown);
-  }
+test("the report names a source without its user", () => {
   const result: OverlayResult = {
     schemaVersion: 1, outcome: "ok", command: "install", dryRun: false, force: false,
     source: "s3cret-value@example.invalid:acme.git", packages: [], rules: [], skipped: [],

@@ -2,6 +2,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { isPathInside, pathExists, toPosix, withFileLock, writeFileAtomic } from "../lib/fs";
 import { readJsonFile, readJsonFileOr } from "../lib/json";
+import { terminalSafe } from "../lib/terminal-safe";
 import { DEFAULT_SKILL_VERSION, importHeaderValue, replaceImportHeaderValue, type ProjectSkillRegistryEntry } from "./project-skills";
 
 export type LearningSourceType = "review" | "test" | "failure" | "health" | "memory";
@@ -168,15 +169,15 @@ export async function applyLearningProposal(
     const skillRoot = path.resolve(projectRoot, proposal.skill.path);
     const projectSkillsRoot = path.resolve(projectRoot, ".metaproject", "project-skills");
     if (!isPathInside(projectSkillsRoot, skillRoot)) {
-      throw new Error(`Learning proposal skill path must be under .metaproject/project-skills: ${proposal.skill.path}`);
+      throw new Error(`Learning proposal skill path must be under .metaproject/project-skills: ${terminalSafe(proposal.skill.path).text}`);
     }
     const skillMdPath = path.join(skillRoot, "SKILL.md");
     const changelogPath = path.join(skillRoot, "skill-changelog.md");
     if (!(await pathExists(skillMdPath))) {
-      throw new Error(`Project skill SKILL.md not found: ${proposal.skill.path}`);
+      throw new Error(`Project skill SKILL.md not found: ${terminalSafe(proposal.skill.path).text}`);
     }
     if (!(await pathExists(changelogPath))) {
-      throw new Error(`Project skill changelog not found: ${proposal.skill.path}/skill-changelog.md`);
+      throw new Error(`Project skill changelog not found: ${terminalSafe(proposal.skill.path).text}/skill-changelog.md`);
     }
 
     const skillMd = await readFile(skillMdPath, "utf8");
@@ -195,7 +196,7 @@ export async function applyLearningProposal(
       `${proposal.proposalId}.applied.json`,
     );
     if (await pathExists(appliedReportPath)) {
-      throw new Error(`Learning proposal is already applied: ${proposal.proposalId}`);
+      throw new Error(`Learning proposal is already applied: ${terminalSafe(proposal.proposalId).text}`);
     }
 
     const result: ApplyLearningProposalResult = {

@@ -2,7 +2,7 @@ import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { optionValue, optionValues } from "../lib/args";
-import { copyable, terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
+import { commandArgOr, terminalSafe, terminalSafeLines } from "../lib/terminal-safe";
 import { ContainedWriteError, writeContained } from "../lib/contained-write";
 import { pathExists, toPosix } from "../lib/fs";
 import { BUNDLED_GDSKILLS } from "./catalog";
@@ -1077,7 +1077,7 @@ async function sourceFromDirectory(
         candidateList(candidates),
         "",
         "Example:",
-        `  ${label} --from ${options.from}${moduleFlag} --only '${copyable(example?.name ?? "", "<name>")}'`,
+        `  ${label} --from ${options.from}${moduleFlag} --only '${commandArgOr(example?.name ?? "", "<name>")}'`,
       ].join("\n"),
     );
   }

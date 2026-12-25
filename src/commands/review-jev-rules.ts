@@ -12,6 +12,7 @@
 
 import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { printErrorText, printText } from "../lib/terminal-print";
 import { optionValue } from "../lib/args";
 import { revisionOperand } from "../lib/git-revision";
 import { metadataList } from "../gdskills/skill-frontmatter";
@@ -655,7 +656,7 @@ export async function runJevRules(args: string[]): Promise<void> {
   // AC6: opt-in per project, refused before any read or network call.
   const refusal = await jevRulesGateRefusal(cwd);
   if (refusal !== undefined) {
-    console.error(refusal);
+    printErrorText(refusal);
     process.exitCode = 1;
     return;
   }
@@ -710,7 +711,7 @@ export async function runJevRules(args: string[]): Promise<void> {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  console.log(renderJevRulesMarkdown(result));
+  printText(renderJevRulesMarkdown(result));
 }
 
 /**

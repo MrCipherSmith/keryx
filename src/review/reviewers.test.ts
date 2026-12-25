@@ -440,6 +440,22 @@ describe("project reviewer triggers", () => {
     expect(renderReviewerInventoryMarkdown(inventory)).toContain("- review-house-rules: core/absent.mdc");
   });
 
+  test("why a copy state is unknown is said without the user of the origin, and a bundled name is escaped", async () => {
+    await writeProjectReviewer("review-house-rules", "description: Reviews things.\n", "# x\n");
+    const inventory = await collectReviewers(cwd);
+    const [reviewer] = inventory.project;
+    const changed = { ...reviewer!, origin: "s3cret-value@example.invalid:x", drift: "changed" as const, copyStateReason: "overlay.json cannot be read" };
+    const rendered = renderReviewerInventoryMarkdown({ ...inventory, project: [changed] });
+    expect(rendered).toMatch(/copy: .*overlay\.json cannot be read/);
+    expect(rendered).toContain("`***@example.invalid:x` changed since");
+    expect(rendered).not.toContain("s3cret-value");
+
+    const [bundled] = inventory.bundled;
+    const none = renderReviewerInventoryMarkdown({ ...inventory, project: [], bundled: [{ ...bundled!, name: "review-\u001b[2K" }] });
+    expect(none).toContain("review-\\x1b[2K");
+    expect(none).not.toContain("\u001b");
+  });
+
   test("the unresolved-rules hint names a command a tree import accepts", async () => {
     await writeProjectReviewer("review-house-rules", "description: Reviews things.\n", "Standard: `core/absent.mdc`.\n");
     const rendered = renderReviewerInventoryMarkdown(await collectReviewers(cwd));

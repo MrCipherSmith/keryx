@@ -2,7 +2,7 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { BUNDLED_GDSKILLS, bundledSkillMarkdownPath, packageRelativePath } from "../gdskills/catalog";
 import { projectSkillCopyState, readOverlayRecordState, type CopyState } from "../gdskills/copy-state";
-import { maskUserInfo } from "../gdskills/overlay-error";
+import { maskUserInfo } from "../lib/url-credentials";
 import { hashOriginContent, importHeaderValue, isRemoteOrigin, PROJECT_SKILLS_DIR, resolveOriginPath } from "../gdskills/project-skills";
 import {
   familyFlagsByReviewer,

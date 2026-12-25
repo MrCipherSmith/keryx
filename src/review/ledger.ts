@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { commandArgOr } from "../lib/terminal-safe";
 import { DISPLAY_ID_FORM, displayIdHasHash } from "./display-id";
 import { rawFindingKey } from "./finding-key";
 import { coverageErrors, skipLine, type ReviewMode, type ReviewerSkip } from "./coverage";
@@ -493,7 +494,7 @@ function accountedFor(manifest: SliceManifest, reviewer: string, ids: Iterable<s
 }
 
 function retryNext(reviewer: string, raw: RawFile, manifestPath: string | undefined): string {
-  return `keryx review retry-plan --manifest ${manifestPath ?? "<slices/manifest.json>"} --result ${raw.name} --reviewer ${reviewer}`;
+  return `keryx review retry-plan --manifest ${manifestPath ?? "<slices/manifest.json>"} --result ${commandArgOr(raw.name, "<raw result>")} --reviewer ${commandArgOr(reviewer, "<reviewer>")}`;
 }
 
 /** The dispatches still owed to a reviewer: its uncovered required slices, packed under the manifest's wave budget. */
@@ -504,8 +505,8 @@ function wavesLeft(manifest: SliceManifest, reviewer: string, seen: ReadonlySet<
 
 function waveNext(reviewer: string, manifestPath: string | undefined, processed: RawFile | undefined): string {
   const manifest = manifestPath ?? "<slices/manifest.json>";
-  const result = processed === undefined ? "" : ` --result ${processed.name}`;
-  return `keryx review retry-plan --manifest ${manifest} --reviewer ${reviewer}${result} --next-wave  (hands out the next wave of uncovered slices; dispatch-check it, save the reply under raw/, run this again until it prints accepted)`;
+  const result = processed === undefined ? "" : ` --result ${commandArgOr(processed.name, "<raw result>")}`;
+  return `keryx review retry-plan --manifest ${manifest} --reviewer ${commandArgOr(reviewer, "<reviewer>")}${result} --next-wave  (hands out the next wave of uncovered slices; dispatch-check it, save the reply under raw/, run this again until it prints accepted)`;
 }
 
 /**

@@ -10,6 +10,7 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { printLine, printText } from "../lib/terminal-print";
 import { optionValue } from "../lib/args";
 import { revisionOperand } from "../lib/git-revision";
 import { pathExists, writeFileAtomic } from "../lib/fs";
@@ -142,7 +143,7 @@ function writeOutput(decisions: readonly JevSelectDecision[], skipBelow: number,
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  console.log(renderJevSelectMarkdown(result));
+  printText(renderJevSelectMarkdown(result));
 }
 
 async function writeOut(outPath: string | undefined, decisions: readonly JevSelectDecision[], skipBelow: number): Promise<void> {
@@ -251,8 +252,8 @@ export async function runJevSelect(args: string[]): Promise<void> {
   if (asJson) {
     console.log(JSON.stringify({ ...summarizeDecisions(decisions, skipBelow), target: label }, null, 2));
   } else {
-    console.log(`target: ${label}`);
-    console.log(renderJevSelectMarkdown(summarizeDecisions(decisions, skipBelow)));
+    printLine(`target: ${label}`);
+    printText(renderJevSelectMarkdown(summarizeDecisions(decisions, skipBelow)));
   }
   await writeOut(outPath, decisions, skipBelow);
 }

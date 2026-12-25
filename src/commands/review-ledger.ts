@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
+import { printErrorLine } from "../lib/terminal-print";
+import { terminalSafeBlock } from "../lib/terminal-safe";
 import { optionValue } from "../lib/args";
 import { writeFileAtomic } from "../lib/fs";
 import { DISPATCH_KNOWN_ROLES, skipDecision, skipLine, type ReviewerSkip, packageRoundDepth, packageHasBlastRadius, packageHasPrContext, packageScopeFiles, projectRootOfPackage, requiredReviewers, installedReviewerNames, type ReviewMode } from "../review/coverage";
@@ -290,7 +292,7 @@ export async function runLedger(args: string[], deps: { rejectUnknownFlags: (arg
 
   const blastRadius = await packageHasBlastRadius(packageDir);
   const recordedDepth = await packageRoundDepth(packageDir);
-  if (recordedDepth?.stale !== undefined) console.error(`round-depth.json ignored (${recordedDepth.stale}); building the full round. Re-run \`keryx review required --package\` to decide again.`);
+  if (recordedDepth?.stale !== undefined) printErrorLine(`round-depth.json ignored (${recordedDepth.stale}); building the full round. Re-run \`keryx review required --package\` to decide again.`);
   const depth = recordedDepth?.depth;
   const required = await requiredReviewers(root, mode, files, { blastRadius, prContext: packageHasPrContext(packageDir), depth, enabledRoles: await packageEnabledRoles(packageDir) });
   const { payloadSlices, payloadDispatchCounts, ruleFiles, toolLogs: toolLogPaths, models, assignments, replies, dropped } = await readDrivers(inputDir, root);
@@ -313,7 +315,7 @@ export async function runLedger(args: string[], deps: { rejectUnknownFlags: (arg
     const unique = [...new Map(escalations.map((entry) => [entry.slice, entry])).values()];
     if (unique.length > 0) {
       manifest = applyEscalations(manifest, unique);
-      for (const item of unique) console.error(`escalate ${item.slice}: ${item.severity} finding ${item.finding} from ${item.by} on a light slice; it is re-opened deep and every core role now owns it`);
+      for (const item of unique) printErrorLine(`escalate ${item.slice}: ${item.severity} finding ${item.finding} from ${item.by} on a light slice; it is re-opened deep and every core role now owns it`);
       if (!rest.includes("--dry-run")) await writeFileAtomic(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     }
   }
@@ -362,6 +364,6 @@ export async function runLedger(args: string[], deps: { rejectUnknownFlags: (arg
     await writeFileAtomic(out, `${JSON.stringify(ledger, null, 2)}\n`);
     if (manifest !== undefined && path.resolve(packageDir) !== inputDir) await writeFileAtomic(path.join(packageDir, SLICE_MANIFEST_COPY), `${JSON.stringify(manifest, null, 2)}\n`);
   }
-  console.log(rest.includes("--json") ? JSON.stringify({ ready, out, gaps, blockers, ignored, ledger }, null, 2) : renderLedgerReport(ready, gaps, blockers, path.relative(process.cwd(), out) || out, ignored, { dryRun: rest.includes("--dry-run"), notRun: skipped.map(skipLine), models: modelsOf(ledger.dispatch.runs), usage: ledger.usage }));
+  console.log(rest.includes("--json") ? JSON.stringify({ ready, out, gaps, blockers, ignored, ledger }, null, 2) : terminalSafeBlock(renderLedgerReport(ready, gaps, blockers, path.relative(process.cwd(), out) || out, ignored, { dryRun: rest.includes("--dry-run"), notRun: skipped.map(skipLine), models: modelsOf(ledger.dispatch.runs), usage: ledger.usage })).text);
   if (!ready) process.exitCode = 1;
 }

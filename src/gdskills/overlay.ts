@@ -10,7 +10,7 @@
 import path from "node:path";
 import { writeContained } from "../lib/contained-write";
 import { pathExists, withFileLock } from "../lib/fs";
-import { copyable } from "../lib/terminal-safe";
+import { commandArgOr } from "../lib/terminal-safe";
 import { loadOverlayRecord, OVERLAY_LAYOUTS, OVERLAY_RECORD_PATH, OverlayRecordError, type OverlayLayout, type OverlayRecord } from "./copy-state";
 import {
   applyPackage,
@@ -122,8 +122,8 @@ function refuseMoved(source: OverlaySource, record: OverlayRecord, { layout, mov
 
 /** The command that reads the recorded source at `inner` and chooses the layout there again; `ref` is the one asked for. */
 function moveCommandFor({ inner, ref }: { inner: string | undefined; ref: string | undefined }): string {
-  const at = inner === undefined ? "." : copyable(inner, "<dir>");
-  return `keryx skills overlay update --path ${at}${ref === undefined ? "" : ` --ref ${copyable(ref, "<ref>")}`}`;
+  const at = inner === undefined ? "." : commandArgOr(inner, "<dir>");
+  return `keryx skills overlay update --path ${at}${ref === undefined ? "" : ` --ref ${commandArgOr(ref, "<ref>")}`}`;
 }
 
 async function requireMetaproject(projectRoot: string): Promise<void> {

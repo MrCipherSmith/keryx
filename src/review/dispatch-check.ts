@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { commandArgOr } from "../lib/terminal-safe";
 import reviewContextSchema from "../gdskills/bundled/skills/review/review-orchestrator/review-context.schema.json";
 import reviewFindingSchema from "../gdskills/contracts/review-finding.schema.json";
 import reviewerInputSchema from "../gdskills/bundled/skills/review/review-orchestrator/reviewer-input.schema.json";
@@ -182,7 +183,7 @@ export async function checkDispatch(payloads: readonly unknown[], options: Check
       errors.push({
         code: "REVIEWER_INPUT_TOO_LARGE",
         reviewer,
-        message: `assigned slices total ${assigned} bytes, over the ${maxBytes} byte wave ceiling; dispatch them in waves (\`keryx review retry-plan --manifest <manifest> --reviewer ${reviewer} --next-wave\` hands out the next one)`,
+        message: `assigned slices total ${assigned} bytes, over the ${maxBytes} byte wave ceiling; dispatch them in waves (\`keryx review retry-plan --manifest <manifest> --reviewer ${commandArgOr(reviewer, "<reviewer>")} --next-wave\` hands out the next one)`,
       });
     }
     const diffBytes = byteLength(diff);

@@ -1,7 +1,9 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
-import { terminalSafe, terminalSafeBlock, terminalSafeLines } from "../lib/terminal-safe";
+import { printError, printErrorLine, printErrorText, printLine, printText } from "../lib/terminal-print";
+import { commandArgOr, terminalSafe, terminalSafeBlock, terminalSafeLines } from "../lib/terminal-safe";
+import { redactCredentials } from "../lib/url-credentials";
 import { pathExists } from "../lib/fs";
 import { readJsonFile, readJsonFileOr } from "../lib/json";
 import { normalizeRouteText, routeTokens } from "../lib/route-tokens";
@@ -78,7 +80,6 @@ import { printTierModelHelp, skillsTierModelCommand } from "./skills-tier-model"
 import { runSkillsRemoveRuleCommand } from "../gdskills/remove-rules";
 import { runSkillsUpdateRulesCommand } from "../gdskills/update-rules";
 import { OverlayError, syncOverlay } from "../gdskills/overlay";
-import { redactCredentials } from "../gdskills/overlay-error";
 import { printSkillsOverlayHelp, renderOverlayResult } from "../gdskills/overlay-report";
 import { printSkillsRemoveHelp, runSkillsRemoveCommand } from "../gdskills/remove-skill";
 import { verifyProjectSkill } from "../gdskills/verify";
@@ -136,7 +137,7 @@ export async function skillsCommand(args: string[]): Promise<void> {
 
   if (command === "catalog") {
     const profile = normalizeGdskillsProfile(optionValue(args, "--profile"));
-    console.log(renderGdskillsCatalog(profile));
+    printText(renderGdskillsCatalog(profile));
     return;
   }
 
@@ -277,14 +278,9 @@ export async function skillsCommand(args: string[]): Promise<void> {
     return;
   }
 
-  console.error(`Unknown skills command: ${command}`);
+  printErrorLine(`Unknown skills command: ${command}`);
   printSkillsHelp();
   process.exitCode = 1;
-}
-
-/** A message may name a file, a rule or a skill somebody else named, and may have lines of its own. */
-function printError(error: unknown): void {
-  console.error(terminalSafeBlock(error instanceof Error ? error.message : String(error)).text);
 }
 
 const OVERLAY_VALUE_FLAGS = ["--from", "--ref", "--path"];
@@ -316,12 +312,12 @@ async function overlayCommand(args: string[]): Promise<void> {
       force: rest.includes("--force"),
       allowFlagged: rest.includes("--allow-flagged"),
     });
-    console.log(json ? JSON.stringify(result, null, 2) : renderOverlayResult(result));
+    console.log(json ? JSON.stringify(result, null, 2) : terminalSafeBlock(renderOverlayResult(result)).text);
     if (result.outcome === "refused" && !result.dryRun) process.exitCode = 1;
   } catch (error) {
     const message = redactCredentials(error instanceof Error ? error.message : String(error));
     if (json) console.log(JSON.stringify({ schemaVersion: 1, outcome: "error", error: message }, null, 2));
-    else console.error(terminalSafe(message).text);
+    else printErrorLine(message);
     process.exitCode = error instanceof OverlayError ? error.exitCode : 2;
   }
 }
@@ -462,7 +458,7 @@ async function installSkillsCommand(args: string[]): Promise<void> {
     valuelessRepeatedFlagError(args, "--without"),
   ]) {
     if (error !== undefined) {
-      console.error(error);
+      printErrorLine(error);
       process.exitCode = 1;
       return;
     }
@@ -486,7 +482,7 @@ async function installSkillsCommand(args: string[]): Promise<void> {
   }
 
   if (installNeedsManifestPreviewNote(profileArg, { withValues, withoutValues, targetArg, includeDeprecated })) {
-    console.error(
+    printErrorLine(
       `Note: "--profile ${profileArg ?? "recommended"}" is a legacy profile id; ${dryRun ? "--dry-run" : "--json"} ` +
         `always resolves it through the manifest-driven installer instead, previewing THAT profile's plan. ` +
         `Running "keryx skills install --profile ${profileArg ?? "recommended"}" without --dry-run/--json installs ` +
@@ -496,7 +492,7 @@ async function installSkillsCommand(args: string[]): Promise<void> {
 
   const targetValidation = validateTargetArg(targetArg);
   if (typeof targetValidation !== "string") {
-    console.error(targetValidation.error);
+    printErrorLine(targetValidation.error);
     process.exitCode = 1;
     return;
   }
@@ -539,13 +535,13 @@ async function installGdskillsLegacy(profileArg: string | undefined): Promise<vo
   if (result.notices.length > 0) {
     console.log("Notices:");
     for (const notice of result.notices) {
-      console.log(`- ${notice}`);
+      printLine(`- ${notice}`);
     }
   }
   if (result.warnings.length > 0) {
     console.log("Warnings:");
     for (const warning of result.warnings) {
-      console.log(`- ${warning}`);
+      printLine(`- ${warning}`);
     }
   }
   nextSteps([
@@ -618,7 +614,7 @@ function printInstallPlanHuman(plan: InstallPlan): void {
   if (plan.errors.length > 0) {
     console.log("Errors:");
     for (const error of plan.errors) {
-      console.log(`- ${error}`);
+      printLine(`- ${error}`);
     }
   }
 }
@@ -722,7 +718,7 @@ async function installFromManifest(opts: {
     if (result.errors.length > 0) {
       console.log("Errors:");
       for (const error of result.errors) {
-        console.log(`- ${error}`);
+        printLine(`- ${error}`);
       }
     }
   }
@@ -764,7 +760,7 @@ async function doctorSkillsCommand(args: string[]): Promise<void> {
   }
   const targetFlagError = valuelessFlagError(args, "--target");
   if (targetFlagError !== undefined) {
-    console.error(targetFlagError);
+    printErrorLine(targetFlagError);
     process.exitCode = 1;
     return;
   }
@@ -772,7 +768,7 @@ async function doctorSkillsCommand(args: string[]): Promise<void> {
   const json = args.includes("--json");
   const targetValidation = validateTargetArg(targetArg);
   if (typeof targetValidation !== "string") {
-    console.error(targetValidation.error);
+    printErrorLine(targetValidation.error);
     process.exitCode = 1;
     return;
   }
@@ -786,7 +782,7 @@ async function doctorSkillsCommand(args: string[]): Promise<void> {
     if (report.invalidState.length > 0) {
       console.log("Invalid install-state (refusing to trust it):");
       for (const reason of report.invalidState) {
-        console.log(`- ${reason}`);
+        printLine(`- ${reason}`);
       }
     } else if (report.entries.length === 0) {
       note("Nothing recorded for this target.");
@@ -807,7 +803,7 @@ async function uninstallSkillsCommand(args: string[]): Promise<void> {
   }
   for (const error of [valuelessFlagError(args, "--target"), valuelessFlagError(args, "--module")]) {
     if (error !== undefined) {
-      console.error(error);
+      printErrorLine(error);
       process.exitCode = 1;
       return;
     }
@@ -818,7 +814,7 @@ async function uninstallSkillsCommand(args: string[]): Promise<void> {
   const json = args.includes("--json");
   const targetValidation = validateTargetArg(targetArg);
   if (typeof targetValidation !== "string") {
-    console.error(targetValidation.error);
+    printErrorLine(targetValidation.error);
     process.exitCode = 1;
     return;
   }
@@ -831,25 +827,25 @@ async function uninstallSkillsCommand(args: string[]): Promise<void> {
   } else {
     banner("keryx skills uninstall", `Target: ${target}${moduleId !== undefined ? ` · Module: ${moduleId}` : ""}`);
     if (result.error !== undefined) {
-      console.log(`  ${style.red(symbols.cross)} ${result.error}`);
+      console.log(`  ${style.red(symbols.cross)} ${terminalSafe(result.error).text}`);
     }
     console.log(`  ${style.green(symbols.ok)} Removed ${result.removed.length} file(s).`);
     if (result.keptShared !== undefined) {
       console.log("Kept (another owner holds them — another installed module, or keryx init/update):");
       for (const kept of result.keptShared) {
-        console.log(`- ${kept.path}: ${kept.reason}`);
+        printLine(`- ${kept.path}: ${kept.reason}`);
       }
     }
     if (result.diffs.length > 0) {
       console.log("Force-removed drifted files:");
       for (const diff of result.diffs) {
-        console.log(`- ${diff.path}: ${diff.message}`);
+        printLine(`- ${diff.path}: ${diff.message}`);
       }
     }
     if (result.refused.length > 0) {
       console.log("Refused (drifted — rerun with --force):");
       for (const refusal of result.refused) {
-        console.log(`- ${refusal.path}: ${refusal.reason}`);
+        printLine(`- ${refusal.path}: ${refusal.reason}`);
       }
     }
   }
@@ -890,7 +886,7 @@ async function inspectProjectSkill(args: string[]): Promise<void> {
   const registry = await readProjectSkillRegistryFromManifest();
   const entry = resolveProjectSkillRegistryEntry(registry, target);
   if (!entry) {
-    console.error(`Project skill not found: ${target}`);
+    printErrorLine(`Project skill not found: ${target}`);
     process.exitCode = 1;
     return;
   }
@@ -1033,7 +1029,7 @@ async function routeProjectSkills(args: string[]): Promise<void> {
       path: match.entry.path,
       score: match.score,
       reasons: match.reasons,
-      next: `keryx skills inspect ${match.entry.module}/${match.entry.name}`,
+      next: `keryx skills inspect ${commandArgOr(`${match.entry.module}/${match.entry.name}`, "<module>/<name>")}`,
     }));
 
   const matches = [...catalogMatches, ...projectMatches].sort(compareRouteMatches);
@@ -1046,19 +1042,19 @@ async function routeProjectSkills(args: string[]): Promise<void> {
   }
 
   if (matches.length === 0) {
-    console.log(`No skills matched: ${query}`);
+    printLine(`No skills matched: ${query}`);
     console.log("Next: read .metaproject/skills/catalog.md, or keryx skills create <target> --module <module> --name <skill-name>");
     return;
   }
 
-  console.log(`Skill route for: ${query}`);
+  printLine(`Skill route for: ${query}`);
   console.log("| Score | Source | Skill | Where | Reasons |");
   console.log("|---:|---|---|---|---|");
   for (const match of matches.slice(0, 10)) {
     const where = match.source === "catalog" ? `${match.module}/` : match.target;
-    console.log(terminalSafe(`| ${match.score} | ${match.source} | ${match.name} | ${where} | ${match.reasons.join(", ")} |`).text);
+    printLine(`| ${match.score} | ${match.source} | ${match.name} | ${where} | ${match.reasons.join(", ")} |`);
   }
-  console.log(terminalSafe(`Next: ${matches[0]?.next}`).text);
+  printLine(`Next: ${matches[0]?.next}`);
 }
 
 /**
@@ -1340,15 +1336,15 @@ async function syncSkillCommand(args: string[]): Promise<void> {
       return;
     }
 
-    console.log(`${result.dryRun ? "Would sync" : "Synced"} runtime skills: ${result.runtime}`);
-    console.log(`Mode: ${result.mode}`);
-    console.log(`Source: ${result.sourceRoot}`);
-    console.log(`Target: ${result.targetRoot}`);
-    console.log(`Skills: ${result.syncedSkills.join(", ")}`);
-    console.log(`Manifest: ${result.manifestPath}`);
+    printLine(`${result.dryRun ? "Would sync" : "Synced"} runtime skills: ${result.runtime}`);
+    printLine(`Mode: ${result.mode}`);
+    printLine(`Source: ${result.sourceRoot}`);
+    printLine(`Target: ${result.targetRoot}`);
+    printLine(`Skills: ${result.syncedSkills.join(", ")}`);
+    printLine(`Manifest: ${result.manifestPath}`);
     console.log("Files:");
     for (const filePath of result.files) {
-      console.log(`- ${filePath}`);
+      printLine(`- ${filePath}`);
     }
   } catch (error) {
     printError(error);
@@ -1382,16 +1378,16 @@ async function exportSkillCommand(args: string[]): Promise<void> {
       return;
     }
 
-    console.log(`${result.dryRun ? "Would export" : "Exported"} project skill: ${result.module}/${result.name}`);
-    console.log(`Runtime: ${result.runtime}`);
-    console.log(`Source: ${result.sourcePath}`);
+    printLine(`${result.dryRun ? "Would export" : "Exported"} project skill: ${result.module}/${result.name}`);
+    printLine(`Runtime: ${result.runtime}`);
+    printLine(`Source: ${result.sourcePath}`);
     if (result.sourceBuild !== null) {
-      console.log(`Build: ${result.sourceBuild}`);
+      printLine(`Build: ${result.sourceBuild}`);
     }
-    console.log(`Output: ${result.outputPath}`);
+    printLine(`Output: ${result.outputPath}`);
     console.log("Files:");
     for (const filePath of result.files) {
-      console.log(`- ${filePath}`);
+      printLine(`- ${filePath}`);
     }
   } catch (error) {
     printError(error);
@@ -1432,17 +1428,17 @@ async function learnSkillCommand(args: string[]): Promise<void> {
       return;
     }
 
-    console.log(`${proposal.dryRun ? "Would create" : "Created"} learning proposal: ${proposal.proposalId}`);
-    console.log(`Skill: ${proposal.skill.module}/${proposal.skill.name}`);
-    console.log(`Source: ${proposal.sourcePath}`);
-    console.log(`Confidence: ${proposal.confidence}`);
-    console.log(`Proposal: ${proposal.proposalPath}`);
+    printLine(`${proposal.dryRun ? "Would create" : "Created"} learning proposal: ${proposal.proposalId}`);
+    printLine(`Skill: ${proposal.skill.module}/${proposal.skill.name}`);
+    printLine(`Source: ${proposal.sourcePath}`);
+    printLine(`Confidence: ${proposal.confidence}`);
+    printLine(`Proposal: ${proposal.proposalPath}`);
     console.log("Lessons:");
     if (proposal.lessons.length === 0) {
       console.log("- No concrete lessons extracted. Review source manually.");
     } else {
       for (const lesson of proposal.lessons) {
-        console.log(`- ${lesson}`);
+        printLine(`- ${lesson}`);
       }
     }
   } catch (error) {
@@ -1469,11 +1465,11 @@ async function applyLearningProposalCommand(args: string[]): Promise<void> {
       return;
     }
 
-    console.log(`${result.dryRun ? "Would apply" : "Applied"} learning proposal: ${result.proposalId}`);
-    console.log(`Skill: ${result.skillPath}`);
-    console.log(`Version: ${result.previousVersion} -> ${result.nextVersion}`);
-    console.log(`Changed sections: ${result.changedSections.join(", ")}`);
-    console.log(`Audit: ${result.appliedReportPath}`);
+    printLine(`${result.dryRun ? "Would apply" : "Applied"} learning proposal: ${result.proposalId}`);
+    printLine(`Skill: ${result.skillPath}`);
+    printLine(`Version: ${result.previousVersion} -> ${result.nextVersion}`);
+    printLine(`Changed sections: ${result.changedSections.join(", ")}`);
+    printLine(`Audit: ${result.appliedReportPath}`);
   } catch (error) {
     printError(error);
     process.exitCode = 1;
@@ -1518,7 +1514,7 @@ const SKILLS_VERIFY_JSON_SCHEMA_VERSION = 1;
 /** `--all --json` used to print a bare array; `--json-legacy-array` keeps it for one release. */
 function printVerifyAllJson(reports: unknown[], args: string[]): void {
   if (args.includes("--json-legacy-array")) {
-    console.error(
+    printErrorLine(
       "keryx skills verify --all: --json-legacy-array is deprecated and will be removed in the next release; " +
         "read `results` from the versioned object printed by plain --json instead.",
     );
@@ -1615,13 +1611,13 @@ function verifyBundledSkills(args: string[]): void {
   if (args.includes("--json")) {
     console.log(JSON.stringify({ schemaVersion: SKILLS_VERIFY_JSON_SCHEMA_VERSION, ...evaluation }, null, 2));
   } else {
-    console.log(renderBundledEvaluation(evaluation));
+    printText(renderBundledEvaluation(evaluation));
   }
 
   if (evaluation.skills === 0) {
     // Not a pass. `findings: 0` over an empty denominator is the exact defect
     // this sweep exists to remove, so it exits non-zero and says why.
-    console.error(
+    printErrorText(
       `\nNo SKILL.md found under ${path.join(root, "skills")}. Nothing was evaluated, so nothing was verified.`,
     );
     process.exitCode = 1;
@@ -1671,9 +1667,9 @@ async function verifyAllProjectSkills(args: string[]): Promise<void> {
     return;
   }
 
-  console.log(`${args.includes("--dry-run") ? "Would verify" : "Verified"} project skills: ${reports.length}`);
+  printLine(`${args.includes("--dry-run") ? "Would verify" : "Verified"} project skills: ${reports.length}`);
   for (const report of reports) {
-    console.log(terminalSafe(`- ${report.status}: ${report.module}/${report.name} -> ${report.reportPath}`).text);
+    printLine(`- ${report.status}: ${report.module}/${report.name} -> ${report.reportPath}`);
   }
 }
 
@@ -1703,19 +1699,19 @@ async function createSkillCommand(args: string[]): Promise<void> {
       dryRun: args.includes("--dry-run"),
     });
 
-    console.log(`${result.dryRun ? "Would create" : "Created"} project skill: ${result.module}/${result.name}`);
-    console.log(`Target: ${result.target}`);
-    console.log(`Path: ${result.skillPath}`);
+    printLine(`${result.dryRun ? "Would create" : "Created"} project skill: ${result.module}/${result.name}`);
+    printLine(`Target: ${result.target}`);
+    printLine(`Path: ${result.skillPath}`);
     if (result.files.length > 0) {
       console.log("Files:");
       for (const filePath of result.files) {
-        console.log(`- ${filePath}`);
+        printLine(`- ${filePath}`);
       }
     }
     if (result.warnings.length > 0) {
       console.log("Warnings:");
       for (const warning of result.warnings) {
-        console.log(`- ${warning}`);
+        printLine(`- ${warning}`);
       }
     }
   } catch (error) {
@@ -1734,7 +1730,7 @@ async function contractsCommand(args: string[]): Promise<void> {
 
   if (command === "list") {
     for (const contract of CONTRACTS) {
-      console.log(`${contract.name}\t${relativeContractPath(contract)}\t${contract.description}`);
+      printText(`${contract.name}\t${relativeContractPath(contract)}\t${contract.description}`);
     }
     return;
   }
@@ -1751,7 +1747,7 @@ async function contractsCommand(args: string[]): Promise<void> {
 
     const resolvedPath = optionValue(args, "--resolved");
     if (resolvedPath !== undefined && !RESOLVED_SCHEMAS.includes(schemaName)) {
-      console.error(`--resolved applies to ${RESOLVED_SCHEMAS.join(" and ")}, not ${schemaName}.`);
+      printErrorLine(`--resolved applies to ${RESOLVED_SCHEMAS.join(" and ")}, not ${schemaName}.`);
       process.exitCode = 1;
       return;
     }
@@ -1759,18 +1755,18 @@ async function contractsCommand(args: string[]): Promise<void> {
     try {
       const result = await validateContractFile(path.resolve(filePath), schemaName);
       if (result.valid) {
-        console.log(`valid: ${result.file}`);
-        console.log(`schema: ${result.schema}`);
+        printLine(`valid: ${result.file}`);
+        printLine(`schema: ${result.schema}`);
         if (resolvedPath !== undefined) {
           const report = await checkResolvedContext({
             projectRoot: process.cwd(),
             resolved: await readResolvedFile(path.resolve(resolvedPath)),
             result: JSON.parse(await readFile(path.resolve(filePath), "utf8")) as unknown,
           });
-          for (const warning of report.warnings) console.error(`warning: ${warning}`);
+          for (const warning of report.warnings) printErrorLine(`warning: ${warning}`);
           const lines = formatResolvedReport(report);
-          const sink = report.blocking ? console.error : console.log;
-          if (lines.length === 0) console.log(`project context: every must_read entry cited, nothing drifted (enforcement ${report.enforcement})`);
+          const sink = report.blocking ? printErrorLine : printLine;
+          if (lines.length === 0) printLine(`project context: every must_read entry cited, nothing drifted (enforcement ${report.enforcement})`);
           else {
             sink(formatResolvedHeadline(report));
             for (const line of lines) sink(line);
@@ -1780,10 +1776,10 @@ async function contractsCommand(args: string[]): Promise<void> {
         return;
       }
 
-      console.error(`invalid: ${result.file}`);
-      console.error(`schema: ${result.schema}`);
+      printErrorLine(`invalid: ${result.file}`);
+      printErrorLine(`schema: ${result.schema}`);
       for (const error of result.errors) {
-        console.error(`- ${error.path}: ${error.message}`);
+        printErrorLine(`- ${error.path}: ${error.message}`);
       }
       process.exitCode = 1;
     } catch (error) {
@@ -1793,7 +1789,7 @@ async function contractsCommand(args: string[]): Promise<void> {
     return;
   }
 
-  console.error(`Unknown contracts command: ${command}`);
+  printErrorLine(`Unknown contracts command: ${command}`);
   printContractsHelp();
   process.exitCode = 1;
 }
@@ -1812,20 +1808,20 @@ async function printGdskillsStatus(args: string[]): Promise<void> {
     return;
   }
 
-  console.log(`gdskills: ${summary.enabled ? "enabled" : "not enabled in manifest"}`);
-  console.log(`profile: ${summary.profile}`);
-  console.log(`bundled skills in profile: ${summary.bundledSkillsInProfile}`);
-  console.log(`installed skills root: ${summary.installedSkillsRoot}`);
-  console.log(`catalog: ${summary.catalog}`);
-  console.log(`project skills registered: ${summary.projectSkills.registered}`);
-  console.log(`project skills without verification report: ${summary.projectSkills.withoutVerificationReport}`);
-  console.log(
+  printLine(`gdskills: ${summary.enabled ? "enabled" : "not enabled in manifest"}`);
+  printLine(`profile: ${summary.profile}`);
+  printLine(`bundled skills in profile: ${summary.bundledSkillsInProfile}`);
+  printLine(`installed skills root: ${summary.installedSkillsRoot}`);
+  printLine(`catalog: ${summary.catalog}`);
+  printLine(`project skills registered: ${summary.projectSkills.registered}`);
+  printLine(`project skills without verification report: ${summary.projectSkills.withoutVerificationReport}`);
+  printLine(
     `verification reports: ${summary.verificationReports.total} ` +
       `(fresh ${summary.verificationReports.fresh}, needs-review ${summary.verificationReports.needsReview}, ` +
       `stale ${summary.verificationReports.stale}, blocked ${summary.verificationReports.blocked})`,
   );
-  console.log(`last verified: ${summary.verificationReports.lastVerified}`);
-  console.log(
+  printLine(`last verified: ${summary.verificationReports.lastVerified}`);
+  printLine(
     `learning proposals: ${summary.learningProposals.total} ` +
       `(pending ${summary.learningProposals.pending}, applied ${summary.learningProposals.applied})`,
   );

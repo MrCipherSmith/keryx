@@ -3,6 +3,7 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathExists, writeFileAtomic } from "../lib/fs";
 import { readJsonObjectFile } from "../lib/json";
+import { commandArgOr } from "../lib/terminal-safe";
 
 // Which review roles are off for a round. A role is off by default (the readability roles), off because the project's
 // `routing.config.json` says so, or on because the round asked for it (`--style`, `--with-role`) or the project keeps it on.
@@ -72,7 +73,7 @@ export function decideRoleSwitches(input: RoleSwitchInput): RoleSwitches {
     for (const name of config.disabled) {
       if (protectedRoles.has(name)) warnings.push(`reviewRoles.disabled: ${name} is a core role that always runs; it stays on`);
       else if (!known.has(name)) warnings.push(`reviewRoles.disabled: unknown role "${name}"; ignored`);
-      else off.set(name, `disabled by routing.config.json reviewRoles.disabled (--with-role ${name} turns it on)`);
+      else off.set(name, `disabled by routing.config.json reviewRoles.disabled (--with-role ${commandArgOr(name, "<role>")} turns it on)`);
     }
   }
   for (const name of config.enabled) {

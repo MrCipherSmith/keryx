@@ -4,6 +4,7 @@ import path from "node:path";
 import { optionValue } from "../lib/args";
 import { writeFileAtomic } from "../lib/fs";
 import { assertGitRevision } from "../lib/git-revision";
+import { terminalSafeBlock } from "../lib/terminal-safe";
 import {
   CONFIRMATION_CAVEAT,
   acCriterionKnown,
@@ -418,7 +419,7 @@ export async function flowCommand(args: string[]): Promise<void> {
         process.exitCode = 1;
     }
   } catch (error) {
-    console.error(`${style.red(symbols.cross)} ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`${style.red(symbols.cross)} ${terminalSafeBlock(error instanceof Error ? error.message : String(error)).text}`);
     process.exitCode = 1;
   }
 }

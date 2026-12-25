@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { optionValue } from "../lib/args";
 import { resolveProjectRoot } from "../lib/contained-path";
 import { placeReviewPath } from "../lib/review-path-flags";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { CHUNK_STATE_FILE, ensureChunkPlan, mergeChunkPass, nextChunk, readChunkPlan, recordChunk } from "../review/chunks";
 import {
   type ChunkEstimate,
@@ -88,7 +89,7 @@ async function readResult(args: readonly string[], cwd: string = process.cwd()):
   return parsed as { status: string; findings?: unknown };
 }
 
-const out = (json: boolean, value: unknown, lines: string[]): void => console.log(json ? JSON.stringify(value, null, 2) : lines.join("\n"));
+const out = (json: boolean, value: unknown, lines: string[]): void => console.log(json ? JSON.stringify(value, null, 2) : terminalSafeLines(lines));
 
 /** Records the estimate when none is on file, so a run that needs no question still leaves its estimate in the package. */
 async function ensureEstimateRecorded(packageDir: string, estimate: ChunkEstimate | null): Promise<void> {

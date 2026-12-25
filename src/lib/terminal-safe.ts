@@ -126,9 +126,10 @@ export function selfAnsweredLine(question: string, answerLabel: string): string 
 
 /**
  * `value` for a command printed to be copied: itself when it is letters, digits, `.`, `-`, `_` and `/` alone, else
- * `placeholder`. A name somebody else chose may hold what a shell would run.
+ * `placeholder`. A name somebody else chose may hold what a shell would run. A value that starts with `-` is replaced
+ * too: the command would read it as an option.
  */
-export function copyable(value: string, placeholder: string): string {
+export function commandArgOr(value: string, placeholder: string): string {
   return /^(?!-)[A-Za-z0-9._/-]+$/.test(value) ? value : placeholder;
 }
 

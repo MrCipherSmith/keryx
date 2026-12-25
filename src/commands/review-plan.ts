@@ -6,6 +6,7 @@
 import { existsSync } from "node:fs";
 import { readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { terminalSafeBlock } from "../lib/terminal-safe";
 import { optionValue } from "../lib/args";
 import { writeFileAtomic } from "../lib/fs";
 import { autoConfirmPlan, estimatePackage, planConfirmed, readPlanConfirmation, type RoundEstimate, CONFIRM_PLAN_TOOL } from "../review/estimate";
@@ -167,7 +168,7 @@ async function resumeDesktopPlan(input: { dir: string; cwd: string; target: stri
       queueExists ? next.dispatches : undefined);
     await writeFileAtomic(path.join(dir, PLAN_FILE), `${JSON.stringify(plan, null, 2)}\n`);
   }
-  console.log(input.json ? JSON.stringify(plan, null, 2) : renderPlanSummary(plan));
+  console.log(input.json ? JSON.stringify(plan, null, 2) : terminalSafeBlock(renderPlanSummary(plan)).text);
 }
 
 export async function runPlan(args: string[], deps: PlanDeps): Promise<void> {
@@ -327,5 +328,5 @@ export async function runPlan(args: string[], deps: PlanDeps): Promise<void> {
     plan.desktopDispatch = await prepareDesktopDispatch(cwd, plan, base, manifest, drivers, desktopContext, deps.run, launchOptions);
     await writeFileAtomic(planFile, `${JSON.stringify(plan, null, 2)}\n`);
   }
-  console.log(args.includes("--json") ? JSON.stringify(plan, null, 2) : renderPlanSummary(plan));
+  console.log(args.includes("--json") ? JSON.stringify(plan, null, 2) : terminalSafeBlock(renderPlanSummary(plan)).text);
 }

@@ -4,6 +4,7 @@ import path from "node:path";
 import { removeContained, rmdirIfEmptyContained, writeContained } from "../lib/contained-write";
 import { isPathInside, pathExists, toPosix, withFileLock } from "../lib/fs";
 import { readJsonFile, readJsonFileOr } from "../lib/json";
+import { commandArgOr } from "../lib/terminal-safe";
 import { BUNDLED_GDSKILLS } from "./catalog";
 import { isMissingPathError } from "./guarded-fs-ops";
 import {
@@ -433,7 +434,7 @@ async function resolveTarget(
   if (spelledOtherwise.length > 0) {
     throw new Error(
       `${LABEL}: ${input} is not registered under that spelling; the registered spelling is ${spelledOtherwise.join(" or ")}. ` +
-        `Skill names are case-sensitive: run \`keryx skills remove ${spelledOtherwise[0]}\`. ${UNCHANGED}`,
+        `Skill names are case-sensitive: run \`keryx skills remove ${commandArgOr(spelledOtherwise[0] ?? "", "<module>/<name>")}\`. ${UNCHANGED}`,
     );
   }
 

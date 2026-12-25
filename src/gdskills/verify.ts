@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathExists, toPosix } from "../lib/fs";
 import { readJsonFileOr } from "../lib/json";
+import { terminalSafe } from "../lib/terminal-safe";
 import { relevantAcceptedMemory } from "../memory/relevant";
 import { wikiValidate } from "../wiki/service";
 import {
@@ -73,7 +74,7 @@ export async function verifyProjectSkill(
   const registry = manifest.modules?.gdskills?.projectSkillRegistry ?? [];
   const resolved = await resolveProjectSkill(projectRoot, options.input, registry);
   if (!resolved) {
-    throw new Error(`Project skill not found for: ${options.input}`);
+    throw new Error(`Project skill not found for: ${terminalSafe(options.input).text}`);
   }
 
   const skillMdPath = path.join(resolved.packageRoot, "SKILL.md");

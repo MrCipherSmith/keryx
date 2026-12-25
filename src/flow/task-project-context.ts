@@ -5,6 +5,7 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { terminalSafe } from "../lib/terminal-safe";
 import { readProjectContextConfig } from "../gdskills/project-context-config";
 import {
   checkResolvedContext,
@@ -53,7 +54,8 @@ export async function checkTaskProjectContext(input: TaskProjectContextInput): P
     resolved: await readResolvedFile(path.resolve(input.projectRoot, input.resolvedFile as string)),
     result: await readResultFile(path.resolve(input.projectRoot, input.resultFile as string)),
   });
-  const lines = formatResolvedReport(report);
+  // Paths and reasons come from the resolver output: a name in them must not act on the terminal nor add a journal line.
+  const lines = formatResolvedReport(report).map((line) => terminalSafe(line).text);
   if (lines.length === 0) return {};
   if (report.blocking) {
     throw new Error([`flow task done ${input.taskId}: refused — ${formatResolvedHeadline(report)}`, ...lines].join("\n"));

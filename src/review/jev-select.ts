@@ -28,6 +28,7 @@
 // `src/commands/review-jev-select.ts`, is where this module's
 // question/state shapes meet the real client.
 
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { estimateTokens } from "./cost";
 import type { ScopedRegion } from "./scope";
 
@@ -290,5 +291,5 @@ export function renderJevSelectMarkdown(result: JevSelectResult): string {
       (decision) => `| ${decision.reviewer} | ${decision.decision} | ${decision.probability.toFixed(2)} | ${decision.reason.replace(/\|/g, "\\|")} |`,
     ),
   ];
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }

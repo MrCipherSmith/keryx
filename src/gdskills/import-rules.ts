@@ -275,7 +275,7 @@ export async function runSkillsImportRulesCommand(args: string[]): Promise<void>
   // Text output only, so --json stays one parseable document.
   if (!json) {
     const hint = await undeclaredCitationHint(process.cwd());
-    if (hint.length > 0) console.log(`\n${hint.join("\n")}`);
+    if (hint.length > 0) console.log(`\n${terminalSafeLines(hint)}`);
   }
   exitNonZeroOnRuleRefusal(result);
 }

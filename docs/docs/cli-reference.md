@@ -4651,12 +4651,13 @@ with hooks off, using git's own credentials and your own SSH command
 (`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH`); git never prompts. How SSH is
 told not to prompt follows the program's name (`plink` and `tortoiseplink` take
 their own option), or `GIT_SSH_VARIANT` or `ssh.variant` when you set one. A value that
-carries a credential, a query or a fragment is refused and not printed. The user
-name of an address is printed as `***` unless it is `git`. `--ref` takes a branch,
-tag or full commit of a repository (default: its head) and is refused for a
-directory; use `file://<absolute path>` for a local repository. `--path` names a
-directory inside the source, folder or repository, that holds the overlay;
-`--path .` is the root of the source.
+carries a credential, a query or a fragment is refused and not printed. In text
+output and in error messages the user name of an address is printed as `***` unless
+it is `git`; `--json` and `overlay.json` hold the address as you gave it, user name
+included. `--ref` takes a branch, tag or full commit of a repository (default: its
+head) and is refused for a directory; use `file://<absolute path>` for a local
+repository. `--path` names a directory inside the source, folder or repository, that
+holds the overlay; `--path .` is the root of the source.
 
 **Layouts.** The first of these with a package or rule that can be read is installed:
 

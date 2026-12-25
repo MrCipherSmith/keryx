@@ -6,7 +6,8 @@ import path from "node:path";
 import { isPathInside, toPosix } from "../lib/fs";
 import { OVERLAY_LAYOUTS, type OverlayLayout } from "./copy-state";
 import { inferModule, isDeprecated, portableOriginRef } from "./import-skills";
-import { OverlayError, redactCredentials } from "./overlay-error";
+import { redactCredentials } from "../lib/url-credentials";
+import { OverlayError } from "./overlay-error";
 import { hasProjectSkillSlug, projectSkillSlug, resolveOriginPath } from "./project-skills";
 
 export type SourcePackage = {

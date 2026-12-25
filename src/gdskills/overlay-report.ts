@@ -1,6 +1,6 @@
 /** The text output and the help of `keryx skills overlay`. */
 import { terminalSafeLines } from "../lib/terminal-safe";
-import { maskUserInfo } from "./overlay-error";
+import { maskUserInfo } from "../lib/url-credentials";
 import type { OverlayResult } from "./overlay-types";
 
 export function renderOverlayResult(result: OverlayResult): string {

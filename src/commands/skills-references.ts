@@ -2,6 +2,8 @@
 // conditional-read declarations in `.metaproject/rules/project/references.json`.
 // The router in skills.ts dispatches here; the analysis is gdskills/references-check.ts.
 
+import { printErrorLine } from "../lib/terminal-print";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { checkReferences, suggestReferences, type ReferencesCheckReport } from "../gdskills/references-check";
 
 const USAGE = "Usage: keryx skills references check [--json] | keryx skills references suggest";
@@ -33,7 +35,7 @@ export function renderReferencesReport(report: ReferencesCheckReport): string {
     lines.push(`- ${finding.severity.padEnd(7)} ${finding.path} [${finding.code}] ${finding.message}`);
   }
   lines.push("", `${report.errors} ${report.errors === 1 ? "error" : "errors"}, ${report.warnings} ${report.warnings === 1 ? "warning" : "warnings"}`);
-  return lines.join("\n");
+  return terminalSafeLines(lines);
 }
 
 /** `keryx skills references <action>`. A check with errors, or a suggest that cannot read the declarations, exits 1. */
@@ -54,7 +56,7 @@ export async function referencesCommand(args: string[], projectRoot: string = pr
   if (action === "suggest") {
     const result = await suggestReferences(projectRoot);
     if (!result.ok) {
-      for (const message of result.errors) console.error(message);
+      for (const message of result.errors) printErrorLine(message);
       process.exitCode = 1;
       return;
     }
@@ -62,6 +64,6 @@ export async function referencesCommand(args: string[], projectRoot: string = pr
     return;
   }
 
-  console.error(`Unknown skills references action: ${action}. ${USAGE}`);
+  printErrorLine(`Unknown skills references action: ${action}. ${USAGE}`);
   process.exitCode = 1;
 }
