@@ -1,6 +1,7 @@
 import {expect,test} from 'bun:test';
 import {chmodSync,existsSync,lstatSync,mkdtempSync,readFileSync,readdirSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {realpathSync} from 'node:fs';
+import {createConnection} from 'node:net';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 const hubId='a'.repeat(64);
@@ -53,6 +54,30 @@ test('a socket another start publishes after the probe is not removed',async()=>
   expect(started).toHaveLength(1);expect(refused).toEqual(['local-control-busy']);expect(await api.requestLocalOwnerControl(dir,inspect)).toEqual({ok:true,value:inspected});await started[0]!.stop();
  }finally{rmSync(dir,{recursive:true,force:true});}
 });
+/** A process that only listens on the socket path, as an owner from a release without the owner lock does. `busy` blocks it after. */
+async function bareListener(file:string,busy:boolean){
+ const script=`require('node:net').createServer(()=>{}).listen(${JSON.stringify(file)},()=>{require('node:fs').chmodSync(${JSON.stringify(file)},0o600);console.log('up');${busy?'setTimeout(()=>{const end=Date.now()+5000;while(Date.now()<end);},10);':''}});`;
+ const child=Bun.spawn([process.execPath,'--no-env-file','--config=/dev/null','--eval',script],{stdout:'pipe',stderr:'inherit'});await child.stdout.getReader().read();return child;
+}
+test('a live owner that holds no owner lock keeps its socket, also while it is too busy to answer',async()=>{
+ const api=await import('./local-control');for(const busy of [false,true]){const dir=root();const file=api.localControlPath(dir);const child=await bareListener(file,busy);
+  try{await Bun.sleep(100);const before=lstatSync(file).ino;await expect(api.startLocalOwnerControl({configDir:dir,handle})).rejects.toThrow('local-control-busy');expect(lstatSync(file).ino).toBe(before);}finally{child.kill('SIGKILL');await child.exited;rmSync(dir,{recursive:true,force:true});}}
+},30000);
+test('an owner whose backlog is full is not displaced, though a connection to it then says nobody listens',async()=>{
+ const api=await import('./local-control');const dir=root();const file=api.localControlPath(dir);
+ const script=`import {startLocalOwnerControl} from ${JSON.stringify(path.join(import.meta.dir,'local-control.ts'))};await startLocalOwnerControl({configDir:${JSON.stringify(dir)},handle:async()=>({ok:true,value:${JSON.stringify(inspected)}})});console.log('ready');setTimeout(()=>{const end=Date.now()+5000;while(Date.now()<end);},10);`;
+ const child=Bun.spawn([process.execPath,'--no-env-file','--config=/dev/null','--eval',script],{stdout:'pipe',stderr:'inherit'});const waiting:ReturnType<typeof createConnection>[]=[];
+ try{await child.stdout.getReader().read();await Bun.sleep(100);for(let n=0;n<700;n++){const socket=createConnection(file);socket.on('error',()=>{});waiting.push(socket);}await Bun.sleep(300);
+  const before=lstatSync(file).ino;await expect(api.startLocalOwnerControl({configDir:dir,handle})).rejects.toThrow('local-control-busy');expect(lstatSync(file).ino).toBe(before);
+ }finally{for(const socket of waiting)socket.destroy();child.kill('SIGKILL');await child.exited;rmSync(dir,{recursive:true,force:true});}
+},30000);
+test('a leftover that vanishes or changes between the look and the connection is judged by what is there then',async()=>{
+ const api=await import('./local-control');const dir=root();const file=api.localControlPath(dir);try{
+  await killedOwner(dir);expect(await api.leftoverSocket(file,async()=>{rmSync(file);return true;})).toBeNull();
+  await killedOwner(dir);let child:Awaited<ReturnType<typeof bareListener>>|undefined;
+  try{await expect(api.leftoverSocket(file,async()=>{rmSync(file);child=await bareListener(file,false);return true;})).rejects.toThrow('local-control-busy');expect(lstatSync(file).isSocket()).toBe(true);}finally{child?.kill('SIGKILL');await child?.exited;}
+ }finally{rmSync(dir,{recursive:true,force:true});}
+},30000);
 test('client refuses unsafe parent permissions and symlink endpoints without invoking the owner',async()=>{
  const api=await import('./local-control');const dir=root(),outside=root();try{symlinkSync(path.join(outside,'socket'),api.localControlPath(dir));expect((await api.requestLocalOwnerControl(dir,inspect)).ok).toBe(false);rmSync(api.localControlPath(dir));chmodSync(dir,0o755);expect((await api.requestLocalOwnerControl(dir,inspect)).ok).toBe(false);await expect(api.startLocalOwnerControl({configDir:dir,handle:async()=>({ok:true,value:inspected})})).rejects.toThrow('unsafe-config-path');}finally{rmSync(dir,{recursive:true,force:true});rmSync(outside,{recursive:true,force:true});}
 });
