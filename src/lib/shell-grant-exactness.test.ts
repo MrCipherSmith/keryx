@@ -87,12 +87,22 @@ test("a stored legacy glob grant is reported and no longer approves anything", (
 
 // review-performance-w12:F-001
 test("matching is linear: a pattern with wildcards before a literal tail cannot backtrack", () => {
-  const command = `a ${"b ".repeat(50_000)}`;
-  const started = performance.now();
-  expect(matchShellPattern("a * b * c", command)).toBe(false);
-  expect(matchShellPattern("a \\* b \\* c", command)).toBe(false);
-  expect(isShellCommandAllowed(command, ["a * b * c", "a *"])).toBe(true);
-  expect(performance.now() - started).toBeLessThan(250);
+  // The growth is compared, not the time itself: how fast the machine is must not decide the result.
+  const bestMs = (words: number): number => {
+    const command = `a ${"b ".repeat(words)}`;
+    let best = Number.POSITIVE_INFINITY;
+    for (let round = 0; round < 5; round += 1) {
+      const started = performance.now();
+      expect(matchShellPattern("a * b * c", command)).toBe(false);
+      expect(matchShellPattern("a \\* b \\* c", command)).toBe(false);
+      expect(isShellCommandAllowed(command, ["a * b * c", "a *"])).toBe(true);
+      best = Math.min(best, performance.now() - started);
+    }
+    return best;
+  };
+  bestMs(1_000); // warm up
+  // Four times the length: about 4 times the time when linear, about 16 when it backtracks.
+  expect(bestMs(16_000) / bestMs(4_000)).toBeLessThan(8);
 });
 
 // review-logic-w24:F-002
