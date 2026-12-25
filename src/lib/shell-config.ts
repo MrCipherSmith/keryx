@@ -282,16 +282,17 @@ function withProviderAccountsSanitized(config: ShellConfig): ShellConfig {
   return { ...rest, providerAccounts: kept };
 }
 
-/** Providers with one host of their own, and their further accounts: another endpoint for them is only ever a chosen one. */
-const OWN_HOST_PROVIDER = /^(?:openai|openai-codex|anthropic|gemini)(?:-\d+)?$/;
+/** A local model server: the request carries no key, wherever it goes. */
+const KEYLESS_PROVIDER = /^ollama(?:-\d+)?$/;
 
 /**
- * Drops a saved `baseUrl` that an earlier provider left behind (a save that names no endpoint keeps the old one). One
- * chosen for these providers is under `baseUrls`; sending their key anywhere the top-level field happens to point is not.
+ * Drops a saved `baseUrl` that an earlier provider left behind (a save that names no endpoint keeps the old one).
+ * Nothing records whose it is, except `baseUrls`, where an endpoint chosen for a provider is stored under its name.
+ * So a provider that is sent a key gets the top-level one only when the two agree.
  */
 function withOwnEndpoint(config: ShellConfig): ShellConfig {
   const { baseUrl, ...rest } = config;
-  if (baseUrl === undefined || rest.provider === undefined || !OWN_HOST_PROVIDER.test(rest.provider)) return config;
+  if (baseUrl === undefined || rest.provider === undefined || KEYLESS_PROVIDER.test(rest.provider)) return config;
   return rest.baseUrls?.[rest.provider] === baseUrl ? config : rest;
 }
 

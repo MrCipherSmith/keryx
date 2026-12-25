@@ -3680,6 +3680,24 @@ export interface TuiStartup {
   detected: DetectedProvider[];
   /** Env var names populated from the persisted `auth.json` (never the values). */
   appliedKeys: string[];
+  /** Why the launch cannot go on; the shell prints it and stops. */
+  refused?: string;
+}
+
+/**
+ * What a launch with `--base-url` and no `--provider` may talk to: a model server answering at that address, and
+ * nothing else. A provider keryx would pick itself must not have its key posted to an address the person only gave.
+ */
+function modelServerAt(detected: readonly DetectedProvider[], baseUrl: string): DetectedProvider[] {
+  return detected.filter((d) => d.name === "ollama" && d.baseUrl === baseUrl);
+}
+
+function noModelServerMessage(baseUrl: string): string {
+  return `keryx shell: no model server answers at ${baseUrl}, so nothing was sent there. To call a provider at this address, name it: --provider <name> --base-url <url>.`;
+}
+
+function sameAddress(a: string | undefined, b: string): boolean {
+  return a !== undefined && a.replace(/\/+$/, "") === b.replace(/\/+$/, "");
 }
 
 /**
@@ -3708,38 +3726,46 @@ export async function resolveTuiStartup(opts: {
   // (`refreshSavedGrants`, K-013), so the readline surface gets it too.
   const appliedKeys = applySavedApiKeys(opts.configDir);
   const { providerArg, modelArg, baseUrl } = opts;
-  if (providerArg !== undefined && modelArg !== undefined) {
-    return {
-      initial:
-        baseUrl === undefined
-          ? { provider: providerArg, model: modelArg }
-          : { provider: providerArg, model: modelArg, baseUrl },
-      detected: [],
-      appliedKeys,
-    };
-  }
-  if (
+  const saved =
     typeof savedCfg.provider === "string" &&
     savedCfg.provider.length > 0 &&
     typeof savedCfg.model === "string" &&
     savedCfg.model.length > 0
-  ) {
-    // `--base-url` wins over the endpoint saved with the selection.
-    const savedBase = baseUrl ?? savedCfg.baseUrls?.[savedCfg.provider] ?? savedCfg.baseUrl;
+      ? { provider: savedCfg.provider, model: savedCfg.model }
+      : undefined;
+  if (providerArg !== undefined && (modelArg !== undefined || baseUrl !== undefined)) {
+    // A named provider with an address is the one called there, never the saved selection in its place.
+    const model =
+      modelArg ??
+      (saved?.provider === providerArg ? saved.model : undefined) ??
+      (await opts.detect()).find((d) => d.name === providerArg)?.models[0] ??
+      "fake-echo";
     return {
       initial:
-        savedBase === undefined
-          ? { provider: savedCfg.provider, model: savedCfg.model }
-          : { provider: savedCfg.provider, model: savedCfg.model, baseUrl: savedBase },
+        baseUrl === undefined ? { provider: providerArg, model } : { provider: providerArg, model, baseUrl },
       detected: [],
       appliedKeys,
     };
   }
+  if (saved !== undefined) {
+    const savedEndpoint = savedCfg.baseUrls?.[saved.provider] ?? savedCfg.baseUrl;
+    // `--base-url` takes the saved selection only when it already is at that address, or sends no key at all.
+    if (baseUrl === undefined || saved.provider === "ollama" || sameAddress(savedEndpoint, baseUrl)) {
+      const endpoint = baseUrl ?? savedEndpoint;
+      return {
+        initial: endpoint === undefined ? saved : { ...saved, baseUrl: endpoint },
+        detected: [],
+        appliedKeys,
+      };
+    }
+  }
   const detected = await opts.detect();
-  return {
-    detected: withSavedBaseUrls(detected, savedCfg),
-    appliedKeys,
-  };
+  if (baseUrl === undefined) return { detected: withSavedBaseUrls(detected, savedCfg), appliedKeys };
+  // The probed rows, not the saved endpoints: the server has to answer at the address the person gave.
+  const server = modelServerAt(detected, baseUrl);
+  return server.length === 0
+    ? { detected: [], appliedKeys, refused: noModelServerMessage(baseUrl) }
+    : { detected: server, appliedKeys };
 }
 
 /** Parsed flags for the interactive shell entrypoint. */
@@ -4269,7 +4295,8 @@ export async function shellCommand(args: string[], runtime: ShellCommandRuntime 
   --help, -h                    Show this help without starting a session
   --provider <name>             Use this provider (otherwise choose interactively)
   --model <name>                Use this model
-  --base-url <url>              Override the provider endpoint
+  --base-url <url>              Override the provider endpoint. Without --provider only a model server
+                                answering there is used; no other provider's key is sent to it
   --agent | --chat              Choose agent (default) or chat mode
   --tui | --no-tui              Prefer TUI (default) or readline; last flag wins
   --continue, -c                Continue the most recent session no other shell has open
@@ -4784,6 +4811,11 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       detect: redetect,
       ...(runtime.cacheDir !== undefined ? { configDir: runtime.cacheDir } : {}),
     });
+    if (startup.refused !== undefined) {
+      process.stderr.write(`${startup.refused}\n`);
+      process.exitCode = 1;
+      return;
+    }
     const tuiInitial = startup.initial;
     const tuiDetected = startup.detected;
     startLiveCodexModels();
@@ -5068,11 +5100,19 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
   try {
     if (providerArg === undefined) {
       // No provider flag: detect + interactively pick.
-      const detected = await detectProviders({
+      let detected = await detectProviders({
         fetch: globalThis.fetch,
         env: process.env,
         ...(baseUrl !== undefined ? { baseUrl } : {}),
       });
+      if (baseUrl !== undefined) {
+        detected = modelServerAt(detected, baseUrl);
+        if (detected.length === 0) {
+          process.stderr.write(`${noModelServerMessage(baseUrl)}\n`);
+          process.exitCode = 1;
+          return;
+        }
+      }
       const picked = await pickProviderModel(io, detected, { env: envWithSavedApiKeys(process.env) });
       provider = picked.provider;
       model = picked.model;
