@@ -29,7 +29,7 @@
 // `allow_once` option — selects `reject_once`, or answers `cancelled` when the
 // agent offered no `reject_once` (the spec reads `cancelled` as "do not run").
 
-import { hcAgentLaunchesOf, isDestructiveCommand, touchesAgentCredentials, touchesHumanConfirmation } from "../../lib/command-risk";
+import { commandTouchesAgentCredentials, hcAgentLaunchesOf, isDestructiveCommand, touchesAgentCredentials, touchesHumanConfirmation } from "../../lib/command-risk";
 import { commandTouchesOwnerFiles, pathsTouchOwnerFiles } from "../../lib/owner-files";
 import { withoutPlainReads } from "../../assistant/shell-answerable";
 import {
@@ -143,7 +143,7 @@ export function classifyAcpToolCall(toolCall: AcpToolCallUpdate, worktree: strin
       const command = commandTextOf(toolCall.rawInput);
       const destructive = command.length > 0 && isDestructiveCommand(command);
       if (destructive) reasons.push("the command is classified destructive");
-      const credentials = pathCredentials || (command.length > 0 && (touchesAgentCredentials(command) || commandTouchesOwnerFiles(withoutPlainReads(command), worktree)));
+      const credentials = pathCredentials || (command.length > 0 && (commandTouchesAgentCredentials(command) || commandTouchesOwnerFiles(withoutPlainReads(command), worktree)));
       // Flow 299: `flow confirm` shares SAC's confirm-review floor.
       const sacReviewConfirmation = command.length > 0 && touchesHumanConfirmation(command);
       // Flow 486: `hc run <agent>` asks whatever the mode; a foreign agent has no session grant to pass it.
