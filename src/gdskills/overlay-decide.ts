@@ -30,8 +30,8 @@ export type UnitState = {
   force: boolean;
   /** Files of `desired` keryx made up itself: a different one already there is kept and not recorded. */
   optional: ReadonlySet<string>;
-  /** Files whose source changed since the record in line ends or a BOM only, which the hashes do not show. */
-  reencoded?: ReadonlySet<string> | undefined;
+  /** Files to write although their hash is the desired one: what changed in them, the hashes do not show. */
+  outdated?: ReadonlySet<string> | undefined;
 };
 
 export type UnitDecision = {
@@ -110,7 +110,7 @@ function install(state: UnitState, desired: FileHashes, intent: "install" | "upd
   const record = new Map<string, string>();
   for (const [file, hash] of desired) {
     const now = state.disk.get(file);
-    const write = now === hash ? state.reencoded?.has(file) === true : mayWrite(state, recorded, file, now);
+    const write = now === hash ? state.outdated?.has(file) === true : mayWrite(state, recorded, file, now);
     if (write) writes.push(file);
     if (write || now === hash || recorded.get(file) === hash) record.set(file, hash);
   }

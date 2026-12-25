@@ -2,7 +2,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { isPathInside, pathExists, toPosix, withFileLock, writeFileAtomic } from "../lib/fs";
 import { readJsonFile, readJsonFileOr } from "../lib/json";
-import type { ProjectSkillRegistryEntry } from "./project-skills";
+import { DEFAULT_SKILL_VERSION, importHeaderValue, replaceImportHeaderValue, type ProjectSkillRegistryEntry } from "./project-skills";
 
 export type LearningSourceType = "review" | "test" | "failure" | "health" | "memory";
 
@@ -180,7 +180,7 @@ export async function applyLearningProposal(
     }
 
     const skillMd = await readFile(skillMdPath, "utf8");
-    const previousVersion = readVersion(skillMd) ?? "0.1.0";
+    const previousVersion = importHeaderValue(skillMd, "Version") ?? DEFAULT_SKILL_VERSION;
     const nextVersion = bumpPatchVersion(previousVersion);
     const changedSections = sectionsToApply(proposal);
     const nextSkillMd = applyLessonsToSkill(skillMd, proposal, nextVersion, changedSections);
@@ -494,7 +494,7 @@ function applyLessonsToSkill(
   nextVersion: string,
   changedSections: string[],
 ): string {
-  let next = skillMd.replace(/^Version:\s*.+$/m, `Version: ${nextVersion}`);
+  let next = replaceImportHeaderValue(skillMd, "Version", nextVersion);
   for (const section of changedSections) {
     next = appendBulletsToSection(next, section, lessonsForSection(proposal, section));
   }
@@ -581,10 +581,6 @@ function appendChangelogEntry(
 `;
 
   return `${changelog.trimEnd()}\n\n${entry}`;
-}
-
-function readVersion(content: string): string | undefined {
-  return content.match(/^Version:\s*(.+)$/m)?.[1]?.trim();
 }
 
 function bumpPatchVersion(version: string): string {

@@ -6,10 +6,11 @@ import path from "node:path";
 import { collectReviewers } from "../review/reviewers";
 import { withFileLock } from "../lib/fs";
 import { loadOverlayRecord, OVERLAY_RECORD_PATH, type OverlayRecord } from "./copy-state";
+import { importProjectRules } from "./import-rules";
 import { syncOverlay, type OverlayResult, type SyncOverlayOptions } from "./overlay";
 import { renderOverlayResult } from "./overlay-report";
-import { readProjectRuleRegistry } from "./project-rules";
-import { readProjectSkillRegistry } from "./project-skills";
+import { readProjectRuleRegistry, sha256Hex } from "./project-rules";
+import { importHeaderValue, readProjectSkillRegistry } from "./project-skills";
 import { verifyProjectSkill } from "./verify";
 
 // What a source or a project can change into between two runs.
@@ -558,6 +559,82 @@ describe("line endings", () => {
     await run("install");
     expect(await read(`${PKG}/SKILL.md`)).not.toContain("elsewhere.invalid");
     expect((await collectReviewers(project)).project[0]?.origin).toEndWith("source/skills/review-house/SKILL.md");
+  });
+});
+
+describe("the recorded origin of an installed copy", () => {
+  const drift = async () => (await collectReviewers(project)).project[0]?.drift;
+  const origin = async (): Promise<string | undefined> => importHeaderValue(await read(`${PKG}/SKILL.md`), "Origin");
+  const move = async (): Promise<string> => {
+    const moved = path.join(base, "moved");
+    await rename(source, moved);
+    return moved;
+  };
+
+  test("a source that moved with the same content is recorded in every package and rule", async () => {
+    await flatSource();
+    await run("install");
+    const moved = await move();
+    expect(await drift()).not.toBe("clean");
+    expect(pkg(await run("update", { from: moved, dryRun: true }))?.status).toBe("would-update");
+    expect(pkg(await run("update", { from: moved }))?.status).toBe("updated");
+    expect(await origin()).toEndWith("moved/skills/review-house/SKILL.md");
+    expect(await drift()).toBe("clean");
+    expect((await readProjectRuleRegistry(project))[0]?.origin).toEndWith("moved/rules/core/naming.mdc");
+    const before = await snapshot();
+    const again = await run("update");
+    expect([pkg(again)?.status, rule(again)?.status]).toEqual(["unchanged", "unchanged"]);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  test("a source that changed only in a header line the install drops is recorded", async () => {
+    await flatSource();
+    await run("install");
+    await put(source, "skills/review-house/SKILL.md", skill("review-house", "rule one").replace("---\n\n#", "---\nStatus: draft\n\n#"));
+    expect(await drift()).not.toBe("clean");
+    expect(pkg(await run("update"))?.status).toBe("updated");
+    expect(await drift()).toBe("clean");
+    expect(pkg(await run("update"))?.status).toBe("unchanged");
+  });
+
+  test("a rule whose source changed only in what the gate masks gets the new hash in the registry", async () => {
+    await flatSource();
+    await put(source, "rules/core/naming.mdc", `# naming\n\nkey ${SECRET}\n`);
+    await run("install");
+    const text = `# naming\n\nkey ${SECRET.replace("EXAMPLE", "SECONDS")}\n`;
+    await put(source, "rules/core/naming.mdc", text);
+    const written = await read(RULE);
+    expect(rule(await run("update"))?.status).toBe("unchanged");
+    expect(await read(RULE)).toBe(written);
+    expect((await readProjectRuleRegistry(project))[0]?.originSha256).toBe(sha256Hex(text));
+  });
+
+  test("a rule that was linked from the same source is registered as the copy it became", async () => {
+    await flatSource();
+    await importProjectRules({ projectRoot: project, from: path.join(source, "rules"), link: true });
+    expect((await readProjectRuleRegistry(project))[0]?.mode).toBe("link");
+    await run("install");
+    expect((await readProjectRuleRegistry(project))[0]?.mode).toBe("copy");
+  });
+
+  test("an edited copy keeps its origin lines", async () => {
+    await flatSource();
+    await run("install");
+    await put(project, `${PKG}/SKILL.md`, `${await read(`${PKG}/SKILL.md`)}mine\n`);
+    const before = await read(`${PKG}/SKILL.md`);
+    expect(pkg(await run("update", { from: await move() }))?.status).toBe("modified");
+    expect(await read(`${PKG}/SKILL.md`)).toBe(before);
+  });
+
+  test("a copy adopted without an Origin stays as it is", async () => {
+    await flatSource();
+    await put(project, `${PKG}/SKILL.md`, skill("review-house", "rule one"));
+    await put(project, `${PKG}/templates/report.json`, `{"title":"rule one"}\n`);
+    expect(pkg(await run("install"))?.status).toBe("installed");
+    const before = await read(`${PKG}/SKILL.md`);
+    expect(pkg(await run("update"))?.status).toBe("unchanged");
+    expect(await read(`${PKG}/SKILL.md`)).toBe(before);
+    expect(await origin()).toBeUndefined();
   });
 });
 

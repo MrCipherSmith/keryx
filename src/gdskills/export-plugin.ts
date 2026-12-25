@@ -10,6 +10,7 @@ import { copyFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path";
 import { pathExists, toPosix } from "../lib/fs";
 import { readJsonFileOr } from "../lib/json";
+import { DEFAULT_SKILL_VERSION, importHeaderValue } from "./project-skills";
 
 export interface PluginExportInput {
   packageRoot: string;
@@ -44,10 +45,6 @@ function skillDescription(skillMd: string): string {
     }
   }
   return `Metaproject project skill: ${skillTitle(skillMd, "skill")}`;
-}
-
-function skillVersion(skillMd: string): string {
-  return skillMd.match(/^Version:\s*(.+)$/m)?.[1]?.trim() ?? "0.1.0";
 }
 
 async function listFiles(root: string): Promise<string[]> {
@@ -85,7 +82,7 @@ export async function exportPluginSkill(
   const skillMd = (await pathExists(skillMdPath)) ? await readFile(skillMdPath, "utf8") : "";
   const pluginName = `${input.module}-${input.name}`;
   const description = skillDescription(skillMd);
-  const version = skillVersion(skillMd);
+  const version = importHeaderValue(skillMd, "Version") ?? DEFAULT_SKILL_VERSION;
 
   const skillDir = path.join(input.outputRoot, "skills", input.name);
   const claudePluginDir = path.join(input.outputRoot, ".claude-plugin");

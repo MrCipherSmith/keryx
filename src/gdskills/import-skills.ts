@@ -26,7 +26,7 @@ import {
   hasProjectSkillSlug,
   projectSkillKey,
   projectSkillPackagePath,
-  IMPORT_HEADER_LINE,
+  DEFAULT_SKILL_VERSION,
   importHeaderValue,
   readProjectSkillRegistry,
   stampImportHeader,
@@ -1299,7 +1299,7 @@ export function plannedSkillText(
   content: string,
   header: { name: string; module: string; origin: string },
 ): string {
-  const version = parseSkillFrontmatter(content).metadataVersion ?? "0.1.0";
+  const version = parseSkillFrontmatter(content).metadataVersion ?? DEFAULT_SKILL_VERSION;
   // The installed hash is stamped here too, so the gate reads the line with the
   // rest; `writeGatedSkill` recomputes it in case the gate redacted the text.
   return withInstalledHash(
@@ -1580,24 +1580,6 @@ async function writeUpdate(
  */
 async function writeGatedSkill(projectRoot: string, created: CreateProjectSkillResult, gate: WriteGate): Promise<void> {
   await writeContained(projectRoot, toPosix(path.join(created.skillPath, "SKILL.md")), withInstalledHash(gate.content));
-}
-
-/**
- * The keryx header an imported skill keeps: `Version`, `Target`, `Module`,
- * the three origin lines, `Status`, `Last Verified` — in the scaffold's order.
- *
- * The import used to keep only the origin lines and drop the rest with the
- * scaffold. `keryx skills verify` reads exactly those dropped labels, so every
- * imported skill verified as `stale` (no Version, no Target) and could never
- * record a verification (no `Last Verified:` line to update). The source's
- * body stays byte-for-byte; the header is what makes it a project skill.
- */
-export function extractImportHeader(scaffold: string, version?: string): string {
-  const lines = scaffold
-    .split("\n")
-    .filter((line) => IMPORT_HEADER_LINE.test(line))
-    .map((line) => (version && line.startsWith("Version:") ? `Version: ${version}` : line));
-  return lines.length > 0 ? `${lines.join("\n")}\n` : "";
 }
 
 /** The task types a skill declares (`metadata.task_types` or `taskTypes`, or the same at the top level). */

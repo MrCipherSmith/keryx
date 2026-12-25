@@ -15,6 +15,9 @@ import type { OverlayPackageRow, OverlayRowStatus, OverlayRuleRow, RowOutcome, S
 import { PROJECT_RULES_DIR, readProjectRuleRegistry, sha256Hex, updateProjectRuleRegistry } from "./project-rules";
 import {
   assertProjectWritesContained,
+  DEFAULT_SKILL_VERSION,
+  importHeaderValue,
+  isSameOrigin,
   PROJECT_SKILLS_CATALOG_PATH,
   PROJECT_SKILLS_DIR,
   PROJECT_SKILLS_MANIFEST_PATH,
@@ -139,18 +142,33 @@ async function decide<Unit extends { source: SourceSide }>(
   const before = new Map([...(recorded ?? [])].map(([file, hash]) => [renames.get(file) ?? file, encoded.get(file) ?? hash]));
 
   const disk = new Map<string, string>();
-  const reencoded = new Set<string>();
+  const outdated = new Set<string>();
   for (const file of new Set([...(known?.keys() ?? []), ...(desired?.keys() ?? [])])) {
     const content = await readIfPresent(path.join(projectRoot, root, file));
     if (content === undefined) continue;
     disk.set(file, overlayFileHash(file, content));
-    const now = planned?.get(file)?.textHash;
-    if (now !== undefined && before.has(file) && before.get(file) !== now && sourceTextHash(file, content) !== now) reencoded.add(file);
+    const next = planned?.get(file);
+    if (next === undefined || !before.has(file)) continue;
+    const reencoded = before.get(file) !== next.textHash && sourceTextHash(file, content) !== next.textHash;
+    if (reencoded || hasMovedOrigin(content, next.content)) outdated.add(file);
   }
-  const decision = decideUnit({ recorded: known, desired, disk, force: options.force === true, optional, reencoded });
+  const decision = decideUnit({ recorded: known, desired, disk, force: options.force === true, optional, outdated });
   if (KEPT.has(decision.action)) return { unit, plan: { decision: { ...decision, record: recorded }, renames: new Map() } };
   const action = decision.action === "unchanged" && renames.size > 0 ? "update" : decision.action;
   return { unit, plan: { decision: { ...decision, action }, renames } };
+}
+
+/**
+ * Whether the origin lines of an installed SKILL.md no longer say what the
+ * source is. The hashes leave the header out, so they do not show it; in any
+ * other file the same hash means the same lines. A copy without an Origin,
+ * adopted as it was, has none to correct.
+ */
+function hasMovedOrigin(installed: string, planned: string): boolean {
+  const origin = importHeaderValue(installed, "Origin");
+  if (origin === undefined) return false;
+  const sameHash = importHeaderValue(installed, "Origin Hash") === importHeaderValue(planned, "Origin Hash");
+  return !sameHash || !isSameOrigin(origin, importHeaderValue(planned, "Origin") ?? "");
 }
 
 const KEPT: ReadonlySet<UnitAction> = new Set(["modified", "orphaned", "local"]);
@@ -302,7 +320,7 @@ async function registerPackage(
     name: unit.name,
     target: unit.name,
     path: root,
-    version: versionOption(skill).version ?? "0.1.0",
+    version: versionOption(skill).version ?? DEFAULT_SKILL_VERSION,
     status: "active",
     ...taskTypesOption(skill),
     updatedAt: new Date().toISOString(),
@@ -331,15 +349,19 @@ async function applyRule(options: SyncOverlayOptions, { unit, plan }: Decided<Ru
 
   const { decision, renames } = plan;
   await writeUnit(projectRoot, plan, { side: unit.source, root: "", stop: PROJECT_RULES_DIR });
-  const registered = (await readProjectRuleRegistry(projectRoot)).some((entry) => entry.ref === unit.ref);
+  const registered = (await readProjectRuleRegistry(projectRoot)).find((entry) => entry.ref === unit.ref);
   const renamedRefs = [...renames.keys()].map((file) => file.slice(PROJECT_RULES_DIR.length + 1));
   const planned = unit.source.state === "present" ? unit.source.files.get(unit.path) : undefined;
-  if (planned !== undefined && unit.item !== undefined && (decision.writes.length > 0 || !registered)) {
+  if (planned !== undefined && unit.item !== undefined) {
     const { ref, content, origin } = unit.item;
-    const entry = projectRuleEntry({ ref, gatedText: planned.content, origin, originSha256: sha256Hex(content) }, "copy");
-    await updateProjectRuleRegistry(projectRoot, { upsert: [entry], remove: renamedRefs });
+    const originSha256 = sha256Hex(content);
+    const current = registered !== undefined && registered.originSha256 === originSha256 && isSameOrigin(registered.origin, origin);
+    if (decision.writes.length > 0 || !current) {
+      const entry = projectRuleEntry({ ref, gatedText: planned.content, origin, originSha256 }, "copy");
+      await updateProjectRuleRegistry(projectRoot, { upsert: [entry], remove: renamedRefs });
+    }
   }
-  if (isRemoval(decision.action) && registered) await updateProjectRuleRegistry(projectRoot, { remove: [unit.ref] });
+  if (isRemoval(decision.action) && registered !== undefined) await updateProjectRuleRegistry(projectRoot, { remove: [unit.ref] });
 
   for (const file of renames.keys()) writer.rules.delete(file);
   const hash = decision.record?.get(unit.path);

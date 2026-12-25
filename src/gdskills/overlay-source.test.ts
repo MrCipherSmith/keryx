@@ -116,6 +116,24 @@ describe("overlay from a git repository", () => {
     expect(await readdir(clones)).toEqual([]);
   }, TIMEOUT);
 
+  test("a new commit alone rewrites nothing installed; another repository does", async () => {
+    await commit("acme/rules/naming.mdc", "# naming\n");
+    await run("install", { from: url(), path: "acme" });
+    const manifest = () => readFile(path.join(project, ".metaproject/metaproject.json"), "utf8");
+    const before = [await installed(), await manifest()];
+    const second = await commit("README.md", "x\n");
+    const again = await run("update");
+    expect([again.packages[0]?.status, again.rules[0]?.status, again.commit]).toEqual(["unchanged", "unchanged", second]);
+    expect([await installed(), await manifest()]).toEqual(before);
+
+    const other = path.join(base, "other");
+    await rename(repo, other);
+    const from = pathToFileURL(other).href;
+    expect((await run("update", { from, path: "acme" })).packages[0]?.status).toBe("updated");
+    expect(await installed()).toContain(`Origin: git+${from}#${second}:acme/skills/review-house/SKILL.md`);
+    expect(await manifest()).toContain(`git+${from}#${second}:acme/rules/naming.mdc`);
+  }, TIMEOUT);
+
   test("installing again without --ref keeps the recorded one; another source does not take it over", async () => {
     git("tag", "v1");
     const first = git("rev-parse", "HEAD");

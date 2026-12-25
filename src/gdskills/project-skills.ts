@@ -95,7 +95,8 @@ type Evidence = {
   wikiArtifacts: string[];
 };
 
-const VERSION = "0.1.0";
+/** The version of a skill whose source or header names none. */
+export const DEFAULT_SKILL_VERSION = "0.1.0";
 
 // The on-disk format a project skill is written in — project-relative, posix.
 // Exported so `keryx skills remove` (remove-skill.ts) undoes exactly what is
@@ -267,7 +268,7 @@ export async function createProjectSkill(
         name: skillName,
         target: options.target,
         path: relativeSkillPath,
-        version: options.version ?? VERSION,
+        version: options.version ?? DEFAULT_SKILL_VERSION,
         status: "active",
         ...(options.taskTypes !== undefined && options.taskTypes.length > 0 ? { taskTypes: options.taskTypes } : {}),
         updatedAt: new Date().toISOString(),
@@ -320,6 +321,12 @@ export function isRemoteOrigin(origin: string): boolean {
   return /^(https:\/\/|git\+)/i.test(origin);
 }
 
+/** Whether two Origins name one file; which commit of a repository it was read at does not count. */
+export function isSameOrigin(a: string, b: string): boolean {
+  const withoutCommit = (origin: string): string => origin.replace(/^(git\+[^#]*#)[0-9a-f]+:/, "$1:");
+  return withoutCommit(a) === withoutCommit(b);
+}
+
 export function hashOriginContent(content: string): string {
   return `sha256:${createHash("sha256").update(content).digest("hex")}`;
 }
@@ -356,7 +363,12 @@ export async function readSkillOrigin(
 /**
  * The header keryx writes into an installed SKILL.md: `Version`, `Target`,
  * `Module`, the origin lines, `Installed Hash`, `Status`, `Last Verified`, one
- * `Label: value` per line, directly after the frontmatter.
+ * `Label: value` per line, directly after the frontmatter. A scaffold without
+ * an origin has it under its title instead.
+ *
+ * Everything that asks which lines the header is, or what a label says, goes
+ * through the functions below. Lines end at `\n` only, each is looked at once,
+ * and the frontmatter is never read: its labels are the author's.
  */
 const IMPORT_HEADER_LABELS = [
   "Version",
@@ -370,44 +382,147 @@ const IMPORT_HEADER_LABELS = [
   "Last Verified",
 ] as const;
 
-export const IMPORT_HEADER_LINE = new RegExp(`^(${IMPORT_HEADER_LABELS.join("|")}):\\s`);
+type ImportHeaderLabel = (typeof IMPORT_HEADER_LABELS)[number];
+
+const IMPORT_HEADER_LINE = new RegExp(`^(${IMPORT_HEADER_LABELS.join("|")}):\\s`);
 
 /** U+FEFF, which the frontmatter reader skips at the start of a file. */
 const BYTE_ORDER_MARK = 0xfeff;
 
-export function byteOrderMarkOf(text: string): string {
+function byteOrderMarkOf(text: string): string {
   return text.charCodeAt(0) === BYTE_ORDER_MARK ? text.slice(0, 1) : "";
 }
 
+/** The lines of `text` from `start` up to `end`, each with its line end. */
+function* linesOf(text: string, start: number, end = text.length): Generator<{ start: number; end: number; line: string }> {
+  let offset = start;
+  while (offset < end) {
+    const lineEnd = text.indexOf("\n", offset);
+    const next = lineEnd === -1 ? text.length : lineEnd + 1;
+    yield { start: offset, end: next, line: text.slice(offset, next) };
+    offset = next;
+  }
+}
+
 /**
- * The offset just past the frontmatter's closing fence line — its line end
- * included — or nothing when `text` does not open with a `---` line that is
+ * The offset just past the frontmatter's closing fence line, its line end
+ * included, or nothing when `text` does not open with a `---` line that is
  * closed by another. The same fences `frontmatterLines` reads.
  */
-export function afterFrontmatter(text: string): number | undefined {
-  const firstEnd = text.indexOf("\n");
-  if (firstEnd === -1 || text.slice(0, firstEnd).trimEnd() !== "---") return undefined;
-  let start = firstEnd + 1;
-  while (start <= text.length) {
-    const lineEnd = text.indexOf("\n", start);
-    const next = lineEnd === -1 ? text.length : lineEnd + 1;
-    if (text.slice(start, lineEnd === -1 ? text.length : lineEnd).trimEnd() === "---") return next;
-    if (lineEnd === -1) return undefined;
-    start = next;
+function afterFrontmatter(text: string): number | undefined {
+  let opened = false;
+  for (const { end, line } of linesOf(text, 0)) {
+    const fence = line.trimEnd() === "---";
+    if (opened && fence) return end;
+    if (!opened && !fence) return undefined;
+    opened = true;
   }
   return undefined;
 }
 
-/** The offset of the first line at or after `start` that is not an import header line. */
-export function afterHeaderRun(text: string, start: number): number {
+/** The offset of the first line at or after `start` that is not a header line. */
+function afterHeaderRun(text: string, start: number): number {
   let offset = start;
-  while (offset < text.length) {
-    const lineEnd = text.indexOf("\n", offset);
-    const line = text.slice(offset, lineEnd === -1 ? text.length : lineEnd);
-    if (!IMPORT_HEADER_LINE.test(line)) break;
-    offset = lineEnd === -1 ? text.length : lineEnd + 1;
+  for (const { end, line } of linesOf(text, start)) {
+    // Without its line end: a label with nothing after it is no header line.
+    if (!IMPORT_HEADER_LINE.test(line.endsWith("\n") ? line.slice(0, -1) : line)) break;
+    offset = end;
   }
   return offset;
+}
+
+type HeaderPlace = {
+  bom: string;
+  /** The content after the BOM; the offsets are into it. */
+  text: string;
+  hasFrontmatter: boolean;
+  /** The run of header lines after the frontmatter, at the top when there is none; `start === end` when it is empty. */
+  start: number;
+  end: number;
+};
+
+function locateHeader(content: string): HeaderPlace {
+  const bom = byteOrderMarkOf(content);
+  const text = content.slice(bom.length);
+  const frontmatterEnd = afterFrontmatter(text);
+  const start = frontmatterEnd ?? 0;
+  return { bom, text, hasFrontmatter: frontmatterEnd !== undefined, start, end: afterHeaderRun(text, start) };
+}
+
+/** The offset of the first `## ` heading at or after `start`, the end of the text when there is none. */
+function firstSection(text: string, start: number): number {
+  if (text.startsWith("## ", start)) return start;
+  const lineEnd = text.indexOf("\n## ", start);
+  return lineEnd === -1 ? text.length : lineEnd + 1;
+}
+
+/**
+ * Where `label` has its value, as offsets into the text after the BOM: in the
+ * run after the frontmatter; else above the first `## ` heading, where a
+ * scaffold and an older import have it; else, only in a file no import stamped,
+ * anywhere below. A run of nothing but `Last Verified` is no import's:
+ * `keryx skills verify` starts one in a file without a header, and what it
+ * writes must not change what the other labels read.
+ */
+function findHeaderValue({ text, start, end }: HeaderPlace, label: ImportHeaderLabel): { start: number; end: number } | undefined {
+  const within = (from: number, to: number): { start: number; end: number } | undefined => {
+    for (const { start: lineStart, line } of linesOf(text, from, to)) {
+      if (!line.startsWith(`${label}:`)) continue;
+      const [, gap = "", value = ""] = /^([ \t]*)(\S.*)/.exec(line.slice(label.length + 1)) ?? [];
+      const valueStart = lineStart + label.length + 1 + gap.length;
+      if (value !== "") return { start: valueStart, end: valueStart + value.trimEnd().length };
+    }
+    return undefined;
+  };
+  const recorded = within(start, end);
+  // The hash is of the text around the run it stands in: elsewhere the line is the author's.
+  if (recorded !== undefined || label === "Installed Hash") return recorded;
+  const stamped = [...linesOf(text, start, end)].some(({ line }) => !line.startsWith("Last Verified:"));
+  return within(end, stamped ? firstSection(text, end) : text.length);
+}
+
+/** What the header says for `label`: {@link findHeaderValue} has the order in which places are read. */
+export function importHeaderValue(content: string, label: ImportHeaderLabel): string | undefined {
+  const place = locateHeader(content);
+  const found = findHeaderValue(place, label);
+  return found && place.text.slice(found.start, found.end);
+}
+
+/** `content` with the value {@link importHeaderValue} reads for `label` replaced; as it is when there is none. */
+export function replaceImportHeaderValue(content: string, label: ImportHeaderLabel, value: string): string {
+  const place = locateHeader(content);
+  const found = findHeaderValue(place, label);
+  if (found === undefined) return content;
+  return `${place.bom}${place.text.slice(0, found.start)}${value}${place.text.slice(found.end)}`;
+}
+
+/**
+ * `content` with `Last Verified` recorded in the header keryx wrote: the run
+ * after the frontmatter, else the one a scaffold has under its title, which
+ * opens with `Version`. With neither, a header is started after the
+ * frontmatter; a file that has no frontmatter either is returned as it is. The
+ * author's frontmatter and text are left alone.
+ */
+export function withLastVerified(content: string, verifiedAt: string): string {
+  const { bom, text, hasFrontmatter, start: top, end: topEnd } = locateHeader(content);
+  let [start, end] = [top, topEnd];
+  if (start === end) {
+    for (const { start: lineStart, line } of linesOf(text, top, firstSection(text, top))) {
+      if (!/^Version:[ \t]/.test(line)) continue;
+      [start, end] = [lineStart, afterHeaderRun(text, lineStart)];
+      break;
+    }
+  }
+  if (start === end && !hasFrontmatter) return content;
+
+  const entry = `Last Verified: ${verifiedAt}`;
+  for (const { start: lineStart, line } of linesOf(text, start, end)) {
+    if (!line.startsWith("Last Verified:")) continue;
+    return `${bom}${text.slice(0, lineStart)}${entry}${text.slice(lineStart + line.replace(/\r?\n$/, "").length)}`;
+  }
+  const before = text.slice(0, end);
+  const lineEnd = before.includes("\r\n") ? "\r\n" : "\n";
+  return `${bom}${before}${before.endsWith("\n") ? "" : lineEnd}${entry}${lineEnd}${text.slice(end)}`;
 }
 
 /**
@@ -416,10 +531,8 @@ export function afterHeaderRun(text: string, start: number): number {
  * header-like line added to the body is still there to be seen.
  */
 export function stripImportHeader(installed: string): string {
-  const bom = byteOrderMarkOf(installed);
-  const text = installed.slice(bom.length);
-  const start = afterFrontmatter(text) ?? 0;
-  return `${bom}${text.slice(0, start)}${text.slice(afterHeaderRun(text, start))}`;
+  const { bom, text, start, end } = locateHeader(installed);
+  return `${bom}${text.slice(0, start)}${text.slice(end)}`;
 }
 
 /**
@@ -449,14 +562,12 @@ export function stampImportHeader(source: string, header: string): string {
   // The frontmatter reader (skill-frontmatter.ts) accepts a leading BOM and
   // CRLF line ends, so the fences are found the same way here: the BOM stays in
   // front of the file, and the header goes after the whole closing fence line.
-  const bom = byteOrderMarkOf(source);
-  const stripped = dropOriginLines(source.slice(bom.length));
-  const insertAt = afterFrontmatter(stripped);
-  if (insertAt === undefined) return `${bom}${header}${stripped}`;
-  const bodyStart = afterHeaderRun(stripped, insertAt);
+  const sourceBom = byteOrderMarkOf(source);
+  const { bom, text, hasFrontmatter, start, end } = locateHeader(`${sourceBom}${dropOriginLines(source.slice(sourceBom.length))}`);
+  if (!hasFrontmatter) return `${bom}${header}${text}`;
   // A closing fence at the very end of the file has no line end of its own.
-  const separator = insertAt > 0 && stripped[insertAt - 1] !== "\n" ? "\n" : "";
-  return `${bom}${stripped.slice(0, insertAt)}${separator}${header}${stripped.slice(bodyStart)}`;
+  const separator = text[start - 1] === "\n" ? "" : "\n";
+  return `${bom}${text.slice(0, start)}${separator}${header}${text.slice(end)}`;
 }
 
 /**
@@ -468,59 +579,24 @@ export function importedBody(source: string): string {
   return stripImportHeader(`${bom}${dropOriginLines(source.slice(bom.length))}`);
 }
 
-/**
- * Where the header keryx wrote stands in `content`: the run of header lines
- * after the frontmatter, else the one a scaffold without an origin has under
- * its title, which opens with `Version`. Nothing when there is neither.
- */
-export function importHeaderRange(content: string): { start: number; end: number } | undefined {
-  const bom = byteOrderMarkOf(content).length;
-  const text = content.slice(bom);
-  const top = afterFrontmatter(text) ?? 0;
-  const section = text.slice(top).search(/^## /m);
-  const version = text.slice(top, section === -1 ? undefined : top + section).search(/^Version:[ \t]/m);
-  for (const start of version === -1 ? [top] : [top, top + version]) {
-    const end = afterHeaderRun(text, start);
-    if (end > start) return { start: bom + start, end: bom + end };
-  }
-  return undefined;
-}
-
-/**
- * One value of the header keryx stamped. Only the run of header lines after the
- * frontmatter is read; a copy without one (a scaffold of an earlier keryx has
- * its header under the title) is read below the frontmatter, never in it.
- */
-export function importHeaderValue(content: string, label: (typeof IMPORT_HEADER_LABELS)[number]): string | undefined {
-  const text = content.slice(byteOrderMarkOf(content).length);
-  const start = afterFrontmatter(text) ?? 0;
-  const end = afterHeaderRun(text, start);
-  const header = text.slice(start, end > start ? end : text.length);
-  return new RegExp(`^${label}:[ \\t]*(\\S.*)$`, "m").exec(header)?.[1]?.trim();
-}
-
 /** The hash the header records for the installed text, or nothing: no header, or one written before the line existed. */
 export function installedHashOf(content: string): string | undefined {
-  const text = content.slice(byteOrderMarkOf(content).length);
-  const start = afterFrontmatter(text) ?? 0;
-  return /^Installed Hash:[ \t]*(\S+)/m.exec(text.slice(start, afterHeaderRun(text, start)))?.[1];
+  return importHeaderValue(content, "Installed Hash")?.split(/\s/, 1)[0];
 }
 
 /**
  * `content` with its header recording the hash of its own text, header left out,
  * so a later edit can be told from what was installed. `Origin Hash` stays the
  * source's: it is what drift is computed from. A header with no `Origin Hash`
- * has no source and is returned as it is.
+ * has no source, so none is recorded there.
  */
 export function withInstalledHash(content: string): string {
-  const bom = byteOrderMarkOf(content);
-  const text = content.slice(bom.length);
-  const start = afterFrontmatter(text) ?? 0;
-  const end = afterHeaderRun(text, start);
-  const header = text.slice(start, end).replace(/^Installed Hash:[^\n]*\n/gm, "");
-  const line = `Installed Hash: ${hashInstalledText(stripImportHeader(content))}`;
-  const recorded = header.replace(/^Origin Hash:[^\n]*\n/m, (originHash) => `${originHash}${line}\n`);
-  return `${bom}${text.slice(0, start)}${recorded}${text.slice(end)}`;
+  const { bom, text, start, end } = locateHeader(content);
+  const entry = `Installed Hash: ${hashInstalledText(stripImportHeader(content))}\n`;
+  const lines = [...linesOf(text, start, end)].map(({ line }) => line).filter((line) => !line.startsWith("Installed Hash:"));
+  const originHash = lines.findIndex((line) => line.startsWith("Origin Hash:") && line.endsWith("\n"));
+  if (originHash !== -1) lines.splice(originHash + 1, 0, entry);
+  return `${bom}${text.slice(0, start)}${lines.join("")}${text.slice(end)}`;
 }
 
 /**
@@ -728,7 +804,7 @@ function renderProjectSkill({
   const originLines = origin
     ? `\nOrigin: ${origin.ref}\nOrigin Hash: ${origin.hash}\nImported At: ${origin.importedAt}`
     : "";
-  const header = `Version: ${VERSION}
+  const header = `Version: ${DEFAULT_SKILL_VERSION}
 Target: ${target}
 Module: ${moduleName}${originLines}
 Status: active

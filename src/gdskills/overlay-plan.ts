@@ -207,7 +207,11 @@ async function planPackage(
   return { ...unit, source: { state: "present", files, ...joinReports(notes) } };
 }
 
-/** Undated, so the same source gives the same bytes. */
+/**
+ * Undated, so the same source gives the same bytes. A recorded changelog is
+ * recognised by the hash of this text: changing a word of it, its `Version`
+ * included, makes every one written before look like the source's own.
+ */
 function changelogFor(item: SourcePackage): string {
   return `# ${item.name} Skill Changelog
 

@@ -5,15 +5,13 @@ import { readJsonFileOr } from "../lib/json";
 import { relevantAcceptedMemory } from "../memory/relevant";
 import { wikiValidate } from "../wiki/service";
 import {
-  afterFrontmatter,
-  byteOrderMarkOf,
-  importHeaderRange,
   importHeaderValue,
   PROJECT_SKILL_REPORTS_DIR,
   PROJECT_SKILLS_DIR,
   PROJECT_SKILLS_MANIFEST_PATH,
   projectSkillReportFileName,
   type ProjectSkillRegistryEntry,
+  withLastVerified,
 } from "./project-skills";
 import { resolveProjectSkill } from "./resolve";
 import { parseSkillFrontmatter } from "./skill-frontmatter";
@@ -115,7 +113,7 @@ export async function verifyProjectSkill(
     await mkdir(path.dirname(reportPath), { recursive: true });
     await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
     await writeFile(path.join(resolved.packageRoot, "verification.md"), renderVerificationMarkdown(report), "utf8");
-    await writeFile(skillMdPath, updateLastVerified(skillMd, verifiedAt), "utf8");
+    await writeFile(skillMdPath, withLastVerified(skillMd, verifiedAt), "utf8");
   }
 
   return report;
@@ -394,31 +392,6 @@ function parseSkillMetadata(skillMd: string, registryEntry?: ProjectSkillRegistr
     status: importHeaderValue(skillMd, "Status"),
     lastVerified: importHeaderValue(skillMd, "Last Verified"),
   };
-}
-
-/** Record the verification in the header keryx wrote; the author's frontmatter and text are left alone. */
-function updateLastVerified(skillMd: string, verifiedAt: string): string {
-  const line = `Last Verified: ${verifiedAt}`;
-  const range = importHeaderRange(skillMd);
-  if (range !== undefined) {
-    const header = skillMd.slice(range.start, range.end);
-    const updated = /^Last Verified:/m.test(header)
-      ? header.replace(/^Last Verified:.*$/m, line)
-      : withLine(header, line);
-    return `${skillMd.slice(0, range.start)}${updated}${skillMd.slice(range.end)}`;
-  }
-  // No header at all: one is started where an import puts it.
-  const bom = byteOrderMarkOf(skillMd);
-  const at = afterFrontmatter(skillMd.slice(bom.length));
-  if (at === undefined) return skillMd;
-  const start = bom.length + at;
-  return `${withLine(skillMd.slice(0, start), line)}${skillMd.slice(start)}`;
-}
-
-/** `text` with `line` after its last one, with the line end the text has. */
-function withLine(text: string, line: string): string {
-  const lineEnd = text.includes("\r\n") ? "\r\n" : "\n";
-  return `${text}${text.endsWith("\n") ? "" : lineEnd}${line}${lineEnd}`;
 }
 
 function inferModuleFromPath(packageRoot: string): string {
