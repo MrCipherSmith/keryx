@@ -122,12 +122,17 @@ export async function decideUnits(options: SyncOverlayOptions, units: Units): Pr
   return decided;
 }
 
-/** The project's own copy of a rule at the place keryx moved it from, while nothing is recorded of the rule or at its new place. */
-async function unrecordedOlderCopy(projectRoot: string, { recorded, ref, path: target }: RuleUnit): Promise<string | undefined> {
-  if (recorded !== undefined) return undefined;
-  const isThere = async (file: string): Promise<boolean> => (await lstat(path.join(projectRoot, file)).catch(() => undefined)) !== undefined;
-  for (const older of preMoveRuleReferences(ref).map(projectRulePathFor)) {
-    if ((await isThere(older)) && !(await isThere(target))) return older;
+/** The other refs the project may have a rule under: the one keryx moved it from, and the source's own spelling. */
+const otherRefs = ({ ref, item }: RuleUnit): string[] => [...preMoveRuleReferences(ref), ...(item === undefined ? [] : [item.spelled])];
+
+/** The project's own copy of a rule under one of its {@link otherRefs}, while nothing is recorded of the rule or at its place. */
+async function unrecordedOlderCopy(projectRoot: string, unit: RuleUnit): Promise<string | undefined> {
+  if (unit.recorded !== undefined) return undefined;
+  const at = (file: string) => lstat(path.join(projectRoot, file)).catch(() => undefined);
+  if ((await at(unit.path)) !== undefined) return undefined;
+  for (const older of otherRefs(unit).map(projectRulePathFor)) {
+    // A link or a directory is not moved: a relative link would name nothing at another depth.
+    if ((await at(older))?.isFile() === true) return older;
   }
   return undefined;
 }
@@ -399,7 +404,7 @@ async function applyRule(options: SyncOverlayOptions, { unit, plan }: Decided<Ru
 
   const { decision } = plan;
   await writeUnit(projectRoot, plan, { side: unit.source, root: "", stop: PROJECT_RULES_DIR });
-  await registerRule(projectRoot, { unit, plan });
+  await registerRule(projectRoot, { unit, decision });
 
   if (unit.recorded !== undefined) writer.rules.delete(unit.recorded.path);
   const hash = decision.record?.get(unit.path);
@@ -428,17 +433,19 @@ async function shownPath(projectRoot: string, { unit, decision }: { unit: RuleUn
 }
 
 /** Bring the registry to what is on disk of the rule, also after a run that stopped before it got here. */
-async function registerRule(projectRoot: string, { unit, plan }: { unit: RuleUnit; plan: NonNullable<Decided<RuleUnit>["plan"]> }): Promise<void> {
-  const { decision, renames } = plan;
+async function registerRule(projectRoot: string, { unit, decision }: { unit: RuleUnit; decision: UnitDecision }): Promise<void> {
   const registry = await readProjectRuleRegistry(projectRoot);
   const recordedRef = unit.recorded === undefined ? unit.ref : refOf(unit.recorded);
   const isRegistered = (ref: string): boolean => registry.some((entry) => entry.ref === ref);
+  const isGone = async (ref: string): Promise<boolean> => (await readIfPresent(path.join(projectRoot, projectRulePathFor(ref)))) === undefined;
   const planned = unit.source.state === "present" ? unit.source.files.get(unit.path) : undefined;
   if (planned !== undefined && unit.item !== undefined) {
     const { ref, content, origin } = unit.item;
     const next = projectRuleEntry({ ref, gatedText: planned.content, origin, originSha256: sha256Hex(content) }, "copy");
-    const left = new Set([recordedRef, ...[...renames.keys()].map((file) => refOf({ path: file }))]);
-    const former = [...left].filter((other) => other !== ref && isRegistered(other));
+    const former = recordedRef !== ref && isRegistered(recordedRef) ? [recordedRef] : [];
+    for (const other of new Set(otherRefs(unit))) {
+      if (other !== ref && other !== recordedRef && isRegistered(other) && (await isGone(other))) former.push(other);
+    }
     const known = registry.find((entry) => entry.ref === ref);
     const current =
       known?.mode === next.mode && known.sha256 === next.sha256 && known.originSha256 === next.originSha256 && isSameOrigin(known.origin, origin);
@@ -448,7 +455,7 @@ async function registerRule(projectRoot: string, { unit, plan }: { unit: RuleUni
   const gone: string[] = [];
   for (const ref of new Set([unit.ref, recordedRef])) {
     // The project's own rule at the new place of a moved one keeps its entry.
-    if (isRegistered(ref) && (await readIfPresent(path.join(projectRoot, PROJECT_RULES_DIR, ref))) === undefined) gone.push(ref);
+    if (isRegistered(ref) && (await isGone(ref))) gone.push(ref);
   }
   if (gone.length > 0) await updateProjectRuleRegistry(projectRoot, { remove: gone });
 }

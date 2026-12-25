@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { loadOverlayRecord, OVERLAY_RECORD_PATH, overlayFileHash } from "./copy-state";
@@ -282,6 +282,84 @@ describe("a copy at the old place that the overlay did not install", () => {
     await put(project, NEW, "one\n");
     expect(row(await run("install"))).toEqual([{ ref: "process/git-rules.mdc", path: NEW, status: "adopted" }]);
     expect(await read(OLD)).toBe("mine\n");
+  });
+
+  test("a relative link there is left where it is, and the rule is installed beside it", async () => {
+    // This rule moved one level deeper, where the target of a moved link would name nothing.
+    const link = `${RULES}/core/nestjs-dto.mdc`;
+    await put(source, "rules/core/nestjs-dto.mdc", "one\n");
+    await put(project, "my/n.mdc", "one\n");
+    await mkdir(path.join(project, RULES, "core"), { recursive: true });
+    await symlink("../../../../my/n.mdc", path.join(project, link));
+    const statusOf = (result: OverlayResult) => result.rules.find((rule) => rule.ref === "stacks/nestjs/nestjs-dto.mdc")?.status;
+    expect(statusOf(await run("install"))).toBe("installed");
+    expect((await lstat(path.join(project, link))).isSymbolicLink()).toBe(true);
+    expect((await lstat(path.join(project, RULES, "stacks/nestjs/nestjs-dto.mdc"))).isFile()).toBe(true);
+    expect(statusOf(await run("update"))).toBe("unchanged");
+  });
+
+  test("a directory of that name is left where it is, and the rule is installed beside it", async () => {
+    await put(project, `${OLD}/note.txt`, "mine\n");
+    expect(row(await run("install"))).toEqual([{ ref: "process/git-rules.mdc", path: NEW, status: "installed" }]);
+    expect(await read(`${OLD}/note.txt`)).toBe("mine\n");
+    expect(row(await run("update"))[0]?.status).toBe("unchanged");
+  });
+
+  test("a run that stopped after the move leaves no entry that writes the old copy again", async () => {
+    await ownCopy("one\n");
+    await rm(path.join(project, OLD));
+    await put(project, NEW, "one\n");
+    expect(row(await run("install"))[0]?.status).toBe("adopted");
+    await put(project, "elsewhere/git-rules.mdc", "one\n");
+    await updateProjectRules({ projectRoot: project });
+    expect(copies()).toEqual([NEW]);
+    expect((await readProjectRuleRegistry(project)).map((entry) => entry.ref).filter((ref) => ref.endsWith("git-rules.mdc"))).toEqual(["process/git-rules.mdc"]);
+  });
+});
+
+/** Whether the temporary directory tells `a` from `A`; TMPDIR can name one that does. */
+const caseSensitive = ((): boolean => {
+  const directory = mkdtempSync(path.join(tmpdir(), "keryx-case-"));
+  try {
+    writeFileSync(path.join(directory, "a"), "");
+    return !existsSync(path.join(directory, "A"));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+})();
+
+describe.skipIf(!caseSensitive)("on a case-sensitive disk only: an own copy under the source's spelling of a layer directory", () => {
+  const OWN = `${RULES}/Core/house.mdc`;
+  const TARGET = `${RULES}/core/house.mdc`;
+  const both = (): string[] => [OWN, TARGET].filter((file) => existsSync(path.join(project, file)));
+  const house = (result: OverlayResult) => result.rules.filter((rule) => rule.ref.endsWith("house.mdc")).map(({ path: at, status }) => ({ path: at, status }));
+
+  async function ownCopy(text: string): Promise<void> {
+    await put(source, "rules/Core/house.mdc", "one\n");
+    await put(project, OWN, text);
+    const entry = projectRuleEntry({ ref: "Core/house.mdc", gatedText: text, origin: "elsewhere/house.mdc", originSha256: sha256Hex(text) }, "copy");
+    await updateProjectRuleRegistry(project, { upsert: [entry] });
+  }
+  const registered = async (): Promise<string[]> => (await readProjectRuleRegistry(project)).map((entry) => entry.ref).filter((ref) => ref.endsWith("house.mdc"));
+
+  test("with the source's text it is adopted, as the one copy", async () => {
+    await ownCopy("one\n");
+    expect(house(await run("install"))).toEqual([{ path: TARGET, status: "adopted" }]);
+    expect(both()).toEqual([TARGET]);
+    expect(await registered()).toEqual(["core/house.mdc"]);
+    expect(house(await run("update"))).toEqual([{ path: TARGET, status: "unchanged" }]);
+  });
+
+  test("with another text it is local and the only copy, until --force", async () => {
+    await ownCopy("mine\n");
+    for (const command of ["install", "update"] as const) {
+      expect(house(await run(command))).toEqual([{ path: OWN, status: "local" }]);
+      expect(both()).toEqual([OWN]);
+    }
+    expect(house(await run("update", { force: true }))).toEqual([{ path: TARGET, status: "updated" }]);
+    expect(both()).toEqual([TARGET]);
+    expect(await read(TARGET)).toBe("one\n");
+    expect(await registered()).toEqual(["core/house.mdc"]);
   });
 });
 

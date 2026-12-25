@@ -345,7 +345,7 @@ function describeDispatch(input: {
 export const CONTINUE_LINE = "plan authorized; continue the loop without asking the operator; stop only for the card list, for plan growth, or on done / Not run";
 
 export function renderNext(result: NextResult, relativeTo: string = process.cwd()): string {
-  // From inside the package a relative path names nothing: `review_wave` is resolved from the project root.
+  // From inside the package a relative path names nothing elsewhere.
   const rel = (file: string): string => (path.relative(relativeTo, file) === "" ? printedPath(relativeTo, file) : pathFrom(relativeTo, file));
   const packageArg = shellWord(rel(result.package));
   const lines: string[] = [];
@@ -360,7 +360,8 @@ export function renderNext(result: NextResult, relativeTo: string = process.cwd(
   for (const entry of result.dispatches) {
     lines.push(`- ${entry.reviewer} wave ${entry.wave} (${entry.wavesLeft} left) [${entry.reason}] ${entry.slices.join(", ")} (${entry.bytes} bytes) model: ${entry.model ?? "model not recorded"} · ${entry.tier} tier (${entry.modelClass}): ${entry.tierReason}`);
     lines.push(`    result: ${entry.result}${entry.driver === undefined ? "" : `  driver: ${entry.driver}`}`);
-    if (entry.reviewWave !== undefined) lines.push(`    review_wave: ${JSON.stringify({ package: rel(entry.reviewWave.package), pass: entry.reviewWave.pass })}`);
+    // Absolute from inside the package, also where the escape changes it: `\ufe0f` is the same character in JSON.
+    if (entry.reviewWave !== undefined) lines.push(`    review_wave: ${JSON.stringify({ package: path.relative(relativeTo, entry.reviewWave.package) || entry.reviewWave.package, pass: entry.reviewWave.pass })}`);
     lines.push(`    ${entry.detail}`);
     for (const question of entry.needsContext ?? []) lines.push(`    context: ${question}`);
     if (entry.needsApply === true) lines.push(`    ${entry.recut} re-cut slice(s) are written by \`keryx review next --package ${packageArg} --apply\``);

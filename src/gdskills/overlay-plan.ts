@@ -130,7 +130,7 @@ export function movedRulePath(rulePath: string): string | undefined {
 }
 
 /** The ref of a recorded rule, as the source spells it. */
-export const refOf = (recorded: Pick<OverlayRuleRecord, "path">): string => recorded.path.slice(PROJECT_RULES_DIR.length + 1);
+export const refOf = (recorded: OverlayRuleRecord): string => recorded.path.slice(PROJECT_RULES_DIR.length + 1);
 const isAtOrBelow = (file: string, at: string): boolean => at === "" || file === at || file.startsWith(`${at}/`);
 
 function notRead(entry: { path: string; reason: string } | undefined): SourceSide {

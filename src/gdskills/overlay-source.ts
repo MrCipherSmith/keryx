@@ -27,6 +27,8 @@ export type SourcePackage = {
 export type SourceRule = {
   /** Posix path below `rules/project/`: the one below the source's rules directory, spelled as a citation of it is read: {@link canonicalRuleReference}. */
   ref: string;
+  /** `ref` as the source spells it. */
+  spelled: string;
   /** Posix path below the root of the source. */
   path: string;
   content: string;
@@ -635,7 +637,7 @@ async function scanRules(scan: Scan, { directory, prefix, except }: RulesDirecto
       const file = await readText(entry, absolute);
       if ("text" in file) {
         const at = relativeTo(scan, absolute);
-        scan.contents.rules.push({ ref: canonicalRuleReference(ref), path: at, content: file.text, origin: scan.originFor(at) });
+        scan.contents.rules.push({ ref: canonicalRuleReference(ref), spelled: ref, path: at, content: file.text, origin: scan.originFor(at) });
       } else {
         withhold(scan, { kind: "rules", under: ref }, { at: absolute, reason: file.reason });
       }

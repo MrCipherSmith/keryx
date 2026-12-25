@@ -4656,7 +4656,8 @@ told not to prompt follows the program's name (`plink` and `tortoiseplink` take
 their own option), or `GIT_SSH_VARIANT` or `ssh.variant` when you set one. A value that
 carries a credential, a query or a fragment is refused and not printed. An `@`
 inside the path of an `https` or `ssh` URL without a user name counts as a
-credential, except in a scope such as `/@acme/repo.git`; write it `%40`. In text
+credential, also in a scope with a dot (`/@my.org/repo.git`); write it `%40`. A
+plain scope such as `/@acme/repo.git` works. In text
 output, in error messages and in the `Origin` line of an installed `SKILL.md` the
 user name of an address is shown as `***` unless it is `git`; `--json`,
 `overlay.json` and the rule entries in `metaproject.json` hold the address as you
