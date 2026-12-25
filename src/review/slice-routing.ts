@@ -188,7 +188,7 @@ export function collapseOverlapGroups(roles: Iterable<string>, groups: Readonly<
   return [...kept];
 }
 
-/** Routable roles that still run with no slice routed to them: the regression reviewer reads scope B (blast-radius chunks), not only slices. */
+/** Roles that can have work with no slice routed to them: the regression reviewer reads scope B (the blast radius), not only slices. {@link roleDispatchWaves} (waves.ts) decides whether they have. */
 export const ROLES_RUN_WITHOUT_SLICES: ReadonlySet<string> = new Set([REGRESSION_ROLE]);
 
 export function isRoutedManifest(manifest: { slices: readonly SliceEntry[] }): boolean {

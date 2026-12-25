@@ -3,6 +3,7 @@ import { mkdir, readFile, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { optionValue } from "../lib/args";
 import { resolveProjectRoot } from "../lib/contained-path";
+import { diffGitPath } from "../lib/git-path";
 import { writeFileAtomic } from "../lib/fs";
 import { placeReviewPath, reviewPathFlagRefusal } from "../lib/review-path-flags";
 import { explainUnparsedResult, parseReviewResult, sha } from "../review/ledger";
@@ -13,6 +14,7 @@ import { MAX_RETRY_ROUNDS, type ReviewerResult } from "../review/retry-plan";
 import { DEFAULT_SLICE_MAX_BYTES, DEFAULT_WAVE_BYTES, type SliceManifest, manifestSizeProblem, renderSliceSummary, sliceSourceFromDiff, validateSliceMaxBytes, validateWaveBytes } from "../review/slice";
 import { packagePlanGate } from "../review/estimate";
 import { globToRegExp } from "../review/coverage";
+import { scopeBFiles } from "../review/coverage-complete";
 import { collectReviewers } from "../review/reviewers";
 import { packageReviewers, writeWaveDrivers } from "../review/wave-drivers";
 import { RETRY_STATE_NAME, UnreadableInput, commitRetryPlan, evaluateRetry, packageOfManifest, readJsonSource, wholeFileResult, writeSliceFiles } from "../review/retry-eval";
@@ -233,11 +235,13 @@ export async function runSlice(args: string[], deps: SliceDeps): Promise<void> {
   const delta = isDeltaRound(round) && diffFile === undefined ? round : undefined;
   if (delta !== undefined && ref !== undefined) console.error(`--ref ${ref} ignored: the package's round ${delta.round} is a delta round, sliced over ${delta.range.base}..${delta.range.head}`);
   let diff: string;
+  let undone: readonly string[] = [];
   if (diffFile !== undefined) diff = await deps.readDiffSource(diffFile);
   else if (delta !== undefined) {
     const cut = await deltaSliceDiff(delta, contextLines);
     if (cut.note !== undefined) console.error(cut.note);
     diff = cut.diff;
+    undone = cut.undone ?? [];
   } else diff = await deps.gitDiff(ref, contextLines, pinnedHead, ref !== undefined && pinnedHead !== undefined);
   const hostArg = optionValue(args, "--host");
   const host = hostArg === undefined ? detectReviewHost() : parseReviewHost(hostArg);
@@ -263,7 +267,9 @@ export async function runSlice(args: string[], deps: SliceDeps): Promise<void> {
     delta === undefined
       ? firstRoundCut(source, sizes, routing)
       : deltaRoundCut({ source, delta, prior: readPriorFindings(packageFlag!), sizes, routing, secondLook: await secondLookSource(delta, contextLines, scopeConfig) });
-  const { omissions } = cut;
+  // A file the delta undoes is in the round's scope but in no slice: named, so it is accounted for.
+  const named = new Set([...cut.omissions.map((omission) => omission.path), ...cut.slices.flatMap((slice) => slice.files)]);
+  const omissions = [...cut.omissions, ...undone.filter((file) => !named.has(file)).map((file) => ({ path: file, reason: "undone", detail: "the whole change no longer touches this file", bytes: 0 }))];
   const { project } = await collectReviewers(process.cwd());
   const gates = project.map(reviewer => ({
     name: reviewer.name, paths: reviewer.paths.map(globToRegExp),
@@ -289,9 +295,12 @@ export async function runSlice(args: string[], deps: SliceDeps): Promise<void> {
     const base = delta?.range.base ?? round?.range.base ?? ref;
     throw new Error(`review slice refused: empty review range${base === undefined || base === null ? "" : `: base ${String(base).slice(0, 12)} equals head or changes nothing`} (${head === "no-head" ? "no head" : head.slice(0, 12)}); there is nothing to slice. For a merged pull request pass its recorded base (\`review start --base <sha|ref>\` / \`review plan --ref <base>\`).`);
   }
+  // Whether the regression reviewer has work without a slice (roleDispatchWaves).
+  const scopeB = packageFlag === undefined ? undefined : await scopeBFiles(packageFlag);
   const structuralJsonFiles = source.regions.filter(region => region.structuralJson).map(region => region.path);
   const manifest = { ...cut.manifest, host, waveBytes, omissions, totals,
     ...(structuralJsonFiles.length ? { structuralJsonFiles } : {}),
+    ...(scopeB === undefined ? {} : { scopeBFiles: scopeB.length }),
     ...(gates.length > 0 ? { projectRoles: gates.map(gate => gate.name) } : {}), slices: slices.map(({ text: _text, ...entry }) => entry) };
 
   // Placed after the diff is fetched, which can take long: the directory is judged where it is now, right before it is written.
@@ -323,19 +332,23 @@ export async function runSlice(args: string[], deps: SliceDeps): Promise<void> {
   if (packageOut !== undefined) console.log(`drivers: ${drivers.length} written to ${path.join(packageOut, "drivers")} (one per reviewer x wave; \`keryx review next --package <dir>\` lists what is left)`);
 }
 
+/** The files a git diff has an entry for, by the name the scope uses. */
+const diffFiles = (diff: string): string[] => [...new Set(diff.split("\n").filter((line) => line.startsWith("diff --git ")).map(diffGitPath))];
+
 /**
  * The diff a delta round is sliced from. It goes through exactly what a round-1 cut of the same head goes through — the
  * same context lines, the same review-package pathspec, and afterwards the same scope pre-filters and omissions in
  * `sliceSourceFromDiff` — and it is never larger than the round-1 diff merge-base..head: prevHead..head also carries the
  * lines the fix removed from code the branch itself added (absent from merge-base..head), and when that makes it the
  * bigger of the two the round is cut from merge-base..head instead, its slices still tagged fix or new by the fix hunks
- * (which are head-side lines, the same in both).
+ * (which are head-side lines, the same in both). `undone` then names the files the delta changes and the whole change no
+ * longer does (one the branch added and now deletes, or put back as it was): there is nothing left of them to review.
  */
 export async function deltaSliceDiff(
   round: Pick<RoundRecord, "range" | "mergeBase"> & { weakPrevious?: string | undefined },
   contextLines: number,
   rangeDiff: (base: string, head: string, contextLines: number) => Promise<string> = gitRangeDiff,
-): Promise<{ diff: string; note?: string | undefined }> {
+): Promise<{ diff: string; note?: string | undefined; undone?: string[] }> {
   const mergeBase = round.mergeBase;
   // A weak previous round cannot vouch for the code it left unchanged: the whole merge-base..head is read as in round 1.
   if (round.weakPrevious !== undefined && mergeBase !== undefined && mergeBase !== null) {
@@ -345,8 +358,10 @@ export async function deltaSliceDiff(
   if (mergeBase === undefined || mergeBase === null || mergeBase === round.range.base) return { diff: delta };
   const full = await rangeDiff(mergeBase, round.range.head!, contextLines);
   if (Buffer.byteLength(delta) <= Buffer.byteLength(full)) return { diff: delta };
+  const kept = new Set(diffFiles(full));
   return {
     diff: full,
+    undone: diffFiles(delta).filter((file) => !kept.has(file)),
     note: `delta ${round.range.base!.slice(0, 12)}..${round.range.head!.slice(0, 12)} (${Buffer.byteLength(delta)} bytes) is larger than the round-1 diff ${mergeBase.slice(0, 12)}..${round.range.head!.slice(0, 12)} (${Buffer.byteLength(full)} bytes): sliced over merge-base..head, still split fix/new`,
   };
 }

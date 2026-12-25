@@ -381,14 +381,16 @@ export const ALWAYS_DISPATCHED_ROUTED_ROLES: ReadonlySet<string> = new Set(["rev
 
 /**
  * The roles a slice manifest adds to the round's required set: the roles of its fix and second-look slices
- * ({@link fixSliceRoles}), and each {@link ALWAYS_DISPATCHED_ROUTED_ROLES} role that slice routing gave any original
- * slice. The one roster extension the estimate (plan.json), the drivers, `review required` and `ledger build` share.
+ * ({@link fixSliceRoles}), each {@link ALWAYS_DISPATCHED_ROUTED_ROLES} role that slice routing gave any original
+ * slice, and the regression reviewer when scope B holds files: coverage asks for them at every depth, and a light round's
+ * path-only set names nobody to read them. The one roster extension the estimate (plan.json), the drivers, `review required` and `ledger build` share.
  * `installed` is the reviewer names the project's review tree holds ({@link effectiveSliceRoles}); callers with a root use
  * `installedRosterRoles` in coverage.ts.
  */
-export function manifestRosterRoles(manifest: { slices: readonly SliceEntry[] }, installed: ReadonlySet<string>): string[] {
+export function manifestRosterRoles(manifest: { slices: readonly SliceEntry[]; scopeBFiles?: number }, installed: ReadonlySet<string>): string[] {
   const routed = manifest.slices.filter((slice) => slice.retryOf === undefined).flatMap((slice) => effectiveSliceRoles(slice, installed).filter((role) => ALWAYS_DISPATCHED_ROUTED_ROLES.has(role)));
-  return [...new Set([...fixSliceRoles(manifest, installed), ...routed])].sort();
+  const scopeB = (manifest.scopeBFiles ?? 0) > 0 && installed.has(REGRESSION_ROLE) ? [REGRESSION_ROLE] : [];
+  return [...new Set([...fixSliceRoles(manifest, installed), ...routed, ...scopeB])].sort();
 }
 
 export type SplitCounts = { fix: number; new: number; secondLook?: number };
