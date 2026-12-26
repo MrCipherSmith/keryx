@@ -54,6 +54,8 @@ import { filterSourceMatches } from "./source-context";
 // masks through this facade, without importing security internals.
 export { redactSensitiveText, redactSensitiveLines, applyRedaction } from "./redact";
 export { detectPii } from "./detect/pii";
+// For `security scan --files-from`, which looks the ignored paths up once for its whole list.
+export { repositoryIgnoredPaths } from "./path-scan";
 
 /**
  * Re-exported here for the same reason as `redactSensitiveText` above: S-8
@@ -343,6 +345,7 @@ export async function runScanPath(
     recursive?: boolean;
     limits?: SecurityScanOptions["limits"];
     respectIgnoreRules?: boolean;
+    ignoredPaths?: ReadonlySet<string>;
   },
 ): Promise<{
   decision: SecurityDecision;
@@ -358,6 +361,7 @@ export async function runScanPath(
     ...(input.recursive !== undefined ? { recursive: input.recursive } : {}),
     ...(input.limits !== undefined ? { limits: input.limits } : {}),
     ...(input.respectIgnoreRules !== undefined ? { respectIgnoreRules: input.respectIgnoreRules } : {}),
+    ...(input.ignoredPaths !== undefined ? { ignoredPaths: input.ignoredPaths } : {}),
   });
   const findings: SecurityFinding[] = [];
   const warnings: string[] = [];

@@ -65,6 +65,8 @@ export type SecurityScanOptions = {
    * counts against the limits, ignore rules or not).
    */
   respectIgnoreRules?: boolean;
+  /** The answer of {@link repositoryIgnoredPaths} for this `ownerRoot`, when a caller scanning many paths already has it. */
+  ignoredPaths?: ReadonlySet<string>;
 };
 
 /**
@@ -256,7 +258,7 @@ async function secretBearingFilesIn(dirAbsolute: string, remainingDepth: number)
  * set — a project with no git (or none of it ignored) scans exactly as
  * before, never as a fatal error over a policy scan.
  */
-async function repositoryIgnoredPaths(ownerRoot: string): Promise<Set<string>> {
+export async function repositoryIgnoredPaths(ownerRoot: string): Promise<Set<string>> {
   const ignored = new Set<string>(ALWAYS_IGNORED_RELATIVE_DIRS.map((dir) => `${dir}/`));
   try {
     const proc = Bun.spawn(
@@ -346,7 +348,7 @@ export async function scanContainedPath(input: SecurityScanOptions): Promise<Sec
   // `keryx security scan --no-ignore` (`commands/security.ts`) sets it
   // `false` to restore the pre-existing behaviour untouched.
   const respectIgnoreRules = input.respectIgnoreRules ?? true;
-  const ignoredPaths = respectIgnoreRules ? await repositoryIgnoredPaths(ownerRoot) : new Set<string>();
+  const ignoredPaths = respectIgnoreRules ? (input.ignoredPaths ?? await repositoryIgnoredPaths(ownerRoot)) : new Set<string>();
   const skippedByIgnore: string[] = [];
 
   const incomplete = (reason: string): void => {

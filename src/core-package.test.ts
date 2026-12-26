@@ -403,6 +403,7 @@ test("review round 1, REG-1: core.security and core.impactEvidence member names 
     "memoizeResolved",
     "redactSensitiveLines",
     "redactSensitiveText",
+    "repositoryIgnoredPaths",
     "resetEntropyGateForTests",
     "resolveImpactEvidenceConfig",
     "resolveImpactEvidenceConfigTrusted",

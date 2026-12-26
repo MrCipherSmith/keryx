@@ -2292,7 +2292,7 @@ export function renderSecurityPrePushHook(): string {
   # 'security' command would return "Unknown command" (non-zero) for every file
   # and block every push. Probe once; if security is unsupported, skip the gate
   # with a warning instead of blocking.
-  if ! "$gdm" security status >/dev/null 2>&1; then
+  if ! gdm_status="$("$gdm" security status 2>/dev/null)"; then
     echo "keryx pre-push: installed keryx does not support 'security' (update it); skipped security gate" >&2
     return 0
   fi
@@ -2402,6 +2402,29 @@ $range_files"
   if [ -z "$changed_files" ]; then
     return 0
   fi
+
+  # One process for the whole list. Starting the CLI once per file cost most of
+  # a second each, so a push of a hundred files waited more than a minute.
+  # 'security status' names the option when the installed keryx has it; an older
+  # one keeps the loop below.
+  case "$gdm_status" in
+    *"scan --files-from"*)
+      scan_list="$(printf '%s\\n' "$changed_files" | while IFS= read -r file; do
+        if [ -f "$file" ]; then printf '%s\\n' "$file"; fi
+      done)"
+      [ -n "$scan_list" ] || return 0
+      if ! scan_out="$(printf '%s\\n' "$scan_list" | "$gdm" security scan --files-from - --source trusted-project 2>&1)"; then
+        printf '%s\\n' "$scan_out" >&2
+        echo "keryx pre-push: security gate failed; push blocked. Resolve the findings, or set security mode to 'advisory' to override." >&2
+        return 1
+      fi
+      if printf '%s\\n' "$scan_out" | grep -Eq 'findings: [1-9]'; then
+        echo "keryx pre-push (advisory): security findings; push allowed" >&2
+        printf '%s\\n' "$scan_out" >&2
+      fi
+      return 0
+      ;;
+  esac
 
   blocked=0
   old_ifs="$IFS"
