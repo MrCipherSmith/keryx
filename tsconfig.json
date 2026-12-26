@@ -8,7 +8,12 @@
     "exactOptionalPropertyTypes": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
-    "types": ["bun-types"]
+    "types": ["bun-types"],
+    // Every typecheck here is `--noEmit`, so the build info is only a cache: it
+    // lives in node_modules (ignored, one per worktree) and tsc drops the entries
+    // of files whose text changed. Delete node_modules/.cache/tsc for a cold run.
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/tsconfig.tsbuildinfo"
   },
   // `scripts/` is included because leaving it out does not merely skip a
   // convenience check — it lets broken code look fine. A leakage check in the

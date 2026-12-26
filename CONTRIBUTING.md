@@ -48,6 +48,11 @@ bun ./src/cli.ts status
 | `bun run check:static` | Run ESLint and both TypeScript checks      |
 | `bun run check`     | Full gate: `lint && typecheck && typecheck:scripts && test` |
 
+`typecheck`, `test` and `test:core` wait for a machine-wide slot (`scripts/heavy.ts`):
+one `tsc` here holds about 3 GB, and a few at once push a laptop into swap. By default one
+heavy command runs per 8 GB of memory. Set `KERYX_HEAVY_SLOTS=4` to allow more, or `0` to
+turn the queue off; CI never waits.
+
 Run `bun run check` before opening a pull request. It is the same gate reviewers
 expect to pass.
 
@@ -75,12 +80,16 @@ A test that fails intermittently can be quarantined instead of blocking
 releases: add `{ name, file, owner, reason, expires }` (ISO date, at most 60 days
 out) to `test/quarantine.json` and declare the test with `quarantinedTest(name,
 fn)` from `src/lib/test-quarantine.ts`. Normal runs skip it; the non-blocking
-`Quarantined tests` CI job runs it and lists it in the job summary. An expired or
+`Quarantined tests` step of the `Lint and typecheck` CI job runs it and lists it
+in the job summary. An expired or
 malformed entry fails `bun run check:quarantine` (part of `check:static`), so fix
 the test or renew the entry deliberately. The list is empty by default.
 
 On `main`, AC8 runs the root suite sequentially with the normal Bun preload and
-compares Bun's completed file list with the planned inventory. Release checks
+compares Bun's completed file list with the planned inventory. A push skips that
+run when the merged pull request's CI already passed, on its first attempt, for
+the identical git tree (`scripts/ci-verified-tree.ts`); the daily run on `main`
+always does it. Release checks
 also run the full sequential suite through `bun run check`.
 
 ## Branch and Pull Request Flow

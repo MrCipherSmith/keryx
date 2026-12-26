@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { canonicalDigest } from "../src/remote-control/protocol";
 import { buildNativeCoverageDescriptor, checkNativeCommandCoverage, currentNativeCoverageSubject, receiptParity, registeredNativeCommandNames, type NativeCoverageDescriptor, type NativeNormalizedOutcome } from "../src/session/commands/coverage";
-import { checkEmbeddedDescriptor, collectParityRun, DESCRIPTOR_PATH, INVENTORY_PATH, judgeNativeCoverage, readInventory, receiptsFor, sourceHashes } from "./verify-native-coverage";
+import { checkEmbeddedDescriptor, collectParityRun, DESCRIPTOR_PATH, INVENTORY_PATH, judgeNativeCoverage, readInventory, receiptsFor, sourceHashes, stalePins } from "./verify-native-coverage";
 import { detectSandboxLauncher } from "../src/harness/process/sandbox/detect";
 
 const root = resolve(import.meta.dir, "..");
@@ -183,4 +183,17 @@ test("native candidate staging refuses before staging or installing anything whe
     expect(await Bun.file(join(output, "package.json")).exists()).toBe(false);
     expect(canonicalDigest(await Array.fromAsync(new Bun.Glob("*").scan({ cwd: join(output, ".."), onlyFiles: false })))).toBe(canonicalDigest([]));
   } finally { await rm(fixture, { recursive: true, force: true }); }
+});
+
+test("--pins names what the committed files alone show to be stale, without executing a variant", async () => {
+  // Pinned to the working tree's own hashes, so an ordinary source edit does not turn this test into a second freshness gate.
+  const inventory = await readInventory(root); const current = await embedded(); const hashes = await sourceHashes(root, inventory);
+  for (const command of inventory.commands) for (const source of command.sources) source.sha256 = hashes.get(source.path)!;
+  expect(await stalePins(root, inventory, current)).toEqual([]);
+  const moved = structuredClone(inventory); const command = moved.commands.find((entry) => entry.sources.length > 0)!;
+  command.sources[0]!.sha256 = "0".repeat(64);
+  expect(await stalePins(root, moved, current)).toEqual([`command ${command.commandName}: ${command.sources[0]!.path}`]);
+  const missing = structuredClone(inventory); const dropped = missing.commands.pop()!;
+  expect(await stalePins(root, missing, current)).toEqual([`registry: ${dropped.commandName}`]);
+  expect(await stalePins(root, inventory, undefined)).toEqual([expect.stringMatching(/^descriptor: /)]);
 });

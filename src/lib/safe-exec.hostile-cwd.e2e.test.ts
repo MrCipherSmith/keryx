@@ -62,7 +62,7 @@ let distCli = "";
 
 /**
  * Build `dist/cli.js` once for the "shipped form" half of every test below —
- * the EXACT `bun build … src/cli.ts …` step from `package.json`'s own
+ * the EXACT `bun build` steps for the shipped `bin` from `package.json`'s own
  * `build` script (only `--outdir` redirected to a throwaway tmp dir), same
  * method `src/cli-shebang.test.ts` uses and explains: a hand-copied flag set
  * here could drift from what `bun run build` really does and this file's
@@ -84,23 +84,16 @@ async function ensureDistBuilt(): Promise<string> {
   const manifest = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
   const script = manifest.scripts.build;
   if (script === undefined) throw new Error("package.json has no build script");
-  let tokens: string[] | undefined;
-  for (const command of script.split("&&")) {
-    const parts = command.trim().split(/\s+/).filter((t) => t.length > 0);
-    const entryAt = parts.findIndex((t) => t.endsWith("src/cli.ts"));
-    if (entryAt === -1) continue;
-    const outAt = parts.findIndex((t) => t === "--outdir" || t.startsWith("--outdir="));
-    if (outAt === -1) throw new Error(`the cli.ts build step has no --outdir to redirect: ${command.trim()}`);
-    tokens = [...parts];
-    if ((parts[outAt] as string).startsWith("--outdir=")) tokens[outAt] = `--outdir=${outDir}`;
-    else tokens[outAt + 1] = outDir;
-    break;
+  // The shipped `bin` is the thin entry plus the two bundles it loads.
+  for (const entry of ["src/bin/cli.ts", "src/cli-hooks.ts", "src/cli.ts"]) {
+    const parts = script.split("&&").map((step) => step.trim().split(/\s+/)).find((step) => step.includes(`./${entry}`));
+    if (parts === undefined) throw new Error(`no \`bun build\` step in package.json's build script builds ${entry}`);
+    const tokens = parts.map((token, at) => (parts[at - 1] === "--outdir" ? outDir : token));
+    const proc = Bun.spawn(tokens, { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+    const [, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    const exit = await proc.exited;
+    if (exit !== 0) throw new Error(`build failed (exit ${exit}): ${err.slice(0, 500)}`);
   }
-  if (tokens === undefined) throw new Error("no `bun build` step in package.json's build script builds src/cli.ts");
-  const proc = Bun.spawn(tokens, { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
-  const [, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-  const exit = await proc.exited;
-  if (exit !== 0) throw new Error(`build failed (exit ${exit}): ${err.slice(0, 500)}`);
   distCli = path.join(outDir, "cli.js");
   return distCli;
 }

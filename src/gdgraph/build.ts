@@ -1,7 +1,10 @@
+import { isUtf8 } from "node:buffer";
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync, lstatSync } from "node:fs";
 import path from "node:path";
 import { gdgraphArtifactsDir, gdgraphStorageDir } from "./data-dir";
+import type { FileCache } from "./file-cache";
 import type { GraphData, GraphEdge, GraphNode, ImportKind, TranspilerImportKind } from "./types";
 import { TYPE_ONLY_IMPORT_KIND, UNKNOWN_IMPORT_KIND } from "./types";
 
@@ -62,7 +65,13 @@ type BuildResult = {
   nodes: number;
   edges: number;
   summaryPath: string;
+  /** How many files had their imports extracted and their symbols parsed; the others came from the per-file cache. */
+  extracted: { imports: number; symbols: number };
 };
+
+export const IMPORT_CACHE_FILE = "imports.cache";
+/** Raise it when `extractImportRecords` or anything it calls returns something else for the same text. */
+export const IMPORT_CACHE_VERSION = 1;
 
 type SourceCollection = {
   files: string[];
@@ -106,8 +115,8 @@ type ResolverSet = {
   python: ImportResolver;
 };
 
-export async function buildGraph(projectRoot: string, options: { dataDir?: string } = {}): Promise<BuildResult> {
-  const { dataDir } = options;
+export async function buildGraph(projectRoot: string, options: { dataDir?: string; cache?: boolean } = {}): Promise<BuildResult> {
+  const { dataDir, cache = true } = options;
   const collection = await collectSourceFiles(projectRoot);
   const files = collection.files;
   const fileSet = new Set(files);
@@ -121,11 +130,13 @@ export async function buildGraph(projectRoot: string, options: { dataDir?: strin
 
   const edges: GraphEdge[] = [];
   const assetNodes = new Map<string, GraphNode>();
-  const fileRecords: Array<{ path: string; content: string }> = [];
+  const importCache = cache ? await openImportCache(projectRoot, dataDir) : null;
+  const extracted = { imports: 0, symbols: 0 };
+  // Texts are not kept: a later layer that needs one reads it again.
+  const sources: Array<{ path: string; contentHash: string; read: () => Promise<SourceText> }> = [];
   for (const file of files) {
-    const absolutePath = path.join(projectRoot, file);
-    const content = await readFile(absolutePath, "utf8");
-    fileRecords.push({ path: file, content });
+    const { bytes, contentHash } = await readSource(projectRoot, file);
+    sources.push({ path: file, contentHash, read: () => readSourceText(projectRoot, file) });
     const language = getLanguage(file);
     const resolver = pickResolver(resolvers, language);
     // Java/Python imports are always real module references — a non-relative one
@@ -133,7 +144,15 @@ export async function buildGraph(projectRoot: string, options: { dataDir?: strin
     // dropped), so the resolution metric is honest. TS/JS keeps the exact
     // original guard (relative + tsconfig alias only) ⇒ byte-identical output.
     const isLanguageAware = language === "java" || language === "python";
-    const records = extractImportRecords(content, language, file);
+    const cached = importCache?.get(file, contentHash)?.[0];
+    let records: ImportRecord[];
+    if (cached) {
+      records = JSON.parse(cached.toString("utf8")) as ImportRecord[];
+    } else {
+      records = extractImportRecords(bytes.toString("utf8"), language, file);
+      extracted.imports += 1;
+      importCache?.put(file, contentHash, [JSON.stringify(records)]);
+    }
 
     for (const { specifier, kind: importKind } of records) {
       const resolved = resolveImport(projectRoot, file, specifier, fileSet, resolver);
@@ -166,6 +185,8 @@ export async function buildGraph(projectRoot: string, options: { dataDir?: strin
   const graph = { nodes: [...nodes, ...assetNodes.values()].sort((a, b) => a.path.localeCompare(b.path)), edges };
   await writeGraph(projectRoot, graph, dataDir);
   const summaryPath = await writeSummary(projectRoot, graph, collection, dataDir);
+  // The graph is already written; a cache that cannot be saved only costs the next build its head start.
+  await importCache?.save().catch(() => {});
 
   // B1: after the UNCHANGED file-level build, optionally enrich with the
   // tree-sitter symbol layer behind the Block 0 capability seam. Loaded
@@ -175,7 +196,8 @@ export async function buildGraph(projectRoot: string, options: { dataDir?: strin
   // artifacts stay byte-identical (the golden rule, B-1/C0-7/F-3).
   try {
     const { enrichBuildWithSymbols } = await import("./enrich");
-    await enrichBuildWithSymbols(projectRoot, fileRecords, undefined, dataDir);
+    const enriched = await enrichBuildWithSymbols(projectRoot, sources, { cache, ...(dataDir === undefined ? {} : { dataDir }) });
+    extracted.symbols = enriched.extracted;
   } catch {
     // Enrichment module or seam unavailable ⇒ file-level graph only.
   }
@@ -187,7 +209,7 @@ export async function buildGraph(projectRoot: string, options: { dataDir?: strin
   // `edges.jsonl` written above are never revisited (AC13).
   try {
     const { enrichBuildWithWikiLayer } = await import("./wiki-layer");
-    await enrichBuildWithWikiLayer({ projectRoot, graph, fileRecords, ...(dataDir === undefined ? {} : { dataDir }) });
+    await enrichBuildWithWikiLayer({ projectRoot, graph, fileRecords: sources, ...(dataDir === undefined ? {} : { dataDir }) });
   } catch {
     // Wiki absent, unreadable, or the layer module unavailable ⇒ no layer.
   }
@@ -196,7 +218,32 @@ export async function buildGraph(projectRoot: string, options: { dataDir?: strin
     nodes: nodes.length,
     edges: edges.length,
     summaryPath,
+    extracted,
   };
+}
+
+type SourceText = { content: string; contentHash: string };
+
+/** A file's bytes and the sha256 of its text, which for valid UTF-8 is the sha256 of the bytes. */
+async function readSource(projectRoot: string, file: string): Promise<{ bytes: Buffer; contentHash: string }> {
+  const bytes = await readFile(path.join(projectRoot, file));
+  const contentHash = createHash("sha256").update(isUtf8(bytes) ? bytes : bytes.toString("utf8")).digest("hex");
+  return { bytes, contentHash };
+}
+
+async function readSourceText(projectRoot: string, file: string): Promise<SourceText> {
+  const { bytes, contentHash } = await readSource(projectRoot, file);
+  return { content: bytes.toString("utf8"), contentHash };
+}
+
+/** Null in the copied core runner, which has no cache module and extracts every file on every build. */
+async function openImportCache(projectRoot: string, dataDir?: string): Promise<FileCache | null> {
+  try {
+    const { openFileCache } = await import("./file-cache");
+    return await openFileCache(path.join(gdgraphStorageDir(projectRoot, dataDir), IMPORT_CACHE_FILE), [`imports:${IMPORT_CACHE_VERSION}`]);
+  } catch {
+    return null;
+  }
 }
 
 async function collectSourceFiles(projectRoot: string): Promise<SourceCollection> {
@@ -343,10 +390,20 @@ function loaderForFile(filePath: string): "ts" | "tsx" {
   return filePath.endsWith(".ts") ? "ts" : "tsx";
 }
 
+const importScanners = new Map<"ts" | "tsx", Bun.Transpiler>();
+
+function importScanner(loader: "ts" | "tsx"): Bun.Transpiler {
+  let scanner = importScanners.get(loader);
+  if (!scanner) {
+    scanner = new Bun.Transpiler({ loader });
+    importScanners.set(loader, scanner);
+  }
+  return scanner;
+}
+
 function scanImportsOrEmpty(content: string, filePath: string): ScanResult {
   try {
-    const scanner = new Bun.Transpiler({ loader: loaderForFile(filePath) });
-    const imports = scanner
+    const imports = importScanner(loaderForFile(filePath))
       .scanImports(content)
       .filter(
         (entry): entry is { path: string; kind: TranspilerImportKind } =>

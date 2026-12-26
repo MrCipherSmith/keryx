@@ -211,9 +211,14 @@ export function exitCodeForError(error: unknown): number {
   return error instanceof ShellFlagError ? error.exitCode : 1;
 }
 
-if (import.meta.main) {
-  main().catch((error: unknown) => {
+/** `main()` with its one error handler: for this file run directly, and for the shipped entry (`./bin/cli.ts`). */
+export function runMain(): Promise<void> {
+  return main().catch((error: unknown) => {
     printError(error);
     process.exitCode = exitCodeForError(error);
   });
+}
+
+if (import.meta.main) {
+  void runMain();
 }

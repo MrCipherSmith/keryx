@@ -13,9 +13,13 @@ import { PendingRequestCard } from "./PendingRequestCard";
 import { PendingRequestDialog } from "./PendingRequestDialog";
 import { sessionLabelOf, type PendingDecision } from "./pendingRequest";
 
-const POLL_MS = 5000;
+/** Every read starts a `keryx` process, so the full status is read rarely; the pending list has its own faster poll. */
+const POLL_MS = 15_000;
 /** The cheap pending list is read faster than the full status, so a waiting request shows (and clears) within seconds. */
 const PENDING_POLL_MS = 1500;
+/** After this many empty lists in a row nothing is waiting: only every `PENDING_IDLE_EVERY`th tick reads, until a request shows or the chat says something. */
+const PENDING_IDLE_AFTER = 4;
+const PENDING_IDLE_EVERY = 3;
 
 function telegramLine(telegram: AssistantTelegramView): { label: string; error?: { kind: string; host: string } } {
   if (telegram === "not-configured") return { label: "Not configured" };
@@ -96,6 +100,9 @@ export function AssistantStatus({
   const pendingInFlight = useRef(false);
   /** Counts the pending lists applied; a status read that began before one must not replace it with an older list. */
   const pendingApplied = useRef(0);
+  /** Empty pending lists in a row, and the ticks skipped since the last read. */
+  const emptyReads = useRef(0);
+  const skippedTicks = useRef(0);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
   const alive = useRef(true);
@@ -112,6 +119,7 @@ export function AssistantStatus({
       const next = await load();
       if (!alive.current || mine !== version.current) return;
       setStatus(next);
+      if (next.pending.length > 0) emptyReads.current = 0;
       if (pendingApplied.current === appliedAtStart) setPending(next.pending);
       setFailed(null);
     } catch (error) {
@@ -149,6 +157,7 @@ export function AssistantStatus({
       const next = await loadPending();
       if (!alive.current || mine !== pendingVersion.current) return;
       pendingApplied.current += 1;
+      emptyReads.current = next.length === 0 ? emptyReads.current + 1 : 0;
       setPending(next);
     } catch {
       // The full status read reports a failing assistant; a missed fast read only waits for the next one.
@@ -160,6 +169,8 @@ export function AssistantStatus({
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (pendingInFlight.current || !shown.current || document.visibilityState !== "visible") return;
+      if (emptyReads.current >= PENDING_IDLE_AFTER && ++skippedTicks.current < PENDING_IDLE_EVERY) return;
+      skippedTicks.current = 0;
       void refreshPending();
     }, pendingPollMs);
     return () => window.clearInterval(timer);
@@ -211,13 +222,14 @@ export function AssistantStatus({
   useEffect(() => {
     const was = shown.current;
     shown.current = visible;
-    if (visible && !was) void refresh();
+    if (visible && !was) { emptyReads.current = 0; void refresh(); }
   }, [visible, refresh]);
 
   const lastSignal = useRef(refreshSignal);
   useEffect(() => {
     if (Object.is(lastSignal.current, refreshSignal)) return;
     lastSignal.current = refreshSignal;
+    emptyReads.current = 0;
     // A read already running covers the change; a hidden view reads once when it shows again.
     if (inFlight.current || !shown.current || document.visibilityState !== "visible") return;
     void refresh();
