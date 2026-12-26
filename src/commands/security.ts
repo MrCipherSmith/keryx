@@ -1,5 +1,5 @@
 import { allowAction, refusalAction, type HookAction } from "../ctx/runtimes";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -41,6 +41,7 @@ import {
   runtimeIds,
 } from "../security/agent-hooks";
 import { runDetectorsAsync } from "../security/detect";
+import { repositoryIgnoredPaths } from "../security/path-scan";
 import {
   DEFAULT_CORPORA,
   formatEvalReport,
@@ -193,6 +194,8 @@ async function handleStatus(cwd: string): Promise<void> {
     `  configChecksum: ${checksum.match ? style.green("ok") : style.red("MISMATCH")}`,
   );
 
+  console.log(`  batch scan: keryx security scan ${FILES_FROM} -`);
+
   heading("Policies");
   for (const [name, policy] of Object.entries(config.policies)) {
     const marker = policy.enabled ? style.green(symbols.ok) : style.gray(symbols.off);
@@ -200,7 +203,63 @@ async function handleStatus(cwd: string): Promise<void> {
   }
 }
 
+/** Named in `security status` so an installed hook can tell whether this CLI has the option before it relies on it. */
+const FILES_FROM = "--files-from";
+
+/**
+ * `security scan --files-from <list|->`: each listed file scanned exactly as `security scan <file>` scans it, in one
+ * process. The pre-push hook used to start the CLI once per pushed file. Only files with something to say are printed;
+ * the exit code is 1 when any one of them would have exited 1.
+ */
+async function handleScanList(cwd: string, args: string[]): Promise<void> {
+  const from = optionValue(args, FILES_FROM);
+  if (from === undefined) {
+    console.error(`Usage: keryx security scan ${FILES_FROM} <list|-> [--source <kind>]`);
+    process.exitCode = 1;
+    return;
+  }
+  const list = from === "-" ? await readStdin() : await readFile(path.resolve(cwd, from), "utf8");
+  const files = [...new Set(list.split(/\r?\n/).filter((line) => line.trim() !== ""))];
+  const projectRoot = resolveProjectRoot(cwd);
+  const source = parseSource(args, "trusted-project");
+  const mode = await modeOf(cwd);
+  // One walk of the repository for the whole list; per file it cost more than the scan itself.
+  const ignoredPaths = await repositoryIgnoredPaths(await realpath(projectRoot));
+  let blocked = 0;
+  let withFindings = 0;
+  for (const file of files) {
+    const contained = await resolveContainedPath(projectRoot, file, cwd);
+    if (!contained.ok) {
+      console.log(`${style.red(symbols.cross)} blocked: ${file}`);
+      console.log(`  ${contained.message}`);
+      blocked += 1;
+      continue;
+    }
+    const result = await runScanPath(cwd, {
+      ownerRoot: projectRoot,
+      targetPath: contained.path,
+      source,
+      path: path.relative(projectRoot, contained.path) || ".",
+      respectIgnoreRules: true,
+      ignoredPaths,
+    });
+    const refused = exitCodeFor(result.decision, cwd, mode) !== 0;
+    if (refused) blocked += 1;
+    if (result.decision.findings.length > 0) withFindings += 1;
+    if (!refused && result.decision.findings.length === 0) continue;
+    console.log(`${style.yellow(symbols.bullet)} ${refused ? "blocked" : "findings"}: ${file}`);
+    surfaceWarnings(result.warnings);
+    renderDecision(result.decision);
+  }
+  console.log(`scanned ${files.length} file(s): ${withFindings} with findings, ${blocked} blocked`);
+  process.exitCode = blocked > 0 ? 1 : 0;
+}
+
 async function handleScan(cwd: string, args: string[]): Promise<void> {
+  if (args.includes(FILES_FROM)) {
+    await handleScanList(cwd, args);
+    return;
+  }
   const file = scanPathArgument(args);
   if (!file) {
     console.error("Usage: keryx security scan <path> [--json] [--recursive|--no-recursive] [--exclude <path>] [--max-files <n>] [--max-bytes <n>] [--no-ignore]");
@@ -1165,6 +1224,7 @@ export function printSecurityHelp(): void {
   helpUsage([
     "keryx security status",
     "keryx security scan <path> [--json] [--source <kind>] [--recursive|--no-recursive] [--exclude <path>] [--max-files <n>] [--max-bytes <n>]",
+    "keryx security scan --files-from <list|-> [--source <kind>]",
     "keryx security scan-mcp <manifest.json | dir> [--json] [--pin <manifest>] [--strict]",
     "keryx security audit-harness [path] [--json] [--ci] [--fix-proposals] [--baseline <file>] [--severity-floor <level>]",
     "keryx security audit-harness apply --proposal <id>",

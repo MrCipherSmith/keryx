@@ -92,7 +92,7 @@ test("rendered security hook reads stdin and handles the new-ref (zero-sha) case
   // Degrades gracefully on version skew: probes `security status` and skips the
   // gate (rather than blocking every push) when the installed keryx predates
   // the `security` command.
-  expect(hook).toContain("security status >/dev/null 2>&1");
+  expect(hook).toContain('if ! gdm_status="$("$gdm" security status 2>/dev/null)"');
 });
 
 // ---------------------------------------------------------------------------
@@ -341,3 +341,64 @@ test("the published-content filter asks git once, however many branches the remo
     await rm(root, { recursive: true, force: true });
   }
 }, 120_000);
+
+/** Runs the hook in a repository of `files`, against either the real CLI of this checkout or a script standing in for it. */
+async function pushFiles(files: Record<string, string>, options: { mode?: string; fakeCli?: string }) {
+  const root = await mkdtemp(path.join(tmpdir(), "keryx-prepush-batch-"));
+  try {
+    const env = { ...process.env, NO_COLOR: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.test", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.test" };
+    const git = (...args: string[]) => {
+      const proc = Bun.spawnSync({ cmd: ["git", ...args], cwd: root, env, stdout: "pipe", stderr: "pipe" });
+      expect(proc.exitCode).toBe(0);
+      return new TextDecoder().decode(proc.stdout).trim();
+    };
+    git("init", "-q", "--template=");
+    for (const [name, body] of Object.entries(files)) await writeFile(path.join(root, name), body);
+    git("add", "."); git("commit", "-qm", "files");
+    await mkdir(path.join(root, ".metaproject"));
+    await writeFile(path.join(root, ".metaproject", "security.config.json"), JSON.stringify({
+      schemaVersion: 1, mode: options.mode ?? "advisory", rawRetention: "off", gate: { failOn: "critical", minConfidence: 0.5 },
+      policies: { secrets: { action: "block" }, pii: { action: "redact" }, promptInjection: { action: "warn" }, egress: { action: "warn" }, artifactSafety: { action: "warn" } },
+    }));
+    const binDir = path.join(root, "bin");
+    await mkdir(binDir);
+    const calls = path.join(root, "calls.log");
+    const cli = options.fakeCli ?? `exec "${process.execPath}" --no-env-file --config=/dev/null "${path.resolve(import.meta.dir, "../cli.ts")}" "$@"`;
+    await writeFile(path.join(binDir, "keryx"), `#!/bin/sh\necho "$*" >> "${calls}"\n${cli}\n`);
+    await chmod(path.join(binDir, "keryx"), 0o755);
+    await writeFile(path.join(root, "hook"), `#!/bin/sh\n${renderSecurityPrePushHook()}`);
+    const proc = Bun.spawnSync({ cmd: ["sh", path.join(root, "hook"), "origin"], cwd: root, env: { ...env, PATH: `${binDir}:${process.env.PATH ?? ""}` },
+      stdin: new TextEncoder().encode(`refs/heads/main ${git("rev-parse", "HEAD")} refs/heads/main ${"0".repeat(40)}\n`), stdout: "pipe", stderr: "pipe" });
+    return { code: proc.exitCode, err: new TextDecoder().decode(proc.stderr), calls: (await Bun.file(calls).text()).trim().split("\n") };
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const SECRET_LINE = `key = "AKIA${"IOSFODNN7"}EXAMPLE"\nsecret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCY${"EXAMPLEKEY"}"\n`;
+const MANY = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`clean ${i}.txt`, `text ${i}\n`]));
+
+test("the real CLI scans every pushed file in one process and blocks on the one with a secret", async () => {
+  const result = await pushFiles({ ...MANY, "leak.txt": SECRET_LINE }, { mode: "enforced" });
+  expect(result.calls).toEqual(["security status", "security scan --files-from - --source trusted-project"]);
+  expect(result.err).toContain("blocked: leak.txt");
+  expect(result.err).toContain("scanned 13 file(s): 1 with findings, 1 blocked");
+  expect(result.err).toContain("push blocked");
+  expect(result.code).toBe(1);
+}, 60_000);
+
+test("advisory mode names the file and lets the push through; a clean push says nothing", async () => {
+  const found = await pushFiles({ ...MANY, "leak.txt": SECRET_LINE }, {});
+  expect(found.err).toContain("push allowed");
+  expect(found.err).toContain("findings: leak.txt");
+  expect(found.code).toBe(0);
+  const clean = await pushFiles(MANY, { mode: "enforced" });
+  expect(clean.err).toBe("");
+  expect(clean.code).toBe(0);
+}, 60_000);
+
+test("a keryx without --files-from is still asked file by file", async () => {
+  const result = await pushFiles({ "a.txt": "a\n", "b.txt": "b\n" }, { fakeCli: "exit 0" });
+  expect(result.calls).toEqual(["security status", "security scan a.txt --source trusted-project", "security scan b.txt --source trusted-project"]);
+  expect(result.code).toBe(0);
+}, 60_000);

@@ -8895,6 +8895,7 @@ completion gate, and the exit code of `scan`, `report`, `check-input`, and
 ```
 keryx security status
 keryx security scan <path> [--json] [--source <kind>]
+keryx security scan --files-from <list|-> [--source <kind>]
 keryx security scan-mcp <manifest.json|dir> [--json] [--pin <manifest>] [--strict]
 keryx security audit-harness [path] [--json] [--ci] [--fix-proposals] [--baseline <file>] [--severity-floor <level>]
 keryx security audit-harness apply --proposal <id> [path]
