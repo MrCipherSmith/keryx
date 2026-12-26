@@ -186,7 +186,7 @@ A profile that is not ready says why:
 | `local-policy` | The checkout has no `.metaproject/index.md`, the profile name is unknown, or the saved provider and model are not in the policy. Fix it and run `configure`. |
 | `containment-missing` | `remote-restricted` needs an OS sandbox; install `bwrap` on Linux. |
 | `adapter-unsupported` | The native session runtime could not be set up on this build, for example because a command in its catalogue has no implementation. Run `keryx hub machine readiness`. |
-| `checkout-unavailable` | The checkout path cannot be read as a Git working copy. |
+| `checkout-unavailable` | The checkout path cannot be read as a Git working copy, or it is over 10,000 entries or 20 MiB, too large for a session started from the Hub. The `keryx serve` output names the cause (`quota-exceeded` for size). A large checkout can still be shared from a running shell. |
 
 ## Connect to a running shell
 

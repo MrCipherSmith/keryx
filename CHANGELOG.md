@@ -24,6 +24,7 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx review publish` says when the body it shows has escapes that the posted review does not have, and shows a CRLF line end as a line end.
 - `keryx skills resolve-context` no longer gives an agent two versions of one project rule. When keryx moved a rule out of `core/` and the project has a different copy at each place, only the one at the new place is read, and a warning names the old file.
 - `keryx skills route` names a skill in its `Next:` command, and in `next` of `--json`, only when the name is plain (letters, digits, `.`, `-`, `_`, `/`); otherwise it prints `<module>/<name>`.
+- A checkout with uncommitted changes that is over the Hub's 10,000 entries or 20 MiB is no longer offered as ready for a new Hub session, which was then refused. It is shown as unavailable, and `keryx serve` names the size as the cause. Sharing a running shell from it still works.
 
 ## [1.0.2] - 2026-12-26
 

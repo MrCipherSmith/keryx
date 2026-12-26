@@ -11,7 +11,7 @@ import type { SessionLeaseOwner } from '../../session/lease';
 import { redactSensitiveText } from '../../security/redact';
 import { hiddenInCard } from '../card-safe';
 import { loadEnrollment, machineStateDir, readMachineSecret, type MachineEnrollment, type CheckoutMapping } from './config';
-import { captureBaseline, verifyBaseline, acquireCheckoutLease, currentCheckoutHead, observeCheckout, releaseRecoveredCheckoutLease } from './checkout-lease';
+import { assertSnapshotFits, captureBaseline, verifyBaseline, acquireCheckoutLease, currentCheckoutHead, observeCheckout, releaseRecoveredCheckoutLease } from './checkout-lease';
 import { MachineConnection, readSessionSelectionAuthority, readSessionInspectionAuthority, readSessionActionAuthority, readScopedHubFlows, verifyScopedFlowAssociation, type GrantApplication } from './client';
 import { createOwnedWorkspace, validateOwnedEffectPaths, type OwnedWorkspace } from './workspace';
 import { readAllRecovery, verifyReconciliationReceipt } from './recovery';
@@ -396,11 +396,19 @@ export class MachineBridge {
                 clean = true;
             }
             catch (cause) {
-                const failure = machineFailure(cause);
-                // Report existing edits without hiding the checkout or its profile.
-                if (failure.code === 'checkout-dirty')
-                    headSha = currentCheckoutHead(m.cwd);
-                else {
+                let failure = machineFailure(cause);
+                // Report existing edits without hiding the checkout or its profile, unless no session could start in it.
+                if (failure.code === 'checkout-dirty') {
+                    try {
+                        const head = currentCheckoutHead(m.cwd);
+                        assertSnapshotFits(m.cwd);
+                        headSha = head;
+                    }
+                    catch (refused) {
+                        failure = machineFailure(refused);
+                    }
+                }
+                if (failure.code !== 'checkout-dirty') {
                     available = false;
                     this.errors.set(m.checkoutId, failure.code);
                 }

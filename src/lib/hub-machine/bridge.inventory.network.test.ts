@@ -6,6 +6,7 @@ import {callRound,okReply,scriptedProvider} from '../../commands/agent.test-help
 import {success} from '../../hub/remote-v2/fixture.test-support';
 import type {Control} from '../../remote-control/protocol';
 import type {MachineBridge} from './bridge';
+import {SNAPSHOT_QUOTA} from './checkout-lease';
 import {machineStateDir} from './config';
 import {MachineLedger} from './ledger';
 
@@ -46,6 +47,18 @@ test('a checkout changed between connections reaches Hub as a higher inventory v
  await created(clean,'Cleaned checkout');
 },60000);
 
+test('an edited checkout over the snapshot quota is reported unavailable, and becomes available once it fits',async()=>{
+ const state=await local();const large=path.join(state.cwd,'large.bin');
+ writeFileSync(large,Buffer.alloc(SNAPSHOT_QUOTA.bytes+1,1));
+ const started=await startBridge(state,{inventoryIntervalMs:200},scriptedProvider([okReply]));
+ const read=()=>get<MachineView>(`/hub/v2/machines/${state.machine.machineId}`);
+ const over=await wait(read,v=>v.connected&&v.inventory!==null);
+ expect(over.inventory!.checkouts[0]).toMatchObject({clean:false,available:false,agentProfiles:[{readiness:'setup-required',reason:'checkout-unavailable'}]});
+ rmSync(large);
+ const fits=await wait(read,v=>v.inventory!.checkouts[0]!.available);
+ expect(fits.inventory!.checkouts[0]).toMatchObject({clean:true,agentProfiles:[{readiness:'ready',reason:'none'}]});
+ await started.bridge.stop();
+});
 test('a new session on an edited checkout preserves its index and keeps full-file results local',async()=>{
  const state=await local();
  const tracked=path.join(state.cwd,'seed.txt');
