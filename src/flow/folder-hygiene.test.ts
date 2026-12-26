@@ -169,6 +169,34 @@ test("a clash with a non-default remote branch is a warning, not a failure", asy
   expect(warning?.message).toContain(`${id}-2026-09-30-old-cut`);
 });
 
+test("with several clashing refs and names, check names the first default-branch clash, else the first clash in ref order", async () => {
+  const root = await repo();
+  const service = makeService();
+  const { dir } = await service.init({ cwd: root, title: "Local side" });
+  const localDir = path.basename(dir);
+  const id = localDir.slice(0, 3);
+  // Ref order is main, the HEAD target, then alphabetical.
+  await addRemoteRef(root, "origin/aaa", [`${id}-2026-09-30-zulu`]);
+  await addRemoteRef(root, "origin/bbb", [`${id}-2026-09-30-alpha`, localDir]);
+  await addRemoteRef(root, "origin/main", [localDir]);
+
+  const branchOnly = await service.check({ cwd: root });
+
+  expect(branchOnly.issues).toEqual([]);
+  expect(branchOnly.warnings.find((entry) => entry.kind === "branch-duplicate-id")?.message).toContain(
+    `also used on origin/aaa by a different flow (${id}-2026-09-30-zulu)`,
+  );
+
+  await addRemoteRef(root, "origin/trunk", [localDir, `${id}-2026-09-30-yankee`, `${id}-2026-09-30-bravo`]);
+  await git(root, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
+
+  const withDefault = await service.check({ cwd: root });
+
+  expect(withDefault.issues).toHaveLength(1);
+  expect(withDefault.issues[0]?.message).toContain(`also used on origin/trunk by a different flow (${id}-2026-09-30-bravo)`);
+  expect(withDefault.warnings.filter((entry) => entry.kind === "branch-duplicate-id")).toEqual([]);
+});
+
 test("the branch origin/HEAD points at counts as the default branch even when it is not main", async () => {
   const root = await repo();
   const service = makeService();
