@@ -1,4 +1,5 @@
 // Read-only data for the Desktop Review board. The two hosts invoke the same CLI.
+import { printText } from "../lib/terminal-print";
 import { readLinkedFlows } from "../review/pr-context";
 import { decodeBoardCursor, splitBoardCard } from "../review/board-transport";
 import { parseWatcherKey } from "../review/watcher-project";
@@ -23,7 +24,7 @@ export async function attachPolledBadges(cwd: string, repo: string, snapshot: Ba
 
 export async function runReviewBoard(args: string[], cwd = process.cwd()): Promise<void> {
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
-    console.log(BOARD_USAGE);
+    printText(BOARD_USAGE);
     return;
   }
   const { values } = parseArgs({ args, strict: true, allowPositionals: false, options: {

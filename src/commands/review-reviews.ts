@@ -1,6 +1,7 @@
 // Read-only list of local Reviews for the Desktop Reviews tab: `keryx review reviews --json`.
 import { parseArgs } from "node:util";
 import { mapPool } from "../lib/map-pool";
+import { printText } from "../lib/terminal-print";
 import { listActiveReviewCards } from "../review/board";
 import { boardGh, boardGraphql, projectGithubConnection, reviewRepositories, selectRepository, writeBoundJson } from "../review/board-github";
 import type { ReviewCard } from "../review/board-types";
@@ -146,7 +147,7 @@ export function parseCompare(raw: string): ReviewCompare {
 
 export async function runReviewReviews(args: string[], cwd = process.cwd()): Promise<void> {
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
-    console.log(REVIEWS_USAGE);
+    printText(REVIEWS_USAGE);
     return;
   }
   const { values } = parseArgs({ args, strict: true, allowPositionals: false, options: { json: { type: "boolean" }, repo: { type: "string" }, "include-closed": { type: "boolean" } } });

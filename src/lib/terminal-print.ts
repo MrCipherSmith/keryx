@@ -2,7 +2,7 @@
  * Text output on its way to the terminal. A command that prints a value somebody
  * else wrote (a skill, a rule, a manifest, a source address) prints through here,
  * so no site has to know which of its values are foreign. `--json` is data and
- * goes to `console.log` as it is.
+ * goes to `console.log`, or through {@link printJson}, as it is.
  *
  * This is the only module that joins escaping and printing;
  * src/commands/terminal-output-source-guard.test.ts reads the sources and refuses another.
@@ -93,15 +93,31 @@ export function printPatch(patch: string): void {
   console.log(patch);
 }
 
-/** Asks one question on the terminal and returns the typed line. The question is one line and is escaped here, so no caller can forget it. */
+/** JSON for a program to read, as it is. Resolves once stdout has taken all of it, so a large result is not cut when the process ends. */
+export function printJson(value: unknown, indent?: number): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    process.stdout.write(`${JSON.stringify(value, null, indent)}\n`, (error) => (error ? reject(error) : resolve()));
+  });
+}
+
+/**
+ * Asks one question on the terminal and returns the typed line. The question is one line and is escaped here, so no
+ * caller can forget it. `ifClosed` is the answer when the terminal closes (Ctrl-C, Ctrl-D) before a line is typed.
+ */
 export async function askInTerminal(
   question: string,
   output: NodeJS.WritableStream = process.stdout,
   input: NodeJS.ReadableStream = process.stdin,
+  ifClosed?: string,
 ): Promise<string> {
   const terminal = createInterface({ input, output });
+  const closed = new AbortController();
+  if (ifClosed !== undefined) terminal.once("close", () => closed.abort());
   try {
-    return await terminal.question(terminalSafe(question).text);
+    return await terminal.question(terminalSafe(question).text, { signal: closed.signal });
+  } catch (error) {
+    if (ifClosed === undefined || !closed.signal.aborted) throw error;
+    return ifClosed;
   } finally {
     terminal.close();
   }

@@ -13,8 +13,8 @@ import {
   parseReviewerFindings,
   parseVerifierVerdict,
   readBotState,
-  renderRunSummary,
   runReviewBot,
+  runSummaryLines,
   VERIFIER_SYSTEM_PROMPT,
 } from "./run";
 
@@ -295,7 +295,7 @@ describe("runReviewBot", () => {
     expect(result.diff.totalBytes).toBe(Buffer.byteLength(big));
     expect(Buffer.byteLength(model.turns[0]?.user ?? "")).toBeLessThan(Buffer.byteLength(big));
     expect(model.turns[0]?.user).toMatch(/truncated/i);
-    const summary = renderRunSummary(result);
+    const summary = runSummaryLines(result).join("\n");
     expect(summary).toContain("300");
     expect(summary).toMatch(/truncated/i);
   });
@@ -304,7 +304,7 @@ describe("runReviewBot", () => {
     const root = await workspace();
     const { result } = await run(root, fakeModel({ reviewer: reviewerReply([finding("F-001")]) }));
     if (!result.ok) throw new Error(result.reason);
-    expect(renderRunSummary(result)).toContain(`cap ${DEFAULT_MAX_DIFF_BYTES.toLocaleString("en-US")} bytes`);
+    expect(runSummaryLines(result).join("\n")).toContain(`cap ${DEFAULT_MAX_DIFF_BYTES.toLocaleString("en-US")} bytes`);
   });
 
   test("no credential fails closed at the reviewer stage and writes nothing", async () => {

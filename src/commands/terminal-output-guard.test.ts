@@ -9,12 +9,17 @@ import { git } from "../review/layers.test-helpers";
 import { finalizeProgressCommentForReview, type ProgressGitHubPort } from "../review/pr-progress-comment";
 import { registerSessionPackage } from "../review/session-attempt";
 import { computeBotMetrics } from "../review/bot/metrics";
-import { printErrorText } from "../lib/terminal-print";
+import { postSummaryLines } from "../review/bot/post";
+import { runSummaryLines } from "../review/bot/run";
+import { RoundRefusal } from "../review/round-continuation";
+import { printErrorText, printLines } from "../lib/terminal-print";
 import { renderReviewsText } from "../tui/reviews-inspector-text";
 import { formatReviewDepthLines, loadReviewDepth, renderReviewDegradationText, renderReviewDepthText, renderReviewLayersText, renderReviewParityText, renderReviewReadinessText } from "../tui/review-panel";
 import { flowCommand } from "./flow";
 import { learnCommand } from "./learn";
 import { reviewCommand } from "./review";
+import { printRoundResult } from "./review-advance";
+import { catchUpLines } from "./review-catch-up";
 import { skillsCommand } from "./skills";
 
 // One project in which every name somebody else chooses is hostile: a skill, a
@@ -290,6 +295,63 @@ test("review publish and review complete show a line break in the pull request o
     printErrorText(`warning: ${reason}`);
     expectSafe(printed.join("\n"));
   }
+});
+
+test("keryx review bot and metrics print a hostile pull request with control characters made visible, and as it is in --json", async () => {
+  const side = (repo: string): object => ({ sha: "a".repeat(40), ref: "main", repo: { full_name: repo, id: 7 } });
+  const pull = (over: object): Promise<void> => put("gh/pull.json", { state: "open", merged_at: null, head: side("acme/app"), base: side("acme/app"), ...over });
+  const bot = (sub: string, ...more: string[]): Promise<void> => {
+    printed.length = 0;
+    return reviewCommand(["bot", sub, "--pr", "7", "--repo", "acme/app", "--fixtures", "gh", ...more]);
+  };
+  const fork = `fork${BREAK}/app`;
+  await pull({ head: side(fork) });
+  for (const sub of ["run", "post"]) {
+    await bot(sub);
+    expect(printed.join("\n")).toStartWith(`review bot ${sub} stopped at fork-guard: `);
+    expectSafe(printed.join("\n"));
+  }
+  await bot("run", "--json");
+  expect((JSON.parse(printed.join("\n")) as { reason: string }).reason).toContain(`head ${fork}`);
+  await pull({ merged_at: `2026${BREAK}` });
+  await bot("run");
+  expect(printed.join("\n")).toContain("stopped at pull-state");
+  expectSafe(printed.join("\n"));
+
+  // The repository of a package is quoted twice: by keryx and by the refusal of the request.
+  await put(`${PACKAGE}/manifest.json`, { reviewId: "pr-7", target: { kind: "pr", ref: "#7", repository: `acme/x/app${BREAK}` } });
+  printed.length = 0;
+  await reviewCommand(["metrics", "--refresh", "--fixtures", "gh"]);
+  expect(printed[0]).toStartWith("could not refresh acme/x/app");
+  expect(printed[1]).toMatch(/^Review metrics: [^]*[^\n]$/);
+  expectSafe(printed.join("\n"));
+});
+
+test("the summaries of keryx review bot show a model's and GitHub's text with control characters made visible", () => {
+  printLines(runSummaryLines({
+    ok: true, reviewId: "r", packagePath: "p", headSha: SHA, provider: "x", model: "m", raised: 1, kept: 0, unverifiable: 0, turns: 2,
+    refuted: [{ id: `F${BREAK}`, problem: "p", evidence: `seen${BREAK}` }],
+    diff: { truncated: false, bytes: 1, totalBytes: 1, capBytes: 1 }, usage: { inputTokens: 1, outputTokens: 1 },
+  }));
+  expectSafe(printed.join("\n"));
+  printed.length = 0;
+  const payload = { commit_id: SHA, event: "COMMENT" as const, body: `body${BREAK}`, comments: [] };
+  printLines(postSummaryLines({ ok: true, mode: "dry-run", reviewId: `r${BREAK}`, inline: 0, inBody: 1, withheld: [], reviewUrl: `u${BREAK}`, notes: [`n${BREAK}`], payload }));
+  expectSafe(printed.join("\n"));
+  // The payload keeps its own lines.
+  expect(printed.join("\n")).toContain('\n{\n  "commit_id": ');
+});
+
+test("keryx review catch-up shows a session of review.json with control characters made visible, and a refusal too", async () => {
+  const range = { baseSha: SHA, headSha: SHA };
+  const turn = { version: 1, ok: true, action: "session-turn", round: 1, pass: 2, from: range, to: range, sessionId: `s${BREAK}`, commands: { state: "a", plan: "b" }, prompt: "" };
+  await printRoundResult(false, async () => turn, catchUpLines);
+  expect(printed.join("\n").split("\n")).toHaveLength(4);
+  expectSafe(printed.join("\n"));
+  printed.length = 0;
+  await printRoundResult(false, async () => { throw new RoundRefusal("no-review", `none${EVIL}`); }, catchUpLines);
+  expect(printed.join("\n")).toStartWith("error: no-review: none");
+  expectSafe(printed.join("\n"));
 });
 
 test("skills update --rules refuses a registered path outside the project in one line", async () => {
