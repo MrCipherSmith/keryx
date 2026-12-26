@@ -1,6 +1,6 @@
 // Flow 415: immutable local evidence; queued is NOT delivered or accepted.
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { MAX_TRANSCRIPT_FILE_BYTES, readConfigFile, readTranscriptFile } from "../lib/config-dir";
 
@@ -126,6 +126,10 @@ export function queuePreservedWrapUp(dir: string, rawSlate: string): Preservatio
 /** HISTORY remains authoritative after compatibility mirroring; CURRENT can
  * independently select Slate evidence. Readers never overwrite live Slate. */
 export function readPendingHistory(dir: string): PreservationSnapshot | undefined {
+  const id = readHistoryMarker(dir);
+  return id === undefined ? undefined : readHistoryGeneration(dir, id);
+}
+function readHistoryMarker(dir: string): string | undefined {
   let read = readConfigFile(path.join(dir, "preservation", "HISTORY"));
   if (!read.ok && read.reason === "absent") {
     read = readConfigFile(path.join(dir, "preservation", "MIRRORING"));
@@ -134,12 +138,60 @@ export function readPendingHistory(dir: string): PreservationSnapshot | undefine
     if (read.reason === "absent") return undefined;
     throw new Error(`history checkpoint marker unreadable: ${read.reason}`);
   }
-  const snapshot = readPreservation(dir, read.text);
+  return read.text;
+}
+function readHistoryGeneration(dir: string, id: string): PreservationSnapshot {
+  const snapshot = readPreservation(dir, id);
   if (snapshot === undefined) throw new Error("history checkpoint missing");
   for (const name of ["context.jsonl", "archive.jsonl", "transcript.jsonl", "summary.json"]) {
     if (snapshot.files[name] === undefined) throw new Error(`history checkpoint missing ${name}`);
   }
   return snapshot;
+}
+
+/**
+ * The committed `summary.json` text, without reading the history it was committed with.
+ *
+ * `preservation/SUMMARY` is a derived copy of it: a checksum line, then `<generation id> <generation
+ * bytes>`, then the text. A generation is named by its content hash, so the copy is right exactly when
+ * it names the generation the marker names, whichever process or version wrote either. A copy that is
+ * absent, damaged or of another generation, or a generation that is gone or has another size, takes the
+ * full, verified read, which writes the copy again. A generation damaged without a change of size is
+ * not noticed here; `readPendingHistory`, which every transcript read goes through, still refuses it.
+ */
+export function readPendingSummary(dir: string): string | undefined {
+  const id = readHistoryMarker(dir);
+  if (id === undefined) return undefined;
+  const copy = readSummaryCopy(dir, id);
+  if (copy !== undefined) return copy;
+  const summary = readHistoryGeneration(dir, id).files["summary.json"]!;
+  writeSummaryCopy(dir, id, summary);
+  return summary;
+}
+function summaryCopyKey(dir: string, id: string): string {
+  return `${id} ${statSync(path.join(dir, "preservation", "generations", `${id}.json`)).size}\n`;
+}
+function readSummaryCopy(dir: string, id: string): string | undefined {
+  const read = readConfigFile(path.join(dir, "preservation", "SUMMARY"));
+  if (!read.ok || !/^[a-f0-9]{64}$/.test(id)) return undefined;
+  const body = read.text.slice(65);
+  if (!body.startsWith(`${id} `) || read.text.slice(0, 65) !== `${hash(body)}\n`) return undefined;
+  try {
+    const key = summaryCopyKey(dir, id);
+    return body.startsWith(key) ? body.slice(key.length) : undefined;
+  } catch { return undefined; } // the full read reports a missing generation
+}
+/** Best-effort and not fsynced: a copy lost or torn by a crash fails its checksum and is written again. */
+function writeSummaryCopy(dir: string, id: string, summary: string): void {
+  const file = path.join(dir, "preservation", "SUMMARY");
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  try {
+    const body = `${summaryCopyKey(dir, id)}${summary}`;
+    writeFileSync(tmp, `${hash(body)}\n${body}`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    renameSync(tmp, file);
+  } catch {
+    try { unlinkSync(tmp); } catch { /* never created: a read-only store */ }
+  }
 }
 export function commitHistoryCheckpoint(dir: string, files: PreservationFiles, beforeMirror?: () => void): string {
   for (const name of ["context.jsonl", "archive.jsonl", "transcript.jsonl", "summary.json"]) {
@@ -152,6 +204,7 @@ export function commitHistoryCheckpoint(dir: string, files: PreservationFiles, b
   const id = commitPreservation(dir, files);
   const marker = path.join(dir, "preservation", "HISTORY");
   writePreservationFile(marker, id);
+  writeSummaryCopy(dir, id, files["summary.json"]!);
   beforeMirror?.();
   for (const [name, body] of Object.entries(files)) {
     if (name !== "slate.json") writePreservationFile(path.join(dir, name), body);
