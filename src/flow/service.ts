@@ -215,7 +215,7 @@ import {
 } from "./allocation";
 import { flowFoldersInHead } from "./folder-committed";
 import { isFlowFolderIgnored, readPackageStorage } from "./package-storage";
-import { flowNumberOfDir, knownRemoteFlowDirs, remoteFlowNumbers, safeDirName } from "./remote-flows";
+import { flowNumberOfDir, knownRemoteFlowDirs, remoteFlowNumbers, safeDirName, type RemoteFlowDir } from "./remote-flows";
 import {
   renderAcceptanceCriteria,
   renderDescription,
@@ -2396,10 +2396,20 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       const warnings: FlowCheckResult["warnings"] = [];
       const remoteDirs = await knownRemoteFlowDirs(cwd);
       if (remoteDirs.length > 0) {
+        // Indexed once: every ref repeats nearly every folder, so scanning the
+        // whole list per local folder is quadratic. Each group keeps ref order.
+        const remoteByNumber = new Map<number, RemoteFlowDir[]>();
+        for (const entry of remoteDirs) {
+          const number = flowNumberOfDir(entry.dir);
+          const group = remoteByNumber.get(number);
+          if (group) {
+            group.push(entry);
+          } else {
+            remoteByNumber.set(number, [entry]);
+          }
+        }
         for (const dir of allDirs) {
-          const clashes = remoteDirs.filter(
-            (entry) => entry.dir !== dir && flowNumberOfDir(entry.dir) === Number(flowIdOf(dir)),
-          );
+          const clashes = (remoteByNumber.get(Number(flowIdOf(dir))) ?? []).filter((entry) => entry.dir !== dir);
           const primary = clashes.find((entry) => entry.primary);
           const other = clashes[0];
           if (primary) {

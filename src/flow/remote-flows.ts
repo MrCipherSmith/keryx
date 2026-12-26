@@ -29,10 +29,15 @@ export type RemoteFlowDir = { ref: string; dir: string; primary: boolean };
 
 export type GitResult = { code: number; stdout: string };
 
-export async function runGit(cwd: string, args: string[]): Promise<GitResult | undefined> {
+export async function runGit(cwd: string, args: string[], input?: string): Promise<GitResult | undefined> {
   try {
     // An argv array, never a shell string: nothing here is interpreted.
-    const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "ignore" });
+    const proc = Bun.spawn(["git", ...args], {
+      cwd,
+      stdin: input === undefined ? "ignore" : new TextEncoder().encode(input),
+      stdout: "pipe",
+      stderr: "ignore",
+    });
     const stdout = await new Response(proc.stdout).text();
     return { code: await proc.exited, stdout };
   } catch {
@@ -151,6 +156,27 @@ async function flowDirsOnRef(cwd: string, ref: string, flowsPath: string): Promi
 }
 
 /**
+ * For each ref, the id of its flows tree, "" when it has none, or the ref itself
+ * when git does not say. Refs with one key hold the same folders, so one
+ * `ls-tree` serves them all. One git process for every ref.
+ */
+async function flowTreeKeys(cwd: string, refs: readonly string[], flowsPath: string): Promise<string[]> {
+  const specs = refs.map((ref) => `${ref}:${flowsPath}\n`).join("");
+  const result = await runGit(cwd, ["cat-file", "--batch-check=%(objectname) %(objecttype)"], specs);
+  const answers = result?.code === 0 ? result.stdout.split("\n").slice(0, -1) : [];
+  if (answers.length !== refs.length) {
+    return [...refs];
+  }
+  return refs.map((ref, index) => {
+    const answer = answers[index] ?? "";
+    if (answer.endsWith(" missing")) {
+      return "";
+    }
+    return /^[0-9a-f]+ tree$/.test(answer) ? answer : ref;
+  });
+}
+
+/**
  * Flow folders held by the remote-tracking refs this clone already has, as
  * `{ ref, dir }` pairs (`ref` is the short name, e.g. `origin/main`). No
  * network. `[]` for anything it cannot read.
@@ -167,6 +193,8 @@ export async function knownRemoteFlowDirs(cwd: string): Promise<RemoteFlowDir[]>
     }
     const flowsPath = `${prefix}.metaproject/flows`;
     const found: RemoteFlowDir[][] = new Array<RemoteFlowDir[]>(refs.length).fill([]);
+    const keys = await flowTreeKeys(cwd, refs.map((entry) => entry.ref), flowsPath);
+    const listings = new Map<string, Promise<string[]>>([["", Promise.resolve([])]]);
     let next = 0;
     const worker = async (): Promise<void> => {
       while (next < refs.length) {
@@ -177,7 +205,10 @@ export async function knownRemoteFlowDirs(cwd: string): Promise<RemoteFlowDir[]>
           continue;
         }
         const short = entry.ref.slice("refs/remotes/".length);
-        found[index] = (await flowDirsOnRef(cwd, entry.ref, flowsPath)).map((dir) => ({
+        const key = keys[index] ?? entry.ref;
+        const listing = listings.get(key) ?? flowDirsOnRef(cwd, entry.ref, flowsPath);
+        listings.set(key, listing);
+        found[index] = (await listing).map((dir) => ({
           ref: short,
           dir,
           primary: entry.primary,

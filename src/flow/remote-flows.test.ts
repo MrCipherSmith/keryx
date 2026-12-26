@@ -136,3 +136,15 @@ test("the number is the digits before the first dash", () => {
   expect(flowNumberOfDir("x-005")).toBeNaN();
   expect(flowNumberOfDir("nodash")).toBeNaN();
 });
+
+test("refs whose flows trees are identical are each listed, in ref order, beside one without a flows folder", async () => {
+  const root = await repo();
+  await addRemoteRef(root, "origin/a", ["005-2026-10-01-alpha"]);
+  await addRemoteRef(root, "origin/b", ["005-2026-10-01-alpha"], "elsewhere/");
+  await addRemoteRef(root, "origin/c", ["005-2026-10-01-alpha"]);
+
+  expect(await knownRemoteFlowDirs(root)).toEqual([
+    { ref: "origin/a", dir: "005-2026-10-01-alpha", primary: false },
+    { ref: "origin/c", dir: "005-2026-10-01-alpha", primary: false },
+  ]);
+});
