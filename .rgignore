@@ -1,0 +1,4 @@
+# Generated bundles with megabyte-long lines: one match copies the whole line into search output and logs.
+# Search them on purpose with `rg --no-ignore <pattern> <file>`; a file named on the command line is always searched.
+/src/hub/web-assets.generated.ts
+/src/remote-control/generated/validators.js
