@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
-import { segmentMarkdown } from "../lib/md-blocks";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { segmentMarkdown, tokenizeCodeLine, type CodeTokenKind } from "../lib/md-blocks";
 import {
   clearTranscriptChildren,
+  createAssistantMessageStream,
   createBlockNavController,
   createBlockRegistry,
   createSegmentView,
@@ -118,6 +119,28 @@ describe("theme-aware transcript chunks", () => {
       fg: transcriptPalette.inlineCode,
       bg: transcriptPalette.inlineCodeBackground,
     });
+  });
+
+  test("a code chunk covers a whole run of one colour, so chunks do not grow with words", () => {
+    const paint = (source: string): FakeChunk[] =>
+      fakeChunks(payloadChunks(fakeOtui() as never, source, "ts", transcriptPalette as never));
+    expect(paint("a.b(c, d);\n\n  e = f + g;\n".repeat(200))).toHaveLength(1);
+
+    const source = "const a = `x`; // note\n\n\treturn a.b(42, 'y') + 1.5;\r\nif (c) d();";
+    const colorOf: Record<CodeTokenKind, string> = {
+      plain: transcriptPalette.codePlain,
+      comment: transcriptPalette.codeComment,
+      string: transcriptPalette.codeString,
+      number: transcriptPalette.codeNumber,
+      keyword: transcriptPalette.codeKeyword,
+    };
+    const perCharacter = (chunks: FakeChunk[]): string[] =>
+      chunks.flatMap((chunk) => [...chunk.text].map((ch) => `${ch} ${chunk.fg}`));
+    const expected = source.replace("\r", "").split("\n").flatMap((line, i): FakeChunk[] => [
+      ...(i > 0 ? [{ text: "\n", fg: colorOf.plain }] : []),
+      ...tokenizeCodeLine(line, "ts").map((token) => ({ text: token.text, fg: colorOf[token.kind] })),
+    ]);
+    expect(perCharacter(paint(source))).toEqual(perCharacter(expected));
   });
 
   test("code tokens use restrained semantic roles instead of fixed ANSI colors", () => {
@@ -794,5 +817,124 @@ describe("clearTranscriptChildren", () => {
     };
     clearTranscriptChildren(parent);
     expect(kids).toEqual([]);
+  });
+});
+
+// The clock is faked: it moves only when a test moves it or when text is painted,
+// so these count repaints without depending on how fast the machine is.
+describe("assistant stream repaint pacing", () => {
+  const PAINT_MS = 2;
+  let clock = 0;
+  let painted: string[] = [];
+  let nowSpy: ReturnType<typeof spyOn<Performance, "now">>;
+
+  class PaintedText extends FakeStyledText {
+    constructor(chunks: FakeChunk[]) {
+      super(chunks);
+      clock += PAINT_MS;
+      painted.push(chunks.map((chunk) => chunk.text).join(""));
+    }
+  }
+
+  class FakeBox {
+    isDestroyed = false;
+    maxWidth = 0;
+    readonly children: unknown[] = [];
+    add(child: unknown): void {
+      this.children.push(child);
+    }
+    remove(child: unknown): void {
+      this.children.splice(this.children.indexOf(child), 1);
+    }
+    destroyRecursively(): void {
+      this.isDestroyed = true;
+    }
+  }
+
+  const mount = () => {
+    const parent = new FakeBox();
+    const otui = { ...fakeOtui(), StyledText: PaintedText, BoxRenderable: FakeBox };
+    const stream = createAssistantMessageStream(otui as never, {} as never, parent as never);
+    return { parent, stream };
+  };
+  /** Longer than any rest these tests can schedule. */
+  const rested = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60));
+
+  beforeEach(() => {
+    clock = 1000;
+    painted = [];
+    nowSpy = spyOn(performance, "now").mockImplementation(() => clock);
+  });
+  afterEach(() => {
+    nowSpy.mockRestore();
+  });
+
+  for (const [name, open, delta] of [
+    ["code", "```ts\n", "a = b;\n"],
+    ["prose without a blank line", "", "word **b** "],
+  ] as const) {
+    test(`a burst of ${name} deltas shares repaints, and the last delta is still painted`, async () => {
+      const { stream } = mount();
+      stream.push(`${open}first\n`);
+      for (let i = 0; i < 2000; i++) {
+        stream.push(delta);
+      }
+      stream.push("LAST");
+      expect(painted.length).toBeLessThanOrEqual(2); // the first delta only (header + body)
+      await rested();
+      expect(painted.length).toBeLessThanOrEqual(4);
+      expect(painted.at(-1)).toContain("LAST");
+      stream.reset();
+    });
+  }
+
+  test("deltas slower than the repaint are each painted at once", () => {
+    const { stream } = mount();
+    for (let i = 0; i < 20; i++) {
+      stream.push(`w${i} `);
+      expect(painted).toHaveLength(i + 1);
+      expect(painted.at(-1)).toContain(`w${i} `);
+      clock += PAINT_MS * 4;
+    }
+    stream.reset();
+  });
+
+  test("the last code segment includes deltas not painted yet, also after a cancel", () => {
+    const { stream } = mount();
+    stream.push("```ts\na\n");
+    stream.push("b\n");
+    expect(stream.lastCodeSegment()).toEqual({ lang: "ts", body: "a\nb" });
+    stream.push("c\n");
+    stream.reset();
+    expect(stream.lastCodeSegment()).toEqual({ lang: "ts", body: "a\nb\nc" });
+  });
+
+  test("text read for a copy before its repaint is still painted", async () => {
+    const { stream } = mount();
+    stream.push("```ts\na\n");
+    stream.push("b\n");
+    stream.lastCodeSegment();
+    await rested();
+    expect(painted.at(-1)).toBe("a\nb");
+    stream.reset();
+  });
+
+  test("finalize, reset and a destroyed container each cancel the waiting repaint", async () => {
+    for (const end of ["finalize", "reset", "destroy"] as const) {
+      const { parent, stream } = mount();
+      stream.push("one ");
+      stream.push("two");
+      if (end === "finalize") {
+        stream.finalize("one two three");
+        expect(painted.at(-1)).toBe("one two three");
+      } else if (end === "reset") {
+        stream.reset();
+      } else {
+        (parent.children[0] as FakeBox).destroyRecursively();
+      }
+      const before = painted.length;
+      await rested();
+      expect(painted).toHaveLength(before);
+    }
   });
 });
