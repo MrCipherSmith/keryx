@@ -1,5 +1,6 @@
 import { loadManifest, saveManifest, signNativeRewindEntry, verifyNativeRewindEntry, type NativeRewindCapture, type RewindEntry, type RewindManifest } from "./manifest";
 import { previewRestoreTree, restoreTree, type RewindRestorePlan, type RestoreResult } from "./restore";
+import { scheduleSnapshotPack, withShadowLock } from "./pack";
 import { enforceRetention, REWIND_MAX_SNAPSHOTS } from "./retention";
 import { initShadow, shadowRepo, type ShadowNativeBoundary, type ShadowRepo } from "./shadow";
 import { captureTree, changedFiles, writeSnapshotRef } from "./snapshot";
@@ -89,12 +90,12 @@ export function createRewindRecorder(options: RewindRecorderOptions): RewindReco
     }
     return repo;
   };
-  const applyRetention = async (dir: string, repo: ShadowRepo): Promise<void> => {
+  const applyRetention = async (dir: string, repo: ShadowRepo, exclusive: boolean): Promise<void> => {
     const manifest = manifestFor(dir);
-    manifest.entries = (await enforceRetention(repo, manifest.entries, max)).keep;
+    manifest.entries = (await enforceRetention(repo, manifest.entries, max, { prune: exclusive })).keep;
     await saveManifest(dir, manifest);
   };
-  const record = async (dir: string, kind: RewindEntry["kind"], archiveIndex: number | null, prompt: string, prune = true, native = options.native): Promise<RewindEntry> => {
+  const record = async (dir: string, kind: RewindEntry["kind"], archiveIndex: number | null, prompt: string, exclusive: boolean, prune = true, native = options.native): Promise<RewindEntry> => {
     const repo = await repoFor(dir, native);
     const manifest = manifestFor(dir);
     const captured = await captureTree(repo);
@@ -111,7 +112,7 @@ export function createRewindRecorder(options: RewindRecorderOptions): RewindReco
     await writeSnapshotRef(repo, entry.seq, entry.tree);
     manifest.nextSeq += 1;
     manifest.entries.push(entry);
-    if (prune) await applyRetention(dir, repo);
+    if (prune) await applyRetention(dir, repo, exclusive);
     else await saveManifest(dir, manifest);
     return entry;
   };
@@ -127,8 +128,8 @@ export function createRewindRecorder(options: RewindRecorderOptions): RewindReco
       if (dir === undefined) return Promise.resolve();
       const current = turn;
       if (current.taken?.dir === dir) return current.taken.done;
-      const done = serial(() => record(dir, "turn", current.archiveIndex, current.prompt)).then(
-        () => undefined,
+      const done = serial(() => withShadowLock(dir, (exclusive) => record(dir, "turn", current.archiveIndex, current.prompt, exclusive))).then(
+        () => { scheduleSnapshotPack(dir); },
         (error: unknown) => {
           if (options.native) throw error;
           report(error);
@@ -153,7 +154,7 @@ export function createRewindRecorder(options: RewindRecorderOptions): RewindReco
       if (dir === undefined) return [];
       const entries = [...manifestFor(dir).entries];
       if (entries.length === 0) return [];
-      return serial(async () => {
+      return serial(() => withShadowLock(dir, async () => {
         const repo = await repoFor(dir);
         let liveTree: string | undefined;
         const listings: RewindListing[] = [];
@@ -173,7 +174,7 @@ export function createRewindRecorder(options: RewindRecorderOptions): RewindReco
           listings.push({ seq: entry.seq, kind: entry.kind, at: entry.at, prompt: entry.prompt, archiveIndex: entry.archiveIndex, files: changed.length, changed, skipped: entry.skipped });
         }
         return listings.reverse();
-      });
+      }));
     },
     async detachHistoryAfter(seq) {
       const dir = options.dir();
@@ -208,19 +209,19 @@ export function createRewindRecorder(options: RewindRecorderOptions): RewindReco
       try {
         restoreOptions.signal?.throwIfAborted();
         const native = options.native === undefined ? undefined : { ...options.native, signal: () => restoreOptions.signal ?? options.native!.signal() };
-        return await serial(async () => {
+        return await serial(() => withShadowLock(dir, async (exclusive) => {
           restoreOptions.signal?.throwIfAborted();
           if (native) {
             if (target.skipped.length || !verifyNativeRewindEntry(target, native.ownership())) throw new Error("unsupported-snapshot");
             const proof = await previewRestoreTree({ ...shadowRepo(dir, options.workTree), native }, target.tree);
             if (restoreOptions.expectedPlanDigest !== undefined && proof.digest !== restoreOptions.expectedPlanDigest) throw new Error("stale-preview");
           }
-          const before = await record(dir, "pre-rewind", null, `Before rewind to snapshot ${seq}`, false, native);
+          const before = await record(dir, "pre-rewind", null, `Before rewind to snapshot ${seq}`, exclusive, false, native);
           const repo = await repoFor(dir, native);
           const result = await restoreTree(repo, target.tree, restoreOptions.expectedPlanDigest === undefined ? {} : { expectedPlanDigest: restoreOptions.expectedPlanDigest });
-          await applyRetention(dir, repo);
+          await applyRetention(dir, repo, exclusive);
           return { ok: true as const, preRewindSeq: before.seq, ...result };
-        });
+        }));
       } catch (error) {
         return { ok: false, reason: `Could not restore files: ${error instanceof Error ? error.message : String(error)}` };
       }

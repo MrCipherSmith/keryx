@@ -27,6 +27,7 @@ import {
 } from "../lib/fs";
 import { callDiagnostics } from "../lib/call-diagnostics";
 import { resolveProjectRoot, sessionDir } from "./paths";
+import { scheduleBacklogPack, schedulePackOnSessionClose } from "../rewind/pack";
 import type { NormalizedMessage } from "../harness/provider/types";
 import {
   createBranchSession,
@@ -361,7 +362,10 @@ function wrapHandle(
       process.off("exit", onExit);
       if (heldByThisProcess.get(lockPath) === handle) heldByThisProcess.delete(lockPath);
       // A lost lease is someone else's now: leave it alone.
-      if (!lost) inner.release();
+      if (!lost) {
+        inner.release();
+        schedulePackOnSessionClose(path.dirname(lockPath));
+      }
     },
   };
 
@@ -422,6 +426,8 @@ function leaseSession(
       takeOverRefused: takeOver && result.state === "live",
     });
   }
+  // <data>/sessions/<project>/<session>/active.lease: each session start packs at most one idle session's rewind store.
+  scheduleBacklogPack(path.dirname(path.dirname(path.dirname(lockPath))));
   return { handle: wrapHandle(summary.id, lockPath, result.handle, timing.heartbeatMs), minted: true };
 }
 

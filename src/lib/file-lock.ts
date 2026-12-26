@@ -175,7 +175,7 @@ class LockAttempt {
   // exists to prevent.
   private readonly nonce = randomUUID();
   /** What this holder writes into the lock, and what its release looks for. */
-  private readonly body = lockBody(this.nonce);
+  private body = lockBody(this.nonce);
   private readonly started = Date.now();
   private readonly deadline: number;
   private readonly staleMs: number;
@@ -254,6 +254,15 @@ class LockAttempt {
     return body === undefined ? undefined : { kind: "dead-holder", ...identity, body };
   }
 
+  /** Name another process as the holder, so `breakDeadHolder` frees the lock when that process ends. */
+  handOver(pid: number): void {
+    const body = `${this.nonce}\n${pid}\n${HOST}`;
+    const next = `${this.lockPath}.next.${this.nonce}`;
+    writeFileSync(next, body, { encoding: "utf8", mode: 0o600 });
+    renameSync(next, this.lockPath);
+    this.body = body;
+  }
+
   release(handle: number): void {
     try {
       closeSync(handle);
@@ -328,4 +337,24 @@ export async function withFileLockAsync<T>(lockPath: string, fn: () => T | Promi
   } finally {
     attempt.release(handle);
   }
+}
+
+export interface HeldFileLock {
+  /** Pass the lock to a child process; it is free again once that process is gone (or on {@link release}). */
+  handOver(pid: number): void;
+  release(): void;
+}
+
+/**
+ * One try for the lock, no wait: `null` when someone holds it. A stale or dead holder is broken first. For a holder
+ * whose critical section is another process.
+ */
+export function tryAcquireFileLock(lockPath: string, options: FileLockOptions = {}): HeldFileLock | null {
+  const attempt = new LockAttempt(lockPath, options);
+  if (!attempt.prepare()) return null;
+  let handle = attempt.step();
+  if (handle === null) handle = attempt.step();
+  if (handle === null || handle === "timeout") return null;
+  const held = handle;
+  return { handOver: (pid) => attempt.handOver(pid), release: () => attempt.release(held) };
 }
