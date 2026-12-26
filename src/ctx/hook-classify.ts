@@ -315,14 +315,132 @@ function isGitReadonlyAllowed(sub: string, args: readonly string[]): boolean {
   }
 }
 
-// Split a command line into independently-executed STATEMENTS. A shallow split
-// on sequencing connectors is enough to catch `cd x && rg y` without a full
-// shell parser. `|` is deliberately NOT a separator here — see `firstStages`.
+// Commands that EXECUTE their here-document, so its body stays classified.
+const SHELL_READING_STDIN = /(^|[\s;&|(/])(ba|z|da|k)?sh\b[^;&|\n]*$/;
+
+/** Walks `text`, telling the callback which characters are outside quotes and escapes. Returns the open quote, if any. */
+function scanUnquoted(text: string, onUnquoted: (index: number) => number): string | null {
+  let quote: string | null = null;
+  let i = 0;
+  while (i < text.length) {
+    const char = text[i]!;
+    if (char === "\\" && quote !== "'") {
+      i += 2;
+    } else if (quote) {
+      if (char === quote) quote = null;
+      i += 1;
+    } else if (char === "'" || char === '"') {
+      quote = char;
+      i += 1;
+    } else {
+      i = onUnquoted(i);
+    }
+  }
+  return quote;
+}
+
+/**
+ * The command text a shell would parse as commands: here-document bodies and
+ * comments are left out.
+ *
+ * A here-document body is data on some command's stdin. Read as commands, any
+ * script or note written with `cat > file <<'EOF'` was refused for a line it
+ * merely contained. A body fed to a shell is the exception and is kept.
+ */
+function commandText(command: string): string {
+  let out = "";
+  let copied = 0;
+  const skipTo = (from: number, to: number): number => {
+    out += command.slice(copied, from);
+    copied = to;
+    return to;
+  };
+  let pending: { delimiter: string; stripTabs: boolean; keep: boolean }[] = [];
+  scanUnquoted(command, (i) => {
+    if (command[i] === "#" && (i === 0 || /[\s;&|(]/.test(command[i - 1]!))) {
+      const end = command.indexOf("\n", i);
+      return skipTo(i, end === -1 ? command.length : end);
+    }
+    if (command.startsWith("<<<", i)) return i + 3; // here-string: one word, no body
+    if (command.startsWith("<<", i)) {
+      const match = /^<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z0-9_.-]+))/.exec(command.slice(i));
+      if (!match) return i + 2;
+      const before = out + command.slice(copied, i);
+      pending.push({
+        delimiter: match[2] ?? match[3] ?? match[4]!,
+        stripTabs: match[1] === "-",
+        keep: SHELL_READING_STDIN.test(before),
+      });
+      return skipTo(i, i + match[0].length);
+    }
+    if (command[i] !== "\n" || pending.length === 0) return i + 1;
+    let at = i + 1;
+    for (const doc of pending) {
+      const bodyStart = at;
+      let bodyEnd = at;
+      while (at < command.length) {
+        const newline = command.indexOf("\n", at);
+        const lineEnd = newline === -1 ? command.length : newline;
+        const line = command.slice(at, lineEnd);
+        bodyEnd = at;
+        at = Math.min(lineEnd + 1, command.length);
+        if ((doc.stripTabs ? line.replace(/^\t+/, "") : line) === doc.delimiter) break;
+        bodyEnd = at;
+      }
+      skipTo(bodyStart, at);
+      if (doc.keep) out += command.slice(bodyStart, bodyEnd);
+    }
+    pending = [];
+    return at;
+  });
+  return out + command.slice(copied);
+}
+
+// Split a command line into independently-executed STATEMENTS. A split on
+// sequencing connectors is enough to catch `cd x && rg y` without a full
+// shell parser. A connector inside quotes separates nothing: a commit message
+// or a `python -c` script is one argument, whatever lines it holds. `|` is
+// deliberately NOT a separator here — see `stages`.
 function statements(command: string): string[] {
-  return command
-    .split(/\|\||&&|;|\n/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const text = commandText(command);
+  const parts: string[] = [];
+  let start = 0;
+  const openQuote = scanUnquoted(text, (i) => {
+    const pair = text.slice(i, i + 2);
+    const width = pair === "&&" || pair === "||" ? 2 : text[i] === ";" || text[i] === "\n" ? 1 : 0;
+    if (width === 0) return i + 1;
+    parts.push(text.slice(start, i));
+    start = i + width;
+    return start;
+  });
+  parts.push(text.slice(start));
+  // An unbalanced quote means this reading went wrong somewhere. The plain
+  // split of the whole command sees every line, so nothing hides behind it.
+  const chosen = openQuote === null ? parts : command.split(/\|\||&&|;|\n/);
+  return chosen.map((s) => s.trim()).filter(Boolean);
+}
+
+/** One stage's tokens without its output redirections, and whether stdout goes to a file. */
+function withoutRedirections(tokens: readonly string[]): { tokens: string[]; stdoutToFile: boolean } {
+  const kept: string[] = [];
+  let stdoutToFile = false;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const match = /^(\d*|&)(>>|>\||>)(.*)$/.exec(tokens[i]!);
+    if (!match) {
+      kept.push(tokens[i]!);
+      continue;
+    }
+    let target = match[3]!;
+    if (target === "") {
+      i += 1;
+      target = tokens[i] ?? "";
+    }
+    // `2>` moves only stderr: what the command prints still arrives.
+    if (match[1] === "" || match[1] === "1" || match[1] === "&") {
+      stdoutToFile = target !== "" && !target.startsWith("&") && !/^["']?\/dev\/(stdout|stderr|tty|fd\/)/.test(target);
+    }
+  }
+  return { tokens: kept, stdoutToFile };
 }
 
 /**
@@ -560,7 +678,10 @@ export function classifyCommand(command: string): HookClassification {
   }
 
   for (const stage of stages(command)) {
-    const tokens = leadingTokens(stage.text);
+    const { tokens, stdoutToFile } = withoutRedirections(leadingTokens(stage.text));
+    if (stdoutToFile) {
+      continue; // written to a file: nothing reaches the context
+    }
     if (readsStdin(tokens, stage.isFirst)) {
       continue;
     }
