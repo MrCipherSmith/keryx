@@ -1,7 +1,7 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { renderGdgraphPostCommitHook } from "./templates";
 
 // The gdgraph post-commit hook is the automatic half of the graph freshness
@@ -58,6 +58,8 @@ async function withRepo(
         PATH: `${binDir}:/usr/bin:/bin`,
         HOME: home,
         KERYX_CALL_LOG: callLog,
+        // The outcome of the build is only the hook's to report when the hook waits for it.
+        KERYX_GDGRAPH_HOOK_REBUILD: "wait",
         ...env,
       },
       stdout: "pipe",
@@ -88,6 +90,8 @@ async function withRepo(
       [
         "#!/usr/bin/env sh",
         'printf "%s\\n" "$*" >> "$KERYX_CALL_LOG"',
+        // Held open until the test creates the file, to observe a hook that returned before its build did.
+        'if [ -n "${FAKE_KERYX_HOLD:-}" ]; then while [ ! -e "$FAKE_KERYX_HOLD" ]; do sleep 0.05; done; fi',
         'exit "${FAKE_KERYX_EXIT:-0}"',
         "",
       ].join("\n"),
@@ -281,5 +285,92 @@ test("resolves keryx from $HOME/.local/bin when it is not on PATH", async () => 
 
     expect(result.calls.trim()).toBe("gdgraph build");
     expect(result.exitCode).toBe(0);
+  });
+});
+
+const BACKGROUND = { KERYX_GDGRAPH_HOOK_REBUILD: "1" };
+
+async function until(what: string, check: () => Promise<boolean>): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await Bun.sleep(25);
+  }
+}
+
+const exists = (file: string): Promise<boolean> => access(file).then(() => true, () => false);
+const buildsIn = async (root: string): Promise<number> =>
+  (await readFile(path.join(root, "keryx-calls.log"), "utf8").catch(() => "")).split("\n").filter(Boolean).length;
+const idle = async (root: string): Promise<boolean> => {
+  const state = path.join(root, ".git", "keryx-gdgraph-build");
+  return !(await exists(`${state}.lock`)) && !(await exists(`${state}.pending`));
+};
+
+describe("the background rebuild", () => {
+  test("the hook returns while the build still runs", async () => {
+    await withRepo(async ({ root, git, runHook }) => {
+      await commitFile(root, git, "src/a.ts", "export const a = 1;\n");
+      const hold = path.join(root, "release");
+
+      const result = await runHook({ ...BACKGROUND, FAKE_KERYX_HOLD: hold });
+
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("in the background");
+      await until("the build to start", async () => (await buildsIn(root)) === 1);
+      expect(await idle(root)).toBe(false);
+      await writeFile(hold, "");
+      await until("the worker to finish", () => idle(root));
+      expect(await readFile(path.join(root, "keryx-calls.log"), "utf8")).toBe("gdgraph build\n");
+    });
+  });
+
+  test("commits made during a build share one more build, and never run beside it", async () => {
+    await withRepo(async ({ root, git, runHook }) => {
+      await commitFile(root, git, "src/a.ts", "export const a = 1;\n");
+      const hold = path.join(root, "release");
+      const env = { ...BACKGROUND, FAKE_KERYX_HOLD: hold };
+      await runHook(env);
+      await until("the first build to start", async () => (await buildsIn(root)) === 1);
+
+      for (let i = 0; i < 4; i++) await runHook(env);
+      await Bun.sleep(300);
+      expect(await buildsIn(root)).toBe(1);
+
+      await writeFile(hold, "");
+      await until("the worker to finish", () => idle(root));
+      expect(await buildsIn(root)).toBe(2);
+    });
+  });
+
+  test("a lock left by a killed worker does not stop the next rebuild", async () => {
+    await withRepo(async ({ root, git, runHook }) => {
+      await commitFile(root, git, "src/a.ts", "export const a = 1;\n");
+      const gone = Bun.spawn(["true"]);
+      await gone.exited;
+      const lock = path.join(root, ".git", "keryx-gdgraph-build.lock");
+      await mkdir(lock);
+      await writeFile(path.join(lock, "pid"), `${gone.pid}\n`);
+
+      await runHook(BACKGROUND);
+
+      await until("the rebuild", async () => (await buildsIn(root)) === 1 && (await idle(root)));
+    });
+  });
+
+  test("a failed build is reported once, by the next graph-relevant commit", async () => {
+    await withRepo(async ({ root, git, runHook }) => {
+      await commitFile(root, git, "src/a.ts", "export const a = 1;\n");
+      const first = await runHook({ ...BACKGROUND, FAKE_KERYX_EXIT: "1" });
+      expect(first.exitCode).toBe(0);
+      expect(first.stderr).toBe("");
+      await until("the failed build", async () => (await buildsIn(root)) === 1 && (await idle(root)));
+
+      const second = await runHook(BACKGROUND);
+      expect(second.stderr).toContain("previous background gdgraph rebuild failed");
+      await until("the second build", async () => (await buildsIn(root)) === 2 && (await idle(root)));
+
+      expect((await runHook(BACKGROUND)).stderr).toBe("");
+      await until("the third build", async () => (await buildsIn(root)) === 3 && (await idle(root)));
+    });
   });
 });

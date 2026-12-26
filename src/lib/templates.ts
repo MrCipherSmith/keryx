@@ -2069,8 +2069,9 @@ Behaviour:
 
 - runs only inside a work tree, and only when the commit touched a graph-relevant path;
 - resolves \`keryx\` from PATH, then \`$HOME/.local/bin/keryx\`; if neither exists it prints the manual command and returns;
-- never blocks the commit: a failed or unsupported build prints a warning and still exits 0;
-- \`KERYX_GDGRAPH_HOOK_REBUILD=0\` turns the hook back into a printed reminder.
+- builds in the background, one build at a time per checkout: the commit does not wait, and until the build finishes the graph answers from the previous one;
+- never blocks or fails the commit: a failed background build is reported by the next graph-relevant commit, and its output is in \`keryx-gdgraph-build.log\` in the git directory;
+- \`KERYX_GDGRAPH_HOOK_REBUILD=wait\` builds before the commit returns, \`KERYX_GDGRAPH_HOOK_REBUILD=0\` only prints a reminder.
 
 This hook mutates \`.metaproject\` after the commit is written. In a project that versions
 \`data/gdgraph/artifacts/\`, expect \`summary.md\` and \`module-map.json\` to be modified in the
@@ -2146,7 +2147,9 @@ export function renderGdgraphPostCommitHook(): string {
   # question is answered from the committed file set instead of the previous one.
   # Mutating by design: it rewrites graph storage and artifacts, which in a
   # project that versions data/gdgraph/artifacts leaves them modified after the
-  # commit. Set KERYX_GDGRAPH_HOOK_REBUILD=0 for the old reminder-only behaviour.
+  # commit. The build runs in the background, so the commit does not wait for it.
+  # KERYX_GDGRAPH_HOOK_REBUILD=wait builds before the commit returns, and
+  # KERYX_GDGRAPH_HOOK_REBUILD=0 only prints a reminder.
   # Never blocks: every path returns 0, including a failed build.
 
   if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -2200,6 +2203,44 @@ export function renderGdgraphPostCommitHook(): string {
     gdm="$HOME/.local/bin/keryx"
   else
     echo "keryx post-commit: keryx command not found; graph may be stale, run 'keryx gdgraph build'" >&2
+    return 0
+  fi
+
+  if [ "\${KERYX_GDGRAPH_HOOK_REBUILD:-1}" != "wait" ]; then
+    # In the git directory: per checkout, never committed, and gone with it.
+    gdg_state="$(git rev-parse --absolute-git-dir 2>/dev/null)/keryx-gdgraph-build"
+    if [ -e "$gdg_state.failed" ]; then
+      echo "keryx post-commit: the previous background gdgraph rebuild failed (see $gdg_state.log)" >&2
+      rm -f "$gdg_state.failed"
+    fi
+    # One worker per checkout. A commit made while it builds leaves the pending
+    # mark, which the worker reads again after each build AND after it lets the
+    # lock go, so the last commit is always built and a rebase of twenty commits
+    # does not start twenty builds. A lock whose process is gone is taken over.
+    # GIT_INDEX_FILE may name an index that exists only while git commits.
+    : > "$gdg_state.pending" 2>/dev/null || true
+    nohup sh -c '
+      unset GIT_INDEX_FILE
+      while [ -e "$2.pending" ]; do
+        if ! mkdir "$2.lock" 2>/dev/null; then
+          holder="$(cat "$2.lock/pid" 2>/dev/null)"
+          if [ -n "$holder" ]; then
+            kill -0 "$holder" 2>/dev/null && exit 0
+          elif [ -z "$(find "$2.lock" -prune -mmin +1 2>/dev/null)" ]; then
+            exit 0
+          fi
+          rm -rf "$2.lock"
+          mkdir "$2.lock" 2>/dev/null || exit 0
+        fi
+        echo "$$" > "$2.lock/pid"
+        while [ -e "$2.pending" ]; do
+          rm -f "$2.pending" "$2.failed"
+          "$1" gdgraph build > "$2.log" 2>&1 || : > "$2.failed"
+        done
+        rm -rf "$2.lock"
+      done
+    ' keryx-gdgraph-build "$gdm" "$gdg_state" >/dev/null 2>&1 </dev/null &
+    echo "keryx post-commit: rebuilding gdgraph in the background; until it finishes the graph answers from the previous build"
     return 0
   fi
 
@@ -2830,7 +2871,9 @@ session, when the freshness line reports uncommitted code files, or when graph s
 When you cannot rebuild, say the graph predates your changes instead of quoting it as current.
 
 Automatic refresh: the optional Git \`post-commit\` hook rebuilds the graph after a commit that
-touched graph-relevant paths (see \`hooks/README.md\`). It never blocks the commit, and
+touched graph-relevant paths (see \`hooks/README.md\`). It builds in the background, so right after a
+commit the graph can still be the previous one: run \`keryx gdgraph build\` when the next answer must
+include that commit. \`KERYX_GDGRAPH_HOOK_REBUILD=wait\` makes the commit wait for the build, and
 \`KERYX_GDGRAPH_HOOK_REBUILD=0\` turns it back into a printed reminder. In a project that versions
 \`data/gdgraph/artifacts/\`, a rebuild leaves those files modified after the commit.
 
@@ -2975,8 +3018,9 @@ one of these paths:
   be reflected\`;
 - the optional Git \`post-commit\` hook rebuilds the graph after a commit that
   touched graph-relevant paths. It resolves \`keryx\` from PATH then
-  \`$HOME/.local/bin/keryx\`, never blocks the commit (a failed build only warns),
-  and is turned back into a printed reminder by \`KERYX_GDGRAPH_HOOK_REBUILD=0\`.
+  \`$HOME/.local/bin/keryx\`, never blocks the commit and builds in the background: right after it
+  the graph can still be the previous one. \`KERYX_GDGRAPH_HOOK_REBUILD=wait\` makes
+  the commit wait, \`KERYX_GDGRAPH_HOOK_REBUILD=0\` turns it into a printed reminder.
   In a project that versions \`data/gdgraph/artifacts/\`, the rebuild leaves those
   files modified after the commit;
 - graph storage is missing and the task needs graph context.

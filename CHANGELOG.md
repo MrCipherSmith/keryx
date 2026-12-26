@@ -7,7 +7,13 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
+- `keryx ctx rg`, `read`, `run` and `diff` load only the small bundle the hooks use, so they start several times faster. Their output is the same.
+- The gdgraph `post-commit` hook rebuilds the graph in the background, so a commit no longer waits for it. One build runs at a time per checkout, and a commit made meanwhile is built after it. Right after a commit the graph can still be the previous one. `KERYX_GDGRAPH_HOOK_REBUILD=wait` restores the old behaviour. Run `keryx update --hooks` to get the new hook.
 - The security `pre-push` hook scans all pushed files in one process instead of starting keryx once per file. The verdict for each file is the same. `keryx security scan --files-from <list|->` is the new form it uses. Run `keryx update --hooks` to get the new hook; with an older keryx on PATH it scans one by one as before.
+
+### Fixed
+
+- The agent hook that routes shell commands through `keryx ctx` no longer refuses a command for the text of a heredoc, a comment or a quoted argument, nor a read whose output goes to a file (`cat <<EOF > notes.md`, `tail -30 log > part.txt`). A heredoc fed to a shell is still read as commands.
 
 ## [1.0.3] - 2026-12-26
 

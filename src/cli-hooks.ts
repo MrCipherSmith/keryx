@@ -1,4 +1,4 @@
-// The second, small bundle the shipped `bin` loads for hook commands (see `./bin/cli.ts`): the same command
+// The second, small bundle the shipped `bin` loads for hook commands and routed `ctx` calls (see `./bin/cli.ts`): the same command
 // handlers `CLI_ROUTES` dispatches to, without the other ~60 command modules. No policy lives here.
 //
 // `main()`'s own setup is deliberately absent: none of these three reaches the model turn port or the board and

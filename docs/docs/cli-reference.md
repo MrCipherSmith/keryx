@@ -1849,7 +1849,7 @@ Pass the matching `--no-*-hook` flag to force a hook off:
 
 | Flag | Skips hook |
 |---|---|
-| `--no-gdgraph-hook` | gdgraph post-commit hook (it rebuilds the graph; `KERYX_GDGRAPH_HOOK_REBUILD=0` downgrades it to a reminder instead). |
+| `--no-gdgraph-hook` | gdgraph post-commit hook (it rebuilds the graph in the background; `KERYX_GDGRAPH_HOOK_REBUILD=wait` makes the commit wait, `=0` downgrades it to a reminder instead). |
 | `--no-gdskills-hook` | gdskills post-commit hook. |
 | `--no-health-hook` | health post-commit hook. |
 | `--no-testing-post-commit-hook` | testing post-commit (refresh) hook. |
@@ -3255,8 +3255,9 @@ and it stays writable inside the unattended sandbox — is shared by `keryx sync
 (`lock-refused`, exit `0`, the holder's pid named) — one run stays exactly one
 pass. An interactive `sync --apply` or `gdgraph build` waits instead, up to
 `KERYX_MAINTENANCE_LOCK_WAIT_MS` (default 120 s), then exits `75` naming the
-holder's pid — "not run", not "build failed"; the `post-commit` hook reports
-exit `75` as a skipped rebuild. The lock is re-entrant within one process's
+holder's pid — "not run", not "build failed"; with
+`KERYX_GDGRAPH_HOOK_REBUILD=wait` the `post-commit` hook reports exit `75` as a
+skipped rebuild. The lock is re-entrant within one process's
 call chain, so `sync --apply` building the graph, or a triggered `reconcile`
 running `sync --apply`, never waits on itself. A dispatching `flow-next` does
 **not** hold it while the agent runs — the agent's own `keryx gdgraph build`
