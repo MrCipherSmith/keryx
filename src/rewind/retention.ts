@@ -11,11 +11,14 @@ export function pruneManifest(entries: readonly RewindEntry[], max: number = REW
   return { keep: ordered.slice(cut), drop: ordered.slice(0, cut) };
 }
 
-/** Drops the refs of pruned snapshots and lets git discard the objects only they reached. */
-export async function enforceRetention(repo: ShadowRepo, entries: readonly RewindEntry[], max: number = REWIND_MAX_SNAPSHOTS): Promise<{ keep: RewindEntry[]; dropped: number }> {
+/**
+ * Drops the refs of pruned snapshots and lets git discard the loose objects only they reached. `prune: false` leaves the
+ * objects for a later call: `git prune` also removes temporary files, so it must not run beside a repack.
+ */
+export async function enforceRetention(repo: ShadowRepo, entries: readonly RewindEntry[], max: number = REWIND_MAX_SNAPSHOTS, options: { prune?: boolean } = {}): Promise<{ keep: RewindEntry[]; dropped: number }> {
   const { keep, drop } = pruneManifest(entries, max);
   if (drop.length === 0) return { keep, dropped: 0 };
   for (const entry of drop) await deleteSnapshotRef(repo, entry.seq);
-  await git(repo, ["prune", "--expire=now"]);
+  if (options.prune !== false) await git(repo, ["prune", "--expire=now"]);
   return { keep, dropped: drop.length };
 }

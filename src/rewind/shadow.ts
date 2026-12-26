@@ -32,7 +32,7 @@ export function shadowRepo(rewindDir: string, workTree: string): ShadowRepo {
 }
 
 /** Explicit GIT_DIR/GIT_WORK_TREE, every other inherited GIT_* dropped, no hooks, no global config. */
-function shadowEnv(repo: ShadowRepo): Record<string, string> {
+export function shadowEnv(repo: { gitDir: string; workTree: string }): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(withoutGitDiscoveryOverrides(process.env))) {
     if (!key.startsWith("GIT_")) env[key] = value;
@@ -45,7 +45,7 @@ function shadowEnv(repo: ShadowRepo): Record<string, string> {
   return env;
 }
 
-const HARDENING = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false"];
+export const HARDENING = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false"];
 
 export async function git(repo: ShadowRepo, args: readonly string[], options: { stdin?: string; signal?: AbortSignal } = {}): Promise<GitResult> {
   const signal = options.signal ?? repo.native?.signal();
