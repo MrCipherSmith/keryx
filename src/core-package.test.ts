@@ -213,7 +213,7 @@ function releaseBuildFor(entry: string, outDir: string): ReleaseBuild {
     const outdirIsJoined = (argv[outAt] as string).startsWith("--outdir=");
     const dropped = new Set(outdirIsJoined ? [outAt] : [outAt, outAt + 1]);
     const flags = rewritten.filter(
-      (token, at) => at > 1 && !dropped.has(at) && !token.endsWith(".ts"),
+      (token, at) => at > 1 && !dropped.has(at) && !token.endsWith(".ts") && !token.startsWith("--entry-naming="),
     );
     return { tokens: rewritten, flags };
   }
