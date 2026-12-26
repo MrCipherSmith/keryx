@@ -512,3 +512,29 @@ test("P3: a chat the background process hosts shows its state and attached apps;
   await mount(async () => ({ ...status, chatService: null }));
   expect(host.textContent).not.toContain("Assistant chat");
 });
+
+test("with nothing waiting the pending poll reads every third tick, and a request brings every tick back", async () => {
+  let reads = 0;
+  let list: PendingView[] = [];
+  installManualTimers();
+  await mount(async () => withPending(list), LONG, true, { loadPending: async () => { reads += 1; return list; }, pendingPollMs: FAST });
+  const ticks = async (count: number) => { const before = reads; for (let i = 0; i < count; i += 1) await tick(FAST); return reads - before; };
+  expect(await ticks(4)).toBe(4);
+  expect(await ticks(6)).toBe(2);
+  list = [permission];
+  expect(await ticks(3)).toBe(1);
+  expect(host.textContent).toContain("Run bun test in alpha");
+  expect(await ticks(3)).toBe(3);
+});
+
+test("a chat signal ends the idle pending poll", async () => {
+  let reads = 0;
+  installManualTimers();
+  const extra = { loadPending: async () => { reads += 1; return []; }, pendingPollMs: FAST };
+  await mount(async () => withPending([]), LONG, true, { ...extra, refreshSignal: 1 });
+  for (let i = 0; i < 5; i += 1) await tick(FAST);
+  expect(reads).toBe(4);
+  await mount(async () => withPending([]), LONG, true, { ...extra, refreshSignal: 2 });
+  await tick(FAST);
+  expect(reads).toBe(5);
+});
