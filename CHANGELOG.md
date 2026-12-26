@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `keryx ctx rg`, `read`, `run` and `diff` load only the small bundle the hooks use, so they start several times faster. Their output is the same.
+
 ## [1.0.3] - 2026-12-26
 
 CLI 1.0.3 with Keryx Desktop 0.6.3. A team can install and update its own set of skills and rules, the shell sees project skills, and the Hub no longer offers a folder that is too large for a new session. Agent hooks, code graph builds, the background service and the Desktop assistant panel use much less CPU.
@@ -18,7 +22,6 @@ CLI 1.0.3 with Keryx Desktop 0.6.3. A team can install and update its own set of
 ### Changed
 
 - `keryx skills update` and `keryx review reviewers` read `Origin` from the header keryx writes below the frontmatter, or from the text below when that header does not hold it, also after `keryx skills verify`. A skill with an `Origin:` only in its frontmatter now reads as having none, and `skills update --all` skips it: run `keryx skills update <module>/<name> --from <origin>` once to record it. `keryx skills verify` likewise writes `Last Verified:` only in that header; in a file without frontmatter it writes it where the labels stand. `keryx skills learn apply` and `keryx skills export` read `Version` the same way: a `Version:` in the frontmatter is not the skill's version there.
-- `keryx ctx rg`, `read`, `run` and `diff` load only the small bundle the hooks use, so they start several times faster. Their output is the same.
 - `keryx skills install`, `init` and `update` no longer replace a bundled skill file you edited when its copy cannot be saved, and the same now holds for an edited stack rule. Edits are named once per skill, a different line ending alone is not an edit, and the first update from a version before 1.0.1, which cannot tell your edits from older copies, reports one count with the backup directory instead of a list of files. Keep additions in a project skill.
 - `keryx flow check` is faster in a repository with many remote branches: on this one it takes about 2 seconds instead of 8. Its output is the same.
 - Agent hooks start much faster. `keryx ctx hook claude`, `keryx security check-output` and `check-input` load a small bundle instead of the whole CLI: about 0.03 s of CPU instead of 0.4 s, and 34 MB of memory instead of about 110 MB. Their decisions are the same. This applies to the npm package, not to compiled binaries.
