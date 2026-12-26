@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-26
+
+CLI 1.0.3 with Keryx Desktop 0.6.3. A team can install and update its own set of skills and rules, the shell sees project skills, and the Hub no longer offers a folder that is too large for a new session. Keryx Desktop has no changes of its own; it ships with the new CLI.
+
 ### Added
 
 - **Skill overlays: `keryx skills overlay install|update`.** Installs a team's whole set of project skills and rules from a folder or a git repository (`--ref`, `--path`) and updates it later. What you edited is kept and reported, and `--force` replaces it. An entry of the source that cannot be read never counts as dropped. When the source gains another folder layout, the installed one is still read; only `overlay update --path` moves to the other. When installed skills or rules that you did not edit moved to another layout, the run stops, removes nothing and prints that command. A rule at a name keryx moved out of `core/` is installed where reviewers read it (`core/git-rules.mdc` as `process/git-rules.mdc`). The source, the layout read from it and the file hashes are recorded in `.metaproject/project-skills/overlay.json`. See [Skill overlays](docs/docs/cli-reference.md#skill-overlays).
@@ -15,6 +19,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 - `keryx skills update` and `keryx review reviewers` read `Origin` from the header keryx writes below the frontmatter, or from the text below when that header does not hold it, also after `keryx skills verify`. A skill with an `Origin:` only in its frontmatter now reads as having none, and `skills update --all` skips it: run `keryx skills update <module>/<name> --from <origin>` once to record it. `keryx skills verify` likewise writes `Last Verified:` only in that header; in a file without frontmatter it writes it where the labels stand. `keryx skills learn apply` and `keryx skills export` read `Version` the same way: a `Version:` in the frontmatter is not the skill's version there.
 - `keryx skills install`, `init` and `update` no longer replace a bundled skill file you edited when its copy cannot be saved, and the same now holds for an edited stack rule. Edits are named once per skill, a different line ending alone is not an edit, and the first update from a version before 1.0.1, which cannot tell your edits from older copies, reports one count with the backup directory instead of a list of files. Keep additions in a project skill.
+- `keryx flow check` is faster in a repository with many remote branches: on this one it takes about 2 seconds instead of 8. Its output is the same.
 
 ### Fixed
 
@@ -25,6 +30,22 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx skills resolve-context` no longer gives an agent two versions of one project rule. When keryx moved a rule out of `core/` and the project has a different copy at each place, only the one at the new place is read, and a warning names the old file.
 - `keryx skills route` names a skill in its `Next:` command, and in `next` of `--json`, only when the name is plain (letters, digits, `.`, `-`, `_`, `/`); otherwise it prints `<module>/<name>`.
 - A checkout with uncommitted changes that is over the Hub's 10,000 entries or 20 MiB is no longer offered as ready for a new Hub session, which was then refused. It is shown as unavailable, and `keryx serve` names the size as the cause. Sharing a running shell from it still works.
+
+Before you update:
+
+- Update the CLI, Keryx Desktop and the background service (`keryx serve`) together.
+- A project skill with an `Origin:` only in its frontmatter is skipped by `keryx skills update --all` from this version. Run `keryx skills update <module>/<name> --from <origin>` once to record it.
+
+### Live check
+
+- Run by: the release agent, on the maintainer's request
+- Build: none; the packed keryx 1.0.3 and Keryx Desktop 0.6.3 were not run
+- Result: skipped: the assistant, its Telegram client and Keryx Desktop have not changed since 1.0.2. The five steps last passed on 1.0.1 on 2026-12-25
+
+Not checked at the release:
+
+- The new size check was run on real folders, but not yet through a live Hub.
+- Skill overlays were run end to end on a temporary project with a local git repository, but not with a real `https` or `ssh` git host, not on Windows and not in a live `keryx shell`.
 
 ## [1.0.2] - 2026-12-26
 
