@@ -44,7 +44,11 @@ jobs:
           # empty range and a clean-looking report.
           fetch-depth: 0
 
+      # Unpinned, this took the latest Bun, whose download no run on main has
+      # cached, so every pull request stored its own 78 MB copy.
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5' # the version ci.yml pins
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
