@@ -23,6 +23,7 @@ import type { DetectorMatch } from "../security/types";
 import {
   analyze,
   createSecurityService,
+  repositoryIgnoredPaths,
   runReport,
   runScanPath,
 } from "../security/service";
@@ -41,7 +42,6 @@ import {
   runtimeIds,
 } from "../security/agent-hooks";
 import { runDetectorsAsync } from "../security/detect";
-import { repositoryIgnoredPaths } from "../security/path-scan";
 import {
   DEFAULT_CORPORA,
   formatEvalReport,
