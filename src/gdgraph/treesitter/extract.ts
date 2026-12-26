@@ -338,15 +338,26 @@ export function extractSymbolLayer(root: TsNode, filePath: string, language: Lan
 // symbol across the whole graph. Ambiguous names (collisions) are left
 // unresolved — never guess a wrong edge. Self-edges are dropped.
 export function resolveCrossFileCalls(symbols: SymbolNode[], calls: CallEdge[]): CallEdge[] {
-  const nameCount = new Map<string, number>();
-  const nameToId = new Map<string, string>();
-  for (const symbol of symbols) {
-    nameCount.set(symbol.name, (nameCount.get(symbol.name) ?? 0) + 1);
-    if (!nameToId.has(symbol.name)) {
-      nameToId.set(symbol.name, symbol.id);
-    }
+  const names = new SymbolNames();
+  for (const symbol of symbols) names.add(symbol);
+  return resolveCallsByName(names, calls);
+}
+
+/** Which symbol a name means across the whole graph: the one that carries it, or none when several do. */
+export class SymbolNames {
+  private readonly ids = new Map<string, string | null>();
+
+  add(symbol: { name: string; id: string }): void {
+    this.ids.set(symbol.name, this.ids.has(symbol.name) ? null : symbol.id);
   }
 
+  uniqueId(name: string): string | null {
+    return this.ids.get(name) ?? null;
+  }
+}
+
+/** The global pass over any part of the graph's calls, as long as all calls with one `from` come together. */
+export function resolveCallsByName(names: SymbolNames, calls: CallEdge[]): CallEdge[] {
   const seen = new Set<string>();
   const out: CallEdge[] = [];
   for (const call of calls) {
@@ -355,8 +366,7 @@ export function resolveCrossFileCalls(symbols: SymbolNode[], calls: CallEdge[]):
     // is strictly WORSE, because a unique project `test` anywhere in the graph
     // captures every `<regexp>.test(...)` in every file.
     if (call.kind === "unresolved-call" && isNameResolvableCallee(call.to)) {
-      const name = lastSegment(call.to);
-      const target = nameCount.get(name) === 1 ? nameToId.get(name) : undefined;
+      const target = names.uniqueId(lastSegment(call.to));
       if (target && target !== call.from) {
         edge = { id: `calls:${call.from}=>${target}`, from: call.from, to: target, kind: "calls", resolved: true };
       }
@@ -516,7 +526,7 @@ function firstLine(text: string): string {
   return text.split("\n")[0]?.trim() ?? "";
 }
 
-function compareSymbols(a: SymbolNode, b: SymbolNode): number {
+export function compareSymbols(a: SymbolNode, b: SymbolNode): number {
   if (a.path !== b.path) {
     return a.path < b.path ? -1 : 1;
   }
@@ -526,7 +536,7 @@ function compareSymbols(a: SymbolNode, b: SymbolNode): number {
   return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 }
 
-function compareCalls(a: CallEdge, b: CallEdge): number {
+export function compareCalls(a: CallEdge, b: CallEdge): number {
   if (a.from !== b.from) {
     return a.from < b.from ? -1 : 1;
   }

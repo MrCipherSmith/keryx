@@ -1,6 +1,7 @@
 // LWG wiki layer (flow 223, phase 0): AC1, AC5, AC6, AC7, AC10, AC13.
 
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -107,18 +108,17 @@ describe("buildWikiLayer", () => {
 });
 
 describe("computeFingerprints (AC7)", () => {
-  test("hashes are content-derived, stable and sorted by path", () => {
+  test("rows are stable and sorted by path", () => {
     const records = [
-      { path: "b.ts", content: "export const b = 1;\n" },
-      { path: "a.ts", content: "export const a = 1;\n" },
+      { path: "b.ts", contentHash: "b1" },
+      { path: "a.ts", contentHash: "a1" },
     ];
     const first = computeFingerprints(records, new Map([["a.ts", 5]]));
     const second = computeFingerprints(records, new Map([["a.ts", 5]]));
 
     expect(first.map((f) => f.path)).toEqual(["a.ts", "b.ts"]);
     expect(first).toEqual(second);
-    expect(first[0]?.contentHash).toMatch(/^[0-9a-f]{64}$/);
-    expect(first[0]?.contentHash).not.toBe(first[1]?.contentHash);
+    expect(first.map((f) => f.contentHash)).toEqual(["a1", "b1"]);
     // A file whose mtime could not be read is recorded as 0, not dropped.
     expect(first[1]?.mtimeMs).toBe(0);
   });
@@ -195,7 +195,7 @@ describe("end-to-end build (AC1, AC7, AC13)", () => {
       "src/ctx/index.ts",
       "src/ctx/run.ts",
     ]);
-    expect(manifest.files[0].contentHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(manifest.files[1].contentHash).toBe(createHash("sha256").update("export const run = () => 1;\n").digest("hex"));
     expect(manifest.files[0].mtimeMs).toBeGreaterThan(0);
   });
 

@@ -9,10 +9,9 @@
 // forced this.
 //
 // Also writes `storage/build-manifest.json` (LWG-2): a `FileFingerprint` per
-// source file, for the incremental rebuild in phase 4. Free of extra I/O
-// because `buildGraph` already holds every file's content in memory.
+// source file, for the incremental rebuild in phase 4. The hashes are the ones
+// `buildGraph` already took while reading the files.
 
-import { createHash } from "node:crypto";
 import { mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gdgraphStorageDir } from "./data-dir";
@@ -153,13 +152,13 @@ export function buildWikiLayer(input: BuildWikiLayerInput): WikiLayer {
 
 /** Content fingerprints for the incremental rebuild (LWG-2, phase 4 reader). */
 export function computeFingerprints(
-  fileRecords: ReadonlyArray<{ path: string; content: string }>,
+  fileRecords: ReadonlyArray<{ path: string; contentHash: string }>,
   mtimes: ReadonlyMap<string, number>,
 ): FileFingerprint[] {
   return fileRecords
     .map((record) => ({
       path: record.path,
-      contentHash: createHash("sha256").update(record.content).digest("hex"),
+      contentHash: record.contentHash,
       mtimeMs: mtimes.get(record.path) ?? 0,
     }))
     .sort((a, b) => a.path.localeCompare(b.path));
@@ -178,7 +177,7 @@ async function writeJsonl(filePath: string, rows: unknown[]): Promise<void> {
 export async function enrichBuildWithWikiLayer(input: {
   projectRoot: string;
   graph: GraphData;
-  fileRecords: ReadonlyArray<{ path: string; content: string }>;
+  fileRecords: ReadonlyArray<{ path: string; contentHash: string }>;
   /** Injected in tests; defaults to the real `validModuleNames`. */
   validModules?: Set<string> | undefined;
   loadValidModules?: (projectRoot: string) => Promise<Set<string> | undefined>;

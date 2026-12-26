@@ -164,7 +164,8 @@ export const defaultLayerDeps: LayerDeps = {
     }
   },
   async buildGraph(projectRoot, options) {
-    const result = await buildGraph(projectRoot, options);
+    // The package is committed and its graph is built once, so a cache beside it would only be kept in git.
+    const result = await buildGraph(projectRoot, { ...options, cache: false });
     return { nodes: result.nodes, edges: result.edges };
   },
   refreshWiki: refreshPages,

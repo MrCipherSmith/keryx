@@ -27,6 +27,7 @@ export function symbolLanguage(language: GrammarLanguage): "typescript" | "javas
 export interface ResolvedGrammar {
   language: GrammarLanguage;
   path: string;
+  sha256: string;
 }
 
 // Resolve a single grammar to a verified on-disk wasm path, or `null` when the
@@ -47,7 +48,7 @@ export async function resolveGrammar(
   if (!resolved) {
     return null;
   }
-  return { language, path: resolved.path };
+  return { language, path: resolved.path, sha256: resolved.sha256 };
 }
 
 // Resolve every requested grammar that is available. Unavailable ones are
