@@ -48,6 +48,11 @@ bun ./src/cli.ts status
 | `bun run check:static` | Run ESLint and both TypeScript checks      |
 | `bun run check`     | Full gate: `lint && typecheck && typecheck:scripts && test` |
 
+`typecheck`, `test` and `test:core` wait for a machine-wide slot (`scripts/heavy.ts`):
+one `tsc` here holds about 3 GB, and a few at once push a laptop into swap. By default one
+heavy command runs per 8 GB of memory. Set `KERYX_HEAVY_SLOTS=4` to allow more, or `0` to
+turn the queue off; CI never waits.
+
 Run `bun run check` before opening a pull request. It is the same gate reviewers
 expect to pass.
 
