@@ -188,3 +188,8 @@ opencode.json
 
 # Flow review screenshots (flow 541 review r1 F-081): local evidence, never committed.
 .metaproject/flows/*/screenshots/
+
+# Review packages: the code graph a review builds at the PR head (about 50 MB each) is
+# rebuildable from that commit. New packages ignore it themselves (src/review/layers.ts);
+# this line covers packages made before that, so a graph never lands in every checkout again.
+.metaproject/reviews/*/layers/graph/
