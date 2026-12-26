@@ -50,9 +50,25 @@ jobs:
           bun-version: '1.4.5' # the version ci.yml pins
 
       - name: Set up Rust
+        id: rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+
+      # Compiled dependencies, keyed on the compiler and Cargo.lock. Only a run
+      # on main saves them (below): a cache saved by a pull request is readable
+      # by that pull request alone and would crowd the repository's 10 GB limit.
+      - name: Restore compiled Rust dependencies
+        id: rust-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            apps/desktop/src-tauri/target
+          key: desktop-check-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}
+          restore-keys: |
+            desktop-check-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-
 
       - name: Install dependencies
         run: |
@@ -81,6 +97,25 @@ jobs:
       - name: cargo clippy
         working-directory: apps/desktop/src-tauri
         run: cargo clippy --locked --all-targets -- -D warnings
+
+      # The app's own crate is rebuilt on every run anyway (a checkout resets its
+      # file times), so it is dropped before the save to keep the cache small.
+      - name: Drop the app's own build output before saving
+        if: github.ref == 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'
+        working-directory: apps/desktop/src-tauri
+        run: cargo clean --locked -p keryx-desktop
+
+      - name: Save compiled Rust dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'
+        # A failed upload costs the next run time, not this one its verdict.
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            apps/desktop/src-tauri/target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
 
       # From the app's own folder: the root bunfig.toml keeps apps/desktop out of root runs.
       - name: Web view unit tests

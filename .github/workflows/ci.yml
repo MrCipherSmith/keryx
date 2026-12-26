@@ -34,8 +34,9 @@ env:
 #     (`changes` below). On main, on manual runs, and on any PR that edits
 #     this file or scripts/ci-*, every job runs, except that a push to main
 #     runs no macOS leg;
-#   * the client matrix and the platform legs that duplicate the partitions
-#     run on main, where a regression is still caught before a release;
+#   * the platform legs that duplicate the partitions run on main, where a
+#     regression is still caught before a release. The client matrix, whose
+#     files the serial AC8 run on main also covers, runs once a day;
 #   * the macOS legs run on main once a day, not on every push. On 2026-12-23
 #     13 of the last 14 CI runs there were red, each only because GitHub found
 #     no macOS runner for one or two of them ("The job was not acquired by
@@ -266,31 +267,6 @@ jobs:
       - name: Check the embedded Hub web bundle is current
         run: bun scripts/build-hub-web.ts --check
 
-  # Tests listed in test/quarantine.json are skipped by the blocking jobs and run
-  # here instead. This job never blocks; its summary lists every quarantined test
-  # and its result. It is a no-op while the list is empty. An expired entry fails
-  # `check:quarantine` inside `static-checks`.
-  quarantined-tests:
-    name: Quarantined tests (non-blocking)
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-
-      - name: Run the quarantined tests
-        run: bun run test:quarantine
-
   static-checks:
     name: Lint and typecheck
     runs-on: ubuntu-latest
@@ -427,6 +403,17 @@ jobs:
           TS
           bun audit-check.ts
 
+      # Tests listed in test/quarantine.json are skipped by the blocking runs and
+      # run here instead, last and even after a failed gate above. This step never
+      # blocks; the job summary lists every quarantined test and its result. It is
+      # a no-op while the list is empty, which is why it does not hold a runner of
+      # its own. An expired entry fails `check:quarantine` in the lint step.
+      - name: Quarantined tests (non-blocking)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 20
+        run: bun run test:quarantine
+
   typecheck-and-tests:
     name: typecheck-and-tests
     needs: [changes, static-checks, ac8-full-suite, hub-web-tests]
@@ -469,14 +456,15 @@ jobs:
     # not honesty, and `src/core-package.test.ts` asserts the union of the core
     # gate and these legs covers every test file in `src/`.
     #
-    # MAIN ONLY since 2026-12-16. On a pull request every file these legs select
-    # already runs in the `Tests (n/5)` partitions, which cover the whole suite;
-    # measured, all 927 files the four legs run were run a second time, for
-    # about ten runner-minutes per PR. A client regression still fails the PR
-    # there. What a PR no longer gets is the per-behaviour status line; main
+    # DAILY AND MANUAL RUNS ONLY. On a pull request (since 2026-12-16) every file
+    # these legs select already runs in the `Tests (n/5)` partitions, and on a
+    # push to main (since 2026-12-26) in the serial AC8 run, which covers the
+    # whole suite too; measured, the second run cost about ten runner-minutes
+    # each time. A client regression still fails the PR and the push there. What
+    # they no longer get is the per-behaviour status line; the daily run on main
     # keeps it, one leg per behaviour, as AFC-19 asks.
     name: client matrix (${{ matrix.leg }})
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     strategy:
       # One behaviour's failure must not hide the others' status.

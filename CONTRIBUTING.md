@@ -75,7 +75,8 @@ A test that fails intermittently can be quarantined instead of blocking
 releases: add `{ name, file, owner, reason, expires }` (ISO date, at most 60 days
 out) to `test/quarantine.json` and declare the test with `quarantinedTest(name,
 fn)` from `src/lib/test-quarantine.ts`. Normal runs skip it; the non-blocking
-`Quarantined tests` CI job runs it and lists it in the job summary. An expired or
+`Quarantined tests` step of the `Lint and typecheck` CI job runs it and lists it
+in the job summary. An expired or
 malformed entry fails `bun run check:quarantine` (part of `check:static`), so fix
 the test or renew the entry deliberately. The list is empty by default.
 
