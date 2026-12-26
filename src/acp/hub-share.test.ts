@@ -54,6 +54,7 @@ function fakeHub() {
       // Refused with an answer: the request arrives and the Hub says no.
       if (state.refusing) {
         state.refused += 1;
+        settle();
         return new Response("refused", { status: 503 });
       }
       state.requests += 1;
@@ -83,6 +84,7 @@ function fakeHub() {
     if (state.dropping) {
       state.dropped += 1;
       socket.destroy();
+      settle();
       return;
     }
     const upstream = connect(server.port as number, "127.0.0.1");
@@ -1069,8 +1071,9 @@ describe("AC4 — an unreachable Hub never touches the turn", () => {
       const reply = await s.h.waitFor((f) => f.id === promptId && f.method === undefined);
       expect(reply.result).toEqual({ stopReason: "end_turn" });
       expect(readFileSync(runLog(s), "utf8")).toBe("ran\n");
-      // The machine kept asking and got nothing: `lost` came from requests that failed this way.
-      expect(s.hub.state[counted]).toBeGreaterThan(0);
+      // The machine keeps asking and gets nothing. `lost` can come from the request that was cut in flight, before
+      // the first new one fails this way, so wait for that one: the turn may end sooner.
+      await s.hub.until(() => s.hub.state[counted] > 0);
 
       const lostAt = s.h.frames.findIndex(stateIs("lost"));
       s.hub.reachable();
