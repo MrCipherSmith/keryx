@@ -63,7 +63,9 @@ jobs:
       # 3000-file cap, every area is reported changed and every job runs.
       # Renames count under both names. The patterns are deliberately wider
       # than each job's direct imports; a missed area costs a red main, a
-      # spare match only costs a runner.
+      # spare match only costs a runner. `hub_web` and `hub_dist` list what the
+      # web bundle and the Hub image are really made of; a file or an import they
+      # miss fails scripts/ci-area-filters.test.ts.
       - name: Classify the pull request's files
         id: areas
         env:
@@ -74,10 +76,10 @@ jobs:
         run: |
           set -euo pipefail
           declare -A pattern=(
-            [hub_web]='^(apps/hub-web/|src/|scripts/build-hub-web|package\.json$|bun\.lock$)'
+            [hub_web]='^(apps/hub-web/|src/(hub|remote-control)/|src/flow/machine\.ts$|docs/requirements/hub-(flow-acceptance|work-management)/schemas/|scripts/build-hub-web|package\.json$|bun\.lock$)'
             [desktop]='^(apps/desktop/|src/integrations/|src/openspec/|src/commands/openspec|\.metaproject/flows/511-|package\.json$|bun\.lock$)'
             [vscode]='^vscode-extension/'
-            [hub_dist]='^(deploy/team-hub/|src/|scripts/|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig)'
+            [hub_dist]='^(deploy/team-hub/|apps/hub-web/|src/(hub|remote-control)/|src/flow/(machine|types)\.ts$|src/lib/(git-revision|shell-syntax|test-preload)|src/review/review-system\.ts$|docs/requirements/(hub-|team-hub-prototype/)|docs/handoffs/hub-work-management-runbook\.md$|LICENSE$|scripts/(package-team-hub|prepare-team-hub-runtime-cache|hub-runtime-cache|build-hub-web|smoke/team-hub)|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig)'
             [real_host]='^(src/harness/|src/lib/hub-machine/|src/lib/safe-exec|src/hub/remote-v2/|src/remote-control/|src/session/|src/commands/(harness-exec|shell|serve)|src/tui/|scripts/(verify-native-coverage|opentui-tests-no-skips)|package\.json$|bun\.lock$)'
             [opentui]='^(src/tui/|src/commands/shell|scripts/(verify-opentui-native|opentui-tests-no-skips)|package\.json$|bun\.lock$)'
           )
@@ -967,9 +969,9 @@ jobs:
     # upgrade and rollback scripts against a real Docker daemon. `release.yml`
     # runs the same scripts before it publishes anything.
     #
-    # On a pull request it runs when the PR touches anything the image can be
-    # built from (`changes.hub_dist`: src/, scripts/, deploy/team-hub/, the
-    # manifest); a PR that only changes docs, apps or .metaproject skips it.
+    # On a pull request it runs when the PR touches anything the image is built
+    # from (`changes.hub_dist`: the packaged archive, what it imports, the
+    # packaging scripts, deploy/team-hub/, the manifest); any other PR skips it.
     name: team-hub-distribution
     needs: changes
     if: ${{ needs.changes.outputs.hub_dist == 'true' }}
