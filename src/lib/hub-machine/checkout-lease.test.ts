@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { acquireCheckoutLease, captureBaseline, observeCheckout, verifyBaseline } from './checkout-lease';
+import { SNAPSHOT_QUOTA, acquireCheckoutLease, assertSnapshotFits, captureBaseline, observeCheckout, verifyBaseline } from './checkout-lease';
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0))
     rmSync(d, { recursive: true, force: true }); });
@@ -79,3 +79,23 @@ test('a checkout observation sees HEAD, cleanliness and an active Git operation 
     writeFileSync(path.join(cwd, '.git', 'MERGE_HEAD'), `${committed.head}\n`);
     expect(observeCheckout(cwd)).toEqual({ ...committed, operation: true });
 });
+test('the size check refuses exactly where a baseline capture of the same edited checkout does', () => {
+    const cwd = repo();
+    const verdict = (check: () => unknown) => { try { check(); return 'fits'; } catch (cause) { return (cause as Error).message; } };
+    const both = () => [verdict(() => assertSnapshotFits(cwd)), verdict(() => captureBaseline(cwd, { requireClean: false }))];
+    const large = path.join(cwd, 'large.bin');
+    const free = SNAPSHOT_QUOTA.bytes - 'baseline'.length;
+    writeFileSync(large, Buffer.alloc(free, 1));
+    expect(both()).toEqual(['fits', 'fits']);
+    writeFileSync(large, Buffer.alloc(free + 1, 1));
+    expect(both()).toEqual(['quota-exceeded', 'quota-exceeded']);
+    rmSync(large);
+    mkdirSync(path.join(cwd, 'many'));
+    for (let i = 0; i < SNAPSHOT_QUOTA.entries - 1; i++) writeFileSync(path.join(cwd, 'many', `${i}`), '');
+    expect(both()).toEqual(['fits', 'fits']);
+    writeFileSync(path.join(cwd, 'many', 'one-more'), '');
+    expect(both()).toEqual(['quota-exceeded', 'quota-exceeded']);
+    // A tracked file that is gone still takes an entry but no bytes, for both.
+    rmSync(path.join(cwd, 'a.txt'));
+    expect(both()).toEqual(['quota-exceeded', 'quota-exceeded']);
+}, 30_000);

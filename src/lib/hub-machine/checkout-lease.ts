@@ -111,6 +111,25 @@ function matchesBlob(object: CommittedObject | undefined, mode: string, bytes: B
     const hash = createHash(object.id.length === 40 ? 'sha1' : 'sha256');
     return hash.update(`blob ${bytes.length}\0`).update(bytes).digest('hex') === object.id;
 }
+const snapshotNames = (cwd: string, untracked: string[]): string[] => [...new Set([...git(cwd, ['ls-files', '-z', '--cached']).toString().split('\0').filter(Boolean), ...untracked])].sort();
+const overQuota = (bytes: number, entries: number): boolean => bytes > SNAPSHOT_QUOTA.bytes || entries >= SNAPSHOT_QUOTA.entries;
+/**
+ * Refuses with quota-exceeded where {@link captureBaseline} would, from file sizes alone. For an edited checkout, whose
+ * capture with `requireClean` stops at checkout-dirty before it measures anything.
+ */
+export function assertSnapshotFits(cwd: string): void {
+    let total = 0, entries = 0;
+    for (const name of snapshotNames(cwd, untrackedNames(cwd))) {
+        const file = path.join(cwd, name);
+        const stat = existsSync(file) ? lstatSync(file) : undefined;
+        if (stat?.isFile()) {
+            total += stat.size;
+            if (overQuota(total, entries))
+                throw new MachineError('quota-exceeded');
+        }
+        entries++;
+    }
+}
 export function captureBaseline(cwd: string, options: {
     requireClean: boolean;
     verifyCommitContents?: boolean;
@@ -121,14 +140,14 @@ export function captureBaseline(cwd: string, options: {
     const untracked = untrackedNames(cwd);
     if (options.requireClean && (trackedChanges(cwd) || untracked.length))
         throw new MachineError('checkout-dirty');
-    const names = [...git(cwd, ['ls-files', '-z', '--cached']).toString().split('\0').filter(Boolean), ...untracked];
+    const names = snapshotNames(cwd, untracked);
     // Git status can hide working bytes via index flags and clean/smudge filters. Full-file upload needs the raw bytes.
     const committed = options.verifyCommitContents && untracked.length === 0 ? committedObjects(cwd, head) : undefined;
     let matchesCommit = committed !== undefined;
     const entries: unknown[] = [];
     const files:WorkspaceBaseline['files']={};
     let total = 0;
-    for (const name of [...new Set(names)].sort()) {
+    for (const name of names) {
         if (name.split('/').includes('..') || path.isAbsolute(name))
             throw new MachineError('unsafe-workspace-path');
         const file = path.join(cwd, name);
@@ -152,7 +171,7 @@ export function captureBaseline(cwd: string, options: {
         if (!stat.isFile())
             throw new MachineError('unsupported-workspace-file');
         total += stat.size;
-        if (total > SNAPSHOT_QUOTA.bytes || entries.length >= SNAPSHOT_QUOTA.entries)
+        if (overQuota(total, entries.length))
             throw new MachineError('quota-exceeded');
         const bytes = readFileSync(file);
         const hash=createHash('sha256').update(bytes).digest('hex');files[name]={mode:stat.mode&0o777,hash};entries.push([name,stat.mode&0o777,hash]);
