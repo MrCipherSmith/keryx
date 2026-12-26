@@ -10,12 +10,14 @@
 // It NEVER throws out (C0-11): every parse error is caught and the file is
 // skipped, so an opt-in ceiling can never break the deterministic seam.
 
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { desktopResourceDirectory } from "../../lib/self-invocation";
 import { isCapabilityEnabled, resolveCapability, type CapabilityAdapter, type CapabilitySpec } from "../../capability/seam";
 import { warnCapabilityDegraded } from "../../capability/warn-once";
 import type { CallEdge, SymbolLayer, SymbolNode } from "../types";
-import { extractSymbolLayer, resolveCrossFileCalls, type TsNode } from "./extract";
+import { compareCalls, compareSymbols, extractSymbolLayer, resolveCrossFileCalls, type TsNode } from "./extract";
 import {
   grammarForFile,
   resolveGrammars,
@@ -32,6 +34,27 @@ export interface FileRecord {
 
 export interface BuildInput {
   files: FileRecord[];
+}
+
+/** Symbol extraction one file at a time, so a caller can keep the results of files that did not change. */
+export interface SymbolExtraction {
+  /** The parser and grammars in use: another value may mean other symbols from the same source. */
+  readonly version: string;
+  /** Whether a grammar for this path is loaded. */
+  handles(filePath: string): boolean;
+  /** The file's own layer, before calls are resolved across files; null when it could not be parsed. */
+  extract(file: FileRecord): SymbolLayer | null;
+}
+
+/** An adapter that can also extract per file. `run` alone is enough for a caller that has every file in hand. */
+export interface IncrementalSymbolAdapter extends CapabilityAdapter<BuildInput, SymbolLayer> {
+  openExtraction(): Promise<SymbolExtraction | null>;
+}
+
+export function isIncrementalSymbolAdapter(
+  adapter: CapabilityAdapter<BuildInput, SymbolLayer>,
+): adapter is IncrementalSymbolAdapter {
+  return typeof (adapter as Partial<IncrementalSymbolAdapter>).openExtraction === "function";
 }
 
 export interface TreesitterAdapterConfig {
@@ -83,7 +106,8 @@ export function describeGrammarDiagnoses(diagnoses: GrammarDiagnosis[]): string 
 // dep is never imported for types either — structural typing only).
 interface ParserLike {
   setLanguage(language: unknown): void;
-  parse(input: string): { rootNode: TsNode } | null;
+  // A tree lives in WASM memory, which the garbage collector does not free.
+  parse(input: string): { rootNode: TsNode; delete?: () => void } | null;
 }
 // Version-tolerant view over the two shipped APIs:
 //   0.22 — default export is the Parser class; `Parser.Language.load`, `Parser.init`.
@@ -208,7 +232,7 @@ function getGrammarDiagnoses(adapter: { getDiagnoses?: () => GrammarDiagnosis[] 
   return typeof adapter.getDiagnoses === "function" ? adapter.getDiagnoses() : [];
 }
 
-class TreesitterAdapter implements CapabilityAdapter<BuildInput, SymbolLayer> {
+class TreesitterAdapter implements IncrementalSymbolAdapter {
   readonly id = "gdgraph.treesitter";
   private grammars: ResolvedGrammar[] = [];
   private diagnoses: GrammarDiagnosis[] = [];
@@ -307,11 +331,11 @@ class TreesitterAdapter implements CapabilityAdapter<BuildInput, SymbolLayer> {
     return this.diagnoses.some((d) => d.status === "ok");
   }
 
-  async run(input: BuildInput): Promise<SymbolLayer> {
+  async openExtraction(): Promise<SymbolExtraction | null> {
     const available: GrammarLanguage[] = this.grammars.map((grammar) => grammar.language);
     const api = normalizeParserApi(this.dep);
     if (!api) {
-      return { symbols: [], calls: [] };
+      return null;
     }
     if (typeof api.init === "function") {
       await api.init();
@@ -320,7 +344,7 @@ class TreesitterAdapter implements CapabilityAdapter<BuildInput, SymbolLayer> {
     // Load + cache one parser per resolved grammar language. Reuse the
     // Language object the `isAvailable()` probe already loaded when present
     // (the common path); fall back to loading directly for a caller that
-    // invokes `run()` without having called `isAvailable()` first.
+    // invokes this without having called `isAvailable()` first.
     const parsers = new Map<GrammarLanguage, ParserLike>();
     for (const grammar of this.grammars) {
       try {
@@ -336,28 +360,47 @@ class TreesitterAdapter implements CapabilityAdapter<BuildInput, SymbolLayer> {
       }
     }
 
+    const parserFor = (filePath: string): { parser: ParserLike; language: GrammarLanguage } | null => {
+      const language = grammarForFile(filePath, available);
+      const parser = language ? parsers.get(language) : undefined;
+      return language && parser ? { parser, language } : null;
+    };
+    const grammarVersions = this.grammars
+      .filter((grammar) => parsers.has(grammar.language))
+      .map((grammar) => `${grammar.language}:${grammar.sha256}`);
+    return {
+      version: [`runtime:${runtimeDigest()}`, ...grammarVersions].join(" "),
+      handles: (filePath) => parserFor(filePath) !== null,
+      extract(file) {
+        const found = parserFor(file.path);
+        if (!found) return null;
+        try {
+          const tree = found.parser.parse(file.content);
+          try {
+            return tree?.rootNode ? extractSymbolLayer(tree.rootNode, file.path, symbolLanguage(found.language)) : null;
+          } finally {
+            tree?.delete?.();
+          }
+        } catch {
+          // Parse failure on one file ⇒ skip it deterministically.
+          return null;
+        }
+      },
+    };
+  }
+
+  async run(input: BuildInput): Promise<SymbolLayer> {
+    const extraction = await this.openExtraction();
     const symbols: SymbolNode[] = [];
     const calls: CallEdge[] = [];
+    if (!extraction) {
+      return { symbols, calls };
+    }
     for (const file of [...input.files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
-      const language = grammarForFile(file.path, available);
-      if (!language) {
-        continue;
-      }
-      const parser = parsers.get(language);
-      if (!parser) {
-        continue;
-      }
-      try {
-        const tree = parser.parse(file.content);
-        if (!tree?.rootNode) {
-          continue;
-        }
-        const layer = extractSymbolLayer(tree.rootNode, file.path, symbolLanguage(language));
-        symbols.push(...layer.symbols);
-        calls.push(...layer.calls);
-      } catch {
-        // Parse failure on one file ⇒ skip it deterministically.
-      }
+      const layer = extraction.extract(file);
+      if (!layer) continue;
+      symbols.push(...layer.symbols);
+      calls.push(...layer.calls);
     }
 
     return {
@@ -366,6 +409,16 @@ class TreesitterAdapter implements CapabilityAdapter<BuildInput, SymbolLayer> {
       // sorting, so callers/impact don't under-report across module boundaries.
       calls: resolveCrossFileCalls(symbols, calls).sort(compareCalls),
     };
+  }
+}
+
+/** The installed parser runtime, by its WASM file. A compiled binary carries its own, which the package version covers. */
+function runtimeDigest(): string {
+  try {
+    const wasm = Bun.resolveSync("web-tree-sitter/tree-sitter.wasm", import.meta.dir);
+    return createHash("sha256").update(readFileSync(wasm)).digest("hex");
+  } catch {
+    return "bundled";
   }
 }
 
@@ -422,24 +475,4 @@ function normalizeParserApi(dep: unknown): ParserApi | null {
     loadLanguage,
     create: () => new ParserClass(),
   };
-}
-
-function compareSymbols(a: SymbolNode, b: SymbolNode): number {
-  if (a.path !== b.path) {
-    return a.path < b.path ? -1 : 1;
-  }
-  if (a.startLine !== b.startLine) {
-    return a.startLine - b.startLine;
-  }
-  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
-}
-
-function compareCalls(a: CallEdge, b: CallEdge): number {
-  if (a.from !== b.from) {
-    return a.from < b.from ? -1 : 1;
-  }
-  if (a.to !== b.to) {
-    return a.to < b.to ? -1 : 1;
-  }
-  return a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0;
 }

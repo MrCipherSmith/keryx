@@ -5,7 +5,7 @@ import path from "node:path";
 import { beforeEach, expect, mock, test } from "bun:test";
 import { createTreesitterSpec, resolveTreesitterCapability, type BuildInput } from "./adapter";
 import type { TsNode } from "./extract";
-import { enrichBuildWithSymbols } from "../enrich";
+import { enrichBuildWithSymbols, type SourceFile } from "../enrich";
 import { hasWarned, resetWarnOnce } from "../../capability/warn-once";
 import { setTreesitterEnabled } from "../symbols-capability";
 import type { CallEdge, SymbolLayer, SymbolNode } from "../types";
@@ -269,6 +269,10 @@ test("AC5.req3 — missing and incompatible are genuinely different values end t
   }
 });
 
+function emptySource(filePath: string): SourceFile {
+  return { path: filePath, contentHash: "", read: async () => ({ content: "", contentHash: "" }) };
+}
+
 test("AC1.1 additive write path — enrich writes symbols.jsonl + calls.jsonl via a mock adapter", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-enrich-"));
   try {
@@ -296,7 +300,7 @@ test("AC1.1 additive write path — enrich writes symbols.jsonl + calls.jsonl vi
       run: async (_input: BuildInput) => expectedLayer,
     });
 
-    const result = await enrichBuildWithSymbols(root, [{ path: "src/x.ts", content: "" }], injected);
+    const result = await enrichBuildWithSymbols(root, [emptySource("src/x.ts")], { resolve: injected });
     expect(result.enriched).toBe(true);
     expect(result.symbols).toBe(1);
 
@@ -384,7 +388,7 @@ test("Python grammar resolution — grammarForFile selects python for .py files"
 //
 // Every test above injects an explicit `CapabilityResolver`/`dep`, bypassing
 // `resolveTreesitterCapability` entirely. The REAL call site
-// (`build.ts` → `enrichBuildWithSymbols(projectRoot, fileRecords)`, no
+// (`build.ts` → `enrichBuildWithSymbols(projectRoot, sources, …)`, no
 // resolver argument) goes through `resolveTreesitterCapability`'s literal
 // `await import("web-tree-sitter")` fast path with NO injected resolver at
 // all. These tests exercise that exact default path and, via the
@@ -445,10 +449,9 @@ test("default path, capability DISABLED (enabled: false) — resolveTreesitterCa
 test("default path, capability DISABLED — enrichBuildWithSymbols (no injected resolver) degrades cleanly with no writes and no dep-load attempt", async () => {
   const root = await makeDisabledOrAbsentWorkspace("absent");
   try {
-    // No third argument ⇒ the real production default path (build.ts calls
-    // enrichBuildWithSymbols with exactly two arguments).
-    const result = await enrichBuildWithSymbols(root, [{ path: "src/x.ts", content: "" }]);
-    expect(result).toEqual({ enriched: false, symbols: 0, calls: 0 });
+    // No `resolve` ⇒ the real production default path (build.ts passes none).
+    const result = await enrichBuildWithSymbols(root, [emptySource("src/x.ts")]);
+    expect(result).toEqual({ enriched: false, symbols: 0, calls: 0, extracted: 0 });
     expect(webTreeSitterImportAttempts).toBe(0);
 
     const storage = path.join(root, ".metaproject", "data", "gdgraph", "storage");
