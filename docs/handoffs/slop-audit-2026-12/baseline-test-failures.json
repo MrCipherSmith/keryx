@@ -1,0 +1,97 @@
+{
+ "1": {
+  "complete": true,
+  "failures_by_file": {
+   "src/cli.test.ts": 4,
+   "src/commands/ctx.test.ts": 1,
+   "src/commands/shell-pause.process.test.ts": 2,
+   "src/commands/skills.bundled-verify.test.ts": 5,
+   "src/commands/skills.verify-json.test.ts": 1,
+   "src/flow/delivery.test.ts": 24,
+   "src/flow/task-plan.test.ts": 4,
+   "src/forgetting/propagation.test.ts": 1,
+   "src/integrations/issues-launch.test.ts": 1,
+   "src/lib/hub-machine/bridge.refused-events.network.test.ts": 1,
+   "src/lib/safe-exec.hostile-cwd.e2e.test.ts": 2,
+   "src/remote/approval-mirror.test.ts": 1,
+   "src/remote/hub-link.http.test.ts": 1,
+   "src/sac/fwk-parity.test.ts": 3,
+   "src/security/detect/labelled-passwords.test.ts": 1,
+   "src/security/detect/pii-phone-linear-time.test.ts": 1,
+   "src/security/detect/secrets.test.ts": 1,
+   "src/testing/service.test.ts": 4,
+   "src/wiki/evidence.test.ts": 1
+  }
+ },
+ "2": {
+  "complete": true,
+  "failures_by_file": {
+   "src/commands/projects.escape.test.ts": 1,
+   "src/commands/sync-forgetting.test.ts": 1,
+   "src/harness/external/acp-client.process.test.ts": 1,
+   "src/harness/process/sandbox/network-run.test.ts": 1,
+   "src/harness/process/sandbox/tls-ca.test.ts": 1,
+   "src/harness/web/web-content.test.ts": 1,
+   "src/hub/git-delivery.test.ts": 7,
+   "src/hub/mcp-bridge.test.ts": 2,
+   "src/hub/remote-v2/backpressure.network.test.ts": 1,
+   "src/lib/hub-machine/bridge.approvals.network.test.ts": 2,
+   "src/lib/hub-machine/bridge.queue-lookup.network.test.ts": 1,
+   "src/lib/jsonc.test.ts": 1,
+   "src/lib/serve-server.test.ts": 1,
+   "src/review/recorded-delta.test.ts": 1,
+   "src/security/detect/pii-linear-time.test.ts": 6,
+   "src/session/host.production.test.ts": 1,
+   "src/tui/trigger-run-now.test.ts": 1
+  }
+ },
+ "3": {
+  "complete": true,
+  "failures_by_file": {
+   "src/acp/assistant-keryx.test.ts": 1,
+   "src/commands/test-command.test.ts": 5,
+   "src/harness/tool/builtin/spawn-subagent-native-budget.e2e.test.ts": 1,
+   "src/health/util-unreadable-dir.test.ts": 2,
+   "src/hub/delivery-queue.test.ts": 1,
+   "src/lib/hub-machine/bridge.control.network.test.ts": 2,
+   "src/lib/hub-machine/bridge.network.test.ts": 4,
+   "src/lib/hub-machine/bridge.queue-refusal.network.test.ts": 1,
+   "src/lib/serve-approvals-durability.test.ts": 1,
+   "src/lib/user-store-race.test.ts": 2,
+   "src/mcp-servers/config.overlay-states.test.ts": 1,
+   "src/remote/own-answer.test.ts": 1,
+   "src/security/detect/exfil.test.ts": 10,
+   "src/security/detect/plain-numbers.test.ts": 1,
+   "src/sync/provenance.test.ts": 1,
+   "src/wiki/section-forgetting.test.ts": 7
+  }
+ },
+ "4": {
+  "complete": false,
+  "failures_by_file": {
+   "bench/jev-review/adapters/ci-triage.test.ts": 1,
+   "bench/jev-review/run.test.ts": 2,
+   "src/acp/shell-profile.test.ts": 1,
+   "src/commands/bundle.test.ts": 1,
+   "src/commands/cli-unknown-flags.test.ts": 6
+  }
+ },
+ "5": {
+  "complete": false,
+  "failures_by_file": {
+   "src/bundle/uninstall.test.ts": 1,
+   "src/commands/acp.process.test.ts": 7,
+   "src/commands/review-operator-cli.test.ts": 1,
+   "src/commands/shell-base-url.test.ts": 3,
+   "src/commands/shell-cli-validation.test.ts": 4,
+   "src/commands/shell-restored-session.test.ts": 1,
+   "src/commands/trigger-run.e2e.test.ts": 1,
+   "src/commands/trigger-schedule.e2e.test.ts": 1,
+   "src/gdskills/overlay-source.test.ts": 4,
+   "src/harness/tool/builtin/shell-exec-tool.test.ts": 1,
+   "src/health/run-unreadable-dir.test.ts": 1,
+   "src/health/sources/tests.test.ts": 1,
+   "src/lib/hub-machine/bridge.expired-idle-refusal.network.test.ts": 1
+  }
+ }
+}
