@@ -128,3 +128,14 @@ test('a run that dirties its checkout republishes the inventory at its run-end b
  const next=await s.turn(lease,'A next turn on the same session',{busyPolicy:'reject'});await s.waitRun(next.runId!,v=>v.state==='succeeded');
  await wait(s.read,v=>v.state==='idle'&&v.activeRunId===null);expect((await read()).inventory!.inventoryVersion).toBe(after.inventoryVersion);
 },40000);
+test('a session refused for an outdated HEAD makes the machine publish the real one at once',async()=>{
+ // The re-measure interval is at its 60 s bound, so only the refusal can publish the commit within this test.
+ const state=await local();const started=await startBridge(state,{inventoryIntervalMs:60000},scriptedProvider([]));
+ const read=()=>get<MachineView>(`/hub/v2/machines/${state.machine.machineId}`);
+ const old=(await wait(read,v=>v.connected&&v.inventory!==null)).inventory!;
+ writeFileSync(path.join(state.cwd,'committed.txt'),'a developer commit\n');expect(git(state.cwd,'add','committed.txt').exitCode).toBe(0);expect(git(state.cwd,'commit','-qm','developer commit').exitCode).toBe(0);
+ const head=git(state.cwd,'rev-parse','HEAD').stdout.trim();
+ expect((await read()).inventory!.checkouts[0]!.headSha).toBe(old.checkouts[0]!.headSha);
+ await success(await post(`/hub/v2/projects/${hub().project.id}/sessions`,{machineId:state.machine.machineId,checkoutId:'checkout',agentProfileId:'fixture',expectedInventoryVersion:old.inventoryVersion,expectedHeadSha:old.checkouts[0]!.headSha,capabilityDigest:started.digest,policyDigest:started.digest,title:'Chosen on an old HEAD'}));
+ expect((await wait(read,v=>v.inventory!.checkouts[0]!.headSha===head)).inventory!.inventoryVersion).toBe(old.inventoryVersion+1);
+},40000);

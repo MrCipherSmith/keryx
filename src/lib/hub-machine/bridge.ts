@@ -18,6 +18,7 @@ import { readAllRecovery, verifyReconciliationReceipt } from './recovery';
 import { applyStartingCommand } from './admission';
 import { MachineCommandScope, MachineSelectionScope } from './authority';
 import { MachineExecutionPool } from './pool';
+import { InventoryCadence } from './inventory-cadence';
 import { MachineLedger, targetRun, UNDECIDED_PAGE } from './ledger';
 import { MachineError, machineFailure, machineNoticeCode, type MachineResult } from './errors';
 import { resolveProductionMachineProfile, type MachineProfile } from './production';
@@ -42,8 +43,6 @@ const refusedAnswer = (command: SessionCommand, receipt: SessionHostReceipt): bo
 const TERMINAL_RUN_STATES = new Set(['succeeded', 'failed', 'cancelled', 'rejected', 'lost']);
 /** Local log GC cadence; the first pass runs on every (re)connect once Hub cursors are reconciled. */
 const RETENTION_INTERVAL_MS = 3600000;
-/** How often mapped checkouts are re-measured while connected (HEAD, cleanliness, Git operation; never file content). Publication follows only a change. */
-const INVENTORY_REMEASURE_MS = 10000;
 type RemoteRun = Control['RecoveryPage']['runs'][number];
 /** A capability page before its publication version is assigned (distributes over the catalogue and routing page kinds). */
 type UnversionedCapabilityPage = Control['CapabilityPage'] extends infer Page ? Page extends unknown ? Omit<Page, 'projectionVersion' | 'inventoryVersion'> : never : never;
@@ -69,7 +68,7 @@ export interface MachineBridgeOptions {
     runLogByteLimit?: number;
     /** Shortens how long hosted approvals and confirmation cards stay answerable; absent keeps the frozen 120 s. */
     decisionTtlMs?: number;
-    /** How often mapped checkouts are re-measured while connected, 100 ms to 60 s; absent keeps 10 s. */
+    /** A fixed re-measure interval for mapped checkouts, 100 ms to 60 s; absent backs off from 10 s to 60 s while nothing changes. */
     inventoryIntervalMs?: number;
 }
 /** The detail of a command asked about again that this ledger started before and has no answer for. */
@@ -137,7 +136,7 @@ export class MachineBridge {
     private reconnectAttempts = 0;
     private outboxTimer: ReturnType<typeof setTimeout> | undefined;
     private retentionTimer: ReturnType<typeof setInterval> | undefined;
-    private inventoryTimer: ReturnType<typeof setInterval> | undefined;
+    private inventoryCadence: InventoryCadence | undefined;
     /** What the last complete inventory publication measured (observeCheckout per mapping) and published; undefined forces the next one. */
     private inventoryObserved: string | undefined;
     private inventoryContent: string | undefined;
@@ -191,8 +190,8 @@ export class MachineBridge {
             this.context = new MachineContextSync({ hubUrl: e.hubUrl, token: readMachineSecret(e), cacheRoot: path.join(machineStateDir(this.options.configDir, e.hubId), 'context'), mappings: e.mappings.filter(m => existsSync(path.join(m.cwd, '.metaproject', 'index.md'))) });
             this.retentionTimer = setInterval(() => this.retireExpiredLogs(), RETENTION_INTERVAL_MS);
             this.retentionTimer.unref?.();
-            this.inventoryTimer = setInterval(() => this.refreshInventory(), this.options.inventoryIntervalMs ?? INVENTORY_REMEASURE_MS);
-            this.inventoryTimer.unref?.();
+            this.inventoryCadence = new InventoryCadence(() => this.measureInventory(), this.options.inventoryIntervalMs);
+            this.inventoryCadence.start();
             try {
                 await this.connect();
             }
@@ -254,6 +253,7 @@ export class MachineBridge {
         this.retireExpiredLogs();
         this.ready = true;
         this.reconnectAttempts = 0;
+        this.inventoryCadence?.reset();
         this.kick();
         for (const result of this.ledger!.pendingResults()) {
             const run = this.runs.get(result.runId);
@@ -346,17 +346,23 @@ export class MachineBridge {
             return { unobservable: machineFailure(cause).code };
         } }));
     }
-    /**
-     * Re-measures the mapped checkouts while connected, at a bounded cadence and at session create/close and run-end boundaries,
-     * and publishes the complete projection again only when what Hub sees changed (a commit, a dirtied or cleaned checkout), at
-     * the durable content-keyed version. An unchanged projection is never sent twice on one connection.
-     */
+    /** A session create/close or run-end boundary: measure now and return to the fast cadence. */
     private refreshInventory(): void {
+        this.measureInventory();
+        this.inventoryCadence?.reset();
+    }
+    /**
+     * Re-measures the mapped checkouts while connected (on {@link InventoryCadence} and at the boundaries above), and publishes
+     * the complete projection again only when what Hub sees changed (a commit, a dirtied or cleaned checkout), at the durable
+     * content-keyed version. An unchanged projection is never sent twice on one connection. True when a change was seen.
+     */
+    private measureInventory(): boolean {
         if (!this.ready || this.stopped || !this.connection?.connected)
-            return;
+            return false;
         try {
-            if (this.observeCheckouts() !== this.inventoryObserved)
-                this.publishInventory(false);
+            if (this.observeCheckouts() === this.inventoryObserved)
+                return false;
+            this.publishInventory(false);
         }
         catch (cause) {
             // A publication cut short (a full send buffer) is repeated whole at the next re-measure; Hub accepts the identical replay.
@@ -364,6 +370,7 @@ export class MachineBridge {
             this.inventoryContent = undefined;
             this.notice(cause);
         }
+        return true;
     }
     private async reportChatConsent(connection: MachineConnection): Promise<void> {
         const policy = this.options.policy;
@@ -954,8 +961,11 @@ export class MachineBridge {
         let marked = false;
         try {
             const baseline = captureBaseline(mapping.cwd, { requireClean: false, verifyCommitContents: true });
-            if (baseline.head !== c.body.expectedHeadSha)
+            if (baseline.head !== c.body.expectedHeadSha) {
+                // Hub chose this HEAD from a view that is now proven old: publish the real one at once, so a retry works.
+                this.refreshInventory();
                 throw new MachineError('stale-reference');
+            }
             const workspace = createOwnedWorkspace(mapping.cwd, () => lease.assertOwnership(), baseline);
             const keepResultsLocal = baseline.matchesCommit !== true;
             const application = await this.connection!.authorization(c.commandId, { commandDigest: c.commandDigest, policyDigest: profile.policyDigest, target: c.target, controller: null }, c.authorizedBy);
@@ -1933,8 +1943,7 @@ export class MachineBridge {
         return; this.stopped = true; this.ready = false; if (this.reconnectTimer)
         clearTimeout(this.reconnectTimer); if (this.outboxTimer)
         clearTimeout(this.outboxTimer); if (this.retentionTimer)
-        clearInterval(this.retentionTimer); if (this.inventoryTimer)
-        clearInterval(this.inventoryTimer); this.connection?.close(); if (this.pumpTask)
+        clearInterval(this.retentionTimer); this.inventoryCadence?.stop(); this.connection?.close(); if (this.pumpTask)
         await Promise.allSettled([this.pumpTask]); await Promise.allSettled([...this.ownerTasks]); let provenStop = true; for (const hosted of this.hosted.values()) {
         hosted.host.setConnected(false);
         await hosted.host.dispose('machine-stop');
