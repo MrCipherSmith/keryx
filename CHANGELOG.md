@@ -8,6 +8,7 @@ All notable changes to `keryx` are documented here. The format follows
 ### Changed
 
 - `keryx ctx rg`, `read`, `run` and `diff` load only the small bundle the hooks use, so they start several times faster. Their output is the same.
+- The gdgraph `post-commit` hook rebuilds the graph in the background, so a commit no longer waits for it. One build runs at a time per checkout, and a commit made meanwhile is built after it. Right after a commit the graph can still be the previous one. `KERYX_GDGRAPH_HOOK_REBUILD=wait` restores the old behaviour. Run `keryx update --hooks` to get the new hook.
 
 ### Fixed
 
