@@ -128,6 +128,9 @@ export async function startMockHttpMcpServer(options: MockOptions = {}): Promise
 
   const server = Bun.serve({
     port: 0,
+    // The address the url names. Bound to every interface, macOS can hand out a port another program already holds on
+    // 127.0.0.1, and that program then answers instead of this server.
+    hostname: "127.0.0.1",
     idleTimeout: 30,
     async fetch(request): Promise<Response> {
       const headers: Record<string, string> = {};

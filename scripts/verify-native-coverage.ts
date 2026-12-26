@@ -7,8 +7,8 @@
  * production-assembled runtime in an isolated child (synthetic HOME/config, loopback provider, no inherited credentials).
  */
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { canonicalDigest, type Control } from "../src/remote-control/protocol";
 import { SAFE_BUN_SPAWN_ARGS } from "../src/lib/safe-exec";
@@ -346,9 +346,10 @@ async function runHarness(input: { cases: { variantId: string; handlerName: stri
     // Identical committed checkouts (fixed identity and dates, no global config or hooks) so both paths see the same owned baseline.
     const gitEnv = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? root, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0",
       GIT_AUTHOR_NAME: "Parity", GIT_AUTHOR_EMAIL: "parity@example.invalid", GIT_COMMITTER_NAME: "Parity", GIT_COMMITTER_EMAIL: "parity@example.invalid", GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" };
-    const checkout = async (name: string) => {
+    /** The one checkout every other is a copy of: building it takes about a dozen git processes, a copy takes none. */
+    const buildTemplate = async (): Promise<string> => {
       // A Keryx-initialized checkout: the managed ignore block `keryx init` writes keeps runtime-internal .metaproject/data writes out of the owned baseline.
-      const cwd = join(root, `checkout-${name}`); await mkdir(cwd); await writeFile(join(cwd, "seed.txt"), "seed\n"); await writeFile(join(cwd, ".gitignore"), renderMetaprojectGitignoreBlock());
+      const cwd = join(root, "checkout-template"); await mkdir(cwd); await writeFile(join(cwd, "seed.txt"), "seed\n"); await writeFile(join(cwd, ".gitignore"), renderMetaprojectGitignoreBlock());
       // Committed project content the drill-down inspectors select: one configured trigger and one workspace, created through their own services.
       await mkdir(join(cwd, ".metaproject"));
       // The routing index `keryx init` writes: the production machine profile serves only a Keryx-initialized checkout.
@@ -359,7 +360,7 @@ async function runHarness(input: { cases: { variantId: string; handlerName: stri
       await new WorkspaceService({ workspaceRoot: cwd, authorizationServer: localWorkspaceAuthorizationServer(), now: () => new Date("2026-01-01T00:00:00Z"),
         strictGuard: { mode: "strict", availability: "available", decision: "pass", policyRevision: "local-offline-v1" } }).create({ request: undefined, requestCorrelationId: "native-parity-correlation-0001", id: WORKSPACE, title: "Native parity workspace" });
       const git = async (args: string[]) => { if (await Bun.spawn(["git", ...args], { cwd, env: gitEnv, stdout: "ignore", stderr: "ignore" }).exited !== 0) throw new Error(`fixture git ${args.at(-1)} failed`); };
-      await git(["init", "-q"]);
+      await git(["init", "-q", "--template="]); // no sample hooks: every checkout would copy them
       // One committed local Flow (`/flow origin` reads and writes this store), created through the flow service itself.
       const flows = createFlowService(flowServiceDeps());
       await flows.init({ cwd, title: "Native parity" });
@@ -368,10 +369,17 @@ async function runHarness(input: { cases: { variantId: string; handlerName: stri
       await writeFile(join(cwd, ".metaproject", "flows", acFlow.dir.split("/").at(-1)!, "acceptance-criteria.md"),
         "# Acceptance Criteria\n\n## Criteria\n\n- AC1: `seed.txt` keeps the parity seed line.\n- AC2: Live check confirms the real endpoint.\n");
       await flows.freeze({ cwd, id: acFlow.flow.id });
-      // One local session whose slate is bound to the workspace, as an agent's first real task binds one (sessions live under the isolated KERYX_DATA_DIR).
+      for (const args of [["add", "seed.txt", ".gitignore", ".metaproject"], ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "-qm", "parity fixture"]]) await git(args);
+      return cwd;
+    };
+    let template: Promise<string> | undefined;
+    const checkout = async (name: string) => {
+      const cwd = join(root, `checkout-${name}`);
+      await cp(await (template ??= buildTemplate()), cwd, { recursive: true });
+      // One local session whose slate is bound to the workspace, as an agent's first real task binds one (sessions live under the isolated
+      // KERYX_DATA_DIR). It is keyed by the checkout's own path, so it belongs to the copy and not to the template.
       const slated = createLocalSession({ cwd, title: "Native parity slate", id: SLATE_SESSION });
       await writeSlate(slated.dir, () => ({ workspaceId: WORKSPACE, anchors: { root: cwd, touched: ["seed.txt"] }, course: {}, seeds: [] }));
-      for (const args of [["add", "seed.txt", ".gitignore", ".metaproject"], ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "-qm", "parity fixture"]]) await git(args);
       return cwd;
     };
     let serial = 0;
@@ -592,8 +600,41 @@ async function sourceHashes(root: string, inventory: NativeCoverageInventory): P
   const paths = new Set(inventory.commands.flatMap((command) => command.sources.map((source) => source.path)));
   return new Map(await Promise.all([...paths].map(async (file) => [file, await sha256(root, file)] as const)));
 }
-/** Executes every audited variant in an isolated child: synthetic HOME/XDG/config and data dirs, no inherited credentials or ambient configuration. */
-export async function collectParityRun(root: string, inventory: NativeCoverageInventory, only?: readonly string[]): Promise<ParityRun> {
+/** Variants a child process is worth starting for: loading the harness costs about as much as this many cases. */
+const MIN_SHARD = 12;
+/** How many isolated children share the audited variants. Half the cores: the cases mostly wait for short git processes. */
+export function parityShardCount(rows: number, cores: number = availableParallelism()): number {
+  return Math.max(1, Math.min(8, Math.floor(cores / 2), Math.ceil(rows / MIN_SHARD)));
+}
+/**
+ * Deals the variants of one command to one shard, in audited order: a command's variants may meet state an earlier one left in the
+ * shared user config, and they keep meeting it. Lifecycle scenarios share one set of enrolled machines, so they stay together too.
+ */
+export function parityShards<T extends { commandName: string; case: ParityCase }>(rows: readonly T[], count: number): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = row.case.scenario?.startsWith("bridge-") === true ? "bridge" : `command:${row.commandName}`;
+    const group = groups.get(key); if (group === undefined) groups.set(key, [row]); else group.push(row);
+  }
+  const shards: T[][] = Array.from({ length: Math.min(count, groups.size) }, () => []);
+  for (const group of [...groups.values()].sort((a, b) => b.length - a.length)) shards.reduce((least, shard) => shard.length < least.length ? shard : least).push(...group);
+  return shards;
+}
+/** Executes every audited variant in isolated children: synthetic HOME/XDG/config and data dirs, no inherited credentials or ambient configuration. */
+export async function collectParityRun(root: string, inventory: NativeCoverageInventory, only?: readonly string[], shardCount?: number): Promise<ParityRun> {
+  const rows = inventory.variants.filter((row) => only === undefined || only.includes(row.id)).map((row) => ({ commandName: row.commandName, variantId: row.id, handlerName: row.handlerName, case: parityCaseFor(row) }));
+  if (rows.length === 0) throw new NativeCoverageGateError("parity-harness-failed", "no parity case selected");
+  // Settled, not raced: a failing shard must not leave its siblings running behind the thrown error.
+  const settled = await Promise.allSettled(parityShards(rows, shardCount ?? parityShardCount(rows.length)).map((cases) => runParityShard(root, cases)));
+  const failed = settled.find((entry) => entry.status === "rejected"); if (failed !== undefined) throw failed.reason;
+  const runs = settled.flatMap((entry) => entry.status === "fulfilled" ? [entry.value] : []);
+  const catalogue = runs[0]!.catalogue;
+  if (runs.some((run) => run.catalogue.catalogueDigest !== catalogue.catalogueDigest)) throw new NativeCoverageGateError("parity-harness-failed", "parity subject catalogue changed between shards");
+  const outcomes = new Map(runs.flatMap((run) => run.outcomes).map((outcome) => [outcome.variantId, outcome]));
+  // Audited order, whatever the shards were: receipts read the same however many children earned them.
+  return { catalogue, outcomes: rows.map((row) => { const outcome = outcomes.get(row.variantId); if (outcome === undefined) throw new NativeCoverageGateError("parity-harness-failed", `no outcome for ${row.variantId}`); return outcome; }) };
+}
+async function runParityShard(root: string, cases: readonly { variantId: string; handlerName: string | null; case: ParityCase }[]): Promise<ParityRun> {
   const work = await mkdtemp(join(tmpdir(), "native-parity-run-"));
   try {
     const home = join(work, "home"); const xdg = join(work, "xdg"); await mkdir(join(xdg, "keryx"), { recursive: true }); await mkdir(home);
@@ -604,9 +645,8 @@ export async function collectParityRun(root: string, inventory: NativeCoverageIn
     const bin = join(work, "bin"); await mkdir(bin);
     const quote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
     await writeFile(join(bin, "keryx"), `#!/bin/sh\nexec ${quote(process.execPath)} ${SAFE_BUN_SPAWN_ARGS.join(" ")} ${quote(join(root, "src/cli.ts"))} "$@"\n`, { mode: 0o755 });
-    const rows = inventory.variants.filter((row) => only === undefined || only.includes(row.id));
     const input = join(work, "cases.json"); const output = join(work, "outcomes.json");
-    await writeFile(input, JSON.stringify({ cases: rows.map((row) => ({ variantId: row.id, handlerName: row.handlerName, case: parityCaseFor(row) })) }));
+    await writeFile(input, JSON.stringify({ cases }));
     const child = Bun.spawn([process.execPath, "--no-env-file", join(root, "scripts/verify-native-coverage.ts"), "--harness", input, output], { cwd: root, stdout: "pipe", stderr: "pipe",
       // Product git calls (checkout baselines, leases, the bridge's mapping checks) see no developer or system git configuration either.
       env: { PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`, HOME: home, XDG_DATA_HOME: xdg, XDG_CONFIG_HOME: join(work, "xdg-config"), KERYX_DATA_DIR: join(work, "data"), TMPDIR: work, LANG: "C.UTF-8",

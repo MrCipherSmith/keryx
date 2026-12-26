@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { canonicalDigest } from "../src/remote-control/protocol";
 import { buildNativeCoverageDescriptor, checkNativeCommandCoverage, currentNativeCoverageSubject, receiptParity, registeredNativeCommandNames, type NativeCoverageDescriptor, type NativeNormalizedOutcome } from "../src/session/commands/coverage";
-import { checkEmbeddedDescriptor, collectParityRun, DESCRIPTOR_PATH, INVENTORY_PATH, judgeNativeCoverage, readInventory, receiptsFor, sourceHashes, stalePins } from "./verify-native-coverage";
+import { checkEmbeddedDescriptor, collectParityRun, DESCRIPTOR_PATH, INVENTORY_PATH, judgeNativeCoverage, parityCaseFor, parityShardCount, parityShards, readInventory, receiptsFor, sourceHashes, stalePins } from "./verify-native-coverage";
 import { detectSandboxLauncher } from "../src/harness/process/sandbox/detect";
 
 const root = resolve(import.meta.dir, "..");
@@ -20,6 +20,27 @@ async function embedded(): Promise<NativeCoverageDescriptor> {
   return (await import("../src/session/native-coverage.generated")).NATIVE_COVERAGE_DESCRIPTOR as NativeCoverageDescriptor;
 }
 
+test("shards keep every variant once, a command's variants together and in order, and the lifecycle scenarios on one machine set", async () => {
+  const inventory = await readInventory(root);
+  const rows = inventory.variants.map((row) => ({ commandName: row.commandName, id: row.id, case: parityCaseFor(row) }));
+  const keyOf = (row: (typeof rows)[number]) => row.case.scenario?.startsWith("bridge-") === true ? "bridge" : row.commandName;
+  for (const count of [1, 2, 5, 8]) {
+    const shards = parityShards(rows, count);
+    expect(shards).toHaveLength(count);
+    expect(shards.flat().map((row) => row.id).sort()).toEqual(rows.map((row) => row.id).sort());
+    for (const key of new Set(rows.map(keyOf))) {
+      const holding = shards.filter((shard) => shard.some((row) => keyOf(row) === key));
+      expect({ key, shards: holding.length }).toEqual({ key, shards: 1 });
+      expect(holding[0]!.filter((row) => keyOf(row) === key).map((row) => row.id)).toEqual(rows.filter((row) => keyOf(row) === key).map((row) => row.id));
+    }
+  }
+});
+test("a small run stays in one child and a large one never takes more than half the cores", () => {
+  expect(parityShardCount(5, 16)).toBe(1);
+  expect(parityShardCount(270, 10)).toBe(5);
+  expect(parityShardCount(270, 64)).toBe(8);
+  expect(parityShardCount(270, 1)).toBe(1);
+});
 test.skipIf(!launcher.available)(`receipts come from executing the same variant through the real terminal adapter and headless host, and expose failing parity${needsSandbox}`, async () => {
   const inventory = await readInventory(root);
   const run = await collectParityRun(root, inventory, ["routing.category-assignments", "status.default", "reasoning.high", "reasoning.off", "trail.tool-NAME", "intake.list", "interrupt.default", "model.select", "history.N-1-20",
