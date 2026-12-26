@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { isHookInvocation } from "./bin/cli";
+import { isHookInvocation, isRoutedCtxInvocation } from "./bin/cli";
 
 const ROOT = path.resolve(import.meta.dir, "..");
 const ENTRIES = ["src/bin/cli.ts", "src/cli-hooks.ts", "src/cli.ts"];
@@ -124,6 +124,40 @@ describe("the thin entry and the full CLI", () => {
       expect([args, isHookInvocation(args)]).toEqual([args, false]);
     }
     const args = ["security", "check-input", "--help"];
+    expect(await run(path.join(dist, "cli.js"), args, "")).toEqual(await run(path.join(dist, "cli-main.js"), args, ""));
+  }, 30_000);
+});
+
+describe("routed ctx calls", () => {
+  type Case = { name: string; args: string[]; code: number };
+  /** Each run names its own artifact; everything else must be the same bytes. */
+  const withoutArtifactIds = (result: { code: number; out: string; err: string }) => ({
+    ...result,
+    out: result.out.replaceAll(/\d{4}-\d{2}-\d{2}T[\d-]+Z-[0-9a-f]+/g, "<artifact>"),
+  });
+
+  test.each<Case>([
+    { name: "rg with matches", args: ["ctx", "rg", "schemaVersion", ".metaproject"], code: 0 },
+    { name: "rg without a match", args: ["ctx", "rg", "no-such-text-anywhere", ".metaproject"], code: 1 },
+    { name: "rg --json", args: ["ctx", "rg", "schemaVersion", ".metaproject", "--json"], code: 0 },
+    { name: "read", args: ["ctx", "read", ".metaproject/security.config.json", "--mode", "compact"], code: 0 },
+    { name: "read of a missing file", args: ["ctx", "read", "absent.txt"], code: 1 },
+    { name: "run", args: ["ctx", "run", "--", "echo", "--help"], code: 0 },
+    { name: "run with a failing command", args: ["ctx", "run", "--", "sh", "-c", "exit 3"], code: 3 },
+    { name: "run without a command", args: ["ctx", "run"], code: 1 },
+  ])("$name: same stdout, stderr and exit code", async ({ args, code }) => {
+    expect(isRoutedCtxInvocation(args)).toBe(true);
+    const fast = withoutArtifactIds(await run(path.join(dist, "cli.js"), args, ""));
+    const full = withoutArtifactIds(await run(path.join(dist, "cli-main.js"), args, ""));
+    expect(fast).toEqual(full);
+    expect(fast.code).toBe(code);
+  }, 30_000);
+
+  test("help and the other ctx subcommands go to the full CLI", async () => {
+    for (const args of [["ctx"], ["ctx", "status"], ["ctx", "show", "latest"], ["ctx", "rg", "--help"], ["ctx", "run", "-h"], ["flow", "rg"]]) {
+      expect([args, isRoutedCtxInvocation(args)]).toEqual([args, false]);
+    }
+    const args = ["ctx", "rg", "--help"];
     expect(await run(path.join(dist, "cli.js"), args, "")).toEqual(await run(path.join(dist, "cli-main.js"), args, ""));
   }, 30_000);
 });
