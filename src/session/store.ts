@@ -1,4 +1,4 @@
-import { commitHistoryCheckpoint, readPendingHistory } from "./preservation";
+import { commitHistoryCheckpoint, readPendingHistory, readPendingSummary } from "./preservation";
 // Per-project interactive session store (production).
 //
 // Isolation: sessions never cross project roots (git toplevel or abs cwd).
@@ -493,9 +493,9 @@ function readSummaryFile(file: string): SessionSummary | undefined {
   // oversized one aborts the process outright (SIGABRT, no output, uncatchable
   // — the `try/catch` below does not run). A non-regular file in its place
   // hangs the read forever. See MAX_CONFIG_FILE_BYTES.
-  let pending: ReturnType<typeof readPendingHistory>;
-  try { pending = readPendingHistory(path.dirname(file)); } catch { pending = undefined; } // one damaged session must not hide the others
-  const read = pending !== undefined ? { ok: true as const, text: pending.files["summary.json"]! } : readConfigFile(file);
+  let pending: string | undefined;
+  try { pending = readPendingSummary(path.dirname(file)); } catch { pending = undefined; } // one damaged session must not hide the others
+  const read = pending !== undefined ? { ok: true as const, text: pending } : readConfigFile(file);
   if (!read.ok) {
     return undefined;
   }

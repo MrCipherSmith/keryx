@@ -351,6 +351,7 @@ const STORE_FILES: string[] = [
   "context.jsonl",
   "preservation/CURRENT",
   "preservation/HISTORY",
+  "preservation/SUMMARY",
   "preservation/generations/<generation>.json",
   "summary.json",
   "transcript.jsonl",
