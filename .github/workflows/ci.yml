@@ -42,6 +42,10 @@ env:
 #     Runner of type hosted"). A main that is always red hides a real failure.
 #     The price: a regression only macOS shows, from a PR whose paths did not
 #     select these legs, is found up to a day later.
+#   * a push to main skips the serial AC8 run when the merged PR's own run
+#     tested the identical git tree (`verified-tree` below). The price: a
+#     cross-file state leak that only the serial order shows is found by the
+#     daily run, or by the next push without that proof.
 
 jobs:
   changes:
@@ -98,6 +102,37 @@ jobs:
             echo "- $area: $hit" >> "$GITHUB_STEP_SUMMARY"
           done
 
+  # On a push to main: did the merged pull request's run already test exactly
+  # this tree? scripts/ci-verified-tree.ts holds the rules and answers false on
+  # any doubt. A failure of this job also means the serial suite runs.
+  verified-tree:
+    name: tree already tested by its pull request
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The pushed commit and its parents.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Look for a green pull request run of the same tree
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/ci-verified-tree.ts
+
   # --- Execution Observability CI Protocol (ci-protocol.md) -----------------
   # The baseline gate: a PR's `standard validate` result is only trustworthy
   # once the SAME check has been run independently on `main` and the two
@@ -106,9 +141,14 @@ jobs:
 
   # PRs run the complete Bun suite once, in partitions balanced by measured
   # duration. On main, the serial suite also catches cross-file state leaks and
-  # checks the partition inventory against Bun's own discovery.
+  # checks the partition inventory against Bun's own discovery. A push whose
+  # tree its pull request already tested skips it; daily and manual runs never do.
   ac8-full-suite:
     name: ${{ matrix.part == 'all' && 'AC8 serial (main)' || format('Tests ({0}/5)', matrix.part) }}
+    needs: verified-tree
+    # `!cancelled()`: `verified-tree` is skipped everywhere but on a push, and a
+    # skipped or failed need must not skip the suite.
+    if: ${{ !cancelled() && !(github.event_name == 'push' && needs.verified-tree.result == 'success' && needs.verified-tree.outputs.verified == 'true') }}
     # Keep apt's ripgrep source stable across ubuntu-latest image rollouts.
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -168,14 +208,19 @@ jobs:
 
   ac8-result:
     name: AC8 full suite (5000 ms, preload)
-    needs: ac8-full-suite
+    needs: [verified-tree, ac8-full-suite]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
+      # Skipped counts only on a push whose tree `verified-tree` proved tested.
       - name: Require every AC8 leg to pass
         env:
+          EVENT: ${{ github.event_name }}
+          VERIFY_RESULT: ${{ needs.verified-tree.result }}
+          VERIFIED: ${{ needs.verified-tree.outputs.verified }}
           AC8_RESULT: ${{ needs.ac8-full-suite.result }}
-        run: test "$AC8_RESULT" = success
+        run: |
+          test "$AC8_RESULT" = success || { test "$AC8_RESULT" = skipped && test "$EVENT" = push && test "$VERIFY_RESULT" = success && test "$VERIFIED" = true; } || exit 1
 
   # The Desktop Metaproject explorer and the Issues board share one install and
   # one Desktop build; they used to be two jobs that each did both.
@@ -429,25 +474,59 @@ jobs:
 
   typecheck-and-tests:
     name: typecheck-and-tests
-    needs: [changes, static-checks, ac8-full-suite, hub-web-tests]
+    needs: [changes, verified-tree, static-checks, ac8-full-suite, hub-web-tests]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       # The Hub web tests may be skipped, but only because `changes` RAN and
       # found no Hub web file in the pull request. A failed `changes` skips them
-      # too, and that must not read as a pass.
+      # too, and that must not read as a pass. AC8 may be skipped only on a push
+      # whose tree `verified-tree` ran and proved already tested.
       - name: Require static checks, the test matrix and the Hub web tests to pass
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           HUB_WEB_CHANGED: ${{ needs.changes.outputs.hub_web }}
+          EVENT: ${{ github.event_name }}
+          VERIFY_RESULT: ${{ needs.verified-tree.result }}
+          VERIFIED: ${{ needs.verified-tree.outputs.verified }}
           STATIC_RESULT: ${{ needs.static-checks.result }}
           AC8_RESULT: ${{ needs.ac8-full-suite.result }}
           HUB_WEB_RESULT: ${{ needs.hub-web-tests.result }}
         run: |
           test "$CHANGES_RESULT" = success
           test "$STATIC_RESULT" = success
-          test "$AC8_RESULT" = success
+          # `|| exit 1`: `set -e` does not stop at a failed `a || { b && c; }`.
+          test "$AC8_RESULT" = success || { test "$AC8_RESULT" = skipped && test "$EVENT" = push && test "$VERIFY_RESULT" = success && test "$VERIFIED" = true; } || exit 1
           test "$HUB_WEB_RESULT" = success || { test "$HUB_WEB_RESULT" = skipped && test "$HUB_WEB_CHANGED" = false; }
+
+      # Every job of this run checked out github.sha, the merge of the PR with
+      # main. Its tree, recorded in the artifact's NAME, is what `verified-tree`
+      # looks for after the merge. Only a green gate above gets here. Losing the
+      # record costs main one serial run, never this PR its required check.
+      - name: Read the tree this run tested
+        id: tested-tree
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          [[ "$tree" =~ ^[0-9a-f]{40}$ ]]
+          echo "$tree" > tested-tree.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      - name: Record the tested tree
+        if: ${{ steps.tested-tree.outputs.tree != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-tree-${{ steps.tested-tree.outputs.tree }}
+          path: tested-tree.txt
+          if-no-files-found: error
+          retention-days: 14
 
   client-matrix:
     # AFC-19's "отдельная матрица": the client surfaces the criterion names —
