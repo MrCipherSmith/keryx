@@ -94,6 +94,10 @@ export const ZONE_TABLE: readonly ZoneEntry[] = [
   // command modules `cli.ts` used to import directly.
   { segment: "cli-registry.ts", zone: "adapter" },
 
+  // The shipped `bin`'s thin entry and the small bundle it loads for hook commands. Same zone as `cli.ts`.
+  { segment: "bin", zone: "adapter" },
+  { segment: "cli-hooks.ts", zone: "adapter" },
+
   // Client — model/provider registry, turn loop, session, TUI, agents.
   { segment: "harness", zone: "client" },
   { segment: "tui", zone: "client" },

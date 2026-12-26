@@ -23,10 +23,10 @@ function manifest(): { scripts: Record<string, string> } {
 }
 
 /**
- * The exact `bun build … src/cli.ts …` step from `package.json`'s `build`
+ * The exact `bun build … src/bin/cli.ts …` step (the shipped `bin`) from `package.json`'s `build`
  * script, with `--outdir` redirected to `outDir`. Throws (rather than
  * silently building something else) if the build script no longer has a
- * step for `src/cli.ts` — same fail-loud shape `core-package.test.ts`'s
+ * step for `src/bin/cli.ts` — same fail-loud shape `core-package.test.ts`'s
  * `releaseBuildFor` uses.
  */
 function cliBuildTokensFor(outDir: string): string[] {
@@ -36,11 +36,11 @@ function cliBuildTokensFor(outDir: string): string[] {
   }
   for (const command of script.split("&&")) {
     const tokens = command.trim().split(/\s+/).filter((t) => t.length > 0);
-    const entryAt = tokens.findIndex((t) => t.endsWith("src/cli.ts"));
+    const entryAt = tokens.findIndex((t) => t.endsWith("src/bin/cli.ts"));
     if (entryAt === -1) continue;
     const outAt = tokens.findIndex((t) => t === "--outdir" || t.startsWith("--outdir="));
     if (outAt === -1) {
-      throw new Error(`the cli.ts build step has no --outdir to redirect: ${command.trim()}`);
+      throw new Error(`the bin/cli.ts build step has no --outdir to redirect: ${command.trim()}`);
     }
     const rewritten = [...tokens];
     if ((tokens[outAt] as string).startsWith("--outdir=")) {
@@ -50,7 +50,7 @@ function cliBuildTokensFor(outDir: string): string[] {
     }
     return rewritten;
   }
-  throw new Error("no `bun build` step in package.json's build script builds src/cli.ts");
+  throw new Error("no `bun build` step in package.json's build script builds src/bin/cli.ts");
 }
 
 let root = "";
@@ -72,6 +72,11 @@ test("the built dist/cli.js carries exactly the safe shebang", async () => {
   const firstLine = built.split("\n", 1)[0];
   expect(firstLine).toBe(SAFE_SHEBANG);
 }, 60_000);
+
+test("the bin entry's own source shebang is the same safe line", () => {
+  const source = readFileSync(path.join(ROOT, "src", "bin", "cli.ts"), "utf8");
+  expect(source.split("\n", 1)[0]).toBe(SAFE_SHEBANG);
+});
 
 test("src/cli.ts's own source shebang is the same safe line (what bun build carries through verbatim)", () => {
   const source = readFileSync(path.join(ROOT, "src", "cli.ts"), "utf8");
