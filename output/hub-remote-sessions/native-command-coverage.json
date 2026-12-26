@@ -442,7 +442,7 @@
         },
         {
           "path": "src/lib/hub-machine/bridge.ts",
-          "sha256": "6875e73b638a363de926a7c8927120eb45df19fa5d53320c88e8fb14de5e4be1",
+          "sha256": "a95ec617553f02271c02f62820b2d2d332d8e948f23068cbc27658b971ae3818",
           "anchor": "line:1"
         },
         {
@@ -2080,7 +2080,7 @@
         },
         {
           "path": "src/lib/hub-machine/bridge.ts",
-          "sha256": "6875e73b638a363de926a7c8927120eb45df19fa5d53320c88e8fb14de5e4be1",
+          "sha256": "a95ec617553f02271c02f62820b2d2d332d8e948f23068cbc27658b971ae3818",
           "anchor": "line:1"
         },
         {
@@ -2842,7 +2842,7 @@
         },
         {
           "path": "src/lib/hub-machine/bridge.ts",
-          "sha256": "6875e73b638a363de926a7c8927120eb45df19fa5d53320c88e8fb14de5e4be1",
+          "sha256": "a95ec617553f02271c02f62820b2d2d332d8e948f23068cbc27658b971ae3818",
           "anchor": "line:1"
         },
         {
@@ -3480,7 +3480,7 @@
         },
         {
           "path": "src/lib/hub-machine/bridge.ts",
-          "sha256": "6875e73b638a363de926a7c8927120eb45df19fa5d53320c88e8fb14de5e4be1",
+          "sha256": "a95ec617553f02271c02f62820b2d2d332d8e948f23068cbc27658b971ae3818",
           "anchor": "line:1"
         },
         {
@@ -13383,7 +13383,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "788d519058bb2a326426bf62010204dc20b2911250f0faac9def60a69dbafbfc"
+      "receiptDigest": "1fa91f1017d8de19f8393bc0adde4a48db6aca87656695067f6508348a1cbfa3"
     },
     {
       "variantId": "goal.-workspace",
@@ -13407,7 +13407,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "c193dd31f5a6762f7abbabc4c28764102e642c9540a6fdc812f04a349c64e63d"
+      "receiptDigest": "cba9607d67285677b8efbb26051521f4a626c8b1d479f56c6a2560bb60c3dd5a"
     },
     {
       "variantId": "sessions.picker",
@@ -13415,7 +13415,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "adbf5885774964592ffcdc2ea5f5bd6528d0830d527e81a7287e09b3451c1d33"
+      "receiptDigest": "3d6c5f3bd762af3e26a3a1da17440296db5344832a8cff3a9f26abd7f728f9da"
     },
     {
       "variantId": "sessions.open",
@@ -13423,7 +13423,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0a8330ce30e2506859efbb1a0a574e2a5cb0a8ce341179c9d5a7ea0269dd461a"
+      "receiptDigest": "bfacb71e2993c643db91c5a3e601739a8f2c285c6d346deb316fec8938652a2b"
     },
     {
       "variantId": "sessions.resume",
@@ -13431,7 +13431,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6ae4880715bb025e179da44169e10d7a429072c18f57985ac32cecb8c974e997"
+      "receiptDigest": "5181911500ee3a894db4df49a2e91849f9b4936a3603b7628e91d24e1f066508"
     },
     {
       "variantId": "sessions.fork",
@@ -13439,7 +13439,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6b9948a9bcb786c9bda8407c62d2e057c401a85fe2c984a3b899f8569a4a38d4"
+      "receiptDigest": "1d1e0ad896f2c69e93c0e572dc2209ce516c64053bac017bbdb7550bc3cac516"
     },
     {
       "variantId": "status.default",
@@ -14751,7 +14751,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "4590a161c6ca0430593feabd17eaaf7fd3f160867a9eccb353b921f1bb99c765"
+      "receiptDigest": "5a0528b9893b344839e31418d154c2c6cfea39294b8b7441cfcf182232453549"
     },
     {
       "variantId": "interrupt.default",
@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "255ef00d276a33041ac01b799d8c11aa0b84670fb88ab8b410ece613015e9e48"
+      "receiptDigest": "2fa9e84f74235a847ede82273d266845a65c71ae4e9865359895a5207f128355"
     },
     {
       "variantId": "add-ref.folder",

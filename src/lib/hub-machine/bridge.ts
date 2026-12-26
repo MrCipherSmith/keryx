@@ -961,8 +961,11 @@ export class MachineBridge {
         let marked = false;
         try {
             const baseline = captureBaseline(mapping.cwd, { requireClean: false, verifyCommitContents: true });
-            if (baseline.head !== c.body.expectedHeadSha)
+            if (baseline.head !== c.body.expectedHeadSha) {
+                // Hub chose this HEAD from a view that is now proven old: publish the real one at once, so a retry works.
+                this.refreshInventory();
                 throw new MachineError('stale-reference');
+            }
             const workspace = createOwnedWorkspace(mapping.cwd, () => lease.assertOwnership(), baseline);
             const keepResultsLocal = baseline.matchesCommit !== true;
             const application = await this.connection!.authorization(c.commandId, { commandDigest: c.commandDigest, policyDigest: profile.policyDigest, target: c.target, controller: null }, c.authorizedBy);
