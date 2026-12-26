@@ -31,7 +31,7 @@ import {
   sessionDir as sessionDirPath,
 } from "./paths";
 import { readSlate, type Slate } from "./slate";
-import { redactSensitiveText } from "../security/redact";
+import { redactSensitiveText, redactSensitiveTextsOf } from "../security/redact";
 import { printableTitleLine } from "../lib/printable-text";
 
 export const SESSION_SCHEMA_VERSION = 1 as const;
@@ -764,30 +764,28 @@ function serializeJsonl(history: readonly NormalizedMessage[], checkpointTs: str
  * safely rewrite. It is also never user-visible text in the first place, so
  * the credential-leak risk this function exists for does not apply to it the
  * way it applies to `content`/`toolCalls[].arguments`.
+ *
+ * A save runs on every history change and covers the whole history, so the pass
+ * goes through `redactSensitiveTextsOf`: a message whose texts did not change
+ * since the previous save is not scanned again.
  */
 function redactHistory(history: readonly NormalizedMessage[]): NormalizedMessage[] {
-  return history.map((message) => ({
-    ...message,
-    content: redactSensitiveText(message.content),
-    ...(message.toolCalls === undefined
-      ? {}
-      : {
-          toolCalls: message.toolCalls.map((call) => ({
-            ...call,
-            arguments: redactSensitiveText(call.arguments),
-          })),
-        }),
-    ...(message.reasoning === undefined
-      ? {}
-      : {
-          reasoning: {
-            ...message.reasoning,
-            ...(message.reasoning.text !== undefined
-              ? { text: redactSensitiveText(message.reasoning.text) }
-              : {}),
-          },
-        }),
-  }));
+  return history.map((message) => {
+    const { toolCalls, reasoning } = message;
+    const [content, reasoningText, ...callArguments] = redactSensitiveTextsOf(message, [
+      message.content,
+      reasoning?.text ?? "",
+      ...(toolCalls ?? []).map((call) => call.arguments),
+    ]);
+    return {
+      ...message,
+      content: content!,
+      ...(toolCalls === undefined ? {} : { toolCalls: toolCalls.map((call, at) => ({ ...call, arguments: callArguments[at]! })) }),
+      ...(reasoning === undefined
+        ? {}
+        : { reasoning: { ...reasoning, ...(reasoning.text !== undefined ? { text: reasoningText! } : {}) } }),
+    };
+  });
 }
 
 /**

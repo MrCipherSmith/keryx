@@ -109,6 +109,34 @@ export function redactSensitiveText(text: string): string {
   return redactDisplayText(text, isEntropyBackendEnabled());
 }
 
+/** What the texts of one owner were redacted to the last time, and the only setting besides the text that decides it. */
+interface RedactedTexts {
+  readonly entropy: boolean;
+  readonly texts: readonly string[];
+  readonly safe: readonly string[];
+}
+const redactedByOwner = new WeakMap<object, RedactedTexts>();
+
+/**
+ * {@link redactSensitiveText} over the texts of one long-lived object that is redacted again and again, such as a
+ * message of a session that is saved on every history change. A text is scanned only when it is not, character for
+ * character, the text that had its place in the previous call for the same `owner`, or when the entropy setting changed
+ * since, so editing the owner in place can never bring back an old result.
+ *
+ * Only the texts of the last call are kept, and only as long as `owner` itself is alive. Whatever else
+ * `redactSensitiveText` comes to depend on has to be compared here too.
+ */
+export function redactSensitiveTextsOf(owner: object, texts: readonly string[]): readonly string[] {
+  const entropy = isEntropyBackendEnabled();
+  const last = redactedByOwner.get(owner);
+  const known = last?.entropy === entropy ? last : undefined;
+  const safe = texts.map((text, at) =>
+    known !== undefined && at < known.texts.length && known.texts[at] === text ? known.safe[at]! : redactDisplayText(text, entropy),
+  );
+  redactedByOwner.set(owner, { entropy, texts: [...texts], safe });
+  return safe;
+}
+
 /** As {@link redactSensitiveText}, for text shown with its line breaks: a secret under its label is masked too. */
 export function redactSensitiveLines(text: string): string {
   return redactDisplayLines(text, isEntropyBackendEnabled());
