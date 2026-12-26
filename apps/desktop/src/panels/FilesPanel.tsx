@@ -1,5 +1,5 @@
 import { Button, IconButton } from "../components/Button";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { highlightToHtml, languageForPath } from "../components/highlight";
 import { projectFileRead, projectFiles, type ProjectFileContent, type ProjectFiles } from "../platform/commands";
@@ -26,6 +26,11 @@ type Viewer =
 const message = (e: unknown) => (typeof e === "string" ? e : e instanceof Error ? e.message : String(e));
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
+/** A request to show one line (from 1) of a file. */
+interface LineTarget {
+  line: number;
+}
+
 interface FilesPanelProps {
   cwd: string;
   visible: boolean;
@@ -49,6 +54,8 @@ function ProjectFilesPanel({ cwd, visible, api = REAL_API }: FilesPanelProps) {
   const [tabs, setTabs] = useState<Viewer[]>([]);
   /** The shown file tab's path; null shows the tree. */
   const [active, setActive] = useState<string | null>(null);
+  /** The line each file was last opened at; a new object per request, so asking for the same line again scrolls again. */
+  const [targets, setTargets] = useState<Readonly<Record<string, LineTarget | undefined>>>({});
   const [copied, setCopied] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [revision, refresh] = useWorktreeRefresh(cwd, visible);
@@ -110,15 +117,16 @@ function ProjectFilesPanel({ cwd, visible, api = REAL_API }: FilesPanelProps) {
     });
 
   /** Shows `path` in its tab, opening one when it has none, and reads the file again: the agent may have changed it. */
-  const open = (path: string) => {
+  const open = (path: string, line?: number) => {
     setCopied(null);
+    setTargets((all) => ({ ...all, [path]: line === undefined ? undefined : { line } }));
     // An open tab keeps what it shows until the new read lands.
     setTabs((list) => (list.some((tab) => tab.path === path) ? list : [...list, { state: "loading", path }]));
     setActive(path);
   };
 
-  // A file asked for from elsewhere (the review view's "Affected" block) opens in its own tab.
-  useEffect(() => onOpenFileRequest((path) => { if (alive.current) open(path); }), []);
+  // A file asked for from elsewhere (the review view's "Affected" block, a link in a message) opens in its own tab.
+  useEffect(() => onOpenFileRequest((path, line) => { if (alive.current) open(path, line); }), []);
 
   const close = (path: string) => {
     const at = tabs.findIndex((tab) => tab.path === path);
@@ -257,7 +265,7 @@ function ProjectFilesPanel({ cwd, visible, api = REAL_API }: FilesPanelProps) {
           ) : viewer.file.binary || viewer.file.text === null ? (
             <div className="files-note">Binary file, {viewer.file.size} bytes</div>
           ) : (
-            <FileText key={viewer.path} path={viewer.path} text={viewer.file.text} />
+            <FileText key={viewer.path} path={viewer.path} text={viewer.file.text} target={targets[viewer.path]} visible={visible} />
           )}
         </div>
       ) : null}
@@ -265,20 +273,33 @@ function ProjectFilesPanel({ cwd, visible, api = REAL_API }: FilesPanelProps) {
   );
 }
 
-/** A file's text as an editor shows it: a line-number gutter beside syntax-highlighted code, scrolling together. */
-function FileText({ path, text }: { path: string; text: string }) {
+/**
+ * A file's text as an editor shows it: a line-number gutter beside syntax-highlighted code, scrolling together.
+ * `target`: the line to mark in the gutter and scroll to, once per request.
+ */
+function FileText({ path, text, target, visible }: { path: string; text: string; target?: LineTarget; visible: boolean }) {
   const { text: shown, cut } = useMemo(() => limitLines(text, MAX_LINES), [text]);
   // highlight.js escapes the source and adds only its own `<span class="hljs-…">`.
   const html = useMemo(() => highlightToHtml(shown, languageForPath(path)), [shown, path]);
-  const numbers = useMemo(() => {
-    const count = shown.split("\n").length;
-    return Array.from({ length: count }, (_, i) => i + 1).join("\n");
-  }, [shown]);
+  const count = useMemo(() => shown.split("\n").length, [shown]);
+  const line = target && target.line <= count ? target.line : null;
+  const numbers = (from: number, to: number) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i).join("\n");
+  const scroller = useRef<HTMLDivElement>(null);
+  const mark = useRef<HTMLElement>(null);
+  const scrolledTo = useRef<LineTarget | null>(null);
+  useLayoutEffect(() => {
+    // A re-read of the file keeps the reader's place; a hidden panel has no height to centre the line in.
+    if (!visible || !target || scrolledTo.current === target || !scroller.current || !mark.current) return;
+    scrolledTo.current = target;
+    scroller.current.scrollTop = mark.current.offsetTop - scroller.current.clientHeight / 2;
+  }, [target, line, visible]);
   return (
     <>
-      {cut ? <div className="files-note">Showing first {MAX_LINES} lines</div> : null}
-      <div className="files-code">
-        <pre className="files-code-gutter" aria-hidden>{numbers}</pre>
+      {cut ? <div className="files-note">Showing first {MAX_LINES} lines{target && line === null ? `; line ${target.line} is not among them` : ""}</div> : null}
+      <div className="files-code" ref={scroller}>
+        <pre className="files-code-gutter" aria-hidden>
+          {line === null ? numbers(1, count) : <>{numbers(1, line - 1)}{line > 1 ? "\n" : ""}<mark ref={mark}>{line}</mark>{line < count ? "\n" : ""}{numbers(line + 1, count)}</>}
+        </pre>
         {html === null ? (
           <pre className="files-viewer-body">{shown}</pre>
         ) : (

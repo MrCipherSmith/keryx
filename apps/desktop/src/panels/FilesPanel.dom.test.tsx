@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
 import { notifyWorktreeChanged } from "./useWorktreeRefresh";
+import { openFileInSidePanel } from "./openFileBus";
 import type { FilesApi } from "./FilesPanel";
 
 // The panel takes its host calls as a prop, so no module mock is needed (those hold for the whole run).
@@ -339,4 +340,43 @@ test("a late read of a removed file cannot restore obsolete text after returning
   expect(host.querySelector(".files-viewer [role=alert]")?.textContent).toBe("File no longer exists");
   await act(async () => stale.resolve({ path: "a.txt", text: "obsolete", binary: false, size: 8 }));
   expect(host.querySelector(".files-viewer-body")).toBeNull();
+});
+
+test("a request with a line marks it in the gutter and scrolls to it once; a re-read keeps the reader's place", async () => {
+  const text = Array.from({ length: 100 }, (_, i) => `l${i + 1}`).join("\n");
+  const offsetTop = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetTop");
+  Object.defineProperty(HTMLElement.prototype, "offsetTop", { configurable: true, get(this: HTMLElement) { return this.tagName === "MARK" ? Number(this.textContent) * 10 : 0; } });
+  try {
+    await mount(api({ read: async (_c, path) => ({ path, text, binary: false, size: 1 }) }));
+    await act(async () => openFileInSidePanel("src/a.ts", 42));
+    await tick();
+    const scroller = () => host.querySelector<HTMLElement>(".files-code")!;
+    const gutter = () => host.querySelector(".files-code-gutter")!;
+    expect(gutter().querySelector("mark")?.textContent).toBe("42");
+    expect(gutter().textContent).toBe(Array.from({ length: 100 }, (_, i) => i + 1).join("\n"));
+    expect(scroller().scrollTop).toBe(420);
+
+    scroller().scrollTop = 5;
+    await act(async () => notifyWorktreeChanged("/p"));
+    await tick();
+    expect(scroller().scrollTop).toBe(5);
+
+    await act(async () => openFileInSidePanel("src/a.ts", 42));
+    await tick();
+    expect(scroller().scrollTop).toBe(420);
+
+    await act(async () => openFileInSidePanel("src/a.ts"));
+    expect(gutter().querySelector("mark")).toBeNull();
+  } finally {
+    if (offsetTop) Object.defineProperty(HTMLElement.prototype, "offsetTop", offsetTop);
+    else Reflect.deleteProperty(HTMLElement.prototype, "offsetTop");
+  }
+});
+
+test("a line past the shown part of a long file is named instead of marked", async () => {
+  await mount(api({ read: async (_c, path) => ({ path, text: "x\n".repeat(3000), binary: false, size: 1 }) }));
+  await act(async () => openFileInSidePanel("src/a.ts", 2500));
+  await tick();
+  expect(host.querySelector(".files-note")?.textContent).toBe("Showing first 2000 lines; line 2500 is not among them");
+  expect(host.querySelector(".files-code-gutter mark")).toBeNull();
 });

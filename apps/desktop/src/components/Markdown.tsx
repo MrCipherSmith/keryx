@@ -5,10 +5,12 @@ import { Menu } from "./Menu";
 import { decoratePrReferences, type PrLinks } from "./prLinks";
 import { githubPrUrl } from "../lib/githubPr";
 import { codeBlockCopyText, revealCodeBlock } from "./codeBlock";
+import { clickedFileLink, keepFileLinks } from "./fileLinks";
 import { highlightToHtml } from "./highlight";
 import { diffLines, diffStats, looksLikeUnifiedDiff } from "./unifiedDiff";
 import { emptyCache, renderStreaming, type RenderTokens, type StreamFrame } from "./markdownStream";
 import { isShellLang, runButtonTitle, runInTerminal, runnableCommand } from "../panels/panelBus";
+import { openFileInSidePanel } from "../panels/openFileBus";
 import { localImage, openExternal } from "../platform/commands";
 import { clickedImageLink, decorateImageLinks, loadCached, openImagePreview } from "./imagePreview";
 
@@ -44,6 +46,12 @@ const SANITIZE = {
   ALLOWED_URI_REGEXP:
     /^(?:https?:|mailto:|#|file:\/\/\/[^?#]*\.(?:png|jpe?g|webp|gif)$|\/(?!\/)[^?#]*\.(?:png|jpe?g|webp|gif)$|(?![a-z][a-z0-9+.-]*:)[^/?#][^?#]*\.(?:png|jpe?g|webp|gif)$)/i,
 };
+/** Every href that may name a project file (no scheme, `file:///`, or `name:42`): `keepFileLinks` then decides. */
+const MAYBE_FILE = /^(?:file:\/\/\/|(?![a-z][a-z0-9+.-]*:)|[^:/?#]+:\d+(?:[:-]\d+)?$)/i;
+const SANITIZE_WITH_FILES = {
+  ...SANITIZE,
+  ALLOWED_URI_REGEXP: new RegExp(`${SANITIZE.ALLOWED_URI_REGEXP.source}|${MAYBE_FILE.source}`, "i"),
+};
 const LANG_CLASS = /^language-[\w+#.-]+$/;
 const ALIGN = /^(?:left|right|center)$/;
 
@@ -58,12 +66,14 @@ DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
   }
 });
 
-function sanitize(html: string): string {
-  return DOMPurify.sanitize(html, SANITIZE) as string;
+/** `filesRoot`: the project folder whose files the links may also name; without it no such link is kept. */
+function sanitize(html: string, filesRoot: string | null): string {
+  if (filesRoot === null) return DOMPurify.sanitize(html, SANITIZE) as string;
+  return keepFileLinks(DOMPurify.sanitize(html, SANITIZE_WITH_FILES) as string, filesRoot, SANITIZE.ALLOWED_URI_REGEXP);
 }
 
-export function renderMarkdown(src: string): string {
-  return sanitize(marked.parse(src, { async: false }) as string);
+export function renderMarkdown(src: string, filesRoot: string | null = null): string {
+  return sanitize(marked.parse(src, { async: false }) as string, filesRoot);
 }
 
 /** Allows repository-relative hrefs for remote Markdown. Its caller must resolve every link
@@ -85,6 +95,11 @@ export function renderInline(src: string): string {
  * where Run only opens the tab.
  */
 export const RunSessionContext = createContext<string | null>(null);
+/**
+ * The project folder of the session whose messages these are: a link to one of its files opens in the side panel's
+ * Files tab. Null elsewhere (flow pages, the assistant, PR and issue text), where such a link stays plain text.
+ */
+export const ProjectFilesContext = createContext<string | null>(null);
 /** A remote project cannot resolve paths on the desktop for image previews. */
 export const DesktopImagePreviews = createContext(true);
 
@@ -111,9 +126,14 @@ function nameLinkTarget(e: React.MouseEvent<HTMLElement>) {
   if (link && href && !link.title) link.title = href;
 }
 
-function onClick(e: React.MouseEvent<HTMLDivElement>, runSession: string | null, local: boolean) {
+function onClick(e: React.MouseEvent<HTMLDivElement>, runSession: string | null, local: boolean, filesRoot: string | null) {
   const target = e.target as HTMLElement;
   blockLinks(e);
+  const file = filesRoot === null ? null : clickedFileLink(target, filesRoot);
+  if (file) {
+    openFileInSidePanel(file.path, file.line);
+    return;
+  }
   const image = clickedImageLink(target);
   if (image && local) {
     const alt = target.closest(".md-thumb")?.querySelector("img")?.alt ?? target.textContent ?? "";
@@ -225,8 +245,8 @@ function decorateCodeBlocks(html: string, tracked: boolean): string {
 }
 
 /** The final rendering: what every finished message shows. */
-function renderFinal(src: string, tracked: boolean, repository?: string): string {
-  return decorateCodeBlocks(decoratePrReferences(renderMarkdown(src), repository), tracked);
+function renderFinal(src: string, tracked: boolean, repository: string | undefined, filesRoot: string | null): string {
+  return decorateCodeBlocks(decoratePrReferences(renderMarkdown(src, filesRoot), repository), tracked);
 }
 
 /** What the message element currently shows. */
@@ -301,6 +321,7 @@ export const Markdown = memo(function Markdown({ text, className, prLinks, onOpe
   const ref = useRef<HTMLDivElement>(null);
   const runSession = useContext(RunSessionContext);
   const local = useContext(DesktopImagePreviews);
+  const filesRoot = useContext(ProjectFilesContext);
   const [prMenu, setPrMenu] = useState<{ anchor: HTMLAnchorElement; url: string } | null>(null);
   const menuRef = useRef(prMenu);
   const closePrMenu = useCallback(() => {
@@ -317,12 +338,13 @@ export const Markdown = memo(function Markdown({ text, className, prLinks, onOpe
   const repository = prLinks?.repository;
   const tracked = runSession !== null;
   const renderTokens = useMemo<RenderTokens>(() => (tokens) =>
-    decorateCodeBlocks(decoratePrReferences(sanitize(marked.parser(tokens)), repository), tracked), [repository, tracked]);
+    decorateCodeBlocks(decoratePrReferences(sanitize(marked.parser(tokens), filesRoot), repository), tracked), [repository, tracked, filesRoot]);
   const r = useRef({
     renderedText: null as string | null,
     repository,
     tracked,
     local,
+    filesRoot,
     latest: text,
     // Kept across a settle: the text usually keeps growing from where it was.
     cache: emptyCache(),
@@ -338,7 +360,7 @@ export const Markdown = memo(function Markdown({ text, className, prLinks, onOpe
     const el = ref.current;
     if (!el) return;
     st.latest = text;
-    if (st.renderedText === null || st.repository !== repository || st.tracked !== tracked || st.local !== local) {
+    if (st.renderedText === null || st.repository !== repository || st.tracked !== tracked || st.local !== local || st.filesRoot !== filesRoot) {
       if (st.raf) cancelAnimationFrame(st.raf);
       window.clearTimeout(st.settle);
       st.raf = 0;
@@ -346,9 +368,10 @@ export const Markdown = memo(function Markdown({ text, className, prLinks, onOpe
       st.repository = repository;
       st.tracked = tracked;
       st.local = local;
+      st.filesRoot = filesRoot;
       st.cache = emptyCache();
       st.renderedText = text;
-      showFinal(el, st.view, renderFinal(text, tracked, repository));
+      showFinal(el, st.view, renderFinal(text, tracked, repository, filesRoot));
       closeDetachedMenu();
       return;
     }
@@ -370,7 +393,7 @@ export const Markdown = memo(function Markdown({ text, className, prLinks, onOpe
       if (st.raf) cancelAnimationFrame(st.raf);
       st.raf = 0;
       st.renderedText = st.latest;
-      const final = renderFinal(st.latest, tracked, repository);
+      const final = renderFinal(st.latest, tracked, repository, filesRoot);
       // When the streamed view already reads exactly like the one-shot rendering, keep its nodes: a
       // pause must not replace the message under the user's selection.
       const frame = renderStreaming(st.latest, st.cache, renderTokens);
@@ -378,7 +401,7 @@ export const Markdown = memo(function Markdown({ text, className, prLinks, onOpe
       else showFinal(el, st.view, final);
       closeDetachedMenu();
     }, SETTLE_MS);
-  }, [text, repository, tracked, local, renderTokens, closeDetachedMenu]);
+  }, [text, repository, tracked, local, filesRoot, renderTokens, closeDetachedMenu]);
 
   // Local-image links get thumbnails, also as the message streams in (throttled to a frame).
   useEffect(() => {
@@ -434,7 +457,7 @@ export const Markdown = memo(function Markdown({ text, className, prLinks, onOpe
           // Any other web link: an issue, a commit, documentation. The web view itself never navigates.
           e.preventDefault();
           onOpenLink(href);
-        } else onClick(e, runSession, local);
+        } else onClick(e, runSession, local, filesRoot);
       }}
       onContextMenu={(e) => { if (showPrMenu(e.target)) e.preventDefault(); else blockLinks(e); }}
       onKeyDown={(e) => {
