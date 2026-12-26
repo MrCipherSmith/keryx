@@ -1,6 +1,7 @@
 /** Build-time native command coverage gate and embedded release descriptor generator.
  *   bun scripts/verify-native-coverage.ts --write    re-execute every audited variant, refresh the inventory subject, regenerate the descriptor
  *   bun scripts/verify-native-coverage.ts --check    re-execute; fail when the committed inventory or embedded descriptor is stale, missing or tampered
+ *   bun scripts/verify-native-coverage.ts --pins     execute nothing; say in about a second whether pinned sources changed, so --write is due
  *   bun scripts/verify-native-coverage.ts --release  as --check, and fail unless every required variant earned its receipt
  * Receipts come only from executing each variant through the local terminal adapter and the headless native host of a
  * production-assembled runtime in an isolated child (synthetic HOME/config, loopback provider, no inherited credentials).
@@ -702,6 +703,25 @@ export function checkEmbeddedDescriptor(verification: Pick<NativeCoverageVerific
   if (release && !valid.releaseReady) return { ok: false, code: "not-release-ready" };
   return { ok: true, descriptor: valid.descriptor };
 }
+/**
+ * What the committed files alone already show to be out of date: a pinned source whose hash moved, a changed command registry, or an
+ * embedded descriptor that no longer validates. Nothing is executed, so an empty answer is not evidence of parity: a change in a file
+ * no command pins is found only by --check. It answers the cheap question, whether a --write run is due.
+ */
+export async function stalePins(root: string, inventory: NativeCoverageInventory, embedded: unknown): Promise<string[]> {
+  const hashes = await sourceHashes(root, inventory);
+  const stale = inventory.commands.flatMap((command) => {
+    const moved = command.sources.filter((source) => hashes.get(source.path) !== source.sha256).map((source) => source.path);
+    return moved.length === 0 ? [] : [`command ${command.commandName}: ${moved.join(", ")}`];
+  });
+  const audited = new Set(inventory.commands.map((command) => command.commandName));
+  const registered = registeredNativeCommandNames();
+  const differing = [...registered.filter((name) => !audited.has(name)), ...[...audited].filter((name) => !registered.includes(name))];
+  if (differing.length > 0) stale.push(`registry: ${differing.join(", ")}`);
+  const valid = validateNativeCoverageDescriptor(embedded, currentNativeCoverageSubject());
+  if (!valid.ok) stale.push(`descriptor: ${valid.code}`);
+  return stale;
+}
 async function embeddedDescriptor(root: string): Promise<unknown> {
   try { return (await import(join(root, DESCRIPTOR_PATH)) as { NATIVE_COVERAGE_DESCRIPTOR?: unknown }).NATIVE_COVERAGE_DESCRIPTOR; } catch { return undefined; }
 }
@@ -715,6 +735,12 @@ if (import.meta.main) {
   if (args[0] === "--harness" && args.length === 3) {
     const input = JSON.parse(await readFile(args[1]!, "utf8")) as Parameters<typeof runHarness>[0];
     await writeFile(args[2]!, JSON.stringify(await runHarness(input)));
+  } else if (args.length === 1 && args[0] === "--pins") {
+    const root = resolve(import.meta.dir, "..");
+    const stale = await stalePins(root, await readInventory(root), await embeddedDescriptor(root));
+    console.log(stale.length === 0 ? "native coverage pins are current; no --write run is due (nothing was executed, --check is the proof)"
+      : `native coverage pins are stale, run --write:\n${stale.map((line) => `  ${line}`).join("\n")}`);
+    if (stale.length > 0) process.exit(1);
   } else if (args.length === 1 && ["--write", "--check", "--release"].includes(args[0]!)) {
     const root = resolve(import.meta.dir, "..");
     const mode = args[0]!;
@@ -734,7 +760,7 @@ if (import.meta.main) {
       if (!checked.ok) { console.error(`native coverage ${mode.slice(2)} refused: ${checked.code}`); process.exit(1); }
     }
   } else {
-    console.error("Usage: bun scripts/verify-native-coverage.ts --write | --check | --release");
+    console.error("Usage: bun scripts/verify-native-coverage.ts --write | --check | --pins | --release");
     process.exit(2);
   }
 }
