@@ -9,6 +9,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 - `keryx ctx rg`, `read`, `run` and `diff` load only the small bundle the hooks use, so they start several times faster. Their output is the same.
 
+### Fixed
+
+- The agent hook that routes shell commands through `keryx ctx` no longer refuses a command for the text of a heredoc, a comment or a quoted argument, nor a read whose output goes to a file (`cat <<EOF > notes.md`, `tail -30 log > part.txt`). A heredoc fed to a shell is still read as commands.
+
 ## [1.0.3] - 2026-12-26
 
 CLI 1.0.3 with Keryx Desktop 0.6.3. A team can install and update its own set of skills and rules, the shell sees project skills, and the Hub no longer offers a folder that is too large for a new session. Agent hooks, code graph builds, the background service and the Desktop assistant panel use much less CPU.
