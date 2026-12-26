@@ -1,5 +1,5 @@
 import { clearRestoreNotePending, readSessionRestoredFrom, renameSession, recordRemoteOn, recordRemoteOff } from "./store";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -30,6 +30,7 @@ import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools"
 import type { NormalizedMessage, NormalizedRequest } from "../harness/provider/types";
 import { setExecutionPlan } from "./execution-plan";
 import { duePlanNotes } from "./plan-notes";
+import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../security/entropy-gate";
 
 function tempData(): string {
   return mkdtempSync(path.join(tmpdir(), "keryx-session-"));
@@ -671,6 +672,122 @@ test("persisted history redacts secrets in tool-call arguments, not only in mess
       expect(raw).toContain("shell_exec");
     }
   } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+/** The texts among `texts` that a detector read while `run` ran. Every detector pass over a text calls `exec` on it. */
+function scannedDuring(texts: readonly string[], run: () => void): string[] {
+  const wanted = new Set(texts);
+  const scanned = new Set<string>();
+  const exec = RegExp.prototype.exec;
+  const spy = spyOn(RegExp.prototype, "exec").mockImplementation(function (this: RegExp, text: string) {
+    if (wanted.has(text)) scanned.add(text);
+    return exec.call(this, text);
+  });
+  try {
+    run();
+  } finally {
+    spy.mockRestore();
+  }
+  return [...scanned];
+}
+
+test("a save scans only the texts that changed since the previous save", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-redact-once-"));
+  try {
+    let handle = createSession({ cwd: proj, dataDir });
+    const archive: NormalizedMessage[] = [{ role: "user", content: "read the files" }];
+    for (let i = 0; i < 20; i += 1) {
+      archive.push(
+        { role: "assistant", content: `step ${i}`, reasoning: { text: `thinking ${i}` }, toolCalls: [{ id: `c${i}`, name: "read_file", arguments: `{"path":"f${i}.ts"}` }] },
+        { role: "tool", content: `file ${i} token=ghp_${"A".repeat(36)}`, toolCallId: `c${i}` },
+      );
+    }
+    const context = archive.slice(-10);
+    // Without the first message: its text is the session title, which every save tests.
+    const texts = () => archive.slice(1).flatMap((m) => [m.content, m.reasoning?.text ?? "", ...(m.toolCalls ?? []).map((c) => c.arguments)]).filter((t) => t !== "");
+    const save = (): void => {
+      handle = persistHistory(handle, context, { archive });
+    };
+
+    // The control: the first save has to read every text, so the probe sees the detectors.
+    expect(scannedDuring(texts(), save).sort()).toEqual(texts().sort());
+    expect(scannedDuring(texts(), save)).toEqual([]);
+
+    const streaming: NormalizedMessage = { role: "assistant", content: "The answer" };
+    archive.push(streaming);
+    context.push(streaming);
+    expect(scannedDuring(texts(), save)).toEqual(["The answer"]);
+    streaming.content += " is AKIAIOSFODNN7EXAMPLE";
+    expect(scannedDuring(texts(), save)).toEqual([streaming.content]);
+    expect(readFileSync(path.join(handle.dir, "archive.jsonl"), "utf8")).not.toContain("AKIAIOSFODNN7EXAMPLE");
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test("a message edited in place after a save is redacted as it is now, in every field and file", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-redact-edited-"));
+  try {
+    let handle = createSession({ cwd: proj, dataDir });
+    const secret = `ghp_${"A".repeat(36)}`;
+    const call = { id: "c1", name: "shell_exec", arguments: "{}" };
+    const reasoning = { text: "hm" };
+    const message: NormalizedMessage = { role: "assistant", content: "ok" };
+    const save = (): string => {
+      handle = persistHistory(handle, [message], { archive: [message] });
+      const bodies = ["context.jsonl", "archive.jsonl", "transcript.jsonl"].map((file) => readFileSync(path.join(handle.dir, file), "utf8"));
+      expect(new Set(bodies).size).toBe(1);
+      return bodies[0]!;
+    };
+    save();
+    const edits: Array<() => void> = [
+      () => { message.content = `now ${secret}`; },
+      () => { message.reasoning = reasoning; },
+      () => { reasoning.text = `the key is ${secret}`; },
+      () => { message.toolCalls = [call]; },
+      () => { call.arguments = JSON.stringify({ command: `echo ${secret}` }); },
+      () => { message.toolCalls = [{ ...call, id: "c0", arguments: `{"token":"${secret}"}` }, call]; },
+      () => { message.content = "done"; },
+    ];
+    for (const edit of edits) {
+      edit();
+      const body = save();
+      expect(body).not.toContain(secret);
+      // A copy that was never saved is redacted from nothing: the same row.
+      const fresh = persistHistory(createSession({ cwd: proj, dataDir }), [structuredClone(message)]);
+      const row = (text: string): object => ({ ...(JSON.parse(text) as object), ts: "" });
+      expect(row(body)).toEqual(row(readFileSync(path.join(fresh.dir, "context.jsonl"), "utf8")));
+    }
+    expect(save()).toContain("done");
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test("a change of the entropy setting reaches messages that were already saved", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-redact-entropy-"));
+  try {
+    const opaque = "qV7xT2mK9pLwZ4nR8sYb3cHd6fJg1uAe";
+    const history: NormalizedMessage[] = [{ role: "tool", content: `token: ${opaque}`, toolCallId: "c1" }];
+    let handle = createSession({ cwd: proj, dataDir });
+    const save = (): string => {
+      handle = persistHistory(handle, history);
+      return readFileSync(path.join(handle.dir, "archive.jsonl"), "utf8");
+    };
+    setEntropyBackendEnabledForTests(false);
+    expect(save()).toContain(opaque);
+    setEntropyBackendEnabledForTests(true);
+    expect(save()).not.toContain(opaque);
+  } finally {
+    resetEntropyGateForTests();
     rmSync(dataDir, { recursive: true, force: true });
     rmSync(proj, { recursive: true, force: true });
   }

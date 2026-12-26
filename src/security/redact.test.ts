@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { redactSensitiveLines, redactSensitiveText } from "./redact";
+import { redactSensitiveLines, redactSensitiveText, redactSensitiveTextsOf } from "./redact";
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "./entropy-gate";
 
 // F3: tool output is scrubbed before it enters provider-bound agent history, so a
@@ -444,5 +444,56 @@ describe("redactSensitiveLines: a secret parted from its label by a line break o
     redactSensitiveLines(`password:\nx${".".repeat(200_000)}y`);
     redactSensitiveLines(`password${" a".repeat(100_000)}\n${"password for the ".repeat(10_000)}`);
     expect(performance.now() - started).toBeLessThan(2_000);
+  });
+});
+
+describe("redactSensitiveTextsOf", () => {
+  afterEach(() => resetEntropyGateForTests());
+  const key = "AKIAIOSFODNN7EXAMPLE";
+  // Opaque, so only the entropy detector sees it.
+  const opaque = "token: qV7xT2mK9pLwZ4nR8sYb3cHd6fJg1uAe";
+
+  test("answers what redactSensitiveText answers, on the first call and on a repeated one", () => {
+    const owner = {};
+    const texts = ["", "plain", `key ${key}`, "mail bob@example.com", opaque, "plain"];
+    const plain = texts.map((text) => redactSensitiveText(text));
+    expect(redactSensitiveTextsOf(owner, texts)).toEqual(plain);
+    expect(redactSensitiveTextsOf(owner, texts)).toEqual(plain);
+  });
+
+  test("a text that changed, moved, was added or was dropped is never answered with an old result", () => {
+    const owner = {};
+    for (const texts of [
+      ["safe text", "a"],
+      [`safe text ${key}`, "a"],
+      ["a", `safe text ${key}`],
+      [`safe text ${key}`],
+      ["safe text", "a", `b ${key}`],
+      [],
+      // Same length and same start as the text it replaces.
+      [`key ${key}`],
+      [`key ${"x".repeat(key.length)}`],
+      [`key ${key}`],
+    ]) {
+      expect(redactSensitiveTextsOf(owner, texts)).toEqual(texts.map((text) => redactSensitiveText(text)));
+    }
+  });
+
+  test("a caller that reuses its array does not change what is remembered", () => {
+    const owner = {};
+    const texts = ["safe text"];
+    redactSensitiveTextsOf(owner, texts);
+    texts[0] = `key ${key}`;
+    expect(redactSensitiveTextsOf(owner, texts)[0]).not.toContain(key);
+  });
+
+  test("a change of the entropy setting takes effect on the next call, both ways", () => {
+    const owner = {};
+    setEntropyBackendEnabledForTests(false);
+    expect(redactSensitiveTextsOf(owner, [opaque])).toEqual([opaque]);
+    setEntropyBackendEnabledForTests(true);
+    expect(redactSensitiveTextsOf(owner, [opaque])[0]).toContain("[REDACTED:");
+    setEntropyBackendEnabledForTests(false);
+    expect(redactSensitiveTextsOf(owner, [opaque])).toEqual([opaque]);
   });
 });
