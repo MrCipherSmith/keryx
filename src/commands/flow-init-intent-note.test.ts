@@ -9,6 +9,7 @@ import path from "node:path";
 import { INIT_INTENT_NOTE, initIntentNote, intentNoteForNewFlow } from "../flow/description-intent";
 import { renderDescription } from "../flow/templates";
 import { uniqueTestRoot } from "../lib/test-tmp";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 const roots: string[] = [];
@@ -18,7 +19,7 @@ afterEach(async () => {
 });
 
 async function keryx(cwd: string, args: string[]): Promise<{ code: number; output: string }> {
-  const proc = Bun.spawn([process.execPath, CLI, ...args], { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, NO_COLOR: "1" } });
+  const proc = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, NO_COLOR: "1" } });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { code, output: `${out}${err}` };
 }

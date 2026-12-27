@@ -22,6 +22,7 @@ import {
 } from "./auto-sweep";
 import { pathExists } from "../lib/fs";
 import { defaultFsDeps } from "./fs-deps";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
@@ -47,7 +48,7 @@ async function keryx(cwd: string, args: string[], env: Record<string, string> = 
   // the test run.
   const inherited = { ...process.env } as Record<string, string | undefined>;
   delete inherited[AUTO_SWEEP_ENV];
-  const child = Bun.spawn([process.execPath, CLI, ...args], {
+  const child = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",

@@ -24,6 +24,7 @@ import {
   runResearchSync,
   type SyncDeps,
 } from "./research-sync";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const exec = promisify(execFile);
 const REAL = path.resolve(import.meta.dir, "..", "..");
@@ -518,7 +519,7 @@ const COMMAND_TIMEOUT_MS = 30_000;
 describe("the command", () => {
   const run = async (cwd: string, ...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> => {
     try {
-      const { stdout, stderr } = await exec(process.execPath, [CLI, ...args], { cwd, timeout: 120_000 });
+      const { stdout, stderr } = await exec(process.execPath, [...SAFE_BUN_SPAWN_ARGS, CLI, ...args], { cwd, timeout: 120_000 });
       return { code: 0, stdout, stderr };
     } catch (error) {
       const failed = error as { code?: number; stdout?: string; stderr?: string };

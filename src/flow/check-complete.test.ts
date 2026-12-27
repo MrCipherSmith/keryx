@@ -14,6 +14,7 @@ import { flowCommand } from "../commands/flow";
 import { writeCleanReviewPackage } from "./review-fixtures";
 import { completionFixHint, createFlowService } from "./service";
 import type { FlowService, FlowServiceDeps, PrMergeState, TrackerAdapter } from "./types";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 let ROOT = "";
 const HEAD = "1234abcd1234abcd1234abcd1234abcd1234abcd";
@@ -259,7 +260,7 @@ test("AC4 (review T-004): a direct merge reads `merged` only when the main-merge
 
 test("AC4 (review L-006): `keryx flow check-complete` is routed by the real CLI; an unknown id under --json is a JSON error with exit 2", async () => {
   await fresh();
-  const proc = Bun.spawn(["bun", path.join(import.meta.dir, "..", "cli.ts"), "flow", "check-complete", "999", "--json"], {
+  const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, path.join(import.meta.dir, "..", "cli.ts"), "flow", "check-complete", "999", "--json"], {
     cwd: ROOT,
     stdout: "pipe",
     stderr: "pipe",

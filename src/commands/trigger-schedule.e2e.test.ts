@@ -16,6 +16,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 const CLI = path.join(REPO_ROOT, "src", "cli.ts");
@@ -53,7 +54,7 @@ test(
       const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root }).toString().trim();
 
       // 1. Print the schedule lines exactly as `keryx trigger schedule` would.
-      const printProc = Bun.spawn(["bun", CLI, "trigger", "schedule", "nightly-rebuild"], {
+      const printProc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "trigger", "schedule", "nightly-rebuild"], {
         cwd: root,
         stdout: "pipe",
         stderr: "pipe",

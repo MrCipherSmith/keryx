@@ -28,6 +28,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 const CLI = path.join(REPO_ROOT, "src", "cli.ts");
@@ -72,7 +73,7 @@ interface Run {
 }
 
 async function runTriggerProcess(root: string, env?: Record<string, string>): Promise<Run> {
-  const proc = Bun.spawn(["bun", CLI, "trigger", "run", TRIGGER_NAME], {
+  const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "trigger", "run", TRIGGER_NAME], {
     cwd: root,
     env: { ...process.env, ...env },
     stdout: "pipe",

@@ -13,6 +13,7 @@ import { heldFinding } from "../review/premise-fixtures";
 import { computeReadiness } from "../review/readiness";
 import { computeVerdict } from "../review/verdict";
 import { OPERATOR_COMMANDS, runOperatorCommand } from "./review-operator";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 const repo = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-review-operator-cli-")));
@@ -22,7 +23,7 @@ const pkg = path.join(repo, "pkg");
 mkdirSync(pkg, { recursive: true });
 
 function run(...args: string[]): { exitCode: number; output: string } {
-  const child = Bun.spawnSync(["bun", CLI, ...args], { cwd: repo, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawnSync(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], { cwd: repo, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   return { exitCode: child.exitCode ?? -1, output: `${child.stdout.toString()}${child.stderr.toString()}` };
 }
 

@@ -16,6 +16,7 @@ import { listSessions, loadTranscript } from "../../session/store";
 import { superviseAcpRun, type SuperviseAcpOutcome } from "./acp-client";
 import { clampForeignMode } from "./acp-permission";
 import { createBunSpawnPort } from "./bun-spawn-port";
+import { SAFE_BUN_SPAWN_ARGS } from "../../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "..", "cli.ts");
 const TIMEOUT_MS = 90_000;
@@ -59,7 +60,7 @@ function fixture(): string {
 async function drive(requestApproval: AgentIO["requestApproval"] | undefined): Promise<SuperviseAcpOutcome> {
   return superviseAcpRun(
     {
-      argv: [process.execPath, "run", CLI, "acp", "--fixture", fixture(), "--data-dir", innerData],
+      argv: [process.execPath, ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "acp", "--fixture", fixture(), "--data-dir", innerData],
       cwd: workdir,
       env: { ...(process.env as Record<string, string>), XDG_DATA_HOME: root, APPDATA: root },
       prompt: "run the command",

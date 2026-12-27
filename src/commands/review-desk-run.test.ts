@@ -90,7 +90,7 @@ echo '{"data":{"viewer":{"login":"viewer"},"repository":{"id":"node","pullReques
     "7",
   ];
   async function call(cwd: string, action: string, extra: string[] = [], commonArgs = common) {
-    const proc = Bun.spawn([process.execPath, cli, "review", "desk-run", action, ...commonArgs, ...extra], {
+    const proc = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, cli, "review", "desk-run", action, ...commonArgs, ...extra], {
       cwd,
       env: {
         HOME: root,

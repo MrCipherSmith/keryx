@@ -8,6 +8,7 @@ import path from "node:path";
 import { uniqueTestRoot } from "../lib/test-tmp";
 import { readyDecision, readyTasks, type ReadyDecision } from "./ready";
 import type { FlowTask } from "./types";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 function task(id: string, over: Partial<FlowTask> = {}): FlowTask {
   return { id, title: `task ${id}`, kind: "implement", status: "todo", dependsOn: [], ...over };
@@ -209,7 +210,7 @@ describe("keryx flow next --ready", () => {
   });
 
   async function keryx(cwd: string, ...args: string[]): Promise<{ code: number; stdout: string }> {
-    const proc = Bun.spawn([process.execPath, CLI, ...args], {
+    const proc = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], {
       cwd,
       stdout: "pipe",
       stderr: "pipe",

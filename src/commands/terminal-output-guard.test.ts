@@ -21,6 +21,7 @@ import { reviewCommand } from "./review";
 import { printRoundResult } from "./review-advance";
 import { catchUpLines } from "./review-catch-up";
 import { skillsCommand } from "./skills";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 // One project in which every name somebody else chooses is hostile: a skill, a
 // reviewer, a rule, a glob, a path, a version, an overlap group, a target, an
@@ -440,7 +441,7 @@ test("an error no command catches names its skill with control characters made v
   // A directory where the report goes: writing it fails in a way the command does not foresee.
   await mkdir(path.join(project, SKILLS, `house${RUN}${BREAK}`, "verification.md"));
   const cli = path.join(import.meta.dir, "..", "cli.ts");
-  const run = Bun.spawnSync([process.execPath, cli, "skills", "verify", "--all"], { cwd: project });
+  const run = Bun.spawnSync([process.execPath, ...SAFE_BUN_SPAWN_ARGS, cli, "skills", "verify", "--all"], { cwd: project });
   expect(run.exitCode).toBe(1);
   expectSafe(run.stderr.toString());
 });

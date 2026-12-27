@@ -24,6 +24,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { defaultServeConfig, saveServeConfig, serveConfigPath } from "../lib/serve-config";
 import { issueServeToken, loadServeCredential, serveCredentialPath } from "../lib/serve-credential";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 
@@ -46,7 +47,7 @@ function env(): Record<string, string> {
 
 /** Run the CLI to completion and report the REAL exit code. */
 async function run(args: string[]): Promise<{ code: number; out: string }> {
-  const proc = Bun.spawn(["bun", "run", CLI, ...args], { env: env(), stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, ...args], { env: env(), stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   const code = await proc.exited;
   return { code, out: `${stdout}\n${stderr}` };
@@ -333,7 +334,7 @@ describe("AC3 — non-loopback needs BOTH halves of the acknowledgement", () => 
       configDir,
     );
 
-    const proc = Bun.spawn(["bun", "run", CLI, "serve", "--port", "0", "--acknowledge-non-loopback"], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "serve", "--port", "0", "--acknowledge-non-loopback"], {
       env: env(),
       stdout: "pipe",
       stderr: "pipe",
@@ -383,7 +384,7 @@ describe("an IPv6 bind prints a URL that is actually a URL", () => {
     }
     saveServeConfig(defaultServeConfig(issued.record.id, { address: "::1" }), configDir);
 
-    const proc = Bun.spawn(["bun", "run", CLI, "serve", "--port", "0"], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "serve", "--port", "0"], {
       env: env(),
       stdout: "pipe",
       stderr: "pipe",
@@ -414,7 +415,7 @@ describe("AC10 — graceful drain", () => {
 
     // `--port 0` lets the OS choose and the process reports what it got, so no
     // fixed port is bound anywhere in this suite.
-    const proc = Bun.spawn(["bun", "run", CLI, "serve", "--port", "0"], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "serve", "--port", "0"], {
       env: env(),
       stdout: "pipe",
       stderr: "pipe",
@@ -466,7 +467,7 @@ describe("AC10 — graceful drain", () => {
     }
     saveServeConfig(defaultServeConfig(issued.record.id), configDir);
 
-    const proc = Bun.spawn(["bun", "run", CLI, "serve", "--port", "0"], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "serve", "--port", "0"], {
       env: env(),
       stdout: "pipe",
       stderr: "pipe",
