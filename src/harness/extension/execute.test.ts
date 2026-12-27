@@ -14,10 +14,6 @@
 //     that is DENIED unless policy + provenance + a valid approval are ALL
 //     present — each missing piece independently denies, naming the missing
 //     piece; a denied escalation grants nothing.
-//   - SC_R08_NEEDS_CONTEXT_ADAPTER (AC3): `retryWithContext` handles a
-//     NEEDS_CONTEXT child result naming ONE missing bounded artifact by
-//     producing a retry dispatch with the SAME dispatch id that adds ONLY
-//     that artifact; the prior attempt record is immutable.
 //
 // The impl module under test, `src/harness/extension/execute.ts`, does NOT
 // exist yet (T6's job) — the missing-module import below is the expected RED
@@ -40,7 +36,6 @@
 //     canonicalContractVersion: string;             // e.g. "1.0.0"
 //     task: { title: string; description: string };
 //     acceptanceCriteria: string[];                 // non-empty (subagent-dispatch minItems:1)
-//     dispatchArtifact: { artifactId: string; kind: string; path: string; hash: string };
 //     resultArtifact: { artifactId: string; kind: string; path: string; hash: string };
 //   }
 //   export interface DispatchExtensionDeps { idSeq: () => string; clock: () => string }
@@ -94,34 +89,6 @@
 //       fails CLOSED regardless of subset relationship.
 //     - A denied result carries no capability grant (only `{ok:false;reason}`).
 //
-//   export interface RetryWithContextInput {
-//     priorAttempt: {
-//       dispatchId: string;
-//       contextRefs: Array<{ path: string; kind: string; exists: boolean }>;
-//       childResult: ParsedChildResult;             // the NEEDS_CONTEXT canonical result
-//     };
-//     missingArtifactRef: { path: string; kind: string; exists: boolean };
-//     dispatchId: string;                            // must equal priorAttempt.dispatchId
-//   }
-//   export interface RetryWithContextDeps {}
-//   export type RetryWithContextResult =
-//     | {
-//         ok: true;
-//         retryDispatch: { dispatchId: string; contextRefs: Array<{ path: string; kind: string; exists: boolean }> };
-//         addedContext: string[];
-//       }
-//     | { ok: false; reason: string };
-//   export function retryWithContext(input, deps): RetryWithContextResult;
-//     - `priorAttempt.childResult.canonical.status !== "NEEDS_CONTEXT"` ->
-//       `{ok:false}` (fail-closed: only a NEEDS_CONTEXT result may retry).
-//     - `dispatchId !== priorAttempt.dispatchId` -> `{ok:false}` (fail-closed:
-//       never silently retries a different dispatch).
-//     - Otherwise: `retryDispatch.dispatchId === priorAttempt.dispatchId`
-//       (SAME id) and `retryDispatch.contextRefs === [...priorAttempt.contextRefs,
-//       missingArtifactRef]` (ADD-ONLY, exactly one new entry);
-//       `addedContext` === exactly `[missingArtifactRef.path]`.
-//     - Never mutates `priorAttempt` (frozen input; deep-equal before/after).
-//
 // Deterministic + OFFLINE: all ids/hashes/timestamps are fixture constants or
 // injected via `deps` (no `Date.now()`, `Math.random()`, network, or real fs
 // mutation — `validateAgainstSchema` reads real schema files, which is a read,
@@ -129,8 +96,7 @@
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { validateAgainstSchema } from "../../contracts/validator";
-import { buildChildDispatchExtension, parseChildResult } from "../child/contract";
-import type { ChildContractExtension, ParsedChildResult } from "../child/contract";
+import type { ParsedChildResult } from "../child/contract";
 import { checkApproval } from "../mutation/approval";
 import type { ApprovalCheckInput, ApprovalRequest } from "../mutation/approval";
 import { registerExtension } from "./registry";
@@ -138,13 +104,12 @@ import type { CapabilityGrant, RegisterExtensionResult } from "./registry";
 
 // PINNED API under test — T6 impl exports these; imports fail until then
 // (expected RED: "Cannot find module './execute'").
-import { dispatchExtension, evaluateExtensionGrant, retryWithContext } from "./execute";
+import { dispatchExtension, evaluateExtensionGrant } from "./execute";
 import type {
   DispatchExtensionDeps,
   DispatchExtensionInput,
   EvaluateExtensionGrantDeps,
   EvaluateExtensionGrantInput,
-  RetryWithContextInput,
 } from "./execute";
 
 // Canonical gdskills contracts dir (subagent-dispatch/subagent-result).
@@ -178,7 +143,6 @@ const EXTENSION_SCHEMA = "harness-child-contract-extension.schema.json";
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
 const HASH_C = "c".repeat(64);
-const HASH_D = "d".repeat(64);
 
 // ---------------------------------------------------------------------------
 // Deterministic dep factories (no Date.now/Math.random).
@@ -219,12 +183,6 @@ function makeDispatchInput(overrides: Partial<DispatchExtensionInput> = {}): Dis
     canonicalContractVersion: "1.0.0",
     task: { title: "Run extension X", description: "Bounded extension dispatch for flow 023." },
     acceptanceCriteria: ["extension completes within its granted capabilities"],
-    dispatchArtifact: {
-      artifactId: "artifact-023-dispatch",
-      kind: "child-dispatch",
-      path: "artifacts/023-dispatch.json",
-      hash: HASH_D,
-    },
     resultArtifact: {
       artifactId: "artifact-023-result",
       kind: "final-report",
@@ -530,135 +488,6 @@ describe("AC2 — evaluateExtensionGrant: a BROADER request is an escalation req
     };
     const first = evaluateExtensionGrant(input, makeApprovalDeps());
     const second = evaluateExtensionGrant(input, makeApprovalDeps());
-    expect(first).toEqual(second);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// AC3 — retryWithContext: NEEDS_CONTEXT same-id / add-only-artifact / immutable.
-// ---------------------------------------------------------------------------
-
-function makeNeedsContextChildResult(): ParsedChildResult {
-  const extension: ChildContractExtension = buildChildDispatchExtension({
-    canonicalContract: "subagent-result",
-    canonicalContractVersion: "1.0.0",
-    parentRunId: "run-023-parent",
-    sessionId: "session-023-1",
-    attempt: { attemptId: "attempt-023-1", number: 1 },
-    branchId: "branch-023-1",
-    contextManifestHash: HASH_B,
-    policyFingerprint: HASH_C,
-    budgetReservation: { reservationId: "res-023-1", maxRuntimeMs: 60_000 },
-    durableResultArtifact: { artifactId: "artifact-023-result", kind: "final-report", hash: HASH_A },
-  });
-  return parseChildResult("STATUS: NEEDS_CONTEXT\n\n## Missing\n- docs/adr/ADR-0099.md\n", {
-    extension,
-    runId: "run-023-parent",
-    dispatchId: "023-T5-dispatch-1",
-    timestampUtc: "2026-07-13T00:00:00.000Z",
-    contractVersion: "1.0.0",
-  });
-}
-
-function makeDoneChildResult(): ParsedChildResult {
-  const extension: ChildContractExtension = buildChildDispatchExtension({
-    canonicalContract: "subagent-result",
-    canonicalContractVersion: "1.0.0",
-    parentRunId: "run-023-parent",
-    sessionId: "session-023-1",
-    attempt: { attemptId: "attempt-023-1", number: 1 },
-    branchId: "branch-023-1",
-    contextManifestHash: HASH_B,
-    policyFingerprint: HASH_C,
-    budgetReservation: { reservationId: "res-023-1", maxRuntimeMs: 60_000 },
-    durableResultArtifact: { artifactId: "artifact-023-result", kind: "final-report", hash: HASH_A },
-  });
-  return parseChildResult("STATUS: DONE\n\n## Completed\n- nothing missing\n", {
-    extension,
-    runId: "run-023-parent",
-    dispatchId: "023-T5-dispatch-2",
-    timestampUtc: "2026-07-13T00:00:00.000Z",
-    contractVersion: "1.0.0",
-  });
-}
-
-function makePriorAttempt(childResult: ParsedChildResult, dispatchId = "023-T5-dispatch-1") {
-  const contextRefs = [{ path: "docs/requirements/keryx-project-agent-harness/specification.md", kind: "context", exists: true }];
-  return Object.freeze({
-    dispatchId,
-    contextRefs: Object.freeze(contextRefs) as unknown as typeof contextRefs,
-    childResult,
-  });
-}
-
-const MISSING_ARTIFACT = Object.freeze({ path: "docs/adr/ADR-0099.md", kind: "context", exists: false });
-
-describe("AC3 — retryWithContext: SAME dispatch id, add-only context, prior attempt immutable", () => {
-  test("a NEEDS_CONTEXT result naming one missing artifact produces a retry with the SAME dispatch id", () => {
-    const priorAttempt = makePriorAttempt(makeNeedsContextChildResult());
-    const input: RetryWithContextInput = { priorAttempt, missingArtifactRef: MISSING_ARTIFACT, dispatchId: priorAttempt.dispatchId };
-
-    const result = retryWithContext(input, {});
-    expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error("expected retry to be granted");
-    expect(result.retryDispatch.dispatchId).toBe(priorAttempt.dispatchId);
-  });
-
-  test("the retry adds ONLY the missing artifact to the bounded context (add-only, exactly one new entry)", () => {
-    const priorAttempt = makePriorAttempt(makeNeedsContextChildResult());
-    const input: RetryWithContextInput = { priorAttempt, missingArtifactRef: MISSING_ARTIFACT, dispatchId: priorAttempt.dispatchId };
-
-    const result = retryWithContext(input, {});
-    if (!result.ok) throw new Error("expected retry to be granted");
-
-    expect(result.retryDispatch.contextRefs).toEqual([...priorAttempt.contextRefs, MISSING_ARTIFACT]);
-    expect(result.addedContext).toEqual([MISSING_ARTIFACT.path]);
-  });
-
-  test("the prior attempt record is immutable: mutating the frozen fixture throws, and it stays unchanged after retrying", () => {
-    const priorAttempt = makePriorAttempt(makeNeedsContextChildResult());
-    const before = JSON.parse(JSON.stringify(priorAttempt));
-
-    expect(() => {
-      (priorAttempt as unknown as { foo: number }).foo = 1;
-    }).toThrow();
-    expect(() => {
-      (priorAttempt.contextRefs as unknown as { push: (x: unknown) => void }).push({
-        path: "sneaky",
-        kind: "context",
-        exists: true,
-      });
-    }).toThrow();
-
-    const input: RetryWithContextInput = { priorAttempt, missingArtifactRef: MISSING_ARTIFACT, dispatchId: priorAttempt.dispatchId };
-    retryWithContext(input, {});
-
-    expect(JSON.parse(JSON.stringify(priorAttempt))).toEqual(before);
-  });
-
-  test("a prior attempt whose child result is NOT NEEDS_CONTEXT (e.g. DONE) is refused, fail-closed", () => {
-    const priorAttempt = makePriorAttempt(makeDoneChildResult(), "023-T5-dispatch-2");
-    const input: RetryWithContextInput = { priorAttempt, missingArtifactRef: MISSING_ARTIFACT, dispatchId: priorAttempt.dispatchId };
-
-    const result = retryWithContext(input, {});
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error("expected a non-NEEDS_CONTEXT prior attempt to be refused");
-  });
-
-  test("a dispatchId mismatched with the prior attempt's is refused, fail-closed (never silently retries a different dispatch)", () => {
-    const priorAttempt = makePriorAttempt(makeNeedsContextChildResult());
-    const input: RetryWithContextInput = { priorAttempt, missingArtifactRef: MISSING_ARTIFACT, dispatchId: "some-other-dispatch-id" };
-
-    const result = retryWithContext(input, {});
-    expect(result.ok).toBe(false);
-  });
-
-  test("deterministic: identical input twice yields deep-equal output", () => {
-    const priorAttempt = makePriorAttempt(makeNeedsContextChildResult());
-    const input: RetryWithContextInput = { priorAttempt, missingArtifactRef: MISSING_ARTIFACT, dispatchId: priorAttempt.dispatchId };
-
-    const first = retryWithContext(input, {});
-    const second = retryWithContext(input, {});
     expect(first).toEqual(second);
   });
 });

@@ -21,7 +21,6 @@ test("production classifier builder checks the actual default JEV target", () =>
   const [adapter] = buildRoutingClassifierAdapters({
     config,
     sessionProvider: "ollama",
-    fallbackModel: { providerId: "ollama", modelId: "session" },
     env: {},
     jevEnabled: true,
     externalAllowed(providerId, modelId) {

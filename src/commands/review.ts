@@ -2003,7 +2003,6 @@ async function resolveReviewRouting(
       },
       adapterInput: {
         sessionProvider: baseline.providerId,
-        fallbackModel: baseline,
         env,
         jevEnabled: true,
         externalAllowed: externalPolicyAllowed,
@@ -2371,21 +2370,13 @@ export async function tierCatalog(args: string[], session: SessionModelContext, 
  * Whether the block names a model: only when discovery assigned one that is
  * NOT the session's.
  *
- * `session-ranked`, `session-fallback` and an agent answer that kept the session
- * all resolve to the session's own model, and naming it there adds nothing a dispatch can use — it only pins an
- * id the runner may not have (a different host, a model switched mid-session)
+ * `session-ranked` and `session-fallback` both resolve to the session's own
+ * model, and naming it there adds nothing a dispatch can use — it only pins an id the runner may not have (a different host, a model switched mid-session)
  * and turns "whatever you are running" into a stale literal.
  */
 export function pinsModel(decision: DispatchModelDecision): boolean {
   if (decision.provider === "" || decision.model === "") return false;
-  if (decision.tier_resolution === "discovered") return true;
-  // Flow 358: an agent-ranked answer names a different model only when it picked one
-  // above or below the session; "the agent kept the session" is the session's own id.
-  const resolved = decision.tier_reasons[decision.tier_reasons.length - 1];
-  return (
-    decision.tier_resolution === "agent-ranked" &&
-    (resolved === "resolve:agent-picked-above" || resolved === "resolve:agent-picked-below")
-  );
+  return decision.tier_resolution === "discovered";
 }
 
 /**
@@ -5578,11 +5569,8 @@ never goes below standard. Reviewer name is not a signal.
 A model id is printed only when discovery assigned one other than the session model.
 Otherwise the block carries the tier and inherit: true. Exit status is 0.
 
-tier_resolution is discovered, session-ranked, session-fallback or agent-ranked.
-agent-ranked means the size words and version could not settle the tier and a
-one-shot fallback on the session provider's light tier compared the discovered
-model ids and prices; it never rates the task. A failed or malformed answer keeps
-the session model.
+tier_resolution is discovered, session-ranked or session-fallback. When the size
+words and version cannot settle the tier, the session model is kept.
 `);
 }
 

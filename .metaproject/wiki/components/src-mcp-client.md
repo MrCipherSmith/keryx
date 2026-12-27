@@ -32,7 +32,7 @@ The module opens connections, normalises what servers report, and answers approv
 
 ### Consumers
 
-This module is consumed by `src/mcp-servers`, `src/harness/external` (for `supervise-mcp.ts`), `src/commands` (`shell.ts`), and `src/tui` (`tui-shell.ts`).
+This module is consumed by `src/mcp-servers`, `src/commands` (`shell.ts`), and `src/tui` (`tui-shell.ts`).
 
 ## How it works
 
@@ -145,7 +145,7 @@ If an external SDK is required but unavailable, the connection path surfaces `Mc
 2. `toPendingElicitation` converts the raw request into a `PendingElicitation`, and `correlateElicitation` matches its `callId` against the recent `exec_approval_request` event, returning a `CorrelationResult`
 3. `pickApproveDecision` or `pickDenyDecision` chooses a value from that correlated vocabulary, and `classifyElicitationRisk` supplies the destructive and credentials flags the approval gate needs
 4. `buildElicitationResponse` turns the `ElicitationVerdict` into the `{action, decision}` payload that codex reads. This payload is returned as the raw JSON-RPC result.
-5. `supervise-mcp.ts` names the synthetic approval tool `MCP_ELICITATION_TOOL_PREFIX` plus the request id. `describeElicitationPrompt` recognises that prefix and extracts the prompt that the TUI (`tui-shell.ts`) and `commands/shell.ts` show the operator.
+5. A synthetic approval tool is named `MCP_ELICITATION_TOOL_PREFIX` plus the request id. `describeElicitationPrompt` recognises that prefix and extracts the prompt that the TUI (`tui-shell.ts`) and `commands/shell.ts` show the operator.
 
 ## Reference (from code graph)
 

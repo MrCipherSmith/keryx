@@ -1495,7 +1495,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         task.dispositionReason = reason.trim();
       }
       // v2 additive (backward-compatible): when the caller supplies mapped
-      // evidence refs / run link (e.g. the harness ManagedFlowPort), record them
+      // evidence refs / run link, record them
       // on the task. Omitted args leave existing behavior untouched.
       if (evidenceRefs !== undefined) {
         task.evidenceRefs = evidenceRefs;

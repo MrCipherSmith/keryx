@@ -19,7 +19,7 @@ Summary: "`src/harness/run` is the offline, deterministic run loop of the harnes
 
 `src/harness/run` owns one offline, deterministic harness turn. Its entry point, `runOffline` in `src/harness/run/run.ts`, wires startup, the provider stream, policy decisions, hooks, the tool executor, redaction, the append-only session and the completion gate into one run, and returns a `RunResult` whose `output` is a `HarnessRunOutput`.
 
-The module also exports the types a caller passes in or reads back: `RunDeps`, `CompletionRequirements`, `RunResult`, `HarnessRunOutput`, `HarnessRunOutputMetrics` and `UnresolvedRisk`. `cli.ts` adds `runViaCli`, a thin transport that calls `runOffline` unchanged.
+The module also exports the types a caller passes in or reads back: `RunDeps`, `CompletionRequirements`, `RunResult`, `HarnessRunOutput`, `HarnessRunOutputMetrics` and `UnresolvedRisk`.
 
 ## How it works
 
@@ -58,11 +58,9 @@ The module also exports the types a caller passes in or reads back: `RunDeps`, `
 2. The decision is pushed to `decisions` and appended to the session as a `policy_decision` entry.
 3. A call whose composed decision is not `allow` is skipped with `continue`. It never reaches `toolExecutor`, and no tool result is recorded.
 
-### 3. CLI invocation and replay
+### 3. Replay
 
-1. `runViaCli` in `src/harness/run/cli.ts` passes its arguments to `runOffline` and returns the `RunResult` unchanged.
-2. The CLI adds no policy of its own, so it cannot change a decision made in-process.
-3. The `RunResult` hashes are the state a replay fixture binds to, as `run.ts` documents (the comment points to `src/harness/replay/replay.ts`).
+The `RunResult` hashes are the state a replay fixture binds to, as `run.ts` documents (the comment points to `src/harness/replay/replay.ts`).
 
 ---
 
@@ -85,7 +83,6 @@ The module also exports the types a caller passes in or reads back: `RunDeps`, `
 | File | Purpose |
 |------|---------|
 | `src/harness/run/run.ts` | Main implementation (imported by 15 modules, imports 14 modules) |
-| `src/harness/run/cli.ts` | Command-line entry point (imported by 1 module, imports 3 modules) |
 | `src/harness/run/run.test.ts` | General behavior tests (imports 10 modules) |
 | `src/harness/run/run.metaproject.test.ts` | Metaproject-level expectation tests (imports 10 modules) |
 | `src/harness/run/run.completion-requirements.test.ts` | Completion requirement tests (imports 8 modules) |
@@ -105,7 +102,6 @@ The module also exports the types a caller passes in or reads back: `RunDeps`, `
 - [Module src/lib](src-lib.md) — 3 imports
 - [Module src/commands](src-commands.md) — 2 imports
 - [Module src/harness/replay](src-harness-replay.md) — 2 imports
-- [Module src/harness/resume](src-harness-resume.md) — 2 imports
 
 ### Module metrics
 
@@ -124,7 +120,6 @@ The module also exports the types a caller passes in or reads back: `RunDeps`, `
 - [Module src/lib](src-lib.md)
 - [Module src/commands](src-commands.md)
 - [Module src/harness/replay](src-harness-replay.md)
-- [Module src/harness/resume](src-harness-resume.md)
 
 ## Changelog
 

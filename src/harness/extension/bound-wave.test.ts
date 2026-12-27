@@ -33,7 +33,6 @@
 //     policyFingerprint: string;                // sha256
 //     task: { title: string; description: string };
 //     acceptanceCriteria: string[];              // non-empty
-//     dispatchArtifact: DispatchArtifactRef;
 //     resultArtifact: DispatchArtifactRef;
 //   }
 //   export interface PlanExtensionWaveInput {
@@ -78,7 +77,6 @@
 // Deterministic + OFFLINE: all ids/hashes/timestamps are fixture constants or
 // injected via `deps` (no `Date.now()`, `Math.random()`, network, or fs).
 import { describe, expect, test } from "bun:test";
-import type { BudgetReservation, ParentRemainingBudget } from "../child/isolation";
 import type { EvidenceRecord } from "../evidence/types";
 import type { PlanWavesConfig } from "../parallel/scheduler";
 
@@ -103,7 +101,6 @@ import type { CapabilityGrant, RegisterExtensionResult } from "./registry";
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
 const HASH_C = "c".repeat(64);
-const HASH_D = "d".repeat(64);
 
 /** Fresh, deterministic idSeq/clock per call — mirrors execute.test.ts's makeDispatchDeps(). */
 function makeWaveDeps(): PlanExtensionWaveDeps {
@@ -157,7 +154,6 @@ function makeTask(overrides: Partial<ExtensionWaveTask> & { taskId: string }): E
     policyFingerprint: HASH_C,
     task: { title: `Run ${taskId}`, description: `Bounded extension dispatch for ${taskId}.` },
     acceptanceCriteria: [`${taskId} completes within its granted capabilities`],
-    dispatchArtifact: makeArtifactRef(`${taskId}-dispatch`, "child-dispatch", HASH_D),
     resultArtifact: makeArtifactRef(`${taskId}-result`, "final-report", HASH_A),
   };
   return { ...base, ...overrides };
@@ -448,7 +444,3 @@ describe("planExtensionWave: deterministic (same input + same deps shape twice -
   });
 });
 
-// Reference the imported type-only symbols so `ParentRemainingBudget` /
-// `BudgetReservation` stay pinned as part of this suite's documented contract
-// even though fixtures above construct their literal shapes inline.
-type _PinnedBudgetShapesReferenced = { budget: BudgetReservation; remaining: ParentRemainingBudget };

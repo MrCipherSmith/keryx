@@ -47,7 +47,7 @@
 //       plus every field `dispatchExtension` needs
 //       (`reservedBudget`,`parentRunId`,`sessionId`,`attempt`,`branchId`,
 //       `contextManifestHash`,`policyFingerprint`,`canonicalContractVersion`,
-//       `task`,`acceptanceCriteria`,`dispatchArtifact`,`resultArtifact`), plus
+//       `task`,`acceptanceCriteria`,`resultArtifact`), plus
 //       an optional `rawChildResult` (defaults to a STATUS:DONE reply).
 //     - `registerExtension({extensionId, manifest, capabilityGrant})` runs
 //       first; `ok:false` -> LAST console.log is `{registration}` — NO
@@ -387,7 +387,6 @@ describe("keryx harness exec — no flow.json write, stdout-only, returns void",
 const HASH_A = "a".repeat(64);
 const HASH_B = "b".repeat(64);
 const HASH_C = "c".repeat(64);
-const HASH_D = "d".repeat(64);
 
 function makeValidExtensionSpec(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -404,7 +403,6 @@ function makeValidExtensionSpec(overrides: Record<string, unknown> = {}): Record
     canonicalContractVersion: "1.0.0",
     task: { title: "Run extension X", description: "CLI-dispatched extension for flow 030." },
     acceptanceCriteria: ["extension completes within its granted capabilities"],
-    dispatchArtifact: { artifactId: "artifact-030-dispatch", kind: "child-dispatch", path: "artifacts/030-dispatch.json", hash: HASH_D },
     resultArtifact: { artifactId: "artifact-030-result", kind: "final-report", path: "artifacts/030-result.json", hash: HASH_A },
     ...overrides,
   };
@@ -498,7 +496,6 @@ function makeWaveTaskSpec(taskId: string, overrides: Record<string, unknown> = {
     policyFingerprint: HASH_C,
     task: { title: `Run ${taskId}`, description: `Bounded extension dispatch for ${taskId}.` },
     acceptanceCriteria: [`${taskId} completes within its granted capabilities`],
-    dispatchArtifact: { artifactId: `${taskId}-dispatch`, kind: "child-dispatch", path: `artifacts/${taskId}-dispatch.json`, hash: HASH_D },
     resultArtifact: { artifactId: `${taskId}-result`, kind: "final-report", path: `artifacts/${taskId}-result.json`, hash: HASH_A },
     ...overrides,
   };

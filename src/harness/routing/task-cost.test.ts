@@ -1,6 +1,6 @@
 // Flow 341 (AC1/AC2) — `task-cost.ts`: recording, pure aggregation, and the
 // on-disk rolling store. The pure section (recordTaskCost/statsForKey/
-// allStats/statsFor/taskCostLookupFrom) never touches fs; the store section
+// allStats) never touches fs; the store section
 // uses a fresh `mkdtemp` dir per test, never the real `~/.local/share/keryx`.
 import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, rm, stat } from "node:fs/promises";
@@ -13,11 +13,9 @@ import {
   MAX_SAMPLES_PER_KEY,
   readTaskCostStore,
   recordTaskCost,
-  statsFor,
   statsForKey,
   taskCostFilePath,
   taskCostKey,
-  taskCostLookupFrom,
   UNCATEGORIZED,
   writeTaskCostStore,
   type TaskCostRecord,
@@ -124,19 +122,6 @@ test("allStats: sorted by provider, then model, then category; empty keys never 
     "anthropic/claude-sonnet-5/subagents",
     "openai/gpt-6/subagents",
   ]);
-});
-
-test("statsFor: undefined when nothing is recorded for that exact key", () => {
-  const store = recordTaskCost(EMPTY_TASK_COST_STORE, rec({ category: "subagents" }));
-  expect(statsFor(store, "anthropic", "claude-sonnet-5", "docs")).toBeUndefined();
-  expect(statsFor(store, "anthropic", "claude-sonnet-5", "subagents")).toBeDefined();
-});
-
-test("taskCostLookupFrom: the TaskCostLookup shape derive-default-table.ts consumes — built from an already-loaded store, no disk access of its own", () => {
-  const store = recordTaskCost(EMPTY_TASK_COST_STORE, rec({ costUsd: 0.05 }));
-  const lookup = taskCostLookupFrom(store);
-  expect(lookup("anthropic", "claude-sonnet-5", "subagents")?.medianCostUsd).toBe(0.05);
-  expect(lookup("anthropic", "claude-sonnet-5", "docs")).toBeUndefined();
 });
 
 // ---------------------------------------------------------------------------

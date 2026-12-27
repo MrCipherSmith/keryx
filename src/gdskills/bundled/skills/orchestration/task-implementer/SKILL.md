@@ -489,9 +489,7 @@ The inline response must contain only: STATUS line + Completed bullets + Files c
 - `partial` → `STATUS: BLOCKED` — never `DONE_WITH_CONCERNS`. An unmet criterion,
   a failed gate or a gate that did not run breaks `rules/core/definition-of-done.mdc`,
   and `DONE_WITH_CONCERNS` reports on work that cleared that bar, never a lower
-  one. The harness already reads it this way: `shouldEscalate`
-  (`src/harness/child/escalation.ts`) escalates on any `acceptance[].status` of
-  `not_met` whatever token arrived with it.
+  one.
 - `failed` → `STATUS: BLOCKED`
 
 ---

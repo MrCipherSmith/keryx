@@ -81,7 +81,6 @@ This module is consumed by:
 - `src/harness/child` — 2 imports
 - `src/harness/extension` — 2 imports
 - `src/security` — 2 imports
-- `src/harness/flow` — 1 import
 - `src/harness/process` — 1 import
 - `src/harness/run` — 1 import
 
@@ -92,7 +91,6 @@ This module is consumed by:
 - [Module src/harness/child](src-harness-child.md)
 - [Module src/harness/extension](src-harness-extension.md)
 - [Module src/security](src-security.md)
-- [Module src/harness/flow](src-harness-flow.md)
 - [Module src/harness/process](src-harness-process.md)
 - [Module src/harness/run](src-harness-run.md)
 

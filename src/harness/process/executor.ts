@@ -37,8 +37,24 @@ import type { ActionSpec } from "../mutation/fingerprint";
 import { guardAction } from "../mutation/guard";
 import type { GuardInput } from "../mutation/guard";
 import type { PolicyProfile } from "../policy/types";
-import type { ExecutionReceipt } from "../resume/recovery";
 import type { ToolRisk } from "../tool/types";
+
+/**
+ * Mirrors `execution-receipt.schema.json`: a receipt records an observed or
+ * reconciled side-effect boundary. `outcome` is kept a bare `string` (the frozen
+ * enum is ["effect-confirmed", "effect-absent", "indeterminate", "not-applicable"])
+ * so a durable payload validates through `src/contracts` unchanged.
+ */
+export interface ExecutionReceipt {
+  schemaVersion: number;
+  receiptId: string;
+  executionId: string;
+  idempotencyKey: string;
+  inputHash: string;
+  observedAt: string;
+  outcome: string;
+  evidenceRefs: string[];
+}
 
 /**
  * An approved, contained command. Reuses/extends {@link ActionSpec}

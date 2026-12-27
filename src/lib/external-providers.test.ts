@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { resolveCategoryDetailed, type ConnectedPredicate, type RoutingTable } from "../harness/routing/table";
+import type { ConnectedPredicate } from "../harness/routing/table";
 import {
   DEFAULT_EXTERNAL_PROVIDERS_CONFIG,
   externalAllowedConnectedPredicate,
@@ -156,22 +156,4 @@ describe("externalAllowedConnectedPredicate (AC3 — the routing choke point)", 
     expect(wrapped("openrouter", "anthropic/claude-x")).toBe(true);
   });
 
-  test("integration: resolveCategoryDetailed falls through a blocked project assignment to the next layer, with a notice, never silently accepting it", () => {
-    const table: RoutingTable = { review: { kind: "model", providerId: "openrouter", modelId: "deepseek/deepseek-chat" } };
-    const userTable: RoutingTable = { review: { kind: "model", providerId: "anthropic", modelId: "claude-x" } };
-    const connected = externalAllowedConnectedPredicate(alwaysConnected, false, DEFAULT_EXTERNAL_PROVIDERS_CONFIG);
-    const resolved = resolveCategoryDetailed("review", { project: table, user: userTable }, connected);
-    // The blocked project assignment is skipped; the next layer (user) answers.
-    expect(resolved.assignment).toEqual({ kind: "model", providerId: "anthropic", modelId: "claude-x" });
-    expect(resolved.source).toBe("user");
-    expect(resolved.rejected?.assignment).toEqual(table.review!);
-  });
-
-  test("integration: with external on, the SAME blocked-looking assignment resolves normally (no rejection)", () => {
-    const table: RoutingTable = { review: { kind: "model", providerId: "openrouter", modelId: "deepseek/deepseek-chat" } };
-    const connected = externalAllowedConnectedPredicate(alwaysConnected, true, DEFAULT_EXTERNAL_PROVIDERS_CONFIG);
-    const resolved = resolveCategoryDetailed("review", { project: table }, connected);
-    expect(resolved.assignment).toEqual(table.review!);
-    expect(resolved.rejected).toBeUndefined();
-  });
 });

@@ -159,7 +159,6 @@ export interface ExtensionCliSpec {
   canonicalContractVersion: string;
   task: { title: string; description: string };
   acceptanceCriteria: string[];
-  dispatchArtifact: DispatchArtifactRef;
   resultArtifact: DispatchArtifactRef;
   rawChildResult?: string | ParsedChildResult;
 }
@@ -183,7 +182,6 @@ export interface WaveCliTaskSpec {
   policyFingerprint: string;
   task: { title: string; description: string };
   acceptanceCriteria: string[];
-  dispatchArtifact: DispatchArtifactRef;
   resultArtifact: DispatchArtifactRef;
 }
 
@@ -1323,7 +1321,6 @@ function harnessExtension(args: string[], deps?: HarnessCommandDeps): void {
     canonicalContractVersion: spec.canonicalContractVersion,
     task: spec.task,
     acceptanceCriteria: spec.acceptanceCriteria,
-    dispatchArtifact: spec.dispatchArtifact,
     resultArtifact: spec.resultArtifact,
   };
   const dispatch = dispatchExtension(dispatchInput, { idSeq, clock });
@@ -1381,7 +1378,6 @@ function harnessWave(args: string[], deps?: HarnessCommandDeps): void {
       policyFingerprint: task.policyFingerprint,
       task: task.task,
       acceptanceCriteria: task.acceptanceCriteria,
-      dispatchArtifact: task.dispatchArtifact,
       resultArtifact: task.resultArtifact,
     };
   });

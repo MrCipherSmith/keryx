@@ -273,16 +273,14 @@ flowchart TB
   AP -->|"stale · expired · consumed"| X2
   EX --> EV["Evidence + append-only session<br/><i>redacted, or not persisted at all</i>"]
   EV --> CG["evaluateCompletion<br/><i>completion/gate.ts:111</i><br/>reports; never advances flow state"]
-  CG --> MFP["ManagedFlowPort.completeFromGate<br/><i>the ONLY route to FlowService.taskDone</i>"]
 ```
 
 Every arrow above is a named function. The seam table in the harness analysis
 carries the full list with citations; the properties worth stating in prose are:
 
-1. **The harness never writes `flow.json`** — three independent mechanisms. The
+1. **The harness never writes `flow.json`** — two independent mechanisms. The
    policy engine denies a `flow.json` target *even with a matching approval*
-   (`isManagedFlowFile` and the "managed flow-state guard" step in `policy/engine.ts`); the managed-flow port performs no filesystem
-   write and imports only Task Manager *types*; and `child/spawn.ts` accepts no
+   (`isManagedFlowFile` and the "managed flow-state guard" step in `policy/engine.ts`), and `child/spawn.ts` accepts no
    `FlowService` or filesystem handle, so nothing in the child path can reach a
    write structurally.
 2. **An approval authorizes one action.** It is valid only when
@@ -293,13 +291,11 @@ carries the full list with citations; the properties worth stating in prose are:
 4. **Headless never silently allows.** An `ask` with no live approver becomes
    `deny`. This is what makes a remote turn's recorded denial correct rather
    than incidental.
-5. **A transport cannot upgrade a decision.** CLI and RPC both delegate to the
-   same `runOffline`; framing carries data, the engine decides policy.
+5. **A transport cannot upgrade a decision.** The engine inside
+   `runOffline` decides policy; a transport only carries data.
 6. **Nothing is persisted unscanned.** A failed scan blocks persistence entirely
    and emits only a reason — no preview, no hash, no category.
-7. **History is append-only.** Entries are content-addressed and deep-frozen;
-   compaction adds a derived record and throws `EvidenceDeletionError` if any
-   prior entry would disappear.
+7. **History is append-only.** Entries are content-addressed and deep-frozen.
 
 ### A third child runtime: vendor CLIs (`src/harness/external/`)
 

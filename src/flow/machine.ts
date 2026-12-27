@@ -101,12 +101,10 @@ const GATE_PASSING_DISPOSITIONS: ReadonlySet<string> = new Set(["completed", "sk
  * A task that ended `blocked` did not get done, and closing a flow over it is
  * the same leak as closing over an open one.
  *
- * This is not a hypothetical CLI abuse: `ManagedFlowPort` maps a harness
- * completion gate of `blocked` to `disposition: "blocked"` and writes it through
- * `taskDone`, so a harness run that ends blocked would mark its task done, pass
- * the gate, and complete the flow — with no reason recorded anywhere, because
- * unlike `skipped` nothing required one. It was a cheaper bypass than the one
- * this gate was written to prevent.
+ * `taskDone` accepts `disposition: "blocked"`, so without this check a blocked
+ * task would be marked done, pass the gate, and complete the flow with no reason
+ * recorded anywhere, because unlike `skipped` nothing requires one. It was a
+ * cheaper bypass than the one this gate was written to prevent.
  */
 export function isBlockedTask(task: FlowTask): boolean {
   return task.disposition === "blocked";

@@ -10,16 +10,15 @@ Summary: "`src/harness/completion` groups 3 file(s). Depends on `src/contracts`.
 
 ## Overview
 
-`src/harness/completion` decides whether a standalone run's completion conditions hold, and produces the result as evidence. `evaluateCompletion` in `gate.ts` takes a `CompletionInput` and `CompletionDeps` and returns a `CompletionGateResult`, which Task Manager consumes. The gate never changes managed-flow completion itself. `metrics.ts` checks metric reliability; it is a pure helper and is not part of the pass/fail decision.
+`src/harness/completion` decides whether a standalone run's completion conditions hold, and produces the result as evidence. `evaluateCompletion` in `gate.ts` takes a `CompletionInput` and `CompletionDeps` and returns a `CompletionGateResult`, which Task Manager consumes. The gate never changes managed-flow completion itself.
 
-`src/harness/flow`, `src/harness/child` and `src/harness/run` import this module.
+`src/harness/run` imports this module.
 
 ## How it works
 
-The module is two small files with no I/O.
+The module is one small file with no I/O.
 
 - `gate.ts` holds `evaluateCompletion`. It builds one blocking check per required gate (`gate:<name>`), then adds `evidence:required-present`, `blockers:none-undisposed` and `final-message:emitted`. A `pass` needs every gate to pass, every required evidence ref to be present, no undisposed blocker, and a final message. If blockers remain the status is `blocked`. Otherwise, if anything else fails, it is `fail`. A final message alone never passes.
-- `metrics.ts` holds `assessMetricsReliability`, which flags a metric that claims `exact` with a `null` value, or reports `estimated` or `unknown` without a `source`, and `reduceReliability`, which returns the least reliable level in a record. It is not wired into `evaluateCompletion`.
 
 `deps.clock` supplies `evaluatedAt`, and `deps.idSeq` supplies `gateId`, called exactly once per evaluation. The module makes no `Date.now` or random calls and does no network or filesystem access. `schemaVersion` is always 1.
 
@@ -56,15 +55,12 @@ The module is two small files with no I/O.
 3. `evaluateCompletion` runs the per-gate, evidence, blocker and final-message checks and returns a `CompletionGateResult`.
 4. Task Manager consumes the result as evidence. Managed-flow completion is unchanged.
 
-A second flow covers metric reliability. `assessMetricsReliability` walks the metric names in sorted order and records a flag for each violation. `reduceReliability` returns the worst reliability across a record, so an aggregate is only as trustworthy as its least reliable member. An empty record reduces to `exact`.
-
 ## Key Files
 
 | File | Purpose |
 |------|---------|
 | `src/harness/completion/gate.ts` | Core gate implementation and interfaces. Imported by 7 modules. |
 | `src/harness/completion/gate.test.ts` | Unit tests for gate behavior and evaluation. |
-| `src/harness/completion/metrics.ts` | Pure metric reliability helpers, `assessMetricsReliability` and `reduceReliability`. Not wired into `evaluateCompletion`'s pass/fail decision. |
 
 ## Dependencies
 
@@ -74,7 +70,6 @@ A second flow covers metric reliability. `assessMetricsReliability` walks the me
 
 The module is consumed by:
 
-- `src/harness/flow` — 4 imports
 - `src/harness/child` — 1 import
 - `src/harness/run` — 1 import
 
@@ -82,7 +77,6 @@ The module is consumed by:
 
 - [Wiki Index](../index.md)
 - [Module src/contracts](src-contracts.md)
-- [Module src/harness/flow](src-harness-flow.md)
 - [Module src/harness/child](src-harness-child.md)
 - [Module src/harness/run](src-harness-run.md)
 

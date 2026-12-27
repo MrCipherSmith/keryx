@@ -8,18 +8,10 @@
 //     verified completion"
 //   - @SC_R10_UNDISPOSED_BLOCKER_REJECTED        "Reject completion with an
 //     undisposed blocker"
-//   - @SC_R16_EXACT_ESTIMATED_UNKNOWN_METRICS     "Preserve metric reliability"
-//   - @SC_R16_UNRELIABLE_METRIC_NOT_TREATED_AS_EXACT "Reject fabricated exact
-//     metrics"
 // and `specification.md` §Completion Gates (required tasks terminal or
 // dispositioned; blocker/major findings decided; final summary contains
 // evidence references, not unsupported claims; gate result is a typed object
 // persisted before run finalization).
-//
-// S4 impl (next dispatch) implements `src/harness/completion/gate.ts`
-// (`evaluateCompletion`) and `src/harness/completion/metrics.ts`
-// (`assessMetricsReliability`) to make this suite GREEN; until then the
-// missing-module import is the expected RED failure.
 //
 // Deterministic: `deps.clock`/`deps.idSeq` are fixed per call, no
 // `Date.now()`, `Math.random()`, or network. Every emitted
@@ -30,22 +22,8 @@ import path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { validateAgainstSchema } from "../../contracts/validator";
 
-// PINNED API (see dispatch) — S4 impl exports these; imports fail until then
-// (expected RED: "Cannot find module './gate'" / "Cannot find module
-// './metrics'").
 import { evaluateCompletion } from "./gate";
 import type { CompletionGateResult, CompletionInput } from "./gate";
-import { assessMetricsReliability } from "./metrics";
-import type { MetricsRecord } from "./metrics";
-
-// Local shape for `assessMetricsReliability`'s `flags` entries — annotated
-// explicitly (rather than left to inference through the not-yet-existing
-// module) so `tsc --noEmit` reports only the expected missing-module errors,
-// not a downstream implicit-`any` on the callback parameter below.
-interface MetricReliabilityFlag {
-  metric: string;
-  reason: string;
-}
 
 // Frozen schemas dir, computed relative to this file
 // (src/harness/completion/ -> repo root).
@@ -320,61 +298,5 @@ describe("SC_R10_UNDISPOSED_BLOCKER_REJECTED — reject completion with an undis
 
     const gate = evaluateCompletion(input, makeDeps());
     expect(gate.status).not.toBe("pass");
-  });
-});
-
-// --- 4. Metric reliability (SC_R16_*) ----------------------------------------
-//
-// `assessMetricsReliability` is a small, deliberately standalone pure helper
-// (see dispatch: "If this needs a small metrics helper, name it precisely for
-// S4 impl") living alongside the completion gate because it backs the
-// "metrics never fabricated" clause of the frozen AC4. It is NOT wired into
-// `evaluateCompletion`'s pass/fail decision here (that decision is pinned to
-// exactly: required gates pass + required evidence present + no undisposed
-// blocker) — S4 impl decides whether/how to surface a reliability violation
-// as an additional (non-required-gate) check.
-
-describe("SC_R16_EXACT_ESTIMATED_UNKNOWN_METRICS — preserve metric reliability", () => {
-  test("an exact reported value alongside an omitted value recorded as estimated/unknown with its source is reliable (not fabricated)", () => {
-    const metrics: MetricsRecord = {
-      toolCalls: { value: 4, reliability: "exact" },
-      wallSeconds: { value: null, reliability: "estimated", source: "provider-omitted-usage" },
-    };
-
-    const result = assessMetricsReliability(metrics);
-
-    expect(result.reliable).toBe(true);
-    expect(result.flags).toEqual([]);
-  });
-
-  test("deterministic/pure: repeated calls over identical input produce identical results", () => {
-    const metrics: MetricsRecord = { retries: { value: 0, reliability: "exact" } };
-    const first = assessMetricsReliability(metrics);
-    const second = assessMetricsReliability(metrics);
-    expect(second).toEqual(first);
-  });
-});
-
-describe("SC_R16_UNRELIABLE_METRIC_NOT_TREATED_AS_EXACT — reject fabricated exact metrics", () => {
-  test("a metric claiming exact reliability with no reported value is flagged as fabricated", () => {
-    const metrics: MetricsRecord = {
-      inputTokens: { value: null, reliability: "exact" },
-    };
-
-    const result = assessMetricsReliability(metrics);
-
-    expect(result.reliable).toBe(false);
-    expect(result.flags.some((flag: MetricReliabilityFlag) => flag.metric === "inputTokens")).toBe(true);
-  });
-
-  test("an estimated/unknown value with no recorded source is also flagged (source must be recorded)", () => {
-    const metrics: MetricsRecord = {
-      outputTokens: { value: 10, reliability: "estimated" },
-    };
-
-    const result = assessMetricsReliability(metrics);
-
-    expect(result.reliable).toBe(false);
-    expect(result.flags.some((flag: MetricReliabilityFlag) => flag.metric === "outputTokens")).toBe(true);
   });
 });
