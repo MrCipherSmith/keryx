@@ -16,7 +16,6 @@ import {
   SHELL_INLINE_CAP,
   TranscriptRecorder,
   renderShellOutput,
-  transcriptFromStreams,
 } from "./shell-transcript";
 
 const COMMAND = `i=1; while [ $i -le 3000 ]; do echo "stdout line $i"; i=$((i+1)); done; echo "FATAL: the build exploded" >&2; exit 3`;
@@ -101,13 +100,19 @@ test("stderr written EARLY stays visible when later stdout pushes it out of the 
 });
 
 test("the stderr tail is not printed twice when the tail of the transcript already holds it", () => {
-  const view = renderShellOutput(transcriptFromStreams("x\n".repeat(20_000), "FATAL: once"), "/tmp/o.txt");
+  const recorder = new TranscriptRecorder();
+  recorder.push("x\n".repeat(20_000), "stdout");
+  recorder.push("FATAL: once", "stderr");
+  const view = renderShellOutput(recorder.snapshot(), "/tmp/o.txt");
   expect(view.split("FATAL: once")).toHaveLength(2);
 });
 
 test("a long stderr keeps its last 4000 characters and its full size in the counts", () => {
   const stderr = `${"e".repeat(60_000)}\nLAST-ERROR-LINE`;
-  const view = renderShellOutput(transcriptFromStreams("out\n", stderr), "/tmp/o.txt");
+  const recorder = new TranscriptRecorder();
+  recorder.push("out\n", "stdout");
+  recorder.push(stderr, "stderr");
+  const view = renderShellOutput(recorder.snapshot(), "/tmp/o.txt");
   expect(view).toContain("LAST-ERROR-LINE");
   expect(view).toContain(`stderr 2 lines, ${Buffer.byteLength(stderr)} bytes`);
   expect(view.length).toBeLessThanOrEqual(SHELL_INLINE_CAP);

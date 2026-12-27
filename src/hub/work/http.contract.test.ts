@@ -44,5 +44,5 @@ test('served capabilities pass the published Capabilities schema', async () => {
     const { client, fetch } = served();
     const capabilities = await (await fetch(new Request('http://localhost/hub/work/v1/projects/p/capabilities'))).json();
     expect(matchesWorkSchema(capabilities, { $ref: '#/components/schemas/Capabilities' })).toBe(true);
-    expect((await client.capabilities('p')).limits).toMatchObject({ maxPageSize: 200 });
+    expect((await client.read('capabilities', 'p')).limits).toMatchObject({ maxPageSize: 200 });
 });

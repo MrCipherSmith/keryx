@@ -9,7 +9,7 @@ import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools"
 import { SUBMIT_RESULT_TOOL_NAME } from "../harness/tool/builtin/submit-result-tool";
 import { estimateRequestTokens } from "../harness/provider/context-guard";
 import type { NormalizedMessage, NormalizedRequest } from "../harness/provider/types";
-import { getExecutionPlan, renderExecutionPlanSnapshot, setExecutionPlan, updateExecutionPlan } from "../session/execution-plan";
+import { getExecutionPlan, renderExecutionPlanSnapshot, setExecutionPlan, updateExecutionPlanItems } from "../session/execution-plan";
 import type { SlateSessionRef } from "../session/slate-lifecycle";
 
 test("a plan change is appended to the request: the system instruction and the messages already sent stay", async () => {
@@ -173,7 +173,7 @@ test("a no-progress wrap-up shows the revision the plan reached during the stall
         const stalled = scripted.requests.length === 3;
         const events = scripted.provider.stream(request, options);
         return (async function* () {
-          if (stalled) await updateExecutionPlan(dir, { expectedRevision: 1, itemId: "implement", status: "completed" });
+          if (stalled) await updateExecutionPlanItems(dir, { expectedRevision: 1, updates: [{ itemId: "implement", status: "completed" }] });
           yield* events;
         })();
       },

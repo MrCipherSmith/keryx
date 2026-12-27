@@ -568,8 +568,6 @@ export async function addressBookDue(book: AddressBook, dir?: string, now: numbe
 // The daemon's refresher
 
 export interface AddressBookRefresher {
-  /** The book in memory: the last one this refresher wrote, or undefined before its first refresh ends. */
-  current(): AddressBook | undefined;
   /** Refresh now; a refresh already running is joined, not started again. */
   refresh(): Promise<AddressBook | undefined>;
   stop(): Promise<void>;
@@ -602,7 +600,6 @@ export function startAddressBookRefresher(options: AddressBookRefresherOptions =
   const intervalMs = options.intervalMs ?? ADDRESS_BOOK_REFRESH_MS;
   const checkMs = options.checkMs ?? ADDRESS_BOOK_CHECK_MS;
   const files = watchedFiles(options.dir);
-  let book: AddressBook | undefined;
   let running: Promise<AddressBook | undefined> | undefined;
   let lastPrint: string | undefined;
   let lastRefreshAt = 0;
@@ -615,14 +612,13 @@ export function startAddressBookRefresher(options: AddressBookRefresherOptions =
       try {
         const before = await fingerprint(files);
         const next = await refreshAddressBook({ ...(options.dir === undefined ? {} : { dir: options.dir }), ...(options.seams === undefined ? {} : { seams: options.seams }) });
-        book = next;
         lastPrint = before;
         lastRefreshAt = Date.now();
         options.onEvent?.("refreshed", `${next.projects.length} projects`);
         return next;
       } catch (error) {
         options.onEvent?.("refresh-failed", error instanceof Error ? error.message : String(error));
-        return book;
+        return undefined;
       } finally {
         running = undefined;
       }
@@ -645,7 +641,6 @@ export function startAddressBookRefresher(options: AddressBookRefresherOptions =
 
   void refresh().finally(schedule);
   return {
-    current: () => book,
     refresh,
     stop: async () => {
       stopped = true;

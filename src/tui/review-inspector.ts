@@ -411,8 +411,6 @@ function paintActionButtons(
     addChild(box);
     const setActive = (active: boolean): void => {
       box.backgroundColor = active ? theme.highlight : undefined;
-      text.content = `[${label}]`;
-      text.fg = color;
     };
     return { setActive };
   };
@@ -675,15 +673,11 @@ export function presentReview(
         return;
       }
       if (token === "return" || token === "enter") {
-        // Enter on a proposal's Detail tab arms the focused button; Enter
-        // again (or `y`) confirms it. Enter anywhere else opens the Detail
+        // Enter on a proposal's Detail tab arms the focused button (the armed
+        // block above confirms it). Enter anywhere else opens the Detail
         // tab (the list's "open item" action).
         if (onDetail && items[selected]?.type === "proposal" && status.kind !== "running" && status.kind !== "done") {
-          if (status.kind === "armed") {
-            runDecision(status.decision);
-          } else {
-            armDecision(focusedAction);
-          }
+          armDecision(focusedAction);
           return;
         }
         handle.setTab("detail");

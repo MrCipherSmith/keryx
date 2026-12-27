@@ -4,21 +4,10 @@
 
 import type { GameDefinition } from "../types";
 import type { Player } from "../types";
-import type { TicTacToeState } from "./core";
 import { asTtt, bestLocalMove, freshGame, isGameOver, parseModelMove, placeMark } from "./core";
 import { gameSystemPrompt, gameUserPrompt } from "./prompts";
 import { onKey, markFor } from "./input";
 import { render } from "./render";
-
-function statusOf(s: TicTacToeState): string {
-  if (s.winner !== null) {
-    return `${s.winner} wins!  (r — new game)`;
-  }
-  if (s.draw) {
-    return "Draw!  (r — new game)";
-  }
-  return s.turn === "X" ? "Your turn — X" : "Agent's turn — O";
-}
 
 export const ticTacToeGame: GameDefinition = {
   id: "tic-tac-toe",
@@ -26,17 +15,6 @@ export const ticTacToeGame: GameDefinition = {
   fresh: () => freshGame(),
   turn: (state) => (asTtt(state).turn === "X" ? "human" : "model"),
   isOver: (state) => isGameOver(asTtt(state)),
-  outcome: (state) => {
-    const s = asTtt(state);
-    if (s.winner === "X") {
-      return "human";
-    }
-    if (s.winner === "O") {
-      return "model";
-    }
-    return s.draw ? "draw" : null;
-  },
-  status: (state) => statusOf(asTtt(state)),
   systemPrompt: () => gameSystemPrompt(),
   stateForModel: (state) => gameUserPrompt(asTtt(state).board),
   parseMove: (reply, state) => parseModelMove(reply, asTtt(state).board),

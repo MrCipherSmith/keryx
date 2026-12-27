@@ -39,8 +39,5 @@ test("project .git is byte-identical when the parent env points GIT_DIR at it", 
   process.env.GIT_WORK_TREE = project.root;
   process.env.GIT_INDEX_FILE = path.join(project.root, ".git", "index");
   await cycle(project.root, project.rewindDir);
-  delete process.env.GIT_DIR;
-  delete process.env.GIT_WORK_TREE;
-  delete process.env.GIT_INDEX_FILE;
   expect(projectGitFingerprint(project.root)).toEqual(before);
 });

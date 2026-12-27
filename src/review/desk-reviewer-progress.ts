@@ -67,20 +67,17 @@ function projectPlanSummary(root: string, parts: string[], plan: Record<string, 
     if (!Array.isArray(rows)) continue;
     for (const row of rows) {
       if (!isRecord(row) || typeof row.id !== "string" || !Array.isArray(row.roles)) continue;
-      const paths = Array.isArray(row.files) ? row.files.filter((file): file is string => typeof file === "string" && file.length > 0).slice(0, 6) : [];
-        const label = `${kind === "secondLook" ? "second-look" : kind} slice ${publicReviewText(row.id, 80)}${paths.length ? ` covering ${paths.map(file => publicReviewText(file, 160)).join(", ")}` : ""}`;
       for (const role of row.roles) {
         if (!reviewerName(role) || !included.includes(role)) continue;
         const assigned = checks.get(role) ?? new Set<string>();
-        assigned.add(`${row.id} · ${label}`);
+        assigned.add(row.id);
         checks.set(role, assigned);
       }
     }
   }
   const projectedChecks = included.slice(0, maxPlanChecks).map(name => ({
     name,
-    category: "baseline" as const,
-    slices: [...(checks.get(name) ?? [])].map(label => label.split(" · ")[0]!).slice(0, 24),
+    slices: [...(checks.get(name) ?? [])].slice(0, 24),
   }));
   const sliceManifest = readObject(root, [...parts, "slices", "manifest.json"]);
   const projectRoles = new Set(Array.isArray(sliceManifest?.projectRoles) ? sliceManifest.projectRoles.filter(reviewerName) : []);

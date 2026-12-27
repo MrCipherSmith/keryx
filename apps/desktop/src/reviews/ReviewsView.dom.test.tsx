@@ -539,7 +539,7 @@ test("AC7 the Pull requests panel has no review interface and offers Open in Rev
     createdAt: time, startedAt: time, finishedAt: time, result: null };
   const show = (runs: DeskRun[]) => act(async () => root.render(createElement(ReviewDetail, {
     key: ++renderKey, cwd: "/project", repo: "org/repo", repositoryId: "repo1", viewer: "ann", card: card(4), load: detail,
-    runCommand: async () => ({ version: 1 as const, runs }), onOpenInReviews: () => { opened.push(4); }, onClose: () => {},
+    runCommand: async () => ({ version: 1 as const, runs }), onOpenInReviews: () => { opened.push(4); },
   })));
   await show([]);
   expect([...document.body.querySelectorAll(".tabs button")].map(b => b.textContent)).toEqual(["Discussion", "Checks", "Automation"]);
@@ -563,7 +563,7 @@ test("the Pull requests panel takes only a start intent: a view or answer intent
     await act(async () => root.render(createElement(ReviewDetail, {
       key: ++renderKey, cwd: "/project", repo: "org/repo", repositoryId: "repo1", viewer: "ann", card: card(4), load: detail,
       reviewIntent: { kind, baseSha: "base4", headSha: "head4" },
-      runCommand: async (_cwd, _key, action) => { actions.push(action.kind); return { version: 1 as const, runs: [] }; }, onClose: () => {},
+      runCommand: async (_cwd, _key, action) => { actions.push(action.kind); return { version: 1 as const, runs: [] }; },
     })));
     expect([kind, actions.includes("start")]).toEqual([kind, kind === "start"]);
   }
@@ -574,7 +574,7 @@ test("the Pull requests panel shows a failed run-status read next to its primary
     comments: [], reviews: [], threads: [], checks: [], warnings: [] });
   await act(async () => root.render(createElement(ReviewDetail, {
     key: ++renderKey, cwd: "/project", repo: "org/repo", repositoryId: "repo1", viewer: "ann", card: card(4), load: detail,
-    runCommand: async () => { throw new Error("unavailable: Review status could not be read."); }, onClose: () => {},
+    runCommand: async () => { throw new Error("unavailable: Review status could not be read."); },
   })));
   const alert = [...document.body.querySelectorAll('[role="alert"]')].find(node => node.textContent?.includes("Review status could not be read"));
   expect(alert?.closest(".sheet-head")).not.toBeNull();

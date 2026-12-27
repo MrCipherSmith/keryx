@@ -3,7 +3,6 @@ import { canonicalDigest, type Control } from "../remote-control/protocol";
 import { admitsConfiguration, candidateReady, candidatesPublish } from "../remote-control/level-admission";
 
 export interface SessionRoutingOptions {
-  config: Control["SessionConfig"];
   availability: Control["RoutingAvailability"];
   classify?: (text: string, config: Control["SessionConfig"], signal?: AbortSignal) => Promise<string | { readonly candidateId?: string; readonly selectionReceiptId?: string; readonly classifierFallback?: true } | undefined>;
   /** Active routing failures that must refuse the turn instead of becoming a legacy baseline fallback. */

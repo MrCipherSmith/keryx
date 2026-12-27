@@ -22,6 +22,7 @@ import {
   originDetailLines,
   readDelivery,
   readOrigin,
+  readPackageStorage,
   renderAcCheckAdvisoryNotice,
   renderAcCheckReport,
   renderAcKindDistribution,
@@ -30,7 +31,6 @@ import {
   uncommittedFlowStateNote,
   validateCriterionName,
 } from "../flow/service";
-import { readPackageStorage } from "../flow/service";
 import { durableExternalCommentsGate } from "../flow/review-gate";
 import { flowStateSchema } from "../flow/schema";
 import {
@@ -531,12 +531,10 @@ async function runPlan(args: string[]): Promise<void> {
   const flow = await getService().get({ cwd, id });
 
   const { readFile } = await import("node:fs/promises");
-  const pathMod = (await import("node:path")).default;
-  const { resolveFlowDir } = await import("../flow/store");
   const dir = await resolveFlowDir(cwd, id);
   const read = async (name: string): Promise<string> => {
     try {
-      return await readFile(pathMod.join(cwd, ".metaproject", "flows", dir, name), "utf8");
+      return await readFile(path.join(cwd, ".metaproject", "flows", dir, name), "utf8");
     } catch {
       return "(none)";
     }

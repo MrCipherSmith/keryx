@@ -24,10 +24,6 @@ export class ReviewLaunches {
       this.inFlight.delete(scope);
     };
   }
-
-  starting(scope: string): boolean {
-    return this.inFlight.has(scope);
-  }
 }
 
 export interface LaunchDeadline {
@@ -35,7 +31,6 @@ export interface LaunchDeadline {
   step<T>(step: Promise<T>): Promise<T>;
   /** Throws the timeout message once the deadline passed: called right before the turn is sent, so a late step sends nothing. */
   check(): void;
-  readonly expired: boolean;
   dispose(): void;
 }
 
@@ -56,7 +51,6 @@ export function launchDeadline(ms = REVIEW_LAUNCH_TIMEOUT_MS, timers: {
   return {
     step: step => Promise.race([step, timeout]),
     check: () => { if (expired) throw new Error(message); },
-    get expired() { return expired; },
     dispose: () => timers.clear(handle),
   };
 }

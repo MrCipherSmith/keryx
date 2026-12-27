@@ -141,8 +141,6 @@ export interface HubSessionListing {
   rows: HubSessionRow[];
   /** The page bound was reached while the Hub still had more: the list is not complete. */
   truncated: boolean;
-  /** Pages read. */
-  pages: number;
 }
 
 export interface ListHubSessionsOptions {
@@ -189,12 +187,12 @@ export async function listHubSessions(target: HubLibraryTarget, options: ListHub
     if (!Array.isArray(page.sessions)) throw new HubSyncTransportError("GET synced-sessions", "invalid-response", "the answer holds no list of sessions");
     for (const session of page.sessions) rows.push(toRow(session, options.installationId));
     const next = typeof page.nextCursor === "string" && page.nextCursor.length > 0 ? page.nextCursor : undefined;
-    if (next === undefined) return { rows, truncated: false, pages };
+    if (next === undefined) return { rows, truncated: false };
     // A Hub that answers the cursor it was just given would be read until the bound; stop at once.
-    if (next === cursor) return { rows, truncated: true, pages };
+    if (next === cursor) return { rows, truncated: true };
     cursor = next;
   }
-  return { rows, truncated: true, pages };
+  return { rows, truncated: true };
 }
 
 // ── Owner operations ────────────────────────────────────────────────────────
@@ -364,8 +362,6 @@ export interface HubFailure {
   reason: HubFailureReason;
   /** For a person; holds no token, no request address and at most a clipped part of the Hub's own text. */
   message: string;
-  /** The Hub's error code, for `hub-refused`. */
-  hubCode?: SessionSyncErrorCode;
 }
 
 const REFUSALS: Partial<Record<SessionSyncErrorCode, { reason: HubFailureReason; message: string }>> = {
@@ -408,7 +404,6 @@ export function describeHubFailure(error: unknown, context: { tokenEnv?: string 
     return {
       reason: "hub-refused",
       message: `The Hub refused the request (${named})${detail}`,
-      ...(error.code !== undefined ? { hubCode: error.code } : {}),
     };
   }
   return undefined;

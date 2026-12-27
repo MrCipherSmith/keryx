@@ -56,7 +56,6 @@ export interface DeliverMeta {
 
 export interface CallbackDelivery {
   updateId: number;
-  callbackQueryId: string;
   data: string;
   messageId?: number;
   threadId: number;
@@ -649,11 +648,10 @@ export class RemoteHub {
   }
 
   /** What a shell needs to know about this hub's limits (the run guard reads `runTimeoutMs`). */
-  limits(): { runTimeoutMs: number; orphanMs: number; permissionMode: RemoteConfig["permissionMode"]; approvalTimeoutMs: number } {
+  limits(): { runTimeoutMs: number; permissionMode: RemoteConfig["permissionMode"]; approvalTimeoutMs: number } {
     const config = this.currentConfig();
     return {
       runTimeoutMs: config.runTimeoutMs,
-      orphanMs: config.orphanMs,
       permissionMode: config.permissionMode,
       approvalTimeoutMs: config.approvalTimeoutMs,
     };
@@ -1665,7 +1663,6 @@ export class RemoteHub {
           } else if (entry.callback !== undefined && this.consumer.deliverCallback !== undefined) {
             await this.consumer.deliverCallback(record.sessionId, {
               updateId: entry.updateId,
-              callbackQueryId: entry.callback.id,
               data: entry.callback.data,
               ...(entry.callback.messageId === undefined ? {} : { messageId: entry.callback.messageId }),
               threadId: record.threadId,

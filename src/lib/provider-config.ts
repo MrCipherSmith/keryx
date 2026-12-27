@@ -207,7 +207,6 @@ export function loadCustomCompatProviders(dir?: string): CustomCompatProvider[] 
       ...p,
       name: p.name.trim(),
       baseUrl: p.baseUrl.replace(/\/+$/, ""),
-      ...(typeof p.apiKey === "string" && p.apiKey.length > 0 ? { apiKey: p.apiKey } : {}),
     }));
 }
 
@@ -248,8 +247,6 @@ export interface ModelFamilyHint {
   readonly pattern: string;
   /** The family label this word implies. */
   readonly family: string;
-  /** Why this word, for whoever edits it next. */
-  readonly note: string;
 }
 
 /**
@@ -260,20 +257,20 @@ export interface ModelFamilyHint {
  * model runs, not who built it — see the refusal note above.
  */
 export const MODEL_FAMILY_HINTS: readonly ModelFamilyHint[] = [
-  { pattern: "\\banthropic\\b", family: "anthropic", note: "Anthropic, by vendor name" },
-  { pattern: "\\bclaude\\b", family: "anthropic", note: "Anthropic's product line" },
-  { pattern: "\\bopenai\\b", family: "openai", note: "OpenAI, by vendor name" },
-  { pattern: "\\bgpt(?:-|\\b)", family: "openai", note: "OpenAI's product line" },
-  { pattern: "\\bcodex\\b", family: "openai", note: "OpenAI's coding line" },
-  { pattern: "\\b(?:google|vertex)\\b", family: "google", note: "Google, by vendor name" },
-  { pattern: "\\bgemini\\b", family: "google", note: "Google's product line" },
-  { pattern: "\\bdeepseek\\b", family: "deepseek", note: "DeepSeek, vendor and line" },
-  { pattern: "\\b(?:moonshot|kimi)\\b", family: "moonshot", note: "Moonshot, vendor and line" },
-  { pattern: "\\b(?:zai|z\\.ai|zhipu|glm)\\b", family: "zhipu", note: "Z.AI / Zhipu, vendor and line" },
-  { pattern: "\\b(?:xai|grok)\\b", family: "xai", note: "xAI, vendor and line" },
-  { pattern: "\\bmistral\\b", family: "mistral", note: "Mistral, vendor and line" },
-  { pattern: "\\b(?:meta|llama)\\b", family: "meta", note: "Meta, vendor and line" },
-  { pattern: "\\bqwen\\b", family: "alibaba", note: "Alibaba's Qwen line" },
+  { pattern: "\\banthropic\\b", family: "anthropic" },
+  { pattern: "\\bclaude\\b", family: "anthropic" },
+  { pattern: "\\bopenai\\b", family: "openai" },
+  { pattern: "\\bgpt(?:-|\\b)", family: "openai" },
+  { pattern: "\\bcodex\\b", family: "openai" },
+  { pattern: "\\b(?:google|vertex)\\b", family: "google" },
+  { pattern: "\\bgemini\\b", family: "google" },
+  { pattern: "\\bdeepseek\\b", family: "deepseek" },
+  { pattern: "\\b(?:moonshot|kimi)\\b", family: "moonshot" },
+  { pattern: "\\b(?:zai|z\\.ai|zhipu|glm)\\b", family: "zhipu" },
+  { pattern: "\\b(?:xai|grok)\\b", family: "xai" },
+  { pattern: "\\bmistral\\b", family: "mistral" },
+  { pattern: "\\b(?:meta|llama)\\b", family: "meta" },
+  { pattern: "\\bqwen\\b", family: "alibaba" },
 ];
 
 /**
@@ -284,18 +281,12 @@ export const MODEL_FAMILY_HINTS: readonly ModelFamilyHint[] = [
  * An id matching two hints is also `null` — an ambiguous name is not a family,
  * and guessing between them is the failure the whole design avoids.
  */
-export function familyOf(id: string, hints: readonly ModelFamilyHint[] = MODEL_FAMILY_HINTS): string | null {
+export function familyOf(id: string): string | null {
   const value = id.trim();
   if (value.length === 0) return null;
   const matched = new Set<string>();
-  for (const hint of hints) {
-    let re: RegExp;
-    try {
-      re = new RegExp(hint.pattern, "i");
-    } catch {
-      continue;
-    }
-    if (re.test(value)) matched.add(hint.family);
+  for (const hint of MODEL_FAMILY_HINTS) {
+    if (new RegExp(hint.pattern, "i").test(value)) matched.add(hint.family);
   }
   return matched.size === 1 ? ([...matched][0] as string) : null;
 }
@@ -365,7 +356,6 @@ export interface CrossFamilyReviewDecision {
 export function crossFamilyCandidates(
   configured: readonly ConfiguredProvider[],
   authorFamily: string | null,
-  hints: readonly ModelFamilyHint[] = MODEL_FAMILY_HINTS,
 ): CrossFamilyCandidate[] {
   const out: CrossFamilyCandidate[] = [];
   const seen = new Set<string>();
@@ -378,13 +368,13 @@ export function crossFamilyCandidates(
   };
 
   for (const provider of configured) {
-    const providerFamily = familyOf(provider.name, hints);
+    const providerFamily = familyOf(provider.name);
     if (providerFamily !== null) {
       push({ provider: provider.name, model: null, family: providerFamily });
       continue;
     }
     for (const model of provider.models ?? []) {
-      const modelFamily = familyOf(model, hints);
+      const modelFamily = familyOf(model);
       if (modelFamily !== null) push({ provider: provider.name, model, family: modelFamily });
     }
   }
@@ -401,11 +391,10 @@ export function crossFamilyCandidates(
  */
 export function decideCrossFamilyReview(
   input: CrossFamilyReviewInput,
-  hints: readonly ModelFamilyHint[] = MODEL_FAMILY_HINTS,
 ): CrossFamilyReviewDecision {
   const authorFamily =
-    familyOf(input.session.providerId, hints) ?? familyOf(input.session.modelId, hints);
-  const candidates = crossFamilyCandidates(input.configured, authorFamily, hints);
+    familyOf(input.session.providerId) ?? familyOf(input.session.modelId);
+  const candidates = crossFamilyCandidates(input.configured, authorFamily);
   const base = {
     schemaVersion: 1,
     requested: input.optIn,

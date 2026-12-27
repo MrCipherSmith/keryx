@@ -72,7 +72,7 @@ import path from "node:path";
 import { readConfigFile, readTranscriptFile } from "../../lib/config-dir";
 import { detectSecrets, redactSensitiveText } from "../../security/service";
 import { readPendingHistory } from "../preservation";
-import { canonicalLine, contextDigest, prefixDigest } from "./canonical";
+import { canonicalLine, contextDigest } from "./canonical";
 
 export const SESSION_UPLOAD_SCHEMA_VERSION = 1 as const;
 
@@ -147,12 +147,6 @@ export interface SessionUpload {
     lines: UploadLine[];
     /** `canonicalLine` of each uploaded line, in order. */
     canonical: string[];
-    /**
-     * The prefix digest of all the lines. Computed when it is first read, not when the session is
-     * serialized: an upload never reads it (the step planner hashes each line for the request that
-     * carries it), so serializing does not hash the whole archive a second time.
-     */
-    readonly prefixDigest: string;
   };
   context: {
     lines: UploadLine[];
@@ -629,8 +623,8 @@ function toUploadLines(text: string, scrub: (text: string) => string): { lines: 
  * The upload form of the session in `sessionDir`.
  *
  * Deterministic: the same directory gives a deep-equal result, and a rewrite
- * of the files that only restamps `ts` gives the same `archive.canonical`,
- * `archive.prefixDigest` and `context.digest`.
+ * of the files that only restamps `ts` gives the same `archive.canonical`
+ * and `context.digest`.
  *
  * Throws `SessionUploadUnreadableError` when the summary is missing, unreadable
  * or not a session summary, when a transcript is present but unreadable, or
@@ -647,20 +641,12 @@ export function serializeSessionForUpload(sessionDir: string): SessionUpload {
   // an empty archive for such a session would state a history the store does not see.
   const archive = { lines: ownArchive.lines.length > 0 ? ownArchive.lines : context.lines };
   const canonical = archive.lines.map(canonicalLine);
-  let archiveDigest: string | undefined;
   return {
     schemaVersion: SESSION_UPLOAD_SCHEMA_VERSION,
     localSessionId: summary.id,
     projectPath: summary.projectPath,
     summary: toUploadSummary(summary.fields, scrub),
-    archive: {
-      lines: archive.lines,
-      canonical,
-      get prefixDigest(): string {
-        archiveDigest ??= prefixDigest(canonical);
-        return archiveDigest;
-      },
-    },
+    archive: { lines: archive.lines, canonical },
     context: { lines: context.lines, digest: contextDigest(context.lines.map(canonicalLine)) },
     skippedLines: ownArchive.skipped + context.skipped,
     withheldLines: ownArchive.withheld + context.withheld,

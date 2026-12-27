@@ -6,7 +6,7 @@ import { formatReply, renderedLength } from "./format";
 import { checkTelegramHtml, renderTelegramHtml } from "./format-html";
 import { renderPlainText } from "./format-plain";
 import { containsTable, renderRichMessage } from "./format-rich";
-import { columnWidths, MAX_TABLE_COLUMNS, MAX_TABLE_ROW_COST, plainCell, renderedRowCost, renderTableText, splitRow, tableAt, tableLayout } from "./format-table";
+import { columnWidths, MAX_TABLE_COLUMNS, MAX_TABLE_ROW_COST, plainCell, renderedRowCost, renderTableLines, splitRow, tableAt, tableLayout } from "./format-table";
 import { visualWidth } from "../lib/md-blocks";
 
 const TABLE = ["| Name | Result | N |", "|:-----|:------:|--:|", "| a | ok | 1 |", "| long name | **failed** | 22 |"].join("\n");
@@ -79,7 +79,7 @@ describe("tableAt", () => {
 
 describe("aligned layout", () => {
   test("the separator row is dropped and columns line up by display width", () => {
-    const text = renderTableText(parse(TABLE).table);
+    const text = renderTableLines(parse(TABLE).table).join("\n");
     const lines = text.split("\n");
     expect(lines).toHaveLength(3);
     expect(text).not.toContain("---");
@@ -91,7 +91,7 @@ describe("aligned layout", () => {
   });
 
   test("inline markers are removed from the visible cell and alignment is honoured", () => {
-    const lines = renderTableText(parse(TABLE).table).split("\n");
+    const lines = renderTableLines(parse(TABLE).table);
     expect(lines[2]).toBe("long name │ failed │ 22");
     expect(lines[1]).toBe("a         │   ok   │  1");
   });
@@ -99,7 +99,7 @@ describe("aligned layout", () => {
   test("CJK and emoji count by display width, not by code units", () => {
     const { table } = parse("| 名前 | x |\n|---|---|\n| ab | 😀 |");
     expect(columnWidths(table)).toEqual([4, 2]);
-    const lines = renderTableText(table).split("\n");
+    const lines = renderTableLines(table);
     // The column gap sits at the same display offset in both rows (trailing space is trimmed).
     const gap = (line: string): number => visualWidth(line.slice(0, line.indexOf("│")));
     expect(gap(lines[0] as string)).toBe(gap(lines[1] as string));
@@ -136,7 +136,7 @@ describe("tables are never sent as raw pipes (AC2)", () => {
   });
 
   test("plain mode: the same aligned layout without markup", () => {
-    expect(renderPlainText(TABLE)).toBe(renderTableText(parse(TABLE).table));
+    expect(renderPlainText(TABLE)).toBe(renderTableLines(parse(TABLE).table).join("\n"));
   });
 
   test("a table inside a fenced block is code, left as written", () => {
@@ -214,7 +214,7 @@ describe("renderedRowCost", () => {
     const { table } = parse(TABLE);
     const widths = columnWidths(table);
     const cost = renderedRowCost(table.rows[1] as string[], widths);
-    const rendered = renderTableText(table).split("\n")[2] as string;
+    const rendered = renderTableLines(table)[2] as string;
     expect(cost).toBeGreaterThanOrEqual(rendered.length + 1);
   });
 });

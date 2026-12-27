@@ -9,7 +9,7 @@ import { createMutationQueue } from "../mutation-queue";
 import { openHubStore, type HubStore } from "../store";
 import { DEFAULT_SESSION_SYNC_LIMITS, EMPTY_ARCHIVE_DIGEST, type ArchiveResponse, type CreateSyncedSessionRequest, type CreateSyncedSessionResponse, type SyncedSessionMeta } from "./contract";
 import { PREPARE_BATCH_BYTES, PREPARE_BATCH_LINES, createSessionSyncHttp, prepareLines } from "./http";
-import { ANY_PROJECT, sessionSyncRepository } from "./storage";
+import { sessionSyncRepository } from "./storage";
 
 /**
  * The route module with the mutation queue and the project registry under the
@@ -73,7 +73,7 @@ test("a synced-session create that waited in the queue is refused when its proje
   const error = await outcome;
   expect(error).toBeInstanceOf(HubFailure);
   expect((error as HubFailure).status).toBe(404);
-  expect(store.sessionSync.listByProject("project-1", "all-sessions").sessions).toEqual([]);
+  expect(store.sessionSync.listByProject("project-1", { id: actor.id }).sessions).toEqual([]);
 });
 
 test("a project settings write that waited in the queue is refused when its project was deleted meanwhile", async () => {
@@ -110,7 +110,7 @@ test("the retention sweep takes one queue turn per batch and tombstones everythi
   const http = module({ gated: false, sweepBatchSize: 2 });
   expect(await http.sweepRetention(new Date("2026-12-06T12:00:00.000Z"))).toBe(5);
   expect(turns).toBe(3);
-  for (const id of ids) expect(store.sessionSync.get(id, ANY_PROJECT)).toMatchObject({ kind: "tombstone", tombstone: { deletedBy: "retention" } });
+  for (const id of ids) expect(store.sessionSync.get(id, "project-1")).toMatchObject({ kind: "tombstone", tombstone: { deletedBy: "retention" } });
 });
 
 /** Five sessions past a 30 day retention, and a module on the real mutation queue whose batches are recorded in `order`. */

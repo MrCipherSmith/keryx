@@ -12,11 +12,11 @@ export { DECISION_SOURCES, WORK_DECISION_SOURCES } from "./sources";
 export type { DecisionSource } from "./sources";
 export type { AskAnswer, AskFn, AskOption, AskRequest, DecisionDialog, JournalAskHost, JournalAskDeps } from "./ask";
 export * from "./arms";
-export { BLIND_PROBABILITY, DEFAULT_IRREVERSIBLE, isIrreversible, loadDecisionsConfig } from "./blind";
+export { DEFAULT_IRREVERSIBLE, isIrreversible, loadDecisionsConfig } from "./blind";
 export { answerDecision, openDecision, recordReason } from "./journal";
 export { buildReport, renderReport, renderReportLine } from "./report";
 export type { HostQuestionRow, AnnotatedRow, ArmRow, BackfilledReport, ChannelReport, ChannelRow, DecisionsReport, DeviationRow, IneligibleReport, LegacyReport, ProgressReport, ReasonShare, ReasonStats, ReportOptions, SettingsReport, Tally, TimingStats } from "./report";
-export { effectiveArm, isLegacy, stampLegacy } from "./legacy";
+export { effectiveArm, isLegacy } from "./legacy";
 export {
   MODEL_LABEL,
   commandModelCall,
@@ -27,7 +27,7 @@ export {
   renderQualityMatrix,
 } from "./quality";
 export type { BlindModelResult, ModelCallFn, ModelCallRequest, ModelCallResult, Quality, QualityMatrix, QualityRecord } from "./quality";
-export { EXPORT_FIELDS, buildExport, exportSummaryLine, loadExport, loadExportWithSummary, renderExport } from "./export";
+export { EXPORT_FIELDS, exportSummaryLine, loadExportWithSummary, renderExport } from "./export";
 export type { ExportFormat, ExportOptions, ExportRow } from "./export";
 export { importBackfill, renderImportResult } from "./import";
 export type { ImportResult } from "./import";

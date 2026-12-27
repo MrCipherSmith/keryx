@@ -448,8 +448,6 @@ type Box = { add(child: unknown): void; remove(child: unknown): void; getChildre
 export interface AutoReviewPanelOptions {
   cwd: string;
   width: number;
-  /** A click on the section label: the list. */
-  onOpen: () => void;
   read?: (cwd: string) => AutoReviewRun[];
   now?: () => Date;
   pollMs?: number;
@@ -457,9 +455,6 @@ export interface AutoReviewPanelOptions {
 
 export interface AutoReviewPanelHandle {
   refresh(): void;
-  projection(): AutoReviewProjection;
-  /** How many times the rows were rebuilt (an unchanged poll rebuilds nothing). */
-  paintCount(): number;
   dispose(): void;
 }
 
@@ -470,25 +465,22 @@ export function mountAutoReviewPanel(otui: unknown, renderer: unknown, parent: u
   (parent as { add(child: unknown): void }).add(box);
   const read = options.read ?? readAutoReviewRuns;
   const now = options.now ?? (() => new Date());
-  let projected: AutoReviewProjection = { visible: false, rows: [] };
   let paintedKey: string | undefined;
-  let paints = 0;
   let disposed = false;
 
   const chunkOf = (c: AutoReviewChunk): ReturnType<typeof dimChunk> => (c.role === "dim" ? dimChunk(core, c.text) : roleChunk(core, c.role, c.text));
 
   const paint = (force = false): void => {
     if (disposed) return;
-    projected = projectAutoReviewPanel(read(options.cwd), { width: options.width, now: now() });
+    const projected = projectAutoReviewPanel(read(options.cwd), { width: options.width, now: now() });
     const key = JSON.stringify(projected);
     if (!force && key === paintedKey) return;
     paintedKey = key;
-    paints += 1;
     clearTranscriptChildren(box);
     if (!projected.visible) return;
-    box.add(new core.TextRenderable(r, { id: "sb-autoreview-k", content: core.t`${dimChunk(core, "Auto review")}`, marginTop: 1, onMouseDown: () => options.onOpen() }));
+    box.add(new core.TextRenderable(r, { id: "sb-autoreview-k", content: core.t`${dimChunk(core, "Auto review")}`, marginTop: 1 }));
     for (const row of projected.rows) {
-      box.add(new core.TextRenderable(r, { id: row.id, content: new core.StyledText(row.chunks.map(chunkOf)), onMouseDown: () => options.onOpen() }));
+      box.add(new core.TextRenderable(r, { id: row.id, content: new core.StyledText(row.chunks.map(chunkOf)) }));
     }
   };
 
@@ -505,8 +497,6 @@ export function mountAutoReviewPanel(otui: unknown, renderer: unknown, parent: u
   const unsubscribeTheme = onThemeChange(guardedThemeRepaint("autoreview-panel", () => paint(true), () => disposed || isRenderableGone(box)));
   return {
     refresh,
-    projection: () => projected,
-    paintCount: () => paints,
     dispose() {
       disposed = true;
       clearInterval(timer);
@@ -529,7 +519,6 @@ export interface AutoReviewSidebarOptions {
 }
 
 export interface AutoReviewSidebar extends AutoReviewController {
-  readonly panel: AutoReviewPanelHandle;
   dispose(): void;
 }
 
@@ -546,11 +535,9 @@ export function mountAutoReviewSidebar(options: AutoReviewSidebarOptions): AutoR
   const panel = mountAutoReviewPanel(options.otui, options.renderer, options.parent, {
     cwd: options.cwd,
     width: options.width,
-    onOpen: () => void base.handleCommand(`${AUTOREVIEW_COMMAND} list`),
     ...(options.read === undefined ? {} : { read: options.read }),
   });
   return {
-    panel,
     handleCommand(line) {
       const handled = base.handleCommand(line);
       if (handled) panel.refresh();

@@ -357,9 +357,6 @@ export function isPriorDisposition(value: unknown): value is PriorDisposition {
   return typeof value === "string" && (PRIOR_DISPOSITIONS as readonly string[]).includes(value);
 }
 
-/** The slice kinds of a delta round: a FIX slice answers prior findings, a NEW slice is code no prior finding touched. */
-export type SliceKind = "fix" | "new" | "second-look";
-
 /**
  * What a finished package says about how thoroughly it read its scope: the reasons it was weak (none: no evidence of
  * weakness) and the merge-base its round.json recorded. A package with no ledger dispatch block, or whose ledger does not

@@ -14,7 +14,7 @@ import { modalBodyRows, openModal, resolveModalPanelSize } from "./modal-host";
 import { guardedThemeRepaint, isRenderableGone } from "./theme-repaint";
 import { onThemeChange, type TextRole } from "./theme";
 import { dimChunk, roleChunk } from "./theme-text";
-export { REMOTE_CONTROL_COMMAND, REMOTE_CONTROL_SUMMARY, hubShareMessages, hubShareOpenFailure, hubShareUsage, parseHubShareCommand, TG_LABEL, TG_ECHO_MARKER, commandEchoText, labelTelegramLine, REMOTE_FOOTER, isRemoteControlCommand, REMOTE_CONTROL_USAGE, parseRemoteControlArgs, formatAge, formatHistoryStatus, formatRemoteStatusLines, formatRemoteEventLines, formatRemoteCommandLines, renderRemoteControlText, readlineRemoteControlText } from "./remote-control-text";
+export { REMOTE_CONTROL_COMMAND, hubShareMessages, hubShareOpenFailure, hubShareUsage, parseHubShareCommand, TG_LABEL, TG_ECHO_MARKER, commandEchoText, labelTelegramLine, REMOTE_FOOTER, isRemoteControlCommand, REMOTE_CONTROL_USAGE, parseRemoteControlArgs, formatAge, formatHistoryStatus, formatRemoteStatusLines, formatRemoteEventLines, formatRemoteCommandLines, renderRemoteControlText, readlineRemoteControlText } from "./remote-control-text";
 export type { HubShareAction, RemoteControlRequest } from "./remote-control-text";
 import { clock, REMOTE_CONTROL_COMMAND, REMOTE_FOOTER, formatRemoteStatusLines, formatRemoteEventLines, formatRemoteCommandLines } from "./remote-control-text";
 
@@ -208,8 +208,6 @@ export interface RemoteRow {
   /** The value shown after the "Remote" label: `off`, the topic name, or `offline`. */
   readonly text: string;
   readonly role: TextRole;
-  /** A click always opens the modal: that is where it is turned on or off. */
-  readonly action: "open";
   /** `history 10 · 06:52` once the history was posted to this topic (flow 399); absent otherwise. */
   readonly detail?: string;
 }
@@ -221,17 +219,17 @@ function fit(text: string, width: number): string {
 
 /** `Remote: off | <topic name> | offline`, as the value half of the row. */
 export function projectRemoteRow(status: RemoteStatus | undefined, width: number, waitingCards = 0): RemoteRow {
-  if (status === undefined || status.state === "off") return { text: fit("off", width), role: "muted", action: "open" };
+  if (status === undefined || status.state === "off") return { text: fit("off", width), role: "muted" };
   const detail = status.history === undefined ? {} : { detail: fit(`history ${status.history.count} · ${clock(status.history.at).slice(0, 5)}`, width) };
-  if (status.state === "offline") return { text: fit("offline", width), role: "attention", action: "open", ...detail };
+  if (status.state === "offline") return { text: fit("offline", width), role: "attention", ...detail };
   const topic = status.name ?? "connecting";
   const unconfirmed = status.unconfirmedApprovals ?? 0;
   // Flow 464 (AC6): an operator card waiting for a press in the topic is attention, like an unconfirmed decision.
   const cards = waitingCardsText(waitingCards);
-  if (cards !== undefined) return { text: fit(`${topic} · ${cards}`, width), role: "attention", action: "open", ...detail };
+  if (cards !== undefined) return { text: fit(`${topic} · ${cards}`, width), role: "attention", ...detail };
   // Flow 397: a decision serve has not confirmed is attention, not "ok": the topic shows it as "not confirmed".
-  if (unconfirmed > 0) return { text: fit(`${topic} · ${unconfirmed} unconfirmed`, width), role: "attention", action: "open", ...detail };
-  return { text: fit(topic, width), role: "ok", action: "open", ...detail };
+  if (unconfirmed > 0) return { text: fit(`${topic} · ${unconfirmed} unconfirmed`, width), role: "attention", ...detail };
+  return { text: fit(topic, width), role: "ok", ...detail };
 }
 
 /** The posture line under the Remote row: only while remote control is on or retrying, and only when there is something to say. */
@@ -264,8 +262,6 @@ export interface RemotePanelOptions {
 export interface RemotePanelHandle {
   /** Repaint from the current status (the host calls it on every bridge change). */
   refresh(): void;
-  row(): RemoteRow;
-  activate(): "open";
   dispose(): void;
 }
 
@@ -299,18 +295,14 @@ export function mountRemotePanel(otui: unknown, renderer: unknown, parent: unkno
     posture.content = line === undefined ? "" : core.t`${dimChunk(core, line)}`;
     posture.visible = line !== undefined;
   };
-  const activate = (): "open" => {
-    options.onOpen();
-    return "open";
-  };
   label.onMouseDown = () => {
-    activate();
+    options.onOpen();
   };
   value.onMouseDown = () => {
-    activate();
+    options.onOpen();
   };
   detail.onMouseDown = () => {
-    activate();
+    options.onOpen();
   };
   posture.onMouseDown = () => {
     options.onOpenPermissions?.();
@@ -321,8 +313,6 @@ export function mountRemotePanel(otui: unknown, renderer: unknown, parent: unkno
 
   return {
     refresh: draw,
-    row: currentRow,
-    activate,
     dispose() {
       disposed = true;
       unsubscribeTheme();

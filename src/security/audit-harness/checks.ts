@@ -1227,11 +1227,7 @@ export function checkHookSilentSuppression(relativePath: string, hookCommand: st
   // being a single `String#replace`, only ever removed the FIRST `|| true`.
   // A `json-set` edit at the command's own JSON pointer sidesteps both: it
   // mutates the parsed object graph directly (no text matching at all) and
-  // writes the fully-stripped command in one shot. Kept conditional on the
-  // path actually being JSON so a hypothetical non-JSON caller still gets a
-  // text edit — `applyTextEdit` already refuses an edit whose `from` is not
-  // exactly one match in the file (see F2), so that path stays safe too.
-  const isJsonFile = relativePath.toLowerCase().endsWith(".json");
+  // writes the fully-stripped command in one shot.
   return [
     {
       surface: "hooks",
@@ -1253,9 +1249,7 @@ export function checkHookSilentSuppression(relativePath: string, hookCommand: st
           // before it reaches a report/log.
           patch: redactSensitiveText(`- ${hookCommand}\n+ ${rewritten}`),
         },
-        edit: isJsonFile
-          ? { kind: "json-set", path: relativePath, pointer, value: rewritten }
-          : { kind: "text-replace", path: relativePath, from: hookCommand, to: rewritten },
+        edit: { kind: "json-set", path: relativePath, pointer, value: rewritten },
       },
     },
   ];
@@ -1499,5 +1493,3 @@ export function checkAgentMissingModelTier(relativePath: string, content: string
     },
   ];
 }
-
-export { lineOfOffset };

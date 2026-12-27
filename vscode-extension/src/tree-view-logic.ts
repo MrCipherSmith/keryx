@@ -136,8 +136,6 @@ export interface FlowListEntry {
   readonly tasksTotal: number;
 }
 
-export interface FlowListResponse extends Array<FlowListEntry> {}
-
 /** Parse `keryx flow list --json`'s stdout, keeping only in-progress flows. */
 export function parseInProgressFlows(stdout: string): FlowListEntry[] {
   try {
@@ -226,11 +224,6 @@ export function needsAttentionItems(
   }
 
   return items;
-}
-
-/** True when neither flow nor sac has anything actionable — the AC5 empty state. */
-export function isNeedsAttentionEmpty(items: readonly NeedsAttentionItem[]): boolean {
-  return items.length === 1 && items[0]?.kind === "empty";
 }
 
 /** A command line to type into an integrated terminal for one item's click. */

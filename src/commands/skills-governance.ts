@@ -470,7 +470,6 @@ async function evalCommand(args: readonly string[], deps: SkillsGovernanceDeps =
     return;
   }
   const trials = trialsArg ?? 3;
-  const modelGrader = args.includes("--model-grader");
   const json = args.includes("--json");
 
   // R1-11 (flow 314 review round 1): `eval` used to always score triggers
@@ -579,7 +578,6 @@ async function evalCommand(args: readonly string[], deps: SkillsGovernanceDeps =
     const rawReport = await evalSkill(skillId, catalog, {
       strictness,
       trials,
-      modelGrader,
       scope,
       ...(runner !== undefined ? { runner } : {}),
       ...(judge !== undefined ? { judge } : {}),

@@ -26,14 +26,12 @@ export interface SummaryInput {
   readonly text: string;
   readonly signal: AbortSignal;
   readonly env: Record<string, string | undefined>;
-  /** Called when the spend meter stops the call at the dollar limit. */
-  readonly onSpendStop: () => void;
   readonly makeProvider?: (dispatch: TriggerDispatch) => ProviderPort | { readonly error: string; readonly code?: DispatchRefusalCode };
 }
 
 export type SummaryResult =
   | { readonly ok: true; readonly text: string; readonly cost: TriggerRunCost }
-  | { readonly ok: false; readonly reason: string; readonly cost: TriggerRunCost; readonly budgetRefused?: boolean };
+  | { readonly ok: false; readonly reason: string; readonly cost: TriggerRunCost };
 
 export type DigestSummarizer = (input: SummaryInput) => Promise<SummaryResult>;
 
@@ -51,10 +49,6 @@ export const defaultSummarize: DigestSummarizer = async (input) => {
   const built = (input.makeProvider ?? makeScheduleProvider)(dispatch);
   if ("error" in built) return { ok: false, reason: `model not available: ${built.error}`, cost: { recorded: false, reason: "no model was called" } };
 
-  const local = new AbortController();
-  const stop = (): void => local.abort();
-  if (input.signal.aborted) local.abort();
-  else input.signal.addEventListener("abort", stop, { once: true });
   // Owner decision 2026-11-18: the summary's cost is reported, never a gate. No reservation, no spend stop.
   const meter = createSpendMeter(dispatch, undefined, () => {});
   const provider = guardUsage(built, () => meter.markUsageMissing());
@@ -73,15 +67,13 @@ export const defaultSummarize: DigestSummarizer = async (input) => {
   let text = "";
   let error: string | undefined;
   try {
-    for await (const event of provider.stream(request, { attemptId: requestId, signal: local.signal })) {
+    for await (const event of provider.stream(request, { attemptId: requestId, signal: input.signal })) {
       if (event.kind === "text_delta" && event.text) text += event.text;
       else if (event.kind === "provider_error" && event.error) error = event.error.message;
       else if (event.kind === "usage_update" && event.usage) meter.onUsage(event.usage);
     }
   } catch (caught) {
     error = caught instanceof Error ? caught.message : String(caught);
-  } finally {
-    input.signal.removeEventListener("abort", stop);
   }
 
   const cost = meter.cost();

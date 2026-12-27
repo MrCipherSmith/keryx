@@ -183,7 +183,7 @@ test("bytes a different version wrote and cannot account for are a named conflic
 
     // No resolution: nothing is published at all, so the pair cannot go half-new.
     const blocked = await applyInstallPlan({ plan });
-    expect(blocked.blocked.map((entry) => entry.id)).toEqual(["routing:full"]);
+    expect(blocked.blocked).toEqual(["routing:full"]);
     expect(blocked.completed).toEqual([]);
     expect(blocked.pending).toContain("routing:index");
     expect(await readFile(path.join(metaprojectRoot, "routing.md"), "utf8")).toBe("ROUTING hand-edited\n");

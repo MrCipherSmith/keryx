@@ -53,10 +53,8 @@ export function isEditGuardToolName(name: string): name is EditGuardToolName {
 
 /** The `PostToolUse` hook payload's shape, narrowed to exactly the fields this module reads — a real payload carries many more, all ignored. */
 export interface EditGuardHookPayload {
-  readonly hook_event_name?: unknown;
   readonly tool_name?: unknown;
   readonly tool_input?: unknown;
-  readonly session_id?: unknown;
   readonly cwd?: unknown;
 }
 
@@ -85,7 +83,6 @@ export interface EditGuardFindingLike {
   readonly dedupe_key: string;
   readonly file: string;
   readonly line: number;
-  readonly severity: string;
 }
 
 /**

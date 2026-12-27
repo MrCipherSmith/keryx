@@ -38,7 +38,7 @@ const MODEL = { providerId: "p", modelId: "m" };
 function proposing(text: string, seen: ProposeInput[] = []): NonNullable<AssistantProviderDeps["propose"]> {
   return async (input): Promise<ProposeResult> => {
     seen.push(input);
-    return { ok: true, text, model: MODEL, tier: input.tier };
+    return { ok: true, text, model: MODEL };
   };
 }
 const ALLOW = '{"answer":"allow","reason":"reads one file in the project","confidence":0.9}';

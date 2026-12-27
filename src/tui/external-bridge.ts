@@ -118,11 +118,6 @@ export function setExternalSpawnApprover(fn: ExternalSpawnApprover | undefined):
   approver = fn;
 }
 
-/** Whether a host is currently able to ask. Exposed so a surface can say so honestly. */
-export function hasExternalSpawnApprover(): boolean {
-  return approver !== undefined;
-}
-
 /**
  * Ask the registered host. Never throws, and never self-approves.
  *

@@ -31,22 +31,6 @@ export const AUTOMATIC_REVIEW_FLAG = "--automatic";
  * Everything else under `review` (the other subcommands) keeps its normal approval.
  */
 export const AUTOMATIC_REVIEW_CREATE_SUBCOMMANDS = ["start", "attach", "ingest"] as const;
-export const AUTOMATIC_REVIEW_POSITIONAL_SUBCOMMANDS = ["status", "report-parity", "complete"] as const;
-export const AUTOMATIC_REVIEW_PACKAGE_FLAG_SUBCOMMANDS = [
-  "ledger",
-  "severity-audit",
-  "mutate",
-  "compare-reference",
-  "context-collect",
-] as const;
-export const AUTOMATIC_REVIEW_ANALYSIS_SUBCOMMANDS = ["scope", "blast-radius"] as const;
-export const AUTOMATIC_REVIEW_PACKAGE_SUBCOMMANDS = [
-  ...AUTOMATIC_REVIEW_POSITIONAL_SUBCOMMANDS,
-  ...AUTOMATIC_REVIEW_PACKAGE_FLAG_SUBCOMMANDS,
-  "retry-plan",
-  "next",
-  ...AUTOMATIC_REVIEW_ANALYSIS_SUBCOMMANDS,
-] as const;
 
 /** Where the run's manual-vs-automatic input counts and defaulted answers are written, inside the package. */
 export { AUTOMATIC_REVIEW_DISCLOSURE_FILE };

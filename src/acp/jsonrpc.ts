@@ -83,8 +83,6 @@ export const JSON_RPC_ERROR_CODES = {
   resourceNotFound: -32002,
 } as const;
 
-export type JsonRpcErrorCode = (typeof JSON_RPC_ERROR_CODES)[keyof typeof JSON_RPC_ERROR_CODES];
-
 /**
  * An error a handler raises to answer its request with a specific JSON-RPC
  * error instead of an opaque internal one.
@@ -106,10 +104,6 @@ export class AcpError extends Error {
 
   toErrorObject(): JsonRpcErrorObject {
     return jsonRpcError(this.code, this.message, this.data);
-  }
-
-  static from(code: number, message: string, data?: unknown): AcpError {
-    return new AcpError(code, message, data);
   }
 }
 
@@ -136,10 +130,6 @@ export function invalidParams(message: string, data?: unknown): JsonRpcErrorObje
 
 export function internalError(message: string, data?: unknown): JsonRpcErrorObject {
   return jsonRpcError(JSON_RPC_ERROR_CODES.internalError, message, data);
-}
-
-export function requestCancelled(message = "Request cancelled", data?: unknown): JsonRpcErrorObject {
-  return jsonRpcError(JSON_RPC_ERROR_CODES.requestCancelled, message, data);
 }
 
 export function successResponse(id: JsonRpcId, result: unknown): JsonRpcSuccessMessage {

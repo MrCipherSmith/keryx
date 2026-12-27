@@ -262,8 +262,7 @@ describe("H-01 red-team — truncation mid-tool-call (torn SSE inside input_json
     expect(events.some((e) => e.kind === "tool_call_delta")).toBe(true);
     // ... but never closed: the partial `input_json_delta` fragment must
     // never be surfaced as a completed `tool_call_end` (which would make a
-    // downstream `toolCallExecutable()` gate treat unfinished JSON as safe
-    // to parse/execute).
+    // downstream consumer treat unfinished JSON as safe to parse/execute).
     expect(events.some((e) => e.kind === "tool_call_end")).toBe(false);
     expect(events.some((e) => e.kind === "model_end")).toBe(false);
 

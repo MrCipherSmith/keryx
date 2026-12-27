@@ -26,7 +26,7 @@ import { createAskUserTool } from "../harness/tool/builtin/ask-user-tool";
 import type { AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import { slateNoteTool } from "../harness/tool/builtin/slate-memory-tools";
-import { getExecutionPlan, setExecutionPlan, updateExecutionPlan } from "../session/execution-plan";
+import { getExecutionPlan, setExecutionPlan, updateExecutionPlanItems } from "../session/execution-plan";
 import type { ExecutionPlanItem } from "../session/execution-plan";
 import { readSlate, writeSlate } from "../session/slate";
 import type { SlateSessionRef } from "../session/slate-lifecycle";
@@ -488,7 +488,7 @@ function advancePlanTool(dir: string, calls: { n: number }): InteractiveTool {
       const plan = await getExecutionPlan(dir);
       const next = plan?.items.find((item) => item.status === "pending" || item.status === "in_progress");
       if (plan !== undefined && next !== undefined) {
-        await updateExecutionPlan(dir, { expectedRevision: plan.revision, itemId: next.id, status: "completed" });
+        await updateExecutionPlanItems(dir, { expectedRevision: plan.revision, updates: [{ itemId: next.id, status: "completed" }] });
       }
       return { output: "advanced", isError: false };
     },

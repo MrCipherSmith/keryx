@@ -254,24 +254,12 @@ describe("review start hook + throttle", () => {
       reviewId: "2026-12-15-review-flow-demo",
       headSha: "abcdef0123456789",
       port,
-      githubLogin: async () => "operator",
       resolveRepo: async () => ({ repo: "acme/app", number: 15 }),
     });
     expect(result).toMatchObject({ ok: true, created: true });
     const body = port.comments.get(1)?.body ?? "";
     expect(body).toContain("## Keryx review — started");
     expect(body).toContain("**Stage:** review started");
-  });
-
-  test("hook soft-skips when GitHub is not connected", async () => {
-    const result = await ensureStartedProgressCommentForReview({
-      cwd: await tempCwd(),
-      targetRef: "acme/app#1",
-      reviewId: "r1",
-      port: createProgressFixturePort(),
-      githubLogin: async () => null,
-    });
-    expect(result).toEqual({ ok: false, reason: "GitHub not connected" });
   });
 
   test("throttle fires on status/stage/terminal and waits on interval", () => {

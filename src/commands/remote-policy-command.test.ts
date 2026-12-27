@@ -9,7 +9,6 @@ import type { RemotePolicyPatch } from "../remote/config";
 import {
   countSavedRules,
   formatPolicyDuration,
-  isRemotePolicyCommand,
   loadPosture,
   parseRemotePolicyArgs,
   postureLines,
@@ -74,13 +73,6 @@ describe("parseRemotePolicyArgs", () => {
     for (const bad of ["mode", "mode yolo", "limit", "limit 0.5", "limit -3", "limit 10081", "wait 0", "wait 61", "wait none", "frobnicate 1", "mode ask mode trust", "limit 5 limit 6", "wait 5 wait 6", "ask"]) {
       expect(parseRemotePolicyArgs(bad).action).toBe("invalid");
     }
-  });
-
-  test("isRemotePolicyCommand matches the token only", () => {
-    expect(isRemotePolicyCommand("/remote-policy")).toBe(true);
-    expect(isRemotePolicyCommand("  /remote-policy mode ask")).toBe(true);
-    expect(isRemotePolicyCommand("/remote-policyx")).toBe(false);
-    expect(isRemotePolicyCommand("/remote-control")).toBe(false);
   });
 });
 

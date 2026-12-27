@@ -109,11 +109,6 @@ export function setModelTurnPort(port: ModelTurnPort | undefined): void {
   registered = port;
 }
 
-/** The registered default, if any. */
-export function getModelTurnPort(): ModelTurnPort | undefined {
-  return registered;
-}
-
 /**
  * The port a call site should use: an explicitly passed one wins over the
  * process default, and `undefined` means "refuse" — never "carry on".

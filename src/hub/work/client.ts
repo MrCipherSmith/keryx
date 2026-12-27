@@ -109,14 +109,6 @@ export function createWorkClient(options: WorkTransport) {
     }
     return {
         read, prepareCommand, prepareObservation,
-        listFlows: (projectId: string, parameters: { afterId?: string; limit?: number } = {}) => read("list_flows", projectId, parameters),
-        getFlow: (projectId: string, flowId: string) => read("get_flow", projectId, { flowId }),
-        getIntent: (projectId: string, intentId: string) => read("get_intent", projectId, { intentId }),
-        getAttempt: (projectId: string, attemptId: string) => read("get_attempt", projectId, { attemptId }),
-        getContext: (projectId: string, contextId: string) => read("get_context", projectId, { contextId }),
-        getSubject: (projectId: string, subjectId: string) => read("get_subject", projectId, { subjectId }),
-        capabilities: (projectId: string) => read("capabilities", projectId),
-        operation: (projectId: string, operationId: string) => read("operation", projectId, { operationId }),
         command: (projectId: string, command: WorkCommand) => prepareCommand(projectId, command).send(),
         observeSubject: (projectId: string, subjectId: string, input: WorkObserveInput) => prepareObservation(projectId, subjectId, input).send(),
     };

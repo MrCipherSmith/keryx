@@ -78,7 +78,6 @@ describe("the escalation message", () => {
 
   test("a hidden character inside a JSON escape is still marked and loses Allow", () => {
     const rendered = renderEscalation(request("r1", { tool: "shell_exec", args: '{"command":"echo \\u202eabc"}' }), { reason: "suggest-only" });
-    expect(rendered.hiddenChars).toBe(true);
     expect(rendered.text).toContain("⟦U+202E⟧");
     expect(rendered.verbs).not.toContain("allow");
   });
@@ -220,7 +219,6 @@ describe("the operator can never allow what they cannot see (SEC-W3-001)", () =>
     });
     const rendered = renderEscalation(huge, { reason: "q".repeat(5_000), suggestion: { verdict: "v".repeat(500), reason: "w".repeat(5_000) } });
     expect(visible(rendered.text).length).toBeLessThan(4096);
-    expect(rendered.fullyShown).toBe(false);
     expect(rendered.verbs).not.toContain("allow");
   });
 
@@ -367,7 +365,6 @@ describe("a question offers one button per option (owner decision 2026-12-18)", 
     expect(rendered.text).toContain("2. no: Hold");
     expect(rendered.text).toContain("the question text is longer than this message can show; every option is listed whole");
     expect(rendered.options).toEqual(["yes", "no"]);
-    expect(rendered.fullyShown).toBe(false);
   });
 
   test("more options than buttons: none is offered, Other answer takes an id", () => {
@@ -392,7 +389,6 @@ describe("a question offers one button per option (owner decision 2026-12-18)", 
   test("a question whose text alone the session cut keeps its option buttons", () => {
     const rendered = renderEscalation(askRow([{ id: "a", label: "keep", recommended: true }], {}, { truncated: true, question: `${"q".repeat(1_999)}…` }), { reason: "suggest-only" });
     expect(rendered.verbs).toEqual(["deny", "opt"]);
-    expect(rendered.fullyShown).toBe(false);
   });
 
   test("a long description is shortened in the list and the buttons stay", () => {
@@ -431,7 +427,6 @@ describe("hidden characters are made visible and cost Allow (SEC-R2-002)", () =>
     expect(rendered.text).not.toContain("‮");
     expect(rendered.text).toContain("⟦U+202E⟧");
     expect(rendered.text).toContain("⟦U+202C⟧");
-    expect(rendered.hiddenChars).toBe(true);
     expect(rendered.verbs).toEqual(["deny"]);
     expect(rendered.text).toContain("<b>Hidden characters</b>");
   });
@@ -476,7 +471,6 @@ describe("hidden characters are made visible and cost Allow (SEC-R2-002)", () =>
 
   test("ordinary text has no markers and keeps its Allow", () => {
     const rendered = renderEscalation(request("r1", { tool: "shell_exec", kind: "execute", class: "project-shell", args: "echo\thi\nls" }), { reason: "suggest-only" });
-    expect(rendered.hiddenChars).toBe(false);
     expect(rendered.text).not.toContain("⟦U+");
     expect(rendered.verbs).toEqual(["allow", "deny"]);
   });

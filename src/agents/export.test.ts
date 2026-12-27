@@ -14,7 +14,6 @@ import {
   defaultAgentSupportLookup,
   planAgentExport,
   readClaudeSubagentAliasesConfig,
-  removeManagedAgentExports,
   removeManagedAgentExportsDetailed,
   writeAgentExport,
   type AgentSupportLookup,
@@ -294,28 +293,28 @@ describe("readClaudeSubagentAliasesConfig", () => {
 });
 
 // ---------------------------------------------------------------------------
-// removeManagedAgentExports
+// removeManagedAgentExportsDetailed
 // ---------------------------------------------------------------------------
 
-describe("removeManagedAgentExports", () => {
+describe("removeManagedAgentExportsDetailed", () => {
   test("removes only sentinel-marked files, leaving a hand-authored one alone", async () => {
     const managed = await planAgentExport(root, DEFINITION, "claude");
     await writeAgentExport(root, managed);
     mkdirSync(path.join(root, ".claude", "agents"), { recursive: true });
     writeFileSync(path.join(root, ".claude", "agents", "hand-authored.md"), "# not keryx's\n", "utf8");
 
-    const removed = await removeManagedAgentExports(root, "claude");
+    const removed = (await removeManagedAgentExportsDetailed(root, "claude")).removed;
     expect(removed).toEqual([".claude/agents/codebase-navigator.md"]);
     expect(() => readFileSync(path.join(root, ".claude/agents/codebase-navigator.md"), "utf8")).toThrow();
     expect(readFileSync(path.join(root, ".claude/agents/hand-authored.md"), "utf8")).toBe("# not keryx's\n");
   });
 
   test("keryx-shell removes nothing (it writes no file)", async () => {
-    expect(await removeManagedAgentExports(root, "keryx-shell")).toEqual([]);
+    expect((await removeManagedAgentExportsDetailed(root, "keryx-shell")).removed).toEqual([]);
   });
 
   test("an absent directory removes nothing, without throwing", async () => {
-    expect(await removeManagedAgentExports(root, "opencode")).toEqual([]);
+    expect((await removeManagedAgentExportsDetailed(root, "opencode")).removed).toEqual([]);
   });
 });
 
@@ -323,7 +322,7 @@ describe("removeManagedAgentExports", () => {
 // T17 (design pt. 3): removeManagedAgentExportsDetailed never deletes a
 // managed file whose content-sha256 no longer verifies (hand-edited since
 // export) — it is kept and reported, not silently destroyed the way a plain
-// `removeManagedAgentExports` scan (pre-T17: managed == deletable) would
+// delete-all (pre-T17: managed == deletable) would
 // have.
 // ---------------------------------------------------------------------------
 
@@ -346,21 +345,11 @@ describe("T17: removeManagedAgentExportsDetailed keeps hand-edited managed files
     expect(readFileSync(editedPath, "utf8")).toContain("hand-added line");
     expect(() => readFileSync(path.join(root, ".claude/agents/untouched-agent.md"), "utf8")).toThrow();
   });
-
-  test("removeManagedAgentExports (the plain list-returning wrapper) only ever reports what was actually removed, never a kept hand-edited file", async () => {
-    const plan = await planAgentExport(root, DEFINITION, "claude");
-    await writeAgentExport(root, plan);
-    const filePath = path.join(root, ".claude", "agents", "codebase-navigator.md");
-    writeFileSync(filePath, `${readFileSync(filePath, "utf8")}\nhand-added line\n`, "utf8");
-
-    expect(await removeManagedAgentExports(root, "claude")).toEqual([]);
-    expect(readFileSync(filePath, "utf8")).toContain("hand-added line");
-  });
 });
 
 // ---------------------------------------------------------------------------
 // R1-F3: symlink / containment safety. `writeAgentExport`/
-// `removeManagedAgentExports` must never follow a symlink into or out of the
+// `removeManagedAgentExportsDetailed` must never follow a symlink into or out of the
 // project root — a dangling file symlink or a symlinked agents directory
 // previously let a write/delete escape `root` entirely.
 // ---------------------------------------------------------------------------
@@ -397,13 +386,13 @@ describe("R1-F3: symlink safety", () => {
     rmSync(outsideDir, { recursive: true, force: true });
   });
 
-  test("removeManagedAgentExports never descends into a symlinked agents directory", async () => {
+  test("removeManagedAgentExportsDetailed never descends into a symlinked agents directory", async () => {
     const outsideDir = mkdtempSync(path.join(tmpdir(), "keryx-agents-outside-rm-"));
     writeFileSync(path.join(outsideDir, "sentinel-bearing.md"), "keryx-managed: keryx agents export (evil, sha256:x, model_tier=light)\n", "utf8");
     mkdirSync(path.join(root, ".claude"), { recursive: true });
     symlinkSync(outsideDir, path.join(root, ".claude", "agents"));
 
-    const removed = await removeManagedAgentExports(root, "claude");
+    const removed = (await removeManagedAgentExportsDetailed(root, "claude")).removed;
     expect(removed).toEqual([]);
     expect(readFileSync(path.join(outsideDir, "sentinel-bearing.md"), "utf8")).toContain("keryx-managed");
 

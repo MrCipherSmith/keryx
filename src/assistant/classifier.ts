@@ -60,8 +60,6 @@ export interface ClassifyInput {
   askUser?: ClassifyAskUser;
   /** The question is a review confirmation prompt. */
   reviewConfirmation?: boolean;
-  /** The request was raised by the assistant itself. */
-  fromAssistant?: boolean;
   /** Who raised it; `assistant-chat` (the assistant's own chat session) is the assistant itself. */
   asker?: AssistantAsker;
 }
@@ -90,7 +88,7 @@ export function classifyRequest(input: ClassifyInput): RequestClass {
 }
 
 function classify(input: ClassifyInput): RequestClass {
-  if (input.fromAssistant === true || input.asker === ASSISTANT_CHAT_ASKER) return "self-request";
+  if (input.asker === ASSISTANT_CHAT_ASKER) return "self-request";
 
   const meta = input.meta;
   const command = input.command;

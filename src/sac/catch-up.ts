@@ -35,7 +35,7 @@
 // has had a chance to clear an old `terminal-state.json`).
 
 import { randomUUID } from "node:crypto";
-import { readdir, stat } from "node:fs/promises";
+import { readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isLockHeld, pathExists } from "../lib/fs";
 import { readConfigFile } from "../lib/config-dir";
@@ -811,8 +811,6 @@ export async function dismissUnboundByTarget(cwd: string, target: string, reason
 }
 
 export async function dismissUnboundCandidate(candidatePath: string, reason?: string): Promise<{ removed: string; receipt: string }> {
-  const { rm, writeFile } = await import("node:fs/promises");
-  const { dirname } = await import("node:path");
   await rm(candidatePath, { force: true });
   const receiptPath = unboundDismissedReceiptPath(candidatePath);
   const receipt = {
@@ -822,13 +820,6 @@ export async function dismissUnboundCandidate(candidatePath: string, reason?: st
     ...(reason !== undefined ? { reason } : {}),
   };
   await writeFile(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`, "utf8");
-  // Best-effort: remove the now-empty parent dir (the external-slate case).
-  const parent = dirname(candidatePath);
-  try {
-    await rm(parent, { force: true, recursive: false });
-  } catch {
-    // not empty or not removable — fine, the receipt already gates reads
-  }
   return { removed: candidatePath, receipt: receiptPath };
 }
 

@@ -380,8 +380,7 @@ async function runRelated(args: string[]): Promise<void> {
   }
 
   // F-003 (flow 234 review, MAJOR) / AC2: compute the context once (read-only,
-  // no write) and share it with the relatedness lookup — the same pair
-  // `findRelatedTests` itself calls internally — so the context's incomplete
+  // no write) and share it with the relatedness lookup, so the context's incomplete
   // status/reasons are available to print here, the same way `keryx test run`
   // already surfaces `report.context` (see runRun above).
   const context = await computeTestingContext(process.cwd());
@@ -452,7 +451,7 @@ async function runCoverageMap(args: string[]): Promise<void> {
   const config = await loadTestingConfig(cwd);
 
   if (sub === "build") {
-    // AFC-09 (flow 234, AC2): same staleness class as ensureContext/findRelatedTests
+    // AFC-09 (flow 234, AC2): same staleness class as ensureContext
     // in src/testing/service.ts - a cached context.json can predate a test
     // add/rename/delete or a checkout change, so re-analyze rather than trust it.
     const context = await analyzeTestingProject(cwd);

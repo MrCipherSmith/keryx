@@ -27,8 +27,6 @@ type Mock = {
   readonly seen: Array<{ path: string; body: Record<string, string> }>;
   /** Set before the run to make the browser leg refuse. */
   denyAuthorisation: boolean;
-  /** Set before the run to return a 200 with no access_token. */
-  emptyTokenResponse: boolean;
   /** Return a token response the SDK accepts but that stores nothing. */
   tokenWithoutAccessToken: boolean;
   /** Serve the MCP endpoint successfully instead of demanding OAuth. */
@@ -52,7 +50,6 @@ function mockAuthServer(): Mock {
   const seen: Array<{ path: string; body: Record<string, string> }> = [];
   const state = {
     denyAuthorisation: false,
-    emptyTokenResponse: false,
     tokenWithoutAccessToken: false,
     acceptWithoutAuth: false,
   };
@@ -103,7 +100,6 @@ function mockAuthServer(): Mock {
         );
       }
       if (url.pathname === "/token") {
-        if (state.emptyTokenResponse) return json({ token_type: "Bearer", expires_in: 3600 });
         if (state.tokenWithoutAccessToken) {
           // Schema-valid to the SDK, but `access_token` is empty, so
           // nothing lands in the store — the case the guard exists for.
@@ -166,12 +162,6 @@ function mockAuthServer(): Mock {
     },
     set denyAuthorisation(value: boolean) {
       state.denyAuthorisation = value;
-    },
-    get emptyTokenResponse(): boolean {
-      return state.emptyTokenResponse;
-    },
-    set emptyTokenResponse(value: boolean) {
-      state.emptyTokenResponse = value;
     },
     get tokenWithoutAccessToken(): boolean {
       return state.tokenWithoutAccessToken;

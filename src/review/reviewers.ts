@@ -218,11 +218,6 @@ export function overlapGroupsOf(inventory: Pick<ReviewerInventory, "bundled" | "
   return groups;
 }
 
-/** {@link overlapGroupsOf} for the project at `projectRoot`. */
-export async function loadOverlapGroups(projectRoot: string): Promise<Record<string, string[]>> {
-  return overlapGroupsOf(await collectReviewers(projectRoot));
-}
-
 /**
  * Where the `bundled` half of the inventory came from (flow 347 T9).
  *

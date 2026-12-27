@@ -23,7 +23,7 @@ import {
   type DigestTestEnv,
 } from "../scheduler/digest.test-helpers";
 import { enqueueDelivery } from "../scheduler/digest-delivery";
-import { digestStatus, digestStatusLines, digestStatusOf, isDigestSummary } from "../scheduler/digest-status";
+import { digestStatus, digestStatusLines, digestStatusOf } from "../scheduler/digest-status";
 import { listSchedules } from "../trigger/schedules";
 import { defaultScheduleActions, overviewLines, SCHEDULES_COMMAND, type InstallDescription } from "./schedules-inspector";
 import { mountSchedulesSidebar, routeSchedulesCommand, type SchedulesSidebar } from "./schedules-sidebar";
@@ -219,7 +219,6 @@ describe("AC8: the status both surfaces print is one function", () => {
   test("digestStatus, from a listed row, has the schedule, the limits, the next run and 'never ran'", async () => {
     const rows = await listSchedules(env.root, { host: recordingHost(), now: clock.now });
     const row = rows.find((r) => r.name === "morning")!;
-    expect(isDigestSummary(row)).toBe(true);
     const status = (await digestStatus(env.root, row))!;
     expect(status).toMatchObject({ name: "morning", repos: ["MrCipherSmith/keryx"], topic: "Mornings", memoryLimitMb: 512, ceilingUsd: 0.2, maxSeconds: 600, enabled: true, lastRun: undefined, lastDelivery: undefined, pending: 0 });
     expect(status.nextRun?.toISOString()).toBe("2026-10-03T08:00:00.000Z".replace("08:00", status.nextRun!.toISOString().slice(11, 16)));
@@ -236,7 +235,6 @@ describe("AC8: the status both surfaces print is one function", () => {
     await addOrdinarySchedule();
     const rows = await listSchedules(env.root, { host: recordingHost(), now: clock.now });
     const row = rows.find((r) => r.name === "ordinary")!;
-    expect(isDigestSummary(row)).toBe(false);
     expect(await digestStatus(env.root, row)).toBeUndefined();
     expect(await digestStatusOf(env.root, { name: "ordinary", action: row.entry.action, enabled: true, nextRun: undefined, last: undefined })).toBeUndefined();
   });

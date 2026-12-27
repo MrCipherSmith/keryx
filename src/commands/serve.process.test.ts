@@ -23,8 +23,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { defaultServeConfig, saveServeConfig, serveConfigPath } from "../lib/serve-config";
-import { issueServeToken, loadServeCredential, serveCredentialPath } from "../lib/serve-credential";
+import { issueServeToken, readServeCredential, serveCredentialPath } from "../lib/serve-credential";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
+
+const loadServeCredential = (dir?: string) => {
+  const result = readServeCredential(dir);
+  return result.status === "ok" ? result.record : null;
+};
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 

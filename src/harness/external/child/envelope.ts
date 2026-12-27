@@ -9,13 +9,11 @@
 
 import {
   CHILD_CONTRACT_VERSION,
-  checkChildContract,
   type ChildEnvelope,
   type ChildIdentity,
   type ChildMessageKind,
   type ChildReport,
   type ChildTask,
-  type ContractCheck,
   type CriterionStatus,
   type EnvelopeEscalation,
   type EnvelopeKind,
@@ -171,11 +169,6 @@ export function buildEnvelope(input: BuildEnvelopeInput): EnvelopeDraft {
 /** Join a draft and its escalation decision into the envelope that is recorded. */
 export function finalizeEnvelope(draft: EnvelopeDraft, escalation: EnvelopeEscalation): ChildEnvelope {
   return { ...draft, escalation };
-}
-
-/** Validate an envelope against the shipped schema and a known version. */
-export function validateEnvelope(value: unknown): Promise<ContractCheck<ChildEnvelope>> {
-  return checkChildContract<ChildEnvelope>("child-envelope", value);
 }
 
 function describeOutcome(outcome: TurnOutcome): {

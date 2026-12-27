@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
 import type { GameRenderContext } from "../types";
 import { ticTacToeGame } from "./game";
-import { freshGame, type TicTacToeState } from "./core";
+import { type TicTacToeState } from "./core";
 
-test("GameDefinition turn/outcome/pass contract", () => {
+test("GameDefinition turn/pass contract", () => {
   const g = ticTacToeGame;
   const fresh = g.fresh() as TicTacToeState;
   expect(g.turn(fresh)).toBe("human");
   expect(g.isOver(fresh)).toBe(false);
-  expect(g.outcome(fresh)).toBeNull();
   // Human places at centre via onKey enter.
   const afterHuman = g.onKey(fresh, { name: "enter", sequence: "\r" }) as TicTacToeState;
   expect(afterHuman.board[4]).toBe("X");
@@ -79,14 +78,4 @@ test("GameDefinition renders a 3x3 board into the parent", () => {
   walk(root);
   const cells = boxes.filter((b) => String(b.opts.id).startsWith("game-cell-"));
   expect(cells.length).toBe(9);
-});
-
-test("status shows turns and wins", () => {
-  const g = ticTacToeGame;
-  expect(g.status(g.fresh())).toContain("Your turn — X");
-  const fresh = freshGame();
-  const won = g.applyMove({ ...fresh, board: ["X", "X", null, "O", "O", null, null, null, null] }, 2, "human") as TicTacToeState;
-  expect(won.winner).toBe("X");
-  expect(g.status(won)).toContain("X wins!");
-  expect(g.outcome(won)).toBe("human");
 });

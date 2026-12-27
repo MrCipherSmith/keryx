@@ -206,7 +206,7 @@ function graphElements(layout: NeighborhoodLayout): cytoscape.ElementDefinition[
   }));
   const edges = layout.edges.map((item) => ({
     group: "edges" as const,
-    data: { id: item.id, source: item.from, target: item.to, width: item.width, lineStyle: edgeKindStyle(item.kind).lineStyle },
+    data: { id: item.id, source: item.from, target: item.to, width: item.width, lineStyle: edgeKindStyle(item.kind) },
     classes: item.secondStep ? "second-step" : "",
   }));
   return [...nodes, ...captions, ...overflow, ...edges];

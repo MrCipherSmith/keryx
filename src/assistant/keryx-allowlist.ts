@@ -138,12 +138,8 @@ const SPECS: readonly VerbSpec[] = [
   },
 ];
 
-/** Each verb `keryx_query` runs, with its usage line and its capability (all `read`). */
-export const KERYX_QUERY_VERBS: readonly { readonly words: readonly string[]; readonly usage: string; readonly capability: "read" }[] = SPECS.map((spec) => ({
-  words: spec.words,
-  usage: usageOf(spec),
-  capability: spec.capability,
-}));
+/** Each verb `keryx_query` runs, with its capability (all `read`). */
+export const KERYX_QUERY_VERBS: readonly Pick<VerbSpec, "words" | "capability">[] = SPECS;
 
 /**
  * The keryx verbs `keryx_query` leaves out on purpose (the file header: each writes, spends or reaches the network),

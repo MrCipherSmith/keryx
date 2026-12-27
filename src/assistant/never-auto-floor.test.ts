@@ -56,7 +56,7 @@ describe("floor classes under a permissive rights file", () => {
     const provider = createAssistantProvider({
       dir,
       rights: () => ({ ok: true, rights, rightsVersion: 1, source: "file" }),
-      propose: async (input) => { modelCalls += 1; return { ok: true, text: ALLOW, model: { providerId: "p", modelId: "m" }, tier: input.tier }; },
+      propose: async () => { modelCalls += 1; return { ok: true, text: ALLOW, model: { providerId: "p", modelId: "m" } }; },
     });
     for (const cls of FLOOR_CLASSES) {
       submitRequest(requestOf(cls), dir);
@@ -70,7 +70,7 @@ describe("floor classes under a permissive rights file", () => {
   test("in this phase no class, floor or not, ever produces an answer", async () => {
     const provider = createAssistantProvider({
       dir,
-      propose: async (input) => ({ ok: true, text: ALLOW, model: { providerId: "p", modelId: "m" }, tier: input.tier }),
+      propose: async () => ({ ok: true, text: ALLOW, model: { providerId: "p", modelId: "m" } }),
     });
     for (const cls of REQUEST_CLASSES) {
       const outcome = await provider.consider(requestOf(cls));

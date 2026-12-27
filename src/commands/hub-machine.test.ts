@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { hubMachineCommand } from './hub-machine';
-import { machineConfigPath, machineStateDir, loadEnrollment } from '../lib/hub-machine/config';
+import { machineStateDir, loadEnrollment } from '../lib/hub-machine/config';
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0))
     rmSync(d, { recursive: true, force: true }); });
@@ -27,7 +27,7 @@ test('pair accepts explicitly named environment code, saves no raw code and does
         const enrollment = loadEnrollment(stateDir)!;
         expect(enrollment.mappings).toEqual([]);
         expect(logs.join('')).not.toContain('s'.repeat(43));
-        expect(readFileSync(machineConfigPath(stateDir), 'utf8')).not.toContain('c'.repeat(22));
+        expect(readFileSync(path.join(machineStateDir(stateDir, enrollment.hubId), 'config.json'), 'utf8')).not.toContain('c'.repeat(22));
     }
     finally {
         server.stop(true);

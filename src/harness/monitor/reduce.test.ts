@@ -1,6 +1,6 @@
 // Tests for the deterministic subagent monitoring fold (flow 092, Phase 4).
 import { describe, expect, test } from "bun:test";
-import { diffAgents, reduceAgents, type AgentEvent, type AgentsSnapshot } from "./reduce";
+import { reduceAgents, type AgentEvent } from "./reduce";
 
 let seq = 0;
 function ev(
@@ -98,46 +98,5 @@ describe("reduceAgents — determinism (AC1/AC5)", () => {
     const a = reduceAgents(events);
     const b = reduceAgents(events);
     expect(a).toEqual(b);
-  });
-});
-
-describe("diffAgents — deltas (AC3)", () => {
-  const base = (): AgentsSnapshot =>
-    reduceAgents([ev("dispatch_created", "d1"), ev("dispatch_created", "d2")]);
-
-  test("a new dispatch is spawned", () => {
-    const prev = base();
-    const next = reduceAgents([
-      ev("dispatch_created", "d1"),
-      ev("dispatch_created", "d2"),
-      ev("dispatch_created", "d3"),
-    ]);
-    expect(diffAgents(prev, next)).toEqual([{ dispatchId: "d3", kind: "spawned" }]);
-  });
-
-  test("a status change emits the new status", () => {
-    const prev = base();
-    const next = reduceAgents([
-      ev("dispatch_created", "d1"),
-      ev("dispatch_completed", "d1"),
-      ev("dispatch_created", "d2"),
-      ev("dispatch_blocked", "d2"),
-    ]);
-    expect(diffAgents(prev, next)).toEqual([
-      { dispatchId: "d1", kind: "done" },
-      { dispatchId: "d2", kind: "blocked" },
-    ]);
-  });
-
-  test("a dispatch present only in prev is idle", () => {
-    const prev = base();
-    const next = reduceAgents([ev("dispatch_created", "d1")]);
-    expect(diffAgents(prev, next)).toEqual([{ dispatchId: "d2", kind: "idle" }]);
-  });
-
-  test("no changes => no deltas; deterministic", () => {
-    const prev = base();
-    const next = base();
-    expect(diffAgents(prev, next)).toEqual([]);
   });
 });

@@ -323,7 +323,6 @@ export async function buildFreshnessReport(input: BuildReportInput): Promise<Fre
     // unhelpful, it is false.
     const scopeConfirmed = freshness.basis === "git-log" && !freshness.changed;
     const reasons = affected?.reasons ?? [];
-    const fromOwnScope = reasons.filter((reason) => reason.edgePath.length === 1);
     const fromDependencies = reasons.filter((reason) => reason.edgePath.length > 1);
 
     if (scopeConfirmed && fromDependencies.length === 0) {
@@ -355,7 +354,7 @@ export async function buildFreshnessReport(input: BuildReportInput): Promise<Fre
 
     entries.push({
       path: page.relativePath,
-      category: categorise(reasons.length > 0 ? reasons : fromOwnScope, content),
+      category: categorise(reasons, content),
       confidence: cap(affected?.confidence ?? "review-suggested", freshness.confidenceCap),
       verifiedAt: page.verifiedAt ?? null,
       commitsBehind: freshness.commitsBehind,

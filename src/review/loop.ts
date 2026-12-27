@@ -126,8 +126,7 @@ export type LoopLaneFilter = {
   roundsLeftOut: number;
 };
 
-export const LOOP_SIGNAL_KINDS = ["repeated-finding", "identical-output"] as const;
-export type LoopSignalKind = (typeof LOOP_SIGNAL_KINDS)[number];
+export type LoopSignalKind = "repeated-finding" | "identical-output";
 
 export type LoopSignal = {
   kind: LoopSignalKind;

@@ -6,7 +6,7 @@ import { appendFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { decisionsCommand } from "../commands/decisions";
-import { EXPORT_CHANNELS, EXPORT_FIELDS, EXPORT_STAGES, MODEL_ID, buildExport, buildExportWithSummary, exportRef, exportSummaryLine, loadExport, loadExportWithSummary, renderExport, type ExportRow } from "./export";
+import { EXPORT_CHANNELS, EXPORT_FIELDS, EXPORT_STAGES, MODEL_ID, buildExportWithSummary, exportRef, exportSummaryLine, loadExportWithSummary, renderExport, type ExportRow } from "./export";
 import { importBackfill } from "./import";
 import { answerDecision, openDecision, recordReason } from "./journal";
 import { rateBlindModel, rateDecision, type QualityRecord } from "./quality";
@@ -78,7 +78,7 @@ function assertNoLeak(text: string): void {
 describe("AC14: the export contains no question text and no option text", () => {
   test("planted question, option, reason, note, flow, source, stage, channel and model strings do not leak", async () => {
     await plant();
-    const rows = await loadExport(root);
+    const rows = (await loadExportWithSummary(root)).rows;
     expect(rows).toHaveLength(1);
     assertNoLeak(renderExport(rows, "jsonl"));
     assertNoLeak(renderExport(rows, "json"));
@@ -103,7 +103,7 @@ describe("AC14: the export contains no question text and no option text", () => 
 
   test("the order is made of integers only, the positions of the options in the agent's order", async () => {
     await plant();
-    const [row] = await loadExport(root);
+    const [row] = (await loadExportWithSummary(root)).rows;
     const open = (await readRecords(root)).find((r): r is OpenRecord => r.kind === "open");
     expect(open?.order).toContain("OPTID-secret-beta-id");
     expect(row?.order.every((n) => Number.isInteger(n) && n >= 0 && n < 2)).toBe(true);
@@ -115,7 +115,7 @@ describe("AC14: the export contains no question text and no option text", () => 
 
   test("a row has no key outside the allowlist", async () => {
     await plant();
-    const [row] = await loadExport(root);
+    const [row] = (await loadExportWithSummary(root)).rows;
     for (const key of Object.keys(row as ExportRow)) expect(EXPORT_FIELDS as readonly string[]).toContain(key);
     for (const rating of row?.ratings ?? []) {
       expect(Object.keys(rating).sort()).toEqual(["at", "cleanContext", "model", "modelAgree", "quality", "rater"].sort().filter((k) => k in rating));
@@ -126,7 +126,7 @@ describe("AC14: the export contains no question text and no option text", () => 
   test("a free-text answer is a flag, not the text", async () => {
     await openDecision({ cwd: root, id: "free-1", question: "QSECRET-question-text?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], arm: "A", salt: "s", seq: 1 });
     await answerDecision({ cwd: root, id: "free-1", choice: "OTHERTEXT-secret-free-form", other: true });
-    const text = renderExport(await loadExport(root));
+    const text = renderExport((await loadExportWithSummary(root)).rows);
     expect(text).not.toContain("OTHERTEXT");
     expect(JSON.parse(text)).toMatchObject({ other: true, chosenIndex: null, answered: true });
   });
@@ -136,13 +136,13 @@ describe("AC14: the export contains no question text and no option text", () => 
       root,
       `${JSON.stringify({ id: "bf-1", at: "2026-08-14T09:30:00.000Z", flow: "FLOW-secret-name", stage: "STAGE secret stage name", question: "QSECRET-question-text?", options: [{ id: "OPTID-secret-beta-id", label: "OPTLABEL-secret-beta" }, { id: "x", label: "X" }], recommendation: { optionId: "OPTID-secret-beta-id", reason: "RECREASON-secret-why" }, source: "SOURCE-secret-origin", answer: { choice: "x" } })}\n`,
     );
-    const rows = await loadExport(root);
+    const rows = (await loadExportWithSummary(root)).rows;
     expect(rows[0]).toMatchObject({ legacy: true, backfilled: true, stage: "other", timeToAnswerMs: null });
     assertNoLeak(renderExport(rows));
   });
 
   test("the test can fail: a row that does carry text is caught by the same check", () => {
-    const leaky = { ...(buildExport([])[0] ?? {}), question: "QSECRET-question-text?" };
+    const leaky = { ...(buildExportWithSummary([]).rows[0] ?? {}), question: "QSECRET-question-text?" };
     expect(() => assertNoLeak(JSON.stringify(leaky))).toThrow();
   });
 
@@ -181,7 +181,7 @@ describe("AC14: what the export does carry", () => {
 
   test("arm, seed, preselected, channel, forced and legacy are in the row", () => {
     const records: DecisionRecord[] = [open("x"), open("y", { arm: "A", forced: true, channel: undefined }), open("z", { arm: undefined, legacy: undefined, seed: undefined, preselected: undefined, channel: undefined })];
-    const rows = buildExport(records);
+    const rows = buildExportWithSummary(records).rows;
     expect(rows[0]).toMatchObject({ arm: "B", seed: 7, preselected: false, channel: "telegram", forced: false, legacy: false });
     expect(rows[1]).toMatchObject({ arm: "A", forced: true, channel: "tui" });
     expect(rows[2]).toMatchObject({ arm: "A", legacy: true, seed: null, preselected: null });
@@ -189,8 +189,8 @@ describe("AC14: what the export does carry", () => {
 
   test("--since and --exclude-legacy narrow the rows", () => {
     const records: DecisionRecord[] = [open("old", { at: "2026-09-01T00:00:00.000Z" }), open("new"), open("legacy", { arm: undefined })];
-    expect(buildExport(records, [], { since: new Date("2026-10-01T00:00:00Z") }).map((r) => r.ref)).toEqual([exportRef("new"), exportRef("legacy")]);
-    expect(buildExport(records, [], { excludeLegacy: true }).map((r) => r.ref)).toEqual([exportRef("old"), exportRef("new")]);
+    expect(buildExportWithSummary(records, [], { since: new Date("2026-10-01T00:00:00Z") }).rows.map((r) => r.ref)).toEqual([exportRef("new"), exportRef("legacy")]);
+    expect(buildExportWithSummary(records, [], { excludeLegacy: true }).rows.map((r) => r.ref)).toEqual([exportRef("old"), exportRef("new")]);
   });
 
   test("AC1 (flow 404): --since compares every timestamp form as an instant, and still drops one that cannot be read", () => {
@@ -208,12 +208,12 @@ describe("AC14: what the export does carry", () => {
     ];
     const records = at.map(([id, time]) => open(id, { at: time }));
     const since = new Date("2026-10-02T00:00:00Z");
-    const rows = buildExport(records, [], { since });
+    const rows = buildExportWithSummary(records, [], { since }).rows;
     expect(rows.map((r) => r.ref)).toEqual(["z-after", "utc0-after", "plus3-after", "minus5-after"].map(exportRef));
     // an offset time is written as the same instant in UTC
     expect(rows.map((r) => r.openedAt)).toEqual(["2026-10-02T00:00:01Z", "2026-10-02T00:00:01.000Z", "2026-10-02T00:00:01.000Z", "2026-10-02T00:00:01.000Z"]);
     // without a window nothing is dropped for its form: every record but the unreadable one has an instant
-    expect(buildExport(records).filter((r) => r.openedAt === null).map((r) => r.ref)).toEqual([exportRef("unreadable")]);
+    expect(buildExportWithSummary(records).rows.filter((r) => r.openedAt === null).map((r) => r.ref)).toEqual([exportRef("unreadable")]);
   });
 
   test("AC1 (flow 404): a record at exactly the window's opening instant is kept, in every timestamp form", () => {
@@ -224,22 +224,22 @@ describe("AC14: what the export does carry", () => {
       ["edge-plus3", "2026-10-02T03:00:00+03:00"],
       ["edge-minus5", "2026-10-01T19:00:00-05:00"],
     ];
-    const rows = buildExport(
+    const rows = buildExportWithSummary(
       at.map(([id, time]) => open(id, { at: time })),
       [],
       { since: new Date("2026-10-02T00:00:00Z") },
-    );
+    ).rows;
     expect(rows.map((r) => r.ref)).toEqual(at.map(([id]) => exportRef(id)));
   });
 
   test("the ratings are joined to the decision by the hash and keep only structure", () => {
-    const rows = buildExport(
+    const rows = buildExportWithSummary(
       [open("x")],
       [
         { seq: 1, decisionId: "x", rater: "human", quality: "good", note: "NOTE-secret-rating-note", at: "2026-10-03T11:00:00.000Z" },
         { seq: 1, decisionId: "x", rater: "model", quality: "bad", model: "claude-sonnet-5", cleanContext: true, modelAgree: false, at: "2026-10-03T12:00:00.000Z" },
       ],
-    );
+    ).rows;
     expect(rows[0]?.ratings).toEqual([
       { rater: "human", quality: "good", at: "2026-10-03T11:00:00.000Z" },
       { rater: "model", quality: "bad", model: "claude-sonnet-5", cleanContext: true, modelAgree: false, at: "2026-10-03T12:00:00.000Z" },
@@ -247,9 +247,9 @@ describe("AC14: what the export does carry", () => {
   });
 
   test("jsonl is one object per line and json is an array; an empty journal prints nothing", async () => {
-    expect(renderExport(await loadExport(root))).toBe("");
+    expect(renderExport((await loadExportWithSummary(root)).rows)).toBe("");
     await plant();
-    const rows = await loadExport(root);
+    const rows = (await loadExportWithSummary(root)).rows;
     expect(renderExport(rows, "jsonl").split("\n")).toHaveLength(1);
     expect(JSON.parse(renderExport(rows, "json"))).toHaveLength(1);
   });
@@ -294,10 +294,10 @@ const answerLine = (id: string, extra: Record<string, unknown> = {}): Record<str
 
 describe("T-7: stage, channel and model are exported only from a closed vocabulary", () => {
   test("an identifier-shaped secret in stage, channel and model is exported as other", () => {
-    const rows = buildExport(
+    const rows = buildExportWithSummary(
       [openLine(SECRET_ID, { stage: SECRET_ID, channel: SECRET_ID }) as unknown as OpenRecord],
       [{ seq: 1, decisionId: SECRET_ID, rater: "model", quality: "good", model: SECRET_ID, at: "2026-10-03T12:00:00.000Z" }],
-    );
+    ).rows;
     expect(rows[0]).toMatchObject({ stage: "other", channel: "other" });
     expect(rows[0]?.ratings[0]?.model).toBe("other");
     expect(renderExport(rows)).not.toContain(SECRET_ID);
@@ -305,10 +305,10 @@ describe("T-7: stage, channel and model are exported only from a closed vocabula
   });
 
   test("the known vocabulary passes through and a model id of the conservative shape is kept", () => {
-    const rows = buildExport(
+    const rows = buildExportWithSummary(
       [openLine("v1", { stage: "implement", channel: "Telegram" }) as unknown as OpenRecord, openLine("v2", { stage: "ask_user", channel: undefined }) as unknown as OpenRecord],
       [{ seq: 1, decisionId: "v1", rater: "model", quality: "bad", model: "claude-opus-5.5", at: "2026-10-03T12:00:00.000Z" }],
-    );
+    ).rows;
     expect(rows.map((r) => [r.stage, r.channel])).toEqual([
       ["implement", "telegram"],
       ["ask_user", "tui"],
@@ -332,21 +332,21 @@ describe("T-7: stage, channel and model are exported only from a closed vocabula
       "claude-0123456789abcdef0123456789",
       "gpt-4123456789012",
     ];
-    const rows = buildExport(
+    const rows = buildExportWithSummary(
       [openLine("s1", {}) as unknown as OpenRecord],
       secrets.map((model, i) => ({ seq: i + 1, decisionId: "s1", rater: "model" as const, quality: "good" as const, model, at: "2026-10-03T12:00:00.000Z" })),
-    );
+    ).rows;
     expect(rows[0]?.ratings.map((r) => r.model)).toEqual(secrets.map(() => "other"));
     for (const secret of secrets) expect(renderExport(rows)).not.toContain(secret);
     for (const model of ["claude-haiku-4-5-20251001", "gpt-4o-mini", "gemini-2.5-pro", "deepseek-r1-distill-llama-70b"]) {
-      const kept = buildExport([openLine("k1", {}) as unknown as OpenRecord], [{ seq: 1, decisionId: "k1", rater: "model", quality: "good", model, at: "2026-10-03T12:00:00.000Z" }]);
+      const kept = buildExportWithSummary([openLine("k1", {}) as unknown as OpenRecord], [{ seq: 1, decisionId: "k1", rater: "model", quality: "good", model, at: "2026-10-03T12:00:00.000Z" }]).rows;
       expect(kept[0]?.ratings[0]?.model).toBe(model);
     }
   });
 
   test("every source the journal writes itself is a stage the export keeps", () => {
     for (const source of ["round-limit", "tui-wiki-enrich", "tui-queue-route", "tui-session-lease", "ask_user"]) {
-      const rows = buildExport([openLine("src-1", { stage: source }) as unknown as OpenRecord], []);
+      const rows = buildExportWithSummary([openLine("src-1", { stage: source }) as unknown as OpenRecord], []).rows;
       expect(rows[0]?.stage).toBe(source);
     }
   });
@@ -453,7 +453,7 @@ describe("S-2: every exported field is validated at run time", () => {
   });
 
   test("numbers must be finite and non-negative integers where they count; timestamps ISO-8601 UTC; enums closed", () => {
-    const rows = buildExport(
+    const rows = buildExportWithSummary(
       [
         openLine("n1", { seed: -3 }) as unknown as OpenRecord,
         openLine("n2", { seed: 1.5 }) as unknown as OpenRecord,
@@ -470,7 +470,7 @@ describe("S-2: every exported field is validated at run time", () => {
         { seq: 2, decisionId: "n6", rater: "robot" as unknown as "human", quality: "good", at: "2026-10-03T12:00:00.000Z" },
         { seq: 3, decisionId: "n6", rater: "human", quality: "great" as unknown as "good", at: "2026-10-03T12:00:00.000Z" },
       ],
-    );
+    ).rows;
     expect(rows.map((r) => r.seed)).toEqual([null, null, null, 7, 7, 0]);
     // n4 has no zone (not an instant) and is blanked; n5 has an offset and is written in UTC
     expect(rows.map((r) => r.openedAt)).toEqual(["2026-10-03T10:00:00.000Z", "2026-10-03T10:00:00.000Z", "2026-10-03T10:00:00.000Z", null, "2026-10-03T08:00:00.000Z", "2026-10-03T10:00:00.000Z"]);
@@ -479,7 +479,7 @@ describe("S-2: every exported field is validated at run time", () => {
   });
 
   test("--since leaves out a record whose time cannot be read", () => {
-    const rows = buildExport([openLine("s1", { at: "PROSE" }) as unknown as OpenRecord, openLine("s2") as unknown as OpenRecord], [], { since: new Date("2026-10-01T00:00:00Z") });
+    const rows = buildExportWithSummary([openLine("s1", { at: "PROSE" }) as unknown as OpenRecord, openLine("s2") as unknown as OpenRecord], [], { since: new Date("2026-10-01T00:00:00Z") }).rows;
     expect(rows.map((r) => r.ref)).toEqual([exportRef("s2")]);
   });
 });
@@ -517,7 +517,7 @@ describe("AC18: the export carries reasonRequested and whether a reason was name
     expect(EXPORT_FIELDS).toContain("reasonRequested");
     expect(EXPORT_FIELDS).toContain("reasonNamed");
 
-    const rows = await loadExport(root);
+    const rows = (await loadExportWithSummary(root)).rows;
     expect(rows).toHaveLength(4);
     const flags = rows.map((row) => [row.eligible, row.reasonRequested, row.reasonNamed]);
     // the rows are in journal order: named, silent, not asked, forced

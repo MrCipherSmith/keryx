@@ -251,10 +251,6 @@ function exportArm(open: OpenRecord): Arm | null {
   return MODES.includes(open.mode) ? effectiveArm(open) : null;
 }
 
-export function buildExport(records: readonly DecisionRecord[], quality: readonly QualityRecord[] = [], options: ExportOptions = {}): ExportRow[] {
-  return buildExportWithSummary(records, quality, options).rows;
-}
-
 export function buildExportWithSummary(
   records: readonly DecisionRecord[],
   quality: readonly QualityRecord[] = [],
@@ -379,7 +375,3 @@ export async function loadExportWithSummary(cwd: string, options: ExportOptions 
   return buildExportWithSummary(records, await readQuality(cwd), options);
 }
 
-/** Read the journal and the ratings and build the export. */
-export async function loadExport(cwd: string, options: ExportOptions = {}): Promise<ExportRow[]> {
-  return (await loadExportWithSummary(cwd, options)).rows;
-}

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { buildInitFlags, emitModulesJson, modulesForTest, modulesCommand } from "./modules";
+import { buildInitFlags, emitModulesJson, modulesCommand } from "./modules";
 
 type ModulesPayload = {
   schemaVersion: number;
@@ -159,7 +159,7 @@ describe("modulesCommand --json wiring", () => {
 // re-sent to preserve it.
 describe("D1 — modules must know every module, in both directions", () => {
   test("the module list covers every module the manifest can hold", () => {
-    const names = new Set(modulesForTest().map((m) => m.name));
+    const names = new Set((JSON.parse(emitModulesJson(new Set())) as ModulesPayload).modules.map((m) => m.name));
     for (const expected of [
       "gdgraph",
       "gdctx",

@@ -14,7 +14,6 @@
 
 import {
   entriesInGroup,
-  findEntry,
   groupBySlug,
   HELP_GROUP_ORDER,
   renderEntryDetail,
@@ -308,13 +307,4 @@ export function openHelpModal(otui: unknown, chrome: unknown, options: HelpModal
     },
     showingDetail: () => activeState().detail,
   };
-}
-
-/** The slug of the group `findEntry` places `name` in, or `undefined`. Convenience for callers wiring AC8. */
-export function groupSlugFor(kind: "cli" | "slash", name: string): string | undefined {
-  const entry = findEntry(kind, name);
-  if (entry === undefined) {
-    return undefined;
-  }
-  return HELP_GROUP_ORDER.find((g) => g.name === entry.group)?.slug;
 }

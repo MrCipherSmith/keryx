@@ -69,11 +69,9 @@ export interface SessionChoice {
   current?: boolean;
 }
 
-/** What the router needs from the shell. Every member but the first two is optional. */
+/** What the router needs from the shell. Every member but the first is optional. */
 export interface RemoteCommandHost {
   isBusy(): boolean;
-  /** Stop the running turn. The router never calls it: a command from the topic must not stop a turn. The bridge uses it for a Telegram turn's own run limit. */
-  cancelTurn(): void;
   /**
    * `/stop` (flow 396): end the running turn if Telegram started it. "stopped" means it was asked to stop (the
    * bridge says so when the turn ends); "idle" means no turn is running; "operator" means the running turn
@@ -128,8 +126,6 @@ export const DEFAULT_ROUTER_LIMITS: RouterLimits = {
   runningNoticeMs: 4_000,
   commandLimitMs: 120_000,
   choiceTimeoutMs: 120_000,
-  idlePollMs: DEFAULT_IDLE_POLL_MS,
-  queuedCommandLimitMs: DEFAULT_QUEUED_COMMAND_LIMIT_MS,
 };
 
 /** The most items on one picker page; with the navigation row this stays within the eight rows a keyboard may have. */

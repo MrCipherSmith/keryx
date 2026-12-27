@@ -57,7 +57,7 @@ describe("the commands are discoverable (AC1, AC2)", () => {
 
   test("every registered wiki command declares what it writes, and none claims read-only while writing", () => {
     // `wiki freshness` changes no wiki page, but it does write its own report,
-    // and `read` feeds isAutoAllowable — so `read: true` would let an agent
+    // and `read` says it does not write — so `read: true` would let an agent
     // run it unapproved. The genuinely read-only path is the MCP surface.
     for (const name of ["wiki freshness", "wiki refresh", "wiki verify", "wiki migrate-markers"]) {
       const entry = byName(name);

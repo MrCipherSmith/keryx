@@ -38,7 +38,7 @@ The module has four layers, from plain data to the decision itself.
 ## Main flows
 
 1. **Deciding a tool call.** The caller builds a `PolicyContext` with the profile, approvals, `actionFingerprint`, `interactive`, and optionally `targetPath` and `role`. It calls `decide` with `{ toolCallId, risk }` and a `PolicyDeps`. The engine checks, in order: hard deny, the flow-file guard (`isManagedFlowFile`), the profile baseline, a valid approval, the headless fail-closed rule, and finally `ask`. An approval only authorises an `ask` when it was granted for the same fingerprint and is not a consumed single-use grant. `escalateForBlastRadius` may then tighten an `allow`.
-2. **Resolving a named profile.** A configured name goes through `isLocalProfileName` for local profiles, or through `resolveRemoteProfile` for remote ones, which returns `null` for an unknown name. `resolveLocalProfile` then builds the profile with its defaults and required controls.
+2. **Resolving a named profile.** A configured name goes through `resolveRemoteProfile` for remote ones, which returns `null` for an unknown name. `resolveLocalProfile` then builds the profile with its defaults and required controls.
 3. **Checking a remote profile against the local ceiling.** `compareProfiles(localBaselineProfile(), remote)` lists each widened field, such as `defaults.network` or `trustMode.authority`. The remote profile is accepted only when `ok` is true.
 
 ## Changelog

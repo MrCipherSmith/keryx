@@ -61,14 +61,6 @@ export interface ReviewBoardProps {
   flowOffers?: readonly PrFlowOffer[];
   onLinkFlowOffer?: PrWork["onLinkFlowOffer"];
   onDismissFlowOffer?: PrWork["onDismissFlowOffer"];
-  /**
-   * Open this PR's panel on the board of `repo` (compared without case); a new `nonce` opens it again. A
-   * `repo` among the board's other repositories is selected first; one the board cannot show gets a notice.
-   * Once opened or refused, `onFocusHandled(nonce)` lets the owner clear the request, so a remounted board
-   * cannot replay it.
-   */
-  focus?: { repo: string; number: number; nonce: number } | null;
-  onFocusHandled?: (nonce: number) => void;
   /** Shows the PR's Review in the Reviews tab: the card's view and answer actions, and the panel's "Open in Reviews".
    * The target names this board's repository: the Reviews tab chooses its own. */
   onOpenReviewSession?: ((sessionId: string) => Promise<void>) | undefined;
@@ -147,7 +139,7 @@ function LayerBoard(props: ReviewBoardProps & { layer: PullRequestsLayer }) {
   return <RepositoryBoard key={props.layer.pulls.board.key} {...props} />;
 }
 
-function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, cwd, flows, reviewModels, currentRepairModel, onOpenFlow, onOpenInReviews, onOpenReviewSession, onIdentityChange, sessions = NO_SESSIONS, sessionMarks, reviewList, onOpenSubjectSession, onCreateFlow, flowOffers = NO_OFFERS, onLinkFlowOffer, onDismissFlowOffer, focus, onFocusHandled, rulesCommand = reviewRules, runCommand = reviewRun, loadBadges = fetchReviewBadges }: ReviewBoardProps & {
+function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, cwd, flows, reviewModels, currentRepairModel, onOpenFlow, onOpenInReviews, onOpenReviewSession, onIdentityChange, sessions = NO_SESSIONS, sessionMarks, reviewList, onOpenSubjectSession, onCreateFlow, flowOffers = NO_OFFERS, onLinkFlowOffer, onDismissFlowOffer, rulesCommand = reviewRules, runCommand = reviewRun, loadBadges = fetchReviewBadges }: ReviewBoardProps & {
   layer: PullRequestsLayer;
 }) {
   const { pulls, watcher } = layer;
@@ -416,34 +408,6 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
     } else openSaved(reviewIntent);
   }, [onOpenInReviews, onOpenReviewSession, toast, boardRepo, boardRepositoryId, boardViewer, identityIs]);
   useEffect(() => { onIdentityChange?.(watcherTarget); }, [watcherTarget, onIdentityChange]);
-  // A focus request waits for a snapshot of its repository, then opens the PR's panel once per nonce.
-  // Another repository of this board is selected first (the board remounts on it). A repository it cannot
-  // show, or a PR missing from the settled list of its repository (its state filtered out, say), is refused
-  // with a notice, so the request is not left armed to open the panel later, unasked.
-  const focused = useRef<number | null>(null);
-  const [focusNotice, setFocusNotice] = useState("");
-  useEffect(() => {
-    if (!focus || focused.current === focus.nonce || !snapshot) return;
-    // Every outcome marks the nonce, sets the notice (empty when the panel opens) and tells the App it is handled.
-    const settle = (notice: string) => {
-      focused.current = focus.nonce;
-      setFocusNotice(notice);
-      onFocusHandled?.(focus.nonce);
-    };
-    if (snapshot.repo.toLowerCase() !== focus.repo.toLowerCase()) {
-      const listed = snapshot.repositories.find(name => name.toLowerCase() === focus.repo.toLowerCase());
-      if (listed) selectRepo(listed);
-      else settle(`${focus.repo}#${focus.number} is not in a repository this board shows (${snapshot.repositories.join(", ") || snapshot.repo}).`);
-      return;
-    }
-    if (!snapshot.cards.some(c => c.number === focus.number)) {
-      // A load in flight, or a cached fallback, may still bring the PR in: wait for the settled list.
-      if (!loading && !stale) settle(`#${focus.number} is not in the current list of ${snapshot.repo}: its state may be filtered out.`);
-      return;
-    }
-    settle("");
-    setSelected({ number: focus.number });
-  }, [focus, snapshot, loading, stale, onFocusHandled, selectRepo]);
   const workRepo = snapshot?.repo ?? "";
   // Indexed once per sessions and Flows change; every work row and the PR panel look up the same rule.
   const index = useMemo(() => prWorkIndex(flows, sessions), [flows, sessions]);
@@ -562,12 +526,6 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
       <Icon name="alert" size={15} /><span>{displayReason(error)}</span>
       <Button size="sm" onClick={refresh}>Try again</Button>
     </Banner>}
-    {focusNotice && <Banner tone="warn" className="review-focus-notice" role="status">
-      <Icon name="alert" size={15} /><span>{focusNotice}</span>
-      <IconButton label="Dismiss notice" title="Dismiss notice" onClick={() => { setFocusNotice(""); search.current?.focus(); }}>
-        <Icon name="x" size={15} />
-      </IconButton>
-    </Banner>}
     {showWarning && snapshot && <Banner id={warningId} tone="warn" role="status">
       <Icon name="alert" size={15} /><div><strong>Partial sync</strong>{snapshot.warnings.map((w) => <div key={w}>{w}</div>)}</div>
       <IconButton className="review-dismiss-warning" label="Hide sync details" title="Hide sync details"
@@ -585,12 +543,12 @@ function RepositoryBoard({ layer, active: tabActive = true, onIndicatorChange, c
       </EmptyState>)}
     </section>} detail={tabActive && card && snapshot && <ReviewDetail
       cwd={cwd} repo={snapshot.repo} repositoryId={snapshot.repositoryId} viewer={snapshot.viewer} card={card} reviewIntent={selected?.reviewIntent} viewOnly={viewOnly}
-      inline onCancelBoardLaunch={() => { restoreReviewFocus.current = true; setSelected(null); }}
+      onCancelBoardLaunch={() => { restoreReviewFocus.current = true; setSelected(null); }}
       reviewModels={reviewModels} onOpenSession={openPanelSession(card)}
       onOpenInReviews={onOpenInReviews && (() => onOpenInReviews({ repo: snapshot.repo, repositoryId: snapshot.repositoryId, viewer: snapshot.viewer, number: card.number }))}
       projectFlows={flows} flow={panelFlow(card)} sessionMarks={sessionMarks}
       savedAttempt={savedForCard(card)} onOpenReviewSession={onOpenReviewSession}
-      load={loadDetail} rulesCommand={rulesCommand} runCommand={runCommand} onRunSnapshot={pulls.noteRunSnapshot} onDiscussionLoaded={pulls.noteDiscussion} onRefreshBoard={refresh} onAccessLost={accessLost} onOpenFlow={onOpenFlow} onClose={() => setSelected(null)} />} />
+      load={loadDetail} rulesCommand={rulesCommand} runCommand={runCommand} onRunSnapshot={pulls.noteRunSnapshot} onDiscussionLoaded={pulls.noteDiscussion} onRefreshBoard={refresh} onAccessLost={accessLost} onOpenFlow={onOpenFlow} />} />
     {tabActive && watcherTarget && subscriptionNumber !== null && <PrSubscriptionDialog key={subscriptionNumber}
       cwd={cwd} target={watcherTarget} command={rulesCommand} number={subscriptionNumber}
       owned={snapshot?.cards.some(item => item.number === subscriptionNumber && item.state === "open" &&

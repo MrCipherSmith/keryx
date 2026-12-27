@@ -27,7 +27,7 @@
 // an in-process return value.
 
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathExists } from "../lib/fs";
@@ -109,18 +109,10 @@ async function startedFlow(): Promise<string> {
   const init = await keryx(root, ["flow", "init", "--title", "Resume and handoff"]);
   expect(init.code).toBe(0);
   await writeFile(
-    path.join(root, ".metaproject", "flows", "001-2026-09-08-resume-and-handoff", "acceptance-criteria.md"),
+    path.join(await firstFlowDir(root), "acceptance-criteria.md"),
     "# Acceptance Criteria\n\n- AC1: Only criterion\n",
     "utf8",
-  ).catch(async () => {
-    // The dated slug is generated from the clock; find it rather than assume it.
-    const dir = await firstFlowDir(root);
-    await writeFile(
-      path.join(dir, "acceptance-criteria.md"),
-      "# Acceptance Criteria\n\n- AC1: Only criterion\n",
-      "utf8",
-    );
-  });
+  );
   expect((await keryx(root, ["flow", "freeze", "001"])).code).toBe(0);
   expect((await keryx(root, ["flow", "start", "001"])).code).toBe(0);
   return root;
@@ -128,7 +120,6 @@ async function startedFlow(): Promise<string> {
 
 async function firstFlowDir(root: string): Promise<string> {
   const flows = path.join(root, ".metaproject", "flows");
-  const { readdir } = await import("node:fs/promises");
   const entries = (await readdir(flows)).filter((entry) => !entry.startsWith("."));
   const first = entries[0];
   if (!first) {

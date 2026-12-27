@@ -14,7 +14,6 @@
 import {
   ensureLocksDir,
   keryxLocksDir,
-  maintenanceLockPath,
   MaintenanceLockBusyError,
   withMaintenanceLock,
 } from "../lib/maintenance-lock";
@@ -123,11 +122,6 @@ export function resolveTriggerForRun(
 // bounded. The lock is re-entrant within one async context, so the triggered
 // `reconcile`/`rebuild` calling those commands while holding it runs straight
 // through instead of refusing itself.
-
-/** One project-scoped lock directory for every triggered run — the shared maintenance lock. */
-export function triggerRunLockPath(projectRoot: string): string {
-  return maintenanceLockPath(projectRoot);
-}
 
 export interface TriggerLockAcquired<T> {
   readonly acquired: true;

@@ -16,7 +16,7 @@ import {
   loadDecisionsSettings,
   loadRepoSalt,
   modeOfArm,
-  parseArmWeights,
+  checkArmWeights,
   pickArm,
   readSettings,
   saltFile,
@@ -130,12 +130,12 @@ describe("AC1: the arm is a seeded function of (repoSalt, seq)", () => {
 });
 
 describe("AC1: the weights come from decisions.config.json", () => {
-  test("parseArmWeights keeps defaults for a missing key and falls back whole on bad input", () => {
-    expect(parseArmWeights(undefined)).toEqual(DEFAULT_ARM_WEIGHTS);
-    expect(parseArmWeights({ D: 0.5 })).toEqual({ A: 0.4, B: 0.2, C: 0.2, D: 0.5 });
-    expect(parseArmWeights({ A: -1 })).toEqual(DEFAULT_ARM_WEIGHTS);
-    expect(parseArmWeights({ A: "x" })).toEqual(DEFAULT_ARM_WEIGHTS);
-    expect(parseArmWeights({ A: 0, B: 0, C: 0, D: 0 })).toEqual(DEFAULT_ARM_WEIGHTS);
+  test("checkArmWeights keeps defaults for a missing key and falls back whole on bad input", () => {
+    expect(checkArmWeights(undefined).weights).toEqual(DEFAULT_ARM_WEIGHTS);
+    expect(checkArmWeights({ D: 0.5 }).weights).toEqual({ A: 0.4, B: 0.2, C: 0.2, D: 0.5 });
+    expect(checkArmWeights({ A: -1 }).weights).toEqual(DEFAULT_ARM_WEIGHTS);
+    expect(checkArmWeights({ A: "x" }).weights).toEqual(DEFAULT_ARM_WEIGHTS);
+    expect(checkArmWeights({ A: 0, B: 0, C: 0, D: 0 }).weights).toEqual(DEFAULT_ARM_WEIGHTS);
   });
 
   test("loadArmWeights reads the arms key and defaults when there is no config", async () => {

@@ -3,11 +3,7 @@
 //
 // F-6 (context.md §5): ACP's `cwd` is what the CLIENT asked for; keryx
 // resolves a project root above it (`resolveProjectRoot`, git toplevel walk).
-// Both are kept here, honestly, rather than reporting the requested cwd back
-// as if it were what the session actually bound to — a later `session/list`
-// (T10+) must report the RESOLVED root, matching what `listSessions()` will
-// actually enumerate, and a caller that wants to explain the difference to an
-// operator needs `requestedCwd` too.
+// and the session is bound to that resolved root.
 
 import type { NormalizedMessage } from "../harness/provider/types";
 import { listSessions, repairInjectedTitle, resolveProjectRoot, TranscriptUnreadableError, type SessionHandle } from "../session";
@@ -40,10 +36,8 @@ export function syncAcpArchive(cursor: AcpArchiveCursor, history: readonly Norma
 export interface AcpSessionState {
   /** The ACP `sessionId` — identical to `handle.summary.id` (keryx's own session id). */
   readonly sessionId: string;
-  /** The `cwd` the client sent in `session/new`, unmodified. */
-  readonly requestedCwd: string;
   /**
-   * What the keryx session is actually bound to: `resolveProjectRoot(requestedCwd)`, or the
+   * What the keryx session is actually bound to: `resolveProjectRoot` of the `cwd` sent in `session/new`, or the
    * registry's pinned root (the assistant profile's workspace) whatever the client asked for.
    */
   readonly resolvedRoot: string;
@@ -141,7 +135,6 @@ export class AcpSessionRegistry {
     });
     const state: AcpSessionState = {
       sessionId: handle.summary.id,
-      requestedCwd: cwd,
       resolvedRoot,
       handle,
       history: [],
@@ -216,7 +209,6 @@ export class AcpSessionRegistry {
     const handle = repairInjectedTitle(opened.handle, opened.archive.length > 0 ? opened.archive : opened.history);
     const state: AcpSessionState = {
       sessionId: handle.summary.id,
-      requestedCwd: cwd,
       resolvedRoot,
       handle,
       // Mutated in place by `runAgentTurn` from here on, same contract as

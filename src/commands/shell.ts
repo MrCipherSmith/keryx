@@ -59,7 +59,6 @@ import { loadOAuthGrant } from "../lib/oauth/grants";
 import { mergeLiveCodexModels, startLiveCodexModels } from "./live-codex-models";
 import { loadRoutingProviders, routingMaySwitchModel } from "./routing-providers";
 import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
-import { loadRankHints } from "../harness/routing/model-profile";
 import { providerByName, resolveProviderModelParamsByName } from "./providers";
 import { makeProvider } from "../harness/provider/make-provider";
 import { accountCredentialEnv, isFurtherAccount, providerTypeOf } from "../lib/provider-accounts";
@@ -901,7 +900,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
   const resetConversation = (): void => {
     history = [];
     archive = [];
-    io.onConversationReady?.(readConversation, false, live?.dir);
+    io.onConversationReady?.(readConversation, false);
   };
   let resumed = false;
   // The session lease this loop holds (specification §6). Mirrored into the
@@ -953,7 +952,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       system(`${cause instanceof Error ? cause.message : String(cause)}\nStarting a new session.\n`);
     }
   }
-  io.onConversationReady?.(readConversation, resumed, live?.dir);
+  io.onConversationReady?.(readConversation, resumed);
   const releaseLease = (): void => {
     releaseSessionLease(lease);
     holdLease(undefined);
@@ -4401,7 +4400,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
   // readline agent REPL (`agentDepsBase` below), since both branches are
   // sequential code in THIS function, not two separate closures. Outranks
   // `KERYX_REASONING_EFFORT` and the persisted global setting (see
-  // `resolveReasoningEffort`'s precedence doc) for as long as THIS process
+  // `hostReasoningEffortSource`'s precedence doc) for as long as THIS process
   // runs; a fresh process instead reads the persisted
   // `ShellConfig.reasoningEffort` the command also writes, so the choice
   // survives a restart even though this in-memory override does not.
@@ -4751,7 +4750,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           // Precedence: this session's `/reasoning` override (set below, via
           // `setReasoningOverride`) > KERYX_REASONING_EFFORT env > the
           // operator's persisted global setting > "off". See
-          // `resolveReasoningEffort`'s doc comment.
+          // `hostReasoningEffortSource`'s doc comment.
           ...resolveReasoningEffortFields({
             sessionOverride: reasoningSessionOverride,
             globalEffort: loadShellConfig(runtime.cacheDir).reasoningEffort,
@@ -5308,7 +5307,6 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         describeProvider: (providerId, modelId, childBaseUrl) =>
           baseFactory(providerId, modelId, childProviderBaseUrl({ providerId: provider, baseUrl }, providerId, childBaseUrl, runtime.cacheDir)).describe(),
         getDetectedProviders: () => readlineCatalogue.read!(),
-        getRankHints: (providerId) => loadRankHints(providerId),
         // Finding 1 fix (fix round, code review of PR #306): read
         // `slateSessionBox.current` BY REFERENCE, at fold time — same
         // "live box" idiom this exact call site already uses for

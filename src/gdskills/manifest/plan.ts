@@ -369,7 +369,6 @@ function dependencyClosure(
 
 type ModuleSelection = {
   componentEntries: PlanComponentEntry[];
-  closure: Set<string>;
   selectedModuleIds: string[];
 };
 
@@ -482,7 +481,7 @@ function selectModules(
   }
 
   selectedModuleIds = [...new Set(selectedModuleIds)].sort();
-  return { componentEntries, closure, selectedModuleIds };
+  return { componentEntries, selectedModuleIds };
 }
 
 export async function planInstall(input: PlanInstallInput): Promise<InstallPlan> {

@@ -7,9 +7,6 @@
 //
 // API this file pins (T15/T16 implement it):
 //   sidebar-cards.ts
-//     SIDEBAR_CARD_IDS = ["session","workspace","work","reviews","ops","policy","remote"]
-//     SIDEBAR_SECTION_IDS: every FORMER sidebar section, in sidebar order
-//     SIDEBAR_SECTION_CARD: Record<sectionId, cardId>   (each section belongs to exactly one card)
 //     buildSidebarCards(snapshot) -> SidebarCardModel[]  (pure, seven entries in order)
 //       snapshot = { sections?: Partial<Record<sectionId, string>>,   // display text per former section
 //                    approvalsPending?: number, hold?: string,
@@ -17,8 +14,7 @@
 //       card = { id, order, icon, asciiIcon, title, severity: "normal"|"attention"|"error",
 //                badge?: string, tabs: Tab[],
 //                lines(textWidth, mode) -> string[],      // default|wide: 3..5 lines, each <= textWidth;
-//                                                         //   lines[0] = `${icon} ${title}` + badge; rail: 1 line, <= 3 cells
-//                rail() -> { glyph, badge? } }
+//                                                         //   lines[0] = `${icon} ${title}` + badge; rail: 1 line, <= 3 cells }
 //       tab  = { id /*= sectionId*/, label, command?: string, lines(width) -> string[] /*full value, wrapped*/ }
 //     mountSidebarCards(otui, renderer, parent, { geometry, snapshot: () => snapshot,
 //                                                 onOpenCard(cardId), asciiIcons? })
@@ -57,7 +53,6 @@ interface Card {
   badge?: string;
   tabs: Tab[];
   lines(textWidth: number, mode: Mode): string[];
-  rail(): { glyph: string; badge?: string };
 }
 interface Snapshot {
   sections?: Record<string, string>;
@@ -72,9 +67,6 @@ interface Geometry {
   resize(columns: number): void;
 }
 interface CardsModule {
-  SIDEBAR_CARD_IDS: readonly string[];
-  SIDEBAR_SECTION_IDS: readonly string[];
-  SIDEBAR_SECTION_CARD: Record<string, string>;
   buildSidebarCards(snapshot: Snapshot): Card[];
   railBadge(badge: string | undefined): string | undefined;
   mountSidebarCards(
@@ -150,7 +142,6 @@ function cardOf(cards: readonly Card[], id: string): Card {
 
 test("flow 468 AC12: the sidebar has seven cards in the fixed order Session, Workspace, Work, Reviews, Ops, Policy, Remote", async () => {
   const c = await loadCards();
-  expect([...c.SIDEBAR_CARD_IDS]).toEqual(CARD_ORDER);
   const cards = c.buildSidebarCards({});
   expect(cards.map((card) => card.id)).toEqual(CARD_ORDER);
   expect(cards.map((card) => card.title)).toEqual(CARD_TITLES);
@@ -202,7 +193,7 @@ test("flow 468 AC12: the default-mode card shows the headline value of its first
 test("flow 468 AC12: rail mode is one row per card: a single-cell glyph, an optional short badge, and nothing wider than 3 cells", async () => {
   const c = await loadCards();
   for (const card of c.buildSidebarCards(fullSnapshot())) {
-    const rail = card.rail();
+    const rail = { glyph: card.icon, badge: c.railBadge(card.badge) };
     expect(displayWidth(rail.glyph), card.id).toBe(1);
     if (rail.badge !== undefined) expect(displayWidth(rail.badge), card.id).toBe(1);
     const lines = card.lines(DEFAULT_TEXT_WIDTH, "rail");
@@ -238,17 +229,8 @@ test("flow 468 AC12: card icons are single-cell and distinct, each with a distin
   expect(new Set(cards.map((card) => card.asciiIcon)).size).toBe(7);
 });
 
-test("flow 468 AC12: every former section maps to exactly one card tab, and a section missing from the map fails here", async () => {
+test("flow 468 AC12: every former section is exactly one card tab", async () => {
   const c = await loadCards();
-  // The module's own list of former sections must equal the table above, nothing more or less:
-  // adding a section to the sidebar without placing it on a card breaks this test.
-  expect([...c.SIDEBAR_SECTION_IDS].sort()).toEqual([...ALL_SECTIONS].sort());
-  expect(new Set(c.SIDEBAR_SECTION_IDS).size).toBe(c.SIDEBAR_SECTION_IDS.length);
-  const unmapped = c.SIDEBAR_SECTION_IDS.filter((section) => c.SIDEBAR_SECTION_CARD[section] === undefined);
-  expect(unmapped).toEqual([]);
-  for (const [cardId, sections] of Object.entries(FORMER_SECTIONS)) {
-    for (const section of sections) expect(c.SIDEBAR_SECTION_CARD[section], section).toBe(cardId);
-  }
   // Tabs: one per former section, in the card's order, with a readable label.
   const cards = c.buildSidebarCards({});
   for (const card of cards) {
@@ -262,7 +244,7 @@ test("flow 468 AC12: every value a former section showed is reachable, in full, 
   const c = await loadCards();
   for (const section of ALL_SECTIONS) {
     const value = longValue(section);
-    const card = cardOf(c.buildSidebarCards({ sections: { [section]: value } }), c.SIDEBAR_SECTION_CARD[section] ?? "");
+    const card = cardOf(c.buildSidebarCards({ sections: { [section]: value } }), Object.entries(FORMER_SECTIONS).find(([, sections]) => sections.includes(section))?.[0] ?? "");
     const tab = card.tabs.find((entry) => entry.id === section);
     expect(tab, section).toBeDefined();
     for (const width of [40, 100]) {
@@ -774,7 +756,6 @@ test("flow 468 AC17: with nothing pending every card is normal and carries no ba
   for (const card of c.buildSidebarCards({ sections: { model: "m", status: "Ready" } })) {
     expect(card.severity, card.id).toBe("normal");
     expect(card.badge, card.id).toBeUndefined();
-    expect(card.rail().badge, card.id).toBeUndefined();
   }
 });
 
@@ -795,7 +776,7 @@ test("flow 468 AC17: a pending approval, a hold, an update and a not-ready revie
     if (signal.badge !== undefined) expect(raised.badge, signal.name).toBe(signal.badge);
     for (const mode of MODES) {
       if (mode === "rail") {
-        expect(raised.rail().badge, `${signal.name} rail`).toBe(c.railBadge(raised.badge));
+        expect(raised.lines(DEFAULT_TEXT_WIDTH, mode)[0], `${signal.name} rail`).toBe(` ${raised.icon}${c.railBadge(raised.badge)}`);
       } else {
         const width = mode === "wide" ? WIDE_TEXT_WIDTH : DEFAULT_TEXT_WIDTH;
         expect(raised.lines(width, mode)[0], `${signal.name} ${mode}`).toContain(raised.badge ?? "");
@@ -831,8 +812,8 @@ otuiTest("flow 468 AC17: the badge and the raised colour are painted in all thre
           host.refresh();
           await h.flush();
           const rows = sidebarRows(h);
-          const marker = mode === "rail" ? remote.rail().glyph : "Remote";
-          const count = mode === "rail" ? (remote.rail().badge ?? "") : "2";
+          const marker = mode === "rail" ? remote.icon : "Remote";
+          const count = mode === "rail" ? (c.railBadge(remote.badge) ?? "") : "2";
           const row = rows.find((entry) => entry.includes(marker) && entry.includes(count)) ?? "";
           expect(row, mode).not.toBe("");
           const painted = sidebarSpans(h).filter((span) => span.text.includes(marker) || span.text.includes(count));

@@ -11,7 +11,7 @@ test("rollback restores its own writes but preserves subsequent external edits",
     const names = ["manifest.json", "report.md", "research.json", "findings.json", "decisions.md"];
     const original = names.map((name) => `original ${name}`);
     await Promise.all(names.map((name, index) => writeFile(path.join(dir, name), original[index]!)));
-    const writer = completionWriter(dir, JSON.stringify(original));
+    const writer = completionWriter(dir, await completionSnapshot(dir));
     await writer.write(path.join(dir, "manifest.json"), "authorized manifest");
     await writer.write(path.join(dir, "report.md"), "authorized report");
     await writeFile(path.join(dir, "report.md"), "external report");
@@ -30,7 +30,7 @@ test("rollback restores an unchanged authorized report", async () => {
     const names = ["manifest.json", "report.md", "research.json", "findings.json", "decisions.md"];
     const original = names.map((name) => `original ${name}`);
     await Promise.all(names.map((name, index) => writeFile(path.join(dir, name), original[index]!)));
-    const writer = completionWriter(dir, JSON.stringify(original));
+    const writer = completionWriter(dir, await completionSnapshot(dir));
     await writer.write(path.join(dir, "report.md"), "authorized report");
     writer.rollback();
     expect(await readFile(path.join(dir, "report.md"), "utf8")).toBe(original[1]!);

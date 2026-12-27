@@ -48,10 +48,6 @@ export interface RenderedAcpPrompt {
   readonly trustedText: string;
 }
 
-export function renderAcpPromptContent(blocks: readonly unknown[]): string {
-  return renderAcpPrompt(blocks).text;
-}
-
 export function renderAcpPrompt(blocks: readonly unknown[]): RenderedAcpPrompt {
   const parts: string[] = [];
   const trusted: string[] = [];

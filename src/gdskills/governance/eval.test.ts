@@ -211,7 +211,6 @@ describe("evalSkill", () => {
       const report = await evalSkill("widget/sample-skill", localCatalog, {
         trials: 3,
         runner: async () => ({ output: "anything" }),
-        modelGrader: true,
       });
       const behavior = report.scenarios.find((s) => s.kind === "behavior");
       expect(behavior?.status).toBe("skipped");
@@ -601,7 +600,6 @@ describe("R2-4 (flow 309 review round 2): eval cannot 'pass' with nothing checke
       const report = await evalSkill("widget/sample-skill", localCatalog, {
         trials: 3,
         runner: async () => ({ output: "anything" }),
-        modelGrader: true,
       });
       const behavior = report.scenarios.find((s) => s.kind === "behavior");
       expect(behavior?.status).toBe("skipped");
@@ -1609,13 +1607,8 @@ describe("flow 316: the judge grader", () => {
     });
 
     test("catalogDigest is always stamped, even with no judge scenario at all", async () => {
-      const root = mkdtempSync(path.join(tmpdir(), "eval-catalog-digest-"));
-      try {
-        const report = await evalSkill(sampleSkillId!, catalog, { trials: 1 });
-        expect(report.catalogDigest).toBe(computeCatalogTriggerDigest(catalog));
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
+      const report = await evalSkill(sampleSkillId!, catalog, { trials: 1 });
+      expect(report.catalogDigest).toBe(computeCatalogTriggerDigest(catalog));
     });
   });
 

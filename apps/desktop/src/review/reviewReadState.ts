@@ -20,10 +20,6 @@ export function readReplies(viewer: string, repo: string, pr: number, ids: reado
   return read;
 }
 
-export function isReplyRead(viewer: string, repo: string, pr: number, id: string) {
-  return readReplies(viewer, repo, pr, [id]).has(id);
-}
-
 export function markRepliesRead(viewer: string, repo: string, pr: number, ids: readonly string[]) {
   try {
     for (const id of ids) localStorage.setItem(messageKey(viewer, repo, pr, id), "1");

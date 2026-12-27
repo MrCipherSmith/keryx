@@ -45,11 +45,8 @@ export function updateRoundTurn(runs: readonly DeskRun[], id: string, revision: 
 /** «Catch up round»: the pass to run, as the session turn of the round's own session (R7) or in the background. */
 export interface CatchUpPlan {
   round: number;
-  /** The pass the catch-up opens: the round's last pass plus one. */
-  pass: number;
   prRound?: number;
-  /** The last pass's range, and the pull request's current range the new pass reviews. */
-  from: DeskRevision;
+  /** The pull request's current range the new pass reviews. */
   to: DeskRevision;
   /** The round's settings without automatic publication (R6), sent beside the turn so keryx routes reviewers by them. */
   options?: DeskReviewOptions;
@@ -79,8 +76,8 @@ export function catchUpPlan(key: DeskRunKey, runs: readonly DeskRun[], current: 
   const status = catchUpGate({ runs, current, prState, id });
   const options = statusOptions(status);
   const plan: Omit<CatchUpPlan, "session"> = {
-    round: status.round, pass: status.passes + 1, ...(status.prRound !== undefined && { prRound: status.prRound }),
-    from: { baseSha: status.lastPass.baseSha, headSha: status.lastPass.headSha }, to: current, ...(options && { options }),
+    round: status.round, ...(status.prRound !== undefined && { prRound: status.prRound }),
+    to: current, ...(options && { options }),
   };
   if (status.sessionId === null) return plan;
   const prompt = reviewCatchUpTurn(key, plan, sessionPassTurn(key, status, current).prompt);

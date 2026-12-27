@@ -6,6 +6,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeFileAtomic } from "../lib/fs";
 import { optionValue } from "../lib/args";
+import { printText } from "../lib/terminal-print";
 import { REVIEW_GATE_CONFIG_PATH } from "../flow/service";
 import { currentJevProfile, mergeRecommendedJevProfile, renderJevProfileMarkdown, toggleJevProfileKey } from "../review/jev-profile";
 
@@ -57,7 +58,7 @@ export async function runJevProfile(args: string[]): Promise<void> {
       console.log(JSON.stringify({ current, applied: false }, null, 2));
       return;
     }
-    console.log(renderJevProfileMarkdown(current, false));
+    printText(renderJevProfileMarkdown(current, false));
     return;
   }
 
@@ -68,7 +69,7 @@ export async function runJevProfile(args: string[]): Promise<void> {
     console.log(JSON.stringify({ current, applied: true, path: REVIEW_GATE_CONFIG_PATH }, null, 2));
     return;
   }
-  console.log(renderJevProfileMarkdown(current, true));
+  printText(renderJevProfileMarkdown(current, true));
 }
 
 // ---------------------------------------------------------------------------

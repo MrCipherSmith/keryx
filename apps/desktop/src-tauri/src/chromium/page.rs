@@ -186,14 +186,6 @@ fn key_info(key: &str) -> Option<(&'static str, &'static str, i64, &'static str)
     })
 }
 
-/// The centre of a quad `[x1,y1,x2,y2,x3,y3,x4,y4]`.
-pub fn quad_center(q: &[f64]) -> Option<(f64, f64)> {
-    if q.len() < 8 {
-        return None;
-    }
-    Some(((q[0] + q[2] + q[4] + q[6]) / 4.0, (q[1] + q[3] + q[5] + q[7]) / 4.0))
-}
-
 /// The bounding box of a quad: (x, y, width, height).
 pub fn quad_bounds(q: &[f64]) -> Option<(f64, f64, f64, f64)> {
     if q.len() < 8 {
@@ -339,10 +331,6 @@ impl Page {
             return Err(text.unwrap_or("The script threw").to_string());
         }
         Ok(r.get("result").and_then(|r| r.get("value")).cloned().unwrap_or(Value::Null))
-    }
-
-    pub fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::SeqCst) || self.cdp.is_closed()
     }
 
     /// Run `expression` in the page and return its value (promises are awaited).
@@ -557,12 +545,6 @@ impl Page {
         logs.console.iter().rev().take(limit).rev().cloned().collect()
     }
 
-    pub fn clear_logs(&self) {
-        let mut logs = self.logs.lock().unwrap();
-        logs.console.clear();
-        logs.network.clear();
-    }
-
     /// The latest requests, optionally only those whose URL contains `filter`.
     pub fn network(&self, limit: usize, filter: Option<&str>) -> Vec<NetworkEntry> {
         let logs = self.logs.lock().unwrap();
@@ -658,11 +640,10 @@ mod tests {
     }
 
     #[test]
-    fn quads_give_centres_and_boxes() {
+    fn quads_give_boxes() {
         let q = [10.0, 20.0, 110.0, 20.0, 110.0, 60.0, 10.0, 60.0];
-        assert_eq!(quad_center(&q), Some((60.0, 40.0)));
         assert_eq!(quad_bounds(&q), Some((10.0, 20.0, 100.0, 40.0)));
-        assert_eq!(quad_center(&[1.0]), None);
+        assert_eq!(quad_bounds(&[1.0]), None);
     }
 
     #[test]

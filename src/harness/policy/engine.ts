@@ -128,7 +128,6 @@ interface BuildArgs {
 function buildDecision(
   call: { toolCallId: string },
   ctx: PolicyContext,
-  deps: PolicyDeps,
   decisionId: string,
   timestamp: string,
   args: BuildArgs,
@@ -175,7 +174,7 @@ export function decide(call: { toolCallId: string; risk: ToolRisk }, ctx: Policy
   const timestamp = deps.clock();
 
   const build = (args: BuildArgs): PolicyDecision =>
-    buildDecision(call, ctx, deps, decisionId, timestamp, args);
+    buildDecision(call, ctx, decisionId, timestamp, args);
 
   // 1. Hard deny — terminal, unoverridable by approval, role, or interactivity.
   if (isHardDeny(risk, defaults)) {

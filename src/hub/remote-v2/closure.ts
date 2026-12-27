@@ -1,9 +1,8 @@
 import {validateControl,type Control} from '../../remote-control/protocol';
 import {fail} from '../domain';
-import {saveSession} from './guards';
+import {endRun,saveSession} from './guards';
 import type {RemoteRepository} from './storage';
 import type {RunRow,SessionRow,StoredCommand,OperationRecord} from './model';
-import {endRun} from './guards';
 import type {CommandConfirmationRow} from './config';
 /** A close intent stays distinct from an ordinary CAS delivery or its projection. */
 export function observeClosureReceipt(repo:RemoteRepository,row:SessionRow,operation:OperationRecord,receipt:Control['SessionOperationReceipt']):boolean{

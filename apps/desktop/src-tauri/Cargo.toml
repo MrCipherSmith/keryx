@@ -25,7 +25,6 @@ base64 = "0.21"
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
-hmac = "0.12"
 sha1 = "0.10"
 zeroize = "1"
 tempfile = "3"

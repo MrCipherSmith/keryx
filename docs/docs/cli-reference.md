@@ -360,12 +360,9 @@ Jev (when a credential resolves) is tried first, then the session's own
 model with a strict one-token label prompt, each stage bounded by a 3s
 timeout — a timeout, error, or low-confidence answer falls back to the next
 stage, and with nothing left, the turn simply runs on the session's own
-model, exactly as before this feature existed. Jev's own pick is trusted
-starting at confidence 0.45 (`DEFAULT_JEV_CLASSIFIER_CONFIDENCE_THRESHOLD`,
-`src/harness/decision/jev-classifier.ts`) — measured against a real key:
-100% (20/20) on the sample set used to tune it, and 95% (19/20) on a
-separate, held-out set of 20 new requests never used to pick the threshold
-(`scripts/routing-classifier-live-check-holdout.ts`).
+model, exactly as before this feature existed. A classifier's pick is trusted
+only at or above the routing configuration's `classifier.minConfidence`
+(default 0.7).
 
 The category is resolved through the same project → user → derived → default
 precedence `keryx routing list`/`/routing` use (`keryx routing` above). An
@@ -3574,8 +3571,7 @@ notifies. The run record's `agentTask.runReport` holds
 redacted, link-defanged and capped as below), or `report: "absent"` when the message carries
 no valid report; a missing report never fails or changes the outcome of a run. The written
 report shows the turn's prose and the parsed report (summary, block reason, notify), not the
-JSON object. The schema is also exported as `RUN_REPORT_SCHEMA_JSON` for a runner that can take
-it inline; the agent-task turn itself is only asked for the object in its prompt. When the
+JSON object. The agent-task turn itself is only asked for the object in its prompt. When the
 report sets `notify`, or `blocked: true`, the dispatcher **queues** ONE notification in the
 schedule's delivery queue; a run never sends it itself. The `keryx serve` ticker sends it to
 the project's remote session topic, else the `Digest` service topic, so it goes out only while

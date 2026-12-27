@@ -1233,34 +1233,18 @@ pub fn project_exit_work(app: AppHandle, webview: Webview, state: State<'_, Proj
 }
 
 #[tauri::command]
-pub fn project_activity(app: AppHandle, webview: Webview, activity: Option<String>,
-    work: Option<ExitWork>, sessions: Option<Vec<ActiveSession>>, registration: Option<String>, revision: Option<u64>) {
+pub fn project_activity(app: AppHandle, webview: Webview, sessions: Vec<ActiveSession>, registration: String, revision: u64) {
     let state = app.state::<ProjectWindows>();
-    let (activity_changed, marked) = {
+    let marked = {
         let mut inner = state.inner.lock().unwrap();
         let Some(e) = inner.by_label.get_mut(webview.label()) else { return };
         // A turn ends when its session leaves this view's rows: compare with the rows they replace.
         let before = e.sessions.clone();
-        let sessions = sessions.unwrap_or_default();
-        let activity_changed = if let (Some(registration), Some(revision)) = (&registration, revision) {
-            if !e.update_sessions(registration, revision, sessions) { return; }
-            false
-        } else {
-            // Older webviews report rail activity and exit work together.
-            if e.registration.is_some() || registration.is_some() { return; }
-            let Some(activity) = activity else { return };
-            if let Some(work) = work { e.work = work; }
-            let next = normalize_activity(&activity);
-            let changed = e.activity != next;
-            if !changed && e.sessions == sessions { return; }
-            e.activity = next.to_owned();
-            e.sessions = sessions;
-            changed
-        };
-        (activity_changed, inner.note_turn_ends(webview.label(), &before))
+        if !e.update_sessions(&registration, revision, sessions) { return; }
+        inner.note_turn_ends(webview.label(), &before)
     };
     // A new "Not viewed" mark goes out with `projects://state`; the tray reads only the rows.
-    if activity_changed || marked { state.broadcast(&app); } else { state.sessions_changed(&app); }
+    if marked { state.broadcast(&app); } else { state.sessions_changed(&app); }
 }
 
 #[tauri::command]

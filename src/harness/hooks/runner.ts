@@ -164,7 +164,6 @@ function spawnAndCollect(cmdPath: string, args: string[], opts: SpawnCollectOpti
     let timedOut = false;
     let spawnError: string | undefined;
     let exitCode: number | null = null;
-    let exited = false;
     const isPosix = process.platform !== "win32";
 
     let child: ReturnType<typeof spawn>;
@@ -256,13 +255,11 @@ function spawnAndCollect(cmdPath: string, args: string[], opts: SpawnCollectOpti
     // grace timer from here so a timeout that raced the kill still bounds
     // the wait even when `exit` arrives after the timer above already fired.
     child.on("exit", (code) => {
-      exited = true;
       exitCode = code;
       if (timedOut) armGraceTimer();
     });
 
     child.on("close", (code) => {
-      if (!exited) exitCode = code;
       finish(code);
     });
   });

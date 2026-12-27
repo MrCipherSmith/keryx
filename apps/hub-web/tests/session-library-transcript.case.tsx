@@ -79,7 +79,7 @@ describe("stored lines to transcript entries", () => {
     });
     expect(entries[2]).toMatchObject({
       role: "assistant",
-      toolCalls: [{ id: "call-1", name: "read_file", arguments: '{"path":"src/parser.ts"}' }],
+      toolCalls: [{ name: "read_file", arguments: '{"path":"src/parser.ts"}' }],
     });
   });
 
@@ -89,7 +89,6 @@ describe("stored lines to transcript entries", () => {
       id: "g3:3",
       seq: 3,
       text: "export function parse() {}",
-      toolCallId: "call-1",
       isError: false,
       outputWithheld: true,
     });
@@ -122,7 +121,7 @@ describe("stored lines to transcript entries", () => {
     const [entry] = toTranscriptEntries(1, [
       { seq: 0, line: { role: "assistant", content: "", toolCalls: [{ id: "c", name: "list_files" }] } },
     ]);
-    expect(entry).toMatchObject({ kind: "message", toolCalls: [{ id: "c", name: "list_files", arguments: "" }] });
+    expect(entry).toMatchObject({ kind: "message", toolCalls: [{ name: "list_files", arguments: "" }] });
     expect(toTranscriptEntries(1, [])).toEqual([]);
   });
 });

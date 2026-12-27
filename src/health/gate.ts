@@ -46,7 +46,6 @@ export function computeGate(input: {
   projectMetrics: ScopeMetrics | undefined;
   sources: SourceRunInfo[];
   config: HealthConfig;
-  strict: boolean;
   /**
    * Sources this run measured that the baseline did not; their findings are
    * left out of the regression comparison (scopes.ts). Named here so the

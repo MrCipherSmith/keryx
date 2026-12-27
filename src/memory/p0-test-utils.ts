@@ -1,10 +1,6 @@
 import { createHash } from "node:crypto";
-import { execFile } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
 
 /** Runtime trees that are disposable and must not pollute a contract snapshot. */
 const IGNORED_RUNTIME_PARTS = new Set([
@@ -18,7 +14,6 @@ const IGNORED_RUNTIME_PARTS = new Set([
 
 export type ProjectSnapshot = {
   files: Array<{ path: string; sha256: string; content: string }>;
-  gitStatus: string[];
 };
 
 export type SnapshotOptions = {
@@ -69,22 +64,6 @@ async function collectFiles(
   }
 }
 
-async function readGitStatus(root: string, paths: string[]): Promise<string[]> {
-  try {
-    const result = await execFileAsync(
-      "git",
-      ["-C", root, "status", "--short", "--untracked-files=all", "--", ...paths],
-      { maxBuffer: 1024 * 1024 },
-    );
-    return result.stdout.split("\n").map((line) => line.trimEnd()).filter(Boolean).sort();
-  } catch {
-    // Temporary test roots are often not repositories. A null Git state is
-    // represented as an empty status rather than making filesystem assertions
-    // depend on the host checkout.
-    return [];
-  }
-}
-
 /**
  * Capture the relevant project state for a read-purity contract.
  *
@@ -111,18 +90,13 @@ export async function snapshotProject(
     }
   }
   files.sort((a, b) => a.path.localeCompare(b.path));
-  return { files, gitStatus: await readGitStatus(root, paths) };
+  return { files };
 }
 
 export function snapshotComparable(snapshot: ProjectSnapshot): string {
   return JSON.stringify({
     files: snapshot.files.map(({ path: filePath, sha256, content }) => ({ path: filePath, sha256, content })),
-    gitStatus: snapshot.gitStatus,
   });
-}
-
-export function p0PurityEnforced(): boolean {
-  return process.env.KERYX_P0_ENFORCE === "1";
 }
 
 /** Returning changed paths keeps every read-purity failure exact and actionable. */
@@ -132,7 +106,6 @@ export function assertP0Purity(before: ProjectSnapshot, after: ProjectSnapshot):
     const changed = after.files
       .filter((file) => before.files.find((old) => old.path === file.path)?.sha256 !== file.sha256)
       .map((file) => file.path);
-    const mode = p0PurityEnforced() ? "enforcement" : "default";
-    throw new Error(`P0 purity ${mode} failed; changed paths: ${changed.join(", ") || "Git status"}`);
+    throw new Error(`P0 purity failed; changed paths: ${changed.join(", ") || "removed files"}`);
   }
 }

@@ -235,17 +235,6 @@ export function summarizeToolArgs(input: string, max = 80): string {
   return clip(parts.join(", "));
 }
 
-// A styled conversational role marker for the inline chat header/prompt.
-export function roleLabel(role: string): string {
-  if (role === "assistant") {
-    return style.gray("assistant");
-  }
-  if (role === "you" || role === "user") {
-    return style.cyan("you");
-  }
-  return style.dim(role);
-}
-
 export type HelpOption = { flag: string; desc: string };
 
 // Bold command name plus a dim one-line summary; the header for `--help` output.

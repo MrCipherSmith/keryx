@@ -56,8 +56,6 @@ export interface McpDiscovery {
   httpCapabilityEnabled: boolean;
   exposeTools: boolean;
   exposeResources: boolean;
-  // Explicit allowlist of tool-module labels, or null for "all enabled modules".
-  exposedModules: string[] | null;
   isModuleExposed(module: string): boolean;
 }
 
@@ -110,7 +108,6 @@ export function buildDiscovery(manifest: MetaprojectManifest): McpDiscovery {
     httpCapabilityEnabled: httpEnabledFrom(mcpEntry),
     exposeTools: expose.tools !== false,
     exposeResources: expose.resources !== false,
-    exposedModules,
     isModuleExposed,
   };
 }

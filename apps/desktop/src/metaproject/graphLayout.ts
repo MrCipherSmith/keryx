@@ -68,8 +68,6 @@ export interface LaidOutNode extends LayoutBox {
 export interface LaidOutCaption extends LayoutBox {
   id: string;
   text: string;
-  kind: MetaprojectEdgeKind;
-  side: GraphSide;
   column: GraphColumn;
 }
 
@@ -353,8 +351,6 @@ function stackColumn(
       captions.push({
         id: `caption:${column}:${group}`,
         text,
-        kind: group,
-        side: entry.side,
         column,
         x: 0,
         y: cursor + g.captionHeight / 2,
@@ -535,18 +531,17 @@ export interface GraphViewport {
   usable: boolean;
   zoom: number;
   pan: { x: number; y: number };
-  padding: number;
 }
 
 /**
  * Fits the layout into a `width` × `height` box, never below 0.8 or above 1.15.
  * An axis that does not fit at that zoom is centred on the root instead, so the user pans.
  */
-export function computeViewport(layout: NeighborhoodLayout, width: number, height: number, padding = VIEWPORT_PADDING): GraphViewport {
-  if (!layout.root || width <= 0 || height <= 0) return { usable: false, zoom: 1, pan: { x: 0, y: 0 }, padding };
+export function computeViewport(layout: NeighborhoodLayout, width: number, height: number): GraphViewport {
+  if (!layout.root || width <= 0 || height <= 0) return { usable: false, zoom: 1, pan: { x: 0, y: 0 } };
   const { bounds, root } = layout;
-  const innerWidth = Math.max(1, width - 2 * padding);
-  const innerHeight = Math.max(1, height - 2 * padding);
+  const innerWidth = Math.max(1, width - 2 * VIEWPORT_PADDING);
+  const innerHeight = Math.max(1, height - 2 * VIEWPORT_PADDING);
   const fit = Math.min(innerWidth / Math.max(1, bounds.width), innerHeight / Math.max(1, bounds.height));
   const zoom = Math.min(AUTO_ZOOM.max, Math.max(AUTO_ZOOM.min, fit));
   const axis = (size: number, inner: number, low: number, high: number, rootAt: number) =>
@@ -558,7 +553,6 @@ export function computeViewport(layout: NeighborhoodLayout, width: number, heigh
       x: axis(width, innerWidth, bounds.x1, bounds.x2, root.x),
       y: axis(height, innerHeight, bounds.y1, bounds.y2, root.y),
     },
-    padding,
   };
 }
 
@@ -576,11 +570,6 @@ export interface NodeKindStyle {
   borderStyle: NodeBorderStyle;
   borderWidth: number;
   borderToken: GraphColorToken;
-  label: string;
-}
-
-export interface EdgeKindStyle {
-  lineStyle: LineStyle;
   label: string;
 }
 
@@ -619,8 +608,8 @@ export function nodeKindStyle(kind: MetaprojectNodeKind): NodeKindStyle {
   return { ...NODE_KIND_TREATMENTS[kind], label: NODE_KIND_LABELS[kind] };
 }
 
-export function edgeKindStyle(kind: MetaprojectEdgeKind): EdgeKindStyle {
-  return { lineStyle: EDGE_LINE_STYLES[kind], label: RELATIONSHIP_KIND_LABELS[kind] };
+export function edgeKindStyle(kind: MetaprojectEdgeKind): LineStyle {
+  return EDGE_LINE_STYLES[kind];
 }
 
 export function edgeKindLabel(kind: MetaprojectEdgeKind): string {

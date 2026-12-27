@@ -5,7 +5,6 @@ import {
   indentBlock,
   renderDiff,
   renderMarkdown,
-  roleLabel,
   style,
   summarizeToolArgs,
   symbols,
@@ -267,13 +266,4 @@ test("summarizeToolArgs falls back to the raw (clipped) string for malformed JSO
   expect(summarizeToolArgs("[1,2,3]")).toBe("[1,2,3]");
   const long = "x".repeat(200);
   expect(summarizeToolArgs(long, 10)).toBe(`${"x".repeat(10)}…`);
-});
-
-test("roleLabel styles known roles and passes color state through", () => {
-  forceColor();
-  expect(roleLabel("assistant")).toContain("assistant");
-  expect(roleLabel("assistant")).toContain("[90m");
-  expect(roleLabel("you")).toContain("[36m");
-  process.env.NO_COLOR = "1";
-  expect(roleLabel("assistant")).toBe("assistant");
 });

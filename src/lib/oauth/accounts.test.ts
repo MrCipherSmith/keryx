@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { mergeLiveCodexModels } from "../../commands/live-codex-models";
 import { fetchOpenAiCodexCatalog } from "../../commands/subscription-models";
-import { accountApiKey, accountCredentialEnv, addProviderAccount, removeProviderAccount } from "../provider-accounts";
+import { accountCredentialEnv, addProviderAccount, ownAccountCredential, removeProviderAccount } from "../provider-accounts";
 import { loadShellConfig } from "../shell-config";
 import { COPILOT_TOKEN_URL } from "./copilot";
 import type { OAuthFetch } from "./device-code";
@@ -761,7 +761,7 @@ describe("an account removed while its device login waits for the code", () => {
     const result = await loginDeviceCode({ provider: second, fetch, dir, sleep: async () => {}, onChallenge: () => {} });
 
     expect(result).toEqual({ ok: true, provider: second });
-    expect(accountApiKey(second, dir)).toBeUndefined();
+    expect(ownAccountCredential(second, dir)?.source).not.toBe("api-key");
     expect(accountCredentialEnv(second, {}, dir).GITHUB_COPILOT_TOKEN).toBe("copilot-second");
   });
 

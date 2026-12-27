@@ -463,7 +463,7 @@ export type RunWrapUpInput = {
  * already leak-safe (categories and counts, never spans).
  */
 type ArchiveArtifactResult =
-  | { ok: true; altered: boolean }
+  | { ok: true }
   | { ok: false; code: "security_denied"; detail: string };
 
 /**
@@ -522,7 +522,7 @@ async function writeFlooredArchiveArtifact(params: {
   if (floor.notice !== undefined) {
     await writeFileAtomic(path.join(archiveDir, `${params.filename}${ARCHIVE_REDACTION_NOTICE_SUFFIX}`), floor.notice);
   }
-  return { ok: true, altered: body.altered };
+  return { ok: true };
 }
 
 /**

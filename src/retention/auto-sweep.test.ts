@@ -16,7 +16,6 @@ import {
   AUTO_SWEEP_ENV,
   autoSweepClaimPath,
   autoSweepStampPath,
-  lastAutoSweepAt,
   maybeAutoSweepGdctx,
   readAutoSweepStamp,
 } from "./auto-sweep";
@@ -80,7 +79,7 @@ describe("the retention policy is actually invoked", () => {
       expect(remaining).toContain("latest.log");
       expect(remaining.some((name) => name.endsWith("_run.log") && name !== path.basename(recent))).toBe(true);
 
-      expect(await lastAutoSweepAt(root)).not.toBeNull();
+      expect((await readAutoSweepStamp(root))?.completedAtMs ?? null).not.toBeNull();
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -96,7 +95,7 @@ describe("the retention policy is actually invoked", () => {
 
       const remaining = await readdir(path.join(root, ".metaproject", "data", "gdctx", "raw"));
       expect(remaining).toContain(path.basename(stale));
-      expect(await lastAutoSweepAt(root)).toBeNull();
+      expect((await readAutoSweepStamp(root))?.completedAtMs ?? null).toBeNull();
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -279,7 +278,6 @@ describe("maybeAutoSweepGdctx throttling", () => {
       expect(stamp?.startedAtMs).toBeGreaterThan(0);
       // The whole point: started is recorded, completed is not.
       expect(stamp?.completedAtMs).toBeNull();
-      expect(await lastAutoSweepAt(root)).toBeNull();
       // The store really was not swept.
       expect(await readdir(path.join(root, ".metaproject", "data", "gdctx", "raw"))).toEqual(["old.log"]);
 

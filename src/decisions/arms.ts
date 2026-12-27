@@ -59,10 +59,6 @@ export function armOfMode(mode: DecisionMode): Arm {
   return "A";
 }
 
-export function isArm(value: unknown): value is Arm {
-  return value === "A" || value === "B" || value === "C" || value === "D";
-}
-
 /** The 32-bit seed of one decision: a hash of the salt and the position in the journal. */
 export function armSeed(salt: string, seq: number): number {
   const digest = createHash("sha256").update(`${salt}:${seq}`).digest();
@@ -190,10 +186,6 @@ export function checkArmWeights(raw: unknown): WeightsCheck {
     weights[arm] = value;
   }
   return ARMS.reduce((sum, arm) => sum + weights[arm], 0) > 0 ? { weights } : fallback('"arms" weights must not all be zero');
-}
-
-export function parseArmWeights(raw: unknown): ArmWeights {
-  return checkArmWeights(raw).weights;
 }
 
 /** Reversible questions with a recommendation, per arm, that make a per-arm comparison worth reading. */

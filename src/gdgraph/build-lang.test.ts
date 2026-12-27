@@ -34,35 +34,9 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
-import { buildGraph } from "./build";
+import { buildGraph, parseGradleSourceRoots, parseMavenSourceRoots } from "./build";
 import { loadGraph } from "./query";
 import { uniqueTestRoot } from "../lib/test-tmp";
-
-// Parser API under contract — resolved from ./build at runtime (see PARSER
-// CONTRACT above). We load these lazily rather than via a top-level
-// `import { parseMavenSourceRoots } from "./build"` on purpose: a missing named
-// export would throw at module-load time and take the whole test file down with
-// it, including the AC4 byte-identical guard that MUST stay green. With a
-// runtime lookup, only the parser unit tests fail (RED) until the implementer
-// adds the exports; every other test still runs. If the implementer places
-// these functions in a different module, update the specifier below.
-type SourceRootParser = (input: string) => string[];
-
-async function loadParser(name: string): Promise<SourceRootParser> {
-  const mod = (await import("./build")) as Record<string, unknown>;
-  const fn = mod[name];
-  if (typeof fn !== "function") {
-    throw new Error(
-      `Expected ./build to export ${name}(input: string): string[] (see PARSER CONTRACT).`,
-    );
-  }
-  return fn as SourceRootParser;
-}
-
-const parseMavenSourceRoots = (pom: string): Promise<string[]> =>
-  loadParser("parseMavenSourceRoots").then((fn) => fn(pom));
-const parseGradleSourceRoots = (gradle: string): Promise<string[]> =>
-  loadParser("parseGradleSourceRoots").then((fn) => fn(gradle));
 
 // ---------------------------------------------------------------------------
 // Test 1 — Maven Java build-level resolution (RED now: currently 0 edges)

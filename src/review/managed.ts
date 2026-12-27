@@ -593,7 +593,6 @@ async function writeManagedReviewPackage(
   // by `keryx review status` (AC3).
   const filterStats: ReviewFilterStats = buildFilterStats({
     scope: input.scope,
-    scopeCounts: input.scopeCounts,
     preFilterCarried: carried !== undefined,
     verification: verification.counts,
     ...(scopeB.record.screen === undefined ? {} : { scopeB: scopeB.record.screen }),
@@ -2901,15 +2900,6 @@ function severityFromLine(line: string): NormalizedReviewFinding["severity"] {
 // ---------------------------------------------------------------------------
 
 /**
- * The heading `keryx review scope --append` writes and this module reads.
- *
- * One constant, because two writers agreeing on a heading by coincidence is how
- * the block came to be appended three times by one command and then destroyed by
- * another.
- */
-export const PRE_FILTER_SCOPE_HEADING = "## Pre-filter scope";
-
-/**
  * The block: its heading, and everything up to the next `## ` heading or the end
  * of the file. `###` subheadings inside it are not a boundary, which is what lets
  * the block keep its own `### Retained` / `### Dropped by the pre-filter` halves.
@@ -2968,9 +2958,7 @@ type ScopeExtras = {
  * Two ways the pre-filter's record gets here, in precedence order:
  *
  * 1. `input.scope` — the whole `keryx review scope --json` document, counts and
- *    per-drop reasons together, rendered by this writer. This is the supported
- *    path and the only one that can satisfy AC5, because the counts-only form
- *    carries no reason for any individual drop.
+ *    per-drop reasons together, rendered by this writer.
  * 2. A `## Pre-filter scope` block already in the package's scope.md, carried
  *    forward verbatim. This exists so the ORDER the orchestrator is told to run
  *    things in cannot destroy the record: it appends the block at Step 3 and
@@ -2992,7 +2980,7 @@ function renderScope(
     filterStats,
     allFindings = [],
   } = extras;
-  const preFilter: ReviewScopeCountsLike | undefined = input.scope?.counts ?? input.scopeCounts;
+  const preFilter: ReviewScopeCountsLike | undefined = input.scope?.counts;
   const drops: readonly ReviewScopeDropLike[] | undefined = input.scope?.drops;
   const head = `# Review Scope
 

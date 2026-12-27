@@ -102,18 +102,6 @@ test("a rejected send keeps the comment", async () => {
   expect(m.discarded).toEqual([]);
 });
 
-test("a send without comments keeps the original three arguments", async () => {
-  const m = mount();
-  await act(() => m.render({ sessionId: "plain" }));
-  const area = host.querySelector("textarea")!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "hi");
-    area.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await send();
-  expect(m.calls).toEqual([["hi", [], []]]);
-});
-
 test("switching sessions keeps a draft line comment scoped to its original session", async () => {
   const m = mount();
   await act(() => m.render({ sessionId: "leave-a" }));

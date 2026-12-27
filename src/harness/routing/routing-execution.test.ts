@@ -196,7 +196,6 @@ test("visible output makes provider failure terminal without replay", async () =
   });
   expect(result.status).toBe("interrupted");
   expect(result.attempts).toHaveLength(1);
-  expect(result.attempts[0]?.emittedVisibleOutput).toBe(true);
 });
 
 test("tool-call activity makes failure terminal without replay", async () => {
@@ -211,7 +210,6 @@ test("tool-call activity makes failure terminal without replay", async () => {
   });
   expect(result.status).toBe("interrupted");
   expect(result.attempts).toHaveLength(1);
-  expect(result.attempts[0]?.emittedToolCall).toBe(true);
 });
 
 test("unknown remote outcome never invokes fallback", async () => {

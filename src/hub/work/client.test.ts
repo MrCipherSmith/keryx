@@ -8,7 +8,7 @@ describe("managed work transport", () => {
             url = request.url;
             return Response.json({ records: [{ kind: "surprise" }], nextCursor: null, eventCursor: "opaque-cursor" });
         } });
-        await expect(client.listFlows("project/one")).rejects.toBeInstanceOf(WorkClientError);
+        await expect(client.read("list_flows", "project/one")).rejects.toBeInstanceOf(WorkClientError);
         expect(url).toBe("https://hub.test/hub/work/v1/projects/project%2Fone/flows");
     });
     test("a retry preserves the original command body and operation key", async () => {
@@ -28,7 +28,7 @@ describe("managed work transport", () => {
     });
     test("does not include backend error message or credentials in errors", async () => {
         const client = createWorkClient({ baseUrl: "https://hub.test", fetch: async () => Response.json({ error: { code: "forbidden", message: "secret token", retryable: false } }, { status: 403 }) });
-        try { await client.listFlows("p1"); throw new Error("expected rejection"); }
+        try { await client.read("list_flows", "p1"); throw new Error("expected rejection"); }
         catch (error) { expect(String(error)).not.toContain("secret token"); expect(error).toBeInstanceOf(WorkClientError); }
     });
     test("read tools and contributor commands never expose protected transitions", () => {
@@ -41,8 +41,8 @@ describe("managed work transport", () => {
     });
     test("only operation polling accepts an explicit pending GET outcome", async () => {
         const client = createWorkClient({ baseUrl: "https://hub.test", fetch: async () => Response.json({ operationId: "op1", status: "pending", receiptId: null, result: null, eventCursor: null }, { status: 202 }) });
-        expect(await client.operation("p1", "op1")).toEqual({ operationId: "op1", status: "pending", receiptId: null, result: null, eventCursor: null });
-        await expect(client.listFlows("p1")).rejects.toBeInstanceOf(WorkClientError);
+        expect(await client.read("operation", "p1", { operationId: "op1" })).toEqual({ operationId: "op1", status: "pending", receiptId: null, result: null, eventCursor: null });
+        await expect(client.read("list_flows", "p1")).rejects.toBeInstanceOf(WorkClientError);
     });
 });
 test('exact document-version read requires digest and exposes only read-only scoped MCP',async()=>{const digest='a'.repeat(64);const tool=listWorkMcpTools().find(t=>t.name==='hub_work_get_document_version');expect(tool?.annotations.readOnlyHint).toBe(true);const input={projectId:'p',documentId:'d',version:1,digest};expect(resolveWorkMcpOperation('hub_work_get_document_version',input)).toEqual({operation:{path:'/hub/work/v1/projects/p/documents/d/versions/1?digest='+digest}});expect(resolveWorkMcpOperation('hub_work_get_document_version',{projectId:'p',documentId:'d',version:1})).toEqual({error:'invalid-arguments'});let path='';const client=createWorkClient({baseUrl:'https://hub.test',fetch:async request=>{path=request.url;return Response.json({document:{id:'d',projectId:'p',path:'wiki/test.md',kind:'wiki',version:1,contentDigest:digest,content:'Exact text'},eventCursor:'opaque'});}});const result=await client.read('get_document_version','p',{documentId:'d',version:1,digest});expect(result.document.content).toBe('Exact text');expect(path).toBe('https://hub.test/hub/work/v1/projects/p/documents/d/versions/1?digest='+digest);});

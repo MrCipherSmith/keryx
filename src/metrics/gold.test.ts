@@ -263,30 +263,30 @@ describe("goldTestImpact", () => {
 describe("parseImportSpecifiers", () => {
   test("extracts a require() call", () => {
     const source = `const utils = require('./utils');`;
-    expect(parseImportSpecifiers(source)).toEqual([{ specifier: "./utils", kind: "require" }]);
+    expect(parseImportSpecifiers(source)).toEqual(["./utils"]);
   });
 
   test("extracts a dynamic import() call", () => {
     const source = `const mod = await import('./lazy-module');`;
-    expect(parseImportSpecifiers(source)).toEqual([{ specifier: "./lazy-module", kind: "dynamic-import" }]);
+    expect(parseImportSpecifiers(source)).toEqual(["./lazy-module"]);
   });
 
   test("extracts a static import ... from '...' with named bindings", () => {
     const source = `import { Router } from './router';`;
-    expect(parseImportSpecifiers(source)).toEqual([{ specifier: "./router", kind: "import" }]);
+    expect(parseImportSpecifiers(source)).toEqual(["./router"]);
   });
 
   test("extracts a default import and a namespace import", () => {
     const source = [`import App from './app';`, `import * as utils from '../utils';`].join("\n");
     expect(parseImportSpecifiers(source)).toEqual([
-      { specifier: "./app", kind: "import" },
-      { specifier: "../utils", kind: "import" },
+      "./app",
+      "../utils",
     ]);
   });
 
   test("extracts a bare/package specifier the same as a relative one (resolution decides internal vs external)", () => {
     const source = `const debug = require('debug');`;
-    expect(parseImportSpecifiers(source)).toEqual([{ specifier: "debug", kind: "require" }]);
+    expect(parseImportSpecifiers(source)).toEqual(["debug"]);
   });
 
   test("ignores require.resolve and other property access on require", () => {
@@ -307,9 +307,9 @@ describe("parseImportSpecifiers", () => {
       `const c = require('c-package');`,
     ].join("\n");
     const result = parseImportSpecifiers(source);
-    expect(result).toContainEqual({ specifier: "./a", kind: "require" });
-    expect(result).toContainEqual({ specifier: "./b", kind: "import" });
-    expect(result).toContainEqual({ specifier: "c-package", kind: "require" });
+    expect(result).toContainEqual("./a");
+    expect(result).toContainEqual("./b");
+    expect(result).toContainEqual("c-package");
     expect(result).toHaveLength(3);
   });
 });

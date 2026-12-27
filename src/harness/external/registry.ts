@@ -224,11 +224,6 @@ export function interactiveArgvFor(entry: ExternalAgentEntry, task: string, hook
   return [entry.binary, ...hookArgs, ...entry.interactiveArgs, task];
 }
 
-/** Every registered agent id, in registry order. */
-export function externalAgentIds(): string[] {
-  return EXTERNAL_AGENTS.map((entry) => entry.id);
-}
-
 /** Whether this agent's own CLI supports the requested sandbox level. Pure. */
 export function supportsSandbox(entry: ExternalAgentEntry, sandbox: ExternalSandbox): boolean {
   return entry.sandboxModes.includes(sandbox);

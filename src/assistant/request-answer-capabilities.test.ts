@@ -6,7 +6,7 @@ import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { CAPABILITY_APPROVAL_ENV } from "./capabilities";
+import { SWITCH_ENV } from "./switches";
 import { assistantMayAnswer } from "./request-answer";
 import type { LoadRightsResult } from "./rights";
 import type { AssistantRequest } from "./types";
@@ -18,10 +18,10 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const savedFlag = process.env[CAPABILITY_APPROVAL_ENV];
+const savedFlag = process.env[SWITCH_ENV.capabilities];
 afterEach(() => {
-  if (savedFlag === undefined) delete process.env[CAPABILITY_APPROVAL_ENV];
-  else process.env[CAPABILITY_APPROVAL_ENV] = savedFlag;
+  if (savedFlag === undefined) delete process.env[SWITCH_ENV.capabilities];
+  else process.env[SWITCH_ENV.capabilities] = savedFlag;
 });
 
 function row(over: Partial<AssistantRequest> = {}): AssistantRequest {
@@ -104,12 +104,12 @@ describe("approval by capability", () => {
 
 describe("the flag", () => {
   test("off by default: a routine shell command is answered by its text, as before", () => {
-    delete process.env[CAPABILITY_APPROVAL_ENV];
+    delete process.env[SWITCH_ENV.capabilities];
     expect(assistantMayAnswer(row(), undefined, dir)).toEqual({ ok: true });
   });
 
   test("on with KERYX_ASSISTANT_CAPABILITIES=1: the same command goes to the card", () => {
-    process.env[CAPABILITY_APPROVAL_ENV] = "1";
+    process.env[SWITCH_ENV.capabilities] = "1";
     expect(assistantMayAnswer(row(), undefined, dir).ok).toBe(false);
     expect(assistantMayAnswer(read(), undefined, dir)).toEqual({ ok: true });
   });

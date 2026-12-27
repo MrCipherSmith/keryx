@@ -22,6 +22,7 @@ import { readFile } from "node:fs/promises";
 import { optionValue } from "../lib/args";
 import { resolveProjectRoot } from "../lib/contained-path";
 import { isPathInside } from "../lib/fs";
+import { printErrorText, printLine, printText } from "../lib/terminal-print";
 import { redactSensitiveText } from "../security/service";
 import { JevTimeoutError, resolveJevApiKey } from "../harness/decision/jev-client";
 import { hunkRegionsFromDiff } from "../review/conform-state";
@@ -210,10 +211,10 @@ export async function runJevEditGuardHook(cwd: string, deps: EditGuardCliDeps = 
     }
     // Flow 346, design §5: the one-time consent notice on stderr — only for
     // a run that is happening BECAUSE OF the default, never an explicit
-    // opt-in. `console.error`, not `finish`'s own log: this line is for the
+    // opt-in. Printed to stderr, not `finish`'s own log: this line is for the
     // OPERATOR watching the hook's stderr, not the edit-guard log file.
     if (enabledResult.source === "default-because-jev-available" && shouldShowExternalDefaultNotice(root, deps.configDir)) {
-      console.error(EXTERNAL_DEFAULT_NOTICE_TEXT);
+      printErrorText(EXTERNAL_DEFAULT_NOTICE_TEXT);
     }
 
     const raw = await readStdin(deps.stdin ?? process.stdin);
@@ -343,11 +344,11 @@ export async function handleInstall(cwd: string, deps: JevEditGuardInstallDeps =
   const { relativePath, owner } = editGuardSettingsTarget(root);
   const { errors } = await installSurfaces(root, relativePath, ["jev-edit-guard"], owner);
   if (errors.length > 0) {
-    for (const error of errors) console.error(error);
+    for (const error of errors) printErrorText(error);
     process.exitCode = 1;
     return;
   }
-  console.log(`✓ installed: ${relativePath} — PostToolUse(${EDIT_GUARD_HOOK_MATCHER}) → \`${editGuardHookCommand()}\``);
+  printLine(`✓ installed: ${relativePath} — PostToolUse(${EDIT_GUARD_HOOK_MATCHER}) → \`${editGuardHookCommand()}\``);
   // Same availability the hook itself uses at run time, so this note matches what the hook will actually do.
   const apiKey = resolveJevApiKey(deps.env ?? process.env, deps.configDir);
   const enabled = await readJevEditGuardEnabledDetailed(root, {
@@ -355,7 +356,7 @@ export async function handleInstall(cwd: string, deps: JevEditGuardInstallDeps =
     ...(deps.configDir !== undefined ? { configDir: deps.configDir } : {}),
   });
   if (!enabled.value) {
-    console.log(
+    printLine(
       `  note: review.jev.edit_guard is off here — the hook is installed but will stay silent ` +
         `(fail-open) until you set {"review":{"jev":{"edit_guard": true}}} in .metaproject/tasks.config.json, ` +
         `or toggle it with the TUI's /editguard. It defaults on only when /external is on and a Jev credential resolves.`,
@@ -368,11 +369,11 @@ export async function handleUninstall(cwd: string): Promise<void> {
   const { relativePath, owner } = editGuardSettingsTarget(root);
   const { errors } = await uninstallSurfaces(root, relativePath, ["jev-edit-guard"], owner);
   if (errors.length > 0) {
-    for (const error of errors) console.error(error);
+    for (const error of errors) printErrorText(error);
     process.exitCode = 1;
     return;
   }
-  console.log(`✓ removed the jev-edit-guard PostToolUse hook from ${relativePath} (other hooks untouched).`);
+  printLine(`✓ removed the jev-edit-guard PostToolUse hook from ${relativePath} (other hooks untouched).`);
 }
 
 export async function handleStatus(cwd: string, args: string[]): Promise<void> {
@@ -388,19 +389,19 @@ export async function handleStatus(cwd: string, args: string[]): Promise<void> {
   }
   console.log("# keryx review jev-edit-guard status");
   console.log("");
-  console.log(`enabled: ${cfg.enabled}`);
-  console.log(`threshold: ${cfg.threshold}`);
-  console.log(`max-calls per run: ${cfg.maxCalls}`);
-  console.log(`today: ${stats.calls} Jev call(s), ${stats.flagged} flag(s), $${stats.costUsd.toFixed(4)}`);
+  printLine(`enabled: ${cfg.enabled}`);
+  printLine(`threshold: ${cfg.threshold}`);
+  printLine(`max-calls per run: ${cfg.maxCalls}`);
+  printLine(`today: ${stats.calls} Jev call(s), ${stats.flagged} flag(s), $${stats.costUsd.toFixed(4)}`);
   console.log("");
-  console.log(`## Recent flags (${recentFlags.length})`);
+  printLine(`## Recent flags (${recentFlags.length})`);
   for (const flag of recentFlags) {
-    console.log(`- [${flag.at}] ${flag.file}:${flag.line} — ${flag.ruleId}#${flag.clauseId} (p=${flag.probability.toFixed(2)})`);
+    printLine(`- [${flag.at}] ${flag.file}:${flag.line} — ${flag.ruleId}#${flag.clauseId} (p=${flag.probability.toFixed(2)})`);
   }
 }
 
 function printHelp(): void {
-  console.log(`keryx review jev-edit-guard
+  printText(`keryx review jev-edit-guard
 
 Usage:
   keryx review jev-edit-guard --hook claude [--fixtures <dir>]   Read a PostToolUse hook payload from stdin (used by the installed hook itself)

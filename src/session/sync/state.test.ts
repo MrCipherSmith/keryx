@@ -5,7 +5,6 @@ import path from "node:path";
 import { createSession } from "../store";
 import { EMPTY_PREFIX_DIGEST, prefixDigestAt } from "./canonical";
 import {
-  clearSessionSyncState,
   ensureInstallationId,
   InstallationIdUnreadableError,
   readInstallationId,
@@ -172,15 +171,6 @@ describe("session sync state", () => {
 
     expect(snapshot()).toEqual(before);
     expect(readdirSync(dir).sort()).toEqual([...Object.keys(before), SESSION_SYNC_STATE_FILE].sort());
-  });
-
-  test("clear removes the file and reports whether it did", () => {
-    const dir = newDir();
-    expect(clearSessionSyncState(dir)).toBe(false);
-    writeSessionSyncState(dir, INPUT);
-    expect(clearSessionSyncState(dir)).toBe(true);
-    expect(readSessionSyncState(dir)).toBeUndefined();
-    expect(clearSessionSyncState(dir)).toBe(false);
   });
 });
 

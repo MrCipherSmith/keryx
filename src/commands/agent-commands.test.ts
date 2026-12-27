@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   AGENT_SLASH_COMMANDS,
   DELEGATE_USAGE,
-  SHELL_MODES,
   commandsForMode,
   describeCommand,
   describeUnavailableCommand,
@@ -164,7 +163,6 @@ test("every command declares at least one mode, and every mode resolves a descri
   for (const command of AGENT_SLASH_COMMANDS) {
     expect(command.modes.length).toBeGreaterThan(0);
     for (const mode of command.modes) {
-      expect(SHELL_MODES).toContain(mode);
       expect(describeCommand(command, mode).length).toBeGreaterThan(0);
     }
   }

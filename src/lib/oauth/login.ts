@@ -160,8 +160,6 @@ export async function loginDeviceCode(input: DeviceLoginInput): Promise<DeviceLo
       input.signal?.aborted === true ? "Device authorization was cancelled." :
       type === CODEX_TYPE && !(err instanceof DeviceCodeError)
         ? `ChatGPT device authorization failed. Run \`keryx auth login ${input.provider}\` to retry.`
-        : err instanceof DeviceCodeError
-        ? err.message
         : err instanceof Error
           ? err.message
           : "device authorization failed";

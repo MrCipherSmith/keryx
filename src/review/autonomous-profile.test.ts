@@ -16,9 +16,7 @@ import {
 describe("profile", () => {
   test("is trust mode with review-auto, source-only and bounded rounds", () => {
     expect(AUTONOMOUS_PROFILE_ID).toBe("review-autonomous");
-    expect(AUTONOMOUS_PROFILE.permissionMode).toBe("trust");
     expect(AUTONOMOUS_PROFILE.reviewSystem).toBe("review-auto");
-    expect(AUTONOMOUS_PROFILE.sourceOnly).toBe(true);
     expect(AUTONOMOUS_PROFILE.roundLimit).toBeGreaterThan(0);
     expect(AUTONOMOUS_PROFILE.waveSize).toBeGreaterThan(0);
     expect(AUTONOMOUS_PROFILE.stallMinutes).toBe(10);

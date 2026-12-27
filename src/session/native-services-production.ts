@@ -184,6 +184,5 @@ export function createNativeSessionServices(options:NativeSessionServicesOptions
       return {source:result.source,modelCount:result.models.length,...(result.failure===undefined?{}:{failure:{kind:result.failure.kind}})};
     },...(source.selectConfirmed===undefined?{}:{select:async(id:string,signal:AbortSignal)=>{binding(id);signal.throwIfAborted();return source.selectConfirmed!(id,signal);}})};
   }
-  const readyDrivers={settings:true,channels:true,remotePolicy:true,autoreview:true,providers:integrations.providers!==undefined,mcp:integrations.mcp!==undefined,bus:integrations.bus!==undefined};
-  return {integrations,settings,interactiveTools,readyDrivers,async close():Promise<{stopped:boolean}>{closed=true;let busStopped=true;try{options.bus?.client.leave();}catch{busStopped=false;}const results=await Promise.all([...options.mcp?.servers.values()??[]].map(stopConnection));return{stopped:busStopped&&results.every(Boolean)};}};
+  return {integrations,settings,interactiveTools,async close():Promise<{stopped:boolean}>{closed=true;let busStopped=true;try{options.bus?.client.leave();}catch{busStopped=false;}const results=await Promise.all([...options.mcp?.servers.values()??[]].map(stopConnection));return{stopped:busStopped&&results.every(Boolean)};}};
 }

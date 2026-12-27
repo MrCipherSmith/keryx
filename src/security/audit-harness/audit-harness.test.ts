@@ -643,8 +643,7 @@ test("F2: a $-pattern in the replacement text does not corrupt the written file 
 
 // N4: `hook-silent-suppression` against a JSON settings file now edits by
 // JSON POINTER (`json-set`), not a raw-text search — so two array entries
-// with the byte-for-byte IDENTICAL command (previously ambiguous for a
-// `text-replace`, and refused) are no longer ambiguous at all: each finding's
+// with the byte-for-byte IDENTICAL command are not ambiguous: each finding's
 // pointer already names its own array index, so both apply independently.
 test("N4: two hook entries with the identical command each apply independently via their own JSON pointer (json-set, not an ambiguous text-replace)", async () => {
   await mkdir(path.join(root, ".claude"), { recursive: true });

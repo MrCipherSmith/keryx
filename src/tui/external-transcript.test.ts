@@ -117,13 +117,6 @@ describe("renderExternalTranscript", () => {
     expect(lines.at(-1)).toContain("running");
   });
 
-  test("width clips every line", () => {
-    const lines = renderExternalTranscript([{ kind: "assistant_text", text: "0123456789" }], {
-      summary: false,
-      width: 6,
-    });
-    expect(lines).toEqual(["01234…"]);
-  });
 });
 
 describe("foldExternalTranscript", () => {

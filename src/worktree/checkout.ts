@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
-import { link, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveGitCommonDir } from "../lib/git-worktrees";
 import { gitDirOf } from "./git";
@@ -104,23 +104,7 @@ export async function ensureCheckout(cwd: string, opts: { flowId?: string; now?:
   return checkout;
 }
 
-/** Ids of every live linked worktree's label: the `keryx/checkout.json` under each `<common>/worktrees/<name>` directory. */
-export async function listLiveCheckoutIds(commonDir: string): Promise<string[]> {
-  let names: string[];
-  try {
-    names = await readdir(path.join(commonDir, "worktrees"));
-  } catch {
-    return [];
-  }
-  const ids: string[] = [];
-  for (const name of names.sort()) {
-    const checkout = await readCheckoutFile(path.join(commonDir, "worktrees", name));
-    if (checkout !== undefined) ids.push(checkout.checkoutId);
-  }
-  return ids;
-}
-
-/** Synchronous twin of {@link listLiveCheckoutIds}, for use inside a file-lock section that must not yield. */
+/** Ids of every live linked worktree's label: the `keryx/checkout.json` under each `<common>/worktrees/<name>` directory. Synchronous, for use inside a file-lock section that must not yield. */
 export function listLiveCheckoutIdsSync(commonDir: string): string[] {
   let names: string[];
   try {

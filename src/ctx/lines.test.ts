@@ -112,8 +112,6 @@ test("compactLines carries a verdict out of the range it elides, and says so", (
   const out = compactLines(lines, 120, 60);
 
   expect(out.lines).toContain("FAIL src/thing/broken.test.ts");
-  expect(out.rescued).toBe(1);
-  expect(out.droppedVerdicts).toBe(0);
   // The marker has to disclose the rescue as well as the cut — a reader who
   // sees only "omitted 4,880 lines" cannot tell whether a verdict went with it.
   expect(out.lines.join("\n")).toContain("kept below");
@@ -124,8 +122,6 @@ test("compactLines names the verdicts it could not fit", () => {
     i > 200 && i < 400 ? `FAIL case ${i}` : `pass line ${i + 1}`,
   );
   const out = compactLines(lines, 120, 60);
-  expect(out.rescued).toBe(60);
-  expect(out.droppedVerdicts).toBeGreaterThan(0);
   expect(out.lines.join("\n")).toContain("more not shown");
 });
 

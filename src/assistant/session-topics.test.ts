@@ -12,7 +12,7 @@ import { requestStatus, resolveRequest } from "./broker";
 import { createCallbackHandler, MAX_CLOSE_ATTEMPTS } from "./callbacks";
 import { readDrivenSessions } from "./driven-sessions";
 import { readEscalation, writeEscalation } from "./escalation";
-import { listProjectTopics, repositoryRoot, saveProjectTopic } from "./project-topics";
+import { listProjectTopics, saveProjectTopic } from "./project-topics";
 import { listSessionTopics, saveSessionTopic } from "./session-topics";
 import { closeMovedTopics, migrationRetryMs, movedName } from "./topic-migration";
 import { DEADLINE_MS, makeDir, post, press, T0, TELEGRAM } from "./telegram.test-helpers";
@@ -276,19 +276,4 @@ test("a message in a topic of the remote hub's session gets no hint", async () =
   hubHolds([{ name: "keryx-1234", chatId: TELEGRAM.chatId, threadId: topic.message_thread_id }]);
   await handler().handle([api.pushMessage({ fromId: OWNER_ID, text: "run the tests", threadId: topic.message_thread_id })]);
   expect(api.sent).toHaveLength(0);
-});
-
-describe("repositoryRoot", () => {
-  test("follows the gitdir line of a plain git worktree, and leaves anything else as it is", () => {
-    const main = path.join(dir, "repo");
-    const worktree = path.join(dir, "repo-feature");
-    mkdirSync(path.join(main, ".git", "worktrees", "repo-feature"), { recursive: true });
-    mkdirSync(worktree);
-    writeFileSync(path.join(worktree, ".git"), `gitdir: ${path.join(main, ".git", "worktrees", "repo-feature")}\n`);
-
-    expect(repositoryRoot(worktree)).toBe(main);
-    expect(repositoryRoot(main)).toBe(main);
-    expect(repositoryRoot("/nowhere/at/all")).toBe("/nowhere/at/all");
-    expect(repositoryRoot("/work/app/.keryx/worktrees/child")).toBe("/work/app");
-  });
 });

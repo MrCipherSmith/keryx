@@ -62,7 +62,6 @@ const ROUTE_STOPWORDS = new Set([
 const RU_SYNONYM_PREFIXES: ReadonlyArray<readonly [string, readonly string[]]> = [
   ["ревью", ["review"]],
   ["ревьюер", ["review", "reviewer"]],
-  ["проверк", ["verify", "check"]],
   ["провер", ["verify", "check"]],
   ["реализ", ["implement"]],
   ["имплемент", ["implement"]],
@@ -110,7 +109,6 @@ const RU_SYNONYM_PREFIXES: ReadonlyArray<readonly [string, readonly string[]]> =
   ["оркестр", ["orchestrator", "orchestrate"]],
   ["анализ", ["analyze", "analysis"]],
   ["проанализ", ["analyze", "analysis"]],
-  ["ревьюир", ["review"]],
 ];
 
 /**

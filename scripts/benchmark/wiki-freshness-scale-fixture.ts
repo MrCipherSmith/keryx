@@ -102,8 +102,6 @@ export interface FreshnessFixturePage {
 }
 
 export interface FreshnessFixtureCorpus {
-  size: number;
-  seed: number;
   root: string;
   pages: FreshnessFixturePage[];
   graph: GraphData;
@@ -185,8 +183,6 @@ export function generateFreshnessScaleCorpus(
 ): FreshnessFixtureCorpus {
   const root = mkdtempSync(path.join(opts.baseDir ?? tmpdir(), `keryx-freshness-scale-${size}-`));
   runGit(root, ["init", "-q", "-b", "main"]);
-  runGit(root, ["config", "user.email", "fixture@keryx.test"]);
-  runGit(root, ["config", "user.name", "keryx freshness fixture"]);
   // A fixture repo with a locally-modified global excludes/hooks path must not leak in.
   runGit(root, ["config", "commit.gpgsign", "false"]);
 
@@ -287,8 +283,6 @@ export function generateFreshnessScaleCorpus(
   };
 
   return {
-    size,
-    seed,
     root,
     pages,
     graph,

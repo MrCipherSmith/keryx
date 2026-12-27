@@ -596,7 +596,6 @@ const assistantChat = {
   attention: { pending: 0, turn: false },
 };
 
-const SEND_TO_PROJECT = "_keryx/assistant/send_to_project";
 const SEND_CANCELLED = "cancelled: the send was withdrawn before the project's session took the text; nothing was sent";
 
 function rememberSettled(key: string): void {

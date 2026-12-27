@@ -236,7 +236,6 @@ export function openRouting(otui: unknown, chrome: unknown, options: RoutingModa
   let statusNode: { content: unknown } | undefined;
   let bodyNode: { content: unknown } | undefined;
   const host: { handle?: ModalHandle } = {};
-  const keys: { off?: () => void } = {};
 
   const selectedCategory = (): RoutingCategory | undefined => (config === undefined ? undefined : ROUTING_CATEGORIES[selected]);
 
@@ -470,7 +469,6 @@ export function openRouting(otui: unknown, chrome: unknown, options: RoutingModa
     },
     onClose: () => {
       closed = true;
-      keys.off?.();
       unsubscribeTheme();
     },
   });
@@ -555,7 +553,6 @@ export async function loadRoutingProviders(
   overrides: Partial<Pick<ProviderCatalogDeps, "dir" | "fetch" | "env">> = {},
 ): Promise<readonly FlatPickerProvider[]> {
   const { loadOrRefreshProviderCatalog, loadOrRefreshProviderCatalogLive, catalogToFlatPickerProviders } = await import("../harness/provider-catalog");
-  const { envWithSavedApiKeys } = await import("../lib/shell-config");
   const deps = { fetch, env: envWithSavedApiKeys(undefined, overrides.dir), ...overrides };
   // Flow 468: an empty or stale cache falls back to the live detection `/model` uses when the shell hands it over; a non-empty fresh cache is still served as is.
   const catalog = redetect !== undefined ? await loadOrRefreshProviderCatalogLive({ ...deps, redetect }) : await loadOrRefreshProviderCatalog(deps);

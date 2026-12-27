@@ -73,7 +73,6 @@ async function runSync(cwd: string, args: string[], apply: boolean): Promise<voi
   // place that knows: the forgetting stage used to claim the graph layer had
   // propagated on every run, report-only ones included.
   let graphRebuilt = false;
-  let anyStale = false;
   // One wiki history run for everything this sync writes or prunes, so a single
   // `keryx wiki restore --run <id>` undoes it (flow 367).
   const wiki = apply ? await import("../wiki/service") : undefined;
@@ -83,7 +82,6 @@ async function runSync(cwd: string, args: string[], apply: boolean): Promise<voi
     console.log(`## ${module}`);
 
     if (!provenance) {
-      anyStale = true;
       if (apply) {
         const outcome = await applyModule(cwd, module, null, at, wikiHistory);
         graphRebuilt ||= module === "gdgraph";
@@ -109,7 +107,6 @@ async function runSync(cwd: string, args: string[], apply: boolean): Promise<voi
     // whether the derived layer matches the code is a reason to rebuild, never
     // a reason to claim it does.
     if (diff === null) {
-      anyStale = true;
       if (apply) {
         const outcome = await applyModule(cwd, module, null, at, wikiHistory);
         graphRebuilt ||= module === "gdgraph";
@@ -224,7 +221,6 @@ async function runSync(cwd: string, args: string[], apply: boolean): Promise<voi
       continue;
     }
 
-    anyStale = true;
     console.log(
       `  since ${provenance.commit.slice(0, 8)}: +${code.added.length} added · ~${code.modified.length} changed · -${code.deleted.length} deleted`,
     );
@@ -250,10 +246,6 @@ async function runSync(cwd: string, args: string[], apply: boolean): Promise<voi
 
   await runForgettingStage(cwd, { apply, at, args, window, graphRebuilt });
   if (wiki && wikiHistory) await wiki.printWikiUndoHint(wikiHistory);
-
-  if (!apply && anyStale) {
-    process.exitCode = 0; // advisory; hooks decide what to do with the report
-  }
 }
 
 // --- forgetting (flow 242, lane E) -------------------------------------------

@@ -44,11 +44,9 @@ const copy = {
     noMatch: "No sessions match this search.",
     observer: "Observer",
     controlled: "You control",
-    idle: "No current run",
     routing: "Baseline model",
     runModel: "Run model",
     stale: "Machine is offline. This is the last observed session state.",
-    navigationPartial: "More sessions are available.",
     role: {
       human: "Human",
       assistant: "Keryx",
@@ -71,12 +69,10 @@ const copy = {
     noMatch: "По этому запросу сессий нет.",
     observer: "Наблюдение",
     controlled: "Вы управляете",
-    idle: "Нет текущего запуска",
     routing: "Базовая модель",
     runModel: "Модель запуска",
     stale:
       "Машина не в сети. Показано последнее наблюдавшееся состояние сессии.",
-    navigationPartial: "Есть ещё сессии.",
     role: {
       human: "Человек",
       assistant: "Keryx",

@@ -6,7 +6,6 @@ import { REMOTE_EVENT_LIMIT, type RemoteEvent, type RemoteState, type RemoteStat
 
 
 export const REMOTE_CONTROL_COMMAND = "/remote-control";
-export const REMOTE_CONTROL_SUMMARY = "Mirror this session into a Telegram topic: /remote-control [name|off|status]";
 export const hubShareUsage = "Usage: /remote-control hub on|off|status";
 export type HubShareAction = "on" | "off" | "status" | "usage";
 

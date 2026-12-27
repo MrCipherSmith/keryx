@@ -8,7 +8,6 @@ import {
 import { type WorkAdapter } from "./adapter";
 import {
   aggregateVersions,
-  criterionHasExactPassingEvidence,
   pendingAmendments,
   recordOf,
   recordsOf,
@@ -86,18 +85,6 @@ export function AttemptDetail({
     prepare({
       command,
       title,
-      waiverCriteria:
-        decision === "accept"
-          ? revision?.criteria.filter(
-              (c) =>
-                c.waivable &&
-                !criterionHasExactPassingEvidence(
-                  records,
-                  submission,
-                  c.criterionId,
-                ),
-            )
-          : undefined,
       help: t(command === "attempt.select" ? "selectionHelp" : "acceptHelp"),
       expectedVersions: aggregateVersions(flow, intent, attempt),
       payload:

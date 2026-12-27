@@ -189,7 +189,7 @@ test("catalogue accounts for every actual native command and terminal adapter ex
 
 test("routing preserves a manual baseline while enabled and falls back with per-turn provenance", async () => {
   const { createSessionRouting } = await import("./routing");
-  const routing = createSessionRouting({ config: record().config, availability: { version: 1, policyDigest: digest, capabilityDigest: digest, profileIds: ["local"], candidates: [{ candidateId: "scripted:m", providerId: "scripted", modelId: "m", reasoningEfforts: ["none"], available: true, reason: "none", privacyClass: "local", costClass: "local" }] }, classify: async () => { throw new Error("classifier unavailable"); } });
+  const routing = createSessionRouting({ availability: { version: 1, policyDigest: digest, capabilityDigest: digest, profileIds: ["local"], candidates: [{ candidateId: "scripted:m", providerId: "scripted", modelId: "m", reasoningEfforts: ["none"], available: true, reason: "none", privacyClass: "local", costClass: "local" }] }, classify: async () => { throw new Error("classifier unavailable"); } });
   const config = { ...record().config, routing: { ...record().config.routing, enabled: true } };
   const snapshot = await routing.select("read file", config);
   expect(snapshot.effectiveCandidateId).toBe("scripted:m");
@@ -1201,7 +1201,7 @@ test("flow 550: the reasoning level is computed only for the settings snapshot, 
     const cwd = await mkdtemp(join(tmpdir(), "keryx-native-hot-path-")); roots.push(cwd);
     let captured: Parameters<NonNullable<NativeRuntimeOptions["servicesFactory"]>>[0] | undefined;
     const runtime = createNativeSessionRuntime({ cwd, provider: scriptedProvider([]).provider, providerId: "scripted", modelId: "m",
-      servicesFactory: (context) => { captured = context; return { integrations: {}, settings: { snapshot: async () => { throw new Error("unused"); } }, interactiveTools: [], readyDrivers: {}, close: async () => ({ stopped: true }) } as never; } });
+      servicesFactory: (context) => { captured = context; return { integrations: {}, settings: { snapshot: async () => { throw new Error("unused"); } }, interactiveTools: [], close: async () => ({ stopped: true }) } as never; } });
     runtime.bindReasoningChoice(() => false);
     const config = record().config;
     await runtime.attachServices({ configDir: join(cwd, "config"), identity: () => ({ nativeSessionId: "10000000-0000-4000-8000-00000000000d", projectId: "project-test", checkoutId: "checkout-test" }),
@@ -1834,7 +1834,7 @@ test("sessions.resume reuses the exact owned native lease without recursive host
 test("a resume names its refusal only when it left nothing taken: not with a checkout it could not give back, and not once the native session is open again", async () => {
   let checkoutHeld = true, services = 0; const cwd = await mkdtemp(join(tmpdir(), "keryx-native-resume-refused-")); roots.push(cwd); expect(await Bun.spawn(["git", "init", cwd], { stdout: "ignore", stderr: "pipe" }).exited).toBe(0);
   let baseline = digest; const runtime = createNativeSessionRuntime({ cwd, provider: scriptedProvider([]).provider, providerId: "scripted", modelId: "m",
-    servicesFactory: () => { if (services++ > 0) throw new Error("the services do not start again"); return { integrations: {}, settings: { snapshot: async () => { throw new Error("unused"); } }, interactiveTools: [], readyDrivers: {}, close: async () => ({ stopped: true }) } as never; } });
+    servicesFactory: () => { if (services++ > 0) throw new Error("the services do not start again"); return { integrations: {}, settings: { snapshot: async () => { throw new Error("unused"); } }, interactiveTools: [], close: async () => ({ stopped: true }) } as never; } });
   let selfRefusal: unknown;
   const host = await createSessionHost({ cwd, dataDir: join(cwd, "state"), record: record(), runtime, authorizeController: async () => true, authorizeQueued: async () => true, authorizeAction: async () => true,
     workspace: { verify: async (expected) => baseline === expected ? { ok: true, baseline } : { ok: false, reason: "workspace-conflict" } as never, checkpoint: async () => ({ ok: true, baseline }), checkoutLease: { release: () => { checkoutHeld = false; }, reacquire: () => { if (checkoutHeld) return false; checkoutHeld = true; return true; } } },

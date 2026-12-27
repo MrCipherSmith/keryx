@@ -7,7 +7,6 @@ const flags = (m: BannerModel | null) => (m ? { canUpdate: m.canUpdate, required
 const check = (over: Partial<UpdateCheck> = {}): UpdateCheck => ({
   current: "0.1.0",
   latest: "0.2.0",
-  releaseUrl: null,
   available: true,
   required: false,
   keryxVersion: "0.4.36",

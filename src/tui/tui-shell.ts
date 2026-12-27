@@ -2048,8 +2048,7 @@ export function fmtTokens(n: number): string {
  *  2. Drop whole leading segments behind a `…/` marker until the rest fits. The
  *     TAIL is what identifies a directory — `…/keryx/src/tui` tells an operator
  *     where the agent's `shell_exec` will land; `/Users/someone/dev/proj…` tells
- *     them almost nothing. Middle-truncation (what `formatStatusBar` does for a
- *     much wider bar) would keep a useless head at the cost of the tail, so it is
+ *     them almost nothing. Middle-truncation would keep a useless head at the cost of the tail, so it is
  *     deliberately not reused here.
  *
  * A pathological single segment longer than the budget has no separator to cut
@@ -6211,7 +6210,6 @@ export async function launchTuiAgentShell(opts: {
         label: "main",
         status,
         ...(detail !== undefined ? { detail } : {}),
-        model: `${currentSel.provider}/${currentSel.model}`,
       });
       herdr.report(herdrStateFor(status));
       hostStatus.status(status, attention);
@@ -6530,7 +6528,7 @@ export async function launchTuiAgentShell(opts: {
     // toggles + persists `ShellConfig.routingClassifier.enabled`. When on, a
     // Jev credential (if one resolves) is tried first, else the session's own
     // model classifies, else the turn runs unrouted — PRD §9.4's fail-closed
-    // chain, `classify-turn.ts`.
+    // chain, `routing-turn-service.ts`.
     let routingEnabled = loadShellConfig().routingClassifier?.enabled === true;
     let routingRoutedCount = 0;
     let routingLastCategory: RoutingCategory | undefined;
@@ -6629,7 +6627,6 @@ export async function launchTuiAgentShell(opts: {
             },
             toggle: toggleEditGuardEnabled,
             onKeypress: (handler) => onKeypress(r, handler),
-            renderer: r,
             inputBlocked: () => chrome.keyboardOwnedElsewhere(),
             onError: (message) => io.onSystem?.(`editguard: ${message}\n`),
           });
@@ -7977,7 +7974,7 @@ export async function launchTuiAgentShell(opts: {
       chrome.repaintStatus();
       io.resetStream();
       blockIo.resetReasoningLiveState();
-      // Not `forceHandoff.clear()`: a forced line has already been taken out of
+      // Not a clear: a forced line has already been taken out of
       // the visible queue, so clearing the handoff on `/new`, `/clear` or
       // `/resume` deleted the operator's message. Give the parked lines back to
       // the queue; the waiter that owns the handoff then finds it empty and adds
@@ -8924,7 +8921,7 @@ export async function launchTuiAgentShell(opts: {
     };
     const showHistory = (): void => {
       if (chrome.overlayActive() || sessionTransferInProgress) return;
-      historyModal = openHistoryModal(otui, chrome, historySnapshot(archive, history.slice(nextArchiveIndex), liveSession.dir));
+      historyModal = openHistoryModal(otui, chrome, historySnapshot(archive, history.slice(nextArchiveIndex)));
     };
     const runHistoryCommand = (line: string, source?: typeof TG_SOURCE | "hub"): void => {
       if (source !== TG_SOURCE) {
@@ -10083,7 +10080,6 @@ export async function launchTuiAgentShell(opts: {
             label: sideWorkerLabelText,
             status: "running",
             detail: sideQueue.length > 0 ? `side Q (${sideQueue.length} queued)` : "side Q",
-            model: `${currentSel.provider}/${currentSel.model}`,
           });
 
           transcript.add(
@@ -11523,7 +11519,6 @@ export async function launchTuiAgentShell(opts: {
                 label: shortWorkerLabel(p.relativePath),
                 status: "queued",
                 detail: "queued",
-                model: `${currentSel.provider}/${currentSel.model}`,
               });
             }
             paintFleet();
@@ -11531,7 +11526,6 @@ export async function launchTuiAgentShell(opts: {
             startBusy(`wiki enrich ${force ? "(force all)" : "(drafts)"}…`);
             const result = await wikiEnrich({
               cwd: process.cwd(),
-              all: true,
               force,
               provider: currentSel.provider,
               model: currentSel.model,
@@ -11548,7 +11542,6 @@ export async function launchTuiAgentShell(opts: {
                   label: shortWorkerLabel(info.path),
                   status,
                   detail: info.phase,
-                  model: `${currentSel.provider}/${currentSel.model}`,
                 });
               },
             });

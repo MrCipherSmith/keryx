@@ -213,7 +213,7 @@ export async function reconcileForgetting(input: ForgettingReconcileInput): Prom
   const append = await appendDeletionRecord(input.cwd, {
     at: input.at,
     observedBy: input.observedBy,
-    outcome: identity.refusal ? "refused" : identity.propagated ? "propagated" : "reported-only",
+    outcome: identity.refusal ? "refused" : "propagated",
     removed: removedNow.map(item),
     observedUnrecorded: observedUnrecorded.map(item),
     untouched: report.layers

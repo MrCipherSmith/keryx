@@ -170,7 +170,6 @@ pub fn reclaim_profile(_: &Path) -> bool {
 /// A running browser. Dropping it stops the browser and its helpers.
 pub struct Chromium {
     child: Child,
-    pub profile: PathBuf,
 }
 
 /// Create the profile folder for this user only.
@@ -260,7 +259,7 @@ impl Chromium {
         };
         // SAFETY: each fd is open, owned by nobody else, and wrapped exactly once.
         let (writer, reader) = unsafe { (std::fs::File::from_raw_fd(to_browser[1]), std::fs::File::from_raw_fd(from_browser[0])) };
-        let mut browser = Chromium { child, profile: profile.to_path_buf() };
+        let mut browser = Chromium { child };
         let cdp = Cdp::over(reader, writer);
         let deadline = Instant::now() + timeout;
         loop {

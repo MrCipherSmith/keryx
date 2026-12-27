@@ -19,7 +19,6 @@ import { completeManagedReview, createManagedReviewPackage, type ManagedReviewIn
 import {
   attestDismissal,
   isModelErrorState,
-  modelErrorSignal,
   reviewNotesDir,
   MODEL_ERROR_STATES,
 } from "./review-notes";
@@ -118,32 +117,8 @@ test("AC4: only `dismissed-incorrect` is a model-error state, and the list says 
   expect(isModelErrorState(undefined)).toBe(false);
 });
 
-test("AC4: a `dismissed-wont-fix` finding contributes nothing to the model-error signal", () => {
-  const signal = modelErrorSignal([
-    { ...FINDING, id: "F-001", disposition: { state: "dismissed-wont-fix", evidence: "human: alice deferred it" } },
-    { ...FINDING, id: "F-002", disposition: { state: "dismissed-out-of-scope", evidence: "human: alice" } },
-    { ...FINDING, id: "F-003", disposition: { state: "dismissed-deprioritised", evidence: "human: alice" } },
-    { ...FINDING, id: "F-004", disposition: { state: "acted-on", evidence: "closed by 380bf3b09" } },
-  ]);
-
-  expect(signal.model_error).toBe(0);
-  expect(signal.dismissed_not_model_error).toBe(3);
-  // And the four states stay distinguishable rather than collapsing into one
-  // `dismissed` bucket, which is what makes a dismissal rate unreadable.
-  expect(signal.by_state).toEqual({
-    "dismissed-wont-fix": 1,
-    "dismissed-out-of-scope": 1,
-    "dismissed-deprioritised": 1,
-  });
-
-  const withError = modelErrorSignal([
-    { ...FINDING, id: "F-005", disposition: { state: "dismissed-incorrect", evidence: "human: alice; it never reproduced" } },
-  ]);
-  expect(withError.model_error).toBe(1);
-});
-
 test("AC4: a `dismissed-wont-fix` finding writes no review-note, through the real close", async () => {
-  // The signal-level assertion above is not enough on its own: the leak that
+  // The `isModelErrorState` test above is not enough on its own: the leak that
   // would matter is a WRITER that treats all four states alike, and only the
   // pipeline can show that.
   const pkg = await ingest("2026-08-30-notes-wont-fix");

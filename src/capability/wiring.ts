@@ -3,16 +3,11 @@
 // The four-part opt-in mechanism's write side: parse uniform `--<cap>` /
 // `--no-<cap>` flags (ceilings default OFF), upsert the enriched capability
 // entry into the owning module's `metaproject.json` `capabilities[]` array
-// WITHOUT disabling already-enabled modules, and materialize the module config
-// (deep-merged over defaults, malformed-JSON → defaults). Mirrors the
-// `mergeSecurityConfig` / `moduleEnabled` reconciliation discipline.
+// WITHOUT disabling already-enabled modules. Mirrors the `moduleEnabled`
+// reconciliation discipline.
 //
 // Block 0 ships an EMPTY registry (it ships no feature); these functions are the
 // substrate A–E instantiate. All logic is pure + independently tested.
-
-import path from "node:path";
-import { pathExists } from "../lib/fs";
-import { readJsonFileOr } from "../lib/json";
 
 // Static description of an opt-in capability (registered by a block).
 export interface CapabilityDescriptor {
@@ -22,8 +17,6 @@ export interface CapabilityDescriptor {
   kind: "floor" | "ceiling";
   optionalDependency?: string;
   asset?: string;
-  config?: string; // path to the module config file, relative to project root
-  configDefaults?: Record<string, unknown>;
 }
 
 // The enriched manifest entry (specification.md §4).
@@ -33,7 +26,6 @@ export interface CapabilityManifestEntry {
   kind: "floor" | "ceiling";
   optionalDependency?: string;
   asset?: string;
-  config?: string;
 }
 
 export interface CapabilitySelection {
@@ -54,7 +46,6 @@ export function capabilityManifestEntry(
       ? { optionalDependency: descriptor.optionalDependency }
       : {}),
     ...(descriptor.asset !== undefined ? { asset: descriptor.asset } : {}),
-    ...(descriptor.config !== undefined ? { config: descriptor.config } : {}),
   };
 }
 
@@ -120,79 +111,4 @@ export function reconcileManifestCapability(
   modules[selection.descriptor.module] = moduleObject;
   manifest.modules = modules;
   return true;
-}
-
-// Deep-merge a partial object over a base (plain objects only; arrays/scalars
-// from the override replace the base). The building block for config merges.
-export function deepMerge<T extends Record<string, unknown>>(
-  base: T,
-  override: Partial<T>,
-): T {
-  const result: Record<string, unknown> = { ...base };
-  for (const [key, value] of Object.entries(override)) {
-    const current = result[key];
-    if (
-      value &&
-      typeof value === "object" &&
-      !Array.isArray(value) &&
-      current &&
-      typeof current === "object" &&
-      !Array.isArray(current)
-    ) {
-      result[key] = deepMerge(
-        current as Record<string, unknown>,
-        value as Record<string, unknown>,
-      );
-    } else if (value !== undefined) {
-      result[key] = value;
-    }
-  }
-  return result as T;
-}
-
-// The default config object for a descriptor, with the capability toggle set.
-// The config key is the capability's short name (the part after the dot).
-export function defaultCapabilityConfig(
-  descriptor: CapabilityDescriptor,
-  enabled: boolean,
-): Record<string, unknown> {
-  const shortName = descriptor.id.includes(".")
-    ? descriptor.id.slice(descriptor.id.indexOf(".") + 1)
-    : descriptor.id;
-  const base: Record<string, unknown> = descriptor.configDefaults
-    ? deepMerge({ schemaVersion: 1, capabilities: {} }, descriptor.configDefaults)
-    : { schemaVersion: 1, capabilities: {} };
-  const capabilities = { ...((base.capabilities as Record<string, unknown>) ?? {}) };
-  const existing = (capabilities[shortName] as Record<string, unknown>) ?? {};
-  capabilities[shortName] = { ...existing, enabled, ...(descriptor.asset ? { asset: descriptor.asset } : {}) };
-  base.capabilities = capabilities;
-  return base;
-}
-
-// Load a module's capability config from disk, deep-merged over the descriptor
-// defaults. Missing OR malformed JSON falls back to the defaults (`C0-8`, never
-// throws) — mirrors `loadSecurityConfig`.
-export async function loadCapabilityConfig(
-  cwd: string,
-  descriptor: CapabilityDescriptor,
-  enabled = false,
-): Promise<Record<string, unknown>> {
-  const defaults = defaultCapabilityConfig(descriptor, enabled);
-  if (!descriptor.config) {
-    return defaults;
-  }
-  const file = path.join(cwd, descriptor.config);
-  if (!(await pathExists(file))) {
-    return defaults;
-  }
-  const parsed = await readJsonFileOr<Record<string, unknown>>(file, {});
-  return deepMerge(defaults, parsed);
-}
-
-// Render a config file body for a descriptor at a chosen enabled state.
-export function renderCapabilityConfig(
-  descriptor: CapabilityDescriptor,
-  enabled: boolean,
-): string {
-  return `${JSON.stringify(defaultCapabilityConfig(descriptor, enabled), null, 2)}\n`;
 }

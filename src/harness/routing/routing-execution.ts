@@ -15,8 +15,6 @@ export interface RoutingExecutionAttempt {
   readonly target: ModelRef;
   readonly outcome: "complete" | "failed" | "cancelled" | "interrupted" | "uncertain";
   readonly reason?: RoutingReason;
-  readonly emittedVisibleOutput: boolean;
-  readonly emittedToolCall: boolean;
 }
 
 export type RoutingExecutionResult =
@@ -391,7 +389,7 @@ export async function executeRoutingWithFallback(input: ExecuteRoutingWithFallba
       })[Symbol.asyncIterator]();
     } catch {
       reconcileBudget(input, budget, reservationId, target, usage, estimate);
-      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "uncertain", reason: "uncertain-outcome", emittedVisibleOutput: false, emittedToolCall: false });
+      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "uncertain", reason: "uncertain-outcome" });
       journalAttempt(input, receipt.decision.decisionId, attemptNumber, "interrupted", usage);
       return terminal("interrupted", "uncertain-outcome", receipt, receipts, attempts);
     }
@@ -439,11 +437,11 @@ export async function executeRoutingWithFallback(input: ExecuteRoutingWithFallba
       }
       reconcileBudget(input, budget, reservationId, target, usage, estimate);
       if (input.signal?.aborted) {
-        settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "cancelled", reason: "cancelled", emittedVisibleOutput: visible, emittedToolCall: toolCall });
+        settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "cancelled", reason: "cancelled" });
         journalAttempt(input, receipt.decision.decisionId, attemptNumber, "cancelled", usage);
         return terminal("cancelled", "cancelled", receipt, receipts, attempts);
       }
-      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: visible || toolCall ? "interrupted" : "uncertain", reason: "uncertain-outcome", emittedVisibleOutput: visible, emittedToolCall: toolCall });
+      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: visible || toolCall ? "interrupted" : "uncertain", reason: "uncertain-outcome" });
       journalAttempt(input, receipt.decision.decisionId, attemptNumber, "interrupted", usage);
       return terminal("interrupted", "uncertain-outcome", receipt, receipts, attempts);
     }
@@ -451,17 +449,17 @@ export async function executeRoutingWithFallback(input: ExecuteRoutingWithFallba
     finishProviderIo();
     reconcileBudget(input, budget, reservationId, target, usage, estimate);
     if (completed) {
-      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "complete", emittedVisibleOutput: visible, emittedToolCall: toolCall });
+      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "complete" });
       journalAttempt(input, receipt.decision.decisionId, attemptNumber, "completed", usage);
       return { status: "completed", receipt, receipts, attempts, ...(usage !== undefined ? { usage } : {}) };
     }
     if (input.signal?.aborted) {
-      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "cancelled", reason: "cancelled", emittedVisibleOutput: visible, emittedToolCall: toolCall });
+      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "cancelled", reason: "cancelled" });
       journalAttempt(input, receipt.decision.decisionId, attemptNumber, "cancelled", usage);
       return terminal("cancelled", "cancelled", receipt, receipts, attempts);
     }
     if (providerError === undefined) {
-      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: visible || toolCall ? "interrupted" : "uncertain", reason: "uncertain-outcome", emittedVisibleOutput: visible, emittedToolCall: toolCall });
+      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: visible || toolCall ? "interrupted" : "uncertain", reason: "uncertain-outcome" });
       journalAttempt(input, receipt.decision.decisionId, attemptNumber, "interrupted", usage);
       return terminal("interrupted", "uncertain-outcome", receipt, receipts, attempts);
     }
@@ -477,26 +475,26 @@ export async function executeRoutingWithFallback(input: ExecuteRoutingWithFallba
     };
     if (reason === "cancelled") {
       if (!await emitTerminalError()) {
-        settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "uncertain", reason: "uncertain-outcome", emittedVisibleOutput: visible, emittedToolCall: toolCall });
+        settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "uncertain", reason: "uncertain-outcome" });
         journalAttempt(input, receipt.decision.decisionId, attemptNumber, "interrupted", usage);
         return terminal("interrupted", "uncertain-outcome", receipt, receipts, attempts);
       }
-      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "cancelled", reason, emittedVisibleOutput: visible, emittedToolCall: toolCall });
+      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "cancelled", reason });
       journalAttempt(input, receipt.decision.decisionId, attemptNumber, "cancelled", usage);
       return terminal("cancelled", "cancelled", receipt, receipts, attempts);
     }
     if (visible || toolCall || !isConfirmedRetryable(providerError)) {
       if (!await emitTerminalError()) {
-        settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "uncertain", reason: "uncertain-outcome", emittedVisibleOutput: visible, emittedToolCall: toolCall });
+        settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "uncertain", reason: "uncertain-outcome" });
         journalAttempt(input, receipt.decision.decisionId, attemptNumber, "interrupted", usage);
         return terminal("interrupted", "uncertain-outcome", receipt, receipts, attempts);
       }
-      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "interrupted", reason, emittedVisibleOutput: visible, emittedToolCall: toolCall });
+      settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "interrupted", reason });
       journalAttempt(input, receipt.decision.decisionId, attemptNumber, "interrupted", usage);
       return terminal("interrupted", reason, receipt, receipts, attempts);
     }
 
-    settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "failed", reason, emittedVisibleOutput: false, emittedToolCall: false });
+    settleAttempt({ attemptId, decisionId: receipt.decision.decisionId, target, outcome: "failed", reason });
     journalAttempt(input, receipt.decision.decisionId, attemptNumber, "rejected", usage);
     if (selectionExpired()) return terminal("blocked", "uncertain-outcome", receipt, receipts, attempts);
     const previousDecisionId = receipt.decision.decisionId;

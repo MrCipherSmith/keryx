@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import type { PermissionsView } from "../commands/permissions-command";
 import { formatModalFooter } from "./modal-host";
 import { keypressSource, loadOpenTui, mountChrome, settle } from "./ops-sidebar.test-helpers";
-import { formatPermissionsModal, isPermissionsCommand, openPermissions, PERMISSIONS_COMMAND, PERMISSIONS_FOOTER } from "./permissions-inspector";
+import { formatPermissionsModal, openPermissions, PERMISSIONS_FOOTER } from "./permissions-inspector";
 
 const OTUI = await loadOpenTui();
 const otuiTest = test.skipIf(OTUI === undefined);
@@ -18,13 +18,6 @@ const VIEW: PermissionsView = {
     { n: 4, pattern: "git status", kind: "session" },
   ],
 };
-
-test("isPermissionsCommand matches the bare token and its arguments only", () => {
-  expect(isPermissionsCommand("/permissions")).toBe(true);
-  expect(isPermissionsCommand("/permissions remove 1")).toBe(true);
-  expect(isPermissionsCommand("/permission")).toBe(false);
-  expect(PERMISSIONS_COMMAND).toBe("/permissions");
-});
 
 test("formatPermissionsModal groups honoured, not honoured and session rules, marks the selected one", () => {
   const model = formatPermissionsModal(VIEW, 1);

@@ -133,7 +133,7 @@ test("AC5: every fixture scope score + gate is identical to pre-D1 at weight 0 (
 
   const project = metrics.find((m) => m.key === "project");
   expect(project?.health_score).toBe(100);
-  const gate = computeGate({ findings: [], projectMetrics: project, sources: [], config, strict: false });
+  const gate = computeGate({ findings: [], projectMetrics: project, sources: [], config });
   expect(gate.status).toBe("pass");
 });
 
@@ -164,7 +164,7 @@ test("AC6: a positive hotspotWeight measurably lowers the score and escalates th
   expect(project?.health_score).toBe(80);
   expect(project?.regression_score).toBe(20);
 
-  const gate = computeGate({ findings: [], projectMetrics: project, sources: [], config: weighted, strict: false });
+  const gate = computeGate({ findings: [], projectMetrics: project, sources: [], config: weighted });
   // regression 20 ≥ failOnRegressionDrop (10) ⇒ the existing gate rule fails.
   expect(gate.status).toBe("fail");
 });

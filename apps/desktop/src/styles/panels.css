@@ -31,10 +31,8 @@
 .side-group-meta { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-xs); color: var(--fg-muted); }
 .side-group-meta-muted { font-size: var(--fs-xs); color: var(--fg-subtle); }
 .side-group-tabs { flex: none; padding: 0 var(--sp-2); border-bottom: 1px solid var(--border); }
-.side-head > .icon-btn { flex: none; }
 .side-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .side-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.side-pane[hidden] { display: none; }
 /* Session / Code panes are portaled in by the session view; with no session shown the slot says so. */
 .side-slot:empty { align-items: center; justify-content: center; padding: var(--sp-4); color: var(--fg-muted); font-size: var(--fs-sm); text-align: center; }
 .side-slot:empty::before { content: "Open a session to see this."; }
@@ -93,7 +91,6 @@
 .files-tabs-head .panel-tabs { flex: 1; min-width: 0; border-bottom: 0; }
 .files-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .files-tree, .files-viewer { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.files-tree[hidden] { display: none; }
 .files-search { display: flex; align-items: center; gap: 6px; margin: var(--sp-2); padding: 0 8px; height: 28px; flex: none; color: var(--fg-muted); background: var(--bg-sunken); border: 1px solid var(--border); border-radius: var(--r-md); }
 .files-search:focus-within { border-color: var(--accent); }
 .files-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; font-size: var(--fs-sm); }
@@ -118,7 +115,6 @@
 .term-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .term-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--term-bg); }
 .term-view { flex: 1; min-height: 0; padding: 6px 0 0 8px; }
-.term-view[hidden] { display: none; }
 .term-body .panel-empty { color: var(--term-fg-muted); }
 
 /* Run buttons on shell blocks and command tool calls. */

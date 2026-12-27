@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   setExecutionPlan,
-  updateExecutionPlan,
+  updateExecutionPlanItems,
   type ExecutionPlan,
   type ExecutionPlanStatus,
 } from "../session/execution-plan";
@@ -221,7 +221,7 @@ test("closing the modal unsubscribes — a later plan write repaints nothing", a
   const before = host.nodes().length;
   handle?.close();
 
-  await updateExecutionPlan(dir, { expectedRevision: created.revision, itemId: "t1", status: "completed" });
+  await updateExecutionPlanItems(dir, { expectedRevision: created.revision, updates: [{ itemId: "t1", status: "completed" }] });
 
   expect(host.nodes()).toHaveLength(before);
 });

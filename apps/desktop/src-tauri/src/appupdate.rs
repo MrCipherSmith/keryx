@@ -60,7 +60,6 @@ pub struct CliStatus {
 #[serde(rename_all = "camelCase")]
 pub struct CliRelease {
     pub version: String,
-    pub url: Option<String>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -70,7 +69,6 @@ pub struct UpdateCheck {
     pub current: String,
     /// The newest release, when GitHub answered.
     pub latest: Option<String>,
-    pub release_url: Option<String>,
     /// A newer release exists.
     pub available: bool,
     /// The keryx this app runs needs a newer app than this one.
@@ -97,7 +95,6 @@ pub fn decide(current: &str, status: &CliStatus) -> UpdateCheck {
         current: current.to_string(),
         available: latest.as_deref().is_some_and(|l| older(current, l)),
         latest,
-        release_url: status.latest.as_ref().and_then(|r| r.url.clone()),
         required: older(current, &status.min_desktop_version),
         keryx_version: status.keryx_version.clone(),
         min_desktop_version: status.min_desktop_version.clone(),
@@ -280,7 +277,7 @@ mod tests {
 
     fn status(latest: Option<&str>, min: &str) -> CliStatus {
         CliStatus {
-            latest: latest.map(|v| CliRelease { version: v.into(), url: Some(format!("https://example.test/{v}")) }),
+            latest: latest.map(|v| CliRelease { version: v.into() }),
             keryx_version: "0.5.0".into(),
             min_desktop_version: min.into(),
             update_protocol: READY_PROTOCOL,
@@ -308,7 +305,6 @@ mod tests {
     fn decides_available_and_required() {
         let newer = decide("0.1.0", &status(Some("0.2.0"), "0.1.0"));
         assert!(newer.available && !newer.required);
-        assert_eq!(newer.release_url.as_deref(), Some("https://example.test/0.2.0"));
         let same = decide("0.2.0", &status(Some("0.2.0"), "0.1.0"));
         assert!(!same.available && !same.required);
         let required = decide("0.1.0", &status(Some("0.3.0"), "0.2.0"));

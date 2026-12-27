@@ -22,12 +22,8 @@ export const REMOTE_CONFIG_SCHEMA_VERSION = 1;
 export const DEFAULT_ORPHAN_MS = 10 * 60_000;
 /** Flow 396: a run started from Telegram has no time limit unless `runTimeoutMs` says otherwise; `/stop` ends it. */
 export const DEFAULT_RUN_TIMEOUT_MS = 0;
-/** The limit before flow 396, kept so a rollback has a named value (release note, docs, tests). */
-export const LEGACY_RUN_TIMEOUT_MS = 30 * 60_000;
 /** How long a Telegram approval prompt waits for a tap before it is denied (flow 396: 15 minutes). */
 export const DEFAULT_APPROVAL_WAIT_MS = 15 * 60_000;
-/** The wait before flow 396, kept for the rollback note. */
-export const LEGACY_APPROVAL_WAIT_MS = 5 * 60_000;
 export const MIN_APPROVAL_WAIT_MS = 30_000;
 export const MAX_APPROVAL_WAIT_MS = 60 * 60_000;
 /** The mode a Telegram-started turn starts with until `/mode` changes the shell's mode (flow 396). */

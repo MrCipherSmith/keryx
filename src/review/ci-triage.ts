@@ -34,7 +34,6 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { estimateTokens } from "./cost";
 // Through the security facade, not `security/redact` directly.
 //
 // Flow 326, AC6 (CI-triage leftover from PR #713): this is NOT because the
@@ -177,11 +176,6 @@ export function buildCiTriageState(input: {
   return [`job: ${jobName}`, `failing test: ${testName}`, "", ...signalsBlock, "log excerpt (tail, redacted before leaving this machine):", tail].join(
     "\n",
   );
-}
-
-/** `state`'s estimated token count, for a caller that wants to report it (e.g. `--json`). */
-export function estimateCiTriageStateTokens(state: string): number {
-  return estimateTokens(state);
 }
 
 export interface CiTriageVerdict {
@@ -386,9 +380,6 @@ const INFRA_LOG_MARKERS: ReadonlyArray<{ readonly re: RegExp; readonly label: st
   { re: /failed to enqueue lifecycle scripts|parsererror[\s\S]{0,120}package\.json/i, label: "dependency-install corruption" },
 ];
 
-/** AC1(d)'s "timeout" marker specifically — used to decide `logMarkers.timeout` below. */
-const TIMEOUT_LABEL = "timeout";
-
 export interface CiTriageSignals {
   readonly rerun: { readonly attemptsChecked: number; readonly samePassedOnPriorAttempt: boolean };
   readonly history: {
@@ -403,7 +394,7 @@ export interface CiTriageSignals {
     readonly touchesFailingDir: boolean;
     readonly touchesImportedFile: boolean;
   };
-  readonly logMarkers: { readonly infra: readonly string[]; readonly timeout: boolean };
+  readonly logMarkers: { readonly infra: readonly string[] };
   readonly sameHeadLaterPassed: boolean;
   /** AC8: set only when the signals ALONE are strong enough to decide the verdict. */
   readonly deterministic?: { readonly verdict: Extract<CiTriageCriterion, "flaky" | "real-regression">; readonly reason: string };
@@ -656,7 +647,6 @@ export async function computeCiSignals(
 
   // (d) timeout/infra markers, over the log already in hand — no extra read.
   const infra = INFRA_LOG_MARKERS.filter((m) => m.re.test(input.rawLog)).map((m) => m.label);
-  const timeout = infra.includes(TIMEOUT_LABEL);
 
   // AC8: the same head commit, run again later (a manual re-trigger, not a
   // new push), passing — at the JOB LEVEL (flow 307 review, item 3). A later
@@ -774,7 +764,7 @@ export async function computeCiSignals(
     rerun: { attemptsChecked, samePassedOnPriorAttempt },
     history: { windowSize: CI_SIGNAL_HISTORY_WINDOW, runsInspected, sameTestFailuresOnOtherBranches, sameTestFailuresThenPassed },
     diff: { changedFileCount, touchesFailingFile, touchesFailingDir, touchesImportedFile },
-    logMarkers: { infra, timeout },
+    logMarkers: { infra },
     sameHeadLaterPassed,
     ...(deterministic !== undefined ? { deterministic } : {}),
     lines,

@@ -2045,7 +2045,6 @@ dependencies = [
  "base64 0.21.7",
  "block2",
  "cbc",
- "hmac",
  "libc",
  "objc2",
  "objc2-app-kit",

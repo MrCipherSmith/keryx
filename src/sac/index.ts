@@ -620,7 +620,7 @@ export function isWorkspaceOwner(members: readonly SacMemberRole[], subject: str
 }
 
 export type StrictSacGuard = { mode: "strict"; availability: "available" | "unavailable" | "error" | "indeterminate"; decision?: "pass" | "fail" | "error"; policyRevision?: string } | { mode: "disabled" | "advisory"; decision?: string };
-export async function evaluateStrictSacGuard(input: { guard: StrictSacGuard; operation: "read" | "egress" | "write" }): Promise<{ allowed: boolean; disclose: boolean; allowWrite: boolean; code: "strict_guard_pass" | "strict_guard_denied" }> {
+export async function evaluateStrictSacGuard(input: { guard: StrictSacGuard }): Promise<{ allowed: boolean }> {
   const allowed = input.guard.mode === "strict" && input.guard.availability === "available" && input.guard.decision === "pass" && typeof input.guard.policyRevision === "string" && input.guard.policyRevision.length > 0;
-  return { allowed, disclose: allowed && input.operation !== "write", allowWrite: allowed && input.operation === "write", code: allowed ? "strict_guard_pass" : "strict_guard_denied" };
+  return { allowed };
 }

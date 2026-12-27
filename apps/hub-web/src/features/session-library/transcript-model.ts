@@ -1,6 +1,6 @@
 import type { SessionLine } from "../../../../../src/hub/session-sync/contract";
 
-export type TranscriptToolCall = { id: string; name: string; arguments: string };
+export type TranscriptToolCall = { name: string; arguments: string };
 
 /**
  * One stored line as the page shows it. A line the client's uploader wrote is a message or a tool
@@ -24,7 +24,6 @@ export type TranscriptEntry =
       seq: number;
       text: string;
       ts?: string;
-      toolCallId?: string;
       isError: boolean;
       outputWithheld: boolean;
     }
@@ -39,9 +38,9 @@ function toolCallsOf(value: unknown): TranscriptToolCall[] | null {
   const calls: TranscriptToolCall[] = [];
   for (const item of value) {
     if (typeof item !== "object" || item === null) return null;
-    const { id, name, arguments: text } = item as Record<string, unknown>;
+    const { name, arguments: text } = item as Record<string, unknown>;
     if (typeof name !== "string" || (text !== undefined && typeof text !== "string")) return null;
-    calls.push({ id: typeof id === "string" ? id : "", name, arguments: text ?? "" });
+    calls.push({ name, arguments: text ?? "" });
   }
   return calls;
 }
@@ -58,7 +57,6 @@ function toEntry(generation: number, seq: number, line: SessionLine): Transcript
       seq,
       text: content,
       ...ts,
-      ...(typeof line.toolCallId === "string" ? { toolCallId: line.toolCallId } : {}),
       isError: line.isError === true,
       outputWithheld,
     };

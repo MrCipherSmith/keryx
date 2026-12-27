@@ -590,7 +590,7 @@ export class FwkReadService {
     // context carried into source resolution.
     const actor = await this.options.authorizationServer.actorContextFor(input.request, input.requestCorrelationId);
     if (!actor) return this.denied(input.workspaceId, "service:untrusted", input.requestCorrelationId);
-    const guard = await evaluateStrictSacGuard({ guard: this.options.guard, operation: "read" });
+    const guard = await evaluateStrictSacGuard({ guard: this.options.guard });
     if (!guard.allowed) return this.denied(input.workspaceId, actor.subject, input.requestCorrelationId);
     let source: FwkSource;
     try {

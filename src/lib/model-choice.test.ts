@@ -12,7 +12,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { approveProjectRouting, replaceRoutingLayer } from "../harness/routing/settings";
 import {
-  MODEL_CHOICE_CATEGORY_TIERS,
   buildModelChoiceBlockInput,
   describeModelChoiceStatus,
   readModelGuidanceConfig,
@@ -34,17 +33,6 @@ async function tempDir(prefix: string): Promise<string> {
 async function project(): Promise<{ cwd: string; userConfigDir: string }> {
   return { cwd: await tempDir("keryx-model-choice-"), userConfigDir: await tempDir("keryx-model-choice-user-") };
 }
-
-test("MODEL_CHOICE_CATEGORY_TIERS: planning/review are the flagship tier, subagents/docs/unattended one down, quick the smallest — never `default`/`coding`", () => {
-  expect(MODEL_CHOICE_CATEGORY_TIERS.planning).toBe("deep");
-  expect(MODEL_CHOICE_CATEGORY_TIERS.review).toBe("deep");
-  expect(MODEL_CHOICE_CATEGORY_TIERS.subagents).toBe("standard");
-  expect(MODEL_CHOICE_CATEGORY_TIERS.docs).toBe("standard");
-  expect(MODEL_CHOICE_CATEGORY_TIERS.unattended).toBe("standard");
-  expect(MODEL_CHOICE_CATEGORY_TIERS.quick).toBe("light");
-  expect(MODEL_CHOICE_CATEGORY_TIERS.default).toBeUndefined();
-  expect(MODEL_CHOICE_CATEGORY_TIERS.coding).toBeUndefined();
-});
 
 test("renderModelChoicePolicy: tier words only, no resolved assignments — never a hard-coded model id", () => {
   const line = renderModelChoicePolicy({});

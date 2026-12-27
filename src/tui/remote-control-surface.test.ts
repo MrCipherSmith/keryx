@@ -64,7 +64,7 @@ function events(count: number): RemoteEvent[] {
 // ---- sidebar row -----------------------------------------------------------
 
 test("sidebar row: Remote is off, the topic name, or offline", () => {
-  expect(projectRemoteRow(undefined, SIDEBAR_TEXT_WIDTH)).toMatchObject({ text: "off", role: "muted", action: "open" });
+  expect(projectRemoteRow(undefined, SIDEBAR_TEXT_WIDTH)).toMatchObject({ text: "off", role: "muted" });
   expect(projectRemoteRow(OFF, SIDEBAR_TEXT_WIDTH)).toMatchObject({ text: "off", role: "muted" });
   expect(projectRemoteRow(ON, SIDEBAR_TEXT_WIDTH)).toMatchObject({ text: "keryx-demo", role: "ok" });
   expect(projectRemoteRow(OFFLINE, SIDEBAR_TEXT_WIDTH)).toMatchObject({ text: "offline", role: "attention" });
@@ -209,8 +209,6 @@ otuiTest("sidebar: clicking the label or the value opens the modal and starts no
     await clickNode(h, findById(h.chrome.sidebarTop, "sb-remote-v"));
     await clickNode(h, findById(h.chrome.sidebarTop, "sb-remote-k"));
     expect(opened).toBe(2);
-    expect(panel.activate()).toBe("open");
-    expect(opened).toBe(3);
   } finally {
     panel.dispose();
     h.destroy();
@@ -280,7 +278,6 @@ function openModalFake(
   let renderTab!: (tabId: string, body: unknown, ctx?: { width?: number }) => void;
   let keyHandler: ((key: Key) => void) | undefined;
   let released = false;
-  let closed = 0;
   const handle = presentRemoteControl(
     (_otui, _chrome, modalInput) => {
       input = modalInput as never;
@@ -327,11 +324,7 @@ function openModalFake(
     text: (tab: string) => painted.get(tab)?.content ?? "",
     press: (name: string) => keyHandler?.({ name, sequence: name }),
     released: () => released,
-    close: () => {
-      closed += 1;
-      handle?.close();
-    },
-    closed: () => closed,
+    close: () => handle?.close(),
   };
 }
 

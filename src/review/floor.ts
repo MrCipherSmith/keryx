@@ -122,19 +122,6 @@ export type FloorFinding = {
 };
 
 /**
- * The report's discriminant, and the reason the CLI has a third exit code.
- *
- * `scanned` means the guard looked; `cannot-scan` means it could not — an
- * unresolvable ref, an unreadable diff file, a shallow clone. Those are not the
- * same answer as "found nothing", and `rules/core/cli-interface-design.mdc`
- * reserves exit **2** for exactly that difference. Without the discriminant the
- * `scanned` counts below are simply ABSENT on every failure path, so the one
- * distinction this module was built around — 0 findings versus 0 input —
- * collapses precisely when it matters.
- */
-export type FloorOutcome = "scanned" | "cannot-scan";
-
-/**
  * What `--json` emits when the guard could not look.
  *
  * Data on stdout rather than prose on stderr, because a machine reader that

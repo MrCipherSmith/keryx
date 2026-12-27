@@ -203,8 +203,6 @@ export interface GovernancePanelHandle {
   refresh(): Promise<void>;
   /** What the value row says right now (tests, and the `/governance` router). */
   row(): GovernanceRow;
-  /** The last stored-report read. */
-  lastRead(): GovernanceReportRead | undefined;
   /** What a click does now: run, open, or nothing. Returns the action taken. */
   activate(): GovernanceRowAction;
   dispose(): void;
@@ -287,7 +285,6 @@ export function mountGovernancePanel(
   return {
     refresh,
     row: currentRow,
-    lastRead: () => read,
     activate,
     dispose() {
       disposed = true;

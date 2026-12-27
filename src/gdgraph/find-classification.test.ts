@@ -28,7 +28,7 @@
 // same as a file that matched nothing.
 
 import { expect, test } from "bun:test";
-import { findCandidates, findNodes, findSymbols } from "./find";
+import { findCandidates } from "./find";
 import type { GraphData, GraphNode, SymbolNode } from "./types";
 
 function fileNode(path: string): GraphNode {
@@ -68,12 +68,10 @@ test("a term in EVERY path is insufficient-evidence, never a no-match", () => {
 });
 
 test("the ranking still drops the ballast — it just no longer decides the code", () => {
-  // Both halves matter. If `findNodes` started returning the zero-score files,
+  // Both halves matter. If the ranking started returning the zero-score files,
   // the fix would have bought the code at the price of the ranking that phase 3
   // pinned. It must return nothing here AND the classifier must still know that
   // fourteen files matched.
-  expect(findNodes(ALPHA_CORPUS, "alpha")).toEqual([]);
-
   const outcome = findCandidates(ALPHA_CORPUS, "alpha");
   expect(outcome.files).toEqual([]);
   expect(outcome.code).toBe("insufficient-evidence");
@@ -99,7 +97,7 @@ test("the symbol layer has the identical failure, and the identical fix", () => 
     ),
   };
 
-  expect(findSymbols(graph, "handler")).toEqual([]);
+  expect(findCandidates(graph, "handler").symbols).toEqual([]);
   expect(findCandidates(graph, "handler").code).toBe("insufficient-evidence");
 });
 
@@ -156,7 +154,7 @@ const QUERIES = [
 
 /**
  * The oracle: `no-match` says no path contains any query term. Check it against
- * the graph, with the same predicate `findNodes` matches with. This is the
+ * the graph, with the same predicate the file search matches with. This is the
  * assertion the shipped defect fails — it does not look at the implementation's
  * intermediate state, it looks at the world the reason describes.
  */
@@ -241,7 +239,7 @@ test("a page full of noise does not become a claim that the corpus is all noise"
   expect(outcome.files.length).toBeGreaterThan(0);
   expect(outcome.files.every((file) => file.discriminating.length === 0)).toBe(true);
   // And the corpus really does hold discriminating matches.
-  expect(findNodes(graph, "gamma", 500).some((f) => f.discriminating.includes("gamma"))).toBe(true);
+  expect(findCandidates(graph, "gamma", { fileLimit: 500 }).files.some((f) => f.discriminating.includes("gamma"))).toBe(true);
 
   // So the verdict must not be the universal claim. Each candidate still says
   // for itself that it narrowed nothing — that is where the caution belongs.

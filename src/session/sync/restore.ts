@@ -351,7 +351,6 @@ const digestMessage = (what: "archive" | "context"): string =>
   `The downloaded ${what} does not match the digest the Hub states for it, so nothing was created. Try again.`;
 
 interface Download {
-  session: SessionRecord;
   archive: unknown[];
   /** Nothing when the Hub holds no context for the session. */
   context: unknown[] | undefined;
@@ -380,7 +379,7 @@ async function download(client: HubSyncClient, session: SessionRecord, pageLimit
   // With no context on the Hub there are no lines to hash; the record must then state the digest of an empty context.
   const digestOfContext = context === undefined ? EMPTY_CONTEXT_DIGEST : contextDigest(canonicalLines(context, "context"));
   if (digestOfContext !== session.contextDigest) throw new RestoreRefusal("digest-mismatch", digestMessage("context"));
-  return { session, archive, context };
+  return { archive, context };
 }
 
 // ── Step 6: the lines ───────────────────────────────────────────────────────

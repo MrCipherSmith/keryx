@@ -30,6 +30,7 @@ import {
 import { ensureInstallationId } from "../session/sync/state";
 import { serializeSessionForUpload } from "../session/sync/upload-serializer";
 import { uploadSession } from "../session/sync/uploader";
+import { prefixDigest } from "../session/sync/canonical";
 import {
   createHubSessionsHandlers,
   HUB_SESSION_ID_MAX_LENGTH,
@@ -269,7 +270,7 @@ describe("_keryx/hub_session_pull", () => {
 
     const copy = await hubLines(w, hubId);
     const again = serializeSessionForUpload(sessionDir(wsB.cwd, answer.sessionId, wsB.dataDir));
-    expect(again.archive.prefixDigest).toBe(copy.session.prefixDigest);
+    expect(prefixDigest(again.archive.canonical)).toBe(copy.session.prefixDigest);
     expect(again.context.digest).toBe(copy.session.contextDigest);
     // The Hub was only read.
     expect(client.wire.mutations()).toEqual([]);

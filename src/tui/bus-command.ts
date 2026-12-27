@@ -7,8 +7,6 @@
 
 import { LEASE_SCOPES, type LeaseScope } from "../bus/schema";
 
-export const BUS_COMMAND = "/bus";
-
 export type ParsedBusCommand =
   | { kind: "modal" }
   | { kind: "send"; toLabel: string; text: string }

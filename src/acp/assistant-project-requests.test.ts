@@ -96,7 +96,7 @@ describe("DrivenSessions", () => {
   const wait = { sessionId: "chat1", project: "/work/alpha", origin: "session" as const };
 
   test("hands over a driven session's new rows once, to the chat that drives it; never another session's or an older one", () => {
-    let now = 10_000;
+    const now = 10_000;
     const driven = new DrivenSessions(() => now);
     driven.drive("alpha-s1", "7", wait, "run keryx status and report the result");
     const rows = [
@@ -111,7 +111,6 @@ describe("DrivenSessions", () => {
     expect(driven.handedTo("a", "chat2")).toBe(false);
     driven.release("7");
     expect(driven.watching()).toBe(false);
-    now += 1;
   });
 
   test("only rows of the turn the sent text started are handed over: a row whose task the operator typed is not", () => {

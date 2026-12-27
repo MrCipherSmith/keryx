@@ -179,23 +179,3 @@ export function PageHeading({
     </header>
   );
 }
-export function QueryState({
-  query,
-  children,
-}: {
-  query: { isPending: boolean; error: unknown; refetch: () => unknown };
-  children: ReactNode;
-}) {
-  const { t } = useTranslation("common");
-  if (query.isPending) return <EmptyState>{t("loading")}</EmptyState>;
-  if (query.error)
-    return (
-      <Notice tone="error">
-        {t("errors.unknown")}{" "}
-        <Button variant="secondary" onClick={() => void query.refetch()}>
-          {t("retry")}
-        </Button>
-      </Notice>
-    );
-  return <>{children}</>;
-}

@@ -676,8 +676,6 @@ otuiTest("sidebar: the Telegram row follows refresh() and update(), and a click 
     await clickNode(h, findById(h.chrome.sidebarTop, "sb-channels-v"));
     await clickNode(h, findById(h.chrome.sidebarTop, "sb-channels-k"));
     expect(opened).toBe(2);
-    expect(panel.activate()).toBe("open");
-    expect(opened).toBe(3);
   } finally {
     panel.dispose();
     expect(timer.active()).toBe(0);

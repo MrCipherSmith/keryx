@@ -32,6 +32,7 @@
 // import-policy ratchet is at its cap; every caller outside `src/security/`
 // reaches redaction through `src/security/service.ts`.
 
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { touchedExportedSymbols } from "./jev-risk";
 import { estimateTokens } from "./cost";
 import type { ScopedRegion } from "./scope";
@@ -607,7 +608,7 @@ export function renderContractMarkdown(result: JevContractRunResult): string {
   }
   if (result.findings.length === 0) {
     lines.push("_no findings_");
-    return `${lines.join("\n")}\n`;
+    return `${terminalSafeLines(lines)}\n`;
   }
   lines.push("## Findings", "");
   for (const finding of result.findings) {
@@ -618,5 +619,5 @@ export function renderContractMarkdown(result: JevContractRunResult): string {
     lines.push(`- **Evidence**: ${finding.evidence}`);
     lines.push(`- **Confidence**: ${finding.confidence}`, "");
   }
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }

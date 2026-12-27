@@ -15,8 +15,6 @@ export type GameState = unknown;
 /** Opaque move — a cell index, a word, whatever the game parses. */
 export type GameMove = unknown;
 
-export type GameOutcome = "human" | "model" | "draw" | null;
-
 /** A keypress the modal hands to the active game. */
 export interface GameKeyEvent {
   name: string;
@@ -58,10 +56,6 @@ export interface GameDefinition {
   turn(state: GameState): Player;
   /** Game over? */
   isOver(state: GameState): boolean;
-  /** Winner / draw, or null while running. */
-  outcome(state: GameState): GameOutcome;
-  /** Short status line ("Your turn — X", "O wins!"). */
-  status(state: GameState): string;
 
   /** Stable system instruction for the model's turn. */
   systemPrompt(): string;

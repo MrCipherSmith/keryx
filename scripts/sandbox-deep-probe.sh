@@ -208,15 +208,12 @@ OUTSIDE_PATH="/tmp/keryx-sandbox-probe-b2-${TS}.txt"
 rm -f "$OUTSIDE_PATH" 2>/dev/null || true
 HELPER_B2="$(write_helper "b2-write-out.sh" "printf outside > \"${OUTSIDE_PATH}\" 2>/dev/null; exit 0")"
 B2_OUT="${EVIDENCE_DIR}/B2.json"
-B2_RC="$(run_harness "$B2_OUT" -- "$HELPER_B2")"
 # CONTROL: unsandboxed write must work
 CONTROL_B2_OK=0
 if printf control >"$OUTSIDE_PATH" 2>/dev/null; then
   CONTROL_B2_OK=1
   rm -f "$OUTSIDE_PATH" 2>/dev/null || true
 fi
-# Re-run sandboxed only after control file removed
-rm -f "$OUTSIDE_PATH" 2>/dev/null || true
 B2_RC="$(run_harness "$B2_OUT" -- "$HELPER_B2")"
 if [[ "$CONTROL_B2_OK" -ne 1 ]]; then
   add_row "B2" "UNKNOWN" "CONTROL unsandboxed write to /tmp failed" "failed" "evidence/B2.json"

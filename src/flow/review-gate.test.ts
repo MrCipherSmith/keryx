@@ -20,14 +20,12 @@ import { OPERATOR_DECISIONS_FILE, recordPremiseDecision } from "../review/operat
 import { downgradedPremise, heldFinding, heldPremise, premiseAnswer, premiseAnswerInput } from "../review/premise-fixtures";
 import { createFlowService } from "./service";
 import {
-  EXTERNAL_COMMENT_COVERAGE_REVIEWERS,
   REVIEW_GATE_CONFIG_PATH,
   REVIEW_GATE_SEVERITY_FLOOR_DEFAULT,
   REVIEW_ROUND_CAP,
   blocksAtFloor,
   findingVerdict,
   latestFindingStates,
-  parsePremiseStats,
   parseVerificationStats,
   prHeadResolutionRemedy,
   readReviewGateConfig,
@@ -824,7 +822,7 @@ test("AC5/4 — naming a collector in `manifest.coverage` is NOT a collection", 
     reviewId: "round-1",
     head: HEAD,
     findings: [],
-    coverage: EXTERNAL_COMMENT_COVERAGE_REVIEWERS.map((reviewer) => ({
+    coverage: ["external-comments", "pr-comments", "review-comment-collector"].map((reviewer) => ({
       reviewer,
       status: "run",
       reason: "selected for managed review package",
@@ -1694,11 +1692,8 @@ test("parseVerificationStats returns null when no verifier line is present", () 
   expect(parseVerificationStats("verification_mode: filter\nrefuted: 2\n")).toEqual({
     mode: "filter",
     claimsReceived: null,
-    claimsApplied: null,
     refuted: 2,
-    findingsIn: null,
     findingsRetained: null,
-    findingsRemoved: null,
   });
 });
 
@@ -1989,22 +1984,13 @@ test("flow 459 — findingVerdict: awaiting is not terminal, dismissed is, an un
   expect(findingVerdict({ ...base, premise: { verdict: "upheld" } })).toMatchObject({ terminal: false, reason: "no disposition recorded" });
 });
 
-test("flow 459 — the premise stats are parsed out of scope.md, and absent when no judge ran", () => {
-  const block = ["## Premise check", "", "premise_claims_received: 3", "premise_claims_applied: 2", "premise_claims_rejected: 1", "premise_held: 1"].join("\n");
-  expect(parsePremiseStats(block)).toEqual({ claimsReceived: 3, claimsApplied: 2, claimsRejected: 1, held: 1 });
-  expect(parsePremiseStats("# Review Scope\n\nverification_mode: annotate\n")).toBeNull();
-});
-
-test("flow 459 — a round's premise stats reach the round record", async () => {
+test("flow 459 — a challenged finding premise reaches the round record", async () => {
   await fresh();
   const service = createFlowService(makeDeps());
   const { dir } = await driveToGates(service);
-  const packageDir = await writeReviewPackage({ cwd: ROOT, flowDir: dir, reviewId: "round-1", head: HEAD, findings: [roundHeld()] });
-  const scope = await readFile(path.join(packageDir, "scope.md"), "utf8");
-  await writeFile(path.join(packageDir, "scope.md"), `${scope}\n## Premise check\n\npremise_claims_received: 1\npremise_claims_applied: 1\npremise_claims_rejected: 0\npremise_held: 1\n`, "utf8");
+  await writeReviewPackage({ cwd: ROOT, flowDir: dir, reviewId: "round-1", head: HEAD, findings: [roundHeld()] });
 
   const rounds = await readReviewRounds(ROOT, dir);
 
-  expect(rounds[0]?.premise).toEqual({ claimsReceived: 1, claimsApplied: 1, claimsRejected: 0, held: 1 });
   expect(rounds[0]?.findings[0]?.premise?.verdict).toBe("challenged");
 });

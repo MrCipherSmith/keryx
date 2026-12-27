@@ -47,8 +47,6 @@ export interface GamesModalHandle {
   restart(): void;
   /** Id of the currently visible game tab. */
   activeGameId(): string;
-  /** True while the model is thinking about its move. */
-  modelThinking(): boolean;
 }
 
 export function presentGamesModal(
@@ -235,8 +233,8 @@ export function presentGamesModal(
     // would otherwise consume both arrows and stopPropagation them, so the
     // game's onKeypress handler below would never see them — the cursor moved
     // up/down but not sideways (regression of the 0.2.60 fix: the multi-tab
-    // games-host split of flow 174 dropped the onArrowKeys claim the legacy
-    // game-modal.ts keeps). This hook is a pure probe: it only answers "does
+    // games-host split of flow 174 dropped the onArrowKeys claim).
+    // This hook is a pure probe: it only answers "does
     // the active game want this key?" so the host declines to switch tabs.
     // The move itself is applied by the onKeypress handler below — applying it
     // here too would move the cursor twice per press, because a claimed key is
@@ -292,7 +290,6 @@ export function presentGamesModal(
     close: () => handle?.close(),
     restart,
     activeGameId: () => activeId,
-    modelThinking: () => modelBusy,
   };
 }
 
@@ -307,8 +304,4 @@ export function openGamesModal(
     chrome,
     options,
   );
-}
-
-export function isGameCommand(line: string): boolean {
-  return (line.trim().split(/\s+/)[0] ?? "") === "/game";
 }

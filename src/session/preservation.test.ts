@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { MAX_TRANSCRIPT_FILE_BYTES } from "../lib/config-dir";
-import { commitHistoryCheckpoint, commitPreservation, queuePreservedWrapUp, readPendingHistory, readPreservation, restorePreservedHistory } from "./preservation";
+import { commitHistoryCheckpoint, commitPreservation, queuePreservedWrapUp, readPendingHistory, readPreservation } from "./preservation";
 const dirs: string[] = [];
 const temp = (): string => { const dir = mkdtempSync(path.join(tmpdir(), "keryx-preserve-")); dirs.push(dir); return dir; };
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -22,13 +22,6 @@ test("hash corruption is explicit, not an empty session", () => {
   const dir = temp(); const id = commitPreservation(dir, { "summary.json": "{}" });
   writeFileSync(path.join(dir, "preservation", "generations", `${id}.json`), "{}");
   expect(() => readPreservation(dir)).toThrow("hash mismatch");
-});
-test("restore history never writes preserved Slate over a new live attempt", () => {
-  const dir = temp(); commitPreservation(dir, { "context.jsonl": "old", "slate.json": "old-slate" });
-  writeFileSync(path.join(dir, "context.jsonl"), "partial"); writeFileSync(path.join(dir, "slate.json"), "successor");
-  expect(restorePreservedHistory(dir)).toBe(true);
-  expect(readFileSync(path.join(dir, "context.jsonl"), "utf8")).toBe("old");
-  expect(readFileSync(path.join(dir, "slate.json"), "utf8")).toBe("successor");
 });
 test("zero Seeds retains Notes and outcomes, repeated capture converges", () => {
   const dir = temp(); const raw = JSON.stringify({ seeds: [], notes: { finding: { text: "important", ts: "now" } }, trail: [{ outcome: "error" }] });
@@ -51,9 +44,6 @@ test("unsupported paths cannot escape the snapshot", () => {
 
 // A killed writer must not expose the partially updated compatibility files.
 test("interrupted history mirrors select a complete generation without touching Slate", async () => {
-  const { commitHistoryCheckpoint, readPendingHistory } = await import("./preservation");
-  const { mkdtempSync, writeFileSync, readFileSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
   const dir = mkdtempSync(path.join(tmpdir(), "history-generation-"));
   const files = { "context.jsonl": "new context", "archive.jsonl": "new archive", "transcript.jsonl": "new context", "summary.json": "new summary" };
   try {
@@ -69,7 +59,6 @@ test("interrupted history mirrors select a complete generation without touching 
 });
 
 test("completed history ignores corrupt mirrors and independent Slate selection", async () => {
-  const { commitHistoryCheckpoint, readPendingHistory } = await import("./preservation");
   const dir = temp();
   const files = { "context.jsonl": "context", "archive.jsonl": "archive", "transcript.jsonl": "context", "summary.json": "summary" };
   const id = commitHistoryCheckpoint(dir, files);
@@ -80,7 +69,6 @@ test("completed history ignores corrupt mirrors and independent Slate selection"
   expect(() => readPendingHistory(dir)).toThrow("hash mismatch");
 });
 test("interruption before history selection retains previous complete history", async () => {
-  const { commitHistoryCheckpoint, readPendingHistory } = await import("./preservation");
   const dir = temp();
   const old = { "context.jsonl": "old", "archive.jsonl": "old", "transcript.jsonl": "old", "summary.json": "old" };
   commitHistoryCheckpoint(dir, old);
@@ -114,7 +102,6 @@ test("history checkpoints prune old generations but keep current, previous and o
 
 // Failure after HISTORY selection must not downgrade evidence to compatibility mirrors.
 test("wrap-up capture and immutable replay evidence select committed HISTORY after mirror failure", async () => {
-  const { commitHistoryCheckpoint } = await import("./preservation");
   const dir = temp();
   const old = { "context.jsonl": "A", "archive.jsonl": "A", "transcript.jsonl": "A", "summary.json": "A" };
   commitHistoryCheckpoint(dir, old);
@@ -127,7 +114,6 @@ test("wrap-up capture and immutable replay evidence select committed HISTORY aft
   expect(readPreservation(dir, receipt.snapshot)?.files["context.jsonl"]).toBe("B");
 });
 test("wrap-up refuses corrupted authoritative HISTORY instead of silently using mirrors", async () => {
-  const { commitHistoryCheckpoint } = await import("./preservation");
   const dir = temp();
   const id = commitHistoryCheckpoint(dir, { "context.jsonl": "B", "archive.jsonl": "B", "transcript.jsonl": "B", "summary.json": "B" });
   writeFileSync(path.join(dir, "preservation", "generations", `${id}.json`), "{}");

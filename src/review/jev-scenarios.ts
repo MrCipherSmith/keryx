@@ -40,6 +40,7 @@
 // low-fan-in link is unaffected: most scenarios link one or two specific
 // files, and for those the link IS the evidence.
 
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { extractCodePaths, extractLinks, resolveLink } from "../wiki/backlinks";
 import { estimateTokens } from "./cost";
 import { testFilesTouchedNearby } from "./jev-risk";
@@ -99,24 +100,23 @@ export function scenarioFromWikiPage(repoPath: string, content: string): Scenari
 /** A markdown heading and the text under it, up to the next heading at the same or a shallower level. */
 interface MarkdownSection {
   readonly heading: string;
-  readonly level: number;
   readonly text: string;
 }
 
 function markdownSections(content: string): readonly MarkdownSection[] {
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   const sections: MarkdownSection[] = [];
-  let current: { heading: string; level: number; body: string[] } | undefined;
+  let current: { heading: string; body: string[] } | undefined;
   const flush = (): void => {
     if (current === undefined) return;
-    sections.push({ heading: current.heading, level: current.level, text: current.body.join("\n").trim() });
+    sections.push({ heading: current.heading, text: current.body.join("\n").trim() });
     current = undefined;
   };
   for (const line of lines) {
     const match = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
     if (match !== null) {
       flush();
-      current = { heading: match[2]!, level: match[1]!.length, body: [] };
+      current = { heading: match[2]!, body: [] };
       continue;
     }
     if (current !== undefined) current.body.push(line);
@@ -468,7 +468,7 @@ export function renderScenariosMarkdown(result: JevScenariosRunResult): string {
   }
   if (result.findings.length === 0) {
     lines.push("_no findings: every likely-affected scenario has a nearby test, or none is likely affected_");
-    return `${lines.join("\n")}\n`;
+    return `${terminalSafeLines(lines)}\n`;
   }
   lines.push("## Findings", "");
   for (const finding of result.findings) {
@@ -479,5 +479,5 @@ export function renderScenariosMarkdown(result: JevScenariosRunResult): string {
     lines.push(`- **Evidence**: ${finding.evidence}`);
     lines.push(`- **Confidence**: ${finding.confidence}`, "");
   }
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }

@@ -269,14 +269,6 @@ export async function runResearchSync(input: SyncDeps): Promise<SyncOutcome> {
   return { ok: true, changed };
 }
 
-/** The run time of the last sync, as `sync-status.md` states it, or null when there is no page yet. */
-export async function readLastSyncRun(root: string): Promise<string | null> {
-  const text = await readIfExists(catalogFile(root, STATUS_FILE));
-  if (text === null) return null;
-  const line = text.split("\n").find((row) => row.startsWith("Запуск (run, UTC): "));
-  return line === undefined ? null : line.slice("Запуск (run, UTC): ".length).trim();
-}
-
 export function printResearchHelp(): void {
   helpTitle("keryx research", "keep the Part 1 materials current");
   helpUsage(["keryx research sync", "keryx research sync --schedule daily", "keryx research sync --unschedule", "keryx research --help"]);

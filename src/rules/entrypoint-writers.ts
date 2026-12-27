@@ -18,7 +18,7 @@ import { resolveGitCommonDir } from "../lib/git-worktrees";
 import { refuseEscapingSymlink } from "../lib/symlink-safety";
 import { ensureMetaprojectReference, renderManagedIndexBlock } from "./agent-entrypoints";
 import { overrideRulesSlot, overrideSourceHash, parseCodexOverrideProvenance, renderCodexOverride } from "./codex-override";
-import { resolveLegacyEntrypointTargets, type ResolvedLegacyEntrypointTargets } from "./entrypoint-migration";
+import { resolveLegacyEntrypointTargets } from "./entrypoint-migration";
 import {
   localRootEntry,
   normalizeEntrypointTargets,
@@ -73,13 +73,6 @@ export type ProjectEntrypoints = {
   /** Entry form throughout — safe to write from and to persist. */
   targets: EntrypointTargets;
   importSources: string[];
-  /**
-   * How each legacy entry was settled; empty for an entry-form manifest. The
-   * `claudeSettings` target is settled again by `init`/`update` from the
-   * settings files themselves (`decideClaudeSettingsTarget`), which also
-   * covers a manifest that is already in entry form.
-   */
-  decisions: ResolvedLegacyEntrypointTargets["decisions"];
   /** Lines for the command output: a legacy entry that stays shared, and how to switch it. */
   notices: string[];
 };
@@ -110,7 +103,6 @@ export async function resolveProjectEntrypoints(projectRoot: string, agentEntryp
   return {
     targets,
     importSources: customImportSources(agentEntrypoints, normalized.ignored),
-    decisions: resolved.decisions,
     notices,
   };
 }
@@ -340,12 +332,6 @@ export async function codexOverrideState(projectRoot: string, entry: Pick<CodexL
   const sourcePath = path.join(projectRoot, entry.source);
   if (!(await pathExists(sourcePath))) return "source-missing";
   return provenance.sha256 === overrideSourceHash(await readFile(sourcePath, "utf8")) ? "fresh" : "stale";
-}
-
-/** True when a keryx-generated override no longer matches its source — what `keryx update` would regenerate. */
-export async function isCodexOverrideStale(projectRoot: string, entry: Pick<CodexLocalRootEntry, "path" | "source">): Promise<boolean> {
-  const state = await codexOverrideState(projectRoot, entry);
-  return state === "stale" || state === "source-missing";
 }
 
 /** The override's size in bytes — block plus team content, the number Codex's cap applies to. `undefined` when there is no file. */

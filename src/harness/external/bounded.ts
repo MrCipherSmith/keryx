@@ -106,10 +106,6 @@ export class BoundedTranscript {
     return this.dropped;
   }
 
-  get droppedLines(): number {
-    return this.droppedLineCount;
-  }
-
   /** What is currently held, head plus tail. Never more than `headLimit + tailLimit` (+ newlines). */
   get retainedBytes(): number {
     return this.headBytes + this.tailBytes;
@@ -174,10 +170,6 @@ export class OutputBudget {
   private used = 0;
 
   constructor(readonly limit: number = DEFAULT_MAX_RUN_OUTPUT_BYTES) {}
-
-  get usedBytes(): number {
-    return this.used;
-  }
 
   add(bytes: number): boolean {
     this.used += bytes;

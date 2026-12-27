@@ -3,9 +3,15 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, sy
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ContainedWriteError } from "../../lib/contained-write";
-import { assertReasonsSpecific, runStocktake, stripSkillIdentity, type StocktakeReport } from "./stocktake";
+import { runStocktake, stripSkillIdentity, tagDuplicateReasons, type StocktakeReport } from "./stocktake";
 
 const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+
+function duplicateReasons(report: StocktakeReport): string[] {
+  return tagDuplicateReasons(report.entries)
+    .filter((entry) => entry.evidence.duplicateReasonOf !== undefined)
+    .map((entry) => entry.skillId);
+}
 
 async function withTempRoot<T>(fn: (root: string) => Promise<T> | T): Promise<T> {
   const root = mkdtempSync(path.join(tmpdir(), "stocktake-"));
@@ -24,7 +30,7 @@ describe("runStocktake", () => {
       for (const entry of report.entries) {
         expect(entry.reason.length).toBeGreaterThan(0);
       }
-      expect(() => assertReasonsSpecific(report)).not.toThrow();
+      expect(duplicateReasons(report)).toEqual([]);
     });
   }, 20_000);
 
@@ -120,8 +126,8 @@ describe("runStocktake", () => {
   }, 20_000);
 });
 
-describe("assertReasonsSpecific", () => {
-  test("throws when the same reason is reused across two different skills", () => {
+describe("tagDuplicateReasons", () => {
+  test("tags the entry when the same reason is reused across two different skills", () => {
     const report: StocktakeReport = {
       schemaVersion: "1.0.0",
       generatedAt: "2026-01-01T00:00:00.000Z",
@@ -133,10 +139,10 @@ describe("assertReasonsSpecific", () => {
       cache: { hits: 0, misses: 2 },
       unreadable: [],
     };
-    expect(() => assertReasonsSpecific(report)).toThrow();
+    expect(duplicateReasons(report)).toEqual(["a/two"]);
   });
 
-  test("does not throw when the same skill repeats its own reason", () => {
+  test("does not tag when the same skill repeats its own reason", () => {
     const report: StocktakeReport = {
       schemaVersion: "1.0.0",
       generatedAt: "2026-01-01T00:00:00.000Z",
@@ -145,7 +151,7 @@ describe("assertReasonsSpecific", () => {
       cache: { hits: 0, misses: 1 },
       unreadable: [],
     };
-    expect(() => assertReasonsSpecific(report)).not.toThrow();
+    expect(duplicateReasons(report)).toEqual([]);
   });
 
   // F23 (flow 309 review round 1): every reason is prefixed with the
@@ -154,7 +160,7 @@ describe("assertReasonsSpecific", () => {
   // prefix was identical (same closest neighbor, same score) — "satisfied
   // by construction". The comparison now strips each entry's own id/name
   // before comparing, so identical evidence under different ids IS flagged.
-  test("throws when two different skills carry identical evidence once their own ids are stripped", () => {
+  test("tags when two different skills carry identical evidence once their own ids are stripped", () => {
     const report: StocktakeReport = {
       schemaVersion: "1.0.0",
       generatedAt: "2026-01-01T00:00:00.000Z",
@@ -166,10 +172,10 @@ describe("assertReasonsSpecific", () => {
       cache: { hits: 0, misses: 2 },
       unreadable: [],
     };
-    expect(() => assertReasonsSpecific(report)).toThrow();
+    expect(duplicateReasons(report)).toEqual(["a/two"]);
   });
 
-  test("does not throw when two skills' evidence genuinely differs beyond their own ids", () => {
+  test("does not tag when two skills' evidence genuinely differs beyond their own ids", () => {
     const report: StocktakeReport = {
       schemaVersion: "1.0.0",
       generatedAt: "2026-01-01T00:00:00.000Z",
@@ -181,7 +187,7 @@ describe("assertReasonsSpecific", () => {
       cache: { hits: 0, misses: 2 },
       unreadable: [],
     };
-    expect(() => assertReasonsSpecific(report)).not.toThrow();
+    expect(duplicateReasons(report)).toEqual([]);
   });
 
   // R2-3 (flow 309 review round 2): the bare-name strip used a substring
@@ -204,7 +210,7 @@ describe("assertReasonsSpecific", () => {
     // skill's own id is stripped — MUST still be flagged. The over-stripping
     // bug would additionally eat "pr" out of "improve" for the first entry
     // only, which could mask or alter this collision unpredictably.
-    expect(() => assertReasonsSpecific(report)).toThrow();
+    expect(duplicateReasons(report)).toEqual(["quality/other"]);
   });
 });
 

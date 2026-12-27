@@ -371,7 +371,6 @@ function Explorer({
   const searchInFlight = useRef<Promise<MetaprojectResponse> | null>(null);
   const pageInFlight = useRef(false);
   const latestSearch = useRef({ query: "", snapshot: "", generation: 0 });
-  const content = useRef<HTMLElement>(null);
   const searchCache = useRef(new Map<string, NonNullable<typeof searchResult>>());
   const activeMode = useRef(mode);
   activeMode.current = mode;
@@ -960,7 +959,7 @@ function Explorer({
               )}
               </>}
             </nav>
-            <section className="metaproject-content" ref={content} aria-label={mode === "wiki" ? "Wiki article" : "Relationship graph"}>
+            <section className="metaproject-content" aria-label={mode === "wiki" ? "Wiki article" : "Relationship graph"}>
               {(detailError || (mode === "wiki" && relationshipError)) && (
                 <Banner tone="warn" role="alert">
                   <span>{[detailError, mode === "wiki" ? relationshipError : ""].filter(Boolean).join(" · ")}</span>

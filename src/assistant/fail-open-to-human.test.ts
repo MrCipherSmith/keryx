@@ -66,9 +66,9 @@ describe("the provider fails open to the human", () => {
     let stopped = false;
     await expectHumanKeepsIt({
       isStopped: () => stopped,
-      propose: async (input) => {
+      propose: async () => {
         stopped = true;
-        return { ok: true, text: '{"answer":"allow","reason":"ok","confidence":1}', model: { providerId: "p", modelId: "m" }, tier: input.tier };
+        return { ok: true, text: '{"answer":"allow","reason":"ok","confidence":1}', model: { providerId: "p", modelId: "m" } };
       },
     }, "stopped");
   });
@@ -79,7 +79,7 @@ describe("the provider fails open to the human", () => {
   });
   test("a model answer nobody can read still escalates, without a suggestion", async () => {
     submitRequest(request, dir);
-    const outcome = await createAssistantProvider({ dir, propose: async (i) => ({ ok: true, text: "sure, go ahead", model: { providerId: "p", modelId: "m" }, tier: i.tier }) }).consider(request);
+    const outcome = await createAssistantProvider({ dir, propose: async () => ({ ok: true, text: "sure, go ahead", model: { providerId: "p", modelId: "m" } }) }).consider(request);
     expect(outcome.kind).toBe("escalate");
     if (outcome.kind === "escalate") expect(outcome.suggestion).toBeUndefined();
   });
@@ -102,7 +102,7 @@ describe("the provider fails open to the human", () => {
       dir,
       currentStateRef: () => "state-2",
       reask: (r) => asked.push(r.id),
-      propose: async (i) => ({ ok: true, text: '{"answer":"allow","reason":"ok","confidence":1}', model: { providerId: "p", modelId: "m" }, tier: i.tier }),
+      propose: async () => ({ ok: true, text: '{"answer":"allow","reason":"ok","confidence":1}', model: { providerId: "p", modelId: "m" } }),
     }).consider(request);
     expect(outcome).toMatchObject({ kind: "escalate", reason: "stale-state" });
     expect(asked).toEqual(["req1"]);

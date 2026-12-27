@@ -189,23 +189,8 @@ async function makePeer(root: string, instanceId: string, name: string): Promise
       });
     },
     resolveRef: resolveRefImpl,
-    async reply(ref, body) {
-      const resolved = resolveRefImpl(ref);
-      if (resolved === undefined) {
-        throw new BusRefusal("unknown-message", `no rendered message matches ${JSON.stringify(ref)}`);
-      }
-      return sendMessage(root, {
-        toLabel: `@${resolved.fromName}`,
-        kind: "reply",
-        body,
-        replyTo: resolved.id,
-        toInstanceId: resolved.fromInstanceId,
-        origin: "operator",
-        from: { instanceId, name, origin: "operator" },
-        now,
-        liveness: { isAlive: () => true, host: "test-host" },
-        env: {},
-      });
+    async reply() {
+      throw new BusRefusal("unknown-message", "reply is not used by this test double");
     },
     async sendAsAgent(toLabel, kind, body) {
       return sendMessage(root, {

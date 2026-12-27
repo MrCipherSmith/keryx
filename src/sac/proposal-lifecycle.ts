@@ -384,24 +384,9 @@ export class ProposalLifecycleService {
    * same "fail toward stale, not toward fresh" posture `targetWriteOrStale`'s
    * own `catch` block already takes.
    *
-   * Flow 165 fix (finding C): this method is a read-only DISPLAY check
-   * (catch-up's per-proposal freshness re-check, AC3), not a write-path
-   * authorization gate — unlike `targetWriteOrStale`'s real accept-time
-   * evidence check, which legitimately still calls
-   * `validateEvidence(evidence, true, actor, workspaceId)` ->
-   * `workspaces.readEvidenceAtUse`, requiring review-level (editor/owner)
-   * authorization because it gates a real write. Routing THIS method through
-   * that same review-gated path meant a plain viewer-role actor — who
-   * `listVisibleProposedProposals` already deemed allowed to SEE this
-   * proposal at all — got `access_denied` internally on every call, which
-   * this method's `catch` then silently turned into a false "stale" signal
-   * regardless of the evidence's real state. Reads evidence the same
-   * action-agnostic way `scanEvidenceSecurityGate` already does
-   * (`resolveWorkspaceReference` + `readWorkspaceFileNoFollow`, no
-   * `workspaces.readEvidenceAtUse` involved) instead. `actor` is kept in the
-   * signature for call-site compatibility (catch-up.ts's caller already has
-   * one in hand) but is intentionally unused here — visibility was already
-   * established by the caller's own `listVisibleProposedProposals` filter.
+   * Deliberately not review-authorized: this is a read-only display check, and
+   * a viewer who may see the proposal may also see its freshness. `_actor` is
+   * unused.
    */
   async isEvidenceFresh(proposal: Proposal, _actor: TrustedActorContext): Promise<boolean> {
     const readEvidenceFile = this.options.readEvidenceFile ?? readWorkspaceFileNoFollow;
@@ -583,7 +568,7 @@ export class ProposalLifecycleService {
   }
 
   private async actor(request: unknown, correlationId: string): Promise<TrustedActorContext> { const actor = await this.options.authorizationServer.actorContextFor(request, correlationId); if (!actor) throw new ProposalLifecycleError("access_denied", "trusted ActorContext is required"); return actor; }
-  private async strict(expected?: string): Promise<string> { const gate = await evaluateStrictSacGuard({ guard: this.options.guard, operation: "write" }); const revision = this.options.guard.mode === "strict" ? this.options.guard.policyRevision : undefined; if (!gate.allowed || !revision || revision !== this.options.policyRevision || (expected && revision !== expected)) throw new ProposalLifecycleError("guard_denied", "strict SAC guard/policy revision denied lifecycle write"); return revision; }
+  private async strict(expected?: string): Promise<string> { const gate = await evaluateStrictSacGuard({ guard: this.options.guard }); const revision = this.options.guard.mode === "strict" ? this.options.guard.policyRevision : undefined; if (!gate.allowed || !revision || revision !== this.options.policyRevision || (expected && revision !== expected)) throw new ProposalLifecycleError("guard_denied", "strict SAC guard/policy revision denied lifecycle write"); return revision; }
   private async validateEvidence(evidence: Evidence[], requireRevision = false, actor?: TrustedActorContext, workspaceId?: string): Promise<void> { for (const item of evidence) { if (requireRevision) { if (!actor || !workspaceId) throw new ProposalLifecycleError("stale", "missing owner-use actor"); const content = await this.options.workspaces.readEvidenceAtUse({ actorContext: actor, workspaceId, uri: item.uri }); if (hash(content.toString("utf8")) !== item.revision) throw new ProposalLifecycleError("stale", "evidence revision changed"); } else await resolveWorkspaceReference({ workspaceRoot: this.root, kind: item.kind as "evidence", uri: item.uri }); } }
   /**
    * `security.gate` set at proposal creation (SLATE-12), computed at

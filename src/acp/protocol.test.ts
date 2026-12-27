@@ -9,21 +9,15 @@ import {
   ACP_IMPLEMENTED_AGENT_METHODS,
   ACP_PROTOCOL_VERSION,
   ACP_REFUSED_AGENT_METHODS,
-  ACP_SCHEMA_SOURCE,
-  ACP_STOP_REASONS,
   ACP_SUPPORTED_PROTOCOL_VERSIONS,
   KERYX_AGENT_CAPABILITIES,
   KERYX_AUTH_METHODS,
   negotiateProtocolVersion,
-  permissionGranted,
   requireObjectParams,
   requireStringField,
-  unsupportedProtocolVersion,
   type AcpAvailableCommand,
-  type AcpPermissionOption,
   type AcpSessionConfigOption,
   type AcpSessionUpdate,
-  type AcpSetSessionConfigOptionRequest,
   type AcpSetSessionConfigOptionResponse,
 } from "./protocol";
 
@@ -32,7 +26,6 @@ import {
 test("keryx pins ACP v1 and advertises exactly that", () => {
   expect(ACP_PROTOCOL_VERSION).toBe(1);
   expect(ACP_SUPPORTED_PROTOCOL_VERSIONS).toEqual([1]);
-  expect(ACP_SCHEMA_SOURCE).toContain("schema/v1");
 });
 
 test("the advertised agent capabilities are exactly the promises keryx keeps", () => {
@@ -109,13 +102,6 @@ test("the method names match the schema's own spelling", () => {
     "terminal/wait_for_exit",
   ]);
   expect(ACP_CANCEL_REQUEST_METHOD).toBe("$/cancel_request");
-  expect(ACP_STOP_REASONS).toEqual([
-    "end_turn",
-    "max_tokens",
-    "max_turn_requests",
-    "refusal",
-    "cancelled",
-  ]);
 });
 
 test("the version a client asks for is answered exactly when keryx serves it", () => {
@@ -148,33 +134,6 @@ test("a version below keryx's floor is refused rather than silently upgraded", (
   if (outcome.kind === "refuse") {
     expect(outcome.error.message).toContain("cannot speak anything older");
   }
-});
-
-test("the refusal is also available as a throwable carrying the same shape", () => {
-  const error = unsupportedProtocolVersion(0, "too old");
-
-  expect(error.code).toBe(JSON_RPC_ERROR_CODES.invalidParams);
-  expect(error.toErrorObject().data).toEqual({ requested: 0, supported: [1], latest: 1 });
-});
-
-// The prose docs show `outcome: "granted" | "denied"`. The schema does not: a
-// denial is a SELECTED option whose kind rejects, and `cancelled` is not an
-// answer at all. Anything that reads this as a boolean has to get both right.
-test("permission is granted only by an explicit allow option", () => {
-  const options: readonly AcpPermissionOption[] = [
-    { optionId: "yes", name: "Allow", kind: "allow_once" },
-    { optionId: "always", name: "Always allow", kind: "allow_always" },
-    { optionId: "no", name: "Reject", kind: "reject_once" },
-    { optionId: "never", name: "Never", kind: "reject_always" },
-  ];
-
-  expect(permissionGranted({ outcome: { outcome: "selected", optionId: "yes" } }, options)).toBe(true);
-  expect(permissionGranted({ outcome: { outcome: "selected", optionId: "always" } }, options)).toBe(true);
-  expect(permissionGranted({ outcome: { outcome: "selected", optionId: "no" } }, options)).toBe(false);
-  expect(permissionGranted({ outcome: { outcome: "selected", optionId: "never" } }, options)).toBe(false);
-  expect(permissionGranted({ outcome: { outcome: "cancelled" } }, options)).toBe(false);
-  // An option id the agent never offered is not an allow.
-  expect(permissionGranted({ outcome: { outcome: "selected", optionId: "ghost" } }, options)).toBe(false);
 });
 
 test("params helpers raise invalid-params rather than letting a TypeError escape", () => {
@@ -229,11 +188,9 @@ test("available commands, config options and their updates carry the published f
     currentValue: "a/b",
     options: [{ value: "a/b", name: "b", description: "a" }],
   };
-  const request: AcpSetSessionConfigOptionRequest = { sessionId: "s", configId: "model", value: "a/b" };
   const response: AcpSetSessionConfigOptionResponse = { configOptions: [option] };
   const commandsUpdate: AcpSessionUpdate = { sessionUpdate: "available_commands_update", availableCommands: [command] };
   const optionsUpdate: AcpSessionUpdate = { sessionUpdate: "config_option_update", configOptions: [option] };
-  expect(Object.keys(request).sort()).toEqual(["configId", "sessionId", "value"]);
   expect(response.configOptions[0]?.category).toBe("model");
   expect(commandsUpdate).toMatchObject({ availableCommands: [{ name: "model", input: { hint: "model id" } }] });
   expect(optionsUpdate).toMatchObject({ configOptions: [{ type: "select", currentValue: "a/b" }] });

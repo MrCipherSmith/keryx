@@ -1,5 +1,4 @@
 export const REVIEW_AGENTS_STATE_VERSION = 1 as const;
-export const REVIEW_AGENTS_CONFIG_VERSION = 1 as const;
 
 export type ReviewAgentRole = "coordinator" | "worker" | "scout" | "validator";
 export type ReviewAgentAssignmentStatus =

@@ -2,11 +2,6 @@ import { OLDER_FILES_NOT_ERASED, RECORD_NOT_WRITTEN } from "./channel-record";
 import { ChannelsClient } from "./channels-client";
 
 /** Private stdin contract for the bundled native bridge. Credentials never enter argv or HTTP. */
-export type DesktopChannelRequest =
-  | { action: "status" }
-  | { action: "begin"; token: string; expectedRevision: number | null }
-  | { action: "operation-status" | "cancel" | "confirm" | "confirm-account"; operationId: string; expectedRevision: number | null }
-  | { action: "test" | "disconnect" | "group-link"; expectedRevision: number | null };
 
 export async function desktopTelegramChannel(value: unknown, client = new ChannelsClient()): Promise<unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return { ok: false, code: "invalid" };

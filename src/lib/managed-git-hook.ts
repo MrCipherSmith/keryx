@@ -288,9 +288,7 @@ export async function removeManagedHookOrWarn(
 // ATTRIBUTION_PATTERNS, built from the tables below in a dialect JavaScript
 // and POSIX awk read identically (bracket expressions and explicit [ \t] only:
 // no [[:class:]], no backslash-escaped metacharacters). The shell check embeds
-// them in an awk program; `findAttributionViolations` is its TypeScript twin,
-// running the same patterns through the same line walk, and the tests run
-// every sample through both.
+// them in an awk program, and the tests run every sample through it.
 // ---------------------------------------------------------------------------
 
 /** Block id of the managed block inside `<hooks>/commit-msg`. */
@@ -432,83 +430,6 @@ export const ATTRIBUTION_PATTERNS = {
   generated: `^[^a-z0-9]*generated(${SP}+|-)(by|with)[^a-z0-9]+(the${SP}+)?${NAME}${SP}*($|[^ \\t0-9a-z-])`,
 } as const;
 
-const CO_AUTHOR_NAME_RE = new RegExp(ATTRIBUTION_PATTERNS.coAuthorName);
-const CO_AUTHOR_EMAIL_RE = new RegExp(ATTRIBUTION_PATTERNS.coAuthorEmail);
-const GENERATED_RE = new RegExp(ATTRIBUTION_PATTERNS.generated);
-
-export interface AttributionViolation {
-  /** 1-based line number in the message file. */
-  readonly line: number;
-  readonly reason: "co-author-trailer" | "generated-by-line";
-  readonly text: string;
-}
-
-/** How git will clean the message up, as far as a commit-msg hook can know it. */
-export interface CommitMessageContext {
-  /** `git config commit.cleanup` (unset: `null`/omitted). A `--cleanup=` flag on the command line is invisible to a hook. */
-  readonly cleanup?: string | null;
-  /** `core.commentString` / `core.commentChar` (unset: `#`; `auto`: no line is treated as a comment). */
-  readonly commentChar?: string | null;
-  /** Whether git opened an editor for the message; git sets `GIT_EDITOR=:` for the hook when it did not (`-m`, `-F`, `--no-edit`). Default true. */
-  readonly edited?: boolean;
-}
-
-function asciiLower(value: string): string {
-  return value.replace(/[A-Z]/g, (char) => char.toLowerCase());
-}
-
-/**
- * Which lines git will keep, decided exactly as the awk program's BEGIN block
- * decides it:
- * - comment lines are dropped only by `strip`, and by `default` when the
- *   message was edited (`default` without an editor behaves as `whitespace`).
- *   `whitespace`, `verbatim` and `scissors` keep them, so they are checked.
- * - the scissors line ends the message when an editor was used (`git commit
- *   -v` truncates there in every mode) or the mode is `scissors`.
- */
-function messageRules(context: CommitMessageContext): {
-  keepComments: boolean;
-  stopAtScissors: boolean;
-  commentChar: string;
-  autoComment: boolean;
-} {
-  const mode = asciiLower(context.cleanup ?? "");
-  const edited = context.edited ?? true;
-  const commentChar = context.commentChar ? context.commentChar : "#";
-  return {
-    keepComments:
-      mode === "verbatim" || mode === "whitespace" || mode === "scissors" || ((mode === "" || mode === "default") && !edited),
-    stopAtScissors: edited || mode === "scissors",
-    commentChar,
-    autoComment: asciiLower(commentChar) === "auto",
-  };
-}
-
-function isScissorsLine(line: string, commentChar: string, autoComment: boolean): boolean {
-  if (autoComment) {
-    return line.length === SCISSORS.length + 1 && AUTO_COMMENT_CHARS.includes(line.charAt(0)) && line.slice(1) === SCISSORS;
-  }
-  return line === `${commentChar}${SCISSORS}`;
-}
-
-/** Lines of `message` that carry AI attribution: the TypeScript twin of the awk program in `keryx-commit-msg`. */
-export function findAttributionViolations(message: string, context: CommitMessageContext = {}): AttributionViolation[] {
-  const rules = messageRules(context);
-  const violations: AttributionViolation[] = [];
-  const lines = message.split("\n");
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = (lines[index] ?? "").replace(/\r$/, "");
-    if (rules.stopAtScissors && isScissorsLine(line, rules.commentChar, rules.autoComment)) break;
-    if (!rules.keepComments && !rules.autoComment && line.startsWith(rules.commentChar)) continue;
-    const lower = asciiLower(line);
-    if (CO_AUTHOR_NAME_RE.test(lower) || CO_AUTHOR_EMAIL_RE.test(lower)) {
-      violations.push({ line: index + 1, reason: "co-author-trailer", text: line });
-    } else if (GENERATED_RE.test(lower)) {
-      violations.push({ line: index + 1, reason: "generated-by-line", text: line });
-    }
-  }
-  return violations;
-}
 
 function renderAwkProgram(): string {
   const program = `BEGIN {
@@ -990,8 +911,6 @@ export type CommitMsgHookState =
       /** Why git will not (or cannot be shown to) run the check. */
       readonly reason: string;
       readonly fix?: string;
-      readonly effectiveHooksDir?: string;
-      readonly managedHooksDir?: string;
     };
 
 function isExecutable(mode: number): boolean {
@@ -1060,8 +979,6 @@ export async function inspectCommitMsgHook(projectRoot: string): Promise<CommitM
       state: "inactive",
       reason: `git runs hooks from ${effectiveReal} (core.hooksPath), not ${managedReal} where ${COMMIT_MSG_CHECK_SCRIPT} is installed, and ${effectiveHookPath} does not call it`,
       fix: `add this line to ${shellQuote(effectiveHookPath)}, before any exec or exit: "$(git rev-parse --git-common-dir)/hooks/${COMMIT_MSG_CHECK_SCRIPT}" "$1" || exit 1 (or unset core.hooksPath)`,
-      effectiveHooksDir: effectiveReal,
-      managedHooksDir: managedReal,
     };
   }
   if (!hook.exists) {

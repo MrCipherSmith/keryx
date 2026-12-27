@@ -16,14 +16,6 @@ export const DEFAULT_EMBED_DIMS = 96;
 export type EmbedInput = { texts: string[] };
 export type EmbedOutput = Float32Array[];
 
-// The interface named in the spec; the index/rerank consume this shape. An
-// adapter obtained from the seam is bridged into an `Embedder` (below).
-export interface EmbeddingAdapter {
-  readonly name: typeof MEMORY_EMBEDDING_ID;
-  isAvailable(): Promise<boolean>;
-  embed(texts: string[]): Promise<Float32Array[]>;
-}
-
 // A plain vectorizer function — what the index + rerank actually call.
 export type Embedder = (texts: string[]) => Promise<Float32Array[]>;
 

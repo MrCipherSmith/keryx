@@ -1,7 +1,6 @@
 /* Color palettes override the token set for their own display mode. */
 
 :root[data-palette="light-sky"][data-theme="light"] {
-  color-scheme: light;
   --bg-canvas: #edf3fa;
   --bg-surface: #fbfdff;
   --bg-sunken: #e4edf7;
@@ -36,7 +35,6 @@
 }
 
 :root[data-palette="light-linen"][data-theme="light"] {
-  color-scheme: light;
   --bg-canvas: #f5eee2;
   --bg-surface: #fffcf5;
   --bg-sunken: #efe5d4;
@@ -71,7 +69,6 @@
 }
 
 :root[data-palette="light-rose"][data-theme="light"] {
-  color-scheme: light;
   --bg-canvas: #f7edf1;
   --bg-surface: #fffafd;
   --bg-sunken: #f0e1e9;
@@ -106,7 +103,6 @@
 }
 
 :root[data-palette="dark-navy"][data-theme="dark"] {
-  color-scheme: dark;
   --bg-canvas: #20252b;
   --bg-surface: #292f36;
   --bg-sunken: #1a1e23;
@@ -141,7 +137,6 @@
 }
 
 :root[data-palette="dark-ember"][data-theme="dark"] {
-  color-scheme: dark;
   --bg-canvas: #201b1b;
   --bg-surface: #2b2424;
   --bg-sunken: #191515;
@@ -176,7 +171,6 @@
 }
 
 :root[data-palette="dark-paper"][data-theme="dark"] {
-  color-scheme: dark;
   --bg-canvas: #211c18;
   --bg-surface: #2d251e;
   --bg-sunken: #1a1612;
@@ -211,7 +205,6 @@
 }
 
 :root[data-palette="dark-petrol"][data-theme="dark"] {
-  color-scheme: dark;
   --bg-canvas: #132725;
   --bg-surface: #1e3330;
   --bg-sunken: #0e1e1c;
@@ -246,7 +239,6 @@
 }
 
 :root[data-palette="dark-wine"][data-theme="dark"] {
-  color-scheme: dark;
   --bg-canvas: #271e27;
   --bg-surface: #352733;
   --bg-sunken: #1e171e;
@@ -281,7 +273,6 @@
 }
 
 :root[data-palette="black-mono"][data-theme="dark"] {
-  color-scheme: dark;
   --bg-canvas: #000000;
   --bg-surface: #0f0f0f;
   --bg-sunken: #000000;
@@ -316,7 +307,6 @@
 }
 
 :root[data-palette="black-navy"][data-theme="dark"] {
-  color-scheme: dark;
   --bg-canvas: #000000;
   --bg-surface: #0a0d12;
   --bg-sunken: #000000;
@@ -351,7 +341,6 @@
 }
 
 :root[data-palette="black-petrol"][data-theme="dark"] {
-  color-scheme: dark;
   --bg-canvas: #000000;
   --bg-surface: #0a1110;
   --bg-sunken: #000000;
@@ -386,7 +375,6 @@
 }
 
 :root[data-palette="black-wine"][data-theme="dark"] {
-  color-scheme: dark;
   --bg-canvas: #000000;
   --bg-surface: #120c11;
   --bg-sunken: #000000;
@@ -421,7 +409,6 @@
 }
 
 :root[data-palette="black-ember"][data-theme="dark"] {
-  color-scheme: dark;
   --bg-canvas: #000000;
   --bg-surface: #110b0b;
   --bg-sunken: #000000;

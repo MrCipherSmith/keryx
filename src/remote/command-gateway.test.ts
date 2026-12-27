@@ -2,7 +2,7 @@
 // Anything else answers "not available remotely" with the reason, and nothing runs.
 
 import { describe, expect, it } from "bun:test";
-import { classifyRemoteCommand, isAddressedToOtherBot, menuNamesAreValid, REMOTE_COMMANDS, REMOTE_REFUSED, remoteMenu } from "./command-gateway";
+import { classifyRemoteCommand, isAddressedToOtherBot, REMOTE_COMMANDS, REMOTE_REFUSED, remoteMenu } from "./command-gateway";
 import { commandHarness, waitFor } from "./command.test-helpers";
 
 const ALLOWED_TEXT = ["/help", "/status", "/doctor", "/new", "/compact", "/think expand", "/goal", "/queue", "/reasoning", "/theme dark", "/plan"];
@@ -89,7 +89,6 @@ describe("the allowlist (AC1)", () => {
   });
 
   it("has menu names Telegram accepts", () => {
-    expect(menuNamesAreValid()).toBe(true);
     for (const entry of remoteMenu()) {
       expect(entry.command).toMatch(/^[a-z0-9_]{1,32}$/);
       expect(entry.description.length).toBeGreaterThan(0);

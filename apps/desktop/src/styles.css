@@ -89,10 +89,6 @@ button { font: inherit; }
 .rail-btn:hover { background: var(--bg-hover); color: var(--fg); }
 .rail-btn.is-active { background: var(--accent-soft); color: var(--accent-text); }
 .rail-label { font-size: calc(10px * var(--text-scale)); font-weight: 600; letter-spacing: 0.01em; }
-.rail-badge {
-  position: absolute; top: 2px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--r-pill);
-  font: 700 calc(9.5px * var(--text-scale))/16px var(--font); text-align: center; color: var(--accent-fg); background: var(--accent);
-}
 /* Projects on the rail: initials on a per-project tint, a dot for live work or a waiting answer. */
 .rail-projects { display: flex; flex-direction: column; align-items: center; gap: 6px; min-height: 0; overflow-y: auto; padding: 2px 0; }
 .rail-project {
@@ -201,7 +197,6 @@ button { font: inherit; }
 .sidebar-resize:hover, .sidebar-resize:active { background: var(--accent-soft); }
 /* Not docked: the window's left edge reveals the sidebar over the conversation while the pointer is on it. */
 .sidebar-hover-zone { position: absolute; left: 0; top: 0; bottom: 0; width: 10px; z-index: 19; }
-.session-main { position: relative; }
 .titlebar-toggle { color: var(--fg-subtle); }
 .titlebar-toggle.is-on { color: var(--accent-text); background: var(--bg-selected); }
 /* The session's Team Hub share: its switch and the state keryx reports, which the text carries (the colour only repeats it). */
@@ -307,9 +302,6 @@ button { font: inherit; }
 @keyframes slide-left { from { transform: translateX(-16px); opacity: 0; } }
 
 .session-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
-.session-head { display: flex; align-items: center; gap: var(--sp-2); height: 44px; padding: 0 var(--sp-4); flex: none; border-bottom: 1px solid var(--border); }
-.session-title { font-size: var(--fs-md); font-weight: 600; }
-.head-status { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--accent-text); }
 .session-banners { padding: var(--sp-3) var(--sp-5) 0; display: grid; gap: var(--sp-2); }
 .session-banners .inline-banner { margin: 0; }
 .exit-banner { border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent); background: var(--danger-soft); border-radius: var(--r-lg); padding: var(--sp-2) var(--sp-3); color: var(--fg); }
@@ -562,7 +554,6 @@ button { font: inherit; }
 .queue-row-editor .queue-row-actions { justify-content: flex-end; }
 .queue-row-actions { flex: none; display: flex; align-items: center; gap: 4px; }
 .command-card { margin: var(--sp-2) 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-surface); }
-.command-card.is-ok { border-color: var(--border); }
 .command-card.is-ok .command-head > .icon:first-child { color: var(--ok); }
 .command-card.is-refused { border-color: color-mix(in srgb, var(--warn) 30%, transparent); background: transparent; }
 .command-card.is-error { border-color: color-mix(in srgb, var(--danger) 30%, transparent); background: transparent; }
@@ -654,7 +645,6 @@ button { font: inherit; }
   display: block; margin: 6px 0 4px; padding: 0; max-width: min(360px, 100%); background: var(--bg-sunken);
   border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; cursor: zoom-in;
 }
-.md-thumb[hidden] { display: none; }
 .md-thumb img { display: block; max-width: 100%; max-height: 220px; object-fit: contain; }
 .md-thumb:hover { border-color: var(--border-strong); }
 .img-preview {

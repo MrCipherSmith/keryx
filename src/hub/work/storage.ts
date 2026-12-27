@@ -358,12 +358,6 @@ export function workRepository(db: Database) {
         const row = db.query<{project_id:string;managed_flow_id:string},[string]>('SELECT project_id,managed_flow_id FROM hub_work_conversions WHERE legacy_flow_id=?').get(legacyFlowId);
         return row ? { projectId: row.project_id, managedFlowId: row.managed_flow_id } : undefined;
     };
-    const conversions = () => db.query<{
-        project_id: string;
-        legacy_flow_id: string;
-        managed_flow_id: string;
-    }, [
-    ]>('SELECT project_id,legacy_flow_id,managed_flow_id FROM hub_work_conversions').all();
     const markConverted = (projectId: string, legacyFlowId: string, managedFlowId: string) => {
         activateWriter();
         db.query('INSERT INTO hub_work_conversions(project_id,legacy_flow_id,managed_flow_id) VALUES(?,?,?)').run(projectId, legacyFlowId, managedFlowId);
@@ -456,6 +450,6 @@ export function workRepository(db: Database) {
         db.query('DELETE FROM hub_work_observation_jobs WHERE project_id=? AND actor_id=? AND operation_id=?').run(projectId, actorId, operationId);
     };
     return {
-        attentionPage, snapshotState, readState, record, recordState, commandState, operation, currentSequence, eventsAfter, nextRevisionNumber, gitObservations, saveGitObservation, nextObservationGeneration, observationJob, saveObservationJob, deleteObservationJob, executionReservation, reservationForRun, reservationsForAttempt, pendingReservationsForSession, saveExecutionReservation, load, save, archiveDocument, documentVersion, cursorSecret, conversion, conversionForLegacy, conversions, markConverted, saveLegacyPreview, legacyPreview
+        attentionPage, snapshotState, readState, record, recordState, commandState, operation, currentSequence, eventsAfter, nextRevisionNumber, gitObservations, saveGitObservation, nextObservationGeneration, observationJob, saveObservationJob, deleteObservationJob, executionReservation, reservationForRun, reservationsForAttempt, pendingReservationsForSession, saveExecutionReservation, load, save, archiveDocument, documentVersion, cursorSecret, conversion, conversionForLegacy, markConverted, saveLegacyPreview, legacyPreview
     };
 }

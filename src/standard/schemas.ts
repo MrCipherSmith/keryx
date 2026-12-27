@@ -146,9 +146,3 @@ export const METAPROJECT_SCHEMA: JsonSchema = {
     },
   },
 };
-
-// Registry of named external schema refs used by METAPROJECT_SCHEMA
-// (`{ "$ref": "module.schema.json" }`).
-export const SCHEMA_REGISTRY: Record<string, JsonSchema> = {
-  "module.schema.json": MODULE_SCHEMA,
-};

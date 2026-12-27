@@ -181,39 +181,3 @@ export function placePathWithinSync(projectRoot: string, candidate: string, cwd:
   }
   return { ok: true, path: effective };
 }
-
-/**
- * Synchronous twin of {@link resolveContainedPath}, for the command paths that
- * are synchronous end to end (`agents monitor`). Same rules, same order: real
- * path first, containment before existence.
- */
-export function resolveContainedPathSync(projectRoot: string, candidate: string, baseDir?: string): ContainedPathResult {
-  try {
-    const rootStat = lstatSync(projectRoot);
-    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-      return { ok: false, reason: "outside-project", message: "refused: project root changed" };
-    }
-  } catch {
-    return { ok: false, reason: "not-found", message: `no such file or directory: ${candidate}` };
-  }
-  const rootReal = realOrResolved(projectRoot);
-  const absolute = path.resolve(baseDir ?? rootReal, candidate);
-
-  let real: string | null;
-  try {
-    real = realpathSync(absolute);
-  } catch {
-    real = null;
-  }
-  const effective = real ?? absolute;
-
-  if (!isInside(rootReal, effective)) {
-    return { ok: false, reason: "outside-project", message: outsideProjectMessage(candidate, rootReal) };
-  }
-
-  if (real === null) {
-    return { ok: false, reason: "not-found", message: `no such file or directory: ${candidate}` };
-  }
-
-  return { ok: true, path: real };
-}

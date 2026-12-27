@@ -2,7 +2,7 @@
 // and the author answered it; Desktop's update shares its checks.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { DeskRun, DeskRunKey } from "./desk-run-types";
-import { advanceReview, reviewedAttempt, updateRoundOptions } from "./review-advance";
+import { advanceReview, reviewedAttempt } from "./review-advance";
 import { runReviewAdvance } from "../commands/review-advance";
 import { canContinueDeskRun, hasDeskWorker } from "./desk-run-types";
 import type { ReviewRecord } from "./review-state";
@@ -45,7 +45,6 @@ describe("keryx review advance", () => {
     const { starts, deps: d } = deps([reviewed]);
     await advanceReview({ repo: key.repo, number: 7 }, d);
     expect(starts).toEqual([{ revision: { baseSha: A, headSha: C, authorRequested: true }, options: { mode: "auto", flowId: "488" } }]);
-    expect(updateRoundOptions(undefined)).toBeUndefined();
   });
 
   test("AC5: an unpublished round refuses with round-unpublished and names catch-up", async () => {

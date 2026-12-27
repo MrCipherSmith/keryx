@@ -62,7 +62,6 @@ function build(over: Partial<DigestContentInput> & { items?: readonly DigestItem
     failures: over.failures ?? [],
     chains: over.chains ?? [],
     now: NOW,
-    ...(over.stuckDays !== undefined ? { stuckDays: over.stuckDays } : {}),
   });
 }
 
@@ -113,11 +112,6 @@ describe("AC5: what is stuck", () => {
     ]);
     expect(text).toContain("Stuck");
     expect(text).not.toContain("Fresh PR\" by alice — no update");
-  });
-
-  test("the limit is the one given, so a stricter caller can ask for fewer days", () => {
-    const content = build({ previous: snapshotOf({}), items: [pr(8, { stamp: "2026-09-30T12:00:00Z" })], stuckDays: 2 });
-    expect(content.stuck).toHaveLength(1);
   });
 
   test("a CI failure that was already in the last snapshot is stuck; a first-time failure is not", () => {

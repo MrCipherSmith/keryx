@@ -103,21 +103,6 @@ otuiTest("KERYX_SKIP_BOOT=1 resolves without mounting anything, for the pty smok
   setup.renderer.destroy();
 });
 
-otuiTest("opts.skip=true resolves without mounting anything, independent of the env var", async () => {
-  const otui = requireOtui();
-  const setup = await otui.testing.createTestRenderer({ width: 40, height: 12 });
-
-  await playBootAnimation(otui.core, setup.renderer, {
-    onKeypress: (handler) => onKeypress(setup.renderer, handler),
-    durationMs: DEFAULT_BOOT_DURATION_MS,
-    skip: true,
-  });
-  await setup.flush();
-  expect(setup.captureCharFrame()).not.toContain("K E R Y X");
-
-  setup.renderer.destroy();
-});
-
 // --- flow 270 AC10 -----------------------------------------------------------
 
 otuiTest("the boot animation shows no loading steps: it did no work behind them", async () => {

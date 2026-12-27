@@ -1,7 +1,6 @@
 // Flow 305 — resolving `{kind:"provider-default"}` (PRD §5) to a concrete
-// model id, for the two callers that need a real `modelId` rather than a bare
-// provider name: the `subagents` category's `ChildModelRequest` construction
-// (`child-model-request.ts`, AC6) and `keryx routing list`/`/routing`'s display
+// model id, for callers that need a real `modelId` rather than a bare
+// provider name, such as `keryx routing list`/`/routing`'s display
 // of what a provider-default entry currently resolves to.
 //
 // PRD §5: "provider-default" resolves to that provider's own notion of a

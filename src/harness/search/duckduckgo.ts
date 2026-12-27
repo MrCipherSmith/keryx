@@ -37,11 +37,6 @@ export function isDuckDuckGoAnomaly(status: number, body: string): boolean {
   return ANOMALY_MARKERS.some((marker) => body.includes(marker));
 }
 
-/** Test seam: consecutive searches in one process otherwise wait 4000–8000 ms. */
-export function resetDuckDuckGoRateLimitForTests(): void {
-  lastSearchAt = 0;
-}
-
 /**
  * Test seam: collapse the inter-search gap and the anomaly ladder.
  *
@@ -54,12 +49,6 @@ export function setDuckDuckGoTimingForTests(next: {
 }): void {
   lastSearchAt = 0;
   timing = { ...timing, ...next };
-}
-
-/** Restore the measured production timings. */
-export function resetDuckDuckGoTimingForTests(): void {
-  lastSearchAt = 0;
-  timing = { minGapMs: MIN_GAP_MS, maxGapMs: MAX_GAP_MS, backoffMs: DUCKDUCKGO_ANOMALY_BACKOFF_MS };
 }
 
 export async function maybeDelayDuckDuckGoSearch(signal?: AbortSignal): Promise<void> {

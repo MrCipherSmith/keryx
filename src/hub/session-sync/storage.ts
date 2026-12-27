@@ -11,8 +11,6 @@ import {
   contextDigestOfLineDigests,
   digestOfCanonicalText,
   extendPrefixDigestWith,
-  type ArchiveResponse,
-  type ContextResponse,
   type SessionLine,
   type SessionTombstone,
   type SessionVisibility,
@@ -29,8 +27,7 @@ import {
  * route layer does, inside one transaction around these calls. Two things it
  * does itself, because paging needs them in SQL: the project list is filtered
  * by the viewer the caller names, and a read by id is confined to the project
- * the caller names. Both scopes are required arguments, so an unfiltered read
- * is written out at its call site.
+ * the caller names. Both scopes are required arguments.
  *
  * It also enforces what must hold whatever the caller does: archive sequence
  * numbers are contiguous from 0 inside a generation, a (session, generation,
@@ -173,13 +170,9 @@ export function decodeListCursor(value: string): ListCursor | undefined {
   return undefined;
 }
 
-/** Whose view a list is: a person sees their own sessions and the `project`-visible ones; `all-sessions` is every live session, for a caller that is not answering a person. */
-export type ListViewer = { id: string } | "all-sessions";
+/** Whose view a list is: a person sees their own sessions and the `project`-visible ones. */
+export type ListViewer = { id: string };
 
-/** A read by id that is not confined to a project, written out where it is meant. */
-export const ANY_PROJECT: unique symbol = Symbol("any-project");
-/** The project a read by id is confined to. */
-export type ProjectScope = string | typeof ANY_PROJECT;
 
 export type ListOptions = {
   limit?: number;
@@ -645,9 +638,9 @@ export function sessionSyncRepository(db: Database, options: SessionSyncReposito
     },
 
     /** A session or its tombstone by id. One that belongs to another project than `project` is reported as missing. */
-    get(id: string, project: ProjectScope): SessionLookup | undefined {
+    get(id: string, project: string): SessionLookup | undefined {
       const record = readRecord(id);
-      if (!record || (project !== ANY_PROJECT && record.projectId !== project)) return undefined;
+      if (!record || record.projectId !== project) return undefined;
       return lookupOf(record);
     },
 
@@ -672,7 +665,7 @@ export function sessionSyncRepository(db: Database, options: SessionSyncReposito
      */
     listByProject(projectId: string, viewer: ListViewer, options: ListOptions = {}): SessionPage {
       const limit = Math.max(1, Math.trunc(options.limit ?? SESSION_LIST_DEFAULT_LIMIT));
-      const viewerId = viewer === "all-sessions" ? null : viewer.id;
+      const viewerId = viewer.id;
       const after = options.after;
       const rows = after
         ? selectPageAfter.all(projectId, viewerId, viewerId, after.syncedAt, after.syncedAt, after.id, limit + 1)
@@ -742,12 +735,6 @@ export function sessionSyncRepository(db: Database, options: SessionSyncReposito
       })();
     },
 
-    /** One page of the current generation, from `fromSeq`. Undefined for a missing or tombstoned session. */
-    readArchive(sessionId: string, options: ArchiveReadOptions = {}): ArchiveResponse | undefined {
-      const page = archivePage(sessionId, options);
-      return page && { generation: page.generation, fromSeq: page.fromSeq, lines: page.rows.map((row) => ({ seq: row.seq, line: JSON.parse(row.body) as SessionLine })), nextSeq: page.nextSeq, hasMore: page.hasMore };
-    },
-
     /**
      * The same page as `readArchive`, as the JSON text of an `ArchiveResponse`, put together from the stored
      * line texts: no line is parsed or serialised again to be served.
@@ -757,12 +744,6 @@ export function sessionSyncRepository(db: Database, options: SessionSyncReposito
       if (!page) return undefined;
       const lines = page.rows.map((row) => `{"seq":${row.seq},"line":${row.body}}`).join(",");
       return `{"generation":${page.generation},"fromSeq":${page.fromSeq},"lines":[${lines}],"nextSeq":${page.nextSeq},"hasMore":${page.hasMore}}`;
-    },
-
-    /** The latest context window of the current generation, or undefined when none was uploaded. */
-    readContext(sessionId: string): ContextResponse | undefined {
-      const text = contextText(sessionId);
-      return text === undefined ? undefined : (JSON.parse(text) as ContextResponse);
     },
 
     /** The same answer as `readContext`, as the JSON text that was stored: nothing is parsed to serve it. */

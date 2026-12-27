@@ -118,7 +118,7 @@ This closes the exact process-ownership bug class hit live by other tools (FD-in
 
 ### Sandbox Reuse
 
-The background spawner goes through the identical `resolveShellEnv`/`resolveSandboxedSpawn` sandbox-mode resolution, fail-closed launcher refusal, restricted-network masking, and credential/env setup as the synchronous path. These are extracted into shared functions both paths call, not a parallel reimplementation. A background job under `KERYX_SANDBOX_SHELL=strict` gets the same containment as a synchronous one.
+The background spawner goes through the identical `resolveShellEnv`/`resolveShellSpawn` sandbox-mode resolution, fail-closed launcher refusal, restricted-network masking, and credential/env setup as the synchronous path. These are extracted into shared functions both paths call, not a parallel reimplementation. A background job under `KERYX_SANDBOX_SHELL=strict` gets the same containment as a synchronous one.
 
 ### Bounded Resources
 

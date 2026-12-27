@@ -113,8 +113,6 @@ export function createHubPush(input: Dependencies) {
   return {
     handle: http.handle,
     availability,
-    /** The presence window; 0 turns suppression off. */
-    presenceSeconds: config.presenceSeconds,
     /** Every person who holds a device, once, with the identity to rebuild their principal from. */
     owners,
     notify,
@@ -124,11 +122,6 @@ export function createHubPush(input: Dependencies) {
     locallyActive: notifier.locallyActive,
     /** A live-shell event was not offered because its machine is over its allowance. */
     throttled(): void { throttled += 1; },
-    /** Queues the notice for the named subscriptions and returns at once. */
-    sendTo(subscriptionIds: readonly string[], notice: PushNotice): void {
-      if (stopped || !availability().available) return;
-      sender.send(subscriptionIds, notice);
-    },
     settle: sender.settle,
     /** Drops what waits and aborts what is in flight; the store may be closed afterwards. */
     stop(): void {

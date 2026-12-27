@@ -59,13 +59,6 @@ export function validateLimit(value: unknown, field: string, maximum: number): n
   return value;
 }
 
-export function validateByteLimit(value: unknown, field: string, maximum: number): number {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > maximum) {
-    throw new MemoryValidationError(field, `must be an integer byte bound from 1 to ${maximum}`, `Choose a value in that range.`);
-  }
-  return value;
-}
-
 export function validateMemoryConfig(config: MemoryConfig): MemoryConfig {
   validateLimit(config.ranking.maxResults, "ranking.maxResults", MAX_GENERAL_RESULTS);
   validateLimit(config.index.k, "index.k", MAX_GENERAL_RESULTS);

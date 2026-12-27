@@ -24,11 +24,6 @@ export interface DigestStatus {
   readonly pending: number;
 }
 
-/** True for a schedule that is a digest. */
-export function isDigestSummary(summary: ScheduleSummary): boolean {
-  return summary.entry.action.digest !== undefined;
-}
-
 /** What the status needs of one stored schedule; the CLI and the TUI both build this from what they already loaded. */
 export interface DigestStatusInput {
   readonly name: string;
