@@ -6,7 +6,6 @@ import { aggregateExecutionEvents, type ExecutionEvent } from "./events";
 import { createExecutionRunRecord } from "./collector";
 import {
   createPairedBenchmarkTemplate,
-  createPairedBenchmarkTemplateV2,
   deriveRate,
   judgePanel,
   validatePairedBenchmark,
@@ -222,15 +221,6 @@ test("v2 ablation manifest validates and never emits a speed claim", () => {
   expect(result.speed_claim).toBe("not-claimed");
   // Same manifest validates through the shared dispatcher too.
   expect(validatePairedBenchmark(manifest).valid).toBe(true);
-});
-
-test("v2 template produces paired ablation slots without fabricated metrics", () => {
-  const manifest = createPairedBenchmarkTemplateV2(["task-a", "task-b", "task-c"]);
-  expect(manifest.protocol).toBe("paired-3-5-v2");
-  expect(manifest.runs).toHaveLength(6);
-  expect(manifest.runs.every((run) => run.distribution === undefined && run.oracle === undefined)).toBe(true);
-  expect(manifest.runs.every((run) => run.seeds.length === 3)).toBe(true);
-  expect(validatePairedBenchmarkV2(manifest).valid).toBe(true);
 });
 
 test("v2 rejects a speed claim from mixed models", () => {

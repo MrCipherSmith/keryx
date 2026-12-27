@@ -152,52 +152,6 @@ export type OracleManifestOptions = {
 
 const DEFAULT_MODEL = "gdgraph-oracle";
 
-function oracleRun(score: OracleTargetScore, options: OracleManifestOptions): PairedBenchmarkRunV2 {
-  const rates = oracleRates(score);
-  const run: PairedBenchmarkRunV2 = {
-    task_id: score.taskId,
-    variant: "baseline",
-    run_id: `${score.taskId}#1`,
-    ladder: options.ladder ?? "metastore",
-    model: options.model ?? DEFAULT_MODEL,
-    // Deterministic, agent-free oracle: no cache and no leakage surface by construction.
-    cacheState: options.cacheState ?? "unknown",
-    leakageAssertion: options.leakageAssertion ?? "not-applicable",
-    caseKind: "deterministic",
-    tokenCap: null,
-    // Deterministic case: exactly one run (spec §5.2, DETERMINISTIC_MIN_RUNS).
-    seeds: [1],
-    quality: "measured",
-    oracle: oracleMetrics(score),
-    ...(rates ? { rates } : {}),
-    human_interventions: null,
-  };
-  return run;
-}
-
-/**
- * Assemble a `paired-3-5-v2` manifest for the metastore ladder from per-target scores.
- * Requires 3-5 targets (the protocol's task-count bound); the returned manifest is designed
- * to pass validatePairedBenchmark — every oracle metric is measured (never zero-filled with
- * `unknown`), each rate carries its Wilson CI, and no speed claim is made.
- */
-export function buildOracleManifest(
-  inputs: readonly OracleScoreInput[],
-  options: OracleManifestOptions = {},
-): PairedBenchmarkManifestV2 {
-  const ladder = options.ladder ?? "metastore";
-  const scores = inputs.map(scoreOracleTarget);
-  const runs = scores.map((score) => oracleRun(score, options));
-  const taskIds = [...new Set(runs.map((run) => run.task_id))].sort();
-  return {
-    protocol: "paired-3-5-v2",
-    ladder,
-    task_ids: taskIds,
-    runs,
-    speedClaim: { claimed: false },
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Multi-gold scoring (decision (a)+(b)): score ONE system affected-set against
 // SEVERAL independently-derived golds and emit a separate, labeled oracle result
@@ -972,17 +926,3 @@ export async function persistEvidenceBundle(
   return dir;
 }
 
-/** Score every target, build the manifest, and persist all evidence bundles under `outDir`. */
-export async function runOracleAndPersist(
-  inputs: readonly OracleScoreInput[],
-  outDir: string,
-  options: OracleManifestOptions & EvidenceBundleContext = {},
-): Promise<{ manifest: PairedBenchmarkManifestV2; bundleDirs: string[] }> {
-  const manifest = buildOracleManifest(inputs, options);
-  const bundleDirs: string[] = [];
-  for (const input of inputs) {
-    const bundle = buildEvidenceBundle(input, options);
-    bundleDirs.push(await persistEvidenceBundle(outDir, bundle, options.ladder ?? "metastore"));
-  }
-  return { manifest, bundleDirs };
-}
