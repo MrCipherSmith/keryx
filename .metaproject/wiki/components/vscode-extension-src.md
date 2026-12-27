@@ -3,14 +3,14 @@ Title: Module vscode-extension/src
 Version: 1.0.0
 Type: component
 Status: accepted
-Summary: "`vscode-extension/src` groups 22 file(s). Exposes 8 public symbol(s)."
+Summary: "`vscode-extension/src` groups 21 file(s). Exposes 8 public symbol(s)."
 ---
 
 # Module vscode-extension/src
 
 ## Summary
 
-`vscode-extension/src` groups 22 file(s). Exposes 8 public symbol(s).
+`vscode-extension/src` groups 21 file(s). Exposes 8 public symbol(s).
 
 ## Overview
 
@@ -21,10 +21,10 @@ Summary: "`vscode-extension/src` groups 22 file(s). Exposes 8 public symbol(s)."
 The module has three layers.
 
 - **Thin `vscode` shell.** `extension.ts` wires the commands, tree views, hover provider, status bar and output channel together. It hands every decision to the pure modules. Its header notes that the test suite does not exercise it, so it is checked by review only.
-- **Pure logic.** `status-logic.ts` maps the first line of `keryx status` to a `KeryxStatusState` through `interpretStatus`. Unrecognised output reads as `"incomplete"`. The other pure modules are `status-bar-logic.ts` (`computeStatusBarSeverity`, `parseHealthGate`, `parseSecurityConfigState`), `tree-view-logic.ts` (`parseProjectsList`, `RECENT_TURNS_LIMIT`), `version-logic.ts` (`checkKeryxVersion`), `audit-log.ts` (`formatAuditLine`), `output-channel-logic.ts` (`parseSseBody`, `formatTurnEventLine`, `classifyMutatingOutcome`) and `hover-logic.ts`.
+- **Pure logic.** `status-logic.ts` maps the first line of `keryx status` to a `KeryxStatusState` through `interpretStatus`. Unrecognised output reads as `"incomplete"`. The other pure modules are `status-bar-logic.ts` (`computeStatusBarSeverity`, `parseHealthGate`, `parseSecurityConfigState`), `tree-view-logic.ts` (`parseProjectsList`, `RECENT_TURNS_LIMIT`), `version-logic.ts` (`checkKeryxVersion`), `audit-log.ts` (`formatAuditLine`), `output-channel-logic.ts` (`classifyMutatingOutcome`, `buildAuditEvent`) and `hover-logic.ts`.
 - **CLI seam.** `keryx-cli.ts` has `runKeryx`, which runs the `keryx` binary through `execFile`. A non-zero exit returns as a result with `exitCode`, because callers read the exit code. A missing binary raises `KeryxBinaryNotFoundError`, and an aborted call raises `KeryxAbortedError`.
 
-The `vscode` adapters sit on top of these. `status-bar.ts` (`KeryxStatusBar`) refreshes every 60 seconds and skips a tick while a refresh is still running. Each refresh runs `keryx status`, `keryx health status` and `keryx security status`. `tree-view.ts` provides the status, projects and recent-turns tree providers. `RUN_IN_TERMINAL_COMMAND` (`keryx.runInTerminal`) opens a fresh terminal for a tree item's action. `output-channel.ts` provides `KeryxOutputChannel`, whose `audit` method writes the audit lines. `hover-provider.ts` registers the hover provider. `turn-events.ts` copies the `keryx serve` turn-event shape by hand, because `vscode-extension/` is a separate TypeScript project.
+The `vscode` adapters sit on top of these. `status-bar.ts` (`KeryxStatusBar`) refreshes every 60 seconds and skips a tick while a refresh is still running. Each refresh runs `keryx status`, `keryx health status` and `keryx security status`. `tree-view.ts` provides the status, projects and recent-turns tree providers. `RUN_IN_TERMINAL_COMMAND` (`keryx.runInTerminal`) opens a fresh terminal for a tree item's action. `output-channel.ts` provides `KeryxOutputChannel`, whose `audit` method writes the audit lines. `hover-provider.ts` registers the hover provider.
 
 ## Key concepts
 
@@ -33,7 +33,6 @@ The `vscode` adapters sit on top of these. `status-bar.ts` (`KeryxStatusBar`) re
 - **Init prompt.** `shouldPromptInit` is true for `"not-initialized"` and `"incomplete"`. `initPromptMessage` gives the text. The extension runs `keryx init --yes` only when the user clicks "Run keryx init".
 - **Post-init outcome.** `shouldRevealAfterInit` is true only when init exits 0 and the status afterwards is `"ready"`. `initSucceededButNotReadyMessage` covers an exit of 0 with the workspace still not ready.
 - **Audit line.** One line per mutating action, in the form `[timestamp] actor=... action=... outcome=...`, with an optional `detail`. The actor is `"user"` or `"extension"`.
-- **Turn-event rendering.** `parseSseBody` parses an SSE body, and `formatTurnEventLine` renders each event as one line.
 - **Version advisory.** `MIN_KERYX_VERSION` is `"0.2.0"`. A binary below it shows a warning, and activation is never blocked.
 
 ## Main flows
