@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import type { Root } from "react-dom/client";
-import { githubGates, type GitHubAccountState, type GitHubGateInput, type GitHubGates } from "../github/gates";
+import type { GitHubAccountState, GitHubGates } from "../github/gates";
 import type { GitHubWorkspace, GitHubWorkspaceDeps, ReviewTabIndicator } from "../github/workspace";
-import type { ProjectGitHubAccount } from "../platform/githubAccounts";
 import type { ReviewWatcherSnapshot } from "../platform/reviewWatcher";
 import type { ReviewBoardSnapshot, ReviewCard } from "../review/types";
 import { registerDom, unregisterDom } from "../test/dom";
@@ -64,71 +63,19 @@ const renderRail = (value: GitHubWorkspace | null) => renderIn(value, <SideRail 
 const githubButton = () => document.querySelector<HTMLButtonElement>('.side-group-rail button[aria-label^="GitHub"]');
 const railNames = () => Array.from(document.querySelectorAll(".side-group-rail button")).map(button => button.getAttribute("aria-label"));
 
-// Spec §7.2, one entry per row of the table, in its order. The same rows as `github/workspace.test.ts`, here to check the
-// rail against each: the GitHub button is there exactly when `connected` is.
-const ready = (input: Partial<GitHubGateInput>): GitHubGateInput => ({
-  state: "ready", source: "project", project: null, ghActive: false, reviewViewer: null, localGitHub: false, ...input,
-});
-type Gate = Pick<GitHubGates, "connected" | "reason">;
-const open: Gate = { connected: true, reason: null };
-const closed = (reason: GitHubGates["reason"]): Gate => ({ connected: false, reason });
-const gates = (board: Gate, review: Gate): GitHubGates =>
-  ({ connected: board.connected, reason: board.reason, reviewConnected: review.connected, reviewReason: review.reason });
-const binding = (eligible: boolean, configured: boolean, login: string | null): ProjectGitHubAccount => ({ eligible, configured, login });
-const rows: Array<{ row: string; input: GitHubGateInput; expected: GitHubGates }> = [
-  { row: "no GitHub repository", input: ready({ project: binding(false, true, "me"), reviewViewer: "me", ghActive: true }),
-    expected: gates(closed("no-repository"), closed("no-repository")) },
-  { row: "local, account bound", input: ready({ project: binding(true, true, "me"), reviewViewer: "me" }), expected: gates(open, open) },
-  { row: "local, binding skipped", input: ready({ project: binding(true, true, null), ghActive: true }),
-    expected: gates(closed("skipped"), closed("skipped")) },
-  { row: "local, no binding decision, gh has an active account (D7)", input: ready({ project: binding(true, false, null), ghActive: true }),
-    expected: gates(open, open) },
-  { row: "local, no binding decision, no active gh account", input: ready({ project: binding(true, false, null), ghActive: false }),
-    expected: gates(closed("no-account"), closed("no-account")) },
-  { row: "SSH, host account, reviewViewer known", input: ready({ source: "ssh-host", project: binding(true, true, "remote"), reviewViewer: "remote" }),
-    expected: gates(open, open) },
-  { row: "SSH, host account, reviewViewer unknown", input: ready({ source: "ssh-host", project: binding(true, true, "remote") }),
-    expected: gates(closed("ssh-host-unavailable"), closed("ssh-host-unavailable")) },
-  { row: "SSH, this computer, localGitHub and reviewViewer",
-    input: ready({ source: "this-computer", project: binding(true, true, "remote"), reviewViewer: "remote", localGitHub: true }), expected: gates(open, open) },
-  { row: "SSH, this computer, localGitHub without reviewViewer",
-    input: ready({ source: "this-computer", project: binding(true, true, "remote"), localGitHub: true }), expected: gates(open, closed("ssh-host-unavailable")) },
-  { row: "SSH, this computer, reviewViewer without localGitHub",
-    input: ready({ source: "this-computer", project: binding(true, true, "remote"), reviewViewer: "remote" }), expected: gates(closed("ssh-browsing-unavailable"), open) },
-];
-
-describe("AC4: the GitHub rail button for every row of §7.2", () => {
-  for (const { row, input, expected } of rows) {
-    test(row, async () => {
-      const computed = githubGates(input);
-      expect(computed).toEqual(expected);
-      await renderRail(workspace("ready", computed));
-      expect(githubButton() !== null).toBe(expected.connected);
-      // The four groups are always there; GitHub comes last, after a separator, only while connected (§3.3).
-      expect(railNames()).toEqual(["Session", "Code", "Terminal", "Browser", ...(expected.connected ? ["GitHub"] : [])]);
-      expect(document.querySelectorAll('.side-group-rail [role="separator"]')).toHaveLength(expected.connected ? 1 : 0);
-    });
-  }
-
-  test("the two SSH this-computer rows are where the gates differ, and the rail follows connected, not reviewConnected", async () => {
-    const differing = rows.filter(({ input }) => {
-      const computed = githubGates(input);
-      return computed.connected !== computed.reviewConnected;
-    });
-    expect(differing.map(({ row }) => row)).toEqual(["SSH, this computer, localGitHub without reviewViewer", "SSH, this computer, reviewViewer without localGitHub"]);
-    await renderRail(workspace("ready", githubGates(differing[0]!.input)));
+describe("AC4: the GitHub rail button follows connected, not reviewConnected (§3.3, §7.2)", () => {
+  test("connected without reviewConnected: GitHub comes last, after one separator", async () => {
+    await renderRail(workspace("ready", { connected: true, reviewConnected: false }));
     expect(githubButton()).not.toBeNull();
-    await renderRail(workspace("ready", githubGates(differing[1]!.input)));
-    expect(githubButton()).toBeNull();
+    expect(railNames()).toEqual(["Session", "Code", "Terminal", "Browser", "GitHub"]);
+    expect(document.querySelectorAll('.side-group-rail [role="separator"]')).toHaveLength(1);
   });
 
-  test("while the account is not ready (loading, or a failed first read) there is no GitHub button for any row", async () => {
-    for (const state of ["loading", "error"] as const) {
-      for (const { input } of rows) {
-        await renderRail(workspace(state, githubGates({ ...input, state })));
-        expect(githubButton()).toBeNull();
-      }
-    }
+  test("reviewConnected without connected: no GitHub button and no separator", async () => {
+    await renderRail(workspace("ready", { connected: false, reviewConnected: true }));
+    expect(githubButton()).toBeNull();
+    expect(railNames()).toEqual(["Session", "Code", "Terminal", "Browser"]);
+    expect(document.querySelectorAll('.side-group-rail [role="separator"]')).toHaveLength(0);
   });
 });
 

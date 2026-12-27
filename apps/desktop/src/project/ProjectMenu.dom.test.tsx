@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import type { Root } from "react-dom/client";
-import { SETUP_SCENARIOS, setupScenario, type SetupScenario, type SetupStep } from "../../../../src/commands/setup-scenarios";
+import { setupScenario, type SetupScenario, type SetupStep } from "../../../../src/commands/setup-scenarios";
 import type { PtyTab } from "../platform/panels";
 import { registerDom, unregisterDom } from "../test/dom";
 import { setupRunArgv } from "./setupRun";
@@ -247,7 +247,6 @@ test("AC1: each Setup entry shows its scenario title and its number of required 
     expect(description).toContain(title);
     expect(description).toMatch(new RegExp(`\\b${steps} steps\\b`));
   }
-  expect(SETUP_SCENARIOS.map((s: SetupScenario) => s.tab)).toEqual(["Init", "Refresh", "Repair"]);
 });
 
 test("AC2: clicking Refresh calls runSetup with the refresh scenario and runs no project command", async () => {

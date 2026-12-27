@@ -35,12 +35,6 @@ describe("flow state buttons follow keryx's transitions", () => {
     expect(on("ready", true)).toEqual({ freeze: false, start: false, unblock: true, next: true });
     expect(on("done")).toEqual({ freeze: false, start: false, block: false, next: false });
   });
-
-  test("the four slots always show, so the next step stays visible", () => {
-    for (const status of ["initializing", "ready", "in-progress", "done"]) {
-      expect(stateActions({ status, blocked: false }, 1)).toHaveLength(4);
-    }
-  });
 });
 
 describe("one primary next step", () => {

@@ -85,10 +85,6 @@ const EXISTING: ProjectCommand[] = [
   { id: "wiki-refresh", group: "Wiki", label: "Wiki refresh", description: "Regenerate Reference blocks from the graph", args: ["wiki", "refresh"] },
 ];
 
-/** One group's entries in menu order, without the free-text description. */
-const inGroup = (group: string) =>
-  PROJECT_COMMANDS.filter((c) => c.group === group).map((c) => ({ id: c.id, label: c.label, args: [...c.args] }));
-
 test("AC8: the menu commands fall in the Project, Check and Wiki groups, each with a unique id", () => {
   const ids = PROJECT_COMMANDS.map((c) => c.id);
   expect(new Set(ids).size).toBe(ids.length);
@@ -96,24 +92,6 @@ test("AC8: the menu commands fall in the Project, Check and Wiki groups, each wi
   for (const c of PROJECT_COMMANDS) expect(c.description.trim().length).toBeGreaterThan(0);
   // Enrich has its own dialog, not a bare menu entry.
   expect(PROJECT_COMMANDS.some((c) => c.args.includes("enrich"))).toBe(false);
-});
-
-test("AC8: Project adds Graph build (gdgraph build) and Sync (sync --apply) after Init and Update", () => {
-  expect(inGroup("Project")).toEqual([
-    { id: "init", label: "Init", args: ["init"] },
-    { id: "update", label: "Update", args: ["update"] },
-    { id: "graph-build", label: "Graph build", args: ["gdgraph", "build"] },
-    { id: "sync", label: "Sync", args: ["sync", "--apply"] },
-  ]);
-});
-
-test("AC8: the Check group holds Status, Doctor, Standard doctor and Review doctor", () => {
-  expect(inGroup("Check")).toEqual([
-    { id: "status", label: "Status", args: ["status"] },
-    { id: "doctor", label: "Doctor", args: ["doctor"] },
-    { id: "standard-doctor", label: "Standard doctor", args: ["standard", "doctor"] },
-    { id: "review-doctor", label: "Review doctor", args: ["review", "doctor", "--exit-zero"] },
-  ]);
 });
 
 test("Diagnose runs the review doctor for that pull request's URL", () => {

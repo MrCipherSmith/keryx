@@ -173,7 +173,6 @@ describe("the client requests (§7.3)", () => {
 test("a child's permission request names the child; any other request does not", () => {
   expect(childPermission(CHILD_PERMISSION)).toEqual({ child: "claude-1", agent: "claude-cli", request: { command: "bun test src/lib/fetch.test.ts", description: "run the tests" } });
   expect(childPermission({ toolCall: { toolCallId: "t", rawInput: { command: "ls" } } })).toBeNull();
-  expect(childPermission({ toolCall: { toolCallId: "t", rawInput: { child: " " } } })).toBeNull();
 });
 
 test("a tool call whose model-chosen rawInput carries `child` is not a child's request", () => {

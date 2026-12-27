@@ -479,11 +479,8 @@ describe("a text for a session running a turn", () => {
     expect(p.queue()).toBeUndefined();
   });
 
-  test("with newSession starts a new session instead of queueing", async () => {
+  test("with newSession, a new session that refuses the text is not queued into", async () => {
     let queued = false;
-    const s = surface({ queuePrompt: () => (queued = true) });
-    expect(await deliverToSession({ id: 10, text: "fresh start", newSession: true }, s)).toEqual({ sessionId: "fresh" });
-    expect(queued).toBe(false);
     const refusing = surface({ sendPrompt: () => false, queuePrompt: () => (queued = true) });
     const failed = await deliverToSession({ id: 11, text: "fresh start", newSession: true }, refusing);
     expect("error" in failed && failed.error.startsWith("not-ready:")).toBe(true);

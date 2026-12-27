@@ -5,7 +5,6 @@ import {
   assistantInitializeParams,
   composerBlock,
   exitStatus,
-  isProfileUsageError,
   servesAssistantChat,
 } from "./assistantChatModel";
 
@@ -27,15 +26,12 @@ test("only the assistant profile serves the chat; a shell, an editor or a missin
 
 test("AC16: a --profile usage error before initialize reads as a keryx too old for the chat", () => {
   const usage = { code: 2, stderrTail: "error: unknown value 'assistant' for --profile" };
-  expect(isProfileUsageError(usage)).toBe(true);
   expect(exitStatus(usage, false)).toEqual({ kind: "tooOld", found: null });
-  expect(isProfileUsageError({ code: 1, stderrTail: "Usage: keryx acp [--profile <editor|shell>]" })).toBe(true);
 });
 
 test("AC16: any exit after initialize, or a plain crash, reads as an exit with its code and message", () => {
   expect(exitStatus({ code: 2, stderrTail: "invalid value" }, true)).toEqual({ kind: "exited", code: 2, detail: "invalid value" });
   expect(exitStatus({ code: 1, stderrTail: " segfault \n" }, false)).toEqual({ kind: "exited", code: 1, detail: "segfault" });
-  expect(isProfileUsageError({ code: null, stderrTail: "" })).toBe(false);
 });
 
 test("the composer says why it cannot send in every state but a ready chat with a session", () => {

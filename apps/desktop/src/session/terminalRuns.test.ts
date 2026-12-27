@@ -339,15 +339,6 @@ describe("AC8: failure paths send nothing and start no turn", () => {
     r.runs.flush();
     expect(r.sent).toHaveLength(1);
   });
-
-  test("a command longer than keryx accepts is not sent, and says why", async () => {
-    const r = rig();
-    const runId = r.start(`echo ${"a".repeat(5000)}`, 5);
-    await r.runs.exited(5, 0);
-    expect(r.sent).toHaveLength(0);
-    expect(r.card(runId).state).toBe("not-sent");
-    expect(r.card(runId).error).toContain("4096");
-  });
 });
 
 describe("host edges", () => {
@@ -830,6 +821,8 @@ describe("R4-RR-001: a not-sent run stays in the store while its tab is open: Sh
       await r.runs.exited(5, 0);
       r.setAccepts(false);
       r.runs.flush();
+      expect(r.sent).toHaveLength(0);
+      expect(r.card(runId).error).toBe("this keryx does not take run results");
       return { r, runId };
     }],
     ["a refused Send output now, then the exit", async () => {
@@ -858,17 +851,6 @@ describe("R4-RR-001: a not-sent run stays in the store while its tab is open: Sh
 });
 
 describe("TP-004: branches no other test reaches", () => {
-  test("a result that waited through a reconnect to a keryx without terminalResults is not sent", async () => {
-    const r = rig({ accepts: null });
-    const runId = r.start("ls", 5);
-    await r.runs.exited(5, 0);
-    expect(r.card(runId).state).toBe("waiting");
-    r.setAccepts(false);
-    r.runs.flush();
-    expect(r.sent).toHaveLength(0);
-    expect(r.card(runId)).toMatchObject({ state: "not-sent", error: "this keryx does not take run results" });
-  });
-
   test("a waiting snapshot whose tab was closed before the process ended goes as it was: the hang-up is not read", async () => {
     const r = rig();
     r.idle.delete("s1");
@@ -975,6 +957,7 @@ describe("TP-004: branches no other test reaches", () => {
     const over = r.start(`${longest}b`, 6);
     await r.runs.exited(6, 0);
     expect(r.card(over).state).toBe("not-sent");
+    expect(r.card(over).error).toContain("4096");
     expect(r.sent).toHaveLength(1);
   });
 

@@ -101,6 +101,8 @@ describe("side panel group pref", () => {
     expect(parsePrefs(JSON.stringify({ infoPanel: true })).sidePanel).toBe("session");
     expect(parsePrefs(JSON.stringify({ infoPanel: true })).sidePanelSub.session).toBe("overview");
     expect(parsePrefs(JSON.stringify({ sidePanel: "nonsense" })).sidePanel).toBeNull();
+    expect("activityWidth" in parsePrefs(JSON.stringify({ infoPanel: true, activityWidth: 500 }))).toBe(false);
+    expect(parsePrefs(JSON.stringify({ infoPanel: true, sidePanel: "browser" })).sidePanel).toBe("browser");
   });
 
   test("defaults sidePanelSub and githubCollapsedSections", () => {

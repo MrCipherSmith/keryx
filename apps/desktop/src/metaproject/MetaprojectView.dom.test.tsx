@@ -594,12 +594,6 @@ test("Graph mode shows the relationship list in the panel, not under the canvas,
     const reason = document.getElementById(chip.getAttribute("aria-describedby") ?? "")?.textContent ?? chip.title;
     expect(reason).toContain("symbol layer");
   }
-  // A changed filter offers Reset, which brings the defaults back.
-  expect([...host.querySelectorAll("button")].some(item => item.textContent?.trim() === "Reset filters")).toBe(false);
-  await act(async () => { button("Imports").click(); });
-  expect(button("Imports").getAttribute("aria-pressed")).toBe("false");
-  await act(async () => { button("Reset filters").click(); });
-  expect(button("Imports").getAttribute("aria-pressed")).toBe("true");
 });
 
 /** The Filters button: in the graph header, or in a slim row of its own when no graph is drawn. */
@@ -665,10 +659,12 @@ test("changed filters show their count and the pressed look on the button, and R
   const depth = filtersDialog()!.querySelector<HTMLSelectElement>('select[aria-label="Depth"]')!;
   await act(async () => { depth.value = "2"; depth.dispatchEvent(new Event("change", { bubbles: true })); });
   await act(async () => { button("Imports").click(); });
+  expect(button("Imports").getAttribute("aria-pressed")).toBe("false");
   expect(filtersButton().textContent?.trim()).toBe("Filters · 2");
   expect(filtersButton().dataset.changed).toBe("true");
   expect(filtersButton().title).toBe("Both · 2 steps · 4 of 7 types");
   await act(async () => { button("Reset filters").click(); });
+  expect(button("Imports").getAttribute("aria-pressed")).toBe("true");
   expect(filtersButton().textContent?.trim()).toBe("Filters");
   expect(filtersButton().dataset.changed).toBeUndefined();
   expect(filtersDialog()?.querySelector<HTMLSelectElement>('select[aria-label="Depth"]')?.value).toBe("1");

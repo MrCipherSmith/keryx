@@ -76,7 +76,6 @@ let shell: typeof import("../shell/AppShell");
 let ToastProvider: typeof import("../components/Toasts").ToastProvider;
 let delegateBus: typeof import("../session/delegateBus");
 let sideSlots: typeof import("./sideSlots");
-let sideGroups: typeof import("./sideGroups");
 
 beforeAll(async () => {
   registerDom();
@@ -90,7 +89,6 @@ beforeAll(async () => {
   ToastProvider = (await import("../components/Toasts")).ToastProvider;
   delegateBus = await import("../session/delegateBus");
   sideSlots = await import("./sideSlots");
-  sideGroups = await import("./sideGroups");
   host = document.createElement("div");
   document.body.append(host);
   root = client.createRoot(host);
@@ -374,24 +372,6 @@ test("opening a held session's archived delegate terminal selects its owner befo
   } finally {
     await act(() => delegateBus.setDelegateApi(null));
   }
-});
-
-test("toggling Session opens the panel on it and closes the panel when it is open", async () => {
-  await mount();
-  await act(() => sideGroups.toggleSideGroup("session"));
-  expect(prefs.getPrefs().sidePanel).toBe("session");
-  expect(groupBtn("Session").getAttribute("aria-pressed")).toBe("true");
-  await act(() => sideGroups.toggleSideGroup("session"));
-  expect(prefs.getPrefs().sidePanel).toBeNull();
-});
-
-test("the old infoPanel preference opens Session · Overview; activityWidth is dropped", () => {
-  const p = prefs.parsePrefs(JSON.stringify({ infoPanel: true, activityWidth: 500 }));
-  expect(p.sidePanel).toBe("session");
-  expect(p.sidePanelSub.session).toBe("overview");
-  expect("activityWidth" in p).toBe(false);
-  expect(prefs.parsePrefs(JSON.stringify({ infoPanel: true, sidePanel: "browser" })).sidePanel).toBe("browser");
-  expect(prefs.parsePrefs(JSON.stringify({ sidePanel: "nonsense" })).sidePanel).toBeNull();
 });
 
 test("keyboard resizing moves both workspace separators in the arrow direction and respects their limits", async () => {

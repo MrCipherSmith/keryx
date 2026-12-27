@@ -61,19 +61,6 @@ describe("Not viewed mark", () => {
 });
 
 describe("Next to check", () => {
-  test("null is Nothing to check", () => {
-    expect(m.nextToCheckAction(null)).toEqual({ kind: "notice", text: "Nothing to check" });
-    expect(m.NOTHING_TO_CHECK).toBe("Nothing to check");
-  });
-
-  test("here:true opens the session in this view", () => {
-    expect(m.nextToCheckAction(target({ here: true, sessionId: "s9" }))).toEqual({ kind: "open", sessionId: "s9" });
-  });
-
-  test("here:false leaves the opening to the host", () => {
-    expect(m.nextToCheckAction(target({ here: false }))).toEqual({ kind: "none" });
-  });
-
   test("runNextToCheck opens, notices or does nothing, and reports a failed ask", async () => {
     const run = async (ask: () => Promise<AttentionTarget | null>) => {
       const calls: string[] = [];

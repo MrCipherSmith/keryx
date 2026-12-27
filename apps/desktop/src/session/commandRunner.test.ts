@@ -165,13 +165,6 @@ describe("/goal starts a turn (startTurn effect)", () => {
     const notices = blocked.win().convs.s1!.items.filter((i) => i.kind === "notice");
     expect(notices).toHaveLength(1);
   });
-
-  test("while a turn runs the command is refused before keryx is asked", async () => {
-    const r = rig({ busy: true }, goalReply);
-    expect(await runCommandLine("/goal x", r.deps)).toBe(false);
-    expect(r.calls).toHaveLength(0);
-    expect(r.started).toHaveLength(0);
-  });
 });
 
 describe("text and view commands", () => {

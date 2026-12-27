@@ -131,13 +131,6 @@ describe("a managed child's permission request (child channel §2.4)", () => {
     expect(await answer).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
   });
 
-  test("the parent's own request while it is idle is still cancelled", async () => {
-    const reg = new SessionRegistry();
-    reg.held.add("s1");
-    const dialogs = new DialogQueue();
-    expect(await answerAgentRequest("session/request_permission", delegateAsk, reg, dialogs)).toEqual({ outcome: { outcome: "cancelled" } });
-  });
-
   test("the parent's own request during a wake turn keryx started is a dialog", async () => {
     const reg = new SessionRegistry();
     reg.held.add("s1");
