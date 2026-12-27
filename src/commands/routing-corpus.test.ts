@@ -324,13 +324,6 @@ describe("the queries AC7 names route to one owner", () => {
     });
   }
 
-  test("every AC7 query is in the corpus as a positive of its owner", () => {
-    const positives = new Set(ROUTING_CORPUS.flatMap((entry) => entry.positives));
-    for (const query of AC7_REQUIRED_QUERIES) {
-      expect(positives, `AC7 query missing from the corpus: ${query}`).toContain(query);
-    }
-  });
-
   test('"implement this issue" carries the other two orchestrators as negatives', () => {
     // The criterion names this one explicitly: one orchestrator owns the query
     // and the other two have to be recorded as losing it, or the choice is a

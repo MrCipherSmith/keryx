@@ -29,6 +29,32 @@ const FRESH = async () => ({ status: "fresh" as const, reasons: [] });
  * `root` places that project somewhere other than a fresh temp directory —
  * used by the monorepo fixture below, where the project root deliberately sits
  * BELOW the git root. */
+const DEFAULT_PAGE = [
+  "# src/mod",
+  "Version: 1.0.0",
+  "Type: component",
+  "Status: accepted",
+  "",
+  "## Overview",
+  "",
+  "Prose the machine must never touch.",
+  "",
+  "## Reference (from code graph)",
+  "",
+  "### Public API",
+  "",
+  "- stale",
+  "",
+  "## Related Wiki",
+  "",
+  "- [Index](../index.md)",
+  "",
+  "## Changelog",
+  "",
+  "- 1.0.0 - Written by hand.",
+  "",
+].join("\n");
+
 async function project(pageBody?: string, root?: string): Promise<{ cwd: string; pagePath: string }> {
   const cwd = root ?? (await mkdtemp(path.join(tmpdir(), "lwg-refresh-")));
   const storage = path.join(cwd, ".metaproject", "data", "gdgraph", "storage");
@@ -51,35 +77,7 @@ async function project(pageBody?: string, root?: string): Promise<{ cwd: string;
 
   const pagePath = path.join(cwd, ".metaproject", "wiki", "components", "src-mod.md");
   await mkdir(path.dirname(pagePath), { recursive: true });
-  await writeFile(
-    pagePath,
-    pageBody ??
-      [
-        "# src/mod",
-        "Version: 1.0.0",
-        "Type: component",
-        "Status: accepted",
-        "",
-        "## Overview",
-        "",
-        "Prose the machine must never touch.",
-        "",
-        "## Reference (from code graph)",
-        "",
-        "### Public API",
-        "",
-        "- stale",
-        "",
-        "## Related Wiki",
-        "",
-        "- [Index](../index.md)",
-        "",
-        "## Changelog",
-        "",
-        "- 1.0.0 - Written by hand.",
-        "",
-      ].join("\n"),
-  );
+  await writeFile(pagePath, pageBody ?? DEFAULT_PAGE);
   return { cwd, pagePath };
 }
 
@@ -126,6 +124,7 @@ describe("refreshPages", () => {
 
     const result = await refreshPages({ cwd, head: { kind: "resolved" as const, commit: SHA }, checkStaleness: FRESH });
     expect(result.refreshed).toBe(1);
+    expect(result.conflicts).toBe(0);
 
     const after = await readFile(pagePath, "utf8");
     // Prose and the trailing section are untouched.
@@ -136,17 +135,6 @@ describe("refreshPages", () => {
     // The stale Reference content is gone, replaced from the graph.
     expect(after).not.toContain("- stale");
     expect(after).toContain("### Key files");
-  });
-
-  test("AC2: makes no provider call — proven by a graph-only path", async () => {
-    // `refreshPages` takes no provider and imports none; this asserts the
-    // observable consequence: a refresh completes with no network or model
-    // configuration present at all.
-    const { cwd } = await project();
-    await migrateMarkers(cwd);
-    const result = await refreshPages({ cwd, head: { kind: "resolved" as const, commit: SHA }, checkStaleness: FRESH });
-    expect(result.refreshed).toBe(1);
-    expect(result.conflicts).toBe(0);
   });
 
   test("AC8: bumps only the patch and appends exactly one changelog line", async () => {
@@ -166,32 +154,10 @@ describe("refreshPages", () => {
 
   test("T-009 flow 367: a page whose Version is behind its newest changelog entry is refreshed to a Version above that entry", async () => {
     const { cwd, pagePath } = await project(
-      [
-        "# src/mod",
-        "Version: 1.0.0",
-        "Type: component",
-        "Status: accepted",
-        "",
-        "## Overview",
-        "",
-        "Prose the machine must never touch.",
-        "",
-        "## Reference (from code graph)",
-        "",
-        "### Public API",
-        "",
-        "- stale",
-        "",
-        "## Related Wiki",
-        "",
-        "- [Index](../index.md)",
-        "",
-        "## Changelog",
-        "",
-        "- 1.3.0 - Edited by a tool that did not bump Version.",
+      DEFAULT_PAGE.replace(
         "- 1.0.0 - Written by hand.",
-        "",
-      ].join("\n"),
+        "- 1.3.0 - Edited by a tool that did not bump Version.\n- 1.0.0 - Written by hand.",
+      ),
     );
     await migrateMarkers(cwd);
 

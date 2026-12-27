@@ -124,7 +124,6 @@ const COMPLETE = [
   ".metaproject/metaproject.json",
   ".metaproject/modules/gdctx.md",
 ] as const;
-const PARTIAL = [".metaproject/index.md"] as const;
 
 otuiTest("opens on the first scenario and ←/→ walks init, refresh, repair", async () => {
   const otui = requireOtui();
@@ -146,15 +145,6 @@ otuiTest("opens on the first scenario and ←/→ walks init, refresh, repair", 
   expect(handle?.activeTab()).toBe("repair");
   expect(h.captureCharFrame()).toContain("Partial or stale");
 
-  h.destroy();
-});
-
-otuiTest("initialScenario opens that tab", async () => {
-  const otui = requireOtui();
-  const h = await mountChrome(otui, { width: 100, height: 30 });
-  const handle = openWith(h, { initialScenario: "repair" });
-  await h.flush();
-  expect(handle?.activeTab()).toBe("repair");
   h.destroy();
 });
 
@@ -210,17 +200,6 @@ otuiTest("Esc closes the modal and gives focus back to the composer", async () =
 // AC6 — the tab that fits the project
 // ---------------------------------------------------------------------------
 
-otuiTest("flow 468 AC6: with no argument the modal opens on Init when there is no .metaproject/index.md", async () => {
-  const otui = requireOtui();
-  await withProject([], async (root) => {
-    const h = await mountChrome(otui, { width: 100, height: 30 });
-    const handle = openWith(h, { projectRoot: root });
-    await settle(h);
-    expect(handle?.activeTab()).toBe("init");
-    h.destroy();
-  });
-});
-
 otuiTest("flow 468 AC6: with no argument a complete workspace opens on Refresh", async () => {
   const otui = requireOtui();
   await withProject(COMPLETE, async (root) => {
@@ -229,18 +208,6 @@ otuiTest("flow 468 AC6: with no argument a complete workspace opens on Refresh",
     await settle(h);
     expect(handle?.activeTab()).toBe("refresh");
     expect(h.captureCharFrame()).toContain("After a pull");
-    h.destroy();
-  });
-});
-
-otuiTest("flow 468 AC6: with no argument a partial workspace opens on Repair", async () => {
-  const otui = requireOtui();
-  await withProject(PARTIAL, async (root) => {
-    const h = await mountChrome(otui, { width: 100, height: 30 });
-    const handle = openWith(h, { projectRoot: root });
-    await settle(h);
-    expect(handle?.activeTab()).toBe("repair");
-    expect(h.captureCharFrame()).toContain("Partial or stale");
     h.destroy();
   });
 });

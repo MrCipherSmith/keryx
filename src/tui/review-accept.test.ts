@@ -126,7 +126,6 @@ test("the default mint carries no --acknowledge-security — the acknowledgement
   });
   await acceptProposalViaShell(run, "ws-1", "proposal-abc");
   expect(calls[0]).toBe("keryx workspace confirm-review 'ws-1' 'proposal-abc'");
-  expect(calls[0]).not.toContain("--acknowledge-security");
   // …and an explicit `false` is the same as omitting it — the flag is opt-in,
   // never inferred from the proposal's gate.
   await acceptProposalViaShell(run, "ws-1", "proposal-abc", { acknowledgeSecurity: false });

@@ -49,30 +49,16 @@ for (const entry of TRUST_ROUTINE_KEYRYX) {
   });
 }
 
-test("AC1: the review ledger examples from the criteria are routine", () => {
+test("AC1: the review ledger examples from the criteria are routine with their arguments", () => {
   for (const command of [
-    "keryx help",
     "keryx help harness",
-    "keryx review --help",
-    "keryx harness --help",
-    "keryx harness list",
-    "keryx harness status",
-    "keryx agents external list --no-probe",
     "keryx agents external list --json --no-probe",
     "keryx review ledger build --base main",
     "keryx review ledger status",
-    "keryx review required",
-    "keryx review reviewers",
-    "keryx review tier",
-    "keryx review retry-plan",
-    "keryx review dispatch-check",
     "keryx review layers status --package p",
     "keryx review chunks next --package p",
     "keryx review chunks estimate --package p",
     "keryx review coverage --package p",
-    "keryx flow status",
-    "keryx flow list",
-    "keryx flow next",
     "keryx help harness && keryx agents external list --json --no-probe",
   ]) {
     expect(isTrustRoutineCommand(command)).toBe(true);
@@ -369,6 +355,8 @@ test("AC6: plain bun test and the closed allow-list are routine in the project r
     "bun test --rerun-each 3",
     "bun test --timeout 5000",
     "bun test --timeout=5000 --bail",
+    "bun test --rerun-each=3",
+    "bun test --timeout=5",
     "keryx ctx run -- bun test",
     "cd . && bun test",
     "cd sub && cd .. && bun test",
@@ -387,6 +375,10 @@ test("AC6: any other flag or value still prompts", () => {
     "bun test --rerun-each 1.5",
     "bun test --timeout 5s",
     "bun test --timeout=",
+    "bun test --timeout=5s",
+    "bun test --timeout=1.5",
+    "bun test --timeout=-1",
+    "bun test --rerun-each=x",
     "bun test --timeout 5 extra",
     "bun test --bail=3",
     "bun test --watch",
@@ -413,7 +405,9 @@ test("AC6: bun test prompts when bunfig.toml appears after the baseline", () => 
 });
 
 test("AC6: bun test prompts when bunfig.toml carries a preload, even an unchanged one", () => {
-  for (const bunfig of ['[test]\npreload = ["./x.ts"]\n', 'preload = ["./x.ts"]\n', '[run]\n  "preload" = "./x.ts"\n', "test.preload = ['./x.ts']\n"]) {
+  for (const bunfig of ['[test]\npreload = ["./x.ts"]\n', 'preload = ["./x.ts"]\n', '[run]\n  "preload" = "./x.ts"\n', "test.preload = ['./x.ts']\n",
+    // F-008: an inline table, single quotes, an escaped key, an unterminated header.
+    'test = {preload = ["./x.ts"]}\n', "[test]\n'preload' = ['./x.ts']\n", '[test]\n"pre\\u006coad" = ["./x.ts"]\n', "[test\n"]) {
     const dir = projectDir(bunfig);
     expect({ bunfig, routine: isTrustRoutineCommand("bun test", { cwd: dir }) }).toEqual({ bunfig, routine: false });
   }
@@ -430,23 +424,6 @@ test("AC7: after untrusted content no bun test form is routine", () => {
     expect({ command, routine: isTrustRoutineCommand(command, { cwd: dir, untrustedContent: true }) }).toEqual({ command, routine: false });
   }
   expect(isTrustRoutineCommand("keryx flow status", { cwd: dir, untrustedContent: true })).toBe(true);
-});
-
-test("Flow 441 F-012: a count flag with a value that is not a plain non-negative integer still prompts", () => {
-  const dir = projectDir();
-  for (const command of ["bun test --timeout=5s", "bun test --timeout=1.5", "bun test --timeout=-1", "bun test --rerun-each=x"]) {
-    expect({ command, routine: isTrustRoutineCommand(command, { cwd: dir }) }).toEqual({ command, routine: false });
-  }
-  for (const command of ["bun test --rerun-each=3", "bun test --timeout=5"]) {
-    expect({ command, routine: isTrustRoutineCommand(command, { cwd: dir }) }).toEqual({ command, routine: true });
-  }
-});
-
-test("Flow 441 F-008: a preload spelled as an inline table, with single quotes or with an escaped key still prompts", () => {
-  for (const bunfig of ['test = {preload = ["./x.ts"]}\n', "[test]\n'preload' = ['./x.ts']\n", '[test]\n"pre\\u006coad" = ["./x.ts"]\n', "[test\n"]) {
-    const dir = projectDir(bunfig);
-    expect({ bunfig, routine: isTrustRoutineCommand("bun test", { cwd: dir }) }).toEqual({ bunfig, routine: false });
-  }
 });
 
 test("Flow 441 F-012: a bunfig.toml that is a directory, and a second baseline after a rewrite", () => {
@@ -476,19 +453,6 @@ test("Flow 441 F-001: a cd whose target the shell may read as an option, or reso
     }
   }
   expect(isTrustRoutineCommand("cd sub && keryx review slice --out x.json", { cwd: dir })).toBe(true);
-});
-
-test("Flow 441 F-001: a cd to a relative name is not followed while CDPATH is set", () => {
-  const dir = projectDir();
-  const before = process.env.CDPATH;
-  process.env.CDPATH = "/tmp";
-  try {
-    expect(isTrustRoutineCommand("cd sub && keryx review slice --out x.json", { cwd: dir })).toBe(false);
-    expect(isTrustRoutineCommand("cd ./sub && keryx review slice --out x.json", { cwd: dir })).toBe(true);
-  } finally {
-    if (before === undefined) delete process.env.CDPATH;
-    else process.env.CDPATH = before;
-  }
 });
 
 const PATH_FLAG_ROWS: ReadonlyArray<readonly [string, string]> = [
@@ -642,6 +606,7 @@ test("Flow 441 F-039: under CDPATH an absolute, ./ or ../ target is still follow
   expect(isTrustRoutineCommand(`cd ${dir}/sub && keryx review slice --out x`, { cwd: dir })).toBe(true);
   expect(isTrustRoutineCommand("cd ../ && keryx review slice --out x", { cwd: path.join(dir, "sub") })).toBe(true);
   expect(isTrustRoutineCommand("cd sub && keryx review slice --out x", { cwd: dir })).toBe(false);
+  expect(isTrustRoutineCommand("cd ./sub && keryx review slice --out x.json", { cwd: dir })).toBe(true);
   process.env.CDPATH = "";
   expect(isTrustRoutineCommand("cd sub && keryx review slice --out x", { cwd: dir })).toBe(true);
 });

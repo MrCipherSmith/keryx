@@ -141,9 +141,7 @@ describe("AC8 clause 3 — a page count is never used as completeness", () => {
       /\| Q1 \|([^|]*)\|([^|]*)\|([^|]*)\|/,
       "| Q1 |$1| covered | |",
     );
-    expect(kinds(validateTemplateStructure("business-rule", noBasis))).toContain(
-      "coverage-basis-missing",
-    );
+    expect(kinds(validateTemplateStructure("business-rule", noBasis))).toEqual(["coverage-basis-missing"]);
   });
 
   test("the four coverage verdicts are the closed spec vocabulary, and nothing else passes", () => {
@@ -152,17 +150,13 @@ describe("AC8 clause 3 — a page count is never used as completeness", () => {
         /\| Q1 \|([^|]*)\|([^|]*)\|/,
         `| Q1 |$1| ${verdict} |`,
       );
-      expect(kinds(validateTemplateStructure("business-rule", ok))).not.toContain(
-        "coverage-verdict-unknown",
-      );
+      expect(kinds(validateTemplateStructure("business-rule", ok))).not.toContain("coverage-verdict-unknown");
     }
     const bogus = renderFilled("business-rule").replace(
       /\| Q1 \|([^|]*)\|([^|]*)\|/,
       "| Q1 |$1| complete |",
     );
-    expect(kinds(validateTemplateStructure("business-rule", bogus))).toContain(
-      "coverage-verdict-unknown",
-    );
+    expect(kinds(validateTemplateStructure("business-rule", bogus))).toEqual(["coverage-verdict-unknown"]);
   });
 
   test("the gdwiki skill tells the agent that a page count is not coverage", () => {

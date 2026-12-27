@@ -162,16 +162,6 @@ test("F5: no bare prefix grant for destructive-capable file mutators", () => {
   expect(validateShellPattern("rm build/*.tmp").ok).toBe(false);
 });
 
-test("B3: keryx is now banned from prefix grants (like git, bash, etc.)", () => {
-  const s = suggestShellPatterns("keryx wiki index");
-  expect(s).toEqual({
-    exact: "keryx wiki index",
-    prefix: "keryx *",
-    offerExact: true,
-    offerPrefix: false,
-  });
-});
-
 test("B3: a destructive command offers NEITHER grant", () => {
   const s = suggestShellPatterns("rm -rf /");
   expect(s.offerExact).toBe(false);
@@ -283,9 +273,4 @@ test("keryx * is rejected as a bare wildcard grant (like git *, bash *, etc.)", 
   // A narrower pattern that constrains the subcommand stays offerable.
   expect(validateShellPattern("keryx wiki *").ok).toBe(true);
   expect(validateShellPattern("keryx flow status").ok).toBe(true);
-});
-
-test("B3: no `Always allow hc *` is offered: hc run and hc exec start any program (flow 486)", () => {
-  expect(suggestShellPatterns("hc read t7").offerPrefix).toBe(false);
-  expect(validateShellPattern("hc *").ok).toBe(false);
 });

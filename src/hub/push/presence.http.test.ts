@@ -173,39 +173,24 @@ test("an approval answered at the terminal suppresses pushes for that shell for 
   expect(await types(shell, theirs)).toEqual(informed(["approval-waiting", "question-waiting"]));
 });
 
-test("an approval answered through the Hub does not count as activity at the terminal", async () => {
-  await open();
-  const theirs = await device(hub, await other());
-  const shell = await shareShell(hub);
-  const turn = busyTurn();
-  const approval = plantedApproval();
-  await shell.update({ ...turn, context: { phase: "waiting-input", approval } });
-  const clientId = randomUUID();
-  const write = (action: string, body: unknown): Promise<Response> => hub.call(`${shell.detailPath}/${action}`, { method: "POST", cookie: hub.cookie, body });
-  await success(await write("claim", { clientId }));
-  const answer = await success<{ operationId: string }>(await write("answer-approval", { clientId, approvalId: approval.id, decision: "allow" }));
-  expect((await shell.update({ ...turn, context: { phase: "waiting-input", approval } })).command).toMatchObject({ id: answer.operationId, kind: "answer-approval" });
-
-  await shell.update({ ...turn, context: { phase: "working" }, ack: { id: answer.operationId, status: "applied" } });
-  await shell.update({ busy: false });
-  expect(await types(shell, theirs)).toEqual(informed(["approval-waiting", "turn-finished"]));
-});
-
-test("a stop sent through the Hub during a pending approval does not count as activity at the terminal", async () => {
-  await open();
-  const theirs = await device(hub, await other());
-  const shell = await shareShell(hub);
-  const turn = busyTurn();
-  const approval = plantedApproval();
-  await shell.update({ ...turn, context: { phase: "waiting-input", approval } });
-  const clientId = randomUUID();
-  const write = (action: string, body: unknown): Promise<Response> => hub.call(`${shell.detailPath}/${action}`, { method: "POST", cookie: hub.cookie, body });
-  await success(await write("claim", { clientId }));
-  const stop = await success<{ operationId: string }>(await write("stop", { clientId, turnId: turn.turnId }));
-  expect((await shell.update({ ...turn, context: { phase: "waiting-input", approval } })).command).toMatchObject({ id: stop.operationId, kind: "stop" });
-
+test.each([
+  ["an approval answered through the Hub", "answer-approval", (approvalId: string, _turnId: string | undefined) => ({ approvalId, decision: "allow" })],
   // The approval disappears with the turn stopped from the Hub, not answered at the terminal.
-  await shell.update({ ...turn, context: { phase: "working" }, ack: { id: stop.operationId, status: "applied" } });
+  ["a stop sent through the Hub during a pending approval", "stop", (_approvalId: string, turnId: string | undefined) => ({ turnId })],
+])("%s does not count as activity at the terminal", async (_name, action, payload) => {
+  await open();
+  const theirs = await device(hub, await other());
+  const shell = await shareShell(hub);
+  const turn = busyTurn();
+  const approval = plantedApproval();
+  await shell.update({ ...turn, context: { phase: "waiting-input", approval } });
+  const clientId = randomUUID();
+  const write = (action: string, body: unknown): Promise<Response> => hub.call(`${shell.detailPath}/${action}`, { method: "POST", cookie: hub.cookie, body });
+  await success(await write("claim", { clientId }));
+  const sent = await success<{ operationId: string }>(await write(action, { clientId, ...payload(approval.id, turn.turnId) }));
+  expect((await shell.update({ ...turn, context: { phase: "waiting-input", approval } })).command).toMatchObject({ id: sent.operationId, kind: action });
+
+  await shell.update({ ...turn, context: { phase: "working" }, ack: { id: sent.operationId, status: "applied" } });
   await shell.update({ busy: false });
   expect(await types(shell, theirs)).toEqual(informed(["approval-waiting", "turn-finished"]));
 });

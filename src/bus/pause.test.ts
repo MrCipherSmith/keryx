@@ -233,6 +233,8 @@ describe("createPauseLease", () => {
         createPauseLease(root, { holder: HOLDER, toLabel: "@all", scope: "advisory", reason: "second", ...clock, liveness }),
       ),
     ).toBe("lease-already-held");
+    // Only the first create's own event exists: the refused attempt logged nothing.
+    expect(await allEvents(root)).toHaveLength(1);
 
     await resumePauseLease(root, { leaseId: first.leaseId, by: HOLDER, ...clock });
     const second = await createPauseLease(root, { holder: HOLDER, toLabel: "@all", scope: "turns", reason: "third", ...clock, liveness });
@@ -252,20 +254,6 @@ describe("createPauseLease", () => {
     // A non-CLI holder is unaffected by the clone-wide CLI limit.
     const agentLease = await createPauseLease(root, { holder: HOLDER, toLabel: "@all", scope: "turns", reason: "z", ...clock });
     expect(agentLease.holder.origin).toBe("agent");
-  });
-
-  test("the event and the file land together: a refused create (lease-already-held) writes neither", async () => {
-    const root = await busRoot();
-    await writePresence(root, presence(ID.holder, "release", NOW, 100)); // live, so the first lease is judged active below
-    await createPauseLease(root, { holder: HOLDER, toLabel: "@all", scope: "turns", reason: "first", ...clock, liveness });
-    expect(
-      await refusal(
-        createPauseLease(root, { holder: HOLDER, toLabel: "@all", scope: "turns", reason: "second", ...clock, liveness }),
-      ),
-    ).toBe("lease-already-held");
-
-    // Only the first create's own event and file exist — the refused attempt left no trace.
-    expect(await allEvents(root)).toHaveLength(1);
   });
 });
 

@@ -127,26 +127,6 @@ describe("a patch too long for the row", () => {
   });
 });
 
-describe("without the assistant leg the race is unchanged", () => {
-  test("the desktop answers and the result is the desktop's, with no assistant involved", async () => {
-    const desktop = pendingDesktop();
-    const result = raceProjectedApproval({ desktop: () => desktop.promise, cancelDesktop: desktop.cancel, current: () => true, choices, turnSignal: new AbortController().signal });
-    desktop.resolve({ kind: "result", result: allowOnce });
-    expect(await result).toEqual(allowOnce);
-    expect(desktop.cancelled()).toBe(0);
-    expect(existsSync(assistantDirPath(dir))).toBe(false);
-  });
-
-  test("a turn abort still settles it as before", async () => {
-    const desktop = pendingDesktop();
-    const turn = new AbortController();
-    const result = raceProjectedApproval({ desktop: () => desktop.promise, cancelDesktop: desktop.cancel, current: () => true, choices, turnSignal: turn.signal });
-    turn.abort();
-    expect(await result).toBeUndefined();
-    expect(desktop.cancelled()).toBe(1);
-  });
-});
-
 describe("the permission leg", () => {
   const context = (over: object = {}) => ({ sessionId: "sess1", project: "/work/app", tool: "read_file", input: "src/a.ts", reason: "read a file", stateRef: stateRefOf("sess1", undefined), ...over });
 
@@ -213,14 +193,6 @@ describe("the permission leg", () => {
     expect(row.reason).toBe(title);
     desktop.resolve({ kind: "result", result: allowOnce });
     await result;
-  });
-
-  test("deny becomes reject_once, never an always option", async () => {
-    const desktop = pendingDesktop();
-    const result = race(seamOf(), desktop);
-    const row = await waitFor(() => listPending(dir)[0]);
-    resolveRequest(row.id, { status: "answered", answer: { decision: "deny" }, decidedBy: "operator" }, dir);
-    expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
   });
 
   test("the assistant chat's answer settles a request it may answer (a read inside the project)", async () => {

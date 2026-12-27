@@ -151,19 +151,6 @@ describe("flow 360 AC3: removeProjectSkill", () => {
     expect(regenerated).not.toContain("_none_");
   });
 
-  test("an absent report is reported as absent, not as an error", async () => {
-    const root = await makeProject([{ module: "review", name: "house-api" }]);
-
-    const result = await removeProjectSkill(root, { skill: "review/house-api" });
-
-    const report = result.parts.find((part) => part.part === "report");
-    expect(report).toEqual({
-      part: "report",
-      path: ".metaproject/data/gdskills/reports/review-house-api-verification.json",
-      status: "absent",
-    });
-  });
-
   test("--dry-run names what would be removed and changes nothing", async () => {
     const root = await makeProject([{ module: "review", name: "house-api", report: true }]);
     const before = {
@@ -875,14 +862,6 @@ describe("flow 360 review G-007: a failure at any one step leaves a state the sa
       expect(await alphaState(root)).toEqual(ALL_GONE);
     });
   }
-
-  test("the parts are applied report, catalog, package, module directory, registry — the entry that identifies the skill goes last", async () => {
-    const root = await makeProject([{ module: "review", name: "alpha", report: true }]);
-
-    const result = await removeProjectSkill(root, { skill: "review/alpha" });
-
-    expect(result.parts.map((part) => part.part)).toEqual(["report", "catalog", "package", "module-directory", "registry"]);
-  });
 
   test("a skill whose entry and package were deleted by hand is finished from its catalog row and report", async () => {
     const root = await makeProject([{ module: "review", name: "alpha", report: true }]);

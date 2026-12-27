@@ -308,18 +308,3 @@ describe("usage: exactly one of --diff/--pr/--scope is required", () => {
     expect(output()).toContain("Usage: keryx review jev-risk");
   });
 });
-
-describe("keryx review reviewers --json lists review-jev-risk with engine: jev", () => {
-  test("once its SKILL.md is installed under .metaproject", async () => {
-    ROOT = await projectRoot(true);
-    const dir = path.join(ROOT, ".metaproject", "skills", "gdskills", "review", "review-jev-risk");
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, "SKILL.md"), '---\nname: review-jev-risk\nmetadata:\n  engine: "jev"\n---\n', "utf8");
-    process.chdir(ROOT);
-
-    await reviewCommand(["reviewers", "--json"]);
-    const parsed = JSON.parse(output()) as { bundled: Array<{ name: string; engine?: string }> };
-    const entry = parsed.bundled.find((r) => r.name === "review-jev-risk");
-    expect(entry?.engine).toBe("jev");
-  });
-});

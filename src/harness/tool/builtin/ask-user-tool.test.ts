@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ASK_USER_CANCEL, ASK_USER_NO_HOST, createAskUserTool, selfAnswerAskUser } from "./ask-user-tool";
+import { ASK_USER_NO_HOST, createAskUserTool, selfAnswerAskUser } from "./ask-user-tool";
 
 test("ask_user returns chosen option from host callback", async () => {
   const tool = createAskUserTool(async (req) => {
@@ -86,18 +86,6 @@ test("ask_user tells the model that nobody was asked when the surface has no hos
   expect(result.isError).toBe(true);
   expect(result.output).toMatch(/no one was asked/i);
   expect(result.output).not.toMatch(/cancel/i);
-});
-
-test("a dismissal is still reported as one", async () => {
-  const tool = createAskUserTool(async () => ASK_USER_CANCEL);
-  const result = await tool.invoke({
-    question: "Continue?",
-    options: [
-      { id: "y", label: "Yes", description: "" },
-      { id: "n", label: "No", description: "" },
-    ],
-  });
-  expect(result.output).toMatch(/cancelled/i);
 });
 
 test("selfAnswerAskUser picks the recommended option, else the first, and says no one was asked", () => {

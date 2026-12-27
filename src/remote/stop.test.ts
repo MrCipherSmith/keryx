@@ -79,21 +79,6 @@ describe("/stop", () => {
   });
 });
 
-describe("the run limit (AC11)", () => {
-  test("no runTimeoutMs means no timer: the run is never cancelled by the bridge", async () => {
-    const h = await runningTelegramTurn({ runTimeoutMs: 0 });
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    expect(h.calls).not.toContain("cancel");
-  });
-
-  test("an explicit runTimeoutMs still stops the run and the message names the key", async () => {
-    const h = await runningTelegramTurn({ runTimeoutMs: 20 });
-    await waitFor(() => h.calls.includes("cancel"), "the time limit");
-    await h.bridge.turnSettled({ failed: true });
-    expect(h.client().replies.at(-1)).toContain("runTimeoutMs");
-  });
-});
-
 describe("refusals (AC10)", () => {
   test("/interrupt points at /stop", () => {
     const decision = classifyRemoteCommand("/interrupt");

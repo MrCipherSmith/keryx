@@ -63,17 +63,18 @@ describe("terminalSafe", () => {
     expect(terminalSafe("a͏b").text).toBe("a\\u034fb");
   });
 
-  test("escapes the invisible math operators U+2061-U+2064", () => {
-    for (const code of [0x2061, 0x2062, 0x2063, 0x2064]) {
-      const char = String.fromCodePoint(code);
-      const result = terminalSafe(`a${char}b`);
-      expect(result.escaped).toBe(true);
-      expect(result.text).not.toContain(char);
-    }
-  });
-
-  test("escapes the four Hangul filler code points (render as a blank glyph)", () => {
-    for (const code of [0x115f, 0x1160, 0x3164, 0xffa0]) {
+  test.each<[string, number[]]>([
+    ["the invisible math operators U+2061-U+2064", [0x2061, 0x2062, 0x2063, 0x2064]],
+    ["the four Hangul filler code points (render as a blank glyph)", [0x115f, 0x1160, 0x3164, 0xffa0]],
+    // U+206A-206F (deprecated format chars), U+180B/180C (Mongolian free variation selectors),
+    // U+17B4/17B5 (invisible Khmer vowel inherents), U+1D173-1D17A (musical format controls).
+    [
+      "other default-ignorable/format code points not covered by the round-2 list",
+      [0x206a, 0x206f, 0x180b, 0x180c, 0x17b4, 0x17b5, 0x1d173, 0x1d17a],
+    ],
+    ["interlinear annotation characters (U+FFF9-FFFB) and the Braille blank (U+2800)", [0xfff9, 0xfffa, 0xfffb, 0x2800]],
+  ])("escapes %s", (_name, codes) => {
+    for (const code of codes) {
       const char = String.fromCodePoint(code);
       const result = terminalSafe(`a${char}b`);
       expect(result.escaped).toBe(true);
@@ -111,27 +112,6 @@ describe("terminalSafe", () => {
     const result = terminalSafe(`a${String.fromCodePoint(0xe0100)}b`);
     expect(result.escaped).toBe(true);
     expect(result.text).toContain("\\ue0100");
-  });
-
-  test("escapes other default-ignorable/format code points not covered by the round-2 list", () => {
-    // U+206A-206F (deprecated format chars), U+180B/180C (Mongolian free
-    // variation selectors), U+17B4/17B5 (invisible Khmer vowel inherents),
-    // U+1D173-1D17A (musical format controls).
-    for (const code of [0x206a, 0x206f, 0x180b, 0x180c, 0x17b4, 0x17b5, 0x1d173, 0x1d17a]) {
-      const char = String.fromCodePoint(code);
-      const result = terminalSafe(`a${char}b`);
-      expect(result.escaped).toBe(true);
-      expect(result.text).not.toContain(char);
-    }
-  });
-
-  test("escapes interlinear annotation characters (U+FFF9-FFFB) and the Braille blank (U+2800)", () => {
-    for (const code of [0xfff9, 0xfffa, 0xfffb, 0x2800]) {
-      const char = String.fromCodePoint(code);
-      const result = terminalSafe(`a${char}b`);
-      expect(result.escaped).toBe(true);
-      expect(result.text).not.toContain(char);
-    }
   });
 
   test("still leaves ordinary emoji and CJK text untouched", () => {

@@ -150,6 +150,7 @@ describe("AC10: opt-in per project, and credential gating — both refuse before
     await reviewCommand(["ci-triage", "--run", "1", "--fixtures", path.join(ROOT, "does-not-exist")]);
 
     expect(output()).toContain("OPENROUTER_API_KEY");
+    expect(output()).toContain("openrouterKey");
     expect(process.exitCode).toBe(1);
   });
 });
@@ -314,19 +315,5 @@ describe("flow 307 AC5/AC6: keryx review ci-triage --eval <file> — the labelle
     await reviewCommand(["ci-triage", "--run", "not-a-real-run", "--eval", EVAL_MANIFEST, "--json"]);
     const parsed = JSON.parse(output()) as { cases: number };
     expect(parsed.cases).toBe(8);
-  });
-});
-
-describe("flow 307 AC7: a rejected credential names its source, at the CLI's own pre-flight message", () => {
-  test("no credential at all: the pre-flight message names both possible sources", async () => {
-    ROOT = await projectRoot(true);
-    process.chdir(ROOT);
-    delete process.env.OPENROUTER_API_KEY;
-
-    await reviewCommand(["ci-triage", "--run", "1", "--fixtures", path.join(ROOT, "does-not-exist")]);
-
-    expect(output()).toContain("OPENROUTER_API_KEY");
-    expect(output()).toContain("openrouterKey");
-    expect(process.exitCode).toBe(1);
   });
 });

@@ -192,6 +192,7 @@ describe("status", () => {
     expect(view.telegram).toBe("configured");
     expect(view.tokenSet).toBe(true);
     expect(printed()).not.toContain(FAKE_TOKEN);
+    expect(printed()).not.toContain("4242");
     expect(printed()).not.toContain("4343");
 
     out.length = 0;
@@ -420,18 +421,6 @@ describe("telegram", () => {
     expect(`${printed()}${err.join("")}`).not.toContain(FAKE_TOKEN);
   });
 
-  test("status never shows the token or the user ids once Telegram is set up", async () => {
-    await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => FAKE_TOKEN });
-    await assistantCommand(["telegram", "set-chat", "-1003908750902", "4242,4343", "--dir", dir]);
-    out.length = 0;
-    await assistantCommand(["status", "--json", "--dir", dir]);
-    const view = JSON.parse(printed()) as AssistantStatusView;
-    expect(view.telegram).toBe("configured");
-    expect(view.tokenSet).toBe(true);
-    expect(printed()).not.toContain(FAKE_TOKEN);
-    expect(printed()).not.toContain("4242");
-  });
-
   test("status says the token is set before the chat is, and not set for a file others can read", async () => {
     await assistantCommand(["telegram", "set-token", "--dir", dir], { readSecret: async () => FAKE_TOKEN });
     out.length = 0;
@@ -527,6 +516,7 @@ describe("config set and telegram set-users|set-topic (AC7)", () => {
     await assistantCommand(["config", "set-chat-model", "anthropic", "claude-opus-5-5", "--dir", dir]);
     expect(process.exitCode ?? 0).toBe(0);
     expect(printed()).toContain("Saved chat.provider and chat.model in config.json.");
+    expect(printed()).toContain("applies immediately");
     const doc = readConfig() as ConfigDoc & { chat?: Record<string, unknown> };
     expect(doc.chat).toEqual({ provider: "anthropic", model: "claude-opus-5-5" });
     // The other keys keep their values.
@@ -579,26 +569,6 @@ describe("config set and telegram set-users|set-topic (AC7)", () => {
     expect(keys).toContain("deadlineSeconds");
     expect(keys).not.toContain("chat.");
     expect(text).toContain("config set-chat-model");
-  });
-
-  // Review r2 F-018: the chat's provider and model are one choice. Two `config set` calls left a window in which a new
-  // chat session read a pair nobody chose; `config set-chat-model` writes both in one locked, validated edit.
-  test("R2 F-018: config set-chat-model writes the provider and model in one edit and keeps the other keys", async () => {
-    seedConfig();
-    await assistantCommand(["config", "set-chat-model", "anthropic", "opus", "--dir", dir]);
-    out.length = 0;
-    await assistantCommand(["config", "set-chat-model", "ollama", "qwen", "--dir", dir]);
-    expect(process.exitCode ?? 0).toBe(0);
-    expect(printed()).toContain("Saved chat.provider and chat.model in config.json.");
-    expect(printed()).toContain("applies immediately");
-    const doc = readConfig() as ConfigDoc & { chat?: Record<string, unknown> };
-    expect(doc.chat).toEqual({ provider: "ollama", model: "qwen" });
-    expect(doc.telegram).toEqual({ chatId: -100123, allowedUserIds: [4242] });
-    expect(doc.deadlineSeconds).toBe(90);
-    // Both empty: not chosen.
-    await assistantCommand(["config", "set-chat-model", "", "", "--dir", dir]);
-    expect(process.exitCode ?? 0).toBe(0);
-    expect(loadAssistantConfig(dir)).toMatchObject({ ok: true, config: { chat: { provider: null, model: null } } });
   });
 
   test("R2 F-018: an invalid pair is refused by name and neither key is written", async () => {

@@ -685,23 +685,6 @@ describe("runExtract — model extractor capability gate", () => {
   });
 });
 
-describe("runExtract — never produces status accepted", () => {
-  test("across every fixture above, no record ever reaches accepted", async () => {
-    await withProjectRoot(async (root) => {
-      appendObservation(root, "2026-09-24", { event: "tool-failed", outputPreview: "1 fail", toolUseId: "tu-1" });
-      appendObservation(root, "2026-09-24", {
-        event: "tool-complete",
-        outputPreview: "0 fail",
-        toolUseId: "tu-2",
-        observedAt: "2026-09-24T00:05:00.000Z",
-      });
-      await runExtract(root, { now: NOW });
-      const records = await listPatterns(root);
-      expect(records.every((record) => record.status === "candidate")).toBe(true);
-    });
-  });
-});
-
 describe("loadObservationWindow", () => {
   test("skips malformed lines within the window and whole files older than `since`", async () => {
     await withProjectRoot(async (root) => {

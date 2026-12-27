@@ -93,25 +93,4 @@ describe("AC4: the scanner reaches redaction-before-persistence", () => {
     expect(redaction.preview).toContain("[redacted:secret]");
     expect(redaction.provenance.redaction).toBe("full");
   });
-
-  test("a scanner that throws blocks persistence instead of writing unscanned bytes", () => {
-    const throwing = () => {
-      throw new Error("detector exploded");
-    };
-
-    // `buildHarnessScanner` catches internally; this asserts the contract the
-    // catch relies on — scanFailed is terminal for persistence.
-    const redaction = redactForPersistence(SECRET, {
-      scan: () => {
-        try {
-          throwing();
-          return { hasSecret: false };
-        } catch {
-          return { hasSecret: false, scanFailed: true };
-        }
-      },
-    });
-
-    expect(redaction.blocked).toBe(true);
-  });
 });

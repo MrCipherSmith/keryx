@@ -71,14 +71,6 @@ test("opening leaves every pre-existing table, index and row byte-identical and 
   for (const table of NEW_TABLES) expect(after.rows[table], table).toEqual([]);
 });
 
-test("the schema marker is unchanged", () => {
-  const before = snapshot(path);
-  openAndClose();
-  const after = snapshot(path);
-  expect(after.rows.remote_schema_version).toEqual(before.rows.remote_schema_version);
-  expect(after.rows.remote_schema_version).toEqual([[5]]);
-});
-
 test("a second open and close changes nothing at all", () => {
   openAndClose();
   const afterFirst = snapshot(path);

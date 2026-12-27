@@ -188,17 +188,8 @@ test("the outdated-review text stays available for the work row and names the re
   // Same head, different range: only the base moved, so the reviewed head is not "outdated".
   expect(reviewNote(stale("completed", "abcdef0123456"))).toBe("Review predates base update · abcdef0");
   expect(reviewNote(stale("partial", "abcdef0123456"))).toBe("Partial review predates base update · abcdef0");
+  expect(reviewNote(stale("budget", "abcdef0123456"))).toBe("Partial review predates base update · abcdef0");
   expect(reviewNote(pr)).toBeNull();
-});
-
-test("a review of the current head under an older base says the base moved, not that the head is outdated", () => {
-  const baseMoved = (state: "completed" | "partial" | "budget") =>
-    ({ ...quiet(pr), headSha: "abcdef0123456", localReview: { active: false, ready: false, outdated: { headSha: "abcdef0123456", state } } });
-  expect(reviewNote(baseMoved("completed"))).toBe("Review predates base update · abcdef0");
-  expect(reviewNote(baseMoved("partial"))).toBe("Partial review predates base update · abcdef0");
-  expect(reviewNote(baseMoved("budget"))).toBe("Partial review predates base update · abcdef0");
-  expect(reviewNote({ ...baseMoved("completed"), headSha: "fedcba9876543" })).toBe("Outdated review · abcdef0");
-  expect(laneReason(baseMoved("completed"))).toBe("No review requested");
 });
 
 test("the Pull requests indicator counts GitHub reasons only: a local review waiting on the viewer no longer counts", () => {

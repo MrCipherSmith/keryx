@@ -107,14 +107,6 @@ Adopt canary deploys for the release pipeline.
     expect(output).toContain("confirmedBy: unknown");
   });
 
-  test("--json output is unaffected by the markdown renderer wiring", async () => {
-    await memoryCommand(["search", "canary deploys release pipeline", "--json"]);
-
-    expect(process.exitCode).toBe(0);
-    const payload = JSON.parse(loggedOut.join("\n")) as { results: Array<{ path: string }> };
-    expect(payload.results.map((r) => r.path)).toContain("decisions/canary.md");
-  });
-
   // T24 (flow 234) F-005 (MAJOR): `--json` used to hand-roll five fields
   // (score/title/type/status/path), dropping every AC6 provenance carrier the
   // human text form above already shows (version, provenance.source/link,

@@ -229,7 +229,8 @@ describe("spawnDecision: ask is fail-closed", () => {
     const result = await hook?.(request());
     expect(result?.status).toBe("Denied");
     expect(seen).toHaveLength(1);
-    expect(seen[0]).toMatchObject({ agentId: "codex-cli", label: "flake-hunt" });
+    // `/delegate` recognises its own run by the workerId and does not re-ask.
+    expect(seen[0]).toMatchObject({ agentId: "codex-cli", label: "flake-hunt", workerId: "sub:11111111-2222-3333-4444-555555555555" });
   });
 
   test("an approver that throws has not approved anything", async () => {
@@ -501,22 +502,6 @@ describe("the run-scoped observer", () => {
     // test targets; it only asserts the run was not denied outright.
     expect(result?.status).not.toBe("Denied");
     expect(sp.calls).toHaveLength(1);
-  });
-
-  test("the approver is told which run it is being asked about", async () => {
-    const seen: unknown[] = [];
-    const hook = await createRunExternal(
-      options({
-        config: { ...ENABLED, spawnDecision: "ask" },
-        approve: async (req) => {
-          seen.push(req.workerId);
-          return false;
-        },
-      }),
-    );
-    await hook?.(request());
-    // `/delegate` recognises its own run by this id and does not re-ask.
-    expect(seen).toEqual(["sub:11111111-2222-3333-4444-555555555555"]);
   });
 });
 

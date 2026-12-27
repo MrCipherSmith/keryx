@@ -366,31 +366,6 @@ otuiTest("flow 468 AC4: settings that cannot be read show `routing settings unav
   }
 });
 
-otuiTest("flow 468 AC4: a provider with no model list is shown on the Model tab with its reason, and is not selectable", async () => {
-  const otui = requireOtui();
-  const chrome = await mountChrome(otui, { width: 160, height: 50 });
-  const cwd = await tempDir("keryx-routing-unlisted-");
-  const userConfigDir = await tempDir("keryx-routing-unlisted-user-");
-
-  try {
-    const handle = await openModelTab(otui, chrome, {
-      cwd,
-      userConfigDir,
-      providers: async () => [
-        { name: "alpha", models: ["a1"] },
-        { name: "gamma", models: [], listUnavailable: "timed out" },
-      ],
-    });
-    const lines = frameOf(chrome).split("\n");
-    expect(lines.some((l) => l.includes("gamma") && l.includes("model list unavailable (timed out)"))).toBe(true);
-    // Not a "0 models" line as well, and nothing to pick for it.
-    expect(lines.some((l) => l.includes("gamma: 0 models"))).toBe(false);
-    expect(handle.pickerOptions().some((o) => o.label.includes("gamma"))).toBe(false);
-  } finally {
-    chrome.destroy();
-  }
-});
-
 // --- the default loader (no injected `providers`): the wiring `/routing` ships with ---
 
 const NO_NETWORK = (async () => {

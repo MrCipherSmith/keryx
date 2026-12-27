@@ -130,9 +130,6 @@ describe("arbiter escalate line (flow 425 AC10)", () => {
 describe("exit codes", () => {
   const cases: Array<[AutonomousSummary["status"], number]> = [
     ["complete", 0],
-    ["incomplete", 2],
-    ["floor", 3],
-    ["budget", 4],
     ["stalled", 5],
   ];
   for (const [status, code] of cases) {

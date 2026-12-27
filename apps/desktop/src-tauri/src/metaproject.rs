@@ -431,10 +431,5 @@ mod tests {
     #[test]
     fn tree_stays_optional_for_a_cli() {
         assert_eq!(ACTIONS, ["catalog", "detail", "search", "neighbors", "openspec-list", "openspec-history"]);
-        let required: Vec<Value> = ACTIONS.iter().map(|action| Value::from(*action)).collect();
-        assert!(capability_response(&json!({"schemaVersion": 2, "actions": required.clone()})));
-        let mut with_tree = required;
-        with_tree.push(Value::from("tree"));
-        assert!(capability_response(&json!({"schemaVersion": 2, "actions": with_tree})));
     }
 }

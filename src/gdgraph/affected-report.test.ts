@@ -74,22 +74,6 @@ describe("buildAffectedReport", () => {
     expect(Array.isArray(report.json.ranked)).toBe(true);
   });
 
-  test("target-not-indexed: never silently reported as an empty result", async () => {
-    const report = await buildAffectedReport(root, "src/does-not-exist.ts");
-    expect(report.exitCode).toBe(1);
-    expect(report.json.code).toBe("target-not-indexed");
-    expect(report.json.dependencies).toEqual([]);
-    expect(report.json.dependents).toEqual([]);
-  });
-
-  test("index-incomplete: an empty graph refuses to answer for any target", async () => {
-    await rm(path.join(root, ".metaproject", "data", "gdgraph", "storage", "nodes.jsonl"));
-    await writeFile(path.join(root, ".metaproject", "data", "gdgraph", "storage", "nodes.jsonl"), "", "utf8");
-
-    const report = await buildAffectedReport(root, "src/a.ts");
-    expect(report.exitCode).toBe(1);
-    expect(report.json.code).toBe("index-incomplete");
-  });
 
   // F25 (review round 1, info): the ambiguous-suffix caller-error path
   // (`resolveGraphTarget` throwing) is NOT built by `buildAffectedReport` —
@@ -177,6 +161,8 @@ describe("buildAffectedReport", () => {
       );
       expect(report.json.code).toBe("target-not-indexed");
       expect(report.json.error).toBe("target-not-indexed");
+      expect(report.json.dependencies).toEqual([]);
+      expect(report.json.dependents).toEqual([]);
       const removal = report.json.removal as Record<string, unknown>;
       expect(Object.keys(removal).sort()).toEqual(["verdict", "reason", "referencedBy", "trailPath"].sort());
     });

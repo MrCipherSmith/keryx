@@ -139,6 +139,7 @@ describe("an explicit answer wins over the streams", () => {
     );
     const opened: URL[] = [];
     const err: string[] = [];
+    const started = Date.now();
     const code = await runMcpConsumerCommand("auth", ["linear"], {
       cwd: base,
       configDir,
@@ -152,6 +153,9 @@ describe("an explicit answer wins over the streams", () => {
     expect(code).toBe(1);
     expect(opened).toEqual([]);
     expect(err.join("\n")).toContain("no terminal");
+    // It names the command that would work, and does not wait for a click nobody will make.
+    expect(err.join("\n")).toContain("keryx mcp auth linear");
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });
 
@@ -169,37 +173,7 @@ describe("when there is no graphical session, the URL is printed instead", () =>
     const opener = recordingOpener();
     openAuthorisationUrl(URL_, (line) => lines.push(line), "linux", {}, opener.open);
     expect(lines.join("\n")).toContain("https://auth.test/authorize?client_id=x");
-  });
-
-  test("and told why nothing opened", () => {
-    const lines: string[] = [];
-    const opener = recordingOpener();
-    openAuthorisationUrl(URL_, (line) => lines.push(line), "linux", {}, opener.open);
     expect(lines.join("\n")).toContain("No graphical session");
-  });
-
-  test("BOUNDARY — with DISPLAY set, it does NOT print the fallback", () => {
-    // Without this, "always print" would pass the two tests above and
-    // the browser would never open for anybody.
-    const lines: string[] = [];
-    const opener = recordingOpener();
-    // darwin needs no DISPLAY and always has an opener, so it is the
-    // cleanest way to exercise the other branch without spawning.
-    openAuthorisationUrl(URL_, (line) => lines.push(line), "darwin", {}, opener.open);
-    expect(lines.join("\n")).not.toContain("No graphical session");
-  });
-
-  test("and a Wayland session counts as graphical too", () => {
-    const lines: string[] = [];
-    const opener = recordingOpener();
-    openAuthorisationUrl(
-      URL_,
-      (line) => lines.push(line),
-      "linux",
-      { WAYLAND_DISPLAY: "wayland-0" },
-      opener.open,
-    );
-    expect(lines.join("\n")).not.toContain("No graphical session");
   });
 });
 
@@ -236,28 +210,19 @@ describe("REGRESSION — the opener is injected, and is given the substituted pl
   for (const row of ROWS) {
     test(`${row.label} — ${row.opens ? "opens through the injected opener" : "never touches the opener"}`, () => {
       const opener = recordingOpener();
-      openAuthorisationUrl(URL_, () => {}, row.platform, row.env, opener.open);
+      const lines: string[] = [];
+      openAuthorisationUrl(URL_, (line) => lines.push(line), row.platform, row.env, opener.open);
       if (!row.opens) {
         // The plan === undefined branch prints the URL. If it ever
         // reached an opener at all, the real one would be next.
         expect(opener.calls).toEqual([]);
         return;
       }
+      // Without this, "always print the fallback" would pass every other test here.
+      expect(lines.join("\n")).not.toContain("No graphical session");
       expect(opener.calls).toEqual([
         { url: "https://auth.test/authorize?client_id=x", platform: row.platform, env: row.env },
       ]);
     });
   }
-
-  test("the env reaching the opener is the SAME object that decided the plan", () => {
-    // `platform`/`env` arriving as `undefined` is the signature of the
-    // old bug: the opener then falls back to the real process values
-    // and decides for itself, on the developer's machine.
-    const env: NodeJS.ProcessEnv = { DISPLAY: ":0" };
-    const opener = recordingOpener();
-    openAuthorisationUrl(URL_, () => {}, "linux", env, opener.open);
-    expect(opener.calls).toHaveLength(1);
-    expect(opener.calls[0]?.env).toBe(env);
-    expect(opener.calls[0]?.platform).toBe("linux");
-  });
 });

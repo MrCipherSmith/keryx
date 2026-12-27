@@ -121,42 +121,16 @@ describe("AC2 (SECURITY) — OllamaProvider egress branch: loopback re-permitted
     expect(events.some((evt) => evt.kind === "provider_error")).toBe(false);
   });
 
-  test("the SAME loopback baseUrl WITHOUT allowLoopback -> fail-closed provider_error, fetch NEVER called", async () => {
+  test.each([
+    ["the SAME loopback baseUrl WITHOUT allowLoopback", "loopback-deny", { baseUrl: "http://localhost:11434" }],
+    ["metadata http://169.254.169.254/ even WITH allowLoopback:true", "metadata-deny", { baseUrl: "http://169.254.169.254/", allowLoopback: true }],
+    ["private-LAN http://10.0.0.5:11434/ even WITH allowLoopback:true", "private-lan-deny", { baseUrl: "http://10.0.0.5:11434/", allowLoopback: true }],
+  ])("%s -> fail-closed provider_error, fetch NEVER called", async (_label, id, overrides) => {
     const { fetch: fetchMock, calls } = makeFetchMock();
-    const deps: OllamaProviderDeps = { fetch: fetchMock, grant: grant({ baseUrl: "http://localhost:11434" }) };
+    const deps: OllamaProviderDeps = { fetch: fetchMock, grant: grant(overrides) };
     const provider = new OllamaProvider(deps);
 
-    const events = await collectEvents(provider.stream(buildRequest("request-loopback-deny"), { attemptId: "attempt-loopback-deny" }));
-
-    expect(calls).toHaveLength(0);
-    expect(events).toHaveLength(1);
-    const evt = events[0]!;
-    expect(evt.kind).toBe("provider_error");
-    const error = evt.error as NormalizedError;
-    expect(error.retryable).toBe(false);
-  });
-
-  test("baseUrl=http://169.254.169.254/ WITH allowLoopback:true -> STILL fail-closed, fetch NEVER called (metadata denied even with opt-in)", async () => {
-    const { fetch: fetchMock, calls } = makeFetchMock();
-    const deps: OllamaProviderDeps = { fetch: fetchMock, grant: grant({ baseUrl: "http://169.254.169.254/", allowLoopback: true }) };
-    const provider = new OllamaProvider(deps);
-
-    const events = await collectEvents(provider.stream(buildRequest("request-metadata-deny"), { attemptId: "attempt-metadata-deny" }));
-
-    expect(calls).toHaveLength(0);
-    expect(events).toHaveLength(1);
-    const evt = events[0]!;
-    expect(evt.kind).toBe("provider_error");
-    const error = evt.error as NormalizedError;
-    expect(error.retryable).toBe(false);
-  });
-
-  test("baseUrl=http://10.0.0.5:11434/ WITH allowLoopback:true -> fail-closed (private-LAN denied even with opt-in)", async () => {
-    const { fetch: fetchMock, calls } = makeFetchMock();
-    const deps: OllamaProviderDeps = { fetch: fetchMock, grant: grant({ baseUrl: "http://10.0.0.5:11434/", allowLoopback: true }) };
-    const provider = new OllamaProvider(deps);
-
-    const events = await collectEvents(provider.stream(buildRequest("request-private-lan-deny"), { attemptId: "attempt-private-lan-deny" }));
+    const events = await collectEvents(provider.stream(buildRequest(`request-${id}`), { attemptId: `attempt-${id}` }));
 
     expect(calls).toHaveLength(0);
     expect(events).toHaveLength(1);

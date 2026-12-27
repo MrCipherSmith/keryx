@@ -110,37 +110,41 @@ test("golden — a runtime `import()` in ordinary application code produces a dy
 // `extends`, which this fix deliberately does not follow).
 // ---------------------------------------------------------------------------
 
-test("GDGRAPH-3 golden — an alias inherited through tsconfig `extends` resolves to a real edge (fix implemented)", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-golden-tsconfig-extends");
+/** Builds `app.ts` importing `@lib/x` under the given configs and returns the edges from `app.ts`. */
+async function aliasEdgesFromApp(slug: string, tsconfig: object, base?: [string, object], target = "src/lib/x.ts") {
+  const root = uniqueTestRoot(tmpdir(), slug);
   await reset(root);
-  await mkdir(path.join(root, "src", "lib"), { recursive: true });
-  await writeFile(
-    path.join(root, "tsconfig.base.json"),
-    JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@lib/*": ["src/lib/*"] } } }),
-  );
-  await writeFile(
-    path.join(root, "tsconfig.json"),
-    JSON.stringify({ extends: "./tsconfig.base.json", compilerOptions: {} }),
-  );
-  await writeFile(
-    path.join(root, "src", "app.ts"),
-    'import { helper } from "@lib/x";\nexport const use = helper;\n',
-  );
-  await writeFile(path.join(root, "src", "lib", "x.ts"), "export const helper = 1;\n");
+  await mkdir(path.join(root, "src"), { recursive: true });
+  await mkdir(path.dirname(path.join(root, target)), { recursive: true });
+  if (base) {
+    await mkdir(path.dirname(path.join(root, base[0])), { recursive: true });
+    await writeFile(path.join(root, base[0]), JSON.stringify(base[1]));
+  }
+  await writeFile(path.join(root, "tsconfig.json"), JSON.stringify(tsconfig));
+  await writeFile(path.join(root, "src", "app.ts"), 'import { helper } from "@lib/x";\nexport const use = helper;\n');
+  await writeFile(path.join(root, target), "export const helper = 1;\n");
 
   await buildGraph(root);
   const graph = await loadGraph(root);
-  const edgesFromApp = graph.edges.filter((edge) => edge.from === "src/app.ts");
+  return graph.edges.filter((edge) => edge.from === "src/app.ts");
+}
 
-  expect(normalizeEdges(edgesFromApp)).toEqual([
-    {
-      from: "src/app.ts",
-      to: "src/lib/x.ts",
-      kind: "imports",
-      specifier: "@lib/x",
-      importKind: "import-statement",
-    },
-  ]);
+const aliasEdge = (to: string): Omit<GraphEdge, "id"> => ({
+  from: "src/app.ts",
+  to,
+  kind: "imports",
+  specifier: "@lib/x",
+  importKind: "import-statement",
+});
+
+test("GDGRAPH-3 golden — an alias inherited through tsconfig `extends` resolves to a real edge (fix implemented)", async () => {
+  const edgesFromApp = await aliasEdgesFromApp(
+    "keryx-gdgraph-golden-tsconfig-extends",
+    { extends: "./tsconfig.base.json", compilerOptions: {} },
+    ["tsconfig.base.json", { compilerOptions: { baseUrl: ".", paths: { "@lib/*": ["src/lib/*"] } } }],
+  );
+
+  expect(normalizeEdges(edgesFromApp)).toEqual([aliasEdge("src/lib/x.ts")]);
 });
 
 test("GDGRAPH-3 — a bare package `extends` (e.g. \"@tsconfig/node20\") is documented as unresolved, not followed, but does not block this config's OWN `paths`", async () => {
@@ -155,37 +159,14 @@ test("GDGRAPH-3 — a bare package `extends` (e.g. \"@tsconfig/node20\") is docu
   // exercises the fix: an unresolvable base link degrades to "nothing
   // inherited from THAT link" without corrupting or dropping this config's
   // own directly-declared alias.
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-golden-tsconfig-extends-package");
-  await reset(root);
-  await mkdir(path.join(root, "src", "lib"), { recursive: true });
-  await writeFile(
-    path.join(root, "tsconfig.json"),
-    JSON.stringify({
-      extends: "@tsconfig/node20/tsconfig.json",
-      compilerOptions: { baseUrl: ".", paths: { "@lib/*": ["src/lib/*"] } },
-    }),
-  );
-  await writeFile(
-    path.join(root, "src", "app.ts"),
-    'import { helper } from "@lib/x";\nexport const use = helper;\n',
-  );
-  await writeFile(path.join(root, "src", "lib", "x.ts"), "export const helper = 1;\n");
-
-  await buildGraph(root);
-  const graph = await loadGraph(root);
-  const edgesFromApp = graph.edges.filter((edge) => edge.from === "src/app.ts");
+  const edgesFromApp = await aliasEdgesFromApp("keryx-gdgraph-golden-tsconfig-extends-package", {
+    extends: "@tsconfig/node20/tsconfig.json",
+    compilerOptions: { baseUrl: ".", paths: { "@lib/*": ["src/lib/*"] } },
+  });
 
   // The config's own `paths` resolve exactly as if the unreachable package
   // `extends` were not there at all.
-  expect(normalizeEdges(edgesFromApp)).toEqual([
-    {
-      from: "src/app.ts",
-      to: "src/lib/x.ts",
-      kind: "imports",
-      specifier: "@lib/x",
-      importKind: "import-statement",
-    },
-  ]);
+  expect(normalizeEdges(edgesFromApp)).toEqual([aliasEdge("src/lib/x.ts")]);
 });
 
 // ---------------------------------------------------------------------------
@@ -202,101 +183,37 @@ test("GDGRAPH-3 — a bare package `extends` (e.g. \"@tsconfig/node20\") is docu
 // ---------------------------------------------------------------------------
 
 test("GDGRAPH-3 F6 golden — a subdirectory base's `baseUrl: \"..\"` escapes to the project root", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-golden-tsconfig-subdir-baseurl");
-  await reset(root);
-  await mkdir(path.join(root, "config"), { recursive: true });
-  await mkdir(path.join(root, "src", "lib"), { recursive: true });
-  await writeFile(
-    path.join(root, "config", "tsconfig.base.json"),
-    JSON.stringify({ compilerOptions: { baseUrl: "..", paths: { "@lib/*": ["src/lib/*"] } } }),
+  const edgesFromApp = await aliasEdgesFromApp(
+    "keryx-gdgraph-golden-tsconfig-subdir-baseurl",
+    { extends: "./config/tsconfig.base.json", compilerOptions: {} },
+    ["config/tsconfig.base.json", { compilerOptions: { baseUrl: "..", paths: { "@lib/*": ["src/lib/*"] } } }],
   );
-  await writeFile(
-    path.join(root, "tsconfig.json"),
-    JSON.stringify({ extends: "./config/tsconfig.base.json", compilerOptions: {} }),
-  );
-  await writeFile(
-    path.join(root, "src", "app.ts"),
-    'import { helper } from "@lib/x";\nexport const use = helper;\n',
-  );
-  await writeFile(path.join(root, "src", "lib", "x.ts"), "export const helper = 1;\n");
 
-  await buildGraph(root);
-  const graph = await loadGraph(root);
-  const edgesFromApp = graph.edges.filter((edge) => edge.from === "src/app.ts");
-
-  expect(normalizeEdges(edgesFromApp)).toEqual([
-    {
-      from: "src/app.ts",
-      to: "src/lib/x.ts",
-      kind: "imports",
-      specifier: "@lib/x",
-      importKind: "import-statement",
-    },
-  ]);
+  expect(normalizeEdges(edgesFromApp)).toEqual([aliasEdge("src/lib/x.ts")]);
 });
 
 test("GDGRAPH-3 F6 golden — a subdirectory base's `paths` without `baseUrl` resolve relative to the base's own directory (TS 4.1)", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-golden-tsconfig-subdir-paths-no-baseurl");
-  await reset(root);
-  await mkdir(path.join(root, "config"), { recursive: true });
-  await mkdir(path.join(root, "src", "lib"), { recursive: true });
-  await writeFile(
-    path.join(root, "config", "tsconfig.base.json"),
-    JSON.stringify({ compilerOptions: { paths: { "@lib/*": ["../src/lib/*"] } } }),
+  const edgesFromApp = await aliasEdgesFromApp(
+    "keryx-gdgraph-golden-tsconfig-subdir-paths-no-baseurl",
+    { extends: "./config/tsconfig.base.json", compilerOptions: {} },
+    ["config/tsconfig.base.json", { compilerOptions: { paths: { "@lib/*": ["../src/lib/*"] } } }],
   );
-  await writeFile(
-    path.join(root, "tsconfig.json"),
-    JSON.stringify({ extends: "./config/tsconfig.base.json", compilerOptions: {} }),
-  );
-  await writeFile(
-    path.join(root, "src", "app.ts"),
-    'import { helper } from "@lib/x";\nexport const use = helper;\n',
-  );
-  await writeFile(path.join(root, "src", "lib", "x.ts"), "export const helper = 1;\n");
 
-  await buildGraph(root);
-  const graph = await loadGraph(root);
-  const edgesFromApp = graph.edges.filter((edge) => edge.from === "src/app.ts");
-
-  expect(normalizeEdges(edgesFromApp)).toEqual([
-    {
-      from: "src/app.ts",
-      to: "src/lib/x.ts",
-      kind: "imports",
-      specifier: "@lib/x",
-      importKind: "import-statement",
-    },
-  ]);
+  expect(normalizeEdges(edgesFromApp)).toEqual([aliasEdge("src/lib/x.ts")]);
 });
 
 test("GDGRAPH-3 F6 golden (negative) — a subdirectory base's `baseUrl: \".\"` stays scoped to that subdirectory, not the project root", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-golden-tsconfig-subdir-baseurl-dot");
-  await reset(root);
-  await mkdir(path.join(root, "config"), { recursive: true });
-  await mkdir(path.join(root, "src", "lib"), { recursive: true });
   // `baseUrl: "."` declared IN `config/` means "config/ itself" — `@lib/x`
   // resolves to `config/src/lib/x.ts`, a file that does not exist here. It
   // must NOT resolve to the real `src/lib/x.ts` at the project root: doing
   // so would mean this resolver ignored the declaring config's own directory
   // entirely (exactly the pre-fix bug, which happened to get this literal
   // value "right" only by coincidence).
-  await writeFile(
-    path.join(root, "config", "tsconfig.base.json"),
-    JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@lib/*": ["src/lib/*"] } } }),
+  const edgesFromApp = await aliasEdgesFromApp(
+    "keryx-gdgraph-golden-tsconfig-subdir-baseurl-dot",
+    { extends: "./config/tsconfig.base.json", compilerOptions: {} },
+    ["config/tsconfig.base.json", { compilerOptions: { baseUrl: ".", paths: { "@lib/*": ["src/lib/*"] } } }],
   );
-  await writeFile(
-    path.join(root, "tsconfig.json"),
-    JSON.stringify({ extends: "./config/tsconfig.base.json", compilerOptions: {} }),
-  );
-  await writeFile(
-    path.join(root, "src", "app.ts"),
-    'import { helper } from "@lib/x";\nexport const use = helper;\n',
-  );
-  await writeFile(path.join(root, "src", "lib", "x.ts"), "export const helper = 1;\n");
-
-  await buildGraph(root);
-  const graph = await loadGraph(root);
-  const edgesFromApp = graph.edges.filter((edge) => edge.from === "src/app.ts");
 
   expect(edgesFromApp.some((edge) => edge.to === "src/lib/x.ts")).toBe(false);
 });
@@ -318,115 +235,43 @@ test("GDGRAPH-3 F6 golden (negative) — a subdirectory base's `baseUrl: \".\"` 
 // ---------------------------------------------------------------------------
 
 test("GDGRAPH-3 R2-2 golden (A) — a paths-only base's aliases resolve against a CHILD-only `baseUrl`", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-golden-tsconfig-r2-a");
-  await reset(root);
-  await mkdir(path.join(root, "config"), { recursive: true });
-  await mkdir(path.join(root, "src", "lib"), { recursive: true });
   // Parent declares `paths` and NO `baseUrl` at all.
-  await writeFile(
-    path.join(root, "config", "tsconfig.base.json"),
-    JSON.stringify({ compilerOptions: { paths: { "@lib/*": ["lib/*"] } } }),
-  );
   // Child sets `baseUrl` but no `paths` of its own.
-  await writeFile(
-    path.join(root, "tsconfig.json"),
-    JSON.stringify({ extends: "./config/tsconfig.base.json", compilerOptions: { baseUrl: "src" } }),
+  const edgesFromApp = await aliasEdgesFromApp(
+    "keryx-gdgraph-golden-tsconfig-r2-a",
+    { extends: "./config/tsconfig.base.json", compilerOptions: { baseUrl: "src" } },
+    ["config/tsconfig.base.json", { compilerOptions: { paths: { "@lib/*": ["lib/*"] } } }],
   );
-  await writeFile(
-    path.join(root, "src", "app.ts"),
-    'import { helper } from "@lib/x";\nexport const use = helper;\n',
-  );
-  await writeFile(path.join(root, "src", "lib", "x.ts"), "export const helper = 1;\n");
-
-  await buildGraph(root);
-  const graph = await loadGraph(root);
-  const edgesFromApp = graph.edges.filter((edge) => edge.from === "src/app.ts");
 
   // Resolves to src/lib/x.ts (baseUrl "src" + "lib/*") — NOT config/lib/x.ts
   // (the parent's own directory, round 1's bug).
-  expect(normalizeEdges(edgesFromApp)).toEqual([
-    {
-      from: "src/app.ts",
-      to: "src/lib/x.ts",
-      kind: "imports",
-      specifier: "@lib/x",
-      importKind: "import-statement",
-    },
-  ]);
+  expect(normalizeEdges(edgesFromApp)).toEqual([aliasEdge("src/lib/x.ts")]);
 });
 
 test("GDGRAPH-3 R2-2 golden (B) — a CHILD `baseUrl` overrides a parent `baseUrl` for the parent's own `paths`", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-golden-tsconfig-r2-b");
-  await reset(root);
-  await mkdir(path.join(root, "config"), { recursive: true });
-  await mkdir(path.join(root, "src", "lib"), { recursive: true });
   // Parent sets its own `baseUrl` (escaping to the project root) alongside
   // its `paths`.
-  await writeFile(
-    path.join(root, "config", "tsconfig.base.json"),
-    JSON.stringify({ compilerOptions: { baseUrl: "..", paths: { "@lib/*": ["lib/*"] } } }),
-  );
   // Child overrides `baseUrl` and declares no `paths` of its own.
-  await writeFile(
-    path.join(root, "tsconfig.json"),
-    JSON.stringify({ extends: "./config/tsconfig.base.json", compilerOptions: { baseUrl: "src" } }),
+  const edgesFromApp = await aliasEdgesFromApp(
+    "keryx-gdgraph-golden-tsconfig-r2-b",
+    { extends: "./config/tsconfig.base.json", compilerOptions: { baseUrl: "src" } },
+    ["config/tsconfig.base.json", { compilerOptions: { baseUrl: "..", paths: { "@lib/*": ["lib/*"] } } }],
   );
-  await writeFile(
-    path.join(root, "src", "app.ts"),
-    'import { helper } from "@lib/x";\nexport const use = helper;\n',
-  );
-  await writeFile(path.join(root, "src", "lib", "x.ts"), "export const helper = 1;\n");
-
-  await buildGraph(root);
-  const graph = await loadGraph(root);
-  const edgesFromApp = graph.edges.filter((edge) => edge.from === "src/app.ts");
 
   // The CHILD's `baseUrl: "src"` wins (nearer in the chain) over the
   // parent's own `baseUrl: ".."` — src/lib/x.ts, not lib/x.ts.
-  expect(normalizeEdges(edgesFromApp)).toEqual([
-    {
-      from: "src/app.ts",
-      to: "src/lib/x.ts",
-      kind: "imports",
-      specifier: "@lib/x",
-      importKind: "import-statement",
-    },
-  ]);
+  expect(normalizeEdges(edgesFromApp)).toEqual([aliasEdge("src/lib/x.ts")]);
 });
 
 test("GDGRAPH-3 R2-2 golden (C) — only the parent sets `baseUrl`, alongside its own `paths`, and the child overrides neither", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-golden-tsconfig-r2-c");
-  await reset(root);
-  await mkdir(path.join(root, "config"), { recursive: true });
-  await mkdir(path.join(root, "lib"), { recursive: true });
-  await writeFile(
-    path.join(root, "config", "tsconfig.base.json"),
-    JSON.stringify({ compilerOptions: { baseUrl: "..", paths: { "@lib/*": ["lib/*"] } } }),
+  const edgesFromApp = await aliasEdgesFromApp(
+    "keryx-gdgraph-golden-tsconfig-r2-c",
+    { extends: "./config/tsconfig.base.json", compilerOptions: {} },
+    ["config/tsconfig.base.json", { compilerOptions: { baseUrl: "..", paths: { "@lib/*": ["lib/*"] } } }],
+    "lib/x.ts",
   );
-  await writeFile(
-    path.join(root, "tsconfig.json"),
-    JSON.stringify({ extends: "./config/tsconfig.base.json", compilerOptions: {} }),
-  );
-  await mkdir(path.join(root, "src"), { recursive: true });
-  await writeFile(
-    path.join(root, "src", "app.ts"),
-    'import { helper } from "@lib/x";\nexport const use = helper;\n',
-  );
-  await writeFile(path.join(root, "lib", "x.ts"), "export const helper = 1;\n");
-
-  await buildGraph(root);
-  const graph = await loadGraph(root);
-  const edgesFromApp = graph.edges.filter((edge) => edge.from === "src/app.ts");
 
   // The parent's own `baseUrl: ".."` escapes to the project root, uncontested
   // by the child — lib/x.ts, not config/lib/x.ts.
-  expect(normalizeEdges(edgesFromApp)).toEqual([
-    {
-      from: "src/app.ts",
-      to: "lib/x.ts",
-      kind: "imports",
-      specifier: "@lib/x",
-      importKind: "import-statement",
-    },
-  ]);
+  expect(normalizeEdges(edgesFromApp)).toEqual([aliasEdge("lib/x.ts")]);
 });

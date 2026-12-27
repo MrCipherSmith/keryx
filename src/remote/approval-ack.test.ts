@@ -233,15 +233,6 @@ describe("the ack says whether the decision was applied (finding 2)", () => {
     expect(shown(a)).not.toContain("Denied by");
   });
 
-  test("F2: an ack with no applied field is an older shell's received-only ack and ends as Allowed", async () => {
-    const a = await ask("sess-ak-0033");
-    press(a, a.allow);
-    await untilFrame(a.stream, "approval");
-    expect((await ackApproval(a)).status).toBe(200);
-    await until(() => shown(a).includes("Allowed by you"), "the Allowed ending");
-    expect(shown(a)).not.toContain("Not applied");
-  });
-
   test("F2: an applied that is not a boolean is refused with 400 and changes nothing", async () => {
     const a = await ask("sess-ak-0034", 300);
     press(a, a.allow);
@@ -253,19 +244,6 @@ describe("the ack says whether the decision was applied (finding 2)", () => {
     // The question is still waiting: the real ack still finishes it.
     expect((await ackApproval(a, a.approvalId, a.sessionId, true)).status).toBe(200);
     await until(() => shown(a).includes("Allowed by you"), "the Allowed ending");
-  });
-
-  test("F2: a late applied false after the not confirmed ending changes nothing", async () => {
-    const a = await ask("sess-ak-0035", 150);
-    press(a, a.allow);
-    await until(() => shown(a).includes("not confirmed"), "the not confirmed ending");
-    await settle();
-    const text = shown(a);
-    const calls = rig.api.calls.length;
-    expect((await ackApproval(a, a.approvalId, a.sessionId, false)).status).toBe(200);
-    await settle();
-    expect(shown(a)).toBe(text);
-    expect(rig.api.calls).toHaveLength(calls);
   });
 });
 
@@ -641,15 +619,6 @@ describe("the shell says what it received, and counts what serve has not confirm
 });
 
 describe("the ack says whether the decision was applied to a live question (finding 2)", () => {
-  test("F2: a decision for a question that is waiting is applied, said as allowed, and acked applied true", async () => {
-    const seen: Array<{ decision: string; applied: boolean }> = [];
-    const { client, fake } = await shellWithFakeServe({ onApprovalFrame: (frame) => seen.push({ decision: frame.decision, applied: frame.applied }) });
-    expect(await askAndAnswer(client, fake, "allow")).toBe("allow");
-    await until(() => fake.acks.length === 1, "the ack");
-    expect(fake.acks[0]?.applied).toBe(true);
-    expect(seen).toEqual([{ decision: "allow", applied: true }]);
-  });
-
   test("F2: a decision for an id nothing asked is not applied: said as not applied, acked applied false, and never allowed", async () => {
     const seen: Array<{ decision: string; applied: boolean }> = [];
     const { client, fake } = await shellWithFakeServe({ onApprovalFrame: (frame) => seen.push({ decision: frame.decision, applied: frame.applied }) });

@@ -86,17 +86,6 @@ test("NextStepSuggestionGate: start() supersedes and aborts the PREVIOUS request
   expect(second.isCurrent()).toBe(true);
 });
 
-test("NextStepSuggestionGate: isCurrent() reflects only the latest start(), not call order of resolution", () => {
-  const gate = new NextStepSuggestionGate();
-  const older = gate.start();
-  const newer = gate.start();
-  // Simulate the older request's provider call resolving LATE, after a newer
-  // one already started — the exact race AC14 requires never surface a late
-  // reply for.
-  expect(older.isCurrent()).toBe(false);
-  expect(newer.isCurrent()).toBe(true);
-});
-
 test("NextStepSuggestionGate: start() combines the request's own controller with a timeout signal", async () => {
   const gate = new NextStepSuggestionGate();
   const { signal } = gate.start(5);

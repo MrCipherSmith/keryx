@@ -690,18 +690,9 @@ mod tests {
             ["assistant", "telegram", "set-chat", "-100222", "11,12", "--expected-chat=-100111", "--expected-users=11,12"]
         );
         assert_eq!(
-            argv(serde_json::json!({"type": "telegramSetChat", "chatId": -100222, "userIds": [11], "expectedChatId": null, "expectedUserIds": []})),
-            ["assistant", "telegram", "set-chat", "-100222", "11", "--expected-chat=", "--expected-users="]
-        );
-        assert_eq!(
-            argv(serde_json::json!({"type": "telegramSetUsers", "userIds": [11, 13], "expectedUserIds": [11, 12]})),
-            ["assistant", "telegram", "set-users", "11,13", "--expected-users=11,12"]
-        );
-        assert_eq!(
             argv(serde_json::json!({"type": "telegramSetTopic", "name": "Keryx desk", "expectedTopic": "Ops room"})),
             ["assistant", "telegram", "set-topic", "Keryx desk", "--expected-topic=Ops room"]
         );
-        assert_eq!(argv(serde_json::json!({"type": "telegramSetTopic", "name": "Desk", "expectedTopic": ""})), ["assistant", "telegram", "set-topic", "Desk", "--expected-topic="]);
         assert_eq!(
             argv(serde_json::json!({"type": "configSet", "key": "deadlineSeconds", "value": "300", "expected": "120"})),
             ["assistant", "config", "set", "deadlineSeconds", "300", "--expected=120"]

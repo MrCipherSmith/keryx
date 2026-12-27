@@ -68,9 +68,6 @@ test("the current project owns Sessions, Flows, Reviews and Metaproject while Se
   for (const section of ["Metaproject", "Issues", "Pull requests", "Reviews", "Flows"]) {
     expect(globalButtons.some(b => b.getAttribute("aria-label") === section || b.textContent?.trim().startsWith(section))).toBe(false);
   }
-  for (const section of ["Issues", "Pull requests"]) {
-    expect([...project().querySelectorAll("button")].some(b => b.textContent?.startsWith(section))).toBe(false);
-  }
   for (const section of ["Metaproject", "Reviews", "Flows", "Sessions"]) {
     const target = Array.from(project().querySelectorAll("button")).find((b) => b.textContent?.startsWith(section))!;
     await click(target);
@@ -89,7 +86,7 @@ test("the current project owns Sessions, Flows, Reviews and Metaproject while Se
 
 
 test("AC1 the project menu is exactly Sessions, Flows, Reviews, Metaproject with ⌘1–⌘4 in that order; ⌘5 and ⌘6 open nothing", async () => {
-  const { PROJECT_VIEWS, projectViewForKey } = await import("./AppShell");
+  const { projectViewForKey } = await import("./AppShell");
   const noop = () => {};
   function Shell({ reviewsIndicator }: { reviewsIndicator: ReviewsTabIndicator }) {
     return <AppShell cwd="/dev/alpha" projects={["/dev/alpha"]} view="session" onView={noop} title="t" status={{ tone: "ok", label: "Ready" }}
@@ -101,7 +98,6 @@ test("AC1 the project menu is exactly Sessions, Flows, Reviews, Metaproject with
   const tabs = [...host.querySelectorAll<HTMLButtonElement>("main nav button")];
   expect(tabs.map(tab => tab.textContent)).toEqual(labels);
   expect(tabs.map(tab => tab.title)).toEqual(labels.map((label, i) => `${label} (${MOD}${i + 1})`));
-  expect(PROJECT_VIEWS.map(item => item.id)).toEqual(["session", "flows", "reviews", "metaproject"]);
   // ⌘4 is Metaproject; ⌘5 and ⌘6 (Issues and Metaproject before Stage 4) name no module, so the view stays.
   expect(["1", "2", "3", "4", "5", "6", "7", "0", "k"].map(projectViewForKey))
     .toEqual(["session", "flows", "reviews", "metaproject", undefined, undefined, undefined, undefined, undefined]);

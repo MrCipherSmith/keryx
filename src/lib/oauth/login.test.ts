@@ -44,9 +44,13 @@ test("loginDeviceCode for grok stores the grant after a pending poll", async () 
   expect(loadOAuthGrant("grok", root)?.access).toBe("grok-access");
 });
 
-test("loginDeviceCode refuses Claude Pro subscription login", async () => {
+test.each([
+  ["Claude Pro subscription login", "anthropic", "Claude Pro/Max"],
+  ["Gemini Google-account login", "gemini", "GEMINI_API_KEY"],
+  ["a DeepSeek subscription grant that does not exist", "deepseek", "DEEPSEEK_API_KEY"],
+] as const)("loginDeviceCode refuses %s", async (_name, provider, expected) => {
   const result = await loginDeviceCode({
-    provider: "anthropic",
+    provider,
     fetch: async () => new Response(null, { status: 500 }),
     onChallenge: () => {
       throw new Error("must not present a challenge");
@@ -55,35 +59,7 @@ test("loginDeviceCode refuses Claude Pro subscription login", async () => {
   expect(result.ok).toBe(false);
   if (result.ok) return;
   expect(result.refused).toBe(true);
-  expect(result.error).toContain("Claude Pro/Max");
-});
-
-test("loginDeviceCode refuses Gemini Google-account login", async () => {
-  const result = await loginDeviceCode({
-    provider: "gemini",
-    fetch: async () => new Response(null, { status: 500 }),
-    onChallenge: () => {
-      throw new Error("must not present a challenge");
-    },
-  });
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.refused).toBe(true);
-  expect(result.error).toContain("GEMINI_API_KEY");
-});
-
-test("loginDeviceCode refuses a DeepSeek subscription grant that does not exist", async () => {
-  const result = await loginDeviceCode({
-    provider: "deepseek",
-    fetch: async () => new Response(null, { status: 500 }),
-    onChallenge: () => {
-      throw new Error("must not present a challenge");
-    },
-  });
-  expect(result.ok).toBe(false);
-  if (result.ok) return;
-  expect(result.refused).toBe(true);
-  expect(result.error).toContain("DEEPSEEK_API_KEY");
+  expect(result.error).toContain(expected);
 });
 
 test("loginDeviceCode for github-copilot exchanges the GitHub token with Copilot identity headers", async () => {

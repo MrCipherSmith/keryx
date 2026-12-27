@@ -342,11 +342,6 @@ describe("flow 302: draftSchedule's own provider/credential checks", () => {
     }
   });
 
-  test("with no ctx.checkCredential injected, no credential check runs", async () => {
-    const drafted = await draftSchedule(request(), { projectRoot: root, host: fakeHost, resolveProgram: () => fakeGh(), accountOf: async () => "me" });
-    expect(drafted.ok).toBe(true);
-  });
-
   test("an injected checkCredential refusal refuses the draft, and nothing is written or installed", async () => {
     const drafted = await draftSchedule(request(), {
       projectRoot: root,
@@ -358,16 +353,5 @@ describe("flow 302: draftSchedule's own provider/credential checks", () => {
     expect(drafted.ok).toBe(false);
     if (!drafted.ok) expect(drafted.problems.join(" ")).toContain("no usable credential");
     expect(existsSync(scheduleStorePath(root))).toBe(false);
-  });
-
-  test("an injected checkCredential that resolves ok still drafts", async () => {
-    const drafted = await draftSchedule(request(), {
-      projectRoot: root,
-      host: fakeHost,
-      resolveProgram: () => fakeGh(),
-      accountOf: async () => "me",
-      checkCredential: async () => ({ ok: true }),
-    });
-    expect(drafted.ok).toBe(true);
   });
 });

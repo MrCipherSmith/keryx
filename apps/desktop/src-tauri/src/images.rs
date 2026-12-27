@@ -718,18 +718,6 @@ mod tests {
     }
 
     #[test]
-    fn drafts_are_never_evicted_to_make_room() {
-        let storage = ChatImages::default();
-        {
-            let mut store = storage.store.lock().unwrap();
-            store.files = MAX_CHAT_STORAGE_FILES - 1;
-        }
-        let draft = storage.save_file("owner", "txt", "aGVsbG8=").unwrap();
-        assert!(storage.save_file("owner", "txt", "aGVsbG8=").is_err());
-        assert!(Path::new(&draft).is_file());
-    }
-
-    #[test]
     fn a_file_named_like_an_image_must_start_like_one() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("proj");

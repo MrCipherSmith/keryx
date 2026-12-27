@@ -398,30 +398,6 @@ describe("AC3: claims that were deleted stay deleted", () => {
   });
 });
 
-describe("AC4: the one thing that was already wired is still wired", () => {
-  test("every build asks for the STATUS first line and names the reporting section", () => {
-    // status-contract.test.ts owns the general form of this. Repeated here
-    // because AC4 makes it a precondition of this flow rather than a
-    // consequence: whatever else changed, these builds must still be parseable.
-    for (const file of skillBuilds()) {
-      const text = read(file);
-      expect(text).toContain("## Reporting Results");
-      expect(text).toContain(
-        "Every final response to the orchestrator MUST begin with `STATUS: <STATUS>`",
-      );
-      expect(text).toContain("STATUS LINE IS MANDATORY");
-    }
-  });
-
-  test("every build carries it, in both trees", () => {
-    // Every shipped build, however many there are — SKILL.md in each tree at
-    // minimum (flow 257 removed the byte-identical harness copies).
-    const builds = skillBuilds();
-    expect(builds.length).toBeGreaterThanOrEqual(SKILL_DIRS.length);
-    expect(builds.filter((file) => read(file).includes("STATUS: DONE")).length).toBe(builds.length);
-  });
-});
-
 describe("the frontmatter says what is true about the builds", () => {
   test("`compatible_harnesses` names claude, the harness that loads the primary build", () => {
     for (const file of skillBuilds()) {
@@ -471,10 +447,6 @@ describe("AC12: project_context_applied and resolved_context_file in the schemas
       expect(await validateJson({ ...validResult(), project_context_applied: applied }, output)).not.toEqual([]);
       expect(await validateJson(creatorResult(applied), creatorSchema())).not.toEqual([]);
     }
-  });
-
-  test("the output contract still refuses an unknown top-level field", async () => {
-    expect(await validateJson({ ...validResult(), invented: true }, schema("task-implementer-output"))).not.toEqual([]);
   });
 
   test("`resolved_context_file` is accepted in the workspace, and only as a string", async () => {

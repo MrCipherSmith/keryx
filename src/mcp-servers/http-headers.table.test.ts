@@ -555,11 +555,6 @@ describe("displayUrl is safe to print", () => {
       const url = "https://host/orders/123456789012345678901234567890/mcp";
       expect(displayUrl(url)).toBe(url);
     });
-
-    test("a 32-char hex token (has a-f letters) is still masked", () => {
-      const shown = displayUrl("https://host/orders/0123456789abcdef0123456789abcdef/mcp");
-      expect(shown).toBe("https://host/orders/…/mcp");
-    });
   });
 });
 

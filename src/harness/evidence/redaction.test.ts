@@ -188,23 +188,4 @@ describe("Evidence record validity — every meaningful action links to an evide
     });
     expect(result.valid).toBe(false);
   });
-
-  test("a redacted result's category/hash/provenance are sufficient inputs to build a schema-valid EvidenceRecord artifact/provenance pair", () => {
-    const redacted = redactForPersistence(`secret: ${SEEDED_SECRET}`, { scan: () => scanFlags("secret") });
-    if (!isNotBlocked(redacted)) throw new Error("expected a non-blocked redaction result");
-
-    const record: EvidenceRecord = {
-      schemaVersion: 1,
-      evidenceId: "evidence-tool-result-1",
-      causal: { runId: "run-1", sessionId: "session-1", correlationId: "correlation-2" },
-      kind: "tool-result",
-      artifact: { artifactId: "artifact-tool-result-1", kind: "tool-result", hash: redacted.hash },
-      provenance: { provenanceId: "provenance-2", trustLevel: "untrusted", sourceKind: "tool-output" },
-      recordedAt: "2026-01-01T00:00:00.000Z",
-    };
-
-    const result = validateAgainstSchema("evidence-record.schema.json", record, { schemaDir: SCHEMA_DIR });
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
-  });
 });

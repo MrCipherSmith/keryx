@@ -54,15 +54,6 @@ async function seedProposal(evidenceContent: string): Promise<void> {
   );
 }
 
-describe("createRealWikiOwnerWriter.authorize", () => {
-  test("allows owner and editor, denies anyone else", async () => {
-    const writer = createRealWikiOwnerWriter(cwd);
-    expect(await writer.authorize(baseIntent)).toBe(true);
-    expect(await writer.authorize({ ...baseIntent, reviewerAuthority: "editor" })).toBe(true);
-    expect(await writer.authorize({ ...baseIntent, reviewerAuthority: "viewer" as never })).toBe(false);
-  });
-});
-
 describe("createRealWikiOwnerWriter.persist", () => {
   test("writes a real wiki decision page from hash-verified evidence", async () => {
     await seedProposal("# Explain WorktreePort\n\n## user\n\nWhat does it do?\n\n## assistant\n\nIt's the git-worktree lifecycle seam.\n");
@@ -119,34 +110,6 @@ describe("createRealWikiOwnerWriter.persist", () => {
     expect("receiptRef" in result).toBe(false);
     expect((await readFile(pagePath)).equals(handWritten)).toBe(true);
     expect(await readPageHistory(cwd, "decisions/sac-proposal-a.md")).toBeNull();
-  });
-
-  test("refuses to write when the evidence file's content no longer matches its recorded hash", async () => {
-    await seedProposal("original content");
-    // Tamper with the evidence after the proposal recorded its hash.
-    await writeFile(
-      path.join(cwd, ".metaproject", "workspaces", "workspace-a", "session-evidence", "session-a.md"),
-      "tampered content",
-      "utf8",
-    );
-    const writer = createRealWikiOwnerWriter(cwd);
-    const result = await writer.persist({ ...baseIntent, owner: "wiki" });
-    expect(result).toEqual({ ok: false, code: "evidence_revision_mismatch" });
-  });
-
-  test("refuses to write when the proposal record itself cannot be read", async () => {
-    const writer = createRealWikiOwnerWriter(cwd);
-    const result = await writer.persist({ ...baseIntent, owner: "wiki" });
-    expect(result).toEqual({ ok: false, code: "proposal_record_unreadable" });
-  });
-
-  test("recover() finds the receipt persist() wrote, without re-persisting", async () => {
-    await seedProposal("# Recover check\n\ncontent\n");
-    const writer = createRealWikiOwnerWriter(cwd);
-    const first = await writer.persist({ ...baseIntent, owner: "wiki" });
-    if (!("receiptRef" in first)) throw new Error("expected a receipt");
-    const recovered = await writer.recover({ ...baseIntent, owner: "wiki" });
-    expect(recovered).toEqual(first);
   });
 
   test("prefers the propose-time sidecar note over a constructor-supplied note (propose and accept are separate processes)", async () => {

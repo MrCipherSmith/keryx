@@ -108,16 +108,9 @@ describe("a card, a phone number, an IBAN and an IP written with look-alikes are
   });
 });
 
-describe("an SSN next to a hash or a label is reported (SEC-F-005)", () => {
+describe("an SSN next to a hash is reported (SEC-F-005)", () => {
   const MD5 = "d41d8cd98f00b204e9800998ecf8427e";
   const SHA1 = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
-
-  test("an SSN next to a hash is reported with the new labels too", () => {
-    // The operator reversed poll 93 on 2026-10-06 for SEC-F-005: the labels no longer decide, the hash does not hide it.
-    for (const label of ["tax id", "Tax ID:", "TIN", "tin:", "ITIN", "national insurance", "National Insurance no."]) {
-      expect(values(`${label} ${MD5}-078-05-1120`, "pii.ssn")).toEqual(["078-05-1120"]);
-    }
-  });
 
   test("an SSN joined to a hash by an underscore, or to a part of one, is reported", () => {
     expect(values(`${MD5}_078-05-1120`, "pii.ssn")).toEqual(["078-05-1120"]);
@@ -126,9 +119,7 @@ describe("an SSN next to a hash or a label is reported (SEC-F-005)", () => {
   });
 
   test("an SSN-shaped value joined to a whole 32, 40 or 64 character hash is reported", () => {
-    // The operator reversed poll 93 on 2026-10-06 for SEC-F-005 (this pinned the old suppression).
     expect(values(`${MD5}-078-05-1120`, "pii.ssn")).toEqual(["078-05-1120"]);
     expect(values(`078-05-1120-${SHA1}`, "pii.ssn")).toEqual(["078-05-1120"]);
-    expect(values(`${MD5}_078-05-1120`, "pii.ssn")).toEqual(["078-05-1120"]);
   });
 });

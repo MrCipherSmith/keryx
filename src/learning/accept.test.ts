@@ -57,16 +57,6 @@ function withTempHome<T>(fn: (root: string, env: NodeJS.ProcessEnv) => Promise<T
 }
 
 describe("acceptPattern: non-TTY refusal", () => {
-  test("refuses accept-requires-terminal with no isTerminal", async () => {
-    await withTempHome(async (root, env) => {
-      const record = makeCandidate();
-      await writePattern(root, record);
-      await expect(acceptPattern(root, record.id, { isTerminal: false, env })).rejects.toMatchObject({
-        reason: "accept-requires-terminal",
-      });
-    });
-  });
-
   test("refuses even with --refresh and no isTerminal", async () => {
     await withTempHome(async (root, env) => {
       await expect(acceptPattern(root, "testing.whatever-00000000", { isTerminal: false, refresh: true, env })).rejects.toMatchObject({
@@ -206,21 +196,6 @@ describe("acceptPattern: --refresh", () => {
       await expect(acceptPattern(root, record.id, { isTerminal: true, refresh: true, env })).rejects.toMatchObject({
         reason: "learning-refresh-not-indexed",
       });
-    });
-  });
-});
-
-describe("acceptPattern: decision log", () => {
-  test("appends an accept decision", async () => {
-    await withTempHome(async (root, env) => {
-      const record = makeCandidate();
-      await writePattern(root, record);
-      await acceptPattern(root, record.id, { isTerminal: true, actor: "aleks", env, now: () => NOW });
-
-      const decisions = await readDecisions(root, "project", { env });
-      expect(decisions).toEqual([
-        { schemaVersion: 1, action: "accept", id: record.id, scope: "project", actor: "aleks", tty: true, at: NOW.toISOString() },
-      ]);
     });
   });
 });

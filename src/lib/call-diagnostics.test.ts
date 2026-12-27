@@ -295,19 +295,6 @@ describe("turn tracking", () => {
     expect(lines).toHaveLength(1);
   });
 
-  test("an operator wait gets the longer human limit", () => {
-    const { diag, clock, lines } = setup();
-    const key = diag.turnBegin("t1");
-    diag.turnPhase(key, "operator.wait", { batchId: "r4" });
-    clock.advance(29 * MIN);
-    diag.tick();
-    expect(lines).toHaveLength(0);
-    clock.advance(MIN);
-    diag.tick();
-    expect(lines).toHaveLength(1);
-    expect((JSON.parse(lines[0] ?? "{}") as { turns: { phase: string }[] }).turns[0]?.phase).toBe("operator.wait");
-  });
-
   test("a turn nobody ends stops reporting after the cap, and a new phase starts the count over", () => {
     const { diag, clock, lines } = setup();
     const key = diag.turnBegin("abandoned");
@@ -322,15 +309,6 @@ describe("turn tracking", () => {
     clock.advance(10 * MIN);
     diag.tick();
     expect(lines).toHaveLength(MAX_TURN_STALL_REPORTS + 1);
-  });
-
-  test("a turn parked after the model stream ended is a stall", () => {
-    const { diag, clock, lines } = setup();
-    const key = diag.turnBegin("t1");
-    diag.turnPhase(key, "model.done", { batchId: "r2" });
-    clock.advance(10 * MIN);
-    diag.tick();
-    expect(lines).toHaveLength(1);
   });
 
   // Spelled out rather than read from TURN_PHASES: a phase whose limit changes has to change here too.

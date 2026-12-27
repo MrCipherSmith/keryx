@@ -120,6 +120,7 @@ describe("AC3: replaying the recorded live transcript through the real runtime",
     expect(result.costUnits).toBeUndefined(); // antigravity-cli reportsCost: false
     expect(result.sessionRef).toBe("235ab503-43b5-4e17-8bde-52f903ccd7a7");
     expect(result.skippedLines).toBe(0);
+    expect(result.acp).toBeUndefined(); // no ACP record — this is the line-stream transport
 
     // Ran in the disposable worktree, never the operator's own tree.
     expect(wt.created).toEqual(["wt-antigravity-1"]);
@@ -226,18 +227,5 @@ describe("AC7: sandbox scope", () => {
     expect(result.output).toContain("not implemented in this release");
     expect(sp.calls).toHaveLength(0);
     expect(wt.created).toHaveLength(0);
-  });
-
-  test("a read-only dispatch runs in the disposable worktree and produces no patch artifact", async () => {
-    const sp = fakeSpawn(transcript(), 0);
-    const wt = fakeWorktree();
-    const result = await runExternalChild(baseInput(), baseDeps({ spawn: sp.port, worktree: wt.port }));
-    // See the AC3 test above for why this is `Error`/`partial: "OK"` rather
-    // than `Completed` through the full pipeline (AC13's structured-result
-    // gate). The point of this test is the ABSENCE of a patch artifact.
-    expect(result.status).toBe("Error");
-    expect(result.partial).toBe("OK");
-    expect(result.acp).toBeUndefined(); // no ACP record — this is the line-stream transport
-    expect(wt.created).toEqual(["wt-antigravity-1"]);
   });
 });

@@ -19,6 +19,7 @@ describe("false-block rate on the allowlist is zero (W7-AC9)", () => {
     "git branch -D some-branch", // routing-only guard: a delete flag is not this hook's concern
     "git tag",
     "git tag -l",
+    "git commit -m x",
     "git log --oneline -5",
     "git log --oneline -n 5",
     "git log --oneline -n5",

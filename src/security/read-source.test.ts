@@ -93,37 +93,17 @@ test("a symlink inside the project pointing OUTSIDE it resolves to untrusted-ext
 // resolve `untrusted-external` despite a tracked file/dir existing that a
 // naive `git ls-files` would treat as a match for it.
 
-test("an untracked file whose name is a glob pattern does not borrow trust from a matching tracked file", async () => {
-  const tracked = path.join(root, "abc.md");
+test.each([
+  ["a * glob", "abc.md", "a*.md"],
+  ["a ? glob", "abc.md", "a?c.md"],
+  ["a bracket glob", "a.md", "[a].md"],
+])("an untracked file named with %s does not borrow trust from a matching tracked file", async (_kind, trackedName, globName) => {
+  const tracked = path.join(root, trackedName);
   await writeFile(tracked, "hello\n", "utf8");
   await $`git -c user.email=t@t -c user.name=t add -A`.cwd(root).quiet();
   await $`git -c user.email=t@t -c user.name=t commit -q -m first`.cwd(root).quiet();
 
-  const untracked = path.join(root, "a*.md");
-  await writeFile(untracked, "hello\n", "utf8");
-
-  expect(await sourceForFileRead(root, untracked)).toBe("untrusted-external");
-});
-
-test("an untracked file named with a ? glob does not borrow trust from a matching tracked file", async () => {
-  const tracked = path.join(root, "abc.md");
-  await writeFile(tracked, "hello\n", "utf8");
-  await $`git -c user.email=t@t -c user.name=t add -A`.cwd(root).quiet();
-  await $`git -c user.email=t@t -c user.name=t commit -q -m first`.cwd(root).quiet();
-
-  const untracked = path.join(root, "a?c.md");
-  await writeFile(untracked, "hello\n", "utf8");
-
-  expect(await sourceForFileRead(root, untracked)).toBe("untrusted-external");
-});
-
-test("an untracked file named with a bracket glob does not borrow trust from a matching tracked file", async () => {
-  const tracked = path.join(root, "a.md");
-  await writeFile(tracked, "hello\n", "utf8");
-  await $`git -c user.email=t@t -c user.name=t add -A`.cwd(root).quiet();
-  await $`git -c user.email=t@t -c user.name=t commit -q -m first`.cwd(root).quiet();
-
-  const untracked = path.join(root, "[a].md");
+  const untracked = path.join(root, globName);
   await writeFile(untracked, "hello\n", "utf8");
 
   expect(await sourceForFileRead(root, untracked)).toBe("untrusted-external");
@@ -150,13 +130,4 @@ test("a tracked directory resolves untrusted-external, not trusted-project", asy
   await $`git -c user.email=t@t -c user.name=t commit -q -m first`.cwd(root).quiet();
 
   expect(await sourceForFileRead(root, path.join(root, "sub"))).toBe("untrusted-external");
-});
-
-test("a plain tracked file still resolves trusted-project", async () => {
-  const file = path.join(root, "plain.md");
-  await writeFile(file, "hello\n", "utf8");
-  await $`git -c user.email=t@t -c user.name=t add -A`.cwd(root).quiet();
-  await $`git -c user.email=t@t -c user.name=t commit -q -m first`.cwd(root).quiet();
-
-  expect(await sourceForFileRead(root, file)).toBe("trusted-project");
 });

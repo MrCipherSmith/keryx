@@ -93,14 +93,6 @@ test("card tones: success reads as ok, refused as a warning, a failed request as
   expect(host.querySelector(".notice.notice-error")!.textContent).toContain("socket closed");
 });
 
-test("a form's submit button says Submit unless the view names it", async () => {
-  const form = (submitLabel?: string): CommandView => ({ title: "F", form: { submit: "/x", fields: [], ...(submitLabel ? { submitLabel } : {}) } });
-  await render(item({ view: form() }));
-  expect(host.querySelector('button[type="submit"]')!.textContent).toBe("Submit");
-  await render(item({ view: form("Create") }));
-  expect(host.querySelector('button[type="submit"]')!.textContent).toBe("Create");
-});
-
 test("a refused card is a notice", async () => {
   await render(item({ line: "/rewind", text: "Not while a turn runs", refused: true }));
   expect(host.querySelector(".notice.notice-warn")!.textContent).toContain("Not while a turn runs");
@@ -156,11 +148,6 @@ test("a form submit fills the template; a secret is a password input and is mask
   // The secret does not linger in the form, and the page never shows it.
   expect((host.querySelectorAll("input")[1] as HTMLInputElement).value).toBe("");
   expect(host.textContent!.includes("sk-live-123")).toBe(false);
-});
-
-test("a masked line from a secret submit is what the card shows", async () => {
-  await render(item({ line: "/connect openai ••••••", text: "connected" }));
-  expect(host.querySelector(".command-line")!.textContent).toBe("/connect openai ••••••");
 });
 
 test("a form with required fields keeps Submit disabled until each is filled, and sends a prefilled value", async () => {

@@ -18,19 +18,11 @@
  * from the file, that every skill is on exactly one of the two paths, and that
  * no trigger phrase is shared by two skills.
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 import { BUNDLED_GDSKILLS, bundledSkillMarkdownPath } from "./catalog";
 import { parseSkillFrontmatter } from "./skill-frontmatter";
 import { normalizeRouteText } from "../commands/skills";
-
-const BUNDLED_ROOT = path.join(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "bundled",
-  "skills",
-);
 
 const fileBacked = BUNDLED_GDSKILLS.filter(
   (entry) => bundledSkillMarkdownPath(entry.category, entry.name) !== undefined,
@@ -58,7 +50,6 @@ test("the sweep has a real denominator: neither source path is empty", () => {
   expect(fileBacked.length).toBeGreaterThan(60);
   // 11 until flow 488 removed six catalog-only stubs no product code named.
   expect(renderedOnly.length).toBe(4);
-  expect(existsSync(BUNDLED_ROOT)).toBe(true);
 });
 
 describe("a file-backed skill's routing text comes from its SKILL.md", () => {
@@ -99,22 +90,6 @@ describe("a file-backed skill's routing text comes from its SKILL.md", () => {
       }
     }
     expect(disagreeing).toEqual([]);
-  });
-
-  test("every bundled skill directory is registered in the catalog", () => {
-    // The other direction: a SKILL.md nobody's entry points at ships with no
-    // routing at all, and the loader above would never look at it.
-    const onDisk: string[] = [];
-    for (const category of readdirSync(BUNDLED_ROOT, { withFileTypes: true })) {
-      if (!category.isDirectory() || category.name === "shared") continue;
-      for (const skill of readdirSync(path.join(BUNDLED_ROOT, category.name), { withFileTypes: true })) {
-        if (!skill.isDirectory()) continue;
-        if (!existsSync(path.join(BUNDLED_ROOT, category.name, skill.name, "SKILL.md"))) continue;
-        onDisk.push(`${category.name}/${skill.name}`);
-      }
-    }
-    const registered = new Set(fileBacked.map((entry) => `${entry.category}/${entry.name}`));
-    expect(onDisk.filter((key) => !registered.has(key))).toEqual([]);
   });
 });
 

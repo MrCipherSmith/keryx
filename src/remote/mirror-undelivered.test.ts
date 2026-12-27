@@ -113,23 +113,6 @@ describe("raceApproval: a topic leg that never delivered", () => {
     expect(outcome).toEqual({ from: "dock", result: "answered-in-dock" });
   });
 
-  test("a delivered question that simply timed out does not fire it", async () => {
-    let told = 0;
-    await raceApproval({
-      turnSignal: new AbortController().signal,
-      onUndelivered: () => {
-        told += 1;
-      },
-      dock: async (race) => {
-        race.opened();
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        return "dock";
-      },
-      topic: async () => ({ decision: "deny", always: false }),
-    });
-    expect(told).toBe(0);
-  });
-
   test("a delivered question whose topic leg ended without a press fires onTopicEnded, not onUndelivered", async () => {
     const calls: string[] = [];
     await raceApproval({

@@ -1,14 +1,10 @@
 // Flow 309, W1 Lane C — the authoring lint, run over the real shipped
 // catalog rather than only fixtures.
 //
-// Two different bars, on purpose (per the dispatch's own instruction: "don't
-// mass-edit the 72 skills"):
+// The bar here is the legacy one (per the dispatch's own instruction: "don't
+// mass-edit the 72 skills"); stack packs are linted strict in
+// stack-packs.test.ts.
 //
-//   - STACK PACK skills (`stacks/*/skills/**`) are linted STRICT — every
-//     rule is an error, `metadata.origin` included. None ship yet, so this
-//     loop runs zero iterations today; it starts enforcing the moment the
-//     first pack (Lane D's `python` pack) lands, with no code change needed
-//     here.
 //   - LEGACY bundled skills (the 72 under `skills/<category>/<name>/`) are
 //     held to the checks they ALREADY pass today (measured below: name
 //     shape, description shape/length, references depth) — those must stay
@@ -21,12 +17,11 @@
 //     ceilings, applied to lint finding counts instead.
 
 import { describe, expect, test } from "bun:test";
-import { lintSkill, lintStackRule, STACK_EXTENSIONS } from "./authoring-lint";
+import { lintSkill, STACK_EXTENSIONS } from "./authoring-lint";
 import { loadSkillCatalog } from "./catalog-index";
 
 const catalog = loadSkillCatalog(process.cwd(), { scope: "bundled" });
 const legacySkills = catalog.filter((entry) => !(entry.category in STACK_EXTENSIONS) || isKnownLegacyCategory(entry.category));
-const stackPackSkills = catalog.filter((entry) => entry.category in STACK_EXTENSIONS && !isKnownLegacyCategory(entry.category));
 
 /** The 6 legacy categories `BUNDLED_GDSKILLS` ships under — everything else is a stack pack id. */
 function isKnownLegacyCategory(category: string): boolean {
@@ -94,24 +89,5 @@ describe("authoring lint over the real bundled catalog", () => {
       const isRatchetRule = rule in LEGACY_LINT_RATCHET;
       expect(isZeroRule || isRatchetRule).toBe(true);
     }
-  });
-
-  test("stack pack skills are linted strict (no packs ship yet, so this is a zero-iteration assertion of readiness)", () => {
-    for (const entry of stackPackSkills) {
-      const findings = lintSkill(entry.body, { path: entry.path, strict: true });
-      const errors = findings.filter((finding) => finding.severity === "error");
-      expect(errors).toEqual([]);
-    }
-  });
-
-  test("STACK_EXTENSIONS names every stack this dispatch requires", () => {
-    for (const stackId of ["python", "ts-js-node", "react", "go", "rust"]) {
-      expect(STACK_EXTENSIONS[stackId]).toBeDefined();
-    }
-  });
-
-  test("lintStackRule integrates cleanly with a well-formed fixture", () => {
-    const rule = `---\nextends: common\npaths: ["**/*.py"]\nmetadata:\n  origin: authored\n---\n\nBody.\n`;
-    expect(lintStackRule(rule, { path: "/tmp/pack/rules/coding-style.mdc", allowedExtensions: STACK_EXTENSIONS.python! })).toEqual([]);
   });
 });

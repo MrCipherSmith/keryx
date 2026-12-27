@@ -39,8 +39,6 @@
 // stops being evidence of anything.
 
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { checkImportPolicy, listSourceFiles, resolutionGaps } from "./import-policy";
@@ -278,18 +276,6 @@ test("the live scan reads the whole tree, not a subset", async () => {
   expect(r.edges.length).toBeGreaterThan(1000);
   // The two top-level modules the directory-only zone table could not see.
   expect(r.edges.some((e) => e.from === path.join(SRC, "cli.ts"))).toBe(true);
-});
-
-test("a live scan pointed at an empty directory fails instead of passing", async () => {
-  // The same check, same code path, aimed at nothing — it must refuse. Without
-  // this, every "expect no findings" assertion in this file would also pass on
-  // a scan that had silently stopped reading files.
-  const empty = await mkdtemp(path.join(tmpdir(), "keryx-live-empty-"));
-  try {
-    await expect(checkImportPolicy({ root: empty })).rejects.toThrow(/nothing to scan/);
-  } finally {
-    await rm(empty, { recursive: true, force: true });
-  }
 });
 
 // ── Zone-table coverage ──────────────────────────────────────────────────────

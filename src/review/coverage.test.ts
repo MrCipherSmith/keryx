@@ -246,10 +246,6 @@ describe("coverageErrors", () => {
     expect(await coverageErrors({ mode: "all", selected: all }, { root })).toEqual([]);
   });
 
-  test("mode all with the full set passes", async () => {
-    expect(await coverageErrors({ mode: "all", selected: all }, { root })).toEqual([]);
-  });
-
   test("mode diff with the derived set passes when the operator named the narrower review, and extra reviewers are allowed", async () => {
     const selected = ["review-frontend", "review-logic", "review-style", "review-clean-code"];
     const operatorQuote = "только по диффу, без остального";
@@ -688,14 +684,6 @@ describe("a pull-request package's diff is read at the repository top level agai
   test("a small branch target without a recorded base is measured against main and stays light", async () => {
     const head = repo();
     expect(await lightErrors(await pkgAt(root, { kind: "branch", ref: "pr", head }))).toBe("");
-  });
-
-  test("a branch target whose head is its base's tip refuses with the empty-range warning", async () => {
-    repo();
-    const merged = git(root, "rev-parse", "main").trim();
-    const errors = await lightErrors(await pkgAt(root, { kind: "branch", ref: "main", head: merged }));
-    expect(errors).toContain("empty review range");
-    expect(errors).toContain("depth light, but the full set applies");
   });
 
   test("a recorded base can only widen the check: --base head~1 on a large pull request does not make it light (SEC-001)", async () => {

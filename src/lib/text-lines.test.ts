@@ -3,28 +3,15 @@ import { describe, expect, test } from "bun:test";
 import { splitLogicalLines, withPlainLineEndingBytes, withPlainLineEndings } from "./text-lines";
 
 describe("splitLogicalLines", () => {
-  test("splits on LF", () => {
-    expect(splitLogicalLines("a\nb\nc")).toEqual(["a", "b", "c"]);
-  });
-
-  test("splits on CRLF without leaving a trailing CR on the line", () => {
-    expect(splitLogicalLines("a\r\nb\r\nc")).toEqual(["a", "b", "c"]);
-  });
-
-  test("splits on a lone CR", () => {
-    expect(splitLogicalLines("a\rb\rc")).toEqual(["a", "b", "c"]);
-  });
-
-  test("splits on U+2028 LINE SEPARATOR", () => {
-    expect(splitLogicalLines("a" + " " + "b")).toEqual(["a", "b"]);
-  });
-
-  test("splits on U+2029 PARAGRAPH SEPARATOR", () => {
-    expect(splitLogicalLines("a" + " " + "b")).toEqual(["a", "b"]);
-  });
-
-  test("splits on U+0085 NEXT LINE (R3-F7/R3-F8: missing from the pre-fix lists)", () => {
-    expect(splitLogicalLines("a" + "\u0085" + "b")).toEqual(["a", "b"]);
+  test.each([
+    ["LF", "\n"],
+    ["CRLF without leaving a trailing CR on the line", "\r\n"],
+    ["a lone CR", "\r"],
+    ["U+2028 LINE SEPARATOR", "\u2028"],
+    ["U+2029 PARAGRAPH SEPARATOR", "\u2029"],
+    ["U+0085 NEXT LINE (R3-F7/R3-F8: missing from the pre-fix lists)", "\u0085"],
+  ])("splits on %s", (_name, separator) => {
+    expect(splitLogicalLines(["a", "b", "c"].join(separator))).toEqual(["a", "b", "c"]);
   });
 
   test("a mixed document splits consistently", () => {

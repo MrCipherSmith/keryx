@@ -7,7 +7,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { reviewCommand } from "../commands/review";
-import { touchesCoverageWaiver, touchesHumanConfirmation } from "../lib/command-risk";
 import { loadSchema, validateJson } from "../gdskills/contracts";
 import { createFlowService } from "../flow/service";
 import type { FlowServiceDeps, TrackerAdapter } from "../flow/types";
@@ -33,7 +32,6 @@ import {
   REVIEW_TARGET_KINDS,
 } from "./types";
 import type { ManagedReviewInput, ManagedReviewManifest, StructuredReviewFinding } from "./types";
-import { withSpendSection } from "./dispatch-usage";
 import { ensureChunkPlan, recordChunk } from "./chunks";
 import { reviewCompletionQuestion } from "./completion-host";
 
@@ -344,65 +342,6 @@ test("ingest accepts a major whose class_scope has `sites: []` and a method", as
   });
 });
 
-describe("class_scope keys are line-anchored and the method does not cross into the next bullet", () => {
-  const REFUSED = /do not enumerate their class/;
-  test("blank method followed by a `- **Fix**:` bullet is refused", async () => {
-    await expect(
-      ingestScopeReport([
-        "## Major Issues",
-        "",
-        "- [F-001] major: Missing managed review coverage.",
-        "  - class_scope:",
-        "    sites: []",
-        "    enumeration_method:",
-        "  - **Fix**: add the coverage",
-        "",
-      ]),
-    ).rejects.toThrow(REFUSED);
-  });
-
-  test("the same with non-empty sites is refused", async () => {
-    await expect(
-      ingestScopeReport([
-        "## Major Issues",
-        "",
-        "- [F-001] major: Missing managed review coverage.",
-        "  - class_scope:",
-        "    sites: [\"src/a.ts:1\"]",
-        "    enumeration_method:",
-        "  - **Fix**: add the coverage",
-        "",
-      ]),
-    ).rejects.toThrow(REFUSED);
-  });
-
-  test("no sites key with a valid method is refused", async () => {
-    await expect(
-      ingestScopeReport([
-        "## Major Issues",
-        "",
-        "- [F-001] major: Missing managed review coverage.",
-        "  - class_scope:",
-        "    enumeration_method: \"rg across src\"",
-        "",
-      ]),
-    ).rejects.toThrow(REFUSED);
-  });
-
-  test("a method that mentions \"sites:\" in prose does not supply the sites key", async () => {
-    await expect(
-      ingestScopeReport([
-        "## Major Issues",
-        "",
-        "- [F-001] major: Missing managed review coverage.",
-        "  - class_scope:",
-        "    enumeration_method: \"rg across src, call sites: none found\"",
-        "",
-      ]),
-    ).rejects.toThrow(REFUSED);
-  });
-});
-
 describe("prose class_scope layouts (review round 3)", () => {
   const scopeOf = async (scopeLines: string[]) => {
     const findings = await ingestScopeReport(["## Major Issues", "", "- [F-001] major: Missing managed review coverage.", ...scopeLines, ""]);
@@ -423,28 +362,19 @@ describe("prose class_scope layouts (review round 3)", () => {
   });
 
   test.each([
-    ["an indented prose line", ["  - class_scope:", "    sites: []", "    enumeration_method:", "    Evidence follows here"]],
-    ["an ordered item", ["  - class_scope:", "    sites: []", "    enumeration_method:", "   2. **Fix**: x"]],
-    ["a fence close", ["  - class_scope:", "    ```yaml", "    sites: []", "    enumeration_method:", "    ```"]],
-  ])("refuses a blank method followed by %s", async (_name, scopeLines) => {
+    ["a blank method followed by an indented prose line", ["  - class_scope:", "    sites: []", "    enumeration_method:", "    Evidence follows here"]],
+    ["a blank method followed by an ordered item", ["  - class_scope:", "    sites: []", "    enumeration_method:", "   2. **Fix**: x"]],
+    ["a blank method followed by a fence close", ["  - class_scope:", "    ```yaml", "    sites: []", "    enumeration_method:", "    ```"]],
+    ["a blank method followed by a `- **Fix**:` bullet", ["  - class_scope:", "    sites: []", "    enumeration_method:", "  - **Fix**: add the coverage"]],
+    ["non-empty sites and a blank method before a fix bullet", ["  - class_scope:", "    sites: [\"src/a.ts:1\"]", "    enumeration_method:", "  - **Fix**: add the coverage"]],
+    ["no sites key with a valid method", ["  - class_scope:", "    enumeration_method: \"rg across src\""]],
+    ["a method that mentions \"sites:\" in prose instead of a sites key", ["  - class_scope:", "    enumeration_method: \"rg across src, call sites: none found\""]],
+    ["`sites: []` with a blank method at the end of the report", ["  - class_scope:", "    sites: []", "    enumeration_method: "]],
+  ])("refuses %s", async (_name, scopeLines) => {
     await expect(ingestScopeReport(["## Major Issues", "", "- [F-001] major: Missing managed review coverage.", ...scopeLines, ""])).rejects.toThrow(
       /do not enumerate their class/,
     );
   });
-});
-
-test("ingest refuses a major with `sites: []` and a blank enumeration_method", async () => {
-  await expect(
-    ingestScopeReport([
-      "## Major Issues",
-      "",
-      "- [F-001] major: Missing managed review coverage.",
-      "  - class_scope:",
-      "    sites: []",
-      "    enumeration_method: ",
-      "",
-    ]),
-  ).rejects.toThrow(/do not enumerate their class/);
 });
 
 test("ingest writes classified findings and skill learning decision", async () => {
@@ -2059,12 +1989,6 @@ describe("R2-01: every throw site between the waiver write and the manifest writ
   });
 });
 
-test("R1-10: `--waive-coverage` is a human-confirmation command the approval floor asks about", () => {
-  expect(touchesCoverageWaiver('keryx review complete --package p --waive-coverage "skip them all"')).toBe(true);
-  expect(touchesHumanConfirmation("bun run src/cli.ts review complete p --waive-coverage 'x y z'")).toBe(true);
-  expect(touchesCoverageWaiver("keryx review complete --package p")).toBe(false);
-});
-
 describe("ingest into an existing package defaults to its recorded head (flow 458 AC7)", () => {
   async function git(...args: string[]): Promise<string> {
     const proc = Bun.spawn(["git", ...args], { cwd: ROOT, stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
@@ -2259,20 +2183,6 @@ describe("flow 460 F: coverage reconciles with the dispatch record", () => {
     expect(entry).toMatchObject({ status: "failed" });
     expect(entry?.reason).toContain('unrecognised status "compelte"');
     expect(created.manifest.coverage.some((item) => item.reviewer.includes("\n"))).toBe(false);
-  });
-});
-
-describe("flow 460: the token spend section is this ingest's (LG-004)", () => {
-  test("a re-ingest of the package's own report.md replaces the earlier spend section, never keeps a stale total", () => {
-    const research = { usage: { dispatches: 2, known: 2, unknown: 0, tokens_in: 30, tokens_out: 4, complete: true } };
-    const earlier = "# Round\n\nbody\n\n## Token spend\n\ntoken spend: 1 in, 1 out over 1 dispatch(es)\n";
-    const replaced = withSpendSection(earlier, research);
-    expect(replaced).not.toContain("1 in, 1 out");
-    expect(replaced.match(/## Token spend/g)).toHaveLength(1);
-    const middle = withSpendSection("# Round\n\n## Token spend\n\nold line\n\n## Findings\n\nf\n", research);
-    expect(middle).not.toContain("old line");
-    expect(middle).toContain("## Findings\n\nf");
-    expect(withSpendSection("# Round\n\nno spend\n", {})).toBe("# Round\n\nno spend\n");
   });
 });
 

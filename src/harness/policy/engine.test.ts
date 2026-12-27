@@ -149,23 +149,13 @@ const unattendedProfile: PolicyProfile = {
 };
 
 describe("policy profile fixtures validate against policy-profile.schema.json", () => {
-  test("readOnlyProfile is schema-valid", () => {
-    const result = validateAgainstSchema("policy-profile.schema.json", readOnlyProfile, { schemaDir: SCHEMA_DIR });
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
-  });
-
-  test("monitoredProfile is schema-valid", () => {
-    const result = validateAgainstSchema("policy-profile.schema.json", monitoredProfile, { schemaDir: SCHEMA_DIR });
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
-  });
-
-  test("unattendedProfile is schema-valid", () => {
-    const result = validateAgainstSchema("policy-profile.schema.json", unattendedProfile, { schemaDir: SCHEMA_DIR });
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
-  });
+  for (const [name, profile] of Object.entries({ readOnlyProfile, monitoredProfile, unattendedProfile })) {
+    test(`${name} is schema-valid`, () => {
+      const result = validateAgainstSchema("policy-profile.schema.json", profile, { schemaDir: SCHEMA_DIR });
+      expect(result.valid).toBe(true);
+      expect(result.errors).toEqual([]);
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -491,13 +481,6 @@ describe("SC_R07_STALE_OR_UNTRUSTED_CONTEXT — stale/untrusted context never be
 
   test("missing/absent fields default to untrusted (fail closed)", () => {
     expect(contextIsPolicyTrusted({})).toBe(false);
-  });
-
-  test("a scan-failed / unavailable source (manifest-style trustedAsPolicy:false) never becomes a policy grant", () => {
-    // Mirrors `buildContextManifest`'s unavailable-source shape
-    // (`src/harness/context/manifest.ts` `mapSource`): reliability "unknown",
-    // trustedAsPolicy false.
-    expect(contextIsPolicyTrusted({ reliability: "unknown", trustedAsPolicy: false })).toBe(false);
   });
 });
 

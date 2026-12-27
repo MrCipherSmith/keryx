@@ -92,16 +92,6 @@ describe("add", () => {
     expect(result.err).toContain("`--`");
   });
 
-  test("-e is repeatable and lands in env", async () => {
-    const { run, configDir } = harness();
-    await run("add", ["fs", "-e", "A=1", "-e", "B=2", "--", "npx"]);
-
-    const doc = JSON.parse(readFileSync(userConfigFile(configDir), "utf8")) as {
-      servers: Record<string, { env: Record<string, string> }>;
-    };
-    expect(doc.servers.fs?.env).toEqual({ A: "1", B: "2" });
-  });
-
   test("--scope project writes the project file, not the user one", async () => {
     const { run, projectRoot, configDir } = harness();
     const result = await run("add", ["fs", "--scope", "project", "--", "npx"]);
@@ -586,32 +576,6 @@ describe("AC4/AC13 — keryx mcp auth", () => {
     };
     return { run, opened };
   }
-
-  test("headless exits non-zero", async () => {
-    const { run } = remote();
-    expect((await run("auth", ["linear"])).code).toBe(1);
-  });
-
-  test("headless opens NO browser", async () => {
-    // The assertion the exit code cannot make.
-    const { run, opened } = remote();
-    await run("auth", ["linear"]);
-    expect(opened).toEqual([]);
-  });
-
-  test("headless returns promptly rather than waiting for a click", async () => {
-    // A CI job that waits five minutes for a consent screen nobody
-    // will click turned a clear failure into a timeout.
-    const { run } = remote();
-    const started = Date.now();
-    await run("auth", ["linear"]);
-    expect(Date.now() - started).toBeLessThan(2_000);
-  });
-
-  test("and says which command would work", async () => {
-    const { run } = remote();
-    expect((await run("auth", ["linear"])).err).toContain("keryx mcp auth linear");
-  });
 
   test("AC13 — a server with a bearer variable is told there is nothing to do", async () => {
     // Starting a flow that cannot help is worse than saying so: the

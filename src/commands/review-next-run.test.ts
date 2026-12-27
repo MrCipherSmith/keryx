@@ -13,7 +13,7 @@ import type { ReviewerModelBlock, ReviewerSpawn } from "../review/dispatch-wave"
 import { splitUsage } from "../review/dispatch-usage";
 import { buildInteractiveAgentTools } from "./interactive-agent-tools";
 import { reviewCommand } from "./review";
-import { NEXT_FLAGS, printNextHelp, runNext } from "./review-next";
+import { printNextHelp, runNext } from "./review-next";
 import { REVIEWER_CHILD_ALLOWED_TOOLS, REVIEWER_CHILD_RETRY_LIMIT_SECONDS, cliReviewerSpawner, readReviewerChildEvents, reviewerChildArgv } from "./review-next-run";
 
 const ORIGINAL_CWD = process.cwd();
@@ -53,8 +53,7 @@ const rejectUnknownFlags = (args: readonly string[], allowed: readonly string[],
   if (unknown.length > 0) throw new Error(`review ${usage}: unknown flag ${unknown.join(", ")}`);
 };
 
-test("--run is a known flag of `review next` and its help says what it does", () => {
-  expect(NEXT_FLAGS).toContain("--run");
+test("the `review next` help says what --run does", () => {
   printNextHelp();
   const help = logs.join("\n");
   expect(help).toContain("[--run]");

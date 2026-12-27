@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
 
-import { HARNESS_ADAPTERS, getHarnessAdapter, surfacesOf } from "./registry";
+import { getHarnessAdapter, surfacesOf } from "./registry";
 import { UNSUPPORTED_ORIENT } from "./surfaces";
 import type { SurfaceFlag } from "./types";
 import { createSettingsFileOwner, installSurfaces, uninstallSurfaces } from "./settings-file";
@@ -22,10 +22,9 @@ import {
   parseKiroCommand,
   parseRunShellCommandInput,
 } from "./codecs";
-import { installMarkdownBlock, probeMarkdownBlock, uninstallMarkdownBlock } from "./markdown-block";
+import { probeMarkdownBlock } from "./markdown-block";
 import { CTX_RUNTIMES, UNSUPPORTED_RUNTIMES, resolveRuntimes, getRuntime } from "../ctx/runtimes";
 import { runCtxHook } from "../ctx/hook";
-import type { HarnessAdapter, SurfaceAdapter } from "./types";
 
 async function withTempDir<T>(run: (root: string) => Promise<T>): Promise<T> {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-w5b-"));
@@ -434,70 +433,10 @@ describe("COPILOT_DECISION_CODEC", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Markdown block install / uninstall / probe.
+// Markdown block probe (install and uninstall: markdown-block.test.ts).
 // ---------------------------------------------------------------------------
 
-describe("markdown-block helper: install/uninstall/probe preserving user content, idempotent re-install", () => {
-  test("install creates the file with the block when absent; probe then reports healthy", async () => {
-    await withTempDir(async (root) => {
-      const relativePath = "GEMINI.md";
-      await installMarkdownBlock(root, relativePath);
-      expect(await probeMarkdownBlock(root, relativePath)).toEqual([]);
-      const content = await readFile(path.join(root, relativePath), "utf8");
-      expect(content).toContain("<!-- keryx:instructions -->");
-      expect(content).toContain("<!-- /keryx:instructions -->");
-    });
-  });
-
-  test("install preserves pre-existing user content and is idempotent", async () => {
-    await withTempDir(async (root) => {
-      const relativePath = "GEMINI.md";
-      const file = path.join(root, relativePath);
-      await writeFile(file, "# My project\n\nSome user-written notes.\n", "utf8");
-
-      await installMarkdownBlock(root, relativePath);
-      const first = await readFile(file, "utf8");
-      expect(first).toContain("Some user-written notes.");
-      expect(first).toContain("<!-- keryx:instructions -->");
-
-      await installMarkdownBlock(root, relativePath);
-      const second = await readFile(file, "utf8");
-      expect(second).toBe(first);
-    });
-  });
-
-  test("kiro: front matter is written first, and probe/uninstall handle it", async () => {
-    await withTempDir(async (root) => {
-      const relativePath = ".kiro/steering/keryx.md";
-      const frontMatter = "---\ninclusion: always\n---\n\n";
-      await installMarkdownBlock(root, relativePath, frontMatter);
-      const content = await readFile(path.join(root, relativePath), "utf8");
-      expect(content.startsWith("---\ninclusion: always\n---")).toBe(true);
-      expect(await probeMarkdownBlock(root, relativePath)).toEqual([]);
-
-      const removed = await uninstallMarkdownBlock(root, relativePath, frontMatter);
-      expect(removed).toBe(true);
-      // Nothing but the front matter Keryx wrote would remain -> file deleted.
-      expect(existsSync(path.join(root, relativePath))).toBe(false);
-    });
-  });
-
-  test("uninstall on a file with other content removes only the block", async () => {
-    await withTempDir(async (root) => {
-      const relativePath = ".github/copilot-instructions.md";
-      const file = path.join(root, relativePath);
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, "# Copilot instructions\n\nUser text.\n", "utf8");
-      await installMarkdownBlock(root, relativePath);
-
-      const removed = await uninstallMarkdownBlock(root, relativePath);
-      expect(removed).toBe(true);
-      const after = await readFile(file, "utf8");
-      expect(after).toContain("User text.");
-      expect(after).not.toContain("<!-- keryx:instructions -->");
-    });
-  });
-
+describe("markdown-block helper: probe", () => {
   test("probe reports a precise problem for a missing file and a missing block", async () => {
     await withTempDir(async (root) => {
       const relativePath = "GEMINI.md";
@@ -607,21 +546,3 @@ describe("opencode plugin surface: probe reports missing/stale/healthy", () => {
   });
 });
 
-// Sanity: nothing above accidentally mutated shared module-level state
-// (surfaces are pure data + functions; HARNESS_ADAPTERS is frozen by
-// convention, not by Object.freeze, so this is a cheap belt-and-braces check).
-describe("sanity", () => {
-  test("HARNESS_ADAPTERS still has exactly one adapter per id, no accidental duplicate", () => {
-    const ids = HARNESS_ADAPTERS.map((a: HarnessAdapter) => a.id);
-    expect(new Set(ids).size).toBe(ids.length);
-  });
-
-  test("every new surface's declared subsystem is a non-empty string", () => {
-    for (const id of ["gemini-cli", "kiro", "github-copilot-agent", "zed", "keryx-shell"]) {
-      const adapter = getHarnessAdapter(id)!;
-      for (const surface of adapter.surfaces as readonly SurfaceAdapter[]) {
-        expect(surface.subsystem.length).toBeGreaterThan(0);
-      }
-    }
-  });
-});

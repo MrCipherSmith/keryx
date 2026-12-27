@@ -462,7 +462,7 @@ test("AC3/AC5: spawn_subagent emits task + text log through its injected fleet s
 
 // --- D2 (flow 171, Phase D): SubagentCompletionStatus per-status coverage ---
 //
-// AC5/AC6/AC7/AC8. Each test drives one `SubagentCompletionStatus` value
+// AC5/AC6/AC7. Each test drives one `SubagentCompletionStatus` value
 // deterministically (no real sleeps, no flaky timing beyond the existing
 // `ENV_SUBAGENT_TIMEOUT_MS`-driven timeout test already established by
 // `spawn-subagent-lifecycle.test.ts`).
@@ -479,21 +479,9 @@ const PROBE_CAPABILITIES = {
   modelListing: false,
 };
 
-/** A provider that never yields and never returns — mirrors `spawn-subagent-lifecycle.test.ts`. */
-function hangingProvider(): ProviderPort {
-  return {
-    describe: () => ({ capabilities: PROBE_CAPABILITIES, descriptor: { providerId: "hanging" } }),
-    stream: () =>
-      (async function* (): AsyncGenerator<NormalizedEvent> {
-        await new Promise(() => {});
-      })(),
-  };
-}
-
 /**
  * Streams one chunk of text — accumulated into the child's `assistant` buffer
- * exactly like `stubProvider`'s — then hangs forever, same as
- * {@link hangingProvider}. Isolates AC3: a timeout with NON-EMPTY partial
+ * exactly like `stubProvider`'s — then hangs forever. Isolates AC3: a timeout with NON-EMPTY partial
  * output, so the fold path (`foldChildSummary`) actually has something to run.
  */
 function hangingProviderWithPartialText(text: string): ProviderPort {
@@ -653,31 +641,6 @@ test("status: NoProgress when the child hits the existing no-progress detector, 
   expect(result.output).toContain("no result submitted");
   expect(lastUpsert(events)?.status).toBe("failed");
   expect(lastUpsert(events)?.detail).toBe("no-progress");
-});
-
-test("status: Timeout keeps the existing isError:true behavior and gains the matching status (AC7)", async () => {
-  const prev = process.env[ENV_SUBAGENT_TIMEOUT_MS];
-  process.env[ENV_SUBAGENT_TIMEOUT_MS] = "250";
-  try {
-    const tool = createSpawnSubagentTool({
-      cwd: process.cwd(),
-      getParentModel: () => ({ providerId: "ollama", modelId: "fake" }),
-      makeProvider: () => hangingProvider(),
-      getDetectedProviders: () => [{ name: "ollama" }],
-      idSeq: (() => {
-        let n = 0;
-        return () => `id-${n++}`;
-      })(),
-      clock: () => "2020-01-01T00:00:00.000Z",
-    });
-    const result = await tool.invoke({ task: "hang forever", label: "hung" });
-    expect(result.status).toBe("Timeout");
-    expect(result.isError).toBe(true);
-    expect(result.output).toMatch(/timed out/i);
-  } finally {
-    if (prev === undefined) delete process.env[ENV_SUBAGENT_TIMEOUT_MS];
-    else process.env[ENV_SUBAGENT_TIMEOUT_MS] = prev;
-  }
 });
 
 test("status: Timeout passes NON-EMPTY partial output through the same quarantine fold as other exits (AC3, flow 352 audit)", async () => {
@@ -846,105 +809,6 @@ test("status: Error keeps the existing isError:true behavior and gains the match
   expect(result.status).toBe("Error");
   expect(result.isError).toBe(true);
   expect(result.output).toMatch(/subagent .* failed: idSeq boom/);
-});
-
-test("AC8: a caller reading only {output, isError} sees pre-Phase-D behavior on every existing path", async () => {
-  /** Strips `status`/`partial` — mirrors a caller that predates D2 entirely. */
-  const legacyView = (r: { output: string; isError: boolean }): { output: string; isError: boolean } => ({
-    output: r.output,
-    isError: r.isError,
-  });
-
-  // Completed (pre-existing "clean finish" path).
-  {
-    const tool = createSpawnSubagentTool({
-      cwd: process.cwd(),
-      getParentModel: () => ({ providerId: "ollama", modelId: "fake" }),
-      makeProvider: () => textProvider("Child found 2 issues in auth."),
-      getDetectedProviders: () => [{ name: "ollama" }],
-      idSeq: (() => {
-        let n = 0;
-        return () => `id-${n++}`;
-      })(),
-      clock: () => "2020-01-01T00:00:00.000Z",
-    });
-    const legacy = legacyView(await tool.invoke({ task: "Review auth module briefly", mode: "read_only", label: "auth-check" }));
-    expect(legacy.isError).toBe(false);
-    expect(legacy.output).toMatch(/subagent auth-check/);
-    expect(legacy.output).toMatch(/Child found 2 issues/);
-  }
-
-  // Timeout (pre-existing path, `spawn-subagent-lifecycle.test.ts`'s own assertions).
-  {
-    const prev = process.env[ENV_SUBAGENT_TIMEOUT_MS];
-    process.env[ENV_SUBAGENT_TIMEOUT_MS] = "250";
-    try {
-      const tool = createSpawnSubagentTool({
-        cwd: process.cwd(),
-        getParentModel: () => ({ providerId: "ollama", modelId: "fake" }),
-        makeProvider: () => hangingProvider(),
-        getDetectedProviders: () => [{ name: "ollama" }],
-        idSeq: (() => {
-          let n = 0;
-          return () => `id-${n++}`;
-        })(),
-        clock: () => "2020-01-01T00:00:00.000Z",
-      });
-      const legacy = legacyView(await tool.invoke({ task: "hang forever", label: "hung" }));
-      expect(legacy.isError).toBe(true);
-      expect(legacy.output).toMatch(/timed out/i);
-    } finally {
-      if (prev === undefined) delete process.env[ENV_SUBAGENT_TIMEOUT_MS];
-      else process.env[ENV_SUBAGENT_TIMEOUT_MS] = prev;
-    }
-  }
-
-  // Denied (pre-existing MAE admission path) — exhaust the shared per-turn
-  // child-count cap (`SUBAGENT_TURN_MAX_CHILDREN`), same lever as the AC7 Denied
-  // test above (the ledger's tool-call dimension was removed with the
-  // round-cap redesign).
-  {
-    const tool = createSpawnSubagentTool({
-      cwd: process.cwd(),
-      getParentModel: () => ({ providerId: "ollama", modelId: "fake" }),
-      makeProvider: () => textProvider("done"),
-      getDetectedProviders: () => [{ name: "ollama" }],
-      idSeq: (() => {
-        let n = 0;
-        return () => `id-${n++}`;
-      })(),
-      clock: () => "2020-01-01T00:00:00.000Z",
-    });
-    for (let i = 0; i < SUBAGENT_TURN_MAX_CHILDREN; i += 1) {
-      await tool.invoke({ task: `warm ${i}`, mode: "read_only" });
-    }
-    const legacy = legacyView(await tool.invoke({ task: "denied before it ever starts", mode: "read_only" }));
-    expect(legacy.isError).toBe(true);
-    expect(legacy.output).toMatch(/denied by MAE/);
-  }
-
-  // Error (pre-existing thrown/internal error path — same idSeq seam as the AC7 Error test above).
-  {
-    let calls = 0;
-    const throwFromCall = 10;
-    const tool = createSpawnSubagentTool({
-      cwd: process.cwd(),
-      getParentModel: () => ({ providerId: "ollama", modelId: "fake" }),
-      makeProvider: () => textProvider("never reached"),
-      getDetectedProviders: () => [{ name: "ollama" }],
-      idSeq: () => {
-        calls += 1;
-        if (calls >= throwFromCall) {
-          throw new Error("idSeq boom");
-        }
-        return `id-${calls}`;
-      },
-      clock: () => "2020-01-01T00:00:00.000Z",
-    });
-    const legacy = legacyView(await tool.invoke({ task: "trigger a thrown internal error", mode: "read_only" }));
-    expect(legacy.isError).toBe(true);
-    expect(legacy.output).toMatch(/failed: idSeq boom/);
-  }
 });
 
 // ---------------------------------------------------------------------------

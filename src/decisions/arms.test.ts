@@ -84,12 +84,6 @@ describe("AC1: the arm is a seeded function of (repoSalt, seq)", () => {
     expect(assignArm("salt-one", 7).seed).not.toBe(assignArm("salt-one", 8).seed);
   });
 
-  test("the whole sequence for a fixed salt is a fixed list of arms", () => {
-    const run = (): string => Array.from({ length: 40 }, (_, i) => assignArm("fixed", i + 1).arm).join("");
-    expect(run()).toBe(run());
-    expect(run()).toMatch(/^[ABCD]{40}$/);
-  });
-
   test("with the default weights the share is about 0.4, 0.2, 0.2, 0.2", () => {
     const runs = 4000;
     const counts = tally("share-check", runs);

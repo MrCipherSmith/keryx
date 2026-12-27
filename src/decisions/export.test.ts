@@ -119,7 +119,6 @@ describe("AC14: the export contains no question text and no option text", () => 
     for (const key of Object.keys(row as ExportRow)) expect(EXPORT_FIELDS as readonly string[]).toContain(key);
     for (const rating of row?.ratings ?? []) {
       expect(Object.keys(rating).sort()).toEqual(["at", "cleanContext", "model", "modelAgree", "quality", "rater"].sort().filter((k) => k in rating));
-      expect("note" in rating).toBe(false);
     }
   });
 
@@ -300,7 +299,6 @@ describe("T-7: stage, channel and model are exported only from a closed vocabula
     ).rows;
     expect(rows[0]).toMatchObject({ stage: "other", channel: "other" });
     expect(rows[0]?.ratings[0]?.model).toBe("other");
-    expect(renderExport(rows)).not.toContain(SECRET_ID);
     expect(renderExport(rows).toLowerCase()).not.toContain(SECRET_ID.toLowerCase());
   });
 

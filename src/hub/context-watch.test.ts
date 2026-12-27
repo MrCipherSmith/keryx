@@ -109,7 +109,6 @@ test("mergeContext accepts a response whose manifest and documents carry every s
     expect(next.documents.map(doc => [doc.kind, doc.version])).toEqual([["wiki", 1], ["spec", 1], ["memory", 1], ["rule", 1], ["skill", 1], ["decision", 2]]);
 });
 for (const [name, mutate] of [
-    ["document", (r: ContextResponse) => ({ ...r, documents: [{ ...r.documents[0], kind: "code" }] })],
     ["manifest entry", (r: ContextResponse) => ({ ...r, manifest: [{ ...r.manifest[0], kind: "code" }] })],
     ["document and manifest entry", (r: ContextResponse) => ({ ...r, documents: [{ ...r.documents[0], kind: "note" }], manifest: [{ ...r.manifest[0], kind: "note" }] })],
 ] as const) test(`mergeContext rejects an unknown kind on a ${name} as invalid-context`, () => {
@@ -127,7 +126,8 @@ test("a delta without prior cache fails instead of creating a partial snapshot",
     });
 });
 
-for (const corrupt of ["{broken", JSON.stringify({ revision: "1", manifest: [], documents: [] }), JSON.stringify({ revision: 1, manifest: [], documents: [document()] })]) {
+for (const corrupt of ["{broken", JSON.stringify({ revision: "1", manifest: [], documents: [] }), JSON.stringify({ revision: 1, manifest: [], documents: [document()] }),
+    JSON.stringify({ ...snapshot(1, [document()]), documents: [{ ...document(), approval: ["accepted"] }] })]) {
     test("corrupt existing cache is preserved and fails before network", async () => {
         await fixture(async ({ connector, cachePath, requests }) => {
             await connector.sync();
@@ -344,20 +344,6 @@ test("watch cache-busy uses normal interval and resumes after owner releases tra
         } finally { release(); controller.abort(); await owner; }
     });
 }, 5000);
-
-test("cache with array approval fails before polling and preserves invalid bytes for recovery", async () => {
-    await fixture(async ({ connector, cachePath, requests }) => {
-        await connector.sync();
-        const cached = JSON.parse(await readFile(cachePath, "utf8"));
-        cached.documents[0].approval = ["accepted"];
-        const corrupt = JSON.stringify(cached);
-        await writeFile(cachePath, corrupt);
-        const count = requests.length;
-        await expect(connector.sync()).rejects.toMatchObject({ code: "invalid-cache" });
-        expect(requests.length).toBe(count);
-        expect(await readFile(cachePath, "utf8")).toBe(corrupt);
-    });
-});
 
 test("stopped revision reflects atomic cache commit when cancellation interrupts index update", async () => {
     const watch = await watcher();

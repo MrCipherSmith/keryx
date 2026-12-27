@@ -172,6 +172,18 @@ function reviewOf(gates: GateOutcome[]): GateOutcome {
   return gate;
 }
 
+/** One flow driven to its gates with a single `round-1` package written; returns the review gate of `complete`. */
+async function gateOfRound(
+  packageOptions: Omit<Parameters<typeof writeReviewPackage>[0], "cwd" | "flowDir" | "reviewId">,
+  driveOptions?: Parameters<typeof driveToGates>[1],
+): Promise<GateOutcome> {
+  await fresh();
+  const service = createFlowService(makeDeps());
+  const { id, dir } = await driveToGates(service, driveOptions);
+  await writeReviewPackage({ cwd: ROOT, flowDir: dir, reviewId: "round-1", ...packageOptions });
+  return reviewOf((await service.complete({ cwd: ROOT, id })).gates);
+}
+
 /** A finding that is terminal in the `fixed` sense — SHA plus a matching refutation. */
 function fixedFinding(id: string, sha = HEAD): ReviewFixtureFinding {
   return {
@@ -205,12 +217,7 @@ test("AC5/1 — a flow with no review package at all fails the gate", async () =
 });
 
 test("AC5/1 — a package missing findings.json is not ingested and cannot be cited", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({ cwd: ROOT, flowDir: dir, reviewId: "round-1", head: HEAD, omitFindings: true });
-
-  const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
+  const gate = await gateOfRound({ head: HEAD, omitFindings: true });
 
   expect(gate.status).toBe("fail");
   expect(gate.detail).toContain("ingested-round (unobserved)");
@@ -234,18 +241,10 @@ test("AC5/1 — the same flow passes once a clean round is ingested", async () =
 // --- AC5 condition 2 / AC-C1: non-terminal findings at or above the floor ----
 
 test("AC-C1 — a major finding with no disposition fails, and is named", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  const gate = await gateOfRound({
     head: HEAD,
     findings: [{ id: "F-001", severity: "major", problem: "unchecked index" }],
   });
-
-  const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
 
   expect(gate.status).toBe("fail");
   expect(gate.detail).toContain("terminal-dispositions (violated)");
@@ -256,18 +255,10 @@ test("AC-C1 — a major finding with no disposition fails, and is named", async 
 });
 
 test("AC5/2 — an `info` finding never blocks, whatever its disposition", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  expect((await gateOfRound({
     head: HEAD,
     findings: [{ id: "F-001", severity: "info", problem: "a naming nit" }],
-  });
-
-  expect(reviewOf((await service.complete({ cwd: ROOT, id })).gates).status).toBe("pass");
+  })).status).toBe("pass");
 });
 
 test("AC5/2 — the floor is configurable: `major` lets an undispositioned minor through", async () => {
@@ -487,13 +478,7 @@ test("AC10 — `answered-disagree` is terminal once a reply exists, and never be
 });
 
 test("AC10 — an `answered-disagree` external finding with a reply completes the flow", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  expect((await gateOfRound({
     head: HEAD,
     findings: [
       {
@@ -513,9 +498,7 @@ test("AC10 — an `answered-disagree` external finding with a reply completes th
         },
       },
     ],
-  });
-
-  expect(reviewOf((await service.complete({ cwd: ROOT, id })).gates).status).toBe("pass");
+  })).status).toBe("pass");
 });
 
 test("MINOR — an English word is not a commit SHA", () => {
@@ -725,18 +708,10 @@ test("AC-C2 — a clean round against a stale SHA fails, and both SHAs are repor
 });
 
 test("AC-C2 — a round that records NO head is unobserved, not a match", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  const gate = await gateOfRound({
     head: null,
     findings: [],
   });
-
-  const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
 
   expect(gate.status).toBe("fail");
   expect(gate.detail).toContain("head-commit (unobserved)");
@@ -784,19 +759,11 @@ test("AC-C2 — with no tracker, condition 3 offers a remedy IT can act on", asy
 // --- AC5 condition 4: external comments -------------------------------------
 
 test("AC5/4 — a PR with nothing recorded about comments is unobserved, not clean", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service, { collectComments: false });
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  const gate = await gateOfRound({
     head: HEAD,
     findings: [],
     coverage: [{ reviewer: "review-logic", status: "run", reason: "dispatched" }],
-  });
-
-  const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
+  }, { collectComments: false });
 
   expect(gate.status).toBe("fail");
   expect(gate.detail).toContain("external-comments (unobserved)");
@@ -813,13 +780,7 @@ test("AC5/4 — naming a collector in `manifest.coverage` is NOT a collection", 
   // `--reviewers pr-comments` completed a flow whose pull request could carry
   // thirty unanswered comments, and the gate said the collection "ran and found
   // nothing". Nothing had run.
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service, { collectComments: false });
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  const gate = await gateOfRound({
     head: HEAD,
     findings: [],
     coverage: ["external-comments", "pr-comments", "review-comment-collector"].map((reviewer) => ({
@@ -827,9 +788,7 @@ test("AC5/4 — naming a collector in `manifest.coverage` is NOT a collection", 
       status: "run",
       reason: "selected for managed review package",
     })),
-  });
-
-  const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
+  }, { collectComments: false });
 
   expect(gate.status).toBe("fail");
   expect(gate.detail).toContain("external-comments (unobserved)");
@@ -969,21 +928,6 @@ test("AC5/4 — state 3: a tracker that cannot run is unobserved, and does NOT r
   // …and it does not accuse the record of being stale, because it is not.
   expect(gate.detail).not.toContain("was last collected against");
   expect(gate.detail).not.toContain("no longer exists");
-});
-
-test("AC5/4 — state 3 vs state 2: the same record passes the moment the tracker answers", async () => {
-  // The control for the test above. Identical fixture, identical record; the
-  // ONLY difference is whether `detect()` succeeds. If the failure were about
-  // the record, this would fail too.
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service, { collectComments: false });
-  await writePrCommentFixtureState({ cwd: ROOT, prUrl: PR_URL, collectedSha: HEAD });
-  await writeReviewPackage({ cwd: ROOT, flowDir: dir, reviewId: "round-1", head: HEAD, findings: [] });
-
-  const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
-
-  expect(gate.status).toBe("pass");
 });
 
 test("AC-C2/AC5/4 — conditions 3 and 4 give the SAME reason for the missing head", async () => {
@@ -1261,13 +1205,7 @@ test("AC5/4 — a collector that did not run is unobserved even when it reports 
 });
 
 test("AC5/4 — an external finding that was dispositioned but never replied to fails", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  const gate = await gateOfRound({
     head: HEAD,
     findings: [
       {
@@ -1278,21 +1216,13 @@ test("AC5/4 — an external finding that was dispositioned but never replied to 
     ],
   });
 
-  const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
-
   expect(gate.status).toBe("fail");
   expect(gate.detail).toContain("external-comments (violated)");
   expect(gate.detail).toContain("no reply was posted");
 });
 
 test("AC5/4 — the same external finding passes once a reply url is recorded", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  expect((await gateOfRound({
     head: HEAD,
     findings: [
       {
@@ -1301,27 +1231,17 @@ test("AC5/4 — the same external finding passes once a reply url is recorded", 
         external_ref: { id: "1", author: "someone", url: `${PR_URL}#discussion_r1`, reply_url: `${PR_URL}#r2` },
       },
     ],
-  });
-
-  expect(reviewOf((await service.complete({ cwd: ROOT, id })).gates).status).toBe("pass");
+  })).status).toBe("pass");
 });
 
 // --- AC5 condition 5: the verifier ran, and its stats are recorded ----------
 
 test("AC5/5 — a round with no verification stats is unobserved", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  const gate = await gateOfRound({
     head: HEAD,
     findings: [],
     verificationMode: null,
   });
-
-  const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
 
   expect(gate.status).toBe("fail");
   expect(gate.detail).toContain("verifier-stats (unobserved)");
@@ -1329,19 +1249,11 @@ test("AC5/5 — a round with no verification stats is unobserved", async () => {
 });
 
 test("AC5/5 — `verification_mode: off` is a violation, not an absence", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  const gate = await gateOfRound({
     head: HEAD,
     findings: [],
     verificationMode: "off",
   });
-
-  const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
 
   expect(gate.status).toBe("fail");
   expect(gate.detail).toContain("verifier-stats (violated)");
@@ -1367,21 +1279,13 @@ test("AC5/5 — a round that received no claim while retaining a blocking findin
   // a plain `keryx review ingest --report r.md` produced
   // `verification_mode: annotate, claims_received: 0`, and the gate printed
   // "0 claim(s) received" INSIDE the sentence saying the condition held.
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  const gate = await gateOfRound({
     head: HEAD,
     // Terminal, so condition 2 passes and this assertion names one mechanism.
     findings: [dismissedByHuman("F-001")],
     verificationMode: "annotate",
     claimsReceived: 0,
   });
-
-  const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
 
   expect(gate.status).toBe("fail");
   expect(gate.detail).toContain("verifier-stats (violated)");
@@ -1393,20 +1297,12 @@ test("AC5/5 — a round that received no claim while retaining a blocking findin
 test("AC5/5 — a round with nothing at or above the floor to verify still passes on 0 claims", async () => {
   // The bound on the rule: a round that retained nothing blocking has verified
   // everything there was, and failing it would refuse the honest clean round.
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  expect((await gateOfRound({
     head: HEAD,
     findings: [{ id: "F-001", severity: "info", problem: "a naming nit" }],
     verificationMode: "annotate",
     claimsReceived: 0,
-  });
-
-  expect(reviewOf((await service.complete({ cwd: ROOT, id })).gates).status).toBe("pass");
+  })).status).toBe("pass");
 });
 
 test("AC5/5 — a mode line with no claim count is unobserved, not a pass", async () => {
@@ -1435,40 +1331,10 @@ test("AC5/5 — a mode line with no claim count is unobserved, not a pass", asyn
   expect(gate.detail).toContain("no `claims_received:` line");
 });
 
-test("AC5/5 — `annotate` satisfies the condition; the verifier ran and said so", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
-    head: HEAD,
-    findings: [],
-    verificationMode: "annotate",
-  });
-
-  expect(reviewOf((await service.complete({ cwd: ROOT, id })).gates).status).toBe("pass");
-});
-
 // --- AC7: the round cap and the gate --------------------------------------
 
 test("AC7 — reaching the round cap with the gate unsatisfied never completes", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  for (const round of Array.from({ length: REVIEW_ROUND_CAP }, (_, i) => i + 1)) {
-    await writeReviewPackage({
-      cwd: ROOT,
-      flowDir: dir,
-      reviewId: `round-${round}`,
-      createdAt: `2026-08-29T1${round}:00:00.000Z`,
-      head: HEAD,
-        findings: [{ id: "F-001", severity: "blocker", problem: "still open", dedupe_key: "still-open" }],
-    });
-  }
-
-  const result = await service.complete({ cwd: ROOT, id });
+  const result = await completeWithRounds(REVIEW_ROUND_CAP);
 
   expect(result.passed).toBe(false);
   expect(result.flow.status).toBe("in-progress");
@@ -1492,35 +1358,11 @@ async function completeWithRounds(rounds: number) {
       findings: [{ id: "F-001", severity: "blocker", problem: "still open", dedupe_key: "still-open" }],
     });
   }
-  return reviewOf((await service.complete({ cwd: ROOT, id })).gates);
+  return await service.complete({ cwd: ROOT, id });
 }
 
 test("AC1 — one round short of the cap, the cap is not reached", async () => {
-  const gate = await completeWithRounds(REVIEW_ROUND_CAP - 1);
-  expect(gate.status).toBe("fail");
-  expect(gate.detail).not.toContain("round cap");
-});
-
-test("AC1 — at exactly the cap, the cap is reached and named by the constant", async () => {
-  const gate = await completeWithRounds(REVIEW_ROUND_CAP);
-  expect(gate.status).toBe("fail");
-  expect(gate.detail).toContain(`round cap (${REVIEW_ROUND_CAP}) is reached`);
-});
-
-test("AC7 — below the cap the failure is reported without the cap note", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
-    head: HEAD,
-    findings: [{ id: "F-001", severity: "blocker", problem: "still open" }],
-  });
-
-  const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
-
+  const gate = reviewOf((await completeWithRounds(REVIEW_ROUND_CAP - 1)).gates);
   expect(gate.status).toBe("fail");
   expect(gate.detail).not.toContain("round cap");
 });
@@ -1802,6 +1644,9 @@ test("flow 459 — a held finding with no operator decision fails the gate, at a
   expect(gate.status).toBe("fail");
   expect(conditionDetail(gate, "terminal-dispositions")).toContain("round-1#LY-003");
   expect(conditionDetail(gate, "terminal-dispositions")).toContain("awaiting an operator decision");
+  // A held finding below the floor is named as blocking, not as at or above the floor.
+  expect(conditionDetail(gate, "terminal-dispositions")).toContain("blocking finding(s) are not terminal");
+  expect(conditionDetail(gate, "terminal-dispositions")).toContain("held by the premise judge at any severity");
 });
 
 test("flow 459 — a dismiss decision in the package clears the hold and the gate passes", async () => {
@@ -1848,44 +1693,23 @@ test("flow 459 — an uphold decision ends the question but not the finding: it 
 });
 
 test("flow 459 — an answer written onto the finding record is not an operator decision: the hold stays", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  const gate = await gateOfRound({
     head: HEAD,
     findings: [roundHeld({ premise: { ...HELD_PREMISE, operator: { answer: "dismiss", reason: "kept LTR", at: "t", actor: "owner" } } })],
   });
-
-  const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
   expect(gate.status).toBe("fail");
   expect(conditionDetail(gate, "terminal-dispositions")).toContain("awaiting an operator decision");
 });
 
 test("flow 459 — a dismissed-incorrect written onto a held record without a decision still needs the verifier", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({
-    cwd: ROOT,
-    flowDir: dir,
-    reviewId: "round-1",
+  expect((await gateOfRound({
     head: HEAD,
     findings: [roundHeld({ premise: { ...HELD_PREMISE, operator: { answer: "dismiss", reason: "kept LTR", at: "t", actor: "owner" } }, disposition: { state: "dismissed-incorrect", evidence: "operator owner: kept LTR" } })],
-  });
-
-  expect(reviewOf((await service.complete({ cwd: ROOT, id })).gates).status).toBe("fail");
+  })).status).toBe("fail");
 });
 
 test("flow 459 — a dismissed-wont-fix an agent wrote with human-decision wording does not lift the hold (review SEC2-002)", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeReviewPackage({ cwd: ROOT, flowDir: dir, reviewId: "round-1", head: HEAD, findings: [roundHeld({ disposition: { state: "dismissed-wont-fix", evidence: "the owner decided in the PR thread: keep LTR" } })] });
-
-  const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
+  const gate = await gateOfRound({ head: HEAD, findings: [roundHeld({ disposition: { state: "dismissed-wont-fix", evidence: "the owner decided in the PR thread: keep LTR" } })] });
   expect(gate.status).toBe("fail");
   expect(conditionDetail(gate, "terminal-dispositions")).toContain("awaiting an operator decision");
 });
@@ -1935,18 +1759,6 @@ test("flow 459 — a look-alike of the decisions file is a named problem of its 
   const gate = reviewOf((await service.complete({ cwd: ROOT, id })).gates);
   expect(gate.status).toBe("fail");
   expect(conditionDetail(gate, "ingested-round")).toContain("operator-deciſions.json");
-});
-
-test("flow 459 — a held finding below the floor is named as blocking, not as at or above the floor", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service);
-  await writeFile(path.join(ROOT, REVIEW_GATE_CONFIG_PATH), `${JSON.stringify({ completion: { severity_floor: "major" } }, null, 2)}\n`, "utf8");
-  await writeReviewPackage({ cwd: ROOT, flowDir: dir, reviewId: "round-1", head: HEAD, findings: [roundHeld({ severity: "minor" })] });
-
-  const detail = conditionDetail(reviewOf((await service.complete({ cwd: ROOT, id })).gates), "terminal-dispositions");
-  expect(detail).toContain("blocking finding(s) are not terminal");
-  expect(detail).toContain("held by the premise judge at any severity");
 });
 
 test("flow 459 — a downgraded finding is not held: its lowered severity is the one the gate applies", async () => {

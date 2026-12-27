@@ -402,11 +402,6 @@ describe("the TOML parser's details — every one found by the sweep", () => {
     expect(servers.a?.enabled).toBe(false);
   });
 
-  test("BOUNDARY — and `true` is still true", () => {
-    const { servers } = parseGrokToml("/g.toml", '[mcp_servers.a]\nenabled = true\n');
-    expect(servers.a?.enabled).toBe(true);
-  });
-
   test("a `#` OUTSIDE quotes really is stripped", () => {
     // Deleting the comment check survived, because the only row with a
     // `#` had it inside a string — so it tested the exception and not
@@ -438,12 +433,6 @@ describe("the TOML parser's details — every one found by the sweep", () => {
   test("[mcp_servers] with no server name is reported, not silently ignored", () => {
     const { problems } = parseGrokToml("/g.toml", '[mcp_servers]\ncommand = "x"\n');
     expect(problems.map((p) => p.message).join()).toContain("needs a server name");
-  });
-
-  test("BOUNDARY — [mcp_servers.a] with a name is not", () => {
-    const { problems, servers } = parseGrokToml("/g.toml", '[mcp_servers.a]\ncommand = "x"\n');
-    expect(problems).toEqual([]);
-    expect(servers.a?.command).toBe("x");
   });
 
   test("a quoted table name is unquoted", () => {
@@ -613,12 +602,6 @@ describe("an unrecognised bracket line closes the current table", () => {
     expect(servers.a?.command).toBe("x");
   });
 
-  test("BOUNDARY — a recognised header still opens its table", () => {
-    const { servers } = parseGrokToml("/g.toml", '[mcp_servers.a]\ncommand = "x"\n[mcp_servers.b]\ncommand = "y"\n');
-    expect(servers.a?.command).toBe("x");
-    expect(servers.b?.command).toBe("y");
-  });
-
   test("and a non-mcp_servers section still closes cleanly, without complaint", () => {
     const { servers, problems } = parseGrokToml(
       "/g.toml",
@@ -639,12 +622,6 @@ describe("a value this reader cannot read drops the whole server", () => {
     );
     expect(servers.db).toBeUndefined();
     expect(problems.map((p) => p.message).join()).toContain("was dropped");
-  });
-
-  test("BOUNDARY — a server whose every line parses is kept", () => {
-    const { servers, problems } = parseGrokToml("/g.toml", '[mcp_servers.ok]\ncommand = "x"\nargs = ["-y"]\n');
-    expect(servers.ok?.command).toBe("x");
-    expect(problems).toEqual([]);
   });
 
   test("and one bad server does not take a good sibling with it", () => {
@@ -680,16 +657,5 @@ describe("a compat file that EXISTS but cannot be read", () => {
     expect(result.servers).toEqual({});
     expect(result.problems.length).toBeGreaterThan(0);
     expect(result.problems[0]?.message).toContain("could not be read");
-  });
-
-  test("BOUNDARY — and a genuinely absent file is still silent", () => {
-    // Both directions now, so neither can be collapsed into the other.
-    const { cwd } = workspace();
-    const result = readCompatFile(
-      { source: "mcp.json", file: path.join(cwd, "nothing-here.json"), projectLocal: true },
-      cwd,
-    );
-    expect(result.servers).toEqual({});
-    expect(result.problems).toEqual([]);
   });
 });

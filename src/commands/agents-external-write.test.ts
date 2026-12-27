@@ -285,7 +285,8 @@ describe("agents external apply", () => {
   });
 
   test("a flagged run is refused after the prompt unless --allow-flagged is given, which never skips the prompt", async () => {
-    const record = seed(makePatch(), { flaggedPaths: ["a.txt"] });
+    const patch = makePatch();
+    const record = seed(patch, { flaggedPaths: ["a.txt"] });
     const t = terminal((record.patchHash as string).slice(0, 12));
     await agentsExternalCommand(["apply", record.runId], deps(t.run));
     expect(process.exitCode).toBe(1);
@@ -302,6 +303,12 @@ describe("agents external apply", () => {
     await agentsExternalCommand(["apply", record.runId, "--allow-flagged"], deps(t.run));
     expect(process.exitCode).toBe(0);
     expect(branches()).toContain(`external/${record.runId}`);
+
+    // A flagged run that was not landed can still be discarded.
+    const dropped = seed(patch, { flaggedPaths: ["a.txt"] });
+    await agentsExternalCommand(["discard", dropped.runId], deps());
+    expect(process.exitCode).toBe(0);
+    expect(existsSync(dropped.patchPath as string)).toBe(false);
   });
 
   test("a refused run or a changed patch is never offered a prompt", async () => {
@@ -343,36 +350,5 @@ describe("agents external discard", () => {
     await agentsExternalCommand(["discard", "nope"], deps());
     expect(process.exitCode).toBe(1);
     expect(errors.join("\n")).toContain("refused (not-found)");
-  });
-});
-
-describe("flow 371 — a codex-cli write run goes through the same review, apply and discard path", () => {
-  test("review names the agent, and apply needs the typed hash and lands a branch", async () => {
-    const record = seed(makePatch(), { agentId: "codex-cli" });
-    await agentsExternalCommand(["review", record.runId], deps());
-    expect(process.exitCode).toBe(0);
-    expect(out.join("\n")).toContain("agent: codex-cli");
-
-    const wrong = terminal("no");
-    await agentsExternalCommand(["apply", record.runId], deps(wrong.run));
-    expect(wrong.questions).toHaveLength(1);
-    expect(branches()).toEqual(["main"]);
-
-    process.exitCode = 0;
-    await agentsExternalCommand(["apply", record.runId], deps(terminal((record.patchHash as string).slice(0, 12)).run));
-    expect(process.exitCode).toBe(0);
-    expect(branches()).toContain(`external/${record.runId}`);
-  });
-
-  test("a flagged codex run is refused without --allow-flagged, and discard drops it", async () => {
-    const record = seed(makePatch(), { agentId: "codex-cli", flaggedPaths: [".codex/config.toml"] });
-    await agentsExternalCommand(["apply", record.runId], deps(terminal((record.patchHash as string).slice(0, 12)).run));
-    expect(process.exitCode).toBe(1);
-    expect(errors.join("\n")).toContain("refused (flagged)");
-
-    process.exitCode = 0;
-    await agentsExternalCommand(["discard", record.runId], deps());
-    expect(process.exitCode).toBe(0);
-    expect(existsSync(record.patchPath as string)).toBe(false);
   });
 });

@@ -20,10 +20,6 @@ afterEach(async () => {
 const threeIssues = (): string => issuesJson([1, 2, 3].map((n) => ({ number: n, updatedAt: `2026-10-05T0${n}:00:00Z` })));
 
 describe("the budget (AC16)", () => {
-  test("the default budget is fifty cents a run", () => {
-    expect(testConfig().budgetUsd).toBe(0.5);
-  });
-
   test("a run that reaches the budget does not abort: the rest are carded without an assessment, and the run says so", async () => {
     const gh = new FakeGh();
     const clock = new TestClock(local(12));
@@ -166,18 +162,6 @@ describe("the GitHub account follows the project's path (AC16)", () => {
       expect(call.env["GH_TOKEN"]).toBeUndefined();
       expect(call.env["GITHUB_TOKEN"]).toBeUndefined();
     }
-  });
-
-  test("the take button is offered on a personal-account ticket and withheld under the work account", async () => {
-    const personal = new FakeGh();
-    const clock = new TestClock(local(12));
-    const personalSink = new FakeSink();
-    const personalDeps = depsFor(env, { gh: personal, clock, sink: personalSink, config: testConfig() });
-    await takeBaseline(env.root, personalDeps, clock);
-    personal.set("issue", issuesJson([{ number: 1, updatedAt: "2026-10-05T01:00:00Z" }]));
-    await runIntakePoll(env.root, personalDeps);
-    expect(personalSink.cards[0]!.actions).toEqual(["take", "decline", "later"]);
-    expect(personalSink.cards[0]!.takeAllowed).toBe(true);
   });
 
   test("under the work account the take action is absent unless the config allows it", async () => {

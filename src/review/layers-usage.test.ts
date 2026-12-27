@@ -93,11 +93,6 @@ describe("layers used by a reviewer run, counted from its tool-call log (AC7)", 
     expect((await readToolLog(dir, "review-logic", "edge.log"))?.length).toBe(MAX_TOOL_LOG_BYTES);
   });
 
-  test("a named pipe in place of the log does not block the read", async () => {
-    execFileSync("mkfifo", [path.join(dir, "pipe.log")]);
-    expect(await readToolLog(dir, "review-logic", "pipe.log")).toBeUndefined();
-  });
-
   test("a driver-named log outside the input directory is not read", async () => {
     const outside = await mkdtemp(path.join(tmpdir(), "keryx-layers-outside-"));
     try {

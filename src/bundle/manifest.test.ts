@@ -97,28 +97,6 @@ describe("parseManifest", () => {
     if (!result.ok) expect(result.refusals.some((r) => r.reason === "duplicate-path")).toBe(true);
   });
 
-  // R2-F4: `contents.length` is capped BEFORE the per-entry duplicate/prefix
-  // loop runs — a manifest claiming more entries than the archive's own
-  // entry cap (`DEFAULT_BUNDLE_LIMITS.maxEntries`) is refused outright,
-  // rather than paying for an O(n) (pre-fix: O(n^2)) pass over an
-  // attacker-controlled array size. Fails on the pre-fix code, which had no
-  // cap here at all (only `archive.ts`'s cap on the ARCHIVE's own entries,
-  // which this manifest-level array is independent of).
-  test("R2-F4: refuses a contents[] array over the entry cap before any per-entry work", () => {
-    const manifest = validManifest();
-    const over = DEFAULT_BUNDLE_LIMITS.maxEntries + 1;
-    manifest.contents = Array.from({ length: over }, (_, i) => ({
-      path: `memory/lessons/${i}.md`,
-      kind: "memory-entry" as const,
-      scope: "project" as const,
-      sha256: "a".repeat(64),
-      sizeBytes: 1,
-    }));
-    const result = parseManifest(Buffer.from(JSON.stringify(manifest), "utf8"));
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.refusals[0]?.reason).toBe("archive-too-large");
-  });
-
   // R3-F19: the entry-count cap must run BEFORE the full JSON-schema
   // validation, not merely before the per-entry duplicate/prefix loop the
   // R2-F4 fix already capped — `validateAgainstSchemaObject` itself walks

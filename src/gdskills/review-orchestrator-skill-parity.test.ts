@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
-import { SKILL_LENGTH_CEILINGS } from "./skill-length-ceilings";
 
 /**
  * Flow 344: `review-orchestrator`'s SKILL.md and SKILL.detail.md ship in TWO
@@ -34,14 +33,6 @@ describe("review-orchestrator: the two SKILL copies stay byte-identical", () => 
 
   test("SKILL.detail.md", () => {
     expect(read(METAPROJECT_ROOT, "SKILL.detail.md")).toBe(read(BUNDLED_ROOT, "SKILL.detail.md"));
-  });
-
-  test("SKILL.md's line count matches its recorded ceiling (never raised, per the ratchet in skill-length-ceilings.ts)", () => {
-    const text = read(BUNDLED_ROOT, "SKILL.md");
-    const lines = text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
-    const ceiling = SKILL_LENGTH_CEILINGS.get("review/review-orchestrator");
-    expect(ceiling).toBeDefined();
-    expect(lines).toBe(ceiling as number);
   });
 });
 

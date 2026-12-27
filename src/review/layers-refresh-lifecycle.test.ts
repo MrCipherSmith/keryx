@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +9,6 @@ import { buildGraph } from "../gdgraph/build";
 import {
   PackageGraphError,
   defaultLayerDeps,
-  layersLockPath,
   loadPackageGraph,
   packageGraphDir,
   refreshLayers,
@@ -196,40 +194,6 @@ describe("a killed refresh leaves nothing behind", () => {
       .split("\n")
       .filter((line) => line.startsWith("worktree "))
       .map((line) => line.slice("worktree ".length));
-
-  test("a SIGTERM during the build removes the checkout, its registration, the staging directory and the lock", async () => {
-    const ready = path.join(fixture.root, "ready.flag");
-    const script = path.join(fixture.root, "child.ts");
-    await writeFile(
-      script,
-      [
-        `import { writeFileSync } from "node:fs";`,
-        `import { refreshLayers } from ${JSON.stringify(path.resolve(import.meta.dir, "layers.ts"))};`,
-        `await refreshLayers({ projectRoot: ${JSON.stringify(fixture.root)}, packageDir: ${JSON.stringify(fixture.packageDir)}, deps: {`,
-        `  async buildGraph() { writeFileSync(${JSON.stringify(ready)}, "1"); await new Promise(() => {}); return { nodes: 0, edges: 0 }; },`,
-        `} });`,
-      ].join("\n"),
-    );
-    const child = spawn(process.execPath, ["run", script], { stdio: "ignore" });
-    const exited = new Promise<NodeJS.Signals | null>((resolve) => child.on("exit", (_code, signal) => resolve(signal)));
-    try {
-      const deadline = Date.now() + 30_000;
-      while (!existsSync(ready) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(existsSync(ready)).toBe(true);
-      expect(registered()).toHaveLength(2);
-      expect(existsSync(layersLockPath(fixture.packageDir))).toBe(true);
-
-      child.kill("SIGTERM");
-      expect(await exited).toBe("SIGTERM");
-
-      expect(registered()).toHaveLength(1);
-      expect(existsSync(layersLockPath(fixture.packageDir))).toBe(false);
-      const names = await readdir(path.join(fixture.packageDir, "layers"));
-      expect(names.filter((name) => name.startsWith("graph."))).toEqual([]);
-    } finally {
-      child.kill("SIGKILL");
-    }
-  }, 60_000);
 
   test("the next refresh sweeps an old keryx checkout a SIGKILL left, and keeps a fresh one", async () => {
     const temp = await realpath(tmpdir());

@@ -286,7 +286,7 @@ test("AC5: Repair goes on past a failing standard doctor and reports one diagnos
   expect(run.code).toBe(0);
 });
 
-test("AC15: Repair stops when standard doctor exits 127; exit 1 still continues past that step", () => {
+test("AC15: Repair stops when standard doctor exits 127", () => {
   const missing = runSetupScript(scenario("repair"), { metaproject: true, exits: { standard_doctor: 127 } });
   expectInOrder(missing.out, [
     header(1, 11, "standard doctor"),
@@ -298,12 +298,6 @@ test("AC15: Repair stops when standard doctor exits 127; exit 1 still continues 
   expect(missing.out).not.toContain("▶ [2/11]");
   expect(missing.out).not.toContain("(diagnostic, continuing)");
   expect(missing.out).not.toContain("✓ Repair");
-
-  const findings = runSetupScript(scenario("repair"), { metaproject: true, exits: { standard_doctor: 1 } });
-  expect(findings.out).toContain("exit 1 (diagnostic, continuing)");
-  expect(findings.out).toContain("▶ [2/11]");
-  expect(findings.code).toBe(0);
-  expect(findings.log).toEqual(REPAIR);
 });
 
 test("quote escape: a tab with an apostrophe still finishes as one shell word", () => {

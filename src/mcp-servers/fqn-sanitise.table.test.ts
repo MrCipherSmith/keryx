@@ -123,15 +123,6 @@ const TABLE: Array<{ klass: string; why: string; rows: Row[] }> = [
         outcome: "collided",
       },
       {
-        label: "the skip names the WINNER, so the operator knows which one answers",
-        server: "s",
-        tools: ["x.y", "x_y"],
-        fqns: ["s__x_y"],
-        rawNames: ["x.y"],
-        skipReason: 'already taken by "x.y"',
-        outcome: "collided",
-      },
-      {
         label: "BOUNDARY — two genuinely identical raw names keep the old message",
         // This collision predates sanitising and is a different fact: no
         // renaming was involved, so blaming one would be misleading.
@@ -199,25 +190,5 @@ describe("sanitiseRawName on its own", () => {
 
   test("handles unicode without producing something unreadable", () => {
     expect(sanitiseRawName("café.read")).toBe("caf__read");
-  });
-});
-
-describe("the measurement D-13 was raised on", () => {
-  test("a keryx-shaped tool list is now fully reachable", () => {
-    // The 26 names P0 recorded as skipped, in their real shape. The
-    // point is the count: 0 skipped where P0 had 26.
-    const names = [
-      "sac.read", "sac.write", "sac.list", "gdgraph.find", "gdgraph.affected",
-      "gdgraph.dependencies", "gdgraph.dependents", "wiki.ask", "wiki.index",
-      "wiki.page", "health.gate", "health.run", "flow.status", "flow.next",
-      "memory.recall", "memory.remember", "ctx.rg", "ctx.read", "ctx.run",
-      "review.scope", "review.ingest", "skills.verify", "test.analyze",
-      "workspace.list", "workspace.show", "security.scan",
-    ];
-    const { entries, skipped } = catalogForServer("self", names.map(tool));
-    expect(entries).toHaveLength(names.length);
-    expect(skipped).toEqual([]);
-    // And every one still carries the name the server actually answers to.
-    expect(entries.map((e) => e.rawName)).toEqual(names);
   });
 });

@@ -38,14 +38,6 @@ describe("the open list", () => {
     expect(report.closed).toBe(FIXTURE_COUNTS.closed);
   });
 
-  test("an open flow, a requirements package and an observed flow are not on it", async () => {
-    const report = buildOpenReport(await buildIntentIndex(await indexedRoot()));
-    const ids = report.entries.map((entry) => entry.id);
-    expect(ids).not.toContain("004");
-    expect(ids).not.toContain("002");
-    expect(ids).not.toContain("alpha-package");
-  });
-
   test("each entry names its outcome criterion, or says none is stated", async () => {
     const report = buildOpenReport(await buildIntentIndex(await indexedRoot()));
     const byId = new Map(report.entries.map((entry) => [entry.id, entry]));

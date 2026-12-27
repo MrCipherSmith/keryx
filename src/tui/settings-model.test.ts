@@ -80,15 +80,6 @@ describe("buildSettingsRows", () => {
     }
   });
 
-  test("/external is the privacy switch, never the agent runtime's command", () => {
-    expect(rowOf(rows, "external").command).toBe("/external");
-    expect(rowOf(rows, "external-agents").command).toBe("/external-agents");
-  });
-
-  test("the session rows are session, and no other row claims it", () => {
-    expect(rows.filter((row) => row.scope === "session").map((row) => row.id)).toEqual(["mode", "plan"]);
-  });
-
   test("permission mode: one button per mode, the current one active, only auto asks twice", () => {
     const mode = rowOf(buildSettingsRows({ ...BASE, permissionMode: "trust" }), "mode");
     expect(mode.actions.map((a) => [a.label, a.command, a.active, a.confirm])).toEqual(

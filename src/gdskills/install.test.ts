@@ -208,28 +208,6 @@ test("a project-skill's SKILL.codex.md is never touched by install", async () =>
   }
 });
 
-test("a symlink at a stale build name is kept, not followed, and warned about", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "keryx-stale-builds-"));
-  try {
-    const metaprojectRoot = path.join(root, ".metaproject");
-    await installGdskills(metaprojectRoot, "recommended");
-    const skillDir = path.join(metaprojectRoot, ...INSTALLED_JOB_ORCHESTRATOR);
-    const target = path.join(root, "outside-target.md");
-    await writeFile(target, "outside\n", "utf8");
-    await symlink(target, path.join(skillDir, "SKILL.codex.md"));
-
-    const result = await installGdskills(metaprojectRoot, "recommended");
-
-    expect((await lstat(path.join(skillDir, "SKILL.codex.md"))).isSymbolicLink()).toBe(true);
-    expect(await readFile(target, "utf8")).toBe("outside\n");
-    const warning = result.warnings.find((entry) => entry.includes("per-runtime build"));
-    expect(warning).toContain(".metaproject/skills/gdskills/orchestration/job-orchestrator/SKILL.codex.md");
-    expect(warning).toContain("not a regular file");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 // Round-2 minor: every stale-build outcome used to land in `warnings`, so the
 // first `keryx update` after this release printed ~88 lines under "Warnings"
 // for a sweep that did exactly what it was built to do — and buried the one
@@ -260,6 +238,10 @@ test("a successful removal is a notice, and a build kept behind a symlink is a w
     const kept = result.warnings.filter((warning) => warning.includes("SKILL.codex.md"));
     expect(kept).toHaveLength(1);
     expect(kept[0]).toContain("not a regular file");
+    expect(kept[0]).toContain(".metaproject/skills/gdskills/orchestration/job-orchestrator/SKILL.codex.md");
+    // The link is not followed: it stays a link and its target keeps its bytes.
+    expect((await lstat(path.join(skillDir, "SKILL.codex.md"))).isSymbolicLink()).toBe(true);
+    expect(await readFile(target, "utf8")).toBe("outside\n");
     // …and the kept one is not quietly duplicated into the notices either.
     expect(result.notices.filter((notice) => notice.includes("SKILL.codex.md"))).toEqual([]);
   } finally {
@@ -603,35 +585,6 @@ test("this repo's installed contracts are byte-identical to their sources", asyn
 // itself by comparing content hashes.
 const retiredFixturesRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "__fixtures__", "retired-rules");
 
-test("an unmodified retired rule is removed from an existing install", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "keryx-retired-rules-"));
-  try {
-    const metaprojectRoot = path.join(root, ".metaproject");
-    const rulesCore = path.join(metaprojectRoot, "rules", "core");
-    await mkdir(rulesCore, { recursive: true });
-
-    const retiredEntry = RETIRED_RULES[0];
-    if (!retiredEntry) {
-      throw new Error("RETIRED_RULES is empty; this test needs at least one entry to exercise.");
-    }
-    const unmodifiedContent = await readFile(path.join(retiredFixturesRoot, retiredEntry.fileName));
-    // Sanity check on the fixture itself: if this ever fails, the fixture no
-    // longer matches a version this project actually shipped, and the test
-    // below would be exercising the wrong scenario.
-    const fixtureHash = createHash("sha256").update(unmodifiedContent).digest("hex");
-    expect(retiredEntry.shippedSha256).toContain(fixtureHash);
-
-    await writeFile(path.join(rulesCore, retiredEntry.fileName), unmodifiedContent);
-
-    const result = await installGdskills(metaprojectRoot, "recommended");
-
-    expect(existsSync(path.join(rulesCore, retiredEntry.fileName))).toBe(false);
-    expect(result.warnings).toEqual([]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test("a modified retired rule is kept and reported as a warning", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-retired-rules-"));
   try {
@@ -658,7 +611,7 @@ test("a modified retired rule is kept and reported as a warning", async () => {
   }
 });
 
-// Round-1 finding T-002: the two tests above only ever exercise
+// Round-1 finding T-002: the earlier tests only ever exercised
 // `RETIRED_RULES[0]` (`review-agent-profile.mdc`, one shipped hash).
 // `review-strict-profile.mdc` and its second shipped hash (the ff9dd071
 // revision) were never driven through the installer at all — a wrong hash
@@ -1795,25 +1748,6 @@ test("a plain retired removal is not reported as a move", async () => {
   }
 });
 
-test("an edited moved copy is kept on every run, never removed by a later one", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "keryx-rule-move-"));
-  try {
-    const metaprojectRoot = path.join(root, ".metaproject");
-    const stale = path.join(metaprojectRoot, "rules", "core", "moved.mdc");
-    await mkdir(path.dirname(stale), { recursive: true });
-    await writeFile(stale, `${MOVED_V1}edited\n`);
-    const seams = { sourcePathFor: await layeredBundle(root, false), cleanupEntries: [FIXTURE_MOVE] };
-
-    for (let run = 0; run < 2; run += 1) {
-      const result = await installBundledRules(metaprojectRoot, seams);
-      expect(result.outcomes.map((o) => o.action)).toEqual(["kept-modified"]);
-      expect(await readFile(stale, "utf8")).toBe(`${MOVED_V1}edited\n`);
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test("a moved rule is not removed from core when its new path is a directory or a symlink, not a file", async () => {
   for (const shape of ["directory", "symlink"] as const) {
     const root = await mkdtemp(path.join(tmpdir(), "keryx-rule-move-"));
@@ -1901,9 +1835,6 @@ test("P3: every moved procedure records the last version it shipped under core/"
     "subagent-context-construction.md",
     "subagent-status-protocol.md",
   ]);
-  // Kept in core on purpose: coding and CLI-contract guidance, not procedures.
-  expect(MOVED_RULES.map((entry) => entry.fileName)).not.toContain("shared-definitions.mdc");
-  expect(MOVED_RULES.map((entry) => entry.fileName)).not.toContain("cli-interface-design.mdc");
   for (const entry of P3_MOVES) {
     const text = await preMoveText(entry.fileName);
     expect({ file: entry.fileName, recorded: entry.shippedSha256.includes(sha(text)) })
@@ -1942,6 +1873,7 @@ test("P3: updating a project installed before the move removes every unmodified 
     const again = await installGdskills(metaprojectRoot, "recommended");
     expect(again.notices.filter((notice) => notice.includes("moved to rules/process/"))).toEqual([]);
     expect(again.warnings.filter((warning) => warning.includes("moved to rules/process/"))).toEqual(gitWarnings);
+    expect(await readFile(edited, "utf8")).toContain("Our own git addition.");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

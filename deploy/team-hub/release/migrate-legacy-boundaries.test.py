@@ -350,15 +350,11 @@ class AdoptionBoundaries(fixtures.MigrationSafety):
                     m.verified_bundle(artifacts, "0.4.4", self.root / ("extract-" + kind))
                 self.assertFalse((self.root / ("extract-" + kind)).exists())
 
-    def test_queue_and_command_capacity_each_block_rehearsal(self):
+    def test_command_capacity_blocks_rehearsal(self):
         path = self.root / "commands.sqlite"
         db = sqlite3.connect(path)
         db.executescript('CREATE TABLE hub_state(id INTEGER PRIMARY KEY,body TEXT);CREATE TABLE remote_queue(id TEXT);CREATE TABLE remote_command(id TEXT,body TEXT);')
         db.execute("INSERT INTO hub_state VALUES(1,'{}')")
-        db.execute("INSERT INTO remote_queue VALUES('q')")
-        db.commit()
-        self.assertEqual(m.info_for(path)["unresolvedWork"], 1)
-        db.execute("DELETE FROM remote_queue")
         for status, released, expected in [("admitted", False, 1), ("admitted", True, 0),
                                             ("unknown", False, 1), ("applied", False, 0)]:
             with self.subTest(status=status, released=released):

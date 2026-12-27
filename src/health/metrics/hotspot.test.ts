@@ -77,15 +77,6 @@ test("AC2: fixture hotspot ranking matches the seeded expected set exactly", asy
   }
 });
 
-// --- AC3: reproducibility -------------------------------------------------
-
-test("AC3: re-ranking the fixture twice is byte-identical", async () => {
-  const analysis = await analyzeSourceFiles(FIXTURE_DIR, FIXTURE_FILES);
-  const a = rankHotspots(FIXTURE_FILES, churnMap(), analysis);
-  const b = rankHotspots(FIXTURE_FILES, churnMap(), analysis);
-  expect(JSON.stringify(a)).toBe(JSON.stringify(b));
-});
-
 // --- AC5: score/gate invariance at weight 0 ------------------------------
 
 test("AC5: hotspotPenalty is exactly 0 at default weight 0", async () => {

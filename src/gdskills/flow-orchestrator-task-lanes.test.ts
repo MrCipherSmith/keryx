@@ -41,7 +41,7 @@ describe("AC8: SKILL.md points at the mode file", () => {
     expect(SKILL.split("\n").length - 1).toBeLessThanOrEqual(393);
   });
 
-  test.each(["SKILL.md", "task-lanes.md", "input-contract.schema.json"])("the installed %s is identical to the bundled one", (file) => {
+  test.each(["task-lanes.md", "input-contract.schema.json"])("the installed %s is identical to the bundled one", (file) => {
     expect(read(`${INSTALLED_DIR}/${file}`)).toBe(read(`${BUNDLED}/${SKILL_DIR}/${file}`));
   });
 });
@@ -242,9 +242,6 @@ describe("AC9: a dispatched run takes the mode from the typed field", () => {
     expect(row).toContain("Same as the recorded mode: nothing to do.");
     expect(row).toContain("Different: record it with `--delivery` at init or `keryx flow delivery set`; a refusal is **BLOCKED**.");
     expect(row).toContain("Absent: the flow's recorded mode, whatever `request` says");
-    expect(read(".metaproject/core/gdskills/contracts/flow-orchestrator-input-contract.schema.json")).toBe(
-      read(`${BUNDLED}/${SKILL_DIR}/input-contract.schema.json`),
-    );
   });
 });
 

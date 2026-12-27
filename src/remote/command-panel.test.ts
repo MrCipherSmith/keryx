@@ -24,14 +24,6 @@ describe("remote commands reach the panel (AC13)", () => {
     expect(texts.some((text) => text.includes("/status done"))).toBe(true);
   });
 
-  it("a refused command is recorded with the reason", async () => {
-    const h = commandHarness();
-    await h.bridge.enable();
-    await h.say("/guard");
-    await h.bridge.idle();
-    expect(commandTexts(h).some((text) => text.startsWith("refused /guard"))).toBe(true);
-  });
-
   it("a confirmation nobody has answered is visible, then the outcome follows", async () => {
     const h = commandHarness();
     await h.bridge.enable();

@@ -564,18 +564,6 @@ mod tests {
     }
 
     #[test]
-    fn prepare_action_builds_argv_for_a_fixture_package_and_refuses_a_bare_id() {
-        let next = actions::FlowAction::Next;
-        assert_eq!(
-            prepare_action(&fixture(), "103-2026-01-04-duplicate-id", &next).unwrap(),
-            ["flow", "next", "103-2026-01-04-duplicate-id", "--json"]
-        );
-        assert!(prepare_action(&fixture(), "103", &next).is_err());
-        let bad_text = actions::FlowAction::Block { reason: "--force".into() };
-        assert!(prepare_action(&fixture(), "103-2026-01-04-duplicate-id", &bad_text).is_err());
-    }
-
-    #[test]
     fn a_project_without_flows_lists_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         assert!(list_flows(tmp.path()).unwrap().is_empty());

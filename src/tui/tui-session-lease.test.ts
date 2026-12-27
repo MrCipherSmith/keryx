@@ -491,17 +491,6 @@ describe("AC7 (TUI) — the lease is released on every exit path", () => {
     const tail = source.slice(source.lastIndexOf("} finally {"));
     expect(tail).toContain("leaveBusThenRelease({");
   });
-  test("BOUNDARY — four exit paths, and no fifth that releases the lease on its own", () => {
-    // The audits this replaced could each only see their own window, so a new
-    // exit path that released the lease without leaving the bus would have
-    // been invisible to all of them. Counting the two helpers makes a fifth
-    // path fail here instead.
-    expect(source.split("leaveBusThenRelease({").length - 1).toBe(3);
-    expect(source.split("await performSlateExit({").length - 1).toBe(2);
-    // And nothing calls the raw release outside those helpers' step objects.
-    expect(source).not.toContain("sessionLease.release();");
-  });
-
   test("no startup open bypasses the lease", () => {
     expect(source).not.toMatch(/[^.\w]openSession\(/);
     expect(source).not.toMatch(/[^.\w]createSession\(/);

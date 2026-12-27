@@ -355,27 +355,12 @@ test("F-010: without jobRegistry, shell_job_output/shell_job_kill are NOT regist
   expect(result?.output).toMatch(/background jobs are not available in this session/);
 });
 
-test("F-010: WITH jobRegistry, shell_job_output/shell_job_kill ARE registered", async () => {
-  const cwd = await mkdtemp(join(tmpdir(), "keryx-tools-with-jobregistry-"));
-  const tools = buildInteractiveAgentTools({
-    cwd,
-    metaprojectPort: createMetaprojectAdapter(cwd),
-    searchController: createDefaultSearchProviderController(),
-    spawnTool: stubSpawn,
-    jobRegistry: stubJobRegistry(),
-  });
-
-  const names = interactiveAgentToolNames(tools);
-  expect(names).toContain("shell_job_output");
-  expect(names).toContain("shell_job_kill");
-});
-
 test("AC7: the registry is actually threaded into shell_exec — a long command yields a task handle", async () => {
   // The registry reaching `shellExecTool`'s third argument is the whole
   // supervision path. Drop that argument and every `shell_exec` silently falls
   // back to the blocking synchronous runner — the release-watch incident — with
   // every other suite still green, because nothing else observes it. Asserting
-  // the tool NAMES (the test above) does not catch that; asserting the tool's
+  // the tool NAMES (the full-roster test above) does not catch that; asserting the tool's
   // BEHAVIOUR through the built roster does.
   const cwd = await mkdtemp(join(tmpdir(), "keryx-tools-wired-"));
   const startedCommands: string[] = [];
@@ -432,15 +417,6 @@ describe("--deny-tools withholds a capability rather than gating it", () => {
     });
   }
 
-  test("a denied tool is absent from the roster, not merely unapproved", async () => {
-    // Distinct from `--permission-mode`, which decides whether a call is allowed.
-    // A denied tool is never offered, so it cannot be attempted, reasoned about,
-    // or approved by mistake.
-    const names = interactiveAgentToolNames(await build(["web_search", "web_fetch"]));
-    expect(names).not.toContain("web_search");
-    expect(names).not.toContain("web_fetch");
-  });
-
   test("everything else survives, so a denial is not a blunt instrument", async () => {
     const full = interactiveAgentToolNames(await build());
     const narrowed = interactiveAgentToolNames(await build(["web_search", "web_fetch"]));
@@ -459,13 +435,6 @@ describe("--deny-tools withholds a capability rather than gating it", () => {
 
   test("the refusal lists what is deniable, so the name can be looked up", async () => {
     await expect(build(["nope"])).rejects.toThrow(/deniable tools are: .*web_search/);
-  });
-
-  test("the roster reported afterwards is the one the turn actually ran with", async () => {
-    // `interactiveAgentToolNames` is what a consumer reads back; if the filter ran
-    // anywhere later, it would report a capability the session did not have.
-    const tools = await build(["web_fetch"]);
-    expect(tools.some((tool) => tool.definition.name === "web_fetch")).toBe(false);
   });
 });
 

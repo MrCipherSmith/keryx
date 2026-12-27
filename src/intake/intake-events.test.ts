@@ -92,5 +92,6 @@ describe("AC1: the five kinds of event and their keys", () => {
     expect(result.sent).toBe(2);
     const byKind = Object.fromEntries(sink.cards.map((c) => [c.kind, c.actions]));
     expect(byKind).toEqual({ issue: ["take", "decline", "later"], review: ["review-flow", "skip"] });
+    expect(sink.cards.find((c) => c.kind === "issue")!.takeAllowed).toBe(true);
   });
 });

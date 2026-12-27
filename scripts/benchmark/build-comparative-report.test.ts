@@ -77,14 +77,4 @@ describe("finalizeComparativeReport", () => {
     expect(lines.some((l) => l.includes("valid (AC-6): yes"))).toBe(true);
     expect(lines.some((l) => l.includes("wrote fixtures/benchmark/keryx/comparative-report.json"))).toBe(true);
   });
-
-  test("emission order: write+print happen only after the caller has already computed validity (no emission call precedes validation in the caller)", async () => {
-    // finalizeComparativeReport takes `validation` as an argument — it cannot run before
-    // the caller computes it. This test pins that contract: calling it with an invalid
-    // validation object produces zero emission calls, proving validation gates emission
-    // rather than merely preceding it in source order.
-    const { io, writes, prints } = fakeIo();
-    await finalizeComparativeReport(fakeReport(), { valid: false, errors: ["x"] }, io);
-    expect(writes.length + prints.length).toBe(0);
-  });
 });

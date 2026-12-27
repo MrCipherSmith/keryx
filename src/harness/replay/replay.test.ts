@@ -11,10 +11,8 @@
 // `replayOffline` is a pure, synchronous recomputation over a recorded
 // `RunResult` and its `ReplayFixture` — it carries no `ProviderPort` /
 // `ToolExecutorPort` dependency at all, so there is structurally nothing for
-// it to invoke live. This suite additionally proves that at the *process*
-// level: `fetch` is monkey-patched to throw if called, and the real
-// `FakeProvider.stream` / `FakeToolExecutor.invoke` are spied to throw if
-// called — replay must never reach either.
+// it to invoke live. `replay.hardening.test.ts` proves that at the process
+// level with a throwing `fetch` and throwing provider/executor spies.
 //
 // S5 impl (next dispatch) implements `src/harness/replay/replay.ts`
 // (`ReplayFixture`, `buildReplayFixture`, `ReplayOutcome`, `ReplayMismatch`,
@@ -22,11 +20,10 @@
 // import is the expected RED failure.
 //
 // Deterministic + offline: no Date.now, no Math.random, no real network or
-// timers anywhere in this file outside the explicit monkey-patched `fetch`
-// stub (which itself only ever throws — it is never expected to be called).
+// timers anywhere in this file.
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { validateAgainstSchema } from "../../contracts/validator";
 import type { HarnessConfig } from "../config";
 import type { PolicyProfile } from "../policy/types";
@@ -42,7 +39,7 @@ import type { HarnessRunInput } from "../types";
 // PINNED API (see dispatch) — S5 impl exports these from "./replay"; imports
 // fail until then (expected RED: "Cannot find module './replay'").
 import { buildReplayFixture, replayOffline } from "./replay";
-import type { ReplayFixture, ReplayOutcome } from "./replay";
+import type { ReplayFixture } from "./replay";
 
 // Frozen schemas dir, computed relative to this file
 // (src/harness/replay/ -> repo root).
@@ -211,47 +208,7 @@ describe("buildReplayFixture — deterministic replay-fixture.schema.json-valid 
 });
 
 // ---------------------------------------------------------------------------
-// 2. `replayOffline` — effect-free replay on a matching fixture
-//    (@SC_R17_OFFLINE_REPLAY_MATCHES / @SC_R17_NO_LIVE_EFFECT_ON_REPLAY /
-//    @SC_R14_OFFLINE_REPLAY).
-// ---------------------------------------------------------------------------
-describe("replayOffline — effect-free replay", () => {
-  test("a matching fixture replays ok:true with no live provider, tool executor, or network call", async () => {
-    const run = await buildSampleRun();
-    const fixture = buildReplayFixture(run, { idSeq: makeDeps().idSeq });
-
-    const originalFetch = globalThis.fetch;
-    const fetchCalls: unknown[] = [];
-    globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
-      fetchCalls.push(args);
-      throw new Error("replayOffline must never call fetch");
-    }) as unknown as typeof fetch;
-
-    const providerSpy = spyOn(FakeProvider.prototype, "stream").mockImplementation((() => {
-      throw new Error("replayOffline must never invoke a live provider");
-    }) as unknown as FakeProvider["stream"]);
-    const executorSpy = spyOn(FakeToolExecutor.prototype, "invoke").mockImplementation((async () => {
-      throw new Error("replayOffline must never invoke a live tool executor");
-    }) as unknown as FakeToolExecutor["invoke"]);
-
-    let outcome: ReplayOutcome;
-    try {
-      outcome = replayOffline(fixture, run, { clock: () => "2026-01-01T00:00:00.000Z", idSeq: makeDeps().idSeq });
-    } finally {
-      globalThis.fetch = originalFetch;
-      providerSpy.mockRestore();
-      executorSpy.mockRestore();
-    }
-
-    expect(outcome.ok).toBe(true);
-    expect(fetchCalls.length).toBe(0);
-    expect(providerSpy).not.toHaveBeenCalled();
-    expect(executorSpy).not.toHaveBeenCalled();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// 3. `replayOffline` — typed mismatch on a changed hash
+// 2. `replayOffline` — typed mismatch on a changed hash
 //    (@SC_R12_REPLAY_MISMATCH / @SC_R17_REPLAY_MISMATCH_REPORTED).
 // ---------------------------------------------------------------------------
 describe("replayOffline — typed replay mismatch", () => {
@@ -275,21 +232,6 @@ describe("replayOffline — typed replay mismatch", () => {
     expect(validation.valid).toBe(true);
 
     expect(outcome.mismatch.fixtureId).toBe(tampered.fixtureId);
-    expect(outcome.mismatch.expectedHash).not.toBe(outcome.mismatch.actualHash);
-  });
-
-  test("a changed transcriptHash also reports a typed mismatch, never a live fallback", async () => {
-    const run = await buildSampleRun();
-    const fixture = buildReplayFixture(run, { idSeq: makeDeps().idSeq });
-    const tampered: ReplayFixture = { ...fixture, transcriptHash: sha256("tampered-transcript") };
-
-    const outcome = replayOffline(tampered, run, {
-      clock: () => "2026-01-01T00:00:00.000Z",
-      idSeq: makeDeps().idSeq,
-    });
-
-    expect(outcome.ok).toBe(false);
-    if (outcome.ok) return;
     expect(outcome.mismatch.expectedHash).not.toBe(outcome.mismatch.actualHash);
   });
 });

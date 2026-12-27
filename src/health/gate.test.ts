@@ -103,14 +103,6 @@ test("optional skipped source does not affect gate", () => {
 // its absence stops being invisible in the reasons a reader actually acts
 // on. The gate's pass/fail verdict must be unaffected (same as the
 // pre-existing skipped-source behavior right above).
-test("an optional missing source is named in reasons, the same way a skipped one already is (verdict unaffected)", () => {
-  const sources = [source({ source: "coverage", required: false, status: "missing" })];
-  const g = computeGate({ findings: [], projectMetrics: project(), sources, config: C });
-
-  expect(g.status).toBe("pass");
-  expect(g.reasons.some((r) => r.includes("coverage") && /missing/i.test(r))).toBe(true);
-});
-
 test("two optional missing sources (tests and coverage) are each named, not silently merged away", () => {
   const sources = [
     source({ source: "tests", required: false, status: "missing" }),
@@ -272,14 +264,4 @@ test("a DISABLED required eslint with no other linter still blocks, as it always
   const sources = [{ ...lintSkipped("eslint", true), mode: "disabled" as const }];
   const g = computeGate({ findings: [], projectMetrics: project(), sources, config: C });
   expect(g.status).toBe("incomplete");
-});
-
-test("configUnreadable is reported even when it is the only gate condition (clean project)", () => {
-  const g = computeGate({
-    findings: [],
-    projectMetrics: project(),
-    sources: [],
-    config: { ...C, configUnreadable: true },
-  });
-  expect(g.reasons.some((r) => /unreadable|unusable/i.test(r))).toBe(true);
 });

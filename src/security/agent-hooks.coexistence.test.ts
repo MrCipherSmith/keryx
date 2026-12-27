@@ -15,8 +15,8 @@
 //   sentinel in both  -> ["ctx-agent-hooks","security-agent-hooks"]
 //
 // An operator who ran both documented commands got exactly one guard, chosen by
-// ordering. This file is the pin, and it drives the REAL registries in both
-// orders rather than asserting a shape.
+// ordering. This file drives the REAL registries rather than asserting a shape;
+// the both-orders and strip matrix is in ../integrations/coexistence.test.ts.
 
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -100,58 +100,6 @@ describe("the security and ctx hook installers coexist in one file", () => {
     });
   });
 
-  test("either order leaves BOTH guards valid", () => {
-    withRoot((root) => {
-      for (const { id } of sharedRuntimes(root)) {
-        const { security, ctx } = pair(id);
-
-        for (const order of ["ctx-then-security", "security-then-ctx"] as const) {
-          let settings: Record<string, unknown> = {};
-          if (order === "ctx-then-security") {
-            settings = ctx.merge(settings) as Record<string, unknown>;
-            settings = security.merge(settings) as Record<string, unknown>;
-          } else {
-            settings = security.merge(settings) as Record<string, unknown>;
-            settings = ctx.merge(settings) as Record<string, unknown>;
-          }
-          expect({ id, order, ctx: ctx.validate(settings) }).toEqual({ id, order, ctx: [] });
-          expect({ id, order, security: security.validate(settings) }).toEqual({
-            id,
-            order,
-            security: [],
-          });
-        }
-      }
-    });
-  });
-
-  test("uninstalling one leaves the other standing, and the sentinel tells the truth", () => {
-    // The other half. A strip that removed the foreign guard would pass the test
-    // above and still be the same defect on the way out.
-    withRoot((root) => {
-      for (const { id } of sharedRuntimes(root)) {
-        const { security, ctx } = pair(id);
-
-        let settings = security.merge(ctx.merge({}) as Record<string, unknown>) as Record<string, unknown>;
-        settings = security.strip(settings) as Record<string, unknown>;
-        expect({ id, ctxSurvives: ctx.validate(settings) }).toEqual({ id, ctxSurvives: [] });
-        // ...and the sentinel no longer claims the security guard.
-        const managed = Array.isArray(settings._keryxManaged) ? settings._keryxManaged : [];
-        expect({ id, stillClaimed: managed.includes(AGENT_HOOKS_SENTINEL) }).toEqual({
-          id,
-          stillClaimed: false,
-        });
-
-        let other = ctx.merge(security.merge({}) as Record<string, unknown>) as Record<string, unknown>;
-        other = ctx.strip(other) as Record<string, unknown>;
-        expect({ id, securitySurvives: security.validate(other) }).toEqual({
-          id,
-          securitySurvives: [],
-        });
-      }
-    });
-  });
-
   test("a config in the LEGACY array shape is migrated, and user entries in it survive", () => {
     // A config written before the split has managed groups in `hooks`. They must
     // move, or an uninstall leaves them behind and a re-install duplicates them.
@@ -225,29 +173,8 @@ describe("the security and ctx hook installers coexist in one file", () => {
 });
 
 describe("the combinations the first version of this file did not drive", () => {
-  // A review enumerated what was missing: `flatStrip`'s legacy migration, user
-  // entries under the new key, and two of the four install/uninstall orders —
-  // including stripping the installer that ran FIRST, which is the asymmetric
-  // case the whole file exists for. Each of the three was a mutation the suite
-  // could not see.
-
-  test("stripping the installer that ran FIRST leaves the second standing", () => {
-    withRoot((root) => {
-      for (const { id } of sharedRuntimes(root)) {
-        const { security, ctx } = pair(id);
-
-        // security first, then ctx, then strip SECURITY (the first one).
-        let a = ctx.merge(security.merge({}) as Record<string, unknown>);
-        a = security.strip(a) as Record<string, unknown>;
-        expect({ id, ctx: ctx.validate(a) }).toEqual({ id, ctx: [] });
-
-        // ctx first, then security, then strip CTX (the first one).
-        let b = security.merge(ctx.merge({}) as Record<string, unknown>) as Record<string, unknown>;
-        b = ctx.strip(b);
-        expect({ id, security: security.validate(b) }).toEqual({ id, security: [] });
-      }
-    });
-  });
+  // A review enumerated what was missing: `flatStrip`'s legacy migration and
+  // user entries under the new key. Each was a mutation the suite could not see.
 
   test("uninstalling ctx stops the sentinel claiming ctx", () => {
     // The sentinel honesty assertion existed for one of the two strips.

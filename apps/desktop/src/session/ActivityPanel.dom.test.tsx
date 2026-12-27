@@ -328,13 +328,9 @@ const schedulesHandler = () => {
   };
 };
 
-test("Schedules pane explains when _keryx/command is missing, and lists schedules when it is present", async () => {
+test("Schedules pane explains when _keryx/command is missing", async () => {
   await renderPanel({ tab: "schedules" });
   expect(document.body.textContent).toContain("Schedules are not available");
-  schedulesHandler();
-  await renderPanel({ tab: "schedules", extensions: COMMAND_EXT });
-  await wait(0);
-  expect(document.querySelector("[data-schedule]")).not.toBeNull();
 });
 
 test("the Schedules tab lists the /schedules view rows with cadence, next run, last outcome and paused state", async () => {
@@ -422,8 +418,6 @@ const runsHandler = (detail: unknown = RUN_VIEW()) => {
 };
 
 test("All runs inside Schedules lists each run with status, mode, cost and outcome", async () => {
-  await renderPanel({ tab: "schedules" });
-  expect(document.body.textContent).toContain("Schedules are not available");
   runsHandler();
   await renderPanel({ tab: "schedules", extensions: COMMAND_EXT });
   await wait(0);

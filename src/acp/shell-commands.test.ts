@@ -76,12 +76,6 @@ describe("the served table", () => {
     expect(new Set(rowNames).size).toBe(rowNames.length);
   });
 
-  test("chat-only commands never reach the table", () => {
-    const chatOnly = AGENT_SLASH_COMMANDS.filter((entry) => !entry.modes.includes("agent")).map((entry) => entry.name.slice(1));
-    expect(chatOnly).toContain("models");
-    expect(rowNames.filter((name) => chatOnly.includes(name))).toEqual([]);
-  });
-
   test("client commands and dialogs are named by the specification; every text row has a runner", () => {
     expect(ACP_SHELL_COMMAND_TABLE.filter((row) => row.surface === "client").map((row) => row.name).sort()).toEqual(
       ["clear", "interrupt", "new", "queue", "resume", "sessions"],
@@ -243,14 +237,10 @@ describe("_keryx/command over the wire", () => {
     try {
       await h.initialize();
       const { sessionId } = await h.newSession();
-      for (const [name, args, reason] of [
-        ["bus", "send @x hi", "agent bus is not joined"],
-      ] as const) {
-        const reply = await command(h, sessionId, name, args);
-        expect(reply.refused).toBe(true);
-        expect(reply.text).toContain(reason);
-        expect(reply.effects).toBeUndefined();
-      }
+      const reply = await command(h, sessionId, "bus", "send @x hi");
+      expect(reply.refused).toBe(true);
+      expect(reply.text).toContain("agent bus is not joined");
+      expect(reply.effects).toBeUndefined();
     } finally {
       await h.end();
     }

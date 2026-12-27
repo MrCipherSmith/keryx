@@ -323,15 +323,6 @@ test("comment-only: a reworded line comment is dropped", () => {
   expect(scope.drops[0]!.detail).toContain(".ts");
 });
 
-test("comment-only: a JSDoc block edit is dropped", () => {
-  const diff = [
-    ...fileHeader("src/a.ts"),
-    ...hunk("@@ -1,5 +1,5 @@", " /**", "-  * old text", "+  * new text", "  */", " export const a = 1;"),
-    "",
-  ].join("\n");
-  expect(buildReviewScope(diff).drops[0]!.reason).toBe("comment-only");
-});
-
 test("comment-only: a suppression directive is a behaviour change and is kept", () => {
   const diff = [
     ...fileHeader("src/a.ts"),

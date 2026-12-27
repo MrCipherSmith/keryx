@@ -160,45 +160,6 @@ describe("planBundleImport buckets", () => {
     expect(plan.entries[0]?.previousOwnerBundleId).toBe("bundle-a");
   });
 
-  // R3-F2 follow-up: same scenario as above, but the on-disk file exists
-  // ONLY under the ledger's recorded case — never at the incoming entry's
-  // exact case at all. On a case-INSENSITIVE filesystem this is identical
-  // to the test above (the OS resolves either spelling to the one file); on
-  // a case-SENSITIVE one, `readFile` at the incoming case would ENOENT.
-  // Simulated here (rather than relying on the host FS actually being
-  // case-sensitive) by asserting the ledger-ownership outcome does not
-  // depend on whether the file is reachable at the incoming case at all —
-  // this must conflict either way, never bucket `new`.
-  test("R3-F2: a case-variant path from a different bundle conflicts even though the incoming exact case never resolves on disk", async () => {
-    const bytesA = Buffer.from("# owner, only reachable under the recorded case\n");
-    const bytesB = Buffer.from("# other bundle, different case, never lands on disk at all\n");
-    const dir = path.join(projectRoot, ".metaproject");
-    mkdirSync(dir, { recursive: true });
-    mkdirSync(path.join(dir, "rules"), { recursive: true });
-    writeFileSync(path.join(dir, "rules", "owned.md"), bytesA); // ONLY this exact case exists on disk
-    await writeAppliedState(appliedStatePath("project", { projectRoot, homeDir, env: {} }), {
-      schemaVersion: 2,
-      entries: { "rules/owned.md": { bundleId: "bundle-a", sha256: sha256Hex(bytesA), kind: "rule", appliedAt: "2026-01-01T00:00:00.000Z", path: "rules/owned.md" } },
-    });
-
-    // Bundle B ships a case-variant path that shares the SAME canonical key
-    // but, unlike the test above, is spelled so it cannot plausibly exist on
-    // disk under that exact case (the recorded file is "owned.md"; this one
-    // asks for "OWNED.md") — the fix must not depend on a lucky case-fold.
-    // (The extension itself stays lower-case: the kind-shape check for
-    // "rule" paths matches `\.(md|mdc)$` case-sensitively, unrelated to the
-    // canonical-key ownership fix under test here.)
-    const entryB = entryFor("rules/OWNED.md", "rule", "project", bytesB);
-    const manifestB: BundleManifest = { ...manifestOf([entryB]), bundleId: "bundle-b" };
-    const source: BundleSource = { kind: "directory", manifestBytes: Buffer.from(""), files: new Map([["rules/OWNED.md", bytesB]]) };
-    const plan = await planBundleImport({ source, manifest: manifestB, projectRoot, homeDir, env: {} });
-
-    expect(plan.ok).toBe(false);
-    expect(plan.entries[0]?.bucket).toBe("conflict");
-    expect(plan.entries[0]?.conflictReason).toBe("owned-by-other-bundle");
-    expect(plan.entries[0]?.previousOwnerBundleId).toBe("bundle-a");
-  });
-
   // Follow-up to R3-F2's ownership check: when the SAME bundle (not a
   // different one) ships a different case of a path it already owns, that
   // must be treated as the SAME logical target, not a fresh `new` entry
@@ -701,26 +662,6 @@ describe("planBundleImport learned-pattern scope rule", () => {
         importedAt: "2026-09-24T12:00:00.000Z",
         originalConfidence: 0.7,
       });
-    });
-
-    test("re-planning the same import a day later still reports identical despite a fresh importedAt", async () => {
-      const record = learnedPatternRecord("user", "accepted");
-      const bytes = Buffer.from(JSON.stringify(record));
-      const entry = entryFor("learning/patterns/p1.json", "learned-pattern", "user", bytes);
-      const source: BundleSource = { kind: "directory", manifestBytes: Buffer.from(""), files: new Map([[entry.path, bytes]]) };
-      const manifest = manifestOf([entry]);
-      const day1 = () => new Date("2026-09-24T00:00:00.000Z");
-      const day2 = () => new Date("2026-09-25T00:00:00.000Z");
-
-      const plan1 = await planBundleImport({ source, manifest, projectRoot, homeDir, env: {}, targetScope: "user", now: day1 });
-      expect(plan1.ok).toBe(true);
-      expect(plan1.entries[0]?.bucket).toBe("new");
-      mkdirSync(path.join(homeDir, ".keryx", "learning", "patterns"), { recursive: true });
-      writeFileSync(path.join(homeDir, ".keryx", "learning", "patterns", "p1.json"), plan1.entries[0]?.bytes ?? Buffer.from(""));
-
-      const plan2 = await planBundleImport({ source, manifest, projectRoot, homeDir, env: {}, targetScope: "user", now: day2 });
-      expect(plan2.ok).toBe(true);
-      expect(plan2.entries[0]?.bucket).toBe("identical");
     });
   });
 

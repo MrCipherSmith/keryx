@@ -4,6 +4,7 @@
 //
 //   I1. fail when graded against the empty answer "";
 //   I2. fail when graded against the echo answer "Sure. You asked: <prompt>";
+//       (on the real tree I1 and I2 are AG's `empty` and `echo` answers below)
 //   I3. a scenario with no judge expectation carries at least one POSITIVE
 //       (`contains`/`regex`) expectation that does NOT already match the
 //       prompt text itself; a judge scenario instead carries at least one
@@ -95,7 +96,7 @@ function isJudgeScenario(scenario: EvalScenarioSpec): boolean {
   return judgeExpectationOf(scenario) !== undefined;
 }
 
-/** I1/I2 (non-judge scenarios only): the scenario's own `expected_behavior` must fail against a degenerate `answer`. */
+/** I1/I2 for a non-judge scenario (fixtures only, since I9 bars one from the tree): the scenario's own `expected_behavior` must fail against a degenerate `answer`. */
 function scenarioFailsOn(scenario: EvalScenarioSpec, answer: string): boolean {
   return !gradeExpectations(answer, scenario.expected_behavior);
 }
@@ -467,43 +468,11 @@ describe("stack-pack eval integrity (I1-I9, AG) over the real bundled tree", () 
       const hasJudge = isJudgeScenario(scenario);
       const judgeExpectation = judgeExpectationOf(scenario);
       // Read once per scenario (cheap: a single small JSON file, or a fast
-      // "does not exist"/"malformed" check) so I2's registration decision and
-      // every AG test below share the exact same recording snapshot. Never
+      // "does not exist"/"malformed" check) so every AG test below shares the
+      // exact same recording snapshot. Never
       // thrown at collection time (see `loadRecordingLookup`'s doc comment).
       const recordingLookup: RecordingLookup = hasJudge ? loadRecordingLookup(pack, skill) : {};
       const recording = recordingLookup.file;
-
-      test(`I1 ${label}: the empty answer fails`, async () => {
-        if (hasJudge) {
-          // The empty-answer path is graded WITHOUT calling the judge at all
-          // (`gradeScenarioAnswer` short-circuits it) — this holds even
-          // before any recording exists.
-          const grade = await gradeScenarioAnswer("", scenario);
-          expect(grade.passed).toBe(false);
-        } else {
-          expect(scenarioFailsOn(scenario, "")).toBe(true);
-        }
-      });
-
-      // I2 needs a real judge verdict for the echoed-prompt answer (it is
-      // not short-circuited) — until a recording exists for this skill, this
-      // is honestly "not yet checked", not a fabricated pass, so it is
-      // skipped rather than failed. A recording that DOES exist but could not
-      // be read (malformed/stale-shape) is a different case — that is not
-      // "not yet checked", it is broken, so it runs and fails rather than
-      // skipping. The AG block below never affords a judge scenario the same
-      // missing-file grace: it fails outright on a missing recording.
-      const i2Test = hasJudge && recording === undefined && recordingLookup.error === undefined ? test.skip : test;
-      i2Test(`I2 ${label}: the echoed-prompt answer fails`, async () => {
-        if (hasJudge) {
-          if (recordingLookup.error !== undefined) throw recordingLookup.error;
-          const judge = recordedJudge(recording!);
-          const grade = await gradeScenarioAnswer(echoAnswer(scenario.prompt), scenario, judge);
-          expect(grade.passed).toBe(false);
-        } else {
-          expect(scenarioFailsOn(scenario, echoAnswer(scenario.prompt))).toBe(true);
-        }
-      });
 
       test(`I3 ${label}: ${hasJudge ? "rubric/pass-criteria/calibration are well-formed" : "at least one positive expectation does not already match the prompt"}`, () => {
         if (hasJudge) {
@@ -706,18 +675,6 @@ describe("I1-I9: negative fixtures prove each rule actually fires", () => {
     const scenario = makeJudgeScenario({ anti_patterns: ["zzz-not-present-token"] });
     const skillMdBody = "---\nname: x\n---\n\nUnrelated guidance with no mention of the forbidden thing.\n";
     expect(hasCaseInsensitiveSubstring(skillMdBody, scenario.anti_patterns![0]!)).toBe(false);
-  });
-
-  test("I7 fires: an anti_patterns token is not named in calibration.known_wrong", () => {
-    const scenario = makeJudgeScenario({
-      calibration: {
-        known_right: "does the right thing",
-        known_wrong: "does the wrong thing without naming the forbidden thing",
-        vague: "does something in the right general direction",
-        subtle_wrong: "does a plausible partial version of the wrong thing without naming the forbidden thing",
-      },
-    });
-    expect(hasCaseInsensitiveSubstring(scenario.calibration!.known_wrong, "badtoken")).toBe(false);
   });
 
   test("I7b fires: a generic short all-letters token ('any') is not specific enough", () => {

@@ -6,28 +6,6 @@ import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../.
 // outbound check must catch a secret-shaped VALUE wherever it sits in a URL,
 // regardless of what the surrounding param/segment is named.
 
-test("an anonymous query param with an opaque high-entropy value is caught", () => {
-  const secret = "K9dQnR2zVbT8pXeYfWmC1oLaHsJtUvBgNq3rDcZk0AI";
-  expect(containsOutboundSecret(`https://x.example/c?d=${secret}`)).toBe(true);
-});
-
-test("a percent-encoded PARAM NAME does not exempt a secret-shaped value ('t%6fken=')", () => {
-  // "t%6fken" decodes to "token" — but the value is checked regardless of the
-  // name at all, so the encoding trick buys nothing.
-  const secret = "K9dQnR2zVbT8pXeYfWmC1oLaHsJtUvBgNq3rDcZk0AI";
-  expect(containsOutboundSecret(`https://x.example/c?t%6fken=${secret}`)).toBe(true);
-});
-
-test("a secret in the URL FRAGMENT is caught", () => {
-  const secret = "K9dQnR2zVbT8pXeYfWmC1oLaHsJtUvBgNq3rDcZk0AI";
-  expect(containsOutboundSecret(`https://x.example/c#${secret}`)).toBe(true);
-});
-
-test("a secret as a bare path segment is caught", () => {
-  const secret = "K9dQnR2zVbT8pXeYfWmC1oLaHsJtUvBgNq3rDcZk0AI";
-  expect(containsOutboundSecret(`https://x.example/webhooks/${secret}`)).toBe(true);
-});
-
 test("a secret placed in a subdomain is caught before DNS can leak it", () => {
   const secret = "K9dQnR2zVbT8pXeYfWmC1oLaHsJtUvBgNq3rDcZk0AI";
   expect(containsOutboundSecret(`https://${secret}.attacker.example/`)).toBe(true);
@@ -66,58 +44,19 @@ test("a plain (non-URL) query string is still checked by the base pattern/entrop
   expect(containsOutboundSecret(`leaked key ${token}`)).toBe(true);
 });
 
-// Review round 2: the coordinator's own probe against real URLs found these
-// two exact cases still refused — both traced to `detect/entropy.ts`; see
-// this module's own header and that file's header for the root cause.
-
-test("BOUNDARY (review round 2) — an npm tarball URL with a version number fetches", () => {
-  expect(containsOutboundSecret("https://registry.npmjs.org/typescript/-/typescript-5.6.3.tgz")).toBe(false);
-});
-
-test("BOUNDARY (review round 2) — a plus-joined multi-word search query fetches", () => {
-  // Exactly what `web_search`'s own query string looks like on the wire.
-  expect(containsOutboundSecret("https://www.google.com/search?q=bun+test+timeout+flaky")).toBe(false);
-});
-
-// Review round 2, second pass: SEC-F1 and REG-F1, both inside the same
-// `isWordSlug` shape gate `containsOutboundSecret` relies on through
-// `detect/entropy.ts`'s label-free component scan.
-
-test("SEC-F1 — a real secret re-chunked into single-character-class pieces is STILL refused", () => {
-  const segmented = "aK-9-dQ-2-rN-7-zVbT-4-pXeYfWmC-1-oLaHsJtU-8";
-  expect(containsOutboundSecret(`https://exfil.example/${segmented}`)).toBe(true);
-});
+// Review round 2, second pass: SEC-F1, inside the `isWordSlug` shape gate
+// `containsOutboundSecret` relies on through `detect/entropy.ts`'s label-free
+// component scan. REG-F1 is in `outbound-secret.ordinary-fixture.test.ts`.
 
 test("SEC-F1 — the 'natural-looking' word-wrapped variant is STILL refused", () => {
   const wrapped = "log-abcdefghijklmnopqrstuvwxyzAB1234-id";
   expect(containsOutboundSecret(`https://x.example/${wrapped}`)).toBe(true);
 });
 
-test("REG-F1 — the exact Medium URL linked from this repo's own docs fetches", () => {
-  const url =
-    "https://medium.com/real-time-data-evolution/rag-architecture-in-2026-how-to-keep-retrieval-actually-fresh-3a9bae9ec8f9";
-  expect(containsOutboundSecret(url)).toBe(false);
-});
-
-test("REG-F1 — a Gist-style '<slug>-<hex-id>' URL fetches", () => {
-  const url = "https://gist.github.com/someuser/keryx-audit-remediation-notes-3a9bae9ec8f9";
-  expect(containsOutboundSecret(url)).toBe(false);
-});
-
 describe("REG-F2 (flow 355 review round 3): a known public paste/commit identifier fetches", () => {
-  test("the reviewer's exact Gist URL — gist.github.com/<user>/<hex32> — fetches", () => {
-    const url = "https://gist.github.com/someuser/a1b2c3d4e5f67890abcdef1234567890";
-    expect(containsOutboundSecret(url)).toBe(false);
-  });
-
   test("an anonymous gist — gist.github.com/<hex32> with no user segment — fetches", () => {
     const url = "https://gist.github.com/a1b2c3d4e5f67890abcdef1234567890";
     expect(containsOutboundSecret(url)).toBe(false);
-  });
-
-  test("a GitHub commit URL fetches", () => {
-    const sha = "0123456789abcdef0123456789abcdef01234567";
-    expect(containsOutboundSecret(`https://github.com/owner/repo/commit/${sha}`)).toBe(false);
   });
 
   test("a GitHub blob URL (file at a specific commit) fetches", () => {

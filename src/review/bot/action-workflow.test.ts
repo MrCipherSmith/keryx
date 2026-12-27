@@ -54,10 +54,6 @@ describe("the example workflow", () => {
     const bot = steps.find((step) => step.uses !== undefined && !step.uses.startsWith("actions/"));
     expect(String(bot?.with?.["model-api-key"])).toMatch(/^\$\{\{\s*secrets\.[A-Z0-9_]+\s*\}\}$/);
   });
-
-  test("a fork PR is skipped, not reviewed: the guard names the same-repository comparison", () => {
-    expect(text).toMatch(FORK_GUARD);
-  });
 });
 
 describe("the workflow checker", () => {

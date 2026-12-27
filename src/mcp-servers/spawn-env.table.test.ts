@@ -83,6 +83,9 @@ const TABLE: Array<{ klass: string; why: string; rows: Row[] }> = [
       ["NPMRC", "/home/u/.npmrc", true],
       ["RCLONE_CONFIG", "/home/u/rclone.conf", true],
       ["HGRCPATH", "/home/u/.hgrc", true],
+      ["PIP_CONFIG_FILE", "/home/u/pip.conf", true],
+      ["MAVEN_SETTINGS", "/home/u/settings.xml", true],
+      ["GIT_CONFIG", "/home/u/.gitconfig", true],
       ["GNUPGHOME", "/home/u/.gnupg", true],
       // Certificate and identity pointers: found in round four, same class.
       ["AZURE_CLIENT_CERTIFICATE_PATH", "/c.pem", true],
@@ -113,6 +116,12 @@ const TABLE: Array<{ klass: string; why: string; rows: Row[] }> = [
       ["MY_JWT", "x", true],
       ["SOME_BEARER", "x", true],
       ["APP_COOKIE", "x", true],
+      ["DB_PASSWORD", "x", true],
+      ["MY_CREDENTIALS", "x", true],
+      ["PASSCODE", "x", true],
+      ["PASSKEY", "x", true],
+      ["FOO_KEY", "x", true],
+      ["KEY", "x", true],
       ["SLACK_WEBHOOK_URL", "https://hooks.slack.com/T/B/xyz", true],
       // Boundary: names that merely contain a secret word as a fragment.
       ["KEYBOARD_LAYOUT", "us", false],

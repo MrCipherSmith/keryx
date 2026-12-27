@@ -164,6 +164,7 @@ test("polling again changes nothing: a stalled reviewer is re-cut once with --ap
   const again = await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] });
   for (const id of applied.dispatches[0]!.slices) expect(again.dispatches[0]!.slices).toContain(id);
   expect(again.dispatches[0]!.reason).toBe("retry");
+  expect(await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] })).toEqual(again);
   const stateAfter = JSON.parse(await readFile(path.join(pkg, "slices", "retry-state.json"), "utf8"));
   expect(stateAfter.reviewers["review-logic"].attempt).toBe(1);
 });
@@ -362,23 +363,6 @@ test("wave order: several finished waves landing together are not a stall, and t
   await reviewNext({ packageDir: pkg, reviewers: ["review-logic"], apply: true });
   const state = JSON.parse(await readFile(path.join(pkg, "slices", "retry-state.json"), "utf8"));
   expect(state.reviewers["review-logic"].stalls).toBe(0);
-});
-
-test("idempotent: a repeated next prints the same text and JSON, read-only and after --apply", async () => {
-  await slicePackage({ "src/m/a.ts": 400 }, 4000, 4000);
-  await writeRaw("review-logic-w1.txt", { reviewer: "review-logic", status: "INCOMPLETE", slices: [] }, 1);
-  const first = await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] });
-  const second = await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] });
-  expect(renderNext(second)).toBe(renderNext(first));
-  expect(second).toEqual(first);
-
-  await reviewNext({ packageDir: pkg, reviewers: ["review-logic"], apply: true });
-  const afterApply = await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] });
-  const again = await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] });
-  expect(renderNext(again)).toBe(renderNext(afterApply));
-  expect(JSON.stringify(again)).toBe(JSON.stringify(afterApply));
-  const state = JSON.parse(await readFile(path.join(pkg, "slices", "retry-state.json"), "utf8"));
-  expect(state.reviewers["review-logic"].attempt).toBe(1);
 });
 
 test("prev files: a newer X.prev.txt does not take the place of X.txt", async () => {

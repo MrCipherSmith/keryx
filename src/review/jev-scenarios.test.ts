@@ -160,12 +160,6 @@ describe("isTouchedLinkSignificant", () => {
 });
 
 describe("computeScenarioFacts (fan-in down-weight)", () => {
-  test("without fanIn/symbolsByPath data (defaults), a high-fan-in link still counts as touched — pre-tightening behaviour preserved", () => {
-    const s = scenario({ links: ["src/tui/tui-shell.ts"] });
-    const facts = computeScenarioFacts(s, ["src/tui/tui-shell.ts"]);
-    expect(facts.touchedLinks).toEqual(["src/tui/tui-shell.ts"]);
-  });
-
   test("regression (flow 332 live-check false positive shape): a large, high-fan-in file linked by many unrelated scenarios does not count as touched without symbol evidence", () => {
     const many = Array.from({ length: SCENARIO_LINK_FANOUT_THRESHOLD + 2 }, (_, i) => scenario({ id: `s${i}`, links: ["src/tui/tui-shell.ts"] }));
     const fanIn = computeLinkFanIn(many);

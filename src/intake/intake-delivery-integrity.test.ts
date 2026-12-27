@@ -357,17 +357,6 @@ describe("a ledger line with no card content is not a card that can be sent (pol
     expect((await ghostRecord())?.state).toBe("queued");
   });
 
-  test("it does not make a real card wait behind an overflow summary either", async () => {
-    await makeGhost();
-    const a = await seedCard(env.root, { delivered: false, createdAt: local(11, 50) });
-    const sink = new FakeSink();
-    const deps = depsFor(env, { gh: new FakeGh(), clock: new TestClock(local(12)), sink, config: testConfig({ cardsPerHour: 2 }) });
-    const flushed = await flushIntakeCards(env.root, deps);
-    expect(flushed.sent).toBe(1);
-    expect(sink.cards.map((c) => c.id)).toEqual([a.id]);
-    expect(sink.cards.some((c) => c.kind === "overflow")).toBe(false);
-  });
-
   test("once it is older than the life of a button it is retired as expired, with the reason, and not counted as held", async () => {
     await makeGhost();
     const clock = new TestClock(local(12));

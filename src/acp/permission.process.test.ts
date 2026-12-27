@@ -141,45 +141,27 @@ describe("AC3 — a gated tool call asks the client", () => {
     }
   }, TIMEOUT_MS);
 
-  test("allow_once runs the command and the turn ends normally", async () => {
+  // `allow_always` is the one answer that maps to the OBJECT form,
+  // `{ approved: true, fingerprint }`, which `isApprovalFor` accepts only
+  // when the fingerprint is the one the gate asked about. A fingerprint
+  // mismatch is a denial, so this is the branch where a wrong id would look
+  // exactly like a rejection — worth proving over the real wire and not only
+  // against a hand-built meta in a unit test.
+  test.each([
+    ["allow_once", ACP_PERMISSION_OPTION_IDS.allowOnce],
+    ["allow_always", ACP_PERMISSION_OPTION_IDS.allowAlways],
+  ])("%s runs the command and the turn ends normally", async (_name, optionId) => {
     const client = new AcpProcessClient({ fixture: shellFixture(["echo keryx-ran-this"]), cwd: projectDir, dataDir, homeRoot: root });
     try {
       const sessionId = await openSession(client);
       const { promptId, askId, toolCallId } = await promptUntilAsked(client, sessionId, "run it");
 
-      client.send({ id: askId, result: { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.allowOnce } } });
+      client.send({ id: askId, result: { outcome: { outcome: "selected", optionId } } });
 
       const closed = await resultUpdate(client, toolCallId);
       expect(closed.status).toBe("completed");
       expect(closed.rawOutput).toContain("keryx-ran-this");
 
-      const reply = await client.waitFor((m) => m.id === promptId, "the session/prompt reply");
-      expect(reply.result).toEqual({ stopReason: "end_turn" });
-    } finally {
-      await client.kill();
-    }
-  }, TIMEOUT_MS);
-
-  test("allow_always runs the command too — the fingerprint it carries matches this call", async () => {
-    // `allow_always` is the one answer that maps to the OBJECT form,
-    // `{ approved: true, fingerprint }`, which `isApprovalFor` accepts only
-    // when the fingerprint is the one the gate asked about. A fingerprint
-    // mismatch is a denial, so this is the branch where a wrong id would look
-    // exactly like a rejection — worth proving over the real wire and not only
-    // against a hand-built meta in a unit test.
-    const client = new AcpProcessClient({ fixture: shellFixture(["echo keryx-ran-this"]), cwd: projectDir, dataDir, homeRoot: root });
-    try {
-      const sessionId = await openSession(client);
-      const { promptId, askId, toolCallId } = await promptUntilAsked(client, sessionId, "run it");
-
-      client.send({
-        id: askId,
-        result: { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.allowAlways } },
-      });
-
-      const closed = await resultUpdate(client, toolCallId);
-      expect(closed.status).toBe("completed");
-      expect(closed.rawOutput).toContain("keryx-ran-this");
       const reply = await client.waitFor((m) => m.id === promptId, "the session/prompt reply");
       expect(reply.result).toEqual({ stopReason: "end_turn" });
     } finally {

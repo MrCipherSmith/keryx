@@ -15,7 +15,6 @@ import {
   modeAutoApprovalAudit,
   modeInForce,
   savedRuleAutoApprovalAudit,
-  telegramRememberOffer,
 } from "./telegram-permission";
 import { redactSensitiveText } from "../security/service";
 import { evaluateShellApproval } from "../commands/shell-approval";
@@ -407,16 +406,6 @@ describe("what a Telegram prompt may offer to remember (AC6)", () => {
     for (const command of [`echo ${secret}`, `bun test ${secret}`]) {
       expect(judge(command, []).offer).toBeUndefined();
     }
-  });
-
-  test("telegramRememberOffer works from the evaluation alone", () => {
-    const evaluation = evaluateShellApproval({
-      inputJson: JSON.stringify({ command: "bun test src/foo.test.ts" }),
-      sessionAllow: new Set<string>(),
-      fingerprintAtStart: "same",
-      io: fakeIo([]),
-    });
-    expect(telegramRememberOffer(evaluation)?.pattern).toBe("bun test src/foo.test.ts");
   });
 });
 

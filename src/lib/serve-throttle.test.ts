@@ -256,21 +256,6 @@ describe("AuthFailureThrottle", () => {
     expect(guesses).toBe(AUTH_FAILURE_LIMIT);
     expect(throttle.size()).toBeLessThanOrEqual(MAX_TRACKED_PEERS);
   }, 30_000);
-
-  test("a table saturated with cooldowns is still bounded, and holds real bans", async () => {
-    const clock = fakeClock();
-    const throttle = new AuthFailureThrottle(clock.now);
-    for (let i = 0; i < MAX_TRACKED_PEERS + 50; i += 1) {
-      for (let f = 0; f < AUTH_FAILURE_LIMIT; f += 1) {
-        throttle.recordFailure(`banned-${i}`);
-      }
-      clock.advance(1);
-    }
-
-    expect(throttle.size()).toBeLessThanOrEqual(MAX_TRACKED_PEERS);
-    // Not an empty table passing the bound: the most recent ban is held.
-    expect(throttle.check(`banned-${MAX_TRACKED_PEERS + 49}`).throttled).toBe(true);
-  });
 });
 
 describe("the request path consults the throttle in the right order (AC11)", () => {

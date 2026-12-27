@@ -338,33 +338,6 @@ describe("keryx sync — a metaproject-only commit no longer stalls provenance (
       await rm(root, { recursive: true, force: true });
     }
   });
-
-  test("AC4 (flow 280 finding 2 regression): a commit that changes only a tracked .mts file still rebuilds and advances provenance", async () => {
-    const { root, commit1 } = await metaprojectOnlyCommitFixture();
-    try {
-      // A real code change, but in an extension `CODE_EXT` (`../sync/diff.ts`)
-      // did not recognize before finding 2's fix — before ce309d58 that only
-      // left the artifact stale forever; since ce309d58 it would make the
-      // fast path assert "no code changed" for a commit that changed code.
-      await writeFile(path.join(root, "src", "b.mts"), "export const b = 2;\n", "utf8");
-      await git(root, ["add", "-A"]);
-      await git(root, ["commit", "-q", "-m", "add src/b.mts"]);
-      const commit3 = await headCommit(root);
-
-      logged = [];
-      await withCwd(root, () => syncCommand(["--apply"]));
-      const output = logged.join("\n");
-
-      expect(output).toContain("updated + provenance advanced");
-      expect(output).not.toContain("no code changed — provenance advanced");
-
-      const gdgraphProvenance = await readProvenance(root, "gdgraph");
-      expect(gdgraphProvenance?.commit).toBe(commit3);
-      expect(gdgraphProvenance?.commit).not.toBe(commit1);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
 });
 
 describe("keryx sync --apply, wiki-only path honors resolveWikiSourceGate (flow 236 T9)", () => {

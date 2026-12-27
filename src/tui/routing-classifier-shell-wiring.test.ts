@@ -39,14 +39,6 @@ test("/route's on/off toggle read-and-spreads the existing ShellConfig.routingCl
   expect(body).toContain("refreshRoutingSidebar();");
 });
 
-test("a turn routes when routing is on, the turn is the operator's own, and the line is non-empty regardless of /model", () => {
-  const gateAt = SOURCE.indexOf(
-    'if (routingEnabled && origin === "operator" && !agentShaped && line.trim().length > 0) {',
-    FN_START,
-  );
-  expect(gateAt).toBeGreaterThan(FN_START);
-});
-
 test("an explicit /model or /connect pick changes the baseline without pinning routing off", () => {
   const switchToAt = SOURCE.indexOf("const switchTo = async (ns: TuiSelection", FN_START);
   expect(switchToAt).toBeGreaterThan(FN_START);

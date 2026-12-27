@@ -252,11 +252,6 @@ describe("recording results", () => {
     });
   });
 
-  test("recording against a session with no entry does nothing", () => {
-    expect(recordOutboxFailure(DIR_A, "retrying", { code: "c", message: "m" }, dataDir)).toBeUndefined();
-    expect(recordOutboxBlocked(DIR_A, { code: "c", message: "m" }, dataDir)).toBeUndefined();
-    expect(listOutboxEntries(dataDir).entries).toEqual([]);
-  });
 });
 
 describe("removal", () => {
@@ -365,6 +360,7 @@ describe("several processes on one entry", () => {
   test("a removal or a record for a session that was never queued creates nothing", () => {
     expect(removeOutboxEntry(DIR_A, dataDir)).toBe(false);
     expect(removeOutboxEntryIfUnchanged(DIR_A, "any", dataDir)).toBe(false);
+    expect(recordOutboxFailure(DIR_A, "retrying", { code: "c", message: "m" }, dataDir)).toBeUndefined();
     expect(recordOutboxBlocked(DIR_A, { code: "c", message: "m" }, dataDir)).toBeUndefined();
     expect(existsSync(path.join(dataDir, "sync"))).toBe(false);
   });

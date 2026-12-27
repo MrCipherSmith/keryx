@@ -181,10 +181,6 @@ describe("shipped service worker: install and policy (AC2)", () => {
     expect(new Set(worker.writes.map((write) => write.cache))).toEqual(new Set([CACHE]));
     expect(worker.state.skipped).toBe(true);
   });
-  test("a failed install does not take over", async () => {
-    const worker = scope(shipped, { network: (path) => response(path, path === "/" ? { ok: false } : {}) });
-    await expect(worker.run("install")).rejects.toThrow(); expect(worker.state.skipped).toBe(false);
-  });
   test("install completes when the browser has fewer connections than shell assets and a connection is held until its body is read", async () => {
     // A browser opens a few connections per origin, and an unread response body keeps its connection.
     expect(PATHS.length).toBeGreaterThan(2);
@@ -204,7 +200,7 @@ describe("shipped service worker: install and policy (AC2)", () => {
   });
   test("a non-OK response is not stored and the install fails", async () => {
     const worker = scope(shipped, { network: (path) => response(path, path === SCRIPT ? { ok: false } : {}) });
-    await expect(worker.run("install")).rejects.toThrow(); expect(worker.writes).toEqual([]);
+    await expect(worker.run("install")).rejects.toThrow(); expect(worker.writes).toEqual([]); expect(worker.state.skipped).toBe(false);
   });
   test("a cross-origin-typed (opaque) response is not stored", async () => {
     const worker = scope(shipped, { network: (path) => response(path, { type: "opaque" }) });

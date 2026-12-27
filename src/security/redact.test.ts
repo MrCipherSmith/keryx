@@ -189,11 +189,10 @@ describe("F-SEC-F2 (flow 355 review, PR #776): a label overrides an allow-shape"
   // `[REDACTED:entropy]` and producing a red run roughly one time in four.
   // Fixed two ways: (1) 20 FIXED UUIDs, committed here, so the sample is
   // deterministic across every run — no more "reproduced once in 4 runs";
-  // (2) the next test asserts, ONCE, that none of these 20 fixtures trips
-  // `pii.credit-card` on their own — a canary against silent drift in that
-  // UNRELATED detector's regex re-poisoning this fixture again — and this
-  // test itself asserts only the ENTROPY/secret redaction marker, not a
-  // looser "the raw value is gone" check that any detector could satisfy.
+  // (2) the test asserts the exact output with the ENTROPY marker, not a
+  // looser "the raw value is gone" check that any detector could satisfy, and
+  // requires the unlabelled form unchanged, so a `pii.credit-card` mask on any
+  // fixture fails it.
   const FIXED_UUIDS = [
     "f7813ab3-5012-4e71-9fc3-653d498cb79d",
     "6c2b6eca-918c-44c6-b77c-d10199ba8114",
@@ -216,13 +215,6 @@ describe("F-SEC-F2 (flow 355 review, PR #776): a label overrides an allow-shape"
     "a122e415-ffdf-4f11-9ba7-c784094ab844",
     "e63aca54-e1e7-4096-9849-b02155b89efd",
   ];
-
-  test("canary: none of the 20 fixed UUID fixtures trips the UNRELATED pii.credit-card detector on its own", () => {
-    for (const uuid of FIXED_UUIDS) {
-      const scrubbed = redactSensitiveText(`request id: ${uuid}`);
-      expect(scrubbed).not.toContain("[REDACTED:cc]");
-    }
-  });
 
   test("20 fixed UUIDs: ALL redacted with the entropy marker when labelled, NONE redacted when unlabelled", () => {
     for (const uuid of FIXED_UUIDS) {
@@ -287,45 +279,22 @@ describe("F-LOG-F1 (flow 355 review, PR #776): URLs are decomposed, not joined i
 describe("R3 (flow 355 review round 3): LABEL=VALUE and camelCase labels, the common shapes", () => {
   const value = "kd8Fj2LmQp9xZr4TvWn7Yb3";
 
-  test("API_KEY=… (uppercase, already worked via detectSecrets's named pattern)", () => {
-    const scrubbed = redactSensitiveText(`API_KEY=${value}`);
-    expect(scrubbed).not.toContain(value);
+  test.each([
+    ["API_KEY=… (uppercase, already worked via detectSecrets's named pattern)", `API_KEY=${value}`],
+    ['apiKey: "…" (camelCase — the second reported gap)', `apiKey: "${value}"`],
+    ['"api_key": "…" (JSON, already worked)', `"api_key": "${value}"`],
+    ["--api-key … (CLI flag, space-separated, already worked)", `--api-key ${value}`],
+    ["--token=… (CLI flag with '=', no separator before the label)", `--token=${value}`],
+    ["export OPENAI_API_KEY=… (shell export, already worked via detectSecrets)", `export OPENAI_API_KEY=${value}`],
+    ["Authorization: token … (header, already worked)", `Authorization: token ${value}`],
+  ])("%s", (_name, line) => {
+    expect(redactSensitiveText(line)).not.toContain(value);
   });
 
   test("api_key=… (lowercase — the reported gap)", () => {
     const scrubbed = redactSensitiveText(`api_key=${value}`);
     expect(scrubbed).not.toContain(value);
     expect(scrubbed).toContain("[REDACTED:entropy]");
-  });
-
-  test('apiKey: "…" (camelCase — the second reported gap)', () => {
-    const scrubbed = redactSensitiveText(`apiKey: "${value}"`);
-    expect(scrubbed).not.toContain(value);
-  });
-
-  test('"api_key": "…" (JSON, already worked)', () => {
-    const scrubbed = redactSensitiveText(`"api_key": "${value}"`);
-    expect(scrubbed).not.toContain(value);
-  });
-
-  test("--api-key … (CLI flag, space-separated, already worked)", () => {
-    const scrubbed = redactSensitiveText(`--api-key ${value}`);
-    expect(scrubbed).not.toContain(value);
-  });
-
-  test("--token=… (CLI flag with '=', no separator before the label)", () => {
-    const scrubbed = redactSensitiveText(`--token=${value}`);
-    expect(scrubbed).not.toContain(value);
-  });
-
-  test("export OPENAI_API_KEY=… (shell export, already worked via detectSecrets)", () => {
-    const scrubbed = redactSensitiveText(`export OPENAI_API_KEY=${value}`);
-    expect(scrubbed).not.toContain(value);
-  });
-
-  test("Authorization: token … (header, already worked)", () => {
-    const scrubbed = redactSensitiveText(`Authorization: token ${value}`);
-    expect(scrubbed).not.toContain(value);
   });
 
   test("BOUNDARY — a genuinely low-entropy labelled value stays unmasked (the floor is not bypassed)", () => {

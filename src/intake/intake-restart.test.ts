@@ -111,6 +111,7 @@ describe("restart in `taking` (AC13)", () => {
     fakes.flows.dieAfterCreate = true;
     const first = await decideIntakeCard(env.root, card.id, "take", { decidedBy: "4242", now: local(10, 42), deps: fakes.deps });
     expect(first.ok).toBe(false);
+    expect((await readIntakeCardView(env.root, card.id))!.state).toBe("failed");
     fakes.flows.dieAfterCreate = false;
     const second = await decideIntakeCard(env.root, card.id, "take", { decidedBy: "4242", now: local(10, 42), deps: fakes.deps });
     expect(second).toMatchObject({ ok: true, flowId: "412" });

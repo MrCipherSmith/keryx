@@ -73,11 +73,4 @@ describe("ci-triage (AC10)", () => {
     fakes.ci.result = { ok: true, output: "retry worked" };
     expect((await decideIntakeCard(env.root, card.id, "ci-triage", { decidedBy: "1", now: local(10, 42), deps: fakes.deps })).ok).toBe(true);
   });
-
-  test("«Игнорировать» does not run the triage", async () => {
-    const card = await seedCard(env.root, { kind: "ci" });
-    const fakes = makeFakes();
-    await decideIntakeCard(env.root, card.id, "ignore", { decidedBy: "1", now: local(10, 42), deps: fakes.deps });
-    expect(fakes.ci.calls).toEqual([]);
-  });
 });

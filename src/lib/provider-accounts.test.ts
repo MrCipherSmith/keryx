@@ -138,6 +138,7 @@ describe("account id allocation", () => {
     const dir = tempDir();
     expect(() => addProviderAccount("deepseek", { name: "bad\nname" }, dir)).toThrow(ProviderAccountError);
     expect(loadShellConfig(dir).providerAccountCounters).toBeUndefined();
+    expect(loadShellConfig(dir).providerAccounts).toBeUndefined();
     expect(nextAccountId("deepseek", dir)).toBe("deepseek-2");
   });
 
@@ -398,12 +399,6 @@ describe("name validation", () => {
     const id = addProviderAccount("deepseek", { name: "Work" }, dir);
     expect(validateAccountName("work", dir, id)).toEqual({ ok: true, name: "work" });
     expect(validateAccountName(id, dir, id)).toEqual({ ok: true, name: id });
-  });
-
-  test("an invalid name given when adding is refused and nothing is saved", () => {
-    const dir = tempDir();
-    expect(() => addProviderAccount("deepseek", { name: "bad\nname" }, dir)).toThrow(ProviderAccountError);
-    expect(loadShellConfig(dir).providerAccounts).toBeUndefined();
   });
 });
 

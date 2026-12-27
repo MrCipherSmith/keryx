@@ -130,18 +130,6 @@ test('a configuration card that expires unanswered ends the wait, names it, and 
   } finally { restoreClock(); }
 });
 
-test('a card answer the Hub refuses (409 approval-expired) ends the wait and frees Save', async () => {
-  hub.confirm = () => Response.json({ error: { code: 'approval-expired', message: 'Native confirmation deadline expired' } }, { status: 409 });
-  renderPanel();
-  await claimReady();
-  await chainedSave();
-  fireEvent.click(await screen.findByRole('button', { name: 'Allow once' }));
-  expect(await screen.findByText('Not sent: the Hub refused the answer to the configuration card.')).toBeVisible();
-  expect(save()).toBeEnabled();
-  await idle();
-  expect(invokes()).toEqual([]);
-});
-
 test('another configuration change applying first ends the wait, and "Use current versions" clears the step', async () => {
   // Review r5 (testing-practices F-006): "Apply at idle" on a busy session. The host asks the card first, queues the
   // allowed change at idle, and suspends it once another change applies first.

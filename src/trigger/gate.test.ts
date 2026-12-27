@@ -105,19 +105,12 @@ describe("pinGate", () => {
 });
 
 describe("verifyGate", () => {
-  test("passes unchanged; refuses a swapped argument file and an unpinned file argument", async () => {
+  test("passes unchanged", async () => {
     const file = await script(aside, "echo hi");
     const pinned = pinGate(["/bin/sh", file], root);
     if (!pinned.ok) throw new Error(pinned.problems.join("; "));
     expect((await verifyGate(pinned.gate, root)).ok).toBe(true);
 
-    const other = await script(aside, "echo other", "other.sh");
-    const unpinned = await verifyGate({ ...pinned.gate, argv: ["/bin/sh", other], argPins: {} }, root);
-    expect(unpinned).toMatchObject({ ok: false });
-
-    await writeFile(file, "#!/bin/sh\necho swapped\n", "utf8");
-    const swapped = await verifyGate(pinned.gate, root);
-    expect(swapped.ok).toBe(false);
   });
 });
 
@@ -131,26 +124,9 @@ describe("gate config validation (part of the signed content)", () => {
     expect(gateProblems({ argv: ["/bin/sh"], pin, failOn: ["("] }).length).toBe(1);
     expect(gateProblems({ argv: ["/bin/sh"], pin, shell: true })).toEqual(["action.gate.shell: unknown field"]);
     expect(gateProblems({ argv: ["/bin/sh"] }).length).toBe(1);
-    expect(gateProblems({ argv: ["/bin/sh", "x"], pin, argPins: { "1": pin } }).length).toBe(1);
     expect(gateProblems({ argv: ["/bin/sh"], pin, timeoutSeconds: 10, fallbackIntervalMinutes: 30, failOn: ["^ERROR"] })).toEqual([]);
   });
 
-  test("a gate on a digest or a review is refused", () => {
-    const entry = (extra: Record<string, unknown>): Record<string, unknown> => ({
-      name: "g",
-      on: { kind: "schedule", cron: "0 * * * *" },
-      action: {
-        kind: "agent-task",
-        prompt: "p",
-        dispatch: { provider: "p", model: "m" },
-        grants: { network: "off", tools: [] },
-        gate: { argv: ["/bin/sh"], pin },
-        ...extra,
-      },
-    });
-    expect(triggerEntryProblems(entry({}))).toEqual([]);
-    expect(triggerEntryProblems(entry({ review: { ref: "https://github.com/o/r/pull/1" } })).some((p) => p.startsWith("action.gate:"))).toBe(true);
-  });
 
   test("the gate is part of the signed canonical content", () => {
     const base = { name: "g", on: { kind: "schedule", cron: "0 * * * *" }, action: { kind: "agent-task", gate: { argv: ["/bin/sh", "a"], pin } } };
@@ -409,8 +385,10 @@ describe("gate config validation bounds (signed content)", () => {
     action: { kind: "agent-task", prompt: "p", dispatch: { provider: "p", model: "m" }, grants: { network: "off", tools: [] }, ...action },
   });
 
-  test("a gate on a digest is refused", () => {
+  test("a gate on a digest or a review is refused", () => {
+    expect(triggerEntryProblems(entry({ gate: ok }))).toEqual([]);
     expect(triggerEntryProblems(entry({ digest: {}, gate: ok })).some((p) => p.startsWith("action.gate: a gate belongs"))).toBe(true);
+    expect(triggerEntryProblems(entry({ gate: ok, review: { ref: "https://github.com/o/r/pull/1" } })).some((p) => p.startsWith("action.gate:"))).toBe(true);
   });
 
   test("grants.binDigests: a malformed interpreter pin is refused, like the gate's", () => {

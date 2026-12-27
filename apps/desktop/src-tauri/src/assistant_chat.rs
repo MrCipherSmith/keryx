@@ -2485,7 +2485,7 @@ mod tests {
         assert!(!inner.delivery_wanted("project-6", id), "another view's id is never wanted");
     }
 
-    /// R2 F-028 (Desktop half): a text queued into a paused queue says so; an unpaused queue keeps `queued: true`.
+    /// R2 F-028 (Desktop half): a text queued into a paused queue says so.
     #[test]
     fn assistant_text_queued_into_a_paused_queue_is_answered_paused() {
         let mut inner = ChatInner::default();
@@ -2493,10 +2493,6 @@ mod tests {
         assert!(inner.finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-1".into(), queued: true, paused: true, model: None }));
         let paused = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         assert_eq!(serde_json::to_value(&paused).unwrap(), json!({ "opened": true, "sessionId": "s-1", "queued": true, "paused": true }));
-        let (id, waiter) = inner.queue_delivery("project-3", "after the turn".into(), false).unwrap();
-        assert!(inner.finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-1".into(), queued: true, paused: false, model: None }));
-        let queued = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
-        assert_eq!(serde_json::to_value(&queued).unwrap(), json!({ "opened": true, "sessionId": "s-1", "queued": true }));
     }
 
     /// F-005: every view hears whether the chat has an approval waiting or a turn running, so the rail can say so

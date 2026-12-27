@@ -312,8 +312,8 @@ describe("a session on the Hub becomes a new local session", () => {
     },
   );
 
-  test.each(["New session", "Untitled session"])(
-    "a first line that reads as a title the store would replace (%p) does not name the session either: it gets a title of its own, which the store keeps",
+  test.each(["New session", "Untitled session", "\u001b\u009b\u0008\u0008\u202e"])(
+    "a first line that gives no usable title (%p: replaced by the store, or control characters only) does not name the session: it gets a title of its own, which the store keeps",
     async (first) => {
       const lines: SessionLine[] = [
         { role: "user", content: first, ts: "2026-12-06T10:00:00.000Z", kind: "message" },
@@ -331,22 +331,6 @@ describe("a session on the Hub becomes a new local session", () => {
       expect(listSessions(b.source, b.ws.dataDir)[0]?.title).toBe("Restored session");
     },
   );
-
-  test("a session with no title on the Hub and a first line of control characters only gets a title of its own, which the store keeps", async () => {
-    const lines: SessionLine[] = [
-      { role: "user", content: "\u001b\u009b\u0008\u0008‮", ts: "2026-12-06T10:00:00.000Z", kind: "message" },
-      { role: "assistant", content: "ok", ts: "2026-12-06T10:00:01.000Z", kind: "message" },
-    ];
-    const id = await seed({ title: "", lines, context: null });
-    const b = bench();
-
-    const result = restored(await b.run(id));
-
-    const stored = listSessions(b.source, b.ws.dataDir)[0]?.title ?? "";
-    expect(stored).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
-    expect(stored).toBe("Restored session");
-    expect(result.session.title).toBe(stored);
-  });
 
   test("with a target checkout the session is created there and nowhere else, and a second restore makes another session", async () => {
     const id = await seed();

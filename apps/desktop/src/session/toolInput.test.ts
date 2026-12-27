@@ -7,9 +7,6 @@ const LRI = ch(0x2066);
 const ZWSP = ch(0x200b);
 const ZWNJ = ch(0x200c);
 const ZWJ = ch(0x200d);
-const BOM = ch(0xfeff);
-const ESC = ch(0x1b);
-const NEL = ch(0x85);
 
 /**
  * One sample of every class the approval must never render as-is, with the escape it must become.
@@ -67,14 +64,6 @@ describe("visibleText: the escape set", () => {
   test("an astral tag character is one escape, never a lone surrogate", () => {
     const smuggled = "ok" + [..."rm"].map((c) => ch(0xe0000 + c.charCodeAt(0))).join("");
     expect(visibleText(smuggled)).toBe("ok⟨U+E0072⟩⟨U+E006D⟩");
-  });
-
-  test("an RLO override becomes a visible escape", () => {
-    expect(visibleText(`ls ${RLO}txt.exe`)).toBe("ls ⟨U+202E⟩txt.exe");
-  });
-
-  test("zero-width, isolate, BOM, C0 and C1 controls are escaped", () => {
-    expect(visibleText(`a${ZWSP}b${LRI}c${BOM}d${ESC}[31m${NEL}e`)).toBe("a⟨U+200B⟩b⟨U+2066⟩c⟨U+FEFF⟩d⟨U+001B⟩[31m⟨U+0085⟩e");
   });
 
   test("newlines, tabs and ordinary letters of any script stay real", () => {

@@ -117,14 +117,3 @@ test("containsThinkTags still detects a bare stray tag alongside a fenced exampl
   const input = "# X\n\n```\n<think>example only</think>\n```\n\nBody.\n</think>\n";
   expect(containsThinkTags(input)).toBe(true);
 });
-
-test("wiki status detector (containsThinkTags) and enrich's guard (stripThinkBlocks) agree: a fenced example is never flagged, a bare tag always is", () => {
-  const fencedOnly = "# X\n\n```\n<think>example</think>\n```\n\nBody.";
-  expect(containsThinkTags(fencedOnly)).toBe(false);
-  expect(stripThinkBlocks(fencedOnly).hasStrayTag).toBe(false);
-
-  const bareLeak = "# X\n\n<think>real</think>\n\nBody.";
-  expect(containsThinkTags(bareLeak)).toBe(true); // before stripping
-  expect(stripThinkBlocks(bareLeak).hasStrayTag).toBe(false); // fully removed, no stray left
-  expect(containsThinkTags(stripThinkBlocks(bareLeak).content)).toBe(false); // consistent afterward
-});

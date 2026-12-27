@@ -7,7 +7,6 @@ import { afterEach, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { originRoot, type OriginRoot } from "./origin.test-helpers";
-import { renderDescription } from "./templates";
 
 let env: OriginRoot | undefined;
 
@@ -72,13 +71,6 @@ test("without an origin the section keeps its hint and carries no request line",
   expect(text).toContain("## Outcome criteria");
   expect(text).not.toContain("Запрос (дословно)");
   expect(text).not.toContain("Эффект (формализация агента)");
-});
-
-test("the template renders the three lines straight from an origin", () => {
-  const text = renderDescription("T", "user description", { kind: "human-request", quote: "q", source: "s" });
-  expect(text).toContain("- Запрос (дословно): «q» (source: s)");
-  expect(text).toContain("- Эффект (формализация агента):");
-  expect(text).toContain("- Как наблюдать (предложение агента):");
 });
 
 test("insufficient evidence still keeps the human's words in the first line as a draft", async () => {

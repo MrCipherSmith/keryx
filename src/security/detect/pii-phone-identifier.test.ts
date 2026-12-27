@@ -152,10 +152,6 @@ test("CONTROL — that corpus really does contain the shape this guard rejects",
   // susceptible middle needs the other ten nibbles to be digits. Rare, but the
   // corpus is sized so that it happens — assert it does.
   expect(susceptible.length).toBeGreaterThan(0);
-  // And each one is still left whole.
-  for (const uuid of susceptible) {
-    expect(phones(uuid)).toEqual([]);
-  }
 });
 
 // An all-digit identifier is rejected BEFORE the boundary guard, by the

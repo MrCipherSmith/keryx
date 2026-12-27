@@ -85,71 +85,28 @@ test("CRLF: appending the next unused criterion keeps CRLF and inserts right aft
 // prescribes) and REFUSES, naming the criterion, the moment it finds any
 // following indented, non-blank line before the next `- ACn:` line, a blank
 // line, or a heading. Nothing is written.
-test("(a) a criterion wrapped across two lines is refused, and the file is byte-identical", async () => {
+test.each([
+  [
+    "a criterion wrapped across two lines",
+    ["- AC1: The system validates input", "  and rejects anything malformed, returning a 400."],
+  ],
+  [
+    "a criterion followed by indented sub-bullet evidence notes",
+    ["- AC1: Login succeeds within 500ms", "  - measured via the p95 dashboard", "  - excludes cold-start requests"],
+  ],
+  [
+    "a criterion followed by an indented fenced code block",
+    ["- AC1: The endpoint returns this shape", "  ```json", '  { "ok": true }', "  ```"],
+  ],
+])("%s is refused, and the file is byte-identical", async (_label, block) => {
   const { cwd, dir, file } = await fresh();
-  const original = [
-    "# Acceptance Criteria",
-    "",
-    "## Criteria",
-    "",
-    "- AC1: The system validates input",
-    "  and rejects anything malformed, returning a 400.",
-    "- AC2: Second criterion",
-    "",
-  ].join("\n");
+  const original = ["# Acceptance Criteria", "", "## Criteria", "", ...block, "- AC2: Second criterion", ""].join("\n");
   await writeFile(file, original, "utf8");
 
   await expect(writeAcCriterion(cwd, dir, "AC1", "Rewritten")).rejects.toThrow(
     /AC1 spans more than one line/,
   );
 
-  expect(await readFile(file, "utf8")).toBe(original);
-});
-
-test("(b) a criterion followed by indented sub-bullet evidence notes is refused, and the sub-bullets survive", async () => {
-  const { cwd, dir, file } = await fresh();
-  const original = [
-    "# Acceptance Criteria",
-    "",
-    "## Criteria",
-    "",
-    "- AC1: Login succeeds within 500ms",
-    "  - measured via the p95 dashboard",
-    "  - excludes cold-start requests",
-    "- AC2: Second criterion",
-    "",
-  ].join("\n");
-  await writeFile(file, original, "utf8");
-
-  await expect(writeAcCriterion(cwd, dir, "AC1", "Rewritten")).rejects.toThrow(
-    /AC1 spans more than one line/,
-  );
-
-  const content = await readFile(file, "utf8");
-  expect(content).toBe(original);
-  expect(content).toContain("- measured via the p95 dashboard");
-  expect(content).toContain("- excludes cold-start requests");
-});
-
-test("a criterion followed by an indented fenced code block is refused, and the block survives", async () => {
-  const { cwd, dir, file } = await fresh();
-  const original = [
-    "# Acceptance Criteria",
-    "",
-    "## Criteria",
-    "",
-    "- AC1: The endpoint returns this shape",
-    "  ```json",
-    '  { "ok": true }',
-    "  ```",
-    "- AC2: Second criterion",
-    "",
-  ].join("\n");
-  await writeFile(file, original, "utf8");
-
-  await expect(writeAcCriterion(cwd, dir, "AC1", "Rewritten")).rejects.toThrow(
-    /AC1 spans more than one line/,
-  );
   expect(await readFile(file, "utf8")).toBe(original);
 });
 

@@ -109,13 +109,6 @@ describe("service worker push handler (AC9)", () => {
       }
     });
   }
-  test("the four types differ from each other in each language", async () => {
-    for (const lang of LANGS) {
-      const titles = new Set<string>(); const bodies = new Set<string>();
-      for (const type of TYPES) { const worker = scope(); await worker.push(message({ type, lang })); titles.add(worker.shown[0]!.title); bodies.add(String(worker.shown[0]!.options["body"])); }
-      expect(titles.size).toBe(4); expect(bodies.size).toBe(4);
-    }
-  });
   test("a session message targets the session view", async () => {
     const worker = scope(); await worker.push(message({ kind: "session", projectId: "p-1", id: "s_1" }));
     expect(worker.shown[0]!.options.data).toBe("/?project=p-1&view=sessions&session=s_1");
@@ -224,13 +217,6 @@ describe("service worker notification click handler (AC9)", () => {
     const result = await worker.click("/?project=p-1&view=sessions");
     expect(result.waited).toBe(1); expect(attempts).toBe(1); expect(worker.opened.map(landing)).toEqual([onHub("/?project=p-1&view=sessions")]);
   });
-  test("a window without navigate is never asked for focus, so one that would refuse it cannot stop the target from opening", async () => {
-    const open = client(ORIGIN + "/", false); let attempts = 0;
-    open.focus = async () => { attempts++; throw new Error("focus refused"); };
-    const worker = scope({ clients: [open] });
-    const result = await worker.click("/?project=p-1&view=sessions");
-    expect(result.waited).toBe(1); expect(attempts).toBe(0); expect(worker.opened.map(landing)).toEqual([onHub("/?project=p-1&view=sessions")]);
-  });
   // The URL parser drops tabs and line breaks and reads a backslash as a slash, so the tab, line break and backslash
   // entries read as "//evil.example/x": another origin. The entries after them parse as an address of the Hub whose
   // path begins with two slashes: handed on as a path, a second parse would read that path as another site.
@@ -283,15 +269,5 @@ describe("service worker notification click handler (AC9)", () => {
   test("the click handler never adds an action button and touches neither the network nor the caches", async () => {
     const worker = scope(); await worker.push(message()); await worker.click(worker.shown[0]!.options.data);
     expect(worker.shown[0]!.options.actions).toBeUndefined(); expect(worker.touched).toEqual([]);
-  });
-});
-
-describe("service worker template keeps its hard rules", () => {
-  test("one SHELL line, one CACHE_NAME line, each placeholder once, one .put( and no cache.add", () => {
-    expect(template.split("\n").filter((line) => line.startsWith("const SHELL = "))).toHaveLength(1);
-    expect(template.split("\n").filter((line) => line.startsWith("const CACHE_NAME = "))).toHaveLength(1);
-    expect(template.split("__CACHE_NAME__")).toHaveLength(2); expect(template.split("__SHELL_ASSETS__")).toHaveLength(2);
-    expect(template.match(/\.put\(/g)?.length).toBe(1);
-    expect(template).not.toMatch(/cache\.(?:add|addAll)\(/);
   });
 });

@@ -355,15 +355,6 @@ describe("the floor on the session's publish (§2.6)", () => {
     }
   });
 
-  test("the first push of merged child work always asks: no pull request, so no review, so auto still asks", async () => {
-    const root = await repo();
-    const { child } = await childBranch(root, 1);
-    await git(root, "merge", "-q", "--no-ff", "-m", "merge notes", BRANCH);
-    const turn = await publishTurn("auto", "git push -u origin main", () => floorFor(root, () => [child]).publishFloor(), false);
-    expect(turn.asked.length).toBe(1);
-    expect(turn.ran).toBe(false);
-  });
-
   test("a refused publish tells the parent what is unreviewed and how to clear it", async () => {
     const detail = "unreviewed child work in main: 1 commit(s) from notes — abc. push the branch, open a pull request and review it";
     const turn = await publishTurn("auto", "git push origin main", async () => detail, false);

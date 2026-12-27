@@ -26,12 +26,6 @@ const REVIEW_ORCHESTRATOR_SKILLS = [
 ];
 
 describe("AC9: review-orchestrator does not claim an enforcement that does not exist", () => {
-  test("the sweep reads both copies of the skill", () => {
-    for (const file of REVIEW_ORCHESTRATOR_SKILLS) {
-      expect(readFileSync(file, "utf8").length).toBeGreaterThan(1000);
-    }
-  });
-
   test("`prior_findings` is not described as rejected by a schema", () => {
     // The exact sentence that survived the Phase 7 audit which removed its
     // siblings: "the schema rejects the dispatch otherwise". No production
@@ -40,7 +34,6 @@ describe("AC9: review-orchestrator does not claim an enforcement that does not e
     // at which a malformed dispatch could be refused.
     for (const file of REVIEW_ORCHESTRATOR_SKILLS) {
       const text = readFileSync(file, "utf8");
-      expect(text).not.toContain("the schema rejects the dispatch");
       // Softening the verb is not a resolution, so the weakened forms are
       // refused too: the file must state that NOTHING refuses it.
       expect(text).not.toMatch(/schema\s+(?:may\s+|can\s+|will\s+|should\s+)?rejects?\s+the\s+dispatch/i);

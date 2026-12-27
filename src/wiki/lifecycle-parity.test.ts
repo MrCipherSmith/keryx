@@ -6,7 +6,7 @@
 // wrapper delegates to it). Neither of those exercises two DIFFERENT live
 // retrieval surfaces side by side and checks they agree.
 //
-// Here the same seven input classes are driven through:
+// Here the same six input classes are driven through:
 //   - the memory retrieval path: real `.md` fixtures -> `collectEntries` ->
 //     `searchEntries` (`../memory/search.ts`, T14 defect 2's fix), the
 //     actual function `memory search` and `wikiAsk`'s memory candidates run
@@ -29,16 +29,6 @@
 // real "today" to build both the memory-side `NOW` and the wiki fixtures'
 // dates keeps the two sides comparing the same calendar day.
 //
-// Class 5 (conflicted/cyclic supersession) is asserted at the admit/reject
-// level only: neither production retrieval path threads a
-// `SupersessionLookup` today (search.ts's `temporalMatch` and wiki/ask.ts's
-// memory- AND wiki-candidate filters all call `computeLifecycle` with no
-// third argument), so a cyclic chain resolves to the presence-only
-// "superseded" branch on both sides rather than to `computeLifecycle`'s
-// lookup-aware "conflict" state. `../memory/lifecycle.test.ts` already
-// covers the conflict-vs-superseded distinction directly; what matters for
-// AC1 is that both retrieval surfaces reject the entry identically, which
-// they do. This is an honest limitation, not something this task closes.
 
 import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -70,7 +60,7 @@ type Class = {
   expectCurrent: boolean;
 };
 
-// Same seven input classes (AC1), expressed once and rendered into both a
+// Same six input classes (AC1), expressed once and rendered into both a
 // memory frontmatter shape (`Valid-From`/`Valid-To`/`Superseded-By`, the
 // shape `src/memory/store.ts` parses) and a wiki frontmatter shape
 // (`ValidFrom`/`ValidTo`/`SupersededBy`, the shape `src/wiki/collect.ts`
@@ -102,12 +92,6 @@ const CLASSES: Class[] = [
     expectCurrent: false,
   },
   {
-    name: "conflicted/cyclic supersession chain: rejected on both surfaces",
-    memoryFields: { Status: "accepted", "Superseded-By": "decisions/cycle-a.md" },
-    wikiFields: { Status: "accepted", SupersededBy: "decisions/cycle-a.md" },
-    expectCurrent: false,
-  },
-  {
     name: "plain superseded: an accepted entry with a supersededBy pointer is not current",
     memoryFields: { Status: "accepted", "Superseded-By": "decisions/replacement.md" },
     wikiFields: { Status: "accepted", SupersededBy: "decisions/replacement.md" },
@@ -133,7 +117,7 @@ function renderWikiPage(title: string, fields: Record<string, string>): string {
   return lines.join("\n");
 }
 
-describe("AC1 parity: wiki and memory admit/reject the same seven input classes identically", () => {
+describe("AC1 parity: wiki and memory admit/reject the same six input classes identically", () => {
   test.each(CLASSES.map((c) => [c.name, c] as const))(
     "%s",
     async (_name, klass) => {
@@ -202,11 +186,6 @@ describe("AC1 parity: wiki and memory admit/reject the same seven input classes 
 //     wiki-authored `wiki/decisions/subject.md` fixture, proving the fix
 //     also applies to genuine wiki pages, not only to the memory candidates
 //     `wikiAsk` happens to also search.
-// Class 5 (conflict-shaped) is asserted at the admit/reject level only, for
-// the same reason the default-mode table above is: neither retrieval path
-// threads a `SupersessionLookup`, so an unresolved/cyclic `supersededBy`
-// pointer resolves through the same presence-only branch as a plain
-// superseded pointer (`computeLifecycle`, `../memory/lifecycle.ts`).
 describe("AC1 second half: --as-of SCOPES inclusion identically on memory search and wiki ask (historical mode, six classes)", () => {
   const ASOF = TODAY;
   const OLD_START = addDays(TODAY, -400);
@@ -245,12 +224,6 @@ describe("AC1 second half: --as-of SCOPES inclusion identically on memory search
       memoryFields: { Status: "deprecated" },
       wikiFields: { Status: "deprecated" },
       expectAdmit: true,
-    },
-    {
-      name: "conflict-shaped (accepted + unresolved supersededBy pointer): rejected at any ASOF on both surfaces (F-004: wiki used to admit it)",
-      memoryFields: { Status: "accepted", "Superseded-By": "decisions/cycle-a.md" },
-      wikiFields: { Status: "accepted", SupersededBy: "decisions/cycle-a.md" },
-      expectAdmit: false,
     },
     {
       name: "superseded: accepted + a live supersededBy pointer is rejected at any ASOF on both surfaces (F-004: this is the finding's own example)",

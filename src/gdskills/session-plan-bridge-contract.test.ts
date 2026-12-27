@@ -69,11 +69,12 @@ test("the bridge rule ships in both roots, byte-identical, and covers the two st
   }
 });
 
-test("every orchestrator points at the rule and publishes through the plan tools", () => {
+test("every orchestrator and main-session pipeline points at the rule and publishes through the plan tools", () => {
   for (const root of ROOTS) {
-    for (const skill of ORCHESTRATORS) {
+    for (const skill of [...ORCHESTRATORS, ...MAIN_SESSION_PIPELINES]) {
       const text = read(skillPath(root, skill));
-      expect({ skill, rule: text.includes("session-plan-bridge") }).toEqual({ skill, rule: true });
+      // A bare mention is not a pointer: the rule has to be named as a rule.
+      expect({ skill, rule: text.includes("`session-plan-bridge` rule") }).toEqual({ skill, rule: true });
       expect({ skill, publish: text.includes("plan_set") }).toEqual({ skill, publish: true });
       expect({ skill, update: text.includes("plan_update") }).toEqual({ skill, update: true });
     }
@@ -106,26 +107,6 @@ test("the review bridge uses its own numbered checklist ids, and keeps findings 
     expect(review).toContain("move each item with `plan_update` as its step completes");
     // The rule owns the id contract: every id the skill publishes, step-10b (Wave D) included, is named there too.
     expect(read(rulePath(root))).toContain("`step-0` … `step-14` and `step-10b`");
-  }
-});
-
-test("the rule is discoverable by the two orchestrators that say how to find it", () => {
-  for (const root of ROOTS) {
-    for (const skill of ORCHESTRATORS) {
-      // A bare mention is not a pointer: the rule has to be named as a rule.
-      expect(read(skillPath(root, skill))).toContain("`session-plan-bridge` rule");
-    }
-  }
-});
-
-test("every main-session pipeline points at the rule and uses both plan tools", () => {
-  for (const root of ROOTS) {
-    for (const skill of MAIN_SESSION_PIPELINES) {
-      const text = read(skillPath(root, skill));
-      expect({ skill, rule: text.includes("`session-plan-bridge` rule") }).toEqual({ skill, rule: true });
-      expect({ skill, publish: text.includes("plan_set") }).toEqual({ skill, publish: true });
-      expect({ skill, update: text.includes("plan_update") }).toEqual({ skill, update: true });
-    }
   }
 });
 

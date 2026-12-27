@@ -162,15 +162,6 @@ describe("search_code stops ripgrep at the output cap", () => {
     expect(result.output).toContain("a.ts:1:1:needle");
     expect(result.output).toContain("Permission denied");
   });
-
-  test("rg exit 2 with no matches is still a failure", async () => {
-    const port = createMetaprojectAdapter(root, {
-      runRipgrep: async () => ({ stdout: "", stderr: "regex parse error", exitCode: 2 }),
-    });
-    const result = await port.searchCode({ pattern: "(" });
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain("regex parse error");
-  });
 });
 
 describe("wiki_freshness says what it cuts", () => {

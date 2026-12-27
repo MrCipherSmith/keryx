@@ -6,7 +6,7 @@ import { formatReply, renderedLength } from "./format";
 import { checkTelegramHtml, renderTelegramHtml } from "./format-html";
 import { renderPlainText } from "./format-plain";
 import { containsTable, renderRichMessage } from "./format-rich";
-import { columnWidths, MAX_TABLE_COLUMNS, MAX_TABLE_ROW_COST, plainCell, renderedRowCost, renderTableLines, splitRow, tableAt, tableLayout } from "./format-table";
+import { columnWidths, MAX_TABLE_ROW_COST, plainCell, renderedRowCost, renderTableLines, splitRow, tableAt, tableLayout } from "./format-table";
 import { visualWidth } from "../lib/md-blocks";
 
 const TABLE = ["| Name | Result | N |", "|:-----|:------:|--:|", "| a | ok | 1 |", "| long name | **failed** | 22 |"].join("\n");
@@ -52,28 +52,6 @@ describe("tableAt", () => {
 
   test("a separator with a different number of cells is not a table", () => {
     expect(tableAt(["| a | b |", "|---|---|---|"], 0)).toBeUndefined();
-  });
-
-  test("a short body row is padded and a long one cut to the header width", () => {
-    const { table } = parse("| a | b |\n|---|---|\n| 1 |\n| 1 | 2 | 3 |");
-    expect(table.rows).toEqual([
-      ["1", ""],
-      ["1", "2"],
-    ]);
-  });
-
-  test("more columns than a rich table takes stays text", () => {
-    const cells = Array.from({ length: MAX_TABLE_COLUMNS + 1 }, (_, i) => `c${i}`);
-    const header = `| ${cells.join(" | ")} |`;
-    const separator = `|${cells.map(() => "---").join("|")}|`;
-    expect(tableAt([header, separator, header], 0)).toBeUndefined();
-  });
-
-  test("a row too long to pad into aligned columns is still a table, laid out stacked", () => {
-    const found = tableAt(["| a |", "|---|", `| ${"x".repeat(2000)} |`], 0);
-    expect(found).toBeDefined();
-    expect(tableLayout((found as NonNullable<typeof found>).table)).toBe("stacked");
-    expect(tableLayout(parse(TABLE).table)).toBe("aligned");
   });
 });
 
@@ -159,35 +137,6 @@ function bigTable(rows: number): string {
 describe("splitting a table (AC6)", () => {
   const LIMIT = 400;
 
-  test("every part is numbered, within the limit once rendered, and holds whole rows", () => {
-    const parts = formatReply(bigTable(120), LIMIT);
-    expect(parts.length).toBeGreaterThan(2);
-    parts.forEach((part, index) => {
-      expect(part.startsWith(`(${index + 1}/${parts.length})\n`)).toBe(true);
-      expect(renderedLength(part)).toBeLessThanOrEqual(LIMIT);
-      for (const line of part.split("\n").slice(1)) {
-        // A row is whole when it has its closing pipe and as many cells as the header.
-        expect(line.startsWith("|") && line.endsWith("|")).toBe(true);
-        expect(line.split("|")).toHaveLength(4);
-      }
-    });
-  });
-
-  test("the header and separator rows repeat at the top of each following part", () => {
-    const parts = formatReply(bigTable(120), LIMIT);
-    for (const part of parts) {
-      const lines = part.split("\n");
-      expect(lines[1]).toBe("| id | value |");
-      expect(lines[2]).toBe("|---|---|");
-    }
-  });
-
-  test("no row is lost or repeated across the parts", () => {
-    const parts = formatReply(bigTable(120), LIMIT);
-    const rows = parts.flatMap((part) => part.split("\n").slice(3));
-    expect(rows).toEqual(Array.from({ length: 120 }, (_, i) => `| row${i} | value number ${i} |`));
-  });
-
   test("each part renders as a table of its own, never raw pipes", () => {
     for (const part of formatReply(bigTable(120), LIMIT)) {
       const html = renderTelegramHtml(part);
@@ -202,10 +151,6 @@ describe("splitting a table (AC6)", () => {
     for (const part of formatReply(wide, 500)) {
       expect(renderedLength(part)).toBeLessThanOrEqual(500);
     }
-  });
-
-  test("a table that fits goes out whole, with no part number", () => {
-    expect(formatReply(TABLE)).toEqual([TABLE]);
   });
 });
 

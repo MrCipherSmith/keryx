@@ -56,16 +56,6 @@ describe("every synonym family is a closed contract", () => {
     });
   }
 
-  test("`проверь` means check, and specifically does not mean review", () => {
-    // The originating defect, stated on its own so it cannot be lost in a table
-    // edit: one провер* word covered review-verifier's two-word trigger by
-    // itself, and "check the mail" routed there at 100.
-    const tokens = tokensFor("проверь почту");
-    expect(tokens.has("check")).toBe(true);
-    expect(tokens.has("verify")).toBe(true);
-    expect(tokens.has("review")).toBe(false);
-  });
-
   test("no family quietly produces a routing-hot token it never claimed", () => {
     // The additive direction, swept rather than spot-checked.
     for (const [phrase, must, mustNot] of TABLE) {

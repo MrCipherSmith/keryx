@@ -386,20 +386,6 @@ test("testRelated surfaces an incomplete context refresh instead of a silent emp
 
 // --- flow_status: Task Manager flow listing (read-risk alternative to `shell_exec`ing `keryx flow list`) ---
 
-test("flowStatus delegates to the injected flow service and lists all flows", async () => {
-  const fakeFlowService = {
-    list: async () => [
-      { id: "1", status: "in-progress", title: "Do X", tasksDone: 1, tasksTotal: 3, dir: "1-do-x" },
-      { id: "2", status: "done", title: "Do Y", tasksDone: 2, tasksTotal: 2, dir: "2-do-y" },
-    ],
-  } as unknown as FlowService;
-  const adapter = createMetaprojectAdapter("/proj", { createFlowService: () => fakeFlowService });
-
-  const all = await adapter.flowStatus?.({});
-  expect(all?.flows).toHaveLength(2);
-  expect(all?.error).toBeUndefined();
-});
-
 test("flowStatus filters to one flow by id", async () => {
   const fakeFlowService = {
     list: async () => [

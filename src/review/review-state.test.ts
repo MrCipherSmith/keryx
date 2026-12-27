@@ -65,6 +65,7 @@ describe("round rule R5 (AC2)", () => {
     expect(result.review).toMatchObject({ schema: "keryx.review", version: 1, id: ID, state: "reviewing", onHeadMove: "ask", source: "session", viewer: "alice" });
     const stored = JSON.parse(readFileSync(reviewStatePath(root, ID), "utf8"));
     expect(stored.rounds).toHaveLength(1);
+    expect(stored.skips).toBeUndefined();
     expect(path.relative(root, reviewStatePath(root, ID))).toBe(`.metaproject/reviews/pr/${ID}/review.json`);
   });
 
@@ -739,13 +740,6 @@ describe("flow 566 D-C1: a skipped round is closed like a published one", () => 
     await open();
     await recordSkip(root, ID, {}, opts);
     await refused(updateReviewRound(root, ID, { pass: { baseSha: sha("a"), headSha: sha("c") } }, opts), "refused", /is skipped, so it takes no further pass/);
-  });
-
-  test("a record without skips reads as before", async () => {
-    await open();
-    const record = JSON.parse(readFileSync(reviewStatePath(root, ID), "utf8"));
-    expect(record.skips).toBeUndefined();
-    expect((await open({ headSha: sha("c") })).action).toBe("passed");
   });
 
   test("a Desktop skip is recorded on the round that holds the attempt's head, and never throws", async () => {

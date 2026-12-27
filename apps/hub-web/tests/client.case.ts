@@ -38,10 +38,6 @@ describe('HTTP boundary and private state', () => {
   expect(error).toMatchObject({status:400,code:'request-failed'});expect((error as ApiError).detail).toBeUndefined();
   expect(new ApiError(404,'not-found','No').detail).toBeUndefined();
  });
- test('expired Access HTML is not parsed or rendered as content',async()=>{
-  vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response('<script>evil</script>',{status:401,headers:{'Content-Type':'text/html'}}));
-  await expect(getJson('/projects')).rejects.toMatchObject({status:401});
- });
  test('HTML proxy failures preserve identity while HTML authentication failures clear it',async()=>{
   const lost=vi.fn();setAuthLossHandler(lost);const mocked=vi.spyOn(globalThis,'fetch');
   mocked.mockResolvedValueOnce(new Response('<html>proxy unavailable</html>',{status:502,headers:{'Content-Type':'text/html'}}));

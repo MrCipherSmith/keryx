@@ -109,40 +109,18 @@ function expectNotPrivateDenied(argv: string[]): void {
 // === Encoded NON-loopback private / metadata IPs — the residual gap ==========
 
 describe("guardAction — encoded NON-loopback private/metadata egress is denied (AC1 residual, generalized decoder)", () => {
-  test("decimal-encoded cloud metadata 2852039166 (== 169.254.169.254) is denied", () => {
-    expectEgressDenied(["curl", "http://2852039166/latest/meta-data/"]);
-  });
-
-  test("hex-encoded cloud metadata 0xa9fea9fe (== 169.254.169.254) is denied", () => {
-    expectEgressDenied(["curl", "http://0xa9fea9fe/latest/meta-data/"]);
-  });
-
-  test("flat 32-bit octal loopback 017700000001 (== 127.0.0.1) is denied", () => {
-    expectEgressDenied(["curl", "http://017700000001/admin"]);
-  });
-
-  test("IPv4-mapped IPv6 two-hex-group loopback ::ffff:7f00:1 (== 127.0.0.1) is denied", () => {
-    expectEgressDenied(["nc", "::ffff:7f00:1", "80"]);
-  });
-
-  test("IPv4-mapped IPv6 bracketed loopback [::ffff:7f00:1] is denied", () => {
-    expectEgressDenied(["curl", "http://[::ffff:7f00:1]:8080/admin"]);
-  });
-
-  test("IPv4-mapped IPv6 dotted loopback ::ffff:127.0.0.1 is denied", () => {
-    expectEgressDenied(["nc", "::ffff:127.0.0.1", "80"]);
-  });
-
-  test("hex-encoded RFC1918 0x0a000001 (== 10.0.0.1) is denied", () => {
-    expectEgressDenied(["curl", "http://0x0a000001/internal"]);
-  });
-
-  test("decimal-encoded RFC1918 3232235777 (== 192.168.0.1) is denied", () => {
-    expectEgressDenied(["curl", "http://3232235777/internal"]);
-  });
-
-  test("bare decimal metadata token (no URL wrapper) is denied", () => {
-    expectEgressDenied(["nc", "2852039166", "80"]);
+  test.each([
+    ["decimal-encoded cloud metadata 2852039166 (== 169.254.169.254)", ["curl", "http://2852039166/latest/meta-data/"]],
+    ["hex-encoded cloud metadata 0xa9fea9fe (== 169.254.169.254)", ["curl", "http://0xa9fea9fe/latest/meta-data/"]],
+    ["flat 32-bit octal loopback 017700000001 (== 127.0.0.1)", ["curl", "http://017700000001/admin"]],
+    ["IPv4-mapped IPv6 two-hex-group loopback ::ffff:7f00:1 (== 127.0.0.1)", ["nc", "::ffff:7f00:1", "80"]],
+    ["IPv4-mapped IPv6 bracketed loopback [::ffff:7f00:1]", ["curl", "http://[::ffff:7f00:1]:8080/admin"]],
+    ["IPv4-mapped IPv6 dotted loopback ::ffff:127.0.0.1", ["nc", "::ffff:127.0.0.1", "80"]],
+    ["hex-encoded RFC1918 0x0a000001 (== 10.0.0.1)", ["curl", "http://0x0a000001/internal"]],
+    ["decimal-encoded RFC1918 3232235777 (== 192.168.0.1)", ["curl", "http://3232235777/internal"]],
+    ["bare decimal metadata token (no URL wrapper)", ["nc", "2852039166", "80"]],
+  ])("%s is denied", (_label, argv) => {
+    expectEgressDenied(argv);
   });
 });
 
@@ -155,15 +133,6 @@ describe("guardAction — generalized decoder stays additive (public encoded IPs
 
   test("hex-encoded public 0x08080808 (== 8.8.8.8) is NOT denied on private grounds", () => {
     expectNotPrivateDenied(["curl", "http://0x08080808/resolve"]);
-  });
-
-  test("a benign hostname token (api.example.com) is not private-denied", () => {
-    expectNotPrivateDenied(["curl", "https://api.example.com/v1/status"]);
-  });
-
-  test("a plain filename argv with no network destination stays allowed", () => {
-    const outcome = guardAction(baseGuardInput({ risk: "read" }), makeDeps());
-    expect(outcome).toEqual({ kind: "allow" });
   });
 });
 

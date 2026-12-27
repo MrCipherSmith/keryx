@@ -639,18 +639,3 @@ describe("runContainedProcess — determinism (no Date.now/Math.random)", () => 
   });
 });
 
-// ---------------------------------------------------------------------------
-// No real fs/network mutation anywhere (mirrors execute.test.ts section 5)
-// ---------------------------------------------------------------------------
-describe("runContainedProcess — no real fs/network anywhere", () => {
-  test("never calls fetch on the happy path", () => {
-    withFetchGuard(() => runContainedProcess(baseInput({ adapter: new FakeProcessAdapter(cleanObservation) }), makeDeps()));
-  });
-
-  test("never calls fetch on a blocked path", () => {
-    const command = makeCommand({ argv: ["env"] });
-    withFetchGuard(() =>
-      runContainedProcess(baseInput({ command, adapter: new FakeProcessAdapter(cleanObservation) }), makeDeps()),
-    );
-  });
-});

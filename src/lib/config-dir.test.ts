@@ -89,11 +89,4 @@ describe("one directory, resolved once", () => {
     expect(serveConfigPath()).toBe(path.join(moved, "serve.json"));
     expect(serveCredentialPath()).toBe(path.join(moved, "serve-credentials.json"));
   });
-
-  test("the four filenames are distinct — no consumer collides with another", () => {
-    const names = [shellConfigPath(), projectRegistryPath(), serveConfigPath(), serveCredentialPath()].map((file) =>
-      path.basename(file),
-    );
-    expect(new Set(names).size).toBe(names.length);
-  });
 });

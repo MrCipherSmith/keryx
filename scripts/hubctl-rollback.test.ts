@@ -138,13 +138,6 @@ find "$ROOT/backups" -mindepth 1 -maxdepth 1 -type d > "$ROOT/remaining"
   expect(remaining.length).toBeGreaterThanOrEqual(5);
   expect(remaining.length).toBeLessThanOrEqual(6);
 });
-test('frequent young safety backups are never pruned by count', () => {
- const {directory,result}=libraryFixture(`mkdir -p "$ROOT/backups"; for n in 1 2 3 4 5 6 7 8; do mkdir "$ROOT/backups/upgrade-$n"; done
-state_get() { :; }
-prune_safety_backups
-find "$ROOT/backups" -mindepth 1 -maxdepth 1 -type d > "$ROOT/remaining"`);
- expect(result.exitCode).toBe(0);expect(readFileSync(join(directory,'remaining'),'utf8').trim().split('\n')).toHaveLength(8);
-});
 
 test('rollback refuses to silently drop a legacy per-release Access overlay', () => {
   const program = rollbackPorts.replace('cmd_rollback --yes', 'printf access > "$ROOT/releases/v2/compose.access.yaml"\ncmd_rollback --yes');

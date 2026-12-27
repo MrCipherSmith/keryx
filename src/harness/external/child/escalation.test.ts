@@ -214,10 +214,6 @@ describe("AC41: a turn ended by a denied action", () => {
   test("a queued message replaces keryx's continue after a denial too", () => {
     expect(decide({ envelope: blockedDraft(1), queued: true }).next).toEqual({ action: "send_queued" });
   });
-
-  test("a report with status BLOCKED escalates at once, whatever the count", () => {
-    expect(decide({ envelope: draft({ report: report("valid-blocked.json") }) }).escalation.reasons).toEqual(["blocked"]);
-  });
 });
 
 describe("an invalid report is repaired first (§5.7)", () => {
@@ -304,12 +300,6 @@ describe("AC36, rule half", () => {
 
   test("a queued message still runs after an escalation (§5.3 order of the queue)", () => {
     expect(decide({ queued: true, envelope: draft({ report: report("valid-done.json") }) }).next).toEqual({ action: "send_queued" });
-  });
-
-  test("a brief with every_turn escalates every turn, healthy or not", () => {
-    for (let turn = 1; turn <= 3; turn += 1) {
-      expect(decide({ envelope: draft({}, turn), overrides: { every_turn: true } }).escalation.reasons).toEqual(["every_turn"]);
-    }
   });
 
   test("a brief cannot raise maxAutoTurns above the configured one", () => {

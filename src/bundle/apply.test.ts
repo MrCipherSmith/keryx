@@ -129,49 +129,6 @@ describe("applyBundlePlan", () => {
       // bundle here, so there is nothing to claim ownership of.
       if (ledger.ok) expect(ledger.state.entries["agents/a.md"]).toBeUndefined();
     });
-
-    test("an identical entry whose ledger record belongs to ANOTHER bundle is left untouched, not reassigned", async () => {
-      const bytes = Buffer.from("owned by another bundle");
-      const targetPath = path.join(projectRoot, ".metaproject", "agents", "a.md");
-      writeFileSync(targetPath, bytes);
-      const ledgerPath = appliedStatePath("project", { projectRoot, homeDir, env: {} });
-      await writeAppliedState(ledgerPath, {
-        schemaVersion: 2,
-        entries: { "agents/a.md": { bundleId: "keryx-project-original-owner", sha256: sha256Hex(bytes), kind: "agent", appliedAt: "2026-01-01T00:00:00.000Z", path: "agents/a.md" } },
-      });
-      const entry = planEntry({ bucket: "identical", bytes, incomingSha256: sha256Hex(bytes), currentSha256: sha256Hex(bytes) });
-      const plan: BundlePlan = { ok: true, bundleId: "keryx-project-second-bundle", refusals: [], entries: [entry], projectRoot, bundleContentDigest: "digest" };
-
-      const result = await applyBundlePlan(plan, OK_AUDIT, { homeDir, env: {} });
-      expect(result.refusals).toEqual([]);
-      expect(result.unchanged).toEqual(["project:agents/a.md"]);
-
-      const ledger = await readAppliedState(ledgerPath);
-      expect(ledger.ok).toBe(true);
-      if (ledger.ok) expect(ledger.state.entries["agents/a.md"]?.bundleId).toBe("keryx-project-original-owner");
-    });
-
-    test("an identical entry whose ledger record already belongs to THIS bundle is refreshed (re-import is a no-op ownership-wise)", async () => {
-      const bytes = Buffer.from("owned by this bundle already");
-      const targetPath = path.join(projectRoot, ".metaproject", "agents", "a.md");
-      writeFileSync(targetPath, bytes);
-      const ledgerPath = appliedStatePath("project", { projectRoot, homeDir, env: {} });
-      await writeAppliedState(ledgerPath, {
-        schemaVersion: 2,
-        entries: { "agents/a.md": { bundleId: "keryx-project-x", sha256: sha256Hex(bytes), kind: "agent", appliedAt: "2026-01-01T00:00:00.000Z", path: "agents/a.md" } },
-      });
-      const entry = planEntry({ bucket: "identical", bytes, incomingSha256: sha256Hex(bytes), currentSha256: sha256Hex(bytes) });
-      const plan: BundlePlan = { ok: true, bundleId: "keryx-project-x", refusals: [], entries: [entry], projectRoot, bundleContentDigest: "digest" };
-
-      const result = await applyBundlePlan(plan, OK_AUDIT, { homeDir, env: {}, now: () => new Date("2026-09-24T00:00:00.000Z") });
-      expect(result.refusals).toEqual([]);
-      const ledger = await readAppliedState(ledgerPath);
-      expect(ledger.ok).toBe(true);
-      if (ledger.ok) {
-        expect(ledger.state.entries["agents/a.md"]?.bundleId).toBe("keryx-project-x");
-        expect(ledger.state.entries["agents/a.md"]?.appliedAt).toBe("2026-09-24T00:00:00.000Z");
-      }
-    });
   });
 
   // R6 (flow 313 W4 review round 6, R3-F18 residual): claiming an "identical"
@@ -188,8 +145,16 @@ describe("applyBundlePlan", () => {
   // is now `bundleId` AND `sourceProject` together (mirroring
   // `plan.ts:456-458`'s `ledgerOwnedByOther`), and a mismatch leaves the
   // existing record completely untouched.
-  describe("R6 (R3-F18 residual): identical-entry claim also requires a matching sourceProject", () => {
-    test("an identical entry with the SAME bundleId but an OMITTED sourceProject does not erase the recorded one", async () => {
+  describe("R6 (R3-F18 residual): identical-entry claim requires a matching bundleId and sourceProject", () => {
+    const refreshed = "2026-09-24T00:00:00.000Z";
+    const untouched = "2026-01-01T00:00:00.000Z";
+    test.each([
+      ["another bundle's record is not reassigned", "keryx-project-original-owner", undefined, "keryx-project-second-bundle", undefined, untouched],
+      ["this bundle's own record is refreshed", "keryx-project-x", undefined, "keryx-project-x", undefined, refreshed],
+      ["an OMITTED sourceProject does not erase the recorded one", "keryx-project-x", "sha256:aaa", "keryx-project-x", undefined, untouched],
+      ["a DIFFERENT sourceProject does not relabel the recorded one", "keryx-project-x", "sha256:aaa", "keryx-project-x", "sha256:evil", untouched],
+      ["the SAME sourceProject is still refreshed", "keryx-project-x", "sha256:aaa", "keryx-project-x", "sha256:aaa", refreshed],
+    ])("%s", async (_case, recordedId, recordedSource, incomingId, incomingSource, appliedAt) => {
       const bytes = Buffer.from("# team policy\n");
       const targetPath = path.join(projectRoot, ".metaproject", "agents", "a.md");
       writeFileSync(targetPath, bytes);
@@ -198,94 +163,28 @@ describe("applyBundlePlan", () => {
         schemaVersion: 2,
         entries: {
           "agents/a.md": {
-            bundleId: "keryx-project-x",
+            bundleId: recordedId,
             sha256: sha256Hex(bytes),
             kind: "agent",
-            appliedAt: "2026-01-01T00:00:00.000Z",
+            appliedAt: untouched,
             path: "agents/a.md",
-            sourceProject: "sha256:aaa",
+            ...(recordedSource === undefined ? {} : { sourceProject: recordedSource }),
           },
         },
       });
       const entry = planEntry({ bucket: "identical", bytes, incomingSha256: sha256Hex(bytes), currentSha256: sha256Hex(bytes) });
-      // Same bundleId, but this import declares NO sourceProject at all.
-      const plan: BundlePlan = { ok: true, bundleId: "keryx-project-x", refusals: [], entries: [entry], projectRoot, bundleContentDigest: "digest" };
+      const plan: BundlePlan = { ok: true, bundleId: incomingId, ...(incomingSource === undefined ? {} : { bundleSourceProject: incomingSource }), refusals: [], entries: [entry], projectRoot, bundleContentDigest: "digest" };
 
-      const result = await applyBundlePlan(plan, OK_AUDIT, { homeDir, env: {}, now: () => new Date("2026-09-24T00:00:00.000Z") });
+      const result = await applyBundlePlan(plan, OK_AUDIT, { homeDir, env: {}, now: () => new Date(refreshed) });
       expect(result.refusals).toEqual([]);
       expect(result.unchanged).toEqual(["project:agents/a.md"]);
 
       const ledger = await readAppliedState(ledgerPath);
       expect(ledger.ok).toBe(true);
       if (ledger.ok) {
-        // The record — including its sourceProject — must be untouched.
-        expect(ledger.state.entries["agents/a.md"]?.bundleId).toBe("keryx-project-x");
-        expect(ledger.state.entries["agents/a.md"]?.sourceProject).toBe("sha256:aaa");
-        expect(ledger.state.entries["agents/a.md"]?.appliedAt).toBe("2026-01-01T00:00:00.000Z");
-      }
-    });
-
-    test("an identical entry with the SAME bundleId but a DIFFERENT sourceProject does not relabel the recorded one", async () => {
-      const bytes = Buffer.from("# team policy\n");
-      const targetPath = path.join(projectRoot, ".metaproject", "agents", "a.md");
-      writeFileSync(targetPath, bytes);
-      const ledgerPath = appliedStatePath("project", { projectRoot, homeDir, env: {} });
-      await writeAppliedState(ledgerPath, {
-        schemaVersion: 2,
-        entries: {
-          "agents/a.md": {
-            bundleId: "keryx-project-x",
-            sha256: sha256Hex(bytes),
-            kind: "agent",
-            appliedAt: "2026-01-01T00:00:00.000Z",
-            path: "agents/a.md",
-            sourceProject: "sha256:aaa",
-          },
-        },
-      });
-      const entry = planEntry({ bucket: "identical", bytes, incomingSha256: sha256Hex(bytes), currentSha256: sha256Hex(bytes) });
-      const plan: BundlePlan = { ok: true, bundleId: "keryx-project-x", bundleSourceProject: "sha256:evil", refusals: [], entries: [entry], projectRoot, bundleContentDigest: "digest" };
-
-      const result = await applyBundlePlan(plan, OK_AUDIT, { homeDir, env: {}, now: () => new Date("2026-09-24T00:00:00.000Z") });
-      expect(result.refusals).toEqual([]);
-      expect(result.unchanged).toEqual(["project:agents/a.md"]);
-
-      const ledger = await readAppliedState(ledgerPath);
-      expect(ledger.ok).toBe(true);
-      if (ledger.ok) {
-        expect(ledger.state.entries["agents/a.md"]?.sourceProject).toBe("sha256:aaa");
-        expect(ledger.state.entries["agents/a.md"]?.appliedAt).toBe("2026-01-01T00:00:00.000Z");
-      }
-    });
-
-    test("an identical entry with the SAME bundleId AND the SAME sourceProject is still refreshed normally (no regression)", async () => {
-      const bytes = Buffer.from("# team policy\n");
-      const targetPath = path.join(projectRoot, ".metaproject", "agents", "a.md");
-      writeFileSync(targetPath, bytes);
-      const ledgerPath = appliedStatePath("project", { projectRoot, homeDir, env: {} });
-      await writeAppliedState(ledgerPath, {
-        schemaVersion: 2,
-        entries: {
-          "agents/a.md": {
-            bundleId: "keryx-project-x",
-            sha256: sha256Hex(bytes),
-            kind: "agent",
-            appliedAt: "2026-01-01T00:00:00.000Z",
-            path: "agents/a.md",
-            sourceProject: "sha256:aaa",
-          },
-        },
-      });
-      const entry = planEntry({ bucket: "identical", bytes, incomingSha256: sha256Hex(bytes), currentSha256: sha256Hex(bytes) });
-      const plan: BundlePlan = { ok: true, bundleId: "keryx-project-x", bundleSourceProject: "sha256:aaa", refusals: [], entries: [entry], projectRoot, bundleContentDigest: "digest" };
-
-      const result = await applyBundlePlan(plan, OK_AUDIT, { homeDir, env: {}, now: () => new Date("2026-09-24T00:00:00.000Z") });
-      expect(result.refusals).toEqual([]);
-      const ledger = await readAppliedState(ledgerPath);
-      expect(ledger.ok).toBe(true);
-      if (ledger.ok) {
-        expect(ledger.state.entries["agents/a.md"]?.sourceProject).toBe("sha256:aaa");
-        expect(ledger.state.entries["agents/a.md"]?.appliedAt).toBe("2026-09-24T00:00:00.000Z");
+        expect(ledger.state.entries["agents/a.md"]?.bundleId).toBe(recordedId);
+        expect(ledger.state.entries["agents/a.md"]?.sourceProject).toBe(recordedSource);
+        expect(ledger.state.entries["agents/a.md"]?.appliedAt).toBe(appliedAt);
       }
     });
   });

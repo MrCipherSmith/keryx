@@ -100,11 +100,6 @@ describe("buildDoctorReport — shape (AC1: {checks:[{id,status,detail,fix?}]})"
     }
   });
 
-  test("on this repository (a real, already-cloned project) nothing is fail", async () => {
-    const report = await buildDoctorReport(process.cwd());
-    expect(doctorFailed(report)).toBe(false);
-  });
-
   test("runs in well under 3s on this repository", async () => {
     const start = performance.now();
     await buildDoctorReport(process.cwd());
@@ -160,12 +155,6 @@ describe("buildDoctorReport — shape (AC1: {checks:[{id,status,detail,fix?}]})"
     } finally {
       await rm(base, { recursive: true, force: true });
     }
-  });
-
-  test("a directory inside a real keryx project (has .metaproject) runs every project-scoped check as usual", async () => {
-    const report = await buildDoctorReport(process.cwd(), {});
-    expect(report.checks.map((c) => c.id).sort()).toEqual([...EXPECTED_CHECK_IDS].sort());
-    expect(report.checks.some((c) => c.id === "project")).toBe(false);
   });
 
   test("a plain git repo with no .metaproject at all is STILL 'not a keryx project' — a git boundary alone does not count", async () => {

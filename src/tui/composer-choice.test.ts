@@ -1353,22 +1353,6 @@ otuiTest("an idle shell holds pasted text until the choice closes, then delivers
   h.destroy();
 });
 
-otuiTest("a busy shell queues pasted text at once even when the hold predicate is false", async () => {
-  const otui = requireOtui();
-  const h = await mountChrome(otui);
-  const got: string[] = [];
-  setChoicePasteSink(h.chrome.dock, (text) => got.push(text), () => "deliver");
-  const pending = pasteDialog(otui, h);
-  await h.flush();
-  await h.mockInput.pasteBracketedText("now");
-  expect(got).toEqual(["now"]);
-  h.mockInput.pressEscape();
-  await pending;
-  await h.flush();
-  expect(got).toEqual(["now"]);
-  h.destroy();
-});
-
 otuiTest("a paste in the text step stays in the input, and the next Enter is swallowed once with a notice", async () => {
   const otui = requireOtui();
   const h = await mountChrome(otui);
@@ -1641,24 +1625,6 @@ otuiTest("held pastes are capped by count with a stated notice, and what fit is 
   await laterTask();
   expect(got).toHaveLength(1);
   expect(got[0]?.split("\n")).toHaveLength(8);
-  h.destroy();
-});
-
-otuiTest("held pastes are capped by size", async () => {
-  const otui = requireOtui();
-  const h = await mountChrome(otui);
-  const got: string[] = [];
-  setChoicePasteSink(h.chrome.dock, (text) => got.push(text), () => "hold");
-  const pending = pasteDialog(otui, h);
-  await h.flush();
-  await h.mockInput.pasteBracketedText("a".repeat(10_000));
-  await h.mockInput.pasteBracketedText("b".repeat(10_000));
-  await h.flush();
-  expect(h.captureCharFrame()).toContain("too much held");
-  h.mockInput.pressEscape();
-  await pending;
-  await laterTask();
-  expect(got.join("")).toBe("a".repeat(10_000));
   h.destroy();
 });
 

@@ -68,12 +68,7 @@ describe("loadAgentCatalog", () => {
     expect(catalog.agents[0]?.definition.role).toBe("Project role.");
   });
 
-  test("a second file whose declared name collides with another's is caught as a stem mismatch (the stem invariant makes true same-source duplicates unreachable on disk)", () => {
-    // Two different files in the same source directory both declaring `name: codebase-navigator`:
-    // the second one's OWN stem ("codebase-navigator-2") no longer matches its declared name, so
-    // `name-stem-mismatch` fires for it before the duplicate-name check would ever see it —
-    // which is exactly why a same-source duplicate can only happen if that invariant is later
-    // relaxed (e.g. a second accepted file extension), the scenario `duplicate-name` guards.
+  test("a file whose stem differs from its declared name is rejected without dropping the good file beside it", () => {
     writeAgent(bundledRoot, "codebase-navigator", agentMarkdown("codebase-navigator"));
     writeAgent(bundledRoot, "codebase-navigator-2", agentMarkdown("codebase-navigator"));
     const catalog = loadAgentCatalog(projectRoot, { bundledRoot });

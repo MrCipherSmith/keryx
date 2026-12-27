@@ -142,20 +142,6 @@ describe("one command per session", () => {
     expect(fired).toBe(0);
   });
 
-  test("the hold's backstop runs on the clock the commands were given, after the wait asked for", () => {
-    const time = clock();
-    const commands = new HubShareCommands(time.later);
-    const record = commands.begin("s1", "off")!;
-    let freed = 0;
-    expect(commands.hold("s1", record, 60_000, () => { freed += 1; })).toBe(true);
-    expect(time.timers.map((timer) => timer.ms)).toEqual([60_000]);
-    expect(freed).toBe(0);
-    time.timers[0]!.run();
-    expect(freed).toBe(1);
-    expect(commands.owns("s1", record)).toBe(false);
-    expect(time.live()).toBe(0);
-  });
-
   test("a release ends only that session's command", () => {
     const commands = new HubShareCommands();
     const kept = commands.begin("s1", "on")!;

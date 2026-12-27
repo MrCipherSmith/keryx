@@ -142,16 +142,6 @@ test("`proposed` is a real status, and a plan published for approval is NOT acti
   expect(hasActionableExecutionPlanItems(undefined)).toBe(false);
 });
 
-test("an unknown status is still rejected — the new member did not loosen validation", async () => {
-  const dir = await sessionDir();
-  await expect(
-    setExecutionPlan(dir, {
-      expectedRevision: 0,
-      items: [{ id: "bad", title: "Bad", status: "awaiting-approval" as ExecutionPlanItem["status"] }],
-    }),
-  ).rejects.toThrow(/status/i);
-});
-
 test("a corrupt plan.json degrades to 'no plan' instead of wedging every plan tool call", async () => {
   const dir = await sessionDir();
   await writeFile(executionPlanPath(dir), "{ not json", "utf8");

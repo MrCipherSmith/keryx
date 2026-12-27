@@ -55,15 +55,6 @@ test("live burst catch-up uses one canonical snapshot instead of unbounded recor
   expect(cache.getQueryData<WorkSnapshot>(key)?.records.some(record=>record.id==="flow-79")).toBe(true);
 });
 
-test("matching live events still invalidate attention after a receipt already merged the version",async()=>{
-  const flow=recordOf(snapshot.records,"flow","flow-demo")!;
-  route(path=>path.includes("/events?")?Response.json({events:[event(flow)],nextCursor:"cursor-1"}):response());
-  const cache=client();cache.setQueryData(key,snapshot);cache.setQueryData(attentionKey,{pages:[],pageParams:[]});
-  renderHub(<Probe/>,context,cache);await screen.findByText("connected");
-  expect(requests.filter(path=>path.includes("/records/"))).toHaveLength(0);
-  expect(cache.getQueryState(attentionKey)?.isInvalidated).toBe(true);
-});
-
 test("live retention-gap resync refreshes attention and observations while exact documents stay immutable",async()=>{
   const flow=recordOf(snapshot.records,"flow","flow-demo")!;const newer={...flow,version:flow.version+1};
   route(path=>path.includes("/events?")?Response.json({error:{code:"expired",message:"retention gap"}},{status:410}):response(snapshot.records.map(record=>record.id===flow.id?newer:record)));

@@ -90,6 +90,34 @@ const writers: ReadonlyArray<{ owner: KnowledgeOwner; make: (root: string) => Wr
 
 for (const { owner, make, targetRef } of writers) {
   describe(`${owner} owner writer — base version and recovery`, () => {
+    test("authorize() allows owner and editor, denies anyone else", async () => {
+      const writer = make(cwd);
+      expect(await writer.authorize(baseIntent)).toBe(true);
+      expect(await writer.authorize({ ...baseIntent, reviewerAuthority: "editor" })).toBe(true);
+      expect(await writer.authorize({ ...baseIntent, reviewerAuthority: "viewer" as never })).toBe(false);
+    });
+
+    test("refuses to write when the evidence file's content no longer matches its recorded hash", async () => {
+      await seedProposal();
+      // Tamper with the evidence after the proposal recorded its hash.
+      await writeFile(path.join(cwd, ".metaproject", "workspaces", "workspace-a", "session-evidence", "session-a.md"), "tampered content", "utf8");
+      const result = await make(cwd).persist({ ...baseIntent, owner });
+      expect(result).toEqual({ ok: false, code: "evidence_revision_mismatch" });
+    });
+
+    test("refuses to write when the proposal record itself cannot be read", async () => {
+      const result = await make(cwd).persist({ ...baseIntent, owner });
+      expect(result).toEqual({ ok: false, code: "proposal_record_unreadable" });
+    });
+
+    test("recover() finds the receipt persist() wrote, without re-persisting", async () => {
+      await seedProposal();
+      const writer = make(cwd);
+      const first = await writer.persist({ ...baseIntent, owner });
+      if (!("receiptRef" in first)) throw new Error("expected a receipt");
+      expect(await writer.recover({ ...baseIntent, owner })).toEqual(first);
+    });
+
     test("refuses to overwrite a target holding bytes it cannot account for", async () => {
       await seedProposal();
       const target = targetAbsolutePath(cwd, targetRef);

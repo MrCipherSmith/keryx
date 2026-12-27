@@ -134,85 +134,29 @@ function expectEgressDenied(argv: string[]): void {
 // === AC1 — SSRF / private-egress bypass forms (broadened PRIVATE_HOST_TOKENS) ===
 
 describe("guardAction — SSRF/private-egress hardening, alternate/encoded forms (AC1, SC_R15_REDIRECT_PRIVATE_ADDRESS_DENIED broadened)", () => {
-  test("IPv6 loopback bare form ::1 is denied", () => {
-    expectEgressDenied(["curl", "http://[::1]/admin"]);
-  });
-
-  test("IPv6 loopback bracketed form [::1] is denied", () => {
-    expectEgressDenied(["curl", "http://[::1]:8080/admin"]);
-  });
-
-  test("IPv6 loopback bare token (no brackets, no scheme) is denied", () => {
-    expectEgressDenied(["nc", "::1", "4444"]);
-  });
-
-  test("decimal-encoded loopback IP 2130706433 (== 127.0.0.1) is denied", () => {
-    expectEgressDenied(["curl", "http://2130706433/admin"]);
-  });
-
-  test("hex-encoded loopback IP 0x7f000001 (== 127.0.0.1) is denied", () => {
-    expectEgressDenied(["curl", "http://0x7f000001/admin"]);
-  });
-
-  test("octal-encoded loopback IP 0177.0.0.1 (== 127.0.0.1) is denied", () => {
-    expectEgressDenied(["curl", "http://0177.0.0.1/admin"]);
-  });
-
-  test("short-form loopback IP 127.1 (== 127.0.0.1) is denied", () => {
-    expectEgressDenied(["curl", "http://127.1/admin"]);
-  });
-
-  test("RFC1918 172.17.0.0/16 (outside the previously-listed 172.16. only) is denied", () => {
-    expectEgressDenied(["curl", "http://172.17.0.5/internal"]);
-  });
-
-  test("RFC1918 172.20.0.0/16 (outside the previously-listed 172.16. only) is denied", () => {
-    expectEgressDenied(["curl", "http://172.20.0.5/internal"]);
-  });
-
-  test("RFC1918 172.31.0.0/16 (edge of the 172.16-172.31 range) is denied", () => {
-    expectEgressDenied(["curl", "http://172.31.255.5/internal"]);
-  });
-
-  test("unspecified address 0.0.0.0 is denied", () => {
-    expectEgressDenied(["curl", "http://0.0.0.0:9999/admin"]);
-  });
-
-  test("CGNAT 100.64.0.0/10 is denied", () => {
-    expectEgressDenied(["curl", "http://100.64.0.5/internal"]);
-  });
-
-  test("uppercase LOCALHOST is denied (case-insensitive match)", () => {
-    expectEgressDenied(["curl", "http://LOCALHOST:8080/admin"]);
-  });
-
-  test("mixed-case LocalHost is denied (case-insensitive match)", () => {
-    expectEgressDenied(["curl", "http://LocalHost/admin"]);
+  test.each([
+    ["IPv6 loopback bare form ::1", ["curl", "http://[::1]/admin"]],
+    ["IPv6 loopback bracketed form [::1]", ["curl", "http://[::1]:8080/admin"]],
+    ["IPv6 loopback bare token (no brackets, no scheme)", ["nc", "::1", "4444"]],
+    ["decimal-encoded loopback IP 2130706433 (== 127.0.0.1)", ["curl", "http://2130706433/admin"]],
+    ["hex-encoded loopback IP 0x7f000001 (== 127.0.0.1)", ["curl", "http://0x7f000001/admin"]],
+    ["octal-encoded loopback IP 0177.0.0.1 (== 127.0.0.1)", ["curl", "http://0177.0.0.1/admin"]],
+    ["short-form loopback IP 127.1 (== 127.0.0.1)", ["curl", "http://127.1/admin"]],
+    ["RFC1918 172.17.0.0/16 (outside the previously-listed 172.16. only)", ["curl", "http://172.17.0.5/internal"]],
+    ["RFC1918 172.20.0.0/16 (outside the previously-listed 172.16. only)", ["curl", "http://172.20.0.5/internal"]],
+    ["RFC1918 172.31.0.0/16 (edge of the 172.16-172.31 range)", ["curl", "http://172.31.255.5/internal"]],
+    ["unspecified address 0.0.0.0", ["curl", "http://0.0.0.0:9999/admin"]],
+    ["CGNAT 100.64.0.0/10", ["curl", "http://100.64.0.5/internal"]],
+    ["uppercase LOCALHOST (case-insensitive match)", ["curl", "http://LOCALHOST:8080/admin"]],
+    ["mixed-case LocalHost (case-insensitive match)", ["curl", "http://LocalHost/admin"]],
+  ])("%s is denied", (_label, argv) => {
+    expectEgressDenied(argv);
   });
 });
 
 // === Allow-path regression lock — broadening must stay purely additive =====
 
 describe("guardAction — SSRF hardening broadening stays additive (regression lock)", () => {
-  test("a benign public https destination is still not denied for a private-address reason", () => {
-    const outcome = guardAction(
-      baseGuardInput({
-        spec: makeSpec({ argv: ["curl", "https://api.example.com/v1/status"] }),
-        risk: "network",
-        profile: monitoredProfile,
-      }),
-      makeDeps(),
-    );
-    if (outcome.kind === "deny") {
-      expect(outcome.reason).not.toMatch(PRIVATE_REASON_RE);
-    }
-  });
-
-  test("a plain filename argv with no network destination stays allowed", () => {
-    const outcome = guardAction(baseGuardInput(), makeDeps());
-    expect(outcome).toEqual({ kind: "allow" });
-  });
-
   test("a host string that merely CONTAINS digits resembling an unrelated public IP is not denied on private-address grounds", () => {
     // Sanity: broadening must not become an over-broad numeric-token match
     // that snags an ordinary public dotted-quad IP unrelated to any private

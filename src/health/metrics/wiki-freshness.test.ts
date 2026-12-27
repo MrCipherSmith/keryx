@@ -75,6 +75,8 @@ describe("measurement (AC2, AC4)", () => {
     expect(metric.ratio).toBeCloseTo(34 / 44, 5);
     // `fyi` rows are advisory and are not "needing attention".
     expect(metric.actionable).toBe(2);
+    // Reading the metric creates nothing beside the report.
+    expect(await readdir(path.join(cwd, ".metaproject"))).toEqual(["data"]);
   });
 
   test("the rendered line shows the excluded count so the ratio cannot hide it", async () => {
@@ -105,11 +107,6 @@ describe("stale evidence (AC5)", () => {
     expect(renderWikiFreshnessLine(metric)).toContain("STALE EVIDENCE");
   });
 
-  test("a fresh report is not marked stale", async () => {
-    const cwd = await project({ totals: TOTALS, pages: [] });
-    expect((await readWikiFreshnessMetric(cwd, { now })).status).toBe("measured");
-  });
-
   test("staleAfterDays 0 disables the check", async () => {
     const cwd = await project({ totals: TOTALS, pages: [] }, "2020-01-01T00:00:00Z");
     expect((await readWikiFreshnessMetric(cwd, { now, staleAfterDays: 0 })).status).toBe("measured");
@@ -117,21 +114,6 @@ describe("stale evidence (AC5)", () => {
 });
 
 describe("cost (AC8)", () => {
-  test("works with no graph and no wiki present at all", async () => {
-    // The honest form of "reads one file": the metric resolves in a project
-    // that has NO graph storage and NO wiki directory. If it consulted either,
-    // this would fail — and `health run` would be starting a traversal it has
-    // no business doing.
-    const cwd = await project({ totals: TOTALS, pages: [{ confidence: "must-refresh" }] });
-    const metric = await readWikiFreshnessMetric(cwd, { now });
-
-    expect(metric.status).toBe("measured");
-    expect(metric.actionable).toBe(1);
-    // Nothing but the report file was ever created in this project.
-    const entries = await readdir(path.join(cwd, ".metaproject"));
-    expect(entries).toEqual(["data"]);
-  });
-
   test("a wiki full of pages does not change the numbers — they come from the report", async () => {
     const cwd = await project({ totals: TOTALS, pages: [] });
     await mkdir(path.join(cwd, ".metaproject", "wiki", "components"), { recursive: true });

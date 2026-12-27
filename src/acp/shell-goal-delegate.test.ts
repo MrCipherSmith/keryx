@@ -18,7 +18,7 @@ afterEach(async () => {
   for (const h of open.splice(0)) await h.end();
 });
 
-type KeryxMeta = { effects?: string[]; refused?: boolean; prompt?: string };
+type KeryxMeta = { effects?: string[]; refused?: boolean; prompt?: string; terminal?: unknown };
 async function command(h: ShellHarness, sessionId: string, name: string, args: string): Promise<{ text: string; meta: KeryxMeta; id: number }> {
   const id = h.request(M.command, { sessionId, name, args });
   const reply = await h.waitFor((f) => f.id === id);
@@ -135,6 +135,9 @@ test("/delegate asks to run (execute, allow once or reject once only), then stre
   const result = reply.result as { text: string; _meta: { keryx: KeryxMeta } };
   expect(result._meta.keryx.refused).toBeUndefined();
   expect(result.text).toContain("Completed: found 3 issues");
+  // A client with no terminal capability gets the headless run only: no `openTerminal` effect and no launch.
+  expect(result._meta.keryx.effects ?? []).toEqual([]);
+  expect(result._meta.keryx.terminal).toBeUndefined();
 
   expect(port.run.requests).toHaveLength(1);
   expect(port.run.requests[0]).toMatchObject({ task: "audit the parser", mode: "read_only" });

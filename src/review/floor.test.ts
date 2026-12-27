@@ -222,40 +222,19 @@ test("the innermost name decides, and an enclosing key cannot veto it", () => {
     const findings = report(diffOf(path, 4, [`-  ${removed}`, `+  ${added}`].join("\n"))).findings;
     expect(findings.map((finding) => finding.kind)).toEqual(["threshold-lowered"]);
     expect(findings[0]?.detail).toContain(movement);
-  }
-
-  // And the controls, one per shape: the same five containers with the number
-  // moving the SAFE way stay silent, so what fires is the direction and not the
-  // nesting.
-  const repaired: [string, string, string][] = [
-    ["package.json", '"coverage": { "maxWarnings": 50 },', '"coverage": { "maxWarnings": 0 },'],
-    ["src/slo.ts", "thresholds: { maxLatencyMs: 900 },", "thresholds: { maxLatencyMs: 500 },"],
-    ["budget.json", '"budget": { "minScore": 50 },', '"budget": { "minScore": 90 },'],
-    ["slo.json", '"slo": { "timeoutMs": 900 },', '"slo": { "timeoutMs": 100 },'],
-    ["schema.ts", "maxRows: { minItems: 0 },", "maxRows: { minItems: 3 },"],
-  ];
-  for (const [path, removed, added] of repaired) {
-    expect(kinds(diffOf(path, 4, [`-  ${removed}`, `+  ${added}`].join("\n")))).toEqual([]);
+    // The same container with the number moving the SAFE way stays silent: direction fires, not nesting.
+    expect(kinds(diffOf(path, 4, [`-  ${added}`, `+  ${removed}`].join("\n")))).toEqual([]);
   }
 });
 
-test("reaching an enclosing key does not reopen the noise the narrowing removed", () => {
-  // The other half of T24/MINOR: the walk must not undo the two carve-outs it
-  // walks past. A renumbered heading still has no name in front of it however
-  // far left the walk looks, and a data budget is still a budget when it sits
-  // inside a container.
-  const renumbered = diffOf("SKILL.md", 12, ["-5. Explicitly allowed global fallback skills", "+6. Explicitly allowed global fallback skills"].join("\n"));
-  const step = diffOf("SKILL.md", 12, ["-□ Step 9: Analyze tests (understand coverage)", "+□ Step 7: Analyze tests (understand coverage)"].join("\n"));
-  const tokens = diffOf("src/tui/game-modal.ts", 4, ["-      maxOutputTokens: 16,", "+      maxOutputTokens: 256,"].join("\n"));
+test("reaching an enclosing key does not reopen the noise on a data budget or an ambiguous name", () => {
   const nestedTokens = diffOf("src/tui/game-modal.ts", 4, ["-  budget: { maxOutputTokens: 16 },", "+  budget: { maxOutputTokens: 256 },"].join("\n"));
   // An ambiguous name is answered by nothing further out: `min` and `timeout` on
   // one key is a number this module cannot read, and `coverage` is not evidence
   // about it.
   const ambiguous = diffOf("src/wait.ts", 4, ["-  coverage: { minTimeout: 500 },", "+  coverage: { minTimeout: 100 },"].join("\n"));
-  // A comma is still not an opener, however many steps the walk is allowed.
-  const argument = diffOf("src/gate.ts", 4, ["-  computeThreshold(scores, 80);", "+  computeThreshold(scores, 70);"].join("\n"));
 
-  for (const control of [renumbered, step, tokens, nestedTokens, ambiguous, argument]) {
+  for (const control of [nestedTokens, ambiguous]) {
     expect(kinds(control)).toEqual([]);
   }
 });

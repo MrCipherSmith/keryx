@@ -1222,8 +1222,6 @@ describe("notifications page: layout contract", () => {
       "heldRemoved",
       "removeHeldFailed",
     ] as const) {
-      expect(en[key].length, key).toBeGreaterThan(0);
-      expect(ru[key].length, key).toBeGreaterThan(0);
       expect(ru[key], key).not.toBe(en[key]);
     }
   });

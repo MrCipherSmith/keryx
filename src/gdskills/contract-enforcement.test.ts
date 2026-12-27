@@ -139,6 +139,11 @@ export function enforcementProblems(
   return problems;
 }
 
+/** A registry of one made-up contract that declares `enforcement`. */
+const fakeContracts = (enforcement: ContractInfo["enforcement"], name = "agent-event") => [
+  { name, fileName: "x.json", description: "d", enforcement } as ContractInfo,
+];
+
 const readFromTree = (relPath: string): string | undefined => {
   const abs = path.join(ROOT, relPath);
   return existsSync(abs) ? readFileSync(abs, "utf8") : undefined;
@@ -173,14 +178,7 @@ describe("every registered contract states whether it is enforced, and the state
   });
 
   test("a declared enforcement point that does not load the schema fails", () => {
-    const fake = [
-      {
-        name: "agent-event",
-        fileName: "x.json",
-        description: "d",
-        enforcement: { kind: "production", module: "src/lib/templates.ts", refuses: "nothing, in fact" },
-      } as ContractInfo,
-    ];
+    const fake = fakeContracts({ kind: "production", module: "src/lib/templates.ts", refuses: "nothing, in fact" });
     const problems = enforcementProblems(fake, readFromTree);
     expect(problems.join("\n")).toContain("no live loadSchema");
   });
@@ -195,14 +193,7 @@ describe("every registered contract states whether it is enforced, and the state
       "/** Example: loadSchema(\"agent-event\") */",
       "export const nothing = 1;",
     ].join("\n");
-    const fake = [
-      {
-        name: "agent-event",
-        fileName: "x.json",
-        description: "d",
-        enforcement: { kind: "production", module: "src/fake.ts", refuses: "r" },
-      } as ContractInfo,
-    ];
+    const fake = fakeContracts({ kind: "production", module: "src/fake.ts", refuses: "r" });
 
     const problems = enforcementProblems(fake, (p) => (p === "src/fake.ts" ? commented : undefined));
     expect(problems.join("\n")).toContain("no live loadSchema");
@@ -212,14 +203,7 @@ describe("every registered contract states whether it is enforced, and the state
     // Anti-vacuity for the stripper: if it ate real code too, the check would
     // reject everything and the test above would pass for the wrong reason.
     const live = 'const schema = await loadSchema("agent-event");';
-    const fake = [
-      {
-        name: "agent-event",
-        fileName: "x.json",
-        description: "d",
-        enforcement: { kind: "production", module: "src/fake.ts", refuses: "r" },
-      } as ContractInfo,
-    ];
+    const fake = fakeContracts({ kind: "production", module: "src/fake.ts", refuses: "r" });
 
     const problems = enforcementProblems(fake, (p) => (p === "src/fake.ts" ? live : undefined));
     expect(problems.join("\n")).not.toContain("no live loadSchema");
@@ -231,56 +215,24 @@ describe("every registered contract states whether it is enforced, and the state
     // still passed. So a claim must also be paired with a test that drives the
     // refusal through the real path.
     const live = 'const schema = await loadSchema("orchestrator-state");';
-    const fake = [
-      {
-        name: "orchestrator-state",
-        fileName: "x.json",
-        description: "d",
-        enforcement: { kind: "production", module: "src/fake.ts", refuses: "r" },
-      } as ContractInfo,
-    ];
+    const fake = fakeContracts({ kind: "production", module: "src/fake.ts", refuses: "r" }, "orchestrator-state");
 
     const problems = enforcementProblems(fake, (p) => (p === "src/fake.ts" ? live : undefined));
     expect(problems.join("\n")).toContain("no live-refusal test is registered");
   });
 
   test("a declared enforcement point that does not exist fails", () => {
-    const fake = [
-      {
-        name: "agent-event",
-        fileName: "x.json",
-        description: "d",
-        enforcement: { kind: "production", module: "src/does/not/exist.ts", refuses: "r" },
-      } as ContractInfo,
-    ];
+    const fake = fakeContracts({ kind: "production", module: "src/does/not/exist.ts", refuses: "r" });
     expect(enforcementProblems(fake, readFromTree)[0]).toContain("does not exist");
   });
 
   test("a test file cannot be the enforcement point", () => {
-    const fake = [
-      {
-        name: "agent-event",
-        fileName: "x.json",
-        description: "d",
-        enforcement: {
-          kind: "production",
-          module: "src/gdskills/contract-enforcement.test.ts",
-          refuses: "r",
-        },
-      } as ContractInfo,
-    ];
+    const fake = fakeContracts({ kind: "production", module: "src/gdskills/contract-enforcement.test.ts", refuses: "r" });
     expect(enforcementProblems(fake, readFromTree)[0]).toContain("a test file");
   });
 
   test("an unenforced contract must say why", () => {
-    const fake = [
-      {
-        name: "agent-event",
-        fileName: "x.json",
-        description: "d",
-        enforcement: { kind: "none", reason: "   " },
-      } as ContractInfo,
-    ];
+    const fake = fakeContracts({ kind: "none", reason: "   " });
     expect(enforcementProblems(fake, readFromTree)[0]).toContain("no reason");
   });
 });

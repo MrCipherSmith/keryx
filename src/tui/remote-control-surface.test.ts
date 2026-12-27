@@ -529,16 +529,6 @@ test("commands tab: only remote commands, newest first, with the time", () => {
   expect(lines.join("\n")).not.toContain("heartbeat");
 });
 
-test("commands tab: a refused command is listed with the reason", () => {
-  const lines = formatRemoteCommandLines({ ...ON, events: COMMAND_EVENTS });
-  expect(lines.some((line) => line.includes("refused /mcp") && line.includes("Not available remotely"))).toBe(true);
-});
-
-test("commands tab: a confirmation still waiting for a press is listed", () => {
-  const lines = formatRemoteCommandLines({ ...ON, events: COMMAND_EVENTS });
-  expect(lines.some((line) => line.includes("/mode waiting for a press in the topic"))).toBe(true);
-});
-
 test("commands tab: an empty note, and at most the ring size", () => {
   expect(formatRemoteCommandLines(ON)).toEqual(["No remote commands yet."]);
   const many = Array.from({ length: REMOTE_EVENT_LIMIT + 5 }, (_, i) => at(i % 60, "command", `/cmd${i}`));
@@ -552,7 +542,7 @@ test("modal commands tab: paints the recent remote commands and follows the live
   expect(m.text("commands")).toBe("No remote commands yet.");
   status = { ...ON, events: COMMAND_EVENTS };
   m.switchTo("commands");
-  expect(m.text("commands")).toContain("refused /mcp");
+  expect(m.text("commands")).toContain("refused /mcp: Not available remotely. Run it in the shell.");
   expect(m.text("commands")).toContain("/mode waiting for a press in the topic");
   expect(m.text("commands")).not.toContain("fix the build");
 });

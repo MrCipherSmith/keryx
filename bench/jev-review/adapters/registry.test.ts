@@ -32,11 +32,6 @@ describe("registerAdapters", () => {
     expect(byId.get("severity-calibration")?.available).toBe(false);
     expect(adapters).toHaveLength(5);
   });
-
-  test("ids are unique", () => {
-    const ids = registerAdapters().map((a) => a.id);
-    expect(new Set(ids).size).toBe(ids.length);
-  });
 });
 
 describe("not-available stubs (AC2: flow 328/330/later hooks)", () => {

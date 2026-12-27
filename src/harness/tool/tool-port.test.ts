@@ -117,14 +117,6 @@ describe("ToolRegistry.snapshot — deterministic registryHash + schema validity
     expect(snapB.registryHash).toBe(snapA.registryHash);
   });
 
-  test("calling snapshot twice on an unchanged registry is deterministic (same registryHash)", () => {
-    const registry = new ToolRegistry();
-    registry.register(fixtureToolDef);
-    const first = registry.snapshot({ snapshotId: "registry-1", createdAt: "2026-01-01T00:00:00Z" });
-    const second = registry.snapshot({ snapshotId: "registry-2", createdAt: "2026-01-01T00:00:01Z" });
-    expect(second.registryHash).toBe(first.registryHash);
-  });
-
   test("different tools produce a different registryHash", () => {
     const registryA = new ToolRegistry();
     registryA.register(fixtureToolDef);

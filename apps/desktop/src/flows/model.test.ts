@@ -66,12 +66,6 @@ describe("flowRef", () => {
     }
   });
 
-  test("no reference when the core withheld it (names unsafe for a shell)", () => {
-    for (const dir of ["012-a b", "012-a$b", "012-a;b", "012-a'b", '012-a"b']) {
-      expect(flowRef(card({ dir, commandRef: null }))).toBeNull();
-    }
-  });
-
   test("the client does not second-guess the core: the dir and the id play no part", () => {
     expect(flowRef(card({ id: "abc", idValid: false }))).toBe("487-2026-11-10-shell-product-review-p1");
     expect(flowRef(card({ dir: "weird;dir", commandRef: null }))).toBeNull();

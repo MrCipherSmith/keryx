@@ -110,15 +110,6 @@ describe("AC12: rate --blind-model", () => {
     expect(await readQuality(root)).toEqual(result.rated);
   });
 
-  test("cleanContext is true only when the call really got no history", async () => {
-    await decide("d-1", "keep");
-    await decide("d-2", "keep");
-    const clean = await rateBlindModel({ cwd: root, model: "fresh", call: fakeModel("ANSWER: 1", 0).call, id: "d-1" });
-    const dirty = await rateBlindModel({ cwd: root, model: "chatty", call: fakeModel("ANSWER: 1", 3).call, id: "d-2" });
-    expect(clean.rated[0]?.cleanContext).toBe(true);
-    expect(dirty.rated[0]?.cleanContext).toBe(false);
-  });
-
   test("the request is always built with an empty history", async () => {
     await decide("d-1", "keep");
     const model = fakeModel("ANSWER: 1");

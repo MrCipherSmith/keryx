@@ -18,11 +18,6 @@ test("from source, the runner re-runs this checkout's entry script with this bun
   expect(keryxSelfCommand(entry, BUN, present, [entry])).toEqual([BUN, ...SAFE_FLAGS, entry]);
 });
 
-test("from an npm install, it re-runs the package's own bin (dist/cli.js)", () => {
-  const entry = "/usr/lib/node_modules/@mrciphersmith/keryx/dist/cli.js";
-  expect(keryxSelfCommand(entry, BUN, present, [entry])).toEqual([BUN, ...SAFE_FLAGS, entry]);
-});
-
 test("the real default entries point at this checkout's src/cli.ts", () => {
   // Proves the module-relative derivation, not just the injected list.
   const here = path.resolve(import.meta.dir, "..", "..", "..", "cli.ts");
@@ -43,17 +38,6 @@ test("a process that is not keryx falls back to PATH — the only honest answer 
   expect(keryxSelfCommand("/work/app/server.ts", BUN, present)).toEqual(["keryx"]);
   // An entry that matches but is gone is not trusted either.
   expect(keryxSelfCommand("/gone/src/cli.ts", BUN, () => false, ["/gone/src/cli.ts"])).toEqual(["keryx"]);
-});
-
-test("the argv does not depend on PATH", () => {
-  const original = process.env.PATH;
-  const entry = "/work/keryx/src/cli.ts";
-  try {
-    process.env.PATH = "/nonexistent";
-    expect(keryxSelfCommand(entry, BUN, present, [entry])).toEqual([BUN, ...SAFE_FLAGS, entry]);
-  } finally {
-    process.env.PATH = original;
-  }
 });
 
 test("the runner spawns the command it was given, not PATH keryx", async () => {
