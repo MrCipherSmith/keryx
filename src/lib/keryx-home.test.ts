@@ -1,7 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import os from "node:os";
 import path from "node:path";
-import { resolveHookHomeDir } from "../harness/hooks/config";
 import {
   resolveKeryxHomeDir,
   USER_STORE_DIRNAME,
@@ -93,36 +92,6 @@ describe("keryx-home", () => {
 
       expect(paths.root).toBe("/explicit/home/.keryx");
       expect(paths.skills).toBe("/explicit/home/.keryx/skills");
-    });
-  });
-
-  describe("resolveHookHomeDir compatibility", () => {
-    it("returns the same as resolveKeryxHomeDir for the same inputs", () => {
-      const env: NodeJS.ProcessEnv = { KERYX_HOME: "/test/home" };
-
-      const hookResult = resolveHookHomeDir(env);
-      const keryxResult = resolveKeryxHomeDir(env);
-
-      expect(hookResult).toBe(keryxResult);
-    });
-
-    it("returns the same with explicit homeDir", () => {
-      const env: NodeJS.ProcessEnv = { KERYX_HOME: "/env/home" };
-      const explicit = "/explicit/home";
-
-      const hookResult = resolveHookHomeDir(env, explicit);
-      const keryxResult = resolveKeryxHomeDir(env, explicit);
-
-      expect(hookResult).toBe(keryxResult);
-    });
-
-    it("returns the same with no KERYX_HOME", () => {
-      const env: NodeJS.ProcessEnv = {};
-
-      const hookResult = resolveHookHomeDir(env);
-      const keryxResult = resolveKeryxHomeDir(env);
-
-      expect(hookResult).toBe(keryxResult);
     });
   });
 });

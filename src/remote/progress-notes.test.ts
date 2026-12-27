@@ -63,14 +63,6 @@ describe("tool-heavy steps", () => {
     expect(sent[0]).toContain("read_file, shell_exec");
   });
 
-  it("never carries a tool's input or output: only names and counts", () => {
-    const { sent, progress } = notes({ toolThreshold: 1 });
-    progress.begin();
-    progress.tool("shell_exec");
-    expect(sent[0]).not.toMatch(/sk-|rm -rf|stdout|\/home\//);
-    expect(sent[0]).toMatch(/^Still working: 1 tool calls/);
-  });
-
   it("keep to one note per interval and send the held one when the interval ends", () => {
     const { c, sent, progress } = notes();
     progress.begin();

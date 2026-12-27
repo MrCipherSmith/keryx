@@ -9,7 +9,6 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  DEFAULT_EXTERNAL_SETTING,
   ExternalBlockedError,
   readProjectExternalSetting,
   readUserExternalSetting,
@@ -28,10 +27,6 @@ async function tempDir(prefix: string): Promise<string> {
   roots.push(dir);
   return dir;
 }
-
-test("DEFAULT_EXTERNAL_SETTING is \"on\" — pre-flow-346 behavior is unchanged when nothing is configured", () => {
-  expect(DEFAULT_EXTERNAL_SETTING).toBe("on");
-});
 
 test("resolveExternalSetting: nothing configured -> default \"on\"", async () => {
   const cwd = await tempDir("keryx-external-switch-default-cwd-");

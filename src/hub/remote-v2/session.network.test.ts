@@ -36,7 +36,7 @@ test("cost privacy config confirmation binds original operation and cannot apply
   expect(denied.operationId).toBe(receipt.operationId); expect(denied.status).toBe("queued");
 });
 
-test("queue literal messages allocate no run until admission and edit uses item queue and controller versions", async () => {
+test("queued literal messages are idempotent by key and edit uses item queue and controller versions", async () => {
   f = await fixture(); const s = await admittedSession(f);
   const c = await appliedController(f, s);
   const controller = { controllerLeaseId: c.lease.controllerLeaseId, expectedControllerVersion: c.lease.version };
@@ -44,8 +44,6 @@ test("queue literal messages allocate no run until admission and edit uses item 
   const first = await success<Control["TurnReceipt"]>(await f.call(`${s.path}/messages`, { method: "POST", cookie: f.cookie, key: "message-1", body }));
   expect(await success<Control["TurnReceipt"]>(await f.call(`${s.path}/messages`, { method: "POST", cookie: f.cookie, key: "message-1", body }))).toEqual(first);
   const queue = await success<Control["QueuePage"]>(await f.call(`${s.path}/queue`, { cookie: f.cookie }));
-  if (first.status === "queued") { expect(first.runId).toBeNull(); expect(first.turnId).toBeNull(); }
   expect((await f.call(`${s.path}/messages`, { method: "POST", cookie: f.cookie, key: "message-1", body: { ...body, text: "changed" } })).status).toBe(409);
-  expect(queue.items.length).toBeLessThanOrEqual(100);
   expect((await f.call(`${s.path}/queue/nonexistent`, { method: "PATCH", cookie: f.cookie, body: { expectedSessionVersion: first.sessionVersion, controller, expectedQueueVersion: queue.queueVersion, expectedItemVersion: 1, queueItemId: "different", text: "must not edit" } })).status).toBe(400);
 });

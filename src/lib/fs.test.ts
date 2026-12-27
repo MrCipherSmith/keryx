@@ -60,10 +60,6 @@ async function definitelyDeadPid(): Promise<number> {
   return proc.pid;
 }
 
-test("DEFAULT_LOCK_STALE_MS is the single source of truth for the 30s threshold — the SAME value withFileLock's own inline default already used, not a second hardcoded literal", () => {
-  expect(DEFAULT_LOCK_STALE_MS).toBe(30000);
-});
-
 test("isLockHeld: a fresh-mtime lock (younger than staleMs) counts as held even with no owner.json yet — the narrow mkdir/writeFile(owner.json) acquisition window must never read as 'not held'", async () => {
   const dir = await tempDir();
   const lockPath = path.join(dir, "slate.json.lock");

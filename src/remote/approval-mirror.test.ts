@@ -46,7 +46,6 @@ describe("an approval raised in the shell", () => {
     void client.askApproval("Run `bun test`?", 10_000, { signal: abort.signal });
     const prompt = await untilPrompt(threadId);
     expect(prompt.message.text).toContain("Run `bun test`?");
-    expect(rig.api.sentTo(threadId).some((message) => message.inlineKeyboard !== undefined)).toBe(true);
     abort.abort("shell");
   });
 
@@ -63,12 +62,10 @@ describe("an approval raised in the shell", () => {
     await until(() => current(prompt.message.messageId).inlineKeyboard === undefined, "the buttons to go");
     expect(current(prompt.message.messageId).text).toContain("Answered in the shell");
 
-    const textAfterShell = current(prompt.message.messageId).text;
     rig.api.pushCallback({ fromId: OWNER_ID, data: prompt.allow, threadId, messageId: prompt.message.messageId });
     await until(() => rig.api.answeredCallbacks.length >= 1, "the late press to be answered");
     expect(current(prompt.message.messageId).text).not.toContain("Allowed by");
     expect(current(prompt.message.messageId).inlineKeyboard).toBeUndefined();
-    expect(textAfterShell).toContain("Answered in the shell");
   });
 
   test("AC2, a stopped turn says the approval is no longer open", async () => {

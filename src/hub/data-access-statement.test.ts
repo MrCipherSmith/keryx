@@ -30,8 +30,6 @@ async function pinned(fact: string, assertions: () => void | Promise<void>, stat
 }
 
 const ORIGIN = "https://hub.example";
-// A compile-time pin of the same set: a new role does not type-check until it is sorted into people or agents here.
-const ROLES: Record<Principal["role"], Principal["kind"]> = { operator: "human", reviewer: "human", agent: "agent" };
 
 async function withHub(run: (hub: { fetch(request: Request): Response | Promise<Response>; tokens: { operator: string; reviewer: string; agent: string } }) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "hub-data-access-"));
@@ -44,8 +42,7 @@ const signIn = (token: string) => new Request(ORIGIN + "/hub/v1/session", { meth
 describe("facts behind the data access statement", () => {
   test("people have exactly the operator and reviewer roles", () =>
     pinned("The roles of a principal are operator, reviewer (people) and agent.", () => {
-      expect(Object.entries(ROLES).filter(([, kind]) => kind === "human").map(([role]) => role).sort()).toEqual(["operator", "reviewer"]);
-      // The union itself, read from its definition: the type above disappears at run time.
+      // The union itself, read from its definition.
       const contracts = readFileSync(resolve(import.meta.dir, "contracts.ts"), "utf8");
       expect(contracts).toContain('kind: "human" | "agent"; role: "operator" | "reviewer" | "agent";');
     }));

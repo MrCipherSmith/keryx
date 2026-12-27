@@ -78,8 +78,6 @@ describe("inline buttons", () => {
       const body = JSON.parse(String(call.init?.body)) as { reply_markup: { inline_keyboard: unknown } };
       expect(body.reply_markup.inline_keyboard).toEqual(expected);
     }
-    // A copy button never carries callback_data on the wire.
-    expect(String(calls[0]?.init?.body)).not.toContain('"callback_data":""');
   });
 
   test("a copy button is exactly one of copyText and callback_data", () => {

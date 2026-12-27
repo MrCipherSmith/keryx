@@ -2,7 +2,6 @@ import { mkdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
-import * as localIgnore from "./git-local-ignore";
 import {
   explainIgnoredPaths,
   isPathIgnored,
@@ -57,12 +56,6 @@ test("isPathIgnored answers for untracked and for tracked paths", async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
-
-// Flow 361 review round 1, F-007: the additive writer had no caller outside
-// its tests and ignored the subdirectory prefix; the replace writer is the one.
-test("the additive exclude writer is gone; replaceLocalIgnoreBlock is the only writer", () => {
-  expect("ensureLocalIgnorePatterns" in localIgnore).toBe(false);
 });
 
 test("replaceLocalIgnoreBlock creates info/ when it is missing", async () => {

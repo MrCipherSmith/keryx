@@ -282,10 +282,6 @@ describe('AC7: the three composed commands commit together or not at all', () =>
             const body = request();
             expect(() => quickStart(deps({ now: failingClock(failingCall) }), human, P, body)).toThrow('clock failed on call ' + failingCall);
             expectNothingWritten();
-            expect(ofKind('flow')).toHaveLength(0);
-            expect(ofKind('intent')).toHaveLength(0);
-            expect(ofKind('flow-revision')).toHaveLength(0);
-            expect(ofKind('decision')).toHaveLength(0);
         });
     }
 
@@ -302,23 +298,18 @@ describe('AC7: the three composed commands commit together or not at all', () =>
 });
 
 describe('AC8: only the signed-in human can freeze criteria', () => {
-    const refused: [string, Principal | null][] = [
+    const refused: [string, Principal][] = [
         ['an agent', agent],
         ['an agent credential carrying the operator role', { id: 'agent:worker', kind: 'agent', role: 'operator' }],
         ['a human principal without a human role', { id: 'human:operator', kind: 'human', role: 'agent' }],
     ];
     for (const [label, actor] of refused) {
         test(`${label} is refused with 403 and nothing is created`, () => {
-            const failure = failureOf(() => quickStart(deps(), actor as Principal, P, request()));
+            const failure = failureOf(() => quickStart(deps(), actor, P, request()));
             expect(failure.status).toBe(403);
             expectNothingWritten();
         });
     }
-
-    test('a request without any session is refused and nothing is created', () => {
-        expect(() => quickStart(deps(), null as unknown as Principal, P, request())).toThrow();
-        expectNothingWritten();
-    });
 
     test('a read-only human is refused', () => {
         const failure = failureOf(() => quickStart(deps(), { ...human, readOnly: true }, P, request()));

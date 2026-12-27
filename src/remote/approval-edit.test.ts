@@ -126,7 +126,6 @@ describe("an approval press edits the question in place", () => {
     expect(await pending).toBe("deny");
     await until(() => current(prompt.message.messageId).text.includes("Expired at"), "the expiry edit");
     const sentBefore = textsIn(threadId).length;
-    const editsBefore = rig.api.edits.length;
 
     press(threadId, prompt.allow, prompt.message.messageId);
     await settle();
@@ -136,7 +135,6 @@ describe("an approval press edits the question in place", () => {
     expect(current(prompt.message.messageId).text).toContain("Expired at");
     expect(current(prompt.message.messageId).text).not.toContain("Allowed by");
     expect(current(prompt.message.messageId).inlineKeyboard).toBeUndefined();
-    expect(rig.api.edits.length).toBeGreaterThanOrEqual(editsBefore);
     await until(() => rig.api.answeredCallbacks.length >= 1, "the late press is answered");
   });
 

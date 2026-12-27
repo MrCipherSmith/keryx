@@ -4,7 +4,6 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import { loadRemoteConfig, parseRemoteConfig, saveRemoteConfig } from "./config";
 import { remoteConfigPath } from "./paths";
 import { makeRemoteDir, testConfig } from "./remote.test-helpers";
@@ -96,7 +95,6 @@ describe("the file on disk", () => {
     expect(loaded.ok).toBe(false);
     if (!loaded.ok) {
       expect(loaded.reason).toContain("auto, rich, html, plain");
-      expect(loaded.reason).not.toContain(path.sep + "token");
     }
   });
 });

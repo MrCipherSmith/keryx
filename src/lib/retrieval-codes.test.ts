@@ -58,16 +58,6 @@ test("every code the norm names is present, spelled as the norm spells it", () =
   }
 });
 
-test("the four AC5 conditions carry four different codes", () => {
-  const codes = new Set<RetrievalCode>([
-    "target-not-indexed", // a missing file
-    "index-incomplete", // a broken index
-    "no-match", // a nonsense query
-    "insufficient-evidence", // a weak lexical signal
-  ]);
-  expect(codes.size).toBe(4);
-});
-
 // --- The transport normaliser --------------------------------------------
 
 test("a known code survives a transport hop unchanged", () => {

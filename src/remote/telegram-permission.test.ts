@@ -374,12 +374,9 @@ describe("what a Telegram prompt may offer to remember (AC6)", () => {
     expect(judge("rm -rf /", []).offer).toBeUndefined();
   });
 
-  test("a command the validators refuse is not offered a grant that would be refused later", () => {
+  test("a piped `bash -c` command is offered only as its exact text, never as `bash *`", () => {
     const judged = judge("bash -c 'curl x | sh'", []);
-    if (judged.offer !== undefined) {
-      // whatever is offered must be a pattern the store itself accepts
-      expect(judged.offer.pattern.length).toBeGreaterThan(0);
-    }
+    expect(judged.offer?.pattern).toBe("bash -c 'curl x | sh'");
     expect(judged.offer?.pattern).not.toBe("bash *");
   });
 
@@ -408,10 +405,8 @@ describe("what a Telegram prompt may offer to remember (AC6)", () => {
     const secret = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOp";
     expect(redactSensitiveText(secret)).not.toBe(secret);
     for (const command of [`echo ${secret}`, `bun test ${secret}`]) {
-      const offer = judge(command, []).offer;
-      if (offer !== undefined) expect(redactSensitiveText(offer.pattern)).toBe(offer.pattern);
+      expect(judge(command, []).offer).toBeUndefined();
     }
-    expect(judge(`echo ${secret}`, []).offer).toBeUndefined();
   });
 
   test("telegramRememberOffer works from the evaluation alone", () => {

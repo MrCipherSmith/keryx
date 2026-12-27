@@ -44,11 +44,6 @@ test("FORCE_COLOR emits ANSI escape codes wrapping the text", () => {
   expect(painted).toContain("[39m");
 });
 
-test("symbols are stable plain-text glyphs", () => {
-  expect(symbols.ok).toBe("✓");
-  expect(symbols.arrow).toBe("→");
-});
-
 // --- flow 031: renderMarkdown (pure, deterministic) ---
 
 function forceColor(): void {

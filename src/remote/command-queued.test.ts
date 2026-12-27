@@ -2,16 +2,10 @@
 // notice in the topic, when main is busy. Nothing is refused for being busy, and nothing waits on the command line.
 
 import { describe, expect, it } from "bun:test";
-import { classifyRemoteCommand, QUEUED_WHEN_BUSY_COMMANDS, REMOTE_COMMANDS, REMOTE_REFUSED, remoteMenu } from "./command-gateway";
+import { classifyRemoteCommand, QUEUED_WHEN_BUSY_COMMANDS } from "./command-gateway";
 import { commandHarness, waitFor } from "./command.test-helpers";
 
 describe("the gateway (AC4)", () => {
-  it("no longer refuses /route, and puts it on the menu", () => {
-    expect(REMOTE_REFUSED.route).toBeUndefined();
-    expect(REMOTE_COMMANDS.some((spec) => spec.name === "route")).toBe(true);
-    expect(remoteMenu().some((entry) => entry.command === "route")).toBe(true);
-  });
-
   it("/route shows at once, /route on and off ask first, anything else is refused", () => {
     expect(classifyRemoteCommand("/route")).toEqual({ kind: "run", command: "route", line: "/route" });
     for (const arg of ["on", "off"]) {

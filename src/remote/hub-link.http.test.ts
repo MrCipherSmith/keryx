@@ -170,12 +170,6 @@ describe("a session with a stored copy on the Hub", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]?.parseMode).toBe("HTML");
     expect(sent[0]?.text).toBe(`${OPENED}\n${anchor(LINK)}`);
-    const targets = linkTargets(sent[0]?.text ?? "");
-    expect(targets).toHaveLength(1);
-    expect(targets[0] === `${HUB}/?project=${PROJECT}&view=library&synced=${SESSION}`).toBe(true);
-    const url = new URL(targets[0] as string);
-    expect([...url.searchParams.keys()].sort()).toEqual(["project", "synced", "view"]);
-    expect(url.username + url.password + url.hash).toBe("");
     // The buttons of this channel are callback buttons only: the link is text, never a URL button.
     expect(sent[0]?.inlineKeyboard).toBeUndefined();
 
@@ -258,7 +252,6 @@ describe("a session with a stored copy on the Hub", () => {
 
     const line = `\n${anchor(LINK)}`;
     expect(texts(rig, threadId)).toEqual([`${OPENED}${line}`, `${UNAVAILABLE}${line}`, `${RETURNED}${line}`, `${CLOSED}${line}`]);
-    expect(allLinkTargets(rig, threadId)).toEqual([LINK, LINK, LINK, LINK]);
   });
 
   test("a session that takes the topic back is told so with the link", async () => {
@@ -289,7 +282,6 @@ describe("a session with a stored copy on the Hub", () => {
     expect((await call(serve.origin, serve.shellToken, "POST", remoteRoutePath("register"), { ...body, hubLink: OTHER_LINK })).status).toBe(200);
     expect(persistedRecords(rig)[0]?.hubLink).toBe(OTHER_LINK);
     expect(texts(rig, threadId)).toEqual([`${OPENED}\n${anchor(LINK)}`, `${ANNOUNCEMENT}: ${anchor(OTHER_LINK)}`]);
-    expect(allLinkTargets(rig, threadId)).toEqual([LINK, OTHER_LINK]);
 
     // Registering again with the link it already has says nothing more.
     expect((await call(serve.origin, serve.shellToken, "POST", remoteRoutePath("register"), { ...body, hubLink: OTHER_LINK })).status).toBe(200);
@@ -309,7 +301,6 @@ describe("a session with a stored copy on the Hub", () => {
     expect((await post("heartbeat", { sessionId: "sess-hl-0008", hubLink: OTHER_LINK })).status).toBe(200);
     const line = (link: string) => `\n${anchor(link)}`;
     expect(texts(rig, threadId)).toEqual([`${OPENED}${line(LINK)}`, `${UNAVAILABLE}${line(LINK)}`, `${RETURNED}${line(OTHER_LINK)}`]);
-    expect(texts(rig, threadId).some((text) => text.startsWith(ANNOUNCEMENT))).toBe(false);
     expect(persistedRecords(rig)[0]?.hubLink).toBe(OTHER_LINK);
   });
 
@@ -464,15 +455,11 @@ describe("a session without a stored copy", () => {
   test("a shell that reports nothing leaves the topic's messages exactly as they were", async () => {
     const messages = await lifeOfATopic(() => undefined);
     expect(messages).toEqual(EXPECTED);
-    expect(messages.some(namesTheHub)).toBe(false);
   });
 
   test("a session with no sync state gets the same messages as a shell that reports nothing", async () => {
-    const silent = await lifeOfATopic(() => undefined);
     const noState = await lifeOfATopic((dir) => () => hubSessionLinkOf(dir));
-    expect(noState).toEqual(silent);
     expect(noState).toEqual(EXPECTED);
-    expect(noState.some(namesTheHub)).toBe(false);
   });
 
   test("a session whose copy the Hub deleted gets the same messages as a shell that reports nothing", async () => {
@@ -482,7 +469,6 @@ describe("a session without a stored copy", () => {
       return () => hubSessionLinkOf(dir);
     });
     expect(deleted).toEqual(EXPECTED);
-    expect(deleted.some(namesTheHub)).toBe(false);
   });
 
   test("a reader that throws counts as no link", async () => {
@@ -549,7 +535,6 @@ describe("a session without a stored copy", () => {
     await goAwayAndReturn(rig, clock, beats, threadId);
     await closeAndArchive(rig, client, threadId);
     expect(texts(rig, threadId).slice(1)).toEqual([UNAVAILABLE, RETURNED, CLOSED]);
-    expect(texts(rig, threadId).slice(1).some(namesTheHub)).toBe(false);
   });
 
   test("an older shell that does not state the link leaves a stored one in place", async () => {

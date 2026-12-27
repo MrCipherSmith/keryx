@@ -3,16 +3,10 @@
 // waited for and is reported as still running. A command from the topic never cancels a turn.
 
 import { describe, expect, it } from "bun:test";
-import { BUSY_DEFERRED_COMMANDS, BUSY_REASON } from "./command-gateway";
+import { BUSY_REASON } from "./command-gateway";
 import { commandHarness, waitFor } from "./command.test-helpers";
 
 describe("commands the shell defers while busy (AC9)", () => {
-  it("lists the commands the shell refuses while busy", () => {
-    for (const name of ["new", "resume", "sessions", "compact", "model"]) {
-      expect(BUSY_DEFERRED_COMMANDS).toContain(name);
-    }
-  });
-
   for (const line of ["/new", "/resume", "/sessions", "/compact"]) {
     it(`${line} is refused with the shell's reason while a turn runs`, async () => {
       const h = commandHarness({ busy: true });

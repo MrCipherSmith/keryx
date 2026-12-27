@@ -624,12 +624,6 @@ describe("the shipped build contains no test scaffolding", () => {
       "/project/src/lib/config-dir.scan.ts",
       "/project/src/tools/report.ts",
     ]);
-
-    // Resolving from the MAP's directory — the bug — puts them somewhere that
-    // matches nothing, which is why it was silent.
-    const wrong = sources.map((source) => path.resolve(path.join(outDir, "tools"), source));
-    expect(wrong).not.toEqual(resolveSources(outDir, sources));
-    expect(wrong[0]).toContain("/tmp/project/src/lib/config-dir.scan.ts");
   });
 
   test("the graph reader SEES real production modules — the numerator", () => {

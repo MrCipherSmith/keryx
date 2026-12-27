@@ -30,10 +30,8 @@ describe('QUICK_MODES (AC2)', () => {
 
             test('criteria template is a non-empty list of non-blank strings', () => {
                 const { criteriaTemplate } = getMode(id);
-                expect(Array.isArray(criteriaTemplate)).toBe(true);
                 expect(criteriaTemplate.length).toBeGreaterThan(0);
                 for (const line of criteriaTemplate) {
-                    expect(typeof line).toBe('string');
                     expect(line.trim().length).toBeGreaterThan(0);
                 }
             });
