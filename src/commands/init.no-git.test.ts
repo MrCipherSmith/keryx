@@ -61,17 +61,13 @@ describe("keryx init without a git repository", () => {
     const text = output();
     expect(text).toContain("Git hooks");
     expect(text).toContain("skipped - not a git repository");
+    // And it says how to get them installed.
+    expect(text).toContain("git init");
     // The success marker must not appear on any git hook row.
     for (const line of text.split("\n")) {
       if (line.includes("post-commit") || line.includes("pre-push")) {
         expect(line).toContain("skipped - not a git repository");
       }
     }
-  }, 120_000);
-
-  test("says how to get them installed", async () => {
-    await initCommand(["--yes"]);
-
-    expect(output()).toContain("git init");
   }, 120_000);
 });

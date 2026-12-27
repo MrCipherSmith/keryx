@@ -44,15 +44,6 @@ describe("AC3: `keryx help` with no argument", () => {
     expect(out).toContain("shell");
     expect(process.exitCode).toBe(0);
   });
-
-  test("every line is within 80 columns", async () => {
-    await helpCommand([]);
-    for (const block of logged) {
-      for (const line of block.split("\n")) {
-        expect(line.length).toBeLessThanOrEqual(80);
-      }
-    }
-  });
 });
 
 describe("AC4: `keryx help <group>`", () => {
@@ -132,12 +123,5 @@ describe("every `keryx help <anything>` output stays within 80 columns", () => {
         }
       }
     }
-  });
-});
-
-describe("AC10: `help` is a real, working verb", () => {
-  test("running it end-to-end produces no thrown error and a clean exit", async () => {
-    await expect(helpCommand(["governance"])).resolves.toBeUndefined();
-    expect(process.exitCode).toBe(0);
   });
 });

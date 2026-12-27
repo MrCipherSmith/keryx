@@ -147,37 +147,31 @@ describe("AC1 — detectProviders: ollama /api/tags, env-gated anthropic, always
     expect(urls).toEqual(["http://localhost:11434/api/tags"]);
   });
 
-  test("anthropic is present with a non-empty claude-* model list when ANTHROPIC_API_KEY is set", async () => {
-    const deps: DetectProvidersDeps = {
-      fetch: fixedFetch("", 500), // ollama unreachable — irrelevant to this assertion
-      env: { ANTHROPIC_API_KEY: "sk-test-not-a-real-key" },
-    };
-    const detected = await detectProviders(deps);
-    const anthropic = must(
-      detected.find((d) => d.name === "anthropic"),
-      "expected an anthropic entry when ANTHROPIC_API_KEY is set",
-    );
-    expect(anthropic.models.length).toBeGreaterThan(0);
-    expect(anthropic.models.every((m) => m.startsWith("claude-"))).toBe(true);
-  });
-
   test("anthropic is always offered with envKey, even when ANTHROPIC_API_KEY is unset", async () => {
     const deps: DetectProvidersDeps = { fetch: fixedFetch("", 500), env: {} };
     const detected = await detectProviders(deps);
     const anthropic = detected.find((d) => d.name === "anthropic");
     expect(anthropic?.envKey).toBe("ANTHROPIC_API_KEY");
     expect(anthropic?.models.length).toBeGreaterThan(0);
+    expect(anthropic?.models.every((m) => m.startsWith("claude-"))).toBe(true);
   });
 
-  test("anthropic detection makes NO network call — static list only, credential never leaves env", async () => {
+  test("anthropic/openai/gemini detection makes NO network call — static lists only, credentials never leave env", async () => {
     let calls = 0;
     const fetchFn = (async () => {
       calls++;
       return new Response("", { status: 500 });
     }) as unknown as typeof fetch;
-    const deps: DetectProvidersDeps = { fetch: fetchFn, env: { ANTHROPIC_API_KEY: "sk-test-not-a-real-key" } };
+    const deps: DetectProvidersDeps = {
+      fetch: fetchFn,
+      env: {
+        ANTHROPIC_API_KEY: "sk-test-not-a-real-key",
+        OPENAI_API_KEY: "sk-test-not-a-real-key",
+        GEMINI_API_KEY: "test-not-a-real-key",
+      },
+    };
     const detected = await detectProviders(deps);
-    // Exactly one fetch call total — the ollama /api/tags probe. Anthropic
+    // Exactly one fetch call total — the ollama /api/tags probe. Provider
     // detection itself issues zero additional calls (no live/key-authenticated lookup).
     expect(calls).toBe(1);
     const anthropic = must(
@@ -186,27 +180,19 @@ describe("AC1 — detectProviders: ollama /api/tags, env-gated anthropic, always
     );
     // The returned shape carries no credential field at all.
     expect(Object.keys(anthropic)).not.toContain("apiKey");
+    const openai = must(detected.find((d) => d.name === "openai"), "expected an openai entry");
+    const gemini = must(detected.find((d) => d.name === "gemini"), "expected a gemini entry");
+    expect(Object.keys(openai)).not.toContain("apiKey");
+    expect(Object.keys(gemini)).not.toContain("apiKey");
   });
 
   // flow 183 T9 — openai/gemini as first-class picker entries, same shape as
   // the anthropic block above.
-  test("openai is present with a non-empty model list when OPENAI_API_KEY is set", async () => {
-    const deps: DetectProvidersDeps = {
-      fetch: fixedFetch("", 500),
-      env: { OPENAI_API_KEY: "sk-test-not-a-real-key" },
-    };
-    const detected = await detectProviders(deps);
-    const openai = must(
-      detected.find((d) => d.name === "openai"),
-      "expected an openai entry when OPENAI_API_KEY is set",
-    );
-    expect(openai.models.length).toBeGreaterThan(0);
-  });
-
   test("OpenAI API and ChatGPT / Codex are offered separately before credentials exist", async () => {
     const deps: DetectProvidersDeps = { fetch: fixedFetch("", 500), env: {} };
     const detected = await detectProviders(deps);
     expect(detected.find((d) => d.name === "openai")?.label).toBe("OpenAI API");
+    expect(detected.find((d) => d.name === "openai")?.models.length).toBeGreaterThan(0);
     expect(detected.find((d) => d.name === "openai-codex")?.label).toBe("ChatGPT / Codex");
     expect(detected.find((d) => d.name === "openai-codex")?.models.length).toBeGreaterThan(0);
   });
@@ -237,25 +223,6 @@ describe("AC1 — detectProviders: ollama /api/tags, env-gated anthropic, always
     const deps: DetectProvidersDeps = { fetch: fixedFetch("", 500), env: {} };
     const detected = await detectProviders(deps);
     expect(detected.find((d) => d.name === "gemini")).toBeUndefined();
-  });
-
-  test("openai/gemini detection makes NO network call — static lists only, credentials never leave env", async () => {
-    let calls = 0;
-    const fetchFn = (async () => {
-      calls++;
-      return new Response("", { status: 500 });
-    }) as unknown as typeof fetch;
-    const deps: DetectProvidersDeps = {
-      fetch: fetchFn,
-      env: { OPENAI_API_KEY: "sk-test-not-a-real-key", GEMINI_API_KEY: "test-not-a-real-key" },
-    };
-    const detected = await detectProviders(deps);
-    // Exactly one fetch call total — the ollama /api/tags probe.
-    expect(calls).toBe(1);
-    const openai = must(detected.find((d) => d.name === "openai"), "expected an openai entry");
-    const gemini = must(detected.find((d) => d.name === "gemini"), "expected a gemini entry");
-    expect(Object.keys(openai)).not.toContain("apiKey");
-    expect(Object.keys(gemini)).not.toContain("apiKey");
   });
 
   test("fake is ALWAYS present with a non-empty model list", async () => {
@@ -302,20 +269,6 @@ describe("SSRF guard on the ollama probe baseUrl (review-hardening fix #1)", () 
 
     expect(detected.find((d) => d.name === "ollama")).toBeUndefined();
     expect(urls).toEqual([]);
-  });
-
-  test("a loopback baseUrl (localhost) is NOT over-blocked: ollama is still probed and present", async () => {
-    const { fetch: fetchFn, urls } = capturingFetch(FIXTURE_BODY);
-    const deps: DetectProvidersDeps = { fetch: fetchFn, env: {}, baseUrl: "http://localhost:11434" };
-
-    const detected = await detectProviders(deps);
-
-    expect(urls).toEqual(["http://localhost:11434/api/tags"]);
-    const ollama = must(
-      detected.find((d) => d.name === "ollama"),
-      "expected an ollama entry — loopback must not be over-blocked by the SSRF guard",
-    );
-    expect(ollama.models).toEqual(["llama3.1:latest"]);
   });
 
   test("a loopback baseUrl (127.0.0.1) is NOT over-blocked: ollama is still probed and present", async () => {

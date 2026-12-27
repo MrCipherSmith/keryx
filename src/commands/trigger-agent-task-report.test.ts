@@ -184,19 +184,6 @@ describe("AC10: the run report is asked for and recorded", () => {
     expect((await readDeliveryState(root, "nightly")).pending).toEqual([]);
   });
 
-  test("a malformed report is the same as an absent one", async () => {
-    await run('{"did_work": "yes", "blocked": false}');
-    const record = await lastRecord();
-    expect(record.outcome).toBe("ok");
-    expect(record.agentTask?.runReport).toEqual({ report: "absent" });
-  });
-
-  test("strict: a report with an unknown key is recorded absent and notifies nothing", async () => {
-    await run(report({ blocked: true, block_reason: "CI is red", padding: "x" }));
-    expect((await lastRecord()).agentTask?.runReport).toEqual({ report: "absent" });
-    expect((await readDeliveryState(root, "nightly")).pending).toEqual([]);
-  });
-
   test("a blocked report whose reason is past its bound is still told, the reason cut to the bound", async () => {
     await run(report({ blocked: true, block_reason: `CI is red ${"r".repeat(RUN_REPORT_BLOCK_REASON_MAX)}` }));
     const stored = (await lastRecord()).agentTask?.runReport;

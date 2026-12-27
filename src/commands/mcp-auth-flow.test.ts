@@ -340,15 +340,6 @@ describe("the happy path, so the failures below mean something", () => {
     );
   });
 
-  test("and it stores it in THIS config dir, not the real one", async () => {
-    // The `configDir` spread survived inversion. Inverted, the
-    // provider reads and writes the operator's actual store while the
-    // command reports success against the one it was given.
-    const mock = mockAuthServer();
-    const result = await authenticate(mock);
-    expect(readCredential("mock", mock.url, result.configDir).record?.tokens).toBeDefined();
-  });
-
   test("and says where, without printing the token", async () => {
     const mock = mockAuthServer();
     const result = await authenticate(mock);
@@ -362,11 +353,7 @@ describe("a configured clientId is used instead of registering one", () => {
     const mock = mockAuthServer();
     await authenticate(mock, { oauth: { clientId: "operators-own-client" } });
     expect(mock.seen.filter((s) => s.path === "/register")).toEqual([]);
-  });
-
-  test("and it is the id sent to the token endpoint", async () => {
-    const mock = mockAuthServer();
-    await authenticate(mock, { oauth: { clientId: "operators-own-client" } });
+    // And the configured id is the one sent to the token endpoint.
     expect(mock.seen.find((s) => s.path === "/token")?.body.client_id).toBe("operators-own-client");
   });
 
@@ -432,12 +419,6 @@ describe("the failures that would otherwise be reported as success", () => {
     const result = await authenticate(mock);
     expect(result.code).toBe(1);
     expect(result.err).toContain("access_denied");
-  });
-
-  test("and stores nothing", async () => {
-    const mock = mockAuthServer();
-    mock.denyAuthorisation = true;
-    const result = await authenticate(mock);
     expect(readCredential("mock", mock.url, result.configDir).record?.tokens).toBeUndefined();
   });
 

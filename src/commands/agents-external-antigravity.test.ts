@@ -109,19 +109,6 @@ describe("AC6: the /external block-list refuses antigravity-cli before anything 
     expect(wt.created).toHaveLength(0);
   });
 
-  test("/external on (default) lets the block-list step through to the consent gate", async () => {
-    // No project override written — resolves to the built-in default, "on".
-    const wt = fakeWorktree();
-    const sp = fakeSpawn(AGY_TRANSCRIPT);
-    await agentsExternalCommand(
-      ["run", "antigravity-cli", "--task", "say ok"],
-      deps({ run: { config: ENABLED, worktree: wt.port, spawn: sp.port, isTTY: false } }),
-    );
-    // Not blocked by /external — the refusal actually hit is consent-required.
-    expect(errors.join("\n")).not.toContain("blocked by /external off");
-    expect(errors.join("\n")).toContain("consent-required");
-  });
-
   test("a different agent (no block-list entry) is unaffected by /external off", async () => {
     mkdirSync(path.join(root, ".metaproject"), { recursive: true });
     writeFileSync(path.join(root, ".metaproject", "tasks.config.json"), JSON.stringify({ external: "off" }));

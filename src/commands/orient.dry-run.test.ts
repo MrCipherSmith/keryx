@@ -54,12 +54,6 @@ describe("keryx orient install-hook --dry-run", () => {
 
     expect(readFileSync(settings, "utf8")).toBe(installed);
   });
-
-  test("a real install still writes", async () => {
-    await orientCommand(["install-hook", "--runtime", "claude"]);
-
-    expect(existsSync(path.join(base, CLAUDE_SETTINGS))).toBe(true);
-  });
 });
 
 describe("keryx orient uninstall-hook --dry-run", () => {

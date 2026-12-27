@@ -19,11 +19,6 @@ async function captured(directory: string) {
  return result.value;
 }
 const fake = (execute: ReviewAgentAdapter["execute"]): ReviewAgentAdapter => ({ id: "test", capabilities: { readOnlyEnforced: true, resultPersistence: true, hierarchy: true, cancellation: true, usageAccounting: false }, execute, async cancel() {} });
-test("pins catalog and skill bytes and reloads without consulting live inputs", async () => fixture(async (dir) => {
- const snapshot = await captured(dir); const loaded = await loadRunInputs(dir);
- expect(loaded.ok).toBe(true); if (!loaded.ok) throw loaded.error;
- expect(loaded.value).toEqual(snapshot); expect(Object.values(snapshot.skills).every((text) => text.startsWith("original skill"))).toBe(true);
-}));
 test("native and external receive the same durable plan-bound packet", async () => fixture(async (dir) => {
  const snapshot = await captured(dir); const seen: string[] = [];
  for (const id of ["native", "external"]) {

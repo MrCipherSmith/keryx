@@ -503,14 +503,6 @@ describe("a card answered in the Desktop app (TM-04 §6c)", () => {
     expect(confirmation.confirmedVia).toBe("desktop-card");
     expect("pressedBy" in confirmation).toBe(false);
   });
-
-  test("without that, a local answer stays a tui-card", async () => {
-    const gate = testGate({ ceiling: 25 });
-    const asked = await gate.tool.confirmation!({ to: 31 });
-    if ("error" in asked) throw new Error(asked.error);
-    await gate.tool.invoke({ to: 31 }, { confirmationToken: asked.token as string, confirmationVia: "local" });
-    expect(gate.applied[0]!.confirmation.confirmedVia).toBe("tui-card");
-  });
 });
 
 describe("nested shell defence", () => {

@@ -250,15 +250,7 @@ describe("keryx hooks enable/disable", () => {
     expect(combined).not.toContain("\u001b");
     expect(combined).toContain("\\x1b");
     expect(combined).toContain("Unknown hook id");
-  });
-
-  test("R4-02: `hooks enable` with an unknown id containing an ESC sequence prints it escaped, not raw", async () => {
-    errors = [];
-    await hooksCommand(["enable", "zz\u001b]52;c;evil\u0007"], { cwd: project, homeDir: home });
-    expect(process.exitCode).toBe(1);
-    const combined = errors.join("\n");
-    expect(combined).not.toContain("\u001b");
-    expect(combined).toContain("\\x1b");
+    expect(existsSync(projectHooksPath())).toBe(false);
   });
 
   test("AC12: disable/enable round-trip for a built-in maintains _keryxManaged.managedHookIds", async () => {
@@ -301,6 +293,7 @@ describe("keryx hooks enable/disable", () => {
   test("R700-02: disable --user --acknowledge-gate-risk writes the acknowledged override and enable --user removes it", async () => {
     await hooksCommand(["disable", "keryx.ctx-guard", "--user", "--acknowledge-gate-risk"], { cwd: project, homeDir: home });
     expect(process.exitCode).toBe(0);
+    expect(existsSync(projectHooksPath())).toBe(false);
     const userDoc = JSON.parse(await readFile(userHooksPath(), "utf8"));
     expect(userDoc.hooks.PreToolUse).toContainEqual({ id: "keryx.ctx-guard", enabled: false, acknowledge: "disable-builtin-gate" });
 
@@ -398,21 +391,6 @@ describe("keryx hooks enable/disable", () => {
       const entry = afterEnable.hooks[event].find((h: { id: string }) => h.id === "multi-event-hook");
       expect(entry.enabled).toBe(true);
     }
-  });
-
-  test("--user targets ~/.keryx/hooks.json instead of the project file", async () => {
-    await hooksCommand(["disable", "keryx.ctx-guard", "--user", "--acknowledge-gate-risk"], { cwd: project, homeDir: home });
-    expect(process.exitCode).toBe(0);
-    expect(existsSync(userHooksPath())).toBe(true);
-    expect(existsSync(projectHooksPath())).toBe(false);
-    const userDoc = JSON.parse(await readFile(userHooksPath(), "utf8"));
-    expect(userDoc.hooks.PreToolUse).toContainEqual({ id: "keryx.ctx-guard", enabled: false, acknowledge: "disable-builtin-gate" });
-  });
-
-  test("unknown id is refused, non-zero exit", async () => {
-    await hooksCommand(["disable", "nonexistent-hook-id"], { cwd: project, homeDir: home });
-    expect(process.exitCode).toBe(1);
-    expect(existsSync(projectHooksPath())).toBe(false);
   });
 
   test("finding 18: readDoc on a malformed project hooks.json reports exactly one 'not valid JSON' error", async () => {
@@ -520,11 +498,6 @@ describe("keryx hooks test", () => {
     expect(report.decision).toBe("deny");
     expect(report.exitCode).toBe(2);
     expect(report.stderr).toContain("denied by fixture hook");
-  });
-
-  test("unknown id is refused, non-zero exit", async () => {
-    await hooksCommand(["test", "nonexistent-hook-id"], { cwd: project, homeDir: home });
-    expect(process.exitCode).toBe(1);
   });
 
   test("R700-01: test refuses an untrusted project hook", async () => {

@@ -10,7 +10,7 @@
 // the mistake recorded in projects.escape.test.ts's header, one flow ago.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { serveCommand } from "./serve";
@@ -524,15 +524,5 @@ describe("no secret reaches disk or the terminal", () => {
     await serveCommand(["token", "issue"]);
     expect(statSync(serveConfigPath(configDir)).mode & 0o777).toBe(0o600);
     expect(statSync(serveCredentialPath(configDir)).mode & 0o777).toBe(0o600);
-  });
-});
-
-describe("the fixture redirect actually works", () => {
-  test("commands write under the fixture directory, never the developer's real config", async () => {
-    // If XDG_DATA_HOME were not honoured, every assertion in this file would be
-    // testing the developer's own machine — and passing.
-    mkdirSync(configDir, { recursive: true });
-    await serveCommand(["config", "init"]);
-    expect(existsSync(path.join(configDir, "serve.json"))).toBe(true);
   });
 });

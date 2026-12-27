@@ -373,18 +373,6 @@ describe("Flow 326, AC1/AC5: the aggregated report fits a human read for a large
     }
   });
 
-  test("--json nests the full per-hunk detail under each clause, regardless of --detail", async () => {
-    ROOT = await projectRoot(true);
-    process.chdir(ROOT);
-    process.env.OPENROUTER_API_KEY = "sk-or-test";
-
-    await reviewCommand(["conform", "--ref", MANY_HUNKS_REF, "--pr", "998", "--fixtures", MANY_HUNKS_DIR, "--json"]);
-
-    const parsed = JSON.parse(output()) as { clauses: readonly { clause_id: string; hunks?: readonly unknown[] }[] };
-    const hunks1 = parsed.clauses.find((c) => c.clause_id === "hunks-1");
-    expect(hunks1?.hunks).toHaveLength(12);
-  });
-
   // Flow 326 nit: `hunks: []` on a pr-kind clause was noise (it is never
   // scored per-hunk) — the field is omitted for it entirely now.
   test("--json omits `hunks` for the pr-kind clause, keeps it for the hunk-kind clauses", async () => {

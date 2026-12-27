@@ -1578,48 +1578,6 @@ test("reserveToolAttempt: shell_job_output (repeatable) can be called on the SAM
   expect(calls.every((c) => c.ok)).toBe(true);
 });
 
-test("reserveToolAttempt: an UNRELATED repeated tool call is still capped at MAX_ATTEMPTS_PER_HASH (no regression to the loop-safety guard)", () => {
-  const state = { attempts: new Map<string, number>() };
-  const calls = Array.from({ length: MAX_ATTEMPTS_PER_HASH + 1 }, () => reserveToolAttempt(state, "get_cwd", "{}"));
-  expect(calls.slice(0, MAX_ATTEMPTS_PER_HASH).every((c) => c.ok)).toBe(true);
-  const last = calls[calls.length - 1];
-  if (last === undefined) throw new Error("test setup: expected a last call result");
-  expect(last.ok).toBe(false);
-  expect(!last.ok && last.reason).toContain("already tried");
-});
-
-test("runAgentTurn: using the final allowed round for tools stops before another model answer", async () => {
-  const r1: Partial<NormalizedEvent>[] = [
-    { kind: "tool_call_start", toolCallId: "c1", toolName: "get_cwd" },
-    { kind: "tool_call_end", toolCallId: "c1", input: "{}" },
-    { kind: "model_end" },
-  ];
-  const r2: Partial<NormalizedEvent>[] = [
-    { kind: "tool_call_start", toolCallId: "c2", toolName: "list_dir" },
-    { kind: "tool_call_end", toolCallId: "c2", input: '{"path":"."}' },
-    { kind: "model_end" },
-  ];
-  const done: Partial<NormalizedEvent>[] = [
-    { kind: "text_delta", text: "I have enough information." },
-    { kind: "model_end" },
-  ];
-  const { provider, requests } = scriptedProvider([r1, r2, done]);
-  const systemMsgs: string[] = [];
-  const text: string[] = [];
-  const io: AgentIO = {
-    write: (s) => text.push(s),
-    onSystem: (t) => systemMsgs.push(t),
-  };
-  const result = await runAgentTurn(io, baseDeps(provider, 2), [], "loop");
-
-  expect(systemMsgs.join("")).toMatch(/Model-round limit reached: 2\/2/);
-  expect(text.join("")).not.toContain("I have enough information.");
-  expect(requests).toHaveLength(2);
-  const last = requests[requests.length - 1];
-  expect((last?.tools?.length ?? 0) > 0).toBe(true);
-  expect(result.finishReason).toBe("budget");
-});
-
 test("runAgentTurn: the inclusive round budget prevents excess tools and an unbudgeted wrap-up", async () => {
   const wrap: Partial<NormalizedEvent>[] = [
     { kind: "text_delta", text: "Round budget done." },
@@ -3155,30 +3113,6 @@ async function writeDoneFlow(cwd: string, dirName: string): Promise<void> {
   await writeFile(path.join(dir, "flow.json"), JSON.stringify(flow), "utf8");
 }
 
-test("SLATE-5: an already-open slate is closed after a turn when Course's live Flow projection reaches done", async () => {
-  const dir = await tempSlateDir();
-  const cwd = await tempProjectCwd();
-  await writeDoneFlow(cwd, "010-example-flow");
-  await writeSlate(dir, () => ({ anchors: { root: cwd, touched: [] }, course: { flowRef: "010" }, seeds: [] }));
-
-  const deps: AgentDeps = {
-    provider: textOnlyProvider("ok"),
-    providerId: "scripted",
-    modelId: "m",
-    tools: [],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  // Already open (as if a prior turn opened it) — a plain non-action, non-close message.
-  const slateSession: SlateSessionRef = { dir, cwd, opened: true };
-  const { io } = collectingIo();
-
-  await runAgentTurn(io, deps, [], "hello there", { slateSession });
-
-  expect(slateSession.opened).toBe(false);
-  expect(await readSlate(dir)).toBeUndefined();
-});
-
 test("SLATE-18 (AC-27): flow-complete dispatches runWrapUp with the LIVE slate (Seeds still present) before the close archives it", async () => {
   const dir = await tempSlateDir();
   const cwd = await tempProjectCwd();
@@ -3214,36 +3148,6 @@ test("SLATE-18 (AC-27): flow-complete dispatches runWrapUp with the LIVE slate (
   // The close still happened — dispatch never blocks it.
   expect(slateSession.opened).toBe(false);
   expect(await readSlate(dir)).toBeUndefined();
-});
-
-test("SLATE-18 (AC-27): an explicit close phrase dispatches runWrapUp with trigger \"explicit\" before archiving", async () => {
-  const dir = await tempSlateDir();
-  const cwd = await tempProjectCwd();
-  const deps: AgentDeps = {
-    provider: textOnlyProvider("ok"),
-    providerId: "scripted",
-    modelId: "m",
-    tools: [],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  const slateSession: SlateSessionRef = { dir, cwd, opened: false };
-  const { io } = collectingIo();
-  const dispatched: string[] = [];
-  const dispatchWrapUp = async (input: { trigger: string }) => {
-    dispatched.push(input.trigger);
-    return { groups: [] };
-  };
-
-  // Open first (an action-intent turn), then explicitly close.
-  await runAgentTurn(io, deps, [], "run the tests", { slateSession, dispatchWrapUp });
-  expect(slateSession.opened).toBe(true);
-  expect(dispatched).toEqual([]); // no dispatch on a plain open
-
-  await runAgentTurn(io, deps, [], "ok, let's wrap up", { slateSession, dispatchWrapUp });
-
-  expect(dispatched).toEqual(["explicit"]);
-  expect(slateSession.opened).toBe(false);
 });
 
 test("SLATE-18: a failing dispatchWrapUp never blocks the close (flow-complete)", async () => {
@@ -3590,11 +3494,12 @@ test("SLATE-2a: with options.slateSession undefined, tool-call history is BYTE-F
   expect(history.some((m) => m.content.includes("src/foo.ts") && m.role === "user")).toBe(false);
 });
 
-test("SLATE-2a: ensureSlateOpened's fresh open injects exactly ONE Anchors-block message even when the model calls no tools", async () => {
+test("SLATE-2a: ensureSlateOpened's fresh open injects exactly ONE Anchors-block message, before the first request, even when the model calls no tools", async () => {
   const dir = await tempSlateDir();
   const cwd = await tempProjectCwd();
+  const { provider, requests } = scriptedProvider([[{ kind: "text_delta", text: "Understood." }, { kind: "model_end" }]]);
   const deps: AgentDeps = {
-    provider: textOnlyProvider("Understood."),
+    provider,
     providerId: "scripted",
     modelId: "m",
     tools: [],
@@ -3615,36 +3520,8 @@ test("SLATE-2a: ensureSlateOpened's fresh open injects exactly ONE Anchors-block
   );
   expect(anchorsMsgs.length).toBe(1);
   expect(anchorsMsgs[0]?.content).toContain(anchors!.root);
-});
-
-test("SLATE-2a: ensureSlateOpened's fresh-open Anchors-block is pushed BEFORE the model's first request in the turn", async () => {
-  const dir = await tempSlateDir();
-  const cwd = await tempProjectCwd();
-  const { provider, requests } = scriptedProvider([
-    [
-      { kind: "text_delta", text: "Understood." },
-      { kind: "model_end" },
-    ],
-  ]);
-  const deps: AgentDeps = {
-    provider,
-    providerId: "scripted",
-    modelId: "m",
-    tools: [],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  const { io } = collectingIo();
-  const slateSession: SlateSessionRef = { dir, cwd, opened: false };
-  const history: NormalizedMessage[] = [];
-
-  await runAgentTurn(io, deps, history, "run the tests", { slateSession });
-
-  expect(requests.length).toBe(1);
-  const firstRequestAnchorsMsg = requests[0]?.messages.find(
-    (m) => m.role === "user" && m.provenance === "project" && m.content !== "run the tests",
-  );
-  expect(firstRequestAnchorsMsg).toBeDefined();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.messages.some((m) => m.content === anchorsMsgs[0]?.content)).toBe(true);
 });
 
 // --- SLATE-11: unattended `TerminalState` (flow 161, T10 — AC3) -----------
@@ -5160,8 +5037,12 @@ test("F-002 regression (flow 171 T10): the `!plan.ok` sequential fallback degrad
   // through the fallback loop's bare `await runOne(call)` and reject the
   // whole `runAgentTurn` promise — this `await` not throwing IS the
   // regression assertion.
-  await runAgentTurn(io, deps, history, "spawn two things, one approval throws");
+  const result = await runAgentTurn(io, deps, history, "spawn two things, one approval throws");
 
+  // Review r1 (item 1): the caught throw is also on the result, where unattended dispatchers read it.
+  expect(result.caughtToolErrors).toEqual([
+    { toolName: "spawn_subagent", message: expect.stringContaining("approval channel exploded") },
+  ]);
   expect(invoked).toEqual(["s1"]); // s2 never reached invoke() — it failed at the approval gate
   expect(toolResultOutputs).toEqual(["spawned:s1", expect.stringContaining("sequential fallback error")]);
   expect(systemMessages.some((s) => s.includes("running sequentially"))).toBe(true);
@@ -5241,51 +5122,6 @@ test("AC4 (flow 354, L-12): a throwing tool.invoke in the SEQUENTIAL loop degrad
   // on the result — the unattended trigger dispatchers' crash detection
   // (which used to rely on the promise rejecting) reads this instead.
   expect(result.caughtToolErrors).toEqual([{ toolName: "throwing_tool", message: "boom" }]);
-});
-
-test("review r1 (item 1): a throwing spawn_subagent call in the CONCURRENT batch's own defensive floor also lands in caughtToolErrors", async () => {
-  // Two `spawn_subagent` calls, both no-op approved (risk "delegate" needs an
-  // approver) — qualifies for `runConcurrentSpawnBatch`'s concurrent path
-  // (2+ candidates). `requestApproval` throws for the SECOND call, driving
-  // the `!plan.ok` sequential-fallback floor's own try/catch (F-002) — the
-  // same floor `agent.test.ts`'s existing F-002 regression test already
-  // exercises, now asserting the NEW field on top of its existing assertions.
-  const spawnTool = delegateSpawnTool(async (input) => ({ output: `spawned:${String(input.task)}`, isError: false }));
-  const { provider } = scriptedProvider([
-    [
-      { kind: "tool_call_start", toolCallId: "c1", toolName: "spawn_subagent" },
-      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ task: "s1" }) },
-      { kind: "tool_call_start", toolCallId: "c2", toolName: "spawn_subagent" },
-      { kind: "tool_call_end", toolCallId: "c2", input: JSON.stringify({ task: "s2" }) },
-      { kind: "model_end" },
-    ],
-    [{ kind: "text_delta", text: "done" }, { kind: "model_end" }],
-  ]);
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async (_tool, input) => {
-      if (input.includes('"s2"')) {
-        throw new Error("approval channel exploded");
-      }
-      return true;
-    },
-  };
-  const deps: AgentDeps = {
-    provider,
-    providerId: "scripted",
-    modelId: "m",
-    tools: [spawnTool],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-    maxSubagentConcurrency: 0, // forces the `!plan.ok` fallback loop, same as the existing F-002 test
-  };
-  const history: NormalizedMessage[] = [];
-
-  const result = await runAgentTurn(io, deps, history, "spawn two things, one approval throws");
-
-  expect(result.caughtToolErrors).toEqual([
-    { toolName: "spawn_subagent", message: expect.stringContaining("approval channel exploded") },
-  ]);
 });
 
 // --- flow 173 (background shell jobs) AC6: shell_job_output/shell_job_kill

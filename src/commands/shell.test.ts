@@ -307,37 +307,13 @@ describe("AC1 — injectable runShell core: streaming + genuine multi-turn histo
     expect(secondReq.messages.map((m) => m.content)).toEqual(["Hello", "Hi there", "How are you"]);
   });
 
-  test("runShell resolves cleanly at end-of-input (EOF), with zero turns", async () => {
+  test.each([
+    ["at end-of-input (EOF)", []],
+    ["on /exit and does not process lines after it", ["/exit", "hello after exit"]],
+    ["on /quit", ["/quit"]],
+  ])("runShell resolves cleanly %s, with zero turns", async (_how, lines) => {
     const streamCalls = { count: 0 };
-    const io: ShellIO = { lines: linesFrom(), write: () => {} };
-    const deps: ShellDeps = {
-      makeProvider: () => countingProvider(streamCalls),
-      clock: fixedClock(),
-      idSeq: fixedIdSeq(),
-      initial: { provider: "fake", model: "fixture-model" },
-    };
-
-    await expect(runShell(io, deps)).resolves.toBeUndefined();
-    expect(streamCalls.count).toBe(0);
-  });
-
-  test("runShell resolves cleanly on /exit and does not process lines after it", async () => {
-    const streamCalls = { count: 0 };
-    const io: ShellIO = { lines: linesFrom("/exit"), write: () => {} };
-    const deps: ShellDeps = {
-      makeProvider: () => countingProvider(streamCalls),
-      clock: fixedClock(),
-      idSeq: fixedIdSeq(),
-      initial: { provider: "fake", model: "fixture-model" },
-    };
-
-    await expect(runShell(io, deps)).resolves.toBeUndefined();
-    expect(streamCalls.count).toBe(0);
-  });
-
-  test("runShell resolves cleanly on /quit", async () => {
-    const streamCalls = { count: 0 };
-    const io: ShellIO = { lines: linesFrom("/quit"), write: () => {} };
+    const io: ShellIO = { lines: linesFrom(...lines), write: () => {} };
     const deps: ShellDeps = {
       makeProvider: () => countingProvider(streamCalls),
       clock: fixedClock(),
@@ -442,6 +418,9 @@ describe("AC2 — slash commands + provider_error resilience", () => {
     expect(output).toMatch(/\/model/);
     expect(output).toMatch(/\/clear/);
     expect(output).toMatch(/\/exit/);
+    expect(output).toMatch(/\/models/);
+    expect(output).toMatch(/\/connect/);
+    expect(output).not.toContain(`/${"provider"}`);
   });
 
   test("/setup prints the guide, /setup <id> one scenario, an unknown id an error — no model turn", async () => {
@@ -505,29 +484,6 @@ type SelectProviderModel = (
 ) => Promise<{ provider: string; model: string; baseUrl?: string }>;
 
 describe("AC3 — /models, /connect + credential safety (flow 022, flow 471)", () => {
-  test("/help documents /models and /connect, and no longer lists the removed provider command", async () => {
-    const streamCalls = { count: 0 };
-    const writes: string[] = [];
-    const io: ShellIO = {
-      lines: linesFrom("/help", "/exit"),
-      write: (s: string) => writes.push(s),
-    };
-    const deps: ShellDeps = {
-      makeProvider: () => countingProvider(streamCalls),
-      clock: fixedClock(),
-      idSeq: fixedIdSeq(),
-      initial: { provider: "fake", model: "fixture-model" },
-    };
-
-    await runShell(io, deps);
-
-    expect(streamCalls.count).toBe(0);
-    const output = writes.join("");
-    expect(output).toMatch(/\/models/);
-    expect(output).not.toContain(`/${"provider"}`);
-    expect(output).toMatch(/\/connect/);
-  });
-
   test("/models lists the current provider's models and a numeric pick switches the model used by the NEXT turn", async () => {
     const turn = textTranscript("after-models-switch", ["ok"]);
     const { provider, captured } = capturingFakeProvider([turn]);
@@ -650,35 +606,6 @@ describe("AC3 — /models, /connect + credential safety (flow 022, flow 471)", (
     const out = writes.join("");
     expect(out).toContain("Unknown command");
     expect(out).toContain("/connect");
-  });
-
-  test("/connect with a selector switches among connected providers only", async () => {
-    const turn = textTranscript("after-connect-switch", ["ok"]);
-    const { provider, captured } = capturingFakeProvider([turn]);
-    const selectCalls: Array<{ onlyProvider?: string; onlyConnected?: boolean } | undefined> = [];
-    const selectProviderModel: SelectProviderModel = async (_io, opts) => {
-      selectCalls.push(opts);
-      return { provider: "deepseek", model: "deepseek-chat" };
-    };
-
-    const io: ShellIO = {
-      lines: linesFrom("/connect", "hello after connect", "/exit"),
-      write: () => {},
-    };
-    const deps: ShellDeps = {
-      makeProvider: () => provider,
-      clock: fixedClock(),
-      idSeq: fixedIdSeq(),
-      initial: { provider: "fake", model: "fixture-model" },
-      selectProviderModel,
-    };
-
-    await runShell(io, deps);
-
-    expect(selectCalls).toEqual([{ onlyConnected: true }]);
-    expect(captured.length).toBe(1);
-    expect(at(captured, 0).providerId).toBe("deepseek");
-    expect(at(captured, 0).modelId).toBe("deepseek-chat");
   });
 
   test("/connect writes ANTHROPIC_API_KEY guidance and never echoes/stores a credential value", async () => {

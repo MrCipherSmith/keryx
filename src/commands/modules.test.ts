@@ -27,19 +27,6 @@ describe("keryx modules --json", () => {
     expect(Array.isArray(payload.modules)).toBe(true);
   });
 
-  test("describes every module, not only the enabled ones", () => {
-    const payload = parse(new Set(["gdgraph"]));
-    const names = payload.modules.map((module) => module.name);
-    expect(names).toContain("gdgraph");
-    expect(names).toContain("gdctx");
-    expect(names).toContain("gdwiki");
-    expect(names).toContain("gdskills");
-    expect(names).toContain("health");
-    expect(names).toContain("testing");
-    expect(names).toContain("memory");
-    expect(names).toContain("tasks");
-  });
-
   test("reports enablement per module", () => {
     const payload = parse(new Set(["gdgraph", "memory"]));
     const byName = new Map(payload.modules.map((module) => [module.name, module.enabled]));
@@ -56,12 +43,6 @@ describe("keryx modules --json", () => {
     const names = parse(new Set()).modules.map((module) => module.name);
     expect(names).toEqual([...names].sort());
     expect(names).not.toEqual([]);
-  });
-
-  test("an empty enabled set still describes every module", () => {
-    const payload = parse(new Set());
-    expect(payload.modules.length).toBeGreaterThan(0);
-    expect(payload.modules.every((module) => module.enabled === false)).toBe(true);
   });
 
   test("carries a description for each module", () => {

@@ -44,6 +44,15 @@ function withTempHome<T>(fn: (root: string, env: NodeJS.ProcessEnv) => Promise<T
   });
 }
 
+/** An observation file far past its TTL: a real prune pass would delete it. */
+function writeStaleObservation(root: string): string {
+  const observationsDir = path.join(root, ".metaproject", "data", "learning", "observations");
+  mkdirSync(observationsDir, { recursive: true });
+  const staleFile = path.join(observationsDir, "2020-01-01.jsonl");
+  writeFileSync(staleFile, `${JSON.stringify({ line: 1 })}\n`);
+  return staleFile;
+}
+
 describe("keryx learn accept: non-TTY refusal through the command layer", () => {
   test("refuses with a named reason, no bypass", async () => {
     await withTempHome(async (root, env) => {
@@ -213,10 +222,7 @@ describe("keryx learn observe --hook claude", () => {
 describe("keryx learn: --flag=value on a boolean flag is refused, not silently read as absent (R1-F3)", () => {
   test("prune --dry-run=true is refused, and nothing is deleted", async () => {
     await withTempHome(async (root, env) => {
-      const observationsDir = path.join(root, ".metaproject", "data", "learning", "observations");
-      mkdirSync(observationsDir, { recursive: true });
-      const staleFile = path.join(observationsDir, "2020-01-01.jsonl");
-      writeFileSync(staleFile, `${JSON.stringify({ line: 1 })}\n`);
+      const staleFile = writeStaleObservation(root);
 
       const deps: LearnCommandDeps = { cwd: root, env };
       const run = await capture(() => learnCommand(["prune", "--dry-run=true"], deps));
@@ -281,10 +287,7 @@ describe("keryx learn: a value flag's own value is never read as the positional 
 describe("keryx learn prune: --dry-run wording says 'would', a real run says the deed is done (R2-F8, R3-F4)", () => {
   test("--dry-run prints 'would delete'/'would expire' and deletes nothing", async () => {
     await withTempHome(async (root, env) => {
-      const observationsDir = path.join(root, ".metaproject", "data", "learning", "observations");
-      mkdirSync(observationsDir, { recursive: true });
-      const staleFile = path.join(observationsDir, "2020-01-01.jsonl");
-      writeFileSync(staleFile, `${JSON.stringify({ line: 1 })}\n`);
+      const staleFile = writeStaleObservation(root);
 
       const deps: LearnCommandDeps = { cwd: root, env };
       const run = await capture(() => learnCommand(["prune", "--dry-run"], deps));
@@ -298,10 +301,7 @@ describe("keryx learn prune: --dry-run wording says 'would', a real run says the
 
   test("a real run (no --dry-run) says 'deleted', not 'would delete', and actually deletes", async () => {
     await withTempHome(async (root, env) => {
-      const observationsDir = path.join(root, ".metaproject", "data", "learning", "observations");
-      mkdirSync(observationsDir, { recursive: true });
-      const staleFile = path.join(observationsDir, "2020-01-01.jsonl");
-      writeFileSync(staleFile, `${JSON.stringify({ line: 1 })}\n`);
+      const staleFile = writeStaleObservation(root);
 
       const deps: LearnCommandDeps = { cwd: root, env };
       const run = await capture(() => learnCommand(["prune"], deps));
@@ -384,75 +384,26 @@ describe("keryx learn: per-verb -h/--help prints usage and does nothing (R2-F2, 
 });
 
 describe("keryx learn: positional arity is enforced per verb (R2-F2, R3-F4)", () => {
-  test("accept with no id refuses with a usage message, never calls acceptPattern", async () => {
+  test.each<[string, string[], string]>([
+    ["accept with no id refuses with a usage message, never calls acceptPattern", ["accept"], "usage: keryx learn accept"],
+    ["accept with two positionals refuses with the extra argument named", ["accept", "id-one", "id-two"], "unexpected argument(s): id-two"],
+    ["reject with no id refuses with a usage message", ["reject"], "usage: keryx learn reject"],
+    ["promote with no id refuses with a usage message", ["promote"], "usage: keryx learn promote"],
+    ["graduate apply with no proposal id refuses with a usage message", ["graduate", "apply"], "usage: keryx learn graduate apply"],
+    ["review takes at most one positional; a second is reported as unexpected", ["review", "id-a", "id-b"], "unexpected argument(s): id-b"],
+    ["observe takes no positionals; one is reported as unexpected", ["observe", "bogus"], "unexpected argument(s): bogus"],
+  ])("%s", async (_name, args, message) => {
     await withTempHome(async (root, env) => {
       const deps: LearnCommandDeps = { cwd: root, env, isTerminal: true };
-      const run = await capture(() => learnCommand(["accept"], deps));
+      const run = await capture(() => learnCommand(args, deps));
       expect(run.exitCode).toBe(1);
-      expect(run.stderr).toContain("usage: keryx learn accept");
-    });
-  });
-
-  test("accept with two positionals refuses with the extra argument named", async () => {
-    await withTempHome(async (root, env) => {
-      const deps: LearnCommandDeps = { cwd: root, env, isTerminal: true };
-      const run = await capture(() => learnCommand(["accept", "id-one", "id-two"], deps));
-      expect(run.exitCode).toBe(1);
-      expect(run.stderr).toContain("unexpected argument(s): id-two");
-    });
-  });
-
-  test("reject with no id refuses with a usage message", async () => {
-    await withTempHome(async (root, env) => {
-      const deps: LearnCommandDeps = { cwd: root, env };
-      const run = await capture(() => learnCommand(["reject"], deps));
-      expect(run.exitCode).toBe(1);
-      expect(run.stderr).toContain("usage: keryx learn reject");
-    });
-  });
-
-  test("promote with no id refuses with a usage message", async () => {
-    await withTempHome(async (root, env) => {
-      const deps: LearnCommandDeps = { cwd: root, env, isTerminal: true };
-      const run = await capture(() => learnCommand(["promote"], deps));
-      expect(run.exitCode).toBe(1);
-      expect(run.stderr).toContain("usage: keryx learn promote");
-    });
-  });
-
-  test("graduate apply with no proposal id refuses with a usage message", async () => {
-    await withTempHome(async (root, env) => {
-      const deps: LearnCommandDeps = { cwd: root, env, isTerminal: true };
-      const run = await capture(() => learnCommand(["graduate", "apply"], deps));
-      expect(run.exitCode).toBe(1);
-      expect(run.stderr).toContain("usage: keryx learn graduate apply");
-    });
-  });
-
-  test("review takes at most one positional; a second is reported as unexpected", async () => {
-    await withTempHome(async (root, env) => {
-      const deps: LearnCommandDeps = { cwd: root, env };
-      const run = await capture(() => learnCommand(["review", "id-a", "id-b"], deps));
-      expect(run.exitCode).toBe(1);
-      expect(run.stderr).toContain("unexpected argument(s): id-b");
-    });
-  });
-
-  test("observe takes no positionals; one is reported as unexpected", async () => {
-    await withTempHome(async (root, env) => {
-      const deps: LearnCommandDeps = { cwd: root, env };
-      const run = await capture(() => learnCommand(["observe", "bogus"], deps));
-      expect(run.exitCode).toBe(1);
-      expect(run.stderr).toContain("unexpected argument(s): bogus");
+      expect(run.stderr).toContain(message);
     });
   });
 
   test("prune takes no positionals; one is reported as unexpected, nothing pruned", async () => {
     await withTempHome(async (root, env) => {
-      const observationsDir = path.join(root, ".metaproject", "data", "learning", "observations");
-      mkdirSync(observationsDir, { recursive: true });
-      const staleFile = path.join(observationsDir, "2020-01-01.jsonl");
-      writeFileSync(staleFile, `${JSON.stringify({ line: 1 })}\n`);
+      const staleFile = writeStaleObservation(root);
 
       const deps: LearnCommandDeps = { cwd: root, env };
       const run = await capture(() => learnCommand(["prune", "bogus"], deps));
@@ -466,10 +417,7 @@ describe("keryx learn: positional arity is enforced per verb (R2-F2, R3-F4)", ()
 describe("keryx learn: a single-dash flag (other than the lone '-') is refused, not silently accepted as a positional (R2-F2, R3-F4)", () => {
   test("prune -n is refused as an unknown flag, and nothing is pruned", async () => {
     await withTempHome(async (root, env) => {
-      const observationsDir = path.join(root, ".metaproject", "data", "learning", "observations");
-      mkdirSync(observationsDir, { recursive: true });
-      const staleFile = path.join(observationsDir, "2020-01-01.jsonl");
-      writeFileSync(staleFile, `${JSON.stringify({ line: 1 })}\n`);
+      const staleFile = writeStaleObservation(root);
 
       const deps: LearnCommandDeps = { cwd: root, env };
       const run = await capture(() => learnCommand(["prune", "-n"], deps));

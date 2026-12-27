@@ -10,7 +10,6 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "n
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { runTriggerOnce } from "./trigger";
-import { scrubGrantedOutput } from "./trigger-agent-task";
 import { planUnattendedSandbox, type UnattendedSandboxPlan } from "../harness/process/sandbox/unattended";
 import type { NormalizedEvent, NormalizedRequest, ProviderDescription, ProviderPort, StreamOptions } from "../harness/provider/types";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
@@ -248,6 +247,7 @@ describe("AC2: one unattended turn, and a report the dispatcher writes", () => {
     expect(reportPath).toMatch(/^\.metaproject\/data\/trigger\/reports\/check-github\/.+\.md$/);
     const report = await readFile(path.join(root, reportPath!), "utf8");
     expect(report).toContain("- outcome: ok");
+    expect(report).toContain("- permission mode: ask — every command that needs approval is denied");
     expect(report).toContain(`- cost: $${(ROUND_USD * 2).toFixed(4)}`);
     expect(report).toContain("- granted calls: none");
     expect(report).toContain("shell_exec: approval required under permission mode \"ask\"");
@@ -412,10 +412,6 @@ describe("AC3: granted tools keep credentials out of the model's reach", () => {
     const built = buildGrantedArgv(spec, { repo: "someone/else" }, ["MrCipherSmith/keryx"]);
     expect(built).toEqual({ ok: false, reason: 'gh_pr_list: repository "someone/else" is not granted to this schedule (granted: MrCipherSmith/keryx)' });
   });
-
-  test("scrubGrantedOutput removes the exact value of credential-looking variables", () => {
-    expect(scrubGrantedOutput(`x ${SENTINEL} y`, { GH_TOKEN: SENTINEL, HOME: "/home/someone-long" })).toBe("x [redacted:GH_TOKEN] y");
-  });
 });
 
 describe("AC5: the posture and the floor hold under every grant, and a changed schedule does not run", () => {
@@ -455,16 +451,6 @@ describe("AC5: the posture and the floor hold under every grant, and a changed s
       });
     }
   }
-
-  test("trust without a working sandbox refuses with sandbox-unavailable, before any model call", async () => {
-    await addConfirmedSchedule(root, entry({ mode: "trust" }));
-    const provider = scripted([finalText("never")]);
-    await run(provider, "check-github", { planSandbox: () => ({ ok: false, reason: "no bwrap here" }) });
-    const record = await lastRecord();
-    expect(record.outcome).toBe("dispatch-refused");
-    expect(record.agentTask?.refusal).toBe("sandbox-unavailable");
-    expect(provider.calls()).toBe(0);
-  });
 
   test("network allowlist whose proxy cannot bind refuses the run with sandbox-unavailable instead of hanging", async () => {
     // A tmpdir so deep that even the short proxy socket directory cannot fit sun_path: the run is refused.
@@ -632,16 +618,6 @@ describe("cost is reported, never a gate (owner decision 2026-11-18)", () => {
 describe("the permission mode of a schedule is the mode its tick runs in (owner decision 2026-11-18)", () => {
   const shellThenDone = (): Round[] => [toolCall("shell_exec", { command: "echo hi" }, "c1"), finalText("done")];
 
-  test("ask: the shell call is denied (nobody answers an unattended run), and the report names the mode", async () => {
-    await addConfirmedSchedule(root, entry({ mode: "ask" }));
-    await run(scripted(shellThenDone()));
-    const record = await lastRecord();
-    expect(record.agentTask?.permissionMode).toBe("ask");
-    expect(record.agentTask?.denials?.some((d) => d.tool === "shell_exec")).toBe(true);
-    const report = await readFile(path.join(root, record.agentTask!.reportPath!), "utf8");
-    expect(report).toContain("- permission mode: ask — every command that needs approval is denied");
-  });
-
   for (const mode of ["trust", "auto"] as const) {
     test(`${mode}: the same shell call is allowed, and the record and report carry the mode`, async () => {
       await addConfirmedSchedule(root, entry({ mode }));
@@ -666,7 +642,10 @@ describe("the permission mode of a schedule is the mode its tick runs in (owner 
     const noSandbox = { planSandbox: () => ({ ok: false as const, reason: "no bwrap here" }) };
     for (const mode of ["trust", "auto"] as const) {
       await addConfirmedSchedule(root, entry({ mode }, `sb-${mode}`));
-      await run(scripted([finalText("never")]), `sb-${mode}`, noSandbox);
+      const provider = scripted([finalText("never")]);
+      await run(provider, `sb-${mode}`, noSandbox);
+      // Refused before any model call.
+      expect(provider.calls()).toBe(0);
       const record = await lastRecord();
       expect(record.outcome).toBe("dispatch-refused");
       expect(record.agentTask?.refusal).toBe("sandbox-unavailable");

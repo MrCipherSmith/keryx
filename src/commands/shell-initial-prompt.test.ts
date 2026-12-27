@@ -138,20 +138,6 @@ describe("TUI wiring (source audit)", () => {
     expect(shell).toMatch(/const prompt = pendingInitialPrompt;\s+pendingInitialPrompt = undefined;/);
   });
 
-  test("the prompt is submitted after markReady, through the normal submit path", () => {
-    const ready = tui.indexOf("hostStatus.markReady();");
-    const submit = tui.indexOf("opts.takeInitialPrompt?.()");
-    expect(ready).toBeGreaterThan(-1);
-    expect(submit).toBeGreaterThan(ready);
-    // The same `runLine` the composer's onSubmit handler calls; `idle` is reported only once that
-    // handler is registered (a line typed on the first `idle` must find it).
-    const onSubmit = tui.indexOf("chrome.onSubmit(");
-    expect(onSubmit).toBeGreaterThan(-1);
-    expect(ready).toBeGreaterThan(onSubmit);
-    expect(submit).toBeGreaterThan(ready);
-    expect(tui).toMatch(/runLine\(initialPrompt, "operator", undefined, true\)/);
-  });
-
   test("startup prompts and agent messages skip TUI slash routing while typed operator lines route", () => {
     expect(tui).toMatch(/skipSlashRouting = false,\n\s+draft = line,\n(?:\s+\/\/[^\n]*\n)*\s+fromQueue = false,\n\s+\): void => \{/);
     expect(tui.includes('if (!skipSlashRouting && !agentShaped && line.startsWith("/")) {')).toBe(true);

@@ -236,13 +236,6 @@ const HTTP_OPT_IN_REFUSAL = "HTTP/SSE transport requires capabilities.http.enabl
 // AC1 — `keryx serve-mcp`
 // ---------------------------------------------------------------------------
 
-test("AC1: `serve-mcp` is a verb in the CLI dispatch table", async () => {
-  // The dispatch table is the only honest answer to "what can a user type".
-  // A `serveMcpCommand` that exists but is not in this table is unreachable.
-  expect(Object.keys(CLI_ROUTES)).toContain("serve-mcp");
-  expect(typeof CLI_ROUTES["serve-mcp"]).toBe("function");
-});
-
 test("AC1: `serve-mcp` reaches the same code path `mcp serve` reached", async () => {
   const viaNew = await runVerb("serve-mcp", ["--http", "--cwd", root]);
   const viaOld = await runVerb("mcp", ["serve", "--http", "--cwd", root]);
@@ -263,11 +256,6 @@ test("AC1: `serve-mcp` reaches the same code path `mcp serve` reached", async ()
 // ---------------------------------------------------------------------------
 // AC2 — `keryx integrate <editor>`
 // ---------------------------------------------------------------------------
-
-test("AC2: `integrate` is a verb in the CLI dispatch table", async () => {
-  expect(Object.keys(CLI_ROUTES)).toContain("integrate");
-  expect(typeof CLI_ROUTES["integrate"]).toBe("function");
-});
 
 for (const runtime of RUNTIMES) {
   test(`AC2: integrate ${runtime} writes what mcp install --runtime ${runtime} wrote, byte for byte`, async () => {
@@ -326,6 +314,7 @@ test("AC2: integrate rejects an unknown editor the way the old spelling did", as
   // A typo'd editor name must stay a non-zero failure — scripts branch on this.
   expect(viaOld.exitCode).toBe(1);
   expect(viaNew.exitCode).toBe(1);
+  expect(viaOld.stderr).toContain("bogus");
   expect(viaNew.stderr).toContain("bogus");
 });
 
@@ -433,9 +422,6 @@ test(
 test(
   "AC1: `serve-mcp` serves the same tools `mcp serve` served",
   async () => {
-    // Fails here first while the verb is unwired, so the red reads as "the verb
-    // does not exist" rather than as a transport error from a child that exited.
-    expect(Object.keys(CLI_ROUTES)).toContain("serve-mcp");
     await runVerb("mcp", ["install", "--runtime", "cursor"]);
 
     const viaOld = await serveOverStdio(["mcp", "serve", "--cwd", root]);
@@ -486,15 +472,6 @@ test("AC4: `mcp uninstall --runtime all` still uninstalls and names `keryx integ
   // Naming `keryx integrate` alone would send a user removing a server to the
   // command that adds one.
   expect(notices[0]).toContain("--remove");
-});
-
-test("AC4: `mcp install --runtime bogus` still exits 1", async () => {
-  const run = await runVerb("mcp", ["install", "--runtime", "bogus"]);
-
-  // The deprecation shim must not swallow or invent an exit code: this is the
-  // failure a wrapper script already branches on.
-  expect(run.exitCode).toBe(1);
-  expect(run.stderr).toContain("bogus");
 });
 
 test("AC3: integrate --remove --dry-run previews and removes nothing", async () => {

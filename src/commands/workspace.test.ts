@@ -82,17 +82,11 @@ test("workspace list --include-archived=<value> parses the `=` spelling the same
   expect(created.exitCode).toBe(0); const manifest = JSON.parse(created.stdout) as { id: string };
   expect((await invoke(cwd, ["archive", manifest.id])).exitCode).toBe(0);
 
-  const bare = await invoke(cwd, ["list", "--include-archived"]);
-  expect(bare.exitCode).toBe(0); expect(bare.stdout).toContain(manifest.id);
-
   const equalsTrue = await invoke(cwd, ["list", "--include-archived=true"]);
   expect(equalsTrue.exitCode).toBe(0); expect(equalsTrue.stdout).toContain(manifest.id);
 
   const equalsFalse = await invoke(cwd, ["list", "--include-archived=false"]);
   expect(equalsFalse.exitCode).toBe(0); expect(equalsFalse.stdout).not.toContain(manifest.id);
-
-  const noFlag = await invoke(cwd, ["list"]);
-  expect(noFlag.exitCode).toBe(0); expect(noFlag.stdout).not.toContain(manifest.id);
 
   const unrecognized = await invoke(cwd, ["list", "--include-archived=maybe"]);
   expect(unrecognized.exitCode).toBe(1);

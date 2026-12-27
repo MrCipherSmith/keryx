@@ -10,40 +10,31 @@ import {
 } from "./approval-cause";
 import { describeApprovalForTopic } from "../remote/shell-bridge";
 
-test("AC5 destructive: a destructive call names destructive, ahead of every other flag", () => {
-  expect(classifyApprovalCause({ destructive: true })).toBe("destructive");
-  expect(classifyApprovalCause({ destructive: true, credentials: true, untrusted: true, shell: true })).toBe("destructive");
+test.each<[string, Parameters<typeof classifyApprovalCause>[0], ApprovalCause]>([
+  ["destructive", { destructive: true }, "destructive"],
+  ["destructive ahead of every other flag", { destructive: true, credentials: true, untrusted: true, shell: true }, "destructive"],
+  ["destructive over hc launch", { destructive: true, hcLaunch: true }, "destructive"],
+  ["credentials", { credentials: true }, "credentials"],
+  ["human confirmation", { confirmation: true }, "credentials"],
+  ["credentials over publish lease and hook", { credentials: true, publishLease: true, hookAsk: true }, "credentials"],
+  ["credentials over hc launch", { credentials: true, hcLaunch: true }, "credentials"],
+  ["confirmation over hc launch", { confirmation: true, hcLaunch: true }, "credentials"],
+  ["publish lease", { publishLease: true }, "publish"],
+  ["publish over hook and untrusted", { publishLease: true, hookAsk: true, untrusted: true }, "publish"],
+  ["publish over hc launch", { publishLease: true, hcLaunch: true }, "publish"],
+  ["hc launch (flow 486)", { hcLaunch: true }, "hc-launch"],
+  ["hc launch over hook", { hcLaunch: true, hookAsk: true }, "hc-launch"],
+  ["hook asked", { hookAsk: true }, "hook-ask"],
+  ["hook over untrusted shell", { hookAsk: true, untrusted: true, shell: true }, "hook-ask"],
+  ["untrusted, shell unset", { untrusted: true }, "untrusted-content"],
+  ["untrusted, not a shell call", { untrusted: true, shell: false }, "untrusted-content"],
+  ["untrusted shell command outside the table", { untrusted: true, shell: true }, "not-in-routine-list"],
+  ["no flags", {}, "mode-ask"],
+  ["plain shell call", { shell: true }, "mode-ask"],
+])("AC5 classify: %s", (_case, flags, cause) => {
+  expect(classifyApprovalCause(flags)).toBe(cause);
 });
 
-test("AC5 credentials: credentials and human-confirmation calls name credentials", () => {
-  expect(classifyApprovalCause({ credentials: true })).toBe("credentials");
-  expect(classifyApprovalCause({ confirmation: true })).toBe("credentials");
-  expect(classifyApprovalCause({ credentials: true, publishLease: true, hookAsk: true })).toBe("credentials");
-});
-
-test("AC5 publish: a publish lease names publish", () => {
-  expect(classifyApprovalCause({ publishLease: true })).toBe("publish");
-  expect(classifyApprovalCause({ publishLease: true, hookAsk: true, untrusted: true })).toBe("publish");
-});
-
-test("AC5 hook-ask: a hook that asked names hook-ask", () => {
-  expect(classifyApprovalCause({ hookAsk: true })).toBe("hook-ask");
-  expect(classifyApprovalCause({ hookAsk: true, untrusted: true, shell: true })).toBe("hook-ask");
-});
-
-test("AC5 untrusted-content: a non-shell call after external content names untrusted-content", () => {
-  expect(classifyApprovalCause({ untrusted: true })).toBe("untrusted-content");
-  expect(classifyApprovalCause({ untrusted: true, shell: false })).toBe("untrusted-content");
-});
-
-test("AC5 not-in-routine-list: a shell command after external content that is not in the table names not-in-routine-list", () => {
-  expect(classifyApprovalCause({ untrusted: true, shell: true })).toBe("not-in-routine-list");
-});
-
-test("AC5 mode-ask: a call that only the mode asks about names mode-ask", () => {
-  expect(classifyApprovalCause({})).toBe("mode-ask");
-  expect(classifyApprovalCause({ shell: true })).toBe("mode-ask");
-});
 
 test("AC5: each cause has one short line starting with why:", () => {
   const lines = APPROVAL_CAUSES.map((cause) => approvalCauseLine(cause));
@@ -77,13 +68,7 @@ test("AC5: the Telegram relay of the prompt carries the same cause line", () => 
   }
 });
 
-test("flow 486 hc-launch: an hc agent launch names hc-launch and the line names the agent", () => {
-  expect(classifyApprovalCause({ hcLaunch: true })).toBe("hc-launch");
-  expect(classifyApprovalCause({ publishLease: true, hcLaunch: true })).toBe("publish");
-  expect(classifyApprovalCause({ hcLaunch: true, hookAsk: true })).toBe("hc-launch");
-  expect(classifyApprovalCause({ destructive: true, hcLaunch: true })).toBe("destructive");
-  expect(classifyApprovalCause({ credentials: true, hcLaunch: true })).toBe("credentials");
-  expect(classifyApprovalCause({ confirmation: true, hcLaunch: true })).toBe("credentials");
+test("flow 486 hc-launch: causeOfMeta and the line name the launched agent", () => {
   const meta = { fingerprint: "fp", destructive: false, hcLaunch: "claude" };
   expect(causeOfMeta("shell_exec", meta)).toBe("hc-launch");
   expect(approvalCauseLine("hc-launch", "claude")).toContain("claude");

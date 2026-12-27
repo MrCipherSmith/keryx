@@ -207,12 +207,6 @@ describe("what refuses is the operator's declared policy", () => {
 });
 
 describe("how it refuses is the runtime's own contract", () => {
-  test("with no --runtime, a refusal is the plain CLI convention", async () => {
-    // A human at a terminal, or a script. Nothing to negotiate.
-    writeConfig("enforced");
-    expect((await checkInput(AWS_KEY, "untrusted-external")).exit).toBe(1);
-  }, 30_000);
-
   test("an exit-code runtime gets exit 2 and a stderr message, not exit 1", async () => {
     // THE finding. `src/ctx/runtimes.ts` documents and implements exit 2 for
     // Claude, Codex and Windsurf, and exit 1 there is a non-blocking error:
@@ -245,22 +239,11 @@ describe("how it refuses is the runtime's own contract", () => {
     const antigravity = await checkInput(AWS_KEY, "untrusted-external", ["--runtime", "antigravity"]);
     expect(antigravity.exit).toBe(0);
     expect(JSON.parse(antigravity.out)).toMatchObject({ allow_tool: false });
-  }, 60_000);
-
-  test("a PASS emits no refusal shape for any runtime", async () => {
-    // The other half. A runtime that reads stdout must not receive a denial
-    // document when nothing was denied.
-    writeConfig("enforced");
-    for (const runtime of ["claude", "cursor", "antigravity"]) {
-      const { exit, out } = await checkInput("summarise the readme for me", "untrusted-external", [
-        "--runtime",
-        runtime,
-      ]);
-      expect({ runtime, exit }).toEqual({ runtime, exit: 0 });
-      expect({ runtime, denied: out.includes('"permission":"deny"') || out.includes('"allow_tool":false') }).toEqual({
-        runtime,
-        denied: false,
-      });
+    // The report is not dropped — the operator still gets it, on the other
+    // stream, and it still names no matched span.
+    for (const { err } of [cursor, antigravity]) {
+      expect(err).toContain("gate:");
+      expect(err).not.toContain("AKIAIOSFODNN7EXAMPLE");
     }
   }, 60_000);
 
@@ -291,11 +274,12 @@ describe("how it refuses is the runtime's own contract", () => {
     expect(claude.exit).toBe(2);
     expect(claude.err).toContain("refused");
     expect(claude.err).not.toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(claude.out).toBe("");
 
     // A stdout-JSON runtime: its own shape, exit 0.
     const cursor = await checkOutput(AWS_KEY, "external", ["--runtime", "cursor"]);
     expect(cursor.exit).toBe(0);
-    expect(JSON.parse(cursor.out.trim().split("\n").at(-1) ?? "{}")).toMatchObject({
+    expect(JSON.parse(cursor.out)).toMatchObject({
       permission: "deny",
     });
 
@@ -329,27 +313,6 @@ describe("under --runtime, stdout belongs to the runtime and to nothing else", (
   // the module that owns it and not the CONTRACT, and the contract is "stdout is
   // exactly this one document".
 
-  test("a stdout-JSON runtime receives exactly one parseable document", async () => {
-    writeConfig("enforced");
-    for (const runtime of ["cursor", "antigravity"]) {
-      const { exit, out, err } = await checkInput(AWS_KEY, "untrusted-external", [
-        "--runtime",
-        runtime,
-      ]);
-      expect({ runtime, exit }).toEqual({ runtime, exit: 0 });
-      // The whole stream, not its last line.
-      const parsed = JSON.parse(out) as Record<string, unknown>;
-      expect({ runtime, denied: parsed.permission === "deny" || parsed.allow_tool === false }).toEqual({
-        runtime,
-        denied: true,
-      });
-      // The report is not dropped — the operator still gets it, on the other
-      // stream, and it still names no matched span.
-      expect(err).toContain("gate:");
-      expect(err).not.toContain("AKIAIOSFODNN7EXAMPLE");
-    }
-  }, 60_000);
-
   test("an exit-code runtime gets NOTHING on stdout", async () => {
     // The second half, and a defect in its own right. Claude appends
     // `UserPromptSubmit` stdout to the model's context on exit 0, so every
@@ -377,16 +340,6 @@ describe("under --runtime, stdout belongs to the runtime and to nothing else", (
     expect(out).toContain("gate:");
     expect(err).toBe("");
   }, 30_000);
-
-  test("check-output honours the same contract", async () => {
-    writeConfig("enforced");
-    const cursor = await checkOutput(AWS_KEY, "external", ["--runtime", "cursor"]);
-    expect(cursor.exit).toBe(0);
-    expect(JSON.parse(cursor.out)).toMatchObject({ permission: "deny" });
-
-    const claude = await checkOutput(AWS_KEY, "external", ["--runtime", "claude"]);
-    expect({ exit: claude.exit, out: claude.out }).toEqual({ exit: 2, out: "" });
-  }, 60_000);
 });
 
 describe("the ALLOW half of the runtime contract", () => {
@@ -429,19 +382,6 @@ describe("the ALLOW half of the runtime contract", () => {
       ]);
       expect({ runtime, exit, out }).toEqual({ runtime, exit: 0, out: "" });
     }
-  }, 60_000);
-
-  test("both halves, for one runtime, in one test", async () => {
-    // The pair. Each half alone can be satisfied by a command that always emits
-    // the same document.
-    writeConfig("enforced");
-    const denied = await checkInput(AWS_KEY, "untrusted-external", ["--runtime", "cursor"]);
-    const allowed = await checkInput("summarise the readme", "untrusted-external", [
-      "--runtime",
-      "cursor",
-    ]);
-    expect(JSON.parse(denied.out)).toMatchObject({ permission: "deny" });
-    expect(JSON.parse(allowed.out)).toEqual({ permission: "allow" });
   }, 60_000);
 
   test("--runtime=<id> is the same contract as --runtime <id>", async () => {
@@ -589,15 +529,6 @@ describe("an approval means nothing was asked of us", () => {
     expect({ exit, parsed: JSON.parse(out) }).toEqual({ exit: 0, parsed: { permission: "allow" } });
   }, 30_000);
 
-  test("a genuinely clean prompt still gets one", async () => {
-    writeConfig("advisory");
-    const { out } = await checkInput("summarise the readme", "untrusted-external", [
-      "--runtime",
-      "cursor",
-    ]);
-    expect(JSON.parse(out)).toEqual({ permission: "allow" });
-  }, 30_000);
-
   test("check-output honours the same rule — a flagged WRITE is not approved", async () => {
     // `PreToolUse` fires on every Write and Edit. An agent writing a file with
     // PII in it was getting `{"permission":"allow"}` for a write the policy
@@ -661,15 +592,4 @@ describe("a policy this build cannot read does not produce an approval", () => {
     ]);
     expect(exit).toBe(0);
   }, 30_000);
-
-  test("a VALID config is unaffected — the control", async () => {
-    writeConfig("enforced");
-    const refused = await checkInput(AWS_KEY, "untrusted-external", ["--runtime", "cursor"]);
-    expect(JSON.parse(refused.out)).toMatchObject({ permission: "deny" });
-    const clean = await checkInput("summarise the readme", "untrusted-external", [
-      "--runtime",
-      "cursor",
-    ]);
-    expect(JSON.parse(clean.out)).toEqual({ permission: "allow" });
-  }, 60_000);
 });

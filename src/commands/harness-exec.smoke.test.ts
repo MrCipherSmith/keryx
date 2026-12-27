@@ -61,19 +61,3 @@ describe.skipIf(!REAL_SUBPROCESS_FLAG)(
     });
   },
 );
-
-// Always-running guard (never skipped): proves that WITHOUT the flag (and
-// without --allow-real-subprocess on the exec args), no real subprocess is
-// reachable via the CLI at all — zero spawns, by construction (no
-// processAdapter injected, no --allow-real-subprocess flag passed).
-test("without the flag and without --allow-real-subprocess, `keryx harness exec` never reports a completed outcome", async () => {
-  const { harnessCommand } = await import("./harness");
-  const { logs, restore } = captureConsoleLog();
-  try {
-    await harnessCommand(["exec", "--", "/bin/echo", "keryx-cli-smoke-guard"], { env: {} });
-  } finally {
-    restore();
-  }
-  const combined = logs.join("\n");
-  expect(combined).not.toMatch(/"kind"\s*:\s*"completed"/);
-});

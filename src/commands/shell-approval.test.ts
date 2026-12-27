@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { ApprovalMeta } from "./agent";
 import { evaluateShellApproval, formatShellApprovalHints, rememberExactShellGrant } from "./shell-approval";
 
 const cleanIo = {
@@ -17,58 +18,27 @@ test("evaluateShellApproval auto-approves a matching allowlist entry", () => {
   expect(ev.autoApprove).toBe(true);
   expect(ev.command).toBe("git status");
   expect(sessionAllow.has("git status")).toBe(true);
-});
-
-test("evaluateShellApproval never auto-approves destructive commands", () => {
-  const ev = evaluateShellApproval({
-    inputJson: JSON.stringify({ command: "git status" }),
-    meta: { fingerprint: "fp", destructive: true },
-    sessionAllow: new Set(),
-    fingerprintAtStart: "start",
-    io: cleanIo,
-  });
-  expect(ev.autoApprove).toBe(false);
-  expect(ev.destructive).toBe(true);
-  expect(formatShellApprovalHints(ev).join(" ")).toMatch(/destructive/);
-});
-
-test("evaluateShellApproval never auto-approves credential-touching commands", () => {
-  const ev = evaluateShellApproval({
-    inputJson: JSON.stringify({ command: "git status" }),
-    meta: { fingerprint: "fp", destructive: false, credentials: true },
-    sessionAllow: new Set(),
-    fingerprintAtStart: "start",
-    io: cleanIo,
-  });
-  expect(ev.autoApprove).toBe(false);
-  expect(ev.credentials).toBe(true);
-  expect(formatShellApprovalHints(ev).join(" ")).toMatch(/credentials/);
-});
-
-// --- publishLease (specification §4.4, flow 275 T5) ------------------------
-
-test("evaluateShellApproval never auto-approves a command a git-publish lease applies to, even a saved allowlist match", () => {
-  const ev = evaluateShellApproval({
-    inputJson: JSON.stringify({ command: "git status" }), // command shape irrelevant; io says it's allowlisted
-    meta: { fingerprint: "fp", destructive: false, publishLease: true },
-    sessionAllow: new Set(),
-    fingerprintAtStart: "start",
-    io: cleanIo, // allowlists "git status" — would otherwise auto-approve
-  });
-  expect(ev.autoApprove).toBe(false);
-  expect(ev.publishLease).toBe(true);
-  expect(formatShellApprovalHints(ev).join(" ")).toMatch(/publish/);
-});
-
-test("evaluateShellApproval without publishLease is unaffected (regression guard)", () => {
-  const ev = evaluateShellApproval({
-    inputJson: JSON.stringify({ command: "git status" }),
-    sessionAllow: new Set(),
-    fingerprintAtStart: "start",
-    io: cleanIo,
-  });
   expect(ev.publishLease).toBe(false);
-  expect(ev.autoApprove).toBe(true);
+});
+
+// Each flag is its own operand of `autoApprove`; `cleanIo` allowlists "git status", which would otherwise auto-approve.
+test.each<[string, Partial<ApprovalMeta>, Record<string, unknown>, RegExp]>([
+  ["destructive commands", { destructive: true }, { destructive: true }, /destructive/],
+  ["credential-touching commands", { destructive: false, credentials: true }, { credentials: true }, /credentials/],
+  ["a command a git-publish lease applies to", { destructive: false, publishLease: true }, { publishLease: true }, /publish/],
+  ["a command of untrusted origin", { destructive: false, untrustedOrigin: true }, { untrustedOrigin: true }, /untrusted external content/],
+  ["a subagent's command in a linked project", { destructive: false, foreignRoot: "/work/backend", subagent: true }, { foreignRoot: "/work/backend" }, /in \/work\/backend \(a linked project\)/],
+])("no saved or session rule auto-approves %s", (_label, meta, echoed, hint) => {
+  const ev = evaluateShellApproval({
+    inputJson: JSON.stringify({ command: "git status" }),
+    meta: { fingerprint: "fp", destructive: false, ...meta },
+    sessionAllow: new Set(["git status"]),
+    fingerprintAtStart: "start",
+    io: cleanIo,
+  });
+  expect(ev.autoApprove).toBe(false);
+  expect(ev).toMatchObject(echoed);
+  expect(formatShellApprovalHints(ev).join(" ")).toMatch(hint);
 });
 
 // Flow 275 F1 (specification §4.4): "The prompt names the lease, its holder
@@ -162,37 +132,6 @@ test("review #661: `flow confirm` is never offered or stored as an 'always' gran
   expect(offer.offerPrefix).toBe(false);
   expect(validateShellPattern("keryx flow confirm *").ok).toBe(false);
   expect(validateShellPattern("keryx flow confirm 299").ok).toBe(false);
-  // readline's `rememberable` is the negation of these flags (shell.ts); the floor flag is set.
-  const ev = evaluateShellApproval({
-    inputJson: JSON.stringify({ command: "keryx flow confirm 299" }),
-    sessionAllow: new Set(),
-    fingerprintAtStart: "start",
-    io: cleanIo,
-  });
-  expect(ev.sacReviewConfirmation).toBe(true);
-});
-
-test("untrusted-origin shell approval cannot be answered by a saved grant", () => {
-  const ev = evaluateShellApproval({
-    inputJson: JSON.stringify({ command: "git status" }),
-    meta: { fingerprint: "fp", destructive: false, untrustedOrigin: true },
-    sessionAllow: new Set(), fingerprintAtStart: "start", io: cleanIo,
-  });
-  expect(ev.autoApprove).toBe(false);
-  expect(ev.untrustedOrigin).toBe(true);
-  expect(formatShellApprovalHints(ev).join(" ")).toContain("untrusted external content");
-});
-
-test("a subagent's command in a linked project is answered by no saved or session rule", () => {
-  const sessionAllow = new Set(["git status"]);
-  const ev = evaluateShellApproval({
-    inputJson: JSON.stringify({ command: "git status" }),
-    meta: { fingerprint: "fp", destructive: false, foreignRoot: "/work/backend", subagent: true },
-    sessionAllow, fingerprintAtStart: "start", io: cleanIo,
-  });
-  expect(ev.autoApprove).toBe(false);
-  expect(ev.foreignRoot).toBe("/work/backend");
-  expect(formatShellApprovalHints(ev).join(" ")).toContain("in /work/backend (a linked project)");
 });
 
 // --- hcLaunch (flow 486 AC4) ------------------------------------------------

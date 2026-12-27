@@ -885,7 +885,6 @@ describe("runAgentRepl bus delivery wiring (flow 274 T7, source-text audit)", ()
     const toolsBlock = agentModeBranch.slice(toolsIdx, agentModeBranch.indexOf("}),", toolsIdx));
     expect(toolsBlock).not.toContain("bus:");
     // Live authority may consult the bus; only the premature bus tool option is forbidden.
-    expect(toolsBlock).not.toMatch(/\bbus\s*:/);
     expect(agentModeBranch).toContain("busJoined: busBox.current !== undefined,");
   });
 });

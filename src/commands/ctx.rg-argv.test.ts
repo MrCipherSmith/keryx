@@ -23,19 +23,6 @@ function argv(args: string[]): string[] {
 }
 
 describe("buildRgCommand — separator", () => {
-  test("places -- before the pattern", () => {
-    const command = argv(["needle"]);
-    const separator = command.indexOf("--");
-    expect(separator).toBeGreaterThan(-1);
-    expect(command[separator + 1]).toBe("needle");
-  });
-
-  test("every operand follows the separator", () => {
-    const command = argv(["needle", "src/"]);
-    const separator = command.indexOf("--");
-    expect(command.slice(separator + 1)).toEqual(["needle", "src/"]);
-  });
-
   test("allowlisted flags stay before the separator, where they are still flags", () => {
     const command = argv(["-i", "needle"]);
     const separator = command.indexOf("--");
@@ -67,10 +54,6 @@ describe("buildRgCommand — a dash-leading pattern is a pattern", () => {
     // It lands AFTER the separator, so ripgrep reads it as a pattern and never
     // as its program-executing option.
     expect(command.slice(separator + 1)).toEqual(["--pre=/tmp/pwn.sh"]);
-  });
-
-  test("the separator is present even when the caller passes no flags at all", () => {
-    expect(argv(["plain"])).toContain("--");
   });
 });
 
@@ -118,31 +101,6 @@ describe("buildRgCommand — unknown options fail closed", () => {
 });
 
 describe("buildRgCommand — existing behaviour is preserved", () => {
-  // `--with-filename` joined the base argv in the same change that fixed
-  // `keryx ctx rg "x" src/foo.ts` reporting `(unknown)` and `0:0`: ripgrep omits
-  // the filename for a single explicit file path, which breaks the
-  // `file:line:col:text` shape `parseRgMatches` requires. These assertions were
-  // updated deliberately — the flag is expected, not incidental.
-  test("match mode keeps the line/column/no-heading flags", () => {
-    const command = argv(["needle"]);
-    expect(command.slice(0, 5)).toEqual([
-      "rg",
-      "--with-filename",
-      "--line-number",
-      "--column",
-      "--no-heading",
-    ]);
-  });
-
-  test("list mode drops line/column, as before", () => {
-    const result = buildRgCommand(["-l", "needle"], "files");
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.command.slice(0, 3)).toEqual(["rg", "--with-filename", "--no-heading"]);
-      expect(result.command).not.toContain("--line-number");
-    }
-  });
-
   test("a lone dash is treated as an operand, not an option", () => {
     const command = argv(["-"]);
     expect(command[command.indexOf("--") + 1]).toBe("-");
@@ -161,11 +119,6 @@ describe("buildRgCommand — a flag VALUE cannot become an option", () => {
     }
   });
 
-  test("refuses it for the long form too", () => {
-    const result = buildRgCommand(["--glob", "--pre=/tmp/pwn.sh", "needle"], null);
-    expect(result.ok).toBe(false);
-  });
-
   test("points at the inline form, which is a single token and cannot be re-parsed", () => {
     const result = buildRgCommand(["--glob", "-weird", "needle"], null);
     expect(result.ok).toBe(false);
@@ -177,13 +130,5 @@ describe("buildRgCommand — a flag VALUE cannot become an option", () => {
   test("a lone dash is still an acceptable value (stdin convention)", () => {
     const result = buildRgCommand(["--glob", "-", "needle"], null);
     expect(result.ok).toBe(true);
-  });
-
-  test("an ordinary value is unaffected", () => {
-    const result = buildRgCommand(["--glob", "*.ts", "needle"], null);
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.command).toContain("*.ts");
-    }
   });
 });

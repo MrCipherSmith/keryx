@@ -23,7 +23,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { serveCommand } from "./serve";
 import { serveConfigPath } from "../lib/serve-config";
-import { sanitizeForDisplay } from "../lib/project-registry";
 
 const ESC = "";
 const BEL = "";
@@ -95,30 +94,18 @@ afterEach(() => {
 });
 
 describe("no command output carries terminal control characters", () => {
-  test("an unknown subcommand echoing hostile argv", async () => {
-    await serveCommand([`sub${HOSTILE}cmd`]);
-    // The remnant pins that the echo still HAPPENS. Without it the test passes
-    // if the message stops quoting argv at all, proving nothing about the
-    // sanitizer it exists for.
-    expect(captured.join("")).toContain(`sub${SANITIZED}cmd`);
-    expect(offendingCharacters()).toEqual([]);
-  });
-
-  test("an unknown option echoing hostile argv", async () => {
-    await serveCommand(["status", `--opt${HOSTILE}x`]);
-    expect(captured.join("")).toContain(`--opt${SANITIZED}x`);
-    expect(offendingCharacters()).toEqual([]);
-  });
-
-  test("an unknown token subcommand echoing hostile argv", async () => {
-    await serveCommand(["token", `pr${HOSTILE}int`]);
-    expect(captured.join("")).toContain(`pr${SANITIZED}int`);
-    expect(offendingCharacters()).toEqual([]);
-  });
-
-  test("an unknown config subcommand echoing hostile argv", async () => {
-    await serveCommand(["config", `sh${HOSTILE}ow`]);
-    expect(captured.join("")).toContain(`sh${SANITIZED}ow`);
+  // The remnant pins that the echo still HAPPENS. Without it the test passes
+  // if the message stops quoting argv at all, proving nothing about the
+  // sanitizer it exists for.
+  test.each([
+    ["an unknown subcommand", [`sub${HOSTILE}cmd`], `sub${SANITIZED}cmd`],
+    ["an unknown option", ["status", `--opt${HOSTILE}x`], `--opt${SANITIZED}x`],
+    ["an unknown token subcommand", ["token", `pr${HOSTILE}int`], `pr${SANITIZED}int`],
+    ["an unknown config subcommand", ["config", `sh${HOSTILE}ow`], `sh${SANITIZED}ow`],
+    ["an unexpected positional argument", ["status", `posi${HOSTILE}tional`], `Unexpected argument: posi${SANITIZED}tional`],
+  ])("%s echoing hostile argv", async (_label, argv, remnant) => {
+    await serveCommand(argv);
+    expect(captured.join("")).toContain(remnant);
     expect(offendingCharacters()).toEqual([]);
   });
 
@@ -177,12 +164,6 @@ describe("no command output carries terminal control characters", () => {
     expect(offendingCharacters()).toEqual([]);
   });
 
-  test("an unexpected positional argument echoing hostile argv", async () => {
-    await serveCommand(["status", `posi${HOSTILE}tional`]);
-    expect(captured.join("")).toContain(`Unexpected argument: posi${SANITIZED}tional`);
-    expect(offendingCharacters()).toEqual([]);
-  });
-
   test("the bind-failure message, which embeds the hostile hostname", async () => {
     // Reached only with BOTH acknowledgement halves: the address is not
     // loopback, so without them the run refuses earlier and never gets as far
@@ -215,20 +196,15 @@ describe("no command output carries terminal control characters", () => {
 });
 
 describe("newline injection", () => {
-  test("a newline in argv cannot forge a second output line", () => {
+  test("an unknown subcommand carrying a newline produces no extra line", async () => {
     // `offendingCharacters` strips every \n before inspecting, because writers
     // legitimately emit them — which makes this file blind to the log-spoofing
-    // vector unless it is asserted separately. `sanitizeForDisplay` strips \n
-    // (it is 0x0A, inside the C0 range), so the two halves must fuse.
-    expect(sanitizeForDisplay("sub\nFAKE")).toBe("subFAKE");
-    expect(sanitizeForDisplay("a\r\nb")).toBe("ab");
-  });
-
-  test("an unknown subcommand carrying a newline produces no extra line", async () => {
-    await serveCommand(["sub\n  ✓ FORGED SUCCESS LINE"]);
+    // vector unless it is asserted separately.
+    await serveCommand(["sub\r\n  ✓ FORGED SUCCESS LINE"]);
     const lines = captured.join("\n").split("\n");
     expect(lines.some((line) => line.trim() === "✓ FORGED SUCCESS LINE")).toBe(false);
     expect(captured.join("")).toContain("FORGED SUCCESS LINE");
+    expect(captured.join("")).not.toContain("\r");
   });
 });
 
