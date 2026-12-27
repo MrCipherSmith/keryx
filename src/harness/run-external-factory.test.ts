@@ -436,6 +436,28 @@ describe("the run-scoped observer", () => {
     });
   });
 
+  test("a run that seems to ask something or leaves its worktree is reported as a warning; a phase change is not", async () => {
+    const flat: string[] = [];
+    const seen: Array<[string, string]> = [];
+    const claude = [
+      { type: "assistant", message: { content: [{ type: "text", text: "Should I read outside the worktree?" }] } },
+      { type: "assistant", message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "/etc/hosts" } }] } },
+    ].map((line) => JSON.stringify(line));
+    const hook = await createRunExternal(
+      options({
+        spawn: fakeSpawn(claude).port,
+        onWarning: (warning) => flat.push(warning),
+        observer: { onWarning: (id, warning) => seen.push([id, warning]) },
+      }),
+    );
+    await hook?.(request({ runtime: { kind: "external", agent: "claude-cli", sandbox: "read-only" } }));
+    const supervised = seen.filter(([, warning]) => !warning.includes("version"));
+    expect(supervised.map(([id]) => id)).toEqual(Array(2).fill("sub:11111111-2222-3333-4444-555555555555"));
+    expect(supervised[0]?.[1]).toBe("It may have asked a question: Should I read outside the worktree?");
+    expect(supervised[1]?.[1]).toStartWith("Working outside its worktree: ");
+    expect(flat).toEqual(seen.map(([, warning]) => warning));
+  });
+
   test("a refusal that never reached a process is still reported to the observer", async () => {
     const seen: unknown[] = [];
     const hook = await createRunExternal(

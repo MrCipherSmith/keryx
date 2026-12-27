@@ -66,12 +66,14 @@ export type PresentExternalInspectorOptions = {
   store: ExternalRunSource;
   id: string;
   renderer?: unknown;
+  /** Stops the run's process. Without it the Work tab offers no Stop. */
+  kill?: (id: string) => { ok: true } | { ok: false; reason: string };
 };
 
 type TextNode = { content: string };
 
 type OtuiLike = {
-  TextRenderable?: new (renderer: unknown, opts: { id: string; content: string }) => TextNode;
+  TextRenderable?: new (renderer: unknown, opts: { id: string; content: string; onMouseDown?: () => void }) => TextNode;
   ScrollBoxRenderable?: new (
     renderer: unknown,
     opts: {
@@ -123,6 +125,49 @@ function paintContent(otui: unknown, renderer: unknown, body: unknown, id: strin
   return node;
 }
 
+/** Above the transcript: what the operator should act on, while the run is still going. */
+function externalWarningsLine(view: ExternalRunView): string {
+  return (view.warnings ?? []).map((warning) => `⚠ ${warning}`).join("\n");
+}
+
+const STOP_LABEL = "[ Stop ]";
+
+const isLive = (view: ExternalRunView): boolean => view.status === undefined || view.status === "running";
+
+/**
+ * The Work tab's rows above the scroll box, so they stay in view while the transcript follows its tail. `Stop` ends the
+ * vendor's process; a run that has none to end says why instead of looking stopped.
+ */
+function paintWorkHeader(
+  otui: unknown,
+  renderer: unknown,
+  body: unknown,
+  view: ExternalRunView,
+  options: PresentExternalInspectorOptions,
+): { stop?: TextNode; warnings: TextNode } | undefined {
+  const parent = body as { add?: (child: unknown) => void } | undefined | null;
+  const textCtor = (otui as OtuiLike | undefined | null)?.TextRenderable;
+  if (parent?.add === undefined || textCtor === undefined) return undefined;
+  const { kill } = options;
+  let stop: TextNode | undefined;
+  if (kill !== undefined && isLive(view)) {
+    const node: TextNode = new textCtor(renderer, {
+      id: "external-inspector-stop",
+      content: STOP_LABEL,
+      onMouseDown: () => {
+        if (node.content !== STOP_LABEL) return;
+        const result = kill(options.id);
+        node.content = result.ok ? "Stopping…" : `Not stopped: ${result.reason}`;
+      },
+    });
+    parent.add(node);
+    stop = node;
+  }
+  const warnings = new textCtor(renderer, { id: "external-inspector-warnings", content: externalWarningsLine(view) });
+  parent.add(warnings);
+  return { warnings, ...(stop === undefined ? {} : { stop }) };
+}
+
 /** Modal title: the agent label plus the model, when one was pinned. */
 export function externalInspectorTitle(view: ExternalRunView): string {
   const agent = view.agentLabel ?? view.agentId;
@@ -148,6 +193,7 @@ export function presentExternalInspector(
   if (view === undefined) return undefined;
 
   let workNode: TextNode | undefined;
+  let header: ReturnType<typeof paintWorkHeader>;
   let metaNode: TextNode | undefined;
   let commandNode: TextNode | undefined;
   // eslint-disable-next-line prefer-const -- Assigned after modal setup so synchronously invoked callbacks safely observe undefined instead of a const TDZ.
@@ -163,9 +209,12 @@ export function presentExternalInspector(
       for (const node of [workNode, metaNode, commandNode]) {
         if (node !== undefined) node.content = EXTERNAL_RUN_GONE;
       }
+      if (header?.stop !== undefined) header.stop.content = "";
       return;
     }
     if (workNode !== undefined) workNode.content = formatExternalWork(current.events);
+    if (header !== undefined) header.warnings.content = externalWarningsLine(current);
+    if (header?.stop !== undefined && !isLive(current)) header.stop.content = "";
     if (metaNode !== undefined) metaNode.content = formatExternalMeta(current);
     if (commandNode !== undefined) commandNode.content = formatExternalCommand(current);
   };
@@ -200,6 +249,7 @@ export function presentExternalInspector(
         );
         return;
       }
+      header = paintWorkHeader(otui, renderer, body, current, options);
       workNode = paintContent(otui, renderer, body, "external-inspector-work", formatExternalWork(current.events));
     },
     onClose: () => {

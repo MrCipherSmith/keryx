@@ -41,8 +41,9 @@ Version: 0.4.2
 is covered by tests that run offline against the recorded transcripts in
 `fixtures/external/`. Two things it does *not* mean:
 
-- **§7.6 is not implemented.** None of the supervision triggers exists and the
-  folded parent view has no consumer (R15 unmet — marked again inline there).
+- **§7.6 is implemented for the operator only.** The triggers are detected and
+  shown to the operator as warnings; the parent agent does not receive them (R15
+  unmet — marked again inline there).
 - **No vendor process has ever been spawned by this code.** Every test uses a
   fake spawn port. The live smoke test is tracked separately, and until it runs,
   "implemented" means "implemented and offline-verified", not "proven".
@@ -596,14 +597,13 @@ On any trigger the parent may inject a correcting message, kill the child, or
 escalate to the operator. The operator's modal continues to render every event
 regardless — rendering costs no tokens (D-10).
 
-> **NOT IMPLEMENTED as of 0.4.0.** None of the five triggers exists in the
-> codebase, and the folded view has no consumer: the parent agent currently
-> receives an external child's result and nothing before it. The plumbing that
-> would carry them does exist — the supervisor emits canonical events live
-> through `onEvent`, and the operator surface already consumes that stream — so
-> this is an unbuilt consumer rather than a missing seam. R15 is therefore
-> **unmet**, and saying so here is the point: the rest of this section reads as
-> shipped behaviour and is not.
+> **PARTLY IMPLEMENTED.** All five triggers are detected
+> (`src/harness/external/supervision.ts`). Every trigger except `phase_changed` is
+> shown to the operator as a warning: in the run's Work and Meta tabs in
+> `keryx shell`, in the chat log in Keryx Desktop, and on stderr of
+> `keryx agents external run`. The operator can stop the run from the Work tab.
+> The parent agent still receives an external child's result and nothing before
+> it, so R15 is **unmet**.
 
 ### 7.7 Failure
 

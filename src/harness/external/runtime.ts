@@ -55,13 +55,11 @@ const DEFAULT_BUDGET_THRESHOLD_FRACTION = 0.8;
 
 /**
  * Milliseconds of silence that counts as a §7.6 `no_progress` trigger.
- * Hardcoded, same reasoning as {@link DEFAULT_BUDGET_THRESHOLD_FRACTION}. Thirty
- * seconds reads as a reasonable "the child has gone quiet" window for a single
- * CLI agent turn — long enough that normal thinking/tool-call gaps do not fire
- * it, short enough that a genuinely stuck child is flagged well before the
- * run's overall `timeoutMs` ceiling.
+ * Hardcoded, same reasoning as {@link DEFAULT_BUDGET_THRESHOLD_FRACTION}. The
+ * operator is shown it, so an ordinary gap (a long think, a test run) must not
+ * fire it, and a stuck child must still be flagged well before `timeoutMs`.
  */
-const DEFAULT_NO_PROGRESS_INTERVAL_MS = 30_000;
+const DEFAULT_NO_PROGRESS_INTERVAL_MS = 120_000;
 
 /**
  * The completion vocabulary, restated locally.
@@ -178,11 +176,9 @@ export interface RunExternalChildDeps {
   readonly onWarning?: (warning: string) => void;
   /**
    * §7.6 supervision triggers (AC12), forwarded from `superviseExternalRun`
-   * unchanged. This is the wire-out ONLY: nothing in this module reacts to a
-   * fired trigger by injecting a message, killing the child, or escalating —
-   * per §7.6 that reaction is the PARENT's decision, and there is no existing
-   * consumer plumbing for it. A caller that wants a reaction implements it in
-   * this callback; this runtime just delivers the trigger.
+   * unchanged. Nothing here reacts to a fired trigger by injecting a message,
+   * killing the child, or escalating. The callers show it to the operator as a
+   * warning (`supervisionWarning`), who can stop the run.
    */
   readonly onSupervisionTrigger?: (trigger: SupervisionTrigger) => void;
   /** ACP-only wiring (flow 292): approver, unattended, requested mode, test seams. Ignored for a line-stream agent. */
