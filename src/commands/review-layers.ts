@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { optionValue } from "../lib/args";
 import { shellWord } from "../lib/shell-quote";
+import { printLine, printLines, printText } from "../lib/terminal-print";
 import { resolveProjectRoot } from "../lib/contained-path";
 import { placeReviewPath } from "../lib/review-path-flags";
 import { computeCoverage, coverageLine } from "../review/coverage-complete";
@@ -18,7 +19,7 @@ export const LAYERS_STATUS_FLAGS = ["--package", "--json", "--help", "-h"] as co
 export const LAYERS_BLOCK_FLAGS = ["--package", "--files", "--max-bytes", "--force", "--json", "--help", "-h"] as const;
 
 export function printLayersHelp(): void {
-  console.log(`keryx review layers — usage:
+  printText(`keryx review layers — usage:
 
   keryx review layers refresh --package <dir> [--head <sha>] [--base <ref>] [--write-wiki] [--force] [--json]
   keryx review layers status  --package <dir> [--json]
@@ -85,7 +86,8 @@ export async function ensurePackageLayers(
 }
 
 function print(layers: LayersFile, json: boolean): void {
-  console.log(json ? JSON.stringify(layers, null, 2) : layersDetailLines(layers).join("\n"));
+  if (json) console.log(JSON.stringify(layers, null, 2));
+  else printLines(layersDetailLines(layers));
 }
 
 export async function runLayers(args: string[], deps: LayersDeps): Promise<void> {
@@ -116,13 +118,13 @@ export async function runLayers(args: string[], deps: LayersDeps): Promise<void>
     const packageDir = resolvePackageDir(rest);
     const layers = await readLayers(packageDir);
     if (layers === null) {
-      console.log(`no layers.json in ${packageDir}; run \`keryx review layers refresh --package ${shellWord(packageDir)}\``);
+      printLine(`no layers.json in ${packageDir}; run \`keryx review layers refresh --package ${shellWord(packageDir)}\``);
       process.exitCode = 1;
       return;
     }
     const coverage = await computeCoverage(packageDir);
     if (rest.includes("--json")) console.log(JSON.stringify({ ...layers, coverage }, null, 2));
-    else console.log([...layersDetailLines(layers), coverageLine(coverage)].join("\n"));
+    else printLines([...layersDetailLines(layers), coverageLine(coverage)]);
     return;
   }
   if (sub === "block") {
@@ -136,7 +138,8 @@ export async function runLayers(args: string[], deps: LayersDeps): Promise<void>
     const projectRoot = resolveProjectRoot(process.cwd());
     await ensurePackageLayers(packageDir, { projectRoot, force: rest.includes("--force") });
     const block = await buildLayersBlock({ projectRoot, packageDir, files, ...(maxBytes === undefined ? {} : { maxBytes }) });
-    console.log(rest.includes("--json") ? JSON.stringify(block, null, 2) : layersBlockLines(block).join("\n"));
+    if (rest.includes("--json")) console.log(JSON.stringify(block, null, 2));
+    else printLines(layersBlockLines(block));
     return;
   }
   throw new Error(`Unknown layers command "${sub}". Use refresh, status or block.`);

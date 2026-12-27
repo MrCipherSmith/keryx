@@ -45,6 +45,7 @@
 // for the ADAPTER, which may call the live graph — this module stays pure
 // and gdgraph-free so it is testable with nothing but strings.
 
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { redactSensitiveText } from "../security/service";
 import { estimateTokens } from "./cost";
 import type { ScopedRegion } from "./scope";
@@ -657,7 +658,7 @@ export function renderJevDocsMarkdown(result: JevDocsRunResult): string {
   ];
   if (result.findings.length === 0) {
     lines.push("_no stale-doc findings at or above threshold_");
-    return `${lines.join("\n")}\n`;
+    return `${terminalSafeLines(lines)}\n`;
   }
   for (const finding of result.findings) {
     lines.push(`## [${finding.id}] ${finding.severity} — ${finding.file}:${finding.line}`);
@@ -670,5 +671,5 @@ export function renderJevDocsMarkdown(result: JevDocsRunResult): string {
     lines.push(`- **Quote**: \`${finding.quote}\``);
     lines.push("");
   }
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }

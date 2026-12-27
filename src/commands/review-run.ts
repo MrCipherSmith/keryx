@@ -5,6 +5,7 @@
 
 import path from "node:path";
 import { optionValue } from "../lib/args";
+import { printErrorLine, printErrorText, printLine, printText } from "../lib/terminal-print";
 import { createTelegramNotifier, arbiterEscalateLine, endLine, NO_NOTIFIER, startLine, type RunNotifier } from "./review-notify";
 import { AUTONOMOUS_PROFILE, parseAutonomousRangeTarget, parseAutonomousTarget, type AutonomousTarget } from "../review/autonomous-profile";
 import { ARBITER_LOG_NAME, readArbiterLog } from "../review/arbiter-log";
@@ -177,10 +178,10 @@ export interface RunCommandDeps {
 
 /** Returns the process exit code instead of setting it, so a test can read it. */
 export async function runReviewRunCommand(args: string[], deps: RunCommandDeps = {}): Promise<number> {
-  const log = deps.log ?? ((line: string) => console.log(line));
-  const error = deps.error ?? ((line: string) => console.error(line));
+  const log = deps.log ?? printLine;
+  const error = deps.error ?? printErrorText;
   if (args.includes("--help") || args.includes("-h")) {
-    log(RUN_HELP);
+    (deps.log ?? printText)(RUN_HELP);
     return 0;
   }
   let parsed: ParsedRun;
@@ -194,7 +195,7 @@ export async function runReviewRunCommand(args: string[], deps: RunCommandDeps =
   const target = parsed.target;
   const notifier = deps.notifier ?? (parsed.notify ? createTelegramNotifier({ project: path.basename(cwd), target }) : NO_NOTIFIER);
   const run = deps.run ?? runAutonomousReview;
-  const heartbeat = createHeartbeat(error, deps.now, undefined, deps.keepAliveMs ?? HEARTBEAT_KEEPALIVE_MS);
+  const heartbeat = createHeartbeat(deps.error ?? printErrorLine, deps.now, undefined, deps.keepAliveMs ?? HEARTBEAT_KEEPALIVE_MS);
   const stop = new AbortController();
   const onSignal = (): void => stop.abort();
   process.on("SIGTERM", onSignal);
@@ -217,7 +218,8 @@ export async function runReviewRunCommand(args: string[], deps: RunCommandDeps =
     await notifier.finished(endLine(result.summary));
     const escalated = arbiterEscalateLine(result.summary, readArbiterLog(path.join(result.runDir, ARBITER_LOG_NAME)));
     if (escalated !== undefined) await notifier.finished(escalated);
-    if (parsed.json) log(JSON.stringify(result.summary, null, 2));
+    if (parsed.json && deps.log === undefined) console.log(JSON.stringify(result.summary, null, 2));
+    else if (parsed.json) log(JSON.stringify(result.summary, null, 2));
     else {
       log(`${result.reused ? "reused" : result.status}: ${result.summary.reason}`);
       log(`report: ${path.join(result.runDir, "report.md")}`);

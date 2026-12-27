@@ -2,6 +2,7 @@
 // Only this command writes review.json; the review-orchestrator skill calls it at each step of a Desktop review.
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { resolveProjectRoot } from "../lib/contained-path";
+import { printErrorLine, printJson, printLines, printText } from "../lib/terminal-print";
 import { parsePullRequestUrl, reviewStateId } from "../review/review-state-id";
 import { deskReviewOptions } from "../review/autonomous-profile";
 import { parseDeskReviewOptions } from "../review/desk-run-options";
@@ -165,10 +166,6 @@ export function parseFindings(value: string): RoundFindings {
   return { blocker: blocker as number, major: major as number, minor: minor as number, info: info as number, carried, rechecked };
 }
 
-async function write(text: string): Promise<void> {
-  await new Promise<void>((resolve, reject) => process.stdout.write(text, (error) => (error ? reject(error) : resolve())));
-}
-
 function roundLine(round: ReviewRound): string {
   const plan = round.plan ? `, plan ${round.plan.slices}x${round.plan.waves} ${round.plan.assignments.done}/${round.plan.assignments.total}` : "";
   // review.json counts its own rounds; the package's PR round is the number Desktop and `desk-run status` show.
@@ -185,19 +182,19 @@ function reviewLine(review: ReviewRecord): string {
 
 async function emit(json: boolean, payload: { review: ReviewRecord; round?: ReviewRound; action?: string }): Promise<void> {
   if (json) {
-    await write(`${JSON.stringify({ version: STATE_JSON_VERSION, review: payload.review, ...(payload.round && { round: payload.round }), ...(payload.action && { action: payload.action }) })}\n`);
+    await printJson({ version: STATE_JSON_VERSION, review: payload.review, ...(payload.round && { round: payload.round }), ...(payload.action && { action: payload.action }) });
     return;
   }
   const lines = [reviewLine(payload.review)];
   if (payload.round) lines.push(`${payload.action ? `${payload.action}: ` : ""}${roundLine(payload.round)}`);
-  await write(`${lines.join("\n")}\n`);
+  printLines(lines);
 }
 
 /** `keryx review state …`. Never throws for a refusal: prints `error: …` to stderr and sets the exit code (1, or 2). */
 export async function runReviewState(args: string[], seams: ReviewStateSeams = {}): Promise<void> {
   const verb = args[0];
   if (verb === undefined || verb === "--help" || verb === "-h" || (args.length === 2 && (args[1] === "--help" || args[1] === "-h"))) {
-    console.log(STATE_USAGE);
+    printText(STATE_USAGE);
     return;
   }
   try {
@@ -205,7 +202,7 @@ export async function runReviewState(args: string[], seams: ReviewStateSeams = {
     await runVerb(verb as Verb, args.slice(1), seams);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    console.error(`error: ${message.split("\n")[0]}`);
+    printErrorLine(`error: ${message.split("\n")[0]}`);
     process.exitCode = error instanceof ReviewStateError && (error.code === "foreign" || error.code === "unreadable") ? 2 : 1;
   }
 }
@@ -336,11 +333,11 @@ async function runVerb(verb: Verb, args: string[], seams: ReviewStateSeams): Pro
         ? listing.reviews.filter((r) => r.pr.repo.toLowerCase() === filter.repo.toLowerCase() && r.pr.number === filter.number)
         : listing.reviews;
       if (json) {
-        await write(`${JSON.stringify({ version: STATE_JSON_VERSION, reviews, unreadable: listing.unreadable })}\n`);
+        await printJson({ version: STATE_JSON_VERSION, reviews, unreadable: listing.unreadable });
       } else {
         const lines = reviews.map(reviewLine);
         for (const bad of listing.unreadable) lines.push(`review ${bad.id}: unreadable (${bad.reason})`);
-        await write(lines.length > 0 ? `${lines.join("\n")}\n` : "no reviews\n");
+        printLines(lines.length > 0 ? lines : ["no reviews"]);
       }
       // A foreign or broken review.json makes the listing incomplete: say so with the "could not tell" code.
       if (listing.unreadable.length > 0) process.exitCode = 2;

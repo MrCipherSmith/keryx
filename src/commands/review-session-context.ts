@@ -4,6 +4,7 @@
 
 import { optionValue } from "../lib/args";
 import { resolveProjectRoot } from "../lib/contained-path";
+import { printError, printLines, printText } from "../lib/terminal-print";
 import { readSessionContext, type UnknownContextReason } from "../metrics/skill-runs/claude-session-context";
 import { claudeConfigDir } from "../metrics/skill-runs/claude-transcript";
 
@@ -155,29 +156,30 @@ export async function sessionContextReport(
   return { schemaVersion, verdict, tokens: reading.tokens, limit, reason: null, handoff };
 }
 
-function renderText(report: SessionContextReport): string {
+function textLines(report: SessionContextReport): string[] {
   const lines = [
     `verdict: ${report.verdict}${report.reason === null ? "" : ` (${report.reason})`}`,
     `context: ${report.tokens === null ? "not measured" : `${report.tokens} tokens`} (limit ${report.limit})`,
   ];
   if (report.handoff !== null) lines.push("prompt for a new session:", report.handoff);
   else if (report.verdict === "large") lines.push("for a prompt that starts the work in a new session, say what it is: --target <pull request URL or ref>, or --flow <id>");
-  return lines.join("\n");
+  return lines;
 }
 
 export async function runReviewSessionContext(args: string[], deps: SessionContextDeps = {}): Promise<void> {
   if (args.includes("--help") || args.includes("-h")) {
-    console.log(SESSION_CONTEXT_USAGE);
+    printText(SESSION_CONTEXT_USAGE);
     return;
   }
   let options: Arguments;
   try {
     options = parseArguments(args);
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    printError(error);
     process.exitCode = 1;
     return;
   }
   const report = await sessionContextReport(options, deps);
-  console.log(options.json ? JSON.stringify(report, null, 2) : renderText(report));
+  if (options.json) console.log(JSON.stringify(report, null, 2));
+  else printLines(textLines(report));
 }

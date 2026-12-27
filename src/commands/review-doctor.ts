@@ -2,9 +2,12 @@
 // --pr, a summary of every pull request the project has a review.json for. `/review doctor` in the shells runs the same.
 import { parseArgs } from "node:util";
 import { resolveProjectRoot } from "../lib/contained-path";
+import { printJson, printText } from "../lib/terminal-print";
 import { reviewRepositories, selectRepository } from "../review/board-github";
 import {
+  type DoctorAllReport,
   type DoctorFinding,
+  type DoctorReport,
   actionable,
   actionableAll,
   diagnoseAllReviews,
@@ -60,8 +63,8 @@ export interface DoctorRunOptions {
   repositories?: ((cwd: string) => Promise<string[]>) | undefined;
 }
 
-/** Diagnoses (and with `repair` repairs), and answers the text to print and whether a warning or error remains. */
-export async function runDoctor(options: DoctorRunOptions): Promise<{ text: string; failing: boolean; repaired: boolean; plan: DoctorFinding[] }> {
+/** Diagnoses (and with `repair` repairs), and answers the report, the text to print and whether a warning or error remains. */
+export async function runDoctor(options: DoctorRunOptions): Promise<{ report: DoctorReport | DoctorAllReport; text: string; failing: boolean; repaired: boolean; plan: DoctorFinding[] }> {
   const projectRoot = resolveProjectRoot(options.cwd);
   const common = {
     projectRoot,
@@ -77,6 +80,7 @@ export async function runDoctor(options: DoctorRunOptions): Promise<{ text: stri
       all = { ...(await diagnoseAllReviews(common)), repairs };
     }
     return {
+      report: all,
       text: options.json ? `${JSON.stringify(all)}\n` : renderDoctorAll(all),
       failing: actionableAll(all).length > 0,
       repaired: (all.repairs ?? []).length > 0,
@@ -91,6 +95,7 @@ export async function runDoctor(options: DoctorRunOptions): Promise<{ text: stri
     report = { ...(await diagnoseReview(input)), repairs };
   }
   return {
+    report,
     text: options.json ? `${JSON.stringify(report)}\n` : renderDoctor(report),
     failing: actionable(report).length > 0,
     repaired: (report.repairs ?? []).length > 0,
@@ -106,13 +111,14 @@ export async function runReviewDoctor(args: string[]): Promise<void> {
       cwd: { type: "string" }, help: { type: "boolean", short: "h" } },
   });
   if (values.help) {
-    console.log(DOCTOR_HELP);
+    printText(DOCTOR_HELP);
     return;
   }
   const pr = values.pr?.trim();
   if (pr === "") throw new Error(`keryx review doctor: --pr needs a pull request URL or number\n${DOCTOR_USAGE}`);
   const result = await runDoctor({ cwd: values.cwd ?? process.cwd(), pr, viewer: values.viewer, json: values.json, repair: values.repair });
-  process.stdout.write(result.text);
+  if (values.json) await printJson(result.report);
+  else printText(result.text.trimEnd());
   if (result.failing && values["exit-zero"] !== true) process.exitCode = 1;
 }
 

@@ -16,6 +16,7 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { optionValue } from "../lib/args";
+import { printErrorText, printText } from "../lib/terminal-print";
 import { readJevTriageEnabled } from "../review/jev-triage-config";
 import {
   DEFAULT_JEV_TRIAGE_SEVERITY_THRESHOLD,
@@ -258,7 +259,7 @@ export async function runJevTriage(args: string[]): Promise<void> {
 
   const refusal = await jevTriageGateRefusal(cwd);
   if (refusal !== undefined) {
-    console.error(refusal);
+    printErrorText(refusal);
     process.exitCode = 1;
     return;
   }
@@ -277,5 +278,5 @@ export async function runJevTriage(args: string[]): Promise<void> {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  console.log(renderTriageMarkdown(result));
+  printText(renderTriageMarkdown(result));
 }
