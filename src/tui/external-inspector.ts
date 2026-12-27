@@ -72,7 +72,7 @@ export type PresentExternalInspectorOptions = {
 type TextNode = { content: string };
 
 type OtuiLike = {
-  TextRenderable?: new (renderer: unknown, opts: { id: string; content: string; onMouseDown?: () => void }) => TextNode;
+  TextRenderable?: new (renderer: unknown, opts: { id: string; content: string; flexShrink?: number; onMouseDown?: () => void }) => TextNode;
   ScrollBoxRenderable?: new (
     renderer: unknown,
     opts: {
@@ -135,7 +135,8 @@ const isLive = (view: ExternalRunView): boolean => view.status === undefined || 
 
 /**
  * The Work tab's rows above the scroll box, so they stay in view while the transcript follows its tail. `Stop` ends the
- * vendor's process; a run that has none to end says why instead of looking stopped.
+ * vendor's process; a run that has none to end says why instead of looking stopped. `flexShrink: 0` keeps a long
+ * transcript from squeezing these rows onto one line.
  */
 function paintWorkHeader(
   otui: unknown,
@@ -149,20 +150,29 @@ function paintWorkHeader(
   if (parent?.add === undefined || textCtor === undefined) return undefined;
   const { kill } = options;
   let stop: TextNode | undefined;
+  // Kept here, not read back from the node: a real renderable's `content` is a styled object, never the label string.
+  let stopping = false;
   if (kill !== undefined && isLive(view)) {
     const node: TextNode = new textCtor(renderer, {
       id: "external-inspector-stop",
       content: STOP_LABEL,
+      flexShrink: 0,
       onMouseDown: () => {
-        if (node.content !== STOP_LABEL) return;
+        const current = options.store.get(options.id);
+        if (stopping || current === undefined || !isLive(current)) return;
         const result = kill(options.id);
+        stopping = result.ok;
         node.content = result.ok ? "Stopping…" : `Not stopped: ${result.reason}`;
       },
     });
     parent.add(node);
     stop = node;
   }
-  const warnings = new textCtor(renderer, { id: "external-inspector-warnings", content: externalWarningsLine(view) });
+  const warnings = new textCtor(renderer, {
+    id: "external-inspector-warnings",
+    content: externalWarningsLine(view),
+    flexShrink: 0,
+  });
   parent.add(warnings);
   return { warnings, ...(stop === undefined ? {} : { stop }) };
 }

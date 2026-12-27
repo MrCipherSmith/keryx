@@ -11,7 +11,8 @@ import {
   type OpenModalFn,
 } from "./external-inspector";
 import { ExternalRunStore } from "./external-session";
-import { MODAL_PANEL_INNER_WIDTH, formatModalFooter } from "./modal-host";
+import { MODAL_PANEL_INNER_WIDTH, formatModalFooter, openModal } from "./modal-host";
+import { createShellChrome } from "./shell-chrome";
 
 class FakeText {
   id: string;
@@ -151,4 +152,60 @@ test("the inspector imports no optional dependency and sets no alignSelf", () =>
   // The transcript box must never carry `alignSelf`: it collapses the box's
   // intrinsic height in OpenTUI, and an empty modal reads as a dead child.
   expect(source).not.toMatch(/alignSelf\s*:/);
+});
+
+// `content` on the real TextRenderable reads back as a StyledText object, not the string it was given,
+// and only the real layout can squeeze rows onto each other. A fake node shows neither.
+const OTUI = await (async () => {
+  try {
+    return { core: await import("@opentui/core"), testing: await import("@opentui/core/testing") };
+  } catch {
+    return undefined;
+  }
+})();
+
+describe("the Work header on the real renderer", () => {
+  test.skipIf(OTUI === undefined)("Stop is clickable under a warning and a long transcript, and kills once", async () => {
+    const { core, testing } = OTUI!;
+    const setup = await testing.createTestRenderer({ width: 120, height: 30 });
+    const chrome = await createShellChrome(core, setup.renderer, {
+      title: "t", status: "s", footerHint: "f", placeholder: "p", commands: [],
+    });
+    try {
+      const store = seeded();
+      for (let i = 0; i < 80; i += 1) store.event("ext:1", { kind: "tool_call", name: "exec", detail: `step ${i}` });
+      store.warn("ext:1", "No progress: nothing for 2 minutes");
+      const killed: string[] = [];
+      presentExternalInspector(openModal as OpenModalFn, core, chrome, {
+        store,
+        id: "ext:1",
+        kill: (id) => {
+          killed.push(id);
+          return { ok: true };
+        },
+      });
+      await setup.flush();
+
+      const rows = setup.captureCharFrame().split("\n");
+      const row = rows.findIndex((line) => line.includes("[ Stop ]"));
+      expect(row).toBeGreaterThan(-1);
+      expect(rows[row + 1]).toContain("⚠ No progress: nothing for 2 minutes");
+
+      const col = rows[row]!.indexOf("[ Stop ]") + 2;
+      await setup.mockMouse.click(col, row);
+      await setup.mockMouse.click(col, row);
+      await setup.flush();
+      expect(killed).toEqual(["ext:1"]);
+      expect(setup.captureCharFrame()).toContain("Stopping…");
+
+      store.finish("ext:1", { status: "Cancelled" });
+      await setup.mockMouse.click(col, row);
+      await setup.flush();
+      expect(killed).toEqual(["ext:1"]);
+      expect(setup.captureCharFrame()).not.toContain("Stopping…");
+    } finally {
+      chrome.destroy();
+      setup.renderer.destroy();
+    }
+  });
 });
