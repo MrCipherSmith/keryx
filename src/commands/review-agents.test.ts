@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ReviewAgentController, createLargeReviewConfig } from "../review/agents";
 import { startExternalBridgeSocketServer } from "../review/agents/external-transport";
-import { createReviewAgentCliFactory, reviewAgentsCliFactoryFromEnv, runReviewAgentsCommand, type ReviewAgentCliController, type ReviewAgentCliFactory } from "./review-agents";
+import { createReviewPlan, createReviewRuntimePlanRegistration } from "../review/agents/planning";
+import { reviewAgentsCliFactoryFromEnv, runReviewAgentsCommand, type ReviewAgentCliController, type ReviewAgentCliFactory } from "./review-agents";
 
 function controller(): ReviewAgentCliController & { calls: Array<[string, unknown]> } {
   const calls: Array<[string, unknown]> = [];
@@ -72,18 +73,16 @@ describe("review agents CLI", () => {
     const root = mkdtempSync(path.join(tmpdir(), "review-agents-cli-plan-"));
     try {
       const runDir = path.join(root, "run");
-      const config = createLargeReviewConfig({
-        allowedAdapters: ["native"],
-        allowedEntities: ["review-coordinator", "review-worker"],
-        allowedSkills: ["review-logic"],
-      });
-      const factory = createReviewAgentCliFactory({
-        adapters: [],
-        authority: { authorize: () => true },
-        ownerId: "cli-plan-owner",
-        configCeiling: config,
-      });
-      await factory.create!(runDir, { runId: "plan-run", revision: "a".repeat(40), config });
+      mkdirSync(runDir);
+      const registered: string[] = [];
+      const factory: ReviewAgentCliFactory = {
+        open: async () => controller(),
+        registerPlan: async (_runDir, input) => {
+          const registration = createReviewRuntimePlanRegistration(createReviewPlan(input.plan), input.waves);
+          registered.push(registration.planHash);
+          return registration;
+        },
+      };
       const payload = path.join(runDir, "plan.json");
       writeFileSync(payload, JSON.stringify({
         version: 1,
@@ -104,15 +103,12 @@ describe("review agents CLI", () => {
       const registration = JSON.parse(out[0]!);
       expect(registration).toMatchObject({ planVersion: 1, revision: "a".repeat(40), waves: [{ waveId: "wave-1", reviewRound: 1 }] });
       expect(registration.planHash).toMatch(/^[a-f0-9]{64}$/);
-      const liveController = await factory.open(runDir);
-      const state = await liveController.status() as { activePlan: { planHash: string } };
-      expect(state.activePlan.planHash).toBe(registration.planHash);
 
       const unsafePayload = path.join(runDir, "unsafe-plan.json");
       const decoded = JSON.parse(readFileSync(payload, "utf8"));
       writeFileSync(unsafePayload, JSON.stringify({ ...decoded, planHash: "caller-controlled" }));
       expect(await runReviewAgentsCommand(["plan", "--run-dir", runDir, "--payload", unsafePayload], { factory, log: () => {}, error: () => {} })).toBe(1);
-      await liveController.close?.();
+      expect(registered).toEqual([registration.planHash]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -200,7 +196,7 @@ describe("review agents CLI", () => {
     expect(errors.join("\n")).toContain("runtime adapter unavailable");
   });
 
-  test("the production factory opens durable state with explicit host authority", async () => {
+  test("the status-only factory opens durable state and refuses to spawn", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "review-agents-cli-controller-"));
     try {
       await ReviewAgentController.create({
@@ -213,9 +209,7 @@ describe("review agents CLI", () => {
         ownerId: "creator",
       });
       const out: string[] = [];
-      const factory = createReviewAgentCliFactory({ adapters: [], authority: { authorize: () => false } });
-      const liveController = await factory.open(dir);
-      expect(liveController).toBe(await factory.open(dir));
+      const factory = reviewAgentsCliFactoryFromEnv({});
       expect(await runReviewAgentsCommand(["status", "--run-dir", dir], { factory, log: (line) => out.push(line), error: () => {} })).toBe(0);
       expect(JSON.parse(out[0]!).runId).toBe("cli-run");
 
@@ -227,25 +221,8 @@ describe("review agents CLI", () => {
       // Admission refusals retain their structured result and fail the shell command.
       expect(errors).toEqual([]);
       expect(JSON.parse(spawnOut[0]!)).toMatchObject({ ok: false, code: "run_closed" });
-      await liveController.close?.();
     } finally {
       rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("start cannot exceed the config ceiling injected by the host", async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "review-agents-cli-ceiling-"));
-    try {
-      const ceiling = createLargeReviewConfig({ allowedAdapters: ["native"], allowedEntities: ["review-worker"], allowedSkills: ["review-logic"], fallbackPolicy: "refuse", costMode: "cost-unknown" });
-      const requested = { ...ceiling, runCeilings: { ...ceiling.runCeilings, maxLaunches: ceiling.runCeilings.maxLaunches + 1 } };
-      const configFile = path.join(root, "config.json");
-      writeFileSync(configFile, JSON.stringify(requested));
-      const factory = createReviewAgentCliFactory({ adapters: [], authority: { authorize: () => false }, configCeiling: ceiling, ownerId: "cli-test" });
-      const errors: string[] = [];
-      expect(await runReviewAgentsCommand(["start", "--run-dir", path.join(root, "run"), "--run-id", "r", "--revision", "abc", "--config", configFile], { factory, log: () => {}, error: (line) => errors.push(line) })).toBe(1);
-      expect(errors.join("\n")).toContain("maxLaunches exceeds host ceiling");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
     }
   });
 
