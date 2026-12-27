@@ -125,3 +125,10 @@ describe("every `keryx help <anything>` output stays within 80 columns", () => {
     }
   });
 });
+
+describe("AC10: `help` is a real, working verb", () => {
+  test("running it end-to-end produces no thrown error and a clean exit", async () => {
+    await expect(helpCommand(["governance"])).resolves.toBeUndefined();
+    expect(process.exitCode).toBe(0);
+  });
+});

@@ -363,6 +363,19 @@ describe("every predicate change this round made, pinned", () => {
   // subject was "an honest gap list". A fix with no test is a claim, and the
   // round spent its own argument on claims.
 
+  test("FP: the comparison counter is scoped to one function", () => {
+    // Two unrelated helpers, one comparison each. File-wide counting reported
+    // them as an ordering chain.
+    const split =
+      'export function exitCodeFor(o: string): number { if (o === "deny") { return 1; } return 0; }\n' +
+      'export function columnWidth(k: string): number { if (k === "allow") { return 8; } return 4; }';
+    expect(ranks(split)).toBe(false);
+    // ...and a real chain inside ONE function is still caught, so the scoping
+    // did not simply switch the branch off.
+    const together =
+      'function r(v: string): number { if (v === "deny") { return 0; } if (v === "allow") { return 2; } return 1; }';
+    expect(ranks(together)).toBe(true);
+  });
   test("gap: a spread carries keys this file cannot enumerate", () => {
     // Deliberate over-reach in the reporting direction, and the case where the
     // AST version was WEAKER than the regex it replaced.
