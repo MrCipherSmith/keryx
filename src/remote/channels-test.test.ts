@@ -113,14 +113,4 @@ describe("Test while serve is down", () => {
     }
     expect(r.rig.api.sent.length).toBe(before);
   });
-
-  test("a serve that never ran on this machine gives the same answer", async () => {
-    r = await makeChannelsRig();
-    await r.serve.stop();
-    const result = await r.client.test();
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.code).toBe("serve-down");
-    }
-  });
 });

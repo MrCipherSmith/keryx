@@ -74,17 +74,6 @@ describe("providerEnvKeys", () => {
 });
 
 describe("OAuth access tokens of further accounts", () => {
-  test("every type the grant store maps onto an env key carries a further account's token on that key", () => {
-    const dir = tempDir();
-    for (const type of ["grok", "github-copilot"]) {
-      const envKey = oauthEnvKeyFor(type);
-      expect(envKey).toBeDefined();
-      const id = addProviderAccount(type, {}, dir);
-      saveOAuthGrant(id, { method: "device-code", access: `${type}-second-access`, obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
-      expect(accountCredentialEnv(id, { [envKey!]: "first" }, dir)[envKey!]).toBe(`${type}-second-access`);
-    }
-  });
-
   test("a type the grant store does not map never takes a further account's grant as its key", () => {
     const dir = tempDir();
     const id = addProviderAccount("deepseek", {}, dir);

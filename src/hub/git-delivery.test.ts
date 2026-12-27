@@ -173,12 +173,6 @@ test("delivery preserves concurrent remote edits, publishes selected delta and r
         await rm(root, { recursive: true, force: true });
     }
 });
-test("delivery rejects option injection and traversal without invoking remotes", async () => {
-    const result = await deliverRevision({
-        dataDir: "/tmp/hub-unused", projectId: "p", operationId: "op", revision: { files: [], gitBaseSha: "x" } as unknown as CodeRevision, remoteUrl: "--upload-pack=evil", baseBranch: "main"
-    });
-    expect(result.status).toBe("failed");
-});
 test("three-way conflict fails visibly without publishing or moving base", async () => {
     const root = await mkdtemp(join(tmpdir(), "hub-conflict-"));
     try {

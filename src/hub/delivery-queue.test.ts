@@ -60,35 +60,6 @@ test('delivery completion rechecks the current selected line without overwriting
     expect((await f.request('/projects/'+p.id+'/deliveries',body,'stale-delivery')).status).toBe(409);
 });
 
-test('restart exposes interrupted effects and human no-effect reconciliation releases the fence without repeating Git', async () => {
-    let calls=0;
-    const f=fixture(async()=>{calls++;return{status:'failed',error:'Must not rerun'};});
-    const {p,r,body}=await selected(f.request);
-    const pathname='/hub/v1/projects/'+p.id+'/deliveries', key='restart-key';
-    const digest=(text:string)=>createHash('sha256').update(text).digest('hex');
-    const replayKey=digest(JSON.stringify(['human:operator','POST',pathname,key]));
-    const id='delivery-'+replayKey.slice(0,32);
-    const store=openHubStore(f.config.dataDir);
-    store.workTransaction(()=>store.deliveries.reserve({id,replayKey,actorId:'human:operator',projectId:p.id,requestDigest:digest(JSON.stringify(body)),expectedLineVersion:1,revisionId:r.id,remoteUrl:body.remoteUrl,baseBranch:body.baseBranch,status:'pending'}));
-    f.app.close();
-    const restarted=createHubApplication(f.config);apps.push(restarted);
-    const request=()=>restarted.fetch(new Request('http://hub.test'+pathname,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json','idempotency-key':key},body:JSON.stringify(body)}));
-    expect((await request()).status).toBe(409);expect(calls).toBe(0);
-    const path = `/projects/${p.id}/delivery-jobs/${id}`;
-    const get = () => restarted.fetch(new Request('http://hub.test/hub/v1'+path, {headers:{authorization:'Bearer '+token}}));
-    const detail = await get(); expect(detail.status).toBe(200);
-    const job = await detail.json(); expect(job.version).toBe(2); expect(job).toMatchObject({id,status:'uncertain',version:2});
-    const reconcile = (auth:string, expectedVersion:number) => restarted.fetch(new Request('http://hub.test/hub/v1'+path+'/reconcile',{method:'POST',headers:{authorization:'Bearer '+auth,'content-type':'application/json','idempotency-key':'recover'},body:JSON.stringify({expectedVersion,decision:'confirm-no-effect',reason:'Operator inspected the managed branch and confirmed no publication'})}));
-    expect((await reconcile(f.config.agentToken, job.version)).status).toBe(403);
-    const unsafeArchive=await restarted.fetch(new Request('http://hub.test/hub/v1'+path+'/archive',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json','idempotency-key':'archive-uncertain'},body:JSON.stringify({expectedVersion:job.version,reason:'Unknown effects must remain fenced'})}));expect(unsafeArchive.status).toBe(409);
-    const stale = await reconcile(token, job.version + 1); expect({status:stale.status,body:await stale.json()}).toMatchObject({status:409,body:{error:{code:'version-conflict'}}});
-    const resolved = await reconcile(token, job.version); expect(resolved.status).toBe(200);
-    expect(await resolved.json()).toMatchObject({status:'completed',reconciliation:{actorId:'human:operator',decision:'confirm-no-effect',reason:expect.any(String)}});
-    expect((await request()).status).toBe(409); expect(calls).toBe(0);
-    const fresh = await restarted.fetch(new Request('http://hub.test'+pathname,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json','idempotency-key':'fresh-after-reconciliation'},body:JSON.stringify(body)}));
-    expect(fresh.status).toBe(200);expect(calls).toBe(1);
-    store.close();
-});
 test('settle waits for an external Git delivery to persist its result before shutdown', async () => {
     let release!:()=>void, entered!:()=>void, settled=false;
     const gate=new Promise<void>(resolve=>release=resolve), started=new Promise<void>(resolve=>entered=resolve);
@@ -252,10 +223,12 @@ test('adapted remote recovery preserves inspection, no-effect replay, validation
         expect((await f.request(deliveries,f.body,f.key)).status).toBe(409);
         expect((await f.request(deliveries,f.body,'fresh-key')).status).toBe(409);
         const inspected=await f.request(path);expect(inspected.status).toBe(200);
-        const job=await inspected.json();expect(job).toMatchObject({id:f.id,status:'uncertain',revisionId:f.body.revisionId,remoteUrl:f.body.remoteUrl,baseBranch:'main'});
+        const job=await inspected.json();expect(job).toMatchObject({id:f.id,status:'uncertain',version:2,revisionId:f.body.revisionId,remoteUrl:f.body.remoteUrl,baseBranch:'main'});
         const body={expectedVersion:job.version,decision:'confirm-no-effect',reason:'Operator verified no original publication'};
         expect((await f.request(path+'/reconcile',body,'resolve-agent','agent-'+'y'.repeat(64))).status).toBe(403);
         expect((await f.request(path+'/reconcile',{...body,decision:'erase'},'invalid-resolution')).status).toBe(400);
+        expect((await f.request(path+'/archive',{expectedVersion:job.version,reason:'Unknown effects must remain fenced'},'archive-uncertain')).status).toBe(409);
+        const stale=await f.request(path+'/reconcile',{...body,expectedVersion:job.version+1},'stale-resolution');expect({status:stale.status,body:await stale.json()}).toMatchObject({status:409,body:{error:{code:'version-conflict'}}});
         const resolved=await f.request(path+'/reconcile',body,'resolve-no-effect');expect(resolved.status).toBe(200);
         const receipt=await resolved.json();expect(receipt).toMatchObject({id:f.id,status:'completed',reconciliation:{actorId:'human:operator',decision:'confirm-no-effect',reason:body.reason}});
         const replay=await f.request(path+'/reconcile',body,'resolve-no-effect');expect(replay.status).toBe(200);expect(await replay.json()).toEqual(receipt);

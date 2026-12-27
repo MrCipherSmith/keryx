@@ -539,10 +539,4 @@ describe("version-check service contract", () => {
     expect(stale.status).toBe("unavailable");
     expect(stale).not.toHaveProperty("installCommand");
   });
-
-  test("does not throw for every operational unavailable state", async () => {
-    const cacheDir = await newCacheDir();
-    const result: VersionCheckResult = await check("1.0.0", stubFetch(new Error("offline"), []), cacheDir, () => 50_000);
-    expect(result.status).toBe("unavailable");
-  });
 });

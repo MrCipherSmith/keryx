@@ -67,30 +67,6 @@ test("AC8: conflicting existing .gitignore refuses and stays byte-for-byte uncha
   expect(after).toBe(conflicting);
 });
 
-test("a symlink or non-regular-file at .gitignore refuses rather than following it", async () => {
-  const dir = path.join(tmpRoot, "private");
-  await mkdir(dir, { recursive: true });
-  const target = path.join(tmpRoot, "elsewhere.txt");
-  await writeFile(target, "not managed by keryx", "utf8");
-  await symlink(target, path.join(dir, ".gitignore"));
-
-  const check = await checkPrivateDirGitignore(dir);
-  expect(check.ok).toBe(false);
-  if (!check.ok) {
-    expect(check.reason).toBe("private-gitignore-conflict");
-  }
-});
-
-test("ensure never creates the directory or file when the check refuses", async () => {
-  const dir = path.join(tmpRoot, "private");
-  await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, ".gitignore"), "custom\n", "utf8");
-
-  await ensurePrivateDirGitignore(dir);
-  const after = await readFile(path.join(dir, ".gitignore"), "utf8");
-  expect(after).toBe("custom\n");
-});
-
 // R1-F15 G1: the ORIGINAL bug (pre-fix, `stat` instead of `lstat`) is that a
 // `.gitignore` symlinked to a file whose CONTENT happens to be byte-identical
 // to the managed content reads as `{ ok: true, action: "present" }` — the

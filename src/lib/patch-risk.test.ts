@@ -77,11 +77,7 @@ test("classifyPatchRisk: a target path touching the agent's own credential files
   const result = classifyPatchRisk(modifyHunk(".local/share/keryx/permissions.json"));
   expect(result.credentials).toBe(true);
   expect(result.reasons.some((r) => r.includes("credential"))).toBe(true);
-});
-
-test("classifyPatchRisk: credentials and destructive are independent — a benign single-file credential touch is not also 'destructive'", () => {
-  const result = classifyPatchRisk(modifyHunk(".local/share/keryx/permissions.json"));
-  expect(result.credentials).toBe(true);
+  // Independent of `destructive`: a benign single-file credential touch is not also destructive.
   expect(result.destructive).toBe(false);
 });
 

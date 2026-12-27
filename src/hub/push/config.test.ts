@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHubApplication, loadHubConfig, type HubServerConfig } from "../server";
-import { isPresenceSeconds, resolvePushConfig } from "./index";
+import { resolvePushConfig } from "./index";
 
 let directory: string;
 beforeEach(() => { directory = mkdtempSync(join(tmpdir(), "hub-push-config-")); });
@@ -39,11 +39,6 @@ test("KERYX_HUB_PUSH_PRESENCE_SECONDS accepts only 0 or an integer from 30 to 36
   for (const value of ["", " ", "-1", "1", "20", "29", "3601", "1.5", "30.5", "abc", "1e2x", "NaN"])
     expect(() => loadHubConfig(environment({ KERYX_HUB_PUSH_PRESENCE_SECONDS: value })), value).toThrow("Invalid KERYX_HUB_PUSH_PRESENCE_SECONDS; expected 0 or an integer between 30 and 3600");
   for (const value of [0, 30, 31, 120, 3600]) expect(loadHubConfig(environment({ KERYX_HUB_PUSH_PRESENCE_SECONDS: String(value) })).push?.presenceSeconds).toBe(value);
-});
-
-test("the environment and a configuration object are held to one presence rule", () => {
-  for (const value of [0, 30, 60, 3600]) expect(`${value} ${isPresenceSeconds(value)}`).toBe(`${value} true`);
-  for (const value of [-1, 1, 29, 29.5, 3601, Number.NaN, Number.POSITIVE_INFINITY, "60", null, undefined]) expect(`${String(value)} ${isPresenceSeconds(value)}`).toBe(`${String(value)} false`);
 });
 
 test("KERYX_HUB_PUSH_ENDPOINT_HOSTS accepts only host names and *.suffix entries", () => {

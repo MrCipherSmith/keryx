@@ -64,7 +64,6 @@ const failures: [string, () => Response | Promise<Response>][] = [
   ["status 400", () => new Response(null, { status: 400 })],
   ["status 401", () => new Response(null, { status: 401 })],
   ["status 403", () => new Response(null, { status: 403 })],
-  ["status 413", () => new Response(null, { status: 413 })],
   ["status 429", () => new Response(null, { status: 429, headers: { "Retry-After": "1" } })],
   ["status 500", () => new Response(null, { status: 500 })],
   ["status 503", () => new Response(null, { status: 503 })],

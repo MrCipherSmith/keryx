@@ -363,20 +363,6 @@ describe("startup preconditions", () => {
     expect(Object.hasOwn(outcome, "listener")).toBe(false);
   });
 
-  test("an unknown profile name also binds no socket", async () => {
-    const outcome = await startServeListener({
-      config: ephemeralConfig({ profile: "hardened" }),
-      credential: credentialResult(),
-      dir: configDir,
-      makeSubmitTurn: REFUSES_EVERY_TURN,
-    });
-    expect(outcome.ok).toBe(false);
-    if (!outcome.ok) {
-      expect(outcome.reason).toBe("unknown-profile");
-    }
-    expect(Object.hasOwn(outcome, "listener")).toBe(false);
-  });
-
   test("the shell-allow posture is wider than the baseline — the premise, asserted", async () => {
     // If this ever stops being true the widening tests above are still green
     // while proving nothing, because their input would no longer widen.
@@ -448,18 +434,6 @@ describe("startup preconditions", () => {
     return found;
   }
 
-  test("no non-test file supplies a weakening seam", () => {
-    // Held by reading the source rather than by the comment on each field.
-    expect(baselineSuppliers(treeSources(SRC_ROOT))).toEqual([]);
-  }  // A whole-tree scan, and bun's default per-test budget is five seconds.
-  // `src/` crossed 1,221 files and 15 MB during this programme and a serial
-  // read now takes about nineteen, so this timed out DETERMINISTICALLY — in
-  // isolation, not only under load. A timeout reads as a failing test, but the
-  // real consequence is worse: the property below was not being checked at
-  // all. A guard that stops running as the codebase grows is the shape this
-  // repository keeps finding, and it arrives silently.
-, 120_000);
-
   test("every sanctioned supplier names a file that exists", () => {
     // An exemption pointing at a moved file is an exemption that excuses
     // nothing and hides that it excuses nothing.
@@ -476,15 +450,16 @@ describe("startup preconditions", () => {
   });
 
   test("the scan actually reaches the source tree", () => {
-    // Without this the assertion above passes vacuously if the root moves.
+    // Without this the weakening-seam scan passes vacuously if the root moves.
     const files = sourceFiles(SRC_ROOT);
     expect(files.length).toBeGreaterThan(200);
     expect(files).toContain("lib/serve-server.ts");
     expect(files).toContain("commands/serve.ts");
   });
 
-  test("the file that DECLARES the seam is in the scan and is not reported", () => {
-    // The numerator control. An empty complement means nothing unless the one
+  test("no non-test file supplies a weakening seam, and the file that DECLARES one is read and not reported", () => {
+    // Held by reading the source rather than by the comment on each field.
+    // The numerator control: an empty complement means nothing unless the one
     // file that mentions `localBaseline` at all was actually read — and it must
     // be read and NOT reported, because declaring the seam is not supplying it.
     const tree = treeSources(SRC_ROOT);

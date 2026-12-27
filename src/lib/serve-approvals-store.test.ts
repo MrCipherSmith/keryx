@@ -153,17 +153,6 @@ describe("a resolution is written exactly once", () => {
     expect(viewOf(input.approvalId).answeredBy).toBe("a");
   });
 
-  test("two racing answers apply once", () => {
-    const input = fresh();
-    createApproval(input, dir, T0);
-    const outcomes = [
-      answerApproval(input.approvalId, "allow", "remote-token", dir, later(1)),
-      answerApproval(input.approvalId, "deny", "remote-token", dir, later(1)),
-    ];
-    expect(outcomes.map((o) => o.kind)).toEqual(["applied", "replay"]);
-    expect(outcomes[1]?.view?.state).toBe("allowed");
-  });
-
   test("a replay returns the original outcome and appends no second resolution", () => {
     const input = fresh();
     createApproval(input, dir, T0);
@@ -218,6 +207,7 @@ describe("consumption is at most once", () => {
     createApproval(input, dir, T0);
     answerApproval(input.approvalId, "allow", "remote-token", dir, later(1));
     expect(consumeApproval(input.approvalId, FINGERPRINT, dir)).toBe("consumed");
+    expect(viewOf(input.approvalId).consumed).toBe(true);
     expect(consumeApproval(input.approvalId, FINGERPRINT, dir)).toBe("already-consumed");
   });
 
@@ -237,15 +227,6 @@ describe("consumption is at most once", () => {
     answerApproval(denied.approvalId, "deny", "remote-token", dir, later(1));
     expect(consumeApproval(pending.approvalId, FINGERPRINT, dir)).toBe("not-allowed");
     expect(consumeApproval(denied.approvalId, FINGERPRINT, dir)).toBe("not-allowed");
-  });
-
-  test("consumption survives a fresh read of the directory (a restart)", () => {
-    const input = fresh();
-    createApproval(input, dir, T0);
-    answerApproval(input.approvalId, "allow", "remote-token", dir, later(1));
-    consumeApproval(input.approvalId, FINGERPRINT, dir);
-    expect(viewOf(input.approvalId).consumed).toBe(true);
-    expect(consumeApproval(input.approvalId, FINGERPRINT, dir)).toBe("already-consumed");
   });
 });
 

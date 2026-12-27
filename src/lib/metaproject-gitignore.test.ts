@@ -13,13 +13,16 @@ import {
   syncMetaprojectIgnoreRules,
 } from "./metaproject-gitignore";
 
-// Flow 313 (W4): the bundle ledger (applied-state.json) and any staged bundle
-// artifacts under .metaproject/data/bundles/ are local runtime state, not
-// something a project commits.
-test("the managed gitignore block covers the bundle ledger runtime state", () => {
-  const block = renderMetaprojectGitignoreBlock();
-
-  expect(block).toContain(".metaproject/data/bundles/");
+// Local runtime state, not something a project commits: the bundle ledger and staged
+// bundle artifacts (flow 313, W4), the self-learning loop's per-machine paths, and the
+// skills stocktake's dated reports and cache (R700-06/R700-10).
+test.each([
+  ["the bundle ledger runtime state", ".metaproject/data/bundles/"],
+  ["the self-learning observations", ".metaproject/data/learning/observations/\n"],
+  ["the self-learning candidates", ".metaproject/data/learning/candidates/\n"],
+  ["skills stocktake reports and cache", ".metaproject/data/skills/stocktake/\n"],
+])("the managed block ignores %s", (_name, entry) => {
+  expect(renderMetaprojectGitignoreBlock()).toContain(entry);
 });
 
 test("legacy memory migration diagnostics classify paths without mutating them", async () => {
@@ -49,12 +52,6 @@ test("legacy memory migration diagnostics classify paths without mutating them",
   }
 });
 
-test("the managed block ignores the self-learning loop's per-machine paths", () => {
-  const block = renderMetaprojectGitignoreBlock();
-  expect(block).toContain(".metaproject/data/learning/observations/\n");
-  expect(block).toContain(".metaproject/data/learning/candidates/\n");
-});
-
 test("the managed block ignores the recommendation journal", () => {
   expect(renderMetaprojectGitignoreBlock()).toContain(".metaproject/data/decisions/\n");
 });
@@ -73,14 +70,6 @@ test("the managed block ignores the impact-evidence gate's per-session state and
   // Only that directory: the security config and committable reports stay observed.
   expect(isMetaprojectManagedPath(".metaproject/security.config.json")).toBe(false);
   expect(isMetaprojectManagedPath(".metaproject/data/security/policies/custom.json")).toBe(false);
-});
-
-// R700-06/R700-10: skills stocktake writes dated reports plus a cache file
-// under .metaproject/data/skills/stocktake/ — per-machine runtime output,
-// not something a project commits.
-test("the managed block ignores skills stocktake reports and cache", () => {
-  const block = renderMetaprojectGitignoreBlock();
-  expect(block).toContain(".metaproject/data/skills/stocktake/\n");
 });
 
 // R700-10: the managed block's comments used to carry internal program

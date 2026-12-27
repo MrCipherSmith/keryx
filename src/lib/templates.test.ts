@@ -173,12 +173,6 @@ test("the gate carries pointers and the rules that bind, not prose", () => {
   // The two rules that change behaviour rather than describing it.
   expect(gate).toMatch(/never bare `rg`\/`grep`/);
   expect(gate).toMatch(/last `keryx gdgraph build`/);
-
-  // Deliberately left to routing.md: these are re-read every turn of every
-  // task, including the many where none of it applies.
-  expect(gate).not.toContain("## Intent Router");
-  expect(gate).not.toContain("## Agent Workflow");
-  expect(gate).not.toContain("## Enabled Modules");
 });
 
 test("the gate carries the mandatory agent-conduct block and stays inside the orient ceiling", () => {

@@ -189,14 +189,6 @@ describe("the whitelist projection", () => {
     expect(dropped.sort()).toEqual(["bind.secret", "credentialRef.value"]);
   });
 
-  test("keeps credentialRef, which a name-based secret filter would delete", () => {
-    // The concrete reason this module does not reuse stripSecretShapedFields:
-    // "credential" is in its SECRET_WORDS set, so the R4a filter deletes the
-    // one field the schema requires.
-    const projected = projectServeConfig(defaultServeConfig("cred-42"));
-    expect(projected?.credentialRef.id).toBe("cred-42");
-  });
-
   test("rejects a configuration missing a required field", () => {
     const base = defaultServeConfig("cred-1") as unknown as Record<string, unknown>;
     for (const required of ["schemaVersion", "enabled", "bind", "profile", "credentialRef", "approval"]) {

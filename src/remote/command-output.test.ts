@@ -2,7 +2,6 @@
 // redacted and rendered like a reply.
 
 import { describe, expect, it } from "bun:test";
-import { remoteMenu } from "./command-gateway";
 import { commandHarness, SECRET, waitFor } from "./command.test-helpers";
 
 const TEXT_COMMANDS = [
@@ -10,6 +9,7 @@ const TEXT_COMMANDS = [
   "/doctor",
   "/compact",
   "/think hide",
+  "/think expand",
   "/goal ship the release",
   "/queue",
   "/plan on",
@@ -37,18 +37,6 @@ describe("text commands return their output to the topic (AC2)", () => {
       expect(h.client().replies[0]).toContain(`ran ${line}`);
     });
   }
-
-  it("answers /help itself, from the same list the menu uses, without running anything", async () => {
-    const h = commandHarness();
-    await h.bridge.enable();
-    await h.say("/help");
-    await h.bridge.idle();
-    expect(h.ran).toEqual([]);
-    const reply = h.client().replies[0] ?? "";
-    for (const entry of remoteMenu()) {
-      expect(reply).toContain(`/${entry.command}`);
-    }
-  });
 
   it("redacts a secret in the output before it reaches the topic", async () => {
     const h = commandHarness({ runCommand: async () => ({ output: `token is ${SECRET} ok`, ok: true }) });

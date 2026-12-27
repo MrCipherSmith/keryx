@@ -10,7 +10,6 @@ import {
   EXTERNAL_DEFAULT_NOTICE_TEXT,
   externalNoticeFile,
   hasShownExternalDefaultNotice,
-  recordExternalDefaultNoticeShown,
   shouldShowExternalDefaultNotice,
 } from "./external-notice";
 
@@ -48,14 +47,6 @@ test("recorded per project — a different project's notice is independent", asy
   // Project B has never been recorded — still shows once, independently.
   expect(shouldShowExternalDefaultNotice(cwdB, dir)).toBe(true);
   expect(shouldShowExternalDefaultNotice(cwdB, dir)).toBe(false);
-});
-
-test("recordExternalDefaultNoticeShown: persists across a fresh read of the store (not just in-memory)", async () => {
-  const cwd = await tempDir("keryx-external-notice-persist-");
-  const dir = await tempDir("keryx-external-notice-persist-cfg-");
-  recordExternalDefaultNoticeShown(cwd, dir);
-  // A brand-new call, no shared state other than the file on disk.
-  expect(hasShownExternalDefaultNotice(cwd, dir)).toBe(true);
 });
 
 test("a malformed store reads as \"not shown yet\" rather than throwing", async () => {

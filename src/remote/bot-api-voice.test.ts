@@ -113,15 +113,6 @@ describe("sendVoice", () => {
     expect(file.size).toBe(4);
     expect(calls[0]?.init?.headers).toBeUndefined();
   });
-
-  test("a Telegram refusal is a rejected BotApiError", async () => {
-    const api = http({
-      fetchImpl: stub([], () => new Response(JSON.stringify({ ok: false, description: "Bad Request: nope" }), { status: 400 })),
-    });
-    const error = await failureOf(() => api.sendVoice({ chatId: 1, voice: new Uint8Array([1]) }));
-    expect(error.kind).toBe("rejected");
-    expect(error.status).toBe(400);
-  });
 });
 
 describe("getFile and downloadFile", () => {

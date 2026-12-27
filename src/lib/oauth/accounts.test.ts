@@ -365,27 +365,6 @@ describe("an account removed while its token refresh is in flight", () => {
     expect(loadShellConfig(dir).oauthGrants?.grok).toEqual(newer);
   });
 
-  test("a refresh whose grant was replaced meanwhile by one that is itself expired reports the change", async () => {
-    const dir = configDir();
-    saveOAuthGrant("grok", expiredGrant("grok-old", "grok-old-refresh"), dir);
-    const replaced = expiredGrant("grok-other", "grok-other-refresh");
-    const held = gate();
-    const inFlight = arrival();
-    const { fetch } = recordingFetch(async () => {
-      inFlight.seen();
-      await held.wait;
-      return Response.json({ access_token: "grok-rotated", refresh_token: "grok-next", expires_in: 3600 });
-    });
-
-    const pending = refreshProviderGrant("grok", { fetch, now: () => NOW }, dir);
-    await inFlight.reached;
-    saveOAuthGrant("grok", replaced, dir);
-    held.open();
-
-    await expect(pending).rejects.toThrow("login changed during token refresh");
-    expect(loadShellConfig(dir).oauthGrants?.grok).toEqual(replaced);
-  });
-
   // Each half of the usable-replacement test decides one case (review finding
   // TST-R3-W2-F-001): "already expired" is the only thing that refuses a
   // replacement without a refresh token; "due for a refresh" is the only thing

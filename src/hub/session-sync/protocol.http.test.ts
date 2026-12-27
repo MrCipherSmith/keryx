@@ -592,7 +592,8 @@ describe("limits", () => {
       const owner = client(ctx);
       await owner.create();
       const first = owner.appendBody(probe(1));
-      expect((await send(owner, syncedSessionAppendPath(ctx.projectId, owner.state.id), first)).status).toBe(200);
+      const accepted = await send(owner, syncedSessionAppendPath(ctx.projectId, owner.state.id), first);
+      expect(accepted.status).toBe(200);
       const next = { ...owner.appendBody([], { resultPrefixDigest: undefined as unknown as string }), expectedNextSeq: 1, lines: probe(2) };
       expect((await ctx.h.call(hubSessionSyncSettingsPath(), "POST", ctx.operator, { enabled: false })).status).toBe(200);
       try {
@@ -601,6 +602,7 @@ describe("limits", () => {
         expect(refused.seen).toBe(0);
         const retried = await send(owner, syncedSessionAppendPath(ctx.projectId, owner.state.id), first);
         expect(retried.status).toBe(200);
+        expect(retried.body.receipt).toEqual(accepted.body.receipt!);
       } finally { await ctx.h.call(hubSessionSyncSettingsPath(), "POST", ctx.operator, { enabled: true }); }
     });
   });
@@ -788,18 +790,6 @@ describe("settings", () => {
     expect(project).toMatchObject({ enabled: false, hubEnabled: true, projectEnabled: false });
     expect((await setProject(ctx.operator, { enabled: true })).status).toBe(200);
   });
-
-  test("a retried operation still returns its receipt while sync is disabled", async () => {
-    const owner = client(ctx);
-    await owner.create();
-    const body = owner.appendBody([line("kept")]);
-    const first = await owner.sendAppend(body);
-    expect((await setHub(ctx.operator, { enabled: false })).status).toBe(200);
-    const retry = await parse(await owner.call(syncedSessionAppendPath(ctx.projectId, owner.state.id), "POST", body));
-    expect(retry.status).toBe(200);
-    expect(retry.body.receipt).toEqual(first.body.receipt!);
-    expect((await setHub(ctx.operator, { enabled: true })).status).toBe(200);
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -912,12 +902,6 @@ describe("list pages", () => {
       const answered = await listOf(ctx.owner, bad);
       expect([JSON.stringify(bad), answered.status, answered.body.error?.code]).toEqual([JSON.stringify(bad), 400, "invalid-request"]);
     }
-  });
-
-  // That such a limit is served as the maximum is shown where a project holds more sessions than the maximum, in "list page sizes and visibility".
-  test("a limit above the maximum is accepted, not refused", async () => {
-    const answered = await listOf(ctx.owner, { limit: 100_000 });
-    expect(answered.status).toBe(200);
   });
 
   test("a cursor that decodes but is over the length bound, an empty cursor and a repeated cursor are 400 invalid-request", async () => {
@@ -1147,17 +1131,5 @@ describe("retries of replace and context", () => {
     expect(retry.status).toBe(200);
     expect(retry.body.receipt).toEqual(first.body.receipt!);
     expect((await owner.context()).body.lines[0]!.content).toBe("newer");
-  });
-
-  test("the write timestamp of a line may differ on retry and nothing else may", async () => {
-    const owner = client(ctx);
-    await owner.create();
-    const body = owner.appendBody([line("same", 1)]);
-    const first = await owner.sendAppend(body);
-    const restamped = await parse(await owner.call(syncedSessionAppendPath(ctx.projectId, owner.state.id), "POST", { ...body, lines: [line("same", 2)] }));
-    expect(restamped.status).toBe(200);
-    expect(restamped.body.receipt).toEqual(first.body.receipt!);
-    const edited = await parse(await owner.call(syncedSessionAppendPath(ctx.projectId, owner.state.id), "POST", { ...body, lines: [line("edited", 1)] }));
-    expect(edited.status).toBe(409);
   });
 });

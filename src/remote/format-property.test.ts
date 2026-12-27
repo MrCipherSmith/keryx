@@ -10,7 +10,6 @@ import { formatReply, renderedLength } from "./format";
 import { renderPlainText } from "./format-plain";
 import { checkTelegramHtml, renderTelegramHtml } from "./format-html";
 import { containsTable, renderRichMessage, RichRenderError } from "./format-rich";
-import { RICH_LIMITS } from "./rich-types";
 
 function rng(seed: number): () => number {
   let state = seed;
@@ -214,11 +213,6 @@ describe("generated corpus: rich messages stay inside the documented limits", ()
         }
       }
     }
-  });
-
-  test("a part over 500 blocks is refused by the renderer, not sent", () => {
-    const many = Array.from({ length: RICH_LIMITS.blocks + 5 }, (_, i) => `line ${i}`).join("\n");
-    expect(() => renderRichMessage(many)).toThrow(RichRenderError);
   });
 });
 

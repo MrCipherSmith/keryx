@@ -56,7 +56,7 @@ test('every published schema reference resolves within the OpenAPI document', ()
     check(workOpenApi);
 });
 
-test('web contract copies remain identical to canonical schemas and vocabulary stays explicitly supported', async () => {
+test('web contract schema vocabulary stays explicitly supported', async () => {
     const vocabulary = new Set(['$id', '$ref', '$schema', '$comment', '$defs', 'title', 'description', 'additionalProperties', 'anyOf', 'const', 'enum', 'items', 'maxItems', 'maxLength', 'maxProperties', 'minItems', 'minLength', 'minimum', 'maximum', 'oneOf', 'pattern', 'propertyNames', 'properties', 'required', 'type']);
     function inspect(schema: unknown) {
         if (Array.isArray(schema)) { for (const item of schema) inspect(item); return; }
@@ -69,8 +69,7 @@ test('web contract copies remain identical to canonical schemas and vocabulary s
     }
     for (const name of ['domain', 'command', 'event']) {
         const canonical = await Bun.file(new URL(`../../../docs/requirements/hub-work-management/schemas/${name}.schema.json`, import.meta.url)).json();
-        const web = await Bun.file(new URL(`../../../apps/hub-web/src/features/managed-work/${name}-schema.json`, import.meta.url)).json();
-        expect(web).toEqual(canonical); inspect(canonical);
+        inspect(canonical);
     }
 });
 

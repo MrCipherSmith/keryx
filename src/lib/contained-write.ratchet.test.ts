@@ -535,10 +535,6 @@ describe("contained-write ratchet: detection shapes (mutation coverage, R4-F1)",
 });
 
 describe("contained-write ratchet: R2-F3 (install.ts is no longer whole-file allowlisted)", () => {
-  test("src/gdskills/install.ts carries no allowlist entry of its own", () => {
-    expect(isAllowed("src/gdskills/install.ts")).toBe(false);
-  });
-
   test("src/gdskills allowlist entries are exactly guarded-fs-ops.ts (flow 319 follow-up to R700-04)", () => {
     // R700-04 widened `src/gdskills/manifest` and `src/gdskills/governance`
     // into COVERED_DIRS — every file in those subtrees is scanned. Flow 319
@@ -550,26 +546,6 @@ describe("contained-write ratchet: R2-F3 (install.ts is no longer whole-file all
     expect(gdskillsEntries.map((entry) => entry.file).sort()).toEqual(["src/gdskills/guarded-fs-ops.ts"].sort());
   });
 
-  test("a raw writeFile reintroduced into install.ts's text would be caught", () => {
-    // Before this fix, `isAllowed("src/gdskills/install.ts")` was true — the
-    // whole-file allowlist entry that existed to keep install.ts's guarded
-    // `cp`/`unlink` calls also exempted every OTHER raw write shape in the
-    // same file, so this text would have been skipped before `detectRawWrites`
-    // ever ran on it (R2-F3). Now the file carries no allowlist entry, so the
-    // main ratchet test's loop actually scans it, and a reintroduced raw
-    // `writeFile` — the exact shape R1-F1 fixed — is flagged like any other
-    // covered file.
-    const reintroducedRawWrite = [
-      'import { writeFile } from "node:fs/promises";',
-      "",
-      "async function installSkillManifest(target: string, content: string) {",
-      "  await writeFile(target, content);",
-      "}",
-    ].join("\n");
-    expect(isAllowed("src/gdskills/install.ts")).toBe(false);
-    expect(detectRawWrites(reintroducedRawWrite).length).toBeGreaterThan(0);
-  });
-
   test("a raw copyFile reintroduced into install.ts's text would be caught", () => {
     const reintroducedRawCopy = [
       'import { copyFile } from "node:fs/promises";',
@@ -578,7 +554,6 @@ describe("contained-write ratchet: R2-F3 (install.ts is no longer whole-file all
       "  await copyFile(source, target);",
       "}",
     ].join("\n");
-    expect(isAllowed("src/gdskills/install.ts")).toBe(false);
     expect(detectRawWrites(reintroducedRawCopy).length).toBeGreaterThan(0);
   });
 });

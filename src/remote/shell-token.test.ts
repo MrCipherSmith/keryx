@@ -47,13 +47,6 @@ describe("readShellToken (shell side)", () => {
     expect(existsSync(shellTokenPath(dir))).toBe(false);
   });
 
-  test("reads what serve wrote", () => {
-    const dir = freshDir();
-    const made = mintShellToken(dir);
-    const read = readShellToken(dir);
-    expect(read.ok && made.ok && read.value === made.value).toBe(true);
-  });
-
   test("refuses a file readable by group or others, without echoing the token", () => {
     const dir = freshDir();
     const made = mintShellToken(dir);

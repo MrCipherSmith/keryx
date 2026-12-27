@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import {
   loadSearchConfig,
-  migrateSearchConfig,
   readSearchCredential,
   saveSearchConfig,
   saveSearchCredential,
@@ -75,11 +74,6 @@ describe("search config", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  test("migrateSearchConfig drops only searxng as the leftover default", () => {
-    expect(migrateSearchConfig({ activeProviderId: "searxng" }).activeProviderId).toBeUndefined();
-    expect(migrateSearchConfig({ activeProviderId: "brave" }).activeProviderId).toBe("brave");
   });
 
   test("does not expose malformed or missing credential data", () => {

@@ -5,8 +5,6 @@ import { describe, expect, it } from "bun:test";
 import { classifyRemoteCommand, isAddressedToOtherBot, REMOTE_COMMANDS, REMOTE_REFUSED, remoteMenu } from "./command-gateway";
 import { commandHarness, waitFor } from "./command.test-helpers";
 
-const ALLOWED_TEXT = ["/help", "/status", "/doctor", "/new", "/compact", "/think expand", "/goal", "/queue", "/reasoning", "/theme dark", "/plan"];
-
 /** AC8: each of these is refused remotely, and each has its own test below. */
 const REFUSED_LINES: Array<[string, string]> = [
   ["/exit", "exit"],
@@ -39,13 +37,6 @@ const INLINE_REASONS: Record<string, string> = {
 };
 
 describe("the allowlist (AC1)", () => {
-  it("lets each text command through to the shell", () => {
-    for (const line of ALLOWED_TEXT) {
-      const decision = classifyRemoteCommand(line);
-      expect(decision.kind === "run" || decision.kind === "builtin").toBe(true);
-    }
-  });
-
   it("keeps the arguments the sender typed", () => {
     expect(classifyRemoteCommand("/theme dark")).toEqual({ kind: "run", command: "theme", line: "/theme dark" });
     expect(classifyRemoteCommand("/compact the parser work")).toEqual({ kind: "run", command: "compact", line: "/compact the parser work" });

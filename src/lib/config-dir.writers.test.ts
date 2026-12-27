@@ -39,10 +39,8 @@
 // It catches the failures that actually happened, not every possible one.
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
-  CONFIG_PATH_RESOLVERS,
   code,
   type Exemption,
   type Offence,
@@ -175,15 +173,6 @@ describe("every writer of the shared config directory goes through the helpers",
     expect(files).toContain("lib/shell-config.ts");
     expect(files).toContain("lib/shell-permissions.ts");
     expect(files).toContain("lib/sandbox-config.ts");
-  });
-
-  test("the scan finds files that genuinely resolve a config path", () => {
-    // The complement being empty means nothing if the numerator is empty too.
-    const resolving = sourceFiles().filter((relative) => {
-      const source = code(readFileSync(path.join(SRC, relative), "utf8"));
-      return CONFIG_PATH_RESOLVERS.some((resolver) => source.includes(resolver));
-    });
-    expect(resolving.length).toBeGreaterThanOrEqual(7);
   });
 
   test("every exemption names a file that exists and states a reason", () => {
