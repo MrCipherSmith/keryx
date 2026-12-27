@@ -38,7 +38,6 @@ let chatOperations: Array<{ route: string; payload: unknown }>;
 let refuseWith: string | null;
 /** When set, the next shell read takes its answer now and gives it only when the gate opens. */
 let readGate: Promise<void> | null;
-let heldReadServed: boolean;
 /** The page parsed the held answer. */
 let heldReadConsumed: boolean;
 
@@ -62,7 +61,6 @@ beforeEach(async () => {
   chatOperations = [];
   refuseWith = null;
   readGate = null;
-  heldReadServed = false;
   heldReadConsumed = false;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(String(input), "https://hub.invalid");
@@ -76,7 +74,6 @@ beforeEach(async () => {
         const gate = readGate;
         readGate = null;
         await gate;
-        heldReadServed = true;
         // The signal that the page took the held answer: it reads the body. A test waits on this, not on a delay.
         const held = Response.json(answer);
         const parse = held.json.bind(held);
@@ -444,7 +441,6 @@ test("a poll that started before a refused send does not bring control back when
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   expect(await screen.findByText(/nobody can control this shell/)).toBeInTheDocument();
   open();
-  await waitFor(() => expect(heldReadServed).toBe(true));
   await waitFor(() => expect(heldReadConsumed).toBe(true));
   // The page has the stale answer; let the state it sets and the effects it runs settle, without a delay.
   await act(async () => undefined);

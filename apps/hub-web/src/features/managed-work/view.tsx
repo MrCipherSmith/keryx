@@ -161,7 +161,6 @@ function WorkBoard({
   const can = (command: string) =>
     capabilities.allowedCommands.includes(command);
   const human = hub.principal.kind === "human";
-  const refresh = () => undefined;
   const prework = flow && ["draft", "ready"].includes(flow.state);
   const simpleApproval = can("flow.approve-and-start") && prework;
   const contribution = flow && (
@@ -172,7 +171,7 @@ function WorkBoard({
       intent={intent}
       attempt={attempt}
       can={can}
-      onDone={() => void refresh()}
+      onDone={() => undefined}
     />
   );
   return (
@@ -200,7 +199,6 @@ function WorkBoard({
         adapter={adapter}
         onCommitted={() => {
           setAction(null);
-          void refresh();
         }}
       />
       <div className="work-toolbar">
@@ -249,7 +247,7 @@ function WorkBoard({
           <LegacyConversion
             adapter={adapter}
             records={records}
-            onDone={() => void refresh()}
+            onDone={() => undefined}
           />
         )}
       {creating && (
@@ -260,7 +258,6 @@ function WorkBoard({
             setCreating(false);
             const created = receipt.entities?.find((record) => record.kind === "flow");
             if (created) setFlow(created.id);
-            void refresh();
           }}
         />
       )}
@@ -308,7 +305,6 @@ function WorkBoard({
               onCancel={() => setAction(null)}
               onDone={() => {
                 setAction(null);
-                void refresh();
               }}
             />
           )}
@@ -389,7 +385,7 @@ function WorkBoard({
                     <AttemptDetail
                       capabilities={capabilities}
                       adapter={adapter}
-                      refresh={() => void refresh()}
+                      refresh={() => undefined}
                       flow={flow}
                       intent={intent}
                       attempt={attempt}
@@ -412,7 +408,7 @@ function WorkBoard({
             records={records}
             flow={flow}
             can={can}
-            onDone={() => void refresh()}
+            onDone={() => undefined}
           />
           {!simpleApproval && (
           <FlowReview
@@ -421,7 +417,7 @@ function WorkBoard({
             flow={flow}
             records={records}
             can={can}
-            onDone={() => void refresh()}
+            onDone={() => undefined}
           />
           )}
           <details><summary>{t("decisions")}</summary><DecisionHistory records={records} flow={flow}/></details>

@@ -587,7 +587,6 @@ describe("quick start strings", () => {
     await waitFor(closed);
     // The template is not sent: the Hub prepends its own English wording, so what is stored never depends on the UI language.
     expect(hub.posts[0]!.body.criteria).toEqual([]);
-    await i18n.changeLanguage("en");
   });
 
   test.each(["en", "ru"])("a body the Hub refuses as invalid-body shows the quick-start size text in %s", async (language) => {
@@ -601,7 +600,6 @@ describe("quick start strings", () => {
     const alert = await within(dialog).findByRole("alert");
     expect(alert).toHaveTextContent(text.tooBig);
     expect(alert.textContent).not.toMatch(/quickStart\.|errors\./);
-    await i18n.changeLanguage("en");
   });
 
   test.each(["en", "ru"])("the open dialog in %s shows no untranslated key", async (language) => {
@@ -617,6 +615,5 @@ describe("quick start strings", () => {
     fireEvent.change(within(dialog).getByLabelText(language === "en" ? "What needs doing?" : workRu.quickStart.description), { target: { value: "x" } });
     fireEvent.click(within(dialog).getByRole("button", { name: language === "en" ? "Start task" : workRu.quickStart.submit }));
     await waitFor(closed);
-    await i18n.changeLanguage("en");
   });
 });

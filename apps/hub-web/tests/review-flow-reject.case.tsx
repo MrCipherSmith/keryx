@@ -31,11 +31,10 @@ test('FLOW-REJECT an authorized aggregate reviewer can submit terminal reject wi
  const {flow,submission,intents}=aggregateFixture();
  const view=mount(<FlowReview adapter={liveWorkAdapter('p')} flow={flow} records={fixture.records} can={()=>true} onDone={()=>undefined}/>);
  revealTechnical();expect(screen.getAllByText(submission.contentDigest,{exact:true}).length,'Exact aggregate submission must actually be rendered').toBeGreaterThan(0);
- const options=screen.queryAllByRole('option',{name:'Reject result',hidden:true});const buttons=screen.queryAllByRole('button',{name:'Reject result',hidden:true});
- log('FLOW-REJECT',{flowId:flow.id,state:flow.state,submissionId:submission.id,submissionDigest:submission.contentDigest,requiredAccepted:intents.every(i=>i.state==='accepted'),rejectOptionCount:options.length,rejectButtonCount:buttons.length,visibleButtons:screen.queryAllByRole('button',{hidden:true}).map(n=>n.textContent)});
- expect(options.length+buttons.length,'A separate terminal aggregate rejection action must remain reachable').toBeGreaterThan(0);
- if(options.length){const select=options[0]!.closest('select')!;fireEvent.change(select,{target:{value:'reject'}});}
- else {expect(buttons[0]).toBeEnabled();fireEvent.click(buttons[0]!);}
+ const buttons=screen.queryAllByRole('button',{name:'Reject result',hidden:true});
+ log('FLOW-REJECT',{flowId:flow.id,state:flow.state,submissionId:submission.id,submissionDigest:submission.contentDigest,requiredAccepted:intents.every(i=>i.state==='accepted'),rejectButtonCount:buttons.length,visibleButtons:screen.queryAllByRole('button',{hidden:true}).map(n=>n.textContent)});
+ expect(buttons.length,'A separate terminal aggregate rejection action must remain reachable').toBeGreaterThan(0);
+ expect(buttons[0]).toBeEnabled();fireEvent.click(buttons[0]!);
  const reason=screen.getByRole('textbox',{name:'Decision reason'});fireEvent.change(reason,{target:{value:'Terminal rejection of this exact aggregate'}});
  fireEvent.click(screen.getByRole('button',{name:'Confirm'}));
  await waitFor(()=>expect(mutationRequests(fixture)).toHaveLength(1));
