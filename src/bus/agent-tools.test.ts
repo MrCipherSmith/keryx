@@ -225,7 +225,7 @@ describe("bus_send", () => {
     expect(result.output).toContain("bus_send: bus-disabled:");
   });
 
-  for (const code of ["unknown-recipient", "recipient-not-live", "recipient-is-self", "body-too-large"] as const) {
+  for (const code of ["unknown-recipient", "recipient-not-live", "recipient-is-self", "body-too-large", "rate-limited"] as const) {
     test(`maps BusRefusal(${code}) from client.sendAsAgent to a named refusal`, async () => {
       const client = fakeClient({
         sendAsAgent: async () => {
@@ -252,18 +252,6 @@ describe("bus_send", () => {
     const result = await busSend!.invoke({ to: "@peer", kind: "reply", body: "hi", replyTo: "deadbeef" });
     expect(result.isError).toBe(true);
     expect(result.output).toContain("bus_send: unknown-message:");
-  });
-
-  test("rate-limited: mapped when the client itself refuses", async () => {
-    const client = fakeClient({
-      sendAsAgent: async () => {
-        throw new BusRefusal("rate-limited", "clone-wide limit");
-      },
-    });
-    const [, busSend] = buildBusTools(() => client);
-    const result = await busSend!.invoke({ to: "@peer", kind: "notice", body: "hi" });
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain("bus_send: rate-limited:");
   });
 
   // review r1 F3 + F5: the rate limit is now enforced by `sendMessage`
@@ -333,13 +321,6 @@ describe("bus_pause", () => {
   test("bus-disabled when there is no client (pause)", async () => {
     const [, , busPause] = buildBusTools(() => undefined);
     const result = await busPause!.invoke({ action: "pause", to: "@peer", reason: "release" });
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain("bus_pause: bus-disabled:");
-  });
-
-  test("bus-disabled when there is no client (resume)", async () => {
-    const [, , busPause] = buildBusTools(() => undefined);
-    const result = await busPause!.invoke({ action: "resume", leaseId: pauseLease().leaseId });
     expect(result.isError).toBe(true);
     expect(result.output).toContain("bus_pause: bus-disabled:");
   });

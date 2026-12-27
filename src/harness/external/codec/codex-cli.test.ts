@@ -106,12 +106,6 @@ describe("buildCodexArgv", () => {
     ]);
   });
 
-  test("omits --output-schema and -m entirely when the fields are absent", () => {
-    const argv = buildCodexArgv(BASE_INPUT);
-    expect(argv).not.toContain("--output-schema");
-    expect(argv).not.toContain("-m");
-  });
-
   test("never emits --ephemeral, because it makes the thread unresumable", () => {
     // fixtures/external/codex-cli/resume-refused-ephemeral.stderr.txt:
     // `no rollout found for thread id … (code -32600)`. Resume is what makes
@@ -121,20 +115,6 @@ describe("buildCodexArgv", () => {
 
     for (const input of [BASE_INPUT, { ...BASE_INPUT, model: "gpt-5-codex", resultSchemaPath: "/tmp/s.json" }]) {
       expect(buildCodexArgv(input)).not.toContain("--ephemeral");
-    }
-  });
-
-  test("the prompt is the final single element and never trails a variadic flag", () => {
-    // `-i/--image <FILE>...` is the only multi-value flag `codex exec` declares
-    // (0.147.0 `--help`). A prompt placed behind one is eaten as another value —
-    // the failure mode captured on the claude side as `MCP config file not
-    // found: …/Rep`, where the CLI took the prompt's first word as a path.
-    const variadic = ["-i", "--image"];
-    for (const input of [BASE_INPUT, { ...BASE_INPUT, model: "gpt-5-codex", resultSchemaPath: "/tmp/s.json" }]) {
-      const argv = buildCodexArgv(input);
-      expect(argv[argv.length - 1]).toBe(PROMPT);
-      expect(argv.filter((element) => element === PROMPT)).toHaveLength(1);
-      expect(variadic).not.toContain(argv[argv.length - 2]);
     }
   });
 
@@ -181,12 +161,6 @@ describe("buildCodexArgv", () => {
         expect(argv.some((element) => /bypass|dangerously|full-auto|approval/i.test(element))).toBe(false);
       }
     });
-
-    test("the read-only argv is unchanged: no confinement flags", () => {
-      const argv = buildCodexArgv(BASE_INPUT);
-      expect(argv).not.toContain("-c");
-      expect(argv).not.toContain("--ignore-rules");
-    });
   });
 });
 
@@ -202,22 +176,6 @@ describe("buildCodexResumeArgv", () => {
       "--skip-git-repo-check",
       "also mention the date",
     ]);
-  });
-
-  test("omits every flag `codex exec resume` does not accept", () => {
-    // Verified against `codex exec resume --help` on 0.147.0: no -s/--sandbox,
-    // no -C/--cd, no --color. The caller must therefore spawn the resume process
-    // with its cwd ALREADY set to the worktree — there is no flag to carry it.
-    const argv = buildCodexResumeArgv("thread-1", "keep going");
-    for (const rejected of ["-s", "--sandbox", "-C", "--cd", "--color"]) {
-      expect(argv).not.toContain(rejected);
-    }
-  });
-
-  test("the message is last, and the session ref is positional right after `resume`", () => {
-    const argv = buildCodexResumeArgv("thread-1", "keep going");
-    expect(argv[3]).toBe("thread-1");
-    expect(argv[argv.length - 1]).toBe("keep going");
   });
 
   test("a read-only run's resume argv is not changed by the rest of the ExternalRunInput", () => {

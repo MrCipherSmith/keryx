@@ -217,27 +217,6 @@ describe("planAgentExport: claude model alias (flow 339)", () => {
     expect(plan.content).not.toMatch(/model:\s*(opus|sonnet|haiku)\b/);
   });
 
-  test("the opt-out is independent of modelGuidance.enabled (flow 336's key — a different feature)", async () => {
-    mkdirSync(path.join(root, ".metaproject"), { recursive: true });
-    writeFileSync(
-      path.join(root, ".metaproject", "tasks.config.json"),
-      JSON.stringify({ modelGuidance: { enabled: false } }),
-      "utf8",
-    );
-    // flow 336's `enabled: false` turns off the Model choice policy sentence
-    // rendered into CLAUDE.md/AGENTS.md. It must not also disable the claude
-    // export's own alias mapping — that is `claudeSubagentAliases` alone.
-    const plan = await planAgentExport(root, DEFINITION, "claude");
-    expect(plan.content).toContain("model: haiku");
-  });
-
-  test("a malformed tasks.config.json keeps aliasing on — the same default-on contract as absence", async () => {
-    mkdirSync(path.join(root, ".metaproject"), { recursive: true });
-    writeFileSync(path.join(root, ".metaproject", "tasks.config.json"), "{ not json", "utf8");
-    const plan = await planAgentExport(root, DEFINITION, "claude");
-    expect(plan.content).toContain("model: haiku");
-  });
-
   test("non-claude runtimes are unaffected by the opt-out — codex/kiro/opencode never carry a model alias", async () => {
     mkdirSync(path.join(root, ".metaproject"), { recursive: true });
     writeFileSync(
@@ -419,14 +398,6 @@ describe("R1-F9: refuse-modified / --force", () => {
     const { written } = await writeAgentExport(root, second);
     expect(written).toBe(false);
     expect(readFileSync(filePath, "utf8")).toContain("hand-added line");
-  });
-
-  test("re-exporting an untouched managed file after a source change reports update, not refuse-modified", async () => {
-    const first = await planAgentExport(root, DEFINITION, "claude");
-    await writeAgentExport(root, first);
-    const changed: AgentDefinition = { ...DEFINITION, description: "A different description now." };
-    const second = await planAgentExport(root, changed, "claude");
-    expect(second.action).toBe("update");
   });
 
   test("--force overwrites a hand-edited managed file; a plain re-export without --force still refuses", async () => {

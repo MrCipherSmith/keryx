@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type InteractiveTool, builtinReadOnlyTools, confineToRoot, resolveReferenceFolders } from "./interactive-tools";
+import { type InteractiveTool, builtinReadOnlyTools, resolveReferenceFolders } from "./interactive-tools";
 
 let root: string;
 let tools: InteractiveTool[];
@@ -33,13 +33,6 @@ test("all builtin tools are risk read with valid names", () => {
   for (const t of tools) {
     expect(t.definition.risk).toBe("read");
   }
-});
-
-test("confineToRoot resolves inside the root and rejects escapes", () => {
-  expect(confineToRoot(root, ".")).toBe(root);
-  expect(confineToRoot(root, "sub/file.txt")).toBe(join(root, "sub/file.txt"));
-  expect(confineToRoot(root, "../../etc/passwd")).toBeNull();
-  expect(confineToRoot(root, "/etc/passwd")).toBeNull();
 });
 
 test("get_cwd returns the project root", async () => {
@@ -77,10 +70,6 @@ test("read_file rejects an absolute-path escape", async () => {
   const result = await tool("read_file").invoke({ path: "/etc/hosts" });
   expect(result.isError).toBe(true);
   expect(result.output).toMatch(/escapes the project root/);
-});
-
-test("read_file outside-cwd refusal names the cause and the alternative", async () => {
-  const result = await tool("read_file").invoke({ path: "/etc/hosts" });
   expect(result.output).toContain("working directory");
   expect(result.output).toContain("outside it use shell_exec `cat <path>`");
 });

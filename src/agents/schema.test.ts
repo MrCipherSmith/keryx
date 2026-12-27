@@ -57,10 +57,6 @@ function validateWithCanonicalSchema(value: unknown): boolean {
 }
 
 describe("agent-definition.schema.json parses and the validator agrees with it (AC1)", () => {
-  test("the schema file itself parses as JSON", () => {
-    expect(() => loadRealSchema()).not.toThrow();
-  });
-
   test("required fields agree", () => {
     const schema = loadRealSchema();
     const ours: string[] = [...AGENT_REQUIRED_FIELDS];

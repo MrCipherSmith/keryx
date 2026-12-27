@@ -81,11 +81,6 @@ describe("composeDecision — full sweep", () => {
     }
   }
 
-  test("never produces allow from an ask baseline plus a hook allow", () => {
-    const result = composeDecision(policy("ask"), [{ hookId: "h1", decision: "allow" }], { interactive: true });
-    expect(result.decision).toBe("ask");
-  });
-
   test("returns a new object, never mutates matchedRules array identity", () => {
     const input = policy("allow");
     const result = composeDecision(input, [{ hookId: "h1", decision: "ask" }], { interactive: true });

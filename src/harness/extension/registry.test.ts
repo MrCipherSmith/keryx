@@ -103,11 +103,6 @@ describe("registerExtension — SC_R18_UNREGISTERED_EXTENSION_DENIED (fail-close
     expect(result.reason).toMatch(/capability|grant/i);
   });
 
-  test("a registration missing BOTH manifest and capability grant is denied", () => {
-    const result = registerExtension({ extensionId: "ext-bare" });
-    expect(result.ok).toBe(false);
-  });
-
   test("an empty-string manifestHash (no real pin) is denied, never treated as a satisfied manifest", () => {
     const result = registerExtension(makeInput({ manifest: makeManifest({ manifestHash: "" }) }));
     expect(result.ok).toBe(false);

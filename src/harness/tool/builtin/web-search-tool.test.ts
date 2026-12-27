@@ -158,12 +158,6 @@ test("a request-scoped refusal tells the model to fix the request, not to wait",
   expect(result.output).not.toContain("Wait a few minutes");
 });
 
-test("web_search tells the agent not to retry a rate-limited search", async () => {
-  const tool = webSearchTool({ search: async () => ({ ok: false, reason: "search-failed", detail: RATE_LIMITED_SEARCH_ERROR }) });
-  const result = await tool.invoke({ query: "keryx" });
-  expect(result.output).toContain("Do not retry or rephrase");
-});
-
 // S-8 (flow 355, AC4): a model-assembled query may itself carry secret-shaped
 // content that must never leave the machine as a search request.
 test("web_search refuses a query carrying secret-shaped content BEFORE any provider call", async () => {

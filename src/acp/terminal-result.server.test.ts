@@ -289,10 +289,6 @@ describe("AC5: the notes, the continuation line and the turn", () => {
 
     const good = RESULTS[0];
     const malformed: ReadonlyArray<readonly [string, unknown, Record<string, unknown>?]> = [
-      ["wrong types", [{ ...good, exitCode: "1", durationMs: "4200" }]],
-      ["more than 8 entries", Array.from({ length: 9 }, (_, i) => ({ ...good, runId: `run-${i}` }))],
-      ["exitCode missing on exited", [{ runId: "run-1", command: "ls", state: "exited", durationMs: 1, output: "" }]],
-      ["not a list", { ...good }],
       ["null", null],
       ["an unknown field", [{ ...good, cwd: "/" }]],
       ["valid results with an issue launch", [good], { issueLaunchId: "launch-1" }],

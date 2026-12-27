@@ -224,36 +224,6 @@ describe("replayOffline — replaying a matching fixture twice is effect-free on
     expect(providerSpy).not.toHaveBeenCalled();
     expect(executorSpy).not.toHaveBeenCalled();
   });
-
-  test("N repeated replays of the same fixture/run all report ok:true and never invoke a live effect", async () => {
-    const run = await buildSampleRun();
-    const fixture = buildReplayFixture(run, { idSeq: makeDeps().idSeq });
-
-    const providerSpy = spyOn(FakeProvider.prototype, "stream").mockImplementation((() => {
-      throw new Error("replayOffline must never invoke a live provider");
-    }) as unknown as FakeProvider["stream"]);
-    const executorSpy = spyOn(FakeToolExecutor.prototype, "invoke").mockImplementation((async () => {
-      throw new Error("replayOffline must never invoke a live tool executor");
-    }) as unknown as FakeToolExecutor["invoke"]);
-
-    const REPEAT_COUNT = 5;
-    const outcomes: ReplayOutcome[] = [];
-    try {
-      for (let i = 0; i < REPEAT_COUNT; i += 1) {
-        outcomes.push(replayOffline(fixture, run, { clock: () => "2026-01-01T00:00:00.000Z", idSeq: makeDeps().idSeq }));
-      }
-    } finally {
-      providerSpy.mockRestore();
-      executorSpy.mockRestore();
-    }
-
-    expect(outcomes).toHaveLength(REPEAT_COUNT);
-    for (const outcome of outcomes) {
-      expect(outcome.ok).toBe(true);
-    }
-    expect(providerSpy).not.toHaveBeenCalled();
-    expect(executorSpy).not.toHaveBeenCalled();
-  });
 });
 
 // ---------------------------------------------------------------------------

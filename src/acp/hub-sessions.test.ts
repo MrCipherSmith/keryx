@@ -350,18 +350,10 @@ describe("_keryx/hub_session_pull", () => {
     await shareWithProject(hubId);
     const nowhere = { collectGitState: async () => undefined };
     const asked = (await asGuest(wsB, nowhere).pull({ cwd: wsB.cwd, hubSessionId: hubId })) as { confirm: { recorded: string; current: null } };
-    const confirmed = (await asGuest(wsB, nowhere).pull({ cwd: wsB.cwd, hubSessionId: hubId, confirmRepositoryMismatch: asked.confirm })) as { sessionId: string };
-    expect(localIds(wsB)).toEqual([confirmed.sessionId]);
-  });
-
-  test("a checkout with no known repository is asked about with current null", async () => {
-    const wsA = space();
-    const wsB = space();
-    const { hubId } = await publish(wsA, "no-repository-here");
-    await shareWithProject(hubId);
-    const asked = await asGuest(wsB, { collectGitState: async () => undefined }).pull({ cwd: wsB.cwd, hubSessionId: hubId });
     expect(asked).toEqual({ confirm: { recorded: REPO, current: null } });
     expect(localIds(wsB)).toEqual([]);
+    const confirmed = (await asGuest(wsB, nowhere).pull({ cwd: wsB.cwd, hubSessionId: hubId, confirmRepositoryMismatch: asked.confirm })) as { sessionId: string };
+    expect(localIds(wsB)).toEqual([confirmed.sessionId]);
   });
 
   test("another person's private session is refused in words that do not say whether it exists", async () => {

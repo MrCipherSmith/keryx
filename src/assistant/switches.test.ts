@@ -21,20 +21,15 @@ test("with nothing saved every switch is on but capabilities, which sends the ow
   expect(ASSISTANT_SWITCHES.filter((name) => !assistantSwitchOn(name, {}, dir))).toEqual(["capabilities"]);
 });
 
-test("the done card is on until it is turned off, by setting or environment", () => {
-  expect(assistantSwitchOn("doneCard", {}, fresh())).toBe(true);
-  expect(assistantSwitchOn("doneCard", { KERYX_ASSISTANT_DONE_CARD: "0" }, fresh())).toBe(false);
+test.each([
+  ["done card", "doneCard", "KERYX_ASSISTANT_DONE_CARD"],
+  ["approval card", "approvalCard", "KERYX_ASSISTANT_APPROVAL_CARD"],
+] as const)("the %s is on until it is turned off, by setting or environment", (_label, name, variable) => {
+  expect(assistantSwitchOn(name, {}, fresh())).toBe(true);
+  expect(assistantSwitchOn(name, { [variable]: "0" }, fresh())).toBe(false);
   const dir = fresh();
-  expect(setAssistantConfigValue("switches.doneCard", "off", dir, "true").ok).toBe(true);
-  expect(assistantSwitchOn("doneCard", {}, dir)).toBe(false);
-});
-
-test("the approval card is on until it is turned off, by setting or environment", () => {
-  expect(assistantSwitchOn("approvalCard", {}, fresh())).toBe(true);
-  expect(assistantSwitchOn("approvalCard", { KERYX_ASSISTANT_APPROVAL_CARD: "0" }, fresh())).toBe(false);
-  const dir = fresh();
-  expect(setAssistantConfigValue("switches.approvalCard", "off", dir, "true").ok).toBe(true);
-  expect(assistantSwitchOn("approvalCard", {}, dir)).toBe(false);
+  expect(setAssistantConfigValue(`switches.${name}`, "off", dir, "true").ok).toBe(true);
+  expect(assistantSwitchOn(name, {}, dir)).toBe(false);
 });
 
 test("a saved switch applies at the next start, not in the process that already read it", () => {

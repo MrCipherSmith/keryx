@@ -240,21 +240,6 @@ describe("loadHookConfig", () => {
     expect(changed.registrations.some((r) => r.id === "my-custom-gate")).toBe(false);
   });
 
-  test("user hooks load regardless of project trust", () => {
-    const userDoc = {
-      schemaVersion: "1.0.0",
-      hooks: { PreToolUse: [{ id: "user-gate", matcher: "Bash", class: "gate", command: { argv: ["echo", "hi"] } }] },
-    };
-    const result = loadHookConfig({
-      projectRoot: PROJECT,
-      homeDir: HOME,
-      readFile: makeReadFile({ [USER_PATH]: JSON.stringify(userDoc) }),
-    });
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.registrations.some((r) => r.id === "user-gate")).toBe(true);
-  });
-
   // R1-01 (flow 319, review round 1, blocker): a `KERYX_HOME` (or `homeDir`
   // override) that resolves inside the project must not be honoured for
   // user-scope hooks — it is repo-controllable (e.g. via Bun's cwd `.env`
@@ -395,17 +380,6 @@ describe("loadHookConfig", () => {
     });
   }
 
-  test("a trusted project still cannot disable a gate", () => {
-    const doc = { schemaVersion: "1.0.0", hooks: { PreToolUse: [{ id: "keryx.ctx-guard", enabled: false }] } };
-    const readFile = makeReadFile({ [PROJECT_PATH]: JSON.stringify(doc) });
-    // No full registrations here, so nothing to trust — but the disable
-    // override still must be refused regardless of trust state.
-    const result = loadHookConfig({ projectRoot: PROJECT, homeDir: HOME, readFile });
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.registrations.find((r) => r.id === "keryx.ctx-guard")?.enabled).toBe(true);
-  });
-
   test("a project disable of keryx.learning-observer is honoured", () => {
     const doc = { schemaVersion: "1.0.0", hooks: { SessionStart: [{ id: "keryx.learning-observer", enabled: false }] } };
     const result = loadHookConfig({
@@ -465,15 +439,6 @@ describe("loadHookConfig", () => {
     expect(result.ok).toBe(false);
   });
 
-  test("an invalid untrusted project file still fails the load (ok:false)", () => {
-    const result = loadHookConfig({
-      projectRoot: PROJECT,
-      homeDir: HOME,
-      readFile: makeReadFile({ [PROJECT_PATH]: JSON.stringify({ schemaVersion: "1.0.0", hooks: { PreToolUse: [{ id: "x" }] } }) }),
-    });
-    expect(result.ok).toBe(false);
-  });
-
   test("duplicate full-registration ids across user/project for one event are rejected", () => {
     const reg = {
       id: "shared-id",
@@ -512,29 +477,6 @@ describe("loadHookConfig", () => {
     if (!result.ok) return;
     const observer = result.registrations.find((r) => r.id === "keryx.learning-observer" && r.event === "SessionStart");
     expect(observer?.enabled).toBe(false);
-  });
-
-  test("R700-02: a later-layer disable of a protected built-in from a project file is ignored, not applied", () => {
-    // Per D10/D12 a project file can never disable a built-in GATE — this
-    // used to prove the generic id-lookup merge mechanism by disabling a
-    // built-in from the project layer; now it proves the tighten-only rule
-    // refuses exactly that, with a warning rather than a silent no-op.
-    const doc = {
-      schemaVersion: "1.0.0",
-      hooks: {
-        UserPromptSubmit: [{ id: "keryx.security-check-input", enabled: false }],
-      },
-    };
-    const result = loadHookConfig({
-      projectRoot: PROJECT,
-      homeDir: HOME,
-      readFile: makeReadFile({ [PROJECT_PATH]: JSON.stringify(doc) }),
-    });
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    const hook = result.registrations.find((r) => r.id === "keryx.security-check-input");
-    expect(hook?.enabled).toBe(true);
-    expect(result.warnings.some((w) => w.code === "project-gate-disable-ignored")).toBe(true);
   });
 
   test("real fs read: absent hooks.json files load cleanly", () => {

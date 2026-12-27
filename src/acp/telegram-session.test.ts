@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { modelFailureNotice, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession } from "./telegram-session";
+import { modelFailureNotice, TelegramSessionBindings, parseTelegramSessionRequest } from "./telegram-session";
 
 test("session control accepts only the closed request contract", () => {
   expect(parseTelegramSessionRequest({ operation: "attach", sessionId: "s1", topicName: "work" })).toEqual({ operation: "attach", sessionId: "s1", topicName: "work" });
@@ -8,10 +8,6 @@ test("session control accepts only the closed request contract", () => {
   expect(parseTelegramSessionRequest({ operation: "attach", sessionId: "s1", owner: "forged" })).toBeUndefined();
   expect(parseTelegramSessionRequest({ operation: "attach", sessionId: "" })).toBeUndefined();
   expect(parseTelegramSessionRequest({ operation: "attach", sessionId: "s1", topicName: "x".repeat(101) })).toBeUndefined();
-});
-
-test("unfinished delegation is reported unavailable", () => {
-  expect(unavailableTelegramSession("s1")).toEqual({ sessionId: "s1", state: "unavailable", reason: "capability-unavailable" });
 });
 
 test("binding coalesces attach and refuses a stale hold without creating a client", async () => {

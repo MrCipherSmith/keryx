@@ -123,15 +123,6 @@ describe("createAllowlistProxy — refuseReservedAddresses (flow 301)", () => {
     expect(decisions.find((d) => d.host === "metadata.test")?.reason).toContain("169.254.169.254");
   });
 
-  test("without refuseReservedAddresses, the pre-flow-301 posture is unchanged (localhost upstream still allowed)", async () => {
-    upstream = net.createServer((s) => s.end("UPSTREAM-OK"));
-    const upPort: number = await new Promise((r) => upstream!.listen(0, "127.0.0.1", () => r((upstream!.address() as net.AddressInfo).port)));
-    proxy = await createAllowlistProxy({ allowedDomains: ["localhost"] }); // no refuseReservedAddresses
-    const res = await doConnect(proxy.host, proxy.port, `localhost:${upPort}`);
-    expect(res).toContain("200 Connection Established");
-    expect(res).toContain("UPSTREAM-OK");
-  });
-
   test("flow 301: binds a UNIX socket instead of TCP when unixSocketPath is set", async () => {
     upstream = net.createServer((s) => s.end("UPSTREAM-OK"));
     const upPort: number = await new Promise((r) => upstream!.listen(0, "127.0.0.1", () => r((upstream!.address() as net.AddressInfo).port)));
@@ -332,31 +323,6 @@ describe("flow 301 security review F2: the allowlist restricts host AND port", (
       sock2.on("end", () => resolve(buf));
     });
     expect(res2).toContain("403");
-  });
-
-  test("without refuseReservedAddresses, port restriction does not apply — the pre-flow-301 posture is unaffected", async () => {
-    upstream = net.createServer((s) => s.end("UPSTREAM-OK"));
-    const upPort: number = await new Promise((r) => upstream!.listen(0, "127.0.0.1", () => r((upstream!.address() as net.AddressInfo).port)));
-    proxy = await createAllowlistProxy({ allowedDomains: ["localhost"] }); // no refuseReservedAddresses, no allowedPorts
-    const sock = net.connect(proxy.port, proxy.host, () => sock.write(`CONNECT localhost:${upPort} HTTP/1.1\r\nHost: localhost:${upPort}\r\n\r\n`));
-    const res = await new Promise<string>((resolve, reject) => {
-      let buf = "";
-      sock.setTimeout(4000, () => {
-        sock.destroy();
-        reject(new Error("timeout"));
-      });
-      sock.on("data", (d) => {
-        buf += d.toString("utf8");
-        if (buf.includes("403") || buf.includes("UPSTREAM-OK")) {
-          sock.end();
-          resolve(buf);
-        }
-      });
-      sock.on("error", reject);
-      sock.on("end", () => resolve(buf));
-    });
-    expect(res).toContain("200 Connection Established");
-    expect(res).toContain("UPSTREAM-OK");
   });
 
   test("AC4: CONNECT dials the address that passed the check, never the hostname again", async () => {

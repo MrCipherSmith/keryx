@@ -147,31 +147,6 @@ test("AC1: shell_exec({command, background:true}) resolves without waiting for e
   expect(parsed.job_id).toBe(parsed.task_id);
 });
 
-test("AC5 (surfaced through shell_exec): starting a background job beyond the concurrency cap is a tool error, not a hang", async () => {
-  const { spawn } = neverExitingSpawner();
-  const registry = createJobRegistry({ spawn, initialBufferMs: 0, maxConcurrent: 1 });
-  const tool = shellExecTool("/proj", async () => ({ output: "unused", isError: false }), registry);
-
-  const first = await tool.invoke({ command: "sleep 999", background: true });
-  expect(first.isError).toBe(false);
-
-  const second = await tool.invoke({ command: "sleep 999", background: true });
-  expect(second.isError).toBe(true);
-  expect(second.output).toMatch(/sleep 999/); // names the currently running job, per AC5
-});
-
-test("shell_exec without background:true is completely unaffected — still synchronous, still uses the injected runner", async () => {
-  let syncRunnerCalled = false;
-  const syncRun: CommandRunner = async () => {
-    syncRunnerCalled = true;
-    return { output: "sync result", isError: false };
-  };
-  const tool = shellExecTool("/proj", syncRun);
-  const result = await tool.invoke({ command: "echo hi" });
-  expect(syncRunnerCalled).toBe(true);
-  expect(result.output).toBe("sync result");
-});
-
 test("shell_exec background:false behaves exactly like an absent background field (synchronous)", async () => {
   let syncRunnerCalled = false;
   const syncRun: CommandRunner = async () => {

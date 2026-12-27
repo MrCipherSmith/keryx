@@ -93,17 +93,19 @@ for (const origin of ["telegram", "hub", "unknown"] as const) {
   }, T);
 }
 
-test("a child started in the app asks only for the turn a Telegram message began", async () => {
-  const { h, modes, spawn } = await setup(["DONE", "DONE", "DONE"]);
-  await start(h, "session");
-  await h.channel.settled();
-  await say(h, "telegram");
-  await h.channel.settled();
-  await say(h, "session");
-  await h.channel.settled();
-  expect(modes()).toEqual(["trust", "ask", "trust"]);
-  expect(spawn.calls.map(({ argv }) => argv[argv.indexOf("--permission-mode") + 1])).toEqual(["acceptEdits", "default", "acceptEdits"]);
-}, T);
+for (const end of ["DONE", "DONE_WITH_CONCERNS"] as const) {
+  test(`a child started in the app asks only for the turn a Telegram message began, which a ${end} report ends`, async () => {
+    const { h, modes, spawn } = await setup(["DONE", end, "DONE"]);
+    await start(h, "session");
+    await h.channel.settled();
+    await say(h, "telegram");
+    await h.channel.settled();
+    await say(h, "session");
+    await h.channel.settled();
+    expect(modes()).toEqual(["trust", "ask", "trust"]);
+    expect(spawn.calls.map(({ argv }) => argv[argv.indexOf("--permission-mode") + 1])).toEqual(["acceptEdits", "default", "acceptEdits"]);
+  }, T);
+}
 
 test("a child of work the owner asked the assistant for runs up to Trust, brings its edits to the gate, and never through an agent that cannot ask", async () => {
   const repo = await tempRepo();
@@ -198,17 +200,6 @@ test("a child from a registry that does not say where it began asks", async () =
   await say(again, "session");
   await again.channel.settled();
   expect(modes()).toEqual(["trust", "ask"]);
-}, T);
-
-test("a report that is done with concerns ends the Telegram work, like one that is done", async () => {
-  const { h, modes } = await setup(["DONE", "DONE_WITH_CONCERNS", "DONE"]);
-  await start(h, "session");
-  await h.channel.settled();
-  await say(h, "telegram");
-  await h.channel.settled();
-  await say(h, "session");
-  await h.channel.settled();
-  expect(modes()).toEqual(["trust", "ask", "trust"]);
 }, T);
 
 test("a Telegram message that arrives while the turn is ending starts the next turn, and that turn asks", async () => {

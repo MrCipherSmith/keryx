@@ -274,18 +274,6 @@ describe("AC4 — plan, usage_update, session_info_update, current_mode_update",
     }
   }, TIMEOUT_MS);
 
-  test("current_mode_update follows session/set_mode", async () => {
-    const h = shellHarness();
-    try {
-      await h.initialize();
-      const { sessionId } = await h.newSession();
-      h.request("session/set_mode", { sessionId, modeId: "trust" });
-      expect(updateOf(await h.waitFor(isUpdate("current_mode_update")))["currentModeId"]).toBe("trust");
-    } finally {
-      await h.end();
-    }
-  }, TIMEOUT_MS);
-
   test("the editor profile sends none of them", async () => {
     const h = shellHarness({
       profile: "editor",

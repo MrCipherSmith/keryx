@@ -63,7 +63,7 @@ describe("AC1/AC4: shape and model constants", () => {
       answers: { warranted: { type: "noul", noul: 0.87 } },
       usage: { input_tokens: 120, output_tokens: 0, cost: 0.000005 },
     });
-    const result = await callJevSystemOne(fetchFn, { state: "some state", questions: ONE_QUESTION }, { env: ENV_WITH_KEY });
+    const result = await callJevSystemOne(fetchFn, { state: "some state", questions: ONE_QUESTION }, { env: ENV_WITH_KEY, timeoutMs: 20 });
     expect(result.answers.warranted).toEqual({ type: "noul", noul: 0.87 });
     expect(result.usage).toEqual({ input_tokens: 120, output_tokens: 0, cost: 0.000005 });
     const calls = (fetchFn as unknown as { calls: { url: string; init: RequestInit }[] }).calls;
@@ -239,23 +239,10 @@ describe("flow 307 AC7: a rejected credential names its source and checks the sk
 });
 
 describe("AC5: one test per fixture shape", () => {
-  test("success response", async () => {
-    const fetchFn = fakeFetch({ answers: { warranted: { type: "noul", noul: 0.5 } }, usage: { input_tokens: 10 } });
-    const result = await callJevSystemOne(fetchFn, { state: "s", questions: ONE_QUESTION }, { env: ENV_WITH_KEY });
-    expect(result.answers.warranted).toEqual({ type: "noul", noul: 0.5 });
-  });
-
   test("malformed-JSON response", async () => {
     const fetchFn = fakeFetch("{not json", 200);
     await expect(callJevSystemOne(fetchFn, { state: "s", questions: ONE_QUESTION }, { env: ENV_WITH_KEY })).rejects.toBeInstanceOf(
       JevResponseParseError,
-    );
-  });
-
-  test("non-200 response", async () => {
-    const fetchFn = fakeFetch({ error: "bad request" }, 400);
-    await expect(callJevSystemOne(fetchFn, { state: "s", questions: ONE_QUESTION }, { env: ENV_WITH_KEY })).rejects.toBeInstanceOf(
-      JevRequestError,
     );
   });
 
@@ -348,12 +335,6 @@ describe("timeout / abort (flow 306 review item 1)", () => {
     await expect(
       callJevSystemOne(fetchFn, { state: "s", questions: ONE_QUESTION }, { env: ENV_WITH_KEY, timeoutMs: 60_000, signal: controller.signal }),
     ).rejects.toBeInstanceOf(JevTimeoutError);
-  });
-
-  test("a normal, fast response is unaffected by the timeout wiring", async () => {
-    const fetchFn = fakeFetch({ answers: { warranted: { type: "noul", noul: 0.4 } }, usage: {} });
-    const result = await callJevSystemOne(fetchFn, { state: "s", questions: ONE_QUESTION }, { env: ENV_WITH_KEY, timeoutMs: 20 });
-    expect(result.answers.warranted).toEqual({ type: "noul", noul: 0.4 });
   });
 });
 

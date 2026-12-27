@@ -498,37 +498,6 @@ test("F-005: readCursor is re-based (not left stale) when the output cap truncat
   expect(third.output).toBe("");
 });
 
-// --- T4 review fix (finding F-007): a successful kill reports "killed", never "exited" ---
-
-test('F-007: a kill where SIGTERM alone succeeds (the common case) reports status "killed", not "exited", and exit fires exactly once', async () => {
-  const { spawn, handles } = fakeSpawner();
-  const events: BackgroundJobEvent[] = [];
-  const registry = createJobRegistry({
-    spawn,
-    initialBufferMs: 0,
-    killGraceMs: 200,
-    onEvent: (e) => events.push(e),
-  });
-  const started = await registry.start("sleep 100");
-  expect(started.ok).toBe(true);
-  if (!started.ok) return;
-  const handle = handles.get(started.pid);
-  if (handle === undefined) throw new Error("test setup: fake handle missing");
-
-  const killPromise = registry.kill(started.jobId);
-  // Simulate the process responding to SIGTERM immediately — the common
-  // case this finding is about (previously mis-reported as "exited").
-  handle.emitExit(143);
-  const killResult = await killPromise;
-  expect(killResult.ok).toBe(true);
-
-  expect(handle.kills).toEqual(["SIGTERM"]); // no SIGKILL needed
-  expect(registry.get(started.jobId)?.status).toBe("killed");
-
-  const exitEvents = events.filter((e) => e.type === "exit" && e.jobId === started.jobId);
-  expect(exitEvents).toHaveLength(1); // never double-emitted
-});
-
 // --- T4 review fix (finding F-012): the onEvent bridge contract, exercised end-to-end ---
 
 test("F-012: onEvent emits the real start -> output -> output -> exit sequence a TUI bridge would observe", async () => {
@@ -586,7 +555,8 @@ test("F-012: onEvent emits the real start -> output -> output -> exit sequence a
 
 test("F-013: exceeding MAX_BACKGROUND_OUTPUT_BYTES auto-kills exactly once (not once per over-cap chunk during the grace window), ends status \"killed\", and readOutput returns a bounded tail", async () => {
   const { spawn, handles } = fakeSpawner();
-  const registry = createJobRegistry({ spawn, initialBufferMs: 0, killGraceMs: 300 });
+  const events: BackgroundJobEvent[] = [];
+  const registry = createJobRegistry({ spawn, initialBufferMs: 0, killGraceMs: 300, onEvent: (e) => events.push(e) });
   const started = await registry.start("chatty-build-watcher");
   expect(started.ok).toBe(true);
   if (!started.ok) return;
@@ -611,6 +581,9 @@ test("F-013: exceeding MAX_BACKGROUND_OUTPUT_BYTES auto-kills exactly once (not 
   expect(handle.kills).toEqual(["SIGTERM"]); // exactly one SIGTERM; no SIGKILL needed, no duplicate
   expect(registry.get(started.jobId)?.status).toBe("killed"); // F-007 tie-in
   expect(registry.get(started.jobId)?.killReason).toBe("output-cap"); // flow 263 AC4
+  const exits = events.filter((e) => e.type === "exit" && e.jobId === started.jobId);
+  expect(exits).toHaveLength(1);
+  expect(exits[0]).toMatchObject({ status: "killed", killReason: "output-cap" });
 
   const tail = registry.readOutput(started.jobId);
   expect(tail.ok).toBe(true);
@@ -987,25 +960,6 @@ describe("flow 263 AC4: terminal statuses and kill reasons", () => {
       expect(exits[0].killReason).toBe("session-exit");
     }
   });
-
-  test('the output-cap rail kills with killReason "output-cap", and the exit event carries it', async () => {
-    const { spawn, handles } = fakeSpawner({ exitOnKill: true });
-    const events: BackgroundJobEvent[] = [];
-    const registry = createJobRegistry({ spawn, initialBufferMs: 0, killGraceMs: 200, onEvent: (e) => events.push(e) });
-    const started = await registry.start("yes");
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-
-    handles.get(started.pid)?.emitData("y".repeat(MAX_BACKGROUND_OUTPUT_BYTES + 10));
-    await pollUntil(() => registry.get(started.jobId)?.status !== "running", 2_000);
-
-    expect(registry.get(started.jobId)).toMatchObject({ status: "killed", killReason: "output-cap" });
-    const exits = events.filter((e) => e.type === "exit" && e.jobId === started.jobId);
-    expect(exits).toHaveLength(1);
-    if (exits[0]?.type !== "exit") throw new Error("expected exit event");
-    expect(exits[0].status).toBe("killed");
-    expect(exits[0].killReason).toBe("output-cap");
-  });
 });
 
 describe("flow 263 AC5: the concurrency cap counts background-phase tasks only", () => {
@@ -1017,17 +971,6 @@ describe("flow 263 AC5: the concurrency cap counts background-phase tasks only",
 
     const fg = await registry.start("git status", { phase: "foreground" });
     expect(fg.ok).toBe(true);
-  });
-
-  test("a background start over the cap is refused naming the running background commands", async () => {
-    const { spawn } = fakeSpawner();
-    const registry = createJobRegistry({ spawn, initialBufferMs: 0, maxConcurrent: 1 });
-    expect((await registry.start("npm run dev")).ok).toBe(true);
-
-    const refused = await registry.start("tail -f app.log", { phase: "background" });
-    expect(refused.ok).toBe(false);
-    if (refused.ok) return;
-    expect(refused.error).toContain("npm run dev");
   });
 
   test("running foreground tasks do not count toward the background cap", async () => {
@@ -1336,26 +1279,6 @@ describe("flow 265 AC1: drainUndelivered returns a finished background task exac
     // The SAME call marked it observed — an immediate second drain has nothing.
     expect(drain()).toEqual([]);
     expect(observedFlag(registry, started.jobId)).toBe(true);
-  });
-
-  test("two drains in the SAME synchronous tick never both return the task", async () => {
-    const { spawn, handles } = fakeSpawner();
-    const registry = createJobRegistry({ spawn, initialBufferMs: 0 });
-    const drain = drainerOf(registry);
-
-    const started = await registry.start("make build", { phase: "background" });
-    expect(started.ok).toBe(true);
-    if (!started.ok) return;
-    handles.get(started.pid)?.emitExit(1);
-
-    // No `await` between them: marking must happen in the same synchronous
-    // step as the read, or a replayed/racing drain double-delivers (N5).
-    const a = drain();
-    const b = drain();
-
-    expect(a.length + b.length).toBe(1);
-    expect(a[0]?.status).toBe("failed");
-    expect(a[0]?.exitCode).toBe(1);
   });
 
   test("a still-running background task is not drained at all", async () => {

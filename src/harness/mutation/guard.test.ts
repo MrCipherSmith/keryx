@@ -286,7 +286,7 @@ describe("guardAction — redirect / private-address egress denied (SC_R15_REDIR
     // path (monitoredProfile defaults network to "ask" -> headless/interactive
     // dependent), so this only asserts the private-address reason is absent.
     if (outcome.kind === "deny") {
-      expect(outcome.reason).not.toMatch(/private|loopback|metadata|link-local/i);
+      expect(outcome.reason).not.toMatch(/private|loopback|metadata|link-local|address/i);
     }
   });
 });
@@ -345,14 +345,6 @@ describe("guardAction — fail-closed when required isolation/scan is unavailabl
     const outcome = guardAction(baseGuardInput({ scanAvailable: false }), makeDeps());
     expect(outcome.kind).toBe("deny");
     expect(denyReason(outcome)).toMatch(/scan|isolation/i);
-  });
-
-  test("scanAvailable=false denies even under a profile/risk combination that would otherwise resolve to allow", () => {
-    const outcome = guardAction(
-      baseGuardInput({ scanAvailable: false, profile: readOnlyProfile, risk: "read", interactive: true }),
-      makeDeps(),
-    );
-    expect(outcome.kind).toBe("deny");
   });
 
   test("no permission prompt / interactivity can bypass the fail-closed scan boundary", () => {

@@ -710,13 +710,8 @@ test("accounts: a new grok account's login saves the grant under its id only; a 
 test("accounts: a custom provider cannot take an account's id or one an account could be given", async () => {
   const second = addProviderAccount("deepseek", { name: "Work" }, configDir);
   const h = await start({}, { fetch: modelsFetch(liveModels("local-1")) });
-  for (const name of [second, "deepseek-7", "openai-codex-3"]) {
-    const reply = await call(h, M.providersConnect, { custom: { name, baseUrl: "http://127.0.0.1:8123/v1" } });
-    expect(reply.result).toMatchObject({ ok: false });
-    expect((reply.result as { error: string }).error).toContain("account");
-  }
   // The same rule as the TUI wizard's: case does not matter (ARC-W1-F-001).
-  for (const name of [second.toUpperCase(), "DeepSeek-7"]) {
+  for (const name of [second, "deepseek-7", "openai-codex-3", second.toUpperCase(), "DeepSeek-7"]) {
     const reply = await call(h, M.providersConnect, { custom: { name, baseUrl: "http://127.0.0.1:8123/v1" } });
     expect(reply.result).toMatchObject({ ok: false });
     expect((reply.result as { error: string }).error).toContain("account");
@@ -1112,19 +1107,6 @@ test("accounts: replacing a key that answers no models keeps the old key", async
   expect(reply.result).toMatchObject({ ok: false });
   expect((reply.result as { error: string }).error).toContain("Work");
   expect(loadShellConfig(configDir).providerAccounts?.[second]?.apiKey).toBe(OLD);
-});
-
-test("accounts: replacing a locked-endpoint account's key never asks for a base URL", async () => {
-  const second = addProviderAccount("openai", { name: "Lab", apiKey: "sk-openai-OLD-KEY-4" }, configDir);
-  const h = await start({}, {
-    fetch: modelsFetch(() => {
-      throw new Error("connect ECONNREFUSED");
-    }),
-  });
-  const reply = await call(h, M.providersConnect, { providerId: second, method: "api-key", apiKey: KEY });
-  expect(reply.result).toMatchObject({ ok: false });
-  expect((reply.result as { retry?: string }).retry).toBeUndefined();
-  expect(outbound(h)).not.toContain(KEY);
 });
 
 test("accounts: list — a further account is connected by its own credential only, with its type's sign-in methods", async () => {

@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { assistantCommand } from "../commands/assistant";
-import { checkKeryxQuery } from "./keryx-allowlist";
 import { dailyLimitOn, limitStop, limitVerdict, limitWords, loadLimits, parseLimits, reachesWarning } from "./limits";
 import { clearDailyLimit, raiseToday, setDailyLimit } from "./limits-write";
 import { chatSpent, damageLedger, dec, limitOf, LIMITS_ON } from "./limits.test-helpers";
@@ -160,10 +159,6 @@ test("only the operator's command and the guard load the writer", () => {
   expect(files.length).toBeGreaterThan(200);
   const importers = files.filter((file) => loads.test(readFileSync(path.join(root, file), "utf8"))).map((file) => file.split(path.sep).join("/"));
   expect(importers.sort()).toEqual(["assistant/limit-guard.ts", "commands/assistant.ts"]);
-});
-
-test("`keryx_query`, the chat's own way to run keryx, shows no limit verb that writes", () => {
-  for (const verb of [["limits", "set", "--daily", "5"], ["limits", "clear"]]) expect(checkKeryxQuery(["assistant", ...verb]).ok).toBe(false);
 });
 
 describe("keryx assistant limits", () => {

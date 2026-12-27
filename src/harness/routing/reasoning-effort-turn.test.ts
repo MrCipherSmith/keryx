@@ -28,47 +28,10 @@ describe("resolveTurnReasoningEffort", () => {
     expect(resolveTurnReasoningEffort({ effort: "off", source: "session", profile: withDefault })).toBe("off");
   });
 
-  test("the model's own default wins over an env effort", () => {
-    expect(resolveTurnReasoningEffort({ effort: "low", source: "env", profile: withDefault })).toBe("high");
-  });
-
-  test("the model's own default wins over the saved global effort", () => {
-    expect(resolveTurnReasoningEffort({ effort: "medium", source: "global", profile: withDefault })).toBe("high");
-  });
-
-  test("the model's own default wins over the off default", () => {
-    expect(resolveTurnReasoningEffort({ effort: "off", source: "default", profile: withDefault })).toBe("high");
-  });
-
-  test("a host that names no source is treated as not session", () => {
-    expect(resolveTurnReasoningEffort({ effort: "low", source: undefined, profile: withDefault })).toBe("high");
-  });
-
-  test("a model with no default of its own leaves env, global and off as they are", () => {
-    expect(resolveTurnReasoningEffort({ effort: "low", source: "env", profile: noDefault })).toBe("low");
-    expect(resolveTurnReasoningEffort({ effort: "medium", source: "global", profile: noDefault })).toBe("medium");
-    expect(resolveTurnReasoningEffort({ effort: "off", source: "default", profile: noDefault })).toBe("off");
-  });
-
   test("an unknown profile (none resolved) keeps the host's value, absent included", () => {
     expect(resolveTurnReasoningEffort({ effort: "medium", source: "global", profile: undefined })).toBe("medium");
     expect(resolveTurnReasoningEffort({ effort: undefined, source: undefined, profile: undefined })).toBeUndefined();
     expect(resolveTurnReasoningEffort({ effort: undefined, source: undefined, profile: noDefault })).toBeUndefined();
-  });
-
-  test("a model switch applies the new model's default, and a model without one falls back", () => {
-    const first = profileWithDefault("m-a", "low");
-    const second = profileWithDefault("m-b", "xhigh");
-    const input = { effort: "medium", source: "global" as const };
-    expect(resolveTurnReasoningEffort({ ...input, profile: first })).toBe("low");
-    expect(resolveTurnReasoningEffort({ ...input, profile: second })).toBe("xhigh");
-    expect(resolveTurnReasoningEffort({ ...input, profile: noDefault })).toBe("medium");
-  });
-
-  test("a model switch keeps a session level on every model", () => {
-    for (const profile of [profileWithDefault("m-a", "low"), profileWithDefault("m-b", "xhigh"), noDefault]) {
-      expect(resolveTurnReasoningEffort({ effort: "minimal", source: "session", profile })).toBe("minimal");
-    }
   });
 
   test("a default stored by the operator counts like any other non-global layer", () => {

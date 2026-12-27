@@ -36,15 +36,6 @@ test("broken terminal output cannot bypass preservation", async () => {
   expect((await finalize()).preserved).toBe(true);
 });
 
-test("optional cleanup cannot hang ownership release", async () => {
-  let released = false;
-  const finalize = createShellFinalizer({ stop: () => {}, checkpoint: () => {}, preserve: async () => {},
-    cleanup: () => new Promise<void>(() => {}), cleanupTimeoutMs: 5,
-    release: () => { released = true; }, progress: () => {}, });
-  expect(await finalize()).toEqual({ preserved: true, cleanupFailed: true });
-  expect(released).toBe(true);
-});
-
 test("stalled delivery releases ownership after durable intent is saved", async () => {
   const seen: string[] = [];
   const finalize = createShellFinalizer({

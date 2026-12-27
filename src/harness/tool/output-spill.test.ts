@@ -64,7 +64,9 @@ describe("flow 387 T10 spillToolOutput (AC7)", () => {
   test("under both thresholds is untouched and writes nothing", async () => {
     const dir = tmp();
     const small = "hello\nworld";
-    expect((await spillToolOutput(small, { sessionDir: dir, toolCallId: "c3" })).text).toBe(small);
+    const result = await spillToolOutput(small, { sessionDir: dir, toolCallId: "c3" });
+    expect(result.text).toBe(small);
+    expect(result.spillPath).toBeUndefined();
     expect(readdirSync(dir)).toEqual([]);
   });
 
@@ -131,11 +133,6 @@ describe("flow 387 review r1 spill files", () => {
     expect(statSync(path.join(dir, TOOL_OUTPUT_DIRNAME)).mode & 0o777).toBe(0o700);
     expect(statSync(spilled.spillPath as string).mode & 0o777).toBe(0o600);
     expect(statSync(written as string).mode & 0o777).toBe(0o600);
-  });
-
-  test("an under-threshold output returns no spillPath", async () => {
-    const dir = tmp();
-    expect((await spillToolOutput("tiny", { sessionDir: dir, toolCallId: "m3" })).spillPath).toBeUndefined();
   });
 });
 

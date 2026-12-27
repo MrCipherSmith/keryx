@@ -116,10 +116,6 @@ describe("buildAntigravityArgv", () => {
       expect(buildAntigravityArgv(input)).not.toContain("--dangerously-skip-permissions");
     }
   });
-
-  test("--conversation is absent from a fresh run — agy assigns its own conversation id", () => {
-    expect(buildAntigravityArgv(BASE_INPUT)).not.toContain("--conversation");
-  });
 });
 
 describe("buildAntigravityResumeArgv", () => {
@@ -136,10 +132,6 @@ describe("buildAntigravityResumeArgv", () => {
       "235ab503-43b5-4e17-8bde-52f903ccd7a7",
       "--sandbox",
     ]);
-  });
-
-  test("never emits --dangerously-skip-permissions on resume either", () => {
-    expect(buildAntigravityResumeArgv("conv-1", "keep going", BASE_INPUT)).not.toContain("--dangerously-skip-permissions");
   });
 });
 

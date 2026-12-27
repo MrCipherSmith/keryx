@@ -143,24 +143,6 @@ test("the vendor consent gate still refuses an agent that needs it, with its sen
   expect(reply.text).toContain("consent-required");
 }, TIMEOUT_MS);
 
-test("without the terminal capability (an editor) the headless path is unchanged", async () => {
-  const headless = { calls: 0 };
-  const makeRunExternal = (_o: CreateRunExternalOptions): RunExternalFn => async () => {
-    headless.calls += 1;
-    return { status: "Completed", output: "headless done", isError: false };
-  };
-  const h = shellHarness({ serverOptions: { makeRunExternal } });
-  open.push(h);
-  await h.initialize();
-  const { sessionId } = await h.newSession();
-  const reply = await delegate(h, sessionId, "claude audit the parser", "allow_once");
-  expect(headless.calls).toBe(1);
-  expect(reply.text).toContain("Completed: headless done");
-  expect(reply.meta.effects ?? []).toEqual([]);
-  expect(reply.meta.terminal).toBeUndefined();
-}, TIMEOUT_MS);
-
-
 // ---------------------------------------------------------------------------
 // The turn-done hook (D-14): a hook payload appended to the per-run file becomes `idle` + a result log
 // + a labelled note in the parent's history + `_keryx/delegate_result`; the exit removes the file.

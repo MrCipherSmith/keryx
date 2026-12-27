@@ -96,6 +96,7 @@ describe("setupNetworkRun", () => {
     const setup = await setupNetworkRun(base);
     expect(setup.profile.proxy).toBeUndefined();
     expect(setup.envAdditions).toEqual({});
+    expect(setup.decisions).toEqual([]);
     await setup.close(); // no throw
   });
 
@@ -189,12 +190,6 @@ describe("setupNetworkRun", () => {
       await setup.close();
       await new Promise<void>((r) => upstream.close(() => r()));
     }
-  });
-
-  test("non-restricted setup exposes an empty decision list", async () => {
-    const setup = await setupNetworkRun(base);
-    expect(setup.decisions).toEqual([]);
-    await setup.close();
   });
 
   test("empty-value masked credential is skipped", async () => {

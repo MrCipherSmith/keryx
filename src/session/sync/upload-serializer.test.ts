@@ -758,16 +758,6 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
     });
   });
 
-  test("a text the redaction pass needs two rounds for is uploaded fully redacted", () => {
-    const value = "hunter2".repeat(2);
-    const dir = plainSession({ archive: `${line({ role: "tool", content: `078-05-1120client_secret: ${value}` })}\n` });
-
-    const [entry] = serializeSessionForUpload(dir).archive.lines;
-
-    expect(entry?.content).not.toContain(value);
-    expect(redactSensitiveText(entry?.content ?? "")).toBe(entry?.content ?? "");
-  });
-
   for (const [name, text] of NON_IDEMPOTENT_INPUTS) {
     test(`uploaded text is a fixed point of redaction although one pass is not: ${name}`, () => {
       const dir = plainSession({ archive: `${line({ role: "tool", content: text, toolCalls: [{ id: "c1", name: "shell_exec", arguments: JSON.stringify({ command: text }) }] })}\n` });
@@ -783,6 +773,7 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
 
       expect(uploaded.every((value) => value.length > 0)).toBe(true);
       for (const value of uploaded) {
+        expect(value).not.toContain(HUNTER);
         expect(redactSensitiveText(value)).toBe(value);
       }
     });

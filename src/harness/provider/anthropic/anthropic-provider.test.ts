@@ -37,14 +37,11 @@
 // rejects as additional properties, so NO `ProviderPort.stream()` — including
 // this REAL adapter, which AC1 itself requires to `implement ProviderPort`
 // returning `AsyncIterable<NormalizedEvent>` — can ever produce a bare event
-// that independently satisfies `harness-event.schema.json`. This is not new to
-// RP-01: the W6 FakeProvider suite (`fake-provider.test.ts`, section "emitted
-// NormalizedEvents vs. harness-event.schema.json") hit and documented the
-// identical gap, and resolved it by (a) asserting a bare NormalizedEvent is
-// correctly REJECTED, and (b) demonstrating the defensible bridging shape (a
-// hand-built minimal envelope carrying the event's `attemptId`) that DOES
-// validate. This suite mirrors that exact precedent below ("AC1 schema-gap
-// bridging (mirrors W6 precedent)") instead of asserting the literally
+// that independently satisfies `harness-event.schema.json`. This suite
+// (a) asserts a bare NormalizedEvent is correctly REJECTED, and (b)
+// demonstrates the defensible bridging shape (a hand-built minimal envelope
+// carrying the event's `attemptId`) that DOES validate, below ("AC1 schema-gap
+// bridging") instead of asserting the literally
 // unsatisfiable claim. Flagged prominently for the orchestrator to decide
 // whether AC1's wording should be amended via `keryx flow ac update`.
 // ---------------------------------------------------------------------------
@@ -339,6 +336,7 @@ describe("AC1 — opts.signal cancels the in-flight attempt", () => {
     expect(events.some((evt) => evt.kind === "model_end")).toBe(false);
     const trailing = events[events.length - 1]!;
     expect(trailing.kind).toBe("provider_error");
+    expect(events.filter((evt) => evt.kind === "provider_error" && evt.error?.kind === "cancelled")).toHaveLength(1);
     const error = trailing.error as NormalizedError;
     expect(error.kind).toBe("cancelled");
     // defaultRetryable("cancelled") is unambiguously false (a deterministic
@@ -666,9 +664,9 @@ describe("AC4 — malformed / torn SSE and truncated streams fail closed", () =>
   });
 });
 
-// --- AC1 schema-gap bridging (mirrors W6 precedent) --------------------------
+// --- AC1 schema-gap bridging --------------------------
 
-describe("emitted NormalizedEvents vs. harness-event.schema.json (same gap W6 FakeProvider documented)", () => {
+describe("emitted NormalizedEvents vs. harness-event.schema.json", () => {
   test("a bare NormalizedEvent yielded by AnthropicProvider has no 1:1 mapping to the durable harness-event envelope and is correctly rejected", async () => {
     const { fetch: fetchMock } = makeHappyPathFetchMock();
     const provider = new AnthropicProvider({ fetch: fetchMock, grant: validGrant() });

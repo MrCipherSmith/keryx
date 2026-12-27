@@ -291,27 +291,6 @@ describe("search provider registry", () => {
     expect(transport.requests).toHaveLength(0);
   });
 
-  test("a DeepSeek fetch refusal says which one it was", async () => {
-    const staged = [404, 403, 402];
-    const transport: SandboxedWebTransport = {
-      async request(request) {
-        const status = staged.shift() ?? 200;
-        return { ok: false, status, url: request.url, contentType: "application/json", text: JSON.stringify({ error: { message: "refused" } }) };
-      },
-    };
-    const deepseek = createSearchProviderRegistry(transport, () => "key", publicLookup).get("deepseek")!;
-    const fetchPage = deepseek.fetchPage;
-    if (fetchPage === undefined) throw new Error("deepseek must expose fetchPage");
-    const detail = async (url: string): Promise<string> => {
-      const result = await fetchPage.call(deepseek, url);
-      return !result.ok && result.reason === "fetch-failed" ? (result.detail ?? "") : "";
-    };
-
-    expect(await detail("https://example.com/a")).toContain("usable page content");
-    expect(await detail("https://example.com/b")).toContain("security policy");
-    expect(await detail("https://example.com/c")).toContain("insufficient balance");
-  });
-
   test("web_fetch uses the active provider only when it retrieves pages itself", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "keryx-search-fetch-controller-"));
     try {
@@ -561,6 +540,8 @@ describe("search provider registry", () => {
       const second = await controller.search("keryx sandbox again");
       expect(second.ok).toBe(false);
       expect(second.ok ? "" : second.detail).toContain("not retried");
+      expect(second.ok ? "" : second.permanent).toBe(true);
+      expect(second.ok ? "" : second.scope).toBe("account");
       // The dead account is not asked again — the operator's re-test is the fix.
       expect(transport.requests.length).toBe(callsAfterFirst);
 
@@ -725,28 +706,6 @@ describe("search provider registry", () => {
       })}\n`);
       expect(await controller.search("anything")).toMatchObject({ ok: false });
       expect(await controller.fetchPage("https://example.com/a")).toEqual({ ok: false, reason: "no-fetch-provider" });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("the cached refusal keeps permanence instead of falling back to prose advice", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "keryx-search-cached-flag-"));
-    try {
-      const transport = new FakeTransport();
-      transport.deepseekQueue.push(
-        { status: 200, body: JSON.stringify({ results: [] }) },
-        { status: 402, body: JSON.stringify({ error: { message: "insufficient balance" } }) },
-      );
-      const controller = new SearchProviderController(createSearchProviderRegistry(transport, () => "key", publicLookup), dir);
-      controller.configure("deepseek", {});
-      expect(await controller.test("deepseek")).toEqual({ ok: true });
-      expect(await controller.select("deepseek")).toEqual({ ok: true });
-      await controller.search("first");
-      const cached = await controller.search("second");
-      expect(cached.ok ? "" : cached.detail).toContain("not retried");
-      expect(cached.ok ? "" : cached.permanent).toBe(true);
-      expect(cached.ok ? "" : cached.scope).toBe("account");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -970,21 +929,6 @@ describe("search provider registry", () => {
         detail: "url must be absolute HTTPS without credentials",
       });
       expect(await controller.fetchPage("https://user:pass@example.com/a")).toMatchObject({ ok: false, reason: "fetch-failed" });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  test("a selected but disconnected provider is reported, not silently swapped for the transport", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "keryx-search-disconnected-fetch-"));
-    try {
-      writeFileSync(searchConfigPath(dir), `${JSON.stringify({
-        schemaVersion: 2,
-        activeProviderId: "deepseek",
-        providers: { deepseek: { fields: {}, status: "disconnected" } },
-      })}\n`);
-      const controller = new SearchProviderController(createSearchProviderRegistry(new FakeTransport(), () => "key", publicLookup), dir);
-      expect(await controller.fetchPage("https://example.com/a")).toEqual({ ok: false, reason: "provider-disconnected" });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

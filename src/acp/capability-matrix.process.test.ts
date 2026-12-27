@@ -131,11 +131,14 @@ describe("AC6 — read_file honours the fs.readTextFile capability", () => {
     }
   }, TIMEOUT_MS);
 
-  test("without fs advertised, read_file never calls fs/read_text_file and still completes locally", async () => {
+  test.each([
+    ["without fs advertised", {}],
+    ["with fs.readTextFile advertised as false", { fs: { readTextFile: false } }],
+  ])("%s, read_file never calls fs/read_text_file and still completes locally", async (_name, capabilities: Record<string, unknown>) => {
     writeFileSync(path.join(projectDir, "sample.txt"), "on-disk content", "utf8");
     const client = new AcpProcessClient({ fixture: singleCallFixture("read_file", { path: "sample.txt" }), cwd: projectDir, dataDir, homeRoot: root });
     try {
-      const sessionId = await openSession(client, {});
+      const sessionId = await openSession(client, capabilities);
       const promptId = client.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "read it" }] });
 
       const closed = await resultUpdate(client, await announcedToolCallId(client, "read_file"));
@@ -152,30 +155,16 @@ describe("AC6 — read_file honours the fs.readTextFile capability", () => {
       await client.kill();
     }
   }, TIMEOUT_MS);
-
-  test("fs.readTextFile advertised as false behaves exactly like the capability being absent", async () => {
-    writeFileSync(path.join(projectDir, "sample.txt"), "on-disk content", "utf8");
-    const client = new AcpProcessClient({ fixture: singleCallFixture("read_file", { path: "sample.txt" }), cwd: projectDir, dataDir, homeRoot: root });
-    try {
-      const sessionId = await openSession(client, { fs: { readTextFile: false } });
-      const promptId = client.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "read it" }] });
-
-      const closed = await resultUpdate(client, await announcedToolCallId(client, "read_file"));
-      expect(closed.status).toBe("completed");
-      expect(closed.rawOutput).toBe("on-disk content");
-      await client.waitFor((m) => m.id === promptId, "the session/prompt reply");
-      expect(client.messages().some((m) => m.method === "fs/read_text_file")).toBe(false);
-    } finally {
-      await client.kill();
-    }
-  }, TIMEOUT_MS);
 });
 
 describe("AC6 — shell_exec never calls terminal/*, in every capability configuration", () => {
-  test("with terminal advertised, shell_exec still runs locally and no terminal/* frame is ever sent", async () => {
+  test.each([
+    ["with terminal advertised", { terminal: true }],
+    ["without terminal advertised", {}],
+  ])("%s, shell_exec runs locally and no terminal/* frame is ever sent", async (_name, capabilities: Record<string, unknown>) => {
     const client = new AcpProcessClient({ fixture: singleCallFixture("shell_exec", { command: "echo capability-matrix-ran" }), cwd: projectDir, dataDir, homeRoot: root });
     try {
-      const sessionId = await openSession(client, { terminal: true });
+      const sessionId = await openSession(client, capabilities);
       const promptId = client.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "run it" }] });
 
       // shell_exec is `risk: shell` and gated (T9) — it still asks for
@@ -193,27 +182,6 @@ describe("AC6 — shell_exec never calls terminal/*, in every capability configu
       const reply = await client.waitFor((m) => m.id === promptId, "the session/prompt reply");
       expect(reply.result).toEqual({ stopReason: "end_turn" });
 
-      expect(client.messages().some((m) => m.method?.startsWith("terminal/"))).toBe(false);
-    } finally {
-      await client.kill();
-    }
-  }, TIMEOUT_MS);
-
-  test("without terminal advertised, shell_exec behaves identically", async () => {
-    const client = new AcpProcessClient({ fixture: singleCallFixture("shell_exec", { command: "echo capability-matrix-ran" }), cwd: projectDir, dataDir, homeRoot: root });
-    try {
-      const sessionId = await openSession(client, {});
-      const promptId = client.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "run it" }] });
-
-      const ask = await client.waitFor((m) => m.method === "session/request_permission", "session/request_permission");
-      const askParams = ask.params as { toolCall: { toolCallId: string } };
-      client.send({ id: ask.id, result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
-
-      const closed = await resultUpdate(client, askParams.toolCall.toolCallId);
-      expect(closed.status).toBe("completed");
-      expect(closed.rawOutput).toContain("capability-matrix-ran");
-
-      await client.waitFor((m) => m.id === promptId, "the session/prompt reply");
       expect(client.messages().some((m) => m.method?.startsWith("terminal/"))).toBe(false);
     } finally {
       await client.kill();

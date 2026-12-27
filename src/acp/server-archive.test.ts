@@ -91,19 +91,8 @@ test("ACP host: the archive keeps the turn that triggered an overflow compaction
     expect(archive.length).toBeGreaterThan(context.length);
     // Nothing is duplicated by the cursor re-pointing.
     expect(archiveText.filter((c) => c === "answer-1")).toHaveLength(1);
-  } finally {
-    await h.end();
-  }
-});
 
-test("ACP host: a compaction says how many messages it removed", async () => {
-  const h = harness({ providerId: "test", modelId: "test-model", provider: scriptedProvider([5]) });
-  try {
-    const sessionId = await startSession(h);
-    for (const text of ["q1", "q2", "q3", "q4", "q5-triggers-overflow"]) {
-      await prompt(h, sessionId, text);
-    }
-
+    // The compaction says how many messages it removed, once.
     const notices = h.frames
       .map((f) => f.params?.["update"] as { content?: { text?: string }; _meta?: { keryx?: { system?: boolean } } } | undefined)
       .filter((u) => u?._meta?.keryx?.system === true)

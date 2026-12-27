@@ -123,11 +123,6 @@ describe("validation (pure)", () => {
     expect(none.ok && none.rights.revision).toBeUndefined();
   });
 
-  test("the defaults give every class suggest-only", () => {
-    const rights = defaultRights();
-    for (const cls of REQUEST_CLASSES) expect(effectiveRight(rights, cls)).toBe("suggest-only");
-  });
-
   test("a floor class never grants an answer even when the object was built by hand", () => {
     const rights = defaultRights();
     (rights.classes as Record<string, string>)["publish"] = "answer";

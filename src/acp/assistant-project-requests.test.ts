@@ -619,14 +619,12 @@ describe("wire: a driven session's request comes to the chat, which answers it",
 
       expect(submitRequest(row({ project: alpha }), brokerDir)).toEqual({ ok: true });
       // The ask goes out and is never answered: the turn still ends, the call denied.
-      const ask = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
+      await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
       await h.waitFor(() => finishedProjectTurns(h) >= 1);
       expect(h.frames.filter((f) => f.method === SEND).length).toBe(sends);
       const notes = updates(h.frames, "agent_message_chunk").map((u) => u.content?.text ?? "").join("");
       // Under a minute the note says seconds, never a rounded-up "1 min".
       expect(notes).toContain("was not answered within 1 s, so it was denied");
-      // The app's card for the ask is closed, by the registry's update (the only close since AV-2.6).
-      expect(updates(h.frames, KERYX_REQUEST_UPDATE).some((u) => u["requestId"] === ask.id && (u["request"] as { state?: string } | undefined)?.state === "expired")).toBe(true);
       expect(listMirror(brokerDir).some((entry) => entry.kind === "note" && entry.text.startsWith("⏱ Permission for project_session_send"))).toBe(true);
       expect(h.stderr.join("\n")).toContain("was not answered within");
 

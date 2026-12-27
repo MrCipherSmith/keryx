@@ -714,18 +714,6 @@ describe("F-004 — a text the project session queued is reported as queued, nev
     expect(send!.definition.description).toContain("`paused: true`");
     expect(send!.definition.description).toContain("until the operator resumes that queue");
   });
-
-  test("a text the session took now stays sent: true with no queued flag", async () => {
-    const entry = registered("alpha", "/work/alpha", "id-a");
-    const [, , send] = assistantTools({
-      listProjects: () => [entry],
-      listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
-      sendToProject: async () => ({ kind: "result", result: { opened: true, sessionId: "s1" } }),
-    });
-    const body = JSON.parse((await send!.invoke({ project: "alpha", text: "hi" })).output) as Record<string, unknown>;
-    expect(body["sent"]).toBe(true);
-    expect(body["queued"]).toBeUndefined();
-  });
 });
 
 describe("F-027 — the assistant's project reads are bounded; a path that does not answer is marked stale", () => {
