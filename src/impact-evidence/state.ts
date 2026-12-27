@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { pathExists } from "../lib/fs";
 import { appendContained, writeContained } from "../lib/contained-write";
 import { readJsonObjectFile } from "../lib/json";
-import type { ImpactEvidenceLogEvent, ImpactEvidenceLogRecord } from "./types";
+import type { ImpactEvidenceLogRecord } from "./types";
 
 export interface ImpactEvidenceSessionState {
   touched: string[];
@@ -17,8 +17,6 @@ export interface ImpactEvidenceSessionState {
   // `loadSessionState` below, which defaults it to `[]`).
   pendingAck?: string[];
 }
-
-const EMPTY_STATE: ImpactEvidenceSessionState = { touched: [], denials: {}, pendingAck: [] };
 
 /** `.metaproject/data/security/impact-evidence` under `root`. */
 export function impactEvidenceDataRoot(root: string): string {
@@ -135,20 +133,3 @@ export async function readLogRecords(root: string): Promise<ImpactEvidenceLogRec
   return records;
 }
 
-export function isEventKnown(event: string): event is ImpactEvidenceLogEvent {
-  return [
-    "injected",
-    "skipped-repeat",
-    "skipped-exempt",
-    "dampened",
-    "disabled-env",
-    "disabled-config",
-    "rollback-required",
-    "rollback-accepted",
-    "service-failed",
-    "config-untrusted",
-    "path-rejected",
-  ].includes(event);
-}
-
-export { EMPTY_STATE };

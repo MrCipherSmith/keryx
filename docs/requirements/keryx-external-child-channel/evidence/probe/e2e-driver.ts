@@ -172,10 +172,6 @@ export class AcpDriver {
     });
   }
 
-  notify(method: string, params: Json): void {
-    this.send({ jsonrpc: "2.0", method, params });
-  }
-
   /** Resolve on the first frame from the server (after now) that matches. */
   waitFor(pred: (f: Frame) => boolean, timeoutMs: number, label: string): Promise<Frame> {
     return new Promise((resolve, reject) => {

@@ -120,11 +120,6 @@ export function interactiveLockWaitMs(env: Record<string, string | undefined> = 
   return Number.isFinite(value) && value >= 0 ? value : DEFAULT_INTERACTIVE_LOCK_WAIT_MS;
 }
 
-/** True when the current async context already holds this project's maintenance lock. */
-export function holdsMaintenanceLock(projectRoot: string): boolean {
-  return heldPaths.getStore()?.get(maintenanceLockPath(projectRoot))?.live === true;
-}
-
 /**
  * Run `fn` while holding the project's maintenance lock. Re-entrant within one
  * async context. Throws {@link MaintenanceLockBusyError} when the lock stayed

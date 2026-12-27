@@ -38,14 +38,6 @@
 
 import { posix } from "node:path";
 
-export type ImportKind = "require" | "import" | "dynamic-import";
-
-export type ParsedImport = {
-  readonly specifier: string;
-  readonly kind: ImportKind;
-};
-
-// Matches `require(<string>)` and `import(<string>)` — a keyword directly followed by a
 // parenthesized string literal. Static `import ... from '...'` does NOT match this (the
 // token right after `import` is an identifier, `{`, or `*`, never `(`), so the two regexes
 // below are mutually exclusive by construction.
@@ -59,20 +51,19 @@ const CALL_STRING_RE = /\b(require|import)\s*\(\s*(['"])((?:(?!\2)[^\\]|\\.)*)\2
 const IMPORT_FROM_RE = /\bimport\b[\s\S]*?\bfrom\s+(['"])((?:(?!\1)[^\\]|\\.)*)\1/g;
 
 /** Extract raw (unresolved) import/require specifiers from a JS source string. Pure, no I/O. */
-export function parseImportSpecifiers(source: string): ParsedImport[] {
-  const results: ParsedImport[] = [];
+export function parseImportSpecifiers(source: string): string[] {
+  const results: string[] = [];
 
   for (const match of source.matchAll(CALL_STRING_RE)) {
-    const keyword = match[1];
     const specifier = match[3];
     if (specifier === undefined) continue;
-    results.push({ specifier, kind: keyword === "require" ? "require" : "dynamic-import" });
+    results.push(specifier);
   }
 
   for (const match of source.matchAll(IMPORT_FROM_RE)) {
     const specifier = match[2];
     if (specifier === undefined) continue;
-    results.push({ specifier, kind: "import" });
+    results.push(specifier);
   }
 
   return results;
@@ -121,7 +112,7 @@ export function buildImportGraph(sources: RepoSourceMap): Record<string, string[
 
   for (const [file, source] of Object.entries(sources)) {
     const resolved = new Set<string>();
-    for (const { specifier } of parseImportSpecifiers(source)) {
+    for (const specifier of parseImportSpecifiers(source)) {
       const target = resolveImportSpecifier(file, specifier, knownFiles);
       if (target !== null && target !== file) resolved.add(target);
     }

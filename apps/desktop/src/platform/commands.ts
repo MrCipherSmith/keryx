@@ -113,7 +113,6 @@ export const versionCheck = (found: string) => invoke<VersionCheck>("version_che
 export interface UpdateCheck {
   current: string;
   latest: string | null;
-  releaseUrl: string | null;
   available: boolean;
   required: boolean;
   keryxVersion: string;

@@ -2,7 +2,6 @@ import { renderWikiFreshnessLine } from "./metrics/wiki-freshness";
 import type {
   FileHotspot,
   Finding,
-  HealthConfig,
   HealthReport,
   Priority,
   ScopeMetrics,
@@ -12,7 +11,6 @@ const PRIORITY_ORDER: Priority[] = ["P0", "P1", "P2", "P3"];
 
 export function renderReportMarkdown(
   report: HealthReport,
-  _config: HealthConfig,
 ): string {
   const project = report.metrics.find((m) => m.key === "project");
   const top = [...report.findings]

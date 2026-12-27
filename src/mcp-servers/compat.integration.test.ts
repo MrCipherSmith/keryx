@@ -60,13 +60,6 @@ describe("AC1 — every source contributes, tagged with where it came from", () 
     expect(load(workspace()).servers).toEqual([]);
   });
 
-  test("compat: false reads native only", () => {
-    const w = workspace();
-    place(w.cwd, ".cursor/mcp.json", CURSOR_TEXT);
-    const off = loadMcpServers({ cwd: w.cwd, gitRoot: w.cwd, configDir: w.configDir, home: w.home, compat: false });
-    expect(off.servers).toEqual([]);
-  });
-
   test("an isolated configDir with no home behaves like an isolated home", () => {
     // The hazard this option exists for. My first version asserted only
     // `servers === []`, which is ALSO what an unguarded read of a clean

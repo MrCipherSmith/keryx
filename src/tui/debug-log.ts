@@ -51,14 +51,6 @@ export function debugEvent(kind: string, data: Record<string, unknown> = {}): vo
   }
 }
 
-/** Like `debugEvent`, plus the caller's stack — for "who called this?" questions. */
-export function debugEventWithStack(kind: string, data: Record<string, unknown> = {}): void {
-  if (activeRun === undefined) {
-    return;
-  }
-  debugEvent(kind, { ...data, stack: callerStack() });
-}
-
 /** Stack of the code that called into the instrumented function (debug frames dropped). */
 export function callerStack(): string {
   const raw = new Error("stack").stack ?? "";

@@ -24,7 +24,6 @@ export const RULES_BLOCK_END_MARKER = "<!-- /keryx:rules -->";
 export interface CanonicalRuleEntry {
   /** POSIX path, always `rules/<...>` relative to `.metaproject/`. */
   readonly relativePath: string;
-  readonly title: string;
   readonly description: string;
 }
 
@@ -135,8 +134,8 @@ function titleFromFileName(relativePath: string): string {
     .join(" ");
 }
 
-/** Parses one rule file's title/description. Never throws — a file this module cannot make sense of degrades to filename-derived facts rather than failing the whole export. */
-function parseRuleFile(fileName: string, content: string): { title: string; description: string } {
+/** Parses one rule file's description. Never throws — a file this module cannot make sense of degrades to filename-derived facts rather than failing the whole export. */
+function parseRuleFile(fileName: string, content: string): { description: string } {
   const { fields, body } = parseFrontMatter(content);
   const heading = firstHeading(body);
   const title = heading ?? titleFromFileName(fileName);
@@ -145,7 +144,7 @@ function parseRuleFile(fileName: string, content: string): { title: string; desc
   const rawDescription = frontMatterDescription && frontMatterDescription.length > 0 ? frontMatterDescription : (heading ?? title);
   const description = neutralise(collapseSingleLine(rawDescription));
 
-  return { title: neutralise(collapseSingleLine(title, 120)), description };
+  return { description };
 }
 
 /**
@@ -206,8 +205,8 @@ export async function collectCanonicalRules(root: string): Promise<CollectCanoni
       } catch {
         continue;
       }
-      const { title, description } = parseRuleFile(dirent.name, content);
-      rules.push({ relativePath, title, description });
+      const { description } = parseRuleFile(dirent.name, content);
+      rules.push({ relativePath, description });
     }
   }
 

@@ -36,13 +36,3 @@ export function detectReviewHost(env: Readonly<Record<string, string | undefined
 export function defaultWaveBytes(host: ReviewHost, maxBytes = 0): number {
   return Math.max(HOST_WAVE_BYTES[host], maxBytes);
 }
-
-/** Whether the host kills a reviewer child at a deadline (only the keryx shell does). */
-export function hostHasChildDeadline(host: ReviewHost): boolean {
-  return host === "keryx-shell";
-}
-
-/** Whether `host` gives commands a way to carry an environment variable to the children it spawns. */
-export function hostPassesEnvToChildren(host: ReviewHost): boolean {
-  return host === "keryx-shell";
-}

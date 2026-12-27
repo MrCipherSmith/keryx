@@ -150,13 +150,6 @@ export async function readAutoSweepStamp(cwd: string): Promise<AutoSweepStamp | 
   }
 }
 
-/** When an automatic sweep last COMPLETED (epoch ms), or `null` if none has —
- * including the case where one started and never finished. Callers that need to
- * tell those two apart read `readAutoSweepStamp` instead. */
-export async function lastAutoSweepAt(cwd: string): Promise<number | null> {
-  return (await readAutoSweepStamp(cwd))?.completedAtMs ?? null;
-}
-
 /**
  * Take the exclusive claim, or answer `null` because someone else holds it.
  *

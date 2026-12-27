@@ -37,7 +37,7 @@ export type IdentityLayerOutcome = {
    *
    * Carried out separately rather than folded into `cause`, because "I declined
    * to write" and "there was nothing to write" are different facts and the
-   * journal records them as different outcomes (`refused` vs `reported-only`).
+   * journal records only the first as `refused`.
    */
   refusal: string | null;
   /**

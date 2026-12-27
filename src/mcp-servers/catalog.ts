@@ -138,7 +138,6 @@ export function sanitiseRawName(rawName: string): string {
 export function catalogForServer(server: string, tools: readonly McpToolDescriptor[]): ServerCatalog {
   const entries: CatalogEntry[] = [];
   const skipped: SkippedTool[] = [];
-  const seen = new Set<string>();
   /** fqn -> the raw name that won it, so a loser can name the winner. */
   const byFqn = new Map<string, string>();
 
@@ -173,7 +172,7 @@ export function catalogForServer(server: string, tools: readonly McpToolDescript
       continue;
     }
 
-    if (seen.has(fqn)) {
+    if (byFqn.has(fqn)) {
       // FIRST WINS, in the server's own `tools/list` order, and the loser
       // is named along with the winner. Sanitising creates a collision the
       // old pattern could not produce — `a.b` and `a_b` both become
@@ -185,14 +184,13 @@ export function catalogForServer(server: string, tools: readonly McpToolDescript
         rawName: tool.name,
         fqn,
         reason:
-          winner === undefined || winner === tool.name
+          winner === tool.name
             ? "duplicate qualified name on this server"
             : `qualified name is already taken by "${winner}" on this server; first in tools/list wins`,
       });
       continue;
     }
 
-    seen.add(fqn);
     byFqn.set(fqn, tool.name);
     entries.push({
       fqn,

@@ -15,7 +15,6 @@ import { writeIntentIndex } from "./store";
 const roots: string[] = [];
 const ORIGINAL_CWD = process.cwd();
 const realLog = console.log;
-const realError = console.error;
 
 async function indexedRoot(): Promise<string> {
   const root = await copyFixtureRepo();
@@ -26,7 +25,6 @@ async function indexedRoot(): Promise<string> {
 
 afterEach(async () => {
   console.log = realLog;
-  console.error = realError;
   process.chdir(ORIGINAL_CWD);
   process.exitCode = 0;
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });

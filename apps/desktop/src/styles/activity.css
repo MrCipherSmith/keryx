@@ -31,7 +31,6 @@
 .session-child-dot.status-done, .session-child-dot.status-completed { background: var(--ok); }
 .session-child-dot.status-idle { background: var(--warn); }
 .session-child-dot.status-failed, .session-child-dot.status-killed { background: var(--danger); }
-@media (prefers-reduced-motion: reduce) { .session-child-dot.status-running, .session-agents-dot { animation: none; } }
 
 .session-item-badge {
   flex: none; align-self: center; font-size: var(--fs-xs); line-height: 1; padding: 2px 5px; border-radius: var(--r-pill);

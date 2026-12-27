@@ -11,7 +11,6 @@ import {
   CLASSIFY_TURN_TIMEOUT_MS,
   type ClassifyTurnResult,
 } from "../harness/decision/classify-turn";
-import type { TaskClassifierUsage } from "../harness/decision/classifier";
 import {
   connectedPredicateFrom,
   describeAssignment,
@@ -132,8 +131,7 @@ export interface RoutingClassifierTurnResult {
  * strongest model for planning/review, one step down for
  * subagents/docs/unattended, the smallest for quick), not just to honor
  * explicit configuration. Returns `undefined` when routing is off, the line
- * is a slash command / empty-vocabulary case (`classifyTurn` itself
- * returns `undefined`), or every stage refused.
+ * is a slash command / empty-vocabulary case, or every stage refused.
  */
 /** Bound live catalog preparation even when the loader ignores cancellation. */
 async function loadTurnProviders(
@@ -470,18 +468,6 @@ export function renderRoutingTagLine(result: RoutingClassifierTurnResult): strin
   const source = classificationSource(result);
   const confidence = result.classification.result.ok ? ` ${pct(result.classification.result.confidence)}` : "";
   return `[${result.category} -> ${result.routed.providerId}/${result.routed.modelId}] (${source}${confidence}${result.fallbackReason !== undefined ? `; fallback: ${result.fallbackReason}` : ""})`;
-}
-
-/** AC9: the per-turn tag's usage detail line, when the classifying stage reached a real client. */
-export function renderRoutingUsageLine(usage: TaskClassifierUsage | undefined): string | undefined {
-  if (usage === undefined) return undefined;
-  const parts = [
-    usage.inputTokens !== undefined ? `↑${usage.inputTokens}` : undefined,
-    usage.outputTokens !== undefined ? `↓${usage.outputTokens}` : undefined,
-    usage.cost !== undefined ? `$${usage.cost.toFixed(4)}` : undefined,
-    usage.latencyMs !== undefined ? `${usage.latencyMs}ms` : undefined,
-  ].filter((p): p is string => p !== undefined);
-  return parts.length > 0 ? `usage: ${parts.join(" ")}` : undefined;
 }
 
 /** AC8: the `sb-route` sidebar line — `"on · N routed"` / `"off"`. */

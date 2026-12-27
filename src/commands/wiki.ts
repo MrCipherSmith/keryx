@@ -840,7 +840,6 @@ async function runEnrich(args: string[]): Promise<void> {
     ...(page ? { page } : {}),
     ...(pageList !== undefined ? { pages: pageList } : {}),
     ...(group !== undefined ? { group, groupSize } : {}),
-    all: args.includes("--all"),
     force,
     resume,
     refreshGraph,

@@ -31,7 +31,6 @@ import {
   DESCRIPTION_COLLISION_THRESHOLD,
   GENERATED_PATH_ROOTS,
   IMPERATIVE_OBJECT_DETERMINERS,
-  KNOWN_DESCRIPTION_COLLISIONS,
   KNOWN_EXTERNAL_SKILL_REFERENCES,
   KNOWN_SKILL_COMPANION_DOCUMENTS,
   NOUN_AMBIGUOUS_IMPERATIVE_VERBS,
@@ -43,9 +42,7 @@ import {
   bundledSkillCompanionDocuments,
   bundledSkillDocuments,
   bundledSkillFiles,
-  collisionPairKey,
   collisionPairs,
-  collisionReasonNamesOwner,
   defaultBundledRoot,
   descriptionRouteTokens,
   evaluateBundledTree,
@@ -1518,7 +1515,7 @@ describe("AC8: the evaluator fails a skill that deserves to fail", () => {
     expect(jaccardSimilarity(a, a)).toBe(1);
   });
 
-  test("collisionPairs finds every pair at or above the threshold, sorted by similarity, and collisionPairKey is order-independent", () => {
+  test("collisionPairs finds every pair at or above the threshold, sorted by similarity", () => {
     const entries = new Map([
       ["quality/alpha", "Use when triaging incoming support escalation tickets that mention a payment gateway timeout."],
       ["quality/beta", "Use when triaging incoming support escalation tickets that mention a payment gateway outage."],
@@ -1534,26 +1531,6 @@ describe("AC8: the evaluator fails a skill that deserves to fail", () => {
     const allPairs = collisionPairs(entries, 0);
     expect(allPairs.length).toBeGreaterThan(1);
     expect(allPairs[0]).toMatchObject({ a: "quality/alpha", b: "quality/beta" });
-
-    expect(collisionPairKey("quality/alpha", "quality/beta")).toBe(collisionPairKey("quality/beta", "quality/alpha"));
-  });
-
-  test("every known description collision exemption names flow 257 T12 as the owner", () => {
-    // `KNOWN_DESCRIPTION_COLLISIONS` is expected to reach empty — AC6 requires
-    // the shipped tree to end at zero `description:collision` findings, and an
-    // entry here is what buys that while T12 has not yet acted (see the map's
-    // own comment). This runs over whatever is in it today rather than
-    // asserting it is non-empty, since empty is the map's own success state.
-    for (const [key, exemption] of KNOWN_DESCRIPTION_COLLISIONS) {
-      expect(key).toContain(" :: ");
-      expect(collisionReasonNamesOwner(exemption.reason)).toBe(true);
-      expect(exemption.reason.trim().length).toBeGreaterThan(0);
-    }
-    // The predicate itself, pinned directly: it must accept a reason naming
-    // T12 and reject one that does not, or the loop above could pass vacuously
-    // on a reason that names no one.
-    expect(collisionReasonNamesOwner("owed to flow 257's T12")).toBe(true);
-    expect(collisionReasonNamesOwner("no owner named")).toBe(false);
   });
 
   // -------------------------------------------------------------------------

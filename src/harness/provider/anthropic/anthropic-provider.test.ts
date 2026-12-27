@@ -28,8 +28,8 @@
 // see subagent-result "concern"):
 //
 // AC1 says (verbatim): "...every yielded event validates via `assertEventValid`
-// against the frozen event schema...". `assertEventValid` (`provider-port.ts`)
-// is hardcoded to validate against `harness-event.schema.json` — the DURABLE
+// against the frozen event schema...". The frozen schema for that,
+// `harness-event.schema.json`, is the DURABLE
 // event ENVELOPE (schemaVersion/eventId/runId/sessionId/correlationId/sequence/
 // eventType/timestamp/source/reliability/payload, `additionalProperties:false`).
 // A bare in-memory `NormalizedEvent` (kind/sequence/attemptId/text/...) has
@@ -60,11 +60,10 @@ import type {
   AnthropicProviderDescriptorDocument,
 } from "./anthropic-provider";
 import { AnthropicProvider, withCacheBreakpoints } from "./anthropic-provider";
-import { assertEventValid, defaultRetryable } from "../provider-port";
+import { defaultRetryable } from "../provider-port";
 import type { NormalizedError, NormalizedEvent, NormalizedEventKind, NormalizedRequest, StreamOptions } from "../types";
 // Reused (not rewritten) to validate `descriptorDocument()` against the
-// frozen `provider-descriptor.schema.json`, exactly as `provider-port.ts`
-// reuses it for `assertRequestValid`/`assertEventValid`.
+// frozen `provider-descriptor.schema.json`.
 import { validateAgainstSchema } from "../../../contracts/validator";
 
 // Frozen schemas dir, computed relative to this file
@@ -676,7 +675,7 @@ describe("emitted NormalizedEvents vs. harness-event.schema.json (same gap W6 Fa
     const events = await collectEvents(provider.stream(buildRequest("request-schema-gap"), { attemptId: "attempt-schema-gap" }));
     const bareEvent = events[1]!; // a text_delta NormalizedEvent
 
-    const result = assertEventValid(bareEvent, SCHEMA_DIR);
+    const result = validateAgainstSchema("harness-event.schema.json", bareEvent, { schemaDir: SCHEMA_DIR });
     expect(result.valid).toBe(false);
     expect(result.errors.length).toBeGreaterThan(0);
   });
@@ -695,7 +694,7 @@ describe("emitted NormalizedEvents vs. harness-event.schema.json (same gap W6 Fa
       reliability: "exact",
       payload: { kind: "model", modelAttemptId: "attempt-schema-gap" },
     };
-    const result = assertEventValid(envelope, SCHEMA_DIR);
+    const result = validateAgainstSchema("harness-event.schema.json", envelope, { schemaDir: SCHEMA_DIR });
     expect(result.valid).toBe(true);
     expect(result.errors).toEqual([]);
   });

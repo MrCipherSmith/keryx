@@ -351,7 +351,7 @@ test("a skill directory reached through a symlink is not swept, and the target k
     // One outcome for the linked skill and nothing else: the rest of the freshly
     // installed tree holds no build the bundle stopped shipping.
     expect(outcomes).toEqual([
-      { path: skillDir, blockedAt: skillDir, action: "skipped-dir", reason: "symlink" },
+      { path: skillDir, action: "skipped-dir", reason: "symlink" },
     ]);
     const warning = staleRuntimeBuildMessage(outcomes[0]!, root);
     expect(staleRuntimeBuildSeverity(outcomes[0]!)).toBe("warning");
@@ -454,7 +454,7 @@ test("a symlinked skills root is skipped whole, with one notice for the tree", a
     expect(await readFile(path.join(sharedSkillDir, "SKILL.zed.md"), "utf8")).toBe("# hand-written\n");
     // One notice for the whole tree — not one per bundled skill in the catalogue.
     expect(outcomes).toEqual([
-      { path: skillsRoot, blockedAt: skillsRoot, action: "skipped-dir", reason: "symlink" },
+      { path: skillsRoot, action: "skipped-dir", reason: "symlink" },
     ]);
     const warning = staleRuntimeBuildMessage(outcomes[0]!, root);
     expect(staleRuntimeBuildSeverity(outcomes[0]!)).toBe("warning");
@@ -1529,7 +1529,7 @@ test("installBundledRules installs an activity layer when the bundle ships one, 
       sourcePathFor: await layeredBundle(path.join(root, "a"), false),
       cleanupEntries: [],
     });
-    expect(without).toEqual({ outcomes: [], overrideOutcomes: [], registryMoves: [], stackPacks: [], warning: null });
+    expect(without).toEqual({ outcomes: [], overrideOutcomes: [], registryMoves: [], warning: null });
     expect(existsSync(path.join(metaprojectRoot, "rules", "activity"))).toBe(false);
     expect(existsSync(path.join(metaprojectRoot, "rules", "core", "keep.mdc"))).toBe(true);
     expect(existsSync(path.join(metaprojectRoot, "rules", "process", "moved.mdc"))).toBe(true);
@@ -1721,7 +1721,7 @@ test("a move is idempotent: the second run finds nothing to do and keeps the new
     const seams = { sourcePathFor: await layeredBundle(root, false), cleanupEntries: [FIXTURE_MOVE] };
 
     expect((await installBundledRules(metaprojectRoot, seams)).outcomes.map((o) => o.action)).toEqual(["removed"]);
-    expect(await installBundledRules(metaprojectRoot, seams)).toEqual({ outcomes: [], overrideOutcomes: [], registryMoves: [], stackPacks: [], warning: null });
+    expect(await installBundledRules(metaprojectRoot, seams)).toEqual({ outcomes: [], overrideOutcomes: [], registryMoves: [], warning: null });
     expect(existsSync(stale)).toBe(false);
     expect(await readFile(path.join(metaprojectRoot, "rules", "process", "moved.mdc"), "utf8")).toBe("moved rule, new home\n");
   } finally {

@@ -26,12 +26,6 @@ function parseMarkdownTables(text: string): MarkdownPart[] {
   return (mdBlocks as unknown as { parseMarkdownTables(text: string): MarkdownPart[] }).parseMarkdownTables(text);
 }
 
-function tableColumnWidths(table: MarkdownTable, availableWidth: number): number[] {
-  return (mdBlocks as unknown as {
-    tableColumnWidths(table: MarkdownTable, availableWidth: number): number[];
-  }).tableColumnWidths(table, availableWidth);
-}
-
 // flow 109 / T2 — RED phase. `src/lib/md-blocks.ts` does not exist yet.
 // These tests pin the pure L1 surface described in plan.md L1.
 
@@ -184,17 +178,6 @@ describe("parseMarkdownTables", () => {
     ]);
   });
 
-  test("fits table columns inside a narrow viewport while keeping every column usable", () => {
-    const [part] = parseMarkdownTables(
-      "| Very long heading | Another long heading |\n| --- | --- |\n| alpha beta gamma | delta epsilon zeta |",
-    );
-    if (part?.kind !== "table") throw new Error("expected a table");
-    const widths = tableColumnWidths(part.table, 28);
-    expect(widths).toHaveLength(2);
-    expect(widths.every((width) => width >= 3)).toBe(true);
-    expect(widths.reduce((sum, width) => sum + width, 0) + 3).toBeLessThanOrEqual(28);
-    expect(Math.abs((widths[0] ?? 0) - (widths[1] ?? 0))).toBeLessThanOrEqual(2);
-  });
 });
 
 // --- CR / CRLF (flow 109 / T6 review F1) -----------------------------------

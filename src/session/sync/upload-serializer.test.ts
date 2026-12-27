@@ -271,9 +271,8 @@ describe("serializeSessionForUpload on the fixture session", () => {
     const upload = serializeSessionForUpload(fixture.sessionDir);
 
     expect(upload.archive.canonical).toEqual(upload.archive.lines.map(canonicalLine));
-    expect(upload.archive.prefixDigest).toBe(prefixDigest(upload.archive.canonical));
     expect(upload.context.digest).toBe(contextDigest(upload.context.lines.map(canonicalLine)));
-    expect(upload.context.digest).not.toBe(upload.archive.prefixDigest);
+    expect(upload.context.digest).not.toBe(prefixDigest(upload.archive.canonical));
     expect(upload.archive.canonical.every((line) => !line.includes('"ts"'))).toBe(true);
   });
 
@@ -358,10 +357,10 @@ describe("serializeSessionForUpload across store rewrites", () => {
     expect(second.archive.lines.every((line) => line.ts === "2026-03-02T11:30:00.000Z")).toBe(true);
     expect(second.archive.lines).not.toEqual(first.archive.lines);
     expect(second.archive.canonical).toEqual(first.archive.canonical);
-    expect(second.archive.prefixDigest).toBe(first.archive.prefixDigest);
+    expect(prefixDigest(second.archive.canonical)).toBe(prefixDigest(first.archive.canonical));
     expect(second.context.digest).toBe(first.context.digest);
 
-    const acknowledged = { seq: first.archive.canonical.length, prefixDigest: first.archive.prefixDigest };
+    const acknowledged = { seq: first.archive.canonical.length, prefixDigest: prefixDigest(first.archive.canonical) };
     expect(decideArchiveUpload(second.archive.canonical, acknowledged)).toEqual({ mode: "none" });
 
     const longer = [...fixture.archive, { role: "user" as const, content: "And the staging key?" }];
@@ -400,7 +399,8 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
   test("a session with no history yet serializes to no lines and the empty digest", () => {
     const upload = serializeSessionForUpload(plainSession({}));
 
-    expect(upload.archive).toEqual({ lines: [], canonical: [], prefixDigest: EMPTY_PREFIX_DIGEST });
+    expect(upload.archive).toEqual({ lines: [], canonical: [] });
+    expect(prefixDigest(upload.archive.canonical)).toBe(EMPTY_PREFIX_DIGEST);
     expect(upload.context).toEqual({ lines: [], digest: EMPTY_CONTEXT_DIGEST });
     expect(upload.summary).toEqual({ title: "Untitled", messageCount: 0, archiveMessageCount: 0, compactCount: 0 });
     expect(upload.skippedLines).toBe(0);
@@ -442,7 +442,6 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
       expect({ name, archive: upload.archive.lines }).toEqual({ name, archive: upload.context.lines });
       expect(upload.archive.lines.map((entry) => entry.content)).toEqual(["one", "two"]);
       expect(upload.archive.canonical).toEqual(upload.context.lines.map(canonicalLine));
-      expect(upload.archive.prefixDigest).toBe(prefixDigest(upload.archive.canonical));
       expect(upload.context.digest).toBe(contextDigest(upload.archive.canonical));
       // The context's lines are read once: nothing of it is counted twice.
       expect({ name, skipped: upload.skippedLines }).toEqual({ name, skipped });

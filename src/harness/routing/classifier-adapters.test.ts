@@ -43,3 +43,18 @@ test("Jev adapter maps category, class, confidence, and required capabilities", 
     category: "review", modelClass: "frontier", confidence: 0.88, requiredCapabilities: ["tools", "structured-output"],
   } });
 });
+
+test("Jev adapter: a secret planted in the request text never reaches the Jev request body", async () => {
+  const secret = "AKIAIOSFODNN7EXAMPLE";
+  const states: string[] = [];
+  const fetchFn = (async (_url: string, init?: RequestInit) => {
+    states.push((JSON.parse(init!.body as string) as { state: string }).state);
+    return new Response(JSON.stringify({ answers: {}, usage: {} }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const adapter = jevRoutingClassifierAdapter("jev", { fetch: fetchFn, env: { OPENROUTER_API_KEY: "sk-or-test" } });
+  await runRoutingClassifierChain(`Rotate the credential AWS_ACCESS_KEY_ID=${secret} every 90 days.`, { adapters: [adapter], minConfidence: 0.7, onFailure: fallback });
+  expect(states).toHaveLength(1);
+  expect(states[0]).not.toContain(secret);
+  expect(states[0]).toContain("[REDACTED:");
+  expect(states[0]).toContain("Rotate the credential");
+});

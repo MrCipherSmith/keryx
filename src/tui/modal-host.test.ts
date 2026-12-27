@@ -240,12 +240,10 @@ otuiTest("AC1: one tab paints a titled near-fullscreen panel over an opaque back
   expect((panel as { height: number }).height).toBe(sized.height);
   expect(frame).toContain("[x] esc");
   expect(frame.toLowerCase()).toContain("esc close");
-  // `opacity` itself is untouched (still 1) — the backdrop's translucency
-  // below comes from its fill color's own alpha channel, never this prop
-  // (which composes onto every descendant, including `panel`; see
-  // `backdropFillColor`'s docstring in modal-host.ts).
+  // `opacity` itself is untouched (still 1): that prop composes onto every
+  // descendant, including `panel`.
   expect((backdrop as { opacity?: number }).opacity ?? 1).toBe(1);
-  // The backdrop is opaque by design (BACKDROP_ALPHA = 1.0, AC1):
+  // The backdrop is opaque by design (AC1):
   // underlying transcript text is masked so it does not bleed through.
   expect(frame).not.toContain("transcript stays mounted");
   // The panel itself stays fully opaque regardless: its own content is

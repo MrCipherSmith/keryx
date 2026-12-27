@@ -29,7 +29,6 @@ import { isCardChoice } from "../lib/operator-card";
 import { isAssistantAsker, isRequestClass, REGISTRY_ID_PATTERN, type AssistantAnswer, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
 
 /** A request id is at most 40 bytes of `[A-Za-z0-9_-]`, so `ast:<verb>:<id>` fits a 64 byte callback. */
-export const REQUEST_ID_MAX_BYTES = 40;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,40}$/;
 /** Upper bound for one serialized request, well under the 1 MB reader bound. */
 export const REQUEST_MAX_BYTES = 64 * 1024;

@@ -35,7 +35,7 @@
 // and keeps fan-in as a tie-break, puts the right files on top.
 
 import { expect, test } from "bun:test";
-import { findCandidates, findNodes } from "./find";
+import { findCandidates } from "./find";
 import type { GraphData, GraphNode, GraphEdge } from "./types";
 
 function fileNode(path: string): GraphNode {
@@ -89,7 +89,7 @@ function buildCorpus(): GraphData {
     ...edgesInto(TIE_LOW_FANIN, 2, "tielo"),
   ];
   // The caller nodes themselves are not file nodes in this corpus on purpose:
-  // fan-in must be readable from the edge list alone, exactly as `findNodes`
+  // fan-in must be readable from the edge list alone, exactly as `findCandidates`
   // reads it in production.
   return { nodes, edges };
 }
@@ -98,19 +98,19 @@ const CORPUS = buildCorpus();
 const QUERY = "wiki search ranking";
 
 test("the discriminating term wins: the rare-term match ranks first", () => {
-  const results = findNodes(CORPUS, QUERY);
+  const results = findCandidates(CORPUS, QUERY).files;
   expect(results[0]?.path).toBe(SECTION_RANKING);
 });
 
 test("important related code is not crowded out by corpus-wide term hits", () => {
-  const results = findNodes(CORPUS, QUERY);
+  const results = findCandidates(CORPUS, QUERY).files;
   const paths = results.map((r) => r.path);
   // The measured defect verbatim: ask.ts fell off the end of the list.
   expect(paths.slice(0, 3)).toContain(ASK);
 });
 
 test("important related code does not lose to irrelevant global popularity", () => {
-  const results = findNodes(CORPUS, QUERY);
+  const results = findCandidates(CORPUS, QUERY).files;
   const paths = results.map((r) => r.path);
   const askRank = paths.indexOf(ASK);
   const popularRank = paths.indexOf(POPULAR);
@@ -136,7 +136,7 @@ test("fan-in still breaks a tie, and the tie-break is doing the work", () => {
   // The pair below is built so alphabetical order and fan-in order DISAGREE:
   // the file with more dependents sorts last. Only a real tie-break can put it
   // first, and `localeCompare` alone puts it last.
-  const results = findNodes(CORPUS, QUERY);
+  const results = findCandidates(CORPUS, QUERY).files;
   const paths = results.map((r) => r.path);
   expect(paths.indexOf(TIE_HIGH_FANIN)).toBeLessThan(paths.indexOf(TIE_LOW_FANIN));
   expect(TIE_HIGH_FANIN > TIE_LOW_FANIN).toBe(true);
@@ -150,7 +150,7 @@ test("fan-in is a tie-break and is never added into the score", () => {
   //
   // These two match identically and differ only in fan-in, so equal SCORES are
   // what distinguishes "fan-in orders equals" from "fan-in changes the value".
-  const results = findNodes(CORPUS, QUERY);
+  const results = findCandidates(CORPUS, QUERY).files;
   const high = results.find((r) => r.path === TIE_HIGH_FANIN);
   const low = results.find((r) => r.path === TIE_LOW_FANIN);
   expect(high).toBeDefined();
@@ -193,12 +193,12 @@ test("a corpus-wide term contributes no ballast score of its own", () => {
   }
   const ubiquitous: GraphData = { nodes, edges: [] };
   // "src" is in all 20 paths — zero weight. "target" is in one.
-  const results = findNodes(ubiquitous, "src target");
+  const results = findCandidates(ubiquitous, "src target").files;
   expect(results.map((r) => r.path)).toEqual(["src/real-target.ts"]);
 });
 
 test("every candidate carries the reason it was chosen", () => {
-  const results = findNodes(CORPUS, QUERY);
+  const results = findCandidates(CORPUS, QUERY).files;
   for (const result of results) {
     expect(result.matched.length).toBeGreaterThan(0);
     expect(result.reason).toContain("matched");

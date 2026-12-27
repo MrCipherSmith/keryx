@@ -144,12 +144,11 @@ export function resolveArbiterModel(config: ArbiterConfig, session: SessionModel
     return { ok: true, providerId: config.model.providerId, modelId: config.model.modelId, source: "pinned" };
   }
   if (session === undefined) return { ok: false, error: "the session model is not known, so the arbiter tier cannot be resolved" };
-  const sessionRefused = refuseDenied(session.modelId);
   const catalog = deps.catalog ?? offlineCatalog(session);
   const hints = deps.hints ?? safeHints(session.providerId);
   const picked = buildTierMap(session, catalog, hints)[config.tier];
   if (picked === undefined) return { ok: false, error: `the tier "${config.tier}" resolved to no model` };
-  const refused = refuseDenied(picked.modelId) ?? (picked.modelId === session.modelId ? sessionRefused : undefined);
+  const refused = refuseDenied(picked.modelId);
   if (refused !== undefined) return { ok: false, error: refused };
   return {
     ok: true,

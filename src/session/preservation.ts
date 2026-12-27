@@ -73,15 +73,6 @@ export function readPreservation(dir: string, snapshotId?: string): Preservation
   }
   return parsed as PreservationSnapshot;
 }
-/** Caller must own the session; never restore a Slate over a successor. */
-export function restorePreservedHistory(dir: string): boolean {
-  const snapshot = readPreservation(dir);
-  if (snapshot === undefined) return false;
-  for (const [name, body] of Object.entries(snapshot.files)) {
-    if (name !== "slate.json") writePreservationFile(path.join(dir, name), body);
-  }
-  return true;
-}
 export function collectPreservationFiles(dir: string, rawSlate?: string): PreservationFiles {
   const files: PreservationFiles = {};
   const committed = readPendingHistory(dir);

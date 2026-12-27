@@ -7,8 +7,10 @@ import { hasDesktopReviewerEvidence } from "./desk-run-executor-recovery";
 import { DESK_RUN_SCOPE, LEGACY_DESK_RUN_SCOPE } from "./desk-run-types";
 import { finishExecution } from "./desk-run-service";
 import { executeDeskReview, recoverDeskExecution } from "./desk-run-executor";
+import { findPreviousRound } from "./prior-round";
+import { readRoundRegistry, repoIdentity } from "./round-registry";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
-import { privateGitEnv, type ChildSpec } from "./autonomous-run";
+import { defaultSpawn, privateGitEnv, type ChildSpec } from "./autonomous-run";
 import { reviewGitCommonDir } from "./board-github";
 import { beginWatcherOperation, changeProjectGithubBinding } from "./watcher";
 import { claimProjectGithubAccountIntent } from "./github-account-store";
@@ -464,7 +466,6 @@ test("the host attempt requires prepared evidence even if the planner exited bef
 });
 
 test("recovers durable closed package after a worker dies between finalizing the round and committing the UI result", async () => {
-  const { recoverDeskExecution } = await import("./desk-run-executor");
   const target = { base: baseSha, head: headSha };
   const legacy = { ...options(), scope: LEGACY_DESK_RUN_SCOPE };
   const checkout = path.join(runDir, "checkout");
@@ -505,7 +506,6 @@ test("recovery retains a long report and derives its local verdict from classifi
 });
 
 test.skipIf(process.platform === "win32")("a real child process starts only after its PID guard is installed", async () => {
-  const { defaultSpawn } = await import("./autonomous-run");
   const entry = path.join(root, "controlled-child.js");
   const ready = path.join(root, "started");
   const guard = path.join(root, "child.json");
@@ -830,8 +830,6 @@ const offlineGithub = async () => ({ status: "not-consulted" as const, detail: "
 const pr12 = { kind: "pr" as const, ref: "https://github.com/example/project/pull/12", base: "" };
 
 test("flow 520 AC7: a partial previous attempt reaches the next round as a delta base with its findings", async () => {
-  const { findPreviousRound } = await import("./prior-round");
-  const { readRoundRegistry, repoIdentity } = await import("./round-registry");
   await runWithPrevious([{ runDir: previousAttempt({ findings: [priorFinding] }), partial: true }], async (checkout, registryDir) => {
     expect(existsSync(path.join(checkout, ".metaproject/reviews/prev/findings.json"))).toBe(true);
     const registry = readRoundRegistry(repoIdentity(checkout), registryDir);
@@ -856,8 +854,6 @@ test("flow 520 AC7: a draft package is not handed on unless its attempt was part
 });
 
 test("T14 B1: a partial newest round without an ingested findings list falls back to the closed round before it", async () => {
-  const { findPreviousRound } = await import("./prior-round");
-  const { readRoundRegistry, repoIdentity } = await import("./round-registry");
   const round2 = previousAttempt({ name: "round-2", reviewId: "round-2", raw: true });
   const round1 = previousAttempt({ name: "round-1", reviewId: "round-1", status: "closed", findings: [priorFinding] });
   await runWithPrevious([{ runDir: round2, partial: true }, { runDir: round1, partial: false }], async (checkout, registryDir) => {
@@ -881,7 +877,6 @@ test("T14 B1: only the first package that can be handed on reaches the checkout"
 });
 
 test("T16 B3: a candidate whose package names another head than its attempt is not handed on and falls through", async () => {
-  const { readRoundRegistry, repoIdentity } = await import("./round-registry");
   const otherHead = "f".repeat(40);
   const round2 = previousAttempt({ name: "round-2", reviewId: "round-2", findings: [priorFinding] });
   const round1 = previousAttempt({ name: "round-1", reviewId: "round-1", status: "closed", findings: [priorFinding] });

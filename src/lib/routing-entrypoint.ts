@@ -161,7 +161,7 @@ export async function writeRoutingEntrypointPair(
       ...(context.beforeStepMutation !== undefined ? { beforeStepMutation: context.beforeStepMutation } : {}),
     });
     if (report.blocked.length > 0) {
-      throw new InstallPlanBlockedError(blockedMessage(report), report.blocked);
+      throw new InstallPlanBlockedError(blockedMessage(report));
     }
     if (context.onNotice && applyReportIsNoteworthy(report)) {
       for (const line of formatApplyReport(report).split("\n")) {

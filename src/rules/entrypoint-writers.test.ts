@@ -19,7 +19,6 @@ import {
   codexOverrideState,
   declaredImportSources,
   ignoredLocalTargetPaths,
-  isCodexOverrideStale,
   manifestAgentEntrypoints,
   parseCodexOverrideProvenance,
   planLocalLeftovers,
@@ -133,20 +132,17 @@ test("codexOverrideState: missing, fresh, stale after the source changes, source
 
     await syncAgentRules(root, path.join(root, ".metaproject"), { targets: defaultEntrypointTargets() });
     expect(await codexOverrideState(root, CODEX_ENTRY)).toBe("fresh");
-    expect(await isCodexOverrideStale(root, CODEX_ENTRY)).toBe(false);
     const override = await readFile(path.join(root, "AGENTS.override.md"));
     expect(await codexOverrideByteSize(root, CODEX_ENTRY)).toBe(override.byteLength);
 
     await writeFile(path.join(root, "AGENTS.md"), "# Team\n\nRules, revised.\n");
     expect(await codexOverrideState(root, CODEX_ENTRY)).toBe("stale");
-    expect(await isCodexOverrideStale(root, CODEX_ENTRY)).toBe(true);
 
     await rm(path.join(root, "AGENTS.md"));
     expect(await codexOverrideState(root, CODEX_ENTRY)).toBe("source-missing");
 
     await writeFile(path.join(root, "AGENTS.override.md"), "# Mine\n");
     expect(await codexOverrideState(root, CODEX_ENTRY)).toBe("unmanaged");
-    expect(await isCodexOverrideStale(root, CODEX_ENTRY)).toBe(false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -391,7 +387,6 @@ test("a Codex override source reached through a symlink leaving the project is n
     const planted = renderCodexOverride({ source: "home/.aws/credentials", sourceContent: "old\n", block: BLOCK });
     await writeFile(path.join(root, "AGENTS.override.md"), planted);
     expect(await codexOverrideState(root, codex)).toBe("source-refused");
-    expect(await isCodexOverrideStale(root, codex)).toBe(false);
     await writeCodexLocalTargets(root, targets, {});
     expect(await readFile(path.join(root, "AGENTS.override.md"), "utf8")).toBe(planted);
 

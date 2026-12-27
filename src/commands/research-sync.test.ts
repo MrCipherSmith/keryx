@@ -20,10 +20,10 @@ import {
   LATEST_EXPORT,
   STATUS_FILE,
   namesOffLimits,
-  readLastSyncRun,
   runResearchSync,
   type SyncDeps,
 } from "./research-sync";
+import { readRunLine } from "./research-sync-status";
 
 const exec = promisify(execFile);
 const REAL = path.resolve(import.meta.dir, "..", "..");
@@ -268,7 +268,7 @@ describe("AC5: the status page", () => {
     // AC11 of flow 392 also needs two weeks of use and an operator's judgement: the page reports numbers, not the verdict.
     expect(page).toMatch(/числа (не )?достигнуты \(numeric targets (not )?met\)/);
     expect(page).not.toContain("выполнено");
-    expect(await readLastSyncRun(root)).toBe("2026-10-05 04:00 UTC");
+    expect(readRunLine(page)).toBe("2026-10-05 04:00 UTC");
   });
 });
 

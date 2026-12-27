@@ -9,7 +9,6 @@ import { readRenderingSetting, writeRenderingMode } from "../remote/rendering-co
 import { DEFAULT_RENDER_MODE, RENDER_MODES, type RenderMode } from "../remote/rendering-mode";
 
 export const RENDERING_COMMAND = "/rendering";
-export const RENDERING_SUMMARY = `How Telegram replies are written: ${RENDERING_COMMAND} [${RENDER_MODES.join("|")}]`;
 
 export function isRenderingCommand(line: string): boolean {
   const token = line.trim().split(/\s+/)[0] ?? "";

@@ -143,7 +143,6 @@ export interface UnattendedSandboxInput {
    * derived from `env` (`XDG_DATA_HOME`) and `home`, never from the process state.
    */
   readonly configDir?: string;
-  readonly uid?: number;
   readonly platform?: string;
   /** Test seams. */
   readonly detect?: UnattendedDetectOptions;

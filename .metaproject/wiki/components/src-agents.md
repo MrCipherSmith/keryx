@@ -29,13 +29,13 @@ VerifiedScope: sha256:d07444ce4a0c823b51d1dab52b8ceb9a2bfaabc20b1d30ac5c8ebb2762
 
 **Sentinel (`sentinel.ts`).** Defines what "keryx-managed" means for each format (`md`, `toml`, `kiro-json`). The sentinel must sit at a fixed structural position for that format. A substring match elsewhere in the file does not count. `structuralSentinelOf` and `isStructurallyManaged` are the ownership test the exporter uses.
 
-**Exporter (`export.ts`).** `agentExportSupport` returns `native`, `adapter` or `instruction-only` for a runtime. `keryx-shell` is always `native`. `planAgentExport` returns an action of `create`, `update`, `unchanged`, `refuse-unmanaged`, `refuse-modified` or `compiled-only` by comparing a fresh compile with the file on disk. `writeAgentExport` writes the file through `writeContained` when the plan allows it. `removeManagedAgentExports` removes files that are still managed.
+**Exporter (`export.ts`).** `agentExportSupport` returns `native`, `adapter` or `instruction-only` for a runtime. `keryx-shell` is always `native`. `planAgentExport` returns an action of `create`, `update`, `unchanged`, `refuse-unmanaged`, `refuse-modified` or `compiled-only` by comparing a fresh compile with the file on disk. `writeAgentExport` writes the file through `writeContained` when the plan allows it. `removeManagedAgentExportsDetailed` removes files that are still managed.
 
 **Verifier (`verify.ts`).** `verifyAgents(projectRoot, options)` loads the catalog and checks each definition: schema validity, tool and policy conflicts, `origin` provenance, and export support per runtime. A `generated` definition must have a stack pack that passes `checkStackPackGateCleared` and must match a fresh `generateStackAgentPair` output. The checks reuse `validateAgentDefinition` and `agentExportSupport` rather than repeating their logic.
 
 **Generator (`generate.ts`).** `generateStackAgentPair(pack)` is deterministic. The same stack pack input always produces the same `<id>-code-auditor` and `<id>-build-fixer` definitions, with no timestamp in the output. The read-only auditor and the workspace-write fixer are the two generated definitions. Because the output is stable, `verify.ts` can detect drift with a string comparison.
 
-**Shared leaves.** `tools.ts` maps `AGENT_TOOL_VOCABULARY` onto each host's tool names with `mapToolsForTarget`, and reports anything a target cannot represent. It also defines `ORCHESTRATOR_AGENT_NAMES` and `orchestratorToolProblems`. `policy.ts` maps `policy_profile` values to a keryx-shell policy by name through `resolveKeryxShellPolicy`, without importing the policy object itself.
+**Shared leaves.** `tools.ts` maps `AGENT_TOOL_VOCABULARY` onto each host's tool names with `mapToolsForTarget`, and reports anything a target cannot represent. `policy.ts` maps `policy_profile` values to a keryx-shell policy by name through `resolveKeryxShellPolicy`, without importing the policy object itself.
 
 ## Key Concepts
 
@@ -71,7 +71,6 @@ The keryx-managed marker embedded in every compiled export. A file counts as man
 
 - `AGENT_BOOTSTRAP_START` — opening sentinel string
 - `AGENT_BOOTSTRAP_END` — closing sentinel string
-- `AGENT_BOOTSTRAP_SENTINEL` — combined sentinel pattern
 - `AGENT_BOOTSTRAP_RUNTIMES` — array of all runtime descriptors
 
 ### Types

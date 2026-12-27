@@ -78,14 +78,6 @@ export class ServiceTopics {
     if (this.byName.delete(nameKey(name))) this.save();
   }
 
-  /** True when a thread belongs to a service topic (the router must not hand it to a session). */
-  owns(chatId: number, threadId: number): boolean {
-    for (const record of this.byName.values()) {
-      if (record.chatId === chatId && record.threadId === threadId) return true;
-    }
-    return false;
-  }
-
   /** The service topic that owns a thread, if any. */
   byThread(chatId: number, threadId: number): ServiceTopicRecord | undefined {
     for (const record of this.byName.values()) {

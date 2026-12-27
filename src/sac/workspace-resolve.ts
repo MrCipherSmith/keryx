@@ -110,8 +110,6 @@ export type ResolveOrCreateResult =
    */
   | { ok: false; reason: "no_credential" | "no_model_turn" | "ambiguous" | "error" };
 
-type ExistingWorkspace = { id: string; title: string; status: string };
-
 /**
  * SAC's own workspace store, constructed exactly as
  * `harness/tool/builtin/workspace-lifecycle-tool.ts` constructs it — same
@@ -153,12 +151,9 @@ export async function resolveOrCreateWorkspace(input: ResolveOrCreateInput): Pro
 
   // AC-24: the list is ALWAYS the first step, unconditionally — no path below
   // can bind an id without this call having happened first.
-  let existing: ExistingWorkspace[];
+  let existing: Awaited<ReturnType<WorkspaceService["list"]>>;
   try {
-    const listed = await store.list({ request: undefined, requestCorrelationId: randomUUID(), includeArchived: false });
-    existing = listed
-      .filter((w) => w.status === "active")
-      .map((w) => ({ id: w.id, title: w.title, status: w.status }));
+    existing = await store.list({ request: undefined, requestCorrelationId: randomUUID(), includeArchived: false });
   } catch {
     return { ok: false, reason: "error" };
   }

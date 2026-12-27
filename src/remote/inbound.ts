@@ -116,10 +116,6 @@ export class InboundQueues {
     return { added: result.added, dropped: result.dropped.length };
   }
 
-  has(bindingKey: string, updateId: number): boolean {
-    return this.log(bindingKey).has(inboundEntryId(updateId));
-  }
-
   pending(bindingKey: string): InboundEntry[] {
     return this.log(bindingKey).pending();
   }

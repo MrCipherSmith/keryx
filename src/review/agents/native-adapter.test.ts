@@ -72,6 +72,7 @@ describe("Review agents native adapter", () => {
       throw new Error("stopped at the turn's start");
     };
     const adapter = createReviewAgentNativeAdapter({
+      skillInstructions: () => "",
       cwd: process.cwd(),
       providerFor: () => ({ provider: inner, providerId: "scripted", modelId: "test" }),
       entityInstructions: () => "Worker instructions",
@@ -87,6 +88,7 @@ describe("Review agents native adapter", () => {
     const scripted = scriptedProvider([[{ kind: "text_delta", text: "x".repeat(40_000) }, { kind: "model_end" }]]);
     let clock = 10;
     const adapter = createReviewAgentNativeAdapter({
+      skillInstructions: () => "",
       cwd: process.cwd(),
       providerFor: () => ({ provider: scripted.provider, providerId: "scripted", modelId: "test" }),
       toolsFor: () => [
@@ -125,6 +127,7 @@ describe("Review agents native adapter", () => {
     const approvals: string[] = [];
     const boundaries: string[] = [];
     const adapter = createReviewAgentNativeAdapter({
+      skillInstructions: () => "",
       cwd: process.cwd(),
       providerFor: () => ({ provider: scripted.provider, providerId: "scripted", modelId: "test" }),
       entityInstructions: () => "Coordinator instructions",
@@ -161,6 +164,7 @@ describe("Review agents native adapter", () => {
   test("does not expose delegation to a leaf", async () => {
     const scripted = scriptedProvider([okReply]);
     const adapter = createReviewAgentNativeAdapter({
+      skillInstructions: () => "",
       cwd: process.cwd(),
       providerFor: () => ({ provider: scripted.provider, providerId: "scripted", modelId: "test" }),
       entityInstructions: () => "Leaf instructions",
@@ -180,6 +184,7 @@ describe("Review agents native adapter", () => {
       },
     ]]);
     const adapter = createReviewAgentNativeAdapter({
+      skillInstructions: () => "",
       cwd: process.cwd(),
       providerFor: () => ({ provider: scripted.provider, providerId: "scripted", modelId: "test" }),
       entityInstructions: () => "Leaf instructions",
@@ -192,6 +197,7 @@ describe("Review agents native adapter", () => {
     let entered!: () => void;
     const started = new Promise<void>((resolve) => { entered = resolve; });
     const adapter = createReviewAgentNativeAdapter({
+      skillInstructions: () => "",
       cwd: process.cwd(),
       providerFor: () => ({
         providerId: "blocking",
@@ -233,6 +239,7 @@ describe("Review agents native adapter", () => {
 
   test("enforces the controller-supplied effective elapsed deadline", async () => {
     const adapter = createReviewAgentNativeAdapter({
+      skillInstructions: () => "",
       cwd: process.cwd(),
       providerFor: () => ({
         providerId: "blocking",

@@ -409,23 +409,6 @@ export interface InstallResult {
   /** Files written this time (unchanged files are not rewritten). */
   readonly wrote: readonly string[];
   readonly unit: string;
-  /**
-   * R2-02 follow-up: true when at least one artifact in `wrote` EXISTED
-   * before this call (this is a re-install/resume of an already-installed
-   * schedule, not a fresh one) and its PREVIOUS content did not carry the
-   * `SAFE_BUN_SPAWN_ARGS` flags (`--no-env-file`) that `invocationArgv` now
-   * always inserts — i.e. this call just upgraded a unit/plist/crontab
-   * block that was installed before that fix landed. A caller (a command,
-   * the TUI) can use this to tell the operator their installed schedule was
-   * just brought up to date, rather than staying silent about a file it
-   * just rewrote for a reason the operator did not ask for.
-   */
-  readonly upgradedSafeFlags: boolean;
-}
-
-/** Did `previousContent` exist (not a fresh install) and lack a safe flag that `newContent` carries? */
-function isSafeFlagsUpgrade(previousContent: string | undefined, newContent: string): boolean {
-  return previousContent !== undefined && !previousContent.includes(SAFE_BUN_SPAWN_ARGS[0]!) && newContent.includes(SAFE_BUN_SPAWN_ARGS[0]!);
 }
 
 /**
@@ -443,14 +426,12 @@ export async function installSchedule(
   if (plan.problem !== undefined) throw new Error(`cannot install "${name}" on ${plan.backend}: ${plan.problem}`);
   const run = runner(host);
   const wrote: string[] = [];
-  let upgradedSafeFlags = false;
   for (const file of plan.files) {
     const existing = await readText(file.path);
     if (existing !== undefined && !isManagedBy(existing, projectRoot, name)) {
       throw new Error(`${file.path} exists and was not written by keryx for this project — refusing to overwrite it`);
     }
     if (existing !== file.content) {
-      if (isSafeFlagsUpgrade(existing, file.content)) upgradedSafeFlags = true;
       await mkdir(path.dirname(file.path), { recursive: true });
       await writeFile(file.path, file.content, "utf8");
       wrote.push(file.path);
@@ -467,12 +448,11 @@ export async function installSchedule(
     const crontab = await currentCrontab(host);
     const next = `${withoutBlock(crontab, projectRoot, name)}${plan.cronBlock}`;
     if (next !== crontab) {
-      if (isSafeFlagsUpgrade(crontab.includes(cronMarkers(projectRoot, name).begin) ? crontab : undefined, next)) upgradedSafeFlags = true;
       await check(await run("crontab", ["-"], next), "crontab -");
       wrote.push("crontab");
     }
   }
-  return { backend: plan.backend, wrote, unit: plan.unit, upgradedSafeFlags };
+  return { backend: plan.backend, wrote, unit: plan.unit };
 }
 
 /** Pause: stop the timer, and keep its files so resume needs no new confirmation. Cron removes the block (resume re-adds it). */

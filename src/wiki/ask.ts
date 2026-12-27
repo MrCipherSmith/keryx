@@ -36,22 +36,13 @@ const CYRILLIC_RE = /\p{Script=Cyrillic}/u;
 
 const RUSSIAN_TO_ENGLISH: Record<string, string> = {
   "как": "how",
-  "как-то": "how",
-  "какой": "which",
-  "какая": "which",
-  "какие": "which",
-  "что": "what",
   "это": "it",
   "работает": "works",
   "работать": "work",
   "работают": "work",
   "почему": "why",
-  "когда": "when",
-  "где": "where",
-  "есть": "is",
   "происходит": "happens",
   "шлюз": "gate",
-  "gate": "gate",
   "модель": "model",
   "команда": "command",
   "команды": "commands",
@@ -353,8 +344,8 @@ async function wikiCandidates(
   // memory candidate path below already applies this rule.
   //
   // T20 finding 5 (flow 234 review): this used to re-read each page's raw
-  // content from disk and re-parse it through `parsePageLifecycle`
-  // (`./provenance.ts`), on the grounds that `collect.ts` was "out of this
+  // content from disk and re-parse it through a second alias-aware
+  // parser, on the grounds that `collect.ts` was "out of this
   // task's ownership" and had not populated `WikiPage.validFrom`/`validTo`/
   // `supersededBy`. That was already false when written -- `collect.ts` was
   // changed by the same task and populates all three (see `types.ts`'s

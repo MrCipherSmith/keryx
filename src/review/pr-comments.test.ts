@@ -773,7 +773,6 @@ describe("AC11/AC18 the character ceiling", () => {
     expect(splitSentences(long)).toHaveLength(1);
     const result = enforceReplyBrevity(long, { link: LINK });
     expect(result.truncated).toBe(true);
-    expect(result.truncatedByChars).toBe(true);
     expect(result.body.length).toBeLessThanOrEqual(DEFAULT_MAX_REPLY_CHARS);
     expect(result.body).toEndWith(LINK);
     // Nothing is lost: the whole sentence is what the link has to be able to show.
@@ -787,7 +786,6 @@ describe("AC11/AC18 the character ceiling", () => {
     const text = `${"a".repeat(400)}. ${"b".repeat(400)}.`;
     const result = enforceReplyBrevity(text, { link: LINK });
     expect(result.sentences).toBe(1);
-    expect(result.truncatedByChars).toBe(true);
     expect(result.body).not.toContain("…");
     expect(result.body).toStartWith("aaa");
     expect(result.dropped[0]).toStartWith("bbb");
@@ -814,8 +812,7 @@ describe("AC11/AC18 the character ceiling", () => {
   test("the ceiling is configurable, and a reply inside both bounds is untouched", () => {
     const text = `${"x".repeat(200)}.`;
     expect(enforceReplyBrevity(text).body).toBe(text);
-    expect(enforceReplyBrevity(text).truncatedByChars).toBe(false);
-    expect(enforceReplyBrevity(text, { link: LINK, maxChars: 100 }).truncatedByChars).toBe(true);
+    expect(enforceReplyBrevity(text, { link: LINK, maxChars: 100 }).body.length).toBeLessThanOrEqual(100);
   });
 
   test("a zero ceiling is refused, like a zero sentence budget", () => {
@@ -1068,10 +1065,9 @@ describe("AC11 routing and timing", () => {
     expect(routed.endpoint).toContain("/comments/11/replies");
   });
 
-  test("a review submission and a PR comment become one top-level comment, with the reason recorded", () => {
+  test("a review submission and a PR comment become one top-level comment", () => {
     const review = routeReply(REPO, PR, comment({ source: "review", threadId: null }));
     expect(review.mode).toBe("issue-comment");
-    expect(review.reason).toContain("no reply endpoint for a review");
     const issue = routeReply(REPO, PR, comment({ source: "issue-comment", threadId: null }));
     expect(issue.endpoint).toBe(`repos/${REPO}/issues/${PR}/comments`);
   });

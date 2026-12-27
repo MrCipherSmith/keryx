@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { DEFAULT_SELECT_SKIP_BELOW, readJevSelectEnabled, readJevSelectEnabledDetailed, readJevSelectSkipBelow } from "./jev-select-config";
+import { DEFAULT_SELECT_SKIP_BELOW, readJevSelectEnabledDetailed, readJevSelectSkipBelow } from "./jev-select-config";
 
 let ROOT = "";
 
@@ -22,27 +22,27 @@ afterEach(async () => {
   }
 });
 
-describe("readJevSelectEnabled", () => {
+describe("readJevSelectEnabledDetailed", () => {
   test("false when the config file is absent", async () => {
     ROOT = await projectRoot();
-    expect(await readJevSelectEnabled(ROOT)).toBe(false);
+    expect((await readJevSelectEnabledDetailed(ROOT)).value).toBe(false);
   });
 
   test("false when review.jev.select is absent or not exactly true", async () => {
     ROOT = await projectRoot({ review: { jev: { select: "true" } } });
-    expect(await readJevSelectEnabled(ROOT)).toBe(false);
+    expect((await readJevSelectEnabledDetailed(ROOT)).value).toBe(false);
   });
 
   test("true when review.jev.select is exactly true", async () => {
     ROOT = await projectRoot({ review: { jev: { select: true } } });
-    expect(await readJevSelectEnabled(ROOT)).toBe(true);
+    expect((await readJevSelectEnabledDetailed(ROOT)).value).toBe(true);
   });
 
   test("false, never throws, on malformed JSON", async () => {
     ROOT = await mkdtemp(path.join(tmpdir(), "keryx-jev-select-config-"));
     await mkdir(path.join(ROOT, ".metaproject"), { recursive: true });
     await writeFile(path.join(ROOT, ".metaproject", "tasks.config.json"), "{not json", "utf8");
-    expect(await readJevSelectEnabled(ROOT)).toBe(false);
+    expect((await readJevSelectEnabledDetailed(ROOT)).value).toBe(false);
   });
 });
 
@@ -60,7 +60,7 @@ describe("Flow 346: select default-on through the shared resolveJevProfileFlag",
     cfgDir = await mkdtemp(path.join(tmpdir(), "keryx-jev-select-default-on-cfg-"));
     const result = await readJevSelectEnabledDetailed(ROOT, { jevAvailable: true, configDir: cfgDir });
     expect(result).toEqual({ value: true, source: "default-because-jev-available" });
-    expect(await readJevSelectEnabled(ROOT, { jevAvailable: true, configDir: cfgDir })).toBe(true);
+    expect((await readJevSelectEnabledDetailed(ROOT, { jevAvailable: true, configDir: cfgDir })).value).toBe(true);
   });
 
   test("unset + external on + NO credential available -> stays false", async () => {

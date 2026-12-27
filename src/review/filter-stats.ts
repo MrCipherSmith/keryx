@@ -38,7 +38,7 @@
 
 import type { FindingsCapCounts, FindingsCapDrop } from "./caps";
 import type { VerificationCounts } from "./verification";
-import type { ReviewScopeCountsLike, ReviewScopeDropLike } from "./types";
+import type { ReviewScopeDropLike } from "./types";
 
 /**
  * The stages that can remove something from a round.
@@ -154,8 +154,6 @@ export type ReviewFilterStats = {
 export type BuildFilterStatsInput = {
   /** The whole `keryx review scope --json` document, when one was supplied. */
   scope?: { drops: readonly ReviewScopeDropLike[] } | undefined;
-  /** The counts half, for a caller that holds nothing else. */
-  scopeCounts?: ReviewScopeCountsLike | undefined;
   /**
    * True when a `## Pre-filter scope` block already in the package is being
    * carried forward. The block is prose; this producer cannot count it, and
@@ -199,11 +197,6 @@ export function buildFilterStats(input: BuildFilterStatsInput): ReviewFilterStat
     for (const drop of input.scope.drops) {
       count(`prefilter:${drop.reason}`);
     }
-  } else if (input.scopeCounts !== undefined) {
-    // The counts-only channel: how much, never why. The number is real, so it is
-    // recorded; `by_reason` gains nothing, which is the difference between this
-    // and the whole document.
-    droppedPrefilter = input.scopeCounts.filesDropped + input.scopeCounts.blocksDropped;
   } else if (input.preFilterCarried === true) {
     droppedPrefilter = unmeasured(
       "prefilter",

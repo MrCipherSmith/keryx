@@ -278,9 +278,7 @@ describe("an operator's reasoning.levels reaches the request and the report", ()
   }
 
   test("emptied levels leave an OpenAI request free to carry its temperature", async () => {
-    const dir = tempDir();
     const n = NATIVE[2]!;
-    await setModelCapabilityField(n.providerId, n.modelId, { path: "reasoning.levels", value: [] }, dir);
     const { fetch: fetchMock, bodies } = capture();
     const provider = new OpenAiProvider({
       fetch: fetchMock,

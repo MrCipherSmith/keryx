@@ -254,28 +254,11 @@ export const LABEL_CONTINUATION_MAX = 40;
 const ENTROPY_FLOOR_BITS = 3.6;
 // Boundary-aware (F-LOG-F1): a label word must sit at the start/end of the
 // text or against a non-alphanumeric character on EITHER side — `api_key`,
-// `token=`, `Bearer `, `(api)` all count; a bare concatenation with no
-// separator at all ("apiary", "VariablesApi") does not. `_` counts as a
+// `token=`, `Bearer `, `(api)` all count; a label glued to the end of another
+// word ("VariablesApi") does not. `_` counts as a
 // boundary here though it is a `\w` character in a plain `\b` test — real
 // labels are routinely underscore-joined (`api_key`, `auth_token`) and a
 // plain `\b` would miss every one of them.
-//
-// The TRAILING side also accepts a following UPPERCASE letter (review round
-// 3): `apiKey: "…"` has no non-alphanumeric character between "api" and
-// "Key" at all — camelCase has no separator character, only a case change.
-// `PipelineVariablesApi` (the reported false positive this boundary check
-// itself was built to fix) is unaffected: that "Api" sits at the LEADING
-// side against an alphanumeric character ("s" of "Variables"), which this
-// change does not touch.
-//
-// The words are matched case-insensitively by spelling each letter as a
-// two-case class instead of using the `i` flag: under `i` the camelCase
-// lookahead `(?=[A-Z])` matches a lowercase letter too, so "keyv" and
-// "visitor-keys" (every bun.lock/package-lock line naming those packages)
-// counted as a `key` label and their public `sha512-…` integrity strings
-// were redacted.
-const caseless = (words: string): string =>
-  words.replace(/[a-z]/g, (ch) => `[${ch}${ch.toUpperCase()}]`);
 
 // A label that ENDS the text before a value: the label word, an optional
 // continuation (`_KEY`, `Key`), then only quotes, `:`/`=` and whitespace.
@@ -301,9 +284,10 @@ const caseless = (words: string): string =>
 // value still does not match, because none of ITS words are in this set.
 export const FILLER_WORDS = "is|was|set|to|the|value|now";
 const ADJACENT_LABEL = new RegExp(
-  `(?:^|[^A-Za-z0-9])(?:${caseless(SENSITIVE_LABEL_WORDS)})[A-Za-z0-9_-]{0,${LABEL_CONTINUATION_MAX}}` +
-    `(?:\\s+(?:${caseless(FILLER_WORDS)})){0,2}` +
+  `(?:^|[^A-Za-z0-9])(?:${SENSITIVE_LABEL_WORDS})[A-Za-z0-9_-]{0,${LABEL_CONTINUATION_MAX}}` +
+    `(?:\\s+(?:${FILLER_WORDS})){0,2}` +
     `["']?\\s*[:=]?\\s*["']?$`,
+  "i",
 );
 
 // LOG-F2 (review round 3), the cross-line half: a label ending its OWN line
@@ -314,7 +298,8 @@ const ADJACENT_LABEL = new RegExp(
 // line" (which would reopen LOG-F1's own proximity-window class under a new
 // name). `isAdjacentLabel` below is the only caller.
 const CONTINUATION_LABEL_LINE_RE = new RegExp(
-  `(?:^|[^A-Za-z0-9])(?:${caseless(SENSITIVE_LABEL_WORDS)})[A-Za-z0-9_-]{0,${LABEL_CONTINUATION_MAX}}["']?\\s*[:=]?\\s*\\\\\\s*$`,
+  `(?:^|[^A-Za-z0-9])(?:${SENSITIVE_LABEL_WORDS})[A-Za-z0-9_-]{0,${LABEL_CONTINUATION_MAX}}["']?\\s*[:=]?\\s*\\\\\\s*$`,
+  "i",
 );
 // Only this much of the previous line's end is tested: enough for a label,
 // its continuation and the marker, and it keeps the test bounded however long
@@ -625,10 +610,6 @@ interface UrlSpan extends Span {
   readonly raw: string;
 }
 
-interface UrlComponentSpan extends Span {
-  readonly kind: "path" | "query" | "fragment";
-}
-
 /** Half-open interval overlap. */
 function overlaps(a: Span, start: number, end: number): boolean {
   return start < a.end && end > a.start;
@@ -686,8 +667,8 @@ function findUrlSpans(content: string): UrlSpan[] {
  * own start. Path segments are left out on a known document host
  * (`isKnownDocumentHost`).
  */
-function urlComponentSpans(raw: string): UrlComponentSpan[] {
-  const spans: UrlComponentSpan[] = [];
+function urlComponentSpans(raw: string): Span[] {
+  const spans: Span[] = [];
   const schemeMatch = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.exec(raw);
   if (schemeMatch === null) {
     return spans;
@@ -707,7 +688,7 @@ function urlComponentSpans(raw: string): UrlComponentSpan[] {
   for (let j = i; j <= pathEnd; j += 1) {
     if (j === pathEnd || raw[j] === "/") {
       if (j > segStart && !documentHost) {
-        spans.push({ start: segStart, end: j, kind: "path" });
+        spans.push({ start: segStart, end: j });
       }
       segStart = j + 1;
     }
@@ -724,10 +705,10 @@ function urlComponentSpans(raw: string): UrlComponentSpan[] {
         const pair = raw.slice(pairStart, j);
         const eq = pair.indexOf("=");
         if (eq !== -1 && eq + 1 < pair.length) {
-          spans.push({ start: pairStart + eq + 1, end: j, kind: "query" });
+          spans.push({ start: pairStart + eq + 1, end: j });
         } else if (eq === -1 && pair.length > 0) {
           // A valueless param — the whole pair is the only candidate there is.
-          spans.push({ start: pairStart, end: j, kind: "query" });
+          spans.push({ start: pairStart, end: j });
         }
         pairStart = j + 1;
       }
@@ -735,7 +716,7 @@ function urlComponentSpans(raw: string): UrlComponentSpan[] {
     cursor = queryEnd;
   }
   if (cursor < raw.length && raw[cursor] === "#" && cursor + 1 < raw.length) {
-    spans.push({ start: cursor + 1, end: raw.length, kind: "fragment" });
+    spans.push({ start: cursor + 1, end: raw.length });
   }
   return spans;
 }

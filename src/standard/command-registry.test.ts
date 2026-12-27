@@ -119,10 +119,7 @@ function moduleStems(module: string): string[] {
     tasks: ["flow"],
     gdgraph: ["gdgraph", "metaproject-explorer"],
     gdskills: ["skills", "skill-verify-skill", "job"],
-    memory: ["memory"],
-    health: ["health"],
     testing: ["test"],
-    security: ["security"],
     // `providers` owns both `providers *` (configured model families) and
     // `auth *` (subscription OAuth grants). Collapsing that to one stem would
     // force auth onto core, which is the worse answer.

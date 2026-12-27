@@ -56,7 +56,6 @@ export interface DigestContentInput {
   /** The board's "closed, effect not checked" entries. */
   readonly chains: readonly DigestChain[];
   readonly now: Date;
-  readonly stuckDays?: number;
 }
 
 function label(item: DigestItem): string {
@@ -105,7 +104,6 @@ function dedupe(lines: readonly DigestLine[], taken: Set<string>): DigestLine[] 
 
 /** Build the structured digest. */
 export function buildDigestContent(input: DigestContentInput): DigestContent {
-  const stuckDays = input.stuckDays ?? DIGEST_STUCK_DAYS;
   const { diff, now } = input;
 
   // Decisions: a review requested from the operator, or an approved non-draft PR waiting to be merged.
@@ -121,7 +119,7 @@ export function buildDigestContent(input: DigestContentInput): DigestContent {
   for (const item of input.items) {
     if (item.kind === "pr" || item.kind === "issue") {
       const age = ageDays(item.stamp, now);
-      if (age !== undefined && age >= stuckDays) stuckLines.push(lineOf(item, `— no update for ${age} days`));
+      if (age !== undefined && age >= DIGEST_STUCK_DAYS) stuckLines.push(lineOf(item, `— no update for ${age} days`));
     } else if (item.kind === "ci" && input.previous?.entries[item.key] !== undefined) {
       stuckLines.push(lineOf(item, "— still failing since the last digest"));
     }

@@ -87,7 +87,6 @@ export function extractDocSections(file: string, content: string): DocSection[] 
   const headingStack: string[] = [];
   let current: { heading: string; headingPath: string[]; startLine: number; bodyLines: string[] } | undefined;
   const preamble: string[] = [];
-  let sawHeading = false;
 
   const flush = (): void => {
     if (current === undefined) return;
@@ -105,7 +104,6 @@ export function extractDocSections(file: string, content: string): DocSection[] 
       }
       return;
     }
-    sawHeading = true;
     flush();
     const level = match[1]!.length;
     const heading = match[2]!;
@@ -120,13 +118,8 @@ export function extractDocSections(file: string, content: string): DocSection[] 
   });
   flush();
 
-  if (sawHeading || preamble.some((line) => line.trim().length > 0)) {
-    if (preamble.some((line) => line.trim().length > 0)) {
-      sections.unshift({ file, heading: "", headingPath: [], line: 1, text: preamble.join("\n").trim() });
-    }
-  } else if (content.trim().length > 0) {
-    // No heading anywhere in the file — the whole file is one headingless section.
-    sections.push({ file, heading: "", headingPath: [], line: 1, text: content.trim() });
+  if (preamble.some((line) => line.trim().length > 0)) {
+    sections.unshift({ file, heading: "", headingPath: [], line: 1, text: preamble.join("\n").trim() });
   }
   return sections;
 }

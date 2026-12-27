@@ -77,7 +77,6 @@ describe("findManagedBlock", () => {
     const state = findManagedBlock(wrapped);
     expect(state.kind).toBe("present");
     if (state.kind !== "present") return;
-    expect(state.block.markerVersion).toBe(1);
     expect(state.block.recordedHash).toBe(state.block.currentHash);
     expect(state.block.handEdited).toBe(false);
   });

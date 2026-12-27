@@ -3,12 +3,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadSearchConfig, searchConfigPath } from "../../lib/search-config";
-import { duckduckgoLiteUrl, resetDuckDuckGoRateLimitForTests, setDuckDuckGoTimingForTests } from "./duckduckgo";
+import { duckduckgoLiteUrl, setDuckDuckGoTimingForTests } from "./duckduckgo";
 import { setDeepSeekDnsTimeoutForTests, setDeepSeekTimingForTests } from "./registry";
 import { resetSearchRefusalsForTests } from "./controller";
 import {
   createSearchProviderRegistry,
-  connectedProviderIds,
   SearchProviderController,
   SearchProviderRegistry,
   type SandboxedWebRequest,
@@ -155,7 +154,6 @@ describe("search provider registry", () => {
   });
 
   test("searches DuckDuckGo through the sandbox transport with no credential", async () => {
-    resetDuckDuckGoRateLimitForTests();
     const transport = new FakeTransport();
     const registry = createSearchProviderRegistry(transport);
 
@@ -894,10 +892,6 @@ describe("search provider registry", () => {
   });
 
   test("an operator interrupt is not a provider outage", async () => {
-    const transport = new FakeTransport();
-    const deepseek = createSearchProviderRegistry(transport, () => "key", publicLookup).get("deepseek")!;
-    const fetchPage = deepseek.fetchPage;
-    if (fetchPage === undefined) throw new Error("deepseek must expose fetchPage");
     const aborted = new AbortController();
     aborted.abort();
     const transportWithCancel = createSearchProviderRegistry(
@@ -1000,19 +994,6 @@ describe("search provider registry", () => {
     }
   });
 
-  test("reports only successfully tested providers as connected/selectable", async () => {
-    const transport = new FakeTransport();
-    const registry = createSearchProviderRegistry(transport, (id) => id === "brave" ? "key" : undefined);
-    const states = await registry.testConfigured([
-      { providerId: "searxng", fields: { baseUrl: "http://localhost", port: "8080" } },
-      { providerId: "brave", fields: {} },
-      { providerId: "tavily", fields: {} },
-    ]);
-
-    expect(connectedProviderIds(states)).toEqual(["searxng", "brave"]);
-    expect(states.find((state) => state.providerId === "tavily")).toMatchObject({ status: "disconnected", reason: "missing-credential" });
-  });
-
   test("configuration controller exposes all descriptors but selects only connected providers", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "keryx-search-controller-"));
     try {
@@ -1035,7 +1016,6 @@ describe("search provider registry", () => {
   });
 
   test("uses DuckDuckGo when a leftover searxng selection is in the on-disk config", async () => {
-    resetDuckDuckGoRateLimitForTests();
     const dir = mkdtempSync(path.join(os.tmpdir(), "keryx-search-stale-searxng-"));
     try {
       writeFileSync(searchConfigPath(dir), `${JSON.stringify({
@@ -1056,7 +1036,6 @@ describe("search provider registry", () => {
   });
 
   test("uses DuckDuckGo when nothing is selected and does not persist that default", async () => {
-    resetDuckDuckGoRateLimitForTests();
     const dir = mkdtempSync(path.join(os.tmpdir(), "keryx-search-default-"));
     try {
       const transport = new FakeTransport();

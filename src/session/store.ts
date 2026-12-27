@@ -1082,11 +1082,6 @@ export function loadArchive(
   return loadContext(cwd, sessionId, dataDir);
 }
 
-/** @deprecated use loadContext — kept for callers/tests. */
-export function loadTranscript(cwd: string, sessionId: string, dataDir?: string): NormalizedMessage[] {
-  return loadContext(cwd, sessionId, dataDir);
-}
-
 export interface PersistMeta {
   provider?: string;
   model?: string;
@@ -1507,7 +1502,6 @@ export function exportSessionMarkdown(cwd: string, sessionId: string, dataDir?: 
   });
   const lines: string[] = [
     `# ${summary?.title ?? sessionId}`,
-    "",
     `- id: \`${summary?.id ?? sessionId}\``,
     `- project: \`${summary?.projectPath ?? resolveProjectRoot(cwd)}\``,
     `- updated: ${summary?.updatedAt ?? ""}`,
@@ -1521,9 +1515,7 @@ export function exportSessionMarkdown(cwd: string, sessionId: string, dataDir?: 
     degraded !== undefined
       ? `- **incomplete**: exported from the active context because the archive could not be read (${degraded})`
       : "",
-    "",
     "---",
-    "",
   ].filter((l) => l.length > 0);
   for (const m of history) {
     if (m.planNote !== undefined) continue;

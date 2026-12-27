@@ -326,10 +326,6 @@
   justify-content: space-between;
   gap: 10px;
 }
-.composer-footer > div {
-  flex: 1;
-  max-width: 200px;
-}
 .composer-footer label {
   font-size: 11px;
 }
@@ -400,7 +396,6 @@
     gap: 12px;
   }
   .session-tabs button {
-    font-size: 11px;
     padding: 10px 5px;
   }
   .session-tabs {
@@ -426,12 +421,6 @@
   }
   .composer-controls {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .composer-controls select {
-    font-size: 16px;
-  }
-  .composer-footer select {
-    font-size: 16px;
   }
 }
 
@@ -530,7 +519,6 @@
 @media (max-width: 480px) {
   .composer-send-label { display: none; }
   .composer-send-icon { display: block; }
-  .composer-command-actions .hub-button { min-width: 44px; min-height: 44px; }
 }
 
 .session-history-pages [aria-disabled="true"] {

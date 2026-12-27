@@ -210,8 +210,6 @@ export interface ResolveAcpProviderDeps {
   readonly refreshGrants?: (provider: string | undefined, configDir: string | undefined) => Promise<readonly string[]>;
   /** Where refresh warnings go. stderr in the CLI. */
   readonly warn?: (line: string) => void;
-  /** Fixture loading, for `--fixture` only. */
-  readonly loadFixture?: (path: string) => ProviderPort;
 }
 
 /**
@@ -246,16 +244,6 @@ export async function resolveAcpProvider(
 ): Promise<AcpProviderResolution> {
   if (parsed.fixture !== undefined) {
     const providerId = parsed.provider ?? "fixture";
-    if (deps.loadFixture !== undefined) {
-      return {
-        kind: "ready",
-        provider: deps.loadFixture(parsed.fixture),
-        providerId,
-        modelId: parsed.model ?? "fixture-model",
-        source: "fixture",
-        turnSettings: {},
-      };
-    }
     const fixture = loadAcpFixture(parsed.fixture);
     const modelId = parsed.model ?? fixture.models[0] ?? "fixture-model";
     return {
@@ -510,7 +498,7 @@ export function shellModelSource(
  * same three resolvers its `makeAgentDeps` calls: per-provider
  * `temperature`/`maxOutputTokens`/`timeoutMs` (`resolveProviderModelParamsByName`),
  * the output-token budget (`resolveAgentMaxOutputTokens`: env > provider >
- * saved global > default) and the reasoning effort (`resolveReasoningEffort`:
+ * saved global > default) and the reasoning effort (`hostReasoningEffortSource`:
  * env > saved global > off). A session's own `/reasoning` level is the server's
  * (`reasoningOverrides`); the level it saves reaches sessions opened later through
  * `rememberReasoningEffortFor`.

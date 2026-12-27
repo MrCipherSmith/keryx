@@ -74,9 +74,5 @@ export function openRemoteHub(options: OpenRemoteHubOptions): OpenRemoteHubResul
     return { ok: false, reason: opened.reason };
   }
   const { api: _api, fetchImpl: _fetch, baseUrl: _base, committed: _committed, ...rest } = options;
-  void _committed;
-  void _api;
-  void _fetch;
-  void _base;
   return { ok: true, hub: new RemoteHub({ ...rest, api: opened.api, config: config.value }) };
 }

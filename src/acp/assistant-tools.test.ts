@@ -453,8 +453,7 @@ describe("the assistant tools over injected seams", () => {
     });
 
     test("a client that cannot check it is sent nothing; a new session or a malformed id is refused", () => {
-      const { sendTargetsSession: _flag, ...old } = { sendTargetsSession: true };
-      const tool = assistantTools({ listProjects: () => [entry("alpha", "/work/alpha")], listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }), sendToProject: answering(TAKEN), ...old }).find((candidate) => candidate.definition.name === "project_session_send")!;
+      const tool = assistantTools({ listProjects: () => [entry("alpha", "/work/alpha")], listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }), sendToProject: answering(TAKEN) }).find((candidate) => candidate.definition.name === "project_session_send")!;
       expect(tool.refuseBeforeApproval?.({ project: "alpha", text: "go", sessionId: "s1" })?.output).toContain("cannot send to one named session");
       expect(tool.refuseBeforeApproval?.({ project: "alpha", text: "go" })).toBeUndefined();
       const { tool: capable } = sendTool(TAKEN);

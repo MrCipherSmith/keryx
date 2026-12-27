@@ -15,7 +15,6 @@
 // `wikiPruneOrphans` and `computePageNodeHash`.
 
 import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { loadGraph } from "../gdgraph/query";
 import { collectPages, computeModuleKeyFiles } from "./collect";
 import { resolveDescribeSet } from "./describes";
@@ -86,10 +85,6 @@ export interface MigrateResult {
   alreadyMigrated: string[];
   /** Pages whose markers or headings are damaged; reported, never rewritten. */
   malformed: Array<{ path: string; reason: string }>;
-}
-
-function wikiRoot(cwd: string): string {
-  return path.join(cwd, ".metaproject", "wiki");
 }
 
 /** Lift the `## Reference` section out of a freshly generated page. */
@@ -473,5 +468,3 @@ export async function verifyPages(input: {
   }
   return stamped;
 }
-
-export { wikiRoot };

@@ -19,9 +19,6 @@ import { describeRoundLimitSplit } from "./round-limit";
 /** The two shell modes. `agent` has tools; `chat` is a plain conversation. */
 export type ShellMode = "chat" | "agent";
 
-/** Every mode, in a stable order (menu/help rendering, exhaustiveness tests). */
-export const SHELL_MODES: readonly ShellMode[] = ["chat", "agent"];
-
 /**
  * A command as presented in ONE mode: exactly the `{name, description}` shape
  * OpenTUI's `SelectRenderable` options want. Obtainable only by resolving a

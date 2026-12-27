@@ -62,10 +62,6 @@ const en = {
   documentResult: "Document version",
   reportResult: "Investigation report",
   decision: "Decision",
-  waiver: "Explicit criterion exception",
-  waiverReason: "Reason for this exception",
-  waiverHelp:
-    "An exception is a separate human decision for this exact submission. It does not change the evidence or the original test result.",
   unwaivable: "This criterion does not permit an exception.",
   allowWaivers: "Allow explicit human exceptions for these criteria",
   pendingAmendment:

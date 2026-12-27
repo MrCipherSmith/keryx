@@ -120,40 +120,6 @@ export interface CausalIds {
   correlationId: string;
 }
 
-/** Terminal / lifecycle states for a tool execution (`tool-execution-state.schema.json`). */
-export type ToolExecutionStateValue =
-  | "prepared"
-  | "executing"
-  | "succeeded"
-  | "failed"
-  | "cancelled"
-  | "outcome-unknown"
-  | "reconciled";
-
-/**
- * Write-ahead tool execution state (`tool-execution-state.schema.json`). The
- * pinned in-memory shape carries the always-required fields; terminal states add
- * `finishedAt`/`toolResultId` (schema `if/then`) — those are permitted extra
- * fields (the schema does not set `additionalProperties: false` on them) and are
- * declared optional here so a constructed wire record can carry them.
- */
-export interface ToolExecutionState {
-  schemaVersion: number;
-  executionId: string;
-  toolCallId: string;
-  causal: CausalIds;
-  toolRegistryHash: string;
-  inputHash: string;
-  idempotencyKey: string;
-  state: ToolExecutionStateValue;
-  updatedAt: string;
-  preparedAt?: string;
-  startedAt?: string;
-  finishedAt?: string;
-  receiptId?: string;
-  toolResultId?: string;
-}
-
 /** Persisted bounded tool result (`tool-result.schema.json`). */
 export interface ToolResult {
   schemaVersion: number;
@@ -193,20 +159,10 @@ export interface ToolExecutorPort {
 }
 
 /**
- * The minimal wire record for a tool inside a registry snapshot
- * (`tool-registry-snapshot.schema.json#/properties/tools/items`).
- */
-export interface ToolWireRecord {
-  toolId: string;
-  version: string;
-  definitionHash: string;
-}
-
-/**
  * An immutable registry snapshot. NOTE: the pinned in-memory `tools` type is
  * `ToolDefinition[]` (the full registered definitions); the durable wire schema
- * instead requires each entry to be a {@link ToolWireRecord}. A wire projection
- * maps definitions to that minimal shape (see `ToolRegistry.snapshot`).
+ * instead requires each entry to be `{ toolId, version, definitionHash }`. A wire
+ * projection maps definitions to that minimal shape (see `ToolRegistry.snapshot`).
  */
 export interface ToolRegistrySnapshot {
   schemaVersion: number;

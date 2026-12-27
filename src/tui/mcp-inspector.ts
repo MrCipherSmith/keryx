@@ -267,14 +267,6 @@ export function fitRowsByLines(
   return { start: from, end };
 }
 
-/** One entry per tool; a wrapped tool's lines are joined with `\n`, since each tool is one renderable. */
-export function formatToolsListLines(tools: readonly NormalizedToolDefinition[], width?: number): string[] {
-  if (tools.length === 0) {
-    return ["No tools available."];
-  }
-  return tools.map((tool) => formatToolRowLines(tool, width).join("\n"));
-}
-
 export type McpArmedAction = { id: string; action: "connect" | "disconnect" };
 export type McpActionStatus =
   | { kind: "idle" }
@@ -301,7 +293,7 @@ function formatOtherServers(otherServers: readonly string[]): string {
   return `  · also has: ${list}`;
 }
 
-function formatMcpRowLine(runtime: McpRuntimeStatus, isSelected: boolean, status: McpActionStatus, width?: number): string {
+export function formatMcpRowLine(runtime: McpRuntimeStatus, isSelected: boolean, status: McpActionStatus, width?: number): string {
   const mark = isSelected ? ">" : " ";
   const label = runtimeLabel(runtime.id).padEnd(20);
   const statusText = runtime.connected ? "● keryx connected" : "○ keryx not connected";
@@ -320,18 +312,6 @@ function formatMcpRowLine(runtime: McpRuntimeStatus, isSelected: boolean, status
   return wrapHangingRow(`${mark} ${label} `, `${statusText}${action}${formatOtherServers(runtime.otherServers)}`, width).join(
     "\n",
   );
-}
-
-export function formatMcpListLines(
-  runtimes: readonly McpRuntimeStatus[],
-  selected: number,
-  status: McpActionStatus,
-  width?: number,
-): string[] {
-  if (runtimes.length === 0) {
-    return ["No MCP client runtimes registered."];
-  }
-  return runtimes.map((runtime, index) => formatMcpRowLine(runtime, index === selected, status, width));
 }
 
 export type ConnectOutcome = { ok: true } | { ok: false; message: string };

@@ -10,8 +10,7 @@ Tests: `bun test prototypes/keryx-cockpit/model.test.ts`
 
 ## Native Herdr mod: live read-only bridge
 
-The HTML study stays demo-only. `herdr/main.js` reads real snapshots instead of
-`demo.js`. Both TUI and readline Shell publish every 2 seconds while holding
+The HTML study stays demo-only. `herdr/main.js` reads real snapshots. Both TUI and readline Shell publish every 2 seconds while holding
 the session lease. Binding is explicit: `HC_TERMINAL_ID → project + session`.
 Session switches are followed automatically, without newest-session guessing.
 

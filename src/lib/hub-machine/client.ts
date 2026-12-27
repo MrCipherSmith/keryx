@@ -290,15 +290,6 @@ export async function readBoundedResponse(response: Response, maxBytes: number):
         reader.releaseLock();
     }
 }
-export async function enrollMachineResult(hubUrl: string, request: Control['EnrollmentRequest']): Promise<MachineResult<{
-    machineId: string;
-    secret: string;
-}>> { try {
-    return { ok: true, value: await enrollMachine(hubUrl, request) };
-}
-catch (cause) {
-    return { ok: false, error: machineFailure(cause, 'enrollment-unavailable') };
-} }
 export interface GrantApplication {
     grant: Control['AuthorizationGrant'];
     valid(): boolean;

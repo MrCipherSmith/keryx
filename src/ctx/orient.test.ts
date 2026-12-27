@@ -6,7 +6,6 @@ import {
   buildOrientation,
   graphContext,
   metaprojectIndexContext,
-  uncommittedCodeCount,
   wikiContext,
 } from "./orient";
 import { realpathSync } from "node:fs";
@@ -190,7 +189,6 @@ async function gitProject(run: (root: string) => Promise<void>): Promise<void> {
 
 test("graphContext calls a clean tree clean", async () => {
   await gitProject(async (root) => {
-    expect(await uncommittedCodeCount(root)).toEqual({ status: "counted", count: 0 });
     expect(await graphContext(root)).toContain("freshness: working tree clean");
   });
 }, 30_000);
@@ -201,7 +199,6 @@ test("graphContext calls a clean tree clean", async () => {
 test("graphContext counts a NEW untracked code file instead of calling the tree clean", async () => {
   await gitProject(async (root) => {
     await writeFile(path.join(root, "src", "b.ts"), "export const b = 2;\n", "utf8");
-    expect(await uncommittedCodeCount(root)).toEqual({ status: "counted", count: 1 });
     const out = await graphContext(root);
     expect(out).toContain("1 uncommitted code file(s) may not be reflected");
     expect(out).not.toContain("working tree clean");
@@ -211,7 +208,6 @@ test("graphContext counts a NEW untracked code file instead of calling the tree 
 test("graphContext counts a deleted tracked code file", async () => {
   await gitProject(async (root) => {
     await rm(path.join(root, "src", "a.ts"));
-    expect(await uncommittedCodeCount(root)).toEqual({ status: "counted", count: 1 });
     expect(await graphContext(root)).not.toContain("working tree clean");
   });
 }, 30_000);
@@ -221,8 +217,6 @@ test("graphContext reports unknown — never clean — when git could not be ask
     // Break git for real: the repository this project sits in is moved away,
     // so `git status` exits 128 exactly as it does outside a repository.
     await rename(path.join(root, ".git"), path.join(root, ".git-off"));
-    const changes = await uncommittedCodeCount(root);
-    expect(changes.status).toBe("unknown");
     const out = await graphContext(root);
     expect(out).toContain("freshness: unknown");
     expect(out).toContain("do not read this as clean");
@@ -235,7 +229,7 @@ test("graphContext reports unknown — never clean — when git could not be ask
 }, 30_000);
 
 // F8 (fix round 1): before this fix, `graphContext` never called
-// `checkGraphStaleness` at all — only `uncommittedCodeCount`, a pure
+// `checkGraphStaleness` at all — only the uncommitted-file count, a pure
 // working-tree check. A commit landing since the build (a merged PR, a
 // pulled teammate's change) with nothing left uncommitted read as
 // "freshness: working tree clean" while the graph actually predated HEAD.
@@ -251,8 +245,7 @@ test("graphContext calls out a stale graph after a commit since the build, even 
     ).toBe(0);
 
     // The working tree is clean again (the change is committed) — the
-    // pre-fix defect: `uncommittedCodeCount` alone would call this clean.
-    expect(await uncommittedCodeCount(root)).toEqual({ status: "counted", count: 0 });
+    // pre-fix defect: the uncommitted-file count alone would call this clean.
 
     const out = await graphContext(root);
     expect(out).toContain("HEAD moved since the graph was built");
@@ -430,7 +423,7 @@ exec ${quote(realGit!)} "$@"
 test("code count consumes rename original-path fields and counts code-to-text once", async () => {
   await gitProject(async (root) => {
     expect(await git(root, ["mv", "src/a.ts", "src/café\n -> notes.txt"])).toBe(0);
-    expect(await uncommittedCodeCount(root)).toEqual({ status: "counted", count: 1 });
+    expect(await graphContext(root)).toContain("1 uncommitted code file(s)");
     expect(await graphContext(root)).toContain("renamed (staged)");
   });
 }, 30_000);
@@ -438,7 +431,6 @@ test("code count consumes rename original-path fields and counts code-to-text on
 test("code count does not count a code-to-code rename original path twice", async () => {
   await gitProject(async (root) => {
     expect(await git(root, ["mv", "src/a.ts", "src/renamed.ts"])).toBe(0);
-    expect(await uncommittedCodeCount(root)).toEqual({ status: "counted", count: 1 });
     expect(await graphContext(root)).toContain("1 uncommitted code file(s)");
   });
 }, 30_000);

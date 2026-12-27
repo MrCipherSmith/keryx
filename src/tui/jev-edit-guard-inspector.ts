@@ -91,7 +91,6 @@ export interface EditGuardModalOptions {
   /** Flip `review.jev.edit_guard` and persist it. Never itself refetches — the modal calls `loadStatus` right after. */
   toggle: () => Promise<void>;
   onKeypress: (handler: (key: { name: string; sequence: string }) => void) => () => void;
-  renderer?: { width?: number; height?: number };
   inputBlocked?: () => boolean;
   /** Surfaced on a failed toggle/refresh — never thrown into the modal. */
   onError?: (message: string) => void;

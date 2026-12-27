@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { attemptRoundLabel, summarizeReview, type ReviewAttemptSummary, type ReviewRow } from "./review-entity";
 import type { ReviewRecord, ReviewRound } from "./review-state";
 import type { DeskRun } from "./desk-run-types";
-import { mergeReviewStateRows, recordMatches, roundAttempts, savedRoundNumber, withSessionRounds } from "./review-state-rows";
+import { mergeReviewStateRows, recordMatches, roundAttempts, savedRoundPass, withSessionRounds } from "./review-state-rows";
 import { deskOptionsKey } from "./desk-run-options";
 
 const sha = (c: string) => c.repeat(40);
@@ -216,12 +216,12 @@ test("recovery reads the stored duration, cap and original deadline; an unparsea
 test("the round a head has in review.json is read by pull request and head, whatever packages exist", () => {
   const records = [record([round(), round({ number: 2, headSha: sha("c"), previousRound: 1 })]),
     record([round({ number: 5, headSha: sha("c") })], { id: "org-repo-13-me", pr: { repo: "org/repo", number: 13, url: "https://github.com/org/repo/pull/13", repositoryId: "gid" } })];
-  expect(savedRoundNumber(records, "Org/Repo", 12, sha("c").toUpperCase())).toBe(2);
-  expect(savedRoundNumber(records, "org/repo", 12, sha("b"))).toBe(1);
+  expect(savedRoundPass(records, "Org/Repo", 12, sha("c").toUpperCase())?.round).toBe(2);
+  expect(savedRoundPass(records, "org/repo", 12, sha("b"))?.round).toBe(1);
   // Another pull request's rounds, an unknown head and another repository give nothing.
-  expect(savedRoundNumber(records, "org/repo", 12, sha("d"))).toBeUndefined();
-  expect(savedRoundNumber(records, "org/other", 12, sha("c"))).toBeUndefined();
-  expect(savedRoundNumber(records, "org/repo", 13, sha("c"))).toBe(5);
+  expect(savedRoundPass(records, "org/repo", 12, sha("d"))?.round).toBeUndefined();
+  expect(savedRoundPass(records, "org/other", 12, sha("c"))?.round).toBeUndefined();
+  expect(savedRoundPass(records, "org/repo", 13, sha("c"))?.round).toBe(5);
 });
 
 describe("the PR round of a package reaches the Desktop projection", () => {

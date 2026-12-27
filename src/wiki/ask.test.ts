@@ -392,3 +392,15 @@ test("R1-F4: a Target-Harnesses-restricted memory entry is cited only to the har
   const unbound = await wikiAsk({ cwd: root, question: "zebrafish restricted decision" });
   expect(unbound.citations.some((c) => c.path === "memory/decisions/codex-only.md")).toBe(false);
 });
+
+test("AC1 (wiki): when a page carries both spellings, the wiki (unhyphenated) one wins", async () => {
+  await writeFile(
+    path.join(root, ".metaproject", "wiki", "architecture", "both-spellings.md"),
+    "# Both spellings probe\n\nType: architecture\nStatus: accepted\nValid-From: 2999-01-01\nValidFrom: 2026-01-01\n\n## Summary\n\nBoth spellings precedence probe rollout instructions.\n",
+    "utf8",
+  );
+
+  const result = await wikiAsk({ cwd: root, question: "both spellings precedence probe rollout instructions" });
+
+  expect(result.citations.map((c) => c.path)).toContain("wiki/architecture/both-spellings.md");
+});

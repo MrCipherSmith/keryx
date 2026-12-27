@@ -2,8 +2,7 @@
 // health check (W1-AC11). Every entry gets a `keep | improve | update |
 // retire | merge` verdict with a reason that names THAT skill's own
 // evidence — never a bare verdict, and never a reason two different skills
-// share verbatim (`assertReasonsSpecific`, called before every report is
-// written).
+// share verbatim (`tagDuplicateReasons` marks any that do).
 //
 // Verdict precedence, per the workstream's design:
 //   1. authoring lint errors            -> improve
@@ -14,7 +13,7 @@
 //   6. otherwise                        -> keep
 //
 // Every branch's reason is PREFIXED with the skill's own id — not decoration,
-// the mechanism `assertReasonsSpecific` relies on to stay true on the real
+// the mechanism `tagDuplicateReasons` relies on to stay true on the real
 // 72-skill catalog: two skills can legitimately land on the same lint rule,
 // the same closest neighbor, or the same trigger count, and prefixing with
 // the id this reason is ABOUT is what keeps two such reasons from ever being
@@ -387,47 +386,13 @@ export function stripSkillIdentity(reason: string, skillId: string): string {
 }
 
 /**
- * Throws when two DIFFERENT skills' reasons carry the same evidence once
- * each one's own id/name is stripped out — a stocktake report must never
- * ship a generic, reused verdict (W1-AC11). Kept as a GUARD, exercised as a
- * test-level assertion against the bundled catalog's own report shape
- * (`stocktake.test.ts`), and directly with hand-built fixtures — not called
- * from `runStocktake` itself.
- *
- * R2-3 (flow 309 review round 2): the F23 fix called this from
- * `runStocktake` at RUNTIME, so three near-duplicate skills (identical
- * description, identical lint/overlap evidence once each one's own id is
- * stripped — a real, legitimate shape: it's exactly the situation the
- * `merge` verdict exists to report) crashed the whole run with no report at
- * all, on exactly the catalogs stocktake most needs to finish reporting on.
- * `runStocktake` now calls `tagDuplicateReasons` below instead, which
- * records the collision on the entry (`duplicateReasonOf`) rather than
- * throwing, so a real report is always produced (exit 0). This function
- * stays available, and stays throwing, for tests that want the guard
- * itself — e.g. asserting the real bundled catalog has zero such collisions.
- */
-export function assertReasonsSpecific(report: StocktakeReport): void {
-  const seen = new Map<string, string>();
-  for (const entry of report.entries) {
-    const stripped = stripSkillIdentity(entry.reason, entry.skillId);
-    const owner = seen.get(stripped);
-    if (owner !== undefined && owner !== entry.skillId) {
-      throw new Error(
-        `stocktake reason not skill-specific — identical evidence once each skill's own id is stripped, for ${owner} and ${entry.skillId}: "${entry.reason}"`,
-      );
-    }
-    seen.set(stripped, entry.skillId);
-  }
-}
-
-/**
- * Runtime companion to `assertReasonsSpecific` (R2-3): tags an entry whose
+ * R2-3: tags an entry whose
  * reason collides with an earlier entry's, once each one's own id is
  * stripped, with `evidence.duplicateReasonOf` — the id of the entry it
  * collided with — instead of throwing. `entries` should already be in the
  * report's final (sorted) order, so "earlier" is deterministic across runs.
  */
-function tagDuplicateReasons(entries: readonly StocktakeEntry[]): StocktakeEntry[] {
+export function tagDuplicateReasons(entries: readonly StocktakeEntry[]): StocktakeEntry[] {
   const seen = new Map<string, string>();
   return entries.map((entry) => {
     const stripped = stripSkillIdentity(entry.reason, entry.skillId);

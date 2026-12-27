@@ -32,7 +32,6 @@ export type SwitchName = "addressBook" | "service" | "capabilities" | "doneCard"
 export type SwitchConfigKey = `switches.${SwitchName}`;
 /** The assistant chat's own provider and model (review r1 F-064). An empty value on the CLI means not chosen. */
 export type ChatConfigKey = "chat.provider" | "chat.model";
-export type AssistantConfigKey = TimingConfigKey | ChatConfigKey;
 
 /** The chat's provider and model as one choice; "" is not chosen. */
 export interface ChatModelPair {

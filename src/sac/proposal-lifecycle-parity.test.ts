@@ -4,8 +4,8 @@ import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildMcpContext } from "../mcp/dispatch";
-import { redactToolOutput } from "../mcp/redact-seam";
 import { createMcpServer } from "../mcp/server";
+import { validateSerializedOutput } from "../security/service";
 import { createWikiGuardedTargetWriter, ProposalLifecycleService } from "./proposal-lifecycle";
 import { localWorkspaceAuthorizationServer, WorkspaceService } from "./workspace-service";
 import { createTrustedWrapUpAuthority } from "./trusted-wrap-up";
@@ -70,13 +70,12 @@ test("actual CLI and real stdio MCP SDK preserve terminal review and replay pari
 // is asserted on every run rather than sampled.
 //
 // SCOPE, stated because the first version of this comment overstated it (found
-// in flow 260's own review round): this calls `redactToolOutput`, the
-// serialized-content wrapper, NOT `dispatchCallTool`. Both converge on the same
+// in flow 260's own review round): this calls `validateSerializedOutput`, the
+// serialized-content adapter, NOT `dispatchCallTool`. Both converge on the same
 // `validateOutputForTransport` floor — which is where the defect lived, so the
 // regression is genuinely pinned — but the live dispatch wiring is covered by
 // the SDK test above, not by this one.
 test("the serialized-output floor returns a review event verbatim, phone-shaped correlationId and all", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "keryx-sac-parity-redact-"));
   const event = {
     event: {
       // The exact id from the CI failure that opened flow 260.
@@ -97,7 +96,7 @@ test("the serialized-output floor returns a review event verbatim, phone-shaped 
     },
   };
   const serialized = JSON.stringify(event);
-  const throughSeam = await redactToolOutput(root, serialized);
+  const throughSeam = validateSerializedOutput(serialized).text;
   expect(JSON.parse(throughSeam)).toEqual(event);
   expect(throughSeam).toContain("730344f3-3668-4760-9056-bf7292686b67");
 });

@@ -17,9 +17,6 @@ import {
 /** The longest `body` the message schema allows. */
 export const MESSAGE_BODY_MAX = 6000;
 
-/** What a sender other than keryx may send. `repair` is keryx's alone. */
-export const SENDER_MESSAGE_KINDS: readonly ChildMessageKind[] = ["continue", "correct", "answer", "extend", "wrap_up"];
-
 export interface ValidateMessageOptions {
   /** Who sends it. keryx stamps this; whatever `origin` the value carries is replaced. */
   readonly origin: ChildMessageOrigin;

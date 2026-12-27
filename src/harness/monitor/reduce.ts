@@ -3,8 +3,7 @@
 // Two-layer monitoring (spec §Data Contracts.4): this module is the PURE
 // accounting layer. `reduceAgents` folds a canonical `agent-event` stream
 // (`.metaproject/core/gdskills/contracts/agent-event.schema.json`) into a
-// per-dispatch snapshot; `diffAgents` derives ordered delta events between two
-// snapshots. Neither reads a clock/RNG, the network, or the filesystem — all I/O
+// per-dispatch snapshot. It reads no clock/RNG, network, or filesystem — all I/O
 // and any arrival-ordered rendering live in the CLI/display layer (`keryx agents
 // monitor`). Identical inputs yield deep-equal, stable-ordered output, so a
 // snapshot is replayable and hashable.
@@ -160,39 +159,4 @@ export function reduceAgents(events: readonly AgentEvent[]): AgentsSnapshot {
     a.dispatchId < b.dispatchId ? -1 : a.dispatchId > b.dispatchId ? 1 : 0,
   );
   return { runId, agents };
-}
-
-/** A single monitoring delta between two snapshots. */
-export interface AgentDelta {
-  dispatchId: string;
-  kind: "spawned" | "running" | "idle" | "done" | "failed" | "blocked";
-}
-
-/**
- * Derive ordered delta events between two snapshots: a dispatch present only in
- * `next` is `spawned`; one present only in `prev` is `idle` (stopped reporting);
- * one present in both whose status changed emits its new status
- * (running/done/failed/blocked). Deterministic; deltas are sorted by
- * `dispatchId`. Pure.
- */
-export function diffAgents(prev: AgentsSnapshot, next: AgentsSnapshot): AgentDelta[] {
-  const prevById = new Map(prev.agents.map((a) => [a.dispatchId, a]));
-  const nextById = new Map(next.agents.map((a) => [a.dispatchId, a]));
-  const deltas: AgentDelta[] = [];
-
-  for (const rec of next.agents) {
-    const before = prevById.get(rec.dispatchId);
-    if (before === undefined) {
-      deltas.push({ dispatchId: rec.dispatchId, kind: "spawned" });
-    } else if (before.status !== rec.status && rec.status !== "unknown") {
-      deltas.push({ dispatchId: rec.dispatchId, kind: rec.status });
-    }
-  }
-  for (const rec of prev.agents) {
-    if (!nextById.has(rec.dispatchId)) {
-      deltas.push({ dispatchId: rec.dispatchId, kind: "idle" });
-    }
-  }
-
-  return deltas.sort((a, b) => (a.dispatchId < b.dispatchId ? -1 : a.dispatchId > b.dispatchId ? 1 : 0));
 }

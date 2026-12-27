@@ -60,10 +60,7 @@ export type ResolvedModel = { model: ReviewerModelBlock; modelClass?: string | u
 /** Everything a spawner needs for one reviewer; paths come both absolute and project-relative. */
 export type ReviewerSpawn = {
   reviewer: string;
-  wave: number;
-  attempt: number;
   projectRoot: string;
-  packageDir: string;
   /** The child's task text: pointers to its definition, its input and its slices. */
   task: string;
   inputPath: string;
@@ -72,9 +69,7 @@ export type ReviewerSpawn = {
   resultFile: string;
   /** This wave's slice ids, and their files absolute and project-relative, in the same order. */
   slices: string[];
-  slicePaths: string[];
   sliceFiles: string[];
-  definition?: string | undefined;
   model: ReviewerModelBlock;
   modelClass?: string | undefined;
   reviewWave: { package: string; pass: string };
@@ -184,7 +179,6 @@ type DriverJson = Record<string, unknown> & { reviewer?: unknown; definition?: u
 type Prepared = {
   dispatch: NextDispatch;
   spawn: ReviewerSpawn;
-  driverPath: string;
 };
 
 type Outcome = { status: ReviewerStatus; detail?: string; text?: string };
@@ -221,7 +215,7 @@ export async function dispatchWave(options: DispatchWaveOptions, deps: DispatchW
     try {
       const prepared = await prepareReviewer({ dispatch, packageDir, projectRoot, manifest, round, reviewers, resolveModel: deps.resolveModel });
       if ("refused" in prepared) {
-        results.set(key, { reviewer: dispatch.reviewer, status: "failed", wave: dispatch.wave, attempts: 0, detail: prepared.refused, ...prepared.paths });
+        results.set(key, { reviewer: dispatch.reviewer, status: "failed", wave: dispatch.wave, attempts: 0, detail: prepared.refused });
         continue;
       }
       ready.push(prepared);
@@ -236,7 +230,7 @@ export async function dispatchWave(options: DispatchWaveOptions, deps: DispatchW
   for (const prepared of ready) {
     const outcome = first.get(taskKey(prepared.dispatch)) ?? { status: "failed" as const, detail: "the spawner returned no outcome" };
     if (outcome.status === "empty" || outcome.status === "rate_limited") {
-      retry.push({ ...prepared, spawn: { ...prepared.spawn, attempt: 2 } });
+      retry.push(prepared);
       const wanted = outcome.status === "rate_limited"
         ? retryAfterMs(outcome.text ?? "") ?? options.rateLimitBackoffMs ?? DEFAULT_RATE_LIMIT_BACKOFF_MS
         : options.emptyBackoffMs ?? DEFAULT_EMPTY_BACKOFF_MS;
@@ -323,7 +317,7 @@ async function outsideSlices(packageDir: string): Promise<string[]> {
 }
 
 /** The reviewer's input, validated and written, its driver's `model` filled, and the spawn request; or why not. */
-async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refused: string; paths: { input?: string } }> {
+async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refused: string }> {
   const { dispatch, packageDir, projectRoot, manifest, round } = input;
   const rel = (file: string): string => toPosix(path.relative(projectRoot, file));
   const name = `${dispatch.reviewer}-w${dispatch.wave}`;
@@ -334,7 +328,7 @@ async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refuse
 
   const resolved = await input.resolveModel(dispatch);
   if (resolved.model.dispatchable === false) {
-    return { refused: "routing did not authorize a model for this reviewer (review tier: dispatchable false)", paths: {} };
+    return { refused: "routing did not authorize a model for this reviewer (review tier: dispatchable false)" };
   }
 
   const slices = manifest.slices.filter((entry) => dispatch.slices.includes(entry.id));
@@ -382,7 +376,7 @@ async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refuse
   const inputPath = path.join(packageDir, INPUTS_DIR, `${name}.json`);
   const check = await checkDispatch([reviewerInput], { manifest, pathExists: (file) => existsSync(path.resolve(projectRoot, file)) });
   if (!check.ok) {
-    return { refused: `reviewer input refused by dispatch-check: ${check.errors.map((error) => `${error.code}${error.path === undefined ? "" : ` ${error.path}`}: ${error.message}`).join("; ")}`, paths: {} };
+    return { refused: `reviewer input refused by dispatch-check: ${check.errors.map((error) => `${error.code}${error.path === undefined ? "" : ` ${error.path}`}: ${error.message}`).join("; ")}` };
   }
   await writeFileAtomic(inputPath, `${JSON.stringify(reviewerInput, null, 2)}\n`);
 
@@ -403,24 +397,19 @@ async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refuse
   const reviewWave = dispatch.reviewWave ?? { package: packageDir, pass: "round" };
   const spawn: ReviewerSpawn = {
     reviewer: dispatch.reviewer,
-    wave: dispatch.wave,
-    attempt: 1,
     projectRoot,
-    packageDir,
     task: reviewerTask({ dispatch, inputFile: rel(inputPath), resultFile: rel(resultPath), sliceFiles, definition, model: resolved.model }),
     inputPath,
     inputFile: rel(inputPath),
     resultPath,
     resultFile: rel(resultPath),
     slices: [...dispatch.slices],
-    slicePaths: [...dispatch.paths],
     sliceFiles,
-    ...(definition === undefined ? {} : { definition }),
     model: resolved.model,
     ...(resolved.modelClass === undefined ? {} : { modelClass: resolved.modelClass }),
     reviewWave: { package: rel(path.resolve(reviewWave.package)), pass: reviewWave.pass },
   };
-  return { dispatch, spawn, driverPath };
+  return { dispatch, spawn };
 }
 
 /** The reviewer's task: pointers, never pasted contracts (Reviewer brief, lines U, Y, Z). */

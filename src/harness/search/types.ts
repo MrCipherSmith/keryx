@@ -12,7 +12,6 @@ export interface SandboxedWebRequest {
   capability: "local-search" | "public-search";
   url: string;
   method: "GET" | "POST";
-  query?: string;
   body?: Record<string, unknown>;
   /** One credential is delivered to the final transport boundary, never via env or URL. */
   credential?: CredentialInjection;
@@ -44,7 +43,6 @@ export interface SearchFieldDescriptor {
   label: string;
   required: boolean;
   defaultValue?: string;
-  secret?: false;
 }
 
 export interface SearchCredentialSchema {
@@ -92,12 +90,6 @@ export interface SearchConnectionResult {
    * transport fault it sends the operator to retry a dead account.
    */
   reason?: "missing-credential" | "invalid-credential" | "transport-failed" | "incompatible-response" | "rate-limited" | "insufficient-balance";
-}
-
-export interface SearchProviderConnectionState {
-  providerId: SearchProviderId;
-  status: "connected" | "disconnected";
-  reason?: SearchConnectionResult["reason"];
 }
 
 export interface SearchProviderDescriptor {
@@ -177,10 +169,5 @@ export class SearchRefusalError extends Error {
   constructor(message: string, readonly scope: SearchRefusalScope = "transient") {
     super(message);
     this.name = "SearchRefusalError";
-  }
-
-  /** Only an account-scoped refusal means "every later call will fail too". */
-  get permanent(): boolean {
-    return this.scope !== "transient";
   }
 }

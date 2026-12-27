@@ -57,7 +57,6 @@ export function parsePrBodySections(body: string): readonly PrBodySection[] {
 }
 
 export interface PrConformFacts {
-  readonly title: string;
   readonly sections: readonly PrBodySection[];
   readonly scope: ReviewScope;
 }
@@ -65,7 +64,6 @@ export interface PrConformFacts {
 /** AC3: gather the pr-kind deterministic facts — sections, and the hand-written size (`buildReviewScope`'s counts, drops excluded). */
 export function computePrConformFacts(input: { readonly title: string; readonly body: string; readonly diff: string }): PrConformFacts {
   return {
-    title: input.title,
     sections: parsePrBodySections(input.body),
     scope: buildReviewScope(input.diff),
   };

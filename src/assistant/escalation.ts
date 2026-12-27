@@ -812,10 +812,6 @@ export interface RenderedEscalation {
   verbs: CallbackVerb[];
   /** The option ids the option buttons offer, by button index; empty when none is offered. Kept with the record. */
   options: string[];
-  /** False when the full request was cut, here or by the session leg before the row was written: then no Allow button is offered. */
-  fullyShown: boolean;
-  /** True when the request held hidden characters (shown as `⟦U+XXXX⟧`): then no Allow button is offered. */
-  hiddenChars: boolean;
 }
 
 const BUTTON_TEXT: Record<Exclude<CallbackVerb, "opt" | "alt">, string> = { allow: "✅ Allow", deny: "❌ Deny", ask: "💬 Ask", other: "✏️ Other answer" };
@@ -978,8 +974,6 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
     lines.push(`<b>Not shown in full</b>: ${escapeHtml(`${edit.cut}${edit.enough ? "" : ` ${allowWord} is not offered here.`}`)}`);
   } else if (!fitsHere) {
     lines.push(`<b>Not shown in full</b>: ${escapeHtml(`the request is longer than this message can show, so ${allowWord} is not offered here: read it whole and answer in Keryx Desktop (the Assistant's Status panel or the session's own card).`)}`);
-  } else if (cutBySession) {
-    lines.push(`<b>Not shown in full</b>: ${escapeHtml("the session cut the request before it reached the assistant, so Allow is not offered here: read it whole and answer in Keryx Desktop (the Assistant's Status panel or the session's own card).")}`);
   }
   if (request.untrustedOrigin === true) lines.push(`⚠️ <b>After outside text</b>: ${escapeHtml(UNTRUSTED_ORIGIN_WARNING)}`);
   if (hiddenChars) {
@@ -1027,7 +1021,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
         ...(verbs.includes("other") ? [[button("other")]] : []),
         ...(copyable ? [[copyTextButton("📋 Copy", shownCommand)]] : []),
       ];
-  return { text: lines.join("\n"), inlineKeyboard, verbs, options: optionIds, fullyShown, hiddenChars };
+  return { text: lines.join("\n"), inlineKeyboard, verbs, options: optionIds };
 }
 
 /**

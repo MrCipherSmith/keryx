@@ -105,7 +105,6 @@ export function ActivityPanel({ sessionId, subagents, tasks, api, tab: pane, sub
 
 function StatusDot({ status }: { status: string }) {
   if (status === "running") return <Spinner size={12} />;
-  if (status === "idle") return <Icon name="circle" size={12} />;
   if (status === "approval") return <Icon name="alert" size={13} />;
   if (status === "done" || status === "completed") return <Icon name="circleCheck" size={13} />;
   if (status === "failed" || status === "killed") return <Icon name="circleX" size={13} />;

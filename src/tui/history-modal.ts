@@ -313,7 +313,6 @@ export function openHistoryModal(otui: OpenTui, chrome: ModalChrome, snapshot: H
         searching?.abort();
         scroll.onMouseScroll = undefined;
         r.off(otui.CliRenderEvents.FRAME, frame);
-        void ready.then((source) => source.close()).catch(() => {});
       };
     },
   });

@@ -3,8 +3,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import {
-  deepMerge,
-  loadCapabilityConfig,
   parseCapabilitySelections,
   reconcileManifestCapability,
   type CapabilityDescriptor,
@@ -51,7 +49,7 @@ test("parseCapabilitySelections maps --<cap>/--no-<cap>; omits unset (default OF
   expect(parseCapabilitySelections([], registry)).toEqual([]);
 });
 
-test("init: --<cap> writes the enriched manifest entry + module config; modules stay enabled", async () => {
+test("init: --<cap> writes the enriched manifest entry; modules stay enabled", async () => {
   await writeManifest({
     modules: {
       gdgraph: { enabled: true, commands: ["build"] },
@@ -73,11 +71,6 @@ test("init: --<cap> writes the enriched manifest entry + module config; modules 
   expect(
     (manifest.modules as Record<string, { enabled?: boolean }>).security?.enabled,
   ).toBe(true);
-
-  const config = JSON.parse(
-    await readFile(path.join(root, ".metaproject", "gdref.config.json"), "utf8"),
-  ) as { capabilities: { transform: { enabled: boolean } } };
-  expect(config.capabilities.transform.enabled).toBe(true);
 });
 
 test("init: empty selections leave the manifest byte-identical (golden rule)", async () => {
@@ -91,30 +84,6 @@ test("init: empty selections leave the manifest byte-identical (golden rule)", a
 
   const after = await readFile(path.join(root, ".metaproject", "metaproject.json"), "utf8");
   expect(after).toBe(before);
-});
-
-test("config deep-merge overlays partial user config; malformed JSON falls back to defaults", async () => {
-  // Partial user config: override one field, keep defaults for the rest.
-  await writeFile(
-    path.join(root, ".metaproject", "gdref.config.json"),
-    JSON.stringify({ capabilities: { transform: { grammarsPath: "/custom" } } }),
-    "utf8",
-  );
-  const merged = await loadCapabilityConfig(root, REFERENCE_CAPABILITY_DESCRIPTOR, true);
-  const transform = (merged.capabilities as Record<string, Record<string, unknown>>).transform!;
-  expect(transform.grammarsPath).toBe("/custom");
-  expect(transform.enabled).toBe(true); // default preserved via deep-merge
-
-  // Malformed JSON → defaults (never throws).
-  await writeFile(
-    path.join(root, ".metaproject", "gdref.config.json"),
-    "{ not valid json",
-    "utf8",
-  );
-  const fallback = await loadCapabilityConfig(root, REFERENCE_CAPABILITY_DESCRIPTOR, false);
-  const fallbackTransform = (fallback.capabilities as Record<string, Record<string, unknown>>)
-    .transform!;
-  expect(fallbackTransform.enabled).toBe(false);
 });
 
 test("update: reconciles a new capability disabled without disabling enabled modules", async () => {
@@ -161,13 +130,4 @@ test("reconcileManifestCapability skips a selection whose module is absent", () 
     enabled: true,
   });
   expect(changed).toBe(false);
-});
-
-test("deepMerge merges nested objects and replaces arrays/scalars", () => {
-  const base: Record<string, unknown> = { a: { x: 1, y: 2 }, list: [1] };
-  const override: Record<string, unknown> = { a: { y: 9 }, list: [2, 3] };
-  expect(deepMerge(base, override)).toEqual({
-    a: { x: 1, y: 9 },
-    list: [2, 3],
-  });
 });

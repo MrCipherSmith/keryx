@@ -1138,8 +1138,6 @@ export type BrevityResult = {
   truncated: boolean;
   /** The sentences that did not fit. They live in the flow package, which the link points at. */
   dropped: string[];
-  /** True when the character ceiling, rather than the sentence budget, did the cutting. */
-  truncatedByChars: boolean;
 };
 
 /**
@@ -1216,7 +1214,6 @@ export function enforceReplyBrevity(
     );
   }
   let body = truncated ? kept.join(" ") : text.trim();
-  let truncatedByChars = false;
 
   if (render(body, truncated).length > maxChars && !hasLink) {
     throw new Error(
@@ -1228,7 +1225,6 @@ export function enforceReplyBrevity(
   while (render(body, truncated).length > maxChars && kept.length > 1) {
     dropped.unshift(kept.pop() as string);
     truncated = true;
-    truncatedByChars = true;
     body = kept.join(" ");
   }
 
@@ -1249,12 +1245,11 @@ export function enforceReplyBrevity(
     // 500 would post three words and call it an answer.
     body = `${(boundary > room / 2 ? cut.slice(0, boundary) : cut).trimEnd()}…`;
     truncated = true;
-    truncatedByChars = true;
     // The whole sentence is what the link now has to be able to show.
     dropped.unshift(whole);
   }
 
-  return { body: render(body, truncated), sentences: kept.length, truncated, dropped, truncatedByChars };
+  return { body: render(body, truncated), sentences: kept.length, truncated, dropped };
 }
 
 /**
@@ -1317,8 +1312,6 @@ export type PlannedReply = {
   endpoint: string;
   body: string;
   truncated: boolean;
-  /** Why this is a top-level comment rather than a threaded one, when it is. */
-  modeReason: string;
 };
 
 /**
@@ -1422,7 +1415,6 @@ export function buildReplyPass(input: BuildReplyPassInput): ReplyPass {
       endpoint: routed.endpoint,
       body: brevity.body,
       truncated: brevity.truncated,
-      modeReason: routed.reason,
     };
   });
 
@@ -1446,32 +1438,26 @@ function assertTerminalDisposition(outcome: CommentOutcome): void {
 }
 
 /**
- * Where the reply goes, and why.
+ * Where the reply goes.
  *
  * A review comment has a thread and gets `POST .../comments/{id}/replies`. A
  * review submission body and a PR-level comment have no thread — GitHub offers no
- * reply endpoint for either — so those get one PR-level comment, and the reason is
- * recorded on the plan rather than left for a reader to infer from the endpoint.
+ * reply endpoint for either — so those get one PR-level comment.
  */
 export function routeReply(
   repo: string,
   number: number,
   comment: CollectedComment,
-): { mode: ReplyMode; endpoint: string; reason: string } {
+): { mode: ReplyMode; endpoint: string } {
   if (comment.source === "review-comment" && comment.threadId !== null) {
     return {
       mode: "thread-reply",
       endpoint: `repos/${repo}/pulls/${number}/comments/${comment.threadId}/replies`,
-      reason: "inline review comment: answered inside its own thread",
     };
   }
   return {
     mode: "issue-comment",
     endpoint: `repos/${repo}/issues/${number}/comments`,
-    reason:
-      comment.source === "review"
-        ? "review submission body: GitHub exposes no reply endpoint for a review, so the answer is one PR-level comment quoting its link"
-        : "PR-level comment: GitHub exposes no threaded reply for issue comments",
   };
 }
 
@@ -1503,7 +1489,6 @@ function buildOverflowSummary(
     endpoint: `repos/${input.repo}/issues/${input.number}/comments`,
     body: brevity.body,
     truncated: brevity.truncated,
-    modeReason: `reply cap ${maxReplies} reached; one summary comment stands for ${backlog.length} backlogged comment(s)`,
   };
 }
 

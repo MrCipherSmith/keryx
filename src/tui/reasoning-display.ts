@@ -61,7 +61,7 @@ export interface ReasoningHeaderInfo {
 }
 
 /**
- * Ordered fragments shared by both header formatters below: `duration` (when
+ * Ordered fragments of the block header formatter below: `duration` (when
  * known) reads as a direct modifier of "thought" ("thought for 12s"); every
  * fragment in `rest` is a separate fact joined by " · " — including `duration`
  * ITSELF when it is the only content and appears with no anchor word (the
@@ -84,24 +84,6 @@ function reasoningHeaderParts(info: ReasoningHeaderInfo): { duration: string | u
 }
 
 /**
- * `◆ thought for 12s · 1.8k tokens` — the one-line, non-block reasoning
- * header (`createTuiAgentIo`'s default, `commands/shell.ts`'s readline
- * onReasoningEnd). Unknown parts are simply omitted; a fully-unknown round
- * (no duration, no tokens, not redacted) is the bare `◆ thought`.
- */
-export function formatReasoningHeader(info: ReasoningHeaderInfo): string {
-  const { duration, rest } = reasoningHeaderParts(info);
-  let out = "◆ thought";
-  if (duration !== undefined) {
-    out += ` ${duration}`;
-  }
-  if (rest.length > 0) {
-    out += ` · ${rest.join(" · ")}`;
-  }
-  return out;
-}
-
-/**
  * `for 12s · 1.8k tokens` (no `◆ thought` prefix and no leading separator) —
  * for the TUI's collapsible block `summary`, appended after `blockLabel`'s
  * own `▸ thought (N lines) · hint` header (see `attachBlockIo`). `""` when
@@ -116,8 +98,8 @@ export function formatReasoningBlockSummary(info: ReasoningHeaderInfo): string {
 /**
  * `◆ thought for Ns (N lines)` — the non-TUI, non-block single-line reasoning
  * summary (flow 056's original `◆ thought (N lines)` format, now duration-
- * aware). A redacted round with no visible lines uses the same
- * "hidden by provider" wording as {@link formatReasoningHeader} instead of
+ * aware). A redacted round with no visible lines uses the
+ * "hidden by provider" wording instead of
  * claiming "(0 lines)".
  */
 export function formatReasoningOneLiner(info: {

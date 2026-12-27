@@ -282,8 +282,6 @@ export interface StreamSegmenter {
   /** Feed the next streamed chunk and return the updated segment list. */
   push(chunk: string): StreamSegments;
   state(): StreamSegments;
-  /** Drop all state (start of a new assistant message). */
-  reset(): void;
 }
 
 /**
@@ -304,7 +302,7 @@ export interface StreamSegmenter {
  * guess would mean un-freezing it, which is exactly what R1 forbids.
  */
 export function createStreamSegmenter(): StreamSegmenter {
-  let frozen: MdSegment[] = [];
+  const frozen: MdSegment[] = [];
   let lines: string[] = [];
   let partial = "";
   let marker = "";
@@ -362,14 +360,6 @@ export function createStreamSegmenter(): StreamSegmenter {
       return state();
     },
     state,
-    reset: () => {
-      frozen = [];
-      lines = [];
-      partial = "";
-      marker = "";
-      lang = "";
-      inCode = false;
-    },
   };
 }
 
@@ -772,8 +762,6 @@ export interface AssistantMessageStream {
    * container.
    */
   finalize(text: string): void;
-  /** True while a message container is open (content streamed, not finalized). */
-  open(): boolean;
   /** Drop an in-flight message so the next push starts a new container. */
   reset(): void;
   /**
@@ -934,7 +922,6 @@ export function createAssistantMessageStream(
       }
       message = undefined;
     },
-    open: () => message !== undefined,
     reset: () => {
       if (message === undefined) {
         return;

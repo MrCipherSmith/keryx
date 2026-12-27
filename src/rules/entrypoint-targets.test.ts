@@ -47,7 +47,6 @@ describe("normalizeEntrypointTargets", () => {
     const raw = { index: ".metaproject/index.md", root: [CLAUDE_LOCAL, CODEX_LOCAL], claudeSettings: SETTINGS_LOCAL };
     const result = normalizeEntrypointTargets(raw);
     expect(result.targets).toEqual({ root: [CLAUDE_LOCAL, CODEX_LOCAL], claudeSettings: SETTINGS_LOCAL });
-    expect(result.needsRewrite).toBe(false);
     expect(result.legacy).toEqual([]);
     expect(result.ignored).toEqual([]);
   });
@@ -56,7 +55,6 @@ describe("normalizeEntrypointTargets", () => {
     const raw = sharedEntrypointTargets();
     const result = normalizeEntrypointTargets(raw);
     expect(result.targets).toEqual(raw);
-    expect(result.needsRewrite).toBe(false);
     expect(result.legacy).toEqual([]);
   });
 
@@ -69,7 +67,6 @@ describe("normalizeEntrypointTargets", () => {
       ],
       claudeSettings: { path: ".claude/settings.json", scope: "shared" },
     });
-    expect(result.needsRewrite).toBe(true);
     expect(result.legacy).toEqual([
       { kind: "root", runtime: "codex", path: "AGENTS.md" },
       { kind: "root", runtime: "claude", path: "CLAUDE.md" },
@@ -84,7 +81,6 @@ describe("normalizeEntrypointTargets", () => {
       { runtime: "claude", path: "CLAUDE.md", scope: "shared" },
     ]);
     expect(result.legacy.map((entry) => entry.path)).toEqual(["AGENTS.md", "CLAUDE.md", ".claude/settings.json"]);
-    expect(result.needsRewrite).toBe(true);
   });
 
   test("a legacy lowercase file name keeps its own path", () => {
@@ -100,7 +96,6 @@ describe("normalizeEntrypointTargets", () => {
       const result = normalizeEntrypointTargets(raw);
       expect(result.targets).toEqual(sharedEntrypointTargets());
       expect(result.legacy).toHaveLength(3);
-      expect(result.needsRewrite).toBe(true);
     }
   });
 
@@ -111,7 +106,6 @@ describe("normalizeEntrypointTargets", () => {
       claudeSettings: SETTINGS_LOCAL,
     });
     expect(result.legacy).toEqual([{ kind: "root", runtime: "codex", path: "AGENTS.md" }]);
-    expect(result.needsRewrite).toBe(true);
   });
 
   test("a Codex local entry with missing mode and source is completed", () => {
@@ -120,7 +114,6 @@ describe("normalizeEntrypointTargets", () => {
       claudeSettings: SETTINGS_LOCAL,
     });
     expect(result.targets.root[1]).toEqual(CODEX_LOCAL);
-    expect(result.needsRewrite).toBe(true);
     expect(result.legacy).toEqual([]);
   });
 
@@ -130,14 +123,12 @@ describe("normalizeEntrypointTargets", () => {
       claudeSettings: SETTINGS_LOCAL,
     });
     expect(skip.targets.root[1]).toEqual({ ...CODEX_LOCAL, mode: "skip" });
-    expect(skip.needsRewrite).toBe(false);
 
     const unknown = normalizeEntrypointTargets({
       root: [CLAUDE_LOCAL, { ...CODEX_LOCAL, mode: "sideways" }],
       claudeSettings: SETTINGS_LOCAL,
     });
     expect(unknown.targets.root[1]).toEqual(CODEX_LOCAL);
-    expect(unknown.needsRewrite).toBe(true);
   });
 
   test("an entry with a missing scope or path is completed from the field that is present", () => {
@@ -152,7 +143,6 @@ describe("normalizeEntrypointTargets", () => {
       root: [{ runtime: "claude", path: "CLAUDE.md", scope: "shared" }, CODEX_LOCAL],
       claudeSettings: { path: ".claude/settings.json", scope: "shared" },
     });
-    expect(result.needsRewrite).toBe(true);
     expect(result.legacy).toEqual([]);
   });
 
@@ -162,7 +152,6 @@ describe("normalizeEntrypointTargets", () => {
       claudeSettings: SETTINGS_LOCAL,
     });
     expect(result.targets.root[1]).toEqual({ runtime: "codex", path: "AGENTS.md", scope: "shared" });
-    expect(result.needsRewrite).toBe(true);
   });
 
   test("junk is ignored, reported, and never becomes a write target", () => {
@@ -170,7 +159,6 @@ describe("normalizeEntrypointTargets", () => {
     const result = normalizeEntrypointTargets({ root: junk, claudeSettings: "nope" });
     expect(result.targets).toEqual(sharedEntrypointTargets());
     expect(result.ignored).toEqual(junk);
-    expect(result.needsRewrite).toBe(true);
     expect(result.legacy).toHaveLength(3);
   });
 
@@ -192,7 +180,6 @@ describe("normalizeEntrypointTargets", () => {
     expect(result.ignored).toEqual([hostile]);
     expect(result.targets.root[1]).toEqual({ runtime: "codex", path: "AGENTS.md", scope: "shared" });
     expect(result.legacy).toEqual([{ kind: "root", runtime: "codex", path: "AGENTS.md" }]);
-    expect(result.needsRewrite).toBe(true);
   });
 
   // Flow 363 review round 1, F-001: a shared path and a Codex source are write
@@ -298,14 +285,12 @@ describe("normalizeEntrypointTargets", () => {
     const result = normalizeEntrypointTargets({ root: [CLAUDE_LOCAL, duplicate, CODEX_LOCAL], claudeSettings: SETTINGS_LOCAL });
     expect(result.targets.root).toEqual([CLAUDE_LOCAL, CODEX_LOCAL]);
     expect(result.ignored).toEqual([duplicate]);
-    expect(result.needsRewrite).toBe(true);
   });
 
   test("normalizing its own output is a fixed point", () => {
     const once = normalizeEntrypointTargets({ root: [CLAUDE_LOCAL, { runtime: "codex", scope: "local" }] });
     const twice = normalizeEntrypointTargets(once.targets);
     expect(twice.targets).toEqual(once.targets);
-    expect(twice.needsRewrite).toBe(false);
   });
 });
 

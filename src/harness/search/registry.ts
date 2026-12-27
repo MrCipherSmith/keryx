@@ -19,7 +19,6 @@ import type {
   SandboxedWebTransport,
   SearchConnectionResult,
   SearchCredentialResolver,
-  SearchProviderConnectionState,
   SearchProviderDescriptor,
   SearchProviderId,
   SearchResponse,
@@ -147,7 +146,6 @@ function deepseekSearchRequest(query: string, key: CredentialInjection): Sandbox
     capability: "public-search",
     url: DEEPSEEK_SEARCH_URL,
     method: "POST",
-    query,
     body: { query, count: MAX_RESULTS },
     credential: key,
   };
@@ -281,21 +279,6 @@ export class SearchProviderRegistry {
   get(id: SearchProviderId): SearchProviderDescriptor | undefined {
     return this.descriptors.find((descriptor) => descriptor.id === id);
   }
-
-  async testConfigured(configs: readonly { providerId: SearchProviderId; fields: Record<string, string> }[]): Promise<SearchProviderConnectionState[]> {
-    return Promise.all(configs.map(async (config) => {
-      const descriptor = this.get(config.providerId);
-      if (!descriptor) return { providerId: config.providerId, status: "disconnected" as const, reason: "incompatible-response" as const };
-      const result = await descriptor.testConnection(config.fields);
-      return result.ok
-        ? { providerId: config.providerId, status: "connected" as const }
-        : { providerId: config.providerId, status: "disconnected" as const, reason: result.reason };
-    }));
-  }
-}
-
-export function connectedProviderIds(states: readonly SearchProviderConnectionState[]): SearchProviderId[] {
-  return states.filter((state) => state.status === "connected").map((state) => state.providerId);
 }
 
 export function createSearchProviderRegistry(
@@ -318,7 +301,6 @@ export function createSearchProviderRegistry(
         capability: "public-search",
         url: duckduckgoLiteUrl(DUCKDUCKGO_HEALTHCHECK_QUERY),
         method: "GET",
-        query: DUCKDUCKGO_HEALTHCHECK_QUERY,
       });
       // An anomaly page (HTTP 202, or a 200 carrying the anomaly markers) is
       // DuckDuckGo REFUSING this machine, not a broken transport: the request
@@ -340,7 +322,6 @@ export function createSearchProviderRegistry(
           capability: "public-search",
           url: duckduckgoLiteUrl(query),
           method: "GET",
-          query,
           ...(signal ? { signal } : {}),
         });
         const parsed = duckduckgoSearchResponse(query, response.text);
@@ -373,12 +354,12 @@ export function createSearchProviderRegistry(
     documentationUrl: SEARXNG_DOCS_URL,
     capabilities: { localLoopback: true, supportsPublicationDate: true },
     async testConnection(fields) {
-      const response = await transport.request({ providerId: "searxng", capability: "local-search", url: searxngUrl(fields, "keryx healthcheck"), method: "GET", query: "keryx healthcheck" });
+      const response = await transport.request({ providerId: "searxng", capability: "local-search", url: searxngUrl(fields, "keryx healthcheck"), method: "GET" });
       const parsed = parseResponse(response);
       return parsed !== undefined && Array.isArray((parsed as Record<string, unknown>).results) ? { ok: true } : requestFailure(response);
     },
     async search(fields, query, signal) {
-      const response = await transport.request({ providerId: "searxng", capability: "local-search", url: searxngUrl(fields, query), method: "GET", query, ...(signal ? { signal } : {}) });
+      const response = await transport.request({ providerId: "searxng", capability: "local-search", url: searxngUrl(fields, query), method: "GET", ...(signal ? { signal } : {}) });
       const parsed = parseResponse(response);
       return normalize("searxng", query, parsed === undefined ? [] : resultsFrom(parsed), { title: "title", url: "url", snippet: "content", date: "publishedDate" });
     },
@@ -539,7 +520,7 @@ export function createSearchProviderRegistry(
 
 function remoteRequest(providerId: Exclude<SearchProviderId, "searxng" | "duckduckgo" | "deepseek">, endpoint: string, query: string, key: CredentialInjection): SandboxedWebRequest {
   if (providerId === "brave") {
-    return { providerId, capability: "public-search", url: `${endpoint}?q=${encodeURIComponent(query)}`, method: "GET", query, credential: key };
+    return { providerId, capability: "public-search", url: `${endpoint}?q=${encodeURIComponent(query)}`, method: "GET", credential: key };
   }
-  return { providerId, capability: "public-search", url: endpoint, method: "POST", query, body: { query, numResults: MAX_RESULTS }, credential: key };
+  return { providerId, capability: "public-search", url: endpoint, method: "POST", body: { query, numResults: MAX_RESULTS }, credential: key };
 }

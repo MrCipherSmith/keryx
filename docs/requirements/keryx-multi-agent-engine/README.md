@@ -44,7 +44,7 @@ Runtime evidence:
   (`needsWorktree`, `WorktreePort` seam, flow 096); `src/harness/child/peer.ts`
   (artifact-ref-only payload, pure-fold inboxes, fail-closed admission, flow 097).
 - **Monitoring fold (agents):** `src/harness/monitor/reduce.ts` (`reduceAgents`,
-  `diffAgents`, pure); CLI wired as `keryx agents monitor <events-file> [--json]`
+  pure); CLI wired as `keryx agents monitor <events-file> [--json]`
   via `src/cli.ts:150-151` → `src/commands/agents.ts`. NOTE: the actual CLI
   surface is `keryx agents monitor <events-file>` (offline fold against a captured
   events file), not the `keryx agents --json` live-snapshot form sketched in the

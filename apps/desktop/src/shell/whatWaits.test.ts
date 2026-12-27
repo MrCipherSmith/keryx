@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { FlowCard } from "../platform/commands";
-import { whatWaitsClauses, whatWaitsText, type WaitSources } from "./whatWaits";
+import { whatWaitsClauses, type WaitSources } from "./whatWaits";
 
 function flow(over: Partial<FlowCard> = {}): FlowCard {
   return {
@@ -38,7 +38,7 @@ describe("what waits for you", () => {
       ["flows-next", "flows", 2],
       ["sessions", "sessions", 1],
     ]);
-    expect(whatWaitsText(clauses)).toBe("2 reviews wait for you · 1 flow is blocked · 2 flows wait for your next step · 1 session asks you");
+    expect(clauses.map(c => c.text)).toEqual(["2 reviews wait for you", "1 flow is blocked", "2 flows wait for your next step", "1 session asks you"]);
   });
 
   test("a flow still initializing with no criteria, an unreadable one and a done one wait for nothing", () => {
@@ -61,21 +61,19 @@ describe("what waits for you", () => {
     const sources: WaitSources = { reviews: [review({ state: "needs_answer" })], flows: null, sessions: null };
     const clauses = whatWaitsClauses(sources);
     expect(clauses.map(c => c.id)).toEqual(["reviews"]);
-    expect(whatWaitsText(clauses)).toBe("1 review waits for you");
-    expect(whatWaitsText(clauses)).not.toContain("0");
+    expect(clauses.map(c => c.text)).toEqual(["1 review waits for you"]);
   });
 
   test("a loaded source with nothing waiting adds no clause, and when nothing waits the line is empty", () => {
     const clauses = whatWaitsClauses({ reviews: [review()], flows: [flow()], sessions: 0 });
     expect(clauses).toEqual([]);
-    expect(whatWaitsText(clauses)).toBe("");
     expect(whatWaitsClauses(none)).toEqual([]);
   });
 
   test("singular and plural wording", () => {
-    const text = (sources: WaitSources) => whatWaitsText(whatWaitsClauses(sources));
-    expect(text({ ...none, sessions: 1 })).toBe("1 session asks you");
-    expect(text({ ...none, sessions: 3 })).toBe("3 sessions ask you");
-    expect(text({ ...none, flows: [flow({ blocked: true }), flow({ dir: "b", blocked: true })] })).toBe("2 flows are blocked");
+    const text = (sources: WaitSources) => whatWaitsClauses(sources).map(c => c.text);
+    expect(text({ ...none, sessions: 1 })).toEqual(["1 session asks you"]);
+    expect(text({ ...none, sessions: 3 })).toEqual(["3 sessions ask you"]);
+    expect(text({ ...none, flows: [flow({ blocked: true }), flow({ dir: "b", blocked: true })] })).toEqual(["2 flows are blocked"]);
   });
 });

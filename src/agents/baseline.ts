@@ -21,9 +21,6 @@
 // (AC3) hold both compiled targets to this ONE constant, which is the part
 // that must never fork.
 
-/** Stable id for this baseline's text — bump only alongside a deliberate wording change. */
-export const PROMPT_DEFENSE_BASELINE_ID = "agents/prompt-defense-baseline/v1";
-
 /**
  * The exactly-one prompt-defense constant. `compile.ts` is the only producer
  * that reads this; no other module should format or fork its own copy.

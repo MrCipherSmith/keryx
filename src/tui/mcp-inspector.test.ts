@@ -4,9 +4,8 @@ import type { NormalizedToolDefinition } from "../harness/provider/types";
 import {
   approvalLabel,
   fitRowsByLines,
-  formatMcpListLines,
+  formatMcpRowLine,
   formatToolRowLines,
-  formatToolsListLines,
   isMcpToolsCommand,
   MCP_INSPECTOR_FOOTER,
   MCP_TAB_KEYS,
@@ -26,15 +25,12 @@ const RUNTIMES: readonly McpRuntimeStatus[] = [
   { id: "generic", filePath: null, connected: false, otherServers: [] },
 ];
 
-test("formatToolsListLines renders name, approval, and description; empty says so", () => {
-  const lines = formatToolsListLines(TOOLS);
-  expect(lines[0]).toContain("gdgraph_affected");
-  expect(lines[0]).toContain("none");
-  expect(lines[0]).toContain("blast radius");
-  expect(lines[1]).toContain("shell_exec");
-  expect(lines[1]).toContain("shell");
-  expect(formatToolsListLines([])).toEqual(["No tools available."]);
-});
+const rowLines = (
+  runtimes: readonly McpRuntimeStatus[],
+  selected: number,
+  status: Parameters<typeof formatMcpRowLine>[2],
+  width?: number,
+): string[] => runtimes.map((runtime, index) => formatMcpRowLine(runtime, index === selected, status, width));
 
 describe("AC5 — /tools rows wrap with a hanging indent under the description column", () => {
   const LONG: NormalizedToolDefinition = {
@@ -82,12 +78,6 @@ describe("AC5 — /tools rows wrap with a hanging indent under the description c
     for (const line of lines) expect(line.length).toBeLessThanOrEqual(50);
   });
 
-  test("the list joins a wrapped tool's lines into one entry, one per tool", () => {
-    const entries = formatToolsListLines([LONG, ...TOOLS], 80);
-    expect(entries).toHaveLength(3);
-    expect(entries[0]?.split("\n")).toEqual(formatToolRowLines(LONG, 80));
-  });
-
   test("no width means no wrap — the single line a caller without a measured panel always got", () => {
     expect(formatToolRowLines(LONG)).toHaveLength(1);
   });
@@ -114,7 +104,7 @@ describe("AC5 — the hanging wrap helper", () => {
 
 describe("AC5 — /integrate MCP client rows wrap the same way", () => {
   test("at width 60 the tail hangs under the status column and no line overflows", () => {
-    const lines = formatMcpListLines(RUNTIMES, 0, { kind: "idle" }, 60)[0]?.split("\n") ?? [];
+    const lines = rowLines(RUNTIMES, 0, { kind: "idle" }, 60)[0]?.split("\n") ?? [];
     expect(lines.length).toBeGreaterThan(1);
     // `> ` + label (20) + space.
     for (const line of lines.slice(1)) expect(line.slice(0, 23)).toBe(" ".repeat(23));
@@ -171,8 +161,8 @@ describe("AC6 — footer keys act on every tab; tab-only keys live on their tab"
   });
 });
 
-test("formatMcpListLines marks the selected row, shows status, and offers the opposite action", () => {
-  const lines = formatMcpListLines(RUNTIMES, 0, { kind: "idle" });
+test("formatMcpRowLine marks the selected row, shows status, and offers the opposite action", () => {
+  const lines = rowLines(RUNTIMES, 0, { kind: "idle" });
   expect(lines[0]?.startsWith(">")).toBe(true);
   expect(lines[0]).toContain("Cursor");
   expect(lines[0]).toContain("● keryx connected");
@@ -183,11 +173,11 @@ test("formatMcpListLines marks the selected row, shows status, and offers the op
   expect(lines[1]).toContain("[c] connect");
 });
 
-test("formatMcpListLines surfaces the OTHER MCP servers a client already has configured, capped and never for keryx itself", () => {
-  const lines = formatMcpListLines(RUNTIMES, 0, { kind: "idle" });
+test("formatMcpRowLine surfaces the OTHER MCP servers a client already has configured, capped and never for keryx itself", () => {
+  const lines = rowLines(RUNTIMES, 0, { kind: "idle" });
   expect(lines[0]).toContain("also has: context7, playwright");
   expect(lines[1]).not.toContain("also has:"); // claude has none configured
-  const manyServers = formatMcpListLines(
+  const manyServers = rowLines(
     [{ id: "cursor", filePath: "/p/.cursor/mcp.json", connected: false, otherServers: ["a", "b", "c", "d", "e", "f"] }],
     0,
     { kind: "idle" },
@@ -195,16 +185,12 @@ test("formatMcpListLines surfaces the OTHER MCP servers a client already has con
   expect(manyServers[0]).toContain("also has: a, b, c, d, +2 more");
 });
 
-test("formatMcpListLines never offers a connect/disconnect action for generic", () => {
-  const lines = formatMcpListLines(RUNTIMES, 2, { kind: "idle" });
+test("formatMcpRowLine never offers a connect/disconnect action for generic", () => {
+  const lines = rowLines(RUNTIMES, 2, { kind: "idle" });
   expect(lines[2]).toContain("Generic (manual)");
   expect(lines[2]).not.toContain("[c]");
   expect(lines[2]).not.toContain("[d]");
   expect(lines[2]).toContain("copy snippet manually");
-});
-
-test("formatMcpListLines on an empty registry says so", () => {
-  expect(formatMcpListLines([], 0, { kind: "idle" })).toEqual(["No MCP client runtimes registered."]);
 });
 
 test("presentMcpTools opens Tools+MCP tabs with the tab-agnostic footer", () => {

@@ -100,24 +100,23 @@ export function scenarioFromWikiPage(repoPath: string, content: string): Scenari
 /** A markdown heading and the text under it, up to the next heading at the same or a shallower level. */
 interface MarkdownSection {
   readonly heading: string;
-  readonly level: number;
   readonly text: string;
 }
 
 function markdownSections(content: string): readonly MarkdownSection[] {
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   const sections: MarkdownSection[] = [];
-  let current: { heading: string; level: number; body: string[] } | undefined;
+  let current: { heading: string; body: string[] } | undefined;
   const flush = (): void => {
     if (current === undefined) return;
-    sections.push({ heading: current.heading, level: current.level, text: current.body.join("\n").trim() });
+    sections.push({ heading: current.heading, text: current.body.join("\n").trim() });
     current = undefined;
   };
   for (const line of lines) {
     const match = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
     if (match !== null) {
       flush();
-      current = { heading: match[2]!, level: match[1]!.length, body: [] };
+      current = { heading: match[2]!, body: [] };
       continue;
     }
     if (current !== undefined) current.body.push(line);

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { classifyBaseline, classifyBaselineStatuses, type BaselineStatus } from "./baseline";
+import { classifyBaselineStatuses, type BaselineStatus } from "./baseline";
 
 test("classifies a passing main baseline separately from a failing PR", () => {
   const result = classifyBaselineStatuses("pass", "fail");
@@ -17,7 +17,7 @@ test("does not attribute a PR failure when main is already red", () => {
 });
 
 test("missing provenance is baseline-unknown", () => {
-  const result = classifyBaseline(null, null);
+  const result = classifyBaselineStatuses("unknown", "unknown");
   expect(result.classification).toBe("baseline-unknown");
   expect(result.prIntroducedFailure).toBe(false);
 });

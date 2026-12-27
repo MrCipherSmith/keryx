@@ -32,16 +32,6 @@ export {
 } from "./agent-hooks/runtimes";
 export type { RuntimeHook } from "./agent-hooks/runtimes";
 
-/**
- * The Claude settings file this project's security agent hooks live in,
- * relative to the project root — what `modules.security.hooks.agent` records.
- * Resolved per project (flow 361): `.claude/settings.local.json` unless the
- * manifest's `agentEntrypoints.claudeSettings` is shared.
- */
-export function agentSettingsRelativePath(projectRoot: string): string {
-  return CLAUDE_RUNTIME.relativePathFor(projectRoot);
-}
-
 export function agentSettingsPath(projectRoot: string): string {
   return CLAUDE_RUNTIME.settingsPath(projectRoot);
 }
@@ -57,20 +47,6 @@ export async function agentSettingsHasSecuritySentinel(projectRoot: string): Pro
   } catch {
     return false;
   }
-}
-
-// Backwards-compatible accessor for the managed Claude hook groups.
-export function securityAgentHookEntries(): {
-  UserPromptSubmit: unknown;
-  PreToolUse: unknown;
-} {
-  const rendered = CLAUDE_RUNTIME.merge({}) as {
-    hooks: { UserPromptSubmit: unknown[]; PreToolUse: unknown[] };
-  };
-  return {
-    UserPromptSubmit: rendered.hooks.UserPromptSubmit.at(-1),
-    PreToolUse: rendered.hooks.PreToolUse.at(-1),
-  };
 }
 
 // Install the managed guard hooks for one runtime, creating the settings file

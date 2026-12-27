@@ -431,7 +431,7 @@ async function fullTextPath(
 
 /**
  * Shrink old tool exchanges in `history` (in place, same array) when that saves
- * enough. A result already spilled by `spillLargeToolOutput` keeps its spill file; any
+ * enough. A result already spilled by `spillToolOutput` keeps its spill file; any
  * other is written to `<sessionDir>/tool-output/` first so a placeholder or record
  * line can always name a readable path. A failed write degrades to no path (the
  * archive still has the original).

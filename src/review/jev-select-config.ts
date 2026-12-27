@@ -57,12 +57,8 @@ export interface JevSelectEnabledOptions {
  * unset, `select` (one of the three `JEV_DEFAULT_ON_KEYS`) now defaults to
  * `true` when `/external` is on and a Jev credential resolves, `false`
  * otherwise — same fail-closed floor as before for a malformed/absent file.
+ * Returns the full `JevProfileFlagResult` (value + source) — see `readCiTriageEnabledDetailed`'s doc for why.
  */
-export async function readJevSelectEnabled(cwd: string, opts?: JevSelectEnabledOptions): Promise<boolean> {
-  return (await readJevSelectEnabledDetailed(cwd, opts)).value;
-}
-
-/** Same as {@link readJevSelectEnabled}, but returns the full `JevProfileFlagResult` (value + source) — see `readCiTriageEnabledDetailed`'s doc for why. */
 export async function readJevSelectEnabledDetailed(cwd: string, opts?: JevSelectEnabledOptions): Promise<JevProfileFlagResult> {
   const jev = await readReviewJevBlock(cwd);
   const raw = jev?.["select"];

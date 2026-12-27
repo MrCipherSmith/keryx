@@ -40,10 +40,6 @@ export const LOCAL_PROFILE_NAMES: readonly LocalProfileName[] = [
   "unattended-untrusted",
 ];
 
-export function isLocalProfileName(value: string): value is LocalProfileName {
-  return (LOCAL_PROFILE_NAMES as readonly string[]).includes(value);
-}
-
 /**
  * A read-only-review profile (`defaults.read = "allow"`), per
  * `policy-profile.schema.json`. Byte-identical to the literal it replaces in
@@ -262,14 +258,6 @@ export function compareProfiles(local: PolicyProfile, remote: PolicyProfile): Pr
 
   return { ok: widened.size === 0, widened: [...widened].sort() };
 }
-
-/**
- * The defaults a remote profile is held to when nothing else constrains it.
- *
- * Exported so a test can assert the stricter-by-default requirement against a
- * value rather than against a re-reading of the profile literal.
- */
-export const REMOTE_DEFAULT_PROFILE: LocalProfileName = "unattended-untrusted";
 
 // ---------------------------------------------------------------------------
 // Operator-facing profile names

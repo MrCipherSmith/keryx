@@ -10,6 +10,7 @@ import {
   COLUMN_CAP,
   computeViewport,
   edgeKindStyle,
+  VIEWPORT_PADDING,
   layoutNeighborhood,
   legendFor,
   nodeKindStyle,
@@ -196,7 +197,7 @@ describe("layoutNeighborhood — depth 1 (AC1, AC2)", () => {
 
   test("a depth-1 layout fits a 440 px wide canvas at zoom 0.8 or more", () => {
     const viewport = computeViewport(layout, 440, 194);
-    expect(layout.bounds.width * 0.8 <= 440 - 2 * viewport.padding).toBeTrue();
+    expect(layout.bounds.width * 0.8 <= 440 - 2 * VIEWPORT_PADDING).toBeTrue();
     expect(viewport.zoom >= 0.8).toBeTrue();
   });
 });
@@ -470,7 +471,7 @@ describe("style mapping", () => {
       contains: "dotted", defines: "dotted",
     } as const;
     for (const [kind, line] of Object.entries(styles)) {
-      expect(edgeKindStyle(kind as MetaprojectEdgeKind).lineStyle).toBe(line);
+      expect(edgeKindStyle(kind as MetaprojectEdgeKind)).toBe(line);
     }
   });
 });

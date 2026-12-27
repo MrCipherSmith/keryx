@@ -69,7 +69,7 @@ export interface OpenRecord {
   /**
    * Flow 400: true for a record from before the arms (no seeded assignment, so it is not part of the randomized
    * comparison). `import` stamps it on the records it writes; a record already on disk without `arm` is read as
-   * legacy through `stampLegacy` (the journal file is append-only and is not rewritten).
+   * legacy by `isLegacy` (the journal file is append-only and is not rewritten).
    */
   legacy?: true;
   /** Where the question was asked: "tui" (the default, also for a record without the field), "telegram", ... */

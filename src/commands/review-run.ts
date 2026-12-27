@@ -9,7 +9,7 @@ import { printErrorLine, printErrorText, printLine, printText } from "../lib/ter
 import { createTelegramNotifier, arbiterEscalateLine, endLine, NO_NOTIFIER, startLine, type RunNotifier } from "./review-notify";
 import { AUTONOMOUS_PROFILE, parseAutonomousRangeTarget, parseAutonomousTarget, type AutonomousTarget } from "../review/autonomous-profile";
 import { ARBITER_LOG_NAME, readArbiterLog } from "../review/arbiter-log";
-import { AutonomousRunLockedError, runAutonomousReview, type AutonomousRunOptions, type AutonomousRunResult } from "../review/autonomous-run";
+import { runAutonomousReview, type AutonomousRunOptions, type AutonomousRunResult } from "../review/autonomous-run";
 
 export const RUN_FLAGS = [
   "--autonomous",
@@ -226,10 +226,6 @@ export async function runReviewRunCommand(args: string[], deps: RunCommandDeps =
     }
     return result.exitCode;
   } catch (problem) {
-    if (problem instanceof AutonomousRunLockedError) {
-      error(problem.message);
-      return 1;
-    }
     error(problem instanceof Error ? problem.message : String(problem));
     return 1;
   } finally {

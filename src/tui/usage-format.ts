@@ -43,20 +43,6 @@ export function formatCostUsd(cost: number): string {
 
 type Totals = UsageSnapshot["session"];
 
-function totalsPart(t: Totals): string {
-  const parts = [`\u2191${compactTokens(t.tokensIn)} \u2193${compactTokens(t.tokensOut)}`];
-  if (t.cacheRead > 0 || t.cacheWrite > 0) parts.push(`cache ${compactTokens(t.cacheRead)}/${compactTokens(t.cacheWrite)}`);
-  if (t.costUsd !== undefined) parts.push(formatCostUsd(t.costUsd));
-  parts.push(formatActiveTime(t.activeMs));
-  return parts.join(" ");
-}
-
-/** Flow 483: footer text — this turn (live or last) and session totals. Undefined before any turn. */
-export function formatUsageFooter(snap: UsageSnapshot): string | undefined {
-  if (!snap.turnRunning && snap.turns === 0) return undefined;
-  return `turn ${totalsPart(snap.turn)} \u00b7 session ${totalsPart(snap.session)}`;
-}
-
 /** A run of footer text and the theme role it is painted with. */
 export interface UsageSegment {
   role: TextRole;
@@ -78,7 +64,7 @@ function totalsSegments(label: string, t: Totals): UsageSegment[] {
 }
 
 /**
- * Flow 483: the footer as coloured segments. Joined, the text is exactly `formatUsageFooter`'s.
+ * Flow 483: the footer as coloured segments — this turn (live or last) and session totals. Undefined before any turn.
  * Roles: tokens in = accent, tokens out = ok, cost = attention, cache and labels = muted.
  */
 export function usageFooterSegments(snap: UsageSnapshot): readonly UsageSegment[] | undefined {

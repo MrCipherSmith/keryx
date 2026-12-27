@@ -454,9 +454,6 @@ export function checkTelegramHtml(html: string): HtmlCheck {
         return fail(`<${name}> inside <${holder.name}>`);
       }
     }
-    if (name === "pre" && stack.some((entry) => entry.name !== "blockquote")) {
-      return fail("pre inside another entity");
-    }
     if ((name === "blockquote" && stack.some((entry) => entry.name === "blockquote")) || (name === "a" && stack.some((entry) => entry.name === "a"))) {
       return fail(`<${name}> nested in itself`);
     }

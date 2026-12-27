@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
-import { assertEventValid } from "./provider-port";
+import { validateAgainstSchema } from "../../contracts/validator";
 // PINNED API (see dispatch): F-01 exports these from "./fake-provider".
 // - `FakeProvider` implements `ProviderPort`; constructor takes the in-memory
 //   transcript list; `stream()` selects the transcript whose `requestHash`
@@ -382,7 +382,7 @@ describe("emitted NormalizedEvents vs. harness-event.schema.json", () => {
     // etc. are also rejected as additional properties).
     const { events } = await replayFixture("text-deltas.json", "attempt-schema-gap");
     const bareEvent = events[1]!; // a text_delta NormalizedEvent
-    const result = assertEventValid(bareEvent, SCHEMA_DIR);
+    const result = validateAgainstSchema("harness-event.schema.json", bareEvent, { schemaDir: SCHEMA_DIR });
     expect(result.valid).toBe(false);
     expect(result.errors.length).toBeGreaterThan(0);
   });
@@ -405,7 +405,7 @@ describe("emitted NormalizedEvents vs. harness-event.schema.json", () => {
       reliability: "exact",
       payload: { kind: "model", modelAttemptId: "attempt-schema-gap" },
     };
-    const result = assertEventValid(envelope, SCHEMA_DIR);
+    const result = validateAgainstSchema("harness-event.schema.json", envelope, { schemaDir: SCHEMA_DIR });
     expect(result.valid).toBe(true);
     expect(result.errors).toEqual([]);
   });

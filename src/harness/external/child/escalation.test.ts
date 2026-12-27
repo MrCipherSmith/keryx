@@ -15,8 +15,8 @@ import path from "node:path";
 import { MANAGED_CHILDREN_DEFAULTS, parseManagedChildrenConfig } from "../../../capability/external-agents";
 import { validateBrief } from "./brief";
 import type { ChildEnvelope, ChildReport, EnvelopeEscalation, EscalationReason } from "./contract";
-import { ESCALATION_REASONS } from "./contract";
-import { finalizeEnvelope, validateEnvelope, type EnvelopeDraft } from "./envelope";
+import { checkChildContract, ESCALATION_REASONS } from "./contract";
+import { finalizeEnvelope, type EnvelopeDraft } from "./envelope";
 import { decideEscalation, effectiveMaxAutoTurns, type EscalationInput } from "./escalation";
 import { validateChildMessage } from "./message";
 
@@ -153,7 +153,7 @@ describe("AC34: each rule alone escalates with exactly its reason, and the child
       expect(decision.escalation.reasons).toEqual([c.reason]);
       expect(decision.next).toEqual({ action: "wait" });
       const envelope = finalizeEnvelope(input.envelope ?? draft(), decision.escalation);
-      const valid = await validateEnvelope(envelope);
+      const valid = await checkChildContract("child-envelope", envelope);
       expect(valid.ok ? [] : valid.errors).toEqual([]);
     });
   }

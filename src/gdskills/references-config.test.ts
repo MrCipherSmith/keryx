@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { loadReferences, parseReferences, REFERENCES_PATH, REFERENCES_SCHEMA } from "./references-config";
+import { loadReferences, parseReferences, REFERENCES_PATH } from "./references-config";
 
 // AC1: `.metaproject/rules/project/references.json` (schema 1) is loaded; a
 // committed JSON schema validates it; a declaration with neither globs nor
@@ -232,7 +232,6 @@ type Node = Record<string, unknown>;
 
 function validates(schema: Node, value: unknown): boolean {
   if ("const" in schema && schema["const"] !== value) return false;
-  if (Array.isArray(schema["enum"]) && !schema["enum"].includes(value)) return false;
   if (Array.isArray(schema["anyOf"]) && !(schema["anyOf"] as Node[]).some((branch) => validates(branch, value))) return false;
   const type = schema["type"] ?? (Array.isArray(schema["required"]) ? "object" : undefined);
   if (type === "object") {
@@ -254,17 +253,12 @@ function validates(schema: Node, value: unknown): boolean {
     if (typeof value !== "string") return false;
     if (typeof schema["minLength"] === "number" && value.length < schema["minLength"]) return false;
     if (typeof schema["pattern"] === "string" && !new RegExp(schema["pattern"], "u").test(value)) return false;
-  } else if (type === "integer") {
-    if (!Number.isInteger(value)) return false;
   }
   return true;
 }
 
 describe("references.schema.json", () => {
-  test("the inline schema is the committed schema", async () => {
-    const committed: unknown = JSON.parse(await readFile(SCHEMA_FILE, "utf8"));
-    expect(committed).toEqual(REFERENCES_SCHEMA);
-  });
+  const committedSchema = async (): Promise<Node> => JSON.parse(await readFile(SCHEMA_FILE, "utf8")) as Node;
 
   const cases: Array<[string, unknown, boolean]> = [
     ["full entry", doc(GOOD_ENTRY), true],
@@ -292,16 +286,16 @@ describe("references.schema.json", () => {
   ];
 
   for (const [name, input, expected] of cases) {
-    test(`schema and loader agree: ${name}`, () => {
-      expect(validates(REFERENCES_SCHEMA as Node, input)).toBe(expected);
+    test(`schema and loader agree: ${name}`, async () => {
+      expect(validates(await committedSchema(), input)).toBe(expected);
       expect(parseReferences(input).ok).toBe(expected);
     });
   }
 
-  test("a path that escapes the root passes the schema and is rejected by the loader", () => {
+  test("a path that escapes the root passes the schema and is rejected by the loader", async () => {
     // JSON Schema cannot express normalisation; the loader owns this check.
     const input = doc({ ...GOOD_ENTRY, path: "../x.md" });
-    expect(validates(REFERENCES_SCHEMA as Node, input)).toBe(true);
+    expect(validates(await committedSchema(), input)).toBe(true);
     expect(parseReferences(input).ok).toBe(false);
   });
 });

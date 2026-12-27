@@ -58,7 +58,6 @@ import { detectSandboxLauncher } from "../../src/harness/process/sandbox/detect"
 import { DEFAULT_MAX_CHILDREN } from "../../src/harness/child/orchestrate";
 import type {
   NormalizedEvent,
-  NormalizedRequest,
   ProviderDescription,
   ProviderPort,
 } from "../../src/harness/provider/types";
@@ -143,16 +142,12 @@ const CAPS: ProviderDescription = {
 /** Replay a fixed list of event-rounds; extra rounds finish with plain text. */
 function scriptedProvider(rounds: Partial<NormalizedEvent>[][], tailText = "done."): {
   provider: ProviderPort;
-  requests: NormalizedRequest[];
 } {
-  const requests: NormalizedRequest[] = [];
   let call = 0;
   return {
-    requests,
     provider: {
       describe: () => CAPS,
       stream: (request, opts) => {
-        requests.push(request);
         const events =
           rounds[call] ?? [{ kind: "text_delta", text: tailText }, { kind: "model_end" }];
         call += 1;
@@ -201,8 +196,6 @@ function callRound(calls: { name: string; input: unknown; id?: string }[]): Part
 interface TurnLog {
   toolCalls: string[];
   results: { name: string; isError: boolean; output: string }[];
-  approvals: { tool: string; input: string; granted: boolean }[];
-  system: string[];
 }
 
 /** Run one real agent turn against real tools with a scripted model. */
@@ -213,22 +206,13 @@ async function runTurn(
   overrides: Partial<AgentDeps> = {},
 ): Promise<TurnLog> {
   const { provider } = scriptedProvider(rounds);
-  const log: TurnLog = { toolCalls: [], results: [], approvals: [], system: [] };
+  const log: TurnLog = { toolCalls: [], results: [] };
   let n = 0;
   const io: AgentIO = {
     write: () => {},
     onToolCall: (name) => log.toolCalls.push(name),
     onToolResult: (name, r) => log.results.push({ name, isError: r.isError, output: r.output }),
-    onSystem: (t) => log.system.push(t),
-    ...(approver !== undefined
-      ? {
-          requestApproval: async (tool: string, input: string) => {
-            const granted = await approver(tool, input);
-            log.approvals.push({ tool, input, granted });
-            return granted;
-          },
-        }
-      : {}),
+    ...(approver !== undefined ? { requestApproval: approver } : {}),
   };
   const deps: AgentDeps = {
     provider,
@@ -246,8 +230,6 @@ async function runTurn(
 // ----------------------------------------------------------------- fixtures
 
 const FIX_ROOT = mkdtempSync(path.join(tmpdir(), "keryx-stress-"));
-let bigFile = "";
-let t1File = "";
 
 function makeFixtures(): void {
   writeFileSync(path.join(FIX_ROOT, "hello.txt"), "hello from the fixture root\n");
@@ -256,7 +238,6 @@ function makeFixtures(): void {
 
 function makeBigFile(name: string, mb: number): string {
   const p = path.join(FIX_ROOT, name);
-  if (existsSync(p) && statSync(p).size >= mb * 1024 * 1024) return p;
   const chunk = Buffer.alloc(1024 * 1024, 0x61); // 1 MiB of 'a'
   const fh = Bun.file(p).writer();
   for (let i = 0; i < mb; i++) fh.write(chunk);
@@ -567,7 +548,7 @@ async function C3(): Promise<void> {
 // ============================================================ 2.3 CONCURRENCY
 
 async function T1(): Promise<void> {
-  t1File = makeBigFile("t1-big.bin", T1_MB);
+  const t1File = makeBigFile("t1-big.bin", T1_MB);
   const tools = builtinReadOnlyTools(FIX_ROOT);
   const readTool = tools.find((x) => x.definition.name === "read_file")!;
   const before = rssMb();
@@ -955,7 +936,7 @@ async function L2(): Promise<void> {
 }
 
 async function L3(): Promise<void> {
-  bigFile = makeBigFile("l3-big.bin", BIG_MB);
+  const bigFile = makeBigFile("l3-big.bin", BIG_MB);
   const tools = builtinReadOnlyTools(FIX_ROOT);
   const readTool = tools.find((x) => x.definition.name === "read_file")!;
   Bun.gc(true);

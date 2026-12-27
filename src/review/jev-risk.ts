@@ -243,7 +243,6 @@ export interface RiskHunkFacts {
   readonly region: ScopedRegion;
   readonly pathClasses: readonly RiskPathClass[];
   readonly exportedSymbols: readonly string[];
-  readonly changedLines: number;
   readonly nearbyTestFiles: readonly string[];
   /** Subset of `nearbyTestFiles` whose OWN diff text gives evidence it reaches this hunk (`testHunkEvidence`). */
   readonly evidencedTestFiles: readonly string[];
@@ -289,7 +288,6 @@ export function computeHunkRiskFacts(
     region,
     pathClasses: pathClassification.classes,
     exportedSymbols,
-    changedLines: region.changedLines,
     nearbyTestFiles,
     evidencedTestFiles,
     hasNearbyTest: evidencedTestFiles.length > 0,
@@ -443,7 +441,6 @@ export interface RiskHunkSelection {
   /** Docs (`.md`/`.txt`) hunks — excluded before the budget is even applied; see `isNonCodeHunk`. */
   readonly notCode: readonly ScopedRegion[];
   readonly maxCalls: number;
-  readonly pairsSelected: number;
   readonly pairsSkipped: number;
 }
 
@@ -460,7 +457,6 @@ export function selectRiskHunks(regions: readonly ScopedRegion[], maxCalls: numb
     skipped,
     notCode,
     maxCalls: cap,
-    pairsSelected: selected.length * RISK_DIMENSIONS.length,
     pairsSkipped: skipped.length * RISK_DIMENSIONS.length,
   };
 }

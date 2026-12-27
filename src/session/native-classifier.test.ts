@@ -58,7 +58,7 @@ test("routing classifies once and preserves the classifier receipt in the journa
       providerFactory: () => script.provider, outputTokensReserved: 100,
       modelFacts: () => ({ connected: true, credentialsAvailable: true, capabilities: ["tools"], contextLength: 200_000, cooldown: false, estimatedCostUsd: 0, observedLatencyMs: null }) });
     const result = await classifier("Implement a difficult change", config, { signal: new AbortController().signal, beforeIo: async () => { authorizations++; }, onUsage() {} });
-    expect(result).toEqual({ candidateId: deep, selectionReceiptId: expect.any(String), classifierReceiptId: expect.any(String) });
+    expect(result).toEqual({ candidateId: deep, selectionReceiptId: expect.any(String) });
     expect(authorizations).toBe(1);
     expect(script.requests).toHaveLength(1);
     expect(script.requests[0]?.budget.maxOutputTokens).toBe(16);
@@ -67,7 +67,7 @@ test("routing classifies once and preserves the classifier receipt in the journa
     expect(entries).toHaveLength(1);
     const selection = result as NativeRoutingSelection;
     expect(JSON.parse(entries[0]!)).toMatchObject({ kind: "dispatch", recommendationSource: "classifier",
-      classifierReceiptId: selection.classifierReceiptId, decisionId: selection.selectionReceiptId });
+      classifierReceiptId: expect.any(String), decisionId: selection.selectionReceiptId });
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 

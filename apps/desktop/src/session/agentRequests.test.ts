@@ -32,13 +32,11 @@ function rig() {
   reg.held.add("s1");
   const dialogs = new DialogQueue();
   let win = reducer({ ...initialState, phase: "ready" }, { t: "created", sessionId: "s1", show: true });
-  let asked: Promise<unknown> | null = null;
   const deps: RunDeps = {
     client: {
       request: async <T,>() => {
         // keryx sends the permission request while `_keryx/command` is still unanswered.
-        asked = answerAgentRequest("session/request_permission", delegateAsk, reg, dialogs);
-        const outcome = (await asked) as { outcome: { outcome: string; optionId?: string } };
+        const outcome = (await answerAgentRequest("session/request_permission", delegateAsk, reg, dialogs)) as { outcome: { outcome: string; optionId?: string } };
         return { text: outcome.outcome.optionId === "allow_once" ? "started" : "refused" } as unknown as T;
       },
     },
@@ -58,7 +56,7 @@ function rig() {
     ui: { focusSessions() {}, mode() {}, model() {}, openProviders() {} },
     trackCommand: (sid) => reg.beginCommand(sid),
   };
-  return { reg, dialogs, deps, win: () => win, asked: () => asked };
+  return { reg, dialogs, deps, win: () => win };
 }
 
 describe("a permission request that arrives during a command", () => {

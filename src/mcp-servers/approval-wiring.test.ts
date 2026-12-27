@@ -55,15 +55,6 @@ describe("AC7 — an MCP call never reaches the shell approval machinery", () =>
     }
   });
 
-  test("neither surface offers `always` for an MCP call", () => {
-    // The description says so structurally, and the type says `false`, so
-    // a caller cannot offer the option by forgetting to check.
-    const described = describeUseToolApproval(
-      JSON.stringify({ tool_name: "linear__create_issue", tool_input: {} }),
-    );
-    expect(described.rememberable).toBe(false);
-  });
-
   test("and the shell evaluator, if it HAD been reached, would have offered one", () => {
     // The counterfactual, so this file states a real difference rather
     // than asserting a property that held anyway. A non-destructive

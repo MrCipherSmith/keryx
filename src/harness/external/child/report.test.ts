@@ -11,7 +11,6 @@ import {
   REPORT_ERRORS_MAX,
   REPORT_ERROR_LENGTH_MAX,
   extractJsonObject,
-  isFinalStatus,
   parseReportText,
   validateReportValue,
 } from "./report";
@@ -149,12 +148,4 @@ describe("extractJsonObject", () => {
     const text = `prefix ${head}${"x".repeat(EXTRACT_WINDOW)}`;
     expect(extractJsonObject(text)).toBeUndefined();
   });
-});
-
-test("final statuses are DONE, DONE_WITH_CONCERNS and FAILED", () => {
-  expect(["IN_PROGRESS", "NEEDS_CONTEXT", "BLOCKED", "DONE", "DONE_WITH_CONCERNS", "FAILED"].filter((s) => isFinalStatus(s as ChildReport["status"]))).toEqual([
-    "DONE",
-    "DONE_WITH_CONCERNS",
-    "FAILED",
-  ]);
 });

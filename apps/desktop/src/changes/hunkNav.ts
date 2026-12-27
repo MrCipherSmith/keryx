@@ -23,11 +23,6 @@ export function buildCursors(counts: readonly number[]): HunkCursor[] {
   return out;
 }
 
-/** Change 1, or null when nothing changed. Also the reset on a base switch. */
-export function firstCursor(counts: readonly number[]): HunkCursor | null {
-  return buildCursors(counts)[0] ?? null;
-}
-
 /** Where the cursor stands in the list: matched by file and hunk index; a stale one is clamped into range. */
 function indexOf(list: readonly HunkCursor[], cur: HunkCursor): number {
   const hit = list.findIndex((c) => c.fileIndex === cur.fileIndex && c.hunkIndex === cur.hunkIndex);
@@ -49,11 +44,6 @@ export function previousCursor(counts: readonly number[], cur: HunkCursor | null
   if (!list.length) return null;
   if (!cur) return list[list.length - 1]!;
   return list[Math.max(indexOf(list, cur) - 1, 0)]!;
-}
-
-/** "k of n", shown beside the navigation keys. */
-export function cursorLabel(cur: HunkCursor | null): string {
-  return cur ? `${cur.position} of ${cur.total}` : "";
 }
 
 export type HunkStep = "next" | "previous";

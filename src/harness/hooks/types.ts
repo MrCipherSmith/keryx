@@ -3,7 +3,7 @@
 // Pins the shape workstreams/W6-shell-hooks.md and
 // docs/requirements/keryx-agent-platform-expansion/schemas/hook-config.schema.json
 // describe: ten named lifecycle events, a resolved (post-merge) hook
-// registration, per-event stdin payload shapes, the session-record invocation
+// registration, the session-record invocation
 // entry, and the named warning/anomaly reasons the rest of this package
 // produces. Deliberately side-effect-free: no clock, randomness, network, or
 // filesystem surface is exposed here.
@@ -113,99 +113,6 @@ export interface HookRegistration {
   description?: string;
 }
 
-/** Fields every hook stdin payload carries, regardless of event. */
-export interface HookPayloadBase {
-  schemaVersion: string;
-  timestamp: string;
-  hookId: string;
-  event: HookEventName;
-  sessionId: string;
-  runId: string;
-}
-
-export interface SessionStartPayload extends HookPayloadBase {
-  event: "SessionStart";
-  projectRoot: string;
-  policyProfile: string;
-  contextHash?: string;
-  provider?: string;
-  model?: string;
-}
-
-export interface UserPromptSubmitPayload extends HookPayloadBase {
-  event: "UserPromptSubmit";
-  prompt: string;
-}
-
-export interface PreToolUsePayload extends HookPayloadBase {
-  event: "PreToolUse";
-  toolCallId: string;
-  toolName: string;
-  toolInput: unknown;
-  risk?: string;
-  policyProfile: string;
-}
-
-export interface PostToolUsePayload extends HookPayloadBase {
-  event: "PostToolUse";
-  toolCallId: string;
-  toolName: string;
-  toolInput: unknown;
-  toolOutput: unknown;
-  policyDecision?: string;
-}
-
-export interface PostToolUseFailurePayload extends HookPayloadBase {
-  event: "PostToolUseFailure";
-  toolCallId: string;
-  toolName: string;
-  toolInput: unknown;
-  error: { message: string; code?: string };
-}
-
-export interface PreCompactPayload extends HookPayloadBase {
-  event: "PreCompact";
-  reason: "auto" | "manual";
-  tokenCount?: number;
-}
-
-export interface StopPayload extends HookPayloadBase {
-  event: "Stop";
-  stopReason?: string;
-}
-
-export interface SubagentStartPayload extends HookPayloadBase {
-  event: "SubagentStart";
-  subagentId: string;
-  parentSessionId: string;
-  spawnKind: "external" | "internal";
-  inheritedHookIds: string[];
-}
-
-export interface SubagentStopPayload extends HookPayloadBase {
-  event: "SubagentStop";
-  subagentId: string;
-  outcome: string;
-  escalationStop?: string;
-}
-
-export interface SessionEndPayload extends HookPayloadBase {
-  event: "SessionEnd";
-  endReason: string;
-}
-
-export type HookPayload =
-  | SessionStartPayload
-  | UserPromptSubmitPayload
-  | PreToolUsePayload
-  | PostToolUsePayload
-  | PostToolUseFailurePayload
-  | PreCompactPayload
-  | StopPayload
-  | SubagentStartPayload
-  | SubagentStopPayload
-  | SessionEndPayload;
-
 /** Why a hook invocation did not produce a usable exit-0 decision. */
 export type HookFailureKind =
   | "timeout"
@@ -231,7 +138,6 @@ export interface HookInvocationRecord {
   durationMs: number;
   /** Whether this hook's decision changed the composed outcome. */
   changedOutcome: boolean;
-  exitCode?: number;
 }
 
 /** Named warning/anomaly reasons this package can produce. */
@@ -245,19 +151,4 @@ export type HookAnomalyName =
   | "hook-decision-ignored"
   | "hook-attempted-input-rewrite"
   | "hook-context-truncated"
-  | "hook-sandbox-unavailable"
-  | "hook-id-collides-with-builtin";
-
-export const HOOK_ANOMALY_NAMES: readonly HookAnomalyName[] = [
-  "hook-timeout",
-  "hook-crashed",
-  "hook-malformed-output",
-  "hook-advisory-failed",
-  "hook-observer-failed",
-  "hook-context-failed",
-  "hook-decision-ignored",
-  "hook-attempted-input-rewrite",
-  "hook-context-truncated",
-  "hook-sandbox-unavailable",
-  "hook-id-collides-with-builtin",
-];
+  | "hook-sandbox-unavailable";

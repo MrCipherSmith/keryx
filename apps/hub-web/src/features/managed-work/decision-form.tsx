@@ -35,23 +35,6 @@ export function DecisionForm({
     ].join(":"),
     "",
   );
-  const [waivers, setWaivers] = useDraft<Record<string, string>>(
-    [
-      hub.scopeKey,
-      hub.projectId,
-      adapter.mode,
-      action.command,
-      JSON.stringify(action.payload),
-      "work-waivers",
-    ].join(":"),
-    {},
-  );
-  const waiverCriteria = action.waiverCriteria ?? [];
-  const completeWaivers = waiverCriteria.every(
-    (c) =>
-      typeof waivers[c.criterionId] === "string" &&
-      waivers[c.criterionId].trim().length > 0,
-  );
   const { blocked, run } = useWorkOperation(adapter, onDone);
   const fastStart = action.command === "flow.approve-and-start";
   const needsReason = action.command !== "flow.start" && !fastStart;
@@ -73,15 +56,6 @@ export function DecisionForm({
           expectedVersions: action.expectedVersions,
           payload: {
             ...action.payload,
-            ...(action.command === "review.decide" &&
-            action.payload.decision === "accept"
-              ? {
-                  waivers: waiverCriteria.map((c) => ({
-                    criterionId: c.criterionId,
-                    reason: waivers[c.criterionId]?.trim() ?? "",
-                  })),
-                }
-              : {}),
             ...(action.command === "flow.start"
               ? {}
               : { reason: fastStart ? t("planApprovedReason") : reason.trim() }),
@@ -123,52 +97,11 @@ export function DecisionForm({
           />
         </Field>
       )}
-      {waiverCriteria.length > 0 && (
-        <fieldset className="work-waivers">
-          <legend>{t("waiver")}</legend>
-          <p>{t("waiverHelp")}</p>
-          {waiverCriteria.map((criterion) => (
-            <div key={criterion.criterionId}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={criterion.criterionId in waivers}
-                  disabled={blocked}
-                  onChange={(e) => {
-                    const next = { ...waivers };
-                    if (e.target.checked) next[criterion.criterionId] = "";
-                    else delete next[criterion.criterionId];
-                    setWaivers(next);
-                  }}
-                />{" "}
-                {criterion.text}
-              </label>
-              {criterion.criterionId in waivers && (
-                <Field label={t("waiverReason") + " · " + criterion.text}>
-                  <Textarea
-                    required
-                    maxLength={4000}
-                    disabled={blocked}
-                    value={waivers[criterion.criterionId]}
-                    onChange={(e) =>
-                      setWaivers({
-                        ...waivers,
-                        [criterion.criterionId]: e.target.value,
-                      })
-                    }
-                  />
-                </Field>
-              )}
-            </div>
-          ))}
-        </fieldset>
-      )}
       <div className="work-actions">
         <Button
           type="submit"
           disabled={
             blocked ||
-            !completeWaivers ||
             (needsReason && !reason.trim())
           }
         >

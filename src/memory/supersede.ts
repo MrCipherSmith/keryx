@@ -103,7 +103,6 @@ async function resolveEntryPath(
   const candidates = [
     path.resolve(cwd, raw),
     path.resolve(root, raw),
-    path.isAbsolute(raw) ? raw : path.join(cwd, raw),
   ];
   for (const absolute of candidates) {
     const confined = await resolveCanonicalEntryPath(cwd, path.relative(root, absolute));

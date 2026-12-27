@@ -10,7 +10,6 @@ import path from "node:path";
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { isPathInside, pathExists, toPosix } from "../../lib/fs";
 import { SETTINGS_FILE_OWNERS, HARNESS_ADAPTERS, SUBSYSTEM_AGENTS, SUBSYSTEM_RULES_EXPORT, SUBSYSTEM_INSTRUCTIONS } from "../../integrations/index";
-import type { SurfaceId } from "./types";
 
 /** A directory or file discovery result that distinguishes "found" from
  * "discovered but could not be read/resolved" — the latter must surface as
@@ -36,16 +35,6 @@ async function resolvesInsideRoot(root: string, absolute: string): Promise<boole
   } catch {
     return false;
   }
-}
-
-export type SurfaceFiles = {
-  surface: SurfaceId;
-  /** Existing, readable-as-a-file candidate paths (relative to root, posix). */
-  found: string[];
-};
-
-function rel(root: string, absolute: string): string {
-  return toPosix(path.relative(root, absolute)) || ".";
 }
 
 async function existingFiles(root: string, relativePaths: readonly string[]): Promise<string[]> {
@@ -393,5 +382,3 @@ export async function discoverSkillScripts(root: string): Promise<SkillsDiscover
     reasons: [...new Set([...metaAcc.reasons, ...claudeAcc.reasons])].sort(),
   };
 }
-
-export { rel };

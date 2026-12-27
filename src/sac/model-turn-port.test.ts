@@ -8,7 +8,7 @@
 //     registration function whose only consumers are outside core, so it would
 //     look identical whether it worked or not. The registry is therefore driven
 //     end-to-end through a REAL call site (`resolveOrCreateWorkspace`), not
-//     just read back with `getModelTurnPort`.
+//     just read back with `resolveModelTurnPort`.
 //   * "a failure rendered indistinguishable from a legitimate result" — an
 //     absent port must not read as "the model had nothing to say". The stderr
 //     line is asserted on, including that it is emitted exactly once.
@@ -20,7 +20,6 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { resetWarnOnce } from "../capability/warn-once";
 import {
-  getModelTurnPort,
   resolveModelTurnPort,
   setModelTurnPort,
   warnModelTurnUnavailable,
@@ -70,7 +69,6 @@ async function tempCwdWithWorkspace(): Promise<string> {
 }
 
 test("nothing is registered by default — core ships no model-turn implementation of its own", () => {
-  expect(getModelTurnPort()).toBeUndefined();
   expect(resolveModelTurnPort()).toBeUndefined();
 });
 
@@ -79,7 +77,6 @@ test("an explicitly passed port wins over the process-wide registration", async 
   const explicit: ModelTurnPort = async () => ({ credentialAvailable: true, text: "explicit" });
   setModelTurnPort(registered);
 
-  expect(getModelTurnPort()).toBe(registered);
   expect(resolveModelTurnPort()).toBe(registered);
   expect(resolveModelTurnPort(explicit)).toBe(explicit);
   // …and the winner is the one that actually runs.

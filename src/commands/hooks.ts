@@ -379,7 +379,6 @@ async function runValidate(args: readonly string[], deps: HooksCommandDeps): Pro
   const cwd = resolveCwdProjectRoot(deps);
   const homeDir = resolveHomeDir(deps);
   const asJson = args.includes("--json");
-  args.includes("--ci"); // accepted, documented above; no behavioral effect beyond what --json already gives.
 
   const loaded = loadHookConfig({ projectRoot: cwd, homeDir, projectTrust: { ...optConfigDir(deps) } });
   if (!loaded.ok) {

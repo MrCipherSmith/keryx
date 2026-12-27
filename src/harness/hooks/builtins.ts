@@ -162,7 +162,7 @@ export function resolveKeryxArgv(argv: readonly string[], opts: ResolveKeryxArgv
   return ["keryx", ...rest];
 }
 
-function builtin(reg: Omit<HookRegistration, "scope">, order: number): HookRegistration {
+function builtin(reg: Omit<HookRegistration, "scope" | "order">, order: number): HookRegistration {
   return { ...reg, scope: "builtin", order };
 }
 
@@ -179,7 +179,6 @@ const CTX_GUARD: HookRegistration = builtin(
     appliesToChildAgents: true,
     profiles: [],
     enabled: true,
-    order: 0,
     description: "Routes Bash tool calls through the gdctx routing guard (keryx ctx hook claude).",
   },
   0,
@@ -201,7 +200,6 @@ const SECURITY_CHECK_INPUT: HookRegistration = builtin(
     appliesToChildAgents: true,
     profiles: [],
     enabled: true,
-    order: 1,
     description: "Scans a submitted prompt for injection/secret patterns before it reaches the model.",
   },
   1,
@@ -220,7 +218,6 @@ const SECURITY_CHECK_OUTPUT: HookRegistration = builtin(
     appliesToChildAgents: true,
     profiles: [],
     enabled: true,
-    order: 2,
     description: "Scans a Write/Edit's content before it executes.",
   },
   2,
@@ -240,7 +237,6 @@ const LEARNING_OBSERVER: HookRegistration[] = LEARNING_OBSERVER_EVENTS.map((even
       appliesToChildAgents: true,
       profiles: [],
       enabled: true,
-      order: 3 + index,
       description: "Appends a redacted, bounded observation record for W3's Observe stage.",
     },
     3 + index,
@@ -263,7 +259,6 @@ const IMPACT_EVIDENCE: HookRegistration = builtin(
     appliesToChildAgents: true,
     profiles: [],
     enabled: true,
-    order: 3 + LEARNING_OBSERVER.length,
     description: "On a session's first edit of a file, injects impact evidence (affected importers, related tests, memory caveats).",
   },
   3 + LEARNING_OBSERVER.length,

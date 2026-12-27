@@ -30,9 +30,8 @@
 //     `raw: ParsedChildResult` object form (meta ignored) so the same function
 //     round-trips a previously-serialized result and normalizes both
 //     transport shapes identically.
-//   - `serializeChildResult(parsed)` — JSON-serializes a `ParsedChildResult`
-//     (`{ extension, canonical }`) so `parseChildResult(JSON.parse(serialize(x)))`
-//     deep-equals `x`.
+//   - `parseChildResult(JSON.parse(JSON.stringify(x)))` deep-equals `x` for a
+//     `ParsedChildResult` (`{ extension, canonical }`).
 //
 // Until `src/harness/child/contract.ts` exists, the missing-module import is
 // the expected RED failure ("Cannot find module './contract'") — NOT a bug in
@@ -48,7 +47,7 @@ import type { RpcEnvelope } from "../rpc";
 
 // PINNED API (see dispatch) — CA-01 impl (T6) exports these; imports fail
 // until then (expected RED: "Cannot find module './contract'").
-import { buildChildDispatchExtension, parseChildResult, serializeChildResult } from "./contract";
+import { buildChildDispatchExtension, parseChildResult } from "./contract";
 import type {
   BuildChildDispatchExtensionInput,
   CanonicalSubagentResult,
@@ -295,7 +294,7 @@ describe("AC2 — round-trip identity: build -> serialize -> parse yields deep-e
     const raw = "STATUS: DONE\n\n## Completed\n- implemented the canonical adapter\n";
     const built: ParsedChildResult = parseChildResult(raw, meta);
 
-    const serialized = serializeChildResult(built);
+    const serialized = JSON.stringify(built);
     const parsedBack = parseChildResult(JSON.parse(serialized) as ParsedChildResult);
 
     expect(parsedBack).toEqual(built);
@@ -306,7 +305,7 @@ describe("AC2 — round-trip identity: build -> serialize -> parse yields deep-e
     const raw = "STATUS: NEEDS_CONTEXT\n\n## Missing information\n- the frozen schema path\n";
     const built: ParsedChildResult = parseChildResult(raw, meta);
 
-    const serialized = serializeChildResult(built);
+    const serialized = JSON.stringify(built);
     const parsedBack = parseChildResult(JSON.parse(serialized) as ParsedChildResult);
 
     expect(parsedBack).toEqual(built);

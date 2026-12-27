@@ -6,7 +6,7 @@
 // §M07/§M08) that an absence of trials must never render as a measured
 // zero — `deriveRate(0, 0, r)` returns an `UnmeasuredRate`, not `{rate: 0}`.
 // AC4 asks for exactly that discipline applied to this benchmark.
-import { deriveRate, isMeasuredRate, type RateWithCI } from "../../src/metrics/benchmark";
+import { deriveRate, type RateWithCI } from "../../src/metrics/benchmark";
 import type { Reliability } from "../../src/metrics/types";
 import type { ComponentPrediction, ComponentResult, ComponentUsage } from "./types";
 
@@ -86,11 +86,6 @@ export function computeMetrics(result: ComponentResult): ComponentMetrics {
     addedTruePositives: result.addedTruePositives,
     usage: result.usage,
   };
-}
-
-/** True when a metrics row actually carries a number (vs. an `UnmeasuredRate`/unavailable row) — the report's one place to decide whether to print a percentage at all (AC4). */
-export function hasMeasuredRate(rate: RateWithCI | null): boolean {
-  return rate !== null && isMeasuredRate(rate);
 }
 
 // ---------------------------------------------------------------------------

@@ -46,11 +46,6 @@ export async function isPathIgnored(projectRoot: string, relativePath: string): 
   }
 }
 
-/** Whether `.metaproject/` is ignored as a whole directory — the team keeps the workspace out of git. */
-export async function isMetaprojectIgnoredAsWhole(projectRoot: string): Promise<IgnoreCheck> {
-  return isPathIgnored(projectRoot, ".metaproject/");
-}
-
 /**
  * `<git-common-dir>/info/exclude` for `projectRoot` — the main checkout's
  * file from any linked worktree. `undefined` outside a git repository.

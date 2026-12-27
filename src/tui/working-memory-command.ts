@@ -12,7 +12,6 @@ import { NOTES_MAX_TOKENS, estimateNoteTokens, readSlate } from "../session/slat
 export const TRAIL_COMMAND = "/trail";
 export const NOTES_COMMAND = "/notes";
 export const TRAIL_SUMMARY = `The tool calls the harness recorded: ${TRAIL_COMMAND} [count] [tool=NAME] [file=TEXT] [from=STEP] [to=STEP]`;
-export const NOTES_SUMMARY = `The notes the model keeps for itself: ${NOTES_COMMAND} [key]`;
 
 function firstToken(line: string): string {
   return line.trim().split(/\s+/)[0] ?? "";

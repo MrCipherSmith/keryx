@@ -1543,7 +1543,7 @@ describe("a symlinked directory on a destination", () => {
   const manifestText = (): Promise<string> => readFile(path.join(cwd, ".metaproject", "metaproject.json"), "utf8");
 
   /** The dry run and the real run refuse with one message; nothing moves inside or outside the project. */
-  async function expectRefused(from: string, link: string, options: { force?: boolean } = {}): Promise<string> {
+  async function expectRefused(from: string, link: string, options: { force?: boolean } = {}): Promise<void> {
     const outsideBefore = await listing(outside);
     const manifestBefore = await manifestText();
     const messages: string[] = [];
@@ -1562,7 +1562,6 @@ describe("a symlinked directory on a destination", () => {
     expect(await listing(outside)).toEqual(outsideBefore);
     expect(await manifestText()).toBe(manifestBefore);
     await expect(readdir(path.join(cwd, ".metaproject", "project-skills", "review", "review-house"))).rejects.toThrow();
-    return messages[0] as string;
   }
 
   const variants: { label: string; link: string; cites: string }[] = [

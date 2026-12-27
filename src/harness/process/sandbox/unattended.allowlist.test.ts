@@ -34,7 +34,6 @@ const realSandbox = planUnattendedSandbox({
 
 async function runInSandbox(
   proxySocketPath: string,
-  domains: string[],
   script: string,
 ): Promise<{ stdout: string; exitCode: number }> {
   let workdir = "";
@@ -96,7 +95,6 @@ describe("network: allowlist — real bwrap integration (flow 301 AC6)", () => {
 
       const allowed = await runInSandbox(
         sockPath,
-        ["localhost"],
         `curl -sS --max-time 5 http://localhost:${upPort}/`,
       );
       expect(allowed.stdout).toContain("ALLOWED-UPSTREAM-OK");
@@ -104,7 +102,6 @@ describe("network: allowlist — real bwrap integration (flow 301 AC6)", () => {
 
       const blocked = await runInSandbox(
         sockPath,
-        ["localhost"],
         `curl -sS --max-time 5 -w "EXIT:%{http_code}" http://blocked.test:${upPort}/`,
       );
       expect(blocked.stdout).toContain("blocked by keryx sandbox network allowlist");
@@ -128,7 +125,6 @@ describe("network: allowlist — real bwrap integration (flow 301 AC6)", () => {
 
       const result = await runInSandbox(
         sockPath,
-        ["allowed.test"],
         `curl -sS --max-time 5 -w "EXIT:%{http_code}" http://allowed.test:${upPort}/`,
       );
       expect(result.stdout).not.toContain("SHOULD-NEVER-BE-SEEN");
@@ -153,7 +149,6 @@ describe("network: allowlist — real bwrap integration (flow 301 AC6)", () => {
         // refusal, not netns isolation — a different claim this test is not about).
         const result = await runInSandbox(
           sockPath,
-          [],
           `curl -sS --max-time 3 --noproxy '*' http://127.0.0.1:${hostPort}/ ; echo "CURL_EXIT:$?"`,
         );
         expect(result.stdout).not.toContain("HOST-LOOPBACK-LEAK");

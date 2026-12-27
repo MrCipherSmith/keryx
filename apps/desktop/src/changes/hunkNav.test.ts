@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { numberedDiffLines } from "../components/unifiedDiff";
-import { buildCursors, countHunks, cursorLabel, firstCursor, hunkKeyStep, nextCursor, previousCursor } from "./hunkNav";
+import { buildCursors, countHunks, hunkKeyStep, nextCursor, previousCursor } from "./hunkNav";
 import type { HunkCursor } from "./types";
 
 const counts = [2, 1, 3];
@@ -29,15 +29,13 @@ test("the flat list runs through files in tree order", () => {
   ]);
 });
 
-test("next walks 1 to 6 across file boundaries and stays on the last, showing 6 of 6", () => {
-  const first = firstCursor(counts);
-  expect(cursorLabel(first)).toBe("1 of 6");
+test("next walks 1 to 6 across file boundaries and stays on the last", () => {
+  const first = buildCursors(counts)[0]!;
   const path = walk((c) => nextCursor(counts, c), first, 5);
   expect(path.map((c) => c.position)).toEqual([2, 3, 4, 5, 6]);
   expect(path[2]).toMatchObject({ fileIndex: 2, hunkIndex: 0 });
   const stay = nextCursor(counts, path[4]!);
   expect(stay?.position).toBe(6);
-  expect(cursorLabel(stay)).toBe("6 of 6");
 });
 
 test("previous walks 6 back to 1 and stays on the first", () => {
@@ -51,17 +49,11 @@ test("without a cursor next is change 1 and previous the last; with no hunks bot
   expect(nextCursor(counts, null)?.position).toBe(1);
   expect(previousCursor(counts, null)?.position).toBe(6);
   expect(nextCursor([0, 0], null)).toBeNull();
-  expect(firstCursor([])).toBeNull();
-  expect(cursorLabel(null)).toBe("");
 });
 
 test("files without hunks are skipped", () => {
   const c = [0, 2, 0, 1];
   expect(nextCursor(c, buildCursors(c)[1]!)).toMatchObject({ fileIndex: 3, hunkIndex: 0, position: 3 });
-});
-
-test("a base switch resets to change 1 of the new list", () => {
-  expect(firstCursor([4, 1])).toMatchObject({ fileIndex: 0, hunkIndex: 0, position: 1, total: 5 });
 });
 
 test("a stale cursor is clamped into the new list", () => {

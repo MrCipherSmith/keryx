@@ -134,7 +134,7 @@ export interface JevProfileFlagResult {
  * jev-client.ts`, CLIENT zone) — `src/review/` may never import CLIENT
  * (`import-zones.ts`'s core->client rule, no exception), so every caller of
  * this function (and of the three `review.jev.*` readers that call through
- * it: `readCiTriageEnabled`, `readJevSelectEnabled`,
+ * it: `readCiTriageEnabled`, `readJevSelectEnabledDetailed`,
  * `readJevEditGuardEnabled`) computes `jevAvailable` itself, in its own
  * CLIENT/ADAPTER zone, and passes it in. Design §4: "reuse
  * `resolveJevApiKey` WITHOUT passing a project dir" — the per-project

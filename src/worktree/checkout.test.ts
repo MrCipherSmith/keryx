@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { ensureCheckout, listLiveCheckoutIds, readCheckout } from "./checkout";
+import { ensureCheckout, listLiveCheckoutIdsSync, readCheckout } from "./checkout";
 import { addWorktree, createFixture, removeWorktree, type Fixture } from "./test-support";
 
 let fixture: Fixture | undefined;
@@ -55,21 +55,21 @@ describe("checkout label", () => {
     expect((await ensureCheckout(again))?.checkoutId).not.toBe(otherId);
   });
 
-  test("listLiveCheckoutIds sees live worktrees only", async () => {
+  test("listLiveCheckoutIdsSync sees live worktrees only", async () => {
     fixture = createFixture();
     const a = addWorktree(fixture, "wt-a");
     const b = addWorktree(fixture, "wt-b");
     const idA = (await ensureCheckout(a))?.checkoutId as string;
     const idB = (await ensureCheckout(b))?.checkoutId as string;
     const common = path.join(fixture.main, ".git");
-    expect((await listLiveCheckoutIds(common)).sort()).toEqual([idA, idB].sort());
+    expect(listLiveCheckoutIdsSync(common).sort()).toEqual([idA, idB].sort());
 
     removeWorktree(fixture, a);
-    expect(await listLiveCheckoutIds(common)).toEqual([idB]);
+    expect(listLiveCheckoutIdsSync(common)).toEqual([idB]);
   });
 
-  test("listLiveCheckoutIds is empty without a worktrees directory", async () => {
+  test("listLiveCheckoutIdsSync is empty without a worktrees directory", async () => {
     fixture = createFixture();
-    expect(await listLiveCheckoutIds(path.join(fixture.main, ".git"))).toEqual([]);
+    expect(listLiveCheckoutIdsSync(path.join(fixture.main, ".git"))).toEqual([]);
   });
 });

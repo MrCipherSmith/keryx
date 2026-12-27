@@ -4,7 +4,7 @@
 import { normalizeRoutingConfig, type NormalizedRoutingConfig } from "../../harness/routing/config";
 import { readRoutingSettings, ROUTING_NORMALIZATION } from "../../harness/routing/settings";
 import { resolveRoutingForRuntime } from "../../harness/routing/routing-runtime";
-import { ROUTING_CATEGORIES, type FlatPickerProvider, type SessionModelRef } from "../../harness/routing/table";
+import { ROUTING_CATEGORIES } from "../../harness/routing/table";
 import { validateArguments, type Control } from "../../remote-control/protocol";
 import { redactSensitiveText } from "../../security/service";
 import type { NativeModelBinding } from "../model-identity";
@@ -13,19 +13,6 @@ import type { NativeCommandContribution } from "./handlers";
 
 export type RoutingCategoriesResult = { ok: true; data: unknown } | { ok: false; error: { code: "invalid-arguments" | "read-failed" | "quota-exceeded"; message: string } };
 const empty: Control["ArgumentSchema"] = { type: "object", additionalProperties: false, properties: {}, required: [] };
-
-/** The session's reachable providers: each available routing candidate under its actual provider/model identity. */
-export function sessionRoutingProviders(availability: Control["RoutingAvailability"], bindings: readonly NativeModelBinding[], baselineCandidateId: string): { providers: FlatPickerProvider[]; session: SessionModelRef | undefined } {
-  const actual = (candidate: Control["RoutingAvailability"]["candidates"][number]) => bindings.find((binding) => binding.providerId === candidate.providerId && binding.modelId === candidate.modelId);
-  const byProvider = new Map<string, string[]>();
-  let session: SessionModelRef | undefined;
-  for (const candidate of availability.candidates) {
-    const binding = actual(candidate); if (binding === undefined || !candidate.available) continue;
-    byProvider.set(binding.actualProviderId, [...new Set([...(byProvider.get(binding.actualProviderId) ?? []), binding.actualModelId])]);
-    if (candidate.candidateId === baselineCandidateId) session = { providerId: binding.actualProviderId, modelId: binding.actualModelId };
-  }
-  return { providers: [...byProvider].map(([name, models]) => ({ name, models })), session };
-}
 
 export interface NativeRoutingCategoriesContext {
   readonly availability: Control["RoutingAvailability"];
@@ -77,7 +64,7 @@ export function previewNativeRoutingCategories(
   };
 }
 
-export async function executeRoutingCategories(context: { cwd: string; configDir?: string; availability: Control["RoutingAvailability"]; bindings: readonly NativeModelBinding[]; baselineCandidateId: string; sessionConfig?: Control["SessionConfig"] }, input: unknown): Promise<RoutingCategoriesResult> {
+export async function executeRoutingCategories(context: { cwd: string; configDir?: string; availability: Control["RoutingAvailability"]; bindings: readonly NativeModelBinding[]; sessionConfig?: Control["SessionConfig"] }, input: unknown): Promise<RoutingCategoriesResult> {
   if (!validateArguments(empty, input).ok) return { ok: false, error: { code: "invalid-arguments", message: "The routing categories read takes no arguments." } };
   try {
     const settings = readRoutingSettings({ cwd: context.cwd, ...(context.configDir === undefined ? {} : { configDir: context.configDir }) });
@@ -96,7 +83,7 @@ export function routingCategoryCommands(): NativeCommandContribution[] {
       inputSchema: empty, resultSchema: { type: "string", maxLength: 32768 }, mutationClass: "read", states: ["idle", "busy", "paused"], busyPolicy: "read-only", confirmation: "none",
       availability: "available", reason: "shared-routing-table-resolver" },
     execute: (context, request) => executeRoutingCategories({ cwd: context.cwd, ...(context.configDir === undefined ? {} : { configDir: context.configDir }),
-      availability: context.runtime.routing(context.record.config).availability(), bindings: context.runtime.modelBindings(), baselineCandidateId: context.record.config.baselineCandidateId,
+      availability: context.runtime.routing(context.record.config).availability(), bindings: context.runtime.modelBindings(),
       sessionConfig: context.record.config }, request.arguments),
   }];
 }

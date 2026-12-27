@@ -42,15 +42,8 @@ const sameRange = (a: { baseSha: string; headSha: string }, b: { baseSha: string
 /**
  * The number review.json gives the round of `repo`#`number` on `head`, or undefined when it records none. A round
  * opened there (`keryx review state open`) is numbered whether or not the earlier rounds' packages still exist, so it
- * is the floor for the number a new package records.
- */
-export function savedRoundNumber(records: readonly ReviewRecord[], repo: string, number: number, head: string): number | undefined {
-  return savedRoundPass(records, repo, number, head)?.round;
-}
-
-/**
- * {@link savedRoundNumber} with the pass (flow 566): the highest round that reviews `head` in one of its passes, and the
- * latest such pass. A round recorded before passes is one pass on its own head.
+ * is the floor for the number a new package records. With it comes the pass (flow 566): the highest round that reviews
+ * `head` in one of its passes, and the latest such pass. A round recorded before passes is one pass on its own head.
  */
 export function savedRoundPass(records: readonly ReviewRecord[], repo: string, number: number, head: string): { round: number; pass: number } | undefined {
   const wanted = head.toLowerCase();

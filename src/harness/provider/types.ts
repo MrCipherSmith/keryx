@@ -13,7 +13,7 @@ import type { ReasoningEffortSupport } from "../routing/reasoning-effort-support
  * The 8 documented normalized event kinds (`provider-protocol.md` -> "Normalized
  * Events"), plus `reasoning_delta`/`reasoning_replay` (flow 268 T11), added after
  * that doc froze to carry reasoning/chain-of-thought support without touching
- * the frozen 8-kind contract `assertEventValid`/`provider-port.test.ts` pin.
+ * the frozen 8-kind contract `provider-port.test.ts` pins.
  */
 export type NormalizedEventKind =
   | "model_start"
@@ -58,12 +58,6 @@ export type ProviderErrorKind =
   | "cancelled"
   | "malformed"
   | "unknown";
-
-/**
- * An attempt "either completes, fails, is cancelled, or is abandoned after
- * partial output" (`provider-protocol.md` -> "Normalized Events").
- */
-export type AttemptOutcome = "complete" | "failed" | "cancelled" | "abandoned";
 
 /**
  * A normalized, provider-neutral error. `retryable` is the runtime's retry
@@ -512,17 +506,6 @@ export interface StreamOptions {
    * `OpenAiCompatEngine.stream()`).
    */
   timeoutMs?: number;
-}
-
-/**
- * A single provider attempt. `sequence` numbering and every emitted event are
- * scoped to `id`; the attempt resolves to exactly one `AttemptOutcome`.
- */
-export interface Attempt {
-  id: string;
-  outcome: AttemptOutcome;
-  /** Populated when `outcome` is `failed` (or a cancellation carried an error). */
-  error?: NormalizedError;
 }
 
 /**

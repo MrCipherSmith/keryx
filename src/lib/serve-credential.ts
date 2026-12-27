@@ -199,18 +199,6 @@ export function readServeCredential(dir?: string): ServeCredentialResult {
   return { status: "ok", record: active };
 }
 
-/** The active credential, or null when absent, unreadable or structurally wrong. */
-export function loadServeCredential(dir?: string, onWarn?: (message: string) => void): ServeCredentialRecord | null {
-  const result = readServeCredential(dir);
-  if (result.status === "ok") {
-    return result.record;
-  }
-  if (result.status === "unreadable") {
-    onWarn?.(result.message);
-  }
-  return null;
-}
-
 /**
  * Write the store atomically at 0600, inside a directory forced to 0700.
  *
@@ -355,9 +343,8 @@ export function rotateServeToken(
   onWaiting?: (message: string) => void,
 ): RotateOutcome {
   const outcome = withServeCredentialLock(dir, (): RotateOutcome => {
-    // `readServeCredential`, not `loadServeCredential`: a store this call is
-    // about to replace may legitimately be damaged, and reporting the id it
-    // replaced is best-effort, not a precondition.
+    // A store this call is about to replace may legitimately be damaged, and
+    // reporting the id it replaced is best-effort, not a precondition.
     const previous = readServeCredential(dir);
     const { token, record } = mintRecord(now());
     if (!writeStore({ schemaVersion: 1, active: record }, dir)) {

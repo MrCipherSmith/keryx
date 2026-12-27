@@ -24,7 +24,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { serveCommand } from "./serve";
 import { loadServeConfig, saveServeConfig, serveConfigPath } from "../lib/serve-config";
-import { loadServeCredential, serveCredentialPath, verifyServeToken } from "../lib/serve-credential";
+import { readServeCredential, serveCredentialPath, verifyServeToken } from "../lib/serve-credential";
+
+const loadServeCredential = (dir?: string) => {
+  const result = readServeCredential(dir);
+  return result.status === "ok" ? result.record : null;
+};
 
 let xdgRoot = "";
 let configDir = "";

@@ -207,7 +207,6 @@ export class DeskRunStore {
     this.atomic(() => {
       const present = this.runColumns();
       for (const [name, type] of reviewColumns) if (!present.has(name)) this.db.exec(`ALTER TABLE runs ADD COLUMN ${name} ${type}`);
-      this.placedColumns = undefined;
       this.db.exec("CREATE INDEX IF NOT EXISTS review_rounds ON runs(review_id, round)");
       // A store that predates Reviews is placed as its history was numbered then (D-R1); flow 566 rules are for new rows.
       this.assignReviews(!present.has("review_id"));

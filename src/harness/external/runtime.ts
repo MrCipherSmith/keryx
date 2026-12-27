@@ -227,7 +227,6 @@ function refuse(status: ExternalCompletionStatus, output: string): ExternalChild
 interface ResultSchemaPrep {
   readonly schema: Awaited<ReturnType<typeof loadSchema>>;
   readonly schemaText: string;
-  readonly schemaPath: string;
   readonly schemaDir: string;
 }
 
@@ -251,9 +250,7 @@ async function prepareResultSchema(): Promise<
     const schema = await loadSchema("subagent-result");
     const schemaText = JSON.stringify(schema, null, 2);
     schemaDir = await mkdtemp(path.join(tmpdir(), "keryx-external-result-schema-"));
-    const schemaPath = path.join(schemaDir, "subagent-result.schema.json");
-    await writeFile(schemaPath, schemaText, "utf8");
-    return { ok: true, schema, schemaText, schemaPath, schemaDir };
+    return { ok: true, schema, schemaText, schemaDir };
   } catch (error) {
     if (schemaDir !== undefined) {
       await rm(schemaDir, { recursive: true, force: true }).catch(() => undefined);
@@ -417,7 +414,7 @@ export async function runExternalChild(
   // downgrade AC13 forbids, just relocated one step earlier).
   const schemaPrep = await prepareResultSchema();
   if (!schemaPrep.ok) return refuse("Error", schemaPrep.reason);
-  const { schema: resultSchema, schemaText: resultSchemaText, schemaPath: resultSchemaPath, schemaDir } = schemaPrep;
+  const { schema: resultSchema, schemaText: resultSchemaText, schemaDir } = schemaPrep;
 
   // Bundled and dialect-free, because `claude -p` takes the document inline and
   // its validator resolves refs only inside what it was handed — see
@@ -431,7 +428,7 @@ export async function runExternalChild(
   // bundled); results are still validated against the full contract, after the nulls the strict
   // copy forces on optional properties are dropped.
   const codexStrict = entry.id === "codex-cli";
-  let resultSchemaPathForCodec = resultSchemaPath;
+  let resultSchemaPathForCodec: string | undefined;
   if (codexStrict) {
     resultSchemaPathForCodec = path.join(schemaDir, STRICT_SCHEMA_FILE);
     try {
@@ -491,7 +488,7 @@ export async function runExternalChild(
         ...(input.runtime.maxCostUnits === undefined || input.runtime.maxCostUnits === null
           ? {}
           : { maxCostUnits: input.runtime.maxCostUnits }),
-        resultSchemaPath: resultSchemaPathForCodec,
+        ...(resultSchemaPathForCodec === undefined ? {} : { resultSchemaPath: resultSchemaPathForCodec }),
         // The inline form for claude, the staged file for codex — see
         // `resultSchemaInline` above.
         resultSchema: resultSchemaInline,

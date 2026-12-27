@@ -501,16 +501,6 @@ export class HubConnector {
             throw failure;
         } finally { if (release) await release(); }
     }
-    /** Refresh an explicit checkout's reference to an already validated shared cache; no network. */
-    async refreshContextIndex(options: { signal?: AbortSignal } = {}): Promise<void> {
-        const binding = await this.binding();
-        const cacheDir = this.cache(binding);
-        const cached = await readContext(join(cacheDir, "context.json"), binding.projectId);
-        if (!cached.value) throw new HubSyncError("invalid-cache");
-        options.signal?.throwIfAborted();
-        await this.validateMetaIndex();
-        if (this.options.checkoutIndex !== false) await this.updateContextIndex(binding, cacheDir, options.signal);
-    }
     private async updateContextIndex(binding: HubBinding, cacheDir: string, signal?: AbortSignal): Promise<void> {
         const index = join(this.cwd, ".metaproject", "index.md");
         const before = (await exists(index)) ? await readFile(index, "utf8") : "# Metaproject Index\n";

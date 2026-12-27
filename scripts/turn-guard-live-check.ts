@@ -25,7 +25,6 @@
 import {
   createTurnGuardCollector,
   runTurnGuard,
-  type TurnGuardResult,
 } from "../src/tui/turn-guard-source";
 import type { TurnGuardTranscript } from "../src/review/turn-guard";
 
@@ -137,14 +136,12 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const results: Array<{ readonly case: Case; readonly result: TurnGuardResult }> = [];
   let totalCost = 0;
   let jevCalls = 0;
   let correct = 0;
 
   for (const c of CASES) {
     const result = await runTurnGuard(c.transcript, { enabled: true });
-    results.push({ case: c, result });
     const gotItRight = result.verdict.flagged === c.expectFlagged;
     if (gotItRight) correct += 1;
     // A Jev call happened iff `usage` came back — the deterministic-

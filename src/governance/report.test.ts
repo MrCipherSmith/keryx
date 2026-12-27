@@ -6,7 +6,7 @@
 // AC8 (--all-projects, skip missing/unreadable), AC9 (policy decisions).
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { CompletionException, FlowState } from "../flow/types";
@@ -596,7 +596,6 @@ test("AC5: building and writing the report never modifies anything under .metapr
     flow: await readFile(flowJsonPath, "utf8"),
     manifest: await readFile(manifestPath, "utf8"),
     runs: await readFile(runsPath, "utf8"),
-    flowMtime: (await stat(flowJsonPath)).mtimeMs,
   };
 
   const report = await buildGovernanceReport({ cwd: ROOT, filters: {}, allProjects: false, now: () => new Date() });

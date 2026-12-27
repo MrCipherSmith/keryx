@@ -274,14 +274,18 @@ describe("refresher", () => {
     const first = project("r/first");
     storeDesktopProjects(configDir, [{ path: first }]);
     const refresher = startAddressBookRefresher({ dir: configDir, seams: noSessions, checkMs: 10 });
+    const storedHandles = () => {
+      const read = readAddressBook(configDir);
+      return read.ok ? read.book.projects.map((entry) => entry.handle) : undefined;
+    };
     try {
       await refresher.refresh();
-      expect(refresher.current()?.projects.map((entry) => entry.handle)).toEqual(["first"]);
+      expect(storedHandles()).toEqual(["first"]);
       const second = project("r/second");
       storeDesktopProjects(configDir, [{ path: first }, { path: second }]);
       const deadline = Date.now() + 2_000;
-      while (Date.now() < deadline && refresher.current()?.projects.length !== 2) await Bun.sleep(10);
-      expect(refresher.current()?.projects.map((entry) => entry.handle)).toEqual(["first", "second"]);
+      while (Date.now() < deadline && storedHandles()?.length !== 2) await Bun.sleep(10);
+      expect(storedHandles()).toEqual(["first", "second"]);
       const stored = readAddressBook(configDir);
       expect(stored.ok && stored.book.projects.length).toBe(2);
     } finally {

@@ -172,7 +172,7 @@ describe("style mapping (AC4)", () => {
     };
     const kinds = Object.keys(expected) as MetaprojectEdgeKind[];
     expect(kinds.length).toBe(9);
-    for (const kind of kinds) expect(layout.edgeKindStyle(kind).lineStyle).toBe(expected[kind]);
+    for (const kind of kinds) expect(layout.edgeKindStyle(kind)).toBe(expected[kind]);
   });
 });
 

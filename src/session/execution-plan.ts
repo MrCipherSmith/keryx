@@ -190,13 +190,6 @@ export async function setExecutionPlan(
 
 export type ExecutionPlanItemUpdate = { itemId: string; status: ExecutionPlanStatus };
 
-export async function updateExecutionPlan(
-  dir: string,
-  input: { expectedRevision: number; itemId: string; status: ExecutionPlanStatus },
-): Promise<ExecutionPlan> {
-  return updateExecutionPlanItems(dir, { expectedRevision: input.expectedRevision, updates: [input] });
-}
-
 /**
  * Moves several items in one revision: all of them or none. The one-`in_progress` rule is checked on the result, so
  * "finish step 3, start step 4" is a single call. A model that has fallen behind catches the plan up in one call

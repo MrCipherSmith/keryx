@@ -107,7 +107,7 @@ test("expiry and revocation fail closed before controller operations", async () 
   now = 1_010;
   expect(await bridge.invoke(expired.token, { operation: "spawn", input: leaf("leaf") })).toMatchObject({ ok: false, code: "token_expired" });
   const revoked = bridge.issue({ parentDispatchId: "general-1", ttlMs: 10 });
-  expect(await bridge.revoke(revoked.token)).toBe(true);
+  await bridge.revokeParent("general-1");
   expect(await bridge.invoke(revoked.token, { operation: "spawn", input: leaf("leaf") })).toMatchObject({ ok: false, code: "token_revoked" });
   expect(calls).toHaveLength(0);
 });
@@ -176,8 +176,6 @@ test("idempotent reuse is scoped only after the controller proves ancestry", asy
 test("grant digests and subtree scope survive bridge restart without persisting bearer tokens", async () => {
   let saved: import("./external-adapter").ExternalBridgeGrantSnapshot[] = [];
   const store = { load: () => saved, save: (next: readonly import("./external-adapter").ExternalBridgeGrantSnapshot[]) => { saved = structuredClone([...next]); } };
-  const { bridge } = fixture();
-  // Build a bridge using the fixture's controller behavior and the durable store.
   const calls: string[] = [];
   const controller: ExternalBridgeControllerPort = {
     spawn: async () => ({ ok: true, dispatchId: "child-1" }),
@@ -194,7 +192,6 @@ test("grant digests and subtree scope survive bridge restart without persisting 
   const reopened = createExternalGeneralBridge({ runId: "run-1", controller, authorize: () => true, now: () => 1_001, grantStore: store });
   expect(await reopened.invoke(token, { operation: "status", dispatchId: "child-1" })).toMatchObject({ ok: true });
   expect(calls).toEqual(["child-1"]);
-  void bridge;
 });
 
 test("revokeParent invalidates every grant and cancels only its tracked children", async () => {

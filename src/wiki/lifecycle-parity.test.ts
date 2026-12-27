@@ -13,12 +13,10 @@
 //     live queries through.
 //   - the wiki retrieval path: real `.md` fixtures -> `wikiAsk` (`./ask.ts`)
 //     -> its wiki-candidate filter (T18 item 1's fix), the actual function
-//     `gdwiki ask` runs live queries through. This used to go through
-//     `parsePageLifecycle` (`./provenance.ts`) directly — a parser, not the
-//     retrieval path — which proved the classifier agreed with memory's but
-//     said nothing about whether a live `wikiAsk` query would actually admit
-//     or reject the page; `provenance.test.ts` already covers the parser in
-//     isolation, so this file exists specifically to close that gap.
+//     `gdwiki ask` runs live queries through. This used to call a
+//     frontmatter parser directly, not the retrieval path, which proved the
+//     classifier agreed with memory's but said nothing about whether a live
+//     `wikiAsk` query would actually admit or reject the page.
 // Both retrieval paths ultimately call the same `computeLifecycle` (`../
 // memory/lifecycle.ts`), so agreement here is direct evidence for AC1, not
 // an inference from reading the source.
@@ -75,8 +73,8 @@ type Class = {
 // Same seven input classes (AC1), expressed once and rendered into both a
 // memory frontmatter shape (`Valid-From`/`Valid-To`/`Superseded-By`, the
 // shape `src/memory/store.ts` parses) and a wiki frontmatter shape
-// (`ValidFrom`/`ValidTo`/`SupersededBy`, the shape `src/wiki/collect.ts` and
-// `parsePageLifecycle` document as canonical) so the two surfaces see the
+// (`ValidFrom`/`ValidTo`/`SupersededBy`, the shape `src/wiki/collect.ts`
+// documents as canonical) so the two surfaces see the
 // identical event-time/status facts.
 const CLASSES: Class[] = [
   {
@@ -157,8 +155,7 @@ describe("AC1 parity: wiki and memory admit/reject the same seven input classes 
         const memoryCurrent = results.some((r) => r.entry.relativePath === "decisions/subject.md");
 
         // --- wiki retrieval path (T18 item 1): the actual candidate
-        // selection `wikiAsk` (`./ask.ts`) runs, not `parsePageLifecycle`
-        // called directly.
+        // selection `wikiAsk` (`./ask.ts`) runs.
         await mkdir(path.join(root, ".metaproject", "wiki", "decisions"), { recursive: true });
         await writeFile(
           path.join(root, ".metaproject", "wiki", "decisions", "subject.md"),

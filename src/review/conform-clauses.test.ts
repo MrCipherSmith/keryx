@@ -141,7 +141,7 @@ describe("AC2: tagging — explicit markers win outright, Jev choice is the fall
 });
 
 describe("Precision fix (flow 337): deterministic process/not-checkable pre-classifier", () => {
-  const codeContext = { ordered: false, fenced: false, headingPath: [] as string[] };
+  const codeContext = { ordered: false, headingPath: [] as string[] };
 
   test("PR #712's own false positive — 'Review the contract for breaking changes' — is pre-classified process, tagged via its own verb (not swept for being fenced)", () => {
     const doc = [
@@ -203,31 +203,31 @@ describe("Precision fix (flow 337): deterministic process/not-checkable pre-clas
   });
 
   test("flow 337, item 2: a numbered step inside a fenced block is NOT a workflow step on its own — being fenced no longer qualifies it", () => {
-    expect(isWorkflowListStep({ ordered: true, fenced: true, headingPath: ["Core Principle: Contract Before Code"] })).toBe(false);
+    expect(isWorkflowListStep({ ordered: true, headingPath: ["Core Principle: Contract Before Code"] })).toBe(false);
   });
 
   test("an ordered list under a heading literally naming 'workflow' is a workflow step even unfenced", () => {
-    expect(isWorkflowListStep({ ordered: true, fenced: false, headingPath: ["Release Workflow"] })).toBe(true);
+    expect(isWorkflowListStep({ ordered: true, headingPath: ["Release Workflow"] })).toBe(true);
   });
 
   test("a bulleted (non-ordered) list item is never a workflow step, fenced or not", () => {
-    expect(isWorkflowListStep({ ordered: false, fenced: true, headingPath: [] })).toBe(false);
+    expect(isWorkflowListStep({ ordered: false, headingPath: [] })).toBe(false);
   });
 
   test("an ordered, unfenced list under an unrelated heading is not a workflow step", () => {
-    expect(isWorkflowListStep({ ordered: true, fenced: false, headingPath: ["Rules"] })).toBe(false);
+    expect(isWorkflowListStep({ ordered: true, headingPath: ["Rules"] })).toBe(false);
   });
 
   test("flow 337, item 1: an ordered list under a NON-workflow nearest heading is not a workflow step, even when an ANCESTOR heading says 'workflow'", () => {
-    expect(isWorkflowListStep({ ordered: true, fenced: false, headingPath: ["Rule Management Workflow", "Mandatory Behavior"] })).toBe(false);
+    expect(isWorkflowListStep({ ordered: true, headingPath: ["Rule Management Workflow", "Mandatory Behavior"] })).toBe(false);
   });
 
   test("flow 337, item 1: the nearest heading itself naming 'workflow' still counts, regardless of what its ancestors say", () => {
-    expect(isWorkflowListStep({ ordered: true, fenced: false, headingPath: ["Rules", "Release Workflow"] })).toBe(true);
+    expect(isWorkflowListStep({ ordered: true, headingPath: ["Rules", "Release Workflow"] })).toBe(true);
   });
 
   test("a code-property clause wins over the pre-classifier even inside a fenced numbered workflow list", () => {
-    const reason = preClassifyProcessClause("Every handler must never block the event loop.", { ordered: true, fenced: true, headingPath: [] });
+    const reason = preClassifyProcessClause("Every handler must never block the event loop.", { ordered: true, headingPath: [] });
     expect(reason).toBeUndefined();
   });
 

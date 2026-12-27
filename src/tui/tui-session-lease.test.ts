@@ -51,10 +51,6 @@ afterEach(() => {
 });
 
 function makeSession(title: string): SessionHandle {
-  const start = Date.now();
-  while (Date.now() - start < 3) {
-    // distinct updatedAt
-  }
   return createSession({ cwd, dataDir, title });
 }
 

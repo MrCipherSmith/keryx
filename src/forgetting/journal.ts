@@ -90,8 +90,6 @@ export type Attribution = {
 export type DeletionOutcome =
   /** The removal was written into the layer that records identity. */
   | "propagated"
-  /** Observed and reported; no layer was changed (the default, dry, shape). */
-  | "reported-only"
   /** A layer declined to record it — see `refusals`. */
   | "refused";
 

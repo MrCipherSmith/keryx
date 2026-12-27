@@ -41,7 +41,7 @@ export async function installRuntimeHook(
   // surface installs via `customInstall` (OpenCode) has no settings file to
   // diff against here.
   let upgraded: string | undefined;
-  if (!runtime.customInstall && runtime.merge && runtime.validate && runtime.relativePath) {
+  if (runtime.merge && runtime.validate && runtime.relativePath) {
     const existing = await readSettingsFile(file);
     upgraded = describeExistingGuard(existing, runtime) ?? undefined;
   }

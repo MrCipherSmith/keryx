@@ -85,7 +85,6 @@ function compute(sources: SourceRunInfo[], findings: Finding[] = []): GateWithCo
     projectMetrics: project(),
     sources,
     config: DEFAULT_HEALTH_CONFIG,
-    strict: false,
   }) as GateWithCoverage;
 }
 
@@ -647,7 +646,7 @@ test("F-004/F-005: a detect() throw never reaches the persisted artifact or the 
       metrics: [],
       findings: [],
     };
-    await writeOutputs(root, report, DEFAULT_HEALTH_CONFIG, "test-stamp");
+    await writeOutputs(root, report, "test-stamp");
 
     const jsonBytes = await readFile(artifactPath(root, "latest.json"), "utf8");
     const mdBytes = await readFile(artifactPath(root, "latest.md"), "utf8");
@@ -713,7 +712,7 @@ test("F-004/F-002: a validate() error never reaches the persisted artifact or th
       metrics: [],
       findings: [],
     };
-    await writeOutputs(root, report, DEFAULT_HEALTH_CONFIG, "test-stamp");
+    await writeOutputs(root, report, "test-stamp");
 
     const jsonBytes = await readFile(artifactPath(root, "latest.json"), "utf8");
     const mdBytes = await readFile(artifactPath(root, "latest.md"), "utf8");

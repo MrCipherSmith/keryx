@@ -256,8 +256,7 @@ describe("line framing stays linear in its input (flow 292 T14)", () => {
   test("one long line built from many small chunks is scanned about once, not once per chunk", async () => {
     const chunks = Array.from({ length: 2000 }, () => "x".repeat(100));
     const fake = fakeBun([...chunks, "\nnext\n"]);
-    const reported: number[] = [];
-    const proc = createBunSpawnPort(fake.impl, { onScan: (chars) => reported.push(chars) }).spawn(["agent"], OPTS);
+    const proc = createBunSpawnPort(fake.impl).spawn(["agent"], OPTS);
     let lines: string[] = [];
     const scanned = await scannedDuring(async () => {
       lines = await collect(proc.stdout);
@@ -266,7 +265,6 @@ describe("line framing stays linear in its input (flow 292 T14)", () => {
     const total = 200_000 + "\nnext\n".length;
     // Re-scanning the pending buffer per chunk would cover ~200 million characters.
     expect(scanned).toBeLessThanOrEqual(2 * total);
-    expect(reported.reduce((a, b) => a + b, 0)).toBe(total);
   });
 
   test("a line split exactly at chunk boundaries, and a final line with no newline, still frame correctly", async () => {

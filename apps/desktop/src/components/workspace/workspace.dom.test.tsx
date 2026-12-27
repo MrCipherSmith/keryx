@@ -7,7 +7,6 @@ let host: HTMLElement;
 let act: (fn: () => void | Promise<void>) => Promise<void>;
 let React: typeof import("react");
 let WorkspaceLayout: typeof import("./WorkspaceLayout").WorkspaceLayout;
-let DetailPanel: typeof import("./DetailPanel").DetailPanel;
 let Dialog: typeof import("../ui").Dialog;
 let resize: (width: number) => void;
 
@@ -17,7 +16,6 @@ beforeAll(async () => {
   act = React.act as unknown as typeof act;
   const client = await import("react-dom/client");
   ({ WorkspaceLayout } = await import("./WorkspaceLayout"));
-  ({ DetailPanel } = await import("./DetailPanel"));
   ({ Dialog } = await import("../ui"));
   globalThis.ResizeObserver = class {
     constructor(private callback: ResizeObserverCallback) {}
@@ -32,10 +30,14 @@ beforeAll(async () => {
 beforeEach(async () => { localStorage.clear(); await act(() => root.render(null)); });
 afterAll(async () => { await act(() => root.unmount()); host.remove(); await unregisterDom(); });
 
+function Detail({ title, children }: { title: string; children: import("react").ReactNode }) {
+  return <div><h2 tabIndex={-1} data-workspace-heading>{title}</h2><div className="detail-body">{children}</div></div>;
+}
+
 function view(selectionKey: string | null, close: () => void = () => {}) {
   return React.createElement(WorkspaceLayout, { module: "flows", selectionKey, onClose: close,
     main: React.createElement("button", null, "Row"),
-    detail: React.createElement(DetailPanel, { title: "Details", children: React.createElement("button", null, "Action") }) });
+    detail: React.createElement(Detail, { title: "Details", children: React.createElement("button", null, "Action") }) });
 }
 
 test("opens inline, focuses heading and preserves main across selection changes", async () => {
@@ -44,7 +46,7 @@ test("opens inline, focuses heading and preserves main across selection changes"
   await act(() => root.render(view("a")));
   expect(document.activeElement?.textContent).toBe("Details");
   expect(host.querySelector("button")).toBe(row);
-  (host.querySelector(".workspace-panel-body button") as HTMLElement).focus();
+  (host.querySelector(".detail-body button") as HTMLElement).focus();
   await act(() => root.render(view("b")));
   expect(document.activeElement?.textContent).toBe("Action");
   await act(() => root.render(view(null)));
@@ -53,9 +55,9 @@ test("opens inline, focuses heading and preserves main across selection changes"
 
 test("focus moves to the new heading when a focused keyed detail is replaced", async () => {
   const keyed = (key: string) => <WorkspaceLayout module="flows" selectionKey={key} onClose={() => {}} main={<button>Row</button>}
-    detail={<DetailPanel key={key} title={`Detail ${key}`}><button>Action {key}</button></DetailPanel>} />;
+    detail={<Detail key={key} title={`Detail ${key}`}><button>Action {key}</button></Detail>} />;
   await act(() => root.render(keyed("a")));
-  host.querySelector<HTMLElement>(".workspace-panel-body button")?.focus();
+  host.querySelector<HTMLElement>(".detail-body button")?.focus();
   await act(() => root.render(keyed("b")));
   expect(document.activeElement?.textContent).toBe("Detail b");
 });

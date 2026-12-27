@@ -20,7 +20,7 @@
 //      renderer-defined line/field and name this agent, never a substring
 //      match anywhere in the file). Never overwrites a file that does not
 //      structurally carry it.
-//   3. `writeAgentExport`/`removeManagedAgentExports` — the only code in
+//   3. `writeAgentExport`/`removeManagedAgentExportsDetailed` — the only code in
 //      this zone that actually touches the filesystem for an export.
 
 import { readFile, readdir, lstat, realpath } from "node:fs/promises";
@@ -480,7 +480,7 @@ const HOST_AGENTS_DIR: Readonly<Record<HostToolTarget, string>> = {
 
 /** {@link scanManagedAgentExports}'s result: managed files split by whether their own content-sha256 still verifies. */
 interface ScannedAgentExports {
-  /** Sentinel-bearing and unedited since export — safe for `removeManagedAgentExports` to delete. */
+  /** Sentinel-bearing and unedited since export — safe for `removeManagedAgentExportsDetailed` to delete. */
   readonly verified: readonly string[];
   /** Sentinel-bearing but hand-edited since export (content-sha256 no longer matches) — never deleted (design decision, R3 T17): uninstall has no `--force` for this, it only keeps and reports. */
   readonly handEdited: readonly string[];
@@ -488,7 +488,7 @@ interface ScannedAgentExports {
 
 /**
  * R1-F3: read-only scan for sentinel-marked files under `runtime`'s agents
- * directory — the shared, symlink-safe core `removeManagedAgentExports` and
+ * directory — the shared, symlink-safe core `removeManagedAgentExportsDetailed` and
  * `hasManagedAgentExports` both build on. Never descends into a symlinked
  * agents directory (an attacker-controlled `.codex/agents -> <outside-dir>`
  * previously let a delete reach outside the project root), and never counts
@@ -501,7 +501,7 @@ interface ScannedAgentExports {
  * (`verifyAgentContentHash`, the same check `export.ts`'s `decideAction` uses
  * for a plain export) and split into `verified`/`handEdited` — a hand-edited
  * managed file is still THIS exporter's file (it carries a valid, name-
- * matching sentinel), but `removeManagedAgentExports` must never delete a
+ * matching sentinel), but `removeManagedAgentExportsDetailed` must never delete a
  * user's own edit; see that function below.
  */
 async function scanManagedAgentExports(
@@ -594,11 +594,6 @@ export async function removeManagedAgentExportsDetailed(
       "content no longer matches the content-sha256 recorded in its own sentinel — it appears to have been hand-edited since it was exported; uninstall never deletes a hand-edited file (no --force override for this)",
   }));
   return { removed, kept };
-}
-
-/** {@link removeManagedAgentExportsDetailed}'s `removed` list alone — kept for every pre-T17 caller that only ever needed to know what was deleted. */
-export async function removeManagedAgentExports(projectRoot: string, runtime: AgentExportRuntime): Promise<string[]> {
-  return [...(await removeManagedAgentExportsDetailed(projectRoot, runtime)).removed];
 }
 
 /**

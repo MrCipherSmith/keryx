@@ -21,7 +21,6 @@ import { validateToolCall } from "./tool-port";
 import type {
   ToolCall,
   ToolDefinition,
-  ToolExecutionState,
   ToolExecutorPort,
   ToolInvocation,
   ToolLimits,
@@ -111,13 +110,11 @@ function makeToolResult(toolCallId: string, status: string): ToolResult {
 describe("ToolRegistry basic CRUD (specification.md 'Tool Definition')", () => {
   test("register/get/has/list round-trip a ToolDefinition", () => {
     const registry = new ToolRegistry();
-    expect(registry.has(fixtureToolDef.toolId)).toBe(false);
     expect(registry.get(fixtureToolDef.toolId)).toBeUndefined();
     expect(registry.list()).toEqual([]);
 
     registry.register(fixtureToolDef);
 
-    expect(registry.has(fixtureToolDef.toolId)).toBe(true);
     expect(registry.get(fixtureToolDef.toolId)).toEqual(fixtureToolDef);
     expect(registry.list()).toEqual([fixtureToolDef]);
   });
@@ -125,7 +122,6 @@ describe("ToolRegistry basic CRUD (specification.md 'Tool Definition')", () => {
   test("has/get for an unregistered toolId is false/undefined", () => {
     const registry = new ToolRegistry();
     registry.register(fixtureToolDef);
-    expect(registry.has("fixture.nonexistent")).toBe(false);
     expect(registry.get("fixture.nonexistent")).toBeUndefined();
   });
 });
@@ -439,7 +435,7 @@ describe("ToolExecutorPort — no raw fs/shell surface (AC3, specification.md 't
   });
 });
 
-// --- 6. Metadata carriage (provenance, budget, replay, ToolExecutionState) ----
+// --- 6. Metadata carriage (provenance, budget, replay) ----------------------
 
 describe("metadata carriage", () => {
   test("ToolInvocation carries provenance and budget (ToolLimits)", () => {
@@ -488,40 +484,6 @@ describe("metadata carriage", () => {
     });
   });
 
-  test("ToolExecutionState is representable and (fixture-shaped, terminal state) validates against tool-execution-state.schema.json", () => {
-    // Copied from docs/.../fixtures/positive-contract-catalog.json
-    // #/cases/tool-execution-succeeded, split into the pinned TS shape plus
-    // the extra terminal-state fields the schema's `allOf`/`if`/`then`
-    // requires for state "succeeded" (finishedAt + toolResultId). The pinned
-    // `ToolExecutionState` TS interface does not declare finishedAt/
-    // toolResultId, but the schema does not set `additionalProperties: false`
-    // here, so the wire record can carry both without conflict.
-    const state: ToolExecutionState = {
-      schemaVersion: 1,
-      executionId: "execution-1",
-      toolCallId: "call-1",
-      causal: { runId: "run-1", sessionId: "session-1", correlationId: "c-1" },
-      toolRegistryHash: SHA256_FIXTURE,
-      inputHash: SHA256_FIXTURE,
-      idempotencyKey: "1234567890123456",
-      state: "succeeded",
-      updatedAt: "2026-01-01T00:00:01Z",
-    };
-
-    expect(state.executionId).toBe("execution-1");
-    expect(state.idempotencyKey.length).toBeGreaterThanOrEqual(16);
-
-    const wireState = {
-      ...state,
-      finishedAt: "2026-01-01T00:00:01Z",
-      toolResultId: "result-1",
-    };
-    const result = validateAgainstSchema("tool-execution-state.schema.json", wireState, {
-      schemaDir: SCHEMA_DIR,
-    });
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
-  });
 });
 
 // --- 7. Cancellation (ToolInvocation.signal) -----------------------------------

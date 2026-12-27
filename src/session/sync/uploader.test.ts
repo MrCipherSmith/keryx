@@ -22,10 +22,10 @@ import type { HubServerConfig } from "../../hub/server";
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../../security/entropy-gate";
 import { commitHistoryCheckpoint, readPendingHistory } from "../preservation";
 import { createSession, persistHistory } from "../store";
-import { canonicalLine } from "./canonical";
+import { canonicalLine, prefixDigest } from "./canonical";
 import { buildSyncFixtureSession } from "./fixture.test-support";
 import { HubSyncClient, HubSyncRequestError, type HubSyncFetch } from "./hub-client";
-import { SESSION_SYNC_STATE_FILE, clearSessionSyncState, readSessionSyncState, writeSessionSyncState } from "./state";
+import { SESSION_SYNC_STATE_FILE, readSessionSyncState, writeSessionSyncState } from "./state";
 import { serializeSessionForUpload } from "./upload-serializer";
 import {
   TRANSPORT_RESEND_DELAYS_MS,
@@ -266,7 +266,7 @@ async function expectHubEqualsLocal(w: World, local: { dir: string }): Promise<H
   const copy = await hubCopy(w, state!.hubSessionId);
   const local_ = serializeSessionForUpload(local.dir);
   expect(copy.lines.map(canonicalLine)).toEqual(local_.archive.canonical);
-  expect(copy.session).toMatchObject({ nextSeq: local_.archive.lines.length, prefixDigest: local_.archive.prefixDigest, contextDigest: local_.context.digest, uploadComplete: true });
+  expect(copy.session).toMatchObject({ nextSeq: local_.archive.lines.length, prefixDigest: prefixDigest(local_.archive.canonical), contextDigest: local_.context.digest, uploadComplete: true });
   expect(copy.context?.lines.map(canonicalLine)).toEqual(local_.context.lines.map(canonicalLine));
   expect(state).toMatchObject({
     hubUrl: origin, hubProjectId: w.projectId, generation: copy.session.generation, seq: copy.session.nextSeq,
@@ -581,7 +581,7 @@ describe("upload of one session", () => {
     local.write(turns(4));
     await upload(w, wire(w.h), local);
     const hubSessionId = readSessionSyncState(local.dir)!.hubSessionId;
-    expect(clearSessionSyncState(local.dir)).toBe(true);
+    rmSync(stateFile(local.dir));
     local.write(turns(5));
 
     const on = wire(w.h);
@@ -878,7 +878,7 @@ describe("upload of one session", () => {
     const firstState = stateText(local.dir)!;
     const firstId = readSessionSyncState(local.dir)!.hubSessionId;
 
-    clearSessionSyncState(local.dir);
+    rmSync(stateFile(local.dir));
     const second = wire(w.h);
     const own = await upload(w, second, local, { installationId: "installation-two" });
     expect(own).toMatchObject({ kind: "synced", linesSent: 2 });
@@ -1259,7 +1259,7 @@ describe("a Hub copy that was deleted", () => {
     await upload(w, wire(w.h), local);
     const hubSessionId = readSessionSyncState(local.dir)!.hubSessionId;
     expect((await w.h.call(syncedSessionPath(w.projectId, hubSessionId), "DELETE", bearer(w.token.value))).status).toBe(200);
-    clearSessionSyncState(local.dir);
+    rmSync(stateFile(local.dir));
     const sessionsBefore = await listed();
 
     const on = wire(w.h);

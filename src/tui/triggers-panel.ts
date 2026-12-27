@@ -165,10 +165,6 @@ export interface TriggersPanelHandle {
   refresh(): Promise<void>;
   /** Re-project the last read without reading again (row ages move on). */
   repaint(): void;
-  /** The last projection painted (tests). */
-  projection(): TriggersPanelProjection;
-  /** The last view read. */
-  view(): TriggerLedgerView | undefined;
   dispose(): void;
 }
 
@@ -237,8 +233,6 @@ export function mountTriggersPanel(
   return {
     refresh,
     repaint: paint,
-    projection: () => projected,
-    view: () => view,
     dispose() {
       disposed = true;
       generation += 1;

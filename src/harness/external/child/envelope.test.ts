@@ -16,10 +16,10 @@ import {
   finalizeEnvelope,
   normalizePath,
   outOfScope,
-  validateEnvelope,
   type BuildEnvelopeInput,
   type TurnFactsPort,
 } from "./envelope";
+import { checkChildContract } from "./contract";
 import type { ReportResult } from "./report";
 
 const FIXTURES = path.join(import.meta.dir, "..", "..", "..", "gdskills", "contracts", "fixtures", "child-report");
@@ -269,7 +269,7 @@ describe("every envelope the builder makes validates against the schema", () => 
       const many = Array.from({ length: 80 }, (_, n) => `p${n}`);
       const draft = buildEnvelope(input({ outcome, brief: { scope: { paths_out: [""] } }, facts: facts({ changedPaths: many }) }));
       const envelope = finalizeEnvelope(draft, { escalated: true, reasons: ["final"], auto_continued_turns: 0 });
-      const result = await validateEnvelope(envelope);
+      const result = await checkChildContract("child-envelope", envelope);
       expect(result.ok ? [] : result.errors).toEqual([]);
     });
   }

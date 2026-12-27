@@ -8,9 +8,6 @@ import type { HealthReport } from "./types";
 // beyond the single accept-current baseline.
 
 export type HistoryPoint = {
-  generatedAt: string;
-  gate: string;
-  projectScore: number | null;
   scores: Record<string, number>; // scopeKey -> health_score
 };
 
@@ -52,9 +49,6 @@ export async function loadHistory(
         scores[metric.key] = metric.health_score;
       }
       points.push({
-        generatedAt: report.generatedAt,
-        gate: report.gate?.status ?? "unknown",
-        projectScore: scores.project ?? null,
         scores,
       });
     } catch {

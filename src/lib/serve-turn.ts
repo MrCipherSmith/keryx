@@ -17,7 +17,6 @@
 //     stops holding the moment the store lands.
 
 import { randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import type { HarnessConfig } from "../harness/config";
 import {
@@ -1272,13 +1271,4 @@ export function claimTurnKey(
   // `project` scopes the claim. Without it the index was global and one
   // project's key answered another project's submission — see `keyPath`.
   return claimIdempotencyKey(project, request.idempotencyKey, turnId, dir);
-}
-
-/** True when `project` is a directory that exists. Used only for a clearer 400. */
-export function projectPathExists(project: string): boolean {
-  try {
-    return existsSync(project) && statSync(project).isDirectory();
-  } catch {
-    return false;
-  }
 }

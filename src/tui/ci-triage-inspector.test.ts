@@ -1,6 +1,6 @@
 // Flow 306 (AC12): the `/ci` modal, driven by real keypresses.
 
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { computeCiTriageVerdict } from "../review/ci-triage";
 import {
   CI_TRIAGE_FOOTER,
@@ -68,11 +68,6 @@ test("flow 306 review item 1: a timeout state reads distinctly from a generic er
   const detail = formatCiTriageDetailLines(ITEMS[0], { kind: "timeout" }).join("\n");
   expect(detail).toContain("timed out");
   expect(detail).toContain("r to retry");
-});
-
-const roots: string[] = [];
-afterEach(() => {
-  roots.length = 0;
 });
 
 async function load(): Promise<CiTriageListRead> {

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { validateControl, parseMachineFrame, canonicalDigest, PROTOCOL_VERSION, MACHINE_SUBPROTOCOL } from "./protocol";
+import { validateControl, parseMachineFrame, canonicalDigest, MACHINE_SUBPROTOCOL } from "./protocol";
 
 test("named definitions validate closed shapes rather than empty control root", () => {
-  expect(PROTOCOL_VERSION).toBe(2); expect(MACHINE_SUBPROTOCOL).toBe("keryx.hub.machine.v2");
+  expect(MACHINE_SUBPROTOCOL).toBe("keryx.hub.machine.v2");
   expect(validateControl("PairingCreate", { displayName: "machine", projectIds: ["project"] }).ok).toBe(true);
   for (const body of [{}, { displayName: "machine", projectIds: [] }, { displayName: "machine", projectIds: ["p"], secret: "extra" }]) expect(validateControl("PairingCreate", body).ok).toBe(false);
   expect(validateControl("SessionCapabilities", { literalText: true, attachments: false, attachmentReason: "typed-artifact-contract-required", commandCatalogue: true, modelRouting: true }).ok).toBe(true);

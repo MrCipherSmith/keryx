@@ -34,8 +34,6 @@ const END = /^<!--\s*keryx:reference:end\s*-->$/;
 const REFERENCE_HEADING = /^##\s+Reference(?:\s*\([^)]*\))?\s*$/i;
 
 export interface ManagedBlock {
-  /** Marker format version from the opening marker. */
-  markerVersion: number;
   /** Hash recorded at the last machine write, or null if never written. */
   recordedHash: string | null;
   /** Hash of the block's current content. */
@@ -125,7 +123,6 @@ export function findManagedBlock(content: string): BlockState {
   return {
     kind: "present",
     block: {
-      markerVersion,
       recordedHash,
       currentHash,
       content: blockContent,

@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import {
-  isNeedsAttentionEmpty,
   needsAttentionAction,
   needsAttentionItems,
   parseInProgressFlows,
@@ -134,18 +133,6 @@ test("AC5: needsAttentionItems returns an explicit, legible empty state when nei
   expect(items[0]?.kind).toBe("empty");
   expect(items[0]?.label).toBe("Nothing needs your attention");
   expect(items[0]?.description.length).toBeGreaterThan(0);
-  expect(isNeedsAttentionEmpty(items)).toBe(true);
-});
-
-test("AC5: isNeedsAttentionEmpty is false as soon as either source has an item", () => {
-  const withFlow = needsAttentionItems(
-    [{ id: "1", status: "in-progress", title: "x", tasksDone: 0, tasksTotal: 1 }],
-    [],
-  );
-  expect(isNeedsAttentionEmpty(withFlow)).toBe(false);
-
-  const withProposal = needsAttentionItems([], [{ type: "decision", workspaceId: "ws-1", proposalId: "p-1" }]);
-  expect(isNeedsAttentionEmpty(withProposal)).toBe(false);
 });
 
 // --- Needs Your Attention click action --------------------------------------

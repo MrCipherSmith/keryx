@@ -19,7 +19,6 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
-  process.exitCode = 0;
 });
 
 function request(id: string, over: Partial<AssistantRequest> = {}): AssistantRequest {

@@ -42,13 +42,6 @@ import { buildProjectTools } from "../commands/project-tools";
 import { acpAwareReadFileTool, type AcpFsReader } from "./capability-tools";
 import type { AcpClientCapabilities } from "./protocol";
 
-/**
- * The client-MCP pair flow 287 added. The one deliberate exception to "no tool
- * whose results are untrusted": they front the CLIENT's own servers, are
- * offered only when the client sent some, and every `use_tool` call is asked.
- */
-export const ACP_CLIENT_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(["search_tool", "use_tool"]);
-
 export interface AcpRosterInput {
   /** The session's resolved project root. Every tool is bound to it. */
   readonly root: string;

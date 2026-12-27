@@ -14,8 +14,6 @@ import { memoryAllowedRelativePaths } from "../memory/service";
 
 export type ResourceClass = "artifacts" | "wiki" | "memory";
 
-export const RESOURCE_CLASSES: ResourceClass[] = ["artifacts", "wiki", "memory"];
-
 export interface ResourceListing {
   uri: string;
   name: string;

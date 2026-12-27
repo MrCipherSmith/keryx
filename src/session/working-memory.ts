@@ -30,7 +30,6 @@ import type { Slate } from "./slate";
 export interface WorkingMemoryState {
   /** Completed plan items when the last rewrite ran (or was first looked at). */
   completedAtLastRewrite: number | undefined;
-  rewrites: number;
   /** Operator messages the rewrites so far stopped sending (they stay in the archive). */
   operatorTurnsDropped: number;
   /** The slate-missing fallback prune was announced to the model already. */
@@ -44,7 +43,7 @@ const states = new WeakMap<NormalizedMessage[], WorkingMemoryState>();
 export function workingMemoryState(history: NormalizedMessage[]): WorkingMemoryState {
   let s = states.get(history);
   if (s === undefined) {
-    s = { completedAtLastRewrite: undefined, rewrites: 0, operatorTurnsDropped: 0, fallbackNoticed: false, lastSkipKey: undefined };
+    s = { completedAtLastRewrite: undefined, operatorTurnsDropped: 0, fallbackNoticed: false, lastSkipKey: undefined };
     states.set(history, s);
   }
   return s;
@@ -216,7 +215,6 @@ export async function rewriteWorkingMemory(input: WorkingMemoryInput): Promise<W
   history.splice(0, history.length, ...base);
   const { packed } = await applyObservationPacks(history, packs, input.sessionDir);
   const state = workingMemoryState(history);
-  state.rewrites += 1;
   const droppedOperators = bounded?.droppedOperators.length ?? 0;
   state.operatorTurnsDropped += droppedOperators;
   return {

@@ -26,8 +26,6 @@ export interface SandboxDefaults {
   maskMode?: SandboxMaskModeDefault;
 }
 
-const SECRET_KEY_PATTERN = /api[_-]?key|secret|token|password|credential/i;
-
 /** Absolute path to `sandbox.json` (same directory as `auth.json`). */
 export function sandboxConfigPath(dir?: string): string {
   return path.join(path.dirname(shellConfigPath(dir)), "sandbox.json");
@@ -43,7 +41,7 @@ function isMaskModeDefault(v: unknown): v is SandboxMaskModeDefault {
 
 /**
  * Parse and sanitize a raw JSON object into SandboxDefaults.
- * Drops unknown keys and anything that looks like a secret field name.
+ * Drops unknown keys.
  */
 export function sanitizeSandboxDefaults(raw: unknown): SandboxDefaults {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
@@ -51,11 +49,6 @@ export function sanitizeSandboxDefaults(raw: unknown): SandboxDefaults {
   }
   const obj = raw as Record<string, unknown>;
   const out: SandboxDefaults = {};
-  for (const key of Object.keys(obj)) {
-    if (SECRET_KEY_PATTERN.test(key)) {
-      continue; // never load secret-shaped keys
-    }
-  }
   if (isShellDefault(obj.shell)) {
     out.shell = obj.shell;
   }

@@ -7,7 +7,6 @@ import {
   SECURITY_HOOKS_KEY,
   checkInputCommand,
   checkOutputCommand,
-  isManagedBy,
   surfaceRelativePath,
   surfacesOf,
   type Settings as IntegrationSettings,
@@ -61,10 +60,6 @@ export interface RuntimeHook {
   strip(settings: Settings): Settings;
   // Structural validation of a rendered config: empty array = valid.
   validate(settings: Settings): string[];
-}
-
-export function isManagedGroup(value: unknown): boolean {
-  return isManagedBy(AGENT_HOOKS_SENTINEL)(value);
 }
 
 /** Compose two independently-installable surfaces into one legacy RuntimeHook. */

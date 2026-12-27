@@ -7,7 +7,7 @@ export const PANEL_MIN_WIDTH = 360;
 export const PANEL_LIST_MIN_WIDTH = 280;
 
 /**
- * The drag/keyboard handle on the left edge of a review side panel (pull request details, a Review).
+ * The drag/keyboard handle on the left edge of the Review side panel.
  * The panel keeps at least 360px and leaves at least 280px of its container to the list beside it.
  */
 export function PanelResizer({ panel, panelId, width, label, onResize }: {

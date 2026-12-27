@@ -16,7 +16,6 @@ export interface Progress {
   readonly openCalls: number;
   readonly phase: string;
   readonly tokens: number;
-  readonly usageSum: number;
   readonly usage?: ReviewRunUsage;
   readonly requests?: ReadonlyMap<string, RequestObservation>;
   readonly rounds: number;
@@ -33,7 +32,7 @@ export interface Progress {
 }
 
 export function emptyProgress(): Progress {
-  return { toolCalls: 0, openCalls: 0, phase: "starting", tokens: 0, usageSum: 0, rounds: 0, turnEnded: false, floorRefusals: [], endedOnLoopGuard: false };
+  return { toolCalls: 0, openCalls: 0, phase: "starting", tokens: 0, rounds: 0, turnEnded: false, floorRefusals: [], endedOnLoopGuard: false };
 }
 
 const REVIEW_SUBCOMMAND = /\bkeryx\s+review\s+([a-z][a-z-]*)/;
@@ -163,8 +162,8 @@ function foldProgress(state: Progress, event: RawEvent, hasRequests: boolean): P
       // Request receipts already include the coordinator. Legacy shells only emitted these echoes.
       if (hasRequests || !event.usage) return state;
       const coordinator = sumCounts(state.usage?.coordinator, usageCounts(event.usage));
-      const usageSum = coordinator.totalTokens ?? 0;
-      return { ...state, usageSum, tokens: usageSum, usage: { coordinator, total: coordinator, reviewers: [], partial: true } };
+      const tokens = coordinator.totalTokens ?? 0;
+      return { ...state, tokens, usage: { coordinator, total: coordinator, reviewers: [], partial: true } };
     }
     case "turn_end": {
       let usage = state.usage;

@@ -1,6 +1,5 @@
 import { act,fireEvent,render,screen,waitFor } from '@testing-library/react';
 import { beforeEach,describe,expect,test,vi } from 'vitest';
-import '../src/i18n';
 import i18n from '../src/i18n';
 import { App,queryClient } from '../src/app/App';
 import { resetClient,setAuthLossHandler } from '../src/api/client';

@@ -40,8 +40,7 @@
  * honest" are the same edit. `RANK1_TOTAL` is pinned the same way against the
  * corpus's own live positive count, so growing the corpus without updating the
  * pair fails too — the numbers cannot drift out of sync with what they claim
- * to measure. A human-readable accuracy is derived from the pair, never pinned
- * on its own (see `RANK1_ACCURACY` below).
+ * to measure.
  */
 
 export interface RoutingNegative {
@@ -267,13 +266,6 @@ export const KNOWN_ROUTING_GAPS: readonly RoutingGap[] = [
  */
 export const RANK1_FIRST = 294;
 export const RANK1_TOTAL = 296;
-
-/**
- * Human-readable form of the ratchet above, derived rather than pinned
- * separately — there is exactly one place the two integers are allowed to
- * live, and this is not it.
- */
-export const RANK1_ACCURACY = RANK1_FIRST / RANK1_TOTAL;
 
 export const ROUTING_CORPUS: readonly RoutingCase[] = [
   // ---------------------------------------------------------------- core

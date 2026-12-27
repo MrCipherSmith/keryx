@@ -33,7 +33,7 @@ The hook class is set once from `config.strict`: `gate` (strict) always fails cl
 - **Pending acknowledgement (`pendingAck`).** In strict mode, the files a previous `ask` already showed. A follow-up request that still lacks a non-empty acknowledgement gets the condensed form, and it counts toward dampening as well.
 - **Redacted command record.** `redactCommandForLog` stores only a 12-character SHA-256 prefix and the command family (for example `rm` or `git`) in the log. The raw command never reaches `log.jsonl`.
 - **Config trust.** `resolveImpactEvidenceConfigTrusted` ignores the loosening fields (`enabled`, `exemptGlobs`, `dampenAfter`) of an `impactEvidence` block with no checksum or a mismatched one. It logs `config-untrusted` and uses safe defaults instead.
-- **Log events.** The closed set in `state.ts#isEventKnown`, such as `injected`, `dampened`, `path-rejected` and `service-failed`. The `not-applicable` event exists only on the in-memory record and is never written to `log.jsonl`.
+- **Log events.** The closed set in `types.ts#ImpactEvidenceLogEvent`, such as `injected`, `dampened`, `path-rejected` and `service-failed`. The `not-applicable` event exists only on the in-memory record and is never written to `log.jsonl`.
 
 _Hook class, profile and outcome are the three axes the decision logic is written against._
 

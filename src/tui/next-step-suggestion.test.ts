@@ -51,28 +51,24 @@ test("sanitizeNextStepSuggestion: keeps an ordinary short imperative reply", () 
 
 // --- NextStepSuggestionGate (AC14) ------------------------------------------
 
-test("NextStepSuggestionGate: start() returns a non-aborted signal and isActive becomes true", () => {
+test("NextStepSuggestionGate: start() returns a non-aborted, current signal", () => {
   const gate = new NextStepSuggestionGate();
-  expect(gate.isActive).toBe(false);
   const { signal, isCurrent } = gate.start();
   expect(signal.aborted).toBe(false);
   expect(isCurrent()).toBe(true);
-  expect(gate.isActive).toBe(true);
 });
 
-test("NextStepSuggestionGate: cancel() aborts the current request's signal and clears isCurrent/isActive", () => {
+test("NextStepSuggestionGate: cancel() aborts the current request's signal and clears isCurrent", () => {
   const gate = new NextStepSuggestionGate();
   const { signal, isCurrent } = gate.start();
   gate.cancel("user typed");
   expect(signal.aborted).toBe(true);
   expect(isCurrent()).toBe(false);
-  expect(gate.isActive).toBe(false);
 });
 
 test("NextStepSuggestionGate: cancel() on an idle gate is a no-op (never throws)", () => {
   const gate = new NextStepSuggestionGate();
   expect(() => gate.cancel("no request in flight")).not.toThrow();
-  expect(gate.isActive).toBe(false);
 });
 
 test("NextStepSuggestionGate: start() supersedes and aborts the PREVIOUS request", () => {

@@ -3,7 +3,7 @@
 // compiled and exported into a host's OWN agent-definition directory
 // (`.claude/agents`, `.codex/agents`, `.kiro/agents`, `.opencode/agents`),
 // via `src/agents/export.ts`'s `planAgentExport`/`writeAgentExport`/
-// `removeManagedAgentExports`.
+// `removeManagedAgentExportsDetailed`.
 //
 // These surfaces are OPT-IN (`optIn: true` — `types.ts`) so `keryx
 // integrations install --runtime <id>` with no `--surface` keeps its
@@ -42,8 +42,6 @@
 // in the cycle and stay at the top.
 import type { AgentExportRuntime } from "../agents/types";
 import { SUBSYSTEM_AGENTS, type CustomUninstallResult, type SurfaceAdapter } from "./types";
-
-export const LAST_VERIFIED_AGENTS = "2026-09-24";
 
 const AGENTS_DIR: Readonly<Record<AgentExportRuntime, string>> = {
   claude: ".claude/agents",

@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { modelFailureNotice, TelegramSessionBindings } from "./telegram-session";
-import { parseTelegramSessionRequest, unavailableTelegramSession } from "./telegram-session";
+import { modelFailureNotice, TelegramSessionBindings, parseTelegramSessionRequest, unavailableTelegramSession } from "./telegram-session";
 
 test("session control accepts only the closed request contract", () => {
   expect(parseTelegramSessionRequest({ operation: "attach", sessionId: "s1", topicName: "work" })).toEqual({ operation: "attach", sessionId: "s1", topicName: "work" });
@@ -16,7 +15,6 @@ test("unfinished delegation is reported unavailable", () => {
 });
 
 test("binding coalesces attach and refuses a stale hold without creating a client", async () => {
-  const { TelegramSessionBindings } = await import("./telegram-session");
   const lease = {};
   let valid = true;
   let created = 0;
@@ -41,7 +39,6 @@ test("binding coalesces attach and refuses a stale hold without creating a clien
 });
 
 test("late attachment cannot overwrite a newer generation after detach", async () => {
-  const { TelegramSessionBindings } = await import("./telegram-session");
   const lease = {};
   let resolveFirst!: (value: { ok: true; threadId: number }) => void;
   const firstStart = new Promise<{ ok: true; threadId: number }>((resolve) => { resolveFirst = resolve; });
@@ -62,7 +59,6 @@ test("late attachment cannot overwrite a newer generation after detach", async (
 });
 
 test("disconnect closes admission and exact reconnect reopens it", async () => {
-  const { TelegramSessionBindings } = await import("./telegram-session");
   const lease = {};
   let status!: (value: import("../remote/client").ClientStatus) => void;
   let input!: (text: string, meta: import("../remote/client").InboundMeta) => Promise<void>;
@@ -88,7 +84,6 @@ test("disconnect closes admission and exact reconnect reopens it", async () => {
 });
 
 test("channel revocation invalidates the exact generation before returning acknowledgement", async () => {
-  const { TelegramSessionBindings } = await import("./telegram-session");
   const lease = {};
   let revoke!: (id: string) => boolean;
   let stop = 0;
@@ -105,7 +100,6 @@ test("channel revocation invalidates the exact generation before returning ackno
 });
 
 test("status is scoped to the bound session and does not start a turn", async () => {
-  const { TelegramSessionBindings } = await import("./telegram-session");
   const lease = {};
   let input!: (text: string, meta: import("../remote/client").InboundMeta) => Promise<void>;
   const replies: string[] = [];
@@ -122,7 +116,6 @@ test("status is scoped to the bound session and does not start a turn", async ()
 });
 
 test("the binding's client reads the Hub link of its own session from the dependencies, each time it asks", async () => {
-  const { TelegramSessionBindings } = await import("./telegram-session");
   const lease = {};
   const links = new Map<string, string | undefined>([["s1", "https://hub.example.test/?project=p&view=library&synced=one"], ["s2", "https://hub.example.test/?project=p&view=library&synced=two"]]);
   const readers = new Map<string, () => string | undefined>();
@@ -142,7 +135,6 @@ test("the binding's client reads the Hub link of its own session from the depend
 });
 
 test("without a Hub link dependency the binding's client is told there is no link", async () => {
-  const { TelegramSessionBindings } = await import("./telegram-session");
   const lease = {};
   let reader: (() => string | undefined) | undefined;
   const manager = new TelegramSessionBindings({

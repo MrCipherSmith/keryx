@@ -827,9 +827,7 @@ interface ParsedExecArgs {
  * Linux, where `restricted` is refused.
  *
  * Restricting the network is an operator decision. Below is every way to make
- * it. A new way to ask is a new union member, and the `switch` in
- * `describeRestriction` stops compiling until it is handled — which is the point
- * of writing the domain down rather than inferring it.
+ * it, written down rather than inferred; a new way to ask is a new union member.
  */
 export type NetworkRestrictionRequest =
   | { restricted: false }
@@ -886,23 +884,6 @@ export function resolveNetworkRestriction(
     return { restricted: true, because: "tls-terminate-flag" };
   }
   return { restricted: false };
-}
-
-/** Operator-facing wording for each way of asking. Total over the union. */
-export function describeRestriction(request: NetworkRestrictionRequest): string {
-  if (!request.restricted) return "not restricted";
-  switch (request.because) {
-    case "allowed-domains-flag":
-      return "restricted by --allowed-domains";
-    case "env-or-policy-domains":
-      return "restricted by environment or project sandbox policy";
-    case "explicit-mask-spec":
-      return "restricted by --mask-env";
-    case "mask-mode-flag":
-      return "restricted by --mask-mode / --auto-mask";
-    case "tls-terminate-flag":
-      return "restricted by --tls-terminate";
-  }
 }
 
 /** Parse `exec [--allow-env KEY]... [--max-runtime-ms N] [--allow-real-subprocess] -- <path> [args...]`. */

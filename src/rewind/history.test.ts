@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { runAgentTurn } from "../commands/agent";
 import { collectingIo, latestPlanNote, makeDeps, okReply, scriptedProvider } from "../commands/agent.test-helpers";
-import { setExecutionPlan, updateExecutionPlan } from "../session/execution-plan";
+import { setExecutionPlan, updateExecutionPlanItems } from "../session/execution-plan";
 import type { NormalizedMessage } from "../harness/provider/types";
 import { applyConversationRewind, rewindConversation } from "./history";
 
@@ -121,7 +121,7 @@ test("rewinding to an operator message removes the plan note appended after it, 
 
     await setExecutionPlan(dir, { expectedRevision: 0, items: [{ id: "implement", title: "Implement it", status: "in_progress" }] });
     await turn("first");
-    await updateExecutionPlan(dir, { expectedRevision: 1, itemId: "implement", status: "completed" });
+    await updateExecutionPlanItems(dir, { expectedRevision: 1, updates: [{ itemId: "implement", status: "completed" }] });
     await turn("second");
     expect(revisions()).toEqual(["1", "2"]);
 

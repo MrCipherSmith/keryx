@@ -16,7 +16,7 @@ import { createAskUserTool, type AskUserFn } from "../harness/tool/builtin/ask-u
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import { journaledAskUser } from "../tui/ask-user-bridge";
 import { DeskRunStore } from "../review/desk-run-store";
-import { coordinatorActivity } from "../review/desk-coordinator";
+import { coordinatorActivityPage } from "../review/desk-coordinator";
 import { ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import {
   ENV_REVIEW_SYSTEM,
@@ -597,7 +597,7 @@ test("a manual Desktop review resumes the same provider turn with its operator's
     const result = await turn;
     expect(result.results[0]?.output).toContain("OWN answer (none of the offered options): 1");
     expect(store.pendingQuestion(id)).toBeUndefined();
-    expect(coordinatorActivity(dir)).toEqual([
+    expect(coordinatorActivityPage(dir).events).toEqual([
       { kind: "tool", text: "Started read_file" }, { kind: "result", text: "read_file finished" },
       { kind: "message", text: "Checking the selected range" },
       { kind: "question", questionId: pending!.id, text: question.question },

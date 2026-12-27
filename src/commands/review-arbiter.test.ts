@@ -85,12 +85,6 @@ function reply(text: string, extra: Partial<ModelTurnResult> = {}): RunTurn {
 
 // AC1 ---------------------------------------------------------------------------------------------
 
-test("AC1: the arbiter profile has no tools, no shell, no write and no network", () => {
-  expect(ARBITER_PROFILE.tools).toEqual([]);
-  expect(ARBITER_PROFILE).toMatchObject({ shell: false, write: false, network: false, modelCall: "single-turn" });
-  expect(Object.isFrozen(ARBITER_PROFILE)).toBe(true);
-});
-
 test("AC1: the model turn carries no tool definitions", async () => {
   const seen: ModelTurnInput[] = [];
   const arbiter = make(async (input) => {
