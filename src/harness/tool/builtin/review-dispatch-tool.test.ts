@@ -231,17 +231,13 @@ test("a package outside the project, or one with no manifest, is refused without
 test("an unrouted model block carries no expected_model; an inherited tier still sets model_tier", () => {
   const input = reviewerSpawnInput({
     reviewer: "review-style",
-    wave: 1,
-    attempt: 1,
     projectRoot: root,
-    packageDir: pkg,
     task: "t",
     inputPath: path.join(pkg, "inputs", "review-style-w1.json"),
     inputFile: ".metaproject/reviews/r1/inputs/review-style-w1.json",
     resultPath: path.join(pkg, "raw", "review-style-w1.txt"),
     resultFile: ".metaproject/reviews/r1/raw/review-style-w1.txt",
     slices: ["slice-01"],
-    slicePaths: [path.join(pkg, "slices", "slice-01.diff")],
     sliceFiles: [".metaproject/reviews/r1/slices/slice-01.diff"],
     model: { tier: "light", tier_reasons: ["simple"], tier_resolution: "session-fallback", model_discovery: {}, inherit: true },
     reviewWave: { package: ".metaproject/reviews/r1", pass: "w1" },

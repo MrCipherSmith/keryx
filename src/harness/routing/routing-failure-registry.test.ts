@@ -46,10 +46,8 @@ test("model failure storage evicts the oldest entry at its hard cap", () => {
   expect(registry.apply(snapshot("catalog", newest), now).models[0]?.availability).toBe("unavailable");
 });
 
-test("authentication failures persist until explicitly cleared", () => {
+test("authentication failures are recorded", () => {
   const registry = new RoutingFailureRegistry();
   registry.recordAuthFailure("provider");
   expect(registry.apply(snapshot("catalog"), new Date("2026-11-04T00:00:01.000Z")).authFailedProviderIds).toEqual(["provider"]);
-  registry.clearAuthFailure("provider");
-  expect(registry.apply(snapshot("catalog"), new Date("2026-11-04T00:00:02.000Z")).authFailedProviderIds).toEqual([]);
 });

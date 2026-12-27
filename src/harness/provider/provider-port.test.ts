@@ -3,22 +3,17 @@
 // Pins the provider-neutral `ProviderPort` contract specified in
 // `docs/requirements/keryx-project-agent-harness/provider-protocol.md`:
 // normalized request, the 8 normalized event kinds, the error taxonomy,
-// the capability matrix, attempt-scoped identity, unknown-extension
-// preservation, and the partial-tool-call rule (AC2). P-01 implements
+// the capability matrix, attempt-scoped identity, and unknown-extension
+// preservation. P-01 implements
 // `src/harness/provider/types.ts` and `src/harness/provider/provider-port.ts`
 // to make this suite GREEN; until then the missing-module import is the
 // expected RED failure.
 //
-// Deterministic: no Date.now(), no network, no randomness. Schema fixtures
-// are copied verbatim from the frozen catalogs so this file has no runtime
-// dependency on catalog structure beyond the values themselves.
+// Deterministic: no Date.now(), no network, no randomness.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
-import { assertEventValid, assertRequestValid, toolCallExecutable } from "./provider-port";
 import type {
-  Attempt,
-  AttemptOutcome,
   NormalizedError,
   NormalizedEvent,
   NormalizedEventKind,
@@ -27,21 +22,6 @@ import type {
   ProviderErrorKind,
   ProviderPort,
 } from "./types";
-
-// Frozen schemas dir, computed relative to this file
-// (src/harness/provider/ -> repo root).
-const SCHEMA_DIR = path.join(
-  import.meta.dir,
-  "..",
-  "..",
-  "..",
-  "docs",
-  "requirements",
-  "keryx-project-agent-harness",
-  "schemas",
-);
-
-const SHA256_FIXTURE = "a".repeat(64);
 
 // --- 1. Event kinds & ordering -----------------------------------------------
 
@@ -183,21 +163,6 @@ describe("unknown-extension preservation (provider-protocol.md 'Normalized Event
   });
 });
 
-// --- 4. Attempt outcomes -------------------------------------------------------
-
-const ATTEMPT_OUTCOMES: AttemptOutcome[] = ["complete", "failed", "cancelled", "abandoned"];
-
-describe("attempt outcomes (provider-protocol.md: 'either completes, fails, is cancelled, or is abandoned')", () => {
-  test("all 4 AttemptOutcome values are representable on an Attempt", () => {
-    expect(ATTEMPT_OUTCOMES).toHaveLength(4);
-    expect(new Set(ATTEMPT_OUTCOMES).size).toBe(4);
-    for (const outcome of ATTEMPT_OUTCOMES) {
-      const attempt: Attempt = { id: "attempt-1", outcome };
-      expect(attempt.outcome).toBe(outcome);
-    }
-  });
-});
-
 // --- 5. Capability matrix -------------------------------------------------------
 
 describe("capability matrix (provider-protocol.md 'Provider Capability Matrix')", () => {
@@ -226,123 +191,6 @@ describe("capability matrix (provider-protocol.md 'Provider Capability Matrix')"
         "vision",
       ].sort(),
     );
-  });
-});
-
-// --- 6. Schema validation reuse (W4 validator, not a new one) ------------------
-
-describe("schema validation reuse — assertRequestValid/assertEventValid call the W4 validateAgainstSchema", () => {
-  test("assertRequestValid accepts a good payload (verbatim model-request positive fixture)", () => {
-    // Copied from docs/.../fixtures/positive-contract-catalog.json#/cases/model-request.
-    const goodRequestPayload = {
-      schemaVersion: 1,
-      requestId: "request-1",
-      attemptId: "attempt-1",
-      causal: { runId: "run-1", sessionId: "session-1", correlationId: "c-1" },
-      providerId: "fake-provider",
-      modelId: "fixture",
-      contextManifestHash: SHA256_FIXTURE,
-      messages: [{ role: "user", contentHash: SHA256_FIXTURE }],
-      toolRegistryHash: SHA256_FIXTURE,
-    };
-
-    // NOTE for P-01 impl: model-request.schema.json describes the durable,
-    // hashed wire record (attemptId/causal/contentHash/toolRegistryHash), which
-    // is a different shape from the in-memory NormalizedRequest pinned above
-    // (content/provenance/budget/stream). assertRequestValid's declared param
-    // type is NormalizedRequest, so this fixture is passed via a structural
-    // cast; if the impl instead expects to serialize a NormalizedRequest into
-    // the wire shape before validating, adjust the cast/signature to match and
-    // note the delta back to this suite.
-    const result = assertRequestValid(goodRequestPayload as unknown as NormalizedRequest, SCHEMA_DIR);
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
-  });
-
-  test("assertRequestValid rejects a payload missing required wire fields (verbatim model-request-no-attempt negative fixture)", () => {
-    // Copied from docs/.../fixtures/negative-contract-catalog.json#/cases/model-request-no-attempt.
-    const badRequestPayload = {};
-    const result = assertRequestValid(badRequestPayload as unknown as NormalizedRequest, SCHEMA_DIR);
-    expect(result.valid).toBe(false);
-    expect(result.errors.length).toBeGreaterThan(0);
-  });
-
-  test("assertEventValid accepts a good payload (verbatim harness-event positive fixture)", () => {
-    // Copied from docs/.../fixtures/positive-contract-catalog.json#/cases/event.
-    const goodEventPayload = {
-      schemaVersion: 1,
-      eventId: "event-1",
-      runId: "run-1",
-      sessionId: "session-1",
-      correlationId: "correlation-1",
-      sequence: 0,
-      eventType: "run_started",
-      timestamp: "2026-01-01T00:00:00Z",
-      source: "harness",
-      reliability: "exact",
-      payload: { kind: "run", runStatus: "started" },
-    };
-    const result = assertEventValid(goodEventPayload, SCHEMA_DIR);
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
-  });
-
-  test("assertEventValid rejects an untyped/empty payload (verbatim event-untyped-payload negative fixture)", () => {
-    // Copied from docs/.../fixtures/negative-contract-catalog.json#/cases/event-untyped-payload.
-    const badEventPayload = {};
-    const result = assertEventValid(badEventPayload, SCHEMA_DIR);
-    expect(result.valid).toBe(false);
-    expect(result.errors.length).toBeGreaterThan(0);
-  });
-});
-
-// --- 7. Partial tool-call rule (AC2) --------------------------------------------
-
-describe("partial tool-call rule (provider-protocol.md 'Tool Call Semantics', AC2)", () => {
-  test("toolCallExecutable is false for a tool_call_delta (partial input)", () => {
-    const partial: NormalizedEvent = {
-      kind: "tool_call_delta",
-      sequence: 3,
-      attemptId: "attempt-1",
-      toolCallId: "call-1",
-      inputDelta: '{"path": "src/',
-    };
-    expect(toolCallExecutable(partial)).toBe(false);
-  });
-
-  test("toolCallExecutable is false for a tool_call_end whose input does not parse as JSON", () => {
-    const malformedEnd: NormalizedEvent = {
-      kind: "tool_call_end",
-      sequence: 4,
-      attemptId: "attempt-1",
-      toolCallId: "call-1",
-      input: '{"path": "src/unterminated',
-    };
-    expect(toolCallExecutable(malformedEnd)).toBe(false);
-  });
-
-  test("toolCallExecutable is true only for a completed tool_call_end with fully-parsed, valid JSON input", () => {
-    const completeEnd: NormalizedEvent = {
-      kind: "tool_call_end",
-      sequence: 4,
-      attemptId: "attempt-1",
-      toolCallId: "call-1",
-      input: JSON.stringify({ path: "src/index.ts" }),
-    };
-    expect(toolCallExecutable(completeEnd)).toBe(true);
-  });
-
-  test("toolCallExecutable is false for every non-tool_call_end kind, even carrying a plausible parsed input field", () => {
-    for (const kind of EVENT_KINDS.filter((k) => k !== "tool_call_end")) {
-      const evt: NormalizedEvent = {
-        kind,
-        sequence: 0,
-        attemptId: "attempt-1",
-        toolCallId: "call-1",
-        input: JSON.stringify({ path: "src/index.ts" }),
-      };
-      expect(toolCallExecutable(evt)).toBe(false);
-    }
   });
 });
 

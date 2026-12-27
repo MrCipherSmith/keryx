@@ -2,7 +2,7 @@
 // Precedence (owner decision 1), highest first: this session's `/reasoning`
 // level > the model's own `reasoning.defaultEffort` > `KERYX_REASONING_EFFORT` >
 // `ShellConfig.reasoningEffort` > off. A host resolves the tiers below the model's
-// default into one `effort` and names its tier (see `resolveReasoningEffort`); the
+// default into one `effort` and names its tier (see `resolveReasoningEffortFields`); the
 // model's default is placed here, because the model can change mid-session.
 //
 // One rule: the request (`resolveTurnReasoningEffort`) and every view that names the

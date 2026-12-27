@@ -156,9 +156,6 @@ export type ExternalEvent =
   | { readonly kind: "child_finished"; readonly text?: string }
   | { readonly kind: "child_failed"; readonly message: string };
 
-/** Terminal event kinds. Everything else — including `retry` — continues the run. */
-export const TERMINAL_EVENT_KINDS: readonly ExternalEvent["kind"][] = ["child_finished", "child_failed"];
-
 /** True when this event ends the run. Pure. */
 export function isTerminalEvent(event: ExternalEvent): boolean {
   return event.kind === "child_finished" || event.kind === "child_failed";

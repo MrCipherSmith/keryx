@@ -20,7 +20,6 @@ export type RoutingBudgetReserveResult =
 
 interface MutableReservation extends RoutingBudgetReservation {
   state: "reserved" | "reconciled" | "released";
-  actualCostUsd?: number;
 }
 
 function assertCost(name: string, value: number | null | undefined): void {
@@ -66,7 +65,6 @@ export class RoutingBudgetLedger {
     const reservation = this.#active(reservationId);
     this.#reservedUsd -= reservation.estimatedCostUsd;
     this.#spentUsd += actualCostUsd;
-    reservation.actualCostUsd = actualCostUsd;
     reservation.state = "reconciled";
   }
 

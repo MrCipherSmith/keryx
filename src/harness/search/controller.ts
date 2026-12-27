@@ -1,4 +1,4 @@
-import { loadSearchConfig, readSearchCredential, saveSearchConfig, saveSearchCredential, searchConfigPath, type SearchConfig, type StoredSearchProvider } from "../../lib/search-config";
+import { loadSearchConfig, saveSearchConfig, saveSearchCredential, searchConfigPath, type SearchConfig, type StoredSearchProvider } from "../../lib/search-config";
 import { parsePublicHttpsUrl } from "../web/web-policy";
 import { DEFAULT_SEARCH_PROVIDER_ID, type ProviderPageResult, type SearchConnectionResult, type SearchProviderDescriptor, type SearchProviderId, type SearchResponse } from "./types";
 import { SearchProviderRegistry } from "./registry";
@@ -174,10 +174,6 @@ export class SearchProviderController {
     this.forgetProvider(providerId);
     saveSearchConfig({ ...config, activeProviderId: providerId }, this.configDir);
     return { ok: true };
-  }
-
-  credentialForTransport(providerId: SearchProviderId): string | undefined {
-    return readSearchCredential(providerId, this.configDir);
   }
 
   /**

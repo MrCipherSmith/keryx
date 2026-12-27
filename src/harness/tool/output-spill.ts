@@ -58,7 +58,7 @@ export function exceedsSpillThreshold(text: string): boolean {
 
 /**
  * Build the model-visible text: head, a marker with the original counts and the
- * file path, then tail. Exported for tests; `spillLargeToolOutput` is the entry.
+ * file path, then tail. Exported for tests; `spillToolOutput` is the entry.
  */
 export function renderSpillPreview(text: string, filePath: string): string {
   const headBudget = Math.floor(TOOL_OUTPUT_PREVIEW_CHARS * TOOL_OUTPUT_HEAD_SHARE);
@@ -238,9 +238,4 @@ export async function spillToolOutput(text: string, ctx: SpillContext): Promise<
     return { text };
   }
   return { text: renderSpillPreview(text, filePath), spillPath: filePath };
-}
-
-/** {@link spillToolOutput} when only the model-visible text is needed. */
-export async function spillLargeToolOutput(text: string, ctx: SpillContext): Promise<string> {
-  return (await spillToolOutput(text, ctx)).text;
 }

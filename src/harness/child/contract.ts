@@ -245,13 +245,3 @@ export function parseChildResult(
 
   return { extension: meta.extension, canonical };
 }
-
-/**
- * Serialize a {@link ParsedChildResult} to deterministic, stable-key-order JSON
- * such that `parseChildResult(JSON.parse(serializeChildResult(x)))` deep-equals
- * `x` (object branch). The persisted form is this canonical JSON, never the raw
- * STATUS-first prose string.
- */
-export function serializeChildResult(result: ParsedChildResult): string {
-  return JSON.stringify(result);
-}

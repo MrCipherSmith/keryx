@@ -617,58 +617,6 @@ describe("runContainedProcess — mutation-proof branch pins (review-hardening f
 });
 
 // ---------------------------------------------------------------------------
-// (j) Evidence causal ids reuse caller-supplied run/session/correlation ids
-// (review-polish item A, flow 028/T5).
-//
-// RED today: `RunContainedProcessInput` carries no `runId`/`sessionId`/
-// `correlationId` fields, and `buildEvidence` always mints FRESH ids from
-// `deps.idSeq()` for `causal.runId`/`sessionId`/`correlationId` regardless of
-// any caller-known identifiers — so a caller can never correlate the built
-// evidence back to the run/session/correlation it actually belongs to.
-//
-// PINNED NAMES for T6: add OPTIONAL `runId?: string`, `sessionId?: string`,
-// `correlationId?: string` directly on `RunContainedProcessInput`; when
-// present, `buildEvidence` must thread them onto `EvidenceRecord.causal.runId`/
-// `sessionId`/`correlationId` INSTEAD OF minting fresh `deps.idSeq()` values
-// for those three fields (idSeq is still used for `evidenceId`/`artifactId`/
-// `provenanceId`, which have no caller-known equivalent).
-//
-// This test also assumes the built `EvidenceRecord` becomes reachable off the
-// `completed` outcome (as an `evidence` field, mirroring how `exitCode` was
-// surfaced onto the outcome by the review-hardening fix #2 tests above) so the
-// causal ids are inspectable from the public API; if T6 chooses a different
-// way to expose them, the causal-id-reuse CONTRACT itself (not this exact
-// access path) is what must hold.
-// ---------------------------------------------------------------------------
-describe("runContainedProcess — evidence causal ids reuse caller-supplied ids (review-polish item A)", () => {
-  test("runId/sessionId/correlationId supplied on the input equal the built evidence's causal ids, not fresh idSeq values", () => {
-    const adapter = new FakeProcessAdapter(cleanObservation);
-    const inputWithCausalIds = {
-      ...baseInput({ adapter }),
-      runId: "run-external-1",
-      sessionId: "session-external-1",
-      correlationId: "corr-external-1",
-    } as unknown as RunContainedProcessInput;
-
-    const outcome: ContainedProcessOutcome = withFetchGuard(() =>
-      runContainedProcess(inputWithCausalIds, makeDeps()),
-    );
-
-    expect(outcome.kind).toBe("completed");
-    const evidence = (
-      outcome as unknown as {
-        evidence?: { causal: { runId: string; sessionId: string; correlationId: string } };
-      }
-    ).evidence;
-
-    expect(evidence).toBeDefined();
-    expect(evidence?.causal.runId).toBe("run-external-1");
-    expect(evidence?.causal.sessionId).toBe("session-external-1");
-    expect(evidence?.causal.correlationId).toBe("corr-external-1");
-  });
-});
-
-// ---------------------------------------------------------------------------
 // (k) outcome.evidenceRefs use the SAME prefixed encoding as receipt.evidenceRefs
 // (review-polish item F, flow 028/T5).
 //

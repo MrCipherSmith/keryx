@@ -222,32 +222,7 @@ export function resolveCredentialMasks(input: {
     }
   }
 
-  // Stable order: auto providers order first, then remaining explicit names.
-  const masks: ResolvedMask[] = [];
-  const seen = new Set<string>();
-  if (mode === "auto") {
-    for (const p of providers) {
-      const m = byName.get(p.envKey);
-      if (m !== undefined && !seen.has(m.name)) {
-        masks.push(m);
-        seen.add(m.name);
-      }
-    }
-  }
-  for (const ex of explicitParsed) {
-    const m = byName.get(ex.name);
-    if (m !== undefined && !seen.has(m.name)) {
-      masks.push(m);
-      seen.add(m.name);
-    }
-  }
-  // Any leftover (shouldn't happen)
-  for (const m of byName.values()) {
-    if (!seen.has(m.name)) {
-      masks.push(m);
-      seen.add(m.name);
-    }
-  }
+  const masks: ResolvedMask[] = [...byName.values()];
 
   if (masks.length === 0) {
     return {

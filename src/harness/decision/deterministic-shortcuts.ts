@@ -1,6 +1,6 @@
 // Flow 338, AC2 — deterministic routing shortcuts. Decided WITHOUT any
-// classifier call (Jev or main-model): a caller checks this FIRST
-// (`classify-turn.ts`), and only reaches for a real classifier when nothing
+// classifier call (Jev or main-model): a caller checks this FIRST,
+// and only reaches for a real classifier when nothing
 // here matched. Pure, synchronous, no I/O — same "heuristic, not a registry
 // lookup" discipline `src/review/turn-guard.ts`'s own regexes document at
 // their definitions.
@@ -31,7 +31,7 @@ const REVIEW_RE = /\b(?:code\s+review|review(?:s|ed|ing)?|PRs?|pull\s+requests?)
 /**
  * AC2: bypass ANY classifier for a slash command — routing never applies to
  * one (the shell dispatches `/…` lines before a request ever reaches
- * `classifyTurn`; this check is a defensive second layer, not the only
+ * classification; this check is a defensive second layer, not the only
  * gate).
  */
 export function isSlashCommandLine(line: string): boolean {

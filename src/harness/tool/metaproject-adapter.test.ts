@@ -467,16 +467,7 @@ function graphDeps(overrides: {
       return { target, depth: 1, dependencies: [], dependents: [], ranked: [] };
     },
     async repomap() {
-      if (overrides.repomapThrows) {
-        throw new Error("repomap boom");
-      }
-      return (overrides.repomapResult ?? {
-        path: "",
-        content: "",
-        entries: [],
-        tokens: 0,
-        omitted: 0,
-      }) as never;
+      return undefined as never;
     },
     async query() {
       return [];

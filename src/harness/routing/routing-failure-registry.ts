@@ -38,10 +38,6 @@ export class RoutingFailureRegistry {
     this.#authFailedProviders.add(providerId);
   }
 
-  clearAuthFailure(providerId: string): void {
-    this.#authFailedProviders.delete(providerId);
-  }
-
   apply(snapshot: RoutingSnapshot, now: Date): RoutingSnapshot {
     for (const [key, entry] of this.#models) {
       if (entry.catalogRevision !== snapshot.catalogRevision || (entry.expiresAtMs !== undefined && entry.expiresAtMs <= now.getTime())) {

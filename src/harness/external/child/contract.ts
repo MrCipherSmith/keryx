@@ -72,9 +72,6 @@ export interface ChildMessage {
 export type ChildReportStatus = "IN_PROGRESS" | "NEEDS_CONTEXT" | "BLOCKED" | "DONE" | "DONE_WITH_CONCERNS" | "FAILED";
 export type CriterionStatus = "met" | "partial" | "not_met" | "not_applicable" | "not_started";
 
-/** The statuses that end the child's work (§5.7): the rest are checkpoints. */
-export const FINAL_REPORT_STATUSES: ReadonlySet<ChildReportStatus> = new Set(["DONE", "DONE_WITH_CONCERNS", "FAILED"]);
-
 export interface ChildReport {
   readonly contract_version: string;
   readonly status: ChildReportStatus;

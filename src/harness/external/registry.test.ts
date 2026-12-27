@@ -5,7 +5,6 @@ import {
   EXTERNAL_AGENTS,
   canonicalExternalAgentId,
   compareVersions,
-  externalAgentIds,
   getExternalAgent,
   judgeVersion,
   parseAgentVersion,
@@ -36,7 +35,7 @@ describe("canonicalExternalAgentId (flow 373)", () => {
   });
 
   test("leaves a canonical id, and an unknown name, exactly as given", () => {
-    for (const id of externalAgentIds()) expect(canonicalExternalAgentId(id)).toBe(id);
+    for (const id of EXTERNAL_AGENTS.map((entry) => entry.id)) expect(canonicalExternalAgentId(id)).toBe(id);
     expect(canonicalExternalAgentId("nonexistent")).toBe("nonexistent");
     expect(canonicalExternalAgentId("Nonexistent ")).toBe("Nonexistent ");
     expect(canonicalExternalAgentId("")).toBe("");
@@ -54,7 +53,7 @@ describe("canonicalExternalAgentId (flow 373)", () => {
 
 describe("registry shape", () => {
   test("ships exactly the agents this release specifies: four codec agents and one ACP agent (flow 176, 292, 357, child-channel lane 1D)", () => {
-    expect(externalAgentIds()).toEqual(["codex-cli", "claude-cli", "antigravity-cli", "grok-build", "gemini-acp"]);
+    expect(EXTERNAL_AGENTS.map((entry) => entry.id)).toEqual(["codex-cli", "claude-cli", "antigravity-cli", "grok-build", "gemini-acp"]);
   });
 
   test("grok-build's flags are the recorded ones (evidence/grok-build.md)", () => {

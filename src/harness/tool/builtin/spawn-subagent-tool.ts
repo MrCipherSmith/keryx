@@ -70,12 +70,9 @@ import { openSlate, type SlateSessionRef } from "../../../session/slate-lifecycl
 import { composeAbortSignals } from "../../../lib/abort-compose";
 import { withFileLock } from "../../../lib/fs";
 import {
-  buildTierMap,
-  TIER_RANK_HINTS,
   MODEL_TIERS,
   type DiscoveredProvider,
   type ModelPrices,
-  type ModelRankHint,
   type TierRankAgent,
   type TierRankCache,
 } from "../../../gdskills/model-tier";
@@ -797,21 +794,12 @@ export interface SpawnSubagentToolDeps {
    *
    * `models` is optional because it is genuinely absent at one call site (the
    * readline REPL knows only the provider it was launched with), not because it
-   * is decorative: `buildTierMap` ranks exactly these ids, so a caller that
-   * reports names only starves discovery and every tier resolves to the session
-   * model. That is a safe outcome — never a downgrade — but it is the degraded
-   * one, so a caller holding a `detectProviders()` result must pass its `models`
-   * through rather than mapping it down to bare names.
+   * is decorative: a caller holding a `detectProviders()` result must pass its
+   * `models` through rather than mapping it down to bare names.
    */
   getDetectedProviders: (options?: { forActiveRoute: true }) => readonly FlatPickerProvider[];
   /** Refresh live availability when the host catalogue has aged out. */
   refreshRoutingProviders?: () => Promise<void>;
-  /**
-   * Rank hints for tier resolution on the session's provider; the host supplies
-   * the operator's `routing profile set --tier` pins here. Absent, the built-in
-   * size words and pins.
-   */
-  getRankHints?: (providerId: string) => readonly ModelRankHint[];
   /**
    * Flow 358 — the tier-ranking agent fallback, all of it optional. Absent, a
    * tier the size words and version cannot settle keeps the session model, exactly
@@ -1394,22 +1382,6 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             required: ["package", "pass"],
             additionalProperties: false,
           },
-          /**
-           * Flow 204 — how much model this child's work is worth.
-           *
-           * A TIER, never a model name: the concrete model is resolved at
-           * dispatch time by `buildTierMap` below, from the models runtime
-           * detection reported for THIS session's provider, placed relative to
-           * this session's own model. An enum is the enforcement — a caller
-           * cannot write a model id into this field, and the tool holds no list
-           * of what exists.
-           *
-           * OPTIONAL, and an omitted value inherits the parent verbatim, exactly
-           * as before this field existed. A tier that cannot be resolved (nothing
-           * discovered, an unrankable catalogue, an unrankable session model) also
-           * lands on the session model: never a downgrade and never a dispatch
-           * failure.
-           */
           model_tier: {
             type: "string",
             enum: [...MODEL_TIERS],
@@ -2100,11 +2072,6 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         });
       }
       const dispatchModelRequest: ChildModelRequest | undefined = categoryModelRequest;
-      // The child's tier map stays total over the tier vocabulary (every tier
-      // resolves to a model), but nothing requests a tier any more: the
-      // routing decision above is the only source of a non-session model.
-      const rankHints = deps.getRankHints?.(session.providerId) ?? TIER_RANK_HINTS;
-      const tierMap = buildTierMap(session, catalog, rankHints);
 
       const ctx: SubagentContext = {
         ...(waveKey !== undefined ? { childScope: waveKey } : {}),
@@ -2123,11 +2090,6 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           // Auto mode counts no children (its ledger is uncapped; unset would mean orchestrate's default 16); the depth
           // cap stays in every mode.
           maxChildren: autoMode ? Number.MAX_SAFE_INTEGER : SUBAGENT_TURN_MAX_CHILDREN,
-          // The producer `resolveChildModel` has always consumed and nothing
-          // built. Total over the tier vocabulary by construction, so a
-          // `{kind:"tier"}` request can never hit that resolver's fail-closed
-          // `unknown model tier` denial.
-          tiers: tierMap,
         },
       };
       let expectedModel: { providerId: string; modelId: string } | undefined;
@@ -3035,14 +2997,6 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           ...(inheritsGate && toolCtx?.untrustedContentSeen === true ? { untrustedPrompt: true } : {}),
         });
         deps.onNativeTurn?.(turn);
-        // D2b (flow 171, Phase D): the child's OWN `finishReason` (D2a,
-        // `commands/agent.ts`) is only meaningful once `turn` has actually
-        // settled on the "done" (not timed-out) path below — captured into
-        // `turnResult` there and read via `turnResult?.finishReason` at the
-        // success-path status check further down. Never surfaced to the
-        // model: it is a plain local variable, never written into `history`
-        // or any `io.on*` callback.
-        let turnResult: RunAgentTurnResult | undefined;
         if (deadlineMs > 0) {
           const deadline = reviewerDeadline(deadlineMs, activity, approvalWaits, deps.maxPausedMs === undefined ? {} : { maxPausedMs: deps.maxPausedMs });
           let outcome: "done" | "timeout";
@@ -3086,12 +3040,15 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
               ...(foldedPartial.length > 0 ? { partial: boundSummary(foldedPartial) } : {}),
             };
           }
-          // `turn` already settled ("done" branch above) — re-awaiting the same
-          // promise just reads its cached resolved value, no re-execution.
-          turnResult = await turn;
-        } else {
-          turnResult = await turn;
         }
+        // D2b (flow 171, Phase D): the child's OWN `finishReason` (D2a,
+        // `commands/agent.ts`) is only meaningful once `turn` has actually
+        // settled on the "done" (not timed-out) path above — captured into
+        // `turnResult` here and read via `turnResult?.finishReason` at the
+        // success-path status check further down. Never surfaced to the
+        // model: it is a plain local variable, never written into `history`
+        // or any `io.on*` callback.
+        const turnResult: RunAgentTurnResult | undefined = await turn;
         closed = true;
         composed.dispose();
         releaseBudget();

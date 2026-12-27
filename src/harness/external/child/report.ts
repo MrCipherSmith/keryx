@@ -3,7 +3,6 @@
 // `child-report` schema, then against the child's own criteria and brief.
 
 import {
-  FINAL_REPORT_STATUSES,
   checkChildContract,
   duplicateIds,
   type AcceptanceCriterion,
@@ -87,11 +86,6 @@ export function reportAgainstBrief(report: ChildReport, expect: ReportExpectatio
     }
   }
   return errors;
-}
-
-/** Whether `status` ends the child's work. */
-export function isFinalStatus(status: ChildReport["status"]): boolean {
-  return FINAL_REPORT_STATUSES.has(status);
 }
 
 /**

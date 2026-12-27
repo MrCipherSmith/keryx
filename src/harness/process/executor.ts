@@ -136,17 +136,6 @@ export interface RunContainedProcessInput {
   outputLimitBytes: number;
   cancelled?: boolean;
   adapter: ProcessAdapter;
-  /**
-   * Optional caller-known causal identifiers (review-polish item A). When
-   * present, `buildEvidence` stamps them onto `EvidenceRecord.causal.runId`/
-   * `sessionId`/`correlationId` INSTEAD OF minting fresh `deps.idSeq()` values,
-   * so the built evidence correlates back to the run/session it belongs to. When
-   * absent, the current `deps.idSeq()` fallback is used (existing callers
-   * unaffected).
-   */
-  runId?: string;
-  sessionId?: string;
-  correlationId?: string;
 }
 
 /**
@@ -180,20 +169,15 @@ function toActionSpec(command: ContainedCommand): ActionSpec {
  */
 function buildEvidence(
   observation: ProcessObservation,
-  input: RunContainedProcessInput,
   deps: RunContainedProcessDeps,
 ): EvidenceRecord {
   return {
     schemaVersion: 1,
     evidenceId: deps.idSeq(),
     causal: {
-      // Reuse caller-known causal ids when supplied (review-polish item A),
-      // otherwise fall back to the injected id source (existing callers). An
-      // empty string is treated as absent so `causal.*` never violates the
-      // schema's non-empty `id` constraint.
-      runId: input.runId || deps.idSeq(),
-      sessionId: input.sessionId || deps.idSeq(),
-      correlationId: input.correlationId || deps.idSeq(),
+      runId: deps.idSeq(),
+      sessionId: deps.idSeq(),
+      correlationId: deps.idSeq(),
     },
     kind: "receipt",
     artifact: {
@@ -305,7 +289,7 @@ export function runContainedProcess(
     return blocked(`Contained spawn failed: ${observation.errorMessage ?? "unknown spawn error"}`);
   }
 
-  const evidence = buildEvidence(observation, input, deps);
+  const evidence = buildEvidence(observation, deps);
 
   if (observation.kind === "deadline-exceeded") {
     return {

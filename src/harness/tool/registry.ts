@@ -62,11 +62,6 @@ export class ToolRegistry {
     return this.tools.get(toolId);
   }
 
-  /** Whether a tool is registered under `toolId`. */
-  has(toolId: string): boolean {
-    return this.tools.has(toolId);
-  }
-
   /** All registered definitions, in insertion order. */
   list(): ToolDefinition[] {
     return [...this.tools.values()];
