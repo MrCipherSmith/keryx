@@ -399,15 +399,14 @@ describe("failures are a closed set of reasons", () => {
 });
 
 describe("resolving an identifier", () => {
-  const withState = (ws: Workspace, local: { dir: string }, hubSessionId: string): void => {
+  const withState = (local: { dir: string }, hubSessionId: string): void => {
     writeSessionSyncState(local.dir, { hubUrl: origin, hubProjectId: w.projectId, hubSessionId, generation: 0, seq: 0, contextVersion: 0, prefixDigest: "d" });
-    expect(ws).toBeDefined();
   };
 
   test("a local session id or a unique prefix becomes the Hub session id of its sync state; anything else is a Hub session id as it stands", () => {
     const ws = space();
     const local = ws.session();
-    withState(ws, local, "hub-session-1");
+    withState(local, "hub-session-1");
     expect(resolveHubSessionId(ws.cwd, ws.dataDir, local.id)).toEqual({ kind: "local", hubSessionId: "hub-session-1", localSessionId: local.id, sessionDir: local.dir });
     expect(resolveHubSessionId(ws.cwd, ws.dataDir, local.id.slice(0, 8))).toMatchObject({ kind: "local", hubSessionId: "hub-session-1" });
     expect(resolveHubSessionId(ws.cwd, ws.dataDir, `  ${local.id}  `)).toMatchObject({ kind: "local", hubSessionId: "hub-session-1" });

@@ -703,7 +703,6 @@ test("accounts: a new grok account's login saves the grant under its id only; a 
   state.deny = true;
   const denied = await call(h, M.providersLogin, { providerId: "grok", newAccount: { name: "Spare" } });
   expect(denied.result).toMatchObject({ outcome: "failed", providerId: "grok-3" });
-  expect(loadShellConfig(configDir).providerAccounts?.["grok-3"]).toBeUndefined();
   expect(Object.keys(loadShellConfig(configDir).providerAccounts ?? {})).toEqual(["grok-2"]);
   expect(outbound(h)).not.toContain("grok-access-token");
 });
@@ -1414,7 +1413,6 @@ test("/reasoning: the model tier from the session's store, the provider's answer
 
   const set = await call(h, M.command, { sessionId, name: "reasoning", args: "max" });
   expect(set.result?.["text"]).toBe("Reasoning effort: max, from the next turn (this session only). test/test-model gets max.\n");
-  expect(set.result?.["text"]).not.toContain("saved as the global default");
   const again = await call(h, M.command, { sessionId, name: "reasoning", args: "" });
   expect(again.result?.["text"]).toContain("Reasoning effort: max (set for this session).");
 });

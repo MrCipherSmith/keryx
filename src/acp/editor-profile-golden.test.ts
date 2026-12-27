@@ -47,8 +47,6 @@ describe("editor profile golden", () => {
       expect(Object.keys(result).sort()).toEqual(["configOptions", "sessionId"]);
       const options = result["configOptions"] as { id: string; category: string; type: string }[];
       expect(options.map((o) => [o.id, o.category, o.type])).toEqual([["model", "model", "select"]]);
-      expect(result["modes"]).toBeUndefined();
-      expect(result["_meta"]).toBeUndefined();
     } finally {
       await h.end();
     }

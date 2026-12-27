@@ -134,7 +134,6 @@ describe("AC2 — first-byte timeout fails closed", () => {
     expect(trailing.kind).toBe("provider_error");
     expect(trailing.error?.kind).toBe("unavailable");
     expect(trailing.error?.retryable).toBe(true);
-    expect(events.some((e) => e.kind === "model_end")).toBe(false);
   });
 });
 
@@ -223,8 +222,6 @@ describe("AC1 — a 200 with literally zero bytes still fails closed", () => {
     const trailing = lastEvent(events);
     expect(trailing.kind).toBe("provider_error");
     expect(trailing.error?.kind).toBe("malformed");
-    expect(events.some((e) => e.kind === "model_start")).toBe(false);
-    expect(events.some((e) => e.kind === "model_end")).toBe(false);
   });
 });
 

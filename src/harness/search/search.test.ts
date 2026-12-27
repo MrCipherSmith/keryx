@@ -423,11 +423,7 @@ describe("search provider registry", () => {
       const fetchPage = deepseek.fetchPage;
       if (fetchPage === undefined) throw new Error("deepseek must expose fetchPage");
       const result = await fetchPage.call(deepseek, "https://example.com/a");
-      expect(result.ok).toBe(false);
-      if (!result.ok && result.reason === "fetch-failed") {
-        expect(result.detail ?? "").toMatch(pattern);
-        expect(result.retryable).toBe(retryable);
-      }
+      expect(result).toMatchObject({ ok: false, reason: "fetch-failed", retryable, detail: expect.stringMatching(pattern) });
     }
   });
 

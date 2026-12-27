@@ -196,11 +196,6 @@ describe("buildArgv — the ordering is load-bearing", () => {
     expect(argv[argv.indexOf("--mcp-config") + 1]).toBe(CLAUDE_EMPTY_MCP_CONFIG);
   });
 
-  test("an explicit read-only sandbox is byte-identical to the default argv", () => {
-    expect(buildClaudeArgv({ ...BASE_INPUT, sandbox: "read-only" })).toEqual(buildClaudeArgv(BASE_INPUT));
-    expect(buildClaudeArgv(BASE_INPUT)).not.toContain("--permission-prompts");
-  });
-
   test("--input-format is NEVER sent alongside a positional prompt", () => {
     // Measured on 2.1.220: that combination makes the CLI ignore the prompt,
     // wait on stdin, and exit 0 with zero bytes on both streams — a silent

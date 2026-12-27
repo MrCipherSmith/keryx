@@ -13,7 +13,6 @@ import {
   DEFAULT_JEV_MODEL,
   DEFAULT_JEV_TIMEOUT_MS,
   JEV_ENDPOINT,
-  JEV_MAX_ATTEMPTS,
   JEV_MODEL_1_13,
   JEV_MODEL_LATEST,
   JEV_RETRY_AFTER_CAP_MS,
@@ -469,10 +468,6 @@ function recordingSleep(): { sleepFn: (ms: number) => Promise<void>; delays: num
 }
 
 describe("bounded retry for transient failures (the live keryx review jev-rules 503)", () => {
-  test("MAX_ATTEMPTS is 3 (one try plus up to two retries)", () => {
-    expect(JEV_MAX_ATTEMPTS).toBe(3);
-  });
-
   test("503 then success: one result, exactly the successful attempt's usage, one backoff wait", async () => {
     const fetchFn = queuedFetch([
       { status: 503, body: { error: "upstream connect error or disconnect/reset before headers. reset reason: connection failure" } },

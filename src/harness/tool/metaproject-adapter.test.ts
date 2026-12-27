@@ -766,12 +766,6 @@ test("skillsCatalog reads a description written as a YAML block scalar, not its 
     );
     expect(byName.get("review-flow-graph")?.triggers).toEqual(["review flow graph"]);
     expect(byName.get("review-logic")?.description).toBe("Use when reviewing code for logic correctness.");
-
-    // The defect this test exists for: no entry may carry a bare block indicator.
-    for (const skill of result?.skills ?? []) {
-      expect(skill.description).not.toBe("|");
-      expect(skill.description).not.toBe(">-");
-    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -950,8 +944,7 @@ test("readWiki: a page removed AND synced reports outcome tombstoned, distinct f
   });
 });
 
-test("readWiki: a genuinely unreadable wiki store reports outcome store-unreadable, exit-code-equivalent to \"cannot tell\" (real chmod)", async () => {
-  if (SKIP_PERMISSION_TESTS) return;
+test.skipIf(SKIP_PERMISSION_TESTS)("readWiki: a genuinely unreadable wiki store reports outcome store-unreadable, exit-code-equivalent to \"cannot tell\" (real chmod)", async () => {
   await withWikiFixture(async (root) => {
     const wikiDir = path.join(root, ".metaproject", "wiki");
     await chmod(wikiDir, 0o000);
@@ -967,8 +960,7 @@ test("readWiki: a genuinely unreadable wiki store reports outcome store-unreadab
   });
 });
 
-test("readWiki: an unreadable PAGE FOLDER (registry elsewhere still readable) is store-unreadable, not absent — isolates the direct stat guard from the registry-unreadable fallback", async () => {
-  if (SKIP_PERMISSION_TESTS) return;
+test.skipIf(SKIP_PERMISSION_TESTS)("readWiki: an unreadable PAGE FOLDER (registry elsewhere still readable) is store-unreadable, not absent — isolates the direct stat guard from the registry-unreadable fallback", async () => {
   await withWikiFixture(async (root) => {
     await syncWikiRegistry(root); // .sections.json lives at the wiki ROOT, untouched below.
     const archDir = path.join(root, ".metaproject", "wiki", "architecture");
@@ -984,8 +976,7 @@ test("readWiki: an unreadable PAGE FOLDER (registry elsewhere still readable) is
   });
 });
 
-test("memorySearch: a genuinely unreadable memory store reports a distinguishable error and never calls the backing service (real chmod)", async () => {
-  if (SKIP_PERMISSION_TESTS) return;
+test.skipIf(SKIP_PERMISSION_TESTS)("memorySearch: a genuinely unreadable memory store reports a distinguishable error and never calls the backing service (real chmod)", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-memory-forgetting-"));
   try {
     const lessonsDir = path.join(root, ".metaproject", "memory", "lessons");
@@ -1028,8 +1019,7 @@ test("wikiResolve: matches the SAME kinds `resolveSectionIdentity` (keryx wiki s
   });
 });
 
-test("wikiResolve: a genuinely unreadable wiki store reports store-unreadable rather than throwing across the port (real chmod)", async () => {
-  if (SKIP_PERMISSION_TESTS) return;
+test.skipIf(SKIP_PERMISSION_TESTS)("wikiResolve: a genuinely unreadable wiki store reports store-unreadable rather than throwing across the port (real chmod)", async () => {
   await withWikiFixture(async (root) => {
     const wikiDir = path.join(root, ".metaproject", "wiki");
     await chmod(wikiDir, 0o000);

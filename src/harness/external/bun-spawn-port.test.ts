@@ -133,9 +133,6 @@ describe("process options", () => {
     const fake = fakeBun([]);
     createBunSpawnPort(fake.impl).spawn(["codex"], OPTS);
     expect(fake.calls[0]?.opts.stdin).toBe("ignore");
-    // The union has no `"inherit"` member; this asserts the value that reaches
-    // the OS, which is where the guarantee becomes real.
-    expect(fake.calls[0]?.opts.stdin).not.toBe("inherit");
   });
 
   test("pipe mode is forwarded and writeStdin reaches the child", async () => {

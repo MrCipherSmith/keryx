@@ -232,12 +232,6 @@ describe("AC9 — reasoning summary deltas, a captured reasoning_replay item, an
       },
     });
 
-    // Not double-counted: reasoning_replay appears exactly once even though
-    // this fixture's response.completed does not repeat the output array
-    // (this adapter never parses response.completed.response.output for
-    // reasoning items — output_item.done is the single capture point).
-    expect(events.filter((e) => e.kind === "reasoning_replay")).toHaveLength(1);
-
     const toolStart = events[4]!;
     expect(toolStart).toMatchObject({ kind: "tool_call_start", toolCallId: "call_fixtureWeather0002", toolName: "get_weather" });
     const toolEnd = events[7]!;
@@ -283,9 +277,6 @@ describe("AC9 — hidden reasoning (no summary text, only encrypted_content) emi
     expect(hiddenDelta.kind).toBe("reasoning_delta");
     expect(hiddenDelta.redacted).toBe(true);
     expect(hiddenDelta.text).toBeUndefined();
-
-    // Emitted exactly once even though the item carries no visible summary.
-    expect(events.filter((e) => e.kind === "reasoning_delta")).toHaveLength(1);
 
     const replayEvent = events[2]!;
     expect(replayEvent.kind).toBe("reasoning_replay");

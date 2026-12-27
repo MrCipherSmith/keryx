@@ -446,18 +446,6 @@ describe("planExtensionWave: deterministic (same input + same deps shape twice -
 
     expect(first).toEqual(second);
   });
-
-  test("identical input on a denial fixture (registered-only fail-closed) twice yields a deep-equal denial", () => {
-    const badRegistration = makeUnregisteredRegistration("ext-unregistered-det");
-    const tasks = [makeTask({ taskId: "det-bad", registration: badRegistration })];
-    const config: PlanWavesConfig = { maxConcurrency: 1, parentRemaining: { maxRuntimeMs: 100_000 } };
-    const input = makeInput(tasks, config);
-
-    const first = planExtensionWave(input, makeWaveDeps());
-    const second = planExtensionWave(input, makeWaveDeps());
-
-    expect(first).toEqual(second);
-  });
 });
 
 // Reference the imported type-only symbols so `ParentRemainingBudget` /

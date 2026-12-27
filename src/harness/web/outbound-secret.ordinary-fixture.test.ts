@@ -122,10 +122,6 @@ const CAPABILITY_ID_URLS: string[] = [
 ];
 
 describe("ordinary outbound fixture (flow 355 review round 2): 60+ realistic urls/queries", () => {
-  test("the fixture has at least 60 entries", () => {
-    expect(ORDINARY_URLS.length).toBeGreaterThanOrEqual(60);
-  });
-
   test("none of them is refused outbound", () => {
     const refused = ORDINARY_URLS.filter((url) => containsOutboundSecret(url));
     if (refused.length > 0) {

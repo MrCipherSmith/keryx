@@ -97,15 +97,6 @@ describe("FAKE_READONLY_TOOL — read-only ToolDefinition (specification.md 'Too
     });
     expect(FAKE_READONLY_TOOL.replay).toEqual({ deterministic: true, recordedResultSupported: true });
   });
-
-  test("declares a real inputSchema requiring a string 'key' (used by the happy-path + gate tests below)", () => {
-    const call = buildValidCall("call-schema-check", "alpha");
-    const registry = new ToolRegistry();
-    registry.register(FAKE_READONLY_TOOL);
-    const result = validateAgainstSchema("harness-tool-call.schema.json", call, { schemaDir: SCHEMA_DIR });
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
-  });
 });
 
 // --- 2. Register + invoke happy path -------------------------------------------

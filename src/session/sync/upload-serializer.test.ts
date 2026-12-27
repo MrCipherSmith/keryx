@@ -156,8 +156,6 @@ describe("serializeSessionForUpload on the fixture session", () => {
     expect(lines.length).toBeGreaterThan(0);
     for (const line of lines) {
       expect(Object.keys(line).filter((key) => !LINE_KEYS.has(key))).toEqual([]);
-      expect("reasoning" in line).toBe(false);
-      expect("spillPath" in line).toBe(false);
       for (const call of line.toolCalls ?? []) {
         expect(Object.keys(call).sort()).toEqual(["arguments", "id", "name"]);
       }
@@ -317,8 +315,6 @@ describe("serializeSessionForUpload on a restored session's lines", () => {
       expect(lines.map((line) => Object.keys(line).includes("outputWithheld"))).toEqual([false, true, true, true, false]);
       for (const line of lines) {
         expect(Object.keys(line).filter((key) => !LINE_KEYS.has(key))).toEqual([]);
-        expect(Object.keys(line)).not.toContain("restored");
-        expect(Object.keys(line)).not.toContain("spillPath");
       }
       // The flag is part of the uploaded form, so it is part of the digest: without it the line would hash as another one.
       const [, withheld] = lines;

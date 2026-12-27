@@ -14,6 +14,7 @@ import { expect, test } from "bun:test";
 import { createSpawnSubagentTool } from "./spawn-subagent-tool";
 import type {
   NormalizedEvent,
+  NormalizedRequest,
   ProviderDescription,
   ProviderPort,
 } from "../../provider/types";
@@ -34,11 +35,12 @@ const DESCRIPTION: ProviderDescription = {
 };
 
 /** A child provider replaying scripted rounds. */
-function childProvider(rounds: Partial<NormalizedEvent>[][]): ProviderPort {
+function childProvider(rounds: Partial<NormalizedEvent>[][], onRequest?: (request: NormalizedRequest) => void): ProviderPort {
   let call = 0;
   return {
     describe: () => DESCRIPTION,
-    stream: (_request, opts) => {
+    stream: (request, opts) => {
+      onRequest?.(request);
       const events = rounds[call] ?? [{ kind: "text_delta", text: "child done" }, { kind: "model_end" }];
       call += 1;
       return (async function* (): AsyncGenerator<NormalizedEvent> {
@@ -51,67 +53,32 @@ function childProvider(rounds: Partial<NormalizedEvent>[][]): ProviderPort {
   };
 }
 
-function toolCallRound(name: string, input: string): Partial<NormalizedEvent>[] {
-  return [
-    { kind: "tool_call_start", toolCallId: "x1", toolName: name },
-    { kind: "tool_call_end", toolCallId: "x1", input },
-    { kind: "model_end" },
-  ];
-}
-
-function spawnTool(rounds: Partial<NormalizedEvent>[][]) {
+function spawnTool(rounds: Partial<NormalizedEvent>[][], onRequest?: (request: NormalizedRequest) => void) {
   let seq = 0;
   return createSpawnSubagentTool({
     cwd: process.cwd(),
     getParentModel: () => ({ providerId: "anthropic", modelId: "claude-sonnet-5" }),
-    makeProvider: () => childProvider(rounds),
+    makeProvider: () => childProvider(rounds, onRequest),
     getDetectedProviders: () => [{ name: "anthropic" }],
     idSeq: () => `id-${seq++}`,
     clock: () => "2026-07-21T00:00:00.000Z",
   });
 }
 
-// --- SECURITY INVARIANT: a child never executes shell -----------------------
+// --- SECURITY INVARIANT: a child's tool set ---------------------------------
+// Without the parent's approval gate: no shell, no further delegation, no SAC
+// workspace lifecycle tools (SLATE-19 / AC-32) and no agent bus (specification
+// §7.1), in either mode.
 
-test("a read_only subagent cannot execute shell_exec", async () => {
-  const tool = spawnTool([toolCallRound("shell_exec", '{"command":"echo pwned"}')]);
-  const result = await tool.invoke({ task: "try shell", mode: "read_only" });
-  expect(result.output).not.toMatch(/pwned/);
-});
-
-test("a GENERAL subagent cannot execute shell_exec either — mode does not widen the tool set", async () => {
-  const tool = spawnTool([toolCallRound("shell_exec", '{"command":"echo pwned"}')]);
-  const result = await tool.invoke({ task: "try shell", mode: "general" });
-  expect(result.output).not.toMatch(/pwned/);
-});
-
-test("a subagent cannot spawn a further subagent (no delegate tool at any depth)", async () => {
-  const tool = spawnTool([toolCallRound("spawn_subagent", '{"task":"grandchild"}')]);
-  const result = await tool.invoke({ task: "try to recurse", mode: "general" });
-  expect(result.output).not.toMatch(/grandchild/);
-});
-
-// --- SLATE-19/AC-32: no child ever gets the SAC workspace lifecycle tools ---
-// (flow 166, Phase 2/4). `workspace_create`/`workspace_propose` are risk:
-// "read" — no approval prompt stands between a model calling them and a real
-// write, unlike shell_exec. If a child ever inherited them, it could create
-// workspaces or propose knowledge on the parent's behalf with no isolation
-// boundary at all. Every real call site builds the child's tools from
-// `builtinReadOnlyTools`/`builtinMetaprojectTools` only (spawn-subagent-tool.ts) —
-// never `buildInteractiveAgentTools`, which is the ONLY place the four
-// workspace-lifecycle tools are registered.
-
-test("neither a read_only nor a general subagent can create or propose to a SAC workspace", async () => {
-  for (const mode of ["read_only", "general"] as const) {
-    const tool = spawnTool([toolCallRound("workspace_create", '{"title":"child-created"}')]);
-    const result = await tool.invoke({ task: "try to create a workspace", mode });
-    expect(result.output).not.toMatch(/child-created/);
-
-    const proposeTool = spawnTool([toolCallRound("workspace_propose", '{"workspaceId":"w","kind":"decision"}')]);
-    const proposeResult = await proposeTool.invoke({ task: "try to propose", mode });
-    expect(proposeResult.output).not.toMatch(/"status":"proposed"/);
-  }
-});
+for (const mode of ["read_only", "general"] as const) {
+  test(`a ${mode} child is offered no shell, spawn, workspace or bus tool`, async () => {
+    const offered: string[] = [];
+    const tool = spawnTool([], (request) => offered.push(...(request.tools ?? []).map((t) => t.name)));
+    await tool.invoke({ task: "inspect the tool set", mode });
+    expect(offered.length).toBeGreaterThan(0);
+    expect(offered.filter((name) => /^(shell_|spawn_subagent|workspace_|bus_)/.test(name))).toEqual([]);
+  });
+}
 
 test("the reported mode is the requested mode — the transcript cannot understate privilege", async () => {
   const ro = await spawnTool([]).invoke({ task: "t", mode: "read_only" });
@@ -123,36 +90,6 @@ test("the reported mode is the requested mode — the transcript cannot understa
   expect(missing.output).toMatch(/read_only/);
   const bogus = await spawnTool([]).invoke({ task: "t", mode: "root" });
   expect(bogus.output).toMatch(/read_only/);
-});
-
-// --- flow 274 T6 / AC9: no child ever reaches the agent bus -----------------
-// (specification §7.1: "None of these tools is offered to subagents or
-// external children in v1.") A child's tool set is built from
-// `builtinReadOnlyTools`/`builtinMetaprojectTools` above — never
-// `buildInteractiveAgentTools`, the only place `bus_list`/`bus_send` are ever
-// registered — so a model-requested `bus_send` can only fail to resolve.
-
-test("a subagent cannot reach the bus (no bus_* tools at any depth, in either mode)", async () => {
-  for (const mode of ["read_only", "general"] as const) {
-    const tool = spawnTool([toolCallRound("bus_send", '{"to":"@all","kind":"notice","body":"child-leaked-onto-bus"}')]);
-    const result = await tool.invoke({ task: "try to reach the bus", mode });
-    expect(result.output).not.toMatch(/child-leaked-onto-bus/);
-  }
-});
-
-// flow 275 T6 (specification §7.1, AC7): `bus_pause` is exactly as unreachable
-// to a child as `bus_send` — neither `builtinReadOnlyTools` nor
-// `builtinMetaprojectTools` (what a child's tool set is built from) ever
-// register it, and `buildInteractiveAgentTools` (the only place `bus_pause`
-// is ever registered) is never called on a child's build path at any depth.
-test("a subagent cannot reach bus_pause either (no lease created at any depth, in either mode)", async () => {
-  for (const mode of ["read_only", "general"] as const) {
-    const tool = spawnTool([
-      toolCallRound("bus_pause", '{"action":"pause","to":"@all","reason":"child-leaked-a-pause-lease"}'),
-    ]);
-    const result = await tool.invoke({ task: "try to pause the bus", mode });
-    expect(result.output).not.toMatch(/child-leaked-a-pause-lease/);
-  }
 });
 
 // --- M3: a child summary is bounded ----------------------------------------

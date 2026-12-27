@@ -146,11 +146,6 @@ test("F-001: slate_read against a session dir with a MALFORMED slate.json resolv
 
   const tool = slateReadTool(cwd, () => dir);
 
-  // The critical assertion: invoke() RESOLVES (never rejects) — matching
-  // agent.ts's executeCall bare `return tool.invoke(input)` with no
-  // try/catch around it. A throwing invoke would crash the whole turn loop.
-  await expect(tool.invoke({})).resolves.toBeDefined();
-
   const result = await tool.invoke({});
   expect(result.isError).toBe(true);
   expect(result.output).toContain("slate_read failed");
@@ -234,11 +229,6 @@ test("slate_write_seed: a valid kind is persisted verbatim on the appended seed"
 test("slate_write_seed: against a session dir with NO open slate, answers a short NON-error note WITHOUT the invoke() call itself throwing — appendSeed's thrown error must never propagate", async () => {
   const dir = await tempSessionDir(); // never opened — no slate.json exists
   const tool = slateWriteSeedTool(() => dir, fixedIdSeq(), fixedClock());
-
-  // The critical assertion: invoke() RESOLVES (never rejects), matching
-  // agent.ts's executeCall bare `return tool.invoke(input)` with no
-  // try/catch around it — a throwing invoke would crash the whole turn loop.
-  await expect(tool.invoke({ text: "an observation with nowhere to land" })).resolves.toBeDefined();
 
   const result = await tool.invoke({ text: "an observation with nowhere to land" });
   expect(result.isError).toBe(false);

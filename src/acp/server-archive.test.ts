@@ -124,8 +124,6 @@ test("ACP host: archive.jsonl keeps every turn when nothing shrinks", async () =
 
     const dataDir = path.join(h.projectDir, "data");
     const archive = loadArchive(h.projectDir, sessionId, dataDir).map((m) => m.content);
-    expect(archive.filter((c) => c === "first question")).toHaveLength(1);
-    expect(archive.filter((c) => c === "second question")).toHaveLength(1);
     expect(archive).toEqual(["first question", "answer-1", "second question", "answer-2"]);
   } finally {
     await h.end();
@@ -171,7 +169,6 @@ test("ACP session/load: the next prompt does not rewrite the archive from the co
       "new question",
       "answer-1",
     ]);
-    expect(archive).not.toContain("[Compacted summary of earlier turns]");
   } finally {
     await h.end();
   }

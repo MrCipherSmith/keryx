@@ -393,13 +393,6 @@ describe("W6 exit criterion: a hook can never turn a policy deny into allow or a
           });
         }
       });
-    } else {
-      test(`profile ${scenario.name} — hard deny is not reachable via run.ts's decide() call (documented, not tested)`, () => {
-        // See PROFILE_SCENARIOS' doc comment: no risk defaults to deny under
-        // this profile, and run.ts never sets ctx.targetPath (the only other
-        // deny source, the flow-file guard, is therefore also unreachable).
-        expect(scenario.hard).toBeUndefined();
-      });
     }
   }
 });

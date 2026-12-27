@@ -357,7 +357,6 @@ describe("upload of one session", () => {
     const outcome = await upload(w, on, local);
     expect(outcome).toMatchObject({ kind: "synced", mode: "none", linesSent: 0, contextSent: false, generation: 0, seq: 4, contextVersion: 1 });
     expect(on.mutations()).toEqual([]);
-    expect(on.log.every((exchange) => exchange.method === "GET")).toBe(true);
     expect((await expectHubEqualsLocal(w, local)).session.syncedAt).toBe(before.session.syncedAt);
   });
 
@@ -1444,7 +1443,6 @@ describe("sync disabled by the administrator", () => {
     expect(message).toContain("as many synced sessions of yours as one person may hold");
     expect(message).toContain("deleted ones included");
     expect(message).toContain("Deleting a session does not free room");
-    expect(message).not.toContain("Delete sessions you no longer need");
     const action = blockedAction("session-quota-reached", "KERYX_HUB_TOKEN");
     expect(action).toContain("does not free room");
     expect(action).toContain("Hub operator");

@@ -308,7 +308,6 @@ describe("F-063: rights set tells the operator a running older assistant must be
     const text = out.join("\n");
     expect(text).toContain("revision 1");
     expect(text).toContain("restart");
-    expect(text).toContain("revision");
   });
 });
 

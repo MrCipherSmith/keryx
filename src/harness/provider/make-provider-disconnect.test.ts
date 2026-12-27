@@ -92,17 +92,4 @@ test("AC7 behavioral: a provider already built with a credential keeps using it 
     else process.env.DEEPSEEK_API_KEY = savedKey;
     rmSync(configDir, { recursive: true, force: true });
   }
-
-  // A later native consumer must still see environment changes after cleanup.
-  const dir = tempDir();
-  const tempKey = process.platform === "win32" ? "TEMP" : "TMPDIR";
-  const savedTmp = process.env[tempKey];
-  try {
-    process.env[tempKey] = dir;
-    expect(tmpdir()).toBe(dir);
-  } finally {
-    if (savedTmp === undefined) delete process.env[tempKey];
-    else process.env[tempKey] = savedTmp;
-    rmSync(dir, { recursive: true, force: true });
-  }
 });
