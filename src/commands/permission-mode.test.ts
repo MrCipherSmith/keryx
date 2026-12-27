@@ -7,7 +7,6 @@ import {
   resolveQuestionAnswerer,
   type ApprovalGateDecision,
   type GatedToolRisk,
-  type PermissionMode,
 } from "./permission-mode";
 
 test("default mode is ask, unchanged current behavior for anyone who never opts in", () => {
@@ -243,11 +242,6 @@ test("ADR-0010: write behaves exactly like shell under every mode — ask/trust/
       readOnly: false,
     }),
   ).toBe("ask");
-});
-
-test("mode is a closed set — TypeScript, not this test, rejects anything else", () => {
-  const modes: readonly PermissionMode[] = ["ask", "trust", "auto"];
-  expect(modes).toEqual(PERMISSION_MODES);
 });
 
 // --- readOnly ("/plan") — orthogonal axis, gate-level hard floor ----------

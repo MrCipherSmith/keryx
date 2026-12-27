@@ -106,8 +106,7 @@ describe("rendered description reads as a trigger, not an echoed imperative", ()
   ];
   const echoedImperative = /^Use when (choose|create|update|select|verify|split|maintain|generate|export|sync|run|build)\b/i;
 
-  test("the AC9 scope still names exactly 4 skills, all present in the catalog", () => {
-    expect(AC9_SCOPED_SKILLS.length).toBe(4);
+  test("every skill in the AC9 scope is present in the catalog", () => {
     for (const name of AC9_SCOPED_SKILLS) {
       expect(BUNDLED_GDSKILLS.some((entry) => entry.name === name), name).toBe(true);
     }

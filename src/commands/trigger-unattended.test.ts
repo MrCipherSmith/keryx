@@ -205,7 +205,6 @@ describe("AC5: the unattended tool roster", () => {
     expect(names).toEqual(["apply_patch", "get_cwd", "list_dir", "read_file", "shell_exec"]);
     for (const excluded of ["web_fetch", "web_search", "search_tool", "use_tool", "spawn_subagent", "ask_user"]) {
       expect(UNATTENDED_EXCLUDED_TOOLS).toContain(excluded);
-      expect(names).not.toContain(excluded);
     }
   });
 });

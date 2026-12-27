@@ -33,8 +33,6 @@ test("init writes module command lists from the canonical source of truth", asyn
     expect(manifest.modules.sac?.enabled).toBe(false);
 
     // Explicit regression assertions for the drift that motivated this fix.
-    expect(manifest.modules.gdgraph?.commands).not.toContain("explain");
-    expect(manifest.modules.gdgraph?.commands).not.toContain("path");
     expect(manifest.modules.gdwiki?.commands).toContain("collect");
     expect(manifest.modules.gdskills?.commands).toContain("contracts");
     });

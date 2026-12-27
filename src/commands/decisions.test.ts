@@ -118,10 +118,10 @@ test("answer refuses a choice that is no option, and --other records a free-form
   expect(other).toMatchObject({ choice: "my own idea", matched: false });
 });
 
-test("answer says the reason may be added later, and never says it must be asked now (F-001)", async () => {
+test("answer says the reason may be added later (F-001)", async () => {
   const opened = JSON.parse((await run(OPEN)).out) as { id: string };
   const answered = await run(["answer", opened.id, "--choice", "c"]);
-  expect(answered.out).not.toContain("ask the human ONCE");
+  expect(answered.out).toContain("the human may add an optional reason (offer it once, and do not hold the answer for it)");
 });
 
 test("open takes the flow and stage from the checkout when they are not given (F-003)", async () => {

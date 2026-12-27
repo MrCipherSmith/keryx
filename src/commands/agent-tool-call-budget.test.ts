@@ -497,13 +497,8 @@ test("T20 F-001: an unattended no-progress stop reports a truthful terminal reas
   expect(result.finishReason).toBe("no-progress");
   expect(requests).toHaveLength(4);
   expect(invoked).toHaveLength(3);
-  // The stop happened with 16 rounds and 47 calls still available — it was
-  // never a budget stop, so the reported reason must not claim it was one.
-  expect(requests.length).toBeLessThan(20);
-  expect(invoked.length).toBeLessThan(50);
   expect(terminalStates).toHaveLength(1);
   expect(terminalStates[0]?.reason).toBe("no_progress");
-  expect(terminalStates[0]?.reason).not.toBe("budget_exhausted");
 });
 
 // --- Flow 347 T7: the subagent budget contract (AC4/AC5/AC13) -------------

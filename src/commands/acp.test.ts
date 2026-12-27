@@ -111,7 +111,6 @@ describe("AC1 — no flags resolves what keryx shell would use, through its own 
     expect(resolution.kind).toBe("ready");
     if (resolution.kind !== "ready") return;
     expect(resolution.provider).toBeInstanceOf(OllamaProvider);
-    expect(resolution.provider).not.toBeInstanceOf(FakeProvider);
   });
 
   test("explicit --provider/--model override the saved selection", async () => {

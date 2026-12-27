@@ -217,9 +217,6 @@ describe("keryx gdgraph symbol — explicit symbol requirement (AFC-13/AC5, T19 
     // The typed error's message + remedy both name the capability, so the
     // caller has an actionable next step, not a bare "unavailable".
     expect(stderr).toContain("gdgraph.treesitter");
-
-    // Never again the old silent-success shape: prose on stdout, exit 0.
-    expect(loggedOut.join("\n")).not.toContain("Symbol layer not active");
   });
 
   test("the same failure under --json is a structured error object on stdout, matching commands/modules.ts's convention", async () => {

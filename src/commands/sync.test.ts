@@ -315,7 +315,7 @@ describe("keryx sync — a metaproject-only commit no longer stalls provenance (
   });
 
   test("AC3 (regression): a commit that changes a tracked code file still rebuilds and advances provenance", async () => {
-    const { root, commit1 } = await metaprojectOnlyCommitFixture();
+    const { root } = await metaprojectOnlyCommitFixture();
     try {
       // A REAL code change this time: a new tracked source file.
       await writeFile(path.join(root, "src", "b.ts"), "export const b = 2;\n", "utf8");
@@ -334,7 +334,6 @@ describe("keryx sync — a metaproject-only commit no longer stalls provenance (
 
       const gdgraphProvenance = await readProvenance(root, "gdgraph");
       expect(gdgraphProvenance?.commit).toBe(commit3);
-      expect(gdgraphProvenance?.commit).not.toBe(commit1);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -401,7 +400,6 @@ describe("keryx sync --apply, wiki-only path honors resolveWikiSourceGate (flow 
       await withCwd(root, () => syncCommand(["--apply"]));
 
       const wikiProvenance = await readProvenance(root, "gdwiki");
-      expect(wikiProvenance).not.toBeNull();
       expect(wikiProvenance?.commit).toBe(commit);
 
       const output = logged.join("\n");

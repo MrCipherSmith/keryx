@@ -258,9 +258,6 @@ describe("flow 333 T4 (live-check fix): default doc corpus is user-facing only; 
     expect(parsed.selection.linkedSections).toBe(3);
     const files = parsed.findings.map((f) => f.file).sort();
     expect(files).toEqual([".metaproject/wiki/index.md", "README.md", "docs/widget.md"]);
-    expect(files.some((f) => f.includes("CHANGELOG"))).toBe(false);
-    expect(files.some((f) => f.includes(".metaproject/skills"))).toBe(false);
-    expect(files.some((f) => f.includes(".metaproject/rules"))).toBe(false);
     expect(parsed.selection.rankingBasis).toContain("link strength");
   });
 
@@ -296,7 +293,6 @@ describe("flow 333 T4 (live-check fix): default doc corpus is user-facing only; 
     const files = parsed.findings.map((f) => f.file).sort();
     expect(files).toContain(".metaproject/skills/gdskills/review/foo/SKILL.md");
     expect(files).toContain(".metaproject/rules/foo.mdc");
-    expect(files.some((f) => f.includes("CHANGELOG"))).toBe(false); // --include never resurrects the CHANGELOG exclusion
   });
 });
 

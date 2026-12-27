@@ -256,7 +256,6 @@ test("workspace propose refuses a note the security gate blocks, and creates no 
 
   const clean = await invoke(cwd, ["propose", workspaceId, "--kind", "memory-entry", "--session", handle.summary.id, "--note", "an ordinary note"], dataDir);
   if (clean.exitCode !== 0) throw new Error(`control propose failed: ${clean.stderr}`);
-  expect(clean.exitCode).toBe(0);
 
   const proposed = await invoke(cwd, [
     "propose", workspaceId, "--kind", "memory-entry", "--session", handle.summary.id, "--note", `aws_key = AKIA${"A".repeat(16)}`,

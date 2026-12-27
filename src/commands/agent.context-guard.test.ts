@@ -97,14 +97,13 @@ test("AC1/AC3: compacts history in place before the round's request once the est
   ]);
   const seeded: NormalizedMessage[] = [1, 2, 3, 4, 5].flatMap(bigTurn);
   const history: NormalizedMessage[] = [...seeded];
-  const historyRef = history;
   const compactionCalls: { removed: number; context: NormalizedMessage[]; estimate: number }[] = [];
-  // Snapshot of `historyRef.length` taken INSIDE the callback, i.e. at the
+  // Snapshot of `history.length` taken INSIDE the callback, i.e. at the
   // instant the guard fires — proves the splice already landed on the SAME
-  // array object the test is holding (`historyRef`), not a reassigned new
+  // array object the test is holding (`history`), not a reassigned new
   // one the caller would never see. A reassignment bug (`history =
   // compacted.context` instead of `history.splice(...)`) would leave
-  // `historyRef` completely untouched here, and this snapshot would still
+  // `history` completely untouched here, and this snapshot would still
   // show the ORIGINAL, uncompacted length.
   let historyLengthWhenCallbackFired: number | undefined;
   const { io } = collectingIo();
@@ -119,7 +118,7 @@ test("AC1/AC3: compacts history in place before the round's request once the est
     contextWindow: 200,
     onContextCompaction: (r) => {
       compactionCalls.push(r);
-      historyLengthWhenCallbackFired = historyRef.length;
+      historyLengthWhenCallbackFired = history.length;
     },
   };
 
@@ -127,9 +126,6 @@ test("AC1/AC3: compacts history in place before the round's request once the est
 
   expect(requests.length).toBe(1);
   expect(compactionCalls.length).toBe(1);
-  // AC3: `history` never got reassigned to a new array — same reference
-  // throughout the whole call.
-  expect(history).toBe(historyRef);
   expect(historyLengthWhenCallbackFired).toBe(compactionCalls[0]!.context.length);
   expect(compactionCalls[0]!.removed).toBeGreaterThan(0);
 

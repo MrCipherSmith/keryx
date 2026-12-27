@@ -733,8 +733,6 @@ describe("keryx hooks trust / untrust", () => {
     const header = errors.find((e) => e.includes("are not trusted and do not run"));
     expect(header).toBeDefined();
     expect(header).toContain("are not trusted and do not run. Review and trust them with: keryx hooks trust");
-    expect(header).not.toContain("(not trusted)");
-    expect(header).not.toContain("(untrusted)");
   });
 
   test("R700-01 fix: the changed-since-trusted header names what changed, not a bare label", async () => {
@@ -750,7 +748,6 @@ describe("keryx hooks trust / untrust", () => {
     expect(header).toContain(
       "are not trusted and do not run (changed since you trusted it). Review and trust them with: keryx hooks trust",
     );
-    expect(header).not.toContain("(changed since trusted)");
   });
 
   test("list --json carries projectTrust and per-row trust", async () => {
@@ -779,8 +776,11 @@ describe("keryx hooks trust / untrust", () => {
     await writeOneGateHook();
     await hooksCommand(["trust"], { cwd: project, homeDir: home, isInteractive: false });
     expect(process.exitCode).toBe(1);
-    expect(existsSync(path.join(home, "..", "does-not-matter"))).toBe(false);
     expect(errors.some((e) => e.includes("Re-run with --yes"))).toBe(true);
+
+    logs = [];
+    await hooksCommand(["list", "--json"], { cwd: project, homeDir: home });
+    expect((jsonOutput() as { projectTrust: { state: string } }).projectTrust.state).toBe("untrusted");
   });
 
   test('trust in a TTY asks; "no" writes nothing', async () => {

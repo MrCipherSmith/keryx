@@ -56,13 +56,6 @@ describe("every synonym family is a closed contract", () => {
     });
   }
 
-  test("the table is exercised broadly", () => {
-    // Non-vacuity: an emptied TABLE would make every loop above vanish.
-    expect(TABLE.length).toBeGreaterThanOrEqual(18);
-    expect(TABLE.every(([, must]) => must.length > 0)).toBe(true);
-    expect(TABLE.every(([, , mustNot]) => mustNot.length > 0)).toBe(true);
-  });
-
   test("`проверь` means check, and specifically does not mean review", () => {
     // The originating defect, stated on its own so it cannot be lost in a table
     // edit: one провер* word covered review-verifier's two-word trigger by

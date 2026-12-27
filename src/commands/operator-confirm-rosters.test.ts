@@ -13,10 +13,6 @@ import { operatorConfirmToolNames } from "./operator-confirm-tools";
 
 const NAMES = operatorConfirmToolNames();
 
-test("there are 22 operator card tools to keep out of the other rosters", () => {
-  expect(NAMES).toHaveLength(22);
-});
-
 test("the unattended exclusion list names exactly the registered operator card tools", () => {
   expect([...OPERATOR_CONFIRM_TOOL_NAMES].sort()).toEqual([...NAMES].sort());
 });

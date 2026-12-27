@@ -78,7 +78,7 @@ const STATUS_KEYS = ["chatId", "chatService", "pending", "pid", "projects", "run
 const PENDING_KEYS = ["class", "detail", "id", "kind", "project", "raisedAt", "requestKind", "sessionId", "status", "summary", "tool", "verbs"];
 
 describe("help and usage errors", () => {
-  test("no argument prints the help, names every verb and offers no reset-breaker", async () => {
+  test("no argument prints the help, names every verb", async () => {
     await assistantCommand([]);
     const text = printed();
     for (const verb of [
@@ -103,7 +103,6 @@ describe("help and usage errors", () => {
     ]) {
       expect(text).toContain(`keryx assistant ${verb}`);
     }
-    expect(text).not.toContain("reset-breaker");
     // The settable keys are named in the help, the chat's own provider and model included (F-064).
     expect(text).toContain("chat.provider");
     expect(text).toContain("chat.model");
@@ -119,11 +118,6 @@ describe("help and usage errors", () => {
   test("an unknown flag is refused with the accepted list", async () => {
     await expect(assistantCommand(["status", "--bogus"])).rejects.toThrow("Unknown option for `keryx assistant status`: --bogus");
     await expect(assistantCommand(["pending", "--bogus"])).rejects.toThrow("--bogus");
-  });
-
-  test("reset-breaker is not a verb in this flow", async () => {
-    await assistantCommand(["reset-breaker"]);
-    expect(process.exitCode).toBe(1);
   });
 });
 

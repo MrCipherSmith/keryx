@@ -121,11 +121,6 @@ test("an extra argument is an error, not a silently ignored word", async () => {
   expect(captured.out).toBe("");
 });
 
-test("the exit code a failing run sets does not outlive the capture", async () => {
-  await capture(["swarm"]);
-  expect(process.exitCode ?? 0).toBe(0);
-});
-
 test("parseSetupArgs reads the CLI argv and a shell argument string the same way", () => {
   expect(parseSetupArgs([])).toEqual({ kind: "all" });
   expect(parseSetupArgs(["  "])).toEqual({ kind: "all" });

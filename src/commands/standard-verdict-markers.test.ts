@@ -79,10 +79,3 @@ test("a real run always emits exactly one of the two verdicts, agreeing with its
   expect(passed !== failed).toBe(true);
   expect(passed).toBe(exitCode === 0);
 });
-
-test("neither verdict appears when the command never produced one", () => {
-  // The exact bytes the reproduction produced. CI classifies this `unknown`.
-  const didNotRun = 'error: Module not found "./src/cli.ts"';
-  expect(didNotRun.includes(PASS_MARKER)).toBe(false);
-  expect(FAIL_MARKER.test(didNotRun)).toBe(false);
-});

@@ -180,11 +180,9 @@ describe("AC8 — named refusals before anything runs", () => {
         },
       }),
     );
-    // Reaches the spawn port — the ACP-only refusal this used to hit is gone.
     expect(sp.calls).toHaveLength(1);
     expect(sp.calls[0]?.argv[0]).toBe("codex");
     expect(outcome).toBeDefined();
-    expect(errors.join("\n")).not.toContain("drives ACP agents only");
   });
 
   test("a run is one line of the spend ledger with the agent and its tokens, never a price keryx guessed (ADR-0006)", async () => {
@@ -576,7 +574,6 @@ describe("flow 370 — `run claude-cli --write` stores a patch for review", () =
     );
     expect(outcome?.status).toBe("Denied");
     expect(outcome?.output).toContain("0.159.2");
-    expect(outcome?.output).not.toContain("claude-only");
     expect(sp.calls).toHaveLength(0);
     expect(process.exitCode).toBe(1);
   });

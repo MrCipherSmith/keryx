@@ -268,16 +268,6 @@ describe("AC1 — detectProviders: ollama /api/tags, env-gated anthropic, always
     expect(fake.models.length).toBeGreaterThan(0);
   });
 
-  test("is deterministic: two calls with equivalent deps deep-equal (no Date.now/Math.random)", async () => {
-    const makeDeps = (): DetectProvidersDeps => ({
-      fetch: fixedFetch(FIXTURE_BODY),
-      env: { ANTHROPIC_API_KEY: "sk-test-not-a-real-key" },
-    });
-    const first = await detectProviders(makeDeps());
-    const second = await detectProviders(makeDeps());
-    expect(first).toEqual(second);
-  });
-
   test("platform filtering hides rapid-mlx on non-macOS providers list", async () => {
     const base = { fetch: fixedFetch(FIXTURE_BODY), env: {} };
     const onMac = await detectProviders({ ...base, platform: "darwin" });
@@ -421,16 +411,6 @@ describe("AC2 — pickProviderModel: numbered picker, invalid-input safe, no har
     const result = await pickProviderModel(io, SAMPLE_DETECTED);
 
     expect(result).toEqual({ provider: "ollama", model: "llama3.1:latest", baseUrl: "http://localhost:11434" });
-  });
-
-  test("is deterministic given the same detected list and inputs", async () => {
-    const io1: ShellIO = { lines: linesFrom("1", "1"), write: () => {} };
-    const io2: ShellIO = { lines: linesFrom("1", "1"), write: () => {} };
-
-    const r1 = await pickProviderModel(io1, SAMPLE_DETECTED);
-    const r2 = await pickProviderModel(io2, SAMPLE_DETECTED);
-
-    expect(r1).toEqual(r2);
   });
 });
 

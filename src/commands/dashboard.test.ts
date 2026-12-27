@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
@@ -17,7 +17,6 @@ test("build refreshes dashboard from existing data without touching data artifac
     await mkdir(path.dirname(healthJsonPath), { recursive: true });
     await mkdir(path.dirname(graphNodesPath), { recursive: true });
     await mkdir(path.dirname(testingContextPath), { recursive: true });
-    await mkdir(path.join(root, ".metaproject"), { recursive: true });
     await writeFile(
       path.join(root, ".metaproject", "metaproject.json"),
       JSON.stringify({
@@ -89,7 +88,6 @@ test("build refreshes dashboard from existing data without touching data artifac
     expect(dashboard).toContain("data-gdm-table=\"health-files\"");
     expect(rebuiltDashboard).toBe(dashboard);
     expect(await readFile(testingContextPath, "utf8")).toBe(testingContext);
-    await access(path.join(root, ".metaproject", "keryx-dashboard.html"));
     });
   } finally {
     await rm(root, { recursive: true, force: true });

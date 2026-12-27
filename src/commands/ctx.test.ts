@@ -169,9 +169,6 @@ test("summarizeRgFileList lists real paths, not (unknown) 0:0 garbage", () => {
   expect(out).toContain("Files: `3`");
   expect(out).toContain("- src/a.ts");
   expect(out).toContain("- src/c.ts");
-  // the old bug's tells must be gone
-  expect(out).not.toContain("(unknown)");
-  expect(out).not.toContain("0:0");
 });
 
 test("summarizeRgFileList handles --count output (path:count)", () => {

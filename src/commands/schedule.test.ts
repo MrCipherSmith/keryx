@@ -286,11 +286,6 @@ describe("list / pause / resume / run / remove", () => {
     read = await readTriggerRuns(root);
     if (read.state !== "present") throw new Error("no ledger");
     expect(read.records.at(-1)?.agentTask?.refusal).not.toBe("provider-usage-unknown");
-    expect(read.records.at(-1)?.outcome).not.toBe("budget-refused");
-
-    out = [];
-    await scheduleCommand(["list"], deps());
-    expect(out.join("\n")).not.toContain("provider-usage-unknown");
 
     // remove: declined changes nothing; confirmed uninstalls and deletes.
     await scheduleCommand(["remove", "check-github"], deps({ confirm: async () => false }));

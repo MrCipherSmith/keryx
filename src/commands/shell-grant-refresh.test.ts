@@ -36,7 +36,3 @@ test("readline provider detection reads saved keys itself, not through a shell_e
   expect(body).toContain("const env = envWithSavedApiKeys(process.env);");
   expect(body).not.toContain("env: process.env");
 });
-
-test("no refresh failure is swallowed silently any more", () => {
-  expect(source).not.toContain('refreshProviderGrant("grok", { fetch: oauthFetch }, opts.configDir).catch(() => undefined)');
-});

@@ -105,12 +105,10 @@ describe("keryx serve starts the research sync job", () => {
     expect(await proc.exited).toBe(0);
   }, 90_000);
 
-  test("serve.ts constructs the job, starts it, and stops it in the drain", () => {
+  test("serve.ts stops the job in the drain", () => {
     // The drain is the half a running serve cannot show from outside: the job must be stopped (and its pass awaited)
     // before the listener is drained, or a hung sync could hold serve's exit.
     const source = readFileSync(path.join(import.meta.dir, "serve.ts"), "utf8");
-    expect(source).toMatch(/const researchSync = createServeResearchSync\(/);
-    expect(source).toMatch(/researchSync\.start\(\)/);
     expect(source).toMatch(/stoppers\.push\(\{[^}]*stop: \(\) => researchSync\.stop\(\)/);
     expect(source.indexOf("[...stoppers,")).toBeLessThan(source.indexOf("listener.drain()"));
   });

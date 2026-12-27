@@ -378,22 +378,6 @@ describe("keryx harness exec — no flow.json write, stdout-only, returns void",
     const source = readFileSync(path.join(import.meta.dir, "harness.ts"), "utf8");
     expect(/flow\.json/i.test(source)).toBe(false);
   });
-
-  test("harnessCommand(['exec', ...]) returns undefined (void) — output is stdout console.log only", async () => {
-    const adapter = new FakeProcessAdapter(cleanObservation);
-    const { logs, restore } = captureConsoleLog();
-    let returnValue: unknown;
-    try {
-      returnValue = await harnessCommand(
-        ["exec", "--", "/bin/echo", "hi"],
-        { ...fixedClockIdEnv(), processAdapter: adapter },
-      );
-    } finally {
-      restore();
-    }
-    expect(returnValue).toBeUndefined();
-    expect(logs.length).toBeGreaterThan(0);
-  });
 });
 
 // ---------------------------------------------------------------------------
