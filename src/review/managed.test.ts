@@ -990,29 +990,8 @@ test("a recorded verdict cannot be silently reversed", async () => {
   ).rejects.toThrow(/already recorded as "acted-on".*refusing to overwrite/s);
 });
 
-test("every disposition state the baseline script counts is accepted by the writer", () => {
-  // The categories in `scripts/review-precision-baseline.ts` and the states here
-  // must be the same set, or the measurement counts a bucket nothing can be
-  // written into — which is how `dismissed-incorrect` came to be structurally
-  // unreachable in the first place.
-  expect([...FINDING_DISPOSITION_STATES]).toEqual([
-    "unknown",
-    "acted-on",
-    "dismissed-incorrect",
-    "dismissed-wont-fix",
-    "dismissed-out-of-scope",
-    "dismissed-deprioritised",
-    // AC10. Not a dismissal and not in the precision ratio — it says our verifier
-    // refuted somebody ELSE's comment, which answers nothing about whether our
-    // reviewers were right. It is in the script's categories because a state the
-    // writer emits and the measurement does not know exits 1 as a stale ledger.
-    "answered-disagree",
-  ]);
-});
-
 test("every state the writer accepts is a category the baseline script counts", () => {
-  // The invariant the test above states in prose, checked against the file
-  // instead of against a copied list. `dismissed-incorrect` was once
+  // Checked against the script file itself. `dismissed-incorrect` was once
   // structurally unreachable and nothing noticed; a state the script cannot
   // count is the same defect from the other end — the measurement exits 1 on a
   // legitimate record, so it stops being run at all.
@@ -1036,7 +1015,6 @@ test("finding ids are globally unique while F-001 stays F-001", async () => {
   expect(second.findings[0]?.id).toBe("F-001");
   expect(first.findings[0]?.global_id).toBe("2026-08-29-package-one#F-001");
   expect(second.findings[0]?.global_id).toBe("2026-08-29-package-two#F-001");
-  expect(first.findings[0]?.global_id).not.toBe(second.findings[0]?.global_id);
 });
 
 test("a finding carried into a later round keeps the key it was minted under", async () => {
@@ -1202,6 +1180,8 @@ test("review-finding.schema.json accepts a disposition and pins its vocabulary",
   // The half that catches `additionalProperties: false`: a writer emitting a
   // field the contract does not declare makes every conforming finding invalid.
   expect(await validateJson(contractFinding({ global_id: "r#F-001" }), schema)).toEqual([]);
+  const vocabulary = schema as unknown as { properties: { disposition: { properties: { state: { enum: string[] } } } } };
+  expect(vocabulary.properties.disposition.properties.state.enum).toEqual([...FINDING_DISPOSITION_STATES]);
   for (const state of FINDING_DISPOSITION_STATES) {
     const disposition = state === "unknown" ? { state } : { state, evidence: "closed by 380bf3b0" };
     expect(await validateJson(contractFinding({ disposition }), schema)).toEqual([]);

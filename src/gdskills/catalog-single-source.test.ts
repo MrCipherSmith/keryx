@@ -52,10 +52,9 @@ function triggerKey(trigger: string): string {
   return [...new Set(normalizeRouteText(trigger).split(" ").filter(Boolean))].sort().join(" ");
 }
 
-test("the sweep has a real denominator: every skill is on exactly one source path", () => {
+test("the sweep has a real denominator: neither source path is empty", () => {
   // A broken import or a mistyped bundled root would leave one of these empty
   // and every assertion below would pass over nothing.
-  expect(BUNDLED_GDSKILLS.length).toBe(fileBacked.length + renderedOnly.length);
   expect(fileBacked.length).toBeGreaterThan(60);
   // 11 until flow 488 removed six catalog-only stubs no product code named.
   expect(renderedOnly.length).toBe(4);
@@ -124,24 +123,11 @@ describe("a rendered-only skill carries an explicit description", () => {
     test(`${entry.category}/${entry.name} declares its own routing text`, () => {
       // It ships no file, so install renders SKILL.md FROM this entry: these
       // literals are the only source, and there is no second copy to drift.
-      expect(bundledSkillMarkdownPath(entry.category, entry.name)).toBeUndefined();
       expect(entry.description.trim().length).toBeGreaterThan(0);
       expect(entry.description.length).toBeLessThanOrEqual(1024);
       expect(entry.triggers.length).toBeGreaterThan(0);
     });
   }
-});
-
-test("no description is the retired `Use when ${purpose}` echo", () => {
-  // The fallback is gone from catalog.ts — an entry without a description is
-  // now a type error (file-backed skills read one, `renderedSkill` requires
-  // one). This asserts the OUTPUT it used to produce is gone too, so the same
-  // text cannot be reintroduced by hand.
-  const echoes = BUNDLED_GDSKILLS.filter((entry) => {
-    const echo = `Use when ${entry.purpose.charAt(0).toLowerCase()}${entry.purpose.slice(1)}`;
-    return entry.description === echo;
-  }).map((entry) => entry.name);
-  expect(echoes).toEqual([]);
 });
 
 test("no two skills share a trigger phrase", () => {

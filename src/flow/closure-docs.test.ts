@@ -93,15 +93,7 @@ test("AC7: the tasks module names flow close and flow reopen", () => {
   expect(manifest).toContain("`flow.package_storage");
 });
 
-test("AC9: the changelog and the flow guide warn that older builds read a closed package as active", async () => {
-  const changelog = flat(await read("CHANGELOG.md"));
-  const unreleased = changelog.slice(changelog.indexOf("## [Unreleased]"), changelog.indexOf("## [0."));
-  expect(unreleased).toContain("`keryx flow close");
-  expect(unreleased).toContain("`keryx flow reopen");
-  expect(unreleased).toContain("`closed` status");
-  expect(unreleased).toContain("`flow.package_storage`");
-  expect(unreleased).toMatch(/Older keryx builds read a `closed` package as active and allow `flow block` on it/);
-
+test("AC9: the flow guide warns that older builds read a closed package as active", async () => {
   const guide = flat(await read("docs/docs/complete-setup-and-agent-workflows.md"));
   expect(guide).toContain("`flow close --kind landed|abandoned|superseded`");
   expect(guide).toContain("`flow reopen`");

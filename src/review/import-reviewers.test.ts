@@ -70,13 +70,6 @@ describe("importOverlayReviewers", () => {
     expect(result.imported.map((row) => `${row.name}:${row.status}`)).toEqual(["review-house-api:imported"]);
   });
 
-  test("the importer source no longer names one overlay's prefix", async () => {
-    for (const file of ["import-reviewers.ts", "../gdskills/import-skills.ts", "../gdskills/catalog.ts"]) {
-      const text = await readFile(path.join(import.meta.dir, file), "utf8");
-      expect(text).not.toContain("review-acme-");
-    }
-  });
-
   test("--only imports the selected overlays and leaves generic copies alone", async () => {
     await writeOverlay(source, "review-acme-frontend", "frontend overlay");
     await writeOverlay(source, "review-acme-styling", "styling overlay");

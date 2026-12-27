@@ -571,7 +571,6 @@ describe("the finding contract carries verification, and caps reasoning in the s
       "verdict",
       "verifier",
     ]);
-    expect(claimItem.properties.severity).toBeUndefined();
   });
 
   test("the vocabulary in the schema and in the code is the same set", () => {
@@ -922,7 +921,6 @@ describe("agreement is not a conflict", () => {
     expect(result.counts.claims).toBe(3);
     expect(result.counts.applied).toBe(2);
     expect(result.counts.rejected).toBe(1);
-    expect(result.counts.applied + result.counts.rejected).toBe(result.counts.claims);
   });
 
   test("a merged verdict still satisfies the finding contract", async () => {

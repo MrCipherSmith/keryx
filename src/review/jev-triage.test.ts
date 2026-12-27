@@ -126,7 +126,6 @@ describe("buildMergeCandidatePairs — deterministic, gated pairing", () => {
   test("a hard ceiling on pairs considered, independent of --max-calls", () => {
     const findings = Array.from({ length: 40 }, (_, i) => finding({ id: `F${i}`, severity: "major", file: "same.ts" }));
     const pairs = buildMergeCandidatePairs(findings);
-    expect(pairs.length).toBeLessThanOrEqual(MAX_MERGE_CANDIDATE_PAIRS);
     expect(pairs.length).toBe(MAX_MERGE_CANDIDATE_PAIRS);
   });
 });

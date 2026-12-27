@@ -139,7 +139,6 @@ test("synchronous AccessReceipt validation stays in parity with the normative as
     const normative = await validateSacContract({ schema: "access-receipt", document });
     expect(synchronous.valid, `${name}: synchronous`).toBe(expected);
     expect(normative.valid, `${name}: normative`).toBe(expected);
-    expect(synchronous.valid, `${name}: parity`).toBe(normative.valid);
   }
 });
 

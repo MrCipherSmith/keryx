@@ -243,10 +243,6 @@ async function makeExternalBoundSlate(cwd: string, externalSessionId: string, wo
 test("AC2: buildCatchUp always returns four array fields — proposals/blocked/unboundCandidates/unknown — even when nothing is on disk", async () => {
   const cwd = await tempCwd("keryx-catchup-empty-");
   const report = await buildCatchUp({ cwd });
-  expect(Array.isArray(report.proposals)).toBe(true);
-  expect(Array.isArray(report.blocked)).toBe(true);
-  expect(Array.isArray(report.unboundCandidates)).toBe(true);
-  expect(Array.isArray(report.unknown)).toBe(true);
   expect(report.proposals).toEqual([]);
   expect(report.blocked).toEqual([]);
   expect(report.unboundCandidates).toEqual([]);
@@ -692,8 +688,6 @@ test("AC-395 (AC3): a bound (workspace-associated) external slate does NOT appea
   const unboundItem = report.unboundCandidates.find((entry) => entry.externalSessionId === externalSessionId);
   expect(unboundItem).toBeUndefined();
 
-  // It might appear in proposals if wrap-up was triggered, but definitely not in unboundCandidates
-  expect(report.unboundCandidates.map((item) => item.externalSessionId)).not.toContain(externalSessionId);
 });
 
 test("AC-395 (AC2): integration test — open, seed, close an external slate via MCP tools and verify it surfaces in catch-up", async () => {

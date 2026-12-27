@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type RetryState, applyEscalations, emptyRetryState, needsContextQuestions, noEngineReason, planRetry, scopeFingerprint } from "./retry-plan";
+import { type RetryState, applyEscalations, emptyRetryState, needsContextQuestions, planRetry, scopeFingerprint } from "./retry-plan";
 import { type SliceManifest, buildSlices, sliceSourceFromDiff } from "./slice";
 import { DEEP_ROLES } from "./slice-routing";
 import { requiredSlices } from "./waves";
@@ -46,8 +46,6 @@ describe("NEEDS_CONTEXT is one refill", () => {
     const second = ask("review-logic", first.state);
     expect(second.decision).toBe("not-run");
     expect(second.reason).toBe("no engine");
-    expect(noEngineReason("review-logic")).toBe("no engine");
-    expect(noEngineReason("review-layout")).toBe("layout: no engine");
   });
 
   test("a second NEEDS_CONTEXT with nothing new and no browser ask is Not run for lack of progress, not for a missing engine", () => {

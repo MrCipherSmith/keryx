@@ -296,7 +296,7 @@ describe("keryx review publish", () => {
     const { io, output } = await publish([]);
     expect(output).toContain("Request changes.");
     expect(output).toContain("Not posted");
-    expect(output).toContain("review_publish");
+    expect(output).toContain("Inside keryx shell, call the review_publish tool");
     expect(io.posts).toEqual([]);
     expect(process.exitCode).toBe(1);
   });

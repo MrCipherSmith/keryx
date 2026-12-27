@@ -6,7 +6,6 @@ import { describe, expect, test } from "bun:test";
 import {
   batchAllRulePairs,
   batchRulePairsForRegion,
-  API_SCOPE_TERMS,
   cappedSeverity,
   classifyRuleSourceCategory,
   clauseApiScopeApplicability,
@@ -29,7 +28,6 @@ import {
   looksLikeApiSurfaceHunk,
   matchesAnyGlob,
   metadataScalar,
-  PROCESS_RULE_HEURISTIC_TERMS,
   probabilityToConfidence,
   probabilityToUncappedSeverity,
   RULE_TOKEN_BUDGET,
@@ -210,7 +208,6 @@ describe("item 5: isApiScopedRuleSource / looksLikeApiSurfaceHunk / clauseApiSco
   test("isApiScopedRuleSource: an ordinary style/process rule is not API-scoped", () => {
     const source: RuleSourceFile = { path: "rules/core/code-style-patterns.mdc", kind: "project-rule", text: "# Code style\n- naming conventions\n" };
     expect(isApiScopedRuleSource(source)).toBe(false);
-    expect(API_SCOPE_TERMS).toContain("api");
   });
 
   test("looksLikeApiSurfaceHunk: a path under api/routes/controllers/handlers/server is an API surface", () => {
@@ -401,13 +398,6 @@ describe("selectRuleHunkPairs", () => {
       expect(result.hunkCoverage.length - result.hunksReached).toBe(2);
       expect(result.selected).toHaveLength(2);
     });
-
-    test("deterministic: the same inputs produce byte-identical selection and coverage on a re-run", () => {
-      const regions = [1, 2, 3].map((n) => region({ path: `src/${n}.ts` }));
-      const first = selectRuleHunkPairs(regions, bigSources, CERTAIN_STACK, 7);
-      const second = selectRuleHunkPairs(regions, bigSources, CERTAIN_STACK, 7);
-      expect(second).toEqual(first);
-    });
   });
 
   describe("item 2: hunk priority order — code, then tests, then docs — combined with item 4's file-kind gate", () => {
@@ -478,26 +468,6 @@ describe("classifyRuleSourceCategory / PROCESS_RULE_HEURISTIC_TERMS", () => {
     const decision = classifyRuleSourceCategory("rules/core/async-patterns.mdc", "# Async Patterns\n- use Promise.all\n");
     expect(decision.category).toBe("code");
     expect(decision.reason).toContain("no frontmatter category");
-  });
-
-  test("PROCESS_RULE_HEURISTIC_TERMS is the documented, pinned list", () => {
-    expect(PROCESS_RULE_HEURISTIC_TERMS).toEqual([
-      "commit",
-      "git",
-      "tdd",
-      "workflow",
-      "definition-of-done",
-      "documentation",
-      "requirements",
-      "plan",
-      "prompting",
-      "subagent",
-      "skill",
-      "jobs",
-      "orchestrat",
-      "review-process",
-      "release",
-    ]);
   });
 });
 

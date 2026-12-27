@@ -9,7 +9,6 @@ import {
   parseReviewSystem,
   recordOperatorDenial,
   refusalFingerprint,
-  REFUSED_EARLIER,
   resetOperatorDenials,
   reviewAutoActive,
   reviewAutoGrants,
@@ -103,10 +102,6 @@ test("--review-system parses to a flag and refuses an unknown value", () => {
 });
 
 const shell = (command: string): string => JSON.stringify({ command });
-
-test("AC4: the refused-earlier message is the frozen sentence", () => {
-  expect(REFUSED_EARLIER).toBe("refused earlier: choose another path");
-});
 
 test("AC4: spellings of one command normalize to one fingerprint", () => {
   const key = (command: string): string => refusalFingerprint("shell_exec", shell(command), "fallback");

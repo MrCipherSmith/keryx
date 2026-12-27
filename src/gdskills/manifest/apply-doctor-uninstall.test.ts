@@ -403,7 +403,6 @@ test("F16: re-apply preserves a drifted file's record instead of demoting it to 
   const doctor = await doctorInstall(root, "claude");
   const byPath = new Map(doctor.entries.map((e) => [e.path, e.status]));
   expect(byPath.get(".claude/rules/a.mdc")).toBe("drifted");
-  expect(byPath.get(".claude/rules/a.mdc")).not.toBe("orphaned");
 });
 
 test("uninstall --module scopes removal to one module", async () => {

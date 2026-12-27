@@ -173,7 +173,6 @@ test("AC5: the REAL flow-201/204 legacy shape — `gates: { tasks: true, review:
   const raw = await readRawFlow(dir);
   expect(raw.gates).toEqual({ tasks: true, review: true, owner: true, folderCommitted: true });
   raw.gates = { tasks: true, review: true };
-  expect(raw.gates).not.toHaveProperty("owner");
   delete raw.owner;
   await writeRawFlow(dir, raw);
 

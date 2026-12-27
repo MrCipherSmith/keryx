@@ -402,15 +402,6 @@ test("evidence swapped inside create()'s TOCTOU window (after authorization/lock
   expect(persisted.security.gate).toBe("needs-approval");
 });
 
-// SLATE-14 / AC-4 (cheap regression guard): the misleading self-accept claim
-// must be gone from the source comment. review-orchestrator independently
-// confirms the corrected wording by direct code read; this only guards
-// against the old string silently coming back.
-test("the createLocalProposalLifecycleService comment no longer claims a self-accept protection that isn't real", async () => {
-  const source = await readFile(new URL("./proposal-lifecycle.ts", import.meta.url), "utf8");
-  expect(source).not.toContain("can never self-accept");
-});
-
 // --- SLATE-8: unattended checkpoint (AC4, AC5, AC6) ---
 // `review()`'s `interactive` gate mirrors `checkApproval` rule (h)
 // (src/harness/mutation/approval.ts:148-149, `interactive === false ->

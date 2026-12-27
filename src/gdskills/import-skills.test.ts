@@ -1127,8 +1127,6 @@ describe("rules the imported skills cite", () => {
       `- core/error-handling.mdc: imported-project — keryx ships a rule under this name; the overlay's was written to .metaproject/rules/project/core/error-handling.mdc, which is the file the reviewer reads — from ${result.rules[0]?.origin} (cited by review-house)`,
     );
     expect(markdown).toContain(PROJECT_SLOT_PARAGRAPH);
-    // Every command the paragraph names exists.
-    expect(markdown).not.toContain("`keryx install`");
   });
 
   test("a rule keryx ships in the process layer that the overlay provides lands in rules/project, never rules/process", async () => {

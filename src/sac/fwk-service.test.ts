@@ -566,7 +566,7 @@ test("runtime policy experiment resolver prefers candidate when full pinned chai
 
 test("runtime policy experiment resolver returns deterministic baseline on digest mismatch", async () => {
   const canonical = { workspaceRoot: await mkdtemp(path.join(tmpdir(), "keryx-sac-fwk-phase6-runtime-")), policyRef: "./security/policy/local", policyRevision: "local-offline-v1" };
-  const fixture = await writeRuntimePolicyConfig(canonical.workspaceRoot, (value) => ({ candidateArtifactDigest: `${value.candidateArtifactDigest.slice(0, -1)}0` }));
+  await writeRuntimePolicyConfig(canonical.workspaceRoot, (value) => ({ candidateArtifactDigest: `${value.candidateArtifactDigest.slice(0, -1)}0` }));
   const service = new FwkReadService({
     guard: { mode: "strict", availability: "available", decision: "pass", policyRevision: "guard-r1" },
     authorizationServer: createSacAuthorizationServer({
@@ -580,8 +580,6 @@ test("runtime policy experiment resolver returns deterministic baseline on diges
   const result = await read(service, { requestCorrelationId: "fwk-phase6-0002-runtime-long" });
   expect("code" in result).toBe(false); if ("code" in result) return;
   expect(result.receipt.policy).toEqual({ ref: canonical.policyRef, revision: canonical.policyRevision });
-  expect(result.receipt.policy.ref).toBe(canonical.policyRef);
-  expect(fixture.candidateArtifactDigest).toBeTruthy();
 });
 
 test("runtime policy experiment resolver cannot activate with kill-switch true", async () => {

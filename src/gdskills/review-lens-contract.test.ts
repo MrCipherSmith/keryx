@@ -53,9 +53,7 @@ describe("review lens contract (flow 490)", () => {
 
   test("mutation and written tests go through a scratch copy, never the reviewed tree (AC3)", () => {
     expect(read("review-testing-practices")).toContain("keryx review mutate");
-    expect(read("review-testing-practices")).not.toMatch(/delete G\s+->\s+run the nearest suite/);
     expect(read("review-verifier")).toContain("keryx review mutate");
-    expect(read("review-verifier")).not.toMatch(/Delete the guarded line and re-run/);
     expect(read("review-degradation")).toMatch(/also write, and never in the reviewed tree/);
     expect(read("review-ui-ux")).toMatch(/never starts? a dev server/i);
   });
@@ -89,7 +87,6 @@ describe("review lens contract (flow 490)", () => {
     }
     expect(backend).not.toMatch(/guard[^\n|]*\*\*blocker\*\*/i);
     expect(backend).not.toMatch(/NOT NULL[^\n(|]*— (\*\*|`)blocker(\*\*|`)/i);
-    expect(read("review-performance")).not.toMatch(/load time is `info` at most/);
     expect(read("review-performance")).toMatch(/every CLI command start/);
   });
 

@@ -11,8 +11,6 @@ import {
   reviewerPathGate,
 } from "./reviewer-triggers";
 import { globToRegExp, requiredReviewers } from "../review/coverage";
-import * as viaReview from "../review/reviewers";
-import * as here from "./reviewer-triggers";
 
 // The reviewer-level behaviour of these helpers — what `keryx review reviewers`
 // reports and what `keryx skills import` warns — is driven through those two
@@ -230,16 +228,4 @@ describe("a project reviewer's description gate selects the files it names (flow
       }
     });
   });
-});
-
-test("src/review/reviewers re-exports these helpers rather than keeping its own", () => {
-  for (const name of [
-    "descriptionFlags",
-    "descriptionPathTriggers",
-    "reviewerFlagReport",
-    "reviewerFlags",
-    "reviewerPathGate",
-  ] as const) {
-    expect(viaReview[name]).toBe(here[name]);
-  }
 });

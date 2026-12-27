@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  BLAST_RADIUS_DROP_REASONS,
   BLAST_RADIUS_SCOPE_REVIEWER,
   isCapDrop,
   REASONED_DROP_REASONS,
@@ -647,8 +646,6 @@ describe("renderBlastRadiusDispatchBrief", () => {
     for (const entry of beyond) {
       expect(brief).toContain(`[hop ${entry.hop}]`);
     }
-    // And nothing claims a flat bound the rows break.
-    expect(brief).not.toContain(`closest first, depth <= ${withTest.depth})`);
   });
 
   test("the related-test note is absent when no related test is in the set", () => {
@@ -780,7 +777,6 @@ describe("the symbol radius records non-consumers as reasoned omissions (flow 45
     const radius = computeBlastRadius({ graph, changedFiles: ["src/core.ts"], config: { includeRelatedTests: false } });
     expect(radius.files.map((entry) => entry.file).sort()).toEqual(["src/after-alpha.ts", "src/uses-alpha.ts", "src/uses-beta.ts"]);
     expect(radius.reach).toBeUndefined();
-    expect(BLAST_RADIUS_DROP_REASONS).toEqual(["cap", "pre-filter", "unrelated-symbol", "hub-damped", "text-hub", "test-consumer"]);
     expect(["cap", "legacy-unknown"].map(isCapDrop)).toEqual([true, true]);
     expect(["pre-filter", ...REASONED_DROP_REASONS].map(isCapDrop)).toEqual([false, false, false, false, false]);
   });

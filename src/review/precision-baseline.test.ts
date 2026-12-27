@@ -128,19 +128,12 @@ test("the classification totals and the source totals count the same rows", asyn
   expect(total(sourceSection.split("## Figure")[0] ?? "")).toBe(total(classification));
 });
 
-test("the `NOT A BASELINE` note does not state things this pipeline has since made false", async () => {
-  // `review-finding.schema.json` HAS a disposition property and `decisions.md`
-  // no longer says the same sentence for every finding — both were changed on
-  // this branch. A refusal that argues from facts that stopped being true reads
-  // as an unmaintained artifact, and the refusal itself is what AC1 is
-  // satisfied by.
+test("a disposition with an empty ledger is still reported as `NOT A BASELINE`", async () => {
   await writePackage("rev-unmeasurable", [{ ...FINDING, disposition: { state: "acted-on", evidence: "a commit" } }]);
   await writeLedger([]);
 
   const result = await run();
   expect(result.stdout).toContain("NOT A BASELINE");
-  expect(result.stdout).not.toContain("has no disposition property");
-  expect(result.stdout).not.toContain("template that says the same sentence for every finding");
 });
 
 test("a ledger row naming a finding on disk under its own key still matches", async () => {

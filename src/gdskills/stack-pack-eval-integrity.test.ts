@@ -457,11 +457,9 @@ const I11_ENFORCED_PACKS: ReadonlySet<string> = new Set([
 describe("stack-pack eval integrity (I1-I9, AG) over the real bundled tree", () => {
   const packSkills = collectRealPackSkills();
 
-  if (packSkills.length === 0) {
-    test("no stack packs with evals.json are shipped yet (nothing to check)", () => {
-      expect(packSkills.length).toBe(0);
-    });
-  }
+  test("the sweep finds stack-pack skills with evals.json to check", () => {
+    expect(packSkills.length).toBeGreaterThan(0);
+  });
 
   for (const { pack, skill, skillMdBody, scenarios, triggers, positives } of packSkills) {
     for (const scenario of scenarios) {

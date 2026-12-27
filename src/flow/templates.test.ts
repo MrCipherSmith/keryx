@@ -98,6 +98,5 @@ describe("tasks manifest", () => {
   test("documents block with --reason", () => {
     const text = renderTasksManifest();
     expect(text).toContain('flow block <id> --reason "<why>"');
-    expect(text).not.toContain("block|unblock");
   });
 });

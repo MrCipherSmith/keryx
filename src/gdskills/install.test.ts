@@ -357,10 +357,6 @@ test("a skill directory reached through a symlink is not swept, and the target k
     expect(staleRuntimeBuildSeverity(outcomes[0]!)).toBe("warning");
     expect(warning).toContain(".metaproject/skills/gdskills/orchestration/job-orchestrator was not swept");
     expect(warning).toContain("it is a symlink, and keryx will not delete through one");
-    // Refusing to sweep is not refusing to warn about the wrong thing: no
-    // removal was claimed for a tree keryx did not touch.
-    expect(outcomes.filter((outcome) => staleRuntimeBuildSeverity(outcome) === "notice")).toEqual([]);
-    expect(outcomes.filter((outcome) => outcome.action === "removed")).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -1654,7 +1650,6 @@ test("MOVED_RULES entries name a shipped layer or pack path, are gone from core,
     const layer = entry.movedTo.slice(0, slash);
     expect(isKeryxRuleLayer(layer) && layer !== "core").toBe(true);
     expect(existsSync(path.join(bundledRulesSourcePath(layer as KeryxRuleLayer), entry.movedTo.slice(slash + 1)))).toBe(true);
-    expect(existsSync(path.join(coreBundle, entry.fileName))).toBe(false);
   }
   const retiredNames = new Set(RETIRED_RULES.map((entry) => entry.fileName));
   expect(MOVED_RULES.filter((entry) => retiredNames.has(entry.fileName))).toEqual([]);

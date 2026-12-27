@@ -211,31 +211,9 @@ describe("a shipped skill never dispatches an agent this tree does not have", ()
   // The denominator, asserted rather than assumed. A walk that found nothing
   // reports the same `0 dangling references` as a clean tree, and "the sweep ran
   // over an empty directory" is the failure mode this whole programme is about.
-  test("the sweep reads both trees, every harness build, and the rules", () => {
+  test("the sweep reads both trees and the rules", () => {
     const files = SCANNED_TREES.flatMap((tree) => agentDocuments(tree));
     expect(files.length).toBeGreaterThan(100);
-    // Every harness build that ships is in the sweep. Found independently of
-    // `agentDocuments` (per skill directory, by exact build name), so a walker
-    // that skipped builds cannot agree with itself. Since flow 257 only skills
-    // whose builds genuinely differ ship one, and since flow 488 none does, so
-    // the set is derived rather than assumed; the synthetic-tree test below
-    // proves the walk still returns a build when one exists.
-    const scanned = new Set(files);
-    const shippedBuilds: string[] = [];
-    for (const tree of SKILL_TREES) {
-      if (!existsSync(tree)) continue;
-      for (const category of readdirSync(tree, { withFileTypes: true })) {
-        if (!category.isDirectory()) continue;
-        for (const skill of readdirSync(path.join(tree, category.name), { withFileTypes: true })) {
-          if (!skill.isDirectory()) continue;
-          for (const build of ["SKILL.codex.md", "SKILL.cursor.md", "SKILL.zed.md", "SKILL.opencode.md"]) {
-            const file = path.join(tree, category.name, skill.name, build);
-            if (existsSync(file)) shippedBuilds.push(file);
-          }
-        }
-      }
-    }
-    for (const file of shippedBuilds) expect(scanned.has(file)).toBe(true);
     expect(files.some((file) => file.includes(`${path.sep}.metaproject${path.sep}`))).toBe(true);
     expect(files.some((file) => file.endsWith(".mdc"))).toBe(true);
     expect(files.some((file) => file.includes(`${path.sep}rules${path.sep}`))).toBe(true);

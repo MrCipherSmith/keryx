@@ -300,12 +300,10 @@ describe("the flow_close card", () => {
   });
 
   test("builds the same refusals as the verb: bad arguments, hidden characters, a flow that passes its gates", async () => {
-    const spec = flowCloseSpec(async () => cardService(CHECK).service);
     const refused = async (input: Record<string, unknown>, service = cardService(CHECK).service) => {
       const result = await flowCloseSpec(async () => service).buildCard(input, ctx);
       return "refusal" in result ? result.refusal : undefined;
     };
-    expect(spec).toBeDefined();
     expect(await refused({ kind: "abandoned", reason: "why" })).toBeTruthy();
     expect(await refused({ flow_id: "469", reason: "why" })).toBeTruthy();
     expect(await refused({ flow_id: "469", kind: "finished", reason: "why" })).toBeTruthy();

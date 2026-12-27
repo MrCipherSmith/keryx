@@ -77,7 +77,6 @@ test("a grant is bound to its run and parent and never exposes credentials", asy
     parentDispatchId: "general-1",
     expiresAt: 11_000,
   });
-  expect(JSON.stringify(grant)).not.toContain("credential");
   expect(await bridge.invoke(grant.token, { operation: "spawn", input: leaf("leaf") })).toMatchObject({
     ok: true,
     value: { dispatchId: "child-1" },

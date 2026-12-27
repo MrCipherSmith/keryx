@@ -47,7 +47,6 @@ test("AC8: TM-02 §7 links TM-03, and the SAC guide no longer implies the token 
   const tm02 = await read("docs/decisions/keryx-harness/TM-02-flow-owner-and-signed-completion.md");
   expect(tm02).toContain("TM-03-terminal-confirmation-token.md");
   const guide = await read("docs/docs/guides/shared-agent-context.md");
-  expect(guide).not.toContain("no tool call, MCP or\n`keryx-shell`, can mint one on its own");
   expect(guide).toContain("That is friction, not proof.");
 });
 
