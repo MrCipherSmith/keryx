@@ -95,19 +95,6 @@ describe("the provider fails open to the human", () => {
     chmodSync(assistantRightsPath(dir), 0o444);
     await expectHumanKeepsIt({ propose: async () => ({ ok: false, reason: "x" }) }, "rights");
   });
-  test("a request that changed state while the model worked is dropped and re-asked", async () => {
-    submitRequest(request, dir);
-    const asked: string[] = [];
-    const outcome = await createAssistantProvider({
-      dir,
-      currentStateRef: () => "state-2",
-      reask: (r) => asked.push(r.id),
-      propose: async () => ({ ok: true, text: '{"answer":"allow","reason":"ok","confidence":1}', model: { providerId: "p", modelId: "m" } }),
-    }).consider(request);
-    expect(outcome).toMatchObject({ kind: "escalate", reason: "stale-state" });
-    expect(asked).toEqual(["req1"]);
-    expect(requestStatus("req1", dir)).toMatchObject({ status: "dropped" });
-  });
 });
 
 describe("the session side falls back to the human", () => {

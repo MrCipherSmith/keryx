@@ -6,7 +6,7 @@
 //       rights policy, asks the model for a suggestion, and ALWAYS returns `escalate`. Suggest-only is the
 //       whole of this phase: the `answer` arm of `AnswerOutcome` exists for A2 and nothing here builds it.
 //       Every failure (a throw, no credential, a timeout, a stopped assistant, a reached cap, an unreadable
-//       or writable rights file, a stale session) is an `escalate` with a reason. It never allows, never
+//       or writable rights file) is an `escalate` with a reason. It never allows, never
 //       denies, and never writes a resolution: the row stays `pending` so the operator can still answer
 //       it once (broker.ts), and the session's own human legs are untouched.
 //
@@ -32,7 +32,6 @@ import { decide, parseProposal, type AssistantSuggestion } from "./rights-policy
 import { loadRights, type LoadRightsResult } from "./rights";
 import { assistantAnswerFits, assistantMayAnswer } from "./request-answer";
 import { recordSpend } from "./spend-ledger";
-import { dropIfStale } from "./stale";
 import { isAssistantChatRequest, isFloorClass, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantTier, type RequestClass } from "./types";
 
 export type AnswerOutcome =
@@ -60,9 +59,6 @@ export interface AssistantProviderDeps {
   capReached?: () => boolean;
   timeoutMs?: number;
   tier?: AssistantTier;
-  /** The session's current state ref, when known. A different one drops the request and asks again. */
-  currentStateRef?: (request: AssistantRequest) => string | undefined;
-  reask?: (request: AssistantRequest) => void;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -161,14 +157,6 @@ export function createAssistantProvider(deps: AssistantProviderDeps = {}): Answe
 
     if (deps.isStopped?.() === true) return escalate("assistant-stopped");
     if (!proposed.ok) return escalate(proposed.reason === "timeout" ? "timeout" : `model-unavailable: ${proposed.reason}`);
-
-    if (deps.currentStateRef !== undefined) {
-      const dropped = dropIfStale(request, deps.currentStateRef(request), {
-        ...(deps.dir === undefined ? {} : { dir: deps.dir }),
-        ...(deps.reask === undefined ? {} : { reask: deps.reask }),
-      });
-      if (dropped.stale) return escalate("stale-state");
-    }
 
     const decision = decide(judged, loaded.rights, parseProposal(proposed.text));
     return escalate(decision.reason, {
