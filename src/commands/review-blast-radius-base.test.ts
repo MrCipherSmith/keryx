@@ -12,6 +12,7 @@ import { computeBlastRadius } from "../review/blast-radius";
 import { computeSymbolReach, gitSourceReader, parseDiffHunks } from "../gdgraph/symbol-reach";
 import { defaultLayerDeps, resolveLayersBase } from "../review/layers";
 import { changedFilesArgv, radiusDiffArgv, radiusRange, removedFilesArgv } from "../review/radius-range";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 /** The fixture commits take the committer from the environment (or git's own config); none is hard-coded here. */
@@ -190,7 +191,7 @@ describe("keryx review blast-radius --package (AC7, end to end)", () => {
     const pkg = path.join(repo, ".metaproject", "reviews", "r1");
     mkdirSync(pkg, { recursive: true });
     writeFileSync(path.join(pkg, "manifest.json"), JSON.stringify({ target: { kind: "branch", ref: "feature", head: headSha, base: baseSha } }));
-    const child = Bun.spawnSync(["bun", CLI, "review", "blast-radius", "--package", pkg, "--json", "--no-related-tests"], {
+    const child = Bun.spawnSync(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "review", "blast-radius", "--package", pkg, "--json", "--no-related-tests"], {
       cwd: repo,
       stdout: "pipe",
       stderr: "pipe",

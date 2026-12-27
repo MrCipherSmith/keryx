@@ -10,6 +10,7 @@ import {
 } from "./metaproject-explorer-contract";
 import { metaprojectExplorer } from "./metaproject-explorer";
 import { parseExplorerRequest } from "./service";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const roots: string[] = [];
 async function fixture(): Promise<string> {
@@ -189,7 +190,7 @@ describe("metaproject explorer", () => {
     await writeFile(path.join(storage, "edges.jsonl"), "");
     const child = Bun.spawn([
       process.execPath,
-      path.resolve(import.meta.dir, "../cli.ts"),
+      ...SAFE_BUN_SPAWN_ARGS, path.resolve(import.meta.dir, "../cli.ts"),
       "metaproject-explorer",
       "--request",
       JSON.stringify({ action: "catalog" }),

@@ -7,6 +7,7 @@ import { runReviewBoard } from "../commands/review-board";
 import { listActiveReviewCards, listReviewCards, verifyScheduledSubject } from "./board";
 import { configuredRepositories, selectRepository } from "./board-github";
 import { fixtureGitEnv, isolateGitDiscovery } from "./test-git-fixture";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const repo = "org/base";
 const end = { hasNextPage: false, endCursor: null };
@@ -65,7 +66,7 @@ test("Desktop decodes a large card-only page without fetching notifications, dis
     const rows = Array.from({ length: 50 }, (_, i) => ({ ...card(i + 1), title: "ревью ✓".repeat(3_000) }));
     await writeFile(join(cwd, "response.json"), JSON.stringify({ data: page(rows, end) }));
     await writeFile(join(cwd, "gh"), '#!/bin/sh\nprintf "%s\\n" "$@" >> "$PWD/github-requests"\nexec cat "$PWD/response.json"\n', { mode: 0o700 });
-    const cli = Bun.spawn([process.execPath, join(import.meta.dir, "../cli.ts"), "review", "board", "--json", "--page", "--cards-only"], {
+    const cli = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, join(import.meta.dir, "../cli.ts"), "review", "board", "--json", "--page", "--cards-only"], {
       cwd, stdout: "pipe", stderr: "pipe", env: { ...env, PATH: cwd + ":" + env.PATH },
     });
     const [status, output] = await Promise.all([cli.exited, new Response(cli.stdout).text()]);

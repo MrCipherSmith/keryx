@@ -14,6 +14,7 @@ import { CLI_ROUTES } from "../cli";
 import { COMMAND_DESCRIPTORS } from "../standard/command-registry";
 import { versionCommand } from "./version";
 import type { VersionFetch } from "../lib/version-check";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 const cacheDirs: string[] = [];
 
 afterEach(async () => {
@@ -126,7 +127,7 @@ describe("keryx version check command", () => {
   });
 
   test("root help advertises version check without starting a network request", async () => {
-    const output = await runBun([path.join(import.meta.dir, "..", "cli.ts"), "--help"]);
+    const output = await runBun([...SAFE_BUN_SPAWN_ARGS, path.join(import.meta.dir, "..", "cli.ts"), "--help"]);
     expect(output).toContain("keryx version check");
   });
 });

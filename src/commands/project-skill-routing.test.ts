@@ -15,6 +15,7 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { readFile } from "node:fs/promises";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const ROOT = path.join(import.meta.dir, "..", "..");
 const CLI = path.join(ROOT, "src", "cli.ts");
@@ -28,7 +29,7 @@ async function registry(): Promise<Array<{ module: string; name: string; target:
 }
 
 async function route(query: string): Promise<string> {
-  const proc = Bun.spawn([process.execPath, CLI, "skills", "route", query], {
+  const proc = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, "skills", "route", query], {
     cwd: ROOT,
     stdout: "pipe",
     stderr: "pipe",

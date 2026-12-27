@@ -4,6 +4,7 @@ import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { hubUpdateCommand } from "./hub-update";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -136,7 +137,7 @@ test("dedicated help needs no installation and performs no command", async () =>
   expect(output.join("")).toContain("local server installation");
 });
 test("CLI help interception prints dedicated update help without invoking an install", async () => {
-  const child = Bun.spawn([process.execPath, "--no-env-file", join(import.meta.dir, "..", "cli.ts"), "hub", "update", "--help"], { stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+  const child = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, join(import.meta.dir, "..", "cli.ts"), "hub", "update", "--help"], { stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 10_000 });
   const [output, errors, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   expect(code).toBe(0); expect(errors).toBe("");
   expect(output).toContain("local server installation");
@@ -145,6 +146,6 @@ test("CLI help interception prints dedicated update help without invoking an ins
 }, 15_000);
 
 test.each([{args:['work','--help']},{args:['work','flow','create','--help']}])('main CLI routes managed Work help for %j without credentials or network',async ({args:rest})=>{
- const child=Bun.spawn([process.execPath,'--no-env-file',join(import.meta.dir,'..','cli.ts'),'hub',...rest],{env:{PATH:process.env.PATH??'',HOME:'/nonexistent-keryx-help-home'},stdin:'ignore',stdout:'pipe',stderr:'pipe',timeout:10000});
+ const child=Bun.spawn([process.execPath,...SAFE_BUN_SPAWN_ARGS,join(import.meta.dir,'..','cli.ts'),'hub',...rest],{env:{PATH:process.env.PATH??'',HOME:'/nonexistent-keryx-help-home'},stdin:'ignore',stdout:'pipe',stderr:'pipe',timeout:10000});
  const [output,errors,code]=await Promise.all([new Response(child.stdout).text(),new Response(child.stderr).text(),child.exited]);expect(code).toBe(0);expect(errors).toBe('');expect(output).toContain('keryx hub work — Managed work metadata');expect(output).toContain('flow list | flow show');
 },15000);

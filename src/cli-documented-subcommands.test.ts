@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { CLI_ROUTES, USAGE_BODY, knownSubcommandsFor } from "./cli-registry";
 import { GROUP_SUBCOMMANDS } from "./lib/group-subcommands";
+import { SAFE_BUN_SPAWN_ARGS } from "./lib/safe-exec";
 
 const SRC = import.meta.dir;
 const REFERENCE = readFileSync(path.join(SRC, "..", "docs", "docs", "cli-reference.md"), "utf8");
@@ -97,7 +98,7 @@ test("the documented routing, providers and learn subcommands reach their handle
       ["providers", "rename"],
       ["learn", "probe", "--help"],
     ]) {
-      const run = spawnSync(process.execPath, [path.join(SRC, "cli.ts"), ...args], { cwd: dir, encoding: "utf8", env });
+      const run = spawnSync(process.execPath, [...SAFE_BUN_SPAWN_ARGS, path.join(SRC, "cli.ts"), ...args], { cwd: dir, encoding: "utf8", env });
       expect(run.stdout + run.stderr, args.join(" ")).not.toContain("Unknown");
     }
   } finally {

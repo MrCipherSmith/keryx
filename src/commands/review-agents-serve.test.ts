@@ -6,6 +6,7 @@ import type { ProviderPort } from "../harness/provider/types";
 import type { ReviewAgentHost, ReviewAgentHostRuntime } from "./review-agents-runtime/host";
 import type { ReviewAgentTerminalHost } from "../review/agents/terminal-host";
 import { runReviewAgentsServeCommand } from "./review-agents-serve";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 describe("review agents serve", () => {
   test("requires explicit operator trust and cost posture", async () => {
@@ -113,7 +114,7 @@ describe("review agents serve", () => {
 
   test("the source CLI exposes v3 and serve help without starting a provider", async () => {
     for (const args of [["review", "agents", "--help"], ["review", "agents", "serve", "--help"]]) {
-      const processHandle = Bun.spawn([process.execPath, path.join(import.meta.dir, "../cli.ts"), ...args], {
+      const processHandle = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, path.join(import.meta.dir, "../cli.ts"), ...args], {
         stdout: "pipe",
         stderr: "pipe",
       });

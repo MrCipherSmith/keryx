@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { loadShellConfig } from "../lib/shell-config";
 import { detectProviders } from "./select";
 import { resolveTuiStartup, shellCommand } from "./shell";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = join(import.meta.dir, "..", "cli.ts");
 const KEYS = {
@@ -66,7 +67,7 @@ async function runShell(args: string[], keys: (keyof typeof KEYS)[], proxy: stri
   const { home } = scratch();
   const cwd = join(home, "project");
   mkdirSync(cwd);
-  const proc = Bun.spawn([process.execPath, CLI, "shell", "--no-tui", ...args, "-p", "say hi"], {
+  const proc = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, "shell", "--no-tui", ...args, "-p", "say hi"], {
     cwd,
     stdin: "ignore",
     stdout: "pipe",

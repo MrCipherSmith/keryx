@@ -9,6 +9,7 @@ import { OVERLAY_RECORD_PATH, loadOverlayRecord } from "./copy-state";
 import { syncOverlay, type OverlayResult, type SyncOverlayOptions } from "./overlay";
 import { renderOverlayResult } from "./overlay-report";
 import { importHeaderValue, replaceImportHeaderValue } from "./project-skills";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 let base: string;
 let project: string;
@@ -473,7 +474,7 @@ test("the report names a source without its user", () => {
 describe("keryx skills overlay, from the command line", () => {
   const cli = path.join(import.meta.dir, "..", "cli.ts");
   const keryxIn = (cwd: string, ...args: string[]) => {
-    const result = Bun.spawnSync([process.execPath, cli, "skills", "overlay", ...args], { cwd });
+    const result = Bun.spawnSync([process.execPath, ...SAFE_BUN_SPAWN_ARGS, cli, "skills", "overlay", ...args], { cwd });
     return { code: result.exitCode, out: result.stdout.toString(), err: result.stderr.toString() };
   };
   const keryx = (...args: string[]) => keryxIn(project, ...args);

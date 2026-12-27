@@ -15,6 +15,7 @@ import {
   summarizeRg,
   summarizeRgFileList,
 } from "./ctx";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CONFIG = {
   maxOutputLines: 120,
@@ -565,7 +566,7 @@ test("ctx run from a subdirectory writes artifacts to the project root, not besi
     );
     await mkdir(sub, { recursive: true });
 
-    const proc = Bun.spawn(["bun", CLI, "ctx", "run", "--", "echo", "hello"], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", "run", "--", "echo", "hello"], {
       cwd: sub,
       stdout: "pipe",
       stderr: "pipe",
@@ -596,7 +597,7 @@ test.each([false, true])("ctx run (raw=%s) does not pass the consumed re-exec ma
     // Start without Bun's safe flags so the CLI really re-execs and consumes
     // its wrapper marker before starting the command under test.
     const proc = Bun.spawn(
-      [process.execPath, CLI, "ctx", "run", ...(raw ? ["--raw"] : []), "--", "sh", "-c",
+      [process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", "run", ...(raw ? ["--raw"] : []), "--", "sh", "-c",
         'test -z "${KERYX_REEXEC_PARENT_PID+x}" && test "$KERYX_CTX_ENV_PROBE" = retained && printf marker-absent'],
       { cwd: root, env: { ...process.env, KERYX_CTX_ENV_PROBE: "retained" }, stdout: "pipe", stderr: "pipe" },
     );
@@ -616,7 +617,7 @@ test("ctx run --raw streams stdout/stderr unmodified, keeps the exit code and wr
     await mkdir(path.join(root, ".metaproject"), { recursive: true });
     const payload = JSON.stringify({ ok: true, rows: Array.from({ length: 400 }, (_, i) => i) });
     const proc = Bun.spawn(
-      ["bun", CLI, "ctx", "run", "--raw", "--", "sh", "-c", `printf '%s' '${payload}'; echo oops >&2; exit 3`],
+      ["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", "run", "--raw", "--", "sh", "-c", `printf '%s' '${payload}'; echo oops >&2; exit 3`],
       { cwd: root, stdout: "pipe", stderr: "pipe" },
     );
     const [stdout, stderr, exitCode] = await Promise.all([
@@ -638,12 +639,12 @@ test("ctx run --raw streams stdout/stderr unmodified, keeps the exit code and wr
 test("ctx run --raw works without a separator and without a command it prints usage", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-ctx-raw2-"));
   try {
-    const ok = Bun.spawn(["bun", CLI, "ctx", "run", "--raw", "echo", "hi"], { cwd: root, stdout: "pipe", stderr: "pipe" });
+    const ok = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", "run", "--raw", "echo", "hi"], { cwd: root, stdout: "pipe", stderr: "pipe" });
     const [out, okCode] = await Promise.all([new Response(ok.stdout).text(), ok.exited]);
     expect(okCode).toBe(0);
     expect(out).toBe("hi\n");
 
-    const bare = Bun.spawn(["bun", CLI, "ctx", "run", "--raw", "--"], { cwd: root, stdout: "pipe", stderr: "pipe" });
+    const bare = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", "run", "--raw", "--"], { cwd: root, stdout: "pipe", stderr: "pipe" });
     const [err, bareCode] = await Promise.all([new Response(bare.stderr).text(), bare.exited]);
     expect(bareCode).toBe(1);
     expect(err).toContain("Usage: keryx ctx run [--raw]");
@@ -653,7 +654,7 @@ test("ctx run --raw works without a separator and without a command it prints us
 }, 60_000);
 
 test("ctx help documents --raw for machine artifacts", async () => {
-  const proc = Bun.spawn(["bun", CLI, "ctx"], { stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx"], { stdout: "pipe", stderr: "pipe" });
   const [stdout] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
   expect(stdout).toContain("keryx ctx run [--raw] -- <command...>");
   expect(stdout).toContain("machine artifact");
@@ -684,7 +685,7 @@ test("ctx diff reports staged and untracked changes from inside a git worktree",
     await git(worktree, ["add", "tracked.ts"]);
     await writeFile(path.join(worktree, "brand-new.ts"), "export const added = true;\n", "utf8");
 
-    const proc = Bun.spawn(["bun", CLI, "ctx", "diff"], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", "diff"], {
       cwd: worktree,
       stdout: "pipe",
       stderr: "pipe",
@@ -729,7 +730,7 @@ test("ctx read on a tiny file is not wrapped in a trailer many times its size", 
     const file = path.join(root, "tiny.txt");
     await writeFile(file, "abc\n", "utf8");
 
-    const proc = Bun.spawn(["bun", CLI, "ctx", "read", file], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", "read", file], {
       cwd: root,
       stdout: "pipe",
       stderr: "pipe",
@@ -757,7 +758,7 @@ test("ctx rg on a single-hit search is not wrapped in a trailer many times its s
     const file = path.join(root, "needle.txt");
     await writeFile(file, "uniqueneedle12345\n", "utf8");
 
-    const proc = Bun.spawn(["bun", CLI, "ctx", "rg", "uniqueneedle12345", file], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", "rg", "uniqueneedle12345", file], {
       cwd: root,
       stdout: "pipe",
       stderr: "pipe",
@@ -781,7 +782,7 @@ test("ctx read on a large file still compacts and keeps the raw/summary pointer 
     const lines = Array.from({ length: 500 }, (_, i) => `line ${i}`);
     await writeFile(file, lines.join("\n"), "utf8");
 
-    const proc = Bun.spawn(["bun", CLI, "ctx", "read", file], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", "read", file], {
       cwd: root,
       stdout: "pipe",
       stderr: "pipe",
@@ -811,7 +812,7 @@ async function runCtx(
   root: string,
   args: string[],
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  const proc = Bun.spawn(["bun", CLI, "ctx", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),

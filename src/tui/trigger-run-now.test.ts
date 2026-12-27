@@ -31,6 +31,7 @@ import {
   type RunNowSpawn,
   type RunNowSpawnOptions,
 } from "./trigger-run-now";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -63,7 +64,7 @@ function comparable(record: TriggerRunRecord | undefined): unknown {
 
 /** `keryx trigger run <name>` typed at a shell; returns its exit code. */
 async function cliRun(root: string, name: string): Promise<number> {
-  const proc = Bun.spawn([process.execPath, CLI, "trigger", "run", name], { cwd: root, stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, "trigger", "run", name], { cwd: root, stdout: "pipe", stderr: "pipe" });
   return proc.exited;
 }
 
@@ -233,7 +234,7 @@ test(
   async () => {
     const root = await project();
     // A flow that exists but was never started: `flow-not-in-progress`.
-    execFileSync(process.execPath, [CLI, "flow", "init", "--title", "Fixture flow"], { cwd: root, stdio: "ignore" });
+    execFileSync(process.execPath, [...SAFE_BUN_SPAWN_ARGS, CLI, "flow", "init", "--title", "Fixture flow"], { cwd: root, stdio: "ignore" });
     await writeTriggers(root, [
       {
         name: "work-001",

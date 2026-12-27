@@ -22,6 +22,7 @@ import { configPath, securityDataRoot, renderSecurityConfig, DEFAULT_SECURITY_CO
 import { isSecurityEnabled } from "./guard";
 import { getHmacKey } from "./redact";
 import type { SecurityConfig } from "./types";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 let root: string;
 
@@ -132,7 +133,7 @@ test("`keryx security check-input` from a subdirectory leaves no .metaproject be
   await mkdir(sub, { recursive: true });
 
   const cli = path.join(import.meta.dir, "..", "cli.ts");
-  const proc = Bun.spawn(["bun", cli, "security", "check-input", "--json"], {
+  const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, cli, "security", "check-input", "--json"], {
     cwd: sub,
     stdin: new TextEncoder().encode("just a sentence\n"),
     stdout: "pipe",

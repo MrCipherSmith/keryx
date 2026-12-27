@@ -9,12 +9,13 @@ import { validateSerializedOutput } from "../security/service";
 import { createWikiGuardedTargetWriter, ProposalLifecycleService } from "./proposal-lifecycle";
 import { localWorkspaceAuthorizationServer, WorkspaceService } from "./workspace-service";
 import { createTrustedWrapUpAuthority } from "./trusted-wrap-up";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const cli = path.join(import.meta.dir, "..", "cli.ts");
 const now = "2026-08-12T00:00:00.000Z";
 
 async function runCli(cwd: string, args: string[]) {
-  const child = Bun.spawn([process.execPath, cli, "workspace", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, cli, "workspace", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
   return { exitCode: await child.exited, stdout: await new Response(child.stdout).text(), stderr: await new Response(child.stderr).text() };
 }
 

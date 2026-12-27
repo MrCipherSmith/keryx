@@ -33,6 +33,7 @@ import path from "node:path";
 import { pathExists } from "../lib/fs";
 import { taskResumeState } from "./machine";
 import type { FlowTask } from "./types";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 const ROOTS: string[] = [];
@@ -87,7 +88,7 @@ const REAL_PROCESS_TEST_TIMEOUT_MS = 180_000;
 
 /** One fresh `keryx` process in `cwd`. Shares no state with any other run. */
 async function keryx(cwd: string, args: string[]): Promise<Run> {
-  const child = Bun.spawn([process.execPath, CLI, ...args], {
+  const child = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",

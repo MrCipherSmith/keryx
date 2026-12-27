@@ -11,6 +11,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 
 import { stackCommand } from "./stack";
 import { stackJsonPath } from "../stack/service";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 
@@ -273,7 +274,7 @@ describe("keryx stack detect — basic behavior", () => {
 
 function runCli(args: string[], cwd: string): Promise<{ stdout: string; stderr: string; code: number | null }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(REPO_ROOT, "src", "cli.ts"), ...args], {
+    const child = spawn(process.execPath, [...SAFE_BUN_SPAWN_ARGS, path.join(REPO_ROOT, "src", "cli.ts"), ...args], {
       cwd,
       stdio: ["ignore", "pipe", "pipe"],
       env: {
