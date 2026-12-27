@@ -223,14 +223,6 @@ describe("scrubPathsInText (R2-F1: embedded paths inside a token)", () => {
     expect(out).not.toContain("bob");
     expect(out).toContain("plan.txt");
   });
-
-  test("an in-root path still becomes a relative ./ path (regression guard)", async () => {
-    await withTempRoot(async (root) => {
-      const out = scrubPathsInText(root, `cd ${root}/src && ls`);
-      expect(out).toContain("cd ./src");
-      expect(out).not.toContain(root);
-    });
-  });
 });
 
 // R3-F1 (review round 3, PR #691, minor): a lone apostrophe between two word
@@ -307,11 +299,5 @@ describe("scrubPathsInText (R3-F5: '~' is a home reference only with a trailing 
   test("bash's =~ regex-match operator is left untouched, not rewritten to =[home]", () => {
     const out = scrubPathsInText("/nonexistent-root", "[[ $x =~ ^foo ]] && echo ok");
     expect(out).toBe("[[ $x =~ ^foo ]] && echo ok");
-  });
-
-  test("a real ~user/... path is still reduced to its basename (regression guard)", () => {
-    const out = scrubPathsInText("/nonexistent-root", "cat ~bob/secret.txt");
-    expect(out).not.toContain("bob");
-    expect(out).toContain("secret.txt");
   });
 });

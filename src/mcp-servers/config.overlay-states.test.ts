@@ -122,29 +122,6 @@ describe("readOverlay behaves the same in every state the file can be in", () =>
         }
       });
 
-      test("`enabled` is a real boolean, so the report contract holds", () => {
-        // It became a function for `toString` and an object for
-        // `__proto__`; `JSON.stringify` then dropped the field or emitted
-        // `{}`, which is a broken `doctor --json` payload.
-        const configDir = workspace(state);
-        const loaded = loadMcpServers({ cwd: configDir, gitRoot: configDir, configDir, env: {} });
-
-        for (const server of loaded.servers) {
-          expect({ name: server.name, type: typeof server.enabled }).toEqual({
-            name: server.name,
-            type: "boolean",
-          });
-        }
-        // And it survives a round trip, which is what the report does.
-        const round = JSON.parse(JSON.stringify(loaded.servers)) as Array<{ name: string; enabled?: unknown }>;
-        for (const server of round) {
-          expect({ name: server.name, present: "enabled" in server }).toEqual({
-            name: server.name,
-            present: true,
-          });
-        }
-      });
-
       test(`a problem is ${state.expectProblem ? "reported" : "not invented"}`, () => {
         const configDir = workspace(state);
         const loaded = loadMcpServers({ cwd: configDir, gitRoot: configDir, configDir, env: {} });

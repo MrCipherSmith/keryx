@@ -46,6 +46,9 @@ test("a second recordSurfaceInstalled call with unchanged content does not rewri
       managedSentinel: true,
     });
 
+    const firstState = await readInstallState(root, "claude");
+    expect(firstState?.installedModules.find((m) => m.moduleId === "integrations")?.installedAt).toBeTruthy();
+
     const statePath = installStatePath(root, "claude");
     const firstBytes = await readFile(statePath, "utf8");
     const firstStat = await stat(statePath);
@@ -64,33 +67,6 @@ test("a second recordSurfaceInstalled call with unchanged content does not rewri
 
     expect(secondBytes).toBe(firstBytes);
     expect(secondStat.mtimeMs).toBe(firstStat.mtimeMs);
-  });
-});
-
-test("installedAt is kept from the first install across a no-op re-record", async () => {
-  await withTempDir(async (root) => {
-    await initMetaproject(root);
-    await mkdir(path.join(root, ".claude"), { recursive: true });
-    await writeFile(path.join(root, ".claude", "settings.json"), '{"hooks":{}}\n', "utf8");
-
-    await recordAtNextTime(root, "claude", {
-      moduleId: "integrations",
-      writtenPaths: [".claude/settings.json"],
-      managedSentinel: true,
-    });
-    const firstState = await readInstallState(root, "claude");
-    const firstInstalledAt = firstState?.installedModules.find((m) => m.moduleId === "integrations")?.installedAt;
-    expect(firstInstalledAt).toBeTruthy();
-
-    await recordAtNextTime(root, "claude", {
-      moduleId: "integrations",
-      writtenPaths: [".claude/settings.json"],
-      managedSentinel: true,
-    });
-    const secondState = await readInstallState(root, "claude");
-    const secondInstalledAt = secondState?.installedModules.find((m) => m.moduleId === "integrations")?.installedAt;
-
-    expect(secondInstalledAt).toBe(firstInstalledAt);
   });
 });
 
@@ -147,7 +123,6 @@ test("a changed on-disk hash (same paths, different content) still rewrites the 
     expect(secondState?.recordedAt).not.toBe(firstState?.recordedAt);
   });
 });
-
 
 test("changed content is persisted even when writes share a timestamp", async () => {
   await withTempDir(async (root) => {

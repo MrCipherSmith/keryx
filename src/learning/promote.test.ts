@@ -323,40 +323,27 @@ describe("promotePattern: attribution refusal (R8-F2)", () => {
     };
   }
 
-  test("refuses to promote a model-backed record whose action carries a configured reviewer login", async () => {
-    await withTempHome(async (root, env) => {
-      const record = makeAccepted({
+  test.each([
+    [
+      "model-backed",
+      {
         id: "code-style.p-aaaaaaaa",
         trigger: "When writing a function in this project",
-        action: "@alice prefers early returns",
         provenance: { extractor: "model-summarizer", extractorKind: "model-backed" },
-      });
-      await writeAccepted(root, record, env);
-      await writeIndex(twoIdentityIndex(record.id), { env });
-      mkdirSync(path.join(root, ".metaproject"), { recursive: true });
-      writeFileSync(
-        path.join(root, ".metaproject", "review-learning.config.json"),
-        JSON.stringify({ schemaVersion: 1, skill: "module/skill", repo: "acme/widgets", authors: ["alice"] }),
-      );
-
-      await expect(
-        promotePattern(root, record.id, { isTerminal: true, confirm: alwaysConfirm(), env, now: NOW }),
-      ).rejects.toMatchObject({ reason: "learning-text-refused" });
-
-      const promoted = await readPattern(root, record.id, "user", { env });
-      expect(promoted).toBeUndefined();
-    });
-  });
-
-  test("refuses to promote a reviewer-comment record whose action carries a configured reviewer login", async () => {
-    await withTempHome(async (root, env) => {
-      const record = makeAccepted({
+      },
+    ],
+    [
+      "reviewer-comment",
+      {
         id: "review-conventions.p-bbbbbbbb",
         domain: "review-conventions",
         trigger: "When preparing a change for review in this project (prefer early returns)",
-        action: "@alice prefers early returns",
         provenance: { extractor: "reviewer-comment", extractorKind: "deterministic" },
-      });
+      },
+    ],
+  ] as const)("refuses to promote a %s record whose action carries a configured reviewer login", async (_kind, overrides) => {
+    await withTempHome(async (root, env) => {
+      const record = makeAccepted({ ...overrides, action: "@alice prefers early returns" });
       await writeAccepted(root, record, env);
       await writeIndex(twoIdentityIndex(record.id), { env });
       mkdirSync(path.join(root, ".metaproject"), { recursive: true });

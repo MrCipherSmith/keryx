@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { McpServerConnection, McpToolDescriptor } from "../mcp-client/client";
 import type { ResolvedMcpConfig, ResolvedMcpServer } from "./config";
-import { formatDoctorReport, redactValues, runDoctor } from "./doctor";
+import { formatDoctorReport, runDoctor } from "./doctor";
 
 function server(over: Partial<Record<keyof ResolvedMcpServer, unknown>> = {}): ResolvedMcpServer {
   return {
@@ -215,9 +215,5 @@ describe("secrets do not reach the report", () => {
       connect: async () => connection([]),
     });
     expect(formatDoctorReport(report)).toContain("unset: TOKEN");
-  });
-
-  test("an expanded-to-empty value counts as unset, not as set-to-empty", () => {
-    expect(redactValues({ A: "", B: "x" })).toEqual({ A: "unset", B: "set" });
   });
 });

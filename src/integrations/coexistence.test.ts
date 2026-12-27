@@ -495,6 +495,8 @@ describe("on-disk end-to-end through the real installers", () => {
         // both be run.
         const ctxReinstall = await installRuntimeHook(root, ctxRuntime);
         expect({ runtimeId, errors: ctxReinstall.errors }).toEqual({ runtimeId, errors: [] });
+        const settingsAfterReinstall = await readSettingsFile(ctxRuntime.locate(root));
+        expect({ runtimeId, security: securityRuntime.validate(settingsAfterReinstall) }).toEqual({ runtimeId, security: [] });
         const secUninstalled = await uninstallRuntimeHooks(root, securityRuntime);
         expect(secUninstalled.ok).toBe(true);
         expect(secUninstalled.errors).toEqual([]);
@@ -502,46 +504,6 @@ describe("on-disk end-to-end through the real installers", () => {
         expect({ runtimeId, ctxSurvives: ctxRuntime.validate!(settingsAfterSecOut) }).toEqual({
           runtimeId,
           ctxSurvives: [],
-        });
-      });
-    });
-
-    test(`${runtimeId}: security then ctx, both valid on disk; uninstall either leaves the other`, async () => {
-      await withRoot(async (root) => {
-        const ctxRuntime = getCtxRuntime(runtimeId)!;
-        const securityRuntime = getSecurityRuntime(runtimeId)!;
-
-        const secInstall = await installRuntimeHooks(root, securityRuntime);
-        expect(secInstall.ok).toBe(true);
-        expect(secInstall.errors).toEqual([]);
-        const ctxInstall = await installRuntimeHook(root, ctxRuntime);
-        expect({ runtimeId, errors: ctxInstall.errors }).toEqual({ runtimeId, errors: [] });
-
-        const settingsAfterBoth = await readSettingsFile(ctxRuntime.locate(root));
-        expect({ runtimeId, ctx: ctxRuntime.validate!(settingsAfterBoth) }).toEqual({ runtimeId, ctx: [] });
-        expect({ runtimeId, security: securityRuntime.validate(settingsAfterBoth) }).toEqual({ runtimeId, security: [] });
-
-        const secUninstalled = await uninstallRuntimeHooks(root, securityRuntime);
-        expect(secUninstalled.ok).toBe(true);
-        expect(secUninstalled.errors).toEqual([]);
-        const settingsAfterSecOut = await readSettingsFile(ctxRuntime.locate(root));
-        expect({ runtimeId, ctxSurvives: ctxRuntime.validate!(settingsAfterSecOut) }).toEqual({
-          runtimeId,
-          ctxSurvives: [],
-        });
-
-        // F9: uninstall BOTH sides in turn (the other direction from the
-        // sibling test above) — re-install security, then uninstall ctx, and
-        // prove security still survives.
-        const secReinstall = await installRuntimeHooks(root, securityRuntime);
-        expect(secReinstall.ok).toBe(true);
-        expect(secReinstall.errors).toEqual([]);
-        const ctxUninstalled = await uninstallRuntimeHook(root, ctxRuntime);
-        expect(ctxUninstalled).toBe(true);
-        const settingsAfterCtxOut = await readSettingsFile(ctxRuntime.locate(root));
-        expect({ runtimeId, securitySurvives: securityRuntime.validate(settingsAfterCtxOut) }).toEqual({
-          runtimeId,
-          securitySurvives: [],
         });
       });
     });

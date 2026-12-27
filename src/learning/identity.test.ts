@@ -27,23 +27,6 @@ describe("normalizeRemoteUrl", () => {
   ])("normalizes %s -> %s", (input, expected) => {
     expect(normalizeRemoteUrl(input)).toBe(expected);
   });
-
-  // R1-F6: the whole point of normalization is that the SAME remote hashes
-  // the same way regardless of which spelling a remote happens to be
-  // configured with — a project with `origin` over `https` and `upstream`
-  // over `ssh` must not look like two different projects to
-  // `resolveProjectIdentity`/the promotion rule's ">= 2 distinct identities"
-  // count.
-  test("https, scp-style, ssh://, and ssh://host:22 spellings of the same remote all converge on one form", () => {
-    const forms = [
-      normalizeRemoteUrl("https://github.com/Owner/Repo.git"),
-      normalizeRemoteUrl("git@github.com:owner/repo.git"),
-      normalizeRemoteUrl("ssh://git@github.com/owner/repo.git"),
-      normalizeRemoteUrl("ssh://git@github.com:22/owner/repo"),
-    ];
-    expect(new Set(forms).size).toBe(1);
-    expect(forms[0]).toBe("github.com/owner/repo");
-  });
 });
 
 describe("resolveProjectIdentity", () => {

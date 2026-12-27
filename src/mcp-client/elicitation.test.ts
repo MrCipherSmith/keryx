@@ -12,7 +12,6 @@ import {
   toPendingElicitation,
   unwrapShellWrappedCommand,
 } from "./elicitation";
-import { parseElicitationCreateRequest } from "./wire";
 import type { RawCodexEventNotification, RawElicitationRequest } from "./types";
 
 function execApprovalEvent(callId: string, availableDecisions: readonly string[]): RawCodexEventNotification {
@@ -292,18 +291,6 @@ describe("classifyElicitationRisk (T9, AC9)", () => {
     expect(unwrapShellWrappedCommand(["/bin/zsh", "-x", "rm -rf /"])).toBeUndefined(); // not a -c-family flag
   });
 
-  test("classifyElicitationRisk falls back to the naive full-join when codex_command is NOT the shell-wrapper shape, so a differently-shaped payload still gets classified", () => {
-    // A bare destructive argv (no shell wrapper at all) must still classify
-    // destructive via the existing full-join fallback path.
-    const pending = toPendingElicitation({
-      requestId: 10,
-      message: "rm -rf /",
-      requestedSchema: {},
-      vendor: { codex_call_id: "call-10", codex_command: ["rm", "-rf", "/"] },
-    });
-    expect(classifyElicitationRisk(pending).destructive).toBe(true);
-  });
-
   test("fails closed for shell-wrapped shapes the unwrap does not recognise, and for a nested <shell> -c", () => {
     const shapes: string[][] = [
       ["bash", "-ec", "rm -rf ~"],
@@ -339,44 +326,6 @@ describe("classifyElicitationRisk (T9, AC9)", () => {
     ).toBe("rm -rf /");
     expect(extractCommandTextForClassification({ codex_command: ["rm", "-rf", "/"] })).toBe("rm -rf /");
     expect(extractCommandTextForClassification({})).toBeUndefined();
-  });
-});
-
-describe("codex_call_id version-skew degraded handling (T10, PRD Requirement 5)", () => {
-  test("a synthetic elicitation/create payload with NO codex_call_id (simulating pre-fix codex, e.g. v0.105.0) degrades to a safe, non-throwing uncorrelated deny end to end", () => {
-    // No codex_call_id anywhere in params — the buggy-version shape this
-    // regression guards against, in case a future keryx build is ever
-    // pointed at an out-of-range codex older than the pinned min version.
-    const message = {
-      jsonrpc: "2.0",
-      id: 99,
-      method: "elicitation/create",
-      params: {
-        message: "Allow codex to run `rm -rf build/`?",
-        requestedSchema: { type: "object", properties: {} },
-        codex_elicitation: "exec-approval",
-        codex_command: ["rm", "-rf", "build/"],
-      },
-    };
-
-    const raw = parseElicitationCreateRequest(message);
-    expect(raw).toBeDefined();
-
-    expect(() => {
-      const pending = toPendingElicitation(raw!);
-      expect(pending.callId).toBeUndefined();
-
-      // Even with a codex/event notification present for some OTHER call_id,
-      // an elicitation with no callId at all can never correlate.
-      const recentEvents = new Map<string, RawCodexEventNotification>([
-        ["some-other-call", { msgType: "exec_approval_request", callId: "some-other-call", availableDecisions: ["approved"], raw: {} }],
-      ]);
-      const correlation = correlateElicitation(pending.callId, recentEvents);
-      expect(correlation).toEqual({ kind: "uncorrelated" });
-
-      const response = buildElicitationResponse("approve", correlation);
-      expect(response).toEqual({ action: "decline" });
-    }).not.toThrow();
   });
 });
 

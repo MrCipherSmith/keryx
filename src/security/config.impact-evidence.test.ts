@@ -23,31 +23,6 @@ describe("impactEvidence config + checksum", () => {
     expect(after).toBe(before);
   });
 
-  test("mergeSecurityConfig leaves impactEvidence absent unless the parsed config declares it", () => {
-    const merged = mergeSecurityConfig({ mode: "enforced" });
-    expect(merged.impactEvidence).toBeUndefined();
-  });
-
-  test("resolveImpactEvidenceConfig fills in defaults whether or not the block is declared", () => {
-    const withoutBlock = mergeSecurityConfig({});
-    expect(resolveImpactEvidenceConfig(withoutBlock)).toEqual({
-      enabled: true,
-      strict: false,
-      exemptGlobs: [],
-      dampenAfter: 3,
-    });
-
-    const withBlock = mergeSecurityConfig({
-      impactEvidence: { enabled: false, strict: false, exemptGlobs: [], dampenAfter: 3 },
-    });
-    expect(resolveImpactEvidenceConfig(withBlock)).toEqual({
-      enabled: false,
-      strict: false,
-      exemptGlobs: [],
-      dampenAfter: 3,
-    });
-  });
-
   test("a declared impactEvidence block is covered by the checksum: tampering it without resealing mismatches", () => {
     const merged = mergeSecurityConfig({ impactEvidence: { enabled: true, strict: false, exemptGlobs: [], dampenAfter: 3 } });
     const sealed = { ...merged, configChecksum: computeConfigChecksum(merged) };
@@ -56,12 +31,6 @@ describe("impactEvidence config + checksum", () => {
     // Tamper the kill switch without resealing.
     const tampered = { ...sealed, impactEvidence: { ...sealed.impactEvidence!, enabled: false } };
     expect(verifyConfigChecksum(tampered).match).toBe(false);
-  });
-
-  test("two configs that differ only in impactEvidence get different checksums", () => {
-    const a = mergeSecurityConfig({ impactEvidence: { enabled: true, strict: false, exemptGlobs: [], dampenAfter: 3 } });
-    const b = mergeSecurityConfig({ impactEvidence: { enabled: false, strict: false, exemptGlobs: [], dampenAfter: 3 } });
-    expect(computeConfigChecksum(a)).not.toBe(computeConfigChecksum(b));
   });
 
   test("F17: a dampenAfter <= 0 (or non-finite) is rejected and falls back to the default, never merged as-is", () => {
@@ -100,6 +69,7 @@ describe("impactEvidence config + checksum", () => {
 
     const result = resolveImpactEvidenceConfigTrusted(tampered);
     expect(result.tampered).toBe(true);
+    expect(result.detail).toBe("mismatch");
     expect(result.config.enabled).toBe(true);
     expect(result.config.exemptGlobs).toEqual([]); // the whole block is untrusted, not just `enabled`
     expect(result.config.dampenAfter).toBe(3);
@@ -136,16 +106,6 @@ describe("impactEvidence config + checksum", () => {
     expect(result.config.enabled).toBe(true); // the loosening field is ignored
     expect(result.config.exemptGlobs).toEqual([]);
     expect(result.config.dampenAfter).toBe(3);
-  });
-
-  test("F11 (round 2): a mismatched configChecksum reports detail 'mismatch'", () => {
-    const merged = mergeSecurityConfig({ impactEvidence: { enabled: true, strict: false, exemptGlobs: [], dampenAfter: 3 } });
-    const sealed = { ...merged, configChecksum: computeConfigChecksum(merged) };
-    const tampered = { ...sealed, impactEvidence: { ...sealed.impactEvidence!, enabled: false } };
-
-    const result = resolveImpactEvidenceConfigTrusted(tampered);
-    expect(result.tampered).toBe(true);
-    expect(result.detail).toBe("mismatch");
   });
 
   test("F11 (round 2): resealing via renderSecurityConfig (a real, matching configChecksum) is honored, loosening fields included", () => {

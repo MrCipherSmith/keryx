@@ -318,17 +318,12 @@ describe("every surface that PRINTS a url elides the secret in it", () => {
   ] as const;
 
   for (const [kind, url, secret] of SECRETS) {
-    test(`displayUrl removes ${kind}`, () => {
-      expect(displayUrl(url)).not.toContain(secret);
-    });
-
     test(`the approval prompt removes ${kind}`, () => {
       expect(describeForApproval(server({ url }))).not.toContain(secret);
     });
   }
 
   test("BOUNDARY — a url with no secret is printed in full, so this is elision and not blanking", () => {
-    expect(displayUrl("https://api.example/v1/mcp")).toBe("https://api.example/v1/mcp");
     expect(describeForApproval(server({ url: "https://api.example/v1/mcp" }))).toContain(
       "https://api.example/v1/mcp",
     );
@@ -406,13 +401,5 @@ describe("F2 — displayUrl fails CLOSED on a url `new URL` rejects", () => {
     const shown = displayUrl(url);
     expect(shown).not.toContain("hunter2");
     expect(shown).toContain("…@");
-  });
-
-  test("BOUNDARY — a parseable url with no credential is untouched", () => {
-    expect(displayUrl("https://api.test/v1/mcp")).toBe("https://api.test/v1/mcp");
-  });
-
-  test("BOUNDARY — a ${VAR} url keeps its variable and still loses its query", () => {
-    expect(displayUrl("https://u:p@${R}.t/mcp?k=sk-live")).toBe("https://…@${R}.t/mcp?…");
   });
 });

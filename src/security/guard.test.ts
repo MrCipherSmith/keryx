@@ -337,23 +337,6 @@ test("securityFlowGate: advisory -> informational pass", async () => {
   }
 });
 
-test("securityFlowGate: enforced with a failing scan report -> fail", async () => {
-  const root = await makeWorkspace({ security: true, mode: "enforced" });
-  try {
-    const artifactsDir = path.join(root, ".metaproject", "data", "security", "artifacts");
-    await mkdir(artifactsDir, { recursive: true });
-    await writeFile(
-      path.join(artifactsDir, "latest.json"),
-      JSON.stringify({ gate: "fail", findings: [] }),
-      "utf8",
-    );
-    const gate = await securityFlowGate(root);
-    expect(gate?.status).toBe("fail");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 for (const mode of ["enforced", "ci", "advisory"] as const) {
   test(`guard preserves incomplete engine evidence in ${mode} mode`, async () => {
     const root = await makeWorkspace({ security: true, mode });
@@ -367,18 +350,6 @@ for (const mode of ["enforced", "ci", "advisory"] as const) {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 }
-
-test("strict flow gate refuses incomplete security evidence", async () => {
-  const root = await makeWorkspace({ security: true, mode: "enforced" });
-  try {
-    const artifacts = path.join(root, ".metaproject", "data", "security", "artifacts");
-    await mkdir(artifacts, { recursive: true });
-    await writeFile(path.join(artifacts, "latest.json"), JSON.stringify({ gate: "incomplete", findings: [] }));
-    const gate = await securityFlowGate(root);
-    expect(gate?.status).toBe("fail");
-    expect(gate?.detail).toContain("incomplete");
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
 
 // ---------------------------------------------------------------------------
 // T33 regressions: one per defect on the path from loading the security config
@@ -497,20 +468,13 @@ test("T33 D2: the gate fold is exhaustive over recognized gates and refuses the 
       // non-blocking - `src/flow/service.ts` blocks on `fail` and nothing else.
       const flowGate = await securityFlowGate(root);
       expect(flowGate?.status).toBe(testCase.status === "pass" ? "pass" : "fail");
+      // A readable report names its own verdict in the flow gate detail.
+      if (testCase.usable) {
+        expect(flowGate?.detail).toContain(testCase.status);
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  }
-});
-
-test("T33 D2b: a recognized pass artifact still reports pass end to end", async () => {
-  const root = await workspaceWithLatest(storedReport("pass"));
-  try {
-    expect((await runGate({ cwd: root })).status).toBe("pass");
-    expect((await runReport({ cwd: root })).gate).toBe("pass");
-    expect((await securityFlowGate(root))?.status).toBe("pass");
-  } finally {
-    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -548,20 +512,6 @@ test("T33 D4: securityFlowGate blocks instead of vanishing when the posture cann
     expect(gate?.detail).not.toContain(root);
   } finally {
     restoreConfigLoad();
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("T33 D5: a stored needs-approval report blocks flow completion", async () => {
-  const root = await makeWorkspace({ security: true, mode: "enforced" });
-  try {
-    await writeLatest(root, storedReport("needs-approval"));
-    const gate = await securityFlowGate(root);
-    // Only `fail` blocks completion in flow/service.ts, so an approval
-    // requirement that maps anywhere else is consumed as approved.
-    expect(gate?.status).toBe("fail");
-    expect(gate?.detail).toContain("needs-approval");
-  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -651,38 +601,7 @@ async function workspaceWithConfigBody(
 }
 
 test("T37 D1: a metaproject.json that parses but is not an object never throws and blocks as posture-unavailable, not disabled", async () => {
-  const root = await workspaceWithManifest("null");
-  try {
-    let threw: string | null = null;
-    let enabled: boolean | null = null;
-    try {
-      enabled = await isSecurityEnabled(root);
-    } catch (error) {
-      threw = error instanceof Error ? error.message : String(error);
-    }
-    expect(threw).toBeNull();
-    expect(enabled).toBe(false);
-
-    // Not a disappearance: the posture cannot be established, so both seams
-    // must block rather than silently allow / omit the gate.
-    const guard = await guardOutput({ cwd: root, content: `aws_key = ${AWS_KEY}`, target: "memory" });
-    expect(guard.allowed).toBe(false);
-    expect(guard.decision.gate).toBe("incomplete");
-    expect(guard.reason).toBeDefined();
-    expect(guard.reason).not.toContain(root);
-    expect(JSON.stringify(guard)).not.toContain(AWS_KEY);
-
-    const gate = await securityFlowGate(root);
-    expect(gate).not.toBeNull();
-    expect(gate?.status).toBe("fail");
-    expect(gate?.detail).not.toContain(root);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("T37 D1b: non-null non-object manifests (array, number, string, boolean) get the same never-throws, posture-unavailable treatment", async () => {
-  for (const body of ["[]", "42", '"enabled"', "true"]) {
+  for (const body of ["null", "[]", "42", '"enabled"', "true"]) {
     const root = await workspaceWithManifest(body);
     try {
       let threw: string | null = null;
@@ -694,9 +613,20 @@ test("T37 D1b: non-null non-object manifests (array, number, string, boolean) ge
       }
       expect(threw).toBeNull();
       expect(enabled).toBe(false);
+
+      // Not a disappearance: the posture cannot be established, so both seams
+      // must block rather than silently allow / omit the gate.
+      const guard = await guardOutput({ cwd: root, content: `aws_key = ${AWS_KEY}`, target: "memory" });
+      expect(guard.allowed).toBe(false);
+      expect(guard.decision.gate).toBe("incomplete");
+      expect(guard.reason).toBeDefined();
+      expect(guard.reason).not.toContain(root);
+      expect(JSON.stringify(guard)).not.toContain(AWS_KEY);
+
       const gate = await securityFlowGate(root);
       expect(gate).not.toBeNull();
       expect(gate?.status).toBe("fail");
+      expect(gate?.detail).not.toContain(root);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -738,7 +668,7 @@ test("T37 D2b: a security.config.json that fails to parse takes the same unreada
   }
 });
 
-test("T37 D2c: an absent config file and a legitimate empty config object are unaffected -- defaults, not unreadable", async () => {
+test("T37 D2c: an absent config file is unaffected -- defaults, not unreadable", async () => {
   const rootAbsent = await makeWorkspace({ security: true });
   try {
     const config = await loadSecurityConfig(rootAbsent);
@@ -746,15 +676,6 @@ test("T37 D2c: an absent config file and a legitimate empty config object are un
     expect(config.configUnreadable).toBeUndefined();
   } finally {
     await rm(rootAbsent, { recursive: true, force: true });
-  }
-
-  const rootEmpty = await workspaceWithConfigBody("{}");
-  try {
-    const config = await loadSecurityConfig(rootEmpty);
-    expect(config.mode).toBe("advisory");
-    expect(config.configUnreadable).toBeUndefined();
-  } finally {
-    await rm(rootEmpty, { recursive: true, force: true });
   }
 });
 

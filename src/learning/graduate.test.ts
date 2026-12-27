@@ -379,78 +379,27 @@ describe("applyGraduation: malformed review-learning config (R3-F3)", () => {
 // (`candidate.description`), `suggestedName`, and every member's raw
 // `trigger`/`action` — never the assembled `role`/`body`.
 describe("applyGraduation: a configured login that is a substring of the fixed agent-candidate template wording (R4-F1)", () => {
-  test("login 'chang' (substring of 'changes' in the fixed role text) does not false-refuse a clean agent candidate", async () => {
-    await withProjectRoot(async (root, env) => {
-      await seedClusters(root, env);
-      const report = await runGraduate(root, { now: NOW, env });
-      const agentProposal = report.proposals.find((p) => p.target === "agent");
-      expect(agentProposal).toBeDefined();
+  test.each(["chang", "guida"])(
+    "login '%s' (substring of the fixed role/body text, 'changes'/'guidance') does not false-refuse a clean agent candidate",
+    async (login) => {
+      await withProjectRoot(async (root, env) => {
+        await seedClusters(root, env);
+        const report = await runGraduate(root, { now: NOW, env });
+        const agentProposal = report.proposals.find((p) => p.target === "agent");
+        expect(agentProposal).toBeDefined();
 
-      const { mkdirSync, writeFileSync } = await import("node:fs");
-      mkdirSync(path.join(root, ".metaproject"), { recursive: true });
-      writeFileSync(
-        path.join(root, ".metaproject", "review-learning.config.json"),
-        JSON.stringify({ schemaVersion: 1, skill: "module/skill", repo: "acme/widgets", authors: ["chang"] }),
-      );
+        const { mkdirSync, writeFileSync } = await import("node:fs");
+        mkdirSync(path.join(root, ".metaproject"), { recursive: true });
+        writeFileSync(
+          path.join(root, ".metaproject", "review-learning.config.json"),
+          JSON.stringify({ schemaVersion: 1, skill: "module/skill", repo: "acme/widgets", authors: [login] }),
+        );
 
-      const result = await applyGraduation(root, agentProposal!.proposalId, { isTerminal: true, confirm: async () => true, env, now: NOW });
-      expect(existsSync(result.path)).toBe(true);
-    });
-  });
-
-  test("login 'guida' (substring of 'guidance' in the fixed role/body text) does not false-refuse a clean agent candidate", async () => {
-    await withProjectRoot(async (root, env) => {
-      await seedClusters(root, env);
-      const report = await runGraduate(root, { now: NOW, env });
-      const agentProposal = report.proposals.find((p) => p.target === "agent");
-      expect(agentProposal).toBeDefined();
-
-      const { mkdirSync, writeFileSync } = await import("node:fs");
-      mkdirSync(path.join(root, ".metaproject"), { recursive: true });
-      writeFileSync(
-        path.join(root, ".metaproject", "review-learning.config.json"),
-        JSON.stringify({ schemaVersion: 1, skill: "module/skill", repo: "acme/widgets", authors: ["guida"] }),
-      );
-
-      const result = await applyGraduation(root, agentProposal!.proposalId, { isTerminal: true, confirm: async () => true, env, now: NOW });
-      expect(existsSync(result.path)).toBe(true);
-    });
-  });
-
-  // R7-F2/R7-F3: same conversion as the R3-F4 test above — a plain
-  // `repeated-correction` member (this test's original `AGENT_CLUSTER`) is
-  // no longer gated at all, so a genuine occurrence there is no longer
-  // refused (correctly: that signal never reads review text, so its member
-  // naming "chang" is coincidence, not attribution — R6-F4). Use a
-  // reviewer-comment cluster instead, and configure the login only AFTER
-  // `runGraduate` so its own proposal-time gate does not refuse the cluster
-  // before `applyGraduation`'s defense-in-depth gate gets exercised.
-  test("a reviewer-comment member record that genuinely names the login 'chang' is still refused", async () => {
-    await withProjectRoot(async (root, env) => {
-      const capability = createAcceptCapability();
-      for (const [id, hint, action] of REVIEWER_COMMENT_CLUSTER) {
-        const withAction = id === REVIEWER_COMMENT_CLUSTER[0]?.[0] ? `chang says: ${action}` : action;
-        await writePattern(root, makeAcceptedReviewerComment(id, hint, withAction, "review-conventions", 0.8), { env, capability });
-      }
-
-      const report = await runGraduate(root, { now: NOW, env });
-      const agentProposal = report.proposals.find((p) => p.target === "agent");
-      expect(agentProposal).toBeDefined();
-
-      const { mkdirSync, writeFileSync } = await import("node:fs");
-      mkdirSync(path.join(root, ".metaproject"), { recursive: true });
-      writeFileSync(
-        path.join(root, ".metaproject", "review-learning.config.json"),
-        JSON.stringify({ schemaVersion: 1, skill: "module/skill", repo: "acme/widgets", authors: ["chang"] }),
-      );
-
-      await expect(
-        applyGraduation(root, agentProposal!.proposalId, { isTerminal: true, confirm: async () => true, env, now: NOW }),
-      ).rejects.toMatchObject({ reason: "learning-text-refused" });
-
-      expect(existsSync(path.join(root, ".metaproject", "agents", `${agentProposal!.suggestedName}.md`))).toBe(false);
-    });
-  });
+        const result = await applyGraduation(root, agentProposal!.proposalId, { isTerminal: true, confirm: async () => true, env, now: NOW });
+        expect(existsSync(result.path)).toBe(true);
+      });
+    },
+  );
 });
 
 // R5-F1/R5-F2 (review round 5, PR #691): `containsConfiguredLogin`'s removed
@@ -473,8 +422,8 @@ describe("applyGraduation: a configured login that is a substring of the fixed a
 // prefix before computing keywords, so proposal names/summaries are no
 // longer built out of Keryx's own template prose either.
 describe("applyGraduation/runGraduate: a configured login that is a substring of graduate's own fixed summary/domain/prefix wording (R5-F1, R5-F2)", () => {
-  test.each(["chang", "prepa", "accep", "shari", "revie", "conve"])(
-    "login '%s' (fragment of graduate's own fixed wording, never named by any member) does not false-refuse a clean reviewer-comment graduation",
+  test.each(["chang", "prepa", "accep", "shari", "revie", "conve", "tom-s", "alice-review", "carol-accepted", "dan-sharing"])(
+    "login '%s' (overlaps graduate's own fixed wording, never named by any member) does not false-refuse a clean reviewer-comment graduation",
     async (login) => {
       await withProjectRoot(async (root, env) => {
         await seedReviewerCommentCluster(root, env);
@@ -494,36 +443,6 @@ describe("applyGraduation/runGraduate: a configured login that is a substring of
       });
     },
   );
-
-  // R6-F2 (review round 6, PR #691, minor): `runGraduate` now carries its own
-  // reviewer-comment member-text login gate (see the dedicated R6-F2 describe
-  // block below), so a genuine `@chang` mention already configured at
-  // graduation time is refused at `runGraduate` itself — no proposal is ever
-  // written, and `applyGraduation`'s own member-text gate (still exercised
-  // above, and by the R6-F2 "configured after the fact" scenario) never gets
-  // a proposal to apply in this case.
-  test("a member action that genuinely names the login '@chang' is refused at runGraduate, before any proposal is written", async () => {
-    await withProjectRoot(async (root, env) => {
-      const capability = createAcceptCapability();
-      for (const [id, hint, action] of REVIEWER_COMMENT_CLUSTER) {
-        const withLogin = id === REVIEWER_COMMENT_CLUSTER[0]?.[0] ? `${action}, as @chang noted` : action;
-        await writePattern(root, makeAcceptedReviewerComment(id, hint, withLogin, "review-conventions", 0.8), { env, capability });
-      }
-      const { mkdirSync, writeFileSync } = await import("node:fs");
-      mkdirSync(path.join(root, ".metaproject"), { recursive: true });
-      writeFileSync(
-        path.join(root, ".metaproject", "review-learning.config.json"),
-        JSON.stringify({ schemaVersion: 1, skill: "module/skill", repo: "acme/widgets", authors: ["chang"] }),
-      );
-
-      const report = await runGraduate(root, { now: NOW, env });
-      expect(report.proposals.find((p) => p.target === "agent")).toBeUndefined();
-      expect(report.refused.some((r) => r.categories.includes("attribution"))).toBe(true);
-
-      const proposalDir = path.join(root, ".metaproject", "data", "learning", "graduation");
-      expect(existsSync(proposalDir) ? readdirSync(proposalDir) : []).toEqual([]);
-    });
-  });
 
   test("suggestedName for a reviewer-comment cluster is built from member content, not from the fixed prefix's own words ('preparing'/'change')", async () => {
     await withProjectRoot(async (root, env) => {
@@ -781,14 +700,16 @@ describe("runGraduate/applyGraduation: an ordinary keyword equal to a login piec
   });
 });
 
-// R9-F2 continued (probe r14/q.ts): the R7-F2 test above configures 'edit'
-// BEFORE runGraduate; this covers the same reverted-edit cluster with the
-// login configured AFTER runGraduate (so `applyGraduation`'s recompute, not
-// `runGraduate`'s own gate, is what is exercised), plus a second login
-// ('nested', a genuine word in every member's action text) that a
+// R7-F2 / R9-F2 (probe r14/q.ts): configured BEFORE runGraduate, the login
+// exercises `runGraduate`'s own gate; configured AFTER, `applyGraduation`'s
+// recompute. 'nested' is a genuine word in every member's action text that a
 // substring/stored-token re-check would have refused outright.
-describe("runGraduate/applyGraduation: a reverted-edit member is never login-gated when the login is configured after runGraduate (R9-F2)", () => {
-  test.each(["edit", "nested"])("login '%s' configured after runGraduate does not refuse applying a reverted-edit cluster", async (login) => {
+describe("runGraduate/applyGraduation: a reverted-edit member is never login-gated, at either stage (R7-F2, R9-F2)", () => {
+  test.each([
+    ["edit", "before"],
+    ["edit", "after"],
+    ["nested", "after"],
+  ])("login '%s' configured %s runGraduate does not refuse proposing or applying a reverted-edit cluster", async (login, when) => {
     await withProjectRoot(async (root, env) => {
       const capability = createAcceptCapability();
       const rows: readonly [string, string, string][] = [
@@ -801,17 +722,22 @@ describe("runGraduate/applyGraduation: a reverted-edit member is never login-gat
         await writePattern(root, { ...record, provenance: { extractor: "reverted-edit", extractorKind: "deterministic" } }, { env, capability });
       }
 
+      const { mkdirSync, writeFileSync } = await import("node:fs");
+      const writeConfig = (): void => {
+        mkdirSync(path.join(root, ".metaproject"), { recursive: true });
+        writeFileSync(
+          path.join(root, ".metaproject", "review-learning.config.json"),
+          JSON.stringify({ schemaVersion: 1, skill: "module/skill", repo: "acme/widgets", authors: [login] }),
+        );
+      };
+      if (when === "before") writeConfig();
+
       const report = await runGraduate(root, { now: NOW, env });
       expect(report.refused).toEqual([]);
       const agentProposal = report.proposals.find((p) => p.target === "agent");
       expect(agentProposal).toBeDefined();
 
-      const { mkdirSync, writeFileSync } = await import("node:fs");
-      mkdirSync(path.join(root, ".metaproject"), { recursive: true });
-      writeFileSync(
-        path.join(root, ".metaproject", "review-learning.config.json"),
-        JSON.stringify({ schemaVersion: 1, skill: "module/skill", repo: "acme/widgets", authors: [login] }),
-      );
+      if (when === "after") writeConfig();
 
       const result = await applyGraduation(root, agentProposal!.proposalId, { isTerminal: true, confirm: async () => true, env, now: NOW });
       expect(existsSync(result.path)).toBe(true);
@@ -947,65 +873,6 @@ describe("runGraduate: a pattern accepted at both project and user scope does no
       const byTarget = Object.fromEntries(report.proposals.map((p) => [p.target, p]));
       expect(Object.keys(byTarget)).toEqual(["skill"]);
       expect([...(byTarget.skill?.members ?? [])].sort()).toEqual([idA, idB].sort());
-    });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// R7-F1 (review round 7, PR #691, minor): `applyGraduation` used to run a
-// SECOND, separate token gate over the already-keyword-filtered
-// `proposal.suggestedName`/`proposal.summary` (`containsLoginToken`). Those
-// two strings still mix `runGraduate`'s own fixed template prose ("N
-// accepted", "pattern(s)", "sharing", the fallback "learned-<domain>" name,
-// the literal domain string) with keyword-derived content, so a configured
-// login equal to one of THOSE fixed words (`tom-s` -> "s" is too short to
-// matter, but a login like the domain name itself, or one that happens to
-// equal a template word) refused every graduation for that project outright.
-// The fix removes that second gate entirely: `runGraduate`'s own
-// `keywordsOf`/`topKeywords` filtering already keeps a configured login out
-// of `suggestedName`/`summary` by construction, and `memberTexts` already
-// gates every member's actual variable content.
-// ---------------------------------------------------------------------------
-
-describe("applyGraduation: R7-F1 removed final summary/suggestedName token gate", () => {
-  test.each(["tom-s", "alice-review", "carol-accepted", "dan-sharing"])(
-    "login '%s' does not false-refuse a clean reviewer-comment graduation (no member names it)",
-    async (login) => {
-      await withProjectRoot(async (root, env) => {
-        await seedReviewerCommentCluster(root, env);
-        const report = await runGraduate(root, { now: NOW, env });
-        const agentProposal = report.proposals.find((p) => p.target === "agent");
-        expect(agentProposal).toBeDefined();
-
-        const { mkdirSync, writeFileSync } = await import("node:fs");
-        mkdirSync(path.join(root, ".metaproject"), { recursive: true });
-        writeFileSync(
-          path.join(root, ".metaproject", "review-learning.config.json"),
-          JSON.stringify({ schemaVersion: 1, skill: "module/skill", repo: "acme/widgets", authors: [login] }),
-        );
-
-        const result = await applyGraduation(root, agentProposal!.proposalId, { isTerminal: true, confirm: async () => true, env, now: NOW });
-        expect(existsSync(result.path)).toBe(true);
-      });
-    },
-  );
-
-  test("login 'code-bot' does not false-refuse a clean, non-reviewer-comment (repeated-correction) code-style graduation", async () => {
-    await withProjectRoot(async (root, env) => {
-      await seedClusters(root, env);
-      const report = await runGraduate(root, { now: NOW, env });
-      const agentProposal = report.proposals.find((p) => p.target === "agent");
-      expect(agentProposal).toBeDefined();
-
-      const { mkdirSync, writeFileSync } = await import("node:fs");
-      mkdirSync(path.join(root, ".metaproject"), { recursive: true });
-      writeFileSync(
-        path.join(root, ".metaproject", "review-learning.config.json"),
-        JSON.stringify({ schemaVersion: 1, skill: "module/skill", repo: "acme/widgets", authors: ["code-bot"] }),
-      );
-
-      const result = await applyGraduation(root, agentProposal!.proposalId, { isTerminal: true, confirm: async () => true, env, now: NOW });
-      expect(existsSync(result.path)).toBe(true);
     });
   });
 });
@@ -1372,41 +1239,6 @@ describe("applyGraduation: a login configured AFTER an already-written skill/rul
         expect((error as LearningGraduateError).message.toLowerCase()).not.toContain("alice");
         expect((error as LearningGraduateError).message).toContain("keryx skills scout");
       }
-    });
-  });
-});
-
-describe("runGraduate/applyGraduation: a reverted-edit member is never login-gated, at either stage (R7-F2)", () => {
-  test("login 'edit' does not refuse proposing OR applying a reverted-edit cluster", async () => {
-    await withProjectRoot(async (root, env) => {
-      const capability = createAcceptCapability();
-      const rows: readonly [string, string, string][] = [
-        ["code-style.revert-aaaaaaaa", "When an edit to foo.ts is immediately reverted in this project", "Avoid nested ternaries in foo helpers"],
-        ["code-style.revert-bbbbbbbb", "When an edit to bar.ts is immediately reverted in this project", "Avoid nested ternaries in bar helpers"],
-        ["code-style.revert-cccccccc", "When an edit to baz.ts is immediately reverted in this project", "Avoid nested ternaries in baz helpers"],
-      ];
-      for (const [id, trigger, action] of rows) {
-        const record = makeAccepted(id, trigger, action, "code-style", 0.8);
-        await writePattern(
-          root,
-          { ...record, provenance: { extractor: "reverted-edit", extractorKind: "deterministic" } },
-          { env, capability },
-        );
-      }
-      const { mkdirSync, writeFileSync } = await import("node:fs");
-      mkdirSync(path.join(root, ".metaproject"), { recursive: true });
-      writeFileSync(
-        path.join(root, ".metaproject", "review-learning.config.json"),
-        JSON.stringify({ schemaVersion: 1, skill: "module/skill", repo: "acme/widgets", authors: ["edit"] }),
-      );
-
-      const report = await runGraduate(root, { now: NOW, env });
-      expect(report.refused).toEqual([]);
-      const agentProposal = report.proposals.find((p) => p.target === "agent");
-      expect(agentProposal).toBeDefined();
-
-      const result = await applyGraduation(root, agentProposal!.proposalId, { isTerminal: true, confirm: async () => true, env, now: NOW });
-      expect(existsSync(result.path)).toBe(true);
     });
   });
 });

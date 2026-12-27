@@ -172,22 +172,6 @@ describe("rules-export surface: byte-exactness for every target file", () => {
 });
 
 describe("rules-export surface: coexists with an existing keryx:index/keryx:instructions block", () => {
-  test("CLAUDE.local.md keeps its keryx:index block byte-for-byte", async () => {
-    await writeRule("git-concurrency.mdc", "No git stash in a shared tree.");
-    await writeManifest(LOCAL_ENTRYPOINTS);
-    const indexBlock = "<!-- keryx:index -->\n## Metaproject\n\nSome bootstrap text.\n<!-- /keryx:index -->\n";
-    const original = `# Local Claude Instructions\n\n${indexBlock}\n## Other project notes\n`;
-    await writeTarget("CLAUDE.local.md", original);
-
-    await installIntegration(root, "claude", { surfaces: ["rules-export"] });
-    const afterInstall = await readTarget("CLAUDE.local.md");
-    expect(afterInstall).toContain(indexBlock);
-    expect(afterInstall).toContain("<!-- keryx:rules -->");
-
-    await uninstallIntegration(root, "claude", { surfaces: ["rules-export"] });
-    expect(await readTarget("CLAUDE.local.md")).toBe(original);
-  });
-
   test("AGENTS.override.md keeps its provenance line and keryx:index block byte-for-byte", async () => {
     await writeRule("git-concurrency.mdc", "No git stash in a shared tree.");
     await localProject();
@@ -202,62 +186,38 @@ describe("rules-export surface: coexists with an existing keryx:index/keryx:inst
     expect(await readTarget("AGENTS.override.md")).toBe(original);
   });
 
-  test("GEMINI.md keeps its keryx:instructions block byte-for-byte", async () => {
+  test.each([
+    ["gemini-cli", "GEMINI.md", "# GEMINI notes"],
+    ["github-copilot-agent", ".github/copilot-instructions.md", "# Copilot instructions"],
+  ])("%s: %s keeps its keryx:instructions block byte-for-byte", async (runtime, target, heading) => {
     await writeRule("git-concurrency.mdc", "No git stash in a shared tree.");
     const instructionsBlock = "<!-- keryx:instructions -->\n## Keryx\n\nPointer text.\n<!-- /keryx:instructions -->\n";
-    const original = `# GEMINI notes\n\n${instructionsBlock}\n## More notes\n`;
-    await writeTarget("GEMINI.md", original);
+    const original = `${heading}\n\n${instructionsBlock}\n## More notes\n`;
+    await writeTarget(target, original);
 
-    await installIntegration(root, "gemini-cli", { surfaces: ["rules-export"] });
-    const afterInstall = await readTarget("GEMINI.md");
+    await installIntegration(root, runtime, { surfaces: ["rules-export"] });
+    const afterInstall = await readTarget(target);
     expect(afterInstall).toContain(instructionsBlock);
     expect(afterInstall).toContain("<!-- keryx:rules -->");
 
-    await uninstallIntegration(root, "gemini-cli", { surfaces: ["rules-export"] });
-    const afterUninstall = await readTarget("GEMINI.md");
-    expect(afterUninstall).toContain(instructionsBlock);
-    expect(afterUninstall).not.toContain("<!-- keryx:rules -->");
-  });
-
-  test(".github/copilot-instructions.md keeps its keryx:instructions block byte-for-byte", async () => {
-    await writeRule("git-concurrency.mdc", "No git stash in a shared tree.");
-    const instructionsBlock = "<!-- keryx:instructions -->\n## Keryx\n\nPointer text.\n<!-- /keryx:instructions -->\n";
-    const original = `# Copilot instructions\n\n${instructionsBlock}\n## More notes\n`;
-    await writeTarget(".github/copilot-instructions.md", original);
-
-    await installIntegration(root, "github-copilot-agent", { surfaces: ["rules-export"] });
-    const afterInstall = await readTarget(".github/copilot-instructions.md");
-    expect(afterInstall).toContain(instructionsBlock);
-    expect(afterInstall).toContain("<!-- keryx:rules -->");
-
-    await uninstallIntegration(root, "github-copilot-agent", { surfaces: ["rules-export"] });
-    const afterUninstall = await readTarget(".github/copilot-instructions.md");
+    await uninstallIntegration(root, runtime, { surfaces: ["rules-export"] });
+    const afterUninstall = await readTarget(target);
     expect(afterUninstall).toContain(instructionsBlock);
     expect(afterUninstall).not.toContain("<!-- keryx:rules -->");
   });
 });
 
 describe("rules-export surface: creation with front matter", () => {
-  test("cursor: .cursor/rules/keryx-rules.mdc is created with its front matter", async () => {
+  test.each([
+    ["cursor", ".cursor/rules/keryx-rules.mdc", "---\ndescription: Keryx canonical project rules index\nalwaysApply: true\n---\n\n"],
+    ["kiro", ".kiro/steering/keryx-rules.md", "---\ninclusion: always\n---\n\n"],
+    ["windsurf", ".windsurf/rules/keryx-rules.md", "---\ntrigger: always_on\n---\n\n"],
+  ])("%s: %s is created with its front matter", async (runtime, target, frontMatter) => {
     await writeRule("git-concurrency.mdc", "No git stash in a shared tree.");
-    await installIntegration(root, "cursor", { surfaces: ["rules-export"] });
-    const content = await readTarget(".cursor/rules/keryx-rules.mdc");
-    expect(content.startsWith("---\ndescription: Keryx canonical project rules index\nalwaysApply: true\n---\n\n")).toBe(true);
+    await installIntegration(root, runtime, { surfaces: ["rules-export"] });
+    const content = await readTarget(target);
+    expect(content.startsWith(frontMatter)).toBe(true);
     expect(content).toContain("<!-- keryx:rules -->");
-  });
-
-  test("kiro: .kiro/steering/keryx-rules.md is created with its front matter", async () => {
-    await writeRule("git-concurrency.mdc", "No git stash in a shared tree.");
-    await installIntegration(root, "kiro", { surfaces: ["rules-export"] });
-    const content = await readTarget(".kiro/steering/keryx-rules.md");
-    expect(content.startsWith("---\ninclusion: always\n---\n\n")).toBe(true);
-  });
-
-  test("windsurf: .windsurf/rules/keryx-rules.md is created with its front matter", async () => {
-    await writeRule("git-concurrency.mdc", "No git stash in a shared tree.");
-    await installIntegration(root, "windsurf", { surfaces: ["rules-export"] });
-    const content = await readTarget(".windsurf/rules/keryx-rules.md");
-    expect(content.startsWith("---\ntrigger: always_on\n---\n\n")).toBe(true);
   });
 });
 
@@ -389,19 +349,6 @@ describe("rules-export surface: R2-F6 an unsafe rule name is skipped with a warn
     expect(await installedRulesExportHarnesses(root)).toEqual(["claude"]);
   });
 
-  test("--dry-run agrees with the real install: both report success for the same unsafe-rule set", async () => {
-    await writeRule("git-concurrency.mdc", "No git stash in a shared tree.");
-    await writeRule("bad<name>.mdc", "Would forge a marker via its own path.");
-
-    const dryRun = await installIntegration(root, "claude", { surfaces: ["rules-export"], dryRun: true });
-    expect(dryRun.errors).toEqual([]);
-    expect(dryRun.results[0]!.status).toBe("would-install");
-
-    const real = await installIntegration(root, "claude", { surfaces: ["rules-export"] });
-    expect(real.errors).toEqual([]);
-    expect(real.results[0]!.status).toBe("installed");
-  });
-
   // R2-F6 (round-4 remainder): `--dry-run` used to always report
   // `warnings: []` for a skipped unsafe rule name, even though the real
   // install immediately after reported the skip as a warning. This fails on
@@ -412,6 +359,7 @@ describe("rules-export surface: R2-F6 an unsafe rule name is skipped with a warn
     await writeRule("bad<name>.mdc", "Would forge a marker via its own path.");
 
     const dryRun = await installIntegration(root, "claude", { surfaces: ["rules-export"], dryRun: true });
+    expect(dryRun.errors).toEqual([]);
     expect(dryRun.results[0]!.status).toBe("would-install");
     expect(dryRun.results[0]!.warnings.some((w) => w.includes("bad<name>.mdc"))).toBe(true);
 
