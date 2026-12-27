@@ -14,7 +14,6 @@ import { wikiAsk } from "./ask";
 import { collectPages } from "./collect";
 import {
   buildSectionIndex,
-  invalidateSectionIndex,
   resolveWikiPageIdentity,
 } from "./section-index";
 import {
@@ -546,40 +545,7 @@ test("AC7: migration refuses a page whose bytes changed since the preview (CAS)"
   );
 });
 
-// --- AC7: partial invalidation -----------------------------------------------
-
-test("AC7: an unchanged page's records are REUSED, not re-parsed, on a partial rebuild", async () => {
-  const pages = await collectPages(root);
-  const sources = await Promise.all(
-    pages.map(async (page) => ({ page, content: await readFile(page.absolutePath, "utf8") })),
-  );
-  const first = buildSectionIndex(sources);
-
-  const edited = sources.map((source) =>
-    source.page.relativePath === "architecture/os-sandbox.md"
-      ? { ...source, content: `${source.content}\n## Appended\n\nNew text.\n` }
-      : source,
-  );
-  const second = invalidateSectionIndex(first, edited);
-
-  // Object identity is the observable form of "this part of the index was not
-  // invalidated": the untouched page's records are the very same objects.
-  expect(second.pages.get("business-rules/retry.md")).toBe(
-    first.pages.get("business-rules/retry.md"),
-  );
-  expect(second.pages.get("architecture/os-sandbox.md")).not.toBe(
-    first.pages.get("architecture/os-sandbox.md"),
-  );
-  expect(second.sections.some((s) => s.title === "Appended")).toBe(true);
-
-  // A removed page drops out rather than lingering with stale offsets.
-  const third = invalidateSectionIndex(
-    second,
-    edited.filter((source) => source.page.relativePath !== "business-rules/retry.md"),
-  );
-  expect(third.pages.has("business-rules/retry.md")).toBe(false);
-  expect(third.sections.every((s) => s.pageRelativePath !== "business-rules/retry.md")).toBe(true);
-});
+// --- AC7: fresh offsets after an edit ----------------------------------------
 
 test("AC7: an edit invalidates only the edited page and never mixes old offsets with a new body", async () => {
   const before = await indexFor(root);

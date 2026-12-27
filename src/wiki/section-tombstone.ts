@@ -55,7 +55,7 @@ import { stat } from "node:fs/promises";
 import { isNotFound, writeFileAtomic } from "../lib/fs";
 import { readJsonObjectFile } from "../lib/json";
 import {
-  parseProvisionalSectionId,
+  provisionalPageVersion,
   type SectionIndex,
   type WikiSectionRecord,
 } from "./section-index";
@@ -931,8 +931,8 @@ export function resolveSectionIdentity(
   if (hash > 0) {
     const pageRef = ref.slice(0, hash);
     const sectionId = ref.slice(hash + 1);
-    const provisional = parseProvisionalSectionId(sectionId);
-    if (provisional) {
+    const recordedPageVersion = provisionalPageVersion(sectionId);
+    if (recordedPageVersion !== null) {
       const owner = [...index.pageIdentities.entries()].find(
         ([, identity]) => identity.pageId === pageRef,
       );
@@ -945,7 +945,7 @@ export function resolveSectionIdentity(
           reason:
             "this is a version-bound provisional locator and the page's body has changed since it was taken; " +
             "it is not resolved against the new body. Re-query the page, or migrate it to stable section markers.",
-          recordedPageVersion: provisional.pageVersion,
+          recordedPageVersion,
           currentPageVersion: page?.pageVersion ?? null,
         };
       }
