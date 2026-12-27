@@ -47,6 +47,7 @@ import { readExternalDepth } from "./external/env";
 import { canonicalExternalAgentId, type DetectionOutcome } from "./external/registry";
 import { runExternalChild, type ExternalChildOutcome } from "./external/runtime";
 import type { ExternalRunHandle, ExternalSpawnPort } from "./external/supervise";
+import { supervisionWarning } from "./external/supervision";
 import type { ExternalEvent } from "./external/types";
 import type { NormalizedUsage } from "./provider/types";
 import type { SpawnSubagentToolDeps, StructuredSubagentResult, SubagentMode } from "./tool/builtin/spawn-subagent-tool";
@@ -507,6 +508,10 @@ export async function createRunExternal(
     const workingDiff = await readWorkingDiff();
     const watched = watchSpawn(spawn);
     let usage: NormalizedUsage | undefined;
+    const warn = (warning: string): void => {
+      options.onWarning?.(warning);
+      observer?.onWarning?.(runId, warning);
+    };
 
     try {
       const outcome = await runExternalChild(
@@ -549,9 +554,10 @@ export async function createRunExternal(
             options.onEvent?.(event);
             observer?.onEvent?.(runId, event);
           },
-          onWarning: (warning) => {
-            options.onWarning?.(warning);
-            observer?.onWarning?.(runId, warning);
+          onWarning: warn,
+          onSupervisionTrigger: (trigger) => {
+            const warning = supervisionWarning(trigger);
+            if (warning !== undefined) warn(warning);
           },
           onSpawned: (handle) => {
             options.onSpawned?.(handle);

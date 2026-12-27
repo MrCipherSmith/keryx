@@ -1,6 +1,7 @@
 // LWG-9 freshness queue (flow 226, phase 1).
 //
-// The hook's whole job is one appended line. It does not build the graph, does
+// The hook (`renderGdwikiPostCommitHook`) is the only writer, and its whole job is
+// one appended line, after moving a queue over MAX_BYTES aside. It does not build the graph, does
 // not call a model, and does not read the file back — a `post-commit` that
 // slows `git commit` gets disabled, and then the entire mechanism is dead code
 // that looks alive. Budget is 50 ms at p95 (flow 226 AC6).
@@ -10,13 +11,13 @@
 // accumulation is cheap and continuous, interpretation is expensive and on
 // demand.
 
-import { readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import { pathExists } from "../../lib/fs";
 
 export const QUEUE_FILE = "freshness-queue.jsonl";
 export const ROTATED_FILE = "freshness-queue.1.jsonl";
-export const MAX_LINES = 10_000;
+/** Over this the hook renames the queue to {@link ROTATED_FILE}, replacing the generation before it. */
 export const MAX_BYTES = 5 * 1024 * 1024;
 
 export type QueueEvent = "post-commit" | "post-merge" | "post-checkout" | "manual";
@@ -93,37 +94,6 @@ export async function clearQueue(cwd: string): Promise<void> {
       await unlink(file).catch(() => undefined);
     }
   }
-}
-
-/**
- * Append one entry. The TypeScript path exists for `--record` and for tests;
- * the hot path in production is the shell hook, which must not pay for a
- * runtime start-up.
- */
-export async function appendEntry(cwd: string, entry: QueueEntry): Promise<void> {
-  const file = queuePath(cwd);
-  await rotateIfNeeded(cwd, file);
-  const existing = (await pathExists(file)) ? await readFile(file, "utf8") : "";
-  await writeFile(file, `${existing}${JSON.stringify(entry)}\n`, "utf8");
-}
-
-async function rotateIfNeeded(cwd: string, file: string): Promise<void> {
-  if (!(await pathExists(file))) {
-    return;
-  }
-  const info = await stat(file).catch(() => null);
-  if (info === null) {
-    return;
-  }
-  if (info.size < MAX_BYTES) {
-    const raw = await readFile(file, "utf8").catch(() => "");
-    if (raw.split("\n").length - 1 < MAX_LINES) {
-      return;
-    }
-  }
-  // One generation only. A queue nobody drains is already a symptom; keeping
-  // ten generations of it would turn that symptom into a disk problem.
-  await rename(file, rotatedQueuePath(cwd)).catch(() => undefined);
 }
 
 function parseEntry(line: string): QueueEntry | null {

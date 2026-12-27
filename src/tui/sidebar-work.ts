@@ -2,6 +2,7 @@
 import type { SidebarSnapshot } from "./sidebar-cards";
 import type { ModalChrome } from "./modal-host";
 import { presentSubagentInspector, type OpenModalFn, type OpenModalInput } from "./subagent-inspector";
+import { presentExternalInspector, type PresentExternalInspectorOptions } from "./external-inspector";
 import { presentJobInspector, type JobKillCapability } from "./background-job-inspector";
 import type { SubagentSession, SubagentSessionStore } from "./subagent-session";
 import type { BackgroundJobEntry, BackgroundJobStore } from "./background-job-session";
@@ -121,10 +122,16 @@ function embeddedInspector(
 
 export function renderWorkInspector(
   otui: OpenTui, chrome: ModalChrome, body: unknown, section: string, id: string,
-  options: { agents: SubagentSessionStore; jobs: BackgroundJobStore; registry: JobKillCapability },
+  options: {
+    agents: SubagentSessionStore; jobs: BackgroundJobStore; registry: JobKillCapability;
+    /** Runs of external agents: they are listed among the subagents, but only their own inspector can show them. */
+    external?: Pick<PresentExternalInspectorOptions, "store" | "kill">;
+  },
 ): () => void {
   const embedded = embeddedInspector(otui, chrome, body);
-  const handle = section === "subagents"
+  const handle = section === "subagents" && options.external?.store.get(id) !== undefined
+    ? presentExternalInspector(embedded.open, otui, chrome, { ...options.external, id, renderer: chrome.renderer })
+    : section === "subagents"
     ? presentSubagentInspector(embedded.open, otui, chrome, { store: options.agents, id, renderer: chrome.renderer })
     : presentJobInspector(embedded.open, otui, chrome, { store: options.jobs, id, registry: options.registry, renderer: chrome.renderer });
   if (handle === undefined) {

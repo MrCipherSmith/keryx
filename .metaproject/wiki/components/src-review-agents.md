@@ -27,7 +27,7 @@ The edges to agents are adapters and transports. `entity-admission.ts` checks th
 - **Run state**: `ReviewAgentRunState`, held in `review-agents-state.json`. It has the controller lease, the assignments keyed by dispatch ID, the results and the coverage records.
 - **Assignment**: one unit of work for one role, with a status. The terminal statuses are `completed`, `blocked`, `failed`, `cancelled` and `unresolved`.
 - **Controller lease and fencing token**: only the holder of the current token may mutate state. The token is redacted in every returned state.
-- **Plan**: areas and boundaries, split into assignments with coverage requirements. A registered plan has a revision, and `assertPlanRevision` rejects a stale one.
+- **Plan**: areas and boundaries, split into assignments with coverage requirements. A plan is registered only for the run's own revision, and its validators must be other agents than the ones whose work they check.
 - **Authority**: each operation asks an injected `ReviewAgentAuthority`, and the answer may carry an `authorityRef`.
 
 ## Main flows

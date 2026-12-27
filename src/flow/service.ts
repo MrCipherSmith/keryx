@@ -2661,7 +2661,7 @@ function unevaluableGate(
  * Both health CLI surfaces exit 0 for `warn` unless an explicit
  * `--strict`/`--strict-warn` opt-in is passed, and `flow complete()` has no
  * strict-mode flag of its own to opt into (`deps.healthGate`'s real wiring,
- * `src/commands/flow.ts`, calls `.gate({ cwd })` with no `strictWarn`), so
+ * `src/commands/flow.ts`, calls `.gate({ cwd, wholeProject: true })` with no `strictWarn`), so
  * blocking on `warn` here would silently adopt the strictest sibling
  * behavior for every flow with no way to opt out — stopping flows that
  * legitimately complete today, which the dispatch that produced this fix

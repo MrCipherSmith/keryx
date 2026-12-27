@@ -278,7 +278,7 @@ export function flowServiceDeps(): FlowServiceDeps {
   return {
     tracker: githubAdapter,
     healthGate: async (cwd) => {
-      const result = await createCodeHealthService().gate({ cwd });
+      const result = await createCodeHealthService().gate({ cwd, wholeProject: true });
       return { status: result.status, reasons: result.reasons };
     },
     securityGate: (cwd) => securityFlowGate(cwd),

@@ -49,6 +49,21 @@ export interface SupervisionTrigger {
   readonly message: string;
 }
 
+const TRIGGER_WARNINGS: Record<SupervisionTriggerKind, string | undefined> = {
+  // Every healthy run changes phase, and the transcript already shows it.
+  phase_changed: undefined,
+  budget_threshold: "Close to its limit",
+  no_progress: "No progress",
+  agent_asked: "It may have asked a question",
+  scope_drift: "Working outside its worktree",
+};
+
+/** The line an operator is shown for a fired trigger; undefined for one that needs nobody's attention. */
+export function supervisionWarning(trigger: SupervisionTrigger): string | undefined {
+  const label = TRIGGER_WARNINGS[trigger.kind];
+  return label === undefined ? undefined : `${label}: ${trigger.message}`;
+}
+
 /** Tunables {@link detectSupervisionTriggers} needs, supplied once per run. */
 export interface SupervisionConfig {
   /** Fraction of maxCostUnits/timeoutMs that counts as "threshold crossed". */
@@ -160,11 +175,13 @@ function detectBudgetThreshold(
   if (elapsedMs >= timeCeiling) {
     return {
       kind: "budget_threshold",
-      message: `elapsed ${elapsedMs}ms crossed ${(config.budgetThresholdFraction * 100).toFixed(0)}% of the ${config.timeoutMs}ms timeout`,
+      message: `${seconds(elapsedMs)} is past ${(config.budgetThresholdFraction * 100).toFixed(0)}% of its ${seconds(config.timeoutMs)} timeout`,
     };
   }
   return undefined;
 }
+
+const seconds = (ms: number): string => `${Math.round(ms / 1000)} s`;
 
 /** Last reported cost. Mirrors `runtime.ts`'s `findCostUnits`, kept local to avoid a cyclic import. */
 function latestCostUnits(events: readonly ExternalEvent[]): number | undefined {
@@ -187,7 +204,7 @@ function detectNoProgress(config: SupervisionConfig, sinceLastEventMs: number): 
   if (sinceLastEventMs < config.noProgressIntervalMs) return undefined;
   return {
     kind: "no_progress",
-    message: `no canonical event for ${sinceLastEventMs}ms, past the ${config.noProgressIntervalMs}ms interval`,
+    message: `nothing from the agent for ${seconds(sinceLastEventMs)}`,
   };
 }
 
@@ -239,7 +256,7 @@ function looksLikeQuestion(text: string): boolean {
 function detectAgentAsked(events: readonly ExternalEvent[]): SupervisionTrigger | undefined {
   for (const event of events) {
     if (event.kind === "assistant_text" && looksLikeQuestion(event.text)) {
-      return { kind: "agent_asked", message: `assistant text reads as a question: ${firstLine(event.text)}` };
+      return { kind: "agent_asked", message: firstLine(event.text) };
     }
   }
   return undefined;
@@ -290,6 +307,9 @@ function extractToolCallPath(detail: string | undefined): string | undefined {
   return undefined;
 }
 
+/** On macOS `/tmp` and `/var` are links into `/private`, and an agent may name its own worktree by either spelling. */
+const macRealPath = (file: string): string => file.replace(/^\/private(?=\/(?:tmp|var)\/)/, "");
+
 /**
  * `scope_drift` fires only for an ABSOLUTE candidate path outside
  * `config.declaredScopePath`. A relative path or a shell command string
@@ -310,7 +330,7 @@ function detectScopeDrift(
     if (event.kind !== "tool_call") continue;
     const target = extractToolCallPath(event.detail);
     if (target === undefined || !target.startsWith("/")) continue;
-    if (isPathInside(config.declaredScopePath, target)) continue;
+    if (isPathInside(macRealPath(config.declaredScopePath), macRealPath(target))) continue;
     return {
       kind: "scope_drift",
       message: `tool call "${event.name}" targeted "${target}", outside the declared scope "${config.declaredScopePath}"`,

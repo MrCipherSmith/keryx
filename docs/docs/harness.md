@@ -357,7 +357,9 @@ vendor's own event stream), **Meta** (agent, model, sandbox, session handle,
 cost, turns, tokens, worktree path, parse skips, warnings) and **Command** (the
 exact launch argv, a copy-pasteable shell form, and how to detach). Missing
 figures render as missing and never as zero; a run that announced no session
-handle says so rather than offering a command that cannot work.
+handle says so rather than offering a command that cannot work. The Work tab also
+shows the run's warnings and, while it runs, a **Stop** button that ends the
+vendor's process.
 
 Messages to a running child use the existing queue semantics — `remove`, `edit`,
 `force` — per addressee, and every delivery reports which route it actually took.
@@ -426,9 +428,10 @@ The full flow, the refusals and the limits are in
   `codex` sandbox was measured live on `codex` 0.159.2 in a scratch repository.
   A read-only `codex` child is launched without `--ignore-rules`, so an exec-policy
   rule of yours that allows a command can still run it outside the sandbox there.
-- **No supervision triggers.** The specification describes a folded,
-  trigger-driven view of a *running* child for the parent agent. None of it is
-  implemented: the parent receives the child's result and nothing before it.
+- **Supervision reaches the operator, not the parent agent.** A `claude-cli` or
+  `codex-cli` run that goes quiet, nears its cost or time limit, seems to ask a
+  question, or works outside its worktree is reported as a warning, once per
+  reason. The parent agent receives the child's result and nothing before it.
 - **`/delegate` does not pass the policy engine or the subagent admission
   ledger.** A recorded, reasoned amendment rather than an oversight; the model's
   own `spawn_subagent` path passes both.

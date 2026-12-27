@@ -241,6 +241,12 @@ export function createReviewPlan(input: ReviewPlanInput): ReviewPlan {
       if (!areas.has(areaId)) issues.push(`assignment ${assignment.id} references unknown area ${areaId}`);
     }
 
+    // A validator checks what the other agents reported, so the same agent under another assignment id may not be one.
+    if (assignment.kind === "validator") {
+      const own = input.assignments.find((other) => other.kind !== "validator" && other.agentInstanceId === assignment.agentInstanceId);
+      if (own !== undefined) issues.push(`validator ${assignment.id} is the same agent as ${own.id}`);
+    }
+
     if (assignment.parentAssignmentId !== undefined) {
       const parent = assignments.get(assignment.parentAssignmentId);
       if (assignment.kind !== "worker") {
@@ -426,51 +432,4 @@ export function createReviewRuntimePlanRegistration(
     waves: normalizedWaves.map(({ waveId, reviewRound }) => ({ waveId, reviewRound })),
     assignments: runtimeAssignments,
   });
-}
-
-export type RevisionCheck =
-  | { readonly ok: true }
-  | {
-      readonly ok: false;
-      readonly reason: "stale_revision";
-      readonly plannedRevision: string;
-      readonly actualRevision: string;
-    };
-
-/** A plan is valid only for the exact revision captured during preparation. */
-export function assertPlanRevision(plan: ReviewPlan, actualRevision: string): RevisionCheck {
-  return plan.revision === actualRevision
-    ? { ok: true }
-    : {
-        ok: false,
-        reason: "stale_revision",
-        plannedRevision: plan.revision,
-        actualRevision,
-      };
-}
-
-export type FindingValidationCheck =
-  | { readonly ok: true }
-  | {
-      readonly ok: false;
-      readonly reason:
-        | "assignment_not_found"
-        | "same_assignment"
-        | "assignment_is_not_validator"
-        | "same_agent_instance";
-    };
-
-/** Prevent a finding author (including the same runtime instance under another task id) from validating itself. */
-export function canValidateFinding(
-  plan: ReviewPlan,
-  validatorAssignmentId: string,
-  sourceAssignmentId: string,
-): FindingValidationCheck {
-  if (validatorAssignmentId === sourceAssignmentId) return { ok: false, reason: "same_assignment" };
-  const validator = plan.assignments.find(({ id }) => id === validatorAssignmentId);
-  const source = plan.assignments.find(({ id }) => id === sourceAssignmentId);
-  if (validator === undefined || source === undefined) return { ok: false, reason: "assignment_not_found" };
-  if (validator.kind !== "validator") return { ok: false, reason: "assignment_is_not_validator" };
-  if (validator.agentInstanceId === source.agentInstanceId) return { ok: false, reason: "same_agent_instance" };
-  return { ok: true };
 }

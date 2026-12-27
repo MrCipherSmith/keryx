@@ -366,7 +366,7 @@ Notes on each:
 
 - **`gdgraph build`** writes `data/gdgraph/storage/{nodes,edges}.jsonl` plus a summary and module map. Use `gdgraph find` for concepts, `affected` for blast radius, `path` for relationships, and the optional `symbol --impact` surface when tree-sitter symbols are enabled.
 - **`wiki collect`** reads the graph, latest health report, and testing context (all optional), emits a hierarchical full-coverage draft scaffold, updates backlinks, and reports how many component pages still need prose enrichment. Run it *after* `gdgraph build` / `health run` to get the richest drafts.
-- **`health run`** scores code quality from tsc, tests, audit, complexity, coverage, and lint signals. Add `--changed` to scope to changed files.
+- **`health run`** scores code quality from tsc, tests, audit, complexity, coverage, and lint signals. Add `--changed` to list and gate only findings in changed files; scores always cover the whole project.
 - **`test analyze`** inspects your existing test stack and writes testing context; `keryx test run --changed` runs the project's own test runner scoped to changes.
 - **`dashboard build`** rebuilds `.metaproject/keryx-dashboard.html` from current service files and data snapshots. Use `keryx dashboard open` (or bare `keryx dash`) to build and open it. The dashboard reads data only — it never runs analyzers or writes under `data/`.
 - **`status`** reads the manifest and reports `enabled`/`disabled` per module (or tells you the workspace is not initialized / incomplete).

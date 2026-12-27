@@ -206,6 +206,8 @@ export type HealthReport = {
   strict: boolean;
   gitRef: string | null;
   gate: GateResult;
+  /** The verdict over every finding, when `gate` and `findings` cover only the changed files (`health run --changed`). */
+  projectGate?: GateResult;
   sources: SourceRunInfo[];
   metrics: ScopeMetrics[];
   findings: Finding[];
@@ -298,7 +300,12 @@ export type HealthStatusResult = {
   regressedScopes: number;
 };
 
-export type HealthGateInput = { cwd: string; strictWarn?: boolean };
+export type HealthGateInput = {
+  cwd: string;
+  strictWarn?: boolean;
+  /** Answer for every file, also when the last run was `--changed`: completing a flow must not pass on a narrower run. */
+  wholeProject?: boolean;
+};
 export type HealthGateResult = { status: GateStatus; exitCode: number; reasons: string[] };
 
 export type HealthSourcesInput = { cwd: string };

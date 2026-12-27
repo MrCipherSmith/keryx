@@ -1,12 +1,12 @@
-// LWG-9 freshness queue (flow 226): AC14, plus the rotation and ordering the
-// drain depends on.
+// LWG-9 freshness queue (flow 226): AC14, plus the ordering the drain
+// depends on. The hook that writes and rotates the queue is covered by
+// src/lib/gdwiki-post-commit.test.ts.
 
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  appendEntry,
   clearQueue,
   drainQueue,
   earliestRev,
@@ -33,6 +33,10 @@ async function project(): Promise<string> {
   const cwd = await mkdtemp(path.join(tmpdir(), "lwg-queue-"));
   await mkdir(path.join(cwd, ".metaproject", "data", "wiki"), { recursive: true });
   return cwd;
+}
+
+async function appendEntry(cwd: string, value: QueueEntry): Promise<void> {
+  await appendFile(queuePath(cwd), `${JSON.stringify(value)}\n`);
 }
 
 describe("append and drain", () => {
@@ -120,20 +124,6 @@ describe("damage tolerance (AC14)", () => {
     );
     const drained = await drainQueue(cwd);
     expect(drained.entries[0]?.paths).toEqual(["src/a.ts"]);
-  });
-});
-
-describe("rotation", () => {
-  test("crossing the byte ceiling moves the live file aside, losing nothing", async () => {
-    const cwd = await project();
-    const filler = JSON.stringify(entry(REV_A, { paths: ["x".repeat(6 * 1024 * 1024)] }));
-    await writeFile(queuePath(cwd), `${filler}\n`);
-
-    await appendEntry(cwd, entry(REV_B));
-
-    expect((await readFile(rotatedQueuePath(cwd), "utf8")).length).toBeGreaterThan(0);
-    const drained = await drainQueue(cwd);
-    expect(drained.entries.map((e) => e.rev)).toEqual([REV_A, REV_B]);
   });
 });
 
