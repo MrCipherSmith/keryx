@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { CLI_ROUTES } from "../cli";
 import { acquireCwd, releaseCwd } from "../lib/test-cwd";
 import { initCommand } from "./init";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 // Flow 243: `keryx mcp` is renamed so the verb can later mean "MCP servers keryx
 // connects to" instead of "keryx is an MCP server".
@@ -194,7 +195,7 @@ async function serveOverStdio(args: string[]): Promise<StdioSession> {
 
   const transport = new stdioModule!.StdioClientTransport({
     command: process.execPath,
-    args: [cliEntry, ...args],
+    args: [...SAFE_BUN_SPAWN_ARGS, cliEntry, ...args],
     cwd: root,
     stderr: "pipe",
   });

@@ -26,6 +26,7 @@ import { doctorIntegration, installIntegration, resolveSurfaceSelection, uninsta
 import { readSettingsFile } from "./settings-json";
 import { LEARNING_OBSERVER_CLAUDE, LEARNING_OBSERVER_EVENTS, LEARNING_OBSERVER_SENTINEL, learningObserverCommand } from "./surfaces-learning";
 import type { Settings } from "./types";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 
@@ -183,7 +184,7 @@ describe("(d) round-trip: the installed command really appends an observation li
 
       const homeDir = await mkdtemp(path.join(tmpdir(), "keryx-home-"));
       try {
-        const proc = Bun.spawn([process.execPath, CLI, "learn", "observe", "--hook", "claude"], {
+        const proc = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, "learn", "observe", "--hook", "claude"], {
           cwd: root,
           stdin: "pipe",
           stdout: "pipe",

@@ -3,6 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runLearnProbe } from "./learn-probe";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
 async function invoke(args: string[]) {
@@ -34,7 +35,7 @@ test("missing task set refuses without writes", async () => {
 });
 test("help is write free", async () => { const r = await invoke(["--help"]); expect(r.code).toBe(0); expect(r.stdout.join("\n")).toContain("--max-usd"); });
 test("CLI probe help lists every flag without entering the command", () => {
- const result = Bun.spawnSync([process.execPath, "./src/cli.ts", "learn", "probe", "--help"], {
+ const result = Bun.spawnSync([process.execPath, ...SAFE_BUN_SPAWN_ARGS, "./src/cli.ts", "learn", "probe", "--help"], {
   cwd: process.cwd(), env: process.env,
  });
  expect(result.exitCode).toBe(0);

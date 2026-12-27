@@ -13,6 +13,7 @@ import { groupUsage } from "../cli-registry";
 import { GROUP_SUBCOMMANDS } from "../lib/group-subcommands";
 import { createApproval, newApprovalId, readApproval, readApprovalEvidence } from "../lib/serve-approvals-store";
 import { approvalsCommand, approvalsSlashText } from "./approvals";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 
@@ -169,7 +170,7 @@ describe("the real CLI route", () => {
 
   test("`keryx approvals list` run as a real process reaches the store and exits 0", () => {
     const id = seed();
-    const run = Bun.spawnSync(["bun", "src/cli.ts", "approvals", "list"], {
+    const run = Bun.spawnSync(["bun", ...SAFE_BUN_SPAWN_ARGS, "src/cli.ts", "approvals", "list"], {
       cwd: REPO_ROOT,
       env: { ...process.env, XDG_DATA_HOME: xdgRoot },
     });
@@ -178,7 +179,7 @@ describe("the real CLI route", () => {
   });
 
   test("a mistyped subcommand gets a did-you-mean from the real process, not a usage dump", () => {
-    const run = Bun.spawnSync(["bun", "src/cli.ts", "approvals", "lst"], {
+    const run = Bun.spawnSync(["bun", ...SAFE_BUN_SPAWN_ARGS, "src/cli.ts", "approvals", "lst"], {
       cwd: REPO_ROOT,
       env: { ...process.env, XDG_DATA_HOME: xdgRoot },
     });
@@ -188,7 +189,7 @@ describe("the real CLI route", () => {
 
   test("`keryx approvals allow <id>` as a real process answers the record", () => {
     const id = seed();
-    const run = Bun.spawnSync(["bun", "src/cli.ts", "approvals", "allow", id], {
+    const run = Bun.spawnSync(["bun", ...SAFE_BUN_SPAWN_ARGS, "src/cli.ts", "approvals", "allow", id], {
       cwd: REPO_ROOT,
       env: { ...process.env, XDG_DATA_HOME: xdgRoot },
     });

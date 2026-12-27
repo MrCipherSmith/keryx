@@ -28,6 +28,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { EXTERNAL_TERMINAL_DISPOSITIONS } from "../review/types";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const REPO_ROOT = path.join(import.meta.dir, "..", "..");
 const SKILL_DIR = path.join(import.meta.dir, "bundled", "skills", "review", "review-pr-feedback");
@@ -430,7 +431,7 @@ describe("comment text is data, never direction", () => {
       // red that names PATH instead of the screen, and whose obvious remedy is to
       // delete the only test that runs the screen.
       const proc = Bun.spawn(
-        [process.execPath, path.join(REPO_ROOT, "src", "cli.ts"), "security", "check-input",
+        [process.execPath, ...SAFE_BUN_SPAWN_ARGS, path.join(REPO_ROOT, "src", "cli.ts"), "security", "check-input",
          "--source", "untrusted-external", "--file", file, "--json"],
         { cwd: REPO_ROOT, stdout: "pipe", stderr: "pipe" },
       );

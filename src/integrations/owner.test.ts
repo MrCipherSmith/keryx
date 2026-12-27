@@ -20,6 +20,7 @@ import { getHarnessAdapter, surfacesOf } from "./registry";
 import { createSettingsFileOwner, installSurfaces } from "./settings-file";
 import { settingsFileOwnerFor } from "./index";
 import type { Settings, SurfaceAdapter } from "./types";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 async function withTempDir<T>(run: (root: string) => Promise<T>): Promise<T> {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-integrations-owner-"));
@@ -253,7 +254,7 @@ describe("R2-F4(e): CLI smoke test — ctx install-hook --runtime antigravity re
       await writeFile(file, original, "utf8");
 
       const cliPath = path.join(import.meta.dir, "..", "cli.ts");
-      const result = spawnSync("bun", [cliPath, "ctx", "install-hook", "--runtime", "antigravity"], {
+      const result = spawnSync("bun", [...SAFE_BUN_SPAWN_ARGS, cliPath, "ctx", "install-hook", "--runtime", "antigravity"], {
         cwd: root,
         encoding: "utf8",
       });

@@ -31,6 +31,7 @@ import {
   shellCommand,
 } from "./shell";
 import type { ShellDeps, ShellSessionOpts } from "./shell-types";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 let root: string;
 let cwd: string;
@@ -186,7 +187,7 @@ describe("--fork / --take-over flag validation (AC10)", () => {
   });
 
   test("the real CLI exits 2 on a refused combination", () => {
-    const result = spawnSync(process.execPath, [path.resolve(import.meta.dir, "../cli.ts"), "shell", "--fork"], {
+    const result = spawnSync(process.execPath, [...SAFE_BUN_SPAWN_ARGS, path.resolve(import.meta.dir, "../cli.ts"), "shell", "--fork"], {
       cwd,
       encoding: "utf8",
       timeout: 10_000,

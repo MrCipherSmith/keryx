@@ -11,6 +11,7 @@ import { checkGraphStaleness } from "../gdgraph/staleness";
 import { diffSince } from "../sync/diff";
 import { readProvenance } from "../sync/provenance";
 import { resolveDiffAgainstBase, resolveIngestDiff } from "./flow-check-ac";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 const SRC = path.join(import.meta.dir, "..");
@@ -34,7 +35,7 @@ writeFileSync(
 );
 
 function run(...args: string[]): { exitCode: number; output: string } {
-  const child = Bun.spawnSync(["bun", CLI, ...args], {
+  const child = Bun.spawnSync(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], {
     cwd: repo,
     stdout: "pipe",
     stderr: "pipe",

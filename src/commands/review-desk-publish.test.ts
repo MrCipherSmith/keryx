@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PUBLICATION_REQUEST_LIMIT } from "../review/desk-publication-types";
 import { parsePublicationRequest, publicationArgs, runReviewDeskPublish } from "./review-desk-publish";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const id = "01234567-89ab-cdef-0123-456789abcdef";
 const target = { repo: "org/repo", repositoryId: "R_42", viewer: "reviewer", number: 42 };
@@ -28,13 +29,13 @@ describe("Desktop publication requests", () => {
       await writeFile(file, JSON.stringify(action));
       const fileArgs = publicationArgs(target, file).slice(2);
       const inlineArgs = [...fileArgs.slice(0, -2), "--request", JSON.stringify(action)];
-      const child = Bun.spawn([process.execPath, "src/cli.ts", "review", "desk-publish", ...fileArgs], {
+      const child = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, "src/cli.ts", "review", "desk-publish", ...fileArgs], {
         stdin: "ignore", stdout: "ignore", stderr: "pipe",
       });
       const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
       expect(code).toBe(1);
       expect(stderr).toContain("requires an interactive terminal");
-      const inline = Bun.spawn([process.execPath, "src/cli.ts", "review", "desk-publish", ...inlineArgs], {
+      const inline = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, "src/cli.ts", "review", "desk-publish", ...inlineArgs], {
         stdin: "ignore", stdout: "ignore", stderr: "pipe",
       });
       expect(await new Response(inline.stderr).text()).toContain("requires an interactive terminal");

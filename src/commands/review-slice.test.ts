@@ -9,6 +9,7 @@ import { reviewCommand } from "./review";
 import { deltaRoundCut } from "../review/round-cut";
 import type { RoundRecord } from "../review/round-record";
 import type { ScopedRegion } from "../review/scope";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const ORIGINAL_CWD = process.cwd();
 const realError = console.error;
@@ -116,7 +117,7 @@ test("a status-only result is accepted as a whole file with --reviewer and writt
 test("a result is read from stdin when the source is -, and an empty stdin is the unreadable-input exit", async () => {
   const { ids } = await sliceOnce();
   const run = async (stdin: string) => {
-    const child = Bun.spawn(["bun", path.join(ORIGINAL_CWD, "src", "cli.ts"), "review", "retry-plan", "--manifest", "out/manifest.json", "--result", "-", "--reviewer", "review-style", "--dry-run", "--json"], { cwd: root, stdin: new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, path.join(ORIGINAL_CWD, "src", "cli.ts"), "review", "retry-plan", "--manifest", "out/manifest.json", "--result", "-", "--reviewer", "review-style", "--dry-run", "--json"], { cwd: root, stdin: new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
     const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     return { out, err, code };
   };

@@ -11,6 +11,7 @@ import { uniqueTestRoot } from "../lib/test-tmp";
 import { landedLanes, readLanePr, samePullRequest } from "./lane";
 import { createFlowService } from "./service";
 import type { FlowService, FlowState, FlowTask, TrackerAdapter } from "./types";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 type PrStatus = Awaited<ReturnType<TrackerAdapter["prStatus"]>>;
 
@@ -727,7 +728,7 @@ describe("the command and the gh reader", () => {
     // Without a stand-in, a `gh` installed beside git must stay out of reach.
     await writeFile(path.join(bin, "git"), `#!/bin/sh\nPATH="${gitDir}:/usr/bin:/bin" exec "${gitDir}/git" "$@"\n`, "utf8");
     await chmod(path.join(bin, "git"), 0o755);
-    const proc = Bun.spawn([process.execPath, CLI, ...args], {
+    const proc = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], {
       cwd: s.root,
       stdout: "pipe",
       stderr: "pipe",

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseOpenSpecArgs } from "./openspec";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 describe("OpenSpec command arguments", () => {
   test("accepts list, show and search with their scoped options", () => {
@@ -26,7 +27,7 @@ test("CLI JSON search preserves reader snapshot and section evidence", async () 
     populateOpenSpecFixture(fixture);
     const reader = await readOpenSpec(fixture.root);
     const expected = reader.search({ query: "Exact Name" });
-    const command = spawnSync(process.execPath, [resolve(import.meta.dir, "../cli.ts"), "openspec", "search", "Exact Name", "--json"], { cwd: fixture.root, encoding: "utf8" });
+    const command = spawnSync(process.execPath, [...SAFE_BUN_SPAWN_ARGS, resolve(import.meta.dir, "../cli.ts"), "openspec", "search", "Exact Name", "--json"], { cwd: fixture.root, encoding: "utf8" });
     expect(command.status).toBe(0);
     const output = JSON.parse(command.stdout) as { schemaVersion: number; snapshotId: string; items: typeof expected.items };
     expect(output.schemaVersion).toBe(2);
@@ -34,7 +35,7 @@ test("CLI JSON search preserves reader snapshot and section evidence", async () 
     expect(output.items).toEqual(expected.items);
     const hit = output.items.find((item) => item.section);
     if (!hit?.source || !hit.section) throw new Error("expected a section locator");
-    const showArgs = [resolve(import.meta.dir, "../cli.ts"), "openspec", "show", hit.entry.path,
+    const showArgs = [...SAFE_BUN_SPAWN_ARGS, resolve(import.meta.dir, "../cli.ts"), "openspec", "show", hit.entry.path,
       "--artifact", hit.source.path, "--section", hit.section, "--expected-digest", hit.source.digest, "--json"];
     expect(spawnSync(process.execPath, showArgs, { cwd: fixture.root, encoding: "utf8" }).status).toBe(0);
     fixture.write(hit.source.path, "### Requirement: Exact Name\nInserted heading\n");

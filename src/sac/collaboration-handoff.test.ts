@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { CollaborationService, CollaborationServiceError } from "./collaboration-service";
 import { WorkspaceService, localWorkspaceAuthorizationServer } from "./workspace-service";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 const ROOTS: string[] = [];
@@ -37,7 +38,7 @@ afterEach(async () => {
 });
 
 async function keryx(cwd: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-  const child = Bun.spawn([process.execPath, CLI, ...args], {
+  const child = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",

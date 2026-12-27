@@ -20,6 +20,7 @@ import {
   type KeryxRunRequest,
 } from "./assistant-keryx";
 import { projectScopedTool, scopeAssistantTools } from "./assistant-project-scope";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const dirs: string[] = [];
 function tempDir(prefix: string): string {
@@ -218,7 +219,7 @@ describe("keryx_query", () => {
     expect(tool.definition.description).toContain("`assistant spend` says what was spent today");
     await tool.invoke({ project: "alpha", argv: ["assistant", "spend", "--json"] });
     const [call] = calls;
-    const result = await spawnKeryxRunner([process.execPath, path.join(import.meta.dir, "../cli.ts")])({
+    const result = await spawnKeryxRunner([process.execPath, ...SAFE_BUN_SPAWN_ARGS, path.join(import.meta.dir, "../cli.ts")])({
       ...call!,
       env: { PATH: process.env["PATH"] ?? "", HOME: home, XDG_DATA_HOME: home, XDG_CONFIG_HOME: home, KERYX_SPEND_LEDGER: "1", KERYX_TOOL_CALL: "1" },
     });

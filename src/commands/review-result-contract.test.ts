@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 /**
  * AC2 of flow 213, demonstrated the way the criterion demands: by running a
@@ -23,7 +24,7 @@ async function runReply(resultPath: string, extra: string[] = []): Promise<{ cod
   const proc = Bun.spawn(
     [
       process.execPath,
-      CLI,
+      ...SAFE_BUN_SPAWN_ARGS, CLI,
       "review",
       "comments",
       "reply",

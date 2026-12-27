@@ -18,6 +18,7 @@ import path from "node:path";
 import { CLI_ROUTES } from "../cli";
 import { COMMAND_DESCRIPTORS } from "../standard/command-registry";
 import { crossFamilyReviewForSession, providersCommand } from "./providers";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 
@@ -36,7 +37,7 @@ function isolatedEnv(dir: string): Record<string, string> {
 }
 
 async function runCli(args: string[], dir: string): Promise<{ code: number; out: string; err: string }> {
-  const proc = Bun.spawn(["bun", CLI, ...args], {
+  const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], {
     env: isolatedEnv(dir),
     stdout: "pipe",
     stderr: "pipe",

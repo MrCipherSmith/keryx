@@ -30,6 +30,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { bundledSkillFiles, defaultBundledRoot } from "../gdskills/bundled-eval";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 
@@ -138,7 +139,7 @@ async function runInstalled(root: string, args: string[]): Promise<{ code: numbe
   env.HOME = home;
   env.XDG_DATA_HOME = home;
 
-  const proc = Bun.spawn(["bun", path.join(root, "dist", "cli.js"), ...args], {
+  const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, path.join(root, "dist", "cli.js"), ...args], {
     cwd,
     env,
     stdout: "pipe",

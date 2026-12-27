@@ -21,6 +21,7 @@ import {
   KERYX_AUTH_METHODS,
 } from "../acp";
 import type { AcpFixtureEvent } from "../acp/fixture-provider";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 const CLI = path.join(REPO_ROOT, "src", "cli.ts");
@@ -86,7 +87,7 @@ function writeFixture(turns: readonly (readonly AcpFixtureEvent[])[]): string {
 
 function startAcp(cwd: string, env: Record<string, string>, fixture: string): Connection {
   const proc = Bun.spawn(
-    ["bun", "run", CLI, "acp", "--provider", "fake", "--model", "fake-model", "--fixture", fixture],
+    ["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "acp", "--provider", "fake", "--model", "fake-model", "--fixture", fixture],
     { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
   );
 
