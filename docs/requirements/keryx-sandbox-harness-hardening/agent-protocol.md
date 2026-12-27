@@ -62,5 +62,5 @@ was not exercised — do not invent a PASS.
 ## Dual-axis / live smokes
 
 - Default CI: unit dual-axis only.
-- Live: `KERYX_DUAL_AXIS_LIVE=1`, `KERYX_ALLOW_REAL_SUBPROCESS=1` on host with `bun` on PATH.
+- Live: `KERYX_ALLOW_REAL_SUBPROCESS=1` on host with `bun` on PATH.
 - Axis A SKIP is valid when multi-agent unavailable; Axis B is mask proof.

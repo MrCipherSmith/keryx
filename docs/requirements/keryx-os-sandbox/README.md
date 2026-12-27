@@ -21,9 +21,8 @@ planned work except where a section is explicitly labelled as a gap.
   is in effect (built-in default since P0.b; see the
   `keryx-sandbox-credential-auto-mask` package). Wired into `shell_exec` and
   `keryx harness exec`; fail-closed under ADR-0007.
-- `src/harness/process/sandbox/dual-axis-report.ts` + `dual-axis-live.smoke.test.ts`
-  — dual-axis verification report and the flag-gated live smoke test
-  (`KERYX_DUAL_AXIS_LIVE=1`, off by default in CI).
+- `src/harness/process/sandbox/dual-axis-report.ts`
+  — dual-axis verification report renderer.
 - `keryx harness exec` flag: `--mask-mode auto|manual|off` (+ `--auto-mask`
   alias). See specification §8.
 

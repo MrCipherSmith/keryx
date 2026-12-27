@@ -32,9 +32,7 @@ src/harness/process/sandbox/
                       keryx-sandbox-credential-auto-mask package.)
   dual-axis-report.ts dual-axis verification report renderer (Axis A model/network,
                       Axis B shell_exec mask, Axis C harness parity) consumed by
-                      the operator runbook and the flag-gated live smoke test
-                      (`dual-axis-live.smoke.test.ts`, gated by
-                      `KERYX_DUAL_AXIS_LIVE=1`).
+                      the operator runbook.
   index.ts            public surface
 ```
 

@@ -46,7 +46,6 @@ scripts/sandbox-deep-probe.sh          # planned runtime deliverable
 |------|------|
 | Existing mask/TLS env | Unchanged; fail-closed enforced |
 | `KERYX_ALLOW_REAL_SUBPROCESS=1` | Live smoke (existing) |
-| `KERYX_DUAL_AXIS_LIVE=1` | Dual-axis live (existing) |
 | `KERYX_AGENT_MAX_TOOL_CALLS` | Optional budget override (landed) |
 | Probe RUN_DIR | `.metaproject/tmp/sandbox-probe-<utc>/` (no secrets) |
 

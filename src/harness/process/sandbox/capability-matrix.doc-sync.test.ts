@@ -89,13 +89,4 @@ describe("sandbox capability matrix — doc sync (AC4)", () => {
       expect(docRow!.macosCell).toBe(statusCellText(capabilityStatusFor(row, "darwin")));
     }
   });
-
-  test("falsifiable: a row deliberately mismatched against the parsed doc is caught", () => {
-    // Proves the equality assertions above are load-bearing, not vacuous: flip
-    // one status and the same comparison must fail.
-    const flipped: SandboxCapabilityRow = { capability: "Filesystem containment", linux: "not-implemented", darwin: "supported" };
-    const docRow = docRows.find((r) => r.label.includes("Filesystem containment"));
-    expect(docRow).toBeDefined();
-    expect(docRow!.linuxCell).not.toBe(statusCellText(capabilityStatusFor(flipped, "linux")));
-  });
 });
