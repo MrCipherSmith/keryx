@@ -1489,7 +1489,6 @@ const VERIFY_FLAGS = [
   "--all",
   "--dry-run",
   "--json",
-  "--json-legacy-array",
   "--help",
 ] as const;
 
@@ -1499,27 +1498,12 @@ const VERIFY_FLAGS = [
  */
 const SKILLS_VERIFY_JSON_SCHEMA_VERSION = 1;
 
-/** `--all --json` used to print a bare array; `--json-legacy-array` keeps it for one release. */
-function printVerifyAllJson(reports: unknown[], args: string[]): void {
-  if (args.includes("--json-legacy-array")) {
-    printErrorLine(
-      "keryx skills verify --all: --json-legacy-array is deprecated and will be removed in the next release; " +
-        "read `results` from the versioned object printed by plain --json instead.",
-    );
-    console.log(JSON.stringify(reports, null, 2));
-    return;
-  }
+function printVerifyAllJson(reports: unknown[]): void {
   console.log(JSON.stringify({ schemaVersion: SKILLS_VERIFY_JSON_SCHEMA_VERSION, results: reports }, null, 2));
 }
 
 async function verifySkillCommand(args: string[]): Promise<void> {
   rejectUnknownFlags(args.slice(1), VERIFY_FLAGS, "skills verify", { valueFlags: ["--root"] });
-  if (args.includes("--json-legacy-array") && !(args.includes("--all") && args.includes("--json"))) {
-    throw new Error(
-      "keryx skills verify: --json-legacy-array only applies to `--all --json` (the one output that used to be a bare array); " +
-        "other --json outputs are versioned objects.",
-    );
-  }
   const target = args[1];
   if (target === "--bundled" || args.includes("--bundled")) {
     verifyBundledSkills(args);
@@ -1633,7 +1617,7 @@ async function verifyAllProjectSkills(args: string[]): Promise<void> {
   const registry = manifest.modules?.gdskills?.projectSkillRegistry ?? [];
   if (registry.length === 0) {
     if (args.includes("--json")) {
-      printVerifyAllJson([], args);
+      printVerifyAllJson([]);
     } else {
       console.log("No project skills registered.");
     }
@@ -1649,7 +1633,7 @@ async function verifyAllProjectSkills(args: string[]): Promise<void> {
   }
 
   if (args.includes("--json")) {
-    printVerifyAllJson(reports, args);
+    printVerifyAllJson(reports);
     return;
   }
 
@@ -2238,13 +2222,11 @@ function printVerifyHelp(): void {
 
 Usage:
   keryx skills verify <skill-or-target> [--dry-run] [--json]
-  keryx skills verify --all [--dry-run] [--json [--json-legacy-array]]
+  keryx skills verify --all [--dry-run] [--json]
   keryx skills verify --bundled [--root <dir>] [--json]
 
 --json prints an object with a numeric schemaVersion: {schemaVersion, results: [...]}
 for --all, and {schemaVersion, root, skills, documents, findings, ...} for --bundled.
---all --json used to print a bare array; --json-legacy-array restores that shape
-for one release (stderr deprecation notice, then removed).
 
 Aliases:
   keryx skill-verify-skill <skill-or-target>

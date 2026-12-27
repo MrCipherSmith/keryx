@@ -28,7 +28,7 @@ async function workspace(): Promise<string> {
 function context(root: string, invoke: ToolEntry["invoke"]): McpContext {
   return {
     cwd: root,
-    config: mergeMcpConfig({ redactToolOutput: true }),
+    config: mergeMcpConfig({}),
     discovery: buildDiscovery({ modules: { mcp: { enabled: true } as never } }),
     transport: "in-process",
     harnessIdentity: null,
@@ -121,11 +121,10 @@ test("MCP removes secrets from thrown errors and text resources", async () => {
   }
 });
 
-test("MCP secret floor applies with advisory redaction disabled and unknown caller tool names", async () => {
+test("MCP secret floor applies to structured results and unknown caller tool names", async () => {
   const root = await workspace();
   try {
     const ctx = context(root, async () => ({ value: SECRET, safe: "keep" }));
-    ctx.config.redactToolOutput = false;
     const result = await dispatchCallTool(ctx, "synthetic.output", {});
     expect(result.text).not.toContain(SECRET);
     expect(JSON.parse(result.text)).toMatchObject({ safe: "keep" });

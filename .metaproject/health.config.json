@@ -67,7 +67,6 @@
       "P0"
     ],
     "failOnRegressionDrop": 10,
-    "warnOnRegressionDrop": 3,
-    "failOnMissingRequiredSource": true
+    "warnOnRegressionDrop": 3
   }
 }

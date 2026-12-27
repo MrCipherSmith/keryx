@@ -26,6 +26,10 @@ All notable changes to `keryx` are documented here. The format follows
 - Every `keryx review` command now shows control characters in a value from GitHub, a review package, a project file or a model (`\x1b`) instead of sending them to the terminal, and a line break in one no longer starts a line of its own. New since 1.0.3: `bot run`, `bot post`, `metrics`, `catch-up`, `state`, `doctor`, `layers`, `checkouts`, `run`, `agents`, `session-context`, `jev-contract`, `jev-docs`, `jev-risk`, `jev-scenarios`, `jev-triage` and `jev-edit-guard`. `--json` prints these values as they are. The check that refuses a direct print has no exempt files left.
 - The agent hook that routes shell commands through `keryx ctx` no longer refuses a command for the text of a heredoc, a comment or a quoted argument, nor a read whose output goes to a file (`cat <<EOF > notes.md`, `tail -30 log > part.txt`). A heredoc fed to a shell is still read as commands.
 
+### Removed
+
+- `keryx skills verify --all --json-legacy-array`: the flag was kept for one release. Read `results` from the versioned object that `--json` prints. Settings that switched nothing are gone from new config files (`transport`, `http.enabled` and `redactToolOutput` for MCP, `gate.failOnMissingRequiredSource` for health, `artifacts` for testing); old files that carry them still load.
+
 ## [1.0.3] - 2026-12-26
 
 CLI 1.0.3 with Keryx Desktop 0.6.3. A team can install and update its own set of skills and rules, the shell sees project skills, and the Hub no longer offers a folder that is too large for a new session. Agent hooks, code graph builds, the background service and the Desktop assistant panel use much less CPU.

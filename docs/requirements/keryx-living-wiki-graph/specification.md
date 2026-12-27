@@ -87,7 +87,7 @@ LWG — не новый модуль, а сквозная возможность
         calls.jsonl               # существует
         wiki-pages.jsonl          # LWG-1: узлы страниц (новый слой)
         describes.jsonl           # LWG-1: рёбра describes (новый слой)
-        build-manifest.json       # LWG-2/3: contentHash + mtimeMs на файл
+        build-manifest.json       # версия раскладки
 ```
 
 Очередь — `.jsonl`, потому что писатель (git-хук) должен быть
@@ -174,17 +174,11 @@ export type WikiLayer = { pages: WikiPageNode[]; describes: DescribesEdge[] };
 Обратный обход («какие страницы описывают файл X») строится индексом по
 `DescribesEdge.to`, отдельного обратного ребра не заводится.
 
-### 3.2 Контент-хэши — в манифест, не в узлы
+### 3.2 Манифест сборки
 
-`contentHash`/`mtimeMs` тоже не добавляются в `GraphNode`: это изменило бы
-`nodes.jsonl` для всех существующих потребителей ради данных, которые нужны
-одному будущему (инкрементальная сборка, LWG-3). Они пишутся в
-`storage/build-manifest.json` как `FileFingerprint { path, contentHash,
-mtimeMs }`.
-
-Стоимость близка к нулю: `buildGraph` уже читает содержимое каждого файла в
-`fileRecords` (`src/gdgraph/build.ts:104-107`), поэтому хэширование не
-добавляет ни одного обращения к диску.
+`storage/build-manifest.json` хранит только версию раскладки. Построчные записи
+`{ path, contentHash, mtimeMs }` писались, но их никто не читал: инкрементальную
+сборку (LWG-3) сделал кэш в `src/gdgraph/file-cache.ts`. Записи удалены.
 
 ### 3.3 Источники ребра `describes`
 
@@ -233,6 +227,8 @@ Phase 2) именно ради того, чтобы «второй потреб�
 граф — не доказательство отсутствия узла (AC-24).
 
 ### 3.4 Инкрементальная сборка (LWG-3)
+
+> Реализовано через `src/gdgraph/file-cache.ts`, а не через манифест. Ниже исходный план.
 
 `build-manifest.json` хранит `{path, contentHash, mtimeMs, language}` для
 каждого файла прошлой сборки. Алгоритм:

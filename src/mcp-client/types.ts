@@ -2,7 +2,7 @@
 // Package: docs/requirements/keryx-mcp-client specification.md §1-§5.
 //
 // This file carries NO SDK import, static or dynamic — it is pure data shapes
-// consumed by both the pure logic (`wire.ts`, `elicitation.ts`, unit-testable
+// consumed by both the pure logic (`wire.ts`, unit-testable
 // with no SDK at all) and the impure adapter (`client.ts`, the only file that
 // lazily loads `@modelcontextprotocol/sdk`).
 //
@@ -47,7 +47,7 @@ export type McpToolCallOutcome =
  *
  * `vendor` carries every params key this module does not itself recognise as
  * standard MCP (`message`, `requestedSchema`) — `codex_call_id` lives in
- * here, read out by {@link import("./wire").extractCodexCallId}.
+ * here.
  */
 export interface RawElicitationRequest {
   readonly requestId: string | number;
@@ -87,39 +87,6 @@ export type ElicitationResponsePayload =
   | { readonly action: "accept"; readonly decision: string }
   | { readonly action: "decline"; readonly decision?: string }
   | { readonly action: "cancel" };
-
-/** Everything the escalation classifier seam (T9) needs about one elicitation. */
-export interface PendingElicitation {
-  readonly requestId: string | number;
-  readonly callId: string | undefined;
-  readonly message: string | undefined;
-  readonly vendor: Readonly<Record<string, unknown>>;
-}
-
-/**
- * T9's seam: the elicitation-payload analog of `classifyPatchRisk`
- * (`src/lib/patch-risk.ts`). `T6-T8` supplied only a placeholder
- * implementation; `elicitation.ts`'s `classifyElicitationRisk` (T9) is the
- * real one, dropped in without touching any call site's shape.
- */
-export interface ElicitationRiskClassification {
-  readonly destructive: boolean;
-  readonly credentials: boolean;
-  /**
-   * Human-readable reasons for the classification, mirroring
-   * `PatchRiskClassification.reasons`'s same field. NOTE (T9): as of this
-   * writing `PatchRiskClassification.reasons` itself is NOT threaded through
-   * to the approval prompt — `agent.ts`'s `write` branch destructures only
-   * `{ destructive, credentials }` from `classifyPatchRisk`'s result and
-   * discards `reasons` (verified by reading that call site). This field
-   * follows the same precedent: populated with real, non-empty content by
-   * `classifyElicitationRisk` whenever it escalates, and available for a
-   * future call site to surface, but `supervise-mcp.ts`'s `requestApproval`
-   * call does not thread it through today either — see that file's own
-   * comment at the call site for the same reasoning applied there.
-   */
-  readonly reasons: readonly string[];
-}
 
 /**
  * A live connection to one spawned `codex mcp-server` child.

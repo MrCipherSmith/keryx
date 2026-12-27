@@ -9,7 +9,6 @@ import {
   buildEvidenceBundle,
   buildGdctxManifest,
   buildMemorySearchManifest,
-  buildOracleManifest,
   buildOracleManifestsByGold,
   buildTestImpactManifest,
   DEFAULT_DEPTH_SEMANTICS,
@@ -19,10 +18,8 @@ import {
   GOLD_KIND_LABELS,
   MEMORY_SEARCH_LABEL,
   memorySearchTaskId,
-  oracleTaskId,
   oracleTaskIdForGold,
   persistEvidenceBundle,
-  runOracleAndPersist,
   scoreGdctxRun,
   scoreMemorySearchRun,
   scoreOracleTarget,
@@ -108,82 +105,6 @@ describe("scoreOracleTarget", () => {
   });
 });
 
-describe("buildOracleManifest", () => {
-  test("emitted manifest passes validatePairedBenchmark", () => {
-    const manifest = buildOracleManifest([PERFECT, PARTIAL, ZERO_OVERLAP]);
-    const result = validatePairedBenchmark(manifest);
-    expect(result.errors).toEqual([]);
-    expect(result.valid).toBe(true);
-    expect(result.protocol).toBe("paired-3-5-v2");
-  });
-
-  test("manifest is metastore ladder with one deterministic baseline run per target", () => {
-    const manifest = buildOracleManifest([PERFECT, PARTIAL, ZERO_OVERLAP]);
-    expect(manifest.ladder).toBe("metastore");
-    expect(manifest.runs).toHaveLength(3);
-    for (const run of manifest.runs) {
-      expect(run.caseKind).toBe("deterministic");
-      expect(run.variant).toBe("baseline");
-      expect(run.seeds).toEqual([1]);
-      expect(run.oracle?.precision?.reliability).toBe("exact");
-      expect(run.oracle?.recall?.reliability).toBe("exact");
-      expect(run.oracle?.f1?.reliability).toBe("exact");
-    }
-    expect(manifest.task_ids).toEqual(
-      [PERFECT, PARTIAL, ZERO_OVERLAP].map((i) => oracleTaskId(i.target)).sort(),
-    );
-  });
-
-  test("perfect-match run carries precision/recall values of 1", () => {
-    const manifest = buildOracleManifest([PERFECT, PARTIAL, ZERO_OVERLAP]);
-    const perfect = manifest.runs.find((run) => run.task_id === oracleTaskId(PERFECT.target));
-    expect(perfect?.oracle?.precision?.value).toBe(1);
-    expect(perfect?.oracle?.recall?.value).toBe(1);
-    expect(perfect?.oracle?.f1?.value).toBe(1);
-    // rate blocks carry a Wilson CI and a matching point rate
-    expect(perfect?.rates?.precision?.rate).toBe(1);
-    expect(perfect?.rates?.recall?.rate).toBe(1);
-  });
-
-  test("zero-overlap run carries precision/recall values of 0 and still validates", () => {
-    const manifest = buildOracleManifest([PERFECT, PARTIAL, ZERO_OVERLAP]);
-    const zero = manifest.runs.find((run) => run.task_id === oracleTaskId(ZERO_OVERLAP.target));
-    expect(zero?.oracle?.precision?.value).toBe(0);
-    expect(zero?.oracle?.recall?.value).toBe(0);
-    expect(zero?.oracle?.f1?.value).toBe(0);
-    expect(zero?.rates?.precision?.successes).toBe(0);
-    expect(validatePairedBenchmark(manifest).valid).toBe(true);
-  });
-
-  test("empty retrieved set omits the precision rate (no fabricated n)", () => {
-    const manifest = buildOracleManifest([
-      { target: "empty-sys", system: [], gold: ["g"] },
-      PERFECT,
-      PARTIAL,
-    ]);
-    const empty = manifest.runs.find((run) => run.task_id === oracleTaskId("empty-sys"));
-    expect(empty?.rates?.precision).toBeUndefined();
-    // recall still has an n (gold non-empty)
-    expect(empty?.rates?.recall?.n).toBe(1);
-    // The unmeasured `oracle.precision` field is OMITTED entirely (never emitted with a
-    // null value) — flow 238/T8: `requireMeasured` in validatePairedBenchmarkV2 would
-    // reject a present field with `value: null`, so this is also what keeps the manifest
-    // valid, not just a style choice.
-    expect(empty?.oracle?.precision).toBeUndefined();
-    // recall has a real denominator here (gold is non-empty) — nothing retrieved means
-    // nothing recalled, a real measured 0, not an absence of measurement.
-    expect(empty?.oracle?.recall?.value).toBe(0);
-    expect(empty?.oracle?.f1).toBeDefined();
-    expect(validatePairedBenchmark(manifest).valid).toBe(true);
-  });
-
-  test("manifest is byte-for-byte reproducible", () => {
-    const a = buildOracleManifest([PERFECT, PARTIAL, ZERO_OVERLAP]);
-    const b = buildOracleManifest([PERFECT, PARTIAL, ZERO_OVERLAP]);
-    expect(JSON.stringify(a)).toBe(JSON.stringify(b));
-  });
-});
-
 describe("buildOracleManifestsByGold (two-gold, decision (a)+(b))", () => {
   // One system output scored against BOTH golds. Mirrors the real express shape: the
   // dependency-based system set matches co-change poorly but is a real subset of the
@@ -214,6 +135,25 @@ describe("buildOracleManifestsByGold (two-gold, decision (a)+(b))", () => {
       ],
     },
   ];
+
+  test("an empty retrieved set omits precision (no fabricated n) and keeps the measured recall of 0", () => {
+    const manifest = buildOracleManifestsByGold([
+      { target: "empty-sys", system: [], golds: [{ kind: "dependency", gold: ["g"] }] },
+      ...INPUTS.slice(1).map((input) => ({ ...input, golds: input.golds.filter((gold) => gold.kind === "dependency") })),
+    ]).dependency!;
+    const empty = manifest.runs.find((run) => run.task_id === oracleTaskIdForGold("dependency", "empty-sys"));
+    // A present field with `value: null` would be rejected by the validator, so the
+    // unmeasured precision must be absent, not null.
+    expect(empty?.oracle?.precision).toBeUndefined();
+    expect(empty?.rates?.precision).toBeUndefined();
+    expect(empty?.rates?.recall?.n).toBe(1);
+    expect(empty?.oracle?.recall?.value).toBe(0);
+    // express.js: both retrieved files are gold, and two of the four gold files are found.
+    const partial = manifest.runs.find((run) => run.task_id === oracleTaskIdForGold("dependency", "lib/express.js"));
+    expect(partial?.rates?.precision?.rate).toBe(1);
+    expect(partial?.rates?.recall?.rate).toBe(0.5);
+    expect(validatePairedBenchmark(manifest).valid).toBe(true);
+  });
 
   test("yields two labeled manifests, one per gold kind, both valid", () => {
     const manifests = buildOracleManifestsByGold(INPUTS);
@@ -765,7 +705,7 @@ describe("buildEvidenceBundle", () => {
   });
 });
 
-describe("persistEvidenceBundle + runOracleAndPersist", () => {
+describe("persistEvidenceBundle", () => {
   let dir: string;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "keryx-oracle-test-"));
@@ -784,15 +724,5 @@ describe("persistEvidenceBundle + runOracleAndPersist", () => {
     expect(inputs.ladder).toBe("metastore");
     const run = JSON.parse(await readFile(join(written, "run.json"), "utf8"));
     expect(run.seed).toBe(1);
-  });
-
-  test("runOracleAndPersist returns a valid manifest and one bundle dir per target", async () => {
-    const { manifest, bundleDirs } = await runOracleAndPersist(
-      [PERFECT, PARTIAL, ZERO_OVERLAP],
-      dir,
-      { timestamp: "2026-01-01T00:00:00.000Z" },
-    );
-    expect(bundleDirs).toHaveLength(3);
-    expect(validatePairedBenchmark(manifest).valid).toBe(true);
   });
 });

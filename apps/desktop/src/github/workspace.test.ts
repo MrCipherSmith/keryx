@@ -143,7 +143,6 @@ interface SpecGitHubWorkspace {
     status: WatcherStatus | null;
     reload(): void;
     setDialogOpen(open: boolean): void;
-    applyResult(status: WatcherStatus): void;
   };
   pullsIndicator: ReviewTabIndicator | null;
   issues: { snapshot: IssuesSnapshot | null; loading: boolean; error: string | null; refresh(): void; loadMore(): void };

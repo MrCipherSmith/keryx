@@ -19,6 +19,11 @@ it requires keryx to act as an MCP client, which does not exist yet.
 
 ## Status
 
+**Partly removed.** No production path ever ran the MCP-shaped Codex supervisor, so
+`supervise-mcp.ts`, `elicitation.ts` and the elicitation prompts of the shell and the TUI
+were deleted. `src/mcp-client/` keeps the client and the wire parser. The text below
+describes the package as it was delivered.
+
 **implemented** (AC1–AC9 all confirmed; flow 187, PR #362). `src/mcp-client/`
 (`client.ts`, `wire.ts`, `elicitation.ts`, `types.ts`, 6 test files) ships a
 stdio MCP client on `@modelcontextprotocol/sdk`, plus a second, MCP-shaped

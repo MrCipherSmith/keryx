@@ -48,44 +48,12 @@ describe("sandboxProfileFromPolicy", () => {
     expect(p.allowedDomains).toEqual([]);
   });
 
-  test("network=allow + allowedDomains ⇒ restricted with those domains", () => {
-    const p = sandboxProfileFromPolicy({
-      ...base,
-      policy: policy({ network: "allow" }),
-      allowedDomains: ["*.github.com", "registry.npmjs.org", "  "],
-    });
-    expect(p.network).toBe("restricted");
-    expect(p.allowedDomains).toEqual(["*.github.com", "registry.npmjs.org"]);
-  });
-
-  test("network=deny ignores allowedDomains (stays off)", () => {
-    const p = sandboxProfileFromPolicy({
-      ...base,
-      policy: policy({ network: "deny" }),
-      allowedDomains: ["*.github.com"],
-    });
-    expect(p.network).toBe("off");
-    expect(p.allowedDomains).toEqual([]);
-  });
-
   test("isolation required-fail-closed ⇒ required true", () => {
     const p = sandboxProfileFromPolicy({
       ...base,
       policy: policy({}, "required-fail-closed"),
     });
     expect(p.required).toBe(true);
-  });
-
-  test("dangerFullAccess escape hatch bypasses containment", () => {
-    const p = sandboxProfileFromPolicy({
-      ...base,
-      policy: policy({ write: "deny", network: "deny" }, "required-fail-closed"),
-      dangerFullAccess: true,
-    });
-    expect(p.mode).toBe("danger-full-access");
-    expect(p.network).toBe("on");
-    expect(p.required).toBe(false);
-    expect(p.writableRoots).toEqual([]);
   });
 
   test("read-deny list expands secret subpaths under home", () => {

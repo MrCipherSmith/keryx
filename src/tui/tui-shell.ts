@@ -444,7 +444,6 @@ import {
   type RememberOffer,
   savedRuleAutoApprovalAudit,
 } from "../remote/telegram-permission";
-import { describeElicitationPrompt, MCP_ELICITATION_TOOL_PREFIX } from "../mcp-client/elicitation";
 import { getProjectPermissionMode, setProjectPermissionMode } from "../lib/permission-mode-config";
 import {
   DEFAULT_PERMISSION_MODE,
@@ -7029,8 +7028,7 @@ export async function launchTuiAgentShell(opts: {
         // but the permission store would then hold a grant pattern the
         // MODEL wrote.
         //
-        // `apply_patch` above and the elicitation below each already had
-        // their own branch. This is the one `use_tool` was missing, and
+        // `apply_patch` above already had its own branch. This is the one `use_tool` was missing, and
         // the description comes from the same module the readline shell
         // uses, so the two surfaces cannot drift.
         // Resolved against the catalog that will execute the call, so
@@ -7110,83 +7108,6 @@ export async function launchTuiAgentShell(opts: {
           }),
         );
         return verdict;
-      }
-
-      if (tool.startsWith(MCP_ELICITATION_TOOL_PREFIX)) {
-        // T12 (specification.md §8): render the elicitation's own human-readable
-        // `message` (and vendor command, when present) rather than falling
-        // through to `evaluateShellApproval`, which would treat the raw
-        // `{message, vendor}` JSON as a shell command and show it verbatim —
-        // exactly the raw-escaped-JSON prompt this task exists to avoid.
-        const described = describeElicitationPrompt(tool, inputJson) ?? { message: inputJson, command: undefined };
-        transcript.add(
-          new otui.TextRenderable(r, {
-            id: `ap${uid++}`,
-            content: otui.t`${roleChunk(otui, "attention", "⚙ codex is requesting approval")}`,
-          }),
-        );
-        transcript.add(
-          new otui.TextRenderable(r, { id: `ap${uid++}`, content: otui.t`${dimChunk(otui, described.message)}` }),
-        );
-        if (described.command !== undefined) {
-          transcript.add(
-            new otui.TextRenderable(r, {
-              id: `ap${uid++}`,
-              content: otui.t`${dimChunk(otui, `command: ${described.command}`)}`,
-            }),
-          );
-        }
-        if (meta?.destructive === true) {
-          transcript.add(
-            new otui.TextRenderable(r, {
-              id: `ap${uid++}`,
-              content: otui.t`${roleChunk(otui, "attention", "deletes a file, touches .git/, or touches many files in one call")}`,
-            }),
-          );
-        }
-        if (meta?.credentials === true) {
-          transcript.add(
-            new otui.TextRenderable(r, {
-              id: `ap${uid++}`,
-              content: otui.t`${roleChunk(otui, "attention", "touches the agent's own permission/credential files")}`,
-            }),
-          );
-        }
-        chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
-        setMainAgent("blocked", "approval", { kind: "permission", text: described.command ?? described.message });
-        const elicitationSubtitle =
-          described.message.length > 80 ? `${described.message.slice(0, 77)}…` : described.message;
-        addCauseLine(tool, meta);
-        const id = await chrome.withOverlay(() =>
-          showComposerChoice(otui, r, chrome.dock, {
-            registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
-            title: "Approve codex elicitation?",
-            subtitle: elicitationSubtitle,
-            cancelId: "deny",
-            onOpen: () => {
-              chrome.blurComposer();
-              race?.opened();
-            },
-            signal: dockSignal,
-            options: [
-              { id: "allow", label: "Approve", description: "codex proceeds with this action", recommended: true },
-              { id: "deny", label: "Deny", description: "codex's action is refused" },
-            ],
-          }),
-        );
-        input.focus();
-      if (race?.topicWon() === true) return false;
-        setMainAgent("running", id === "allow" ? "write" : "denied");
-        transcript.add(
-          new otui.TextRenderable(r, {
-            id: `ap${uid++}`,
-            content:
-              id === "allow"
-                ? otui.t`${roleChunk(otui, "ok", "◇ codex elicitation approved")}`
-                : otui.t`${roleChunk(otui, "error", "◇ codex elicitation denied")}`,
-          }),
-        );
-        return id === "allow";
       }
 
       const ev = evaluateShellApproval({

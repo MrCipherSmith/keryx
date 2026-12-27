@@ -137,10 +137,6 @@ export type TestingConfig = {
     postCommitRefresh: boolean;
     prePushGate: boolean;
   };
-  artifacts: {
-    keepRawLogs: boolean;
-    historyLimit: number;
-  };
 };
 
 export type TestingRunResult = {

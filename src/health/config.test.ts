@@ -36,7 +36,6 @@ function expectStrictestGate(config: Awaited<ReturnType<typeof loadHealthConfig>
   expect([...config.gate.failOnPriorities].sort()).toEqual(ALL_PRIORITIES);
   expect(config.gate.failOnRegressionDrop).toBe(0);
   expect(config.gate.warnOnRegressionDrop).toBe(0);
-  expect(config.gate.failOnMissingRequiredSource).toBe(true);
   for (const [id, cfg] of Object.entries(config.sources)) {
     expect(cfg.required).toBe(true);
     // Not the trap: `sonarqube`'s default MODE stays `"disabled"`, which is

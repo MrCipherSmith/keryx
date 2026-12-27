@@ -274,7 +274,7 @@ Verification for each criterion is the test named in the PRD requirement it cove
 | 3 | R8, R11 | `never-auto-floor.test.ts`, `rights-file.test.ts` |
 | 4 | R6 | `fail-open-to-human.test.ts` |
 | 5 | R14 | `telegram-callbacks.test.ts` |
-| 6 | R10 | `stale-answer.test.ts` |
+| 6 | R10 (in part, see 5.2) | `src/acp/assistant-leg.test.ts`, `telegram-escalation.test.ts` |
 | 7 | R15 | `restart-recovery.test.ts` |
 | 8 | R16 | `audit-journal.test.ts` |
 | 9 | R17 | `src/commands/assistant.test.ts`, `apps/desktop/src/assistant/` |

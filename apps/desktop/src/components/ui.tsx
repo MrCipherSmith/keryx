@@ -97,7 +97,7 @@ export function useEscape(handler: (() => void) | null): OverlayLayer {
   return entry;
 }
 
-/** The layer a component is drawn in: the nearest enclosing `Dialog` or `Sheet`, or null outside any. */
+/** The layer a component is drawn in: the nearest enclosing `Dialog`, or null outside any. */
 const OverlayLayerContext = createContext<OverlayLayer | null>(null);
 
 const overlayListeners = new Set<() => void>();
@@ -115,7 +115,7 @@ export function overlayOpen(): boolean {
 
 /**
  * `overlayOpen` for a component that may itself be drawn inside a layer (a board inside the full-window board modal):
- * the returned check is true while a layer sits above the nearest enclosing `Dialog` or `Sheet`, so that layer does not
+ * the returned check is true while a layer sits above the nearest enclosing `Dialog`, so that layer does not
  * count. Outside any layer it is `overlayOpen()`. A layer that is not on the stack (its effect has not run yet, or it is
  * leaving) cannot tell what is above it, so the check falls back to `overlayOpen()`. Call the result when the event
  * happens, not during render: the stack changes without rendering the caller.
@@ -208,29 +208,6 @@ export function Dialog({ title, icon, tone = "default", onClose, children, foote
           <div className="dialog-body" role={bodyLabel ? "region" : undefined} aria-label={bodyLabel} tabIndex={bodyLabel ? 0 : undefined}>{children}</div>
           {footer ? <footer className="dialog-foot">{footer}</footer> : null}
         </div>
-      </div>
-    </OverlayLayerContext.Provider>
-  );
-}
-
-interface SheetProps {
-  label: string;
-  onClose: () => void;
-  children: ReactNode;
-  width?: number;
-}
-
-/** A side sheet over the right edge; Esc and the scrim close it. */
-export function Sheet({ label, onClose, children, width = 560 }: SheetProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  useFocusTrap(ref);
-  const layer = useEscape(onClose);
-  return (
-    <OverlayLayerContext.Provider value={layer}>
-      <div className="sheet-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-        <aside ref={ref} className="sheet" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} style={{ width }}>
-          {children}
-        </aside>
       </div>
     </OverlayLayerContext.Provider>
   );
