@@ -295,8 +295,8 @@ describe("the printed lines, not just the description", () => {
   // inverting `if (meta?.destructive === true)` survived — nothing in
   // the suite drives the readline approval path, because every test
   // stubs `requestApproval` wholesale. The same is quietly true of the
-  // `apply_patch` and elicitation branches beside it; this one is now
-  // the exception rather than another instance.
+  // `apply_patch` branch beside it; this one is now the exception
+  // rather than another instance.
 
   const described = describeUseToolApproval(
     JSON.stringify({ tool_name: "linear__create_issue", tool_input: { title: "x" } }),

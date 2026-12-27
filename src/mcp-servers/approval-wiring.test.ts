@@ -88,9 +88,9 @@ describe("AC9 — one renderer, and neither surface re-derives it", () => {
     // reaching it, which the ordering test above pins.
     const shell = source("commands/shell.ts");
     // The BRANCH, not a comment mentioning it. `tool !== "shell_exec"`
-    // appears earlier in prose explaining why the elicitation has its own
-    // path, and matching that read the wrong position — the first version
-    // of this test failed for that reason rather than for a real one.
+    // can also appear earlier in prose, and matching that read the wrong
+    // position — the first version of this test failed for that reason
+    // rather than for a real one.
     const mcpBranch = shell.indexOf("if (isMcpToolCall(tool)) {");
     const genericBranch = shell.indexOf('if (tool !== "shell_exec") {');
     expect(mcpBranch).toBeGreaterThanOrEqual(0);
