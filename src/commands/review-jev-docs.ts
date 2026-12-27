@@ -12,6 +12,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { optionValue } from "../lib/args";
+import { printErrorText, printText } from "../lib/terminal-print";
 import { revisionOperand } from "../lib/git-revision";
 import { hunkRegionsFromDiff } from "../review/conform-state";
 import { DEFAULT_CONTEXT_LINES } from "../review/scope";
@@ -496,7 +497,7 @@ export async function runJevDocs(args: string[]): Promise<void> {
   // AC5: opt-in per project, refused before any read or network call.
   const refusal = await jevDocsGateRefusal(cwd);
   if (refusal !== undefined) {
-    console.error(refusal);
+    printErrorText(refusal);
     process.exitCode = 1;
     return;
   }
@@ -531,5 +532,5 @@ export async function runJevDocs(args: string[]): Promise<void> {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  console.log(renderJevDocsMarkdown(result));
+  printText(renderJevDocsMarkdown(result));
 }

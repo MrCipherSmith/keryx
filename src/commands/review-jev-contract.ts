@@ -18,6 +18,7 @@
 
 import { readFile } from "node:fs/promises";
 import { optionValue } from "../lib/args";
+import { printErrorText, printText } from "../lib/terminal-print";
 import { revisionOperand } from "../lib/git-revision";
 import { buildReviewScope } from "../review/scope";
 import { createFixtureConformPrPort, createGhConformPrPort, type ConformPrInfo, type ConformPrPort } from "../review/conform-pr-port";
@@ -302,7 +303,7 @@ export async function runJevContract(args: string[]): Promise<void> {
 
   const refusal = await jevContractGateRefusal(cwd);
   if (refusal !== undefined) {
-    console.error(refusal);
+    printErrorText(refusal);
     process.exitCode = 1;
     return;
   }
@@ -358,9 +359,9 @@ export async function runJevContract(args: string[]): Promise<void> {
     console.log(JSON.stringify(combined, null, 2));
     return;
   }
-  console.log(renderContractMarkdown(combined));
+  printText(renderContractMarkdown(combined));
   if (acCheck !== undefined) {
-    console.log(
+    printText(
       renderAcCheckReport({
         flowId: acCheck.flowId,
         verdicts: acCheck.verdicts,

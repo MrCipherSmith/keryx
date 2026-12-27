@@ -1,6 +1,7 @@
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { withFileLock } from "../lib/fs";
+import { printText } from "../lib/terminal-print";
 import { keryxDataDir } from "../lib/config-dir";
 import { boardGraphql, reviewGitCommonDir, reviewGitEnvironment, reviewRepositories, selectRepository } from "../review/board-github";
 import { claimProjectGithubAccountIntent, projectGithubBinding } from "../review/github-account-store";
@@ -64,7 +65,7 @@ export async function bindProjectGithubAccount(
 export async function runReviewAccounts(args: string[], cwd = process.cwd()): Promise<void> {
   const [action, ...flags] = args;
   if (!action || action === "--help" || action === "-h") {
-    console.log(ACCOUNTS_USAGE);
+    printText(ACCOUNTS_USAGE);
     return;
   }
   if (action !== "list" && action !== "project" && action !== "bind" && action !== "env") throw new Error(ACCOUNTS_USAGE);

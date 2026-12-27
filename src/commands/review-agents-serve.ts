@@ -4,6 +4,7 @@ import { makeProvider } from "../harness/provider/make-provider";
 import { providerTypeOf } from "../lib/provider-accounts";
 import type { ProviderPort } from "../harness/provider/types";
 import { loadShellConfig } from "../lib/shell-config";
+import { printErrorLine, printErrorText } from "../lib/terminal-print";
 import { createReviewAgentHost, type ReviewAgentHost, type ReviewAgentHostOptions } from "./review-agents-runtime/host";
 import { scopedProviderCredentials } from "./review-agents-runtime/keryx-general-worker-entry";
 import {
@@ -86,8 +87,8 @@ export async function runReviewAgentsServeCommand(
   args: readonly string[],
   deps: ReviewAgentServeDeps = {},
 ): Promise<number> {
-  const log = deps.log ?? console.log;
-  const error = deps.error ?? console.error;
+  const error = deps.error ?? printErrorText;
+  const errorLine = deps.error ?? printErrorLine;
   let terminal: ReviewAgentTerminalHost | undefined;
   let reviewSessionOpen = false;
   let exitCode = 0;
@@ -138,7 +139,7 @@ export async function runReviewAgentsServeCommand(
         authorizeReviewAgentAction: ({ signal }) => reviewSessionOpen && signal?.aborted !== true,
       },
     });
-    log(JSON.stringify({
+    const grant = {
       schemaVersion: 1,
       transport: "unix",
       socketPath: terminal.socketPath,
@@ -149,7 +150,9 @@ export async function runReviewAgentsServeCommand(
       model: modelId,
       costMode,
       permissionMode,
-    }));
+    };
+    if (deps.log === undefined) console.log(JSON.stringify(grant));
+    else deps.log(JSON.stringify(grant));
     if (deps.waitForStop !== undefined) await deps.waitForStop();
     else await waitForTermination((cleanup) => { cleanupSignals = cleanup; });
   } catch (cause) {
@@ -162,7 +165,7 @@ export async function runReviewAgentsServeCommand(
         const result = await terminal.close();
         if (!result.stopped) {
           exitCode = 1;
-          error(`review agents serve shutdown incomplete; active runs: ${result.activeRunIds.join(", ") || "unknown"}; durable evidence and the local endpoint directory were preserved for shutdown retry`);
+          errorLine(`review agents serve shutdown incomplete; active runs: ${result.activeRunIds.join(", ") || "unknown"}; durable evidence and the local endpoint directory were preserved for shutdown retry`);
         }
       } catch (cause) {
         exitCode = 1;

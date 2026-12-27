@@ -40,6 +40,7 @@
 // low-fan-in link is unaffected: most scenarios link one or two specific
 // files, and for those the link IS the evidence.
 
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { extractCodePaths, extractLinks, resolveLink } from "../wiki/backlinks";
 import { estimateTokens } from "./cost";
 import { testFilesTouchedNearby } from "./jev-risk";
@@ -468,7 +469,7 @@ export function renderScenariosMarkdown(result: JevScenariosRunResult): string {
   }
   if (result.findings.length === 0) {
     lines.push("_no findings: every likely-affected scenario has a nearby test, or none is likely affected_");
-    return `${lines.join("\n")}\n`;
+    return `${terminalSafeLines(lines)}\n`;
   }
   lines.push("## Findings", "");
   for (const finding of result.findings) {
@@ -479,5 +480,5 @@ export function renderScenariosMarkdown(result: JevScenariosRunResult): string {
     lines.push(`- **Evidence**: ${finding.evidence}`);
     lines.push(`- **Confidence**: ${finding.confidence}`, "");
   }
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }

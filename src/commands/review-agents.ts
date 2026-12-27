@@ -1,5 +1,6 @@
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
+import { printError } from "../lib/terminal-print";
 import { exportReviewAgentResult } from "../review/agents/package-export";
 import { ReviewAgentController } from "../review/agents/controller";
 import { validateReviewAgentConfig } from "../review/agents/config";
@@ -568,8 +569,10 @@ export function reviewAgentsCliFactoryFromEnv(
 }
 
 export async function runReviewAgentsCommand(args: readonly string[], deps: ReviewAgentCliDeps): Promise<number> {
-  const log = deps.log ?? console.log;
-  const error = deps.error ?? console.error;
+  const log = (value: unknown): void => {
+    if (deps.log === undefined) console.log(JSON.stringify(value));
+    else deps.log(JSON.stringify(value));
+  };
   try {
     const command = args[0];
     if (command === undefined || !(COMMANDS as readonly string[]).includes(command)) {
@@ -601,7 +604,7 @@ export async function runReviewAgentsCommand(args: readonly string[], deps: Revi
     if (typedCommand === "plan") {
       if (deps.factory.registerPlan === undefined) throw new Error("review agents plan unavailable: host has no plan-registration binding");
       const { version: _version, ...input } = planPayload!;
-      log(JSON.stringify(await deps.factory.registerPlan(runDir, input)));
+      log(await deps.factory.registerPlan(runDir, input));
       return 0;
     }
 
@@ -646,10 +649,11 @@ export async function runReviewAgentsCommand(args: readonly string[], deps: Revi
         }
         break;
     }
-    log(JSON.stringify(result));
+    log(result);
     return exitCode;
   } catch (cause) {
-    error(cause instanceof Error ? cause.message : String(cause));
+    if (deps.error === undefined) printError(cause);
+    else deps.error(cause instanceof Error ? cause.message : String(cause));
     return 1;
   }
 }
