@@ -231,7 +231,8 @@ test("`review tier -h` prints usage and does not compute a tier", async () => {
   expect(process.exitCode).toBe(0);
   const out = logs.join("\n");
   expect(out).toContain("keryx review tier");
-  expect(out).toContain("inherit: true");
+  expect(out).toContain("dispatchable: false");
+  expect(out).not.toContain("inherit");
   expect(out).not.toContain("tier_reasons:");
 });
 

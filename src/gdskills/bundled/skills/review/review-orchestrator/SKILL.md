@@ -122,7 +122,7 @@ Step 0 runs on **every** round. Step 14 runs **once**, after the last one.
 
 Before dispatching each reviewer, run `keryx review tier` with the signals you hold (`--scope`, `--findings`, `--diff-lines`, `--fix-attempt`, `--verifier`, `--security`, `--forced-strategy-change`) and paste the `model` block it prints into that dispatch. The tier comes from the command, not from reading `rules/process/model-selection.mdc`.
 
-It names a model only if you gave it your session (`--session-provider`/`--session-model` or `KERYX_SESSION_*`) and discovery found another. Otherwise it prints `inherit: true` with the tier — **adaptive**: pick your own runtime's model for that tier (`standard` = your session model; `light`/`deep` = your runtime's lighter/most capable class if its dispatch tool offers one, else the session model). A model id never goes into a dispatch by hand.
+Give it your session model (`--session-provider`/`--session-model` or `KERYX_SESSION_*`); without one it fails. The block names the model routing selected, which can be your session model. `dispatchable: false` means routing refused: do not dispatch on that block. A model id never goes into a dispatch by hand.
 
 ### Step 6a — the plan bridge
 
@@ -362,9 +362,6 @@ The model per dispatch is computed by `keryx review tier` (Step 6) and never wri
 |---|---|
 | `ask` (default, interactive) | Present the `keryx review tier` model plan once before dispatch — Start question 3; the operator may accept it, take all `deep`, or set it. |
 | `adaptive` (default, unattended) | Dispatch on the computed model directly; record the chosen model per reviewer in the final report metadata. |
-
-`inherit: true` is the adaptive answer: dispatch on your runtime's model for the block's `tier`, and
-record `model_assignment: adaptive` with the model you chose.
 
 ---
 
@@ -718,15 +715,14 @@ Severity ordering for sort: `blocker` > `major` > `minor` > `info`.
 
 ### Model Metadata Rules
 
-`adaptive` is a model-assignment outcome recorded when `keryx review tier` printed `inherit: true` and the host picked the model for the tier, not a model name. Never render it as `model: adaptive` or as the PR comment `Model` value.
+`adaptive` is a model strategy, not a model name. Never render it as `model: adaptive` or as the PR comment `Model` value.
 
 When writing review report metadata or a PR comment:
 1. Read `review_context.token_policy.model_plan`.
 2. Set `Model strategy` from `model_plan.strategy` (`ask` or `adaptive`).
 3. Set `Current model` from the first available value: `model_plan.current_model`, detected tool output, current runtime model shown by the platform, or `unknown`.
-4. Record the model actually assigned per reviewer — the `tier` and (`provider`+`model` or `inherit`) from the `model` block `keryx review tier` printed for that dispatch; include `complex_model`, `normal_model`, and `simple_model` too when `model_plan` reports them.
-5. If the dispatch's `model` block carried `inherit: true`, write `Model assignment: adaptive` and the model the host actually dispatched on for that tier (or `unknown`).
-6. If the actual model is unknown, write `unknown`; do not substitute `adaptive` or `inherit`.
+4. Record the model actually assigned per reviewer — the `tier`, `provider` and `model` from the `model` block `keryx review tier` printed for that dispatch; include `complex_model`, `normal_model`, and `simple_model` too when `model_plan` reports them.
+5. If the actual model is unknown, write `unknown`; do not substitute `adaptive` or `inherit`.
 
 ## Output Contract
 

@@ -659,8 +659,9 @@ keryx review tier --scope <scope> --diff-lines <n> --findings <n> [--security] [
 ```
 
 Paste the `model` block it prints into that dispatch. `model_strategy: "current"` is
-gone. The command names no model: it ranks what the provider reports at runtime and,
-when it cannot, prints `inherit: true` — the dispatch runs on the session model, a correct answer.
+gone. The command holds no model list: it routes over what the provider reports at runtime,
+measured against your session model (`--session-provider`/`--session-model` or `KERYX_SESSION_*`),
+and fails without one. `dispatchable: false` means routing refused: do not dispatch on that block.
 
 **Step 6 — run `review-orchestrator` inline, in this main session.** Load
 `skills/gdskills/review/review-orchestrator/SKILL.md` yourself; do **not** wrap it in a

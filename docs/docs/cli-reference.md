@@ -8563,7 +8563,7 @@ entry point that removes that step.
 | `--verifier <method>` | `execution`, `site-check` or `reasoning`. The first two allow `light`: the evidence comes from running something. An unrecognised method is refused, not ignored. |
 | `--security` | Any security finding in scope. Never below `standard`. |
 | `--premise` | The dispatch is the `review-premise` judge. Floors at `deep`, beating a `light` verifier method: the judge reasons about practice and intent instead of running something. |
-| `--session-provider <id>`, `--session-model <id>` | The session's own provider/model. Omitted, they come from `KERYX_SESSION_PROVIDER`/`KERYX_SESSION_MODEL`; with neither, the block is adaptive. |
+| `--session-provider <id>`, `--session-model <id>` | The session's own provider/model. Omitted, they come from `KERYX_SESSION_PROVIDER`/`KERYX_SESSION_MODEL`; with neither, the command fails. |
 | `--from-shell-config` | Use the selection `keryx shell` persisted as the session. Off by default: it is `keryx shell`'s last choice, not the caller's model. |
 | `--catalog <file\|->` | The candidate set, in the `detectProviders()` shape `[{"name": …, "models": [ … ]}]`. Omitted, providers are detected live, and each detection request is stopped after 8 seconds. |
 | `--json` | Print the `{"model": …}` block alone. |
@@ -8580,15 +8580,11 @@ using size words in model names (`mini`, `haiku`, `pro`, `opus`, …), never a l
 of models that exist. Accepting a hand-written tier would put the arithmetic
 back in the caller's head, which is the defect.
 
-**A model is named only when discovery found a different one; otherwise the block
-is adaptive, and exits 0.** With no session named, an unrankable catalogue, a
-session model carrying no size marker, or a tier that resolves to the session
-model, the block carries `inherit: true` with the tier instead of
-`provider`/`model`, and the host dispatches on its own model for that tier
-(`standard`: the session model). Never a downgrade, never a failure — degrading
-capability because discovery failed is the worst of the three outcomes. Detection
-is skipped entirely when the session names neither provider nor model, because
-ranking is refused without an anchor whatever the catalogue holds.
+**The block names the model that routing selected**, which can be the session's
+own. When routing refuses every candidate, the block carries `dispatchable: false`
+and names no model: do not dispatch on it. Both answers exit 0. Without a session
+model the command fails and names the flags to pass, because routing measures
+every candidate against that model.
 
 ### `review loop`
 

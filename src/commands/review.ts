@@ -1874,8 +1874,8 @@ async function runBudget(args: string[]): Promise<void> {
  * `KERYX_SESSION_PROVIDER`/`KERYX_SESSION_MODEL` environment a host exports —
  * the candidate set comes from live provider detection (or from `--catalog`),
  * and `src/gdskills/model-tier.ts` places the tier relative to the session's
- * own model. When the caller names nothing, the block is adaptive: the tier
- * plus `inherit: true`, and the host picks its own model for that tier.
+ * own model. When the caller names nothing, the command stops with an error:
+ * routing measures every candidate against the session model.
  */
 /**
  * Flow 305 (Flow A), AC5 — resolve the `review` category (`src/harness/routing`)
@@ -2178,15 +2178,11 @@ async function runTier(args: string[], discover = tierCatalog, configDir?: strin
       ? [`the review's ${poolName} pool (${pool.map(candidate => `${candidate.provider}/${candidate.model}`).join(", ")}) has no model routing can use`
         + (launch?.adaptive ? "" : ", and the launch settings are not adaptive") + ". Report it to the operator."]
       : [])];
-  // AC11(d): a routed pick is NEVER folded into `dispatchModelBlock`'s
-  // `pinsModel`-gated provider/model — that path exists for the TIER's own
-  // "discovered" resolution. `routed: true` is an ADDITIVE field on top of
-  // the same block shape, not a replacement for `tier_resolution`.
+  // AC11(d): routing either selects a model or refuses. `routed: true` is an
+  // ADDITIVE field beside `tier_resolution`, not a replacement for it.
   const block = routingRefused === true
     ? dispatchModelBlockRefused(decision)
-    : routed
-      ? { ...dispatchModelBlockRouted(decision), routed: true }
-      : dispatchModelBlock(decision);
+    : { ...dispatchModelBlockRouted(decision), routed: true };
 
   if (args.includes("--json")) {
     console.log(JSON.stringify({
@@ -2208,26 +2204,18 @@ async function runTier(args: string[], discover = tierCatalog, configDir?: strin
   printLine(`tier: ${decision.tier}`);
   printLine(`tier_reasons: ${decision.tier_reasons.join(", ")}`);
   printLine(`session_source: ${SESSION_SOURCE_LABELS[source]}`);
-  // Printed rather than assumed: `inherit` is an answer, and saying "not
-  // resolved" would read as a failure — the next thing a reader does with a
-  // failure is pick a model by hand.
-  if (routed) {
+  if (routingRefused === true) {
+    console.log("dispatchable: false");
+    printLine(`routing_status: ${routing.decision.status}`);
+    if (routing.decision.status === "blocked") printLine(`routing_reason: ${routing.decision.reason}`);
+    console.log("model: none — routing did not authorize a dispatch target");
+  } else {
     printLine(`provider: ${decision.provider}`);
     printLine(`model: ${decision.model}`);
     printLine(`routed: true (routing decision ${routing.decision.decisionId})`);
     if (modelClass !== undefined) printLine(`model_class: ${modelClass} (pass it as \`model_class\` on this reviewer's spawn_subagent call)`);
     printLine(`routing_assignment: ${routing.decision.assignmentSource}`);
     printLine(`routing_recommendation: ${routing.decision.recommendationSource}`);
-  } else if (routingRefused === true) {
-    console.log("dispatchable: false");
-    printLine(`routing_status: ${routing.decision.status}`);
-    if (routing.decision.status === "blocked") printLine(`routing_reason: ${routing.decision.reason}`);
-    console.log("model: none — routing did not authorize a dispatch target");
-  } else if (pinsModel(decision)) {
-    printLine(`provider: ${decision.provider}`);
-    printLine(`model: ${decision.model}`);
-  } else {
-    printLine(`model: inherit — ${ADAPTIVE_GUIDANCE[decision.tier]}`);
   }
   printLine(`tier_resolution: ${decision.tier_resolution}`);
   printLine(
@@ -2256,7 +2244,7 @@ function dispatchModelBlockRefused(decision: DispatchModelDecision): Record<stri
   };
 }
 
-/** `dispatchModelBlock`'s shape, but unconditionally naming `provider`/`model` — used only when `routed` (AC11d), where `pinsModel`'s own tier-based gate does not apply. */
+/** The dispatch document's `model` object, as `contracts/subagent-dispatch.schema.json` defines it, for the model routing selected. */
 function dispatchModelBlockRouted(decision: DispatchModelDecision): Record<string, unknown> {
   return {
     tier: decision.tier,
@@ -2292,19 +2280,11 @@ function tierSignalsFromArgs(args: string[]): TierSignals {
   };
 }
 
-/** What the host does with `inherit: true`, per tier. Names no model. */
 const SESSION_SOURCE_LABELS: Readonly<Record<SessionSource, string>> = {
   flags: "flags (--session-provider/--session-model)",
   env: "environment (KERYX_SESSION_PROVIDER/KERYX_SESSION_MODEL)",
   "shell-config": "the selection `keryx shell` persisted (--from-shell-config)",
-  none: "none — the caller named no model, so the block is adaptive",
-};
-
-const ADAPTIVE_GUIDANCE: Readonly<Record<string, string>> = {
-  light:
-    "dispatch on a lighter model your own runtime offers (its fast/small class), or on your session model if it offers no choice",
-  standard: "dispatch on your session model",
-  deep: "dispatch on the most capable model your own runtime offers, or on your session model if it offers no choice",
+  none: "none — the caller named no model, so there is no baseline to route from",
 };
 
 /** The caller's session for `review tier`; see `resolveCallerSession`. */
@@ -2364,39 +2344,6 @@ function readsHostCatalogueFor(args: string[]): boolean {
 export async function tierCatalog(args: string[], session: SessionModelContext, configDir?: string): Promise<readonly DiscoveredProvider[]> {
   const file = optionValue(args, "--catalog");
   return file !== undefined ? readCatalogueFile(file) : discoverSessionCatalogue(session, { configDir });
-}
-
-/**
- * Whether the block names a model: only when discovery assigned one that is
- * NOT the session's.
- *
- * `session-ranked` and `session-fallback` both resolve to the session's own
- * model, and naming it there adds nothing a dispatch can use — it only pins an id the runner may not have (a different host, a model switched mid-session)
- * and turns "whatever you are running" into a stale literal.
- */
-export function pinsModel(decision: DispatchModelDecision): boolean {
-  if (decision.provider === "" || decision.model === "") return false;
-  return decision.tier_resolution === "discovered";
-}
-
-/**
- * The dispatch document's `model` object, exactly as
- * `contracts/subagent-dispatch.schema.json` defines it.
- *
- * `provider`/`model` are written only when {@link pinsModel}; otherwise the
- * block carries `inherit: true` beside the tier — the adaptive answer, which the
- * host resolves to its own model for that tier. Writing an empty string into
- * either field would produce a schema-invalid dispatch that still looks like an
- * answer.
- */
-export function dispatchModelBlock(decision: DispatchModelDecision): Record<string, unknown> {
-  return {
-    tier: decision.tier,
-    tier_reasons: decision.tier_reasons,
-    ...(pinsModel(decision) ? { provider: decision.provider, model: decision.model } : { inherit: true }),
-    tier_resolution: decision.tier_resolution,
-    model_discovery: decision.model_discovery,
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -5566,8 +5513,10 @@ There is no --tier flag. Base tier is standard. --scope blast-radius,
 A small diff, or verifier execution/site-check, may allow light. --security
 never goes below standard. Reviewer name is not a signal.
 
-A model id is printed only when discovery assigned one other than the session model.
-Otherwise the block carries the tier and inherit: true. Exit status is 0.
+The block names the provider and model routing selected, which can be the session's
+own model. When routing refuses, it carries dispatchable: false and no model. Both
+exit 0. Without a session model the command fails, because routing measures every
+candidate against it.
 
 tier_resolution is discovered, session-ranked or session-fallback. When the size
 words and version cannot settle the tier, the session model is kept.
@@ -6484,12 +6433,11 @@ tier:
   the caller: --session-provider / --session-model, else KERYX_SESSION_PROVIDER /
   KERYX_SESSION_MODEL, else (only with --from-shell-config) the selection
   \`keryx shell\` persisted. The candidate set comes from live provider detection
-  (override with --catalog, the \`detectProviders()\` shape). A model is named
-  only when discovery assigned one other than the session's; otherwise the block
-  says \`inherit\` with the tier, and the host picks its own model for that tier
-  (standard: the session model). Never a non-zero exit. Detection is skipped
-  entirely when the session names no provider and model, because ranking is
-  refused without an anchor whatever the catalogue holds.
+  (override with --catalog, the \`detectProviders()\` shape). The block
+  names the model routing selected, which can be the session's own; when routing
+  refuses, it says \`dispatchable: false\` and names none. Both exit 0. Without a
+  session model the command fails, because routing measures every candidate
+  against it.
 
 learn:
   The join between collected comments and this project's own review skill.
