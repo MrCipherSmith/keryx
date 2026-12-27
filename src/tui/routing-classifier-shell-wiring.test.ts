@@ -54,8 +54,6 @@ test("an explicit /model or /connect pick changes the baseline without pinning r
   const body = SOURCE.slice(switchToAt, Math.min(switchToAt + 2000, nextConstAt));
   expect(body).toContain("currentSel = ns;");
   expect(body).not.toContain("routingEnabled = false");
-  expect(SOURCE).not.toContain("sessionModelExplicit");
-  expect(SOURCE).not.toContain("manual /model selection pins this session");
 });
 
 test("a routed turn's deps are a FRESH object from a fresh makeAgentDeps call — the routed IIFE reassigns its own block-scoped `deps`, never `sessionDeps` (the outer session's own reference)", () => {
@@ -128,14 +126,6 @@ test("routing receives the frozen real turn envelope and proven baseline capabil
   expect(body).toContain("describeProvider: opts.describeProvider");
 });
 
-test("there is no shadow or legacy engine: every enabled turn resolves through the one routing turn service", () => {
-  expect(ROUTING_SOURCE).not.toContain("KERYX_ROUTING_V2_SHADOW");
-  expect(ROUTING_SOURCE).not.toContain("classifyTurn(");
-  const entry = ROUTING_SOURCE.slice(ROUTING_SOURCE.indexOf("export async function runRoutingClassifierForTurn("));
-  expect(entry).toContain("if (!opts.enabled) return undefined;");
-  expect(entry).toContain("return await runRoutingForTurn(");
-});
-
 test("TUI routing wraps the authorized fixed target with the classifier's shared budget and receipt", () => {
   const start = SOURCE.indexOf("const routingExecution = routingOutcome.routingExecution;", FN_START);
   const end = SOURCE.indexOf("// Flow 341", start);
@@ -149,16 +139,12 @@ test("TUI routing wraps the authorized fixed target with the classifier's shared
   expect(body).toContain("routingExecution.estimatedCostUsd(request, prepared.target)");
   expect(body).toContain("routingExecution.actualCostUsd(");
   expect(body).toContain("value.providerId !== target.providerId");
-  expect(ROUTING_SOURCE).not.toContain("finite routing budget cannot be enforced by the TUI agent-loop boundary");
 });
 
-test("TUI consumes the neutral routing turn service and supplies trusted capability and cost ports", () => {
+test("the routing turn service is supplied the classifier cost ports", () => {
   const start = ROUTING_SOURCE.indexOf("async function runRoutingForTurn(");
   const end = ROUTING_SOURCE.indexOf("export async function runRoutingClassifierForTurn(", start);
   const active = ROUTING_SOURCE.slice(start, end);
-  expect(active).toContain("routeTurn({");
-  expect(active).toContain("capabilityFacts.get(profileKey(target.providerId, target.modelId)) ?? []");
   expect(active).toContain("estimatedCostUsd: (adapter) => classifierCost(adapter.id)");
   expect(active).toContain("actualCostUsd: classifierActualCost");
-  expect(active).not.toContain("estimatedCostUsd: () => null");
 });

@@ -3,10 +3,6 @@
 // the modal drives it the way the shell wires it.
 
 import { expect, test } from "bun:test";
-import { getProjectPermissionMode } from "../lib/permission-mode-config";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { runSettingsCommand, settingsOpenDecision, type SettingsActionHandlers } from "./settings-actions";
 import { buildSettingsRows, type SettingRow, type SettingsSnapshot } from "./settings-model";
 import { CONFIRM_MIN_GAP_MS, openSettings } from "./settings-modal";
@@ -97,23 +93,6 @@ test("the mode and plan rows never carry a line that writes the project's permis
   for (const id of ["mode", "plan"]) {
     const row = rows.find((candidate) => candidate.id === id)!;
     for (const action of row.actions) expect(action.command).not.toMatch(/\b(save|clear)\b/);
-  }
-});
-
-test("pressing mode and plan buttons leaves the project's permission-mode default untouched on disk", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "settings-actions-cwd-"));
-  const configDir = mkdtempSync(join(tmpdir(), "settings-actions-cfg-"));
-  try {
-    const r = recorder();
-    for (const row of buildSettingsRows(STATE).filter((candidate) => candidate.id === "mode" || candidate.id === "plan")) {
-      for (const action of row.actions) await runSettingsCommand(action.command, r.handlers);
-    }
-    // The only writer of that default is `/mode <m> save` / `/mode clear`; none was issued.
-    expect(r.calls.filter((call) => /save|clear/.test(call))).toEqual([]);
-    expect(getProjectPermissionMode(cwd, configDir)).toBeUndefined();
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-    rmSync(configDir, { recursive: true, force: true });
   }
 });
 

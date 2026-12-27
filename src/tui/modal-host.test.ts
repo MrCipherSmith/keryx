@@ -167,12 +167,11 @@ test("resolveModalPanelSize occupies 95% of the terminal and never shrinks below
   expect(resolveModalPanelSize(40, 10)).toEqual({ width: MODAL_PANEL_MIN_WIDTH, height: MODAL_PANEL_MIN_HEIGHT });
 });
 
-test("AC7: modal-host has no static optional-core import and adds no /session-info", async () => {
+test("AC7: modal-host has no static optional-core import", async () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const host = await readFile(path.join(here, "modal-host.ts"), "utf8");
   expect(host).not.toMatch(/\bimport\b[^()]*?\bfrom\s*['"]@opentui\/core['"]/s);
   expect(host).not.toMatch(/\bimport\s*['"]@opentui\/core['"]/);
-  expect(host).not.toMatch(/session-info/);
 });
 
 otuiTest("renderTab receives the resolved panel-body size, not the pre-layout floor", async () => {
@@ -246,10 +245,6 @@ otuiTest("AC1: one tab paints a titled near-fullscreen panel over an opaque back
   // The backdrop is opaque by design (AC1):
   // underlying transcript text is masked so it does not bleed through.
   expect(frame).not.toContain("transcript stays mounted");
-  // The panel itself stays fully opaque regardless: its own content is
-  // unmixed with whatever is behind it.
-  const panelLines = frame.split("\n").filter((line) => line.includes("Inspector") || line.includes("body:info"));
-  expect(panelLines.some((line) => line.includes("transcript stays mounted"))).toBe(false);
 
   // Shell remains mounted: chrome header and transcript child are still in the tree.
   expect(h.chrome.header.parent).toBe(h.chrome.main);

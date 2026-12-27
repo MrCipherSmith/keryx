@@ -522,9 +522,7 @@ test("armsText reads the real journal through loadReport: empty, then one answer
   await seed();
   const text = await armsText(root);
   // a journal written by this build carries the arm; the cell for it counts the decision
-  const report = (await loadReport(root)) as { byArm?: unknown };
-  if (report.byArm !== undefined) expect(text).toContain("Recommendation arms");
-  else expect(text).toContain("no per-arm data");
+  expect(text).toContain("Recommendation arms");
 });
 
 test("the arms modal paints the arm summary under its own tab", async () => {

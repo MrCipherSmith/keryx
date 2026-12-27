@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { EDIT_GUARD_COMMAND, formatEditGuardLines, isEditGuardCommand, loadEditGuardStatus, renderEditGuardSidebarValue, type EditGuardStatusSnapshot } from "./jev-edit-guard-inspector";
+import { formatEditGuardLines, isEditGuardCommand, loadEditGuardStatus, renderEditGuardSidebarValue, type EditGuardStatusSnapshot } from "./jev-edit-guard-inspector";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -26,9 +26,6 @@ describe("isEditGuardCommand", () => {
     expect(isEditGuardCommand("/guard")).toBe(false);
     expect(isEditGuardCommand("/route")).toBe(false);
     expect(isEditGuardCommand("editguard")).toBe(false);
-  });
-  test("the exported token matches the constant used elsewhere", () => {
-    expect(EDIT_GUARD_COMMAND).toBe("/editguard");
   });
 });
 

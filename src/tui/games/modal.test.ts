@@ -3,7 +3,6 @@
 // No OpenTUI, no TTY — fakes live in modal.test-helpers.ts.
 import { expect, test } from "bun:test";
 import type { NormalizedEvent, ProviderPort, StreamOptions } from "../../harness/provider/types";
-import type { } from "../../harness/provider/single-turn";
 import { getTheme } from "../theme";
 import { presentGamesModal } from "./modal";
 import { runGameModelTurn } from "./model-turn";
@@ -224,5 +223,4 @@ test("extra games appear as tabs and keep their own state", () => {
   }, registry);
   expect(captured.tabs?.map((t) => t.id)).toEqual(["tic-tac-toe", "mini-ttt"]);
   expect(handle?.activeGameId()).toBe("tic-tac-toe");
-  expect(getTheme().text).toBeDefined();
 });

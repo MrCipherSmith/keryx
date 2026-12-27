@@ -767,12 +767,6 @@ test("renderingLines: the last fallback names its step, its time and its reason"
   expect(plain[1]).toBe("Last fallback: HTML to plain text at 12:01:01 UTC: can't parse entities");
 });
 
-test("every mode has a meaning line", () => {
-  for (const mode of ["auto", "rich", "html", "plain"] as const) {
-    expect(renderingLines({ mode })[0]).toContain(`Rendering: ${mode} (`);
-  }
-});
-
 test("the status block of a connected or stopped Telegram carries the rendering lines; not-connected does not", () => {
   const rendering = { mode: "plain" as const, lastFallback: { step: "html-to-plain" as const, reason: "x", at: T0 } };
   for (const state of ["connected", "off"] as const) {

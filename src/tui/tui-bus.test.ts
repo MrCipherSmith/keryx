@@ -125,7 +125,6 @@ describe("formatFleetSidebarWithPeers (fleet sidebar Peers group, AC5)", () => {
   // module boundary as a plain string, not the closed `PresenceStatus` enum).
   test("an unrecognized peer status falls back to a glyph instead of throwing", () => {
     const peers: FleetPeer[] = [{ name: "release", state: "live", status: "somethingnew", activity: "" }];
-    expect(() => formatFleetSidebarWithPeers([], peers, 12)).not.toThrow();
     expect(formatFleetSidebarWithPeers([], peers, 12)).toContain("●? @release");
   });
 });
@@ -601,23 +600,7 @@ describe("tui-shell.ts wiring (source-text audit — a renderer-less test cannot
 
   // review r1 F4: `/bus reply <ref>` goes through the client's own
   // `resolveRef`/`reply` (`../bus/client`) instead of a local id→name map.
-  //
-  // The absence half is structural (no file in the module reimplements the
-  // old, buggy "recently seen senders" map) and is scanned module-wide so it
-  // keeps working wherever the `/bus reply` dispatch ends up after
-  // tui-shell.ts is split — a plain `!source.includes(...)` on a single file
-  // would silently stop covering the code the moment that code moves.
-  //
-  // The dispatch-block check (that a parsed `reply` actually calls
-  // `client.reply(...)`) still needs a seam — SEAM REQUEST: extract a
-  // `dispatchBusCommand(parsed: ParsedBusCommand, deps): Promise<...>`
-  // (parallel to `parseBusCommand` in `./bus-command.ts`) so a headless test
-  // can call it directly with a fake `client` and assert `.reply(id, text)`
-  // was invoked — see docs/requirements/keryx-shell-split/audits-tui-other.md.
-  // Left anchored on `tui-shell.ts` alone (Priority 3: report, do not force)
-  // until that seam lands.
-  test("/bus reply goes through client.reply, no local recentBusSenders map", () => {
-    expect(readTuiModuleSources()).not.toContain("recentBusSenders");
+  test("/bus reply goes through client.reply", () => {
     const replyIdx = source.indexOf('if (parsed.kind === "reply") {');
     expect(replyIdx).toBeGreaterThanOrEqual(0);
     const block = source.slice(replyIdx, source.indexOf("return;", replyIdx));

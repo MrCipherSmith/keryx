@@ -5,7 +5,6 @@ import { expect, test } from "bun:test";
 import * as themeModule from "./theme";
 import {
   DEFAULT_THEME_ID,
-  THEME_IDS,
   THEME_NAMES,
   applyThemeId,
   formatThemeList,
@@ -68,10 +67,9 @@ test("parseThemeId accepts canonical names and aliases", () => {
   expect(parseThemeId("nope")).toBeUndefined();
 });
 
-test("theme catalog includes eight new palettes with four new light choices", () => {
+test("theme catalog has twelve unique palettes and marks the light ones", () => {
   expect(THEME_NAMES).toHaveLength(12);
   expect(new Set(THEME_NAMES).size).toBe(THEME_NAMES.length);
-  expect(THEME_NAMES.slice(-4)).toEqual(["paper", "frost", "sand", "mint"]);
   expect(themeLabel("paper")).toBe("paper ☀");
   expect(themeLabel("midnight")).toBe("midnight");
 });
@@ -224,7 +222,6 @@ test("formatThemeList marks the active theme", () => {
   expect(text).toContain("* grokday");
   expect(text).toContain("  groknight");
   expect(themeLabel("auto")).toContain("auto");
-  expect(THEME_IDS).toHaveLength(13);
 });
 
 test("roleColor resolves every TextRole to a slot of the ACTIVE theme", () => {

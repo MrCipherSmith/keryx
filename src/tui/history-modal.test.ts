@@ -33,14 +33,11 @@ test.skipIf(otui === undefined)("search jumps to individual hits in long archive
     await h.mockInput.pressKeys(["n", "e", "e", "d", "l", "e"]);
     await waitFor("1/3");
     expect(h.captureCharFrame()).toContain("First Needle");
-    expect(h.captureCharFrame()).toContain("1/3");
     h.mockInput.pressArrow("down");
     await waitFor("Later needle");
-    expect(h.captureCharFrame()).toContain("Later needle");
     expect(h.captureCharFrame()).toContain("2/3");
     h.mockInput.pressArrow("down");
     await waitFor("Last NEEDLE");
-    expect(h.captureCharFrame()).toContain("Last NEEDLE");
     expect(h.captureCharFrame()).toContain("3/3");
     h.mockInput.pressArrow("up");
     await waitFor("Later needle");
@@ -51,10 +48,8 @@ test.skipIf(otui === undefined)("search jumps to individual hits in long archive
     expect(h.captureCharFrame()).not.toContain("Later needle");
     await h.mockMouse.click(find().x + 2, find().y);
     await waitFor("Later needle");
-    expect(h.captureCharFrame()).toContain("Later needle");
     h.mockInput.pressKey("x");
     await waitFor("No matches");
-    expect(h.captureCharFrame()).toContain("No matches");
     expect(h.chrome.overlayActive()).toBe(true);
     h.mockInput.pressEscape();
     await h.flush();

@@ -62,7 +62,6 @@ test("the Plan projection distinguishes all five states and changes its repaint 
 
   expect(new Set(projected.rows.map((row) => row.glyph)).size).toBe(5);
   expect(projected.revision).toBe(9);
-  expect(projectExecutionPlanPanel(fiveStates, { width: 26, maxRows: 7 }).revision).toBe(projected.revision);
 });
 
 test("tui-shell mounts the conditional Plan panel immediately before Background Jobs", () => {

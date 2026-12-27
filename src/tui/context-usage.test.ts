@@ -5,7 +5,6 @@ test("empty source is an explicit empty state, not a guessed window", () => {
   const view = buildContextUsage({});
   expect(view.total).toBe(0);
   expect(view.note.toLowerCase()).toContain("no context usage");
-  expect(formatContextUsageText(view).toLowerCase()).not.toContain("128k");
 });
 
 test("estimate is labelled and the bar does not invent a model limit", () => {

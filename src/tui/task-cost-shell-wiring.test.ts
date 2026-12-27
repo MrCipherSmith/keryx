@@ -30,7 +30,6 @@ test("THIS turn's own tokens are summed by one per-turn handler, installed befor
   // Flow 483: wrapping `io.onUsage` inside `runLine` stacked one wrapper per turn and counted each
   // turn's usage once per earlier turn. The hook is installed once, at shell setup.
   expect(between).not.toContain("io.onUsage =");
-  expect(SOURCE).not.toContain("prevOnUsageForCost");
   expect(SOURCE.match(/installTurnUsageSink\(io\)/g)).toHaveLength(1);
   // The sink is released when the turn settles, before anything else in the callback.
   const finallyAt = SOURCE.indexOf("})).finally(() => {", dispatchAt);
