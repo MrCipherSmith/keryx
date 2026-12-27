@@ -420,8 +420,8 @@ function bridgeHarness(
           if (verdict) fake.replies.push(text);
           return verdict;
         },
-        requestApproval: async () => "deny" as const,
-        requestChoice: async () => undefined,
+        askApproval: async () => ({ decision: "deny" as const }),
+        askChoice: async () => ({ kind: "none" as const }),
       } as unknown as HistoryClient;
       clients.push(fake);
       return fake;

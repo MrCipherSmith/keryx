@@ -81,9 +81,9 @@ export interface RemoteStatus {
 /** The part of {@link RemoteClient} the bridge uses; tests pass a fake. */
 export type RemoteClientLike = Pick<
   RemoteClient,
-  "start" | "close" | "reply" | "requestApproval" | "requestChoice" | "connected" | "name" | "runTimeoutMs" | "lastHeartbeatAt"
+  "start" | "close" | "reply" | "askApproval" | "askChoice" | "connected" | "name" | "runTimeoutMs" | "lastHeartbeatAt"
 > &
-  Partial<Pick<RemoteClient, "askChoice" | "reportState" | "unconfirmedApprovals" | "askApproval" | "reportApprovalResult" | "permissionMode" | "approvalTimeoutMs">>;
+  Partial<Pick<RemoteClient, "reportState" | "unconfirmedApprovals" | "reportApprovalResult" | "permissionMode" | "approvalTimeoutMs">>;
 
 /** What the topic answered to one approval (flow 396). */
 export interface RemoteApprovalAnswer {
@@ -403,9 +403,6 @@ export class RemoteBridge {
           return undefined;
         }
         try {
-          if (client.askChoice === undefined) {
-            return await client.requestChoice(text, rows, timeoutMs, forUserId);
-          }
           const answer = await client.askChoice(text, rows, timeoutMs, forUserId === undefined ? {} : { forUserId });
           if (answer.kind === "none" && answer.refusal !== undefined) return { refused: answer.refusal };
           return answer.kind === "index" ? answer.index : undefined;
@@ -1005,18 +1002,13 @@ export class RemoteBridge {
     try {
       const text = composeApprovalPrompt(prompt);
       const timeoutMs = options.timeoutMs ?? this.approvalTimeoutMs;
-      if (client.askApproval !== undefined) {
-        const signals = [this.turnAbort?.signal, options.signal].filter((one): one is AbortSignal => one !== undefined);
-        const signal = signals.length === 0 ? undefined : signals.length === 1 ? signals[0] : AbortSignal.any(signals);
-        const got = await client.askApproval(text, timeoutMs, {
-          ...(options.remember === undefined ? {} : { remember: options.remember }),
-          ...(signal === undefined ? {} : { signal }),
-        });
-        answer = mapApprovalAnswer(got, options.remember !== undefined);
-      } else {
-        const decision: unknown = await client.requestApproval(text, timeoutMs);
-        answer = { decision: decision === "allow" || decision === "always" ? "allow" : "deny", always: false };
-      }
+      const signals = [this.turnAbort?.signal, options.signal].filter((one): one is AbortSignal => one !== undefined);
+      const signal = signals.length === 0 ? undefined : signals.length === 1 ? signals[0] : AbortSignal.any(signals);
+      const got = await client.askApproval(text, timeoutMs, {
+        ...(options.remember === undefined ? {} : { remember: options.remember }),
+        ...(signal === undefined ? {} : { signal }),
+      });
+      answer = mapApprovalAnswer(got, options.remember !== undefined);
     } catch {
       answer = { decision: "deny", always: false };
     } finally {
@@ -1066,10 +1058,6 @@ export class RemoteBridge {
     this.push("command", "ask_user question asked in the topic");
     this.openPrompts += 1;
     try {
-      if (client.askChoice === undefined) {
-        const index = await client.requestChoice(text, rows, timeoutMs, forUserId);
-        return index === undefined ? undefined : req.options[index]?.id;
-      }
       const got = await client.askChoice(text, rows, timeoutMs, {
         own: true,
         ...(forUserId === undefined ? {} : { forUserId }),
