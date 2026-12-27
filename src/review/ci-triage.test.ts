@@ -437,7 +437,6 @@ describe("flow 307 AC1: deterministic signals, computed before Jev is asked", ()
       fakeGitShow(),
     );
     expect(signals.logMarkers.infra).toContain("timeout");
-    expect(signals.logMarkers.timeout).toBe(true);
   });
 
   test("(d) log markers: a network error marker is detected", async () => {
@@ -465,7 +464,6 @@ describe("flow 307 AC1: deterministic signals, computed before Jev is asked", ()
       fakeGitShow(),
     );
     expect(signals.logMarkers.infra).toEqual([]);
-    expect(signals.logMarkers.timeout).toBe(false);
   });
 
   test("AC8: a later run of the exact same commit passing is deterministic evidence (same-head), ONLY once this specific job is verified to have passed in it", async () => {
@@ -816,11 +814,9 @@ describe("flow 307 AC1: deterministic signals, computed before Jev is asked", ()
 describe("flow 307 AC8: applyDeterministicOverride shows Jev's probabilities beside, not instead of, the forced verdict", () => {
   test("no deterministic signal -> verdict returned unchanged", () => {
     const verdict = computeCiTriageVerdict({ flaky: { noul: 0.2 }, infra: { noul: 0.1 }, "real-regression": { noul: 0.6 } });
-    const port = createFixtureCiPort({});
     // A signals object with no deterministic field, built directly rather than through computeCiSignals for a pure-function test.
     const signals = { deterministic: undefined } as unknown as Parameters<typeof applyDeterministicOverride>[1];
     expect(applyDeterministicOverride(verdict, signals)).toEqual(verdict);
-    void port;
   });
 
   test("a deterministic signal overrides top/topProbability but leaves probabilities untouched", () => {

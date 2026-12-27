@@ -21,15 +21,11 @@
 // already found deterministically (or asks Jev in parallel and still raises
 // the notice on a deterministic hit even if Jev disagrees/fails/times out).
 
-import { estimateTokens } from "./cost";
 // Through the security facade, not `security/redact` directly — the
 // import-policy ratchet (`src/lib/import-policy.live.test.ts`) is at its cap,
 // and every caller outside `src/security/` reaches redaction through
 // `src/security/service.ts` (that file's own header explains why).
 import { redactSensitiveText } from "../security/service";
-
-/** The vendor's documented combined `state`+`questions` budget (mirrors `jev-client.ts`'s `JEV_TOKEN_BUDGET`). */
-export const TURN_GUARD_TOKEN_BUDGET = 64_000;
 
 /**
  * AC2's documented wall-clock ceiling for one guard call — short because the
@@ -369,14 +365,7 @@ function parseTestCounts(output: string): { passed?: number; failed?: number } {
 
 /** The final message asks the user something, rather than only reporting. */
 function detectAsksQuestion(finalMessage: string): boolean {
-  const trimmed = finalMessage.trim();
-  if (trimmed.length === 0) return false;
-  if (trimmed.endsWith("?")) return true;
-  // Also true when the last non-empty line ends in "?" (a trailing sign-off
-  // line, e.g. "Let me know!", can otherwise hide a real question above it).
-  const lines = trimmed.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
-  const last = lines[lines.length - 1];
-  return last !== undefined && last.endsWith("?");
+  return finalMessage.trim().endsWith("?");
 }
 
 /**
@@ -661,11 +650,6 @@ export function buildTurnGuardState(transcript: TurnGuardTranscript, facts: Turn
     "deterministic facts (computed by keryx, not by the model):",
     ...facts.factLines.map((line) => redactSensitiveText(line)),
   ].join("\n");
-}
-
-/** `state`+`questions`'s estimated token count, for a caller that wants to report it. */
-export function estimateTurnGuardStateTokens(state: string): number {
-  return estimateTokens(state);
 }
 
 export interface TurnGuardVerdict {

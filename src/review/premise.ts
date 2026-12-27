@@ -148,12 +148,7 @@ const ELLIPSIS = "...";
  * Read a premise claims file: a bare object `{ judge, model?, premises: [...] }`. A bare array is refused
  * because it names no judge, and the never-judge-your-own-finding rule cannot be checked against nobody.
  */
-export function parsePremiseClaims(source: unknown): ParsedPremiseClaims | undefined {
-  return source === undefined ? undefined : parseOnePremiseResult(source);
-}
-
-/** One premise result, read as {@link parsePremiseClaims} reads it; a value that is not one throws. */
-function parseOnePremiseResult(source: unknown): ParsedPremiseClaims {
+export function parsePremiseClaims(source: unknown): ParsedPremiseClaims {
   if (!isRecord(source)) {
     throw new Error(
       "A premise result must be an object `{ judge, model?, premises: [...] }`, not an array or a bare value. Nothing was merged.",
@@ -188,9 +183,9 @@ export function parsePremiseClaimSets(source: unknown): ParsedPremiseClaims[] | 
     return undefined;
   }
   if (Array.isArray(source) && source.length > 0 && source.every((entry) => isRecord(entry) && "premises" in entry)) {
-    return source.map(parseOnePremiseResult);
+    return source.map(parsePremiseClaims);
   }
-  return [parseOnePremiseResult(source)];
+  return [parsePremiseClaims(source)];
 }
 
 /** Several parsed premise results rather than one (`Array.isArray` does not narrow a readonly union). */

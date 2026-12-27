@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { coordinatorActivity, coordinatorActivityPage } from "./desk-coordinator";
+import { coordinatorActivityPage } from "./desk-coordinator";
 import { createEventTail } from "./autonomous-progress";
 import { readDeskReviewerProgress } from "./desk-reviewer-progress";
 import { ReviewerActivityRecorder } from "./reviewer-activity";
@@ -256,7 +256,7 @@ test("coordinator activity shows public turns, reviewer questions and their answ
     { type: "assistant", text: "Checked the decision" }, { type: "turn_end", text: "Checked the decision" },
   ];
   save(["run", "events.ndjson"], rows.map(row => JSON.stringify(row)).join("\n") + "\n");
-  expect(coordinatorActivity(directory)).toEqual([
+  expect(coordinatorActivityPage(directory).events).toEqual([
     { kind: "status", text: "Coordinator started" }, { kind: "tool", text: "Started read_file · plan.json" },
     { kind: "result", text: "read_file finished" }, { kind: "status", text: "review-layout · Wave 1 · partial" },
     { kind: "question", questionId, reviewer: "review-layout", text: "Which viewport?" },

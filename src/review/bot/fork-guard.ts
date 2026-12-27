@@ -86,8 +86,3 @@ export function checkPullOpen(facts: PullFacts): BotVerdict {
   }
   return { ok: true };
 }
-
-export function checkPullForBot(facts: PullFacts): BotVerdict {
-  const same = checkSameRepo(facts);
-  return same.ok ? checkPullOpen(facts) : same;
-}

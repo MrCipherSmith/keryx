@@ -61,10 +61,6 @@ function projectEvent(event: Record<string, unknown>): CoordinatorEvent | undefi
   return { kind: "result", text: `${name} finished` };
 }
 
-export function coordinatorActivity(directory: string): CoordinatorEvent[] {
-  return coordinatorActivityPage(directory).events;
-}
-
 /** The cursor is an exclusive byte offset in this attempt's append-only log. */
 export function coordinatorActivityPage(directory: string, before?: number): { events: CoordinatorEvent[]; before?: number } {
   const run = path.join(directory, "run");

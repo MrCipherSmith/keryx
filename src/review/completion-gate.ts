@@ -1375,8 +1375,7 @@ export function reviewGateBackoffMs(stalls: number): number {
 }
 
 /** The state one session's gate keeps between turns: a new turn does not reset how long it has been going nowhere. */
-/** `executed` counts tool calls the session ran (monotonic: compaction rewrites the history, never this). */
-export type ReviewGateSession = { stalls: number; lastSignature: string | undefined; toolCalls: number; emptyRounds: number; executed: number };
+export type ReviewGateSession = { stalls: number; lastSignature: string | undefined; emptyRounds: number };
 
 const gateSessions = new WeakMap<object, ReviewGateSession>();
 
@@ -1384,7 +1383,7 @@ const gateSessions = new WeakMap<object, ReviewGateSession>();
 export function reviewGateSession(history: object): ReviewGateSession {
   let session = gateSessions.get(history);
   if (session === undefined) {
-    session = { stalls: 0, lastSignature: undefined, toolCalls: 0, emptyRounds: 0, executed: 0 };
+    session = { stalls: 0, lastSignature: undefined, emptyRounds: 0 };
     gateSessions.set(history, session);
   }
   return session;

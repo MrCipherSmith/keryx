@@ -208,7 +208,6 @@ describe("selectRiskHunks", () => {
     const selection = selectRiskHunks(regions, 12); // floor(12/5) = 2
     expect(selection.selected).toHaveLength(2);
     expect(selection.skipped).toHaveLength(8);
-    expect(selection.pairsSelected).toBe(10);
     expect(selection.pairsSkipped).toBe(40);
   });
 

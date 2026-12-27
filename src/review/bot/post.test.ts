@@ -409,6 +409,15 @@ describe("postBotReview", () => {
     if (fork.result.ok) return;
     expect(fork.result.stage).toBe("fork-guard");
     expect(fork.port.posts).toEqual([]);
+    // The fork reason comes first, so a fork PR is never described as merely closed.
+    const closedFork = await post(
+      root,
+      { send: true },
+      pullFixture({ state: "closed", head: { sha: HEAD, ref: "x", repo: { full_name: "mallory/app", id: 99 } } }),
+    );
+    expect(closedFork.result.ok).toBe(false);
+    if (closedFork.result.ok) return;
+    expect(closedFork.result.stage).toBe("fork-guard");
   });
 
   test("a finding whose text fails the security output check is withheld and counted, the rest still post", async () => {

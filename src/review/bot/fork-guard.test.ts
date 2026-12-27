@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkPullForBot, checkPullOpen, checkSameRepo, readPullFacts } from "./fork-guard";
+import { checkPullOpen, checkSameRepo, readPullFacts } from "./fork-guard";
 
 function pull(overrides: Record<string, unknown> = {}): unknown {
   return {
@@ -81,20 +81,5 @@ describe("checkPullOpen", () => {
     expect(merged.ok).toBe(false);
     if (!merged.ok) expect(merged.reason).toContain("merged");
     expect(checkPullOpen(readPullFacts([])).ok).toBe(false);
-  });
-});
-
-describe("checkPullForBot", () => {
-  test("the fork reason comes first, so a fork PR is never described as merely closed", () => {
-    const facts = readPullFacts(
-      pull({ state: "closed", head: { sha: "abc1234567", repo: { full_name: "mallory/app", id: 99 } } }),
-    );
-    const verdict = checkPullForBot(facts);
-    expect(verdict.ok).toBe(false);
-    if (!verdict.ok) expect(verdict.reason).toMatch(/fork/i);
-  });
-
-  test("a same-repo open pull passes", () => {
-    expect(checkPullForBot(readPullFacts(pull()))).toEqual({ ok: true });
   });
 });

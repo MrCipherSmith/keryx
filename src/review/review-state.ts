@@ -480,7 +480,6 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
         last.openedAt = at;
         if (!input.deadline) delete last.deadline;
       }
-      syncLastPass(last);
       if (sessionId !== null && sessionId !== last.sessionId) addSession(last, sessionId, at);
       review.state = "reviewing";
       return {

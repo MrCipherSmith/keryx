@@ -9,8 +9,6 @@
 import path from "node:path";
 import { writeFileAtomic } from "../lib/fs";
 import {
-  DEFAULT_MAX_DISPATCHES,
-  DEFAULT_MAX_MINUTES,
   PLAN_CONFIRMATION_FILE,
   estimatePackage,
   planConfirmed as estimatePlanConfirmed,
@@ -33,9 +31,6 @@ export type PlanConfirmation = {
   /** Flow 467: the question the host asked and the answer that came back; set only with `confirmedVia: "host-question"`. */
   hostQuestion?: HostQuestion | undefined;
 } & CardPress;
-
-/** The default threshold, as estimate.ts holds it (routing.config.json may change it per project). */
-export const DEFAULT_PLAN_THRESHOLD = { dispatches: DEFAULT_MAX_DISPATCHES, minutes: DEFAULT_MAX_MINUTES } as const;
 
 /** What the plan confirmation needs from an estimate: the numbers the operator sees and what they bind to. */
 export type PlanNumbers = Pick<RoundEstimate, "dispatches" | "minutes" | "perRole" | "slicePlan" | "overThreshold"> & { parallelism?: number | undefined; waveBytes?: number | undefined };

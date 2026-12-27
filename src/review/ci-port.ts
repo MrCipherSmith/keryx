@@ -23,7 +23,6 @@
 export interface CiJobSummary {
   readonly name: string;
   readonly conclusion: string | null;
-  readonly status?: string;
 }
 
 export interface CiRunInfo {
@@ -176,7 +175,7 @@ function repoArgs(repo: string | undefined): string[] {
 }
 
 interface GhJobsJson {
-  readonly jobs?: readonly { readonly name?: string; readonly conclusion?: string | null; readonly status?: string }[];
+  readonly jobs?: readonly { readonly name?: string; readonly conclusion?: string | null }[];
   readonly workflowName?: string;
   readonly headBranch?: string;
   readonly headSha?: string;
@@ -212,7 +211,6 @@ export function createGhCiPort(spawn: CiSpawn = defaultCiSpawn, repo?: string): 
         jobs: (parsed.jobs ?? []).map((j) => ({
           name: j.name ?? "",
           conclusion: j.conclusion ?? null,
-          ...(j.status !== undefined ? { status: j.status } : {}),
         })),
       };
     },
@@ -284,7 +282,6 @@ export function createGhCiPort(spawn: CiSpawn = defaultCiSpawn, repo?: string): 
             jobs: (parsed.jobs ?? []).map((j) => ({
               name: j.name ?? "",
               conclusion: j.conclusion ?? null,
-              ...(j.status !== undefined ? { status: j.status } : {}),
             })),
           });
         } catch {

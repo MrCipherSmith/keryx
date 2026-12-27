@@ -705,15 +705,18 @@ describe("the verdict reaches the review record", () => {
 
   test("the pre-filter half is carried through when a scope is supplied", async () => {
     const { root, scope } = await ingest({
-      scopeCounts: {
-        filesSeen: 2388,
-        filesRetained: 2364,
-        filesDropped: 24,
-        blocksSeen: 4575,
-        blocksRetained: 4560,
-        blocksDropped: 15,
-        changedLinesRetained: 900,
-        changedLinesDropped: 1200,
+      scope: {
+        drops: [],
+        counts: {
+          filesSeen: 2388,
+          filesRetained: 2364,
+          filesDropped: 24,
+          blocksSeen: 4575,
+          blocksRetained: 4560,
+          blocksDropped: 15,
+          changedLinesRetained: 900,
+          changedLinesDropped: 1200,
+        },
       },
     });
     try {

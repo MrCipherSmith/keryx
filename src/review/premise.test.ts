@@ -423,7 +423,6 @@ describe("the claims file", () => {
 
   test("reads the judge and model once", () => {
     expect(parsePremiseClaims({ judge: " review-premise ", model: "opus", premises: [] })).toEqual({ judge: "review-premise", model: "opus", claims: [] });
-    expect(parsePremiseClaims(undefined)).toBeUndefined();
   });
 
   test("the model is recorded on each premise", () => {

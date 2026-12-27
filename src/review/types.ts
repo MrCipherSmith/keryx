@@ -796,9 +796,6 @@ export type ManagedReviewInput = {
    * What the pre-filter removed, from `keryx review scope --json`: the counts
    * AND the reason for every individual drop.
    *
-   * This is the supported channel. {@link ManagedReviewInput.scopeCounts} is the
-   * counts-only form kept for callers that hold nothing else; when both are
-   * present this one wins, because it is the only one that satisfies AC5.
    *
    * Optional, and its absence is recorded as "not recorded" rather than as
    * zero: "the pre-filter dropped nothing" and "no pre-filter ran" are different
@@ -806,8 +803,6 @@ export type ManagedReviewInput = {
    * `dismissed-out-of-scope = 0` meaning "not written down".
    */
   scope?: ReviewScopeRecordLike | undefined;
-  /** The counts half of {@link ManagedReviewInput.scope}, when that is all the caller has. */
-  scopeCounts?: ReviewScopeCountsLike | undefined;
   /**
    * Findings cap, per reviewer. Defaults to
    * {@link module:review/caps.DEFAULT_MAX_FINDINGS_PER_REVIEWER} — the default
