@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { collectFiles, exemptions, isWasIsRow, scanText, scanTree } from "./check-retired-cli-spellings";
+import { collectFiles, exemptions, pairedCellRanges, scanText, scanTree } from "./check-retired-cli-spellings";
+
+const isWasIsRow = (line: string): boolean => pairedCellRanges(line).length > 0;
 
 /**
  * `scanTree()` walks the entire documentation corpus — ~1000 markdown files

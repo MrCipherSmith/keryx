@@ -155,15 +155,6 @@ export function pairedCellRanges(line: string): Array<{ start: number; end: numb
 }
 
 /**
- * True when the row contains at least one genuine was->is pair. Kept for the
- * tests that ask about a row as a whole; the scan itself asks the narrower
- * question — which cell is the occurrence sitting in.
- */
-export function isWasIsRow(line: string): boolean {
-  return pairedCellRanges(line).length > 0;
-}
-
-/**
  * Each retired spelling and the one thing it became.
  *
  * A map rather than two loose regexes, so `keryx mcp serve` cannot be excused
