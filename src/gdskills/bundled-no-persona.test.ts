@@ -31,8 +31,6 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   HARNESS_HOME_ROOTS,
-  PERSONAL_MARKER_PATTERNS,
-  PERSONA_PATTERNS,
   homePathOffenders,
   personaOffenders,
 } from "./bundled-eval";
@@ -60,32 +58,8 @@ function relative(file: string): string {
   return path.relative(BUNDLED, file);
 }
 
-test("AC1: no file under src/gdskills/bundled names the reviewer this flow removed", () => {
-  const offenders: string[] = [];
-  for (const file of bundledFiles()) {
-    const text = read(file);
-    for (const { pattern, why } of PERSONA_PATTERNS) {
-      if (pattern.test(text)) offenders.push(`${relative(file)}: ${why}`);
-    }
-  }
-  expect(offenders).toEqual([]);
-});
-
-test("AC1: no file under src/gdskills/bundled carries the reviewer's speech markers", () => {
-  const offenders: string[] = [];
-  for (const file of bundledFiles()) {
-    const text = read(file);
-    for (const { pattern, why } of PERSONAL_MARKER_PATTERNS) {
-      if (pattern.test(text)) offenders.push(`${relative(file)}: ${why}`);
-    }
-  }
-  expect(offenders).toEqual([]);
-});
-
-test("AC1: the shared persona predicate is the one applied, line by line", () => {
-  // The per-file loops above answer "does this tree carry a persona"; this
-  // answers "is the predicate that decides it the same one the §5.3 sweep
-  // uses". Deleting the import to inline the patterns again fails here.
+test("AC1: no file under src/gdskills/bundled carries the removed reviewer's name or speech markers", () => {
+  // The same predicate the §5.3 sweep uses, applied line by line.
   const offenders: string[] = [];
   for (const file of bundledFiles()) {
     for (const offender of personaOffenders(read(file))) {

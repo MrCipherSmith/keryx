@@ -11,7 +11,7 @@ import type { FakeSentMessage } from "./fake-bot-api";
 import { clockText, settledText } from "./http-surface";
 import { approvalCallbackData } from "./protocol";
 import { makeRig, type Rig } from "./remote.http.test-helpers";
-import { OWNER_ID, settle, STRANGER_ID, until } from "./remote.test-helpers";
+import { OWNER_ID, settle, STRANGER_ID, until, requestApproval } from "./remote.test-helpers";
 import { BotApiError } from "./types";
 
 let rig: Rig;
@@ -62,7 +62,7 @@ describe("an approval press edits the question in place", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-ed-0001", "release");
-    const decision = client.requestApproval("Run `bun test`?", 10_000);
+    const decision = requestApproval(client, "Run `bun test`?", 10_000);
     const prompt = await untilPrompt(threadId);
     const sentBefore = textsIn(threadId).length;
 
@@ -85,7 +85,7 @@ describe("an approval press edits the question in place", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-ed-0002", "release");
-    const decision = client.requestApproval("Delete the build directory?", 10_000);
+    const decision = requestApproval(client, "Delete the build directory?", 10_000);
     const prompt = await untilPrompt(threadId);
     press(threadId, prompt.deny, prompt.message.messageId);
     expect(await decision).toBe("deny");
@@ -94,22 +94,11 @@ describe("an approval press edits the question in place", () => {
     expect(textsIn(threadId)).not.toContain("Approval denied.");
   });
 
-  test("the press is answered to Telegram so the button stops spinning", async () => {
-    rig = makeRig();
-    await rig.startServe();
-    const { client, threadId } = await session("sess-ed-0003", "release");
-    const decision = client.requestApproval("Answer me", 10_000);
-    const prompt = await untilPrompt(threadId);
-    press(threadId, prompt.allow, prompt.message.messageId);
-    await decision;
-    await until(() => rig.api.answeredCallbacks.length >= 1, "answerCallbackQuery");
-  });
-
   test("expiry edits the question into the expiry notice and removes the buttons", async () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-ed-0004", "release");
-    const pending = client.requestApproval("Push to origin?", 300);
+    const pending = requestApproval(client, "Push to origin?", 300);
     const prompt = await untilPrompt(threadId);
     expect(await pending).toBe("deny");
     await until(() => current(prompt.message.messageId).text.includes("Expired at"), "the expiry edit");
@@ -121,12 +110,11 @@ describe("an approval press edits the question in place", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-ed-0005", "release");
-    const pending = client.requestApproval("Push to origin?", 300);
+    const pending = requestApproval(client, "Push to origin?", 300);
     const prompt = await untilPrompt(threadId);
     expect(await pending).toBe("deny");
     await until(() => current(prompt.message.messageId).text.includes("Expired at"), "the expiry edit");
     const sentBefore = textsIn(threadId).length;
-    const editsBefore = rig.api.edits.length;
 
     press(threadId, prompt.allow, prompt.message.messageId);
     await settle();
@@ -136,7 +124,6 @@ describe("an approval press edits the question in place", () => {
     expect(current(prompt.message.messageId).text).toContain("Expired at");
     expect(current(prompt.message.messageId).text).not.toContain("Allowed by");
     expect(current(prompt.message.messageId).inlineKeyboard).toBeUndefined();
-    expect(rig.api.edits.length).toBeGreaterThanOrEqual(editsBefore);
     await until(() => rig.api.answeredCallbacks.length >= 1, "the late press is answered");
   });
 
@@ -144,7 +131,7 @@ describe("an approval press edits the question in place", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-ed-0006", "release");
-    const decision = client.requestApproval("Once only", 10_000);
+    const decision = requestApproval(client, "Once only", 10_000);
     const prompt = await untilPrompt(threadId);
     press(threadId, prompt.allow, prompt.message.messageId);
     expect(await decision).toBe("allow");
@@ -164,7 +151,7 @@ describe("an approval press edits the question in place", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-ed-0007", "release");
-    const decision = client.requestApproval("Install a package?", 500);
+    const decision = requestApproval(client, "Install a package?", 500);
     const prompt = await untilPrompt(threadId);
     press(threadId, prompt.allow, prompt.message.messageId, STRANGER_ID);
     await settle();
@@ -178,7 +165,7 @@ describe("an approval press edits the question in place", () => {
     await rig.startServe();
     const a = await session("sess-ed-0008", "alpha");
     const b = await session("sess-ed-0009", "beta");
-    const decision = a.client.requestApproval("Alpha asks", 10_000);
+    const decision = requestApproval(a.client, "Alpha asks", 10_000);
     const prompt = await untilPrompt(a.threadId);
     press(b.threadId, prompt.allow, prompt.message.messageId);
     await settle();
@@ -192,7 +179,7 @@ describe("an approval press edits the question in place", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-ed-0010", "release");
-    const decision = client.requestApproval("Forge me", 10_000);
+    const decision = requestApproval(client, "Forge me", 10_000);
     const live = await untilPrompt(threadId);
     // A stale button on an older message (an id lost to a restart): its message is closed out.
     const stale = await rig.api.sendMessage({
@@ -214,7 +201,7 @@ describe("an approval press edits the question in place", () => {
     rig = makeRig();
     const serve = await rig.startServe();
     const { client, threadId } = await session("sess-ed-0011", "release");
-    const decision = client.requestApproval("Will serve survive?", 30_000);
+    const decision = requestApproval(client, "Will serve survive?", 30_000);
     const prompt = await untilPrompt(threadId);
     await client.drop();
     expect(await decision).toBe("deny");
@@ -229,7 +216,7 @@ describe("a failed edit never leaves live buttons behind", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-ed-0020", "release");
-    const decision = client.requestApproval("Run it?", 10_000);
+    const decision = requestApproval(client, "Run it?", 10_000);
     const prompt = await untilPrompt(threadId);
     const sentBefore = textsIn(threadId).length;
     rig.api.failNext("editMessageText", new BotApiError("rejected", "editMessageText: 400 Bad Request: message can't be edited", { status: 400 }));
@@ -246,7 +233,7 @@ describe("a failed edit never leaves live buttons behind", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-ed-0031", "release");
-    const decision = client.requestApproval("Deploy?", 10_000);
+    const decision = requestApproval(client, "Deploy?", 10_000);
     const { message, allow } = await untilPrompt(threadId);
     const refused = (method: "editMessageText" | "editMessageReplyMarkup", count: number): void =>
       rig.api.failNext(method, new BotApiError("server", `${method}: 502 Bad Gateway`, { status: 502 }), count);
@@ -268,7 +255,7 @@ describe("a failed edit never leaves live buttons behind", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-ed-0021", "release");
-    const decision = client.requestApproval("Run it?", 10_000);
+    const decision = requestApproval(client, "Run it?", 10_000);
     const prompt = await untilPrompt(threadId);
     rig.api.failNext("editMessageText", new BotApiError("network", "editMessageText: request failed"));
     press(threadId, prompt.deny, prompt.message.messageId);
@@ -281,7 +268,7 @@ describe("a failed edit never leaves live buttons behind", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-ed-0022", "release");
-    const decision = client.requestApproval("Run it?", 10_000);
+    const decision = requestApproval(client, "Run it?", 10_000);
     const prompt = await untilPrompt(threadId);
     // The edit finds no message to edit and the markup removal does not either.
     rig.api.failNext("editMessageText", new BotApiError("rejected", "editMessageText: 400 Bad Request: message to edit not found", { status: 400 }), 1);

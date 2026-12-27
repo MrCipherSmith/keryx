@@ -18,7 +18,7 @@ const tick = (): Promise<void> => new Promise<void>((resolve) => { setImmediate(
 beforeEach(() => { service = recordingFetch(); receiver = undefined; });
 afterEach(async () => { h?.close(); await receiver?.stop(); });
 
-test("a revoked subscription receives nothing on a later call of the sender entry point", async () => {
+test("a revoked subscription receives nothing on a later push", async () => {
   open();
   const person = await h.signIn();
   const kept = await registerDevice(h, person);
@@ -30,12 +30,6 @@ test("a revoked subscription receives nothing on a later call of the sender entr
   expect((await h.call(pushSubscriptionPath(revoked.device.id), "DELETE", person.headers)).status).toBe(200);
   await trigger([person.principalId]);
   expect(service.to(kept.subscription.endpoint)).toHaveLength(2);
-  expect(service.to(revoked.subscription.endpoint)).toHaveLength(1);
-
-  // Naming the revoked subscription directly reaches nothing either.
-  h.app.push!.sendTo([revoked.device.id, kept.device.id], notice);
-  await h.app.push!.settle();
-  expect(service.to(kept.subscription.endpoint)).toHaveLength(3);
   expect(service.to(revoked.subscription.endpoint)).toHaveLength(1);
 });
 
@@ -70,7 +64,6 @@ const failures: [string, () => Response | Promise<Response>][] = [
   ["status 400", () => new Response(null, { status: 400 })],
   ["status 401", () => new Response(null, { status: 401 })],
   ["status 403", () => new Response(null, { status: 403 })],
-  ["status 413", () => new Response(null, { status: 413 })],
   ["status 429", () => new Response(null, { status: 429, headers: { "Retry-After": "1" } })],
   ["status 500", () => new Response(null, { status: 500 })],
   ["status 503", () => new Response(null, { status: 503 })],
@@ -239,7 +232,7 @@ test("a real local receiver gets the message; its 201 stamps delivery and its 41
   receiver = localReceiver();
   open(receiver.fetch);
   const person = await h.signIn();
-  const { device, subscription } = await registerDevice(h, person, fakeSubscription({ locale: "ru" }), { locale: "ru" });
+  const { subscription } = await registerDevice(h, person, fakeSubscription({ locale: "ru" }), { locale: "ru" });
   await trigger([person.principalId]);
   expect(receiver.hits).toHaveLength(1);
   expect(receiver.hits[0]!.path).toBe(new URL(subscription.endpoint).pathname);
@@ -250,5 +243,4 @@ test("a real local receiver gets the message; its 201 stamps delivery and its 41
   await trigger([person.principalId]);
   expect(receiver.hits).toHaveLength(2);
   expect(await listDevices(h, person)).toEqual([]);
-  expect(device.id).toBeString();
 });

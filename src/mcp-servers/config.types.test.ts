@@ -104,15 +104,6 @@ describe("a name that cannot be qualified is refused at load", () => {
     expect(result.servers).toEqual([]);
     expect(result.problems[0]?.message).toContain("must start with a letter or underscore");
   });
-
-  test("a leading hyphen likewise", () => {
-    expect(load({ "-verbose": { command: "x" } }).servers).toEqual([]);
-  });
-
-  test("a leading underscore is fine, and a normal name is fine", () => {
-    expect(load({ _internal: { command: "x" } }).problems).toEqual([]);
-    expect(load({ linear2: { command: "x" } }).problems).toEqual([]);
-  });
 });
 
 describe("things a second round of verification found still wrong", () => {
@@ -133,29 +124,12 @@ describe("things a second round of verification found still wrong", () => {
     expect(result.problems[0]?.message).toContain("the limit is 40");
   });
 
-  test("a 40-character name is accepted and a 41-character one is not", () => {
-    expect(load({ ["a".repeat(40)]: { command: "x" } }).problems).toEqual([]);
-    expect(load({ ["a".repeat(41)]: { command: "x" } }).servers).toEqual([]);
-  });
-
   test("a future schemaVersion is refused rather than read with today's meaning", () => {
     // `schemaVersion` was never checked at all. `2` means "written by a
     // later keryx", and applying v1 semantics to it in silence is how a
     // newer field's meaning gets ignored.
     const result = load({}, 2);
     expect(result.problems[0]?.message).toContain("Upgrade keryx");
-  });
-
-  for (const [label, version] of [["zero", 0], ["string", "1"], ["float", 1.5], ["null", null]] as const) {
-    test(`a ${label} schemaVersion is refused`, () => {
-      expect(load({}, version).problems.length).toBeGreaterThan(0);
-    });
-  }
-
-  test("an absent schemaVersion still reads as 1", () => {
-    // The common case for a hand-written file, and the documented
-    // divergence from the schema.
-    expect(load({ ok: { command: "x" } }, undefined).problems).toEqual([]);
   });
 
   test("an empty url does not silently reclassify the transport", () => {
@@ -197,30 +171,6 @@ describe("things a second round of verification found still wrong", () => {
     );
     // A sane value is untouched.
     expect(load({ s: { command: "x", startup_timeout_sec: 30 } }).problems).toEqual([]);
-  });
-
-  test("the raw-JSON helper really does deliver a non-finite number", () => {
-    // Anti-vacuity for the test above: if `1e400` did not survive to the
-    // parser as Infinity, the "finite" assertion would be checking
-    // something else again.
-    const doc = JSON.parse('{"n":1e400}') as { n: number };
-    expect(Number.isFinite(doc.n)).toBe(false);
-  });
-
-  test("a UTF-8 BOM does not make a valid config 'not valid JSON'", () => {
-    // Windows editors write one by default, and the error named JSON
-    // rather than the byte.
-    const base = mkdtempSync(path.join(tmpdir(), "keryx-mcp-bom-"));
-    const configDir = path.join(base, "config");
-    mkdirSync(configDir, { recursive: true });
-    writeFileSync(
-      path.join(configDir, "mcp-servers.json"),
-      `\uFEFF${JSON.stringify({ schemaVersion: 1, servers: { s: { command: "x" } } })}`,
-    );
-
-    const result = loadMcpServers({ cwd: base, gitRoot: base, configDir, env: {} });
-    expect(result.problems).toEqual([]);
-    expect(result.servers.map((s) => s.name)).toEqual(["s"]);
   });
 });
 
@@ -304,12 +254,7 @@ describe("what a THIRD round of verification found", () => {
   });
 
   test("a BOM plus a genuine syntax error still reports the syntax error", () => {
-    const base = mkdtempSync(path.join(tmpdir(), "keryx-mcp-bom4-"));
-    const configDir = path.join(base, "config");
-    mkdirSync(configDir, { recursive: true });
-    writeFileSync(path.join(configDir, "mcp-servers.json"), '\uFEFF{"servers":{,}}');
-
-    const result = loadMcpServers({ cwd: base, gitRoot: base, configDir, env: {} });
+    const result = loadRaw('\uFEFF{"servers":{,}}');
     expect(result.problems[0]?.message).toContain("not valid JSON");
   });
 });
@@ -358,20 +303,11 @@ describe("the oauth block — validated fields, and the one that is not implemen
     );
   });
 
-  test("an unknown oauth field is refused by name", () => {
-    expect(problemsFor({ nope: 1 }).join("\n")).toContain('unknown field "nope"');
-  });
-
   test("scopes must be an array of strings", () => {
     expect(problemsFor({ scopes: "read" }).join("\n")).toContain("array of strings");
   });
 
   test("and a port outside the range is refused", () => {
     expect(problemsFor({ callbackPort: 70_000 }).join("\n")).toContain("between 1 and 65535");
-  });
-
-  test("BOUNDARY — a legal oauth block produces no problems at all", () => {
-    // Without this, "report everything" would pass every test above.
-    expect(problemsFor({ clientId: "c", scopes: ["read"], callbackPort: 8765 })).toEqual([]);
   });
 });

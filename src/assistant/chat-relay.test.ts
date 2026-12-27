@@ -95,9 +95,9 @@ function proposeSpy(): { calls: () => number; propose: (input: ProposeInput) => 
   let calls = 0;
   return {
     calls: () => calls,
-    propose: async (input) => {
+    propose: async () => {
       calls += 1;
-      return { ok: true, text: ALLOW, model: { providerId: "p", modelId: "m" }, tier: input.tier };
+      return { ok: true, text: ALLOW, model: { providerId: "p", modelId: "m" } };
     },
   };
 }
@@ -658,7 +658,7 @@ describe("flow 542: the sweep reads little and says what it did", () => {
   test("F-034: an ordinary pending row's record is read once and its request is never read for the settled-row pass", async () => {
     const desktop = pendingDesktop();
     const result = raceApproval(relaySeam(), desktop);
-    const row = await waitFor(() => listPending(dir)[0]);
+    await waitFor(() => listPending(dir)[0]);
     const api = new FakeBotApi();
     // An ordinary row: posted through the provider path, so its record does not carry the chat's reason.
     escalationModule.writeEscalation({ requestId: "ordinary1", chatId: api.chatId, threadId: 1, messageId: 1, sentAt: new Date().toISOString(), text: "x", reason: "suggest-only", model: null, rightsVersion: 1, verbs: ["allow", "deny"] }, dir);
@@ -682,7 +682,6 @@ describe("flow 542: the sweep reads little and says what it did", () => {
     }
     desktop.resolve({ kind: "result", result: allowOnce });
     await result;
-    void row;
   });
 
   test("F-080: the inbox is listed once by the settled-row pass, not on every sweep, and a row posted later is still closed", async () => {

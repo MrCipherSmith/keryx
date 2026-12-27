@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import * as validators from "./generated/validators.js";
 import type { Control, MachineFrame } from "./generated/types";
 export type * from "./generated/types";
-export const PROTOCOL_VERSION = 2 as const;
 export const MACHINE_SUBPROTOCOL = "keryx.hub.machine.v2";
 export const LIMITS = Object.freeze({ frameBytes: 65536, logChunkBytes: 8192, bufferBytes: 262144, taskBytes: 32768, runLogBytes: 10485760, eventPageCount: 500, eventPageBytes: 524288, historyPageCount: 100, pendingCommands: 1000, pendingSessionItems: 100, grantMs: 5000, controllerMs: 60000, heartbeatMs: 20000, heartbeatTimeoutMs: 60000 });
 export type ProtocolError = { code: string; message: string };

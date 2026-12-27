@@ -155,32 +155,6 @@ export interface OpenAiCompatProviderDeps {
   readonly idleTimeoutMs?: number;
 }
 
-/** One model advertised by {@link OpenAiCompatEngine.descriptorDocument}. */
-export interface OpenAiCompatModelDescriptor {
-  modelId: string;
-  revision: string;
-}
-
-/**
- * The durable, schema-validating descriptor document for this engine.
- * Validates against the frozen `provider-descriptor.schema.json` with
- * storage/retention/continuation pinned to `false` (storage-off contract).
- */
-export interface OpenAiCompatProviderDescriptorDocument {
-  schemaVersion: number;
-  providerId: string;
-  providerRevision: string;
-  models: OpenAiCompatModelDescriptor[];
-  capabilities: {
-    streaming: boolean;
-    tools: boolean;
-    parallelToolCalls: boolean;
-    cancellation: boolean;
-    structuredOutput?: boolean;
-  };
-  remoteState: { storage: false; retention: false; continuation: false };
-}
-
 /**
  * Identity parameters distinguishing one OpenAI-compatible gateway from
  * another. Everything else (SSE parsing, tool-call accumulation, the SSRF
@@ -190,12 +164,10 @@ export interface OpenAiCompatProviderDescriptorDocument {
 export interface OpenAiCompatIdentity {
   /** Default base URL used when the grant supplies none. */
   readonly defaultBaseUrl: string;
-  /** Stable provider revision advertised by `describe()` / `descriptorDocument()`. */
+  /** Stable provider revision advertised by `describe()`. */
   readonly providerRevision: string;
-  /** Provider id advertised by `describe()` / `descriptorDocument()` (e.g. `"ollama"`, `"openrouter"`). */
+  /** Provider id advertised by `describe()` (e.g. `"ollama"`, `"openrouter"`). */
   readonly providerId: string;
-  /** The single model this adapter's `descriptorDocument()` pins. */
-  readonly defaultModel: OpenAiCompatModelDescriptor;
   /**
    * Human-readable vendor label used inside error messages (e.g. `"Ollama"`,
    * `"OpenRouter"`). Defaults to `providerId` verbatim when omitted. Kept
@@ -573,23 +545,6 @@ export class OpenAiCompatEngine implements ProviderPort {
       // Flow 534: the remote API refuses a tool-bearing request when an earlier assistant
       // tool-call turn lacks its `reasoning_content` (see `resolveAssistantReplay`).
       ...(reasoning.requiresToolReplay ? { requiresToolReplay: true as const } : {}),
-    };
-  }
-
-  descriptorDocument(): OpenAiCompatProviderDescriptorDocument {
-    return {
-      schemaVersion: 1,
-      providerId: this.identity.providerId,
-      providerRevision: this.identity.providerRevision,
-      models: [{ modelId: this.identity.defaultModel.modelId, revision: this.identity.defaultModel.revision }],
-      capabilities: {
-        streaming: true,
-        tools: true,
-        parallelToolCalls: true,
-        cancellation: true,
-        structuredOutput: false,
-      },
-      remoteState: { storage: false, retention: false, continuation: false },
     };
   }
 

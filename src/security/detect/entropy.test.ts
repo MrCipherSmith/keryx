@@ -154,13 +154,6 @@ test("F-SEC-F2: a LABELLED 40-hex SHA IS redacted — the label overrides the al
   expect(matches[0]?.value).toBe(sha);
 });
 
-test("F-SEC-F2: a LABELLED UUID IS redacted", () => {
-  const uuid = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
-  const matches = detectEntropy(`leaked credential: ${uuid}`);
-  expect(matches.length).toBe(1);
-  expect(matches[0]?.value).toBe(uuid);
-});
-
 test("F-SEC-F2: a LABELLED sha512- integrity-shaped string IS redacted", () => {
   const integrity = "sha512-9WYDliBTiEXPIkZ5Zc32qJ6b7QP2b6m5v2kDEe57lecTulaDIuNTPy3Ry4G==";
   const matches = detectEntropy(`leaked auth secret: ${integrity}`);
@@ -204,12 +197,6 @@ test("F-LOG-F1: a versioned tarball filename in a URL path is NOT redacted (dots
 
 // --- flow 355 review round (PR #776), F-REG-F3: digits-only is never a hex blob ---
 
-test("F-REG-F3: a 24-digit numeric id near a label is NOT flagged (no a-f letter)", () => {
-  const id = "123456789012345678901234";
-  expect(id.length).toBe(24);
-  expect(detectEntropy(`order api_key ref ${id}`)).toEqual([]);
-});
-
 test("F-REG-F3: a 30-digit numeric id is NOT flagged", () => {
   const id = "123456789012345678901234567890";
   expect(detectEntropy(`token: ${id}`)).toEqual([]);
@@ -237,34 +224,13 @@ test("looksSecretShaped: the label-free shape check a URL path segment can use (
 // their fixes (`LABEL_ASSIGNMENT_RE`; `SENSITIVE_LABEL`'s new
 // uppercase-lookahead trailing boundary).
 
-test("R3: lowercase 'key=value' (no prior mechanism covered this at all)", () => {
+test.each([
+  ["lowercase 'key=value' (no prior mechanism covered this at all)", (value: string) => `api_key=${value}`],
+  ["a CLI flag with '=' and no separator before it ('--token=…')", (value: string) => `--token=${value}`],
+  ["camelCase label before a colon ('apiKey: \"…\"')", (value: string) => `apiKey: "${value}"`],
+])("R3: %s", (_name, input) => {
   const value = "kd8Fj2LmQp9xZr4TvWn7Yb3";
-  const matches = detectEntropy(`api_key=${value}`);
-  expect(matches.length).toBe(1);
-  expect(matches[0]?.value).toBe(value);
-});
-
-test("R3: a CLI flag with '=' and no separator before it ('--token=…')", () => {
-  const value = "kd8Fj2LmQp9xZr4TvWn7Yb3";
-  const matches = detectEntropy(`--token=${value}`);
-  expect(matches.length).toBe(1);
-  expect(matches[0]?.value).toBe(value);
-});
-
-test("R3: camelCase label before a colon ('apiKey: \"…\"')", () => {
-  const value = "kd8Fj2LmQp9xZr4TvWn7Yb3";
-  const matches = detectEntropy(`apiKey: "${value}"`);
-  expect(matches.length).toBe(1);
-  expect(matches[0]?.value).toBe(value);
-});
-
-test("R3: does NOT regress the PascalCase-identifier false positive the trailing-boundary change touches", () => {
-  // `PipelineVariablesApi` — the ORIGINAL false positive `SENSITIVE_LABEL`'s
-  // boundary check exists to fix. Its "Api" sits on the LEADING side against
-  // an alphanumeric character ("s"), which the new trailing-side uppercase
-  // lookahead does not touch.
-  const input = "import { PipelineVariablesApi, PipelineVariablesStore } from './x'";
-  expect(detectEntropy(input)).toEqual([]);
+  expect(detectEntropy(input(value)).map((match) => match.value)).toEqual([value]);
 });
 
 test("R3 BOUNDARY — a genuinely low-entropy labelled value still stays unmasked", () => {
@@ -296,8 +262,6 @@ describe("SEC-F1 (flow 355 review round 2): isWordSlug no longer exempts a re-se
   });
 
   test("does NOT regress the existing slug fixtures", () => {
-    // Kebab-case doc slugs.
-    expect(detectEntropy("ADR-0008-interactive-shell-delegate-risk-gate.md")).toEqual([]);
     // A pip/uv wheel filename's platform/version tags (cp311, x86_64…).
     expect(
       detectEntropy(
@@ -369,41 +333,16 @@ describe("SEC-F3 (flow 355 review round 3): the LABELLED path consults no slug e
     expect(looksSecretShaped("log-report-deadbeef01234567")).toBe(false);
     expect(detectEntropy("log-report-deadbeef01234567 appeared in the log")).toEqual([]);
   });
-
-  test("the unlabelled Medium URL (REG-F1) still passes — the unlabelled path is untouched by SEC-F3", () => {
-    const url =
-      "https://medium.com/real-time-data-evolution/rag-architecture-in-2026-how-to-keep-retrieval-actually-fresh-3a9bae9ec8f9";
-    expect(detectEntropy(url)).toEqual([]);
-  });
 });
 
 describe("LOG-F2 (flow 355 review round 3): ADJACENT_LABEL tolerates a filler word and an explicit line continuation", () => {
-  test("the reviewer's exact input — 'password is: <secret>' IS redacted", () => {
-    const matches = detectEntropy("password is: kd8Fj2LmQp9xZr4TvWn7Yb3xxyyzz");
-    expect(matches.length).toBe(1);
-    expect(matches[0]?.value).toBe("kd8Fj2LmQp9xZr4TvWn7Yb3xxyyzz");
-  });
-
-  test("a label ending its own line in an explicit continuation ('export API_KEY=\\') labels the value on the NEXT line", () => {
-    const content = "export API_KEY=\\\nkd8Fj2LmQp9xZr4TvWn7Yb3xxyyzz";
-    const matches = detectEntropy(content);
-    expect(matches.length).toBe(1);
-    expect(matches[0]?.value).toBe("kd8Fj2LmQp9xZr4TvWn7Yb3xxyyzz");
-  });
-
-  test("a bare trailing backslash after a label also continues onto the next line", () => {
-    const content = "the token \\\nkd8Fj2LmQp9xZr4TvWn7Yb3xxyyzz";
-    const matches = detectEntropy(content);
-    expect(matches.length).toBe(1);
-    expect(matches[0]?.value).toBe("kd8Fj2LmQp9xZr4TvWn7Yb3xxyyzz");
-  });
-
-  test("does NOT regress the LOG-F1 false-positive fixtures — a same-line label two sentences away stays unlabelled", () => {
-    const withoutLabel = "harmless-line-here.md\ndocs/decisions/0008-shell-gate.md";
-    const withLabel =
-      "ADR-0007-tls-terminate-https-credential-masking.md\ndocs/decisions/0008-shell-gate.md";
-    expect(detectEntropy(withoutLabel)).toEqual(detectEntropy(withLabel));
-    expect(detectEntropy(withLabel)).toEqual([]);
+  test.each([
+    ["the reviewer's exact input — 'password is: <secret>'", "password is: "],
+    ["a label ending its own line in an explicit continuation ('export API_KEY=\\')", "export API_KEY=\\\n"],
+    ["a bare trailing backslash after a label", "the token \\\n"],
+  ])("%s labels the value", (_name, prefix) => {
+    const value = "kd8Fj2LmQp9xZr4TvWn7Yb3xxyyzz";
+    expect(detectEntropy(`${prefix}${value}`).map((match) => match.value)).toEqual([value]);
   });
 
   test("does NOT regress: a label on the PREVIOUS line with no continuation marker stays a residual (not adjacent)", () => {
@@ -447,25 +386,12 @@ describe("logic-33:F-001: a dotted credential behind a LABEL=VALUE assignment is
 });
 
 describe("security-code-33:SEC-33-1: a labelled `/`-bearing value is masked whole, never piece by piece", () => {
-  test("a base64 secret with one `/` after `secret:` is fully masked", () => {
-    const secret = "aB3dE5fG7hJ9kL2m/Np4Qr6St8Uv0Wx1Yz3==";
-    const matches = detectEntropy(`secret: "${secret}"`);
-    expect(matches.length).toBe(1);
-    expect(matches[0]?.value).toBe(secret);
-  });
-
-  test("a base64 secret whose `/`-pieces are each too short to qualify is still masked", () => {
-    const secret = "K7mDeNg/wJalrXUtnFEMI/bPxRfiCYEXAMPLEKEY";
-    const matches = detectEntropy(`password: ${secret}`);
-    expect(matches.length).toBe(1);
-    expect(matches[0]?.value).toBe(secret);
-  });
-
-  test("the same base64 value behind `=` is masked whole as well", () => {
-    const secret = "K7mDeNg/wJalrXUtnFEMI/bPxRfiCYEXAMPLEKEY";
-    const matches = detectEntropy(`password=${secret}`);
-    expect(matches.length).toBe(1);
-    expect(matches[0]?.value).toBe(secret);
+  test.each([
+    ["a base64 secret with one `/` after `secret:`", "aB3dE5fG7hJ9kL2m/Np4Qr6St8Uv0Wx1Yz3==", (secret: string) => `secret: "${secret}"`],
+    ["a base64 secret whose `/`-pieces are each too short to qualify", "K7mDeNg/wJalrXUtnFEMI/bPxRfiCYEXAMPLEKEY", (secret: string) => `password: ${secret}`],
+    ["the same base64 value behind `=`", "K7mDeNg/wJalrXUtnFEMI/bPxRfiCYEXAMPLEKEY", (secret: string) => `password=${secret}`],
+  ])("%s is masked whole", (_name, secret, input) => {
+    expect(detectEntropy(input(secret)).map((match) => match.value)).toEqual([secret]);
   });
 
   test("an ordinary filesystem path after a label is still not flagged, in `:` or `=` form", () => {

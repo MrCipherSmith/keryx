@@ -293,22 +293,10 @@ async function assertWikiPolicy(action: "redact" | "block", rlm: boolean): Promi
 }
 
 describe("untrusted web output cannot authorize a durable read-risk tool", () => {
-  test("workspace_create is denied before persistence while its raw sentinel is absent", async () => {
-    const result = await runTaintedToolTurn("workspace_create");
+  test.each(["workspace_create", "workspace_propose", "slate_write_seed"])("%s is denied before persistence", async (tool) => {
+    const result = await runTaintedToolTurn(tool);
     expect(result.invoked).toBe(false);
-    expect(result.results).toContain("workspace_create:err");
-  }, TEST_TIMEOUT_MS);
-
-  test("workspace_propose is denied before persistence while its raw sentinel is absent", async () => {
-    const result = await runTaintedToolTurn("workspace_propose");
-    expect(result.invoked).toBe(false);
-    expect(result.results).toContain("workspace_propose:err");
-  }, TEST_TIMEOUT_MS);
-
-  test("slate_write_seed is denied before persistence while its raw sentinel is absent", async () => {
-    const result = await runTaintedToolTurn("slate_write_seed");
-    expect(result.invoked).toBe(false);
-    expect(result.results).toContain("slate_write_seed:err");
+    expect(result.results).toContain(`${tool}:err`);
   }, TEST_TIMEOUT_MS);
 
   test("read_file remains permitted after untrusted web output", async () => {
@@ -329,20 +317,13 @@ describe("raw web-taint never survives session and SAC projections", () => {
 });
 
 describe("normal and RLM wiki enrichment guard before the first write", () => {
-  test("normal enrich obeys redact and persists no raw sentinel", async () => {
-    await assertWikiPolicy("redact", false);
-  }, TEST_TIMEOUT_MS);
-
-  test("normal enrich obeys block and preserves the original page", async () => {
-    await assertWikiPolicy("block", false);
-  }, TEST_TIMEOUT_MS);
-
-  test("RLM enrich obeys redact and persists no raw sentinel", async () => {
-    await assertWikiPolicy("redact", true);
-  }, TEST_TIMEOUT_MS);
-
-  test("RLM enrich obeys block and preserves the original page", async () => {
-    await assertWikiPolicy("block", true);
+  test.each<[string, "redact" | "block", boolean]>([
+    ["normal enrich obeys redact and persists no raw sentinel", "redact", false],
+    ["normal enrich obeys block and preserves the original page", "block", false],
+    ["RLM enrich obeys redact and persists no raw sentinel", "redact", true],
+    ["RLM enrich obeys block and preserves the original page", "block", true],
+  ])("%s", async (_name, action, rlm) => {
+    await assertWikiPolicy(action, rlm);
   }, TEST_TIMEOUT_MS);
 });
 

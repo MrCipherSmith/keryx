@@ -7,8 +7,8 @@ import { reviewStateId } from "./review-state-id";
 
 /** What recording did: `unchanged` when nothing matches or the round is already recorded, `failed` when it could not tell. */
 export type DeskPublicationRecord =
-  | { kind: "recorded"; note: string }
-  | { kind: "unchanged"; note: string }
+  | { kind: "recorded" }
+  | { kind: "unchanged" }
   | { kind: "failed"; note: string };
 
 /** The attempt as the record needs it: its reviewed range, and what ties it to one round when several share that range. */
@@ -55,7 +55,6 @@ export function publishedRound(review: ReviewRecord, attempt: PublishedAttempt):
  */
 export async function recordDeskPublication(roots: readonly string[], key: Pick<DeskRunKey, "repo" | "number" | "viewer">,
   attempt: PublishedAttempt, publication: { verdict: PublicationVerdict; url: string }): Promise<DeskPublicationRecord> {
-  let unchanged = "no review.json round matches this attempt";
   try {
     const ids = [...new Set([reviewStateId(key.repo, key.number, key.viewer || null), reviewStateId(key.repo, key.number, null)])];
     for (const root of [...new Set(roots.filter(Boolean))]) {
@@ -64,20 +63,15 @@ export async function recordDeskPublication(roots: readonly string[], key: Pick<
         if (!review || !belongsTo(review, key)) continue;
         // The same post recorded on an earlier round of this range (a later round reopened the head) is not recorded twice.
         const earlier = review.publications.find(entry => entry.url === publication.url);
-        if (earlier) return { kind: "unchanged", note: `round ${earlier.round} of ${id} already records ${publication.url}` };
+        if (earlier) return { kind: "unchanged" };
         const round = publishedRound(review, attempt);
-        if (!round) {
-          unchanged = `no round of ${id} is at this attempt's head`;
-          continue;
-        }
+        if (!round) continue;
         const result = await recordPublication(root, id,
           { verdict: RECORDED_VERDICT[publication.verdict], url: publication.url, round: round.number, once: true });
-        return result.recorded
-          ? { kind: "recorded", note: `recorded round ${round.number} of ${id}` }
-          : { kind: "unchanged", note: `round ${round.number} of ${id} is already recorded at its head` };
+        return { kind: result.recorded ? "recorded" : "unchanged" };
       }
     }
-    return { kind: "unchanged", note: unchanged };
+    return { kind: "unchanged" };
   } catch (error) {
     return { kind: "failed", note: `The review was published, but review.json could not record it: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}` };
   }

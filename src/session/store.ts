@@ -1,4 +1,4 @@
-import { commitHistoryCheckpoint, readPendingHistory } from "./preservation";
+import { commitHistoryCheckpoint, readPendingHistory, readPendingSummary } from "./preservation";
 // Per-project interactive session store (production).
 //
 // Isolation: sessions never cross project roots (git toplevel or abs cwd).
@@ -31,7 +31,7 @@ import {
   sessionDir as sessionDirPath,
 } from "./paths";
 import { readSlate, type Slate } from "./slate";
-import { redactSensitiveText } from "../security/redact";
+import { redactSensitiveText, redactSensitiveTextsOf } from "../security/redact";
 import { printableTitleLine } from "../lib/printable-text";
 
 export const SESSION_SCHEMA_VERSION = 1 as const;
@@ -493,9 +493,9 @@ function readSummaryFile(file: string): SessionSummary | undefined {
   // oversized one aborts the process outright (SIGABRT, no output, uncatchable
   // — the `try/catch` below does not run). A non-regular file in its place
   // hangs the read forever. See MAX_CONFIG_FILE_BYTES.
-  let pending: ReturnType<typeof readPendingHistory>;
-  try { pending = readPendingHistory(path.dirname(file)); } catch { pending = undefined; } // one damaged session must not hide the others
-  const read = pending !== undefined ? { ok: true as const, text: pending.files["summary.json"]! } : readConfigFile(file);
+  let pending: string | undefined;
+  try { pending = readPendingSummary(path.dirname(file)); } catch { pending = undefined; } // one damaged session must not hide the others
+  const read = pending !== undefined ? { ok: true as const, text: pending } : readConfigFile(file);
   if (!read.ok) {
     return undefined;
   }
@@ -764,30 +764,28 @@ function serializeJsonl(history: readonly NormalizedMessage[], checkpointTs: str
  * safely rewrite. It is also never user-visible text in the first place, so
  * the credential-leak risk this function exists for does not apply to it the
  * way it applies to `content`/`toolCalls[].arguments`.
+ *
+ * A save runs on every history change and covers the whole history, so the pass
+ * goes through `redactSensitiveTextsOf`: a message whose texts did not change
+ * since the previous save is not scanned again.
  */
 function redactHistory(history: readonly NormalizedMessage[]): NormalizedMessage[] {
-  return history.map((message) => ({
-    ...message,
-    content: redactSensitiveText(message.content),
-    ...(message.toolCalls === undefined
-      ? {}
-      : {
-          toolCalls: message.toolCalls.map((call) => ({
-            ...call,
-            arguments: redactSensitiveText(call.arguments),
-          })),
-        }),
-    ...(message.reasoning === undefined
-      ? {}
-      : {
-          reasoning: {
-            ...message.reasoning,
-            ...(message.reasoning.text !== undefined
-              ? { text: redactSensitiveText(message.reasoning.text) }
-              : {}),
-          },
-        }),
-  }));
+  return history.map((message) => {
+    const { toolCalls, reasoning } = message;
+    const [content, reasoningText, ...callArguments] = redactSensitiveTextsOf(message, [
+      message.content,
+      reasoning?.text ?? "",
+      ...(toolCalls ?? []).map((call) => call.arguments),
+    ]);
+    return {
+      ...message,
+      content: content!,
+      ...(toolCalls === undefined ? {} : { toolCalls: toolCalls.map((call, at) => ({ ...call, arguments: callArguments[at]! })) }),
+      ...(reasoning === undefined
+        ? {}
+        : { reasoning: { ...reasoning, ...(reasoning.text !== undefined ? { text: reasoningText! } : {}) } }),
+    };
+  });
 }
 
 /**
@@ -1081,11 +1079,6 @@ export function loadArchive(
       onDegraded?.(cause);
     }
   }
-  return loadContext(cwd, sessionId, dataDir);
-}
-
-/** @deprecated use loadContext — kept for callers/tests. */
-export function loadTranscript(cwd: string, sessionId: string, dataDir?: string): NormalizedMessage[] {
   return loadContext(cwd, sessionId, dataDir);
 }
 
@@ -1509,7 +1502,6 @@ export function exportSessionMarkdown(cwd: string, sessionId: string, dataDir?: 
   });
   const lines: string[] = [
     `# ${summary?.title ?? sessionId}`,
-    "",
     `- id: \`${summary?.id ?? sessionId}\``,
     `- project: \`${summary?.projectPath ?? resolveProjectRoot(cwd)}\``,
     `- updated: ${summary?.updatedAt ?? ""}`,
@@ -1523,9 +1515,7 @@ export function exportSessionMarkdown(cwd: string, sessionId: string, dataDir?: 
     degraded !== undefined
       ? `- **incomplete**: exported from the active context because the archive could not be read (${degraded})`
       : "",
-    "",
     "---",
-    "",
   ].filter((l) => l.length > 0);
   for (const m of history) {
     if (m.planNote !== undefined) continue;

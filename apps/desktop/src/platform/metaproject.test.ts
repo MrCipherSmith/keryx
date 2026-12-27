@@ -116,7 +116,6 @@ describe("Metaproject tree capability", () => {
   test("a CLI offering only the six actions Desktop always sends negotiates and reports no tree", async () => {
     expect([...METAPROJECT_REQUIRED_ACTIONS]).toEqual(["catalog", "detail", "search", "neighbors", "openspec-list", "openspec-history"]);
     const older = async () => ({ schemaVersion: 2, actions: [...METAPROJECT_REQUIRED_ACTIONS] });
-    expect((await negotiateMetaprojectExplorer("/checkout", older)).protocol).toBe(2);
     expect(await negotiateMetaprojectExplorer("/checkout", older)).toEqual({ protocol: 2, supportsTree: false });
   });
 

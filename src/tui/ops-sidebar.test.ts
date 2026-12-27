@@ -31,6 +31,7 @@ import {
   writeTriggers,
   type MountedChrome,
 } from "./ops-sidebar.test-helpers";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const OTUI = await loadOpenTui();
 const otuiTest = test.skipIf(OTUI === undefined);
@@ -112,7 +113,7 @@ otuiTest("AC7: another process's record and report reach both sections on the ne
         cost: { recorded: false, reason: "no model" },
       },
     ]);
-    execFileSync(process.execPath, [CLI, "governance", "report", "--json"], { cwd, stdio: "ignore" });
+    execFileSync(process.execPath, [...SAFE_BUN_SPAWN_ARGS, CLI, "governance", "report", "--json"], { cwd, stdio: "ignore" });
     await timer.fire();
     await ops.repainted();
     await settle(h);

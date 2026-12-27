@@ -22,10 +22,6 @@ type OpenTui = typeof import("@opentui/core");
 
 export const PERMISSIONS_COMMAND = "/permissions";
 
-export function isPermissionsCommand(line: string): boolean {
-  return (line.trim().split(/\s+/)[0] ?? "") === PERMISSIONS_COMMAND;
-}
-
 export const PERMISSIONS_FOOTER = [
   { key: "↑/↓", label: "move" },
   { key: "d", label: "remove" },
@@ -85,7 +81,6 @@ export interface PermissionsModalOptions {
 export interface PermissionsModalHandle extends ModalHandle {
   visibleLines(): readonly string[];
   selected(): PermissionRow | undefined;
-  reload(): void;
 }
 
 export function openPermissions(otui: unknown, chrome: unknown, options: PermissionsModalOptions): PermissionsModalHandle | undefined {
@@ -198,8 +193,5 @@ export function openPermissions(otui: unknown, chrome: unknown, options: Permiss
     ...modal,
     visibleLines: visible,
     selected: selectedRow,
-    reload: () => {
-      paint();
-    },
   };
 }

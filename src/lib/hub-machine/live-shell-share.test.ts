@@ -487,23 +487,6 @@ test("a copy on another Hub address or in another project is never reported", as
   }
 }, 8_000);
 
-test("trailing slashes on either Hub address do not stop a matching copy from being reported", async () => {
-  const hub = syncedHub();
-  const share = new LiveShellShare(
-    baseHost({ storedCopy: () => copyOf(`${hub.server.url.origin}//`) }),
-    hub.registration({ hubUrl: `${hub.server.url.origin}/` }),
-    { pollMs: 20 },
-  );
-  try {
-    share.start();
-    await hub.waitFor(() => hub.bodies.length >= 3);
-    expect(hub.bodies[2]?.syncedSessionId).toBe(STORED);
-  } finally {
-    await share.close();
-    await hub.server.stop(true);
-  }
-}, 8_000);
-
 test("a stored copy that appears after the share opened is reported on a later poll", async () => {
   const hub = syncedHub();
   let copy: ReturnType<typeof copyOf> | undefined;
@@ -656,6 +639,7 @@ test("a binding typed with the explicit default port names the same Hub", async 
 test("a trailing slash on the origin or on a path does not make it another Hub", async () => {
   expect(await reportsCopy("https://hub.example.test", "https://hub.example.test/")).toBe(true);
   expect(await reportsCopy("https://hub.example.test/team/", "https://hub.example.test/team")).toBe(true);
+  expect(await reportsCopy("https://hub.example.test/", "https://hub.example.test//")).toBe(true);
 }, 8_000);
 
 test("another host, port, scheme or path is another Hub", async () => {

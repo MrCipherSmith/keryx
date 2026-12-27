@@ -376,23 +376,6 @@ describe("every predicate change this round made, pinned", () => {
       'function r(v: string): number { if (v === "deny") { return 0; } if (v === "allow") { return 2; } return 1; }';
     expect(ranks(together)).toBe(true);
   });
-
-  test("FP: a projection is not a construction, and a real build still is", () => {
-    const projection =
-      "export function evidence(p: PolicyProfile) { return { trustMode: p.trustMode, requiredControls: p.requiredControls }; }";
-    expect(constructsWith(parse("p.ts", projection), ["trustMode", "requiredControls"])).toBe(false);
-    // The control: same two keys, values NOT all read off one object.
-    const built = 'const p = { trustMode: "untrusted", requiredControls: buildControls() };';
-    expect(constructsWith(parse("p.ts", built), ["trustMode", "requiredControls"])).toBe(true);
-    // REVERSED in round six, deliberately. This used to assert that reading off
-    // two different objects made it a construction again — which was an
-    // artifact of how the first fix was written (one source identifier), not a
-    // decision. A projection off two profiles is still a projection, and
-    // reporting it was a false positive on ordinary code.
-    const mixed = "const p = { trustMode: a.trustMode, requiredControls: b.requiredControls };";
-    expect(constructsWith(parse("p.ts", mixed), ["trustMode", "requiredControls"])).toBe(false);
-  });
-
   test("gap: a spread carries keys this file cannot enumerate", () => {
     // Deliberate over-reach in the reporting direction, and the case where the
     // AST version was WEAKER than the regex it replaced.

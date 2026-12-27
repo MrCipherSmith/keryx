@@ -14,6 +14,7 @@ import {
   CURSOR_RUNTIME,
   preToolUseMatcher,
 } from "./runtimes";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 const REPO = path.join(import.meta.dir, "..", "..");
@@ -26,7 +27,7 @@ describe("ctx hook cannot be wedged by a stdin that never closes", () => {
     // and argued exactly this in that fix's own comment; hook.ts was edited in
     // the same commit range and left. Measured before this fix: still running at
     // 14s, and one attempt ran past 120s.
-    const proc = Bun.spawn(["bun", CLI, "ctx", "hook", "claude"], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", "hook", "claude"], {
       cwd: REPO,
       stdin: "pipe", // opened, never written, never closed
       stdout: "pipe",
@@ -47,7 +48,7 @@ describe("ctx hook cannot be wedged by a stdin that never closes", () => {
   test("a real payload is still read and still refused", async () => {
     // The deadline must not cost the guard its job. This is the half a careless
     // bound would break silently.
-    const proc = Bun.spawn(["bun", CLI, "ctx", "hook", "claude"], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", "hook", "claude"], {
       cwd: REPO,
       stdin: new TextEncoder().encode(
         JSON.stringify({ tool_name: "Bash", tool_input: { command: "grep -rn foo src/" } }),
@@ -124,15 +125,5 @@ describe("the escape marker is only an escape where a shell would see one", () =
     expect(verdict("grep -rn '#keryx:raw' src/")).toBe("block");
     expect(verdict('grep -rn "#keryx:raw" src/')).toBe("block");
     expect(verdict("git log --grep='# keryx:raw'")).toBe("block");
-  });
-
-  test("a genuine trailing marker still works, and still returns its reason", () => {
-    const result = classifyCommand("grep -rn foo src/ # keryx:raw comparing against a vendored copy");
-    expect(result.block).toBe(false);
-    expect(result.escapeReason).toBe("comparing against a vendored copy");
-  });
-
-  test("the marker is what allows it — the same command without one blocks", () => {
-    expect(verdict("grep -rn foo src/")).toBe("block");
   });
 });

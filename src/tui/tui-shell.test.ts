@@ -3414,29 +3414,29 @@ describe("flow 173 F-002/AC7/AC9 — background-job sweep fires at every real ex
   });
 });
 
-// --- F-008: paintJobs must not repaint the whole sidebar on every output
-// chunk (source-text audit — `paintJobs` is a closure with no injection seam,
+// --- F-008: a running job's output must not repaint the footer on every chunk
+// (source-text audit — `onJobChange` is a closure with no injection seam,
 // same precedent as every other audit in this file) ------------------------
-describe("flow 173 F-008 — paintJobs skips repaint on 'output' hints, mirroring paintSubagents' 'log' guard", () => {
+describe("flow 173 F-008 — onJobChange skips 'output' hints, mirroring onSubagentChange's 'log' guard", () => {
   const tuiSourceF008 = readFileSync(join(import.meta.dir, "tui-shell.ts"), "utf8");
 
-  test("paintJobs takes an optional hint and returns early on hint.kind === 'output'", () => {
-    const paintJobsIdx = tuiSourceF008.indexOf("const paintJobs = (hint?: BackgroundJobStoreHint): void => {");
-    expect(paintJobsIdx).toBeGreaterThanOrEqual(0);
-    const paintBackgroundJobSidebarIdx = tuiSourceF008.indexOf("paintBackgroundJobSidebar(otui, r, sbJobs, jobs.list(), {", paintJobsIdx);
-    expect(paintBackgroundJobSidebarIdx).toBeGreaterThan(paintJobsIdx);
-    const guardBlock = tuiSourceF008.slice(paintJobsIdx, paintBackgroundJobSidebarIdx);
+  test("onJobChange returns on hint.kind === 'output' before it repaints the footer", () => {
+    const start = tuiSourceF008.indexOf("const onJobChange = (hint?: BackgroundJobStoreHint): void => {");
+    expect(start).toBeGreaterThanOrEqual(0);
+    const repaint = tuiSourceF008.indexOf("pushBusyFooter();", start);
+    expect(repaint).toBeGreaterThan(start);
+    const guardBlock = tuiSourceF008.slice(start, repaint);
     expect(guardBlock).toContain('hint?.kind === "output"');
     expect(guardBlock).toContain("return;");
   });
 
-  test("jobs.subscribe(paintJobs) passes the BackgroundJobStore's hint through (subscribe/emit both carry it)", () => {
-    expect(tuiSourceF008).toContain("jobs.subscribe(paintJobs);");
+  test("the job store calls onJobChange with its hint", () => {
+    expect(tuiSourceF008).toContain("jobs.subscribe(onJobChange);");
   });
 
   // STRUCTURAL (kept as a text audit — shell-split P2). This only proves an
   // import statement's shape exists somewhere, which the TypeScript compiler
-  // already guarantees is necessary for `paintJobs`'s
+  // already guarantees is necessary for `onJobChange`'s
   // `hint?: BackgroundJobStoreHint` signature to compile at all — but it is
   // named in the inventory as one of the four to keep, so it is rewritten
   // rather than deleted. Scans every production file under src/tui/ (not just
@@ -4369,7 +4369,7 @@ describe("flow 268 T8/AC14 — next-step suggestion abort/cancel/sanitize wiring
 // switch (see the SLATE-2a/SLATE-3a/SLATE-15 audits above — same file, same
 // reasoning: "a giant closure inline ... with no headless test harness"), so
 // this is a source-text audit following that exact precedent. The RESOLVER
-// (`resolveReasoningEffort`/`describeReasoningEffortSource`) and each
+// (`hostReasoningEffortSource`/`describeReasoningEffortSource`) and each
 // adapter's clamp are proven directly in `commands/agent.test.ts` and the
 // per-provider `*-reasoning.test.ts` files; this block only proves the TUI
 // surface actually wires a `/reasoning` command in.
@@ -4801,7 +4801,6 @@ test("session replacement paths revoke foreground callbacks before replacing the
   // A forced line lives only in the handoff (it is already out of the queue), so
   // a session switch must give it back rather than clear it away.
   expect(invalidation).toContain("forceHandoff.drainPending();");
-  expect(invalidation).not.toContain("forceHandoff.clear();");
   expect(invalidation).toContain("turnLoop.replaceQueue([...parked, ...turnLoop.queue]);");
   expect(invalidation).toContain("clearTimeout(sessionPersistTimer)");
   const finalizer = source.slice(source.indexOf("const accepted = settleForegroundOperation(foregroundOperation, operation);"));

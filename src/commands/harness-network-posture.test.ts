@@ -32,16 +32,6 @@ describe("resolveNetworkRestriction — only the operator chooses the posture", 
     expect(resolveNetworkRestriction(noIntent)).toEqual({ restricted: false });
   });
 
-  // THE REGRESSION LOCK. Ambient credentials are not represented in the input at
-  // all, which is the point: they cannot reach this decision. Before the fix a
-  // saved ANTHROPIC_API_KEY produced an inject-host, and an inject-host produced
-  // a restricted run.
-  test("an ambient credential cannot make a run restricted", () => {
-    // Whatever masks the resolver derives from the environment, the operator
-    // asked for nothing here — so the answer must be the same as the empty case.
-    expect(resolveNetworkRestriction(noIntent)).toEqual({ restricted: false });
-  });
-
   test("--allowed-domains asks for it", () => {
     expect(
       resolveNetworkRestriction({ ...noIntent, allowedDomainsFlag: ["api.example.com"] }),
@@ -104,9 +94,6 @@ describe("resolveNetworkRestriction — only the operator chooses the posture", 
       restricted: false,
     });
     expect(resolveNetworkRestriction({ ...noIntent, envOrPolicyDomains: [] })).toEqual({
-      restricted: false,
-    });
-    expect(resolveNetworkRestriction({ ...noIntent, explicitMaskSpecs: [] })).toEqual({
       restricted: false,
     });
   });

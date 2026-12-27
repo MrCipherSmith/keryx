@@ -29,6 +29,7 @@ import {
   splitLines,
   stripTrailingCr,
   tokenizeCodeLine,
+  type CodeTokenKind,
   type MdSegment,
 } from "../lib/md-blocks";
 import { deriveTranscriptPalette, getTheme, type TranscriptPalette } from "./theme";
@@ -281,8 +282,6 @@ export interface StreamSegmenter {
   /** Feed the next streamed chunk and return the updated segment list. */
   push(chunk: string): StreamSegments;
   state(): StreamSegments;
-  /** Drop all state (start of a new assistant message). */
-  reset(): void;
 }
 
 /**
@@ -303,7 +302,7 @@ export interface StreamSegmenter {
  * guess would mean un-freezing it, which is exactly what R1 forbids.
  */
 export function createStreamSegmenter(): StreamSegmenter {
-  let frozen: MdSegment[] = [];
+  const frozen: MdSegment[] = [];
   let lines: string[] = [];
   let partial = "";
   let marker = "";
@@ -361,14 +360,6 @@ export function createStreamSegmenter(): StreamSegmenter {
       return state();
     },
     state,
-    reset: () => {
-      frozen = [];
-      lines = [];
-      partial = "";
-      marker = "";
-      lang = "";
-      inCode = false;
-    },
   };
 }
 
@@ -546,30 +537,49 @@ function flatDimChunks(
  */
 function codeChunks(otui: OpenTui, text: string, lang: string, palette: TranscriptPalette): Chunk[] {
   const out: Chunk[] = [];
+  // Neighbours of one colour share a chunk, line breaks included: the native
+  // `setStyledText` costs about (chunks x lines), and one chunk per word made a
+  // long fence quadratic.
+  let run = "";
+  let runKind: CodeTokenKind = "plain";
+  const flush = (): void => {
+    if (run.length > 0) {
+      out.push(themedChunk(otui, run, codeTokenColor(runKind, palette)));
+      run = "";
+    }
+  };
+  const append = (kind: CodeTokenKind, value: string): void => {
+    if (kind !== runKind) {
+      flush();
+      runKind = kind;
+    }
+    run += value;
+  };
   for (const [index, line] of splitLines(text).entries()) {
     if (index > 0) {
-      out.push(themedChunk(otui, "\n", palette.codePlain));
+      append("plain", "\n");
     }
     for (const token of tokenizeCodeLine(line, lang)) {
-      switch (token.kind) {
-        case "comment":
-          out.push(themedChunk(otui, token.text, palette.codeComment));
-          break;
-        case "string":
-          out.push(themedChunk(otui, token.text, palette.codeString));
-          break;
-        case "number":
-          out.push(themedChunk(otui, token.text, palette.codeNumber));
-          break;
-        case "keyword":
-          out.push(themedChunk(otui, token.text, palette.codeKeyword));
-          break;
-        default:
-          out.push(themedChunk(otui, token.text, palette.codePlain));
-      }
+      append(token.kind, token.text);
     }
   }
+  flush();
   return out;
+}
+
+function codeTokenColor(kind: CodeTokenKind, palette: TranscriptPalette): string {
+  switch (kind) {
+    case "comment":
+      return palette.codeComment;
+    case "string":
+      return palette.codeString;
+    case "number":
+      return palette.codeNumber;
+    case "keyword":
+      return palette.codeKeyword;
+    default:
+      return palette.codePlain;
+  }
 }
 
 /**
@@ -740,7 +750,11 @@ export function createSegmentView(otui: OpenTui, renderer: Renderer, parent: Box
 
 /** An assistant reply rendered as a column of per-segment sibling views. */
 export interface AssistantMessageStream {
-  /** Append a streamed chunk; the container is created on the first content. */
+  /**
+   * Append a streamed chunk; the container is created on the first content. The
+   * repaint is immediate unless the previous one was too recent for its cost
+   * (see `REPAINT_REST_FACTOR`); then one timer paints everything that arrived.
+   */
   push(chunk: string): void;
   /**
    * The authoritative final text: re-segment ONCE (not per token) and rebuild.
@@ -748,8 +762,6 @@ export interface AssistantMessageStream {
    * container.
    */
   finalize(text: string): void;
-  /** True while a message container is open (content streamed, not finalized). */
-  open(): boolean;
   /** Drop an in-flight message so the next push starts a new container. */
   reset(): void;
   /**
@@ -764,6 +776,15 @@ export interface AssistantMessageStream {
 let messageSeq = 0;
 
 /**
+ * A repaint of the open segment re-renders all of it, so its cost grows with the
+ * segment. After one that took `t` ms the next waits `4t` ms, which keeps
+ * streaming at or below about a fifth of the event loop at any segment size or
+ * delta rate. A short reply repaints in about a millisecond, so it still paints
+ * on every delta at normal model speeds.
+ */
+const REPAINT_REST_FACTOR = 4;
+
+/**
  * A streaming assistant message: one `SegmentView` per markdown segment, so a
  * fence can be framed with its language tag instead of being flattened into one
  * dim line (flow 109 / AC5).
@@ -774,7 +795,8 @@ let messageSeq = 0;
  * different hook names, and the two surfaces cannot drift apart by construction.
  *
  * Repaints run from `frozen` onwards only: earlier segments are settled, so a
- * token costs the trailing segment's render and nothing else (risk R1).
+ * repaint costs the trailing segment's render and nothing else (risk R1), and
+ * deltas that arrive faster than that render can keep up with share one repaint.
  */
 export function createAssistantMessageStream(
   otui: OpenTui,
@@ -788,6 +810,11 @@ export function createAssistantMessageStream(
     views: SegmentView[];
     /** Views whose segment is final; never repainted again. */
     frozen: number;
+    /** Streamed text not yet segmented or painted. */
+    pending: string;
+    /** `performance.now()` before which a delta waits for `timer` instead of painting. */
+    restUntil: number;
+    timer: ReturnType<typeof setTimeout> | undefined;
   };
   let message: Message | undefined;
   let lastCode: { lang: string; body: string } | undefined;
@@ -803,7 +830,7 @@ export function createAssistantMessageStream(
     trackTranscriptNode(container, { protected: () => live });
     const complete = (): void => { live = false; };
     parent.add(container);
-    return { complete, container, segmenter: createStreamSegmenter(), views: [], frozen: 0 };
+    return { complete, container, segmenter: createStreamSegmenter(), views: [], frozen: 0, pending: "", restUntil: 0, timer: undefined };
   };
 
   const paint = (m: Message, segments: readonly MdSegment[], frozen: number): void => {
@@ -824,11 +851,35 @@ export function createAssistantMessageStream(
       stale.destroy();
     }
     m.frozen = frozen;
+  };
+
+  const rememberCode = (segments: readonly MdSegment[]): void => {
     for (const segment of segments) {
       if (segment.kind === "code") {
         lastCode = { lang: segment.lang, body: segment.body };
       }
     }
+  };
+
+  const segmentPending = (m: Message): StreamSegments => {
+    const state = m.segmenter.push(m.pending);
+    m.pending = "";
+    rememberCode(state.segments);
+    return state;
+  };
+
+  const cancelTimer = (m: Message): void => {
+    clearTimeout(m.timer);
+    m.timer = undefined;
+  };
+
+  const paintPending = (m: Message): void => {
+    cancelTimer(m);
+    const startedAt = performance.now();
+    const { segments, frozen } = segmentPending(m);
+    paint(m, segments, frozen);
+    const endedAt = performance.now();
+    m.restUntil = endedAt + (endedAt - startedAt) * REPAINT_REST_FACTOR;
   };
 
   return {
@@ -837,16 +888,29 @@ export function createAssistantMessageStream(
         return;
       }
       const m = (message ??= start());
-      const { segments, frozen } = m.segmenter.push(chunk);
-      paint(m, segments, frozen);
+      m.pending += chunk;
+      const rest = m.restUntil - performance.now();
+      if (rest <= 0) {
+        paintPending(m);
+        return;
+      }
+      m.timer ??= setTimeout(() => {
+        // The shell may have been torn down while the timer was waiting.
+        if (!m.container.isDestroyed) {
+          paintPending(m);
+        }
+      }, rest);
     },
     finalize: (text) => {
       const m = message ?? start();
+      cancelTimer(m);
+      segmentPending(m);
       for (const view of m.views.splice(0)) {
         view.destroy();
       }
       m.frozen = 0;
       const segments = segmentMarkdown(text);
+      rememberCode(segments);
       paint(m, segments, segments.length);
       m.complete();
       if (segments.length === 0) {
@@ -858,11 +922,12 @@ export function createAssistantMessageStream(
       }
       message = undefined;
     },
-    open: () => message !== undefined,
     reset: () => {
       if (message === undefined) {
         return;
       }
+      cancelTimer(message);
+      segmentPending(message);
       message.complete();
       for (const view of message.views.splice(0)) {
         view.destroy();
@@ -874,7 +939,13 @@ export function createAssistantMessageStream(
       }
       message = undefined;
     },
-    lastCodeSegment: () => lastCode,
+    lastCodeSegment: () => {
+      // `/copy` must see every delta that has arrived, painted or not.
+      if (message !== undefined) {
+        segmentPending(message);
+      }
+      return lastCode;
+    },
   };
 }
 

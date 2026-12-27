@@ -155,12 +155,6 @@ function countCodePaths(porcelain: string): number {
   return count;
 }
 
-// Count uncommitted code-file changes — a deterministic freshness signal that
-// needs no stored build ref. Local git only; never throws, never networks.
-export async function uncommittedCodeCount(cwd: string): Promise<WorkingTreeCodeChanges> {
-  return codeChanges(await gitStatusPorcelain(cwd));
-}
-
 function codeChanges(porcelain: string | null): WorkingTreeCodeChanges {
   return porcelain === null
     ? { status: "unknown", reason: "git status failed (not a git repository, or git is unavailable)" }
@@ -177,7 +171,7 @@ function freshnessNote(changes: WorkingTreeCodeChanges): string {
 }
 
 // F8 (fix round 1): `freshnessNote` above only ever asked "does the working
-// tree have uncommitted code changes" — a question `uncommittedCodeCount`
+// tree have uncommitted code changes" — a question `codeChanges`
 // cannot answer "yes" to after a commit or a pull that landed cleanly. A
 // build made at commit A, then a later commit B (a merged PR, a pulled
 // teammate's change) with nothing left uncommitted, read as

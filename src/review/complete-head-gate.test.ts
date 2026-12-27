@@ -171,8 +171,3 @@ test("--head must be a commit SHA and needs a pull request package", async () =>
   await writeFile(path.join(path.resolve(dir, report.path), "coverage.md"), READY_COVERAGE_MD);
   await expect(completeManagedReview(dir, report.path, { head: HEAD })).rejects.toThrow(/pull request package/);
 });
-
-test("without --head the recorded head is what the gate checks, as before", async () => {
-  const ref = await ingest("# Review\nNo findings.", { kind: "pr", ref: PR, head: HEAD });
-  await expect(completeManagedReview(dir, ref, { prLookup: lookup({ headSha: MOVED }) })).rejects.toThrow(/moved/);
-});

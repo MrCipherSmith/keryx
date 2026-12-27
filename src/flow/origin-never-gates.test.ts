@@ -46,11 +46,9 @@ async function freshRoot(): Promise<void> {
 type InitInput = Parameters<ReturnType<typeof createFlowService>["init"]>[0];
 
 /** Drive one flow through every transition the origin could conceivably have blocked. */
-async function drive(title: string, init: Partial<InitInput>, tamper?: (flow: Record<string, unknown>) => void): Promise<string[]> {
+async function drive(title: string, init: Partial<InitInput>, tamper?: (flow: Record<string, unknown>) => void): Promise<void> {
   const service = createFlowService(deps());
-  const steps: string[] = [];
   const { flow, dir } = await service.init({ cwd: ROOT, title, ...init });
-  steps.push("init");
   const flowDir = path.join(ROOT, ".metaproject", "flows", path.basename(dir));
   if (tamper !== undefined) {
     const file = path.join(flowDir, "flow.json");
@@ -65,57 +63,41 @@ async function drive(title: string, init: Partial<InitInput>, tamper?: (flow: Re
   );
   const id = flow.id;
   await service.freeze({ cwd: ROOT, id });
-  steps.push("freeze");
   await service.start({ cwd: ROOT, id });
-  steps.push("start");
   await service.implemented({ cwd: ROOT, id, prUrl: "https://github.com/acme/app/pull/9" });
-  steps.push("implemented");
   await service.acConfirm({ cwd: ROOT, id, criterion: "AC1", note: "read it" });
   await service.acConfirm({ cwd: ROOT, id, criterion: "AC2", note: "read it" });
-  steps.push("confirm");
   const result = await service.complete({ cwd: ROOT, id });
-  steps.push("complete");
   const gates = result.gates.map((gate) => `${gate.name}:${gate.status}`);
   expect(gates.filter((gate) => /origin/i.test(gate))).toEqual([]);
-  return steps;
 }
 
-const EVERY_STEP = ["init", "freeze", "start", "implemented", "confirm", "complete"];
-
 describe("no path refuses because of the origin", () => {
-  test("a flow with no origin goes through every transition", async () => {
+  // Every row carries four values: with three, bun would pass its `done` callback as `tamper`.
+  test.each<[string, string, Partial<InitInput>, ((flow: Record<string, unknown>) => void) | undefined]>([
+    ["a flow with no origin", "No origin", {}, undefined],
+    ["a flow whose origin evidence was refused (stays unknown)", "Refused evidence", { origin: "human-request" }, undefined],
+    ["a flow created with an invalid kind", "Invalid kind", { origin: "nonsense", originQuote: "q", originSource: "s" }, undefined],
+    [
+      "a flow whose flow.json carries an invalid origin kind",
+      "Tampered kind",
+      {},
+      (flow) => {
+        flow["origin"] = { kind: "robot", quote: "q" };
+      },
+    ],
+    [
+      "a flow whose flow.json carries a malformed origin (a string)",
+      "Tampered shape",
+      {},
+      (flow) => {
+        flow["origin"] = "human-request";
+      },
+    ],
+    ["a flow with a valid origin", "Valid origin", { origin: "agent-finding", originSource: "ci" }, undefined],
+  ])("%s goes through every transition", async (_label, title, init, tamper) => {
     await freshRoot();
-    expect(await drive("No origin", {})).toEqual(EVERY_STEP);
-  });
-
-  test("a flow whose origin evidence was refused (stays unknown) goes through every transition", async () => {
-    await freshRoot();
-    expect(await drive("Refused evidence", { origin: "human-request" })).toEqual(EVERY_STEP);
-  });
-
-  test("a flow created with an invalid kind goes through every transition", async () => {
-    await freshRoot();
-    expect(await drive("Invalid kind", { origin: "nonsense", originQuote: "q", originSource: "s" })).toEqual(EVERY_STEP);
-  });
-
-  test("a flow whose flow.json carries an invalid origin kind goes through every transition", async () => {
-    await freshRoot();
-    const steps = await drive("Tampered kind", {}, (flow) => {
-      flow["origin"] = { kind: "robot", quote: "q" };
-    });
-    expect(steps).toEqual(EVERY_STEP);
-  });
-
-  test("a flow whose flow.json carries a malformed origin (a string) goes through every transition", async () => {
-    await freshRoot();
-    expect(await drive("Tampered shape", {}, (flow) => {
-      flow["origin"] = "human-request";
-    })).toEqual(EVERY_STEP);
-  });
-
-  test("a flow with a valid origin goes through every transition", async () => {
-    await freshRoot();
-    expect(await drive("Valid origin", { origin: "agent-finding", originSource: "ci" })).toEqual(EVERY_STEP);
+    await drive(title, init, tamper);
   });
 });
 

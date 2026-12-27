@@ -134,11 +134,6 @@ export const SHARED_SUBCOMMAND_HELP = [
   "",
 ].join("\n");
 
-/** The command words this module can answer, for a caller that wants to look before parsing. */
-export function sharedSubcommandCommands(): readonly string[] {
-  return [...Object.keys(VERBS), "/task"];
-}
-
 /**
  * Whether `line` is one of the shared forms. Undefined for a bare command, a command with an
  * argument that is not one of its subcommand words (a schedule or trigger name, a bad word), and

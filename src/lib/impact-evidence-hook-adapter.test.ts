@@ -16,25 +16,38 @@ function decision(overrides: Partial<ImpactEvidenceDecision> = {}): ImpactEviden
   };
 }
 
+type AdapterOptions = Parameters<typeof createShellImpactEvidenceProvider>[0];
+
+/** One call through the port: what the provider was asked, and what the port answered. */
+async function fire(
+  options: Partial<AdapterOptions> = {},
+  input: { sessionId?: string; files?: string[]; toolName?: string } = {},
+  answer: ImpactEvidenceDecision = decision(),
+) {
+  let seen: ImpactEvidenceRequest | undefined;
+  const port = createShellImpactEvidenceProvider({
+    root: "/proj",
+    profile: "monitored-trusted-local",
+    provider: async (request) => {
+      seen = request;
+      return answer;
+    },
+    ...options,
+  });
+  const result = await port.evidenceFor({
+    sessionId: "s",
+    files: ["/proj/a.ts"],
+    toolName: "Write",
+    projectRoot: "/proj",
+    firstEditInSession: true,
+    ...input,
+  });
+  return { seen, result };
+}
+
 describe("createShellImpactEvidenceProvider: request mapping", () => {
   test("maps ImpactEvidenceInput to an ImpactEvidenceRequest with the same file list and the constructed profile", async () => {
-    let seen: ImpactEvidenceRequest | undefined;
-    const port = createShellImpactEvidenceProvider({
-      root: "/proj",
-      profile: "unattended-untrusted",
-      provider: async (request) => {
-        seen = request;
-        return decision();
-      },
-    });
-
-    await port.evidenceFor({
-      sessionId: "s1",
-      files: ["/proj/src/a.ts"],
-      toolName: "Write",
-      projectRoot: "/proj",
-      firstEditInSession: true,
-    });
+    const { seen } = await fire({ profile: "unattended-untrusted" }, { sessionId: "s1", files: ["/proj/src/a.ts"] });
 
     expect(seen).toEqual({
       root: "/proj",
@@ -49,23 +62,7 @@ describe("createShellImpactEvidenceProvider: request mapping", () => {
   // provider with EVERY target file, not just the first — a batch cannot let
   // files 2..n dodge the gate.
   test("a multi-file ImpactEvidenceInput carries every file through to the request", async () => {
-    let seen: ImpactEvidenceRequest | undefined;
-    const port = createShellImpactEvidenceProvider({
-      root: "/proj",
-      profile: "monitored-trusted-local",
-      provider: async (request) => {
-        seen = request;
-        return decision();
-      },
-    });
-
-    await port.evidenceFor({
-      sessionId: "s1",
-      files: ["/proj/src/a.ts", "/proj/src/b.ts"],
-      toolName: "Edit",
-      projectRoot: "/proj",
-      firstEditInSession: true,
-    });
+    const { seen } = await fire({}, { files: ["/proj/src/a.ts", "/proj/src/b.ts"], toolName: "Edit" });
 
     expect(seen?.files).toEqual(["/proj/src/a.ts", "/proj/src/b.ts"]);
   });
@@ -75,174 +72,60 @@ describe("createShellImpactEvidenceProvider: request mapping", () => {
   // `KERYX_DISABLE_IMPACT_GATE` kill switch (or any other env-driven branch
   // `provider.ts` reads through `ImpactEvidenceRequest.env`).
   test("an injected env is forwarded on the request", async () => {
-    let seen: ImpactEvidenceRequest | undefined;
-    const port = createShellImpactEvidenceProvider({
-      root: "/proj",
-      profile: "monitored-trusted-local",
-      env: { KERYX_DISABLE_IMPACT_GATE: "1" },
-      provider: async (request) => {
-        seen = request;
-        return decision();
-      },
-    });
-
-    await port.evidenceFor({
-      sessionId: "s1",
-      files: ["/proj/a.ts"],
-      toolName: "Write",
-      projectRoot: "/proj",
-      firstEditInSession: true,
-    });
+    const { seen } = await fire({ env: { KERYX_DISABLE_IMPACT_GATE: "1" } });
 
     expect(seen?.env).toEqual({ KERYX_DISABLE_IMPACT_GATE: "1" });
   });
 
   test("no injected env leaves the request's env field absent", async () => {
-    let seen: ImpactEvidenceRequest | undefined;
-    const port = createShellImpactEvidenceProvider({
-      root: "/proj",
-      profile: "monitored-trusted-local",
-      provider: async (request) => {
-        seen = request;
-        return decision();
-      },
-    });
-
-    await port.evidenceFor({
-      sessionId: "s1",
-      files: ["/proj/a.ts"],
-      toolName: "Write",
-      projectRoot: "/proj",
-      firstEditInSession: true,
-    });
+    const { seen } = await fire();
 
     expect(seen?.env).toBeUndefined();
   });
 });
 
 describe("createShellImpactEvidenceProvider: outcome -> decision mapping", () => {
-  test("allow maps to {} (no decision, no auto-approve)", async () => {
-    const port = createShellImpactEvidenceProvider({
-      root: "/proj",
-      profile: "monitored-trusted-local",
-      provider: async () => decision({ outcome: "allow" }),
-    });
-    const result = await port.evidenceFor({
-      sessionId: "s",
-      files: ["/proj/a.ts"],
-      toolName: "Write",
-      projectRoot: "/proj",
-      firstEditInSession: true,
-    });
-    expect(result).toEqual({});
-  });
-
-  test("allow with additionalContext carries the context through with no decision", async () => {
-    const port = createShellImpactEvidenceProvider({
-      root: "/proj",
-      profile: "monitored-trusted-local",
-      provider: async () => decision({ outcome: "allow", additionalContext: "evidence block" }),
-    });
-    const result = await port.evidenceFor({
-      sessionId: "s",
-      files: ["/proj/a.ts"],
-      toolName: "Write",
-      projectRoot: "/proj",
-      firstEditInSession: true,
-    });
-    expect(result).toEqual({ additionalContext: "evidence block" });
-  });
-
-  test("ask maps to decision: 'ask', with its additionalContext", async () => {
-    const port = createShellImpactEvidenceProvider({
-      root: "/proj",
-      profile: "monitored-trusted-local",
-      provider: async () =>
-        decision({ outcome: "ask", reason: "acknowledgement-required", additionalContext: "please acknowledge" }),
-    });
-    const result = await port.evidenceFor({
-      sessionId: "s",
-      files: ["/proj/a.ts"],
-      toolName: "Write",
-      projectRoot: "/proj",
-      firstEditInSession: true,
-    });
-    expect(result).toEqual({ decision: "ask", additionalContext: "please acknowledge" });
-  });
-
   // Fix round 3, F-003: previously BOTH of W8's escalating outcomes ("ask"
-  // and its own strict/gate-class "deny") were folded down to "ask" here,
-  // which let an operator approve what W8 strict mode requires to fail
-  // closed. A W8 "deny" now maps to a real "deny".
-  test("deny (W8's own strict/gate class) maps to decision: 'deny', not 'ask'", async () => {
-    const port = createShellImpactEvidenceProvider({
-      root: "/proj",
-      profile: "unattended-untrusted",
-      provider: async () => decision({ outcome: "deny", reason: "path-outside-root" }),
-    });
-    const result = await port.evidenceFor({
-      sessionId: "s",
-      files: ["/proj/a.ts"],
-      toolName: "Write",
-      projectRoot: "/proj",
-      firstEditInSession: true,
-    });
-    expect(result.decision).toBe("deny");
-  });
+  // and its own strict/gate-class "deny") were folded down to "ask", which let
+  // an operator approve what W8 strict mode requires to fail closed; and W8's
+  // `warnings` used to be dropped entirely.
+  test.each<[string, Partial<ImpactEvidenceDecision>, Awaited<ReturnType<typeof fire>>["result"]]>([
+    ["allow with no warnings maps to {} (no decision, no auto-approve)", { outcome: "allow", warnings: [] }, {}],
+    [
+      "allow with additionalContext carries the context through with no decision",
+      { outcome: "allow", additionalContext: "evidence block" },
+      { additionalContext: "evidence block" },
+    ],
+    [
+      "ask maps to decision: 'ask', with its additionalContext",
+      { outcome: "ask", reason: "acknowledgement-required", additionalContext: "please acknowledge" },
+      { decision: "ask", additionalContext: "please acknowledge" },
+    ],
+    [
+      "deny (W8's own strict/gate class) maps to decision: 'deny', not 'ask'",
+      { outcome: "deny", reason: "path-outside-root" },
+      { decision: "deny" },
+    ],
+    [
+      "warnings on an allow decision are forwarded, not dropped",
+      { outcome: "allow", warnings: ["skipped 1 path(s) outside the project root"] },
+      { warnings: ["skipped 1 path(s) outside the project root"] },
+    ],
+  ])("%s", async (_name, overrides, expected) => {
+    const { result } = await fire({}, {}, decision(overrides));
 
-  // Fix round 3, F-003: W8's `warnings` used to be dropped entirely.
-  test("warnings on an allow decision are forwarded, not dropped", async () => {
-    const port = createShellImpactEvidenceProvider({
-      root: "/proj",
-      profile: "monitored-trusted-local",
-      provider: async () =>
-        decision({ outcome: "allow", warnings: ["skipped 1 path(s) outside the project root"] }),
-    });
-    const result = await port.evidenceFor({
-      sessionId: "s",
-      files: ["/proj/a.ts"],
-      toolName: "Write",
-      projectRoot: "/proj",
-      firstEditInSession: true,
-    });
-    expect(result.warnings).toEqual(["skipped 1 path(s) outside the project root"]);
-  });
-
-  test("no warnings leaves the result's warnings field absent", async () => {
-    const port = createShellImpactEvidenceProvider({
-      root: "/proj",
-      profile: "monitored-trusted-local",
-      provider: async () => decision({ outcome: "allow", warnings: [] }),
-    });
-    const result = await port.evidenceFor({
-      sessionId: "s",
-      files: ["/proj/a.ts"],
-      toolName: "Write",
-      projectRoot: "/proj",
-      firstEditInSession: true,
-    });
-    expect(result.warnings).toBeUndefined();
+    expect(result).toEqual(expected);
   });
 });
 
 describe("createShellImpactEvidenceProvider: failure propagation", () => {
   test("a rejected provider call throws out of evidenceFor (W6's runtime applies gate-advisory failure semantics)", async () => {
-    const port = createShellImpactEvidenceProvider({
-      root: "/proj",
-      profile: "monitored-trusted-local",
+    const failing = fire({
       provider: async () => {
         throw new Error("evidence service unavailable");
       },
     });
 
-    await expect(
-      port.evidenceFor({
-        sessionId: "s",
-        files: ["/proj/a.ts"],
-        toolName: "Write",
-        projectRoot: "/proj",
-        firstEditInSession: true,
-      }),
-    ).rejects.toThrow("evidence service unavailable");
+    await expect(failing).rejects.toThrow("evidence service unavailable");
   });
 });

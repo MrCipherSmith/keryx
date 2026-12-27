@@ -32,13 +32,11 @@ function rig() {
   reg.held.add("s1");
   const dialogs = new DialogQueue();
   let win = reducer({ ...initialState, phase: "ready" }, { t: "created", sessionId: "s1", show: true });
-  let asked: Promise<unknown> | null = null;
   const deps: RunDeps = {
     client: {
       request: async <T,>() => {
         // keryx sends the permission request while `_keryx/command` is still unanswered.
-        asked = answerAgentRequest("session/request_permission", delegateAsk, reg, dialogs);
-        const outcome = (await asked) as { outcome: { outcome: string; optionId?: string } };
+        const outcome = (await answerAgentRequest("session/request_permission", delegateAsk, reg, dialogs)) as { outcome: { outcome: string; optionId?: string } };
         return { text: outcome.outcome.optionId === "allow_once" ? "started" : "refused" } as unknown as T;
       },
     },
@@ -58,7 +56,7 @@ function rig() {
     ui: { focusSessions() {}, mode() {}, model() {}, openProviders() {} },
     trackCommand: (sid) => reg.beginCommand(sid),
   };
-  return { reg, dialogs, deps, win: () => win, asked: () => asked };
+  return { reg, dialogs, deps, win: () => win };
 }
 
 describe("a permission request that arrives during a command", () => {
@@ -131,13 +129,6 @@ describe("a managed child's permission request (child channel §2.4)", () => {
     expect(permissions).toHaveLength(1);
     dialogs.answerPermission(permissions[0]!, { outcome: "selected", optionId: "allow_once" });
     expect(await answer).toEqual({ outcome: { outcome: "selected", optionId: "allow_once" } });
-  });
-
-  test("the parent's own request while it is idle is still cancelled", async () => {
-    const reg = new SessionRegistry();
-    reg.held.add("s1");
-    const dialogs = new DialogQueue();
-    expect(await answerAgentRequest("session/request_permission", delegateAsk, reg, dialogs)).toEqual({ outcome: { outcome: "cancelled" } });
   });
 
   test("the parent's own request during a wake turn keryx started is a dialog", async () => {

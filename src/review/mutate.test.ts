@@ -385,6 +385,7 @@ describe("nested git checkouts and stale scratch", () => {
     await writeFile(path.join(tree, "check.js"), "process.exit(1);\n");
     const error = await runMutation({ worktree: tree, command: command(), scratchRoot: scratch, mutants: spec() }).catch((e: unknown) => e);
     expect((error as Error).message).not.toContain("linked worktree");
+    expect((error as Error).message).not.toContain("Swept:");
   });
 
   test("a pass writes owner.json with its own pid beside the copy, not inside it", async () => {
@@ -582,11 +583,6 @@ describe("nested git checkouts and stale scratch", () => {
     expect((error as Error).message.split("\n")).toContain(`Swept: 1 scratch copy left by dead passes (${record.sweepMs} ms).`);
   });
 
-  test("a red baseline with nothing swept prints no Swept line", async () => {
-    await writeFile(path.join(tree, "check.js"), "process.exit(1);\n");
-    const error = await runMutation({ worktree: tree, command: command(), scratchRoot: scratch, mutants: spec() }).catch((e: unknown) => e);
-    expect((error as Error).message).not.toContain("Swept:");
-  });
 });
 
 describe("parseMutantSpec", () => {
@@ -760,17 +756,9 @@ describe("bun fixture", () => {
       { id: "bad", file: "calc.ts", anchor: "no such text", replacement: "x" },
     ]);
   const statuses = (record: MutationRecord) => record.mutants.map((m) => [m.id, m.status]);
-  const run = (extra: { bail?: boolean; command?: string; worktree?: string } = {}) => runMutation({ worktree: proj, command: TEST_CMD, scratchRoot: scratch, timeoutMs: 8000, mutants: specs(), ...extra });
+  const run = (extra: { bail?: boolean; command?: string; worktree?: string } = {}) => runMutation({ worktree: proj, command: TEST_CMD, scratchRoot: scratch, timeoutMs: 4000, mutants: specs(), ...extra });
 
   describe("bail applied", () => {
-    test("the mutants run with --bail, the baseline and the record keep the command as given, and the record says so", async () => {
-      const record = await run();
-      expect(record.bail).toBe(true);
-      expect(record.command).toBe(TEST_CMD);
-      expect(record.mutants.length).toBe(5);
-      for (const m of record.mutants) expect(m.command).toBe("bun test --bail");
-    }, 90_000);
-
     test("a command withBail rejects runs unchanged and leaves bail unset", async () => {
       await writeFile(path.join(proj, "run.sh"), `${process.execPath} test\n`);
       const record = await run({ command: "sh run.sh" });
@@ -789,6 +777,12 @@ describe("bun fixture", () => {
       expect(statuses(bailedRecord)).toEqual([["kill", "killed"], ["both", "killed"], ["live", "survived"], ["hang", "timeout"], ["bad", "invalid"]]);
       expect(statuses(full)).toEqual(statuses(bailedRecord));
       expect(bailedRecord.totals).toEqual({ killed: 2, survived: 1, invalid: 1, timeout: 1 });
+      // The mutants run with --bail; the record keeps the command as given and says so.
+      expect(bailedRecord.bail).toBe(true);
+      expect(bailedRecord.command).toBe(TEST_CMD);
+      for (const m of bailedRecord.mutants) expect(m.command).toBe("bun test --bail");
+      expect("bail" in full).toBe(false);
+      for (const m of full.mutants) expect(m.command).toBe(TEST_CMD);
     }, 90_000);
   });
 
@@ -800,8 +794,8 @@ describe("bun fixture", () => {
         { id: "live", file: "calc.ts", anchor: "n > 0", replacement: "n >= 0" },
         { id: "bad", file: "calc.ts", anchor: "no such text", replacement: "x" },
       ]);
-      const bailedRecord = await runMutation({ worktree: proj, command, scratchRoot: scratch, timeoutMs: 8000, mutants: only });
-      const full = await runMutation({ worktree: proj, command, scratchRoot: scratch, timeoutMs: 8000, mutants: only, bail: false });
+      const bailedRecord = await runMutation({ worktree: proj, command, scratchRoot: scratch, timeoutMs: 4000, mutants: only });
+      const full = await runMutation({ worktree: proj, command, scratchRoot: scratch, timeoutMs: 4000, mutants: only, bail: false });
       expect(bailedRecord.bail).toBe(true);
       for (const m of bailedRecord.mutants) expect(m.command).toBe("bun test --bail a.test.ts b.test.ts");
       expect(statuses(bailedRecord)).toEqual([["kill", "killed"], ["live", "survived"], ["bad", "invalid"]]);
@@ -819,8 +813,8 @@ describe("bun fixture", () => {
       await writeFile(path.join(proj, "z.test.ts"), 'import { test, expect } from "bun:test";\ntest("independent", () => expect(true).toBe(true));\n');
       const command = "bun test a.test.ts z.test.ts";
       const one = parseMutantSpec([{ id: "kill", file: "calc.ts", anchor: "a + b", replacement: "a - b" }]);
-      const bailedRecord = await runMutation({ worktree: proj, command, scratchRoot: scratch, timeoutMs: 5000, mutants: one });
-      const full = await runMutation({ worktree: proj, command, scratchRoot: scratch, timeoutMs: 5000, mutants: one, bail: false });
+      const bailedRecord = await runMutation({ worktree: proj, command, scratchRoot: scratch, timeoutMs: 4000, mutants: one });
+      const full = await runMutation({ worktree: proj, command, scratchRoot: scratch, timeoutMs: 4000, mutants: one, bail: false });
       expect(statuses(full)).toEqual([["kill", "timeout"]]);
       expect(statuses(bailedRecord)).toEqual([["kill", "killed"]]);
     }, 90_000);
@@ -850,12 +844,6 @@ describe("bun fixture", () => {
   });
 
   describe("no-bail", () => {
-    test("runMutation({ bail: false }) runs the original command and writes no bail field", async () => {
-      const record = await run({ bail: false });
-      expect("bail" in record).toBe(false);
-      for (const m of record.mutants) expect(m.command).toBe(TEST_CMD);
-    }, 90_000);
-
     test("--no-bail is accepted by the mutate flag allowlist, switches the bail off, and an unknown flag is still refused", async () => {
       const pkg = path.join(base, "pkg");
       await mkdir(path.join(pkg, EVIDENCE_DIR), { recursive: true });

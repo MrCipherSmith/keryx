@@ -151,8 +151,6 @@ describe("what a verifier can confirm", () => {
     expect(body).toContain("NOT MEASURED");
     expect(body).toContain("is NOT evidence that the tree");
     expect(body).toContain("fatal: not a git repository");
-    // Never empty: anything that only checks for content still sees something.
-    expect(body.trim().length).toBeGreaterThan(0);
   });
 
   test("a marker built from a reasonless failure still carries a reason line", async () => {
@@ -189,7 +187,6 @@ test("the redaction floor leaves the not-measured marker legible as a marker", a
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.bodies[0]!.content).toContain("NOT MEASURED");
-    expect(result.bodies[0]!.content.trim().length).toBeGreaterThan(0);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

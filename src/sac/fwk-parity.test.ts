@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { buildMcpContext, dispatchCallTool } from "../mcp/dispatch";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const cli = path.join(import.meta.dir, "..", "cli.ts");
 
 async function invokeCli(cwd: string, args: string[]) {
-  const child = Bun.spawn([process.execPath, cli, "workspace", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, cli, "workspace", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
   return { exitCode: await child.exited, stdout: await new Response(child.stdout).text(), stderr: await new Response(child.stderr).text() };
 }
 
@@ -98,7 +99,7 @@ test("real SAC stdio MCP SDK round-trip preserves overview, read, and overflow p
     sdk = { Client: client.Client as never, StdioClientTransport: stdio.StdioClientTransport as never };
   } catch { return; }
   const { cwd, workspaceId } = await fixtureWorkspace();
-  const transport = new sdk.StdioClientTransport({ command: process.execPath, args: [cli, "mcp", "serve"], cwd, stderr: "pipe" });
+  const transport = new sdk.StdioClientTransport({ command: process.execPath, args: [...SAFE_BUN_SPAWN_ARGS, cli, "mcp", "serve"], cwd, stderr: "pipe" });
   const client = new sdk.Client({ name: "sac-stdio-parity", version: "1" }, { capabilities: {} });
   await client.connect(transport);
   try {

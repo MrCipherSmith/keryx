@@ -108,60 +108,26 @@ for (const [label, prefix] of R3_F8_WHITESPACE_PREFIXES) {
   });
 }
 
-test("R3-F8: a fullwidth-colon Source-Harness line in summary is refused", () => {
-  expect(() =>
-    renderMemoryEntry({
-      title: "T",
-      type: "lesson",
-      date: "2026-01-01",
-      summary: "Legit text\nSource-Harness\uff1a codex\nmore text",
-    }),
-  ).toThrow(/Source-Harness|Target-Harnesses/);
-});
-
-// Flow 313 (W4) round-4 review R3-F8/R4-F1's `p7b` probe: pre-fix, the
-// guard's OWN regex (`HARNESS_HEADER_LINE_RE`) did not recognise a singular
-// `Target-Harness:`, a `Target-Harnesses` spelled with a U+2010 hyphen, or a
-// key carrying a zero-width space — all three passed the guard and were
-// written to disk, where `./store.ts`'s parser then read them as
-// present-but-invalid and hid the whole entry, wedging every later
-// `memory handoff` `incomplete`. The guard must refuse the exact same near
-// misses the parser would flag, using the SAME shared matcher (R3-F8) —
-// discriminating against the pre-fix `HARNESS_HEADER_LINE_RE`, which did not
-// catch any of these three.
-const R3_F8_NEAR_MISS_KEYS: Array<[string, string]> = [
-  ["singular Target-Harness", "Target-Harness: zed"],
-  ["U+2010 hyphen in Target-Harnesses", "Target‐Harnesses: zed"],
-  ["zero-width space inside Source-Harness", "Source​Harness: codex"],
-];
-
-for (const [label, line] of R3_F8_NEAR_MISS_KEYS) {
-  test(`R3-F8: a near-miss header key (${label}) in details is refused, not silently written`, () => {
-    expect(() =>
-      renderMemoryEntry({
-        title: "T",
-        type: "lesson",
-        date: "2026-01-01",
-        summary: "s",
-        details: `Legit text\n${line}\nmore text`,
-      }),
-    ).toThrow(/Source-Harness|Target-Harnesses/);
-  });
-}
-
-// Flow 313 (W4) round-4 review R3-F7 (generic fold): the fold now strips
-// EVERY non-letter/non-digit codepoint, not a hand-maintained separator
-// list — a "." word separator (never previously enumerated) folds to the
-// same canonical key as the ASCII hyphen. Discriminating against the
-// pre-fix separator-enumeration fold, which left "." untouched.
-test("R3-F7: a dot-separated near-miss key (Source.Harness) in details is refused", () => {
+// Flow 313 (W4) round-4 review R3-F8/R4-F1 and R3-F7: the guard must refuse the
+// exact near misses the parser would flag, using the SAME shared matcher.
+// Otherwise they reach disk, the parser reads them as present-but-invalid and
+// hides the whole entry, wedging every later `memory handoff` `incomplete`.
+// The fold strips EVERY non-letter/non-digit codepoint (NFKC first), not a
+// hand-maintained separator list.
+test.each<[string, "summary" | "details", string]>([
+  ["a fullwidth colon", "summary", "Source-Harness\uff1a codex"],
+  ["a singular Target-Harness", "details", "Target-Harness: zed"],
+  ["a U+2010 hyphen in Target-Harnesses", "details", "Target\u2010Harnesses: zed"],
+  ["a zero-width space inside Source-Harness", "details", "Source\u200bHarness: codex"],
+  ["a dot separator (Source.Harness)", "details", "Source.Harness: codex"],
+])("R3-F8: a header line with %s in %s is refused, not silently written", (_label, field, line) => {
   expect(() =>
     renderMemoryEntry({
       title: "T",
       type: "lesson",
       date: "2026-01-01",
       summary: "s",
-      details: "Legit text\nSource.Harness: codex\nmore text",
+      [field]: `Legit text\n${line}\nmore text`,
     }),
   ).toThrow(/Source-Harness|Target-Harnesses/);
 });

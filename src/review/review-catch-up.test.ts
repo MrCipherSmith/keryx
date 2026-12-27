@@ -104,8 +104,6 @@ describe("keryx review catch-up", () => {
     const { starts, deps: d } = deps(C, async () => (await listReviewStates(root)).reviews);
     const result = await catchUpReview({ repo: key.repo, number: 7 }, d);
     expect(starts[0]?.options).toEqual(withoutAutoPublish);
-    expect(starts[0]?.options?.mode).toBe("auto");
-    expect(starts[0]?.options?.modelPools).toEqual(settings.modelPools);
     expect(result).toMatchObject({ options: withoutAutoPublish });
     expect(store.byId(starts[0]!.id)?.run.options).toEqual(withoutAutoPublish);
   });

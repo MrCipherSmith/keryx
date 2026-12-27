@@ -79,73 +79,28 @@ function isError(value: ParsedGoalArgs | GoalArgsError): value is GoalArgsError 
   return "error" in value;
 }
 
-test("parseGoalArgs: bare text, no --workspace", () => {
-  const parsed = parseGoalArgs("do the thing");
-  expect(isError(parsed)).toBe(false);
-  if (!isError(parsed)) {
-    expect(parsed.text).toBe("do the thing");
-    expect(parsed.workspaceId).toBeUndefined();
-  }
-});
-
-test("parseGoalArgs: text followed by --workspace <id>", () => {
-  const parsed = parseGoalArgs("do the thing --workspace w1");
-  expect(isError(parsed)).toBe(false);
-  if (!isError(parsed)) {
-    expect(parsed.text).toBe("do the thing");
-    expect(parsed.workspaceId).toBe("w1");
-  }
-});
-
-// Review finding 5: `--workspace` used to be recognized via `tokens.indexOf`
-// at ANY position in the goal text — including leading and mid-sentence, as
-// the two tests below originally asserted. That is a genuine bug: there is
-// no content-based way to tell "a real --workspace flag" apart from "the
-// goal's own prose happens to contain the literal token --workspace"
-// (see parseGoalArgs's own doc comment for the concrete false-positive this
-// caused: "/goal document how --workspace flag works" silently lost the
-// word "flag" to `workspaceId`). The fix narrows recognition to ONLY the
-// trailing position (`... --workspace <id>` as the last two tokens),
-// matching ordinary CLI flag convention. That is a deliberate, documented
-// behavior change — not a pre-existing bug in these tests — so the two
-// tests below are UPDATED (not silently weakened) to assert the new, safer
-// contract: leading/mid-sentence `--workspace` is no longer treated as a
-// flag at all, and the entire input is preserved as goal text instead.
-
-test("parseGoalArgs: --workspace <id> BEFORE the text is no longer treated as a flag (review finding 5) — the whole string is goal text", () => {
-  const parsed = parseGoalArgs("--workspace w1 do the thing");
-  expect(isError(parsed)).toBe(false);
-  if (!isError(parsed)) {
-    expect(parsed.text).toBe("--workspace w1 do the thing");
-    expect(parsed.workspaceId).toBeUndefined();
-  }
-});
-
-test("parseGoalArgs: --workspace embedded mid-sentence (not trailing) is no longer treated as a flag (review finding 5) — the whole string is goal text", () => {
-  const parsed = parseGoalArgs("implement the login flow --workspace w-42 for the app");
-  expect(isError(parsed)).toBe(false);
-  if (!isError(parsed)) {
-    expect(parsed.text).toBe("implement the login flow --workspace w-42 for the app");
-    expect(parsed.workspaceId).toBeUndefined();
-  }
-});
-
-test("review finding 5: ordinary goal text that happens to contain the literal word '--workspace' mid-sentence is preserved verbatim, with no workspaceId extracted", () => {
-  const parsed = parseGoalArgs("document how --workspace flag works");
-  expect(isError(parsed)).toBe(false);
-  if (!isError(parsed)) {
-    expect(parsed.text).toBe("document how --workspace flag works");
-    expect(parsed.workspaceId).toBeUndefined();
-  }
-});
-
-test("review finding 5: a genuine trailing --workspace <id> still works correctly, including with multi-word goal text", () => {
-  const parsed = parseGoalArgs("implement the login flow --workspace w-42");
-  expect(isError(parsed)).toBe(false);
-  if (!isError(parsed)) {
-    expect(parsed.text).toBe("implement the login flow");
-    expect(parsed.workspaceId).toBe("w-42");
-  }
+// Review finding 5: `--workspace` is a flag only in the trailing position
+// (`... --workspace <id>` as the last two tokens). Anywhere else there is no
+// content-based way to tell it apart from the goal's own prose, so the whole
+// input stays goal text. `--auto` follows the same rule, and its value is
+// optional (AC1, revised during T6), so "--auto <non-integer>" is not an error.
+test.each<[string, string, ParsedGoalArgs]>([
+  ["bare text", "do the thing", { text: "do the thing" }],
+  ["trailing --workspace <id>", "do the thing --workspace w1", { text: "do the thing", workspaceId: "w1" }],
+  ["a leading --workspace is text", "--workspace w1 do the thing", { text: "--workspace w1 do the thing" }],
+  ["a mid-sentence --workspace <id> is text", "implement the login flow --workspace w-42 for the app", { text: "implement the login flow --workspace w-42 for the app" }],
+  ["the literal word --workspace mid-sentence is text", "document how --workspace flag works", { text: "document how --workspace flag works" }],
+  ["trailing --workspace after multi-word text", "implement the login flow --workspace w-42", { text: "implement the login flow", workspaceId: "w-42" }],
+  ["bare --auto has no round-cap override", "do the thing --auto", { text: "do the thing", auto: {} }],
+  ["--auto <N> sets the round cap", "do the thing --auto 5", { text: "do the thing", auto: { rounds: 5 } }],
+  ["--workspace then --auto <N>", "do the thing --workspace w1 --auto 5", { text: "do the thing", workspaceId: "w1", auto: { rounds: 5 } }],
+  ["--auto <N> then --workspace", "do the thing --auto 5 --workspace w1", { text: "do the thing", workspaceId: "w1", auto: { rounds: 5 } }],
+  ["--workspace then bare --auto", "do the thing --workspace w1 --auto", { text: "do the thing", workspaceId: "w1", auto: {} }],
+  ["bare --auto then --workspace", "do the thing --auto --workspace w1", { text: "do the thing", workspaceId: "w1", auto: {} }],
+  ["--auto followed by a word is text", "explain how --auto mode differs", { text: "explain how --auto mode differs" }],
+  ["a second, earlier --auto stays in the text", "do the thing --auto --auto 5", { text: "do the thing --auto", auto: { rounds: 5 } }],
+])("parseGoalArgs: %s", (_label, input, expected) => {
+  expect(parseGoalArgs(input)).toEqual(expected);
 });
 
 test("parseGoalArgs: empty / whitespace-only input is an error (text required)", () => {
@@ -165,77 +120,6 @@ test("parseGoalArgs: --workspace given but no goal text is an error (text requir
 
 // --- parseGoalArgs: --auto (SLATE-27, flow 186, T6) -------------------------
 
-test("parseGoalArgs: bare trailing --auto enables continuation with no explicit round-cap override", () => {
-  const parsed = parseGoalArgs("do the thing --auto");
-  expect(isError(parsed)).toBe(false);
-  if (!isError(parsed)) {
-    expect(parsed.text).toBe("do the thing");
-    expect(parsed.auto).toEqual({});
-  }
-});
-
-test("parseGoalArgs: --auto <N> with a valid positive integer sets the round-cap override", () => {
-  const parsed = parseGoalArgs("do the thing --auto 5");
-  expect(isError(parsed)).toBe(false);
-  if (!isError(parsed)) {
-    expect(parsed.text).toBe("do the thing");
-    expect(parsed.auto).toEqual({ rounds: 5 });
-  }
-});
-
-test("parseGoalArgs: --workspace <id> --auto <N> composes in this order", () => {
-  const parsed = parseGoalArgs("do the thing --workspace w1 --auto 5");
-  expect(isError(parsed)).toBe(false);
-  if (!isError(parsed)) {
-    expect(parsed.text).toBe("do the thing");
-    expect(parsed.workspaceId).toBe("w1");
-    expect(parsed.auto).toEqual({ rounds: 5 });
-  }
-});
-
-test("parseGoalArgs: --auto <N> --workspace <id> composes in the REVERSE order too", () => {
-  const parsed = parseGoalArgs("do the thing --auto 5 --workspace w1");
-  expect(isError(parsed)).toBe(false);
-  if (!isError(parsed)) {
-    expect(parsed.text).toBe("do the thing");
-    expect(parsed.workspaceId).toBe("w1");
-    expect(parsed.auto).toEqual({ rounds: 5 });
-  }
-});
-
-test("parseGoalArgs: bare --auto composes with --workspace in either order", () => {
-  const workspaceThenAuto = parseGoalArgs("do the thing --workspace w1 --auto");
-  expect(isError(workspaceThenAuto)).toBe(false);
-  if (!isError(workspaceThenAuto)) {
-    expect(workspaceThenAuto.text).toBe("do the thing");
-    expect(workspaceThenAuto.workspaceId).toBe("w1");
-    expect(workspaceThenAuto.auto).toEqual({});
-  }
-
-  const autoThenWorkspace = parseGoalArgs("do the thing --auto --workspace w1");
-  expect(isError(autoThenWorkspace)).toBe(false);
-  if (!isError(autoThenWorkspace)) {
-    expect(autoThenWorkspace.text).toBe("do the thing");
-    expect(autoThenWorkspace.workspaceId).toBe("w1");
-    expect(autoThenWorkspace.auto).toEqual({});
-  }
-});
-
-// AC1 (revised during T6): unlike --workspace, --auto's value is OPTIONAL, so
-// there is no structurally-unambiguous "dangling flag" shape to hang a hard
-// parse error on. "--auto <non-integer>" must NOT error — that would
-// reintroduce review finding 5's exact corruption class for --auto instead
-// of --workspace. It is simply not recognized as a flag at that position;
-// the whole tail, "--auto" included, stays ordinary goal text.
-test("parseGoalArgs: --auto followed by a non-integer word is NOT a parse error — it stays ordinary goal text (mirrors review finding 5, not a dangling-flag case)", () => {
-  const parsed = parseGoalArgs("explain how --auto mode differs");
-  expect(isError(parsed)).toBe(false);
-  if (!isError(parsed)) {
-    expect(parsed.text).toBe("explain how --auto mode differs");
-    expect(parsed.auto).toBeUndefined();
-  }
-});
-
 test.each(["0", "-5", "5.5", "05", "+5"])(
   "parseGoalArgs: --auto %s is not a valid positive-integer round cap — falls through as text, not an error",
   (value) => {
@@ -248,28 +132,9 @@ test.each(["0", "-5", "5.5", "05", "+5"])(
   },
 );
 
-test("parseGoalArgs: a second, earlier --auto is left embedded in the text — each flag is consumed at most once (mirrors a duplicate --workspace's existing behavior)", () => {
-  const parsed = parseGoalArgs("do the thing --auto --auto 5");
-  expect(isError(parsed)).toBe(false);
-  if (!isError(parsed)) {
-    // The rightmost --auto is consumed (rounds: 5); the earlier, now-orphaned
-    // --auto is not re-recognized and stays part of the text.
-    expect(parsed.text).toBe("do the thing --auto");
-    expect(parsed.auto).toEqual({ rounds: 5 });
-  }
-});
-
 test("parseGoalArgs: --auto alone with no goal text is an error (text required), same as --workspace alone", () => {
   expect(isError(parseGoalArgs("--auto"))).toBe(true);
   expect(isError(parseGoalArgs("--auto 5"))).toBe(true);
-});
-
-test("parseGoalArgs: no --auto given leaves parsed.auto undefined (backward compatible with pre-SLATE-27 callers)", () => {
-  const parsed = parseGoalArgs("do the thing --workspace w1");
-  expect(isError(parsed)).toBe(false);
-  if (!isError(parsed)) {
-    expect(parsed.auto).toBeUndefined();
-  }
 });
 
 // --- runGoalCommand (integration) ------------------------------------------
@@ -847,7 +712,7 @@ test("AC5: the loop stops at exactly the round cap when the bound flow never rea
     systemInstruction: "sys",
     idSeq: fixedIdSeq(),
   };
-  const { io } = collectingIo();
+  const { io, system } = collectingIo();
   const history: NormalizedMessage[] = [];
 
   await runGoalCommand({
@@ -863,39 +728,8 @@ test("AC5: the loop stops at exactly the round cap when the bound flow never rea
   // The scaffolded flow's default tasks never reach "done" — 1 first turn +
   // exactly the 2 rounds `--auto 2` asked for, never more.
   expect(callCount()).toBe(3);
+  expect(system.some((line) => line.includes("model signaled this round's work is complete"))).toBe(false);
   expect(slateSession.opened).toBe(true); // never closed — the course never finished
-});
-
-test("AC1/AC5: an explicit --auto <N> overrides the default round cap", async () => {
-  const cwd = await tempCwd();
-  const dir = await tempSessionDir();
-  const slateSession: SlateSessionRef = { dir, cwd, opened: false };
-  const { provider, callCount } = textOnlyProvider("still working");
-  const deps: AgentDeps = {
-    provider,
-    providerId: "scripted",
-    modelId: "m",
-    tools: [],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  const { io } = collectingIo();
-
-  await runGoalCommand({
-    raw: "implement the login flow --auto 1",
-    cwd,
-    io,
-    deps,
-    history: [],
-    slateSession,
-    mintAttemptId: () => "attempt-0",
-  });
-
-  expect(callCount()).toBe(2); // 1 first turn + the single overridden round
-  // Review finding BOSS-001: the arm is consumed (cleared) once the loop
-  // reads it, not left set after the call — otherwise it would silently
-  // hijack the NEXT /goal call on this same, per-session slateSession.
-  expect(slateSession.autoGoalRounds).toBeUndefined();
 });
 
 test("AC3: the loop stops as soon as the bound flow's status flips to done — observing slateSession.opened, not a second isCourseDone call", async () => {
@@ -1902,41 +1736,6 @@ test("F-001: every /goal turn — first, continuation round and the verifier's e
 
   expect(offered).toHaveLength(3);
   for (const names of offered) expect(names).toContain("slate_note");
-});
-
-test("#394: with no done-signal, the round loop still runs the full --auto budget exactly as before (no regression)", async () => {
-  const cwd = await tempCwd();
-  const dir = await tempSessionDir();
-  const slateSession: SlateSessionRef = { dir, cwd, opened: false };
-  const { provider, callCount } = textOnlyProvider("still working, no marker here");
-  const spawnSubagent = fakeSpawnSubagentTool(async () => ({
-    output: '{"achieved": true, "gaps": []}',
-    isError: false,
-  }));
-  const deps: AgentDeps = {
-    provider,
-    providerId: "scripted",
-    modelId: "m",
-    tools: [spawnSubagent],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  const { io, system } = collectingIo();
-
-  await runGoalCommand({
-    raw: "implement the login flow --auto 2",
-    cwd,
-    io,
-    deps,
-    history: [],
-    slateSession,
-    mintAttemptId: () => "attempt-0",
-  });
-
-  // 1 first turn + 2 full rounds (the --auto 2 cap) — never claimed done, so
-  // the loop runs to full budget exhaustion exactly as before this fix.
-  expect(callCount()).toBe(3);
-  expect(system.some((line) => line.includes("model signaled this round's work is complete"))).toBe(false);
 });
 
 test("flow 271 R3-1: once the lease is lost after round 1, a running /goal --auto loop writes no slate in rounds 2+", async () => {

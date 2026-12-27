@@ -410,18 +410,6 @@ async function routedTool(user: Parameters<typeof replaceRoutingLayer>[2], accou
 }
 
 describe("routing to an account (AC5, AC6)", () => {
-  test("a category pinned to <accountId>/<model> routes the child to that account", async () => {
-    const id = addProviderAccount("groq", { apiKey: SECOND_KEY }, dir);
-    expect(hasCredential(id, {}, dir)).toBe(true);
-    const { tool, built } = await routedTool({
-      schemaVersion: 2,
-      categories: { subagents: { mode: "model", target: { providerId: id, modelId: ROUTED_MODEL } } },
-    }, id);
-    const result = await tool.invoke({ task: "route to the account", mode: "read_only" });
-    expect(result.isError).toBe(false);
-    expect(built).toEqual([{ providerId: id, modelId: ROUTED_MODEL }]);
-  });
-
   test("the child-model gate classifies the account in the tool's routing config dir, not the default one", async () => {
     const id = addProviderAccount("groq", { apiKey: SECOND_KEY }, dir);
     const { tool, built } = await routedTool({

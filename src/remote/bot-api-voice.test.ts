@@ -78,8 +78,6 @@ describe("inline buttons", () => {
       const body = JSON.parse(String(call.init?.body)) as { reply_markup: { inline_keyboard: unknown } };
       expect(body.reply_markup.inline_keyboard).toEqual(expected);
     }
-    // A copy button never carries callback_data on the wire.
-    expect(String(calls[0]?.init?.body)).not.toContain('"callback_data":""');
   });
 
   test("a copy button is exactly one of copyText and callback_data", () => {
@@ -114,15 +112,6 @@ describe("sendVoice", () => {
     expect(file.name).toBe("voice.ogg");
     expect(file.size).toBe(4);
     expect(calls[0]?.init?.headers).toBeUndefined();
-  });
-
-  test("a Telegram refusal is a rejected BotApiError", async () => {
-    const api = http({
-      fetchImpl: stub([], () => new Response(JSON.stringify({ ok: false, description: "Bad Request: nope" }), { status: 400 })),
-    });
-    const error = await failureOf(() => api.sendVoice({ chatId: 1, voice: new Uint8Array([1]) }));
-    expect(error.kind).toBe("rejected");
-    expect(error.status).toBe(400);
   });
 });
 

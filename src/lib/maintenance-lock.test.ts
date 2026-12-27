@@ -11,7 +11,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  holdsMaintenanceLock,
   keryxLocksDir,
   MAINTENANCE_LOCK_BUSY_EXIT_CODE,
   MaintenanceLockBusyError,
@@ -45,7 +44,6 @@ test("AC10: a nested acquire in the holder's own async context runs straight thr
     root,
     async () => {
       order.push("outer");
-      expect(holdsMaintenanceLock(root)).toBe(true);
       // `waitMs: 0` — any self-contention would throw at once instead of waiting.
       await withMaintenanceLock(
         root,
@@ -62,7 +60,6 @@ test("AC10: a nested acquire in the holder's own async context runs straight thr
     { waitMs: 0 },
   );
   expect(order).toEqual(["outer", "inner", "innermost"]);
-  expect(holdsMaintenanceLock(root)).toBe(false);
 });
 
 test("AC10: two unrelated concurrent acquires in ONE process still exclude each other", async () => {
@@ -208,7 +205,6 @@ test("the held lock is never committed: `git add -A` while it is held stages not
 test("work scheduled inside the locked callback that runs after release is not treated as holding the lock", async () => {
   const fired = deferred();
   const released = deferred();
-  let heldInTimer: boolean | undefined;
   let staleReentry: string | undefined;
   await withMaintenanceLock(
     root,
@@ -216,7 +212,6 @@ test("work scheduled inside the locked callback that runs after release is not t
       // Registered INSIDE the callback (so it carries this async context) and
       // run only once the lock has been released — an event, not a delay.
       void released.promise.then(() => {
-        heldInTimer = holdsMaintenanceLock(root);
         // A stale context must go to the file lock, not straight through: with
         // another holder present it is refused.
         const other = deferred();
@@ -246,6 +241,5 @@ test("work scheduled inside the locked callback that runs after release is not t
   );
   released.resolve();
   await fired.promise;
-  expect(heldInTimer).toBe(false);
   expect(staleReentry).toBe("refused");
 });

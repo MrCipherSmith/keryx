@@ -84,13 +84,6 @@
   text-align: start;
 }
 .hub-project-card:hover { border-color: var(--hub-accent); }
-.hub-project-metrics > button {
-  padding: 14px 16px;
-}
-.hub-project-metrics > button > :last-child {
-  margin-top: 6px;
-  font-size: 24px;
-}
 @media (max-width: 760px) {
   .hub-flow-table-heading {
     display: none;
@@ -99,9 +92,6 @@
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 10px 16px;
     padding: 14px;
-  }
-  .hub-flow-table-row:first-of-type {
-    border-top: 0;
   }
   .hub-flow-table-row > :nth-child(4) {
     grid-column: 1 / -1;

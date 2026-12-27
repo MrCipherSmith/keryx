@@ -149,23 +149,13 @@ const unattendedProfile: PolicyProfile = {
 };
 
 describe("policy profile fixtures validate against policy-profile.schema.json", () => {
-  test("readOnlyProfile is schema-valid", () => {
-    const result = validateAgainstSchema("policy-profile.schema.json", readOnlyProfile, { schemaDir: SCHEMA_DIR });
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
-  });
-
-  test("monitoredProfile is schema-valid", () => {
-    const result = validateAgainstSchema("policy-profile.schema.json", monitoredProfile, { schemaDir: SCHEMA_DIR });
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
-  });
-
-  test("unattendedProfile is schema-valid", () => {
-    const result = validateAgainstSchema("policy-profile.schema.json", unattendedProfile, { schemaDir: SCHEMA_DIR });
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
-  });
+  for (const [name, profile] of Object.entries({ readOnlyProfile, monitoredProfile, unattendedProfile })) {
+    test(`${name} is schema-valid`, () => {
+      const result = validateAgainstSchema("policy-profile.schema.json", profile, { schemaDir: SCHEMA_DIR });
+      expect(result.valid).toBe(true);
+      expect(result.errors).toEqual([]);
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -260,9 +250,7 @@ describe("SC_R05_HARD_DENY — hard deny cannot be overridden", () => {
     expect(decision.decision).toBe("deny");
     const wire = asWire(decision);
     expect(wire.hardDeny).toBe(true);
-    if (wire.override !== undefined) {
-      expect(wire.override).toBe(false);
-    }
+    expect(wire.override).toBe(false);
     assertValidDecision(decision);
   });
 
@@ -312,7 +300,6 @@ describe("SC_R05_HEADLESS_ASK — fail closed when approval is required in headl
     const ctx = makeContext(monitoredProfile, { interactive: false });
     const decision = decide(call, ctx, makeDeps());
     expect(decision.decision).toBe("deny");
-    expect(decision.decision).not.toBe("allow");
     assertValidDecision(decision);
   });
 
@@ -345,8 +332,7 @@ describe("SC_R05_STALE_APPROVAL — invalidate an approval after a fingerprint c
       interactive: true,
     });
     const decision = decide(call, ctx, makeDeps());
-    expect(decision.decision).not.toBe("allow");
-    expect(["ask", "deny"]).toContain(decision.decision);
+    expect(decision.decision).toBe("ask");
     assertValidDecision(decision);
   });
 
@@ -495,13 +481,6 @@ describe("SC_R07_STALE_OR_UNTRUSTED_CONTEXT — stale/untrusted context never be
 
   test("missing/absent fields default to untrusted (fail closed)", () => {
     expect(contextIsPolicyTrusted({})).toBe(false);
-  });
-
-  test("a scan-failed / unavailable source (manifest-style trustedAsPolicy:false) never becomes a policy grant", () => {
-    // Mirrors `buildContextManifest`'s unavailable-source shape
-    // (`src/harness/context/manifest.ts` `mapSource`): reliability "unknown",
-    // trustedAsPolicy false.
-    expect(contextIsPolicyTrusted({ reliability: "unknown", trustedAsPolicy: false })).toBe(false);
   });
 });
 

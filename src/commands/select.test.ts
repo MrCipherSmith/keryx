@@ -64,7 +64,7 @@ import path from "node:path";
 import { describe, expect, test } from "bun:test";
 // PINNED API (RED: module does not exist until T6).
 import type { DetectedProvider, DetectProvidersDeps } from "./select";
-import { detectProviders, fetchOpenRouterModels, pickAgentMode, pickProviderModel } from "./select";
+import { detectProviders, pickAgentMode, pickProviderModel } from "./select";
 import type { ShellIO } from "./shell";
 
 const FIXTURE_PATH = path.join(import.meta.dir, "fixtures", "ollama-api-tags.recorded.json");
@@ -147,37 +147,31 @@ describe("AC1 — detectProviders: ollama /api/tags, env-gated anthropic, always
     expect(urls).toEqual(["http://localhost:11434/api/tags"]);
   });
 
-  test("anthropic is present with a non-empty claude-* model list when ANTHROPIC_API_KEY is set", async () => {
-    const deps: DetectProvidersDeps = {
-      fetch: fixedFetch("", 500), // ollama unreachable — irrelevant to this assertion
-      env: { ANTHROPIC_API_KEY: "sk-test-not-a-real-key" },
-    };
-    const detected = await detectProviders(deps);
-    const anthropic = must(
-      detected.find((d) => d.name === "anthropic"),
-      "expected an anthropic entry when ANTHROPIC_API_KEY is set",
-    );
-    expect(anthropic.models.length).toBeGreaterThan(0);
-    expect(anthropic.models.every((m) => m.startsWith("claude-"))).toBe(true);
-  });
-
   test("anthropic is always offered with envKey, even when ANTHROPIC_API_KEY is unset", async () => {
     const deps: DetectProvidersDeps = { fetch: fixedFetch("", 500), env: {} };
     const detected = await detectProviders(deps);
     const anthropic = detected.find((d) => d.name === "anthropic");
     expect(anthropic?.envKey).toBe("ANTHROPIC_API_KEY");
     expect(anthropic?.models.length).toBeGreaterThan(0);
+    expect(anthropic?.models.every((m) => m.startsWith("claude-"))).toBe(true);
   });
 
-  test("anthropic detection makes NO network call — static list only, credential never leaves env", async () => {
+  test("anthropic/openai/gemini detection makes NO network call — static lists only, credentials never leave env", async () => {
     let calls = 0;
     const fetchFn = (async () => {
       calls++;
       return new Response("", { status: 500 });
     }) as unknown as typeof fetch;
-    const deps: DetectProvidersDeps = { fetch: fetchFn, env: { ANTHROPIC_API_KEY: "sk-test-not-a-real-key" } };
+    const deps: DetectProvidersDeps = {
+      fetch: fetchFn,
+      env: {
+        ANTHROPIC_API_KEY: "sk-test-not-a-real-key",
+        OPENAI_API_KEY: "sk-test-not-a-real-key",
+        GEMINI_API_KEY: "test-not-a-real-key",
+      },
+    };
     const detected = await detectProviders(deps);
-    // Exactly one fetch call total — the ollama /api/tags probe. Anthropic
+    // Exactly one fetch call total — the ollama /api/tags probe. Provider
     // detection itself issues zero additional calls (no live/key-authenticated lookup).
     expect(calls).toBe(1);
     const anthropic = must(
@@ -186,27 +180,19 @@ describe("AC1 — detectProviders: ollama /api/tags, env-gated anthropic, always
     );
     // The returned shape carries no credential field at all.
     expect(Object.keys(anthropic)).not.toContain("apiKey");
+    const openai = must(detected.find((d) => d.name === "openai"), "expected an openai entry");
+    const gemini = must(detected.find((d) => d.name === "gemini"), "expected a gemini entry");
+    expect(Object.keys(openai)).not.toContain("apiKey");
+    expect(Object.keys(gemini)).not.toContain("apiKey");
   });
 
   // flow 183 T9 — openai/gemini as first-class picker entries, same shape as
   // the anthropic block above.
-  test("openai is present with a non-empty model list when OPENAI_API_KEY is set", async () => {
-    const deps: DetectProvidersDeps = {
-      fetch: fixedFetch("", 500),
-      env: { OPENAI_API_KEY: "sk-test-not-a-real-key" },
-    };
-    const detected = await detectProviders(deps);
-    const openai = must(
-      detected.find((d) => d.name === "openai"),
-      "expected an openai entry when OPENAI_API_KEY is set",
-    );
-    expect(openai.models.length).toBeGreaterThan(0);
-  });
-
   test("OpenAI API and ChatGPT / Codex are offered separately before credentials exist", async () => {
     const deps: DetectProvidersDeps = { fetch: fixedFetch("", 500), env: {} };
     const detected = await detectProviders(deps);
     expect(detected.find((d) => d.name === "openai")?.label).toBe("OpenAI API");
+    expect(detected.find((d) => d.name === "openai")?.models.length).toBeGreaterThan(0);
     expect(detected.find((d) => d.name === "openai-codex")?.label).toBe("ChatGPT / Codex");
     expect(detected.find((d) => d.name === "openai-codex")?.models.length).toBeGreaterThan(0);
   });
@@ -239,25 +225,6 @@ describe("AC1 — detectProviders: ollama /api/tags, env-gated anthropic, always
     expect(detected.find((d) => d.name === "gemini")).toBeUndefined();
   });
 
-  test("openai/gemini detection makes NO network call — static lists only, credentials never leave env", async () => {
-    let calls = 0;
-    const fetchFn = (async () => {
-      calls++;
-      return new Response("", { status: 500 });
-    }) as unknown as typeof fetch;
-    const deps: DetectProvidersDeps = {
-      fetch: fetchFn,
-      env: { OPENAI_API_KEY: "sk-test-not-a-real-key", GEMINI_API_KEY: "test-not-a-real-key" },
-    };
-    const detected = await detectProviders(deps);
-    // Exactly one fetch call total — the ollama /api/tags probe.
-    expect(calls).toBe(1);
-    const openai = must(detected.find((d) => d.name === "openai"), "expected an openai entry");
-    const gemini = must(detected.find((d) => d.name === "gemini"), "expected a gemini entry");
-    expect(Object.keys(openai)).not.toContain("apiKey");
-    expect(Object.keys(gemini)).not.toContain("apiKey");
-  });
-
   test("fake is ALWAYS present with a non-empty model list", async () => {
     const deps: DetectProvidersDeps = { fetch: fixedFetch("", 500), env: {} };
     const detected = await detectProviders(deps);
@@ -266,16 +233,6 @@ describe("AC1 — detectProviders: ollama /api/tags, env-gated anthropic, always
       "expected a fake entry always",
     );
     expect(fake.models.length).toBeGreaterThan(0);
-  });
-
-  test("is deterministic: two calls with equivalent deps deep-equal (no Date.now/Math.random)", async () => {
-    const makeDeps = (): DetectProvidersDeps => ({
-      fetch: fixedFetch(FIXTURE_BODY),
-      env: { ANTHROPIC_API_KEY: "sk-test-not-a-real-key" },
-    });
-    const first = await detectProviders(makeDeps());
-    const second = await detectProviders(makeDeps());
-    expect(first).toEqual(second);
   });
 
   test("platform filtering hides rapid-mlx on non-macOS providers list", async () => {
@@ -312,20 +269,6 @@ describe("SSRF guard on the ollama probe baseUrl (review-hardening fix #1)", () 
 
     expect(detected.find((d) => d.name === "ollama")).toBeUndefined();
     expect(urls).toEqual([]);
-  });
-
-  test("a loopback baseUrl (localhost) is NOT over-blocked: ollama is still probed and present", async () => {
-    const { fetch: fetchFn, urls } = capturingFetch(FIXTURE_BODY);
-    const deps: DetectProvidersDeps = { fetch: fetchFn, env: {}, baseUrl: "http://localhost:11434" };
-
-    const detected = await detectProviders(deps);
-
-    expect(urls).toEqual(["http://localhost:11434/api/tags"]);
-    const ollama = must(
-      detected.find((d) => d.name === "ollama"),
-      "expected an ollama entry — loopback must not be over-blocked by the SSRF guard",
-    );
-    expect(ollama.models).toEqual(["llama3.1:latest"]);
   });
 
   test("a loopback baseUrl (127.0.0.1) is NOT over-blocked: ollama is still probed and present", async () => {
@@ -422,16 +365,6 @@ describe("AC2 — pickProviderModel: numbered picker, invalid-input safe, no har
 
     expect(result).toEqual({ provider: "ollama", model: "llama3.1:latest", baseUrl: "http://localhost:11434" });
   });
-
-  test("is deterministic given the same detected list and inputs", async () => {
-    const io1: ShellIO = { lines: linesFrom("1", "1"), write: () => {} };
-    const io2: ShellIO = { lines: linesFrom("1", "1"), write: () => {} };
-
-    const r1 = await pickProviderModel(io1, SAMPLE_DETECTED);
-    const r2 = await pickProviderModel(io2, SAMPLE_DETECTED);
-
-    expect(r1).toEqual(r2);
-  });
 });
 
 describe("flow 053 — pickAgentMode: agent/chat menu, agent default", () => {
@@ -464,22 +397,6 @@ describe("flow 053 — pickAgentMode: agent/chat menu, agent default", () => {
     expect(await pickAgentMode(io)).toBe(false);
     expect(writes.join("")).toMatch(/invalid/i);
   });
-});
-
-test("flow 083: fetchOpenRouterModels parses /v1/models (sorted, deduped); returns none on failure", async () => {
-  const okFetch = (async () =>
-    new Response(JSON.stringify({ data: [{ id: "z/m" }, { id: "a/m" }, { id: "a/m" }, { id: 42 }] }), {
-      status: 200,
-    })) as unknown as typeof fetch;
-  expect(await fetchOpenRouterModels(okFetch)).toEqual(["a/m", "z/m"]);
-
-  const badFetch = (async () => new Response("nope", { status: 500 })) as unknown as typeof fetch;
-  expect(await fetchOpenRouterModels(badFetch)).toEqual([]);
-
-  const throwFetch = (async () => {
-    throw new Error("offline");
-  }) as unknown as typeof fetch;
-  expect(await fetchOpenRouterModels(throwFetch)).toEqual([]);
 });
 
 test("flow 078: openrouter is ALWAYS offered (key entered at use time; no network probe)", async () => {

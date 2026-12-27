@@ -8,7 +8,6 @@ import {
   TOOL_OUTPUT_SPILL_MAX_BYTES,
   TOOL_OUTPUT_SPILL_MAX_LINES,
   isInsideToolOutputDir,
-  spillLargeToolOutput,
   spillToolOutput,
   writeToolOutputFile,
 } from "./output-spill";
@@ -32,13 +31,13 @@ function only(dir: string): string {
   return names[0] as string;
 }
 
-describe("flow 387 T10 spillLargeToolOutput (AC7)", () => {
+describe("flow 387 T10 spillToolOutput (AC7)", () => {
   test("over the byte threshold: file equals original, model gets head/tail/counts/path", async () => {
     const dir = tmp();
     const lines = Array.from({ length: 1500 }, (_, i) => `line ${i} ${"x".repeat(60)}`);
     const original = lines.join("\n");
     expect(Buffer.byteLength(original)).toBeGreaterThan(TOOL_OUTPUT_SPILL_MAX_BYTES);
-    const visible = await spillLargeToolOutput(original, { sessionDir: dir, toolCallId: "call_1" });
+    const visible = (await spillToolOutput(original, { sessionDir: dir, toolCallId: "call_1" })).text;
     const file = path.join(dir, TOOL_OUTPUT_DIRNAME, only(dir));
     expect(readFileSync(file, "utf8")).toBe(original);
     expect(visible.startsWith("line 0 ")).toBe(true);
@@ -57,7 +56,7 @@ describe("flow 387 T10 spillLargeToolOutput (AC7)", () => {
     const dir = tmp();
     const original = Array.from({ length: TOOL_OUTPUT_SPILL_MAX_LINES + 1 }, () => "ab").join("\n");
     expect(Buffer.byteLength(original)).toBeLessThan(TOOL_OUTPUT_SPILL_MAX_BYTES);
-    const visible = await spillLargeToolOutput(original, { sessionDir: dir, toolCallId: "c2" });
+    const visible = (await spillToolOutput(original, { sessionDir: dir, toolCallId: "c2" })).text;
     expect(readFileSync(path.join(dir, TOOL_OUTPUT_DIRNAME, only(dir)), "utf8")).toBe(original);
     expect(visible).toContain("2001 lines");
   });
@@ -65,19 +64,21 @@ describe("flow 387 T10 spillLargeToolOutput (AC7)", () => {
   test("under both thresholds is untouched and writes nothing", async () => {
     const dir = tmp();
     const small = "hello\nworld";
-    expect(await spillLargeToolOutput(small, { sessionDir: dir, toolCallId: "c3" })).toBe(small);
+    const result = await spillToolOutput(small, { sessionDir: dir, toolCallId: "c3" });
+    expect(result.text).toBe(small);
+    expect(result.spillPath).toBeUndefined();
     expect(readdirSync(dir)).toEqual([]);
   });
 
   test("no session dir falls back to the original text", async () => {
     const big = "y".repeat(TOOL_OUTPUT_SPILL_MAX_BYTES + 10);
-    expect(await spillLargeToolOutput(big, { sessionDir: undefined, toolCallId: "c4" })).toBe(big);
+    expect((await spillToolOutput(big, { sessionDir: undefined, toolCallId: "c4" })).text).toBe(big);
   });
 
   test("a hostile tool call id cannot escape the tool-output dir", async () => {
     const dir = tmp();
     const big = "z".repeat(TOOL_OUTPUT_SPILL_MAX_BYTES + 10);
-    await spillLargeToolOutput(big, { sessionDir: dir, toolCallId: "../../evil" });
+    await spillToolOutput(big, { sessionDir: dir, toolCallId: "../../evil" });
     const names = readdirSync(path.join(dir, TOOL_OUTPUT_DIRNAME));
     expect(names).toHaveLength(1);
     expect(names[0]).toMatch(/^\d+-[0-9a-f]{8}-______evil\.txt$/);
@@ -132,11 +133,6 @@ describe("flow 387 review r1 spill files", () => {
     expect(statSync(path.join(dir, TOOL_OUTPUT_DIRNAME)).mode & 0o777).toBe(0o700);
     expect(statSync(spilled.spillPath as string).mode & 0o777).toBe(0o600);
     expect(statSync(written as string).mode & 0o777).toBe(0o600);
-  });
-
-  test("an under-threshold output returns no spillPath", async () => {
-    const dir = tmp();
-    expect((await spillToolOutput("tiny", { sessionDir: dir, toolCallId: "m3" })).spillPath).toBeUndefined();
   });
 });
 

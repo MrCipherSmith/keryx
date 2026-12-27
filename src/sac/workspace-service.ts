@@ -82,7 +82,7 @@ type WorkspaceServiceOptions = {
 };
 
 export class WorkspaceServiceError extends Error {
-  constructor(readonly code: "access_denied" | "guard_denied" | "invalid_manifest" | "invalid_reference" | "not_found" | "write_failed" | "conflict", message: string) {
+  constructor(readonly code: "access_denied" | "guard_denied" | "invalid_manifest" | "invalid_reference" | "not_found" | "conflict", message: string) {
     super(message);
   }
 }
@@ -101,7 +101,7 @@ export class WorkspaceService {
 
   async create(input: { request: unknown; requestCorrelationId: string; id: string; title: string; component?: WorkspaceResource }): Promise<WorkspaceManifest> {
     const actor = await this.requireActor(input.request, input.requestCorrelationId);
-    await this.requireStrict("write");
+    await this.requireStrict();
     const manifest: WorkspaceManifest = {
       schemaVersion: "1.0", id: input.id, title: input.title, status: "active",
       members: [{ subject: actor.subject, role: "owner" }], resources: input.component ? [input.component] : [],
@@ -133,7 +133,7 @@ export class WorkspaceService {
 
   async list(input: { request: unknown; requestCorrelationId: string; includeArchived?: boolean }): Promise<WorkspaceManifest[]> {
     const actor = await this.requireActor(input.request, input.requestCorrelationId);
-    await this.requireStrict("read");
+    await this.requireStrict();
     return this.enumerateVisible(actor, input.includeArchived);
   }
 
@@ -147,7 +147,7 @@ export class WorkspaceService {
    * Risks: "listForActor visibility drift from list()").
    */
   async listForActor(input: { actorContext: TrustedActorContext; includeArchived?: boolean }): Promise<WorkspaceManifest[]> {
-    await this.requireStrict("read");
+    await this.requireStrict();
     // Flow 165 fix (finding A): unlike every other actor-accepting method on
     // this class, `listForActor` receives an already-issued `TrustedActorContext`
     // with no separate `requireAuthorization`/`authorizeSacUse` call downstream
@@ -184,7 +184,7 @@ export class WorkspaceService {
    * requireAuthorization; a structurally similar client object cannot pass.
    */
   async showForActor(input: { actorContext: TrustedActorContext; workspaceId: string }): Promise<WorkspaceManifest> {
-    await this.requireStrict("read");
+    await this.requireStrict();
     const initial = await this.readManifest(input.workspaceId);
     const authorization = await this.requireAuthorization(input.actorContext, initial.id, "read");
     // Re-read and re-authorize at the source-use point.  This is deliberately
@@ -203,7 +203,7 @@ export class WorkspaceService {
    * it cannot turn the manifest into a client supplied capability.
    */
   async withAuthorizedActor<T>(input: { actorContext: TrustedActorContext; workspaceId: string; action: "write" | "review"; signal?: AbortSignal; execute: (manifest: WorkspaceManifest) => Promise<T> }): Promise<T> {
-    await this.requireStrict("write");
+    await this.requireStrict();
     const initial = await this.readManifest(input.workspaceId);
     const authorization = await this.requireAuthorization(input.actorContext, initial.id, input.action);
     return withFileLock(this.lockPath(input.workspaceId), async () => {
@@ -224,7 +224,7 @@ export class WorkspaceService {
 
   /** Re-checks the trusted actor and current role at a guarded owner-use point. */
   async reauthorizeAtUse(input: { actorContext: TrustedActorContext; workspaceId: string; action: "write" | "review" }): Promise<WorkspaceManifest> {
-    await this.requireStrict("write");
+    await this.requireStrict();
     const initial = await this.readManifest(input.workspaceId);
     const authorization = await this.requireAuthorization(input.actorContext, initial.id, input.action);
     const manifest = await this.readManifest(input.workspaceId);
@@ -249,7 +249,7 @@ export class WorkspaceService {
    * disclose a later resource path.
    */
   async resolveResourceForActor(input: { actorContext: TrustedActorContext; workspaceId: string; resource: WorkspaceResource }): Promise<WorkspaceResource & { absolutePath: string }> {
-    await this.requireStrict("read");
+    await this.requireStrict();
     const initial = await this.readManifest(input.workspaceId);
     const authorization = await this.requireAuthorization(input.actorContext, initial.id, "read");
     const manifest = await this.readManifest(input.workspaceId);
@@ -288,7 +288,7 @@ export class WorkspaceService {
 
   async addResource(input: { request: unknown; requestCorrelationId: string; workspaceId: string; resource: WorkspaceResource }): Promise<WorkspaceManifest> {
     const actor = await this.requireActor(input.request, input.requestCorrelationId);
-    await this.requireStrict("write");
+    await this.requireStrict();
     await this.validateResource(input.resource);
     // A reference with no revision cannot tell later that its target was
     // swapped for something else at the same path, so one is captured now, from
@@ -405,8 +405,8 @@ export class WorkspaceService {
     return actor;
   }
 
-  private async requireStrict(operation: "read" | "write"): Promise<void> {
-    const decision = await evaluateStrictSacGuard({ guard: this.options.strictGuard, operation });
+  private async requireStrict(): Promise<void> {
+    const decision = await evaluateStrictSacGuard({ guard: this.options.strictGuard });
     if (!decision.allowed) throw new WorkspaceServiceError("guard_denied", "strict SAC guard denied operation");
   }
 
@@ -555,7 +555,6 @@ const LOOKUP_OUTCOME: Record<WorkspaceServiceError["code"], Exclude<WorkspaceLoo
   invalid_manifest: "unreadable",
   invalid_reference: "unreadable",
   guard_denied: "guard-denied",
-  write_failed: "unreadable",
   conflict: "unreadable",
 };
 

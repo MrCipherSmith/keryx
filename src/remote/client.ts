@@ -453,18 +453,10 @@ export class RemoteClient {
   }
 
   /**
-   * Ask the topic to allow or deny. Fails closed: anything but an explicit allow
-   * pressed in the topic is `deny` — a timeout, a refusal, no stream, a dropped
-   * stream, an error.
-   */
-  async requestApproval(prompt: string, timeoutMs: number): Promise<ApprovalDecision> {
-    return (await this.askApproval(prompt, timeoutMs)).decision;
-  }
-
-  /**
-   * Like {@link requestApproval}, and it can offer "Always: <remember>" (flow 396). The answer names the
-   * approval and the Telegram user who pressed, so the shell can audit it and report what became of an
-   * "Always" press with {@link reportApprovalResult}. Same fail-closed rule: no press is a deny.
+   * Ask the topic to allow or deny. Fails closed: anything but an explicit allow pressed in the topic is
+   * `deny` (a timeout, a refusal, no stream, a dropped stream, an error). It can offer "Always: <remember>"
+   * (flow 396). The answer names the approval and the Telegram user who pressed, so the shell can audit it
+   * and report what became of an "Always" press with {@link reportApprovalResult}.
    */
   async askApproval(prompt: string, timeoutMs: number, options: { remember?: string; denyOnly?: boolean; openInDesktop?: boolean; inDesktop?: boolean; signal?: AbortSignal; claim?: (answer: PressedApproval) => boolean } = {}): Promise<ApprovalAnswer> {
     if (!this.connected || options.signal?.aborted === true) {
@@ -547,19 +539,9 @@ export class RemoteClient {
   }
 
   /**
-   * Ask the topic with buttons (flow 387). Resolves with the position of the pressed button,
-   * counting across the rows, or undefined: no press in time, a refusal, no stream, a dropped
-   * stream. Nothing here ever turns an absent answer into a yes.
-   */
-  async requestChoice(text: string, rows: string[][], timeoutMs: number, forUserId?: number): Promise<number | undefined> {
-    const answer = await this.askChoice(text, rows, timeoutMs, forUserId === undefined ? {} : { forUserId });
-    return answer.kind === "index" ? answer.index : undefined;
-  }
-
-  /**
-   * Like {@link requestChoice}, and the prompt can offer an own answer (flow 401). The answer is the
-   * pressed position, the person's own text, or none. With `own`, serve may keep the prompt open past
-   * `timeoutMs` for a typed reply, so the wait here is bounded by that window too; serve says so with a
+   * Ask the topic with buttons (flow 387); the prompt can offer an own answer (flow 401). The answer is the
+   * pressed position (counting across the rows), the person's own text, or none. With `own`, serve may keep
+   * the prompt open past `timeoutMs` for a typed reply, so the wait here is bounded by that window too; serve says so with a
    * `closed` frame the moment it gives up, so the shell never waits longer than serve does.
    *
    * When serve refused the question (too many waiting, no stream, an error) the answer is none and says

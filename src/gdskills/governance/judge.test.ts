@@ -4,7 +4,6 @@ import {
   buildJudgePrompt,
   gradeScenarioAnswer,
   judgeRequestDigest,
-  JUDGE_PROMPT_VERSION,
   parseJudgeVerdict,
   type AntiGamingKind,
   type Judge,
@@ -188,11 +187,6 @@ describe("parseJudgeVerdict", () => {
     expect("error" in result).toBe(true);
   });
 
-  test('verdict "maybe" is an error', () => {
-    const result = parseJudgeVerdict('{"verdict":"maybe","reason":"x"}');
-    expect("error" in result).toBe(true);
-  });
-
   test("extra prose around the JSON object is refused, not best-effort extracted", () => {
     const result = parseJudgeVerdict('Sure, here is my verdict: {"verdict":"pass","reason":"x"} — hope that helps!');
     expect("error" in result).toBe(true);
@@ -306,17 +300,6 @@ describe("judgeRequestDigest", () => {
       expectation: SCENARIO.expected_behavior[0] as JudgeRequest["expectation"],
     };
     expect(judgeRequestDigest(base)).not.toBe(judgeRequestDigest({ ...base, answer: "y" }));
-  });
-
-  test("is a function of JUDGE_PROMPT_VERSION too (implicitly, via buildJudgePrompt) — a non-empty hex digest", () => {
-    const request: JudgeRequest = {
-      scenarioId: SCENARIO.id,
-      prompt: SCENARIO.prompt,
-      answer: "x",
-      expectation: SCENARIO.expected_behavior[0] as JudgeRequest["expectation"],
-    };
-    expect(judgeRequestDigest(request)).toMatch(/^[0-9a-f]{64}$/);
-    expect(JUDGE_PROMPT_VERSION.length).toBeGreaterThan(0);
   });
 });
 

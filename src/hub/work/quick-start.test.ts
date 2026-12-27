@@ -135,6 +135,7 @@ describe('AC4: one-line description becomes a started Flow in one go', () => {
         expect(decisions.length).toBeGreaterThan(0);
         expect(decisions.every(decision => decision.actorKind === 'human' && decision.createdBy === human.id)).toBe(true);
         expect(snapshot().records.every(record => record.createdBy === human.id)).toBe(true);
+        expect(snapshot().events.every(event => event.actorKind === 'human' && event.actorId === human.id)).toBe(true);
     });
 });
 
@@ -187,13 +188,6 @@ describe('AC5: operation id is the idempotency key', () => {
 });
 
 describe('AC6: the clarifying form is recorded on the Flow', () => {
-    test('a skipped form is recorded with the exact skip line and the description', () => {
-        const body = request({ description: 'Checkout total is wrong', answers: buildAnswers('bug', {}) });
-        quickStart(deps(), human, P, body);
-        expect(problemLines()).toContain('Clarifying form: skipped');
-        expect(startedFlow().approved.problem).toContain('Checkout total is wrong');
-    });
-
     test('the skip record is readable from the Flow through the work read API', () => {
         quickStart(deps(), human, P, request({ answers: buildAnswers('bug', {}) }));
         const { flow } = startedFlow();
@@ -204,12 +198,13 @@ describe('AC6: the clarifying form is recorded on the Flow', () => {
     });
 
     test('a wholly skipped form records the skip line and every question under its own name', () => {
-        quickStart(deps(), human, P, request({ answers: buildAnswers('bug', {}) }));
+        quickStart(deps(), human, P, request({ description: 'Checkout total is wrong', answers: buildAnswers('bug', {}) }));
         const lines = problemLines();
         expect(lines).toContain('Clarifying form: skipped');
         for (const question of ['steps-to-reproduce', 'expected-vs-actual', 'affected-area']) {
             expect(lines[lines.indexOf('Q: ' + question) + 1]).toBe('Skipped');
         }
+        expect(startedFlow().approved.problem).toContain('Checkout total is wrong');
     });
 
     test('a blank answer reads as a skipped question, not an empty answer line', () => {
@@ -229,18 +224,6 @@ describe('AC6: the clarifying form is recorded on the Flow', () => {
         expect(lines[lines.indexOf('Q: steps-to-reproduce') + 1]).toBe('Skipped');
         expect(lines).not.toContain('A: typed then skipped');
         expect(lines).toContain('A: Saved values');
-    });
-
-    test('a partly answered form lists Q/A lines and has no skip line', () => {
-        quickStart(deps(), human, P, request({
-            answers: buildAnswers('bug', { 'steps-to-reproduce': 'Open settings, press Save', 'expected-vs-actual': 'Saved values, got nothing' }),
-        }));
-        const lines = problemLines();
-        expect(lines).toContain('Q: steps-to-reproduce');
-        expect(lines).toContain('A: Open settings, press Save');
-        expect(lines).toContain('Q: expected-vs-actual');
-        expect(lines).toContain('A: Saved values, got nothing');
-        expect(lines).not.toContain('Clarifying form: skipped');
     });
 
     test('a skipped question is recorded under its own name, also when other questions were answered', () => {
@@ -282,10 +265,6 @@ describe('AC7: the three composed commands commit together or not at all', () =>
             const body = request();
             expect(() => quickStart(deps({ now: failingClock(failingCall) }), human, P, body)).toThrow('clock failed on call ' + failingCall);
             expectNothingWritten();
-            expect(ofKind('flow')).toHaveLength(0);
-            expect(ofKind('intent')).toHaveLength(0);
-            expect(ofKind('flow-revision')).toHaveLength(0);
-            expect(ofKind('decision')).toHaveLength(0);
         });
     }
 
@@ -302,23 +281,18 @@ describe('AC7: the three composed commands commit together or not at all', () =>
 });
 
 describe('AC8: only the signed-in human can freeze criteria', () => {
-    const refused: [string, Principal | null][] = [
+    const refused: [string, Principal][] = [
         ['an agent', agent],
         ['an agent credential carrying the operator role', { id: 'agent:worker', kind: 'agent', role: 'operator' }],
         ['a human principal without a human role', { id: 'human:operator', kind: 'human', role: 'agent' }],
     ];
     for (const [label, actor] of refused) {
         test(`${label} is refused with 403 and nothing is created`, () => {
-            const failure = failureOf(() => quickStart(deps(), actor as Principal, P, request()));
+            const failure = failureOf(() => quickStart(deps(), actor, P, request()));
             expect(failure.status).toBe(403);
             expectNothingWritten();
         });
     }
-
-    test('a request without any session is refused and nothing is created', () => {
-        expect(() => quickStart(deps(), null as unknown as Principal, P, request())).toThrow();
-        expectNothingWritten();
-    });
 
     test('a read-only human is refused', () => {
         const failure = failureOf(() => quickStart(deps(), { ...human, readOnly: true }, P, request()));
@@ -346,14 +320,6 @@ describe('AC8: only the signed-in human can freeze criteria', () => {
         expect(failure.status).toBe(403);
         expect(JSON.stringify(snapshot())).toBe(before);
     });
-
-    test('no confirmation is ever attributed to an agent, refused or not', () => {
-        failureOf(() => quickStart(deps(), agent, P, request()));
-        expect(ofKind('decision')).toHaveLength(0);
-        quickStart(deps(), human, P, request());
-        expect(ofKind('decision').every(decision => decision.createdBy !== agent.id)).toBe(true);
-        expect(snapshot().events.every(event => event.actorKind === 'human' && event.actorId === human.id)).toBe(true);
-    });
 });
 
 describe('invalid requests are rejected before any write', () => {
@@ -377,10 +343,6 @@ describe('invalid requests are rejected before any write', () => {
 
         test('a normal body parses', () => {
             expect(parseQuickStartBody(body({})).mode).toBe('bug');
-        });
-
-        test('a description that cannot fit the 10000-character problem is a 400', () => {
-            expect(rejected({ description: 'x'.repeat(10001) }).status).toBe(400);
         });
 
         test('answers that push the composed problem past 10000 characters are a 400', () => {

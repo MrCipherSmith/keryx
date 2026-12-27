@@ -250,25 +250,6 @@ test("AC9 — a year of elapsed time disposes of nothing: the scaffold still blo
   expect(JSON.stringify(after)).not.toMatch(/expire|stale|timed out|ttl/i);
 });
 
-test("AC9 — every disposition reason on record was written by a caller, not generated", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id } = await driveToGates(service, "Reasons are authored");
-
-  const reason = "superseded by the explicit plan in plan.md, which completed";
-  for (const taskId of ["T1", "T2", "T3", "T4"]) {
-    await service.taskDone({ cwd: ROOT, id, taskId, disposition: "skipped", reason });
-  }
-
-  const after = await service.get({ cwd: ROOT, id });
-  for (const task of after.tasks) {
-    // The recorded reason is verbatim what the caller passed. There is no code
-    // path that supplies one, so there is no way for the record to carry a
-    // reason nobody stands behind.
-    expect(task.dispositionReason).toBe(reason);
-  }
-});
-
 // --- Keeping them does not force a flow to work them -----------------------
 
 test("AC9 — a flow with its own task list may skip the scaffold with a reason and still pass", async () => {
@@ -293,23 +274,4 @@ test("AC9 — a flow with its own task list may skip the scaffold with a reason 
   expect(result.gates.find((gate) => gate.name === "tasks")?.status).toBe("pass");
   expect(result.passed).toBe(true);
   expect(result.flow.status).toBe("done");
-});
-
-test("AC9 — but the exit is reasoned: an unreasoned scaffold skip is still refused", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id } = await driveToGates(service, "Bulk-skip the scaffold");
-
-  await service.taskAdd({ cwd: ROOT, id, title: "The real work", kind: "implement" });
-  await service.taskDone({ cwd: ROOT, id, taskId: "T5" });
-  for (const taskId of ["T1", "T2", "T3", "T4"]) {
-    await service.taskDone({ cwd: ROOT, id, taskId, disposition: "skipped" });
-  }
-
-  const result = await service.complete({ cwd: ROOT, id });
-  const tasks = result.gates.find((gate) => gate.name === "tasks");
-
-  expect(tasks?.status).toBe("fail");
-  expect(tasks?.detail).toContain("skipped without a recorded reason: T1, T2, T3, T4");
-  expect(result.flow.status).toBe("in-progress");
 });

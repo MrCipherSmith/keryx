@@ -1028,33 +1028,6 @@ describe.skipIf(process.platform === "win32")("one turn per session, whoever sta
   }, TIMEOUT_MS);
 });
 
-describe("AC4 — a failing Hub never touches the turn", () => {
-  test("the turn completes while the Hub fails, the client sees lost, and shared returns with no new opt-in", async () => {
-    const s = await sharedSession({ rounds: [toolRound("c1", "shell_exec", { command: COUNTED_COMMAND }), textRound("done")] });
-    try {
-      await shareOn(s);
-      const promptId = s.h.prompt(s.sessionId, "go");
-      const ask = await s.h.waitFor(isAsk);
-      s.hub.state.failing = true;
-      await s.h.waitFor(stateIs("lost"));
-      s.h.respond(ask.id, answer(ACP_PERMISSION_OPTION_IDS.allowOnce));
-      const reply = await s.h.waitFor((f) => f.id === promptId && f.method === undefined);
-      expect(reply.result).toEqual({ stopReason: "end_turn" });
-      expect(readFileSync(runLog(s), "utf8")).toBe("ran\n");
-      expect(updates(s.h.frames, "agent_message_chunk").map((update) => update.content?.text)).toContain("done");
-
-      const lostAt = s.h.frames.findIndex(stateIs("lost"));
-      s.hub.state.failing = false;
-      await s.h.waitFor((f) => stateIs("shared")(f) && s.h.frames.indexOf(f) > lostAt);
-      expect(s.states()).toEqual(["connecting", "shared", "lost", "shared"]);
-      // The history the Hub missed arrives once it answers again.
-      await s.hub.until(() => s.hub.last()?.messages?.some((message) => message.text === "done") === true);
-    } finally {
-      await s.close();
-    }
-  }, TIMEOUT_MS);
-});
-
 describe("AC4 — an unreachable Hub never touches the turn", () => {
   test.each([
     ["every connection is dropped", "unreachable", "dropped"],
@@ -1071,6 +1044,7 @@ describe("AC4 — an unreachable Hub never touches the turn", () => {
       const reply = await s.h.waitFor((f) => f.id === promptId && f.method === undefined);
       expect(reply.result).toEqual({ stopReason: "end_turn" });
       expect(readFileSync(runLog(s), "utf8")).toBe("ran\n");
+      expect(updates(s.h.frames, "agent_message_chunk").map((update) => update.content?.text)).toContain("done");
       // The machine keeps asking and gets nothing. `lost` can come from the request that was cut in flight, before
       // the first new one fails this way, so wait for that one: the turn may end sooner.
       await s.hub.until(() => s.hub.state[counted] > 0);

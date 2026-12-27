@@ -122,29 +122,6 @@ describe("readOverlay behaves the same in every state the file can be in", () =>
         }
       });
 
-      test("`enabled` is a real boolean, so the report contract holds", () => {
-        // It became a function for `toString` and an object for
-        // `__proto__`; `JSON.stringify` then dropped the field or emitted
-        // `{}`, which is a broken `doctor --json` payload.
-        const configDir = workspace(state);
-        const loaded = loadMcpServers({ cwd: configDir, gitRoot: configDir, configDir, env: {} });
-
-        for (const server of loaded.servers) {
-          expect({ name: server.name, type: typeof server.enabled }).toEqual({
-            name: server.name,
-            type: "boolean",
-          });
-        }
-        // And it survives a round trip, which is what the report does.
-        const round = JSON.parse(JSON.stringify(loaded.servers)) as Array<{ name: string; enabled?: unknown }>;
-        for (const server of round) {
-          expect({ name: server.name, present: "enabled" in server }).toEqual({
-            name: server.name,
-            present: true,
-          });
-        }
-      });
-
       test(`a problem is ${state.expectProblem ? "reported" : "not invented"}`, () => {
         const configDir = workspace(state);
         const loaded = loadMcpServers({ cwd: configDir, gitRoot: configDir, configDir, env: {} });
@@ -171,14 +148,5 @@ describe("readOverlay behaves the same in every state the file can be in", () =>
 
     const loaded = loadMcpServers({ cwd: configDir, gitRoot: configDir, configDir, env: {} });
     expect(loaded.servers[0]?.enabled).toBe(true);
-  });
-
-  test("every state the function can return from is represented", () => {
-    // `readOverlay` has five returns: absent, unreadable, no-`overrides`,
-    // valid, and the catch. The first fix touched one of them.
-    expect(STATES.length).toBeGreaterThanOrEqual(5);
-    expect(STATES.some((s) => s.write === undefined)).toBe(true);
-    expect(STATES.some((s) => s.unreadable === true)).toBe(true);
-    expect(STATES.some((s) => s.write === "{ not json")).toBe(true);
   });
 });

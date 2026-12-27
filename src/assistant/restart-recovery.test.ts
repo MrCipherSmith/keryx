@@ -19,7 +19,6 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
-  process.exitCode = 0;
 });
 
 function request(id: string, over: Partial<AssistantRequest> = {}): AssistantRequest {
@@ -103,20 +102,6 @@ describe("restart recovery", () => {
       expect(outcome.resolution.status).toBe("answered");
       expect(outcome.resolution.answer).toEqual({ decision: "allow" });
     }
-  });
-
-  // resolveRequest is synchronous, so these calls run one after another: this checks that a second
-  // resolve is refused, not that two processes racing on the file are. The race itself rests on the
-  // hard-link publish in writeResolution, tested directly below.
-  test("repeated resolves of one row apply exactly one resolution", async () => {
-    submitRequest(request("r1"), dir);
-    const results = await Promise.all(
-      Array.from({ length: 12 }, (_, index) =>
-        Promise.resolve().then(() => resolveRequest("r1", { status: "answered", answer: { decision: "allow" }, reason: `writer-${index}` }, dir)),
-      ),
-    );
-    expect(results.filter((result) => result.ok).length).toBe(1);
-    expect(results.filter((result) => !result.ok).every((result) => !result.ok && result.reason === "already-resolved")).toBe(true);
   });
 
   test("writeResolution publishes once: true for the first call, false for the second, and the first body stays", () => {

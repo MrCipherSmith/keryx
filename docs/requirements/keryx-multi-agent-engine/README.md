@@ -40,37 +40,31 @@ Runtime evidence:
   `quarantineChildSummary` (flow 090).
 - **Phase C1/C2 — adaptive escalation:** `src/harness/child/escalation.ts`
   (`shouldEscalate`, `escalate`, `tier_escalated` events, flow 094).
-- **Phase C3 — worktrees + peer messaging:** `src/harness/child/worktree.ts`
-  (`needsWorktree`, `WorktreePort` seam, flow 096); `src/harness/child/peer.ts`
-  (artifact-ref-only payload, pure-fold inboxes, fail-closed admission, flow 097).
+- **Phase C3 — worktrees:** `src/harness/child/worktree.ts`
+  (`needsWorktree`, `WorktreePort` seam, flow 096). Peer messaging
+  (flow 097) was never connected and has been removed.
 - **Monitoring fold (agents):** `src/harness/monitor/reduce.ts` (`reduceAgents`,
-  `diffAgents`, pure); CLI wired as `keryx agents monitor <events-file> [--json]`
+  pure); CLI wired as `keryx agents monitor <events-file> [--json]`
   via `src/cli.ts:150-151` → `src/commands/agents.ts`. NOTE: the actual CLI
   surface is `keryx agents monitor <events-file>` (offline fold against a captured
   events file), not the `keryx agents --json` live-snapshot form sketched in the
   spec — a deliberate drift; the spec text is retained below for history.
-- **Event-sourced orchestrator-state fold:** `src/harness/monitor/reduce-state.ts`
-  (`reduceState` / `initialOrchestratorState` + pure left-fold `applyEvents`,
-  flow 095, Phase 6a) folds the append-only `agent-event` stream into a
-  schema-valid `OrchestratorState`
-  (`.metaproject/core/gdskills/contracts/orchestrator-state.schema.json`),
-  giving crash-safe resume, deterministic replay, and a live projection — covered
-  by `src/harness/monitor/reduce-state.test.ts`.
+- **Event-sourced orchestrator-state fold (removed):** `reduceState` (flow 095,
+  Phase 6a) had no production caller and has been removed. The contract
+  `orchestrator-state.schema.json` stays.
 - **Dispatch contract extensions:** `model` block added to
   `.metaproject/core/gdskills/contracts/subagent-dispatch.schema.json:85-91` and
   `modelSelection` on `ChildContractExtension` at `src/harness/child/contract.ts:42`
   (flow 089).
 - **Spawn facade:** `src/harness/child/orchestrate.ts` `spawnSubagent`
   (integration, flow 091).
-- **Cost/token budget hook (documented as "deferred" → now landed):** the
-  `maxCostUnits` dimension is present in the ledger (flow 101, covered by
-  `ledger.test.ts` AC3). This was listed in the original Non-goals as a deferred
-  extension point; it has since been implemented as an optional hook.
+- **Cost/token budget hook (removed):** the optional `maxCostUnits` ledger
+  dimension (flow 101) was never set by a caller and has been removed. External
+  children keep their own `maxCostUnits` limit.
 
 Genuinely remaining (not implemented): an in-process live event tap that would
-let `keryx agents` produce a live snapshot against a *running* run — today both
-folds (`reduceAgents` and `reduceState`) operate on a captured events file, not a
-live in-process stream.
+let `keryx agents` produce a live snapshot against a *running* run — today
+`reduceAgents` operates on a captured events file, not a live in-process stream.
 
 **Phase D — implemented (added 2026-08-18, shipped flow 171).** Two gaps found by
 direct code investigation while comparing Keryx against three reference

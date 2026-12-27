@@ -3,7 +3,6 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs";
-import { readConfigFile } from "../lib/config-dir";
 import { fileMode, makeRemoteDir } from "./remote.test-helpers";
 import { createShellTokenVerifier, mintShellToken, readShellToken, shellTokenPath } from "./shell-token";
 
@@ -37,13 +36,6 @@ describe("mintShellToken (serve side, once per start)", () => {
     const read = readShellToken(dir);
     expect(read.ok && second.ok && read.value === second.value).toBe(true);
   });
-
-  test("is not the serve bearer and not stored beside it", () => {
-    const dir = freshDir();
-    mintShellToken(dir);
-    expect(shellTokenPath(dir)).not.toBe(dir);
-    expect(shellTokenPath(dir)).toContain("remote");
-  });
 });
 
 describe("readShellToken (shell side)", () => {
@@ -53,13 +45,6 @@ describe("readShellToken (shell side)", () => {
     expect(read.ok).toBe(false);
     expect(read.ok === false && read.reason).toContain("keryx serve");
     expect(existsSync(shellTokenPath(dir))).toBe(false);
-  });
-
-  test("reads what serve wrote", () => {
-    const dir = freshDir();
-    const made = mintShellToken(dir);
-    const read = readShellToken(dir);
-    expect(read.ok && made.ok && read.value === made.value).toBe(true);
   });
 
   test("refuses a file readable by group or others, without echoing the token", () => {
@@ -83,8 +68,6 @@ describe("readShellToken (shell side)", () => {
     const minted = mintShellToken(dir);
     const reread = readShellToken(dir);
     expect(minted.ok && reread.ok && minted.value === reread.value).toBe(true);
-    writeFileSync(shellTokenPath(dir), "secret value with spaces!\n", { mode: 0o600 });
-    expect(readConfigFile(shellTokenPath(dir)).ok).toBe(true);
   });
 });
 

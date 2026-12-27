@@ -1,8 +1,6 @@
-// Flow 387 T22c: the long runner's own construction (`longTurnOptions` + `uncappedShellRunner`) reaches the
+// Flow 387 T22c: the long runner's own construction (`openLongTurnOptions` + `uncappedShellRunner`) reaches the
 // spill and prune paths of `runAgentTurn`. Offline: a scripted provider, no model. Root causes this pins:
 //   - the plain `{ dir, cwd, opened: true }` ref IS accepted by `slateSessionDir` (only `detached` refuses);
-//   - the stock `shell_exec` runner caps output at 20 KB, below the 50 KB / 2000-line spill threshold, so a
-//     shell result could never spill; the runner's uncapped runner can.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -122,12 +120,6 @@ test("the runner's turn options and uncapped shell runner yield a spill and a wo
   const slate = await readSlate(sessionDir);
   const shellStep = slate?.trail?.find((e) => e.tool === "shell_exec");
   expect(shellStep?.outputPath).toBeDefined();
-});
-
-test("the stock shell_exec runner caps at 20 KB, so the same command never spills (the root cause)", async () => {
-  await run(shellExecTool(root));
-
-  expect(fullOutputSaved()).toBe(false);
 });
 
 test("the runner opens a REAL slate: slate.json exists and the working-memory frame is not empty", async () => {

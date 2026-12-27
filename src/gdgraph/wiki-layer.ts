@@ -8,18 +8,17 @@
 // see the "why a separate layer" note in `types.ts` for the regression that
 // forced this.
 //
-// Also writes `storage/build-manifest.json` (LWG-2): a `FileFingerprint` per
-// source file, for the incremental rebuild in phase 4. The hashes are the ones
-// `buildGraph` already took while reading the files.
+// Also writes `storage/build-manifest.json`: the layout version of this storage,
+// which `src/metrics/inventory.ts` reads.
 
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gdgraphStorageDir } from "./data-dir";
 import { collectPages } from "../wiki/collect";
 import { computeModuleKeyFiles } from "../wiki/collect";
 import { resolveDescribeSet } from "../wiki/describes";
 import { resolveWikiPageIdentity, type PageIdentity } from "../wiki/section-index";
-import type { DescribesEdge, FileFingerprint, GraphData, WikiLayer, WikiPageNode } from "./types";
+import type { DescribesEdge, GraphData, WikiLayer, WikiPageNode } from "./types";
 
 export const WIKI_PAGES_FILE = "wiki-pages.jsonl";
 export const DESCRIBES_FILE = "describes.jsonl";
@@ -65,7 +64,6 @@ export function wikiPageIdFor(relativePath: string, content: string): PageIdenti
 }
 
 export interface BuildWikiLayerInput {
-  projectRoot: string;
   graph: GraphData;
   /**
    * The current module set, from `validModuleNames`. `undefined` means the
@@ -150,20 +148,6 @@ export function buildWikiLayer(input: BuildWikiLayerInput): WikiLayer {
   return { pages, describes };
 }
 
-/** Content fingerprints for the incremental rebuild (LWG-2, phase 4 reader). */
-export function computeFingerprints(
-  fileRecords: ReadonlyArray<{ path: string; contentHash: string }>,
-  mtimes: ReadonlyMap<string, number>,
-): FileFingerprint[] {
-  return fileRecords
-    .map((record) => ({
-      path: record.path,
-      contentHash: record.contentHash,
-      mtimeMs: mtimes.get(record.path) ?? 0,
-    }))
-    .sort((a, b) => a.path.localeCompare(b.path));
-}
-
 async function writeJsonl(filePath: string, rows: unknown[]): Promise<void> {
   const body = rows.map((row) => JSON.stringify(row)).join("\n");
   await writeFile(filePath, rows.length > 0 ? `${body}\n` : "", "utf8");
@@ -177,7 +161,6 @@ async function writeJsonl(filePath: string, rows: unknown[]): Promise<void> {
 export async function enrichBuildWithWikiLayer(input: {
   projectRoot: string;
   graph: GraphData;
-  fileRecords: ReadonlyArray<{ path: string; contentHash: string }>;
   /** Injected in tests; defaults to the real `validModuleNames`. */
   validModules?: Set<string> | undefined;
   loadValidModules?: (projectRoot: string) => Promise<Set<string> | undefined>;
@@ -187,22 +170,7 @@ export async function enrichBuildWithWikiLayer(input: {
   const dir = storageDir(input.projectRoot, input.dataDir);
   await mkdir(dir, { recursive: true });
 
-  const mtimes = new Map<string, number>();
-  for (const record of input.fileRecords) {
-    try {
-      const info = await stat(path.join(input.projectRoot, record.path));
-      mtimes.set(record.path, info.mtimeMs);
-    } catch {
-      // A file readable moments ago can be gone by now; a missing mtime is
-      // recorded as 0 rather than dropping the fingerprint, so the manifest
-      // keeps one row per file it hashed.
-    }
-  }
-  await writeFile(
-    path.join(dir, BUILD_MANIFEST_FILE),
-    `${JSON.stringify({ version: 1, files: computeFingerprints(input.fileRecords, mtimes) }, null, 2)}\n`,
-    "utf8",
-  );
+  await writeFile(path.join(dir, BUILD_MANIFEST_FILE), `${JSON.stringify({ version: 1 }, null, 2)}\n`, "utf8");
 
   const validModules =
     input.validModules !== undefined
@@ -220,7 +188,6 @@ export async function enrichBuildWithWikiLayer(input: {
   }
 
   const layer = buildWikiLayer({
-    projectRoot: input.projectRoot,
     graph: input.graph,
     validModules,
     pageContents: contents,

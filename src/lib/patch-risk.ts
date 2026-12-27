@@ -50,7 +50,6 @@ const NEW_FILE_MODE = /^new file mode /;
 const RENAME_FROM = /^rename from (.+)$/;
 const RENAME_TO = /^rename to (.+)$/;
 const COPY_TO = /^copy to (.+)$/;
-const BINARY_DIFFERS = /^Binary files (.+) differ$/;
 
 /** Both paths of a `diff --git a/<p> b/<q>` line; the shared path when the halves are identical. */
 function gitHeaderPaths(rest: string): { oldPath: string; newPath: string } | undefined {
@@ -77,12 +76,11 @@ interface PatchSection {
   renameFrom?: string;
   renameTo?: string;
   copyTo?: string;
-  binary: boolean;
 }
 
 function newSection(rest?: string): PatchSection {
   const git = rest === undefined ? undefined : gitHeaderPaths(rest);
-  return { ...(git === undefined ? {} : { git }), pendingOld: undefined, pairs: [], deleted: false, created: false, binary: false };
+  return { ...(git === undefined ? {} : { git }), pendingOld: undefined, pairs: [], deleted: false, created: false };
 }
 
 /**
@@ -109,9 +107,9 @@ function sectionTargets(section: PatchSection): PatchTarget[] {
  * Parse a unified-diff patch (as produced by `git diff` / consumed by
  * `git apply`) into its per-file target list. Pure; never throws — malformed
  * or non-diff input simply yields no targets. Reads the `diff --git` extended
- * headers (`deleted file mode`, `rename from/to`, `copy to`, `Binary files …
- * differ`) as well as the `---`/`+++` pair, so a section with no hunk is seen.
- * A hunk's own lines are counted by its header, never read as file headers.
+ * headers (`deleted file mode`, `rename from/to`, `copy to`) as well as the
+ * `---`/`+++` pair, so a section with no hunk is seen. A hunk's own lines are
+ * counted by its header, never read as file headers.
  */
 export function parsePatchTargets(patch: string): PatchTarget[] {
   const sections: PatchSection[] = [];
@@ -144,7 +142,6 @@ export function parsePatchTargets(patch: string): PatchTarget[] {
     if (section.git === undefined) continue;
     if (DELETED_FILE_MODE.test(line)) section.deleted = true;
     else if (NEW_FILE_MODE.test(line)) section.created = true;
-    else if (BINARY_DIFFERS.test(line)) section.binary = true;
     const rename = RENAME_FROM.exec(line);
     if (rename) section.renameFrom = stripDiffPathPrefix(rename[1]!);
     const renameTo = RENAME_TO.exec(line);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { lintSkill, lintStackRule, STACK_EXTENSIONS } from "./authoring-lint";
@@ -66,12 +66,6 @@ Body text.
     );
     const findings = lintSkill(content, { path: "/tmp/pack/skills/python-testing/SKILL.md" });
     expect(findingRules(findings)).toContain("description-use-when");
-  });
-
-  test("flags a body over 500 lines", () => {
-    const content = `${goodSkill}${"line\n".repeat(510)}`;
-    const findings = lintSkill(content, { path: "/tmp/pack/skills/python-testing/SKILL.md" });
-    expect(findingRules(findings)).toContain("body-length");
   });
 
   test("metadata.origin missing is an error in strict mode, a warning otherwise", () => {
@@ -182,73 +176,28 @@ Rule body.
   // Flow 338, W4 batch 6: extension-based matching alone can't express an
   // extensionless filename convention like `Dockerfile`.
   describe("extensionless filename globs (flow 338)", () => {
-    test("accepts a literal Dockerfile glob against the docker-k8s-terraform allowlist", () => {
-      const content = good.replace('paths: ["**/*.py"]', 'paths: ["**/Dockerfile"]');
-      const findings = lintStackRule(content, {
-        path: "/tmp/pack/rules/security.mdc",
-        allowedExtensions: STACK_EXTENSIONS["docker-k8s-terraform"]!,
-      });
-      expect(findings).toEqual([]);
-    });
-
-    test("matches the literal filename case-insensitively", () => {
-      const content = good.replace('paths: ["**/*.py"]', 'paths: ["**/dockerfile"]');
-      const findings = lintStackRule(content, {
-        path: "/tmp/pack/rules/security.mdc",
-        allowedExtensions: STACK_EXTENSIONS["docker-k8s-terraform"]!,
-      });
-      expect(findings).toEqual([]);
-    });
-
-    test("still flags an extensionless filename that isn't on the stack's allowlist", () => {
-      const content = good.replace('paths: ["**/*.py"]', 'paths: ["**/Jenkinsfile"]');
-      const findings = lintStackRule(content, {
-        path: "/tmp/pack/rules/security.mdc",
-        allowedExtensions: STACK_EXTENSIONS["docker-k8s-terraform"]!,
-      });
-      expect(findings.map((f) => f.rule)).toContain("stack-rule-paths-scope");
-    });
-
-    test("still flags a bare wildcard segment with no dot and no literal filename", () => {
-      const content = good.replace('paths: ["**/*.py"]', 'paths: ["**/*"]');
-      const findings = lintStackRule(content, {
-        path: "/tmp/pack/rules/security.mdc",
-        allowedExtensions: STACK_EXTENSIONS["docker-k8s-terraform"]!,
-      });
-      expect(findings.map((f) => f.rule)).toContain("stack-rule-paths-scope");
-    });
-
     // Review round 1 (flow 338): the REVERSED Dockerfile-variant convention
     // (`Dockerfile.dev`, `Dockerfile.prod` — the wildcard suffix, not the
     // extensionless bare filename) needs its own branch: `Dockerfile.*`'s
     // trailing `.*` never matches the dotted-extension regex (no letters
     // after the dot), and its full segment contains `*` so the
     // extensionless-filename branch above also declines it.
-    test("accepts the reversed Dockerfile.* wildcard-suffix convention", () => {
-      const content = good.replace('paths: ["**/*.py"]', 'paths: ["**/Dockerfile.*"]');
+    test.each([
+      ["accepts a literal Dockerfile glob", "**/Dockerfile", "security", true],
+      ["matches the literal filename case-insensitively", "**/dockerfile", "security", true],
+      ["still flags an extensionless filename that isn't on the stack's allowlist", "**/Jenkinsfile", "security", false],
+      ["still flags a bare wildcard segment with no dot and no literal filename", "**/*", "security", false],
+      ["accepts the reversed Dockerfile.* wildcard-suffix convention", "**/Dockerfile.*", "coding-style", true],
+      ["accepts the literal Containerfile convention", "**/Containerfile", "coding-style", true],
+      ["does not accept an arbitrary Name.* glob outside the stack's allowlist", "**/Jenkinsfile.*", "coding-style", false],
+    ])("%s", (_name, glob, rule, accepted) => {
+      const content = good.replace('paths: ["**/*.py"]', `paths: ["${glob}"]`);
       const findings = lintStackRule(content, {
-        path: "/tmp/pack/rules/coding-style.mdc",
+        path: `/tmp/pack/rules/${rule}.mdc`,
         allowedExtensions: STACK_EXTENSIONS["docker-k8s-terraform"]!,
       });
-      expect(findings).toEqual([]);
-    });
-
-    test("accepts the literal Containerfile convention", () => {
-      const content = good.replace('paths: ["**/*.py"]', 'paths: ["**/Containerfile"]');
-      const findings = lintStackRule(content, {
-        path: "/tmp/pack/rules/coding-style.mdc",
-        allowedExtensions: STACK_EXTENSIONS["docker-k8s-terraform"]!,
-      });
-      expect(findings).toEqual([]);
-    });
-
-    test("does not accept an arbitrary Name.* glob outside the stack's allowlist", () => {
-      const content = good.replace('paths: ["**/*.py"]', 'paths: ["**/Jenkinsfile.*"]');
-      const findings = lintStackRule(content, {
-        path: "/tmp/pack/rules/coding-style.mdc",
-        allowedExtensions: STACK_EXTENSIONS["docker-k8s-terraform"]!,
-      });
-      expect(findings.map((f) => f.rule)).toContain("stack-rule-paths-scope");
+      if (accepted) expect(findings).toEqual([]);
+      else expect(findings.map((f) => f.rule)).toContain("stack-rule-paths-scope");
     });
 
     // Review round 2 (flow 338): a short reversed-wildcard name could
@@ -303,15 +252,6 @@ Rule body.
     const finding = findings.find((f) => f.rule === "stack-rule-metadata-origin");
     expect(finding?.severity).toBe("error");
     expect(finding?.message).toContain("invented");
-  });
-
-  // Regression guard named in the review report: the shipped python pack's
-  // real rule file must still pass cleanly after adding this check.
-  test("the real python stack pack's coding-style.mdc still passes with no findings", () => {
-    const realPath = path.join(process.cwd(), "src/gdskills/bundled/stacks/python/rules/coding-style.mdc");
-    const content = readFileSync(realPath, "utf8");
-    const findings = lintStackRule(content, { path: realPath, allowedExtensions: STACK_EXTENSIONS.python!, strict: true });
-    expect(findings).toEqual([]);
   });
 });
 

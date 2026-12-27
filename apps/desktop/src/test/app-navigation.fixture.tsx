@@ -254,8 +254,6 @@ mockIPC(async (cmd, args) => {
       const viewer = { host: "github.com", login, nodeId: "U_" + login };
       return action === "list" ? { viewer, items: [], nextCursor: null, incomplete: false } : { viewer };
     }
-    // No text from the assistant chat waits for this project view (flow 541).
-    case "assistant_take_delivery": return null;
     default: return null;
   }
 }, { shouldMockEvents:true });
@@ -441,10 +439,9 @@ try {
   // Review warms once for the active gh account and once after onboarding binds it.
   const accountReads = [cwd, cwd];
   assert.deepEqual(reads, accountReads);
-  // Stage 4: the Pull requests indicator is the GitHub rail button's (dot and name); the menu has only the Reviews dot.
+  // Stage 4: the Pull requests indicator is the GitHub rail button's (dot and name).
   assert.equal(pullsIndicator(), "attention", "Review requests reach the GitHub rail button on Sessions");
   assert.equal(githubButton()?.getAttribute("aria-label"), "GitHub, Review or changes requested");
-  assert.equal(host.querySelectorAll("main nav .review-tab-dot:not(.reviews-tab-dot)").length, 0, "The menu has no Pull requests dot");
   assert.ok(reviewReads.length > 0, "The Reviews list is read while its tab is hidden");
   assert.equal(host.querySelector("nav .reviews-tab-dot"), null, "No Review waits on the viewer");
   const hiddenReviewReads = reviewReads.length;
@@ -668,7 +665,6 @@ try {
   // The board learns of the session's registered attempt from its next read (v2 data on the card slot).
   await React.act(() => refreshBoard()!.click());
   await waitFor("#12's slot shows the registered attempt", () => /^Review · (running|needs your answer)$/.test(host.querySelector('[aria-label="Keryx work for #12"] [data-slot="review"]')?.textContent ?? ""));
-  assert.match(host.querySelector('[aria-label="Keryx work for #12"] [data-slot="review"]')?.textContent ?? "", /^Review · (running|needs your answer)$/);
   // The card opens the exact ACP conversation that started this review.
   const countBeforeReopen = newSessions;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -737,8 +733,7 @@ try {
   });
   await React.act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
   await waitFor("the launch dialog", () => !!document.querySelector('.review-launch-overlay [role="dialog"]')?.textContent?.includes("Run review"));
-  const launch = document.querySelector('.review-launch-overlay [role="dialog"]');
-  assert.ok(launch && launch.textContent?.includes("Run review"));
+  const launch = document.querySelector('.review-launch-overlay [role="dialog"]')!;
   assert.equal(launch.querySelector<HTMLInputElement>("input.text-input")?.value, prUrl);
   assert.equal(launch.querySelector<HTMLSelectElement>('select[aria-label="Pull request"]')?.value, "12");
   await React.act(() => [...launch.querySelectorAll("button")].find(button => button.textContent === "Cancel")!.click());
@@ -781,7 +776,6 @@ try {
   assert.equal(bareSessions.length, 1, "The new session is bound to #13");
   const bareSession = bareSessions[0]!.sessionId; // length checked above
   assert.deepEqual(bareSessions[0]!._meta.keryx.subject, { kind: "pr", repo: "org/project", number: 13, url: barePrUrl, repositoryId: "RID" });
-  assert.equal(shownComposer()?.value, barePrUrl, "The composer holds the PR URL");
   assert.ok(host.querySelector(".titlebar")?.textContent?.includes("PR org/project#13"));
   // Pressing it again, from another session, opens the same session: no second session/new.
   await openPullRequests();
@@ -801,7 +795,6 @@ try {
   assert.equal(stored.size, 3);
   assert.deepEqual(loaded.slice(loadsBefore), [bareSession], "The bound session is shown again");
   assert.equal(shownComposer()?.value, barePrUrl, "Its unsent draft is still there");
-  assert.ok(host.querySelector(".titlebar")?.textContent?.includes("PR org/project#13"));
   // /review without a target preselects the bound PR.
   const bareDraft = shownComposer()!;
   await React.act(() => {
@@ -810,8 +803,7 @@ try {
   });
   await React.act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click());
   await waitFor("the launch dialog for #13", () => !!document.querySelector('.review-launch-overlay [role="dialog"]')?.textContent?.includes("Run review"));
-  const bareLaunch = document.querySelector('.review-launch-overlay [role="dialog"]');
-  assert.ok(bareLaunch && bareLaunch.textContent?.includes("Run review"));
+  const bareLaunch = document.querySelector('.review-launch-overlay [role="dialog"]')!;
   assert.equal(bareLaunch.querySelector<HTMLInputElement>("input.text-input")?.value, barePrUrl);
   assert.equal(bareLaunch.querySelector<HTMLSelectElement>('select[aria-label="Pull request"]')?.value, "13");
   const bareApply = [...bareLaunch.querySelectorAll("button")].find(button => button.textContent === "Start review");

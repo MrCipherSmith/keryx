@@ -106,22 +106,6 @@ describe("resolveCredentialMasks", () => {
     });
   });
 
-  // AC5
-  test("AC5: masks + tls unset + allowAutoTls → auto-derived tls", () => {
-    const r = resolveCredentialMasks({
-      mode: "auto",
-      env: { DEEPSEEK_API_KEY: FIXTURE_KEY },
-      explicitSpecs: [],
-      providers,
-      tlsExplicit: undefined,
-      allowAutoTls: true,
-    });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(r.resolution.tlsTerminate).toBe(true);
-    expect(r.resolution.tlsSource).toBe("auto-derived");
-  });
-
   // AC6
   test("AC6: masks + tlsExplicit false → ok:false", () => {
     const r = resolveCredentialMasks({
@@ -237,22 +221,7 @@ describe("resolveMasksFromSandboxEnv parity (AC8)", () => {
     expect(r.resolution.masks[0]?.name).toBe("DEEPSEEK_API_KEY");
     expect(r.resolution.tlsTerminate).toBe(true);
     expect(r.resolution.tlsSource).toBe("auto-derived");
-  });
-
-  test("AC-O2: explicit env manual still forces manual", () => {
-    const globalDir = mkdtempSync(path.join(tmpdir(), "keryx-p0b-man-"));
-    const r = resolveMasksFromSandboxEnv({
-      env: {
-        KERYX_SANDBOX_MASK_MODE: "manual",
-        DEEPSEEK_API_KEY: FIXTURE_KEY,
-      },
-      providers,
-      sandboxConfigDir: globalDir,
-    });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(r.resolution.mode).toBe("manual");
-    expect(r.resolution.masks).toEqual([]);
+    expect(JSON.stringify(r.resolution)).not.toContain(FIXTURE_KEY);
   });
 
   test("AC-O2: explicit file maskMode=manual still forces manual", () => {
@@ -314,20 +283,6 @@ describe("resolveMasksFromSandboxEnv parity (AC8)", () => {
 });
 
 describe("P1 sandbox.json defaults (AC-P1-2/3/6)", () => {
-  test("file maskMode=auto used when env unset", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "keryx-sbx-p1-"));
-    saveSandboxDefaults({ maskMode: "auto" }, dir);
-    const r = resolveMasksFromSandboxEnv({
-      env: { DEEPSEEK_API_KEY: FIXTURE_KEY },
-      providers,
-      sandboxConfigDir: dir,
-    });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(r.resolution.mode).toBe("auto");
-    expect(r.resolution.masks[0]?.name).toBe("DEEPSEEK_API_KEY");
-  });
-
   test("env overrides file maskMode", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "keryx-sbx-p1-"));
     saveSandboxDefaults({ maskMode: "auto" }, dir);

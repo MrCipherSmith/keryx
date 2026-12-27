@@ -201,6 +201,26 @@ test("AC1: spawn-subagent-tool.ts source never calls flow complete / workspace p
   expect(source).not.toContain(".review(");
 });
 
+/**
+ * A tool over a freshly opened parent slate. The fixed-return `getSlateSession`
+ * getter is adequate here: the "live, not snapshotted" property is exercised
+ * separately, by a getter that changes what it returns between tool
+ * construction and dispatch.
+ */
+async function toolWithParentSlate(makeProvider: SpawnSubagentToolDeps["makeProvider"]) {
+  const parentDir = await tempParentDir();
+  const parentCwd = process.cwd();
+  const parentBefore = await openSlate({ dir: parentDir, cwd: parentCwd, mintAttemptId: () => "parent-open-1" });
+  const tool = createSpawnSubagentTool(
+    toolDeps({
+      makeProvider,
+      cwd: parentCwd,
+      getSlateSession: () => ({ dir: parentDir, cwd: parentCwd, opened: true }),
+    }),
+  );
+  return { tool, parentDir, parentCwd, parentBefore };
+}
+
 // --- SLATE-6: fresh child Anchors assembled + injected into child history --
 
 test("SLATE-6: the child's history carries a rendered Anchors block (renderAnchorsBlock output), assembled fresh at dispatch time", async () => {
@@ -227,23 +247,9 @@ test("SLATE-6: the child's history carries a rendered Anchors block (renderAncho
 // never merged into the parent's own seeds/anchors/course. --------------
 
 test("AC2: a child's Seed lands only in parent.slate.childDispatches[dispatchId], never in the parent's own seeds/anchors/course", async () => {
-  const parentDir = await tempParentDir();
-  const parentCwd = process.cwd();
-  const parentBefore = await openSlate({ dir: parentDir, cwd: parentCwd, mintAttemptId: () => "parent-open-1" });
-
   const marker = "CHILD-SEED-MARKER-AC2-9f3a";
   const captured: NormalizedRequest[] = [];
-  const tool = createSpawnSubagentTool(
-    toolDeps({
-      makeProvider: () => seedWritingProvider(marker, captured),
-      cwd: parentCwd,
-      // Fix round (Finding 1): a fixed-return `getSlateSession` getter is
-      // adequate coverage here — the "live, not snapshotted" property is
-      // exercised separately below by a getter that changes what it returns
-      // between tool construction and dispatch.
-      getSlateSession: () => ({ dir: parentDir, cwd: parentCwd, opened: true }),
-    }),
-  );
+  const { tool, parentDir, parentBefore } = await toolWithParentSlate(() => seedWritingProvider(marker, captured));
 
   const result = await tool.invoke({ task: "record a follow-up seed", mode: "general" });
   expect(result.isError).toBe(false);
@@ -272,24 +278,9 @@ test("AC2: a child's Seed lands only in parent.slate.childDispatches[dispatchId]
 });
 
 test("AC3: after the dispatch returns, the child's Seed is unreachable through every other path — parent slate_read-shaped state, a fresh disk read, and the OS tempdir", async () => {
-  const parentDir = await tempParentDir();
-  const parentCwd = process.cwd();
-  await openSlate({ dir: parentDir, cwd: parentCwd, mintAttemptId: () => "parent-open-1" });
-
   const marker = "CHILD-SEED-MARKER-AC3-7bd1";
   const captured: NormalizedRequest[] = [];
-
-  const tool = createSpawnSubagentTool(
-    toolDeps({
-      makeProvider: () => seedWritingProvider(marker, captured),
-      cwd: parentCwd,
-      // Fix round (Finding 1): a fixed-return `getSlateSession` getter is
-      // adequate coverage here — the "live, not snapshotted" property is
-      // exercised separately below by a getter that changes what it returns
-      // between tool construction and dispatch.
-      getSlateSession: () => ({ dir: parentDir, cwd: parentCwd, opened: true }),
-    }),
-  );
+  const { tool, parentDir } = await toolWithParentSlate(() => seedWritingProvider(marker, captured));
   const result = await tool.invoke({ task: "record a follow-up seed", mode: "general" });
   expect(result.isError).toBe(false);
 
@@ -322,21 +313,7 @@ test("AC3: on a child timeout, the fold still happens with status 'incomplete' a
   const prev = process.env[ENV_SUBAGENT_TIMEOUT_MS];
   process.env[ENV_SUBAGENT_TIMEOUT_MS] = "150";
   try {
-    const parentDir = await tempParentDir();
-    const parentCwd = process.cwd();
-    await openSlate({ dir: parentDir, cwd: parentCwd, mintAttemptId: () => "parent-open-1" });
-
-    const tool = createSpawnSubagentTool(
-      toolDeps({
-        makeProvider: () => hangingProvider(),
-        cwd: parentCwd,
-        // Fix round (Finding 1): a fixed-return `getSlateSession` getter is
-      // adequate coverage here — the "live, not snapshotted" property is
-      // exercised separately below by a getter that changes what it returns
-      // between tool construction and dispatch.
-      getSlateSession: () => ({ dir: parentDir, cwd: parentCwd, opened: true }),
-      }),
-    );
+    const { tool, parentDir } = await toolWithParentSlate(() => hangingProvider());
     const result = await tool.invoke({ task: "hang forever", mode: "general" });
     expect(result.isError).toBe(true);
     expect(result.output).toMatch(/timed out/i);
@@ -356,26 +333,12 @@ test("AC3: on a child timeout, the fold still happens with status 'incomplete' a
 });
 
 test("two spawns against the same parent slateSession fold into two distinct childDispatches keys, neither overwriting the other", async () => {
-  const parentDir = await tempParentDir();
-  const parentCwd = process.cwd();
-  await openSlate({ dir: parentDir, cwd: parentCwd, mintAttemptId: () => "parent-open-1" });
-
   const markerA = "CHILD-SEED-MARKER-A-111";
   const markerB = "CHILD-SEED-MARKER-B-222";
   const capturedA: NormalizedRequest[] = [];
   const capturedB: NormalizedRequest[] = [];
 
-  const tool = createSpawnSubagentTool(
-    toolDeps({
-      makeProvider: () => seedWritingProvider(markerA, capturedA),
-      cwd: parentCwd,
-      // Fix round (Finding 1): a fixed-return `getSlateSession` getter is
-      // adequate coverage here — the "live, not snapshotted" property is
-      // exercised separately below by a getter that changes what it returns
-      // between tool construction and dispatch.
-      getSlateSession: () => ({ dir: parentDir, cwd: parentCwd, opened: true }),
-    }),
-  );
+  const { tool, parentDir, parentCwd } = await toolWithParentSlate(() => seedWritingProvider(markerA, capturedA));
   await tool.invoke({ task: "first dispatch", mode: "general", label: "first" });
 
   // Reuse the SAME tool instance (one shell run, one ledger) for the second
@@ -518,9 +481,6 @@ test("F-001: a slate_write_seed write that arrives after timeout-driven cleanup 
   const prevEnv = process.env[ENV_SUBAGENT_TIMEOUT_MS];
   process.env[ENV_SUBAGENT_TIMEOUT_MS] = "80";
   try {
-    const parentDir = await tempParentDir();
-    const parentCwd = process.cwd();
-    await openSlate({ dir: parentDir, cwd: parentCwd, mintAttemptId: () => "parent-open-1" });
 
     const marker = "CHILD-SEED-MARKER-F001-LATE-WRITE";
     let releaseGate: () => void = () => {};
@@ -528,17 +488,7 @@ test("F-001: a slate_write_seed write that arrives after timeout-driven cleanup 
       releaseGate = resolve;
     });
 
-    const tool = createSpawnSubagentTool(
-      toolDeps({
-        makeProvider: () => gatedSeedWritingProvider(marker, gate),
-        cwd: parentCwd,
-        // Fix round (Finding 1): a fixed-return `getSlateSession` getter is
-      // adequate coverage here — the "live, not snapshotted" property is
-      // exercised separately below by a getter that changes what it returns
-      // between tool construction and dispatch.
-      getSlateSession: () => ({ dir: parentDir, cwd: parentCwd, opened: true }),
-      }),
-    );
+    const { tool, parentDir } = await toolWithParentSlate(() => gatedSeedWritingProvider(marker, gate));
 
     // The provider never progresses (it awaits `gate`, which this test has
     // not released yet), so the deadline fires first: the parent's
@@ -640,19 +590,9 @@ test("F-003: a slateSession dir with no live slate.json never gets a synthesized
 // `incomplete`, never `completed`, and keeps the Seeds it wrote. ----------
 
 test("flow 347 AC5: a budget-exhausted child's slate folds as incomplete and keeps its Seeds", async () => {
-  const parentDir = await tempParentDir();
-  const parentCwd = process.cwd();
-  await openSlate({ dir: parentDir, cwd: parentCwd, mintAttemptId: () => "parent-open-1" });
-
   const marker = "CHILD-SEED-MARKER-347-T7";
   const captured: NormalizedRequest[] = [];
-  const tool = createSpawnSubagentTool(
-    toolDeps({
-      makeProvider: () => seedWritingProvider(marker, captured),
-      cwd: parentCwd,
-      getSlateSession: () => ({ dir: parentDir, cwd: parentCwd, opened: true }),
-    }),
-  );
+  const { tool, parentDir } = await toolWithParentSlate(() => seedWritingProvider(marker, captured));
 
   // Round 1 writes the Seed; the round budget of 1 is then exhausted, so the
   // second request is the submit_result wrap-up (answered here with text).

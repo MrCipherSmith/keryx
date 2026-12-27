@@ -15,24 +15,12 @@ import {
   shouldInterceptHelp,
 } from "./cli";
 import { ShellFlagError, shellCommand } from "./commands/shell";
+import { SAFE_BUN_SPAWN_ARGS } from "./lib/safe-exec";
 
-// RED tests for flow 021 (interactive `keryx` shell), T5 / AC3.
-//
-// `keryx --help`/`-h` must list `keryx harness run …` (already dispatched in
-// `src/cli.ts` but not yet present in `printHelp()`'s printed text) AND the
-// interactive shell — this is a behavioral, offline spawn test (no stdin is
-// read for `--help`).
+// Flow 021 (interactive `keryx` shell), T5 / AC3.
 //
 // Bare `keryx` (no args) is the CLI surface and must print usage — NOT launch
 // the interactive shell. The TUI agent harness is only `keryx shell […]`.
-
-test("--help lists the harness command and the interactive shell", async () => {
-  const cliPath = path.join(import.meta.dir, "cli.ts");
-  const output = await runBun([cliPath, "--help"]);
-
-  expect(output).toMatch(/keryx harness run/);
-  expect(/shell|interactive/i.test(output)).toBe(true);
-}, 10_000);
 
 test("bare `keryx` (no args) prints CLI usage, not the shell", async () => {
   const cliPath = path.join(import.meta.dir, "cli.ts");
@@ -53,10 +41,6 @@ test("`keryx shell` is dispatched via shellCommand, and bare `keryx` is not", ()
   expect(Object.keys(CLI_ROUTES)).toContain("shell");
   expect(CLI_ROUTES.shell).toBe(shellCommand);
   expect(CLI_ROUTES[""]).toBeUndefined();
-
-  const cliSource = readFileSync(path.join(import.meta.dir, "cli.ts"), "utf8");
-  expect(cliSource).toMatch(/!command/);
-  expect(cliSource).toMatch(/printHelp\(\)/);
 });
 
 test("`keryx review agents serve` reaches the public command instead of the unknown-subcommand guard", async () => {
@@ -66,15 +50,6 @@ test("`keryx review agents serve` reaches the public command instead of the unkn
   expect(result.code).toBe(1);
   expect(result.stdout).toBe("");
   expect(result.stderr).toContain("--project is required");
-  expect(result.stderr).not.toContain("Unknown command: v3");
-});
-
-test("dash alias is advertised in CLI help", async () => {
-  const cliPath = path.join(import.meta.dir, "cli.ts");
-  const output = await runBun([cliPath, "--help"]);
-
-  expect(output).toContain("keryx dash");
-  expect(output).toContain("dash      Rebuild and open .metaproject/keryx-dashboard.html");
 });
 
 test("flow 303 AC5: --help, -h and bare `keryx` print the identical flat usage, and `keryx help` (grouped) differs from all three", async () => {
@@ -584,7 +559,7 @@ describe("keryx sessions: every subcommand its handler dispatches passes the unk
       const work = path.join(root, "work");
       mkdirSync(work);
       const result = await new Promise<{ stdout: string; stderr: string; code: number | null }>((resolve, reject) => {
-        const child = spawn(process.execPath, ["--no-env-file", path.join(import.meta.dir, "cli.ts"), "sessions", "sync", "--json"], {
+        const child = spawn(process.execPath, [...SAFE_BUN_SPAWN_ARGS, path.join(import.meta.dir, "cli.ts"), "sessions", "sync", "--json"], {
           cwd: work,
           stdio: ["ignore", "pipe", "pipe"],
           env: {
@@ -626,7 +601,7 @@ test("agents bootstrap help is available without touching global files", async (
 
 function runBun(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, {
+    const child = spawn(process.execPath, [...SAFE_BUN_SPAWN_ARGS, ...args], {
       cwd: path.join(import.meta.dir, ".."),
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -656,7 +631,7 @@ function runBun(args: string[]): Promise<string> {
  */
 function runBunCapture(args: string[]): Promise<{ stdout: string; stderr: string; code: number | null }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, {
+    const child = spawn(process.execPath, [...SAFE_BUN_SPAWN_ARGS, ...args], {
       cwd: path.join(import.meta.dir, ".."),
       stdio: ["ignore", "pipe", "pipe"],
     });

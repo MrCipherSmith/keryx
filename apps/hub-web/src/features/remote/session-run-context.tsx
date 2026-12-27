@@ -26,7 +26,7 @@ import { useRunTimeline } from "./use-run-timeline";
 import { sessionRunCopy } from "./session-run-copy";
 import "./session-run-context.css";
 
-export type SessionRunMode = "context" | "changes" | "checks" | "attention";
+export type SessionRunMode = "context" | "changes" | "checks";
 type Props = {
   record: Control["SessionRecord"];
   control: Controller;
@@ -57,7 +57,7 @@ export function SessionRunContext({ record, control, mode, conversation, approva
   const run = live ? query.data : historyBehind ? lastRun.current : undefined;
   return (
     <>
-      {!live && mode !== "attention" && (
+      {!live && (
         <div className="session-run-empty">
           <EmptyState>
             <p>{copy.noActiveRun}</p>
@@ -161,7 +161,6 @@ function LoadedRun({ run, record, control, mode, conversation, approvalDock, sto
         } satisfies Control["CancelRequest"],
       });
     }} />;
-  if (mode === "attention") return <>{approvalCards.map(item => item.card)}</>;
   const activeCards = approvalCards.filter(item => item.pending).map(item => item.card);
   const historyCards = approvalCards.filter(item => !approvalDock || !item.pending).map(item => item.card);
   return (

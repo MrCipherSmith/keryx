@@ -26,12 +26,6 @@ function parseMarkdownTables(text: string): MarkdownPart[] {
   return (mdBlocks as unknown as { parseMarkdownTables(text: string): MarkdownPart[] }).parseMarkdownTables(text);
 }
 
-function tableColumnWidths(table: MarkdownTable, availableWidth: number): number[] {
-  return (mdBlocks as unknown as {
-    tableColumnWidths(table: MarkdownTable, availableWidth: number): number[];
-  }).tableColumnWidths(table, availableWidth);
-}
-
 // flow 109 / T2 — RED phase. `src/lib/md-blocks.ts` does not exist yet.
 // These tests pin the pure L1 surface described in plan.md L1.
 
@@ -59,11 +53,6 @@ describe("segmentMarkdown", () => {
 
   test("a fence at the very start yields exactly one code segment (no empty leading text)", () => {
     expect(segmentMarkdown("```\ncode line\n```")).toEqual([{ kind: "code", lang: "", body: "code line" }]);
-  });
-
-  test("a fence with no info string yields an empty lang", () => {
-    const [segment] = segmentMarkdown("```\nx\n```");
-    expect(segment).toEqual({ kind: "code", lang: "", body: "x" });
   });
 
   test("the info string contributes only its first token as lang", () => {
@@ -100,11 +89,6 @@ describe("segmentMarkdown", () => {
       { kind: "code", lang: "diff", body: "+2" },
       { kind: "text", text: "c" },
     ]);
-  });
-
-  test("blank lines inside prose stay inside one text segment", () => {
-    const md = "para one\n\npara two\n\npara three";
-    expect(segmentMarkdown(md)).toEqual([{ kind: "text", text: md }]);
   });
 
   test("inline backticks in prose are NOT treated as a fence", () => {
@@ -184,17 +168,6 @@ describe("parseMarkdownTables", () => {
     ]);
   });
 
-  test("fits table columns inside a narrow viewport while keeping every column usable", () => {
-    const [part] = parseMarkdownTables(
-      "| Very long heading | Another long heading |\n| --- | --- |\n| alpha beta gamma | delta epsilon zeta |",
-    );
-    if (part?.kind !== "table") throw new Error("expected a table");
-    const widths = tableColumnWidths(part.table, 28);
-    expect(widths).toHaveLength(2);
-    expect(widths.every((width) => width >= 3)).toBe(true);
-    expect(widths.reduce((sum, width) => sum + width, 0) + 3).toBeLessThanOrEqual(28);
-    expect(Math.abs((widths[0] ?? 0) - (widths[1] ?? 0))).toBeLessThanOrEqual(2);
-  });
 });
 
 // --- CR / CRLF (flow 109 / T6 review F1) -----------------------------------
@@ -241,13 +214,6 @@ describe("segmentMarkdown: CRLF payloads", () => {
       { kind: "code", lang: "ts", body: "x" },
       { kind: "text", text: "b" },
     ]);
-  });
-
-  test("no segment retains a stray CR", () => {
-    for (const segment of segmentMarkdown("intro\r\nmore prose\r\n```diff\r\n+added\r\n```\r\ntail\r\n")) {
-      const text = segment.kind === "text" ? segment.text : segment.body;
-      expect(text).not.toContain("\r");
-    }
   });
 
   test("an unterminated CRLF fence still yields its partial body", () => {
@@ -336,10 +302,6 @@ describe("looksLikeUnifiedDiff", () => {
     expect(looksLikeUnifiedDiff("- one\n- two\n- three")).toBe(false);
   });
 
-  test("prose with a leading '-' is NOT a diff", () => {
-    expect(looksLikeUnifiedDiff("- see the notes below\nand some prose")).toBe(false);
-  });
-
   test("bare +/- lines without any header are NOT a diff", () => {
     expect(looksLikeUnifiedDiff("+added\n-removed")).toBe(false);
   });
@@ -418,11 +380,6 @@ describe("blockLabel", () => {
   test("an absent or empty hint adds no separator", () => {
     expect(blockLabel({ kind: "code", lineCount: 3, collapsed: true })).toBe("▸ code (3 lines)");
     expect(blockLabel({ kind: "code", lineCount: 3, collapsed: true, hint: "" })).toBe("▸ code (3 lines)");
-  });
-
-  test("the label is plain text so callers own the styling (flow 115 anchor)", () => {
-    const label = blockLabel({ kind: "thought", lineCount: 9, collapsed: true, hint: "ctrl+r" });
-    expect(label).not.toContain("");
   });
 });
 

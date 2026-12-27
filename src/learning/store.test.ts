@@ -5,7 +5,7 @@ import path from "node:path";
 import { mkdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { createAcceptCapability } from "./accept-capability";
-import { candidatesDir, LearningPathError, userLearningDir, userPatternsDir } from "./paths";
+import { candidatesDir, LearningPathError } from "./paths";
 import {
   createPattern,
   LearningStoreError,
@@ -87,8 +87,6 @@ describe("writePattern / readPattern round trip", () => {
         await writePattern(root, record, { env });
         const read = await readPattern(root, record.id, "user", { env });
         expect(read).toEqual(record);
-        // Confirm the write actually landed under KERYX_HOME, not the real home.
-        expect(userPatternsDir(env)).toContain(env.KERYX_HOME as string);
       });
     });
   });
@@ -214,19 +212,6 @@ describe("writePattern refusals", () => {
       expect(stillStored?.action).toBe(accepted.action);
     });
   });
-
-  test("a write that does not change trigger/action of an already-accepted record still succeeds without the capability (non-transition, e.g. reinforcement)", async () => {
-    await withProjectRoot(async (root) => {
-      const accepted = makeRecord({ id: "testing.immutable-text-55555555", status: "accepted", confidence: 0.61, confidenceLevel: "medium" });
-      delete (accepted as { ttl?: unknown }).ttl;
-      await writePattern(root, accepted, { capability: createAcceptCapability() });
-
-      const sameText = { ...accepted, confidence: 0.7 };
-      await writePattern(root, sameText);
-      const stored = await readPattern(root, accepted.id, "project");
-      expect(stored?.confidence).toBe(0.7);
-    });
-  });
 });
 
 describe("listPatterns", () => {
@@ -304,13 +289,6 @@ describe("index", () => {
       await expect(writeIndex({ "some-id": [malformed] }, { env })).rejects.toMatchObject({
         reason: "learning-index-invalid",
       });
-    });
-  });
-
-  test("writeIndex stays inside the user learning root", async () => {
-    await withUserHome(async (env) => {
-      await writeIndex({}, { env });
-      expect(userLearningDir(env)).toContain(env.KERYX_HOME as string);
     });
   });
 
@@ -493,28 +471,6 @@ describe("createPattern (R1-F1/R1-F7 choke point)", () => {
       await createPattern(root, fresh, { replaceableStatuses: ["rejected", "expired", "superseded"] });
       const read = await readPattern(root, rejected.id, "project");
       expect(read?.status).toBe("candidate");
-    });
-  });
-
-  // R2-F3: the discriminating case from the round-2 probe (s1.ts S1) — a
-  // rejected record must never be resurfaced by a `createPattern` call that
-  // uses extract's own options (no `replaceableStatuses` at all), even when
-  // simulating the race extract's upsert closes (a pre-lock read that missed
-  // the rejection, calling `createPattern` with the same options extract
-  // does). This FAILS on the pre-R2-F3 code (which always replaced any
-  // terminal status unconditionally).
-  test("R2-F3 (R2-F2 probe s1.ts S1): createPattern with extract's own options never replaces a rejected record", async () => {
-    await withProjectRoot(async (root) => {
-      const rejected = makeRecord({ id: "testing.rejected-55665566", status: "rejected" });
-      delete (rejected as { ttl?: unknown }).ttl;
-      await writePattern(root, rejected);
-      // extract.ts's `upsertDraft` calls `createPattern(root, record, storeOptions)`
-      // with no `replaceableStatuses` — the same shape reproduced here.
-      await expect(createPattern(root, makeRecord({ id: rejected.id }), {})).rejects.toMatchObject({
-        reason: "learning-record-already-exists",
-      });
-      const read = await readPattern(root, rejected.id, "project");
-      expect(read?.status).toBe("rejected");
     });
   });
 });

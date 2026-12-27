@@ -7,7 +7,6 @@ import { writeContained } from "../lib/contained-write";
 
 export const AGENT_BOOTSTRAP_START = "<!-- keryx:global-bootstrap -->";
 export const AGENT_BOOTSTRAP_END = "<!-- /keryx:global-bootstrap -->";
-export const AGENT_BOOTSTRAP_SENTINEL = "keryx-global-bootstrap";
 
 export type AgentBootstrapRuntimeId =
   | "claude"

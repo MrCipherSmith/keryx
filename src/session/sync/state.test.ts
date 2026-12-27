@@ -3,9 +3,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createSession } from "../store";
-import { EMPTY_PREFIX_DIGEST, prefixDigestAt } from "./canonical";
+import { EMPTY_PREFIX_DIGEST } from "./canonical";
 import {
-  clearSessionSyncState,
   ensureInstallationId,
   InstallationIdUnreadableError,
   readInstallationId,
@@ -173,15 +172,6 @@ describe("session sync state", () => {
     expect(snapshot()).toEqual(before);
     expect(readdirSync(dir).sort()).toEqual([...Object.keys(before), SESSION_SYNC_STATE_FILE].sort());
   });
-
-  test("clear removes the file and reports whether it did", () => {
-    const dir = newDir();
-    expect(clearSessionSyncState(dir)).toBe(false);
-    writeSessionSyncState(dir, INPUT);
-    expect(clearSessionSyncState(dir)).toBe(true);
-    expect(readSessionSyncState(dir)).toBeUndefined();
-    expect(clearSessionSyncState(dir)).toBe(false);
-  });
 });
 
 describe("session sync stop record", () => {
@@ -247,16 +237,8 @@ describe("session sync stop record", () => {
   test("stopping with no state file creates one from the identifiers", () => {
     const dir = newDir();
     const stopped = writeSessionSyncStop(dir, STOP, IDS, T);
-    expect(stopped).toMatchObject({ ...IDS, generation: 0, seq: 0, contextVersion: 0, stopped: { ...STOP, at: T() } });
-    expect(readSessionSyncState(dir)?.stopped).toEqual({ ...STOP, at: T() });
-  });
-
-  test("a stop written with no state carries the digest of an empty archive prefix", () => {
-    const dir = newDir();
-    const stopped = writeSessionSyncStop(dir, STOP, IDS, T);
-    expect(stopped.prefixDigest).toBe(EMPTY_PREFIX_DIGEST);
-    expect(readSessionSyncState(dir)?.prefixDigest).toBe(EMPTY_PREFIX_DIGEST);
-    expect(prefixDigestAt([], 0)).toBe(EMPTY_PREFIX_DIGEST);
+    expect(stopped).toMatchObject({ ...IDS, generation: 0, seq: 0, contextVersion: 0, prefixDigest: EMPTY_PREFIX_DIGEST, stopped: { ...STOP, at: T() } });
+    expect(readSessionSyncState(dir)).toMatchObject({ prefixDigest: EMPTY_PREFIX_DIGEST, stopped: { ...STOP, at: T() } });
   });
 
   test("stopping with neither a state file nor identifiers is refused and writes nothing", () => {
@@ -354,16 +336,6 @@ describe("installation identifier", () => {
     expect(readInstallationId(dataDir)).toBe(outputs[0]!);
     expect(readdirSync(path.join(dataDir, "sync"))).toEqual(["installation.json"]);
   }, 30_000);
-
-  test("a creation that lost the race adopts the winner's identifier", () => {
-    const dataDir = dataDirOf("late");
-    mkdirSync(path.join(dataDir, "sync"), { recursive: true });
-    writeFileSync(
-      fileOf(dataDir),
-      JSON.stringify({ schemaVersion: 1, installationId: "winner-id", createdAt: "2026-12-07T00:00:00.000Z" }),
-    );
-    expect(ensureInstallationId(dataDir)).toBe("winner-id");
-  });
 
   test("a malformed file is not replaced: ensure throws a typed error, read returns undefined", () => {
     const bodies = [

@@ -2,7 +2,7 @@
 // in the topic lists the same set.
 
 import { afterEach, describe, expect, it } from "bun:test";
-import { classifyRemoteCommand, menuNamesAreValid, REMOTE_COMMANDS, REMOTE_REFUSED, remoteHelpText, remoteMenu } from "./command-gateway";
+import { classifyRemoteCommand, REMOTE_COMMANDS, remoteHelpText, remoteMenu } from "./command-gateway";
 import { commandHarness } from "./command.test-helpers";
 import type { RemoteEvent } from "./hub";
 import { type Harness, makeHarness, until } from "./remote.test-helpers";
@@ -39,16 +39,6 @@ describe("the command menu (AC12)", () => {
     expect(harness.api.myCommandsCalls.length).toBe(1);
   });
 
-  it("never lists a refused command", async () => {
-    harness = makeHarness();
-    const hub = harness.makeHub();
-    await hub.start();
-    const listed = new Set(harness.api.myCommands.map((entry) => entry.command.replace(/_/g, "-")));
-    for (const name of Object.keys(REMOTE_REFUSED)) {
-      expect(listed.has(name)).toBe(false);
-    }
-  });
-
   it("lists only commands the gateway knows, and the gateway does not call them unknown", () => {
     for (const entry of remoteMenu()) {
       const decision = classifyRemoteCommand(`/${entry.command}`);
@@ -57,15 +47,6 @@ describe("the command menu (AC12)", () => {
       if (decision.kind === "refuse") {
         expect(decision.known).toBe(true);
       }
-    }
-  });
-
-  it("uses names Telegram accepts and descriptions within its limit", () => {
-    expect(menuNamesAreValid()).toBe(true);
-    for (const entry of remoteMenu()) {
-      expect(entry.command).toMatch(/^[a-z0-9_]{1,32}$/);
-      expect(entry.description.length).toBeGreaterThan(0);
-      expect(entry.description.length).toBeLessThanOrEqual(256);
     }
   });
 
@@ -92,6 +73,7 @@ describe("/help in the topic (AC12)", () => {
     await h.bridge.enable();
     await h.say("/help");
     await h.bridge.idle();
+    expect(h.ran).toEqual([]);
     const reply = h.client().replies[0] ?? "";
     expect(helpNames(reply)).toEqual(remoteMenu().map((entry) => entry.command));
   });

@@ -15,8 +15,8 @@ import path from "node:path";
 import { MANAGED_CHILDREN_DEFAULTS, parseManagedChildrenConfig } from "../../../capability/external-agents";
 import { validateBrief } from "./brief";
 import type { ChildEnvelope, ChildReport, EnvelopeEscalation, EscalationReason } from "./contract";
-import { ESCALATION_REASONS } from "./contract";
-import { finalizeEnvelope, validateEnvelope, type EnvelopeDraft } from "./envelope";
+import { checkChildContract, ESCALATION_REASONS } from "./contract";
+import { finalizeEnvelope, type EnvelopeDraft } from "./envelope";
 import { decideEscalation, effectiveMaxAutoTurns, type EscalationInput } from "./escalation";
 import { validateChildMessage } from "./message";
 
@@ -153,7 +153,7 @@ describe("AC34: each rule alone escalates with exactly its reason, and the child
       expect(decision.escalation.reasons).toEqual([c.reason]);
       expect(decision.next).toEqual({ action: "wait" });
       const envelope = finalizeEnvelope(input.envelope ?? draft(), decision.escalation);
-      const valid = await validateEnvelope(envelope);
+      const valid = await checkChildContract("child-envelope", envelope);
       expect(valid.ok ? [] : valid.errors).toEqual([]);
     });
   }
@@ -213,10 +213,6 @@ describe("AC41: a turn ended by a denied action", () => {
 
   test("a queued message replaces keryx's continue after a denial too", () => {
     expect(decide({ envelope: blockedDraft(1), queued: true }).next).toEqual({ action: "send_queued" });
-  });
-
-  test("a report with status BLOCKED escalates at once, whatever the count", () => {
-    expect(decide({ envelope: draft({ report: report("valid-blocked.json") }) }).escalation.reasons).toEqual(["blocked"]);
   });
 });
 
@@ -304,12 +300,6 @@ describe("AC36, rule half", () => {
 
   test("a queued message still runs after an escalation (§5.3 order of the queue)", () => {
     expect(decide({ queued: true, envelope: draft({ report: report("valid-done.json") }) }).next).toEqual({ action: "send_queued" });
-  });
-
-  test("a brief with every_turn escalates every turn, healthy or not", () => {
-    for (let turn = 1; turn <= 3; turn += 1) {
-      expect(decide({ envelope: draft({}, turn), overrides: { every_turn: true } }).escalation.reasons).toEqual(["every_turn"]);
-    }
   });
 
   test("a brief cannot raise maxAutoTurns above the configured one", () => {

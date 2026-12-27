@@ -9,7 +9,6 @@ import {
   issueKey,
   issueSessionKey,
   issueViewerKey,
-  matchesIssueSource,
 } from "./issues-contract";
 
 const issue: IssueRef = {
@@ -49,11 +48,9 @@ describe("GitHub issue identity", () => {
 
 describe("adopting historical Flow.source records", () => {
   test("reads the original URL-only source form and accepts links to comments", () => {
-    const source = { type: "github-issue", ref: "https://GitHub.com/example/Frontend/issues/42/#issuecomment-1" };
-    expect(matchesIssueSource(source, issue)).toBe(true);
-    expect(matchesIssueSource(source, other)).toBe(false);
-    expect(matchesIssueSource({ type: "description", ref: issue.url }, issue)).toBe(false);
-    expect(matchesIssueSource({ type: "description", ref: null }, issue)).toBe(false);
+    const source = { ref: "https://GitHub.com/example/Frontend/issues/42/#issuecomment-1" };
+    expect(isIssueRef({ ...issue, url: source.ref })).toBe(true);
+    expect(isIssueRef({ ...other, url: source.ref })).toBe(false);
   });
 
   test.each([
@@ -64,7 +61,7 @@ describe("adopting historical Flow.source records", () => {
     "http://github.com/Example/frontend/issues/42",
     "#42",
   ])("rejects unqualified or mismatched sources: %s", (ref) => {
-    expect(matchesIssueSource({ type: "github-issue", ref }, issue)).toBe(false);
+    expect(isIssueRef({ ...issue, url: ref })).toBe(false);
   });
 });
 

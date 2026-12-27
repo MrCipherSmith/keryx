@@ -39,8 +39,6 @@ export type SectionLanguage = "en" | "ru" | "mixed";
 export type PageIdentity = {
   pageId: string;
   stability: SectionStability;
-  /** The authored marker id, or null on a legacy page. */
-  markerId: string | null;
 };
 
 export type WikiSectionRecord = {
@@ -116,9 +114,9 @@ export type SectionSourcePage = { page: WikiPage; content: string };
 export function resolveWikiPageIdentity(relativePath: string, content: string): PageIdentity {
   const markers = parseMarkers(content);
   if (markers.page) {
-    return { pageId: `keryx:page/${markers.page.id}`, stability: "stable", markerId: markers.page.id };
+    return { pageId: `keryx:page/${markers.page.id}`, stability: "stable" };
   }
-  return { pageId: `wiki:${relativePath}`, stability: "version-bound", markerId: null };
+  return { pageId: `wiki:${relativePath}`, stability: "version-bound" };
 }
 
 // --- section splitting -------------------------------------------------------
@@ -282,25 +280,9 @@ function provisionalSectionId(
   return `h${occurrence}@${pageVersion ?? "unversioned"}+${range.startLine}-${range.endLine}~${bodyDigest.slice(0, 8)}`;
 }
 
-/** Parse a provisional locator back into its parts, or null if it is not one. */
-export function parseProvisionalSectionId(sectionId: string): {
-  occurrence: number;
-  pageVersion: string;
-  startLine: number;
-  endLine: number;
-  bodyDigest: string;
-} | null {
-  const match = sectionId.match(/^h(\d+)@([^+]+)\+(\d+)-(\d+)~([0-9a-f]{8})$/);
-  if (!match) {
-    return null;
-  }
-  return {
-    occurrence: Number(match[1]),
-    pageVersion: match[2] ?? "",
-    startLine: Number(match[3]),
-    endLine: Number(match[4]),
-    bodyDigest: match[5] ?? "",
-  };
+/** The page version a provisional locator was taken at, or null if the id is not one. */
+export function provisionalPageVersion(sectionId: string): string | null {
+  return sectionId.match(/^h\d+@([^+]+)\+\d+-\d+~[0-9a-f]{8}$/)?.[1] ?? null;
 }
 
 function markerForHeading(
@@ -434,61 +416,15 @@ function indexPage(source: SectionSourcePage): { page: IndexedPage; issues: Sect
   };
 }
 
-const EMPTY_INDEX: SectionIndex = {
-  parserVersion: SECTION_PARSER_VERSION,
-  rankingProfileVersion: RANKING_PROFILE_VERSION,
-  pages: new Map(),
-  pageIdentities: new Map(),
-  sections: [],
-  issues: [],
-};
-
-/**
- * Build the index from scratch. Pure: no I/O, no writes.
- *
- * Expressed as an invalidation against an empty index rather than as a second
- * traversal, so the partial-rebuild path is the one every build takes and
- * cannot rot into a branch nobody exercises.
- */
+/** Build the index from scratch. Pure: no I/O, no writes. */
 export function buildSectionIndex(sources: ReadonlyArray<SectionSourcePage>): SectionIndex {
-  return invalidateSectionIndex(EMPTY_INDEX, sources);
-}
-
-/**
- * Rebuild only what changed (spec §2: "Add/edit/delete/rename секции
- * инвалидируют затронутую часть; query не смешивает старые offsets с новым
- * body").
- *
- * A page whose content digest is unchanged keeps its existing records
- * untouched; a changed page is re-split from its current bytes, so its ranges
- * are always the ranges of the body being served. Removed pages drop out.
- */
-export function invalidateSectionIndex(
-  index: SectionIndex,
-  sources: ReadonlyArray<SectionSourcePage>,
-): SectionIndex {
   const pages = new Map<string, IndexedPage>();
   const issues: SectionIndexIssue[] = [];
-  const present = new Set(sources.map((source) => source.page.relativePath));
-
-  for (const [relativePath, page] of index.pages) {
-    if (present.has(relativePath)) {
-      pages.set(relativePath, page);
-    }
-  }
-
   for (const source of sources) {
-    const existing = pages.get(source.page.relativePath);
-    if (existing && existing.contentDigest === digestOf(source.content)) {
-      // Untouched: keep the records AND their issues as they were.
-      issues.push(...index.issues.filter((issue) => issue.page === source.page.relativePath));
-      continue;
-    }
     const built = indexPage(source);
     pages.set(source.page.relativePath, built.page);
     issues.push(...built.issues);
   }
-
   return finalize(pages, issues);
 }
 

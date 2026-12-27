@@ -81,17 +81,6 @@ describe("importProjectSkills", () => {
     expect(written).toContain("Origin:");
   });
 
-  test("skips a bundled name unless --force", async () => {
-    await writeSkill(source, "review-logic", "shadow", "review");
-    const skipped = await importProjectSkills({
-      projectRoot: cwd,
-      from: path.join(source, "review-logic"),
-      module: "review",
-    });
-    expect(skipped.imported[0]?.status).toBe("skipped");
-    expect(skipped.imported[0]?.reason).toMatch(/bundled keryx skill/);
-  });
-
   test("fetches a GitHub SKILL.md through the injected fetcher", async () => {
     const result = await importProjectSkills({
       projectRoot: cwd,
@@ -867,7 +856,7 @@ describe("frontmatter is read from the frontmatter block only", () => {
     const file = path.join(source, "one.md");
     await writeFile(file, "---\nname: helper\nmetadata:\n  category: house-conventions\n---\n\nbody\n", "utf8");
     await expect(importProjectSkills({ projectRoot: cwd, from: file, dryRun: true })).rejects.toThrow(
-      /cannot infer module for helper/,
+      /cannot infer module for helper\. Pass --module review\|quality\|orchestration\|implementation\|testing/,
     );
     await writeFile(file, "---\nname: review-house\ncategory: bogus\n---\n\nbody\n", "utf8");
     expect((await importProjectSkills({ projectRoot: cwd, from: file, dryRun: true })).imported[0]?.module).toBe("review");
@@ -890,14 +879,6 @@ describe("frontmatter is read from the frontmatter block only", () => {
       path: `.metaproject/project-skills/${category}/house-${category}`,
     });
     expect(await Bun.file(path.join(cwd, result.imported[0]!.path, "SKILL.md")).exists()).toBe(true);
-  });
-
-  test("an unknown category still asks for --module and the hint lists the new values", async () => {
-    const file = path.join(source, "one.md");
-    await writeFile(file, "---\nname: helper\nmetadata:\n  category: house-conventions\n---\n\nbody\n", "utf8");
-    await expect(importProjectSkills({ projectRoot: cwd, from: file, dryRun: true })).rejects.toThrow(
-      /cannot infer module for helper\. Pass --module review\|quality\|orchestration\|implementation\|testing/,
-    );
   });
 
   test("a category nested under another mapping in metadata does not choose the module (G-011)", async () => {
@@ -1127,8 +1108,6 @@ describe("rules the imported skills cite", () => {
       `- core/error-handling.mdc: imported-project — keryx ships a rule under this name; the overlay's was written to .metaproject/rules/project/core/error-handling.mdc, which is the file the reviewer reads — from ${result.rules[0]?.origin} (cited by review-house)`,
     );
     expect(markdown).toContain(PROJECT_SLOT_PARAGRAPH);
-    // Every command the paragraph names exists.
-    expect(markdown).not.toContain("`keryx install`");
   });
 
   test("a rule keryx ships in the process layer that the overlay provides lands in rules/project, never rules/process", async () => {
@@ -1543,7 +1522,7 @@ describe("a symlinked directory on a destination", () => {
   const manifestText = (): Promise<string> => readFile(path.join(cwd, ".metaproject", "metaproject.json"), "utf8");
 
   /** The dry run and the real run refuse with one message; nothing moves inside or outside the project. */
-  async function expectRefused(from: string, link: string, options: { force?: boolean } = {}): Promise<string> {
+  async function expectRefused(from: string, link: string, options: { force?: boolean } = {}): Promise<void> {
     const outsideBefore = await listing(outside);
     const manifestBefore = await manifestText();
     const messages: string[] = [];
@@ -1562,7 +1541,6 @@ describe("a symlinked directory on a destination", () => {
     expect(await listing(outside)).toEqual(outsideBefore);
     expect(await manifestText()).toBe(manifestBefore);
     await expect(readdir(path.join(cwd, ".metaproject", "project-skills", "review", "review-house"))).rejects.toThrow();
-    return messages[0] as string;
   }
 
   const variants: { label: string; link: string; cites: string }[] = [

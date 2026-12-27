@@ -3,7 +3,6 @@ import {
   COMMAND_DESCRIPTORS,
   emitCommandsJson,
   listDescriptors,
-  matchIntent,
   renderCommandsMarkdown,
   renderIntentTable,
 } from "./command-registry";
@@ -57,36 +56,6 @@ describe("command-registry", () => {
     expect(parsed.commands.length).toBe(COMMAND_DESCRIPTORS.length);
   });
 
-  test("matchIntent resolves the wiki-index phrase", () => {
-    const matches = matchIntent("сделай индексацию вики");
-    expect(matches[0]?.command).toBe("wiki index");
-  });
-
-  test("matchIntent resolves the wiki-enrich phrase", () => {
-    const matches = matchIntent("обогати вики");
-    expect(matches[0]?.command).toBe("wiki enrich");
-  });
-
-  test("matchIntent resolves the maintenance phrases to their commands", () => {
-    // The maintenance descriptors added ~40 intent phrases. The intent index is
-    // the agent-facing contract, so a collision or a ranking regression between
-    // the three "статус …" phrases would be silent without this.
-    const cases: ReadonlyArray<[string, string]> = [
-      ["построй граф", "gdgraph build"],
-      ["собери вики", "wiki collect"],
-      ["проверь ссылки вики", "wiki check-links"],
-      ["проанализируй тесты", "test analyze"],
-      ["статус тестов", "test status"],
-      ["переиндексируй память", "memory index"],
-      ["статус ctx", "ctx status"],
-      ["статус проекта", "status"],
-      ["статус модулей", "modules status"],
-    ];
-    for (const [phrase, command] of cases) {
-      expect(matchIntent(phrase)[0]?.command).toBe(command);
-    }
-  });
-
   test("markdown rendering includes model + json badges", () => {
     const markdown = renderCommandsMarkdown("gdwiki");
     expect(markdown).toContain("keryx wiki enrich");
@@ -119,10 +88,7 @@ function moduleStems(module: string): string[] {
     tasks: ["flow"],
     gdgraph: ["gdgraph", "metaproject-explorer"],
     gdskills: ["skills", "skill-verify-skill", "job"],
-    memory: ["memory"],
-    health: ["health"],
     testing: ["test"],
-    security: ["security"],
     // `providers` owns both `providers *` (configured model families) and
     // `auth *` (subscription OAuth grants). Collapsing that to one stem would
     // force auth onto core, which is the worse answer.

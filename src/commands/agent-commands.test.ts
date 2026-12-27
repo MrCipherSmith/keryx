@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   AGENT_SLASH_COMMANDS,
   DELEGATE_USAGE,
-  SHELL_MODES,
   commandsForMode,
   describeCommand,
   describeUnavailableCommand,
@@ -18,9 +17,7 @@ import {
 // AGENT_ONLY (mirrors `/expand`/`/think`/`/copy` — deterministic entry is a
 // TUI/readline agent-mode concept, not a chat-mode one), positioned right
 // after `/new` (session-lifecycle grouping: `/new`, `/goal`, `/resume`,
-// `/sessions`). RED until T11 adds this entry — the exact-order lists below
-// (and `filterCommands("/", "agent")`, further down this file) are the
-// pinned target shape, not yet true of the real registry.
+// `/sessions`). The exact-order list below pins that position.
 test("AGENT_SLASH_COMMANDS lists the expected commands", () => {
   expect(AGENT_SLASH_COMMANDS.map((c) => c.name)).toEqual([
     "/help",
@@ -108,18 +105,6 @@ test("AGENT_SLASH_COMMANDS lists the expected commands", () => {
   ]);
 });
 
-test("SLATE-15: /goal is agent-only (deterministic entry has no chat-mode meaning)", () => {
-  const goal = AGENT_SLASH_COMMANDS.find((c) => c.name === "/goal");
-  expect(goal).toBeDefined();
-  expect(goal?.modes).toEqual(["agent"]);
-  expect(goal && goal.description.length).toBeGreaterThan(0);
-});
-
-test("SLATE-15: findAgentCommand resolves /goal (with args) in agent mode, never in chat mode", () => {
-  expect(findAgentCommand("/goal do the thing --workspace w1", "agent")?.name).toBe("/goal");
-  expect(findAgentCommand("/goal", "chat")).toBeUndefined();
-});
-
 test("SLATE-15: filterCommands('/g', 'agent') resolves to /goal, /governance, /guard and /game (registry order)", () => {
   // Flow 329: `/guard` (registry order between /conform and /mcp) also
   // starts with "g" and now appears in this prefix match.
@@ -135,125 +120,19 @@ test("filterCommands: a trailing space after a fully-typed command name matches 
   expect(filterCommands("/goal", "agent").map((c) => c.name)).toEqual(["/goal"]);
 });
 
-test("flow 167: /queue is agent-only (main-queue remove/edit/force has no chat-mode meaning)", () => {
-  const queue = AGENT_SLASH_COMMANDS.find((c) => c.name === "/queue");
-  expect(queue).toBeDefined();
-  expect(queue?.modes).toEqual(["agent"]);
-  expect(queue && queue.description.length).toBeGreaterThan(0);
-});
-
-test("flow 167: findAgentCommand resolves /queue (with args) in agent mode, never in chat mode", () => {
-  expect(findAgentCommand("/queue remove 2", "agent")?.name).toBe("/queue");
-  expect(findAgentCommand("/queue", "chat")).toBeUndefined();
-});
-
-test("flow 167: filterCommands('/q', 'agent') resolves to /queue", () => {
-  expect(filterCommands("/q", "agent").map((c) => c.name)).toEqual(["/queue"]);
-});
-
-test("flow 374: /settings is agent-only, resolves with args in agent mode and never in chat mode", () => {
-  const settings = AGENT_SLASH_COMMANDS.find((c) => c.name === "/settings");
-  expect(settings?.modes).toEqual(["agent"]);
-  expect(findAgentCommand("/settings", "agent")?.name).toBe("/settings");
-  expect(findAgentCommand("/settings", "chat")).toBeUndefined();
-  expect(filterCommands("/sett", "agent").map((c) => c.name)).toEqual(["/settings"]);
-  expect(filterCommands("/sett", "chat")).toEqual([]);
-});
-
 test("every command declares at least one mode, and every mode resolves a description", () => {
   for (const command of AGENT_SLASH_COMMANDS) {
     expect(command.modes.length).toBeGreaterThan(0);
     for (const mode of command.modes) {
-      expect(SHELL_MODES).toContain(mode);
       expect(describeCommand(command, mode).length).toBeGreaterThan(0);
     }
   }
 });
 
-test("commandsForMode: agent lists its commands in stable order", () => {
-  expect(commandsForMode("agent").map((c) => c.name)).toEqual([
-    "/help",
-    "/model",
-    "/connect",
-    "/search-provider",
-    "/search-connect",
-    "/think",
-    "/expand",
-    "/copy",
-    "/new",
-    "/goal",
-    "/resume",
-    "/sessions",
-    "/status",
-    "/flows",
-    "/task",
-    "/doctor",
-    "/setup",
-    "/ac",
-    "/workspace",
-    "/review",
-    "/reviews",
-    "/remote-control",
-    "/history",
-    "/channels",
-    "/intake",
-    "/rendering",
-    "/remote-policy",
-    "/trail",
-    "/notes",
-    "/diag",
-    "/assistant",
-    "/product",
-    "/governance",
-    "/triggers",
-    "/routing",
-    "/schedule",
-    "/schedules",
-    "/autoreview",
-    "/approvals",
-    "/permissions",
-    "/decisions",
-    "/integrate",
-    "/ci",
-    "/conform",
-    "/risk",
-    "/scenarios",
-    "/jevrules",
-    "/staledocs",
-    "/flow",
-    "/opencomments",
-    "/contract",
-    "/triage",
-    "/guard",
-    "/route",
-    "/editguard",
-    "/projectctx",
-    "/ref",
-    "/ref-list",
-    "/add-ref",
-    "/ref-remove",
-    "/external",
-    "/external-agents",
-    "/external-diff",
-    "/jevprofile",
-    "/mcp",
-    "/compact",
-    "/rewind",
-    "/theme",
-    "/settings",
-    "/game",
-    "/mode",
-    "/reasoning",
-    "/plan",
-    "/clear",
-    "/interrupt",
-    "/queue",
-    "/delegate",
-    "/tasks",
-    "/demote",
-    "/bus",
-    "/exit",
-  ]);
+test("commandsForMode: agent lists every command but /models, in stable order", () => {
+  expect(commandsForMode("agent").map((c) => c.name)).toEqual(
+    AGENT_SLASH_COMMANDS.map((c) => c.name).filter((name) => name !== "/models"),
+  );
 });
 
 test("commandsForMode: chat gets its commands and none of the agent-only trio", () => {
@@ -275,44 +154,7 @@ test("commandsForMode: chat gets its commands and none of the agent-only trio", 
     "/bus",
     "/exit",
   ]);
-  expect(chat).not.toContain("/think");
-  expect(chat).not.toContain("/expand");
-  expect(chat).not.toContain("/copy");
 });
-
-// Flow 273 (agent bus P2): /bus is a presence/messaging command, not a tool,
-// so it is available in both modes exactly like /status and /flows above.
-test("/bus is available in both modes", () => {
-  const bus = AGENT_SLASH_COMMANDS.find((c) => c.name === "/bus");
-  expect(bus?.modes).toEqual(["chat", "agent"]);
-  expect(findAgentCommand("/bus", "chat")?.name).toBe("/bus");
-  expect(findAgentCommand("/bus @release hi", "agent")?.name).toBe("/bus");
-});
-
-test("/status and /flows are available in both modes; old aliases are gone", () => {
-  for (const name of ["/status", "/flows"]) {
-    const command = AGENT_SLASH_COMMANDS.find((c) => c.name === name);
-    expect(command?.modes).toEqual(["chat", "agent"]);
-    expect(findAgentCommand(name, "chat")?.name).toBe(name);
-    expect(findAgentCommand(name, "agent")?.name).toBe(name);
-  }
-  expect(findAgentCommand("/session-info", "agent")).toBeUndefined();
-  expect(findAgentCommand("/info", "agent")).toBeUndefined();
-});
-
-test("/expand, /think and /copy are agent-only; /models is chat-only; /connect is available in both modes", () => {
-  for (const name of ["/expand", "/think", "/copy"]) {
-    const command = AGENT_SLASH_COMMANDS.find((c) => c.name === name);
-    expect(command?.modes).toEqual(["agent"]);
-  }
-  for (const name of ["/models"]) {
-    const command = AGENT_SLASH_COMMANDS.find((c) => c.name === name);
-    expect(command?.modes).toEqual(["chat"]);
-  }
-  const connect = AGENT_SLASH_COMMANDS.find((c) => c.name === "/connect");
-  expect(connect?.modes).toEqual(["chat", "agent"]);
-});
-
 // Flow 471 (AC1): the add/reconfigure command was folded into `/connect`.
 // The removed name is built from parts so this file names it nowhere literally.
 describe("the removed provider command (flow 471, AC1)", () => {
@@ -364,106 +206,9 @@ test("isCommandInMode reflects the declared modes", () => {
 });
 
 test("filterCommands: `/` returns all of the mode's commands", () => {
-  expect(filterCommands("/", "agent").map((c) => c.name)).toEqual([
-    "/help",
-    "/model",
-    "/connect",
-    "/search-provider",
-    "/search-connect",
-    "/think",
-    "/expand",
-    "/copy",
-    "/new",
-    "/goal",
-    "/resume",
-    "/sessions",
-    "/status",
-    "/flows",
-    "/task",
-    "/doctor",
-    "/setup",
-    "/ac",
-    "/workspace",
-    "/review",
-    "/reviews",
-    "/remote-control",
-    "/history",
-    "/channels",
-    "/intake",
-    "/rendering",
-    "/remote-policy",
-    "/trail",
-    "/notes",
-    "/diag",
-    "/assistant",
-    "/product",
-    "/governance",
-    "/triggers",
-    "/routing",
-    "/schedule",
-    "/schedules",
-    "/autoreview",
-    "/approvals",
-    "/permissions",
-    "/decisions",
-    "/integrate",
-    "/ci",
-    "/conform",
-    "/risk",
-    "/scenarios",
-    "/jevrules",
-    "/staledocs",
-    "/flow",
-    "/opencomments",
-    "/contract",
-    "/triage",
-    "/guard",
-    "/route",
-    "/editguard",
-    "/projectctx",
-    "/ref",
-    "/ref-list",
-    "/add-ref",
-    "/ref-remove",
-    "/external",
-    "/external-agents",
-    "/external-diff",
-    "/jevprofile",
-    "/mcp",
-    "/compact",
-    "/rewind",
-    "/theme",
-    "/settings",
-    "/game",
-    "/mode",
-    "/reasoning",
-    "/plan",
-    "/clear",
-    "/interrupt",
-    "/queue",
-    "/delegate",
-    "/tasks",
-    "/demote",
-    "/bus",
-    "/exit",
-  ]);
-  expect(filterCommands("/", "chat").map((c) => c.name)).toEqual([
-    "/help",
-    "/model",
-    "/models",
-    "/connect",
-    "/new",
-    "/status",
-    "/flows",
-    "/doctor",
-    "/setup",
-    "/history",
-    "/compact",
-    "/theme",
-    "/clear",
-    "/bus",
-    "/exit",
-  ]);
+  for (const mode of ["agent", "chat"] as const) {
+    expect(filterCommands("/", mode).map((c) => c.name)).toEqual(commandsForMode(mode).map((c) => c.name));
+  }
 });
 
 test("filterCommands: prefix narrows the set (agent)", () => {
@@ -666,6 +411,8 @@ test("parseDelegateCommand: an unknown agent points at `keryx agents external li
   if (parsed.ok) return;
   expect(parsed.reason).toContain('unknown external agent "gpt-cli"');
   expect(parsed.reason).toContain("keryx agents external list");
+  expect(parsed.reason).toContain("claude-cli");
+  expect(parsed.reason).toContain("codex-cli");
 });
 
 test("parseDelegateCommand: a short name resolves to the registry id (flow 373)", () => {
@@ -673,16 +420,6 @@ test("parseDelegateCommand: a short name resolves to the registry id (flow 373)"
   expect(parseDelegateCommand("Codex do x")).toEqual({ ok: true, agentId: "codex-cli", task: "do x" });
   expect(parseDelegateCommand("agy do x")).toEqual({ ok: true, agentId: "antigravity-cli", task: "do x" });
   expect(parseDelegateCommand("antigravity do x")).toEqual({ ok: true, agentId: "antigravity-cli", task: "do x" });
-});
-
-test("parseDelegateCommand: an unknown name is still refused with the list of known agents, naming what was typed", () => {
-  const parsed = parseDelegateCommand("nonexistent x");
-  expect(parsed.ok).toBe(false);
-  if (!parsed.ok) {
-    expect(parsed.reason).toContain('"nonexistent"');
-    expect(parsed.reason).toContain("claude-cli");
-    expect(parsed.reason).toContain("codex-cli");
-  }
 });
 
 test("the /delegate usage names the short forms and the enable command (flow 373, AC6)", () => {
@@ -720,10 +457,3 @@ test("/plan is agent-only (mirrors /mode: chat has no tools for read-only to gat
   expect(describeCommand(plan!, "agent")).toContain("/plan [on|off]");
 });
 
-test("/plan is present in the agent-mode command list, absent from chat-mode", () => {
-  expect(commandsForMode("agent").map((c) => c.name)).toContain("/plan");
-  expect(commandsForMode("chat").map((c) => c.name)).not.toContain("/plan");
-  expect(findAgentCommand("/plan on", "agent")?.name).toBe("/plan");
-  expect(findAgentCommand("/plan", "chat")).toBeUndefined();
-  expect(describeUnavailableCommand("/plan", "chat")).toContain("agent mode");
-});

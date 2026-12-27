@@ -2,7 +2,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
-import { resolveSmokeSet, staticChangedSelection } from "./selection";
+import { resolveSmokeSet } from "./selection";
 import { analyzeTestingProject, runTesting } from "./service";
 import { uniqueTestRoot } from "../lib/test-tmp";
 const TEST_FILES = ["src/a.test.ts", "src/b.test.ts", "src/smoke.test.ts", "e2e/smoke.test.ts"];
@@ -21,27 +21,6 @@ test("resolveSmokeSet expands globs / paths / tags; empty ⇒ []", () => {
   expect(resolveSmokeSet({ selectors: ["src/a.test.ts"] }, TEST_FILES)).toEqual(["src/a.test.ts"]);
   // Tag/segment substring.
   expect(resolveSmokeSet({ selectors: ["e2e/"] }, TEST_FILES)).toEqual(["e2e/smoke.test.ts"]);
-});
-
-// --- AC13: compose-not-suppress across modes (union superset) --------------
-
-test("AC13: smoke union composes with, never suppresses, the scoped selection", () => {
-  const scoped = new Set(["src/a.test.ts"]);
-  const smoke = resolveSmokeSet({ selectors: ["**/smoke.test.ts"] }, TEST_FILES);
-  const combined = new Set([...scoped, ...smoke]);
-  // Final set ⊇ scoped selection.
-  for (const t of scoped) {
-    expect(combined.has(t)).toBe(true);
-  }
-  expect(combined.has("src/smoke.test.ts")).toBe(true);
-});
-
-test("AC12: smoke unions into the changed-mode selection", async () => {
-  // Changed selection (static) unioned with smoke at the same layer service.ts uses.
-  const changed = staticChangedSelection(["src/a.ts"], TEST_FILES);
-  const smoke = resolveSmokeSet({ selectors: ["src/smoke.test.ts"] }, TEST_FILES);
-  const combined = Array.from(new Set([...changed, ...smoke])).sort();
-  expect(combined).toContain("src/smoke.test.ts");
 });
 
 // --- AC12/AC14: end-to-end via runTesting (project + scope) ----------------

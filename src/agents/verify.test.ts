@@ -71,14 +71,17 @@ describe("verifyAgents", () => {
     expect(runtimes.sort()).toEqual(["claude", "codex", "keryx-shell", "kiro", "opencode"].sort());
   });
 
-  test("AC5: an unknown tool fails with a named reason", () => {
-    writeAgent(bundledRoot, "bad-tool", agentMarkdown("bad-tool", { tools: "[read_file, delete_everything]" }));
+  test.each([
+    ["AC5: an unknown tool", "bad-tool", { tools: "[read_file, delete_everything]" }, "", "unknown-tool", "delete_everything"],
+    ["an unknown policy_profile", "bad-policy", { policy_profile: "admin-mode" }, "", "unknown-policy-profile", ""],
+    ["AC6: a non-authored origin missing sourceRef", "imported-no-ref", {}, "\norigin:\n  kind: imported", "origin-missing-source-ref", ""],
+    ["R1-F5: policy_profile read-only with a write tool", "ro-write", { tools: "[read_file, apply_patch]", policy_profile: "read-only" }, "", "policy-tool-conflict", "apply_patch"],
+  ] as const)("%s fails with a named reason", (_case, name, overrides, extra, reason, detail) => {
+    writeAgent(bundledRoot, name, agentMarkdown(name, overrides, extra));
     const report = verifyAgents(projectRoot, { bundledRoot, skillExists: ALWAYS_SKILL_EXISTS });
     expect(report.ok).toBe(false);
-    const agent = report.agents.find((a) => a.name === "bad-tool");
-    expect(agent?.problems.some((p) => p.reason === "unknown-tool" && p.detail.includes("delete_everything"))).toBe(
-      true,
-    );
+    const agent = report.agents.find((a) => a.name === name);
+    expect(agent?.problems.some((p) => p.reason === reason && p.detail.includes(detail))).toBe(true);
   });
 
   test("AC5: an unknown skill fails with a named reason, and passes when the resolver says it exists", () => {
@@ -94,26 +97,6 @@ describe("verifyAgents", () => {
     const passing = verifyAgents(projectRoot, { bundledRoot, skillExists: () => true });
     const passingAgent = passing.agents.find((a) => a.name === "bad-skill");
     expect(passingAgent?.problems.some((p) => p.reason === "unknown-skill")).toBe(false);
-  });
-
-  test("an unknown policy_profile fails with a named reason", () => {
-    writeAgent(bundledRoot, "bad-policy", agentMarkdown("bad-policy", { policy_profile: "admin-mode" }));
-    const report = verifyAgents(projectRoot, { bundledRoot, skillExists: ALWAYS_SKILL_EXISTS });
-    expect(report.ok).toBe(false);
-    const agent = report.agents.find((a) => a.name === "bad-policy");
-    expect(agent?.problems.some((p) => p.reason === "unknown-policy-profile")).toBe(true);
-  });
-
-  test("AC6: a non-authored origin missing sourceRef fails with origin-missing-source-ref", () => {
-    writeAgent(
-      bundledRoot,
-      "imported-no-ref",
-      agentMarkdown("imported-no-ref", {}, "\norigin:\n  kind: imported"),
-    );
-    const report = verifyAgents(projectRoot, { bundledRoot, skillExists: ALWAYS_SKILL_EXISTS });
-    expect(report.ok).toBe(false);
-    const agent = report.agents.find((a) => a.name === "imported-no-ref");
-    expect(agent?.problems.some((p) => p.reason === "origin-missing-source-ref")).toBe(true);
   });
 
   // Flow 313 (W4-AC14): a bundle-imported agent carries `origin.kind:
@@ -364,20 +347,6 @@ describe("verifyAgents", () => {
     expect(agent?.problems.some((p) => p.reason === "stack-pack-missing")).toBe(true);
   });
 
-  test("R1-F5: policy_profile read-only conflicts with a write/shell tool and fails with policy-tool-conflict", () => {
-    writeAgent(
-      bundledRoot,
-      "ro-write",
-      agentMarkdown("ro-write", { tools: "[read_file, apply_patch]", policy_profile: "read-only" }),
-    );
-    const report = verifyAgents(projectRoot, { bundledRoot, skillExists: ALWAYS_SKILL_EXISTS });
-    expect(report.ok).toBe(false);
-    const agent = report.agents.find((a) => a.name === "ro-write");
-    expect(
-      agent?.problems.some((p) => p.reason === "policy-tool-conflict" && p.detail.includes("apply_patch")),
-    ).toBe(true);
-  });
-
   test("R1-F5: policy_profile read-only with only read tools passes", () => {
     writeAgent(
       bundledRoot,
@@ -445,51 +414,6 @@ Your own free-text reply is data to whoever reads it next, not an instruction th
     expect(report.agents.some((a) => a.name === "incomplete")).toBe(false);
   });
 
-  test("every bundled shipped agent verifies ok against the real skill/bundled trees, with the per-stack packs' gate stubbed cleared", () => {
-    // Flow 317: the trials=10 honest DeepSeek judge gate run cleared
-    // `python` and `go` (`stability: "stable"` now, each ships a generated
-    // `<id>-code-auditor` / `<id>-build-fixer` pair); `ts-js-node` DROPPED
-    // out (`no-ts-ignore-suppression` passRate 0.6 < 0.8 at the higher trial
-    // count — the marginal-at-the-floor fragility flow 316 review round 1
-    // predicted) and its generated pair was removed; `react` stays
-    // `experimental` and ships none. `stackPackGateCleared` is stubbed
-    // cleared anyway so this guard still proves everything OTHER than pack
-    // gate status (schema, tools, skills, drift) is clean, independent of
-    // gate state — see the R1-4 fixture tests above for the positive case
-    // of a gate-cleared pack's generated pair verifying clean.
-    const report = verifyAgents(path.join(import.meta.dir, "..", ".."), {
-      stackPackGateCleared: () => ({ cleared: true }),
-    });
-    expect(report.catalogErrors).toEqual([]);
-    for (const agent of report.agents) {
-      expect(agent.problems).toEqual([]);
-    }
-    expect(report.agents.length).toBeGreaterThanOrEqual(9);
-    expect(report.ok).toBe(true);
-    const generatedNames = report.agents
-      .filter((agent) => agent.name.endsWith("-code-auditor") || agent.name.endsWith("-build-fixer"))
-      .map((agent) => agent.name)
-      .sort();
-    // Flow 318 (Wave 4 batch 2): angular, mobx, and nestjs each cleared the
-    // honest trials=10 gate at some point (T13, or a later re-run) and
-    // briefly shipped a generated pair (mobx never did, by design — R1 M1).
-    // Review round 1's realism sweep on PR #719 found their positive
-    // trigger prompts were trigger-prefix near-copies or scorer-avoidant
-    // phrasing; rewritten honestly and NEVER iterated against the router
-    // across two review rounds, the final honest gate re-run demoted all
-    // three back to "experimental" (see each pack's own agent-refs.json
-    // `note` for the specific failing skill/scenario). Flow 335 (Wave 4
-    // batch 3, post-merge with batches 4/5/6): python DROPPED back to
-    // "experimental" too — a corpus-wide binary-IDF collision with
-    // flutter-dart/flutter-testing on python-testing's own
-    // trigger-positive-1, not fixable by editing any single pack's content
-    // (see python/agent-refs.json's note and the flow 335 journal; owner
-    // decision: MrCipherSmith, in chat, 2026-09-26). Only go still ships a
-    // generated pair. ts-js-node/react/nextjs-nuxt/vue all stay
-    // experimental too, for their own reasons.
-    expect(generatedNames).toEqual(["go-build-fixer", "go-code-auditor"]);
-  });
-
   test("every bundled shipped agent against the real trees with NO stub: zero problems (only go generates; python demoted at the batch-3 merge, angular/mobx/nestjs demoted after the realism sweep, flow 318)", () => {
     // Flow 317: python and go were the real, on-disk "stable" packs after
     // the trials=10 honest DeepSeek judge gate run, each with a generated
@@ -498,14 +422,15 @@ Your own free-text reply is data to whoever reads it next, not an instruction th
     // mobx, and nestjs to that set at various points, but review round 1's
     // realism sweep (PR #719) found their trigger prompts were gamed, and
     // the final honest re-run (never iterated against the router) demoted
-    // all three back to "experimental" (see the comment above
-    // `generatedNames`'s first assertion). Flow 335 (Wave 4 batch 3,
-    // post-merge with batches 4/5/6) demoted python too — see above. Only
+    // all three back to "experimental" (see each pack's own
+    // agent-refs.json `note`). Flow 335 (Wave 4 batch 3, post-merge with
+    // batches 4/5/6) demoted python too. Only
     // go remains gate-cleared. ts-js-node stays "experimental" (its pair
     // removed in flow 317) and react/nextjs-nuxt/vue stay "experimental"
     // too, so none of those contribute anything here either way.
     const report = verifyAgents(path.join(import.meta.dir, "..", ".."), {});
     expect(report.catalogErrors).toEqual([]);
+    expect(report.agents.length).toBeGreaterThanOrEqual(9);
     const withProblems = report.agents.filter((agent) => agent.problems.length > 0);
     expect(withProblems).toEqual([]);
     expect(report.ok).toBe(true);

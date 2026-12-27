@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { CI_SHARDS } from "./ci-test-plan";
 import { ARTIFACT_PREFIX, verifyTestedTree, WORKFLOW_PATH, type VerifiedTreeInput } from "./ci-verified-tree";
 
 const SHA = "a".repeat(40);
@@ -69,7 +70,7 @@ test("the one green pull request run of the merged head, with this tree, verifie
   ]);
 });
 
-describe("everything short of a complete proof runs the serial suite", () => {
+describe("everything short of a complete proof runs the suite", () => {
   const refused: Array<[string, World, string, Partial<VerifiedTreeInput>?]> = [
     ["a scheduled run", {}, "not a push to main", { event: "schedule" }],
     ["a manual run", {}, "not a push to main", { event: "workflow_dispatch" }],
@@ -117,6 +118,7 @@ interface Job {
   needs?: string | string[];
   if?: string;
   permissions?: Record<string, string>;
+  strategy?: { matrix?: { part?: string } };
   steps: Array<{ id?: string; if?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, string>; "continue-on-error"?: boolean }>;
 }
 const jobs = (Bun.YAML.parse(readFileSync(path.join(import.meta.dir, "..", WORKFLOW_PATH), "utf8")) as { jobs: Record<string, Job> }).jobs;
@@ -169,6 +171,14 @@ describe("the workflow", () => {
     }
   });
 
+  test("pull requests and pushes run every partition; daily and manual runs stay serial", () => {
+    const parts = jobs["ac8-full-suite"]!.strategy!.matrix!.part!;
+    const expected = JSON.stringify(Array.from({ length: CI_SHARDS }, (_, index) => String(index + 1)));
+    expect(parts).toBe(
+      `\${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push') && '${expected}' || '["all"]') }}`,
+    );
+  });
+
   test("a pull request from this repository records its tree after the gate, under the name the push looks for", () => {
     const [gate, ...rest] = jobs["typecheck-and-tests"]!.steps;
     expect(gate!["continue-on-error"]).toBeUndefined();
@@ -176,7 +186,7 @@ describe("the workflow", () => {
     expect(rest[1]!.with!.name).toBe(`${ARTIFACT_PREFIX}\${{ steps.tested-tree.outputs.tree }}`);
     expect(rest[0]!.if).toContain("github.event_name == 'pull_request'");
     expect(rest[0]!.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
-    // A lost record costs main a serial run; it must not cost the PR its required check.
+    // A lost record costs main one more run; it must not cost the PR its required check.
     expect(rest.every((step) => step["continue-on-error"] === true)).toBe(true);
   });
 });

@@ -156,8 +156,6 @@ describe("serializeSessionForUpload on the fixture session", () => {
     expect(lines.length).toBeGreaterThan(0);
     for (const line of lines) {
       expect(Object.keys(line).filter((key) => !LINE_KEYS.has(key))).toEqual([]);
-      expect("reasoning" in line).toBe(false);
-      expect("spillPath" in line).toBe(false);
       for (const call of line.toolCalls ?? []) {
         expect(Object.keys(call).sort()).toEqual(["arguments", "id", "name"]);
       }
@@ -271,9 +269,8 @@ describe("serializeSessionForUpload on the fixture session", () => {
     const upload = serializeSessionForUpload(fixture.sessionDir);
 
     expect(upload.archive.canonical).toEqual(upload.archive.lines.map(canonicalLine));
-    expect(upload.archive.prefixDigest).toBe(prefixDigest(upload.archive.canonical));
     expect(upload.context.digest).toBe(contextDigest(upload.context.lines.map(canonicalLine)));
-    expect(upload.context.digest).not.toBe(upload.archive.prefixDigest);
+    expect(upload.context.digest).not.toBe(prefixDigest(upload.archive.canonical));
     expect(upload.archive.canonical.every((line) => !line.includes('"ts"'))).toBe(true);
   });
 
@@ -318,8 +315,6 @@ describe("serializeSessionForUpload on a restored session's lines", () => {
       expect(lines.map((line) => Object.keys(line).includes("outputWithheld"))).toEqual([false, true, true, true, false]);
       for (const line of lines) {
         expect(Object.keys(line).filter((key) => !LINE_KEYS.has(key))).toEqual([]);
-        expect(Object.keys(line)).not.toContain("restored");
-        expect(Object.keys(line)).not.toContain("spillPath");
       }
       // The flag is part of the uploaded form, so it is part of the digest: without it the line would hash as another one.
       const [, withheld] = lines;
@@ -358,10 +353,10 @@ describe("serializeSessionForUpload across store rewrites", () => {
     expect(second.archive.lines.every((line) => line.ts === "2026-03-02T11:30:00.000Z")).toBe(true);
     expect(second.archive.lines).not.toEqual(first.archive.lines);
     expect(second.archive.canonical).toEqual(first.archive.canonical);
-    expect(second.archive.prefixDigest).toBe(first.archive.prefixDigest);
+    expect(prefixDigest(second.archive.canonical)).toBe(prefixDigest(first.archive.canonical));
     expect(second.context.digest).toBe(first.context.digest);
 
-    const acknowledged = { seq: first.archive.canonical.length, prefixDigest: first.archive.prefixDigest };
+    const acknowledged = { seq: first.archive.canonical.length, prefixDigest: prefixDigest(first.archive.canonical) };
     expect(decideArchiveUpload(second.archive.canonical, acknowledged)).toEqual({ mode: "none" });
 
     const longer = [...fixture.archive, { role: "user" as const, content: "And the staging key?" }];
@@ -400,7 +395,8 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
   test("a session with no history yet serializes to no lines and the empty digest", () => {
     const upload = serializeSessionForUpload(plainSession({}));
 
-    expect(upload.archive).toEqual({ lines: [], canonical: [], prefixDigest: EMPTY_PREFIX_DIGEST });
+    expect(upload.archive).toEqual({ lines: [], canonical: [] });
+    expect(prefixDigest(upload.archive.canonical)).toBe(EMPTY_PREFIX_DIGEST);
     expect(upload.context).toEqual({ lines: [], digest: EMPTY_CONTEXT_DIGEST });
     expect(upload.summary).toEqual({ title: "Untitled", messageCount: 0, archiveMessageCount: 0, compactCount: 0 });
     expect(upload.skippedLines).toBe(0);
@@ -442,7 +438,6 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
       expect({ name, archive: upload.archive.lines }).toEqual({ name, archive: upload.context.lines });
       expect(upload.archive.lines.map((entry) => entry.content)).toEqual(["one", "two"]);
       expect(upload.archive.canonical).toEqual(upload.context.lines.map(canonicalLine));
-      expect(upload.archive.prefixDigest).toBe(prefixDigest(upload.archive.canonical));
       expect(upload.context.digest).toBe(contextDigest(upload.archive.canonical));
       // The context's lines are read once: nothing of it is counted twice.
       expect({ name, skipped: upload.skippedLines }).toEqual({ name, skipped });
@@ -763,16 +758,6 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
     });
   });
 
-  test("a text the redaction pass needs two rounds for is uploaded fully redacted", () => {
-    const value = "hunter2".repeat(2);
-    const dir = plainSession({ archive: `${line({ role: "tool", content: `078-05-1120client_secret: ${value}` })}\n` });
-
-    const [entry] = serializeSessionForUpload(dir).archive.lines;
-
-    expect(entry?.content).not.toContain(value);
-    expect(redactSensitiveText(entry?.content ?? "")).toBe(entry?.content ?? "");
-  });
-
   for (const [name, text] of NON_IDEMPOTENT_INPUTS) {
     test(`uploaded text is a fixed point of redaction although one pass is not: ${name}`, () => {
       const dir = plainSession({ archive: `${line({ role: "tool", content: text, toolCalls: [{ id: "c1", name: "shell_exec", arguments: JSON.stringify({ command: text }) }] })}\n` });
@@ -788,6 +773,7 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
 
       expect(uploaded.every((value) => value.length > 0)).toBe(true);
       for (const value of uploaded) {
+        expect(value).not.toContain(HUNTER);
         expect(redactSensitiveText(value)).toBe(value);
       }
     });

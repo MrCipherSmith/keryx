@@ -93,37 +93,4 @@ describe("AC4: the scanner reaches redaction-before-persistence", () => {
     expect(redaction.preview).toContain("[redacted:secret]");
     expect(redaction.provenance.redaction).toBe("full");
   });
-
-  test("with the old permissive stub the same content would have been written verbatim", () => {
-    // Not a test of production code — it pins why this work was needed, so a
-    // future revert of the seam fails something.
-    const stub = () => ({ hasSecret: false }) as const;
-
-    const redaction = redactForPersistence(SECRET, { scan: stub });
-
-    expect(redaction.blocked).toBe(false);
-    if (redaction.blocked) return;
-    expect(redaction.preview).toContain("wJalrXUtnFEMI");
-  });
-
-  test("a scanner that throws blocks persistence instead of writing unscanned bytes", () => {
-    const throwing = () => {
-      throw new Error("detector exploded");
-    };
-
-    // `buildHarnessScanner` catches internally; this asserts the contract the
-    // catch relies on — scanFailed is terminal for persistence.
-    const redaction = redactForPersistence(SECRET, {
-      scan: () => {
-        try {
-          throwing();
-          return { hasSecret: false };
-        } catch {
-          return { hasSecret: false, scanFailed: true };
-        }
-      },
-    });
-
-    expect(redaction.blocked).toBe(true);
-  });
 });

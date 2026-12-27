@@ -37,11 +37,8 @@ const MAX_PARSE_ATTEMPTS = 50;
 
 /**
  * The shape the turn is asked to meet: closed (`additionalProperties: false`) and bounded. The
- * in-process parse ({@link parseRunReport}) enforces exactly this shape itself; a text past its
+ * in-process parse ({@link findRunReport}) enforces exactly this shape itself; a text past its
  * `maxLength` is not refused but cut to it after scrubbing ({@link sanitiseNotifyText}).
- * The document is also exported for a CLI runner whose `--json-schema` flag can take it inline;
- * no current caller passes it (the agent-task turn runs on a provider port and gets only
- * {@link RUN_REPORT_PROMPT}).
  */
 export const RUN_REPORT_SCHEMA = {
   type: "object",
@@ -55,9 +52,6 @@ export const RUN_REPORT_SCHEMA = {
   required: ["did_work", "summary", "blocked"],
   additionalProperties: false,
 } as const;
-
-/** The same schema as one JSON document, ready for `ExternalRunInput.resultSchema`. */
-export const RUN_REPORT_SCHEMA_JSON: string = JSON.stringify(RUN_REPORT_SCHEMA);
 
 /** The closing instruction appended to the turn's prompt. */
 export const RUN_REPORT_PROMPT = [
@@ -147,11 +141,6 @@ export function findRunReport(finalMessage: string): FoundRunReport | undefined 
     start = text.lastIndexOf("{", start - 1);
   }
   return undefined;
-}
-
-/** {@link findRunReport}, the report only. */
-export function parseRunReport(finalMessage: string): RunReport | undefined {
-  return findRunReport(finalMessage)?.report;
 }
 
 // Control characters, plus the invisible and direction-changing characters that can hide or

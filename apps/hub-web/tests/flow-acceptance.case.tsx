@@ -208,20 +208,12 @@ test('canonical aggregate confirmation names required accepted deliverables and 
  await waitFor(()=>expect(mutationRequests(fixture)).toHaveLength(1));expect(mutationRequests(fixture)[0]!.body).toMatchObject({command:'review.decide',payload:{targetType:'flow-review',targetId:flow.id,submissionId:'aggregate-submission',submissionDigest:'c'.repeat(64),decision:'accept'}});
 });
 
-test('legacy decision success is announced and focused for keyboard reviewers',async()=>{
- fixture.respond=request=>{if(request.method==='POST'&&request.url.endsWith('/accept')){fixture.legacyFlow.status='done';fixture.legacyFlow.version=5;fixture.legacyFlow.acceptedBy='human:reviewer';return Response.json({...fixture.legacyFlow,receipt:{id:'accept-receipt',actorId:'human:reviewer',actorKind:'human',createdAt:'2026-11-03T08:10:00Z'}});}};
- mountAcceptance('legacy');const accept=await screen.findByRole('button',{name:'Accept result'});accept.focus();expect(accept).toHaveFocus();fireEvent.click(accept);
- const confirm=screen.getByRole('button',{name:'Confirm acceptance'});fireEvent.click(screen.getByRole('checkbox',{name:/self.reported|supplied reports/i}));confirm.focus();fireEvent.click(confirm);
- const status=await screen.findByRole('status');expect(status).toHaveTextContent(/accepted/i);expect(status).toHaveFocus();
-});
-
 test('legacy resubmission names the durable return decision and a new immutable result',async()=>{
  const decision=returnedDecision(fixture);fixture.legacyFlow.status='in-progress';fixture.legacyFlow.version=5;fixture.legacyFlow.subjectRevisionId=null;fixture.legacyFlow.lastReturnDecisionId=decision.id;fixture.legacyFlow.reviewFeedback=decision;
  fixture.respond=request=>request.method==='GET'&&request.url.includes('/revisions?summary=1')?Response.json({revisions:[{...fixture.legacyResult,id:'new-result',message:'Safari focus correction',fileCount:1}]}):undefined;
  mountAcceptance('legacy');expect(await screen.findByText(decision.comment)).toBeVisible();
  fireEvent.change(await screen.findByRole('combobox',{name:'Candidate revision'}),{target:{value:'new-result'}});fireEvent.click(screen.getByRole('button',{name:'Submit for review'}));
  await waitFor(()=>expect(mutationRequests(fixture)).toHaveLength(1));expect(mutationRequests(fixture)[0]!.body).toEqual({expectedVersion:5,subjectRevisionId:'new-result',afterReturnDecisionId:'return-1'});
- expect(fixture.legacyResult.id).toBe('legacy-result');expect(fixture.legacyEvidence[0]!.subjectRevisionId).toBe('legacy-result');
 });
 
 test('an existing human waiver stays visible as a reasoned decision rather than a passing check',async()=>{

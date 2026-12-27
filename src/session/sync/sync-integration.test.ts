@@ -40,14 +40,14 @@ import { bearer, createSyncHarness, origin, type Person, type SyncHarness } from
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../../security/entropy-gate";
 import { sessionLeasePath } from "../lease";
 import { createSession, persistHistory, type SessionHandle } from "../store";
-import { canonicalLine } from "./canonical";
+import { canonicalLine, prefixDigest } from "./canonical";
 import { buildSyncFixtureSession } from "./fixture.test-support";
 import { HubSyncClient } from "./hub-client";
 import { OUTBOX_BACKOFF_CAP_MS, listOutboxEntries, readOutboxEntry, type OutboxEntry } from "./outbox";
 import { startSessionSyncSender, type SessionSyncBinding, type SessionSyncSender } from "./sender";
 import { FakeTimers, patchSummary, syncWire, turns, until, type Wire, type WireExchange } from "./sender.test-support";
 import { emitSessionSyncSignal, type SessionSyncSignalType } from "./signal";
-import { clearSessionSyncState, readInstallationId, readSessionSyncState, writeSessionSyncState } from "./state";
+import { SESSION_SYNC_STATE_FILE, readInstallationId, readSessionSyncState, writeSessionSyncState } from "./state";
 import { serializeSessionForUpload } from "./upload-serializer";
 import { sessionSyncLockPath, type UploadOutcome } from "./uploader";
 
@@ -239,7 +239,7 @@ async function expectHubEqualsLocal(w: World, inst: Installation, local: { dir: 
   expect(copy.lines.map(canonicalLine)).toEqual(upload.archive.canonical);
   expect(copy.context.lines.map(canonicalLine)).toEqual(upload.context.lines.map(canonicalLine));
   expect(copy.session).toMatchObject({
-    nextSeq: upload.archive.lines.length, prefixDigest: upload.archive.prefixDigest, contextDigest: upload.context.digest, uploadComplete: true,
+    nextSeq: upload.archive.lines.length, prefixDigest: prefixDigest(upload.archive.canonical), contextDigest: upload.context.digest, uploadComplete: true,
   });
   expect(state!.stopped).toBeUndefined();
   return copy;
@@ -850,7 +850,7 @@ describe("a Hub copy that was deleted", () => {
 
       // Even a client that lost its record of the stop does not get the session back: the Hub refuses to create it
       // again under that origin and still holds the one tombstone.
-      clearSessionSyncState(local.dir);
+      rmSync(path.join(local.dir, SESSION_SYNC_STATE_FILE));
       const mark = a.wire.log.length;
       emit(a, local.handle());
       await drain(a);

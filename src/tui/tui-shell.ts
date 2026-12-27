@@ -351,7 +351,7 @@ import {
   themeLabel,
   type ThemeId,
 } from "./theme";
-import { runSettingsCommand, settingsOpenDecision } from "./settings-actions";
+import { runSettingsCommand } from "./settings-actions";
 import { isSettingsCommand, openSettings, settingsSidebarHint } from "./settings-modal";
 import { isQuickStartCommand, quickStartAcceptedLine, resolveQuickStartSender } from "./quick-start-command";
 import { createQuickStartForm, createQuickStartMemory } from "./quick-start-form";
@@ -444,7 +444,6 @@ import {
   type RememberOffer,
   savedRuleAutoApprovalAudit,
 } from "../remote/telegram-permission";
-import { describeElicitationPrompt, MCP_ELICITATION_TOOL_PREFIX } from "../mcp-client/elicitation";
 import { getProjectPermissionMode, setProjectPermissionMode } from "../lib/permission-mode-config";
 import {
   DEFAULT_PERMISSION_MODE,
@@ -536,15 +535,12 @@ import type { AddNavAction, QueueNavAction } from "./queue-nav";
 import { clampQueueNavIndex, stepAddNavAction, stepQueueNavAction, stepQueueNavIndex } from "./queue-nav";
 
 import { setSubagentFleetListener } from "./subagent-bridge";
-import { openSubagentInspector, paintSubagentSidebar } from "./subagent-inspector";
 import { SubagentSessionStore } from "./subagent-session";
 // Flow 176 T18 — the external-agent operator loop. Everything but the four call
 // sites below lives in `external-operator.ts`; this file only constructs it,
 // attaches it, routes a sidebar click and dispatches `/delegate`.
 import { attachExternalOperator, delegateReport, type ExternalOperator } from "./external-operator";
-import { openExternalInspector } from "./external-inspector";
 import { setBackgroundJobListener } from "./job-bridge";
-import { openJobInspector, paintBackgroundJobSidebar } from "./background-job-inspector";
 import { getExecutionPlan } from "../session/execution-plan";
 import { mountExecutionPlanPanel } from "./execution-plan-panel";
 import { runScheduleSlashCommand } from "./schedule-command";
@@ -1584,8 +1580,7 @@ export function attachUsageIo(io: AgentIO, chrome: UsageChrome): AgentIO & { res
  * operator turn, a pinned session model, or every classifier stage refused
  * all leave `input.category` `undefined`, and `"default"` is the category
  * that actually describes an unrouted turn (the session's own model runs
- * unconditionally, `SESSION_UNCHANGED_CATEGORIES` /
- * `derive-default-table.ts`).
+ * unconditionally).
  *
  * A `0`/`0` turn (aborted before any provider round ever reported usage) is
  * dropped, same guard `attachUsageIo` itself uses for the cumulative
@@ -2048,8 +2043,7 @@ export function fmtTokens(n: number): string {
  *  2. Drop whole leading segments behind a `…/` marker until the rest fits. The
  *     TAIL is what identifies a directory — `…/keryx/src/tui` tells an operator
  *     where the agent's `shell_exec` will land; `/Users/someone/dev/proj…` tells
- *     them almost nothing. Middle-truncation (what `formatStatusBar` does for a
- *     much wider bar) would keep a useless head at the cost of the tail, so it is
+ *     them almost nothing. Middle-truncation would keep a useless head at the cost of the tail, so it is
  *     deliberately not reused here.
  *
  * A pathological single segment longer than the budget has no separator to cut
@@ -5481,8 +5475,8 @@ export async function launchTuiAgentShell(opts: {
     // so anything added to `sidebar` itself would land beside the toast.
     // The title row moved into the chrome's pinned header (`sb-title` keeps its id there). Flow 468
     // phase C: the sidebar shows seven cards (`mountSidebarCards`, below), not the ~30 sections. The
-    // sections below still mount and keep running — they own the polling, the state and the click
-    // inspectors — but into one wrapper that is never drawn; each card's detail tab shows what its
+    // sections below still mount and keep running — they own the polling and the state —
+    // but into one wrapper that is never drawn; each card's detail tab shows what its
     // former sections painted (`sidebarSnapshot`).
     const sidebarLegacy = new otui.BoxRenderable(r, { id: "sb-legacy", flexDirection: "column", flexShrink: 0 });
     sidebarLegacy.visible = false;
@@ -5493,27 +5487,13 @@ export async function launchTuiAgentShell(opts: {
     // time). A card truncates its own summary to the sidebar it is in; the tab wraps the whole value.
     const SIDEBAR_DETAIL_WIDTH = 100;
     const sbTextWidth = (): number => SIDEBAR_DETAIL_WIDTH;
-    sidebar.add(new otui.TextRenderable(r, { id: "sb-model-k", content: otui.t`${dimChunk(otui, "Model")}`, marginTop: 1 }));
     const sbModelV = new otui.TextRenderable(r, { id: "sb-model-v", content: otui.t`${dimChunk(otui, `${sel.provider}/${sel.model}`)}` });
     sidebar.add(sbModelV);
     // Mode line (flow 270 AC9): the permission mode and the /plan read-only
     // posture were only ever toasts. One line under the model, not a labelled
     // block of its own: three more rows pushed Status off a 24-row terminal
     // (the macOS pty smoke leg). Painted by `paintModeRow` once both are known.
-    const sbModeV = new otui.TextRenderable(r, {
-      id: "sb-mode-v",
-      content: "",
-      onMouseDown: () => {
-        // The same guards the typed `/settings` has: an approval dock owns the
-        // pointer, and a turn in flight defers the command.
-        const decision = settingsOpenDecision({ overlayActive: chrome.overlayActive(), busy: chrome.isBusy() });
-        if (!decision.open) {
-          if (decision.message !== undefined) io.onSystem?.(decision.message);
-          return;
-        }
-        showSettings();
-      },
-    });
+    const sbModeV = new otui.TextRenderable(r, { id: "sb-mode-v", content: "" });
     sidebar.add(sbModeV);
     // Flow 275 (agent bus P4, T7; specification §4.3): a persistent banner
     // while a `turns` pause lease holds this instance — holder, reason,
@@ -5529,7 +5509,6 @@ export async function launchTuiAgentShell(opts: {
     // Usage row under Model: cumulative in/out tokens this session, fed by
     // `attachUsageIo`'s setUsage chrome. Starts "↑0 ↓0"; real numbers replace
     // it the first time the provider reports usage.
-    sidebar.add(new otui.TextRenderable(r, { id: "sb-usage-k", content: otui.t`${dimChunk(otui, "Usage")}`, marginTop: 1 }));
     const sbUsageV = new otui.TextRenderable(r, { id: "sb-usage-v", content: otui.t`${dimChunk(otui, "↑0 ↓0")}` });
     sidebar.add(sbUsageV);
     // Balance row under Usage: live balance for the ACTIVE provider, fetched
@@ -5547,12 +5526,7 @@ export async function launchTuiAgentShell(opts: {
     // first action-intent turn binds one, so this row starts empty and is
     // refreshed — not mounted once like Directory/Branch/PR above, which are
     // static for the session's lifetime.
-    // Hug-content box, and EMPTY until a workspace binds — the same idiom as the
-    // Subagents/Background-Jobs boxes below. `sidebarTop` is a fixed-height
-    // column, so a row that only ever says "—" is not free: it is taken from
-    // the panels underneath it (`Tools`, `Status`, and the pinned toast), which
-    // on an 80x24 terminal simply fall off the bottom of the screen —
-    // `shell-pty-launch.smoke.test.ts` is what catches that.
+    // EMPTY until a workspace binds.
     const sbWorkspace = new otui.BoxRenderable(r, {
       id: "sb-workspace",
       flexDirection: "column",
@@ -5566,14 +5540,10 @@ export async function launchTuiAgentShell(opts: {
       if (workspace === undefined) {
         return;
       }
-      sbWorkspace.add(new otui.TextRenderable(r, { id: "sb-workspace-k", content: otui.t`${dimChunk(otui, "Workspace")}`, marginTop: 1 }));
       sbWorkspace.add(
         new otui.TextRenderable(r, {
           id: "sb-workspace-v",
           content: otui.t`${dimChunk(otui, `${shortenCwd(workspace.title, sbTextWidth())} · ${workspace.status} · ${slates.length} slate${slates.length === 1 ? "" : "s"}`)}`,
-          onMouseDown: () => {
-            showWorkspace();
-          },
         }),
       );
     };
@@ -5615,28 +5585,19 @@ export async function launchTuiAgentShell(opts: {
       if (count === 0) {
         return;
       }
-      sbReview.add(new otui.TextRenderable(r, { id: "sb-review-k", content: otui.t`${dimChunk(otui, "Review")}`, marginTop: 1 }));
       sbReview.add(
         new otui.TextRenderable(r, {
           id: "sb-review-v",
           content: otui.t`${roleChunk(otui, "attention", `${count} item${count === 1 ? "" : "s"} need review`)}`,
-          onMouseDown: () => {
-            showReview();
-          },
         }),
       );
     };
-    sidebar.add(new otui.TextRenderable(r, { id: "sb-ctx-k", content: otui.t`${dimChunk(otui, "Context")}`, marginTop: 1 }));
     const sbContext = new otui.TextRenderable(r, { id: "sb-ctx-v", content: otui.t`${dimChunk(otui, "0 tokens")}` });
     sidebar.add(sbContext);
-    sidebar.add(new otui.TextRenderable(r, { id: "sb-tools-k", content: otui.t`${dimChunk(otui, "Tools")}`, marginTop: 1 }));
     sidebar.add(
       new otui.TextRenderable(r, {
         id: "sb-tools-v",
         content: otui.t`${dimChunk(otui, `${deps.tools.length} available`)}`,
-        onMouseDown: () => {
-          showTools();
-        },
       }),
     );
     // flow 329 (AC5): "Guard" row — a `BoxRenderable` that renders ZERO rows
@@ -5678,22 +5639,11 @@ export async function launchTuiAgentShell(opts: {
     // Multi-agent / page-worker fleet (enrich swarm + future harness subagents).
     // Live activity: main agent phase + optional enrich/subagent fleet.
     // Yellow when blocked (user must act), red on failure — not cryptic glyphs only.
-    sidebar.add(new otui.TextRenderable(r, { id: "sb-status-k", content: otui.t`${dimChunk(otui, "Status")}`, marginTop: 1 }));
     const sbWorkers = new otui.TextRenderable(r, {
       id: "sb-status-v",
       content: otui.t`${dimChunk(otui, "○ Ready")}`,
     });
     sidebar.add(sbWorkers);
-    // Hug-content box, not a flexGrow ScrollBox: a growing viewport inside
-    // flexShrink-0 sidebarTop covers the Model/Tools labels on a real pty
-    // (shell-pty-launch O-6). Empty list is zero height; rows add as children spawn.
-    const sbSubagents = new otui.BoxRenderable(r, {
-      id: "sb-subagents",
-      flexDirection: "column",
-      flexShrink: 0,
-      marginTop: 1,
-    });
-    sidebar.add(sbSubagents);
     const sbPlan = new otui.BoxRenderable(r, {
       id: "sb-plan",
       flexDirection: "column",
@@ -5719,16 +5669,6 @@ export async function launchTuiAgentShell(opts: {
       },
     });
     disposeExecutionPlanPanel = executionPlanPanel.dispose;
-    // Flow 173 (AC8): Background Jobs panel, same hug-content-box idiom as
-    // sbSubagents above (a growing viewport would cover the Model/Tools
-    // labels on a real pty — shell-pty-launch O-6).
-    const sbJobs = new otui.BoxRenderable(r, {
-      id: "sb-jobs",
-      flexDirection: "column",
-      flexShrink: 0,
-      marginTop: 1,
-    });
-    sidebar.add(sbJobs);
     // Flow 300: Governance, then Triggers — fixed order after Jobs, at the
     // bottom of the scrollable `sidebarTop`, so neither can push Model/Context/
     // Tools/Status off a 24-row terminal. Flow 295's Schedules section mounts
@@ -5887,58 +5827,23 @@ export async function launchTuiAgentShell(opts: {
         sbWorkers.content = otui.t`${dimChunk(otui, text)}`;
       }
     };
-    const paintSubagents = (hint?: { kind: string }): void => {
+    const onSubagentChange = (hint?: { kind: string }): void => {
       if (hint?.kind === "log") {
         return;
       }
       pushBusyFooter();
-      paintSubagentSidebar(otui, r, sbSubagents, sessions.list(), {
-        get width() {
-          return sbTextWidth();
-        },
-        onOpen: (id) => {
-          // Flow 176 T18: one list, two inspectors. An external child's Work
-          // tab is a vendor transcript and its Meta/Command tabs carry argv,
-          // session handle and cost — none of which the native inspector can
-          // render, because none of them exist on a `SubagentSession`.
-          if (external.has(id)) {
-            openExternalInspector(otui, chrome, { store: external.store, id, renderer: r });
-            return;
-          }
-          openSubagentInspector(otui, chrome, { store: sessions, id, renderer: r });
-        },
-      });
     };
-    const paintJobs = (hint?: BackgroundJobStoreHint): void => {
-      // F-008: mirror `paintSubagents`'s guard above — a live job's stdout
-      // fires an `output` hint on every chunk; repainting (destroying and
-      // recreating every row) on each one is wasted work AND can destroy a
-      // `TextRenderable` mid-click (a mouse-down landing on a renderable
-      // torn down before its dispatch runs).
+    const onJobChange = (hint?: BackgroundJobStoreHint): void => {
+      // F-008: a live job's stdout fires an `output` hint on every chunk, and
+      // the footer shows nothing that output changes.
       if (hint?.kind === "output") {
         return;
       }
       pushBusyFooter();
-      paintBackgroundJobSidebar(otui, r, sbJobs, jobs.list(), {
-        get width() {
-          return sbTextWidth();
-        },
-        onOpen: (id) => {
-          // `deps.jobRegistry` is `let`-captured live (see `deps` reassignment
-          // on `/model`/`/connect` below) — always defined for a real TUI
-          // session (`shell.ts`'s `makeAgentDeps` always sets it); guarded
-          // here only so a test/driver that omits it degrades to a no-op
-          // instead of throwing.
-          if (deps.jobRegistry === undefined) {
-            return;
-          }
-          openJobInspector(otui, chrome, { store: jobs, id, registry: deps.jobRegistry, renderer: r });
-        },
-      });
     };
     fleet.subscribe(paintFleet);
-    sessions.subscribe(paintSubagents);
-    jobs.subscribe(paintJobs);
+    sessions.subscribe(onSubagentChange);
+    jobs.subscribe(onJobChange);
     // Flow 468 phase C (AC12, AC13, AC17): the seven cards. Each former section is read from the node
     // it painted (`SIDEBAR_SECTION_SOURCES`); the attention signals come from their own sources. A
     // 400 ms tick compares the snapshot and repaints the cards only when it changed, so a section
@@ -5956,8 +5861,6 @@ export async function launchTuiAgentShell(opts: {
       workspace: "sb-workspace",
       status: "sb-status-v",
       plan: "sb-plan",
-      subagents: "sb-subagents",
-      jobs: "sb-jobs",
       catchup: "sb-review",
       findings: "sb-reviews",
       autoreview: "sb-autoreview",
@@ -5996,8 +5899,6 @@ export async function launchTuiAgentShell(opts: {
       }
       const hold = leaseView()?.banner();
       const work = workSidebarSnapshot(sessions.list(), jobs.list());
-      delete sections.subagents;
-      delete sections.jobs;
       return {
         sections: { ...sections, ...work.sections },
         items: work.items,
@@ -6026,6 +5927,7 @@ export async function launchTuiAgentShell(opts: {
             registry: { kill: (id) => deps.jobRegistry !== undefined
               ? deps.jobRegistry.kill(id)
               : Promise.resolve({ ok: false, error: "Job registry is unavailable." }) },
+            external: { store: external.store, kill: (id) => external.kill(id) },
           }),
         });
       },
@@ -6066,17 +5968,6 @@ export async function launchTuiAgentShell(opts: {
       const attached = attachExternalOperator({
         cwd: opts.session?.cwd ?? process.cwd(),
         onRunSpend: (run) => recordSpend({ ...externalRunCall(run), sessionId: liveSession.summary.id, projectRoot: sessionCwd, surface: "child", parentSurface: "shell" }),
-        // A message that waited in a run's queue and then turned out to be
-        // undeliverable has no caller to return its reason to, so it is surfaced
-        // here instead of dropped (§7.5: an operator who thinks a message landed
-        // stops watching for the reply).
-        onDelivery: (runId, result) => {
-          io.onSystem?.(
-            result.ok
-              ? `◇ ${runId}: ${result.note}\n`
-              : `◇ ${runId}: message not delivered — ${result.reason}\n`,
-          );
-        },
         ask: async (request) => {
           chrome.hideMenu(); // release menuNav before the dock takes over
           setMainAgent("blocked", "approval", {
@@ -6211,7 +6102,6 @@ export async function launchTuiAgentShell(opts: {
         label: "main",
         status,
         ...(detail !== undefined ? { detail } : {}),
-        model: `${currentSel.provider}/${currentSel.model}`,
       });
       herdr.report(herdrStateFor(status));
       hostStatus.status(status, attention);
@@ -6495,15 +6385,11 @@ export async function launchTuiAgentShell(opts: {
     const refreshGuardSidebar = (): void => {
       clearTranscriptChildren(sbGuard);
       if (!guardEnabled) return;
-      sbGuard.add(new otui.TextRenderable(r, { id: "sb-guard-k", content: otui.t`${dimChunk(otui, "Guard")}`, marginTop: 1 }));
       const flaggedCount = guardHistory.filter((g) => g.verdict.flagged).length;
       sbGuard.add(
         new otui.TextRenderable(r, {
           id: "sb-guard-v",
           content: otui.t`${dimChunk(otui, `on · ${guardHistory.length} checked${flaggedCount > 0 ? `, ${flaggedCount} flagged` : ""}`)}`,
-          onMouseDown: () => {
-            showTurnGuard();
-          },
         }),
       );
     };
@@ -6530,7 +6416,7 @@ export async function launchTuiAgentShell(opts: {
     // toggles + persists `ShellConfig.routingClassifier.enabled`. When on, a
     // Jev credential (if one resolves) is tried first, else the session's own
     // model classifies, else the turn runs unrouted — PRD §9.4's fail-closed
-    // chain, `classify-turn.ts`.
+    // chain, `routing-turn-service.ts`.
     let routingEnabled = loadShellConfig().routingClassifier?.enabled === true;
     let routingRoutedCount = 0;
     let routingLastCategory: RoutingCategory | undefined;
@@ -6538,7 +6424,6 @@ export async function launchTuiAgentShell(opts: {
     const refreshRoutingSidebar = (): void => {
       clearTranscriptChildren(sbRoute);
       if (!routingEnabled) return;
-      sbRoute.add(new otui.TextRenderable(r, { id: "sb-route-k", content: otui.t`${dimChunk(otui, "Route")}`, marginTop: 1 }));
       sbRoute.add(
         new otui.TextRenderable(r, {
           id: "sb-route-v",
@@ -6591,14 +6476,10 @@ export async function launchTuiAgentShell(opts: {
       clearTranscriptChildren(sbEditGuard);
       const value = renderEditGuardSidebarValue(editGuardStatus);
       if (value === undefined) return;
-      sbEditGuard.add(new otui.TextRenderable(r, { id: "sb-edit-guard-k", content: otui.t`${dimChunk(otui, "EditGuard")}`, marginTop: 1 }));
       sbEditGuard.add(
         new otui.TextRenderable(r, {
           id: "sb-edit-guard-v",
           content: otui.t`${dimChunk(otui, value)}`,
-          onMouseDown: () => {
-            showEditGuard();
-          },
         }),
       );
     };
@@ -6629,7 +6510,6 @@ export async function launchTuiAgentShell(opts: {
             },
             toggle: toggleEditGuardEnabled,
             onKeypress: (handler) => onKeypress(r, handler),
-            renderer: r,
             inputBlocked: () => chrome.keyboardOwnedElsewhere(),
             onError: (message) => io.onSystem?.(`editguard: ${message}\n`),
           });
@@ -6665,14 +6545,10 @@ export async function launchTuiAgentShell(opts: {
       const current = projectContextFeed.current();
       const value = current === undefined ? undefined : renderProjectContextSidebarValue(current);
       if (value === undefined) return;
-      sbProjectCtx.add(new otui.TextRenderable(r, { id: "sb-project-ctx-k", content: otui.t`${dimChunk(otui, "ProjectCtx")}`, marginTop: 1 }));
       sbProjectCtx.add(
         new otui.TextRenderable(r, {
           id: "sb-project-ctx-v",
           content: otui.t`${dimChunk(otui, value)}`,
-          onMouseDown: () => {
-            showProjectContext();
-          },
         }),
       );
     };
@@ -6731,14 +6607,10 @@ export async function launchTuiAgentShell(opts: {
       // spare vertical budget for a permanent row nobody turned on. "off" is
       // the notable, security-relevant state — that is the one shown.
       if (externalStatus.value === "on") return;
-      sbExternal.add(new otui.TextRenderable(r, { id: "sb-external-k", content: otui.t`${dimChunk(otui, "External")}`, marginTop: 1 }));
       sbExternal.add(
         new otui.TextRenderable(r, {
           id: "sb-external-v",
           content: otui.t`${dimChunk(otui, renderExternalSidebarValue(externalStatus))}`,
-          onMouseDown: () => {
-            showExternalStatus();
-          },
         }),
       );
     };
@@ -7156,8 +7028,7 @@ export async function launchTuiAgentShell(opts: {
         // but the permission store would then hold a grant pattern the
         // MODEL wrote.
         //
-        // `apply_patch` above and the elicitation below each already had
-        // their own branch. This is the one `use_tool` was missing, and
+        // `apply_patch` above already had its own branch. This is the one `use_tool` was missing, and
         // the description comes from the same module the readline shell
         // uses, so the two surfaces cannot drift.
         // Resolved against the catalog that will execute the call, so
@@ -7237,83 +7108,6 @@ export async function launchTuiAgentShell(opts: {
           }),
         );
         return verdict;
-      }
-
-      if (tool.startsWith(MCP_ELICITATION_TOOL_PREFIX)) {
-        // T12 (specification.md §8): render the elicitation's own human-readable
-        // `message` (and vendor command, when present) rather than falling
-        // through to `evaluateShellApproval`, which would treat the raw
-        // `{message, vendor}` JSON as a shell command and show it verbatim —
-        // exactly the raw-escaped-JSON prompt this task exists to avoid.
-        const described = describeElicitationPrompt(tool, inputJson) ?? { message: inputJson, command: undefined };
-        transcript.add(
-          new otui.TextRenderable(r, {
-            id: `ap${uid++}`,
-            content: otui.t`${roleChunk(otui, "attention", "⚙ codex is requesting approval")}`,
-          }),
-        );
-        transcript.add(
-          new otui.TextRenderable(r, { id: `ap${uid++}`, content: otui.t`${dimChunk(otui, described.message)}` }),
-        );
-        if (described.command !== undefined) {
-          transcript.add(
-            new otui.TextRenderable(r, {
-              id: `ap${uid++}`,
-              content: otui.t`${dimChunk(otui, `command: ${described.command}`)}`,
-            }),
-          );
-        }
-        if (meta?.destructive === true) {
-          transcript.add(
-            new otui.TextRenderable(r, {
-              id: `ap${uid++}`,
-              content: otui.t`${roleChunk(otui, "attention", "deletes a file, touches .git/, or touches many files in one call")}`,
-            }),
-          );
-        }
-        if (meta?.credentials === true) {
-          transcript.add(
-            new otui.TextRenderable(r, {
-              id: `ap${uid++}`,
-              content: otui.t`${roleChunk(otui, "attention", "touches the agent's own permission/credential files")}`,
-            }),
-          );
-        }
-        chrome.hideMenu(); // hide the dropdown AND release menuNav before the dock takes over
-        setMainAgent("blocked", "approval", { kind: "permission", text: described.command ?? described.message });
-        const elicitationSubtitle =
-          described.message.length > 80 ? `${described.message.slice(0, 77)}…` : described.message;
-        addCauseLine(tool, meta);
-        const id = await chrome.withOverlay(() =>
-          showComposerChoice(otui, r, chrome.dock, {
-            registerMenuDecision: menuDecision("permission", approvalDetail, inputDetail === undefined),
-            title: "Approve codex elicitation?",
-            subtitle: elicitationSubtitle,
-            cancelId: "deny",
-            onOpen: () => {
-              chrome.blurComposer();
-              race?.opened();
-            },
-            signal: dockSignal,
-            options: [
-              { id: "allow", label: "Approve", description: "codex proceeds with this action", recommended: true },
-              { id: "deny", label: "Deny", description: "codex's action is refused" },
-            ],
-          }),
-        );
-        input.focus();
-      if (race?.topicWon() === true) return false;
-        setMainAgent("running", id === "allow" ? "write" : "denied");
-        transcript.add(
-          new otui.TextRenderable(r, {
-            id: `ap${uid++}`,
-            content:
-              id === "allow"
-                ? otui.t`${roleChunk(otui, "ok", "◇ codex elicitation approved")}`
-                : otui.t`${roleChunk(otui, "error", "◇ codex elicitation denied")}`,
-          }),
-        );
-        return id === "allow";
       }
 
       const ev = evaluateShellApproval({
@@ -7977,7 +7771,7 @@ export async function launchTuiAgentShell(opts: {
       chrome.repaintStatus();
       io.resetStream();
       blockIo.resetReasoningLiveState();
-      // Not `forceHandoff.clear()`: a forced line has already been taken out of
+      // Not a clear: a forced line has already been taken out of
       // the visible queue, so clearing the handoff on `/new`, `/clear` or
       // `/resume` deleted the operator's message. Give the parked lines back to
       // the queue; the waiter that owns the handoff then finds it empty and adds
@@ -8594,9 +8388,6 @@ export async function launchTuiAgentShell(opts: {
         new otui.TextRenderable(r, {
           id: "sb-rewind-v",
           content: otui.t`${dimChunk(otui, `Rewind ${count}`)}`,
-          onMouseDown: () => {
-            showRewind();
-          },
         }),
       );
     };
@@ -8924,7 +8715,7 @@ export async function launchTuiAgentShell(opts: {
     };
     const showHistory = (): void => {
       if (chrome.overlayActive() || sessionTransferInProgress) return;
-      historyModal = openHistoryModal(otui, chrome, historySnapshot(archive, history.slice(nextArchiveIndex), liveSession.dir));
+      historyModal = openHistoryModal(otui, chrome, historySnapshot(archive, history.slice(nextArchiveIndex)));
     };
     const runHistoryCommand = (line: string, source?: typeof TG_SOURCE | "hub"): void => {
       if (source !== TG_SOURCE) {
@@ -9059,9 +8850,7 @@ export async function launchTuiAgentShell(opts: {
     const showRouting = (): void => {
       openRouting(otui, chrome, {
         cwd: inspectorCwd(),
-        // Flow 327 (AC12) — the session's own provider/model, for the
-        // `derived` layer (`deriveDefaultTable`, PRD §6.3 — derives from the
-        // SESSION's current provider only).
+        // Flow 327 (AC12) — the session's own provider/model.
         session: { providerId: currentSel.provider, modelId: currentSel.model },
         // Flow 468: an empty catalog cache falls back to the live detection `/model` uses.
         ...(opts.redetect !== undefined ? { redetect: opts.redetect } : {}),
@@ -10083,7 +9872,6 @@ export async function launchTuiAgentShell(opts: {
             label: sideWorkerLabelText,
             status: "running",
             detail: sideQueue.length > 0 ? `side Q (${sideQueue.length} queued)` : "side Q",
-            model: `${currentSel.provider}/${currentSel.model}`,
           });
 
           transcript.add(
@@ -11523,7 +11311,6 @@ export async function launchTuiAgentShell(opts: {
                 label: shortWorkerLabel(p.relativePath),
                 status: "queued",
                 detail: "queued",
-                model: `${currentSel.provider}/${currentSel.model}`,
               });
             }
             paintFleet();
@@ -11531,7 +11318,6 @@ export async function launchTuiAgentShell(opts: {
             startBusy(`wiki enrich ${force ? "(force all)" : "(drafts)"}…`);
             const result = await wikiEnrich({
               cwd: process.cwd(),
-              all: true,
               force,
               provider: currentSel.provider,
               model: currentSel.model,
@@ -11548,7 +11334,6 @@ export async function launchTuiAgentShell(opts: {
                   label: shortWorkerLabel(info.path),
                   status,
                   detail: info.phase,
-                  model: `${currentSel.provider}/${currentSel.model}`,
                 });
               },
             });

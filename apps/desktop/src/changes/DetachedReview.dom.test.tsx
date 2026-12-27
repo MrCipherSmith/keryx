@@ -70,7 +70,7 @@ const labelled = (label: string) => host.querySelector<HTMLButtonElement>(`butto
 const noTheme = () => () => {};
 
 /** The owner link with its events in the test's hands: `can` is what the owner answers, "gone" when it is closed. */
-function stubLink(can: boolean | "gone", withResult = false) {
+function stubLink(can: boolean | "gone") {
   const sent: ReviewComment[] = [];
   let onState: ((can: boolean) => void) | null = null;
   let onTurnEnded: (() => void) | null = null;
@@ -86,7 +86,7 @@ function stubLink(can: boolean | "gone", withResult = false) {
       if (refuse !== null) throw new Error(refuse);
       sent.push(c);
     },
-    ...(withResult ? { onCommentResult: async (h: (payload: unknown) => void) => { onResult = h; return () => void unlistened++; } } : {}),
+    onCommentResult: async (h: (payload: unknown) => void) => { onResult = h; return () => void unlistened++; },
     onState: async (h) => {
       onState = h;
       return () => void unlistened++;
@@ -243,11 +243,11 @@ test("review_detach: a turn that ends in the owner re-reads the detached view, a
   expect(host.querySelector(".detached-review") !== null).toBeTrue();
   await act(async () => root.render(null));
   await flush();
-  expect(owner.unlistened()).toBe(2);
+  expect(owner.unlistened()).toBe(3);
 });
 
 test("review_detach: a comment the owner refuses keeps its text in the form and shows the refusal", async () => {
-  const owner = stubLink(true, true);
+  const owner = stubLink(true);
   await act(async () => {
     root.render(React.createElement(DetachedReview, { place: LOCAL_PLACE, api: api([]), watchTheme: noTheme, link: owner.link, close: async () => {} }));
   });
@@ -270,7 +270,7 @@ test("review_detach: a comment the owner refuses keeps its text in the form and 
 });
 
 test("review_detach: each forwarded comment has an id, and an answer with another id does not settle it", async () => {
-  const owner = stubLink(true, true);
+  const owner = stubLink(true);
   await act(async () => {
     root.render(React.createElement(DetachedReview, { place: LOCAL_PLACE, api: api([]), watchTheme: noTheme, link: owner.link, close: async () => {} }));
   });

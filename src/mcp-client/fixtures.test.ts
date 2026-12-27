@@ -12,18 +12,15 @@
 // and `missing-codex-call-id.SYNTHETIC.jsonl` remain hand-authored
 // (`captured: false`) because those specific shapes could not be provoked
 // against a compliant, real codex-cli 0.147.0 process — see their own
-// caveats in the manifest. This file proves the PARSER (`wire.ts`) and the
-// ELICITATION LOGIC (`elicitation.ts`) handle exactly these message shapes,
-// live-captured ones included. AC3's "verified against the live process"
+// caveats in the manifest. This file proves the PARSER (`wire.ts`) handles
+// exactly these message shapes, live-captured ones included. AC3's "verified against the live process"
 // clause is covered separately (and additionally) by the flag-gated
 // `live-elicitation.smoke.test.ts`, not by this offline replay file.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
-import { correlateElicitation, buildElicitationResponse, classifyElicitationRisk, toPendingElicitation } from "./elicitation";
 import { parseCodexEventNotification, parseElicitationCreateRequest } from "./wire";
-import type { RawCodexEventNotification } from "./types";
 
 const FIXTURES_DIR = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -64,8 +61,8 @@ describe("fixture manifest", () => {
 });
 
 describe("approve.jsonl — live-captured (AC2, AC3 replay half)", () => {
-  test("parses to a correlated approve, matching the recorded response", async () => {
-    const [notification, request, response] = await readJsonl("approve.jsonl");
+  test("the event and the request parse with the same call id, and the event lists the decisions", async () => {
+    const [notification, request] = await readJsonl("approve.jsonl");
 
     const CALL_ID = "call_tVcU5dnyLmvB3T757lTPjhMx"; // the real call_id captured live in this task's own T13 probe
 
@@ -78,32 +75,18 @@ describe("approve.jsonl — live-captured (AC2, AC3 replay half)", () => {
     expect(raw).toBeDefined();
     expect(raw?.vendor.codex_call_id).toBe(CALL_ID);
     expect(raw?.requestedSchema).toEqual({ type: "object", properties: {} });
-
-    const pending = toPendingElicitation(raw!);
-    const recentEvents = new Map<string, RawCodexEventNotification>([[CALL_ID, event!]]);
-    const correlation = correlateElicitation(pending.callId, recentEvents);
-    expect(correlation).toEqual({ kind: "correlated", availableDecisions: ["approved", "abort"] });
-
-    const built = buildElicitationResponse("approve", correlation);
-    expect(built).toEqual({ action: "accept", decision: "approved" });
-    // The parser's output matches the fixture's own recorded wire response.
-    expect((response as { result: unknown }).result).toEqual(built);
   });
 });
 
 describe("deny.jsonl — live-captured (AC2, AC3 replay half)", () => {
-  test("parses to a correlated deny preferring abort over denied, matching the recorded response", async () => {
-    const [notification, request, response] = await readJsonl("deny.jsonl");
+  test('the event and the request parse with the same call id, and "abort" is an offered decision', async () => {
+    const [notification, request] = await readJsonl("deny.jsonl");
 
     const event = parseCodexEventNotification(notification);
     const raw = parseElicitationCreateRequest(request);
-    const pending = toPendingElicitation(raw!);
-    const recentEvents = new Map<string, RawCodexEventNotification>([[event!.callId!, event!]]);
-    const correlation = correlateElicitation(pending.callId, recentEvents);
-
-    const built = buildElicitationResponse("deny", correlation);
-    expect(built).toEqual({ action: "decline", decision: "abort" });
-    expect((response as { result: unknown }).result).toEqual(built);
+    expect(event?.callId).toBeString();
+    expect(raw?.vendor.codex_call_id).toBe(event?.callId);
+    expect(event?.availableDecisions).toContain("abort");
   });
 });
 
@@ -119,63 +102,21 @@ describe("timeout.jsonl — live-captured (AC4)", () => {
 });
 
 describe("malformed-empty-content.SYNTHETIC.jsonl (AC5)", () => {
-  test("an elicitation with no sibling codex/event correlates as uncorrelated and declines without a decision", async () => {
-    const [request, response] = await readJsonl("malformed-empty-content.SYNTHETIC.jsonl");
+  test("an elicitation with no sibling codex/event still parses", async () => {
+    const [request] = await readJsonl("malformed-empty-content.SYNTHETIC.jsonl");
     const raw = parseElicitationCreateRequest(request);
     expect(raw).toBeDefined();
     // T5's finding: requestedSchema is always the trivial empty object — not
     // itself a malformed-content signal.
     expect(raw?.requestedSchema).toEqual({ type: "object", properties: {} });
-
-    const pending = toPendingElicitation(raw!);
-    const correlation = correlateElicitation(pending.callId, new Map());
-    expect(correlation).toEqual({ kind: "uncorrelated" });
-
-    const built = buildElicitationResponse("approve", correlation);
-    expect(built).toEqual({ action: "decline" });
-    expect((response as { result: unknown }).result).toEqual(built);
   });
 });
 
 describe("missing-codex-call-id.SYNTHETIC.jsonl (PRD Requirement 5 version-skew)", () => {
-  test("an elicitation with no codex_call_id at all degrades to a safe uncorrelated deny, never throws", async () => {
-    const [request, response] = await readJsonl("missing-codex-call-id.SYNTHETIC.jsonl");
+  test("an elicitation with no codex_call_id at all still parses", async () => {
+    const [request] = await readJsonl("missing-codex-call-id.SYNTHETIC.jsonl");
     const raw = parseElicitationCreateRequest(request);
     expect(raw).toBeDefined();
     expect(raw?.vendor.codex_call_id).toBeUndefined();
-
-    expect(() => {
-      const pending = toPendingElicitation(raw!);
-      expect(pending.callId).toBeUndefined();
-      const correlation = correlateElicitation(pending.callId, new Map());
-      expect(correlation).toEqual({ kind: "uncorrelated" });
-      const built = buildElicitationResponse("approve", correlation);
-      expect(built).toEqual({ action: "decline" });
-      expect((response as { result: unknown }).result).toEqual(built);
-    }).not.toThrow();
-  });
-});
-
-describe("classifyElicitationRisk against fixture payloads (AC9 cross-check)", () => {
-  test("approve.jsonl's real captured `touch` command classifies as non-destructive/non-credential — a real payload correctly NOT escalated", async () => {
-    const [, request] = await readJsonl("approve.jsonl");
-    const raw = parseElicitationCreateRequest(request);
-    const pending = toPendingElicitation(raw!);
-    const result = classifyElicitationRisk(pending);
-    expect(result).toEqual({ destructive: false, credentials: false, reasons: [] });
-  });
-
-  // AC9's own literal requirement (destructive:true/credentials:true reachable) is
-  // proven by dedicated, hand-authored payloads in elicitation.test.ts
-  // ("classifyElicitationRisk (T9, AC9)") — every fixture this task could
-  // actually capture live used a harmless `touch`, so this cross-check proves
-  // the classifier reads a REAL captured vendor payload correctly rather than
-  // duplicating elicitation.test.ts's escalation coverage.
-  test("a patch-approval variant built from a live-captured vendor payload (codex_elicitation swapped in) still escalates destructive:true", async () => {
-    const [, request] = await readJsonl("approve.jsonl");
-    const raw = parseElicitationCreateRequest(request);
-    const pending = toPendingElicitation({ ...raw!, vendor: { ...raw!.vendor, codex_elicitation: "patch-approval" } });
-    const result = classifyElicitationRisk(pending);
-    expect(result.destructive).toBe(true);
   });
 });

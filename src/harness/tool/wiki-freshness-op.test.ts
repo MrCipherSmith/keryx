@@ -48,16 +48,9 @@ describe("the commands are discoverable (AC1, AC2)", () => {
   const byName = (name: string): CommandDescriptor | undefined =>
     COMMAND_DESCRIPTORS.find((c) => c.command === name);
 
-  test.each(["wiki freshness", "wiki refresh", "wiki verify", "wiki migrate-markers"])(
-    "%s is registered",
-    (name) => {
-      expect(byName(name)).toBeDefined();
-    },
-  );
-
   test("every registered wiki command declares what it writes, and none claims read-only while writing", () => {
     // `wiki freshness` changes no wiki page, but it does write its own report,
-    // and `read` feeds isAutoAllowable — so `read: true` would let an agent
+    // and `read` says it does not write — so `read: true` would let an agent
     // run it unapproved. The genuinely read-only path is the MCP surface.
     for (const name of ["wiki freshness", "wiki refresh", "wiki verify", "wiki migrate-markers"]) {
       const entry = byName(name);
@@ -126,9 +119,5 @@ describe("the MCP path writes nothing (AC5)", () => {
     expect(
       await Bun.file(path.join(cwd, ".metaproject", "data", "wiki", "freshness", "latest.json")).text(),
     ).toBe(beforeBody);
-  });
-
-  test("the operation is declared read-risk", () => {
-    expect(OP?.risk).toBe("read");
   });
 });

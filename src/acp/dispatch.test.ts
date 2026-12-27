@@ -225,13 +225,3 @@ test("an async handler is awaited before the reply is shaped", async () => {
     successResponse(8, { stopReason: "end_turn" }),
   );
 });
-
-test("the registry reports what is registered, so later wiring can be asserted", () => {
-  const dispatcher = new AcpDispatcher()
-    .onRequest("session/new", () => ({}))
-    .onRequest("initialize", () => ({}))
-    .onNotification("session/cancel", () => {});
-
-  expect(dispatcher.registeredRequestMethods()).toEqual(["initialize", "session/new"]);
-  expect(dispatcher.registeredNotificationMethods()).toEqual(["session/cancel"]);
-});

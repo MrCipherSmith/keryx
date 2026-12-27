@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { computeVerifiedScope, parseProvenance, writeProvenance } from "../wiki/provenance";
 import { buildGraph } from "./build";
-import { getFilesDescribedBy, loadGraph } from "./query";
+import { loadGraph } from "./query";
 
 async function bareProject(): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), "lwg-nogit-"));
@@ -36,7 +36,7 @@ test("the whole phase-0 path works with no .git directory anywhere", async () =>
 
   const graph = await loadGraph(root);
   expect(graph.wikiPages?.[0]?.id).toBe("wiki:components/src-ctx.md");
-  expect(getFilesDescribedBy(graph, "wiki:components/src-ctx.md")).toEqual([
+  expect(graph.describes?.filter((edge) => edge.from === "wiki:components/src-ctx.md").map((edge) => edge.to)).toEqual([
     "src/ctx/index.ts",
     "src/ctx/run.ts",
   ]);

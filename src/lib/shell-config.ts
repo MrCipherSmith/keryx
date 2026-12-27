@@ -81,7 +81,7 @@ export interface ShellConfig {
    * (`request.options.reasoning`), persisted by the `/reasoning <level>`
    * shell command (flow 268 T16). One of `AgentDeps`'s
    * `REASONING_EFFORT_LEVELS` (`src/commands/agent.ts`) when valid. Consulted
-   * by `resolveReasoningEffort` BELOW the `KERYX_REASONING_EFFORT` env
+   * by `resolveReasoningEffortFields` BELOW the `KERYX_REASONING_EFFORT` env
    * override and the session's own in-memory override, and ABOVE the
    * built-in default (`"off"`) — see that function's precedence doc. Not
    * validated here (this file is a raw best-effort reader/writer, like every
@@ -116,7 +116,7 @@ export interface ShellConfig {
    * through `src/harness/routing/config.ts`'s `loadRoutingConfig`/
    * `saveRoutingConfig`, never raw here, like every other structured field
    * above. Not validated at this layer (a raw best-effort reader/writer); an
-   * invalid hand-edited entry is simply ignored by `resolveCategory`'s own
+   * invalid hand-edited entry is simply ignored by that
    * loader.
    */
   routing?: Record<string, unknown>;

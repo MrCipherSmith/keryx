@@ -93,11 +93,11 @@ test("13 of 64 unclassified prints 20% and does not warn; 14 of 64 prints 22% an
 });
 
 // F-001: the sync's own wiring, on a fixture root with injected counts and head (no git, no python).
-test("runResearchSync puts the verification-kind section and the WARNING into sync-status.md", async () => {
+test("runResearchSync puts the verification-kind section, the WARNING and the sensitivity line into sync-status.md", async () => {
   const catalog = path.join(root, CATALOG_DIR);
   await mkdir(catalog, { recursive: true });
   await writeFile(path.join(catalog, "part1-counts.json"), JSON.stringify({ commit: "abc1234", flows: 1 }));
-  await addFlow("1", "2026-10-10T08:00:00Z", ["a", "b", "c [verify: judged]"]);
+  await addFlow("1", "2026-10-10T08:00:00Z", ["a", "b", "c [verify: judged]", "d [verify: exec `x` · sensitive: revert]", "e [verify: exec `y`]"]);
   const outcome = await runResearchSync({
     root,
     now: () => NOW,
@@ -107,8 +107,9 @@ test("runResearchSync puts the verification-kind section and the WARNING into sy
   expect(outcome.ok).toBe(true);
   const page = await readFile(path.join(catalog, STATUS_FILE), "utf8");
   expect(page).toContain("## Виды проверки (verification kinds)");
-  expect(page).toContain("1 flows, 3 criteria, unclassified 2 (67%)");
-  expect(page).toContain("WARNING: unclassified share 67%");
+  expect(page).toContain("1 flows, 5 criteria, unclassified 2 (40%)");
+  expect(page).toContain("WARNING: unclassified share 40%");
+  expect(page).toContain("1 of 2 exec/invariant criteria carry a sensitivity note (50%)");
 });
 
 // Flow 423 (AC6): the sensitivity share, reported with no threshold and no warning.
@@ -143,20 +144,4 @@ test("zero runnable criteria says so and does not divide", async () => {
   const out = await lines();
   expect(out).toContain("sensitivity, flows frozen in the last 7 days: no exec/invariant criteria");
   expect(out).not.toContain("NaN");
-});
-
-test("runResearchSync puts the sensitivity line into sync-status.md", async () => {
-  const catalog = path.join(root, CATALOG_DIR);
-  await mkdir(catalog, { recursive: true });
-  await writeFile(path.join(catalog, "part1-counts.json"), JSON.stringify({ commit: "abc1234", flows: 1 }));
-  await addFlow("1", "2026-10-10T08:00:00Z", ["a [verify: exec `x` · sensitive: revert]", "b [verify: exec `y`]"]);
-  const outcome = await runResearchSync({
-    root,
-    now: () => NOW,
-    headHash: async () => "abc1234",
-    runCounts: async () => JSON.stringify({ commit: "abc1234", flows: 1 }),
-  });
-  expect(outcome.ok).toBe(true);
-  const page = await readFile(path.join(catalog, STATUS_FILE), "utf8");
-  expect(page).toContain("1 of 2 exec/invariant criteria carry a sensitivity note (50%)");
 });

@@ -73,16 +73,6 @@ export type SyncCounters = {
   uploadComplete: boolean;
 };
 
-export type SyncedSessionError = {
-  error: {
-    code: SessionSyncErrorCode;
-    message: string;
-    current?: SyncCounters;
-    limit?: SyncLimitDetail;
-    tombstone?: SessionTombstone;
-  };
-};
-
 // ---------------------------------------------------------------------------
 // Limits, settings
 // ---------------------------------------------------------------------------
@@ -176,7 +166,6 @@ export type PersonalToken = {
   revokedAt?: string;
 };
 
-export type CreatePersonalTokenRequest = { name: string; projectIds?: string[] };
 /** `value` is shown once and never stored. */
 export type CreatePersonalTokenResponse = { token: PersonalToken; value: string };
 export type ListPersonalTokensResponse = { tokens: PersonalToken[] };

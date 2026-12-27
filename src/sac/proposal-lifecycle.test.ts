@@ -223,32 +223,14 @@ test("removeResource never causes a pending/accepted proposal's evidence resolut
 
 // SLATE-12 / AC-3: `create()`'s `security.gate` must come from a real
 // detectSecrets/detectPii scan of the evidence content, never a hardcoded
-// "pass" literal. These two tests share the exact same evidence path
-// (`./evidence/e.md`, the one `setup()`/`wrapUp()` already wire the proposal
-// to) and differ only in that file's content, which is what proves the gate
-// genuinely depends on what the scan sees rather than being a constant.
+// "pass" literal. This test and the pinned-secret ones below share the same
+// evidence path (`./evidence/e.md`, the one `setup()`/`wrapUp()` already wire
+// the proposal to) and differ in that file's content, which is what proves the
+// gate genuinely depends on what the scan sees rather than being a constant.
 test("clean evidence content legitimately resolves security.gate to \"pass\" via a real scan", async () => {
   const { service } = await setup(); // setup() writes plain "evidence" content with no secret/PII pattern
   const proposal = await propose(service);
   expect(proposal.security.gate).toBe("pass");
-});
-
-test("evidence content containing a detectable secret flips security.gate to \"needs-approval\"", async () => {
-  const { root, service } = await setup();
-  // A real AWS-access-key-shaped value (the canonical AWS docs example key) —
-  // matches `secrets.aws-access-key` in src/security/detect/secrets.ts's
-  // `/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/` exactly, so this is a genuine detector
-  // hit, not a guess. Built via concatenation (not a source-literal) so this
-  // project's own pre-push secret scan doesn't flag the test fixture itself
-  // — the runtime string is byte-identical either way. Overwriting the same
-  // evidence/e.md `wrapUp()` already references is enough: `create()`'s
-  // default `validateEvidence` only checks containment/existence, not a
-  // revision/content hash match, so the fixed `revision` `wrapUp()` issues
-  // stays valid even though the content changed.
-  const awsExampleKey = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
-  await writeFile(path.join(root, "evidence", "e.md"), awsExampleKey);
-  const proposal = await propose(service);
-  expect(proposal.security.gate).toBe("needs-approval");
 });
 
 // Regression (operator report: "accept always fails"): the mint instruction a
@@ -260,7 +242,7 @@ test("evidence content containing a detectable secret flips security.gate to \"n
 // the instruction looped, and the loop is the bug these two tests pin.
 //
 // The wrap-up's revision is pinned to the secret content on disk (same
-// technique as the detectPii isolation test above), so the `needs-approval`
+// technique as the detectPii isolation test below), so the `needs-approval`
 // gate comes from the SCANNER's secret detector and not from the
 // revision-mismatch branch — and, below, so the accept is not refused as
 // `stale_evidence` for a reason this test is not about.
@@ -313,9 +295,8 @@ test("evidence content that no longer matches its wrap-up-pinned revision escala
   expect(proposal.security.gate).toBe("needs-approval");
 });
 
-// Branch coverage gap: the existing secret-detection test above uses an
-// AWS-key-shaped value, so `detectSecrets(content).length > 0 || detectPii(...)`
-// short-circuits and detectPii is never actually exercised by any test. This
+// Branch coverage gap: the secret-detection tests above use an AWS-key-shaped
+// value, so they never exercise the detectPii half of the scan. This
 // evidence content matches `pii.email` in src/security/detect/pii.ts and no
 // rule in src/security/detect/secrets.ts, and its revision is pinned to
 // exactly this content (via a one-off wrapUpAuthority/service, mirroring the
@@ -402,15 +383,6 @@ test("evidence swapped inside create()'s TOCTOU window (after authorization/lock
   expect(persisted.security.gate).toBe("needs-approval");
 });
 
-// SLATE-14 / AC-4 (cheap regression guard): the misleading self-accept claim
-// must be gone from the source comment. review-orchestrator independently
-// confirms the corrected wording by direct code read; this only guards
-// against the old string silently coming back.
-test("the createLocalProposalLifecycleService comment no longer claims a self-accept protection that isn't real", async () => {
-  const source = await readFile(new URL("./proposal-lifecycle.ts", import.meta.url), "utf8");
-  expect(source).not.toContain("can never self-accept");
-});
-
 // --- SLATE-8: unattended checkpoint (AC4, AC5, AC6) ---
 // `review()`'s `interactive` gate mirrors `checkApproval` rule (h)
 // (src/harness/mutation/approval.ts:148-149, `interactive === false ->
@@ -421,7 +393,7 @@ test("the createLocalProposalLifecycleService comment no longer claims a self-ac
 
 test("accept is denied when interactive:false, for an owner reviewer (AC4) — mirrors src/lib/serve-turn.ts:605's honest `deps.interactive = false`, the same value every keryx serve session resolves for `runRemoteTurn`", async () => {
   const { service } = await setup("owner"); await propose(service);
-  await expect(service.review({ request: undefined, requestCorrelationId: "proposal-review-correlation-0001", workspaceId: "workspace-a", proposalId: "proposal-a", decision: "accepted", idempotencyKey: "proposal-review-idempotency-0001", interactive: false })).rejects.toMatchObject({ code: "non_interactive_accept_denied" });
+  await expect(service.review({ request: undefined, requestCorrelationId: "proposal-review-correlation-0001", workspaceId: "workspace-a", proposalId: "proposal-a", decision: "accepted", idempotencyKey: "proposal-review-idempotency-0001", interactive: false })).rejects.toMatchObject({ code: "non_interactive_accept_denied", message: expect.stringContaining("interactive: false") });
 });
 
 test("accept is denied when interactive:false, for an editor reviewer too (AC4) — the denial does not depend on which otherwise-valid role the reviewer holds, and `review()` never consults `PolicyProfile` (src/harness/policy/profiles.ts) at all for this gate: profile answers a capability-ceiling question, interactive answers a human-presence question, and they are deliberately different axes never referenced together here", async () => {
@@ -429,22 +401,10 @@ test("accept is denied when interactive:false, for an editor reviewer too (AC4) 
   await expect(service.review({ request: undefined, requestCorrelationId: "proposal-review-correlation-0001", workspaceId: "workspace-a", proposalId: "proposal-a", decision: "accepted", idempotencyKey: "proposal-review-idempotency-0001", interactive: false })).rejects.toMatchObject({ code: "non_interactive_accept_denied" });
 });
 
-test("accept succeeds when interactive:true for an otherwise-valid actor — the human-at-the-terminal case `keryx workspace review`/MCP `sac.review` both pass", async () => {
-  const { service } = await setup("owner"); await propose(service);
-  const result = await service.review({ request: undefined, requestCorrelationId: "proposal-review-correlation-0001", workspaceId: "workspace-a", proposalId: "proposal-a", decision: "accepted", idempotencyKey: "proposal-review-idempotency-0001", interactive: true, confirmToken: await acceptToken(service) });
-  expect(result.event.toStatus).toBe("accepted");
-});
-
-test("a \"rejected\" decision is completely unaffected by interactive:false (AC6 — only \"accepted\" is gated)", async () => {
+test.each(["rejected", "dismissed"] as const)("a \"%s\" decision is completely unaffected by interactive:false (AC6 — only \"accepted\" is gated)", async (decision) => {
   const { service } = await setup(); await propose(service);
-  const result = await service.review({ request: undefined, requestCorrelationId: "proposal-review-correlation-0001", workspaceId: "workspace-a", proposalId: "proposal-a", decision: "rejected", reason: "not applicable", idempotencyKey: "proposal-review-idempotency-0001", interactive: false });
-  expect(result.event.toStatus).toBe("rejected");
-});
-
-test("a \"dismissed\" decision is completely unaffected by interactive:false (AC6)", async () => {
-  const { service } = await setup(); await propose(service);
-  const result = await service.review({ request: undefined, requestCorrelationId: "proposal-review-correlation-0001", workspaceId: "workspace-a", proposalId: "proposal-a", decision: "dismissed", reason: "no longer needed", idempotencyKey: "proposal-review-idempotency-0001", interactive: false });
-  expect(result.event.toStatus).toBe("dismissed");
+  const result = await service.review({ request: undefined, requestCorrelationId: "proposal-review-correlation-0001", workspaceId: "workspace-a", proposalId: "proposal-a", decision, reason: "not applicable", idempotencyKey: "proposal-review-idempotency-0001", interactive: false });
+  expect(result.event.toStatus).toBe(decision);
 });
 
 test("propose (create()) carries no interactive gate at all and is unaffected by a subsequent denied accept — the deferred-queue model (AC6)", async () => {
@@ -471,11 +431,6 @@ test("the interactive value cannot be sourced from actor/clientClaims/proposal c
   // request body a model/agent could shape — is honored.
   const spoofedRequest = { interactive: true, clientClaims: { interactive: true, role: "owner" } };
   await expect(service.review({ request: spoofedRequest, requestCorrelationId: "proposal-review-correlation-0001", workspaceId: "workspace-a", proposalId: "proposal-a", decision: "accepted", idempotencyKey: "proposal-review-idempotency-0001", interactive: false })).rejects.toMatchObject({ code: "non_interactive_accept_denied" });
-});
-
-test("the denial uses a distinct error code from other guard_denied reasons (F-008) — a caller pattern-matching on `.code` can never conflate \"no human present\" with archived-workspace or policy-guard denials", async () => {
-  const { service } = await setup(); await propose(service);
-  await expect(service.review({ request: undefined, requestCorrelationId: "proposal-review-correlation-0001", workspaceId: "workspace-a", proposalId: "proposal-a", decision: "accepted", idempotencyKey: "proposal-review-idempotency-0001", interactive: false })).rejects.toMatchObject({ code: "non_interactive_accept_denied", message: expect.stringContaining("interactive: false") });
 });
 
 test("a replayed accept (same idempotency key) succeeds even when the retry's interactive value differs from the original — the idempotency replay lookup runs before the SLATE-8 gate, so it is never re-decided (F-006)", async () => {

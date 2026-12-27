@@ -126,17 +126,9 @@ function normalizeRemoteIdentity(raw: string): string {
   return s;
 }
 
-interface Identity {
-  identity: string;
-  hasRemote: boolean;
-}
-
-function resolveIdentity(projectRoot: string, scope: BundleScope): Identity {
+function resolveIdentity(projectRoot: string): string | undefined {
   const remote = readGitRemoteOriginUrl(projectRoot);
-  if (remote !== undefined) {
-    return { identity: normalizeRemoteIdentity(remote), hasRemote: true };
-  }
-  return { identity: scope === "user" ? "user" : "local", hasRemote: false };
+  return remote === undefined ? undefined : normalizeRemoteIdentity(remote);
 }
 
 function defaultBundleId(scope: BundleScope, identity: string): string {
@@ -385,11 +377,11 @@ export async function exportBundle(opts: ExportOptions): Promise<ExportOutcome> 
   // content list, unique per actual content rather than per fixed label.
   // Computed from the RAW (pre-agent-origin-rewrite) bytes, so it does not
   // depend on the bundleId it is itself producing.
-  const identity = opts.scope === "user" ? undefined : resolveIdentity(opts.projectRoot, opts.scope);
+  const identity = opts.scope === "user" ? undefined : resolveIdentity(opts.projectRoot);
   let bundleId = opts.bundleId;
   if (bundleId === undefined) {
-    if (identity !== undefined && identity.hasRemote) {
-      bundleId = defaultBundleId(opts.scope, identity.identity);
+    if (identity !== undefined) {
+      bundleId = defaultBundleId(opts.scope, identity);
     } else {
       const rawDigestEntries: { path: string; sha256: string }[] = [];
       for (const candidate of filtered) {
@@ -506,7 +498,7 @@ export async function exportBundle(opts: ExportOptions): Promise<ExportOutcome> 
       // sourceProject is never set for a user-scope export: `identity` is
       // `undefined` for scope "user" precisely so this can never leak
       // whatever project directory the export happened to run from (R1-F23).
-      ...(identity !== undefined && identity.hasRemote ? { sourceProject: `sha256:${sha256Hex(Buffer.from(identity.identity, "utf8"))}` } : {}),
+      ...(identity !== undefined ? { sourceProject: `sha256:${sha256Hex(Buffer.from(identity, "utf8"))}` } : {}),
       sourceScope: opts.scope,
     },
     compat: {

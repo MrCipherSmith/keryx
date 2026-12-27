@@ -224,8 +224,8 @@ function bridgeRig(options: { rejectReports?: boolean } = {}): Rig {
         start: async () => result,
         close: async () => undefined,
         reply: async () => true,
-        requestApproval: async () => "deny" as const,
-        requestChoice: async () => undefined,
+        askApproval: async () => ({ decision: "deny" as const }),
+        askChoice: async () => ({ kind: "none" as const }),
         reportState: async (updateId: number, state: MessageState) => {
           reported.push([updateId, state]);
           if (options.rejectReports === true) throw new Error("serve is gone");
@@ -377,8 +377,8 @@ describe("the shell reports each state in order (AC18)", () => {
           start: async () => result,
           close: async () => undefined,
           reply: async () => true,
-          requestApproval: async () => "deny" as const,
-          requestChoice: async () => undefined,
+          askApproval: async () => ({ decision: "deny" as const }),
+          askChoice: async () => ({ kind: "none" as const }),
           reportState: async (_updateId: number, state: MessageState) => {
             if (first) {
               first = false;

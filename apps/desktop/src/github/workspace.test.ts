@@ -143,7 +143,6 @@ interface SpecGitHubWorkspace {
     status: WatcherStatus | null;
     reload(): void;
     setDialogOpen(open: boolean): void;
-    applyResult(status: WatcherStatus): void;
   };
   pullsIndicator: ReviewTabIndicator | null;
   issues: { snapshot: IssuesSnapshot | null; loading: boolean; error: string | null; refresh(): void; loadMore(): void };
@@ -162,8 +161,3 @@ export const itemRefMatchesSpec = (item: GitHubItemRef): SpecItemRef => item;
 export const specItemRefIsAccepted = (item: SpecItemRef): GitHubItemRef => item;
 export const reasonMatchesSpec = (reason: GitHubReason): SpecReason => reason;
 export const specReasonIsAccepted = (reason: SpecReason): GitHubReason => reason;
-
-test("the §7.3 shape checks are compiled in (the typecheck is what fails on a drift)", () => {
-  expect(typeof workspaceHasSpecShape).toBe("function");
-  expect(typeof itemRefMatchesSpec).toBe("function");
-});

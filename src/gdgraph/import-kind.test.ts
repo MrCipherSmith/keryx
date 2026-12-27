@@ -213,64 +213,21 @@ test("AC4 (flow 140, still applies to Java) — a fallback-only Java edge is mar
 // spellings this task must distinguish. Each RED-failed against the
 // pre-fix code with `edge?.importKind === "unknown-static"` (see report).
 
-test("AFC-11 req1 — `import type { X } from './m'` (whole-statement) is classified type-only", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-afc11-import-type-whole");
+test.each([
+  ["`import type { X } from './m'` (whole-statement)", "import-type-whole", "consumer.ts", "import type { Shape } from './types';\nexport const consumer: Shape = { ok: true } as Shape;\n"],
+  ["`import { type X } from './m'` (inline, all-type)", "import-type-inline", "consumer.ts", "import { type Shape } from './types';\nexport const consumer: Shape = { ok: true } as Shape;\n"],
+  ["`export type { X } from './m'` (whole-statement re-export)", "export-type-whole", "reexport.ts", "export type { Shape } from './types';\n"],
+  ["`export { type X } from './m'` (inline re-export, all-type)", "export-type-inline", "reexport.ts", "export { type Shape } from './types';\n"],
+])("AFC-11 req1 — %s is classified type-only", async (_form, slug, file, source) => {
+  const root = uniqueTestRoot(tmpdir(), `keryx-gdgraph-afc11-${slug}`);
   await reset(root);
   await mkdir(path.join(root, "src"), { recursive: true });
-  await writeFile(
-    path.join(root, "src", "consumer.ts"),
-    "import type { Shape } from './types';\nexport const consumer: Shape = { ok: true } as Shape;\n",
-  );
+  await writeFile(path.join(root, "src", file), source);
   await writeFile(path.join(root, "src", "types.ts"), "export interface Shape { ok: boolean }\n");
 
   await buildGraph(root);
   const graph = await loadGraph(root);
-  const edge = graph.edges.find((item) => item.from === "src/consumer.ts" && item.to === "src/types.ts");
-
-  expect(edge?.importKind).toBe("type-only");
-});
-
-test("AFC-11 req1 — `import { type X } from './m'` (inline, all-type) is classified type-only", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-afc11-import-type-inline");
-  await reset(root);
-  await mkdir(path.join(root, "src"), { recursive: true });
-  await writeFile(
-    path.join(root, "src", "consumer.ts"),
-    "import { type Shape } from './types';\nexport const consumer: Shape = { ok: true } as Shape;\n",
-  );
-  await writeFile(path.join(root, "src", "types.ts"), "export interface Shape { ok: boolean }\n");
-
-  await buildGraph(root);
-  const graph = await loadGraph(root);
-  const edge = graph.edges.find((item) => item.from === "src/consumer.ts" && item.to === "src/types.ts");
-
-  expect(edge?.importKind).toBe("type-only");
-});
-
-test("AFC-11 req1 — `export type { X } from './m'` (whole-statement re-export) is classified type-only", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-afc11-export-type-whole");
-  await reset(root);
-  await mkdir(path.join(root, "src"), { recursive: true });
-  await writeFile(path.join(root, "src", "types.ts"), "export interface Shape { ok: boolean }\n");
-  await writeFile(path.join(root, "src", "reexport.ts"), "export type { Shape } from './types';\n");
-
-  await buildGraph(root);
-  const graph = await loadGraph(root);
-  const edge = graph.edges.find((item) => item.from === "src/reexport.ts" && item.to === "src/types.ts");
-
-  expect(edge?.importKind).toBe("type-only");
-});
-
-test("AFC-11 req1 — `export { type X } from './m'` (inline re-export, all-type) is classified type-only", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-afc11-export-type-inline");
-  await reset(root);
-  await mkdir(path.join(root, "src"), { recursive: true });
-  await writeFile(path.join(root, "src", "types.ts"), "export interface Shape { ok: boolean }\n");
-  await writeFile(path.join(root, "src", "reexport.ts"), "export { type Shape } from './types';\n");
-
-  await buildGraph(root);
-  const graph = await loadGraph(root);
-  const edge = graph.edges.find((item) => item.from === "src/reexport.ts" && item.to === "src/types.ts");
+  const edge = graph.edges.find((item) => item.from === `src/${file}` && item.to === "src/types.ts");
 
   expect(edge?.importKind).toBe("type-only");
 });
@@ -278,32 +235,15 @@ test("AFC-11 req1 — `export { type X } from './m'` (inline re-export, all-type
 // --- requirement 1: the actual reported symptom — a two-file cycle formed
 // only by type-only edges must not show up in `getCycles`.
 
-test("AFC-11 req1 — a two-file cycle formed only by `import type` on both sides is NOT reported", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-afc11-cycle-import-type");
+test.each([
+  ["import type", "import-type", "import type { BType } from './b';\nexport type AType = { b?: BType };\n", "import type { AType } from './a';\nexport type BType = { a?: AType };\n"],
+  ["export type … from", "export-type", "export type { BType } from './b';\nexport type AType = {};\n", "export type { AType } from './a';\nexport type BType = {};\n"],
+])("AFC-11 req1 — a two-file cycle formed only by `%s` on both sides is NOT reported", async (_form, slug, a, b) => {
+  const root = uniqueTestRoot(tmpdir(), `keryx-gdgraph-afc11-cycle-${slug}`);
   await reset(root);
   await mkdir(path.join(root, "src"), { recursive: true });
-  await writeFile(
-    path.join(root, "src", "a.ts"),
-    "import type { BType } from './b';\nexport type AType = { b?: BType };\n",
-  );
-  await writeFile(
-    path.join(root, "src", "b.ts"),
-    "import type { AType } from './a';\nexport type BType = { a?: AType };\n",
-  );
-
-  await buildGraph(root);
-  const graph = await loadGraph(root);
-  const cycles = getCycles(graph);
-
-  expect(cycles.some((cycle) => cycle.includes("src/a.ts") && cycle.includes("src/b.ts"))).toBe(false);
-});
-
-test("AFC-11 req1 — a two-file cycle formed only by `export type … from` on both sides is NOT reported", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-afc11-cycle-export-type");
-  await reset(root);
-  await mkdir(path.join(root, "src"), { recursive: true });
-  await writeFile(path.join(root, "src", "a.ts"), "export type { BType } from './b';\nexport type AType = {};\n");
-  await writeFile(path.join(root, "src", "b.ts"), "export type { AType } from './a';\nexport type BType = {};\n");
+  await writeFile(path.join(root, "src", "a.ts"), a);
+  await writeFile(path.join(root, "src", "b.ts"), b);
 
   await buildGraph(root);
   const graph = await loadGraph(root);
@@ -385,12 +325,6 @@ test("AFC-11 req2 (the over-correction guard) — a two-file cycle where both di
   expect(cycles.some((cycle) => cycle.includes("src/a.ts") && cycle.includes("src/b.ts"))).toBe(true);
 });
 
-// --- requirement 4 — a detected cycle is information only; it never throws,
-// never sets a failure flag, and the JSON `getCycles` returns is exactly what
-// a caller (CLI/MCP) renders as a plain list. There is no "gate" primitive in
-// this module's return type to fail: proving that is proving there is no
-// exception and no truthy/falsy "blocked" field mixed into the result.
-
 // ---------------------------------------------------------------------------
 // T19 finding 2 (flow 234 review) — `extractImportRecords` hardcoded the
 // `tsx` transpiler loader for every `.ts` file. Under `tsx`, valid TypeScript
@@ -408,39 +342,32 @@ test("AFC-11 req2 (the over-correction guard) — a two-file cycle where both di
 // JSX — is parsed with JSX grammar disabled.
 // ---------------------------------------------------------------------------
 
-test("T19 finding 2 — a generic arrow function no longer breaks the scan for a .ts file", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-t19-generic-arrow");
-  await reset(root);
-  await mkdir(path.join(root, "src"), { recursive: true });
-  await writeFile(
-    path.join(root, "src", "identity.ts"),
+// Before the fix: the `tsx` scan of such a file throws, the whole file falls back
+// to the regex extractor, and this edge is classified `unknown-static`, not the
+// real `import-statement`.
+test.each([
+  [
+    "a generic arrow function",
+    "generic-arrow",
+    "identity.ts",
     "import { helper } from './helper';\nexport const identity = <T>(x: T): T => x;\nexport const used = helper();\n",
-  );
-  await writeFile(path.join(root, "src", "helper.ts"), "export const helper = () => 1;\n");
-
-  await buildGraph(root);
-  const graph = await loadGraph(root);
-  const edge = graph.edges.find((item) => item.from === "src/identity.ts" && item.to === "src/helper.ts");
-
-  // Before the fix: the `tsx` scan of identity.ts throws on `<T>(x: T)`, the
-  // whole file falls back to the regex extractor, and this edge is
-  // classified `unknown-static`, not the real `import-statement`.
-  expect(edge?.importKind).toBe("import-statement");
-});
-
-test("T19 finding 2 — an angle-bracket cast no longer breaks the scan for a .ts file", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-t19-angle-cast");
+  ],
+  [
+    "an angle-bracket cast",
+    "angle-cast",
+    "cast.ts",
+    "import { helper } from './helper';\nexport const cast = (value: unknown) => <string>value;\nexport const used = helper();\n",
+  ],
+])("T19 finding 2 — %s no longer breaks the scan for a .ts file", async (_form, slug, file, source) => {
+  const root = uniqueTestRoot(tmpdir(), `keryx-gdgraph-t19-${slug}`);
   await reset(root);
   await mkdir(path.join(root, "src"), { recursive: true });
-  await writeFile(
-    path.join(root, "src", "cast.ts"),
-    "import { helper } from './helper';\nexport const cast = (value: unknown) => <string>value;\nexport const used = helper();\n",
-  );
+  await writeFile(path.join(root, "src", file), source);
   await writeFile(path.join(root, "src", "helper.ts"), "export const helper = () => 1;\n");
 
   await buildGraph(root);
   const graph = await loadGraph(root);
-  const edge = graph.edges.find((item) => item.from === "src/cast.ts" && item.to === "src/helper.ts");
+  const edge = graph.edges.find((item) => item.from === `src/${file}` && item.to === "src/helper.ts");
 
   expect(edge?.importKind).toBe("import-statement");
 });
@@ -504,22 +431,4 @@ test("T19 finding 2 (both directions) — a genuinely unparseable .ts file still
   const edge = graph.edges.find((item) => item.from === "src/broken.ts" && item.to === "src/helper.ts");
 
   expect(edge?.importKind).toBe("unknown-static");
-});
-
-test("AFC-11 req4 — a real runtime cycle is reported without throwing, as plain data (not a gate failure)", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-gdgraph-afc11-gate");
-  await reset(root);
-  await mkdir(path.join(root, "src"), { recursive: true });
-  await writeFile(path.join(root, "src", "a.ts"), "import { b } from './b';\nexport const a = () => b();\n");
-  await writeFile(path.join(root, "src", "b.ts"), "import { a } from './a';\nexport const b = () => a();\n");
-
-  await buildGraph(root);
-  const graph = await loadGraph(root);
-
-  expect(() => getCycles(graph)).not.toThrow();
-  const cycles = getCycles(graph);
-  expect(Array.isArray(cycles)).toBe(true);
-  expect(cycles.length).toBeGreaterThan(0);
-  // The return type is `string[][]` — there is no boolean/gate field on it to
-  // assert "false" for; the absence of one IS the requirement.
 });

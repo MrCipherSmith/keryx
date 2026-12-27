@@ -89,8 +89,8 @@ async function rig(): Promise<Rig> {
           replies.push(text);
           return true;
         },
-        requestApproval: async () => "allow",
-        requestChoice: async () => undefined,
+        askApproval: async () => ({ decision: "allow" as const }),
+        askChoice: async () => ({ kind: "none" as const }),
       } as unknown as RemoteClientLike;
     },
   });
@@ -385,18 +385,6 @@ test("AC4 F-015: a cancelled turn counts as failed", async () => {
   await r.wiring.turnSettled({ failed: false, aborted: true });
 
   expect(r.replies).toEqual(["The run failed. The details are in the shell."]);
-});
-
-test("AC4 F-015: the wrapped tool-call hook still runs the original, with its arguments", async () => {
-  const r = await rig();
-  const seen: unknown[][] = [];
-  const wrapped = r.wiring.wrapOnToolCall((...args: unknown[]) => {
-    seen.push(args);
-  });
-
-  wrapped("read", { path: "a.ts" });
-
-  expect(seen).toEqual([["read", { path: "a.ts" }]]);
 });
 
 test("AC4 F-015: a turn that did not come from Telegram sends nothing to the topic", async () => {

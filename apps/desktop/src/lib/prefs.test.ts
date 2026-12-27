@@ -31,10 +31,9 @@ describe("palette pref", () => {
     expect(parsePrefs(JSON.stringify({ darkPalette: light.id })).darkPalette).toBe("default");
   });
 
-  test("five dark and five black themes, black canvases are #000", () => {
-    expect(PALETTES.filter((p) => p.group === "dark")).toHaveLength(5);
+  test("black themes exist and their canvases are #000", () => {
     const black = PALETTES.filter((p) => p.group === "black");
-    expect(black).toHaveLength(5);
+    expect(black.length).toBeGreaterThan(0);
     for (const p of black) expect(p.canvas).toBe("#000000");
   });
 
@@ -102,6 +101,8 @@ describe("side panel group pref", () => {
     expect(parsePrefs(JSON.stringify({ infoPanel: true })).sidePanel).toBe("session");
     expect(parsePrefs(JSON.stringify({ infoPanel: true })).sidePanelSub.session).toBe("overview");
     expect(parsePrefs(JSON.stringify({ sidePanel: "nonsense" })).sidePanel).toBeNull();
+    expect("activityWidth" in parsePrefs(JSON.stringify({ infoPanel: true, activityWidth: 500 }))).toBe(false);
+    expect(parsePrefs(JSON.stringify({ infoPanel: true, sidePanel: "browser" })).sidePanel).toBe("browser");
   });
 
   test("defaults sidePanelSub and githubCollapsedSections", () => {

@@ -151,9 +151,6 @@ test("AC2 — a seed's known consumer and test survive budget eviction over alph
   expect(result.overflow).toBeUndefined();
   const paths = result.entries.map((entry) => entry.path).sort();
   expect(paths).toEqual(["src/consumer.ts", "src/seed.test.ts", "src/seed.ts"]);
-  // The alphabetically-earlier ballast never displaced the required set.
-  expect(paths).not.toContain("src/aaa-ballast.ts");
-  expect(paths).not.toContain("src/bbb-ballast.ts");
 });
 
 test("AC2 — zero-value ballast entries are excluded even when the budget has room", async () => {

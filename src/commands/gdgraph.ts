@@ -13,7 +13,6 @@ import { findCandidates } from "../gdgraph/find";
 import { querySymbol, resolveSymbolCandidates, resolveSymbols, transitiveCallers } from "../gdgraph/symbol";
 import {
   RANKING_SCORE_LABEL,
-  RETRIEVAL_NEXT_ACTIONS,
   formatRankingScore,
   formatRetrievalOutcome,
   retrievalOutcome,
@@ -800,7 +799,7 @@ async function runAffected(rest: string[]): Promise<void> {
   try {
     affected = computeAffected(graph, target, {
       depth: Number.isFinite(depth) ? depth : config.affected.defaultDepth,
-      ranked: ranked || asJson,
+      ranked,
     });
   } catch (error) {
     console.error(`gdgraph: ${error instanceof Error ? error.message : String(error)}`);
@@ -841,30 +840,10 @@ async function runAffected(rest: string[]): Promise<void> {
     // subcommands the spec explicitly names as presenting graph output as
     // current fact. Added to every exit point below.
     const freshness = await freshnessHere();
-    if (asJson) {
-      console.log(
-        JSON.stringify(
-          {
-            schemaVersion: 1,
-            code: outcome.code,
-            error: outcome.code,
-            reason: outcome.reason,
-            nextActions: outcome.nextActions,
-            target,
-            dependencies: [],
-            dependents: [],
-            freshness,
-          },
-          null,
-          2,
-        ),
-      );
-    } else {
-      for (const line of formatRetrievalOutcome(outcome)) {
-        console.error(line);
-      }
-      await printStaleNote(freshness);
+    for (const line of formatRetrievalOutcome(outcome)) {
+      console.error(line);
     }
+    await printStaleNote(freshness);
     process.exitCode = 1;
     return;
   }
@@ -910,48 +889,17 @@ async function runAffected(rest: string[]): Promise<void> {
     // `error` keeps carrying a value for existing consumers, and carries the
     // same one so the two can never disagree.
     const freshness = await freshnessHere();
-    if (asJson) {
-      console.log(
-        JSON.stringify(
-          {
-            schemaVersion: 1,
-            code: "target-not-indexed",
-            error: "target-not-indexed",
-            reason: message,
-            nextActions: RETRIEVAL_NEXT_ACTIONS["target-not-indexed"],
-            target,
-            dependencies: [],
-            dependents: [],
-            removal: {
-              verdict: absence.verdict,
-              reason: absence.reason,
-              referencedBy: absence.referencedBy,
-              trailPath: absence.removal.path,
-            },
-            freshness,
-          },
-          null,
-          2,
-        ),
-      );
-    } else {
-      console.error("code: target-not-indexed");
-      console.error(message);
-      console.error(`removal: [${absence.verdict}] ${absence.reason}`);
-      await printStaleNote(freshness);
-    }
+    console.error("code: target-not-indexed");
+    console.error(message);
+    console.error(`removal: [${absence.verdict}] ${absence.reason}`);
+    await printStaleNote(freshness);
     process.exitCode = 1;
     return;
   }
 
-  if (resolutionNote && !asJson) {
+  if (resolutionNote) {
     console.log(`# ${resolutionNote}`);
     console.log("");
-  }
-
-  if (asJson) {
-    console.log(JSON.stringify({ ...affected, freshness: await freshnessHere() }, null, 2));
-    return;
   }
 
   // Default / --depth 1 output is byte-for-byte identical to the pre-block

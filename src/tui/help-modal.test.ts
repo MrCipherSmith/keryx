@@ -5,7 +5,6 @@
 // use.
 
 import { expect, test } from "bun:test";
-import { HELP_GROUP_ORDER } from "../standard/service";
 import { openHelpModal, HELP_MODAL_TABS, HELP_MODAL_TABS_SHORT, tabStripWidth } from "./help-modal";
 import { MODAL_PANEL_CHROME_X, MODAL_PANEL_MIN_WIDTH } from "./modal-host";
 import { keypressSource, loadOpenTui, mountChrome } from "./ops-sidebar.test-helpers";
@@ -29,16 +28,6 @@ async function pressEscapeAndSettle(h: { mockInput: { pressEscape(): void }; flu
   await new Promise((resolve) => setTimeout(resolve, ESC_PARSER_TIMEOUT_MS * 3));
   await h.flush();
 }
-
-test("HELP_MODAL_TABS is exactly the nine onboarding groups, in order, using each group's READABLE tab label", () => {
-  expect(HELP_MODAL_TABS.map((t) => t.label)).toEqual(HELP_GROUP_ORDER.map((g) => g.tab));
-  expect(HELP_MODAL_TABS.map((t) => t.id)).toEqual(HELP_GROUP_ORDER.map((g) => g.slug));
-});
-
-test("HELP_MODAL_TABS_SHORT is the same nine groups, using each group's SHORT tab label", () => {
-  expect(HELP_MODAL_TABS_SHORT.map((t) => t.label)).toEqual(HELP_GROUP_ORDER.map((g) => g.tabShort));
-  expect(HELP_MODAL_TABS_SHORT.map((t) => t.id)).toEqual(HELP_GROUP_ORDER.map((g) => g.slug));
-});
 
 test("every tab label is unique and non-empty, in both the readable and short sets", () => {
   for (const tabs of [HELP_MODAL_TABS, HELP_MODAL_TABS_SHORT]) {
@@ -143,6 +132,8 @@ otuiTest("→ and ← switch tabs, in onboarding order, and wrap nowhere past th
   await h.mockInput.pressArrow("right");
   await h.flush();
   expect(handle?.activeTab()).toBe("look-and-feel");
+  // A tab with slash commands only still selects its first one.
+  expect(handle?.selectedEntry()).toBe("slash:/theme");
 
   await h.mockInput.pressArrow("left");
   await h.flush();
@@ -274,19 +265,6 @@ otuiTest("a theme change recolours the help modal's own body text", async () => 
     applyThemeId(previousThemeId);
     h.destroy();
   }
-});
-
-otuiTest("an empty group (none exist today, but the empty-state path is real) reports no commands rather than throwing", async () => {
-  const otui = requireOtui();
-  const h = await mountChrome(otui, { width: 100, height: 30 });
-  // "Look and feel" has slash commands only — proves the cli+slash merge, not an empty group.
-  const handle = openHelpModal(otui.core, h.chrome, {
-    onKeypress: keypressSource(h.renderer),
-    initialGroupSlug: "look-and-feel",
-  });
-  await h.flush();
-  expect(handle?.selectedEntry()).toBe("slash:/theme");
-  h.destroy();
 });
 
 // PR #669 review, AC6 test gaps.

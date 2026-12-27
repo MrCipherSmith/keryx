@@ -50,15 +50,6 @@ export type ToolApprovalDescription = {
   readonly argumentLines: readonly string[];
   /** True when the arguments were elided; the caller says so in its own idiom. */
   readonly argumentsTruncated: boolean;
-  /**
-   * Whether an "always allow" option may be offered.
-   *
-   * ALWAYS false for an MCP call, and the field exists rather than being
-   * implied so a caller cannot forget: the grant pattern would be a
-   * qualified tool name the model supplied, stored in the operator's
-   * permission file. F-032.
-   */
-  readonly rememberable: false;
 };
 
 /**
@@ -253,7 +244,6 @@ export function describeUseToolApproval(
     fqn: sanitiseIdentifier(fqn),
     argumentLines,
     argumentsTruncated: truncated,
-    rememberable: false,
   };
 }
 

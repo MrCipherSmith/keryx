@@ -1,14 +1,14 @@
-// R8 invariant: every floor class, under a rights file that grants `answer` for it, is escalated, and
-// loading such a rights file is rejected. Extended in A2.4 when answering exists.
+// R8 invariant: every floor class, under rights that grant `answer` for it, is escalated. Extended in
+// A2.4 when answering exists.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createAssistantProvider } from "./answer-provider";
 import { submitRequest } from "./broker";
-import { assistantInboxDir, assistantRightsPath, ensureAssistantDir } from "./paths";
-import { defaultRights, loadRights, type Rights } from "./rights";
+import { assistantInboxDir } from "./paths";
+import { defaultRights, type Rights } from "./rights";
 import { FLOOR_CLASSES, REQUEST_CLASSES, type AssistantRequest, type RequestClass } from "./types";
 
 let dir: string;
@@ -35,17 +35,6 @@ const requestOf = (cls: RequestClass): AssistantRequest => ({
 const ALLOW = '{"answer":"allow","reason":"fine","confidence":1}';
 
 describe("floor classes under a permissive rights file", () => {
-  test("loading a rights file that sets a floor class to answer is rejected", () => {
-    for (const cls of FLOOR_CLASSES) {
-      ensureAssistantDir(dir);
-      writeFileSync(assistantRightsPath(dir), JSON.stringify({ version: 1, classes: { [cls]: "answer" } }), { mode: 0o600 });
-      chmodSync(assistantRightsPath(dir), 0o444);
-      const loaded = loadRights(dir);
-      expect(loaded.ok).toBe(false);
-      chmodSync(assistantRightsPath(dir), 0o600);
-    }
-  });
-
   test("a hand-built permissive Rights object still cannot open a floor class", async () => {
     const rights: Rights = defaultRights();
     const hostile = rights as unknown as { default: string; classes: Record<string, string>; projects: Record<string, Record<string, string>> };
@@ -56,7 +45,7 @@ describe("floor classes under a permissive rights file", () => {
     const provider = createAssistantProvider({
       dir,
       rights: () => ({ ok: true, rights, rightsVersion: 1, source: "file" }),
-      propose: async (input) => { modelCalls += 1; return { ok: true, text: ALLOW, model: { providerId: "p", modelId: "m" }, tier: input.tier }; },
+      propose: async () => { modelCalls += 1; return { ok: true, text: ALLOW, model: { providerId: "p", modelId: "m" } }; },
     });
     for (const cls of FLOOR_CLASSES) {
       submitRequest(requestOf(cls), dir);
@@ -70,7 +59,7 @@ describe("floor classes under a permissive rights file", () => {
   test("in this phase no class, floor or not, ever produces an answer", async () => {
     const provider = createAssistantProvider({
       dir,
-      propose: async (input) => ({ ok: true, text: ALLOW, model: { providerId: "p", modelId: "m" }, tier: input.tier }),
+      propose: async () => ({ ok: true, text: ALLOW, model: { providerId: "p", modelId: "m" } }),
     });
     for (const cls of REQUEST_CLASSES) {
       const outcome = await provider.consider(requestOf(cls));

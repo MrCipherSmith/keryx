@@ -10,7 +10,6 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  availablePredicateFromProfiles,
   computeAutoPriority,
   curatedSeedProfiles,
   guessStrengthTier,
@@ -215,8 +214,6 @@ test("refreshModelProfiles: a shrunk-then-grown live list — vanished ids marke
   let stored = loadStoredModelProfiles(dir);
   expect(stored[profileKey("prov", "b")]!.available).toBe(false);
   expect(stored[profileKey("prov", "c")]!.available).toBe(false);
-  // Kept, not deleted.
-  expect(stored[profileKey("prov", "b")]).toBeDefined();
 
   const third = await refreshModelProfiles("prov", ["a", "b"], {}, { dir, now: () => 3000 });
   expect(third.added).toBe(0); // "b" was seen before — not a brand-new id.
@@ -270,29 +267,8 @@ test("setModelProfileField on an id with no prior profile materializes a full pr
 });
 
 // ---------------------------------------------------------------------------
-// Availability predicate + comparability helper used by `derive-default-table.ts`.
+// Comparability helper.
 // ---------------------------------------------------------------------------
-
-test("availablePredicateFromProfiles: true for an unavailable-marked profile is false, true when no profile exists at all", () => {
-  const profiles: Record<string, ModelProfile> = {
-    [profileKey("p", "m")]: {
-      providerId: "p",
-      modelId: "m",
-      strengthTier: { value: "standard", source: "guessed" },
-      priceInputPerMillion: { value: "unknown", source: "unknown" },
-      priceOutputPerMillion: { value: "unknown", source: "unknown" },
-      contextLength: { value: "unknown", source: "unknown" },
-      priority: { value: PRIORITY_UNKNOWN_PRICE, source: "auto" },
-      available: false,
-      chatCapable: true,
-      lastSeenAt: "x",
-      refreshedAt: "x",
-    },
-  };
-  const available = availablePredicateFromProfiles(profiles);
-  expect(available("p", "m")).toBe(false);
-  expect(available("p", "no-such-model")).toBe(true);
-});
 
 test("isProfileComparable: excluded only when price is unknown AND the name is unranked", () => {
   const unrankedUnknown: ModelProfile = {

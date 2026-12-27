@@ -10,8 +10,7 @@
 // The resolver promotes a declared document to `must_read` when its condition
 // matches the task; the validator checks the proof of reading against it. The
 // committed JSON schema is docs/requirements/keryx-conditional-reads/schemas/
-// references.schema.json and REFERENCES_SCHEMA mirrors it (a test keeps them
-// equal). A missing file is "no declarations", not an error. Loading never
+// references.schema.json. A missing file is "no declarations", not an error. Loading never
 // throws: problems come back as messages that name the file and the entry.
 
 import { readFile } from "node:fs/promises";
@@ -42,67 +41,6 @@ export type ParseReferencesResult = { ok: true; references: ReferenceDeclaration
 export type LoadReferencesResult =
   | { ok: true; /** False when the file does not exist. */ present: boolean; references: ReferenceDeclaration[] }
   | { ok: false; errors: string[] };
-
-export const REFERENCES_SCHEMA = {
-  $schema: "https://json-schema.org/draft/2020-12/schema",
-  $id: "https://keryx.dev/schemas/references.schema.json",
-  title: "Keryx conditional reference declarations",
-  description:
-    ".metaproject/rules/project/references.json. See README.md section 5.1. Each entry declares a document that project rules cite, where it applies (file globs and task keywords), the section that matters (anchor) and what it governs. A path must be relative and stay inside the project root; JSON Schema cannot express that normalisation, so the loader (src/gdskills/references-config.ts) also rejects a path that escapes the root. Each document is declared once: two entries whose normalised paths are equal make the file invalid, which JSON Schema cannot express either.",
-  type: "object",
-  additionalProperties: false,
-  required: ["schema", "references"],
-  properties: {
-    schema: { const: 1 },
-    references: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["path", "when", "description"],
-        properties: {
-          path: {
-            type: "string",
-            minLength: 1,
-            pattern: "^(?![/\\\\])(?![A-Za-z]:).+$",
-            description: "Project-relative path of the document; absolute paths and paths escaping the root are rejected.",
-          },
-          when: {
-            type: "object",
-            additionalProperties: false,
-            anyOf: [{ required: ["globs"] }, { required: ["keywords"] }],
-            properties: {
-              globs: {
-                type: "array",
-                minItems: 1,
-                items: { type: "string", minLength: 1, pattern: "\\S" },
-                description: "Globs matched against the task's files; a match promotes the reference.",
-              },
-              keywords: {
-                type: "array",
-                minItems: 1,
-                items: { type: "string", minLength: 1, pattern: "\\S" },
-                description: "Words matched case-insensitively, on a word boundary, against the task text.",
-              },
-            },
-          },
-          anchor: {
-            type: "string",
-            minLength: 1,
-            pattern: "\\S",
-            description: "Heading text or slug of the section that matters; without it the whole file is the obligation.",
-          },
-          description: {
-            type: "string",
-            minLength: 1,
-            pattern: "\\S",
-            description: "What the document governs and when to read it.",
-          },
-        },
-      },
-    },
-  },
-} as const;
 
 type Json = Record<string, unknown>;
 

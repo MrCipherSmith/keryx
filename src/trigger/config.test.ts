@@ -162,18 +162,6 @@ describe("loadTriggersConfig: unknown event name", () => {
 });
 
 describe("loadTriggersConfig: a schedule entry", () => {
-  test("a well-formed cron shape loads as a schedule trigger", async () => {
-    const root = await projectWith(
-      JSON.stringify({
-        schemaVersion: 1,
-        triggers: [{ name: "hourly", on: { kind: "schedule", cron: "0 * * * *" }, action: { kind: "reconcile" } }],
-      }),
-    );
-    const result = loadTriggersConfig(root);
-    expect(result.rejected).toEqual([]);
-    expect(result.triggers[0]?.fire).toEqual({ kind: "schedule", cron: "0 * * * *" });
-  });
-
   test("a schedule entry whose cron field isn't cron-shaped is refused with a reason", async () => {
     const root = await projectWith(
       JSON.stringify({

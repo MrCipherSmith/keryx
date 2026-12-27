@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isUntrustedBlock, renderAcpPrompt, renderAcpPromptContent, untrustedBoundary } from "./prompt-content";
+import { isUntrustedBlock, renderAcpPrompt, untrustedBoundary } from "./prompt-content";
 
 describe("untrusted resource blocks (page elements picked in Keryx Desktop)", () => {
   const picked = {
@@ -38,24 +38,16 @@ describe("untrusted resource blocks (page elements picked in Keryx Desktop)", ()
   });
 });
 
-describe("renderAcpPromptContent", () => {
-  test("joins text blocks with a blank line", () => {
-    const rendered = renderAcpPromptContent([
-      { type: "text", text: "first" },
-      { type: "text", text: "second" },
-    ]);
-    expect(rendered).toBe("first\n\nsecond");
-  });
-
+describe("renderAcpPrompt text", () => {
   test("inlines an embedded text resource (embeddedContext: true)", () => {
-    const rendered = renderAcpPromptContent([
+    const { text: rendered } = renderAcpPrompt([
       { type: "resource", resource: { uri: "file:///a.ts", text: "const x = 1;" } },
     ]);
     expect(rendered).toBe("const x = 1;");
   });
 
   test("renders a binary embedded resource as a placeholder, not silently dropped", () => {
-    const rendered = renderAcpPromptContent([
+    const { text: rendered } = renderAcpPrompt([
       { type: "resource", resource: { uri: "file:///a.png", blob: "aGVsbG8=", mimeType: "image/png" } },
     ]);
     expect(rendered).toContain("file:///a.png");
@@ -63,12 +55,12 @@ describe("renderAcpPromptContent", () => {
   });
 
   test("renders a resource_link as a placeholder", () => {
-    const rendered = renderAcpPromptContent([{ type: "resource_link", name: "a", uri: "file:///a.ts" }]);
+    const { text: rendered } = renderAcpPrompt([{ type: "resource_link", name: "a", uri: "file:///a.ts" }]);
     expect(rendered).toBe("[resource link: file:///a.ts]");
   });
 
   test("renders image/audio blocks as placeholders (promptCapabilities declares both false)", () => {
-    const rendered = renderAcpPromptContent([
+    const { text: rendered } = renderAcpPrompt([
       { type: "image", data: "AAAA", mimeType: "image/png" },
       { type: "audio", data: "AAAA", mimeType: "audio/wav" },
     ]);
@@ -77,11 +69,11 @@ describe("renderAcpPromptContent", () => {
   });
 
   test("ignores non-object / malformed entries rather than throwing", () => {
-    expect(renderAcpPromptContent([null, 42, "raw string", { type: "text", text: "kept" }])).toBe("kept");
+    expect(renderAcpPrompt([null, 42, "raw string", { type: "text", text: "kept" }]).text).toBe("kept");
   });
 
   test("empty prompt renders as an empty string", () => {
-    expect(renderAcpPromptContent([])).toBe("");
+    expect(renderAcpPrompt([]).text).toBe("");
   });
 
   test("an empty text block is skipped: no leading blank lines in text or trustedText", () => {
@@ -91,15 +83,6 @@ describe("renderAcpPromptContent", () => {
     ]);
     expect(out.text).toBe("/help");
     expect(out.trustedText).toBe("/help");
-  });
-
-  test("a prompt of only empty text blocks renders as an empty string", () => {
-    const out = renderAcpPrompt([
-      { type: "text", text: "" },
-      { type: "text", text: "" },
-    ]);
-    expect(out.text).toBe("");
-    expect(out.trustedText).toBe("");
   });
 
   test("non-empty text blocks are still joined with a blank line in text and trustedText", () => {

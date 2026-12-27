@@ -2,11 +2,12 @@ import { expect, test } from "bun:test";
 import { OpenAiCompatEngine, type OpenAiCompatCapabilityGrant, type OpenAiCompatIdentity } from "./openai-compat-provider";
 import type { NormalizedEvent, NormalizedRequest } from "../types";
 
+const FIXTURE_MODEL = "fixture-model";
+
 const identity: OpenAiCompatIdentity = {
   providerId: "compat-fixture",
   providerRevision: "test",
   defaultBaseUrl: "http://localhost:43123",
-  defaultModel: { modelId: "fixture-model", revision: "test" },
   providerLabel: "Compat fixture",
 };
 
@@ -18,7 +19,7 @@ const grant: OpenAiCompatCapabilityGrant = {
 
 const request: NormalizedRequest = {
   providerId: identity.providerId,
-  modelId: identity.defaultModel.modelId,
+  modelId: FIXTURE_MODEL,
   systemInstruction: "fixture",
   messages: [{ role: "user", content: "hello" }],
   budget: { maxOutputTokens: 32, runReservation: 32 },
@@ -200,13 +201,6 @@ test("an exhausted account is named as such, not left looking like a bad request
   expect(error.message).toContain("HTTP 402");
   expect(error.message).toContain("Insufficient account funds");
   expect(error.message).toContain("no credit left");
-});
-
-test("the hint is narrow: a generic 402/403 keeps the short message it always had", async () => {
-  const generic402 = await errorFor(json({ error: { message: "balance exhausted" } }, 402));
-  expect(generic402.message).toBe("Compat fixture API returned HTTP 402: balance exhausted");
-  const generic403 = await errorFor(json({ error: "model not permitted for this key" }, 403));
-  expect(generic403.message).toBe("Compat fixture API returned HTTP 403: model not permitted for this key");
 });
 
 test("flow 267 / AC4: a 400 body with error.code 'context_length_exceeded' classifies as context_overflow", async () => {

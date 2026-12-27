@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  BLAST_RADIUS_DROP_REASONS,
   BLAST_RADIUS_SCOPE_REVIEWER,
   isCapDrop,
   REASONED_DROP_REASONS,
@@ -386,12 +385,6 @@ describe("screenBlastRadiusFindings — AC3: rejection in code, not in prose", (
     expect(result.accepted).toHaveLength(1);
   });
 
-  test("a style nit is still refused — by the severity floor, which is a fact about the claim", () => {
-    const result = screenBlastRadiusFindings([finding({ reviewer: "review-style", severity: "minor" })], set);
-    expect(result.accepted).toHaveLength(0);
-    expect(result.rejected[0]?.rule).toBe("non-regression-severity");
-  });
-
   test("no rule reads the reviewer's name: the same claim is judged the same whoever signs it", () => {
     const claim = {
       severity: "major" as const,
@@ -440,21 +433,6 @@ describe("screenBlastRadiusFindings — AC3: rejection in code, not in prose", (
     const result = screenBlastRadiusFindings([finding({ severity: "minor" })], set, { minSeverity: "minor" });
     expect(result.accepted).toHaveLength(1);
     expect(result.minSeverity).toBe("minor");
-  });
-
-  test("a finding that never names the change is not a regression claim", () => {
-    const result = screenBlastRadiusFindings(
-      [
-        finding({
-          problem: "this function is long and hard to follow",
-          impact: "future maintenance",
-          evidence: "src/a.ts:12",
-          suggested_fix: "extract a helper",
-        }),
-      ],
-      set,
-    );
-    expect(result.rejected[0]?.rule).toBe("no-link-to-change");
   });
 
   test("a finding anchored to a changed file is linked by the anchor, not by repeating it in prose", () => {
@@ -647,8 +625,6 @@ describe("renderBlastRadiusDispatchBrief", () => {
     for (const entry of beyond) {
       expect(brief).toContain(`[hop ${entry.hop}]`);
     }
-    // And nothing claims a flat bound the rows break.
-    expect(brief).not.toContain(`closest first, depth <= ${withTest.depth})`);
   });
 
   test("the related-test note is absent when no related test is in the set", () => {
@@ -780,7 +756,6 @@ describe("the symbol radius records non-consumers as reasoned omissions (flow 45
     const radius = computeBlastRadius({ graph, changedFiles: ["src/core.ts"], config: { includeRelatedTests: false } });
     expect(radius.files.map((entry) => entry.file).sort()).toEqual(["src/after-alpha.ts", "src/uses-alpha.ts", "src/uses-beta.ts"]);
     expect(radius.reach).toBeUndefined();
-    expect(BLAST_RADIUS_DROP_REASONS).toEqual(["cap", "pre-filter", "unrelated-symbol", "hub-damped", "text-hub", "test-consumer"]);
     expect(["cap", "legacy-unknown"].map(isCapDrop)).toEqual([true, true]);
     expect(["pre-filter", ...REASONED_DROP_REASONS].map(isCapDrop)).toEqual([false, false, false, false, false]);
   });

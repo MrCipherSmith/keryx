@@ -5,7 +5,6 @@ import path from "node:path";
 import { askAnswerNoteKey, findStoredAnswer, rememberAnswer, storedAnswerOptionId, type AnswerOption } from "./ask-answer-notes";
 import {
   MAX_STORED_ANSWERS,
-  NOTES_MAX_TOKENS,
   isReservedNoteKey,
   readArchivedWorkingMemory,
   readSlate,
@@ -61,7 +60,6 @@ test("operator answers live outside the Notes: not shown as notes, not counted, 
   expect(slate?.answers?.[askAnswerNoteKey("Which branch?", YES_NO) as string]?.source).toBe("operator");
   // a note filling the whole budget is still accepted: answers hold none of it
   await writeNote(dir, "big", "x".repeat(1900), TS);
-  expect(NOTES_MAX_TOKENS).toBeGreaterThan(0);
 });
 
 test("a note without the answer marker is not an answer", async () => {

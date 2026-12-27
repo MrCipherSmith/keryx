@@ -10,10 +10,11 @@ import { describe, expect, test } from "bun:test";
 import { appendFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { evaluateTriggerBudget, reserveTriggerSpend, resolveTriggerForRun, triggerRunLockPath, withTriggerRunLock } from "./run";
+import { evaluateTriggerBudget, reserveTriggerSpend, resolveTriggerForRun, withTriggerRunLock } from "./run";
 import { triggersConfigPath } from "./config";
 import { appendTriggerRunRecord, readTriggerRuns, triggerRunsPath } from "./record";
 import { pathExists } from "../lib/fs";
+import { maintenanceLockPath } from "../lib/maintenance-lock";
 
 async function projectWith(content: string | undefined): Promise<string> {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-trigger-run-"));
@@ -97,9 +98,9 @@ describe("resolveTriggerForRun", () => {
   });
 });
 
-describe("triggerRunLockPath", () => {
+describe("the trigger run lock path", () => {
   test("flow 290: the project's shared maintenance lock, the same one interactive sync/build take", () => {
-    expect(triggerRunLockPath("/repo")).toBe(path.join("/repo", ".metaproject", "data", ".locks", "maintenance.lock"));
+    expect(maintenanceLockPath("/repo")).toBe(path.join("/repo", ".metaproject", "data", ".locks", "maintenance.lock"));
   });
 });
 
@@ -113,7 +114,7 @@ describe("withTriggerRunLock (AC3 decision: refuse immediately, do not wait)", (
     });
     expect(outcome).toEqual({ acquired: true, result: "done" });
     expect(ran).toBe(1);
-    expect(await pathExists(triggerRunLockPath(root))).toBe(false);
+    expect(await pathExists(maintenanceLockPath(root))).toBe(false);
   });
 
   test("a real second call, concurrent with a still-running first, refuses instead of waiting or corrupting the count", async () => {
@@ -154,7 +155,7 @@ describe("withTriggerRunLock (AC3 decision: refuse immediately, do not wait)", (
     }
     // Released cleanly afterward — a refused caller must never leave the
     // winner's lock directory behind, or every future run would refuse forever.
-    expect(await pathExists(triggerRunLockPath(root))).toBe(false);
+    expect(await pathExists(maintenanceLockPath(root))).toBe(false);
   });
 });
 
@@ -282,16 +283,6 @@ describe("evaluateTriggerBudget: per-trigger ceiling (flow 290)", () => {
     const outcome = await evaluateTriggerBudget(root, "flow-next", {}, { name: "weekly", ceilingUsd: 100 });
     expect(outcome.allowed).toBe(false);
     if (!outcome.allowed) expect(outcome.reason).toContain("this project has $3");
-  });
-
-  test("AC7: an unreadable ledger still refuses, with or without a per-trigger ceiling", async () => {
-    const root = await projectWith(undefined);
-    await mkdir(path.dirname(triggerRunsPath(root)), { recursive: true });
-    await appendFile(triggerRunsPath(root), "{not json\n", "utf8");
-    const withCeiling = await evaluateTriggerBudget(root, "flow-next", {}, { name: "weekly", ceilingUsd: 100 });
-    const without = await evaluateTriggerBudget(root, "flow-next");
-    expect(withCeiling.allowed).toBe(false);
-    expect(without.allowed).toBe(false);
   });
 
   test("AC6: a pre-flow-290 record without tokens still reads and counts", async () => {

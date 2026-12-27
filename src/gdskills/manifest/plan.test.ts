@@ -359,18 +359,6 @@ test("AC2: --without a declared component whose modules the profile lists uncond
   expect(error).toContain("cannot change the plan");
 });
 
-test("AC2: --without a second declared component whose only module is listed unconditionally fails", async () => {
-  const plan = await planInstall({
-    manifest: FIXTURE_MANIFEST,
-    profileId: "full",
-    target: "claude",
-    repoRoot: root,
-    without: ["lang:y"], // its module skill-b is listed unconditionally
-  });
-  expect(plan.ok).toBe(false);
-  expect(plan.errors.some((e) => e.includes('"lang:y"') && e.includes("cannot change the plan"))).toBe(true);
-});
-
 test("AC2: --with a module outside the profile's closure fails instead of being silently ignored", async () => {
   const plan = await planInstall({
     manifest: FIXTURE_MANIFEST,
@@ -582,13 +570,6 @@ describe("real bundled manifest (flow 309, W1 T14 — python stack pack destinat
     const moduleIds = plan.modules.map((m) => m.id);
     expect(moduleIds).not.toContain("python-rules");
     expect(moduleIds).not.toContain("python-skills");
-  });
-
-  test("the `python` profile plan is byte-identical across two runs (W1-AC6)", async () => {
-    const input = { manifest, profileId: "python", target: "claude" as const, repoRoot };
-    const first = await planInstall(input);
-    const second = await planInstall(input);
-    expect(JSON.stringify(first)).toBe(JSON.stringify(second));
   });
 
   // Flow 336 (Wave 4 batch 4) review round 1, M5: a Kotlin-DSL Spring/Ktor

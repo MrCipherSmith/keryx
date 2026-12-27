@@ -9,7 +9,6 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  accountApiKey,
   addProviderAccount,
   codexAccountOption,
   isFurtherAccount,
@@ -17,6 +16,7 @@ import {
   providerEnvKeys,
   renameProviderAccount,
   accountCredentialEnv,
+  ownAccountCredential,
 } from "./provider-accounts";
 import { oauthEnvKeyFor, saveOAuthGrant } from "./oauth/grants";
 import { OPENAI_COMPAT_PROVIDERS } from "./provider-registry";
@@ -74,17 +74,6 @@ describe("providerEnvKeys", () => {
 });
 
 describe("OAuth access tokens of further accounts", () => {
-  test("every type the grant store maps onto an env key carries a further account's token on that key", () => {
-    const dir = tempDir();
-    for (const type of ["grok", "github-copilot"]) {
-      const envKey = oauthEnvKeyFor(type);
-      expect(envKey).toBeDefined();
-      const id = addProviderAccount(type, {}, dir);
-      saveOAuthGrant(id, { method: "device-code", access: `${type}-second-access`, obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
-      expect(accountCredentialEnv(id, { [envKey!]: "first" }, dir)[envKey!]).toBe(`${type}-second-access`);
-    }
-  });
-
   test("a type the grant store does not map never takes a further account's grant as its key", () => {
     const dir = tempDir();
     const id = addProviderAccount("deepseek", {}, dir);
@@ -94,17 +83,17 @@ describe("OAuth access tokens of further accounts", () => {
   });
 });
 
-describe("accountApiKey", () => {
+describe("ownAccountCredential", () => {
   test("the key a further account carries in its own record; nothing for the first account or an id that is not an account", () => {
     const dir = tempDir();
     const keyed = addProviderAccount("deepseek", { apiKey: "test-only-second" }, dir);
     const keyless = addProviderAccount("deepseek", {}, dir);
     renameProviderAccount("deepseek", "Personal", dir);
-    expect(accountApiKey(keyed, dir)).toBe("test-only-second");
-    expect(accountApiKey(keyless, dir)).toBeUndefined();
-    expect(accountApiKey("deepseek", dir)).toBeUndefined();
-    expect(accountApiKey("groq", dir)).toBeUndefined();
-    expect(accountApiKey("constructor", dir)).toBeUndefined();
+    expect(ownAccountCredential(keyed, dir)).toEqual({ value: "test-only-second", source: "api-key" });
+    expect(ownAccountCredential(keyless, dir)).toBeUndefined();
+    expect(ownAccountCredential("deepseek", dir)).toBeUndefined();
+    expect(ownAccountCredential("groq", dir)).toBeUndefined();
+    expect(ownAccountCredential("constructor", dir)).toBeUndefined();
   });
 });
 
@@ -155,11 +144,6 @@ describe("import layering (no account-layer cycle through the commands layer)", 
 
   test("commands/providers re-exports the registry it no longer defines", () => {
     expect(REEXPORTED_REGISTRY).toBe(OPENAI_COMPAT_PROVIDERS);
-  });
-
-  test("commands/providers no longer re-exports the account layer's codexAccountOption", async () => {
-    const providers = await import("../commands/providers");
-    expect("codexAccountOption" in providers).toBe(false);
   });
 
   test("keryx auth imports nothing from keryx providers at runtime", () => {

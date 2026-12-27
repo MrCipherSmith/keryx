@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 
@@ -17,7 +18,7 @@ async function runCli(args: string[], cwd?: string): Promise<{ code: number; out
   }
   env.HOME = home;
   env.XDG_DATA_HOME = home;
-  const proc = Bun.spawn(["bun", CLI, ...args], { env, ...(cwd === undefined ? {} : { cwd }), stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], { env, ...(cwd === undefined ? {} : { cwd }), stdout: "pipe", stderr: "pipe" });
   const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   return { code: await proc.exited, out, err };
 }
@@ -81,16 +82,6 @@ describe("keryx skills verify --json envelopes", () => {
     expect(result.err).not.toContain("deprecated");
   }, 60_000);
 
-  test("--json-legacy-array restores the bare array and prints one deprecation notice", async () => {
-    const result = await runCli(
-      ["skills", "verify", "--all", "--json", "--json-legacy-array"],
-      emptyRegistryProject(),
-    );
-    expect(result.code).toBe(0);
-    expect(JSON.parse(result.out)).toEqual([]);
-    expect(result.err.match(/deprecated/g)?.length).toBe(1);
-  }, 60_000);
-
   test("a single target --json carries schemaVersion first, then the report", async () => {
     const result = await runCli(["skills", "verify", "review/review-house", "--json", "--dry-run"], oneSkillProject());
     expect(result.err).toBe("");
@@ -102,16 +93,4 @@ describe("keryx skills verify --json envelopes", () => {
     expect(parsed.name).toBe("review-house");
   }, 60_000);
 
-  test("--json-legacy-array is refused unless used with --all --json", async () => {
-    for (const args of [
-      ["skills", "verify", "review/review-house", "--json", "--json-legacy-array"],
-      ["skills", "verify", "--all", "--json-legacy-array"],
-      ["skills", "verify", "--bundled", "--json", "--json-legacy-array"],
-    ]) {
-      const result = await runCli(args, oneSkillProject());
-      expect(result.code).toBe(1);
-      expect(result.err).toContain("--json-legacy-array only applies to `--all --json`");
-      expect(result.out).toBe("");
-    }
-  }, 60_000);
 });

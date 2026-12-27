@@ -65,8 +65,8 @@ Status: implemented for A0-A1 (flow 540, PR 1529).
 Verification: exec `bun test src/assistant/input-minimisation.test.ts`
 
 **R10.** An answer is never sent against stale state. If the session state differs from the state recorded when the request was raised, the answer is dropped and the request is asked again.
-Status: implemented for A0-A1 (flow 540, PR 1529).
-Verification: exec `bun test src/assistant/stale-answer.test.ts`
+Status: implemented in part. An answer that arrives after the session's own race has ended, or after the session is gone, is dropped. The recorded state reference is not compared and the request is not asked again (specification, 5.2).
+Verification: exec `bun test src/acp/assistant-leg.test.ts src/assistant/telegram-escalation.test.ts`
 
 ### Rights and modes
 

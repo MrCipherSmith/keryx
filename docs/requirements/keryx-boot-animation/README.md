@@ -53,7 +53,7 @@ OpenTUI injected as a parameter, never statically imported).
 export async function playBootAnimation(
   otui: OpenTui,
   renderer: Renderer,
-  opts: { onKeypress: (handler: (key) => void) => () => void; durationMs?: number; skip?: boolean },
+  opts: { onKeypress: (handler: (key) => void) => () => void; durationMs?: number },
 ): Promise<void>
 ```
 
@@ -67,7 +67,7 @@ export async function playBootAnimation(
 - Any keypress skips immediately, via an injected `onKeypress` subscription
   (mirrors `theme-picker.ts`'s DI shape) — listener unsubscribed before the
   animation resolves.
-- `KERYX_SKIP_BOOT=1` or `opts.skip === true` bypass it entirely, before
+- `KERYX_SKIP_BOOT=1` bypasses it entirely, before
   mounting anything — the escape hatch for `shell-pty-launch.smoke.test.ts`,
   which spawns the real launch path.
 - Called from `launchTuiAgentShell` (`tui-shell.ts`, agent mode) only,

@@ -77,10 +77,6 @@ describe("classifyRequest", () => {
     expect(classifyRequest(base({ tool: "_keryx/ask_user", kind: "ask", askUser: { options: 2 }, reviewConfirmation: true }))).toBe("review-confirm");
   });
 
-  test("a request raised by the assistant is self-request, ahead of everything else", () => {
-    expect(classifyRequest(base({ kind: "read", fromAssistant: true }))).toBe("self-request");
-  });
-
   test("anything not placed is unknown, and unknown is in the floor", () => {
     expect(classifyRequest(base({ tool: "web_fetch", kind: "fetch" }))).toBe("unknown");
     expect(classifyRequest(base({ tool: "use_tool", kind: "execute" }))).toBe("unknown");

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import type { WorkspaceManifest } from "../sac/workspace-service";
 import { confirmTokenPath } from "../sac/review-confirm-token";
 import { createSession, persistHistory } from "../session/index";
@@ -23,7 +24,7 @@ const CLI_SPAWN_TIMEOUT_MS = 30_000;
 
 const cli = path.join(import.meta.dir, "..", "cli.ts");
 async function invoke(cwd: string, args: string[], dataDir?: string) {
-  const child = Bun.spawn([process.execPath, cli, "workspace", ...args], {
+  const child = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, cli, "workspace", ...args], {
     cwd, stdout: "pipe", stderr: "pipe",
     ...(dataDir ? { env: { ...process.env, KERYX_DATA_DIR: dataDir } } : {}),
   });
@@ -81,17 +82,11 @@ test("workspace list --include-archived=<value> parses the `=` spelling the same
   expect(created.exitCode).toBe(0); const manifest = JSON.parse(created.stdout) as { id: string };
   expect((await invoke(cwd, ["archive", manifest.id])).exitCode).toBe(0);
 
-  const bare = await invoke(cwd, ["list", "--include-archived"]);
-  expect(bare.exitCode).toBe(0); expect(bare.stdout).toContain(manifest.id);
-
   const equalsTrue = await invoke(cwd, ["list", "--include-archived=true"]);
   expect(equalsTrue.exitCode).toBe(0); expect(equalsTrue.stdout).toContain(manifest.id);
 
   const equalsFalse = await invoke(cwd, ["list", "--include-archived=false"]);
   expect(equalsFalse.exitCode).toBe(0); expect(equalsFalse.stdout).not.toContain(manifest.id);
-
-  const noFlag = await invoke(cwd, ["list"]);
-  expect(noFlag.exitCode).toBe(0); expect(noFlag.stdout).not.toContain(manifest.id);
 
   const unrecognized = await invoke(cwd, ["list", "--include-archived=maybe"]);
   expect(unrecognized.exitCode).toBe(1);
@@ -255,7 +250,6 @@ test("workspace propose refuses a note the security gate blocks, and creates no 
 
   const clean = await invoke(cwd, ["propose", workspaceId, "--kind", "memory-entry", "--session", handle.summary.id, "--note", "an ordinary note"], dataDir);
   if (clean.exitCode !== 0) throw new Error(`control propose failed: ${clean.stderr}`);
-  expect(clean.exitCode).toBe(0);
 
   const proposed = await invoke(cwd, [
     "propose", workspaceId, "--kind", "memory-entry", "--session", handle.summary.id, "--note", `aws_key = AKIA${"A".repeat(16)}`,

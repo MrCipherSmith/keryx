@@ -1,63 +1,11 @@
-// Flow 173 (T4/T5, AC8) — background-job-inspector.ts: clickable sidebar +
-// modal inspector for background jobs. Structural mirror of
-// `subagent-inspector.ts` (flow 162) — same `openModal` host, same
-// no-private-overlay rule, same `onMouseDown`-per-row sidebar pattern (this
-// file's "paintBackgroundJobSidebar rows fire onOpen on mouse down" test
-// directly mirrors `subagent-inspector.test.ts`'s "AC2: paintSubagentSidebar
-// rows fire onOpen on mouse down", per this flow's explicit instruction to
-// use that as the template).
-//
-// Differences from the subagent inspector, all deliberate (description.md /
-// plan.md):
-//   - Tabs are "Output"/"Meta" (not "Work"/"Meta") — a job has raw
-//     stdout/stderr text, not a structured work-event log.
-//   - The footer gains a THIRD action, `k: kill`, alongside the existing
-//     `←/→ tabs` / `esc close` pair (`SUBAGENT_INSPECTOR_FOOTER`'s exact two
-//     entries, extended by one).
-//   - The kill action must call `JobRegistry.kill(jobId)` — the SAME
-//     registry instance `shell_job_kill` (the model-facing tool,
-//     `background-job-registry.ts`) calls — never a second, private kill
-//     path. `modal-host.ts`'s shared keypress handler (escape/left/right/
-//     digit-jump) has no generic custom-action hook to bind a literal "k"
-//     keypress to; rather than invent one (no seam for it exists — a real
-//     modal-host change would be its own, separate concern, not silently
-//     bundled into this test-only task), the pinned shape below renders the
-//     kill action as a CLICKABLE row inside the Meta tab body — the exact
-//     same `onMouseDown` idiom already used for sidebar rows and for
-//     `modal-host.ts`'s own tab strip / close-hint — with the footer's
-//     `k: kill` entry staying a static key-hint label (same as the existing
-//     `←/→`/`esc` hints, which are ALSO not bound via a generic action
-//     table — `modal-host.ts` hard-codes their handling). Flag in
-//     journal.md: if a task-implementer instead wants a REAL "k" keypress
-//     binding, that requires an actual `modal-host.ts` capability addition,
-//     which is real implementation work out of this test-writing task's
-//     scope — not a silent given.
-//
-// Does NOT exist yet.
-//
-// PINNED SHAPE (task-implementer builds exactly this; adjust only if a
-// genuinely better shape is found, and flag it in journal.md if so):
-//   export const JOB_INSPECTOR_FOOTER = [
-//     { key: "←/→", label: "tabs" },
-//     { key: "k", label: "kill" },
-//     { key: "esc", label: "close" },
-//   ] as const;
-//   export type PresentJobInspectorOptions = {
-//     store: BackgroundJobStore; id: string; registry: JobRegistry; renderer?: unknown;
-//   };
-//   export function inspectorTitleForJob(entry: BackgroundJobEntry): string;
-//   export function presentJobInspector(openModalFn, otui, chrome, options): ModalHandle | undefined;
-//   export function openJobInspector(otui, chrome, options): ModalHandle | undefined;
-//   export type PaintBackgroundJobSidebarOptions = { width?: number; onOpen: (id: string) => void };
-//   export function paintBackgroundJobSidebar(otui, renderer, parent, entries, options): void;
+// Flow 173 (T4/T5, AC8): background-job-inspector.ts, the modal inspector for
+// background jobs. The kill action must call `JobRegistry.kill(jobId)`, the same
+// registry instance `shell_job_kill` uses, never a second, private kill path.
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { MODAL_PANEL_INNER_WIDTH, formatModalFooter } from "./modal-host";
 import type { JobRegistry } from "../harness/tool/builtin/background-job-registry";
 import {
   JOB_INSPECTOR_FOOTER,
-  paintBackgroundJobSidebar,
   presentJobInspector,
   type OpenModalFn,
 } from "./background-job-inspector";
@@ -326,53 +274,6 @@ test("F-016: the inspector only requires .kill() from its registry — a kill-on
     { store, id: "job-1", registry: killOnlyRegistry },
   );
   expect(handle).toBeDefined();
-});
-
-test("AC8: paintBackgroundJobSidebar rows fire onOpen on mouse down", () => {
-  const opened: string[] = [];
-  const nodes: Array<{ id?: string; onMouseDown: (() => void) | undefined }> = [];
-  class FakeText {
-    id: string;
-    content: string;
-    onMouseDown: (() => void) | undefined;
-    constructor(_r: unknown, opts: { id: string; content: string; onMouseDown?: () => void }) {
-      this.id = opts.id;
-      this.content = opts.content;
-      this.onMouseDown = opts.onMouseDown;
-      nodes.push(this);
-    }
-  }
-  const children: unknown[] = [];
-  const store = new BackgroundJobStore();
-  store.apply({ type: "start", jobId: "job-1", pid: 1001, command: "npm run dev", startedAt: "2026-08-19T10:00:00.000Z" });
-  store.apply({ type: "phase", jobId: "job-1", phase: "background" });
-  paintBackgroundJobSidebar(
-    { TextRenderable: FakeText },
-    {},
-    {
-      add: (child: unknown) => {
-        children.push(child);
-      },
-      getChildren: () => children,
-      remove: (child: unknown) => {
-        const idx = children.indexOf(child);
-        if (idx >= 0) children.splice(idx, 1);
-      },
-    },
-    store.list(),
-    { onOpen: (id) => opened.push(id) },
-  );
-  const row = nodes.find((node) => node.id === "sb-job-job-1");
-  expect(row?.onMouseDown).toBeTypeOf("function");
-  row?.onMouseDown?.();
-  expect(opened).toEqual(["job-1"]);
-});
-
-test("background-job-inspector.ts routes through the shared openModal host, no private overlay", () => {
-  const local = readFileSync(join(import.meta.dir, "background-job-inspector.ts"), "utf8");
-  expect(local).toMatch(/openModal[\s\S]*from\s*["']\.\/modal-host["']/);
-  expect(local).toMatch(/onMouseDown/);
-  expect(local).not.toMatch(/overlayBox/);
 });
 
 test("flow 468 AC21: a finished job's Meta tab shows its Duration as 1:02:15.4, never raw seconds", () => {

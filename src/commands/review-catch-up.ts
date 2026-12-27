@@ -1,5 +1,6 @@
 // `keryx review catch-up` (flow 566, R1/R7): a new pass of the latest unpublished round on the pull request's current head.
 import { parseArgs } from "node:util";
+import { printText } from "../lib/terminal-print";
 import { catchUpReview, type CatchUpResult } from "../review/review-catch-up";
 import { deskDispatchDeps, printRoundResult } from "./review-advance";
 
@@ -28,17 +29,18 @@ the session and the commands that turn runs (\`keryx review state round --pass\`
 Without it the pass runs through the Desktop dispatch path, as \`keryx review advance\` does.
 --base/--head: the range the caller saw; refused when the pull request moved again since.`;
 
-function text(value: unknown): string {
+/** The text output, line by line. */
+export function catchUpLines(value: unknown): string[] {
   const result = value as CatchUpResult;
   const line = `round ${result.round} pass ${result.pass}: ${result.from.headSha.slice(0, 12)} -> ${result.to.headSha.slice(0, 12)}`;
   return result.action === "session-turn"
-    ? `${line}\nsession ${result.sessionId}\n${result.commands.state}\n${result.commands.plan}`
-    : `${line}\nstarted${result.snapshot.startedRunId ? ` ${result.snapshot.startedRunId}` : ""}`;
+    ? [line, `session ${result.sessionId}`, result.commands.state, result.commands.plan]
+    : [line, `started${result.snapshot.startedRunId ? ` ${result.snapshot.startedRunId}` : ""}`];
 }
 
 export async function runReviewCatchUp(args: string[], cwd = process.cwd()): Promise<void> {
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
-    console.log(CATCH_UP_HELP);
+    printText(CATCH_UP_HELP);
     return;
   }
   const { values: v } = parseArgs({
@@ -57,5 +59,5 @@ export async function runReviewCatchUp(args: string[], cwd = process.cwd()): Pro
   await printRoundResult(v.json === true, () => catchUpReview({
     repo: v.repo!, number, id: v.id, repositoryId: v["repository-id"], viewer: v.viewer, session: v.session === true,
     ...(v.base !== undefined && { revision: { baseSha: v.base, headSha: v.head! } }),
-  }, deskDispatchDeps(cwd)), text);
+  }, deskDispatchDeps(cwd)), catchUpLines);
 }

@@ -122,6 +122,7 @@ test("relationship counts come from the root-adjacent edges and say when they ar
   const facts = host.querySelector(".metaproject-details-facts");
   expect(facts?.textContent).toContain("2 incoming · 2 outgoing");
   expect(facts?.textContent).not.toContain("limited");
+  expect(facts?.textContent).not.toContain("second-step");
   await render({ relationships: { ...adjacentOnly, truncated: true } });
   expect(host.querySelector(".metaproject-details-facts")?.textContent).toContain("2 incoming · 2 outgoing · limited");
 });
@@ -141,7 +142,6 @@ test("the counts fact is labelled Relationships, like the tab", async () => {
   await render();
   const keys = [...host.querySelectorAll(".metaproject-details-facts .info-key")].map(item => item.textContent);
   expect(keys).toContain("Relationships");
-  expect(keys).not.toContain("Relations");
 });
 
 test("Relationships is the default tab, grouped by direction, and a row selects the neighbour", async () => {
@@ -187,8 +187,6 @@ test("the Wiki tab lists linked pages with a clean preview and one primary actio
   const body = host.querySelector('[role="tabpanel"]');
   const text = body?.querySelector(".metaproject-details-preview")?.textContent ?? "";
   expect(text).toBe("The client sends requests to the server and retries twice on failure.");
-  expect(text).not.toMatch(/[>*`_]/);
-  expect(text).not.toContain("Covers");
   expect(body?.querySelectorAll(".btn-primary")).toHaveLength(1);
   await act(async () => { button("Open in Wiki").click(); });
   expect(opened).toEqual(["guide"]);
@@ -246,15 +244,10 @@ test("markdownPreview drops metadata and Markdown markers", () => {
   expect(preview("snake_case names stay intact")).toBe("snake_case names stay intact");
 });
 
-test("the Relationships fact adds the second-step count when there is one, and reads as before when there is none", async () => {
+test("the Relationships fact adds the second-step count when there is one", async () => {
   await render({ relationships: { ...relationships, truncated: true } });
   expect(host.querySelector(".metaproject-details-facts")?.textContent).toContain("2 incoming · 2 outgoing · 1 second-step · limited");
   expect(tab("relationships").querySelector(".tab-count")?.textContent).toBe("5");
-  const adjacentOnly = { ...relationships, edges: relationships.edges.filter(edge => edge.from === client.id || edge.to === client.id) };
-  await render({ relationships: adjacentOnly });
-  const facts = host.querySelector(".metaproject-details-facts")?.textContent ?? "";
-  expect(facts).toContain("2 incoming · 2 outgoing");
-  expect(facts).not.toContain("second-step");
 });
 
 test("Escape that another handler already handled does not close the panel", async () => {

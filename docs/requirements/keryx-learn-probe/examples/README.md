@@ -24,8 +24,8 @@ coverage, positive nested fixtures, every verdict/reason branch and negative
 mutations (null shapes, reasons, paths, budgets, digests, checkpoint finalization).
 Selected semantic checks cover identity/hash linkage, aggregates and uniqueness;
 JSON Schema alone cannot prove arithmetic or crash/idempotency semantics.
-Output/late-drift examples are constructed in memory: measured improved may
-coexist with skipped/environment-drift finalization, never a comparison rewrite.
+A measured improved verdict may coexist with skipped/environment-drift
+finalization, never a comparison rewrite.
 No runtime/test/source files are changed. This checker is documentation tooling,
 not the future probe implementation. Required runtime AC tests remain planned.
 

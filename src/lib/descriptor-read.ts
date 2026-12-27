@@ -12,7 +12,6 @@ type PosixLibrary = {
 export type DescriptorReadCode =
   | "unavailable"
   | "invalid-path"
-  | "not-found"
   | "not-regular"
   | "too-large"
   | "race"

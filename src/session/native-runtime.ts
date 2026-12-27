@@ -375,7 +375,7 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
         return binding === undefined ? { ...candidate, available: false, reason: "local-policy" } : { ...candidate, providerId: binding.providerId, modelId: binding.modelId }; });
       const serviceCandidate = this.analysisCandidate();
       if (serviceCandidate !== undefined) { const index = availability.candidates.findIndex((candidate) => candidate.candidateId === serviceCandidate.candidateId); if (index < 0) availability.candidates.push(serviceCandidate); else availability.candidates[index] = serviceCandidate; }
-      return createSessionRouting({ config, availability, ...(options.nativeClassifier !== undefined ? {
+      return createSessionRouting({ availability, ...(options.nativeClassifier !== undefined ? {
         classify: (text: string, value: Control["SessionConfig"]) => context === undefined ? Promise.resolve(undefined) : options.nativeClassifier!(text, value, context).catch((cause: unknown) => { context.onRefusal?.(cause instanceof Error && "code" in cause && typeof cause.code === "string" ? cause.code : "native-classifier-refused"); throw cause; }),
         fatalClassificationError: (cause: unknown) => cause instanceof NativeClassifierError && cause.fatal,
       } : options.classify === undefined ? {} : { classify: options.classify }) });

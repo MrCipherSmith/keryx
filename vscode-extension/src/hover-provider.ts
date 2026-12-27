@@ -73,7 +73,7 @@ export class KeryxHoverProvider implements vscode.HoverProvider {
         return undefined;
       }
 
-      const parsed = parseWikiAskMarkdown(word, result.stdout);
+      const parsed = parseWikiAskMarkdown(result.stdout);
       this.cache.set(key, { result: parsed, cachedAtMs: Date.now() });
 
       if (parsed.citations.length === 0) {

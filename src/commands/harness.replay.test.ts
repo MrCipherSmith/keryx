@@ -177,6 +177,7 @@ describe("keryx harness replay (flow 134, S5)", () => {
 
     expect(process.exitCode).toBe(1);
     expect(errored.join("\n")).toContain("Cannot read run record");
+    expect(logged).toEqual([]);
   });
 
   test("a record written from a real run loop is the record the command reads back", async () => {

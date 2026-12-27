@@ -8,11 +8,14 @@ import { ContainedWriteError } from "../lib/contained-write";
 import {
   analyzeTestingProject,
   computeTestingContext,
-  findRelatedTests,
   loadTestingReport,
   relatedTestsInContext,
   runTesting,
 } from "./service";
+
+async function relatedTests(cwd: string, target: string): Promise<string[]> {
+  return relatedTestsInContext(cwd, await computeTestingContext(cwd), target);
+}
 
 test("analyzes testing context without mutating project tests", async () => {
   const root = uniqueTestRoot(tmpdir(), "keryx-testing-analyze");
@@ -49,7 +52,7 @@ test("finds related tests by naming convention", async () => {
   await writeFile(path.join(root, "src", "feature", "step.test.ts"), "test.todo('step');\n");
   await analyzeTestingProject(root);
 
-  await expect(findRelatedTests(root, "src/feature/step.ts")).resolves.toEqual([
+  await expect(relatedTests(root, "src/feature/step.ts")).resolves.toEqual([
     "src/feature/step.test.ts",
   ]);
 });
@@ -70,7 +73,7 @@ test("finds related tests by import path when naming is unrelated", async () => 
   );
   await analyzeTestingProject(root);
 
-  await expect(findRelatedTests(root, "src/policy/types.ts")).resolves.toEqual([
+  await expect(relatedTests(root, "src/policy/types.ts")).resolves.toEqual([
     "src/features/checks/policy-import.test.ts",
   ]);
 });
@@ -93,7 +96,6 @@ test("excludes transient .claude worktree checkouts from test discovery", async 
   const context = await analyzeTestingProject(root);
 
   expect(context.testFiles).toEqual(["src/real.test.ts"]);
-  expect(context.testFiles.some((file) => file.includes(".claude/worktrees"))).toBe(false);
 });
 
 test("excludes repo-root .worktrees checkouts from test discovery", async () => {
@@ -131,7 +133,7 @@ test("still discovers tests inside an ordinary nested monorepo package", async (
 
 // AC2 requirement 1: a test file added after a cached context.json was written must still
 // be found - a consumer must not silently keep answering from the stale cache.
-test("findRelatedTests reflects a test file added after the cached context was written", async () => {
+test("relatedness reflects a test file added after the cached context was written", async () => {
   const root = uniqueTestRoot(tmpdir(), "keryx-testing-add-reflected");
   await reset(root);
   await writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "bun test" } }));
@@ -142,7 +144,7 @@ test("findRelatedTests reflects a test file added after the cached context was w
   // Test file added AFTER the cache was written, without re-running `keryx test analyze`.
   await writeFile(path.join(root, "src", "feature", "step.test.ts"), "test.todo('step');\n");
 
-  await expect(findRelatedTests(root, "src/feature/step.ts")).resolves.toEqual([
+  await expect(relatedTests(root, "src/feature/step.ts")).resolves.toEqual([
     "src/feature/step.test.ts",
   ]);
 });
@@ -380,25 +382,6 @@ test("a non-strict run still carries the context status onto the report without 
   } finally {
     await chmod(path.join(root, "src", "locked"), 0o755);
   }
-});
-
-// Finding 2 (flow 234 T21, major): asking a read-only relatedness question
-// through `findRelatedTests` was re-analyzing AND persisting the snapshot,
-// dirtying the working tree (3 tracked files) for what is only a question.
-test("findRelatedTests does not write the testing context snapshot to disk", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-testing-related-readonly");
-  await reset(root);
-  await writeFile(path.join(root, "package.json"), JSON.stringify({ scripts: { test: "bun test" } }));
-  await mkdir(path.join(root, "src"), { recursive: true });
-  await writeFile(path.join(root, "src", "mod1.ts"), "export const mod1 = 1;\n");
-
-  const dataRoot = path.join(root, ".metaproject", "data", "testing");
-  const related = await findRelatedTests(root, "src/mod1.ts");
-
-  expect(related).toEqual([]);
-  expect(existsSync(path.join(dataRoot, "context.json"))).toBe(false);
-  expect(existsSync(path.join(dataRoot, "context.md"))).toBe(false);
-  expect(existsSync(path.join(dataRoot, "recommendations.md"))).toBe(false);
 });
 
 // Finding 2: the computation itself (`computeTestingContext`) must still be

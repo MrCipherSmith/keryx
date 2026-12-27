@@ -922,7 +922,6 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     restarting: restartBusy,
     recapReply,
     loadAddressBook,
-    sendPrompt,
     submit,
     cancel,
     ...queueActions,

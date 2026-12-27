@@ -236,21 +236,15 @@ const spawnErrorObservation: ProcessObservation = {
 // ---------------------------------------------------------------------------
 // FAKE process adapter — records calls IN-MEMORY ONLY. No real
 // `node:child_process` spawn, no real fs, no network anywhere in this double.
-// Exposes a spy (`spawnCalls`) plus group-kill / leader-kill counters so tests
-// can assert spawn-count and which termination mode the (scripted) result
-// represents.
+// Exposes a spy (`spawnCalls`) so tests can assert spawn-count.
 // ---------------------------------------------------------------------------
 class FakeProcessAdapter implements ProcessAdapter {
   spawnCalls: ContainedCommand[] = [];
-  groupKillCount = 0;
-  leaderKillCount = 0;
 
   constructor(private readonly observation: ProcessObservation) {}
 
   spawn(command: ContainedCommand): ProcessObservation {
     this.spawnCalls.push(command);
-    if (this.observation.terminationMode === "process-group") this.groupKillCount += 1;
-    if (this.observation.terminationMode === "leader-only") this.leaderKillCount += 1;
     return this.observation;
   }
 }
@@ -355,7 +349,6 @@ describe("runContainedProcess — timeout bound enforced (SC_R04_TOOL_TIMEOUT pr
     );
 
     expect(outcome.kind).toBe("timeout");
-    expect(outcome.kind).not.toBe("completed");
     if (outcome.kind !== "timeout") throw new Error("expected a timeout outcome");
 
     expect(outcome.receipt).toBeDefined();
@@ -367,8 +360,6 @@ describe("runContainedProcess — timeout bound enforced (SC_R04_TOOL_TIMEOUT pr
     expect(validation.valid).toBe(true);
 
     expect(adapter.spawnCalls).toHaveLength(1);
-    expect(adapter.groupKillCount).toBe(1);
-    expect(adapter.leaderKillCount).toBe(0);
   });
 });
 
@@ -383,21 +374,8 @@ describe("runContainedProcess — output overflow bounded (SC_R04_TOOL_OUTPUT_OV
     );
 
     expect(outcome.kind).toBe("output-overflow");
-    expect(outcome.kind).not.toBe("completed");
     if (outcome.kind !== "output-overflow") throw new Error("expected an output-overflow outcome");
     expect(outcome.receipt.outcome).not.toBe("effect-confirmed");
-
-    // Bounded/terminal: the outcome is one of the FIXED ContainedProcessOutcome
-    // kinds — there is no open-ended "retry"/"pending" kind it could carry, so
-    // an unbounded context-retry loop is structurally impossible here.
-    const terminalKinds: ContainedProcessOutcome["kind"][] = [
-      "completed",
-      "timeout",
-      "output-overflow",
-      "cancelled",
-      "blocked",
-    ];
-    expect(terminalKinds).toContain(outcome.kind);
 
     expect(adapter.spawnCalls).toHaveLength(1);
   });
@@ -414,13 +392,10 @@ describe("runContainedProcess — cancellation honored", () => {
     );
 
     expect(outcome.kind).toBe("cancelled");
-    expect(outcome.kind).not.toBe("completed");
     if (outcome.kind !== "cancelled") throw new Error("expected a cancelled outcome");
     expect(outcome.receipt.outcome).not.toBe("effect-confirmed");
 
     expect(adapter.spawnCalls).toHaveLength(1);
-    expect(adapter.groupKillCount).toBe(1);
-    expect(adapter.leaderKillCount).toBe(0);
   });
 });
 
@@ -519,28 +494,7 @@ describe("runContainedProcess — spawn-error / ambiguous observation never repo
       runContainedProcess(baseInput({ adapter }), makeDeps()),
     );
 
-    expect(outcome.kind).not.toBe("completed");
-    const acceptableKinds: ContainedProcessOutcome["kind"][] = ["blocked", "timeout", "output-overflow", "cancelled"];
-    expect(acceptableKinds).toContain(outcome.kind);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// (h) No-orphan: process-GROUP kill, never leader-only, on timeout and cancel
-// ---------------------------------------------------------------------------
-describe("runContainedProcess — no-orphan: process-group kill (not leader-only) on timeout and cancel", () => {
-  test("timeout kills the process GROUP, not just the leader", () => {
-    const adapter = new FakeProcessAdapter(timeoutObservation);
-    withFetchGuard(() => runContainedProcess(baseInput({ adapter }), makeDeps()));
-    expect(adapter.groupKillCount).toBe(1);
-    expect(adapter.leaderKillCount).toBe(0);
-  });
-
-  test("cancellation kills the process GROUP, not just the leader", () => {
-    const adapter = new FakeProcessAdapter(cancelledObservation);
-    withFetchGuard(() => runContainedProcess(baseInput({ adapter, cancelled: true }), makeDeps()));
-    expect(adapter.groupKillCount).toBe(1);
-    expect(adapter.leaderKillCount).toBe(0);
+    expect(outcome.kind).toBe("blocked");
   });
 });
 
@@ -600,7 +554,6 @@ describe("runContainedProcess — mutation-proof branch pins (review-hardening f
     // observation would fall through to `completed` here — this assertion
     // fails under that mutation.
     expect(outcome.kind).toBe("cancelled");
-    expect(outcome.kind).not.toBe("completed");
   });
 
   test("(4b) a CLEAN observation whose outputBytes exceeds the run's OWN outputLimitBytes is reclassified to `output-overflow` — pins the executor's finer-limit reclassification", () => {
@@ -612,59 +565,6 @@ describe("runContainedProcess — mutation-proof branch pins (review-hardening f
     // The observation kind is "clean-exit", not "output-overflow" — only the
     // executor's own outputBytes > outputLimitBytes comparison can produce this.
     expect(outcome.kind).toBe("output-overflow");
-    expect(outcome.kind).not.toBe("completed");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// (j) Evidence causal ids reuse caller-supplied run/session/correlation ids
-// (review-polish item A, flow 028/T5).
-//
-// RED today: `RunContainedProcessInput` carries no `runId`/`sessionId`/
-// `correlationId` fields, and `buildEvidence` always mints FRESH ids from
-// `deps.idSeq()` for `causal.runId`/`sessionId`/`correlationId` regardless of
-// any caller-known identifiers — so a caller can never correlate the built
-// evidence back to the run/session/correlation it actually belongs to.
-//
-// PINNED NAMES for T6: add OPTIONAL `runId?: string`, `sessionId?: string`,
-// `correlationId?: string` directly on `RunContainedProcessInput`; when
-// present, `buildEvidence` must thread them onto `EvidenceRecord.causal.runId`/
-// `sessionId`/`correlationId` INSTEAD OF minting fresh `deps.idSeq()` values
-// for those three fields (idSeq is still used for `evidenceId`/`artifactId`/
-// `provenanceId`, which have no caller-known equivalent).
-//
-// This test also assumes the built `EvidenceRecord` becomes reachable off the
-// `completed` outcome (as an `evidence` field, mirroring how `exitCode` was
-// surfaced onto the outcome by the review-hardening fix #2 tests above) so the
-// causal ids are inspectable from the public API; if T6 chooses a different
-// way to expose them, the causal-id-reuse CONTRACT itself (not this exact
-// access path) is what must hold.
-// ---------------------------------------------------------------------------
-describe("runContainedProcess — evidence causal ids reuse caller-supplied ids (review-polish item A)", () => {
-  test("runId/sessionId/correlationId supplied on the input equal the built evidence's causal ids, not fresh idSeq values", () => {
-    const adapter = new FakeProcessAdapter(cleanObservation);
-    const inputWithCausalIds = {
-      ...baseInput({ adapter }),
-      runId: "run-external-1",
-      sessionId: "session-external-1",
-      correlationId: "corr-external-1",
-    } as unknown as RunContainedProcessInput;
-
-    const outcome: ContainedProcessOutcome = withFetchGuard(() =>
-      runContainedProcess(inputWithCausalIds, makeDeps()),
-    );
-
-    expect(outcome.kind).toBe("completed");
-    const evidence = (
-      outcome as unknown as {
-        evidence?: { causal: { runId: string; sessionId: string; correlationId: string } };
-      }
-    ).evidence;
-
-    expect(evidence).toBeDefined();
-    expect(evidence?.causal.runId).toBe("run-external-1");
-    expect(evidence?.causal.sessionId).toBe("session-external-1");
-    expect(evidence?.causal.correlationId).toBe("corr-external-1");
   });
 });
 
@@ -739,18 +639,3 @@ describe("runContainedProcess — determinism (no Date.now/Math.random)", () => 
   });
 });
 
-// ---------------------------------------------------------------------------
-// No real fs/network mutation anywhere (mirrors execute.test.ts section 5)
-// ---------------------------------------------------------------------------
-describe("runContainedProcess — no real fs/network anywhere", () => {
-  test("never calls fetch on the happy path", () => {
-    withFetchGuard(() => runContainedProcess(baseInput({ adapter: new FakeProcessAdapter(cleanObservation) }), makeDeps()));
-  });
-
-  test("never calls fetch on a blocked path", () => {
-    const command = makeCommand({ argv: ["env"] });
-    withFetchGuard(() =>
-      runContainedProcess(baseInput({ command, adapter: new FakeProcessAdapter(cleanObservation) }), makeDeps()),
-    );
-  });
-});

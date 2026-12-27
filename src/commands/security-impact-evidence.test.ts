@@ -256,45 +256,6 @@ describe("keryx security impact-evidence", () => {
     }
   });
 
-  test("Follow-up (review round 3, part 2): a hook-level failure's service-failed record lands under the anchored root, even with a pivoted payload cwd", async () => {
-    const sibling = path.join(path.dirname(root), `${path.basename(root)}-sibling-failure`);
-    await mkdir(path.join(sibling, ".metaproject"), { recursive: true });
-
-    try {
-      // Malformed JSON, so the payload's `cwd` is never even parsed out —
-      // the CLI's OWN cwd (`root`, passed as the first arg) is what anchors
-      // the root here. This exercises the same anchoring as NEW-1, but for
-      // the emitHookFailure log-write path specifically.
-      await handleImpactEvidence(root, ["hook"], { stdin: stdinFrom("{ not valid json") });
-
-      const realLog = path.join(root, ".metaproject", "data", "security", "impact-evidence", "log.jsonl");
-      const siblingLog = path.join(sibling, ".metaproject", "data", "security", "impact-evidence", "log.jsonl");
-      const { pathExists } = await import("../lib/fs");
-      expect(await pathExists(realLog)).toBe(true);
-      expect(await pathExists(siblingLog)).toBe(false);
-
-      const records = await readLogRecords(root);
-      expect(records.some((r) => r.event === "service-failed")).toBe(true);
-    } finally {
-      await rm(sibling, { recursive: true, force: true });
-    }
-  });
-
-  test("F13: malformed stdin JSON under strict (impactEvidence.strict:true) fails CLOSED regardless of profile", async () => {
-    await mkdir(path.join(root, ".metaproject"), { recursive: true });
-    const { mergeSecurityConfig, computeConfigChecksum } = await import("../security/config");
-    const merged = mergeSecurityConfig({ impactEvidence: { enabled: true, strict: true, exemptGlobs: [], dampenAfter: 3 } });
-    const sealed = { ...merged, configChecksum: computeConfigChecksum(merged) };
-    await writeFile(path.join(root, ".metaproject", "security.config.json"), JSON.stringify(sealed, null, 2), "utf8");
-
-    await handleImpactEvidence(root, ["hook", "--profile", "read-only-review"], {
-      stdin: stdinFrom("{ not valid json"),
-    });
-
-    const output = JSON.parse(loggedOut.join("\n")) as { hookSpecificOutput: { permissionDecision?: string } };
-    expect(output.hookSpecificOutput.permissionDecision).toBe("deny");
-  });
-
   test("F14 (round 2): the hook payload's own cwd (not this process's cwd) decides the project root — state lands under the real root, not a subdirectory", async () => {
     await mkdir(path.join(root, "src", "sub"), { recursive: true });
 

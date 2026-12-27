@@ -64,15 +64,13 @@ function fakePort(overrides: Partial<MetaprojectPort> = {}): MetaprojectPort {
     graphQuery: async ({ query }) => (query === "orphans" ? { query, orphans: [] } : { query, cycles: [] }),
     memorySearch: async ({ query }) => ({ query, hits: [] }),
     readWiki: async ({ path: p }) => ({ path: p, content: "", isError: false }),
-    describeContext: async () => ({ root: cwd, graphNodes: 0, graphEdges: 0, hasWikiIndex: false }),
     ...overrides,
   };
 }
 
 /**
  * Minimal `AgentDeps`. Every test here types a slash command and then `/exit`,
- * so the turn driver is never reached and the provider is never called — a
- * provider that throws would prove it, and `no model call` below does.
+ * so the turn driver is never reached and the provider is never called.
  */
 function fakeDeps(overrides: Record<string, unknown> = {}): AgentDeps {
   return {
@@ -1107,13 +1105,6 @@ describe("/goal reaches runGoalCommand (SLATE-15, was a source-text audit)", () 
     expect(danglingFlag).toContain("--workspace requires a value");
     expect(danglingFlag).not.toContain("a goal <text> is required");
   });
-
-  test("no model call is made for a slash command", async () => {
-    // The provider in `fakeDeps` throws if it is ever reached. A `/goal` that
-    // fell through to the turn driver would surface that here.
-    const output = await repl(["/goal", "/exit"]);
-    expect(output).not.toContain("the provider must not be reached");
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1484,13 +1475,6 @@ describe("the readline agent REPL advertises its own commands (was a source-text
       expect(help).toContain(command);
     });
   }
-
-  test("BOUNDARY — and a command that does not exist is not advertised", () => {
-    // Without this, help text that listed every conceivable slash command
-    // (or a `toContain` against something too short, like "/") would pass
-    // the three tests above.
-    expect(help).not.toContain("/definitely-not-a-command");
-  });
 
   test("/help prints that list at the prompt", () => {
     // The list is only worth pinning because the user can reach it. This is

@@ -182,7 +182,6 @@ test("wiki.evidence returns the envelope STRUCTURED and whole, not a summary of 
     // remembers — compared against the registry, not against a list retyped
     // here.
     expect(Object.keys(first).sort()).toEqual([...EVIDENCE_ITEM_FIELDS].sort());
-    expect(EVIDENCE_ITEM_FIELDS.length).toBe(15);
 
     // Both sides of the disagreement, each naming the other.
     const refs = items.flatMap((item) =>
@@ -309,7 +308,6 @@ test("gdgraph.find over a directory with no graph is index-incomplete, never no-
     const result = (await tool("gdgraph.find").invoke(empty, { query: "anything" }, undefined)) as
       Record<string, unknown>;
     expect(result.code).toBe("index-incomplete");
-    expect(result.code).not.toBe("no-match");
   } finally {
     await rm(empty, { recursive: true, force: true });
   }

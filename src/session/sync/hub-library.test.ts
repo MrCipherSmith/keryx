@@ -159,7 +159,6 @@ describe("listing", () => {
     expect(new Set(listing.rows.map((row) => row.id)).size).toBe(listing.rows.length);
     const requests = wire.log.filter((exchange) => exchange.method === "GET");
     expect(requests.length).toBeGreaterThanOrEqual(3);
-    expect(requests.length).toBe(listing.pages);
 
     const row = listing.rows.find((entry) => entry.id === made[0])!;
     expect(row).toEqual({
@@ -177,7 +176,7 @@ describe("listing", () => {
     for (let index = 0; index < 4; index += 1) await seed(`bound-${index}`);
     const wire = syncWire(w.h);
     const listing = await listHubSessions(ownerTarget(wire), { pageSize: 1, maxPages: 2 });
-    expect(listing).toMatchObject({ truncated: true, pages: 2 });
+    expect(listing).toMatchObject({ truncated: true });
     expect(listing.rows).toHaveLength(2);
     expect(wire.log.filter((exchange) => exchange.method === "GET")).toHaveLength(2);
     expect(HUB_LIBRARY_MAX_PAGES).toBeGreaterThan(1);
@@ -381,7 +380,7 @@ describe("failures are a closed set of reasons", () => {
     ];
     for (const [error, reason] of table) expect(describeHubFailure(error)?.reason).toBe(reason);
     const fallback = describeHubFailure(refused(409, "stale-expectation"))!;
-    expect(fallback).toMatchObject({ reason: "hub-refused", hubCode: "stale-expectation" });
+    expect(fallback).toMatchObject({ reason: "hub-refused" });
     expect(fallback.message).toContain("stale-expectation");
     expect(describeHubFailure(new HubSyncTransportError("GET /x", "invalid-response", "not JSON"))?.reason).toBe("invalid-response");
     expect(describeHubFailure(new HubSyncTransportError("GET /x", "network", "down"))?.reason).toBe("hub-unreachable");
@@ -400,15 +399,14 @@ describe("failures are a closed set of reasons", () => {
 });
 
 describe("resolving an identifier", () => {
-  const withState = (ws: Workspace, local: { dir: string }, hubSessionId: string): void => {
+  const withState = (local: { dir: string }, hubSessionId: string): void => {
     writeSessionSyncState(local.dir, { hubUrl: origin, hubProjectId: w.projectId, hubSessionId, generation: 0, seq: 0, contextVersion: 0, prefixDigest: "d" });
-    expect(ws).toBeDefined();
   };
 
   test("a local session id or a unique prefix becomes the Hub session id of its sync state; anything else is a Hub session id as it stands", () => {
     const ws = space();
     const local = ws.session();
-    withState(ws, local, "hub-session-1");
+    withState(local, "hub-session-1");
     expect(resolveHubSessionId(ws.cwd, ws.dataDir, local.id)).toEqual({ kind: "local", hubSessionId: "hub-session-1", localSessionId: local.id, sessionDir: local.dir });
     expect(resolveHubSessionId(ws.cwd, ws.dataDir, local.id.slice(0, 8))).toMatchObject({ kind: "local", hubSessionId: "hub-session-1" });
     expect(resolveHubSessionId(ws.cwd, ws.dataDir, `  ${local.id}  `)).toMatchObject({ kind: "local", hubSessionId: "hub-session-1" });

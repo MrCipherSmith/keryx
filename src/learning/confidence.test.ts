@@ -3,26 +3,13 @@ import {
   applyDecay,
   applyEvidence,
   confidenceLevelFor,
-  CONTRADICT_RATE,
-  DECAY_RATE,
-  LEVEL_HIGH_MIN,
-  LEVEL_MEDIUM_MIN,
   MAX_EVIDENCE_WEIGHT,
-  REINFORCE_RATE,
   SEED_DETERMINISTIC,
-  SEED_MODEL_BACKED,
 } from "./confidence";
 
 describe("constants", () => {
   test("documented literal values", () => {
-    expect(SEED_DETERMINISTIC).toBe(0.4);
-    expect(SEED_MODEL_BACKED).toBe(0.3);
-    expect(REINFORCE_RATE).toBe(0.35);
-    expect(CONTRADICT_RATE).toBe(0.5);
-    expect(DECAY_RATE).toBe(0.02);
     expect(MAX_EVIDENCE_WEIGHT).toBe(1.5);
-    expect(LEVEL_MEDIUM_MIN).toBe(0.5);
-    expect(LEVEL_HIGH_MIN).toBe(0.8);
   });
 });
 

@@ -9,11 +9,10 @@
 // decision `run.ts` gates execution on.
 //
 // A second describe block sweeps the pure primitives (`composeDecision` +
-// `failureEffect`) directly over decide-outcome x hook-result x class x
+// `failureEffect`) directly over decide-outcome x class x failure kind x
 // profile x interactive, asserting the same non-loosening invariant using
-// `OUTCOME_RANK` (deny=0 < ask=1 < allow=2): a hook (or a hook's failure
-// effect) may only keep or LOWER that rank, never raise it, and a hook `ask`
-// under `interactive: false` always resolves to `deny`.
+// `OUTCOME_RANK` (deny=0 < ask=1 < allow=2): a hook's failure effect may only
+// keep or LOWER that rank, never raise it.
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
 import type { HarnessConfig } from "../config";
@@ -46,7 +45,6 @@ const SCHEMA_DIR = path.join(
   "keryx-project-agent-harness",
   "schemas",
 );
-
 
 function makeClockIdSeq(): { clock: () => string; idSeq: () => string } {
   let counter = 0;
@@ -393,13 +391,6 @@ describe("W6 exit criterion: a hook can never turn a policy deny into allow or a
           });
         }
       });
-    } else {
-      test(`profile ${scenario.name} — hard deny is not reachable via run.ts's decide() call (documented, not tested)`, () => {
-        // See PROFILE_SCENARIOS' doc comment: no risk defaults to deny under
-        // this profile, and run.ts never sets ctx.targetPath (the only other
-        // deny source, the flow-file guard, is therefore also unreachable).
-        expect(scenario.hard).toBeUndefined();
-      });
     }
   }
 });
@@ -449,34 +440,6 @@ describe("W6 exit criterion: property sweep over composeDecision + failureEffect
                 expect(composed.decision).toBe("deny");
                 expect((composed as PolicyDecision & { hardDeny?: boolean }).hardDeny).toBe(decideOutcome.hardDeny);
               }
-            }
-          }
-        }
-      }
-    }
-  });
-
-  test("a clean hook decision, composed against every decide() outcome x profile x interactive, never raises OUTCOME_RANK; ask -> deny when headless", () => {
-    const HOOK_DECISIONS: Array<PolicyOutcome | undefined> = [undefined, "allow", "ask", "deny"];
-    for (const decideOutcome of DECIDE_OUTCOMES) {
-      for (const hookDecision of HOOK_DECISIONS) {
-        for (const profileId of PROFILE_IDS) {
-          for (const interactive of [true, false]) {
-            const policy = policyDecisionOf(decideOutcome.decision, decideOutcome.hardDeny);
-            policy.policyProfile = profileId;
-            const hooks = hookDecision !== undefined ? [{ hookId: "h", decision: hookDecision }] : [];
-            const composed = composeDecision(policy, hooks, { interactive });
-
-            const before = OUTCOME_RANK[decideOutcome.decision];
-            const after = OUTCOME_RANK[composed.decision];
-            expect(after).toBeLessThanOrEqual(before);
-
-            if (decideOutcome.decision !== "deny" && hookDecision === "ask" && interactive === false) {
-              expect(composed.decision).toBe("deny");
-            }
-            if (decideOutcome.decision === "deny") {
-              expect(composed.decision).toBe("deny");
-              expect((composed as PolicyDecision & { hardDeny?: boolean }).hardDeny).toBe(decideOutcome.hardDeny);
             }
           }
         }

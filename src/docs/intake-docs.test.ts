@@ -73,9 +73,6 @@ describe("AC22: the guide", () => {
       expect(row.test(guide)).toBe(true);
     }
     expect(guide).toContain(`| \`repos\` | \`${JSON.stringify(DEFAULT_INTAKE_CONFIG.repos)}\` |`);
-    // the topic is not a setting any more: the table has no such row, and the guide says a stored one is ignored
-    expect(guide).not.toContain("| `topic` |");
-    expect("topic" in DEFAULT_INTAKE_CONFIG).toBe(false);
     expect(guide).toContain("A `topic` key in an old config file is ignored");
     expect(guide).toContain(`"startHour": ${DEFAULT_INTAKE_CONFIG.quietHours.startHour}`);
     expect(guide).toContain(`"endHour": ${DEFAULT_INTAKE_CONFIG.quietHours.endHour}`);

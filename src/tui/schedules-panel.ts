@@ -1,7 +1,7 @@
 // Flow 295 T9 (AC10, AC13, AC14): the sidebar's Schedules section.
 //
 // It is mounted right after flow 300's Governance and Triggers sections (the fixed order
-// sb-jobs → sb-governance → sb-triggers → sb-schedules), and reads through the same seam,
+// sb-governance → sb-triggers → sb-schedules), and reads through the same seam,
 // `./trigger-ledger.ts`. It shows exactly the entries `isScheduledEntry` keeps. The Triggers
 // section shows only a "N scheduled" count for them.
 //
@@ -160,10 +160,8 @@ export interface SchedulesPanelHandle {
   refresh(): Promise<void>;
   /** Re-project (next-run times move on). Rebuilds the rows only when the projection changed. */
   repaint(): void;
-  projection(): SchedulesPanelProjection;
   /** How many times the rows were rebuilt (AC13: an unchanged tick rebuilds nothing). */
   paintCount(): number;
-  view(): TriggerLedgerView | undefined;
   dispose(): void;
 }
 
@@ -243,9 +241,7 @@ export function mountSchedulesPanel(otui: unknown, renderer: unknown, parent: un
   return {
     refresh,
     repaint: () => paint(),
-    projection: () => projected,
     paintCount: () => paints,
-    view: () => view,
     dispose() {
       disposed = true;
       generation += 1;

@@ -594,12 +594,6 @@ test("Graph mode shows the relationship list in the panel, not under the canvas,
     const reason = document.getElementById(chip.getAttribute("aria-describedby") ?? "")?.textContent ?? chip.title;
     expect(reason).toContain("symbol layer");
   }
-  // A changed filter offers Reset, which brings the defaults back.
-  expect([...host.querySelectorAll("button")].some(item => item.textContent?.trim() === "Reset filters")).toBe(false);
-  await act(async () => { button("Imports").click(); });
-  expect(button("Imports").getAttribute("aria-pressed")).toBe("false");
-  await act(async () => { button("Reset filters").click(); });
-  expect(button("Imports").getAttribute("aria-pressed")).toBe("true");
 });
 
 /** The Filters button: in the graph header, or in a slim row of its own when no graph is drawn. */
@@ -665,10 +659,12 @@ test("changed filters show their count and the pressed look on the button, and R
   const depth = filtersDialog()!.querySelector<HTMLSelectElement>('select[aria-label="Depth"]')!;
   await act(async () => { depth.value = "2"; depth.dispatchEvent(new Event("change", { bubbles: true })); });
   await act(async () => { button("Imports").click(); });
+  expect(button("Imports").getAttribute("aria-pressed")).toBe("false");
   expect(filtersButton().textContent?.trim()).toBe("Filters · 2");
   expect(filtersButton().dataset.changed).toBe("true");
   expect(filtersButton().title).toBe("Both · 2 steps · 4 of 7 types");
   await act(async () => { button("Reset filters").click(); });
+  expect(button("Imports").getAttribute("aria-pressed")).toBe("true");
   expect(filtersButton().textContent?.trim()).toBe("Filters");
   expect(filtersButton().dataset.changed).toBeUndefined();
   expect(filtersDialog()?.querySelector<HTMLSelectElement>('select[aria-label="Depth"]')?.value).toBe("1");
@@ -682,12 +678,11 @@ test("without a drawn graph the Filters button sits in a slim row of its own", a
   expect(host.querySelector(".metaproject-rgraph")).toBeNull();
 });
 
-test("the list header counts shown of total and the limited-catalog banner is gone", async () => {
+test("the list header counts shown of total", async () => {
   const read = (cwd: string, input: MetaprojectRequest): Promise<MetaprojectResponse> => input.action === "catalog"
     ? Promise.resolve({ ...catalog, truncated: true, counts: { files: 40, wiki: 9, modules: 3 } }) : request(cwd, input);
   await act(async () => { root.render(createElement(View, { cwd: "/project", request: read, onRebuild: async () => false })); });
   expect(host.querySelector(".metaproject-list h2")?.textContent).toBe("Catalog · 2 of 52");
-  expect(host.textContent).not.toContain("Catalog is limited");
   await typeQuery("client");
   expect(host.querySelector(".metaproject-list h2")?.textContent).toBe("Results · 1");
 });

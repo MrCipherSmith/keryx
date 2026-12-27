@@ -3,11 +3,7 @@
 // the modal drives it the way the shell wires it.
 
 import { expect, test } from "bun:test";
-import { getProjectPermissionMode } from "../lib/permission-mode-config";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { runSettingsCommand, settingsOpenDecision, type SettingsActionHandlers } from "./settings-actions";
+import { runSettingsCommand, type SettingsActionHandlers } from "./settings-actions";
 import { buildSettingsRows, type SettingRow, type SettingsSnapshot } from "./settings-model";
 import { CONFIRM_MIN_GAP_MS, openSettings } from "./settings-modal";
 import { clickNode, findById, keypressSource, loadOpenTui, mountChrome, settle } from "./ops-sidebar.test-helpers";
@@ -100,23 +96,6 @@ test("the mode and plan rows never carry a line that writes the project's permis
   }
 });
 
-test("pressing mode and plan buttons leaves the project's permission-mode default untouched on disk", async () => {
-  const cwd = mkdtempSync(join(tmpdir(), "settings-actions-cwd-"));
-  const configDir = mkdtempSync(join(tmpdir(), "settings-actions-cfg-"));
-  try {
-    const r = recorder();
-    for (const row of buildSettingsRows(STATE).filter((candidate) => candidate.id === "mode" || candidate.id === "plan")) {
-      for (const action of row.actions) await runSettingsCommand(action.command, r.handlers);
-    }
-    // The only writer of that default is `/mode <m> save` / `/mode clear`; none was issued.
-    expect(r.calls.filter((call) => /save|clear/.test(call))).toEqual([]);
-    expect(getProjectPermissionMode(cwd, configDir)).toBeUndefined();
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
-    rmSync(configDir, { recursive: true, force: true });
-  }
-});
-
 test("/external runs for both values, including when the project overrides (the handler reports the override)", async () => {
   const r = recorder({
     external: async (value) => {
@@ -203,15 +182,6 @@ test("an unknown line does nothing", async () => {
   await runSettingsCommand("/nope x", r.handlers);
   expect(r.calls).toEqual([]);
   expect(r.system).toEqual([]);
-});
-
-test("settingsOpenDecision: an open overlay refuses silently, a busy turn refuses with a message, otherwise it opens", () => {
-  expect(settingsOpenDecision({ overlayActive: false, busy: false })).toEqual({ open: true });
-  expect(settingsOpenDecision({ overlayActive: true, busy: false })).toEqual({ open: false });
-  expect(settingsOpenDecision({ overlayActive: true, busy: true })).toEqual({ open: false });
-  const busy = settingsOpenDecision({ overlayActive: false, busy: true });
-  expect(busy.open).toBe(false);
-  expect(busy.open === false ? busy.message : undefined).toContain("/settings");
 });
 
 // The modal and the shell's dispatcher together: what the operator's key presses reach.

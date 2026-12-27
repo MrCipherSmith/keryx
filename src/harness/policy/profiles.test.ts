@@ -17,13 +17,12 @@ import { sourceFiles, treeSources } from "../../lib/config-dir.scan";
 import { constructsWith, declaresRanking, parse } from "../../lib/config-dir.ast";
 import {
   compareProfiles,
-  isLocalProfileName,
   LOCAL_PROFILE_NAMES,
-  REMOTE_DEFAULT_PROFILE,
   resolveLocalProfile,
   resolveRemoteProfile,
   shellParentProfile,
 } from "./profiles";
+import { DEFAULT_SERVE_PROFILE } from "../../lib/serve-config";
 import { AUTHORITY_AXIS, INPUT_TRUST_AXIS } from "./ranks";
 import type { PolicyProfile } from "./types";
 
@@ -96,18 +95,10 @@ describe("resolveLocalProfile", () => {
     }
   });
 
-  test("the name set is closed", () => {
-    expect(isLocalProfileName("read-only-review")).toBe(true);
-    expect(isLocalProfileName("wide-open")).toBe(false);
-    // Not a prefix or substring match: `allowlist-not-a-boundary` again.
-    expect(isLocalProfileName("read-only")).toBe(false);
-    expect(isLocalProfileName("read-only-review-plus")).toBe(false);
-  });
-
   test("the remote default is the stricter-by-default posture the specification requires", () => {
     // specification.md §"Remote policy profile": OS sandbox containment
     // required, network off or restricted, every mutation `ask`.
-    const remote = resolveLocalProfile(REMOTE_DEFAULT_PROFILE);
+    const remote = resolveRemoteProfile(DEFAULT_SERVE_PROFILE)!;
     expect(remote.requiredControls.isolation).toBe("required-fail-closed");
     expect(remote.defaults.network).toBe("deny");
     for (const mutating of ["write", "shell", "delegate"] as const) {
@@ -253,10 +244,9 @@ describe("compareProfiles — a remote profile may never grant what the local on
   });
 
   test("a read-only ceiling refuses an untrusted remote — the pair the single order got wrong", () => {
-    // The fail-open the review found in the first fix. By the code that
-    // ENFORCES `trustMode` — `mutation/execute.ts` blocks every mutation under
-    // `read-only`, and blocks `untrusted` only without isolation — `read-only`
-    // is strictly the tightest posture. The single total order ranked it ABOVE
+    // The fail-open the review found in the first fix. `read-only` never
+    // mutates and `untrusted` may mutate under isolation, so `read-only` is
+    // strictly the tightest posture. The single total order ranked it ABOVE
     // `untrusted`, so a `read-only` ceiling ACCEPTED an `untrusted` remote: a
     // profile that may mutate under isolation clearing a ceiling that may never
     // mutate at all. Splitting the field refuses it on `authority`.

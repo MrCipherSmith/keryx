@@ -9,6 +9,7 @@ import { OVERLAY_RECORD_PATH, loadOverlayRecord } from "./copy-state";
 import { syncOverlay, type OverlayResult, type SyncOverlayOptions } from "./overlay";
 import { renderOverlayResult } from "./overlay-report";
 import { importHeaderValue, replaceImportHeaderValue } from "./project-skills";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 let base: string;
 let project: string;
@@ -333,12 +334,6 @@ describe("overlay from a git repository", () => {
     expect(existsSync(caller)).toBe(false);
   }, TIMEOUT);
 
-  test("a missing ref fails, changes nothing and leaves no clone", async () => {
-    const message = await failure({ from: url(), ref: "no-such-branch" });
-    expect(message).toContain("no-such-branch");
-    await untouched();
-  }, TIMEOUT);
-
   test("a clone that fails changes nothing", async () => {
     await failure({ from: pathToFileURL(path.join(base, "absent")).href });
     await untouched();
@@ -384,12 +379,8 @@ describe("overlay from a git repository", () => {
     await untouched();
   });
 
-  test("a URL that starts with a dash is not passed to git", async () => {
-    expect(await failure({ from: "--upload-pack=x" })).toContain("--from");
-    await untouched();
-  });
-
   test.each([
+    ["--upload-pack=x", "--from must be"],
     ["git+-oProxyCommand=x@example.invalid:acme.git", "--from must be"],
     ["http://example.invalid/acme.git", "only https, ssh and file"],
     ["https://example.invalid/ac me.git", "not a repository URL"],
@@ -422,9 +413,10 @@ describe("overlay from a git repository", () => {
     await untouched();
   }, TIMEOUT);
 
-  test("a failed fetch keeps git's error as its cause", async () => {
+  test("a missing ref fails, keeps git's error as its cause, changes nothing and leaves no clone", async () => {
     const error = await run("install", { from: url(), ref: "no-such-branch" }).then(String, (reason: unknown) => reason);
-    expect(error).toMatchObject({ exitCode: 2, cause: { message: expect.stringContaining("no-such-branch") } });
+    expect(error).toMatchObject({ exitCode: 2, message: expect.stringContaining("no-such-branch"), cause: { message: expect.stringContaining("no-such-branch") } });
+    await untouched();
   }, TIMEOUT);
 
   test("a source or a --path that is not there, or cannot be read, says which and keeps the cause", async () => {
@@ -458,7 +450,6 @@ describe("overlay from a git repository", () => {
   test("--path narrows a directory source and is recorded", async () => {
     await run("install", { from: repo, path: "acme" });
     expect(await loadOverlayRecord(project)).toMatchObject({ path: "acme" });
-    expect(existsSync(path.join(project, OVERLAY_RECORD_PATH))).toBe(true);
   });
 });
 
@@ -473,7 +464,7 @@ test("the report names a source without its user", () => {
 describe("keryx skills overlay, from the command line", () => {
   const cli = path.join(import.meta.dir, "..", "cli.ts");
   const keryxIn = (cwd: string, ...args: string[]) => {
-    const result = Bun.spawnSync([process.execPath, cli, "skills", "overlay", ...args], { cwd });
+    const result = Bun.spawnSync([process.execPath, ...SAFE_BUN_SPAWN_ARGS, cli, "skills", "overlay", ...args], { cwd });
     return { code: result.exitCode, out: result.stdout.toString(), err: result.stderr.toString() };
   };
   const keryx = (...args: string[]) => keryxIn(project, ...args);

@@ -125,10 +125,6 @@ describe("AC4 — session/cancel", () => {
 
       const reply = await client.waitFor((m) => m.id === promptId, "the session/prompt reply");
       expect(reply.result).toEqual({ stopReason: "cancelled" });
-
-      // The client never answered `ask.id` — proof the server settled it
-      // locally (F-14) rather than the reply racing an actual client answer.
-      expect(ask.id).toBeDefined();
     } finally {
       await client.kill();
     }

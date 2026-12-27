@@ -47,7 +47,6 @@ export interface ConformChoiceQuestion {
 
 /** AC2's tagging criteria: which state kind a clause belongs to, or that it cannot be checked at all. */
 export const CLAUSE_TAG_CRITERIA = ["pr", "report", "hunk", "not-checkable"] as const;
-export type ClauseTagCriterion = (typeof CLAUSE_TAG_CRITERIA)[number];
 
 /** {@link CLAUSE_TAG_CRITERIA} as the record shape the real `/systemone` endpoint requires for a `choice` question. */
 const CLAUSE_TAG_CRITERIA_RECORD: Readonly<Record<string, string>> = Object.fromEntries(
@@ -113,10 +112,7 @@ const LIST_ITEM_RE = /^ {0,3}(?:[-*+]|\d+[.)])\s+(.+?)\s*$/;
 const CONTINUATION_RE = /^ {2,}(\S.*)$/;
 
 const EXPLICIT_MARKER_RE = /\s*\[(state:(pr|report|hunk)|not-checkable:\s*([^\]]+))\]\s*$/i;
-// A fenced-code-block delimiter (` ``` `/` ~~~ `, any language tag) — tracked
-// so the pre-classifier below can tell a numbered step written INSIDE a
-// fence (this repo's own `api-contracts.mdc` writes its workflow this way)
-// from an ordinary ordered list. The line itself is never a clause.
+// A fenced-code-block delimiter (` ``` `/` ~~~ `, any language tag). The line itself is never a clause.
 const FENCE_DELIMITER_RE = /^\s{0,3}(`{3,}|~{3,})/;
 // A list item introduced by a digit marker (`1.`/`2)`), as opposed to a
 // bullet (`-`/`*`/`+`) — the "ordered" half of {@link ClauseWorkflowContext}.
@@ -284,8 +280,6 @@ function leadVerbReadsAsNoun(trimmed: string, leadTerm: string): boolean {
 export interface ClauseWorkflowContext {
   /** The list marker was a digit (`1.`/`2)`), not a bullet (`-`/`*`/`+`). */
   readonly ordered: boolean;
-  /** The list item sits inside a fenced (` ``` `) code block. */
-  readonly fenced: boolean;
   readonly headingPath: readonly string[];
 }
 
@@ -355,8 +349,7 @@ export function extractReferenceClauses(docText: string): RawReferenceClause[] {
   const headingPath: string[] = [];
   let headingSlug = "root";
   let indexInHeading = 0;
-  let inFence = false;
-  let current: { textLines: string[]; explicit?: ClauseExplicitTag; ordered: boolean; fenced: boolean } | undefined;
+  let current: { textLines: string[]; explicit?: ClauseExplicitTag; ordered: boolean } | undefined;
 
   const flush = (): void => {
     if (current === undefined) return;
@@ -372,7 +365,7 @@ export function extractReferenceClauses(docText: string): RawReferenceClause[] {
       let explicit = current.explicit;
       let preClassified = false;
       if (explicit === undefined) {
-        const reason = preClassifyProcessClause(joined, { ordered: current.ordered, fenced: current.fenced, headingPath });
+        const reason = preClassifyProcessClause(joined, { ordered: current.ordered, headingPath });
         if (reason !== undefined) {
           explicit = { not_checkable_reason: reason };
           preClassified = true;
@@ -392,7 +385,6 @@ export function extractReferenceClauses(docText: string): RawReferenceClause[] {
   for (const rawLine of lines) {
     if (FENCE_DELIMITER_RE.test(rawLine)) {
       flush();
-      inFence = !inFence;
       continue;
     }
     const headingMatch = HEADING_RE.exec(rawLine);
@@ -415,7 +407,7 @@ export function extractReferenceClauses(docText: string): RawReferenceClause[] {
     if (listMatch !== null) {
       flush();
       const { text, explicit } = extractExplicitMarker(listMatch[1]!);
-      current = { textLines: [text], ordered: ORDERED_LIST_ITEM_RE.test(rawLine), fenced: inFence, ...(explicit !== undefined ? { explicit } : {}) };
+      current = { textLines: [text], ordered: ORDERED_LIST_ITEM_RE.test(rawLine), ...(explicit !== undefined ? { explicit } : {}) };
       continue;
     }
     const continuationMatch = current !== undefined ? CONTINUATION_RE.exec(rawLine) : null;

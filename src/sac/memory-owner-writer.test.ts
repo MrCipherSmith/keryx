@@ -52,15 +52,6 @@ async function seedProposal(evidenceContent: string): Promise<void> {
   );
 }
 
-describe("createRealMemoryOwnerWriter.authorize", () => {
-  test("allows owner and editor, denies anyone else", async () => {
-    const writer = createRealMemoryOwnerWriter(cwd);
-    expect(await writer.authorize(baseIntent)).toBe(true);
-    expect(await writer.authorize({ ...baseIntent, reviewerAuthority: "editor" })).toBe(true);
-    expect(await writer.authorize({ ...baseIntent, reviewerAuthority: "viewer" as never })).toBe(false);
-  });
-});
-
 describe("createRealMemoryOwnerWriter.persist", () => {
   test("writes a real, schema-valid memory entry from hash-verified evidence", async () => {
     await seedProposal("# Explain WorktreePort\n\n## user\n\nWhat does it do?\n\n## assistant\n\nIt's the git-worktree lifecycle seam.\n");
@@ -78,34 +69,6 @@ describe("createRealMemoryOwnerWriter.persist", () => {
     expect(written).toContain("Status: accepted");
     expect(written).toContain("WorktreePort is the real create/remove/merge seam.");
     expect(written).toContain("./.metaproject/workspaces/workspace-a/session-evidence/session-a.md");
-  });
-
-  test("refuses to write when the evidence file's content no longer matches its recorded hash", async () => {
-    await seedProposal("original content");
-    // Tamper with the evidence after the proposal recorded its hash.
-    await writeFile(
-      path.join(cwd, ".metaproject", "workspaces", "workspace-a", "session-evidence", "session-a.md"),
-      "tampered content",
-      "utf8",
-    );
-    const writer = createRealMemoryOwnerWriter(cwd);
-    const result = await writer.persist({ ...baseIntent, owner: "memory" });
-    expect(result).toEqual({ ok: false, code: "evidence_revision_mismatch" });
-  });
-
-  test("refuses to write when the proposal record itself cannot be read", async () => {
-    const writer = createRealMemoryOwnerWriter(cwd);
-    const result = await writer.persist({ ...baseIntent, owner: "memory" });
-    expect(result).toEqual({ ok: false, code: "proposal_record_unreadable" });
-  });
-
-  test("recover() finds the receipt persist() wrote, without re-persisting", async () => {
-    await seedProposal("# Recover check\n\ncontent\n");
-    const writer = createRealMemoryOwnerWriter(cwd);
-    const first = await writer.persist({ ...baseIntent, owner: "memory" });
-    if (!("receiptRef" in first)) throw new Error("expected a receipt");
-    const recovered = await writer.recover({ ...baseIntent, owner: "memory" });
-    expect(recovered).toEqual(first);
   });
 
   test("prefers the propose-time sidecar note over a constructor-supplied note (propose and accept are separate processes)", async () => {

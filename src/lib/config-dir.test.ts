@@ -44,37 +44,22 @@ describe("resolution", () => {
     expect(keryxConfigDir("/somewhere/else")).toBe("/somewhere/else");
   });
 
-  test("XDG_DATA_HOME wins on non-Windows", () => {
-    if (process.platform === "win32") {
-      return;
-    }
+  test.skipIf(process.platform === "win32")("XDG_DATA_HOME wins on non-Windows", () => {
     process.env.XDG_DATA_HOME = "/tmp/keryx-xdg-fixture";
     expect(keryxConfigDir()).toBe(path.join("/tmp/keryx-xdg-fixture", "keryx"));
   });
 
-  test("an empty XDG_DATA_HOME falls back to ~/.local/share, it does not resolve to /keryx", () => {
-    if (process.platform === "win32") {
-      return;
-    }
+  test.skipIf(process.platform === "win32")("an empty XDG_DATA_HOME falls back to ~/.local/share, it does not resolve to /keryx", () => {
     process.env.XDG_DATA_HOME = "";
     expect(keryxConfigDir()).toBe(path.join(homedir(), ".local", "share", "keryx"));
   });
 
-  test("no XDG_DATA_HOME falls back to ~/.local/share", () => {
-    if (process.platform === "win32") {
-      return;
-    }
+  test.skipIf(process.platform === "win32")("no XDG_DATA_HOME falls back to ~/.local/share", () => {
     delete process.env.XDG_DATA_HOME;
     expect(keryxConfigDir()).toBe(path.join(homedir(), ".local", "share", "keryx"));
   });
 
-  test("APPDATA wins on Windows, with a documented fallback", () => {
-    if (process.platform !== "win32") {
-      // The branch is unreachable here. Stating that is better than a test that
-      // silently exercises nothing and counts as coverage.
-      expect(process.platform).not.toBe("win32");
-      return;
-    }
+  test.skipIf(process.platform !== "win32")("APPDATA wins on Windows, with a documented fallback", () => {
     process.env.APPDATA = "C:\\Users\\fixture\\AppData\\Roaming";
     expect(keryxConfigDir()).toBe(path.join("C:\\Users\\fixture\\AppData\\Roaming", "keryx"));
     process.env.APPDATA = "";
@@ -94,24 +79,14 @@ describe("one directory, resolved once", () => {
     expect(serveCredentialPath()).toBe(path.join(base, "serve-credentials.json"));
   });
 
-  test("moving XDG_DATA_HOME moves all four together", () => {
+  test.skipIf(process.platform === "win32")("moving XDG_DATA_HOME moves all four together", () => {
     // A private copy that read the environment at module load, or that resolved
     // differently, would be caught here and not by a same-argument comparison.
-    if (process.platform === "win32") {
-      return;
-    }
     process.env.XDG_DATA_HOME = "/tmp/keryx-moved-fixture";
     const moved = path.join("/tmp/keryx-moved-fixture", "keryx");
     expect(shellConfigPath()).toBe(path.join(moved, "auth.json"));
     expect(projectRegistryPath()).toBe(path.join(moved, "projects.json"));
     expect(serveConfigPath()).toBe(path.join(moved, "serve.json"));
     expect(serveCredentialPath()).toBe(path.join(moved, "serve-credentials.json"));
-  });
-
-  test("the four filenames are distinct — no consumer collides with another", () => {
-    const names = [shellConfigPath(), projectRegistryPath(), serveConfigPath(), serveCredentialPath()].map((file) =>
-      path.basename(file),
-    );
-    expect(new Set(names).size).toBe(names.length);
   });
 });

@@ -1,10 +1,5 @@
 import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import {
-  createSpawnSubagentTool,
-  type SpawnSubagentFleetEvent,
-} from "./spawn-subagent-tool";
-import type { NormalizedEvent, ProviderPort, StreamOptions } from "../../provider/types";
 
 const source = (relativePath: string): Promise<string> => readFile(new URL(relativePath, import.meta.url), "utf8");
 
@@ -77,60 +72,4 @@ test("review remediation keeps shell and SAC runtime boundaries acyclic", async 
   for (const dependencies of sacImports.values()) {
     expect(dependencies.some((specifier) => /(?:^|\/)commands\/workspace(?:\.ts)?$/.test(specifier))).toBe(false);
   }
-});
-
-function stubProvider(text: string): ProviderPort {
-  return {
-    describe: () => ({
-      capabilities: {
-        streaming: true,
-        toolCalls: false,
-        parallelToolCalls: false,
-        structuredOutput: false,
-        reasoningMetadata: false,
-        promptCaching: false,
-        vision: false,
-        tokenCounting: false,
-        modelListing: false,
-      },
-      descriptor: { providerId: "architecture-stub" },
-    }),
-    async *stream(_request, options: StreamOptions): AsyncIterable<NormalizedEvent> {
-      yield { kind: "text_delta", sequence: 0, attemptId: options.attemptId, text };
-      yield { kind: "model_end", sequence: 1, attemptId: options.attemptId };
-    },
-  };
-}
-
-function createTool(onFleetEvent?: (event: SpawnSubagentFleetEvent) => void) {
-  return createSpawnSubagentTool({
-    cwd: process.cwd(),
-    getParentModel: () => ({ providerId: "ollama", modelId: "architecture" }),
-    makeProvider: () => stubProvider("Boundary check completed."),
-    getDetectedProviders: () => [{ name: "ollama" }],
-    idSeq: () => "architecture-child",
-    clock: () => "2026-08-26T00:00:00.000Z",
-    ...(onFleetEvent === undefined ? {} : { onFleetEvent }),
-  });
-}
-
-test("spawn_subagent supports injected fleet events and an absent headless sink", async () => {
-  const events: SpawnSubagentFleetEvent[] = [];
-  const eventedResult = await createTool((event) => events.push(event)).invoke({
-    task: "Check the architecture boundary",
-    label: "architecture-check",
-    mode: "read_only",
-  });
-  expect(eventedResult.isError).toBe(false);
-  expect(events.some((event) => event.kind === "upsert" && event.status === "running")).toBe(true);
-  expect(events.some((event) => event.kind === "log" && event.entry.kind === "text")).toBe(true);
-  expect(events.some((event) => event.kind === "upsert" && event.status === "done")).toBe(true);
-
-  const headlessResult = await createTool().invoke({
-    task: "Check the headless architecture boundary",
-    label: "headless-architecture-check",
-    mode: "read_only",
-  });
-  expect(headlessResult.isError).toBe(false);
-  expect(headlessResult.output).toContain("Boundary check completed.");
 });

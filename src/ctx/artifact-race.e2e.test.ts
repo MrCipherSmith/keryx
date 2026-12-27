@@ -23,6 +23,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 const CLI = path.join(REPO_ROOT, "src", "cli.ts");
@@ -78,7 +79,7 @@ async function raceCtxRuns(count: number, env?: Record<string, string>): Promise
   return Promise.all(
     Array.from({ length: count }, async (_unused, index) => {
       const marker = `MARKER-${index}`;
-      const proc = Bun.spawn(["bun", CLI, "ctx", "run", "--", "echo", marker], {
+      const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", "run", "--", "echo", marker], {
         cwd: projectRoot,
         env: { ...process.env, ...env },
         stdout: "pipe",
@@ -188,7 +189,7 @@ test(
     await raceCtxRuns(12);
 
     const read = async (args: string[]): Promise<string> => {
-      const proc = Bun.spawn(["bun", CLI, ...args], {
+      const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], {
         cwd: projectRoot,
         stdout: "pipe",
         stderr: "pipe",

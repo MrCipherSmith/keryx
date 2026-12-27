@@ -1,9 +1,8 @@
 // Tests for child model/provider resolution (flow 088, multi-agent engine
-// Phase 1). Covers acceptance-criteria.md AC1-AC6:
+// Phase 1). Covers acceptance-criteria.md:
 //   - AC1 inherit default (omitted / {kind:"inherit"}) -> parent, source:"inherited"
 //   - AC2 explicit + tier resolution; unknown tier denied
 //   - AC3 fail-closed gates G1 (allowlist) / G2 (network) / G3 (unknown)
-//   - AC4 KERYX_SUBAGENT_MODEL parsing precedence; literal "inherit" == unset
 //   - AC5 providerClass over the real registry + zero new deps (import-only)
 //   - AC6 determinism (identical inputs deep-equal; no clock/RNG)
 import { afterEach, describe, expect, test } from "bun:test";
@@ -16,9 +15,6 @@ import { saveCustomCompatProvider } from "../../lib/provider-config";
 import type { PolicyProfile, PolicyOutcome, PolicyTrustMode } from "../policy/types";
 import {
   classifyProvider,
-  KNOWN_PROVIDER_IDS,
-  parseDispatchModel,
-  parseEnvModel,
   providerClass,
   providerClassIn,
   resolveChildModel,
@@ -170,41 +166,6 @@ describe("resolveChildModel — AC3 fail-closed gates", () => {
   });
 });
 
-describe("resolveChildModel — AC4 env override precedence", () => {
-  test("env override wins over an explicit request with source:env", () => {
-    const req: ChildModelRequest = { kind: "explicit", providerId: "ollama", modelId: "llama3" };
-    const r = resolveChildModel(PARENT, req, deps({ envOverride: { providerId: "anthropic", modelId: "claude-sonnet-4-6" } }));
-    expect(r).toEqual({
-      ok: true,
-      selection: { providerId: "anthropic", modelId: "claude-sonnet-4-6" },
-      source: "env",
-    });
-  });
-
-  test("env override is still gated (denied when not allowlisted)", () => {
-    const r = resolveChildModel(PARENT, undefined, deps({ envOverride: { providerId: "groq", modelId: "x" } }));
-    expect(r.ok).toBe(false);
-  });
-
-  test("parseEnvModel: undefined / empty / 'inherit' are treated as unset", () => {
-    expect(parseEnvModel(undefined)).toBeUndefined();
-    expect(parseEnvModel("")).toBeUndefined();
-    expect(parseEnvModel("   ")).toBeUndefined();
-    expect(parseEnvModel("inherit")).toBeUndefined();
-  });
-
-  test("parseEnvModel: 'provider/model' parses; model keeps inner slashes", () => {
-    expect(parseEnvModel("anthropic/claude-opus-4-8")).toEqual({ providerId: "anthropic", modelId: "claude-opus-4-8" });
-    expect(parseEnvModel("openrouter/openai/gpt-4o-mini")).toEqual({ providerId: "openrouter", modelId: "openai/gpt-4o-mini" });
-  });
-
-  test("parseEnvModel: malformed values are unset (fail-closed)", () => {
-    expect(parseEnvModel("noslash")).toBeUndefined();
-    expect(parseEnvModel("/model")).toBeUndefined();
-    expect(parseEnvModel("provider/")).toBeUndefined();
-  });
-});
-
 describe("providerClass — AC5 registry coverage", () => {
   test("ollama is local, anthropic is network", () => {
     expect(providerClass("ollama")).toBe("local");
@@ -216,7 +177,6 @@ describe("providerClass — AC5 registry coverage", () => {
     // spawn_subagent with "provider \"openai-codex\" is not classifiable".
     expect(providerClass("openai-codex")).toBe("network");
     expect(providerClass("gemini")).toBe("network");
-    expect(KNOWN_PROVIDER_IDS.has("openai-codex")).toBe(true);
   });
 
   test("every registered OpenAI-compat provider classifies as network", () => {
@@ -231,13 +191,6 @@ describe("providerClass — AC5 registry coverage", () => {
     expect(providerClass("totally-made-up")).toBe("unknown");
   });
 
-  test("KNOWN_PROVIDER_IDS matches the non-unknown classifier surface", () => {
-    for (const id of KNOWN_PROVIDER_IDS) {
-      expect(providerClass(id)).not.toBe("unknown");
-    }
-    expect(KNOWN_PROVIDER_IDS.has("anthropic")).toBe(true);
-    expect(KNOWN_PROVIDER_IDS.has("ollama")).toBe(true);
-  });
 });
 
 // Flow 542 (review-architecture w3 F-011): the config read an account id needs is
@@ -305,37 +258,3 @@ describe("resolveChildModel — AC6 determinism", () => {
   });
 });
 
-describe("parseDispatchModel — dispatch model block -> ChildModelRequest (flow 089)", () => {
-  test("undefined block -> undefined (caller inherits)", () => {
-    expect(parseDispatchModel(undefined)).toBeUndefined();
-  });
-
-  test("inherit:true -> {kind:inherit}", () => {
-    expect(parseDispatchModel({ inherit: true })).toEqual({ kind: "inherit" });
-  });
-
-  test("complete provider+model -> explicit", () => {
-    expect(parseDispatchModel({ provider: "ollama", model: "llama3" })).toEqual({
-      kind: "explicit",
-      providerId: "ollama",
-      modelId: "llama3",
-    });
-  });
-
-  test("tier -> {kind:tier}", () => {
-    expect(parseDispatchModel({ tier: "cheap" })).toEqual({ kind: "tier", tier: "cheap" });
-  });
-
-  test("under-specified block (provider without model) falls back to inherit", () => {
-    expect(parseDispatchModel({ provider: "ollama" })).toEqual({ kind: "inherit" });
-    expect(parseDispatchModel({})).toEqual({ kind: "inherit" });
-  });
-
-  test("complete provider+model takes precedence over a tier", () => {
-    expect(parseDispatchModel({ provider: "ollama", model: "llama3", tier: "deep" })).toEqual({
-      kind: "explicit",
-      providerId: "ollama",
-      modelId: "llama3",
-    });
-  });
-});

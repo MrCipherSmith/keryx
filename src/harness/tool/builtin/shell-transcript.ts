@@ -78,27 +78,6 @@ export class TranscriptRecorder {
   }
 }
 
-/** A transcript from two finished streams (the synchronous runner): stdout, then stderr. */
-export function transcriptFromStreams(stdout: string, stderr: string): ShellTranscript {
-  const out = new TranscriptRecorder();
-  out.push(stdout, "stdout");
-  const err = new TranscriptRecorder();
-  err.push(stderr, "stderr");
-  const o = out.snapshot();
-  const e = err.snapshot();
-  // The old `${stdout}\n${stderr}` join, so a short result reads exactly as it did.
-  const full = stdout.length > 0 && stderr.length > 0 ? `${stdout}\n${stderr}` : `${stdout}${stderr}`;
-  return {
-    full: full.length > SHELL_TRANSCRIPT_MAX_CHARS ? full.slice(0, SHELL_TRANSCRIPT_MAX_CHARS) : full,
-    fullTruncated: full.length > SHELL_TRANSCRIPT_MAX_CHARS,
-    stdoutBytes: o.stdoutBytes,
-    stdoutLines: o.stdoutLines,
-    stderrBytes: e.stderrBytes,
-    stderrLines: e.stderrLines,
-    stderrTail: e.stderrTail,
-  };
-}
-
 /** True when the transcript, trimmed, is longer than the inline cap. */
 export function overInlineCap(t: ShellTranscript): boolean {
   return t.full.trim().length > SHELL_INLINE_CAP;

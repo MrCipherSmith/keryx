@@ -291,10 +291,6 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
     }
   }
   function findTarget() {
-    setTarget(null);
-    setNumber("");
-    setReadError("");
-    setApplyError("");
     setLookup({ hint });
   }
   const cancel = () => onClose("cancel");
@@ -310,7 +306,7 @@ export function ReviewLaunchDialog({ flows, defaultFlow, initialTarget, loadTarg
         <form className="review-launch-find" onSubmit={e => { e.preventDefault(); findTarget(); }}>
           <input id={id + "-target"} className="text-input" value={hint} data-autofocus placeholder="GitHub pull request URL or #number"
             onChange={e => {
-              setHint(e.currentTarget.value); setLookup(null); setTarget(null); setNumber(""); setReadError(""); setApplyError("");
+              setHint(e.currentTarget.value); setLookup(null);
             }} />
           <IconButton type="submit" className="review-launch-find-button" label="Find pull request" title="Find pull request"><Icon name="search" size={16} /></IconButton>
         </form>

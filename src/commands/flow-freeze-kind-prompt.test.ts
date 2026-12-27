@@ -123,17 +123,6 @@ describe("flow freeze with criteria that have no verification kind", () => {
     for (const typed of ["n", "N", "no", "NO", " no "]) expect(freezeAnswerProceeds(typed)).toBe(false);
   });
 
-  test("an empty answer freezes and journals the operator's decision", async () => {
-    const { id, dir } = await setup(MIXED);
-    freezePromptIo.interactive = () => true;
-    // Same predicate the real prompt applies to an empty line.
-    freezePromptIo.ask = async () => true;
-    capture();
-    await flowCommand(["freeze", id]);
-    expect(await status(id)).toBe("ready");
-    expect(await readFile(path.join(dir, "journal.md"), "utf8")).toContain("operator froze without a verification kind on AC2, AC4");
-  });
-
   test("--yes skips the prompt, freezes and journals the warning", async () => {
     const { id, dir } = await setup(MIXED);
     let asked = 0;

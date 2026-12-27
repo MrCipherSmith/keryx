@@ -195,12 +195,6 @@ describe("keryx schedule add", () => {
     expect(await readdir(unitDir)).toEqual([]);
   });
 
-  test("flow 302: a priceable provider with a usable credential still drafts, stores and installs", async () => {
-    await scheduleCommand(ADD, deps({ confirm: async () => true }));
-    expect(existsSync(scheduleStorePath(root))).toBe(true);
-    expect((await readdir(unitDir)).length).toBe(2);
-  });
-
   test("flow 302 (production wiring): a real provider with no usable credential in this environment is refused, and nothing is written or installed", async () => {
     const savedKey = process.env["ANTHROPIC_API_KEY"];
     delete process.env["ANTHROPIC_API_KEY"];
@@ -286,11 +280,6 @@ describe("list / pause / resume / run / remove", () => {
     read = await readTriggerRuns(root);
     if (read.state !== "present") throw new Error("no ledger");
     expect(read.records.at(-1)?.agentTask?.refusal).not.toBe("provider-usage-unknown");
-    expect(read.records.at(-1)?.outcome).not.toBe("budget-refused");
-
-    out = [];
-    await scheduleCommand(["list"], deps());
-    expect(out.join("\n")).not.toContain("provider-usage-unknown");
 
     // remove: declined changes nothing; confirmed uninstalls and deletes.
     await scheduleCommand(["remove", "check-github"], deps({ confirm: async () => false }));

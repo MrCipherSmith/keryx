@@ -67,7 +67,6 @@ const askUser = (id: string) => inbound({ id, method: "_keryx/ask_user", params:
   sessionId: "s1", question: "Which format?", options: [{ label: "A", description: "" }, { label: "B", description: "" }], multiSelect: false,
 } });
 const permissionIds = () => session.permissions.map((p) => p.requestId);
-let mounted = true;
 try {
   await React.act(async () => root.render(<Workspace />));
   await waitFor(() => session.state.phase === "ready" && session.state.sessionId === "s1", "s1");
@@ -108,10 +107,7 @@ try {
   await waitFor(() => session.asks.length === 0, "the withdrawn question closed");
   await waitFor(() => answers.has("ask-1"), "the closed question's answer");
 } finally {
-  if (mounted) {
-    mounted = false;
-    await React.act(async () => root.unmount());
-  }
+  await React.act(async () => root.unmount());
   clearMocks();
   await unregisterDom();
 }

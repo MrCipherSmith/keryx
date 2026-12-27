@@ -138,7 +138,6 @@ describe("RelationshipGraph overlay (AC4)", () => {
     const css = readFileSync(new URL("./graph.css", import.meta.url), "utf8");
     const block = /\.metaproject-rgraph\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(block).not.toContain("clamp(");
-    expect(block).not.toContain("block-size: clamp");
     expect(block).toContain("flex: 1 1 auto;");
     expect(block).toContain("min-block-size: 200px;");
   });
@@ -172,7 +171,7 @@ describe("style mapping (AC4)", () => {
     };
     const kinds = Object.keys(expected) as MetaprojectEdgeKind[];
     expect(kinds.length).toBe(9);
-    for (const kind of kinds) expect(layout.edgeKindStyle(kind).lineStyle).toBe(expected[kind]);
+    for (const kind of kinds) expect(layout.edgeKindStyle(kind)).toBe(expected[kind]);
   });
 });
 

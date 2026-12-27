@@ -118,7 +118,7 @@ This closes the exact process-ownership bug class hit live by other tools (FD-in
 
 ### Sandbox Reuse
 
-The background spawner goes through the identical `resolveShellEnv`/`resolveSandboxedSpawn` sandbox-mode resolution, fail-closed launcher refusal, restricted-network masking, and credential/env setup as the synchronous path. These are extracted into shared functions both paths call, not a parallel reimplementation. A background job under `KERYX_SANDBOX_SHELL=strict` gets the same containment as a synchronous one.
+The background spawner goes through the identical `resolveShellEnv`/`resolveShellSpawn` sandbox-mode resolution, fail-closed launcher refusal, restricted-network masking, and credential/env setup as the synchronous path. These are extracted into shared functions both paths call, not a parallel reimplementation. A background job under `KERYX_SANDBOX_SHELL=strict` gets the same containment as a synchronous one.
 
 ### Bounded Resources
 
@@ -198,9 +198,9 @@ Structural mirror of the Subagent Inspector (flow 162), file for file:
 |---------------------|---------------------------|
 | `subagent-bridge.ts` | `src/tui/job-bridge.ts` — module-level `emitBackgroundJob`/`setBackgroundJobListener`, a safe no-op when no TUI is mounted |
 | `subagent-session.ts` (`SubagentSessionStore`) | `src/tui/background-job-session.ts` (`BackgroundJobStore`) — no `clear()`, see above |
-| `subagent-inspector.ts` | `src/tui/background-job-inspector.ts` — `paintBackgroundJobSidebar` (clickable rows, `onMouseDown` → open) + `presentJobInspector`/`openJobInspector` (modal via shared `openModal`, tabs `Output`/`Meta`, footer adds a clickable `[Kill]` row calling the same `JobRegistry.kill()` the model-facing tool uses) |
+| `subagent-inspector.ts` | `src/tui/background-job-inspector.ts` — `presentJobInspector` (opened from the Work card by `src/tui/sidebar-work.ts`; tabs `Output`/`Meta`, footer adds a clickable `[Kill]` row calling the same `JobRegistry.kill()` the model-facing tool uses) |
 
-**Wiring:** `shell.ts` wires `createJobRegistry({..., onEvent: emitBackgroundJob})` for the TUI-facing registry only. The readline registry has no listener to feed. `tui-shell.ts` mounts a "Background Jobs N" panel next to the existing Directory/Activity/Subagents panels, guards its repaint on `hint?.kind !== "output"` (mirroring the sibling `paintSubagents` guard), so a chatty job's output stream does not repaint and potentially destroy a mid-click renderable under the sidebar on every chunk.
+**Wiring:** `shell.ts` wires `createJobRegistry({..., onEvent: emitBackgroundJob})` for the TUI-facing registry only. The readline registry has no listener to feed. `tui-shell.ts` lists jobs in the Work card and repaints the busy footer on every store hint except `output`, so a chatty job does not repaint it on every chunk.
 
 ## Prior Art
 

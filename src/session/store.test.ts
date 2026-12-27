@@ -1,5 +1,5 @@
 import { clearRestoreNotePending, readSessionRestoredFrom, renameSession, recordRemoteOn, recordRemoteOff } from "./store";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -30,6 +30,7 @@ import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools"
 import type { NormalizedMessage, NormalizedRequest } from "../harness/provider/types";
 import { setExecutionPlan } from "./execution-plan";
 import { duePlanNotes } from "./plan-notes";
+import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../security/entropy-gate";
 
 function tempData(): string {
   return mkdtempSync(path.join(tmpdir(), "keryx-session-"));
@@ -385,6 +386,7 @@ test("AC15: a session written by an older version (one shared ts per line, no pe
 
     const resumed = openSession({ cwd: proj, dataDir, continueLast: true });
     expect(resumed.history.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(resumed.history.every((m) => !("reasoning" in m))).toBe(true);
     expect(resumed.history[0]?.ts).toBe("2019-01-01T00:00:00.000Z");
     expect(resumed.history[1]?.ts).toBe("2019-01-01T00:00:00.000Z");
   } finally {
@@ -626,22 +628,6 @@ test("SessionSummary: a corrupt/foreign runMode or courseStatus value degrades t
   }
 });
 
-test("SessionSummary: omitting runMode/courseStatus entirely still parses cleanly — both fields fully optional, every existing consumer unaffected", () => {
-  const dataDir = tempData();
-  const proj = mkdtempSync(path.join(tmpdir(), "keryx-summary-omit-fields-"));
-  try {
-    const created = createSession({ cwd: proj, dataDir, title: "no new fields at all" });
-    const found = findSession(proj, created.summary.id, dataDir);
-    expect(found).toBeDefined();
-    expect(found?.runMode).toBeUndefined();
-    expect(found?.courseStatus).toBeUndefined();
-    expect(listSessions(proj, dataDir)).toHaveLength(1);
-  } finally {
-    rmSync(dataDir, { recursive: true, force: true });
-    rmSync(proj, { recursive: true, force: true });
-  }
-});
-
 test("persisted history redacts secrets in tool-call arguments, not only in message content", () => {
   // The first version of `redactHistory` rewrote `content` and let the spread
   // carry `toolCalls` through untouched, while `writeJsonl` serialises
@@ -671,6 +657,122 @@ test("persisted history redacts secrets in tool-call arguments, not only in mess
       expect(raw).toContain("shell_exec");
     }
   } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+/** The texts among `texts` that a detector read while `run` ran. Every detector pass over a text calls `exec` on it. */
+function scannedDuring(texts: readonly string[], run: () => void): string[] {
+  const wanted = new Set(texts);
+  const scanned = new Set<string>();
+  const exec = RegExp.prototype.exec;
+  const spy = spyOn(RegExp.prototype, "exec").mockImplementation(function (this: RegExp, text: string) {
+    if (wanted.has(text)) scanned.add(text);
+    return exec.call(this, text);
+  });
+  try {
+    run();
+  } finally {
+    spy.mockRestore();
+  }
+  return [...scanned];
+}
+
+test("a save scans only the texts that changed since the previous save", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-redact-once-"));
+  try {
+    let handle = createSession({ cwd: proj, dataDir });
+    const archive: NormalizedMessage[] = [{ role: "user", content: "read the files" }];
+    for (let i = 0; i < 20; i += 1) {
+      archive.push(
+        { role: "assistant", content: `step ${i}`, reasoning: { text: `thinking ${i}` }, toolCalls: [{ id: `c${i}`, name: "read_file", arguments: `{"path":"f${i}.ts"}` }] },
+        { role: "tool", content: `file ${i} token=ghp_${"A".repeat(36)}`, toolCallId: `c${i}` },
+      );
+    }
+    const context = archive.slice(-10);
+    // Without the first message: its text is the session title, which every save tests.
+    const texts = () => archive.slice(1).flatMap((m) => [m.content, m.reasoning?.text ?? "", ...(m.toolCalls ?? []).map((c) => c.arguments)]).filter((t) => t !== "");
+    const save = (): void => {
+      handle = persistHistory(handle, context, { archive });
+    };
+
+    // The control: the first save has to read every text, so the probe sees the detectors.
+    expect(scannedDuring(texts(), save).sort()).toEqual(texts().sort());
+    expect(scannedDuring(texts(), save)).toEqual([]);
+
+    const streaming: NormalizedMessage = { role: "assistant", content: "The answer" };
+    archive.push(streaming);
+    context.push(streaming);
+    expect(scannedDuring(texts(), save)).toEqual(["The answer"]);
+    streaming.content += " is AKIAIOSFODNN7EXAMPLE";
+    expect(scannedDuring(texts(), save)).toEqual([streaming.content]);
+    expect(readFileSync(path.join(handle.dir, "archive.jsonl"), "utf8")).not.toContain("AKIAIOSFODNN7EXAMPLE");
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test("a message edited in place after a save is redacted as it is now, in every field and file", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-redact-edited-"));
+  try {
+    let handle = createSession({ cwd: proj, dataDir });
+    const secret = `ghp_${"A".repeat(36)}`;
+    const call = { id: "c1", name: "shell_exec", arguments: "{}" };
+    const reasoning = { text: "hm" };
+    const message: NormalizedMessage = { role: "assistant", content: "ok" };
+    const save = (): string => {
+      handle = persistHistory(handle, [message], { archive: [message] });
+      const bodies = ["context.jsonl", "archive.jsonl", "transcript.jsonl"].map((file) => readFileSync(path.join(handle.dir, file), "utf8"));
+      expect(new Set(bodies).size).toBe(1);
+      return bodies[0]!;
+    };
+    save();
+    const edits: Array<() => void> = [
+      () => { message.content = `now ${secret}`; },
+      () => { message.reasoning = reasoning; },
+      () => { reasoning.text = `the key is ${secret}`; },
+      () => { message.toolCalls = [call]; },
+      () => { call.arguments = JSON.stringify({ command: `echo ${secret}` }); },
+      () => { message.toolCalls = [{ ...call, id: "c0", arguments: `{"token":"${secret}"}` }, call]; },
+      () => { message.content = "done"; },
+    ];
+    for (const edit of edits) {
+      edit();
+      const body = save();
+      expect(body).not.toContain(secret);
+      // A copy that was never saved is redacted from nothing: the same row.
+      const fresh = persistHistory(createSession({ cwd: proj, dataDir }), [structuredClone(message)]);
+      const row = (text: string): object => ({ ...(JSON.parse(text) as object), ts: "" });
+      expect(row(body)).toEqual(row(readFileSync(path.join(fresh.dir, "context.jsonl"), "utf8")));
+    }
+    expect(save()).toContain("done");
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+    rmSync(proj, { recursive: true, force: true });
+  }
+});
+
+test("a change of the entropy setting reaches messages that were already saved", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-redact-entropy-"));
+  try {
+    const opaque = "qV7xT2mK9pLwZ4nR8sYb3cHd6fJg1uAe";
+    const history: NormalizedMessage[] = [{ role: "tool", content: `token: ${opaque}`, toolCallId: "c1" }];
+    let handle = createSession({ cwd: proj, dataDir });
+    const save = (): string => {
+      handle = persistHistory(handle, history);
+      return readFileSync(path.join(handle.dir, "archive.jsonl"), "utf8");
+    };
+    setEntropyBackendEnabledForTests(false);
+    expect(save()).toContain(opaque);
+    setEntropyBackendEnabledForTests(true);
+    expect(save()).not.toContain(opaque);
+  } finally {
+    resetEntropyGateForTests();
     rmSync(dataDir, { recursive: true, force: true });
     rmSync(proj, { recursive: true, force: true });
   }
@@ -781,27 +883,6 @@ test("flow 268 T11: a transcript line with malformed reasoning is ignored while 
     expect(resumed.history[2]?.reasoning).toBeUndefined();
     // The well-formed replay entries (data: null is still a present key) survive, without a malformed producer or binding.
     expect(resumed.history[3]?.reasoning?.replay).toEqual([{ providerId: "p", kind: "k", data: null }, { providerId: "p", kind: "k2", data: 1 }]);
-  } finally {
-    rmSync(proj, { recursive: true, force: true });
-    rmSync(dataDir, { recursive: true, force: true });
-  }
-});
-
-test("flow 268 T11: a legacy transcript line with no reasoning field at all still loads, with no reasoning key", () => {
-  const dataDir = tempData();
-  const proj = mkdtempSync(path.join(tmpdir(), "keryx-reasoning-legacy-"));
-  try {
-    const created = openSession({ cwd: proj, dataDir, provider: "p", model: "m" });
-    const contextFile = path.join(created.handle.dir, "context.jsonl");
-    const lines = [
-      JSON.stringify({ role: "user", content: "old turn", ts: "2019-01-01T00:00:00.000Z", kind: "message" }),
-      JSON.stringify({ role: "assistant", content: "old reply", ts: "2019-01-01T00:00:00.000Z", kind: "message" }),
-    ];
-    writeFileSync(contextFile, `${lines.join("\n")}\n`);
-
-    const resumed = openSession({ cwd: proj, dataDir, continueLast: true });
-    expect(resumed.history.map((m) => m.role)).toEqual(["user", "assistant"]);
-    expect(resumed.history.every((m) => !("reasoning" in m))).toBe(true);
   } finally {
     rmSync(proj, { recursive: true, force: true });
     rmSync(dataDir, { recursive: true, force: true });

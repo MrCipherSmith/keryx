@@ -303,7 +303,6 @@ test("collect — test-file imports are excluded from module Depends on/Depended
     // Production import counts once; the test file's import of the same pair
     // adds nothing to the edge count.
     expect(alpha).toContain("- `src/beta` - 1 import(s)");
-    expect(alpha).not.toContain("- `src/beta` - 2 import(s)");
     // Nothing production-side imports alpha; its only cross-module edges come
     // from its own test file, so the section never appears on the page.
     expect(alpha).not.toContain("### Depended on by");
@@ -311,7 +310,6 @@ test("collect — test-file imports are excluded from module Depends on/Depended
     // test file doubled it to 2.
     expect(beta).toContain("### Depended on by");
     expect(beta).toContain("- `src/alpha` - 1 import(s)");
-    expect(beta).not.toContain("- `src/alpha` - 2 import(s)");
     // d.test.ts is a production import BY b2.ts, so src/delta stays counted.
     expect(beta).toContain("- `src/delta` - 1 import(s)");
     // The exclusion is stated ON the page: an absent section never reads as

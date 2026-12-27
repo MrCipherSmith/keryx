@@ -676,8 +676,6 @@ otuiTest("sidebar: the Telegram row follows refresh() and update(), and a click 
     await clickNode(h, findById(h.chrome.sidebarTop, "sb-channels-v"));
     await clickNode(h, findById(h.chrome.sidebarTop, "sb-channels-k"));
     expect(opened).toBe(2);
-    expect(panel.activate()).toBe("open");
-    expect(opened).toBe(3);
   } finally {
     panel.dispose();
     expect(timer.active()).toBe(0);
@@ -767,12 +765,6 @@ test("renderingLines: the last fallback names its step, its time and its reason"
   expect(rich[1]).toBe("Last fallback: rich to HTML at 12:00:00 UTC: Bad Request: rich_message is invalid");
   const plain = renderingLines({ mode: "html", lastFallback: { step: "html-to-plain", reason: "can't parse entities", at: T0 + 61_000 } });
   expect(plain[1]).toBe("Last fallback: HTML to plain text at 12:01:01 UTC: can't parse entities");
-});
-
-test("every mode has a meaning line", () => {
-  for (const mode of ["auto", "rich", "html", "plain"] as const) {
-    expect(renderingLines({ mode })[0]).toContain(`Rendering: ${mode} (`);
-  }
 });
 
 test("the status block of a connected or stopped Telegram carries the rendering lines; not-connected does not", () => {

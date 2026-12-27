@@ -18,7 +18,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
-import { assertEventValid } from "./provider-port";
 // PINNED API (see dispatch): F-01 exports these from "./fake-provider".
 // - `FakeProvider` implements `ProviderPort`; constructor takes the in-memory
 //   transcript list; `stream()` selects the transcript whose `requestHash`
@@ -27,19 +26,6 @@ import { assertEventValid } from "./provider-port";
 //   fixtures are keyed by.
 import { FakeProvider, type FakeProviderTranscript, requestHashOf } from "./fake-provider";
 import type { NormalizedEvent, NormalizedRequest, StreamOptions } from "./types";
-
-// Frozen schemas dir, computed relative to this file
-// (src/harness/provider/ -> repo root).
-const SCHEMA_DIR = path.join(
-  import.meta.dir,
-  "..",
-  "..",
-  "..",
-  "docs",
-  "requirements",
-  "keryx-project-agent-harness",
-  "schemas",
-);
 
 const FIXTURES_DIR = path.join(import.meta.dir, "fixtures", "transcripts");
 
@@ -305,18 +291,6 @@ describe("FakeProvider replays each committed transcript into the expected Norma
 // --- 2. Determinism -------------------------------------------------------------
 
 describe("FakeProvider replay is deterministic", () => {
-  test("replaying the same transcript twice (fresh FakeProvider instances) yields byte-identical NormalizedEvent snapshots", async () => {
-    const transcript = loadTranscript("tool-call.json");
-    const request = buildRequest("request-determinism");
-    const matched = withMatchingHash(transcript, request);
-
-    const first = await replay(matched, request, "attempt-determinism");
-    const second = await replay(matched, request, "attempt-determinism");
-
-    expect(first.length).toBeGreaterThan(0);
-    expect(JSON.stringify(first)).toBe(JSON.stringify(second));
-  });
-
   test("replaying every fixture twice is byte-identical, per fixture", async () => {
     const files = [
       "text-deltas.json",
@@ -362,51 +336,5 @@ describe("FakeProvider performs no network I/O", () => {
     }
 
     expect(called).toBe(false);
-  });
-});
-
-// --- 4. Schema validity of emitted events ----------------------------------------
-
-describe("emitted NormalizedEvents vs. harness-event.schema.json", () => {
-  test("a bare NormalizedEvent has no 1:1 mapping to the durable harness-event envelope and is correctly rejected", async () => {
-    // harness-event.schema.json describes the DURABLE event envelope
-    // (schemaVersion/eventId/runId/sessionId/correlationId/sequence/eventType/
-    // timestamp/source/reliability/payload), which is a different shape from
-    // the in-memory NormalizedEvent this suite replays (kind/sequence/
-    // attemptId/text/toolCallId/...). There is no 1:1 mapping at this layer —
-    // constructing a durable envelope from a NormalizedEvent is a harness
-    // event-emission concern outside FakeProvider/F-01's scope. This test
-    // documents that gap precisely: passing a bare NormalizedEvent directly
-    // is expected to fail validation (missing eventId/runId/sessionId/
-    // correlationId/timestamp/source/reliability; `kind`/`attemptId`/`text`/
-    // etc. are also rejected as additional properties).
-    const { events } = await replayFixture("text-deltas.json", "attempt-schema-gap");
-    const bareEvent = events[1]!; // a text_delta NormalizedEvent
-    const result = assertEventValid(bareEvent, SCHEMA_DIR);
-    expect(result.valid).toBe(false);
-    expect(result.errors.length).toBeGreaterThan(0);
-  });
-
-  test("a hand-built minimal envelope wrapping a model NormalizedEvent's attemptId validates against harness-event.schema.json", () => {
-    // Demonstrates the defensible bridging shape a later harness
-    // event-emission layer would use: the envelope's `model` payload variant
-    // only requires `kind`/`modelAttemptId`, which a NormalizedEvent's
-    // `attemptId` maps onto directly.
-    const envelope = {
-      schemaVersion: 1,
-      eventId: "event-fixture-1",
-      runId: "run-fixture",
-      sessionId: "session-fixture",
-      correlationId: "correlation-fixture",
-      sequence: 0,
-      eventType: "model_start",
-      timestamp: "2026-01-01T00:00:00Z",
-      source: "provider",
-      reliability: "exact",
-      payload: { kind: "model", modelAttemptId: "attempt-schema-gap" },
-    };
-    const result = assertEventValid(envelope, SCHEMA_DIR);
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
   });
 });

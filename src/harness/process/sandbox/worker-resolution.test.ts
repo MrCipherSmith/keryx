@@ -15,12 +15,8 @@ describe("proxy worker resolution", () => {
   // dynamic `new Worker(new URL(...))` reference, so the worker is a SEPARATE
   // build entry emitted next to cli.js. If that entry is dropped, every
   // restricted-network run fails with `ModuleNotFound .../proxy-worker.ts`.
-  test("a built dist ships proxy-worker.js next to cli.js", () => {
-    const dist = path.join(process.cwd(), "dist");
-    const cli = path.join(dist, "cli.js");
-    if (!existsSync(cli)) {
-      return; // nothing built in this environment — nothing to assert
-    }
+  const dist = path.join(process.cwd(), "dist");
+  test.skipIf(!existsSync(path.join(dist, "cli.js")))("a built dist ships proxy-worker.js next to cli.js", () => {
     expect(existsSync(path.join(dist, "proxy-worker.js"))).toBe(true);
   });
 

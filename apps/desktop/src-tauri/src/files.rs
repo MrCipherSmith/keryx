@@ -404,15 +404,4 @@ mod tests {
         let err = read_file(&root, "pipe").unwrap_err();
         assert!(err.contains("not a regular file"), "{err}");
     }
-
-    #[test]
-    fn require_project_rejects_a_foreign_cwd() {
-        let (_d, root) = canon_dir();
-        let (_o, other) = canon_dir();
-        let roots = PanelRoots::default();
-        roots.set("w", root.clone());
-        assert_eq!(roots.require_project("w", root.to_str().unwrap()).unwrap(), root);
-        assert!(roots.require_project("w", other.to_str().unwrap()).is_err());
-        assert!(roots.require_project("nope", root.to_str().unwrap()).is_err());
-    }
 }

@@ -518,7 +518,6 @@ describe("Add tab — another account of a connected provider", () => {
 
       const done = await waitFor(h, (f) => f.includes("connected —") && f.includes("[Disconnect]"));
       expect(done).toContain("work (DeepSeek) connected — 2 model(s)");
-      expect(done).toContain("work (DeepSeek)");
       expect(done).not.toContain(SECOND_KEY);
       expect(bearers.at(-1)).toBe(`Bearer ${SECOND_KEY}`);
 
@@ -539,33 +538,6 @@ describe("Add tab — another account of a connected provider", () => {
       const add = await waitFor(h, (f) => f.includes("Add custom provider"));
       expect(add).not.toContain("work");
       expect(loadShellConfig(configDir).providerAccounts).toEqual({});
-
-      await pressEscape(h);
-      expect(await pending).toBeUndefined();
-    } finally {
-      h.destroy();
-    }
-  });
-
-  otuiTest("a refused name is shown inline and asked again; nothing is saved until a name is accepted", async () => {
-    const otui = requireOtui();
-    const h = await mountChrome(otui);
-    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
-    const { fetchFn } = keyedFetch();
-    try {
-      const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
-      await openAddAnotherAccount(h, "DeepSeek");
-      h.mockInput.pressEnter();
-      await waitFor(h, (f) => f.includes("Name the new DeepSeek account"));
-      await retype(h, "groq");
-      h.mockInput.pressEnter();
-      const refused = await waitFor(h, (f) => f.includes("is the id of another account"));
-      expect(refused).toContain('account name "groq" is the id of another account (groq)');
-      expect(listProviderAccounts(configDir)).toEqual([]);
-
-      await pressEscape(h); // back out of the name step: nothing created
-      await waitFor(h, (f) => f.includes("Add custom provider") && !f.includes("Name the new"));
-      expect(listProviderAccounts(configDir)).toEqual([]);
 
       await pressEscape(h);
       expect(await pending).toBeUndefined();
@@ -685,6 +657,9 @@ describe("Add tab — another account of a connected provider", () => {
       h.mockInput.pressEnter();
       await waitFor(h, (f) => f.includes("rejected the credential"));
       expect(listProviderAccounts(configDir)).toEqual([]); // no record while asked again
+      const asked = readFileSync(shellConfigPath(configDir), "utf8");
+      expect(asked).not.toContain("sk-wrong");
+      expect(asked).not.toContain("deepseek-2");
 
       await pressEscape(h);
       await waitFor(h, (f) => f.includes("Add custom provider") && !f.includes("API key"));
@@ -692,6 +667,9 @@ describe("Add tab — another account of a connected provider", () => {
       expect(config.providerAccounts ?? {}).toEqual({});
       expect(config.apiKeys).toEqual({ DEEPSEEK_API_KEY: FIRST_KEY });
       expect(config.baseUrls?.["deepseek-2"]).toBeUndefined(); // no endpoint left behind (AC9)
+      const left = readFileSync(shellConfigPath(configDir), "utf8");
+      expect(left).not.toContain("sk-wrong");
+      expect(left).not.toContain("deepseek-2");
 
       await pressEscape(h);
       expect(await pending).toBeUndefined();
@@ -747,40 +725,6 @@ describe("Add tab — another account of a connected provider", () => {
       expect(await pending).toBeUndefined();
     } finally {
       release();
-      h.destroy();
-    }
-  });
-
-  otuiTest("a key the check refuses leaves no account record and no key, while asked again and after", async () => {
-    const otui = requireOtui();
-    const h = await mountChrome(otui);
-    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
-    const { fetchFn } = keyedFetch([FIRST_KEY]);
-    try {
-      const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
-      await openAddAnotherAccount(h, "DeepSeek");
-      h.mockInput.pressEnter();
-      await waitFor(h, (f) => f.includes("Name the new DeepSeek account"));
-      h.mockInput.pressEnter();
-      await keepEndpoint(h, "deepseek-2 (DeepSeek)");
-      await waitFor(h, (f) => f.includes("API key"));
-      await h.mockInput.typeText("sk-wrong");
-      h.mockInput.pressEnter();
-      await waitFor(h, (f) => f.includes("rejected the credential"));
-      const asked = readFileSync(shellConfigPath(configDir), "utf8");
-      expect(asked).not.toContain("sk-wrong");
-      expect(asked).not.toContain("deepseek-2");
-      expect(listProviderAccounts(configDir)).toEqual([]);
-
-      await pressEscape(h);
-      await waitFor(h, (f) => f.includes("Add custom provider") && !f.includes("API key"));
-      const left = readFileSync(shellConfigPath(configDir), "utf8");
-      expect(left).not.toContain("sk-wrong");
-      expect(left).not.toContain("deepseek-2");
-
-      await pressEscape(h);
-      expect(await pending).toBeUndefined();
-    } finally {
       h.destroy();
     }
   });
@@ -1088,7 +1032,9 @@ describe("Add tab — another account of a connected provider", () => {
       await waitFor(h, (f) => f.includes("Name the new DeepSeek account"));
       await retype(h, "groq");
       h.mockInput.pressEnter();
-      await waitFor(h, (f) => f.includes("is the id of another account"));
+      const refused = await waitFor(h, (f) => f.includes("is the id of another account"));
+      expect(refused).toContain('account name "groq" is the id of another account (groq)');
+      expect(listProviderAccounts(configDir)).toEqual([]);
       // The field still holds "groq": one more character makes it "groqq", which is free.
       await h.mockInput.typeText("q");
       h.mockInput.pressEnter();
@@ -1176,6 +1122,7 @@ describe("Add tab — another account of a connected provider", () => {
 
       await pressEscape(h);
       await waitFor(h, (f) => f.includes("Add custom provider") && !f.includes("Name the new"));
+      expect(listProviderAccounts(configDir)).toEqual([]);
       await pressEscape(h);
       expect(await pending).toBeUndefined();
     } finally {
@@ -1241,8 +1188,7 @@ describe("Connected tab — account rows", () => {
       const rename = locate(frame, "deepseek-2 (DeepSeek)", "[Rename]");
       expect(rename.col).toBeGreaterThan(0);
       await h.mockMouse.click(rename.col, rename.row);
-      const step = await waitFor(h, (f) => f.includes("Rename deepseek-2 (DeepSeek)"));
-      expect(step).toContain("deepseek-2");
+      await waitFor(h, (f) => f.includes("Rename deepseek-2 (DeepSeek)"));
 
       await retype(h, "deepseek");
       h.mockInput.pressEnter();

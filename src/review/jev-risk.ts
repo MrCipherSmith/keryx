@@ -49,6 +49,7 @@
 //    (`nearbyTestFiles`) — it is just no longer sufficient on its own to
 //    suppress a finding.
 
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { hunkClauseFacts, hunkRedactedStateText } from "./conform-state";
 import { estimateTokens } from "./cost";
 import type { ScopedRegion } from "./scope";
@@ -242,7 +243,6 @@ export interface RiskHunkFacts {
   readonly region: ScopedRegion;
   readonly pathClasses: readonly RiskPathClass[];
   readonly exportedSymbols: readonly string[];
-  readonly changedLines: number;
   readonly nearbyTestFiles: readonly string[];
   /** Subset of `nearbyTestFiles` whose OWN diff text gives evidence it reaches this hunk (`testHunkEvidence`). */
   readonly evidencedTestFiles: readonly string[];
@@ -288,7 +288,6 @@ export function computeHunkRiskFacts(
     region,
     pathClasses: pathClassification.classes,
     exportedSymbols,
-    changedLines: region.changedLines,
     nearbyTestFiles,
     evidencedTestFiles,
     hasNearbyTest: evidencedTestFiles.length > 0,
@@ -442,7 +441,6 @@ export interface RiskHunkSelection {
   /** Docs (`.md`/`.txt`) hunks — excluded before the budget is even applied; see `isNonCodeHunk`. */
   readonly notCode: readonly ScopedRegion[];
   readonly maxCalls: number;
-  readonly pairsSelected: number;
   readonly pairsSkipped: number;
 }
 
@@ -459,7 +457,6 @@ export function selectRiskHunks(regions: readonly ScopedRegion[], maxCalls: numb
     skipped,
     notCode,
     maxCalls: cap,
-    pairsSelected: selected.length * RISK_DIMENSIONS.length,
     pairsSkipped: skipped.length * RISK_DIMENSIONS.length,
   };
 }
@@ -670,7 +667,7 @@ export function renderRiskMarkdown(result: JevRiskRunResult): string {
   }
   if (result.findings.length === 0) {
     lines.push("_no findings at or above threshold with no nearby test_");
-    return `${lines.join("\n")}\n`;
+    return `${terminalSafeLines(lines)}\n`;
   }
   lines.push("## Findings", "");
   for (const finding of result.findings) {
@@ -682,5 +679,5 @@ export function renderRiskMarkdown(result: JevRiskRunResult): string {
     lines.push(`- **Confidence**: ${finding.confidence}`);
     lines.push(`- **Quote**: \`${finding.quote}\``, "");
   }
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }

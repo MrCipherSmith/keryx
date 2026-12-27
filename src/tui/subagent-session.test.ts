@@ -1,16 +1,12 @@
 // Flow 162 — subagent session store + list/work formatters (AC1, AC3, AC5).
 import { expect, test } from "bun:test";
-import { SIDEBAR_TEXT_WIDTH } from "./shell-chrome";
 import {
   MAX_SUBAGENT_EVENT_CHARS,
   MAX_SUBAGENT_EVENTS,
   SubagentSessionStore,
   formatElapsed,
-  formatSubagentList,
   formatSubagentMeta,
-  formatSubagentRow,
   formatSubagentWork,
-  EXTERNAL_SUBAGENT_MARK,
   type SubagentSession,
 } from "./subagent-session";
 
@@ -72,29 +68,6 @@ test("clear() on an already-empty store is a no-op (no listener notification)", 
   store.clear();
 
   expect(notified).toBe(false);
-});
-
-test("AC1: formatSubagentList prints every child and never +N more", () => {
-  const rows = Array.from({ length: 20 }, (_, i) =>
-    session({ id: `sub:${i}`, label: `worker-${i}`, status: i === 0 ? "running" : "done" }),
-  );
-  const text = formatSubagentList(rows, SIDEBAR_TEXT_WIDTH);
-  expect(text).toContain("Subagents 20");
-  expect(text).not.toMatch(/\+\d+ more/);
-  for (let i = 0; i < 20; i += 1) {
-    expect(text).toContain(`worker-${i}`);
-  }
-});
-
-test("formatSubagentRow is one sidebar line with glyph, label, and phase", () => {
-  const line = formatSubagentRow(
-    session({ id: "sub:1", label: "review-logic", status: "running", detail: "thinking" }),
-    SIDEBAR_TEXT_WIDTH,
-  );
-  expect(line).toContain("◐");
-  expect(line).toContain("review-logic");
-  expect(line).toMatch(/think/i);
-  expect(line.length).toBeLessThanOrEqual(SIDEBAR_TEXT_WIDTH);
 });
 
 test("AC3: formatSubagentWork includes task and ordered tool/text/reasoning events", () => {
@@ -190,23 +163,6 @@ test("store clips long log text and ring-buffers events while keeping the task",
 // An optional field on the EXISTING record, not a parallel sidebar: the two
 // kinds of child are the same thing to the operator, and splitting the list
 // would separate them purely by how they happen to be executed.
-
-test("an external child's row carries the runtime mark; a native one does not", () => {
-  const native = formatSubagentRow(session({ id: "sub:1", label: "review" }));
-  const ext = formatSubagentRow(session({ id: "sub:2", label: "review", runtime: "external" }));
-  expect(native).not.toContain(EXTERNAL_SUBAGENT_MARK);
-  expect(ext).toContain(EXTERNAL_SUBAGENT_MARK);
-});
-
-test("the mark comes out of the LABEL budget, so the row never outgrows the column", () => {
-  const width = SIDEBAR_TEXT_WIDTH;
-  const ext = formatSubagentRow(
-    session({ id: "sub:1", label: "a-very-long-subagent-label", runtime: "external", detail: "read-only" }),
-    width,
-  );
-  // A row that grows to fit a marker wraps and destroys the list's alignment.
-  expect(ext.length).toBeLessThanOrEqual(width);
-});
 
 test("Meta names the runtime and the agent, so 'which CLI spent my subscription' is answerable", () => {
   const meta = formatSubagentMeta(

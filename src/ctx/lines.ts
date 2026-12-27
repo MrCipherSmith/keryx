@@ -201,10 +201,6 @@ export type Compaction = {
   lines: string[];
   /** Source lines not present in `lines`. */
   omitted: number;
-  /** Verdict lines rescued out of the omitted range. */
-  rescued: number;
-  /** Verdict lines in the omitted range that did not fit the budget. */
-  droppedVerdicts: number;
   /**
    * Where the omitted lines actually are, as addressable source ranges.
    *
@@ -232,7 +228,7 @@ export function compactLines(
   context?: LineStreamContext,
 ): Compaction {
   if (lines.length <= limit) {
-    return { lines, omitted: 0, rescued: 0, droppedVerdicts: 0, omittedRanges: [] };
+    return { lines, omitted: 0, omittedRanges: [] };
   }
 
   const head = Math.ceil(limit * 0.45);
@@ -261,8 +257,6 @@ export function compactLines(
       ...lines.slice(lines.length - tail),
     ],
     omitted,
-    rescued: rescued.length,
-    droppedVerdicts: verdicts.length - rescued.length,
     omittedRanges: omittedRanges(lines, head, lines.length - tail, new Set(rescued)),
   };
 }

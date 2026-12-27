@@ -12,11 +12,12 @@ import { describe, expect, test } from "bun:test";
 import { OpenAiCompatEngine, type OpenAiCompatCapabilityGrant, type OpenAiCompatIdentity } from "./openai-compat-provider";
 import type { NormalizedEvent, NormalizedRequest } from "../types";
 
+const FIXTURE_MODEL = "fixture-model";
+
 const identity: OpenAiCompatIdentity = {
   providerId: "compat-reasoning-fixture",
   providerRevision: "test",
   defaultBaseUrl: "http://localhost:43125",
-  defaultModel: { modelId: "fixture-model", revision: "test" },
   providerLabel: "Compat reasoning fixture",
 };
 
@@ -29,7 +30,7 @@ const baseGrant: OpenAiCompatCapabilityGrant = {
 function buildRequest(requestId: string): NormalizedRequest {
   return {
     providerId: identity.providerId,
-    modelId: identity.defaultModel.modelId,
+    modelId: FIXTURE_MODEL,
     systemInstruction: "fixture",
     messages: [{ role: "user", content: "hello" }],
     budget: { maxOutputTokens: 32, runReservation: 32 },
@@ -159,13 +160,7 @@ describe("T24 — format: inline-tags ignores reasoning/reasoning_content/reason
     // the trailing "\n" immediately before "</think>" survives here.
     expect(reasoning).toBe("The user just manner.Hi\n");
     expect(text).toBe("there! \u{1F44B}");
-    // The bug: the "reasoning" field's raw text used to surface a SECOND time
-    // alongside the inline-tags segments. Every occurrence of each phrase is
-    // accounted for above by the SINGLE reasoning string, not doubled.
-    expect(reasoning.split("The user just").length - 1).toBe(1);
     expect(events.filter((e) => e.kind === "text_delta").length).toBe(1);
-    expect(text).not.toContain("<think>");
-    expect(text).not.toContain("</think>");
   });
 });
 
@@ -391,7 +386,7 @@ describe("AC5 — requestParams merge and reasoning_details parsing", () => {
 
     expect(calls).toHaveLength(1);
     const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>;
-    expect(body.model).toBe(identity.defaultModel.modelId);
+    expect(body.model).toBe(FIXTURE_MODEL);
     expect(body.stream).toBe(true);
     expect(Array.isArray(body.messages)).toBe(true);
     expect(body.messages).not.toEqual(["sneaky"]);

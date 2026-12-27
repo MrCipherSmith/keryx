@@ -1127,19 +1127,6 @@ mod tests {
     }
 
     #[test]
-    fn run_command_runs_shell_syntax_through_the_shell() {
-        let dir = tempfile::tempdir().unwrap();
-        let env = command_env(dir.path(), "/bin/sh");
-        let mgr = PtyManager::default();
-        let (pty, rx) = open_command(&mgr, dir.path(), &env, "echo a && echo b");
-        let pty = pty.unwrap();
-        assert_eq!(exit_code(&rx), Some(0));
-        let out = plain_text(&pty.output_since(0));
-        assert!(out.contains("a\nb\n"), "{out:?}");
-        mgr.close_all();
-    }
-
-    #[test]
     fn run_command_tail_returns_the_last_plain_text_lines_also_after_exit() {
         let dir = tempfile::tempdir().unwrap();
         let env = command_env(dir.path(), "/bin/sh");

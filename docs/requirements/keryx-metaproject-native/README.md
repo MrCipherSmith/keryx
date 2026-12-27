@@ -15,14 +15,14 @@ Runtime evidence (Phases 1–3):
 
 - **Phase 1 — port + reference adapter (MP-1, MP-2):** `src/harness/tool/metaproject-port.ts`
   defines the typed `MetaprojectPort` interface (`searchCode`, `graphAffected`,
-  `graphQuery`, `memorySearch`, `readWiki`, `describeContext` + additive optional
+  `graphQuery`, `memorySearch`, `readWiki` + additive optional
   operations `graphPath`, `testRelated`, `healthStatus`, `graphSymbol`, `repomap`,
   `wikiAsk` from flows 043/044). `src/harness/tool/metaproject-adapter.ts`
   (`createMetaprojectAdapter(cwd, deps?)`) delegates to the existing
   `createGdgraphService` / `createMemoryService` facades (flow 037).
 - **Phase 2 — single-source operation descriptors (MP-3):**
   `src/harness/tool/metaproject-operations.ts` exports `METAPROJECT_OPERATIONS`,
-  `toInteractiveTools`, `toToolDefinitions`, and shared formatters (flow 038).
+  `toInteractiveTools`, and shared formatters (flow 038).
 - **Phase 3 — universal Task Manager schema (MP-4):** `src/flow/schema.ts`
   `flowStateSchema()` is the runtime source of truth and is asserted
   byte-consistent with this package's

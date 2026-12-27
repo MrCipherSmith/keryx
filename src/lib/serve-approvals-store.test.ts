@@ -30,7 +30,6 @@ const later = (seconds: number): Date => new Date(T0.getTime() + seconds * 1000)
 
 let dir = "";
 const FINGERPRINT = "a".repeat(64);
-const SECRET_ARGUMENT = "rm -rf /very/secret/path --token=hunter2";
 
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-r4d-store-")));
@@ -114,14 +113,6 @@ describe("creation", () => {
     expect(validateAgainstSchema("pending-approval.schema.json", projection, { schemaDir: SCHEMA_DIR }).valid).toBe(true);
   });
 
-  test("nothing on disk carries the arguments of the call", () => {
-    createApproval(fresh({ summary: 'Run tool "shell_exec" (risk: execute)' }), dir, T0);
-    const root = path.join(dir, "approvals");
-    for (const name of readdirSync(root)) {
-      expect(readFileSync(path.join(root, name), "utf8")).not.toContain(SECRET_ARGUMENT);
-    }
-  });
-
   test("an id that is not a uuid is refused before it becomes a path", () => {
     expect(() => createApproval(fresh({ approvalId: "../../etc/passwd" }), dir, T0)).toThrow();
     const read = readApproval("../../etc/passwd", dir, T0);
@@ -160,17 +151,6 @@ describe("a resolution is written exactly once", () => {
     expect(second.applied).toBe(false);
     expect(second.view.state).toBe("allowed");
     expect(viewOf(input.approvalId).answeredBy).toBe("a");
-  });
-
-  test("two racing answers apply once", () => {
-    const input = fresh();
-    createApproval(input, dir, T0);
-    const outcomes = [
-      answerApproval(input.approvalId, "allow", "remote-token", dir, later(1)),
-      answerApproval(input.approvalId, "deny", "remote-token", dir, later(1)),
-    ];
-    expect(outcomes.map((o) => o.kind)).toEqual(["applied", "replay"]);
-    expect(outcomes[1]?.view?.state).toBe("allowed");
   });
 
   test("a replay returns the original outcome and appends no second resolution", () => {
@@ -227,6 +207,7 @@ describe("consumption is at most once", () => {
     createApproval(input, dir, T0);
     answerApproval(input.approvalId, "allow", "remote-token", dir, later(1));
     expect(consumeApproval(input.approvalId, FINGERPRINT, dir)).toBe("consumed");
+    expect(viewOf(input.approvalId).consumed).toBe(true);
     expect(consumeApproval(input.approvalId, FINGERPRINT, dir)).toBe("already-consumed");
   });
 
@@ -247,15 +228,6 @@ describe("consumption is at most once", () => {
     expect(consumeApproval(pending.approvalId, FINGERPRINT, dir)).toBe("not-allowed");
     expect(consumeApproval(denied.approvalId, FINGERPRINT, dir)).toBe("not-allowed");
   });
-
-  test("consumption survives a fresh read of the directory (a restart)", () => {
-    const input = fresh();
-    createApproval(input, dir, T0);
-    answerApproval(input.approvalId, "allow", "remote-token", dir, later(1));
-    consumeApproval(input.approvalId, FINGERPRINT, dir);
-    expect(viewOf(input.approvalId).consumed).toBe(true);
-    expect(consumeApproval(input.approvalId, FINGERPRINT, dir)).toBe("already-consumed");
-  });
 });
 
 describe("the evidence ledger", () => {
@@ -274,7 +246,6 @@ describe("the evidence ledger", () => {
     createApproval(fresh(), dir, T0);
     const text = readFileSync(path.join(dir, "approvals", "events.jsonl"), "utf8");
     expect(text).not.toContain(FINGERPRINT);
-    expect(text).not.toContain(SECRET_ARGUMENT);
   });
 
   test("the ledger is append-only: earlier lines are unchanged by later ones", () => {

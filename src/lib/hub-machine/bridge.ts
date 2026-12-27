@@ -70,6 +70,8 @@ export interface MachineBridgeOptions {
     decisionTtlMs?: number;
     /** A fixed re-measure interval for mapped checkouts, 100 ms to 60 s; absent backs off from 10 s to 60 s while nothing changes. */
     inventoryIntervalMs?: number;
+    /** The first wait before reconnecting to the Hub, 10 ms to 1 s; it doubles after each failure. Absent keeps 1 s. */
+    reconnectBaseMs?: number;
 }
 /** The detail of a command asked about again that this ledger started before and has no answer for. */
 const REPLAYED_START = 'replayed-start';
@@ -134,6 +136,7 @@ export class MachineBridge {
     private pumpTask: Promise<void> | undefined;
     private reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     private reconnectAttempts = 0;
+    private readonly reconnectBaseMs: number;
     private outboxTimer: ReturnType<typeof setTimeout> | undefined;
     private retentionTimer: ReturnType<typeof setInterval> | undefined;
     private inventoryCadence: InventoryCadence | undefined;
@@ -146,7 +149,10 @@ export class MachineBridge {
     private readonly owedAnswers = new Map<string, () => MachineToHubFrame>();
     constructor(private readonly options: MachineBridgeOptions) { if (options.runLogByteLimit !== undefined && (!Number.isSafeInteger(options.runLogByteLimit) || options.runLogByteLimit < 8192 || options.runLogByteLimit > 10 * 1024 * 1024))
         throw new MachineError('invalid-log-quota'); if (options.inventoryIntervalMs !== undefined && (!Number.isSafeInteger(options.inventoryIntervalMs) || options.inventoryIntervalMs < 100 || options.inventoryIntervalMs > 60000))
-        throw new MachineError('invalid-inventory-interval'); }
+        throw new MachineError('invalid-inventory-interval');
+        this.reconnectBaseMs = options.reconnectBaseMs ?? 1000;
+        if (!Number.isSafeInteger(this.reconnectBaseMs) || this.reconnectBaseMs < 10 || this.reconnectBaseMs > 1000)
+            throw new MachineError('invalid-reconnect-base'); }
     baseline(sessionId: string): string | undefined { return this.hosted.get(sessionId)?.workspace.baseline().digest; }
     get connected(): boolean { return this.ready && this.connection?.connected === true; }
     get hubId(): string { return this.options.enrollment.hubId; }
@@ -323,7 +329,7 @@ export class MachineBridge {
         }
     }
     private scheduleReconnect(): void { if (this.stopped || this.reconnectTimer)
-        return; const delay = Math.min(60000, 1000 * 2 ** Math.min(this.reconnectAttempts++, 6)) + Math.floor(Math.random() * 250); this.reconnectTimer = setTimeout(() => { this.reconnectTimer = undefined; const task = this.connect().catch(cause => { this.notice(cause); this.scheduleReconnect(); }).finally(() => this.background.delete(task)); this.background.add(task); }, delay); }
+        return; const delay = Math.min(60000, this.reconnectBaseMs * 2 ** Math.min(this.reconnectAttempts++, 6)) + Math.floor(Math.random() * this.reconnectBaseMs / 4); this.reconnectTimer = setTimeout(() => { this.reconnectTimer = undefined; const task = this.connect().catch(cause => { this.notice(cause); this.scheduleReconnect(); }).finally(() => this.background.delete(task)); this.background.add(task); }, delay); }
     private send(frame: MachineToHubFrame): void { this.connection!.sendFrame(frame); }
     private envelope<T extends MachineToHubFrame['type']>(type: T, payload: Extract<MachineToHubFrame, {
         type: T;

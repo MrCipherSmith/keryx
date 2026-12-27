@@ -60,50 +60,6 @@ export function isModelErrorState(state: string | undefined): boolean {
 export type DismissibleFinding = Pick<StructuredReviewFinding, "id" | "reviewer" | "severity" | "problem"> &
   Partial<Pick<StructuredReviewFinding, "global_id" | "file" | "line" | "disposition" | "verification" | "source">>;
 
-/**
- * The model-error signal for a set of findings.
- *
- * `dismissed_not_model_error` is carried beside `model_error` deliberately: the
- * two numbers together are what makes a dismissal rate readable, and a report
- * that gave only the first would be indistinguishable from one that had
- * conflated the four states and happened to be looking at a quiet round.
- */
-export type ModelErrorSignal = {
-  /** Findings whose recorded disposition is a model error. */
-  model_error: number;
-  /** Findings dismissed for a reason that is NOT model error. */
-  dismissed_not_model_error: number;
-  /** Every dismissal state seen, with its count. */
-  by_state: Record<string, number>;
-};
-
-/**
- * Count the signal, keeping the four states apart.
- *
- * Nothing here reads `classification`. `false_positive` is derived FROM the
- * disposition by `managed.ts` and a record can carry one without the other; the
- * disposition is the field a human wrote and the field the gate holds to an
- * evidence bar, so it is the one that decides.
- */
-export function modelErrorSignal(findings: readonly DismissibleFinding[]): ModelErrorSignal {
-  const byState: Record<string, number> = {};
-  let modelError = 0;
-  let other = 0;
-  for (const finding of findings) {
-    const state = finding.disposition?.state;
-    if (state === undefined || !state.startsWith("dismissed-")) {
-      continue;
-    }
-    byState[state] = (byState[state] ?? 0) + 1;
-    if (isModelErrorState(state)) {
-      modelError += 1;
-    } else {
-      other += 1;
-    }
-  }
-  return { model_error: modelError, dismissed_not_model_error: other, by_state: byState };
-}
-
 // ---------------------------------------------------------------------------
 // Attestation (AC6)
 // ---------------------------------------------------------------------------

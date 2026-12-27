@@ -340,6 +340,7 @@ test("AC2: clicking the chosen tab focuses it and does not call onChange; clicki
   expect(document.activeElement).toBe(tabAt(0));
   expect(focusedTabs()).toEqual([[0, { preventScroll: true }]]);
   focusCalls.length = 0;
+  expect(tabAt(1).disabled).toBe(true);
   await act(async () => {
     tabAt(1).click();
   });
@@ -383,16 +384,6 @@ test("AC2: Home and End go to the first and last enabled tab", async () => {
   await press("End");
   expect(document.activeElement).toBe(tabAt(2));
   expect(parent.calls).toEqual(["b", "c"]);
-});
-
-test("AC2: a disabled tab cannot be clicked", async () => {
-  const calls: string[] = [];
-  await mount({ tabs: [item("a"), item("b", { disabled: true }), item("c")], value: "a", onChange: (id) => calls.push(id) });
-  expect(tabAt(1).disabled).toBe(true);
-  await act(async () => {
-    tabAt(1).click();
-  });
-  expect(calls).toEqual([]);
 });
 
 test("AC2: a chosen tab that is disabled stays chosen, is not the tab stop, and the arrow keys leave it", async () => {

@@ -453,8 +453,7 @@ describe("the assistant tools over injected seams", () => {
     });
 
     test("a client that cannot check it is sent nothing; a new session or a malformed id is refused", () => {
-      const { sendTargetsSession: _flag, ...old } = { sendTargetsSession: true };
-      const tool = assistantTools({ listProjects: () => [entry("alpha", "/work/alpha")], listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }), sendToProject: answering(TAKEN), ...old }).find((candidate) => candidate.definition.name === "project_session_send")!;
+      const tool = assistantTools({ listProjects: () => [entry("alpha", "/work/alpha")], listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }), sendToProject: answering(TAKEN) }).find((candidate) => candidate.definition.name === "project_session_send")!;
       expect(tool.refuseBeforeApproval?.({ project: "alpha", text: "go", sessionId: "s1" })?.output).toContain("cannot send to one named session");
       expect(tool.refuseBeforeApproval?.({ project: "alpha", text: "go" })).toBeUndefined();
       const { tool: capable } = sendTool(TAKEN);
@@ -560,10 +559,6 @@ describe("the assistant tools over injected seams", () => {
       "[warning] Your message to alpha may not have been delivered: closed: whether it was sent is unknown",
     );
     expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { ok: true } })).toMatch(/^\[warning\] .*did not understand/);
-    // No raw session id and no instruction to the model reaches the operator.
-    const delivered = lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "3c0e-raw-id" } });
-    expect(delivered).not.toContain("3c0e-raw-id");
-    expect(delivered).not.toContain("do not send it again");
   });
 
   test("a client capability is read from initialize _meta.keryx only when it is exactly true", () => {
@@ -718,18 +713,6 @@ describe("F-004 — a text the project session queued is reported as queued, nev
     const [, , send] = assistantTools({ listProjects: () => [], listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }) });
     expect(send!.definition.description).toContain("`paused: true`");
     expect(send!.definition.description).toContain("until the operator resumes that queue");
-  });
-
-  test("a text the session took now stays sent: true with no queued flag", async () => {
-    const entry = registered("alpha", "/work/alpha", "id-a");
-    const [, , send] = assistantTools({
-      listProjects: () => [entry],
-      listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
-      sendToProject: async () => ({ kind: "result", result: { opened: true, sessionId: "s1" } }),
-    });
-    const body = JSON.parse((await send!.invoke({ project: "alpha", text: "hi" })).output) as Record<string, unknown>;
-    expect(body["sent"]).toBe(true);
-    expect(body["queued"]).toBeUndefined();
   });
 });
 

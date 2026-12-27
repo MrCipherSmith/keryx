@@ -131,7 +131,6 @@ Once registered in `METAPROJECT_OPERATIONS`, both operations reach:
 - **Interactive agent tool set** via `toInteractiveTools(ops, port)` — the
   operation's `invoke(port, input)` formats the structured result into
   readable text, same as every existing operation.
-- **Harness `ToolRegistry`** via `toToolDefinitions(ops)`.
 - **MCP `ToolEntry[]`** via `toMcpTools` (`src/mcp/metaproject-tools.ts:85`)
   — no bespoke `case` needed in `invokeStructured`
   (`metaproject-tools.ts:43-73`) unless a structured (non-text-formatted)

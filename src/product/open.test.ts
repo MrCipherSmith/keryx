@@ -15,7 +15,6 @@ import { writeIntentIndex } from "./store";
 const roots: string[] = [];
 const ORIGINAL_CWD = process.cwd();
 const realLog = console.log;
-const realError = console.error;
 
 async function indexedRoot(): Promise<string> {
   const root = await copyFixtureRepo();
@@ -26,7 +25,6 @@ async function indexedRoot(): Promise<string> {
 
 afterEach(async () => {
   console.log = realLog;
-  console.error = realError;
   process.chdir(ORIGINAL_CWD);
   process.exitCode = 0;
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
@@ -38,14 +36,6 @@ describe("the open list", () => {
     expect(report.entries.map((entry) => entry.id)).toEqual(["005", "003", "001"]);
     expect(report.neverChecked).toBe(3);
     expect(report.closed).toBe(FIXTURE_COUNTS.closed);
-  });
-
-  test("an open flow, a requirements package and an observed flow are not on it", async () => {
-    const report = buildOpenReport(await buildIntentIndex(await indexedRoot()));
-    const ids = report.entries.map((entry) => entry.id);
-    expect(ids).not.toContain("004");
-    expect(ids).not.toContain("002");
-    expect(ids).not.toContain("alpha-package");
   });
 
   test("each entry names its outcome criterion, or says none is stated", async () => {

@@ -144,7 +144,6 @@ test("insufficient-evidence still says every match scored zero when every match 
   const out = findCandidates(graph, "alpha");
   expect(out.code).toBe("insufficient-evidence");
   expect(out.files.length).toBe(0);
-  expect(out.files.every((file) => file.score === 0)).toBe(true);
   expect(out.reason).toContain("Every match scored zero");
   // And the note still carries the fact the very first instance of this defect
   // denied outright: fourteen files DO contain `alpha`, you are just being

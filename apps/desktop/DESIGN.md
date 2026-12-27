@@ -13,7 +13,7 @@ See it: `bun run dev:kit` draws the whole kit with the app's real stylesheets at
 5. **A state keeps its look under the pointer.** A pressed, selected or coloured control must not fall back to the hover look. Each kit rule for a state covers its `:hover` too.
 6. **An icon alone has a name.** `IconButton` and `RoundButton` take a required `label`. A tooltip is not a name.
 7. **Tone carries meaning, and the words say it too.** `neutral`, `info`, `ok`, `warn`, `danger` mean the same thing in a `Badge`, a `Banner`, a dialog and a toast. Nothing is said by colour alone.
-8. **What looks like a link opens, and says where.** A web link opens in the system browser, shows the pointer and names its address on hover. Text that cannot open (a path, a fragment) must not get the pointer. The web view itself never navigates.
+8. **What looks like a link opens, and says where.** A web link opens in the system browser, shows the pointer and names its address on hover. In a session's messages, a link to a file of its project opens in the Files tab and names the file on hover. Text that cannot open (any other path, a fragment) must not get the pointer. The web view itself never navigates.
 
 ## Tokens
 
@@ -49,7 +49,6 @@ Everything in `src/components/` that draws interface. Heights are fixed per comp
 | `Kbd` | `ui.tsx` | A key or a shortcut | |
 | `EmptyState` | `ui.tsx` | What a surface shows when it has nothing | `icon`, `title`, body, `actions` |
 | `Dialog` | `ui.tsx` | A modal question or form | `size` default (`width` px, 460 unless given; only default takes a width), wide (up to 1120 across and as tall as its content, up to the window less a margin; the body scrolls past that), full (the window less a margin, the body fills it); `tone`, `footer` |
-| `Sheet` | `ui.tsx` | A panel that slides in over the right edge; the scrim and Esc close it | `width` |
 | `Menu` | `Menu.tsx` | A popover of actions or choices | `placement`, `width`, items with headers, separators, checks |
 | `Toasts` | `Toasts.tsx` | A message that needs no place on screen | `level` ok, info, error (an error stays until dismissed) |
 | `WidthResizer` | `WidthResizer.tsx` | The drag handle between two columns | |
@@ -63,7 +62,7 @@ Everything in `src/components/` that draws interface. Heights are fixed per comp
 - **Banner, badge or toast.** A condition of what is on screen, shown where it applies: `Banner`. A property of one row or card, one or two words: `Badge`. The result of something the user just did, with no place of its own: a toast.
 - **Which tone.** `danger` only for a failure or for something that destroys; `warn` for what needs a decision; `info` for what is worth knowing; `neutral` for a note. A success is `ok` on a badge or a toast, and has no banner.
 - **Tabs or a segmented switch.** Several views of the same thing, each with its own content, perhaps more than fit, perhaps with an icon or a count: `Tabs`. Two or three modes of one view that change how the same content is shown (a sort order, a layout), with no content of their own: a segmented switch, never `Tabs`.
-- **Dialog or Sheet.** A question, a form or a self-contained working surface that interrupts the page: `Dialog`, with `size` wide or full for a working surface; a body that must fill the window wants `full`. The detail of something in a list, with the page still visible behind it: `Sheet`.
+- **Dialog size.** A question, a form or a self-contained working surface that interrupts the page: `Dialog`, with `size` wide or full for a working surface; a body that must fill the window wants `full`.
 
 ### Adding to the kit
 

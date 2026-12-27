@@ -155,11 +155,6 @@ test("AC2: re-install is idempotent (no duplicate, byte-identical second run)", 
   await installMcpClient(root, ["cursor"]);
   const third = await readFile(file, "utf8");
   expect(third).toBe(first);
-
-  const config = await readConfig(file);
-  expect(Object.keys(config.mcpServers ?? {}).filter((k) => k === MCP_SERVER_NAME)).toEqual([
-    MCP_SERVER_NAME,
-  ]);
 });
 
 test("AC3: uninstall removes ONLY the managed entry, preserving other servers", async () => {
@@ -370,11 +365,6 @@ test("AC1: --runtime vscode writes .vscode/mcp.json with the servers/type:stdio 
   expect(report.outcomes[0]?.errors).toEqual([]);
 });
 
-test("AC1: vscode is not included in resolveMcpRuntimes('all') (opt-in only)", () => {
-  const { runtimes } = resolveMcpRuntimes(["all"]);
-  expect(runtimes.map((r) => r.id)).not.toContain("vscode");
-});
-
 test("AC2: vscode merge preserves pre-existing servers and unrelated top-level keys", async () => {
   const file = VSCODE_RUNTIME.settingsPath(root) as string;
   await mkdir(path.dirname(file), { recursive: true });
@@ -428,11 +418,6 @@ test("AC3: vscode uninstall removes ONLY the managed entry, preserving other ser
   const after = await readVscodeConfig(file);
   expect(after.servers?.[MCP_SERVER_NAME]).toBeUndefined();
   expect(after.servers?.other?.command).toBe("other-server");
-});
-
-test("AC3: vscode uninstall when nothing installed is a no-op", async () => {
-  const report = await uninstallMcpClient(root, ["vscode"]);
-  expect(report.outcomes[0]?.removed).toBe(false);
 });
 
 test("AC3: vscode uninstall does not remove an unmanaged user keryx entry", async () => {

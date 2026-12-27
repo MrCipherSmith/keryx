@@ -146,6 +146,4 @@ test("on a PR that has a Flow, the Fix findings prompt asks flow-orchestrator fo
   expect(prompt).toContain("1 blocker, 2 major, 0 minor");
   expect(prompt).toContain("Info findings are left out");
   expect(prompt).toContain("keryx review desk-run status --json --repo org/repo --repository-id R_1 --viewer me --number 7 --id r2-new");
-  // Without a Flow the prompt is the new-fix-flow one, unchanged.
-  expect(fixFindingsPrompt(item, key, target, undefined)).toBe(fixFindingsPrompt(item, key, target));
 });

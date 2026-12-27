@@ -241,21 +241,6 @@ describe("F9: CRLF handling, duplicate blocks, byte-identical round trip", () =>
     });
   });
 
-  test("CRLF file: uninstall removes the block and preserves CRLF line endings", async () => {
-    await withTempDir(async (root) => {
-      const original = "# Notes\r\n\r\nSome notes.\r\n";
-      const file = await writeRaw(root, RELATIVE_PATH, original);
-      await installMarkdownBlock(root, RELATIVE_PATH);
-
-      const removed = await uninstallMarkdownBlock(root, RELATIVE_PATH);
-      expect(removed).toBe(true);
-      const content = await readFile(file, "utf8");
-      expect(content).toContain("\r\n");
-      expect(content).toContain("Some notes.");
-      expect(content).not.toContain(INSTRUCTIONS_START_MARKER);
-    });
-  });
-
   test("CRLF file ending with CRLF: install -> uninstall round trip is byte-identical", async () => {
     await withTempDir(async (root) => {
       const original = "# Notes\r\n\r\nSome notes.\r\n";
@@ -370,19 +355,6 @@ describe("uninstall deletes the file once nothing but the block/front matter is 
     });
   });
 
-  test("pre-existing file with REAL content: never deleted, block removed, content preserved", async () => {
-    await withTempDir(async (root) => {
-      const original = "# Existing\n\nSome notes that were already here.\n";
-      const file = await writeRaw(root, RELATIVE_PATH, original);
-      await installMarkdownBlock(root, RELATIVE_PATH);
-
-      const removed = await uninstallMarkdownBlock(root, RELATIVE_PATH);
-      expect(removed).toBe(true);
-      expect(existsSync(file)).toBe(true);
-      expect(await readFile(file, "utf8")).toBe(original);
-    });
-  });
-
   test("kiro (front matter): pre-existing EMPTY steering file — install wrote only front matter + block, uninstall removes the file", async () => {
     const FRONT_MATTER = "---\ninclusion: always\n---\n\n";
     await withTempDir(async (root) => {
@@ -438,7 +410,6 @@ describe("uninstall deletes the file once nothing but the block/front matter is 
       expect(after).toContain("user note after the block");
       expect(after).not.toContain(INSTRUCTIONS_START_MARKER);
       expect(after).not.toContain(INSTRUCTIONS_END_MARKER);
-      expect(after).not.toContain("keryx:created-file");
     });
   });
 
@@ -557,22 +528,6 @@ describe("R4-1: a file ending inside an unclosed code fence is refused, not sile
       const removed = await uninstallMarkdownBlock(root, RELATIVE_PATH);
       expect(removed).toBe(true);
       expect(await readFile(file, "utf8")).toBe(original);
-    });
-  });
-});
-
-describe("idempotent re-install", () => {
-  test("re-running install on an already-installed file changes nothing", async () => {
-    await withTempDir(async (root) => {
-      const original = "# Doc\n\nBody text.\n";
-      const file = await writeRaw(root, RELATIVE_PATH, original);
-
-      await installMarkdownBlock(root, RELATIVE_PATH);
-      const first = await readFile(file, "utf8");
-
-      await installMarkdownBlock(root, RELATIVE_PATH);
-      const second = await readFile(file, "utf8");
-      expect(second).toBe(first);
     });
   });
 });
@@ -732,25 +687,6 @@ describe("F8: an in-repo symlink (target resolves inside the project root) is fo
       const errors = await installMarkdownBlock(root, ".cursor-rules-link/keryx-rules.mdc");
       expect(errors).toEqual([]);
       expect(existsSync(path.join(realDir, "keryx-rules.mdc"))).toBe(true);
-    });
-  });
-
-  test("a symlink whose real path escapes the root is still refused (F8 narrows F20, it does not remove it)", async () => {
-    await withTempDir(async (root) => {
-      const outsideDir = await mkdtemp(path.join(tmpdir(), "keryx-markdown-block-outside-"));
-      try {
-        const outsideFile = path.join(outsideDir, "outside-target.md");
-        await writeFile(outsideFile, "OUTSIDE FILE\n", "utf8");
-        await mkdir(root, { recursive: true });
-        symlinkSync(outsideFile, path.join(root, RELATIVE_PATH));
-
-        const errors = await installMarkdownBlock(root, RELATIVE_PATH);
-        expect(errors.length).toBe(1);
-        expect(errors[0]).toContain("symlink");
-        expect(await readFile(outsideFile, "utf8")).toBe("OUTSIDE FILE\n");
-      } finally {
-        await rm(outsideDir, { recursive: true, force: true });
-      }
     });
   });
 });

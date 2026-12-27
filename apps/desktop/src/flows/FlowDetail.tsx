@@ -511,14 +511,6 @@ function DocSection({ title, text, collapsed }: { title: string; text: string | 
   );
 }
 
-const KIND_LABEL: Record<string, string> = {
-  exec: "exec",
-  invariant: "invariant",
-  judged: "judged",
-  none: "none",
-  unclassified: "unclassified",
-};
-
 function Criteria({ d }: { d: FlowDetail }) {
   if (d.criteria.length === 0) {
     return (
@@ -539,7 +531,7 @@ function Criteria({ d }: { d: FlowDetail }) {
           <div className="criterion-main">
             <div className="criterion-head">
               <span className="mono criterion-id">{ac.id}</span>
-              {ac.kind ? <span className={`tag tag-${ac.kind}`}>{KIND_LABEL[ac.kind] ?? ac.kind}</span> : null}
+              {ac.kind ? <span className={`tag tag-${ac.kind}`}>{ac.kind}</span> : null}
             </div>
             <div className="criterion-text">
               <InlineMarkdown text={ac.text} />

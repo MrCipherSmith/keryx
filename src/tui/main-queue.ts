@@ -11,15 +11,6 @@
 // A queued main item is a stable record with its own `id` (the renderable
 // box id is derived from it) so remove/renumber can target the right entry
 // and the `qN` counter can reflow after any mutation.
-//
-// WHY THE MOVES ARE GENERIC (flow 176, package specification §7.5): an external
-// child is a second addressee for the same queue behaviour, and its items carry
-// more than a question (which run they are for, whether delivery is `force`).
-// Copying the three moves for it would have produced a second implementation of
-// `edit`-preserves-position that drifts from this one on the first bug fix, so
-// the functions were WIDENED over the item type instead. Existing call sites are
-// untouched: `T` infers to `QueuedMainQuestion` from their arguments.
-// `src/tui/addressee-queue.ts` builds the per-addressee layer on top.
 
 import { looksLikeHcMessage } from "./hc-message";
 

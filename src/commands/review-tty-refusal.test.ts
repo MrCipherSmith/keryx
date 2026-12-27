@@ -3,7 +3,6 @@
 // unchanged and covered by the gate tests next to each command.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { runChunks } from "./review-chunks";
 import { reviewCommand } from "./review";
 
@@ -50,10 +49,5 @@ describe("review TTY refusals name the card tool", () => {
     expect(message).toContain("--waive needs a terminal");
     expect(message).toContain("review_waive_readiness");
     expect(message).toContain("Outside keryx shell, run this command in a terminal");
-  });
-
-  test("publish's no-terminal text names review_publish (behaviour covered in review/publish.test.ts)", () => {
-    const source = readFileSync(new URL("./review.ts", import.meta.url), "utf8");
-    expect(source).toContain("Not posted: the operator has not read the body. Inside keryx shell, call the review_publish tool");
   });
 });

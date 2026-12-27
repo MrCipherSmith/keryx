@@ -119,7 +119,7 @@ try {
       "    * the pty launch smoke — no `/usr/bin/script`, a non-darwin host, or",
       "      KERYX_ALLOW_REAL_SUBPROCESS was not set to 1.",
       "    * the macOS OS-sandbox legs — a non-darwin host, or",
-      "      KERYX_ALLOW_REAL_SUBPROCESS / KERYX_DUAL_AXIS_LIVE not set to 1.",
+      "      KERYX_ALLOW_REAL_SUBPROCESS not set to 1.",
     ]);
     process.exit(1);
   }

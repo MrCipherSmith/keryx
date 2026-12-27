@@ -91,9 +91,8 @@ export function createQuickStartSender(options: QuickStartSenderOptions): QuickS
     }
     if (response.status >= 500) return { kind: "network", message: `The Hub failed (HTTP ${response.status})` };
     if (response.status !== 200 || value === undefined) return { kind: "network", message: "The Hub's answer could not be read" };
-    const result = record(value.result);
-    const flowId = typeof value.flowId === "string" ? value.flowId : result?.flowId;
-    const intentId = typeof value.intentId === "string" ? value.intentId : result?.intentId;
+    const flowId = value.flowId;
+    const intentId = value.intentId;
     if (typeof flowId !== "string" || typeof intentId !== "string" || flowId === "" || intentId === "") {
       return { kind: "network", message: "The Hub's answer did not name the new Flow" };
     }

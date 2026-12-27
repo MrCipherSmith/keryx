@@ -16,7 +16,6 @@ import {
   EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR,
   EXTERNAL_AGENTS_CAPABILITY_ID,
   EXTERNAL_AGENTS_DEFAULTS,
-  EXTERNAL_AGENTS_REQUIRING_CONSENT,
   agentConfig,
   agentRequiresConsent,
   detectCi,
@@ -65,7 +64,6 @@ describe("the descriptor", () => {
     expect(EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR.id).toBe(EXTERNAL_AGENTS_CAPABILITY_ID);
     expect(EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR.optionalDependency).toBeUndefined();
     expect(EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR.asset).toBeUndefined();
-    expect(EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR.config).toBeUndefined();
   });
 
   test("its id matches the seam's `module.name` shape", () => {
@@ -306,7 +304,6 @@ describe("one-time agent consent (flow 357, AC6)", () => {
     expect(agentRequiresConsent("antigravity-cli")).toBe(true);
     expect(agentRequiresConsent("codex-cli")).toBe(false);
     expect(agentRequiresConsent("claude-cli")).toBe(false);
-    expect(EXTERNAL_AGENTS_REQUIRING_CONSENT.has("antigravity-cli")).toBe(true);
   });
 
   test("a fresh config has no consent for any agent", () => {

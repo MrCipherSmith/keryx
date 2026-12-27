@@ -172,10 +172,6 @@ function migrateSidePanel(
     return { group: sidePanel as SideGroup };
   }
   switch (sidePanel) {
-    case "terminal":
-      return { group: "terminal" };
-    case "browser":
-      return { group: "browser" };
     case "changes":
       return { group: "code", sub: { code: "changes" } };
     case "files":

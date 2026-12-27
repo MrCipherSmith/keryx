@@ -83,24 +83,6 @@ const overLimit = (): void => {
 };
 const requests = (): RequestRegistry => RequestRegistry.load(fileRequestStore(box.dir)).registry;
 
-test("a project's reply that comes at the limit starts no model call: its turn says why", async () => {
-  limitOf(box.dir, 1);
-  const model = recordingProvider([toolRound("t1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("Sent."), textRound("never said")]);
-  const h = connect(model.provider);
-  const sessionId = await chatOf(h);
-  const prompt = h.prompt(sessionId, "have alpha run the tests");
-  const send = await h.waitFor((f) => f.method === SEND);
-  h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1" } });
-  await h.waitFor((f) => f.id === prompt && f.method === undefined);
-  expect(model.requests).toHaveLength(2);
-
-  chatSpent(box.dataDir, 1.5);
-  h.notify(REPLY, { requestId: send.id, status: "answered", projectSessionId: "alpha-s1", text: "All pass." });
-  await until(() => updates(h.frames, KERYX_ASSISTANT_PROJECT_TURN_UPDATE).some((update) => update["phase"] === "finished"), "the follow-up turn");
-  expect(said(h)).toContain(STOPPED);
-  expect(model.requests).toHaveLength(2);
-}, 20_000);
-
 const overloaded = { kind: "provider_error", error: { kind: "unavailable", retryable: true, message: "HTTP 504" } } as const;
 
 test("a limit reached while keryx waits to retry a failed model call stops the turn before the next one", async () => {
@@ -192,6 +174,8 @@ describe("the done card", () => {
       chatSpent(box.dataDir, 1.5);
       h.notify(REPLY, { requestId: send.id, status: "answered", projectSessionId: "alpha-s1", text: "All pass." });
       await until(() => updates(h.frames, KERYX_ASSISTANT_PROJECT_TURN_UPDATE).some((update) => update["phase"] === "finished"), "the follow-up turn");
+      // The chat itself says why the follow-up turn did not run.
+      expect(said(h)).toContain(STOPPED);
       // The owner started no turn there: one line about the reply, and no "This turn stops here".
       expect(listMirror(box.dir).filter((entry) => entry.text.includes("This turn stops here"))).toEqual([]);
       const stops = listMirror(box.dir).filter((entry) => entry.text.includes("The assistant did not go on with what the session replied"));

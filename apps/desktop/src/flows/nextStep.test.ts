@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { FlowCard } from "../platform/commands";
-import { criteriaCountOf, nextStep, nextStepHint, stateActions } from "./model";
-import { flowNeed } from "./needsYouFlows";
+import { nextStep } from "./model";
 import { flowNeedOfClause } from "../shell/whatWaits";
 
 function flow(over: Partial<FlowCard> = {}): FlowCard {
@@ -13,32 +12,8 @@ function flow(over: Partial<FlowCard> = {}): FlowCard {
 }
 
 describe("one nextStep rule", () => {
-  const cases: Array<[string, FlowCard]> = [
-    ["blocked", flow({ status: "blocked", blocked: true })],
-    ["initializing without criteria", flow({ status: "initializing" })],
-    ["initializing with criteria", flow({ status: "initializing", acTotal: 2 })],
-    ["ready", flow({ status: "ready" })],
-    ["in progress", flow({ status: "in-progress" })],
-    ["done", flow({ status: "done" })],
-  ];
-  for (const [name, card] of cases) {
-    test(`${name}: the primary button and the hint both come from nextStep`, () => {
-      const step = nextStep(card, criteriaCountOf(card));
-      expect(nextStepHint(card, criteriaCountOf(card))).toBe(step?.hint ?? null);
-      const primary = stateActions(card, criteriaCountOf(card)).find(action => action.primary);
-      expect(primary?.id ?? null).toBe(step?.id ?? null);
-    });
-  }
-
   test("initializing without criteria waits on the user but has no action of ours", () => {
     expect(nextStep(flow({ status: "initializing" }), 0)).toEqual({ id: null, hint: "Next: write the acceptance criteria, then freeze them." });
-  });
-
-  test("the criteria count is the card's own count, for the list and the detail alike", () => {
-    const card = flow({ status: "initializing", acTotal: 3 });
-    expect(criteriaCountOf(card)).toBe(3);
-    expect(flowNeed(card)).toBe("next");
-    expect(stateActions(card, criteriaCountOf(card)).find(action => action.primary)?.id).toBe("freeze");
   });
 });
 

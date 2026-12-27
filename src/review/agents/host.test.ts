@@ -42,7 +42,6 @@ const fakeExternalGeneralHostFactory: NonNullable<ReviewAgentHostOptions["extern
     async cancel() {},
     async reconcile() { return "unknown" as const; },
   },
-  limitations: { toolProfile: "bridge-only", sourceRead: false, authRefresh: false },
   async close() {},
 });
 const preflightingExternalGeneralHostFactory: NonNullable<ReviewAgentHostOptions["externalGeneralHostFactory"]> = async (options) => {

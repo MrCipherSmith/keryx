@@ -260,16 +260,3 @@ describe("keryx review reviewers --json can be listed after jev-triage exists (n
     expect(process.exitCode ?? 0).toBe(0);
   });
 });
-
-describe("schema conformance", () => {
-  test("reviewer-finding.schema.json is unrelated to jev-triage output on purpose — annotations are not findings", async () => {
-    // jev-triage never emits a `findings` array of its own (it is
-    // annotate-only over an EXISTING package's findings), so there is
-    // nothing here to validate against reviewer-finding.schema.json — this
-    // test only pins that the schema file still parses, guarding against a
-    // future edit that couples the two shapes by accident.
-    const schemaRaw = await readFile(path.join(import.meta.dir, "..", "gdskills", "bundled", "skills", "review", "review-orchestrator", "reviewer-finding.schema.json"), "utf8");
-    const schema = JSON.parse(schemaRaw) as Record<string, unknown>;
-    expect(schema["$id"]).toBe("reviewer-finding");
-  });
-});

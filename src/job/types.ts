@@ -74,20 +74,10 @@ export type JobStepMetric = {
   started_at?: string | undefined;
   completed_at?: string | undefined;
   duration_ms?: number | undefined;
-  total_tokens?: number | undefined;
-};
-
-export type JobIssueRef = {
-  number?: number | undefined;
-  title?: string | undefined;
-  url?: string | undefined;
-  type?: string | undefined;
 };
 
 export type JobContext = {
   project_dir?: string | undefined;
-  base_branch?: string | undefined;
-  issue?: JobIssueRef | undefined;
 };
 
 export type JobPlan = {
@@ -108,8 +98,6 @@ export type JobDocumentation = {
 
 export type JobMetrics = {
   steps: JobStepMetric[];
-  total_duration_ms?: number | undefined;
-  total_tokens?: number | undefined;
 };
 
 /**
@@ -129,7 +117,6 @@ export type JobState = {
   job_name: string;
   context: JobContext;
   plan: JobPlan;
-  create_pr?: boolean | undefined;
   documentation?: JobDocumentation | undefined;
   metrics?: JobMetrics | undefined;
   jobs_root?: string | undefined;

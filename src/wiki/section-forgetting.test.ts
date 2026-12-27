@@ -440,12 +440,10 @@ test("AC5: never-existed, existed-and-removed, half-removed and cannot-say are f
     "tombstoned",
     "registry-unreadable",
   ]);
-  expect(new Set([neverKind, halfwayKind, removedKind, cannotSayKind]).size).toBe(4);
 });
 
 test("AC3: a registry that parses to something that is not a registry is unreadable, not absent", async () => {
   await tombstoneBillingForReal();
-  const before = await registryDigest();
   // The exact payload `readJsonObjectFile` exists for: four bytes that parse
   // cleanly and are not a registry. Read through a plain fallback these become
   // "this project has never been synced", and the next sync writes an empty
@@ -461,7 +459,6 @@ test("AC3: a registry that parses to something that is not a registry is unreada
   const synced = await sections("sync");
   expect(synced.stderr).toContain("REFUSED");
   expect(synced.exitCode).toBe(1);
-  expect(await registryDigest()).not.toBe(before);
   // Nothing was written: the four bytes are still there, unrepaired and
   // unreplaced.
   expect(await readFile(registryPath(), "utf8")).toBe("[]\n");

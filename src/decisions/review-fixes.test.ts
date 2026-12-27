@@ -55,7 +55,7 @@ describe("F-001 / F-002: the reason is asked once and awaited; the TUI can add o
   });
 
   test("a skipped or cancelled reason prompt records an absent reason", async () => {
-    for (const reply of ["skip", "later", "__cancel__", "   "]) {
+    for (const reply of ["skip", "later", "__cancel__", "   ", ""]) {
       const dir = await mkdtemp(path.join(tmpdir(), "keryx-decisions-skip-"));
       await mkdir(path.join(dir, ".metaproject"), { recursive: true });
       try {

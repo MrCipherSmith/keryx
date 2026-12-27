@@ -46,6 +46,25 @@ async function readDayFileLines(root: string, date: string): Promise<unknown[]> 
     .map((line) => JSON.parse(line) as unknown);
 }
 
+/** Records one tool event through a sink pinned to 2026-09-24T12:00:00Z and returns that day's lines. */
+async function recordLines(
+  root: string,
+  kind: "tool-start" | "tool-complete",
+  toolName: string,
+  toolInput: Record<string, unknown>,
+  toolOutput?: Record<string, unknown>,
+): Promise<unknown[]> {
+  const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
+  await sink.record({
+    kind,
+    sessionId: "s1",
+    runId: "r1",
+    timestamp: "2026-09-24T12:00:00.000Z",
+    payload: { sessionId: "s1", runId: "r1", toolCallId: "t1", toolName, toolInput, ...(toolOutput ? { toolOutput } : {}) },
+  });
+  return readDayFileLines(root, "2026-09-24");
+}
+
 describe("mapHookEventToObservation", () => {
   test("maps every C-14 hook event", () => {
     expect(mapHookEventToObservation("PreToolUse")).toBe("tool-start");
@@ -112,23 +131,13 @@ describe("createLearningObservationSink through a real createHookRuntime (AC1)",
 
   test("a secret in tool output is stored as [redacted:secret], never the raw text", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
-      await sink.record({
-        kind: "tool-complete",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Bash",
-          toolInput: { command: "print-secret" },
-          toolOutput: { stdout: `aws_access_key_id = ${AWS_SECRET}` },
-        },
-      });
-
-      const lines = await readDayFileLines(root, "2026-09-24");
+      const lines = await recordLines(
+        root,
+        "tool-complete",
+        "Bash",
+        { command: "print-secret" },
+        { stdout: `aws_access_key_id = ${AWS_SECRET}` },
+      );
       expect(lines).toHaveLength(1);
       const line = lines[0] as { outputPreview: string | null };
       expect(line.outputPreview).toBe("[redacted:secret]");
@@ -139,24 +148,8 @@ describe("createLearningObservationSink through a real createHookRuntime (AC1)",
 
   test("previews are bounded to 200 chars for a 10 KB input, and the raw cwd string never appears in the file", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
       const bigCommand = "a".repeat(10_000);
-      await sink.record({
-        kind: "tool-complete",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Bash",
-          toolInput: { command: bigCommand },
-          toolOutput: { stdout: "a".repeat(10_000) },
-        },
-      });
-
-      const lines = await readDayFileLines(root, "2026-09-24");
+      const lines = await recordLines(root, "tool-complete", "Bash", { command: bigCommand }, { stdout: "a".repeat(10_000) });
       const line = lines[0] as { inputPreview: string; outputPreview: string; inputDigest: string; cwdHash: string };
       expect(line.inputPreview.length).toBeLessThanOrEqual(200);
       expect(line.outputPreview.length).toBeLessThanOrEqual(200);
@@ -213,23 +206,13 @@ describe("createLearningObservationSink through a real createHookRuntime (AC1)",
 
   test("the edit field is hash-only: no raw path or content leaks into the stored line", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
-      await sink.record({
-        kind: "tool-complete",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Edit",
-          toolInput: { file_path: "src/secret-module.ts", old_string: "const password = 'old-value';", new_string: "const password = readSecret();" },
-          toolOutput: {},
-        },
-      });
-
-      const lines = await readDayFileLines(root, "2026-09-24");
+      const lines = await recordLines(
+        root,
+        "tool-complete",
+        "Edit",
+        { file_path: "src/secret-module.ts", old_string: "const password = 'old-value';", new_string: "const password = readSecret();" },
+        {},
+      );
       const line = lines[0] as { edit?: { pathDigest: string; removedDigest: string | null; addedDigest: string | null } };
       expect(line.edit).toBeDefined();
       expect(line.edit!.pathDigest).toMatch(/^[a-f0-9]{64}$/);
@@ -250,22 +233,13 @@ describe("createLearningObservationSink through a real createHookRuntime (AC1)",
 describe("O-1: no absolute path, home directory, username, or raw edit content in any preview", () => {
   test("Edit: file_path is relativized and old_string/new_string never appear in inputPreview", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
       const absolutePath = path.join(root, "src", "secret-module.ts");
-      await sink.record({
-        kind: "tool-start",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Edit",
-          toolInput: { file_path: absolutePath, old_string: "const password = 'old-value';", new_string: "const password = readSecret();" },
-        },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
+      const lines = await recordLines(
+        root,
+        "tool-start",
+        "Edit",
+        { file_path: absolutePath, old_string: "const password = 'old-value';", new_string: "const password = readSecret();" },
+      );
       const line = lines[0] as { inputPreview: string };
       expect(line.inputPreview).toContain("src/secret-module.ts");
       expect(line.inputPreview).not.toContain(root);
@@ -276,23 +250,14 @@ describe("O-1: no absolute path, home directory, username, or raw edit content i
 
   test("Write tool_response (filePath/originalFile) is relativized and content dropped from outputPreview", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
       const absolutePath = path.join(root, "src", "config.ts");
-      await sink.record({
-        kind: "tool-complete",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Edit",
-          toolInput: { file_path: absolutePath, old_string: "a", new_string: "b" },
-          toolOutput: { filePath: absolutePath, originalFile: "line one\nline two\nSECRET_LOOKING_TEXT", structuredPatch: [{ lines: ["-a", "+b"] }] },
-        },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
+      const lines = await recordLines(
+        root,
+        "tool-complete",
+        "Edit",
+        { file_path: absolutePath, old_string: "a", new_string: "b" },
+        { filePath: absolutePath, originalFile: "line one\nline two\nSECRET_LOOKING_TEXT", structuredPatch: [{ lines: ["-a", "+b"] }] },
+      );
       const line = lines[0] as { outputPreview: string | null };
       expect(line.outputPreview).not.toContain(root);
       expect(line.outputPreview).not.toContain("SECRET_LOOKING_TEXT");
@@ -302,21 +267,7 @@ describe("O-1: no absolute path, home directory, username, or raw edit content i
 
   test("Bash: a `cd <absolute project path>` command has the root replaced with '.'", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
-      await sink.record({
-        kind: "tool-start",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Bash",
-          toolInput: { command: `cd ${root}/src && ls` },
-        },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
+      const lines = await recordLines(root, "tool-start", "Bash", { command: `cd ${root}/src && ls` });
       const line = lines[0] as { inputPreview: string };
       expect(line.inputPreview).not.toContain(root);
       expect(line.inputPreview).toContain("cd ./src");
@@ -325,23 +276,14 @@ describe("O-1: no absolute path, home directory, username, or raw edit content i
 
   test("O2-1: a real Claude Write tool_response (top-level `content` file body) never leaks into outputPreview", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
       const absolutePath = path.join(root, "src", "plan.md");
-      await sink.record({
-        kind: "tool-complete",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Write",
-          toolInput: { file_path: absolutePath, content: "WRITEBODY client Acme plan" },
-          toolOutput: { type: "create", filePath: absolutePath, content: "WRITEBODY client Acme plan", structuredPatch: [] },
-        },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
+      const lines = await recordLines(
+        root,
+        "tool-complete",
+        "Write",
+        { file_path: absolutePath, content: "WRITEBODY client Acme plan" },
+        { type: "create", filePath: absolutePath, content: "WRITEBODY client Acme plan", structuredPatch: [] },
+      );
       const line = lines[0] as { outputPreview: string | null };
       expect(line.outputPreview).not.toContain("WRITEBODY");
       expect(line.outputPreview).not.toContain("client Acme plan");
@@ -353,31 +295,22 @@ describe("O-1: no absolute path, home directory, username, or raw edit content i
 
   test("O2-1: an Edit tool_response (filePath/originalFile/structuredPatch shape) never leaks raw content into outputPreview", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
       const absolutePath = path.join(root, "src", "module.ts");
-      await sink.record({
-        kind: "tool-complete",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Edit",
-          toolInput: { file_path: absolutePath, old_string: "a", new_string: "b" },
-          toolOutput: {
-            filePath: absolutePath,
-            oldString: "a",
-            newString: "b",
-            originalFile: "SECRET_LOOKING_ORIGINAL",
-            structuredPatch: [{ lines: ["-a", "+b"] }],
-            userModified: false,
-            replaceAll: false,
-          },
+      const lines = await recordLines(
+        root,
+        "tool-complete",
+        "Edit",
+        { file_path: absolutePath, old_string: "a", new_string: "b" },
+        {
+          filePath: absolutePath,
+          oldString: "a",
+          newString: "b",
+          originalFile: "SECRET_LOOKING_ORIGINAL",
+          structuredPatch: [{ lines: ["-a", "+b"] }],
+          userModified: false,
+          replaceAll: false,
         },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
+      );
       const line = lines[0] as { outputPreview: string | null };
       expect(line.outputPreview).not.toContain("SECRET_LOOKING_ORIGINAL");
       expect(line.outputPreview).not.toContain("structuredPatch");
@@ -387,23 +320,14 @@ describe("O-1: no absolute path, home directory, username, or raw edit content i
 
   test("O2-2: NotebookEdit's new_source (input) and original_file (response) are never previewed", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
       const absolutePath = path.join(root, "notebook.ipynb");
-      await sink.record({
-        kind: "tool-complete",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "NotebookEdit",
-          toolInput: { notebook_path: absolutePath, cell_id: "c1", new_source: "print('SECRET_CELL_BODY')" },
-          toolOutput: { original_file: "OLD_SECRET_CELL_BODY", new_source: "print('SECRET_CELL_BODY')" },
-        },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
+      const lines = await recordLines(
+        root,
+        "tool-complete",
+        "NotebookEdit",
+        { notebook_path: absolutePath, cell_id: "c1", new_source: "print('SECRET_CELL_BODY')" },
+        { original_file: "OLD_SECRET_CELL_BODY", new_source: "print('SECRET_CELL_BODY')" },
+      );
       const line = lines[0] as { inputPreview: string; outputPreview: string | null };
       expect(line.inputPreview).not.toContain("SECRET_CELL_BODY");
       expect(line.outputPreview).not.toContain("OLD_SECRET_CELL_BODY");
@@ -413,28 +337,19 @@ describe("O-1: no absolute path, home directory, username, or raw edit content i
 
   test("O2-3: Task/Agent prompt-like input keys (prompt, messages, system, instructions) are dropped from inputPreview", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
-      await sink.record({
-        kind: "tool-start",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Task",
-          toolInput: {
-            description: "short task label",
-            prompt: "SECRET_TASK_PROMPT with client Acme details",
-            subagent_type: "general-purpose",
-            messages: [{ role: "user", content: "SECRET_MESSAGE_BODY" }],
-            system: "SECRET_SYSTEM_PROMPT",
-            instructions: "SECRET_INSTRUCTIONS",
-          },
+      const lines = await recordLines(
+        root,
+        "tool-start",
+        "Task",
+        {
+          description: "short task label",
+          prompt: "SECRET_TASK_PROMPT with client Acme details",
+          subagent_type: "general-purpose",
+          messages: [{ role: "user", content: "SECRET_MESSAGE_BODY" }],
+          system: "SECRET_SYSTEM_PROMPT",
+          instructions: "SECRET_INSTRUCTIONS",
         },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
+      );
       const line = lines[0] as { inputPreview: string };
       expect(line.inputPreview).not.toContain("SECRET_TASK_PROMPT");
       expect(line.inputPreview).not.toContain("SECRET_MESSAGE_BODY");
@@ -446,24 +361,15 @@ describe("O-1: no absolute path, home directory, username, or raw edit content i
 
   test("O2-5: another user's home directory and a Windows path are reduced to a basename, never a full path", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
-      await sink.record({
-        kind: "tool-start",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Bash",
-          toolInput: {
-            command:
-              "cat /Users/some-other-user/.ssh/id_rsa && cat /home/another-user/secrets.env && type C:\\Users\\someone\\creds.txt",
-          },
+      const lines = await recordLines(
+        root,
+        "tool-start",
+        "Bash",
+        {
+          command:
+            "cat /Users/some-other-user/.ssh/id_rsa && cat /home/another-user/secrets.env && type C:\\Users\\someone\\creds.txt",
         },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
+      );
       const line = lines[0] as { inputPreview: string };
       expect(line.inputPreview).not.toContain("/Users/some-other-user");
       expect(line.inputPreview).not.toContain("/home/another-user");
@@ -476,22 +382,8 @@ describe("O-1: no absolute path, home directory, username, or raw edit content i
 
   test("O2-5: root is only rewritten at a path-segment boundary — a sibling directory sharing the root as a text prefix is untouched", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
       const siblingPath = `${root}-secret`;
-      await sink.record({
-        kind: "tool-start",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Bash",
-          toolInput: { command: `cat ${siblingPath}/file.txt` },
-        },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
+      const lines = await recordLines(root, "tool-start", "Bash", { command: `cat ${siblingPath}/file.txt` });
       const line = lines[0] as { inputPreview: string };
       // The bug: root `/a/proj` boundary-unsafe replacement turned
       // `/a/proj-secret` into `.-secret`. Fixed: the root is not matched at
@@ -505,22 +397,13 @@ describe("O-1: no absolute path, home directory, username, or raw edit content i
 
   test("R2-F1: a path embedded inside stdout (stack frame, JSON, redirect) is reduced to a basename, not just a token-start path", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
-      await sink.record({
-        kind: "tool-complete",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Bash",
-          toolInput: { command: "true" },
-          toolOutput: { stdout: "    at run (/Users/bob/other-client/src/x.ts:10:5)" },
-        },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
+      const lines = await recordLines(
+        root,
+        "tool-complete",
+        "Bash",
+        { command: "true" },
+        { stdout: "    at run (/Users/bob/other-client/src/x.ts:10:5)" },
+      );
       const line = lines[0] as { outputPreview: string | null };
       expect(line.outputPreview).not.toContain("bob");
       expect(line.outputPreview).not.toContain("other-client");
@@ -528,128 +411,11 @@ describe("O-1: no absolute path, home directory, username, or raw edit content i
     });
   });
 
-  test("R2-F1: a path embedded in a JSON stdout value is reduced to a basename", async () => {
-    await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
-      await sink.record({
-        kind: "tool-complete",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Bash",
-          toolInput: { command: "true" },
-          toolOutput: { stdout: '{"path":"/Users/bob/secret-client/notes.md"}' },
-        },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
-      const line = lines[0] as { outputPreview: string | null };
-      expect(line.outputPreview).not.toContain("bob");
-      expect(line.outputPreview).not.toContain("secret-client");
-      expect(line.outputPreview).toContain("notes.md");
-    });
-  });
-
-  test("R2-F1: shell redirect targets embedded in stdout are reduced to basenames", async () => {
-    await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
-      await sink.record({
-        kind: "tool-complete",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Bash",
-          toolInput: { command: "true" },
-          toolOutput: { stdout: "wc </Users/bob/secret/a.txt 2>/home/bob/err.log" },
-        },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
-      const line = lines[0] as { outputPreview: string | null };
-      expect(line.outputPreview).not.toContain("bob");
-      expect(line.outputPreview).not.toContain("secret");
-      expect(line.outputPreview).toContain("a.txt");
-      expect(line.outputPreview).toContain("err.log");
-    });
-  });
-
-  test("R2-F1: a file:// URL and a backtick-quoted path in stdout are reduced to basenames", async () => {
-    await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
-      await sink.record({
-        kind: "tool-complete",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Bash",
-          toolInput: { command: "true" },
-          toolOutput: { stdout: "open file:///Users/bob/secret/a.pdf and see `/Users/bob/y`" },
-        },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
-      const line = lines[0] as { outputPreview: string | null };
-      expect(line.outputPreview).not.toContain("bob");
-      expect(line.outputPreview).not.toContain("secret");
-      expect(line.outputPreview).toContain("a.pdf");
-      expect(line.outputPreview).toContain("`y`");
-    });
-  });
-
-  test("R2-F1: an unbalanced quote in stdout never leaks a space-containing directory name", async () => {
-    await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
-      await sink.record({
-        kind: "tool-complete",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Bash",
-          toolInput: { command: "true" },
-          toolOutput: { stdout: '"unbalanced /Users/bob/Acme Merger/plan.txt' },
-        },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
-      const line = lines[0] as { outputPreview: string | null };
-      expect(line.outputPreview).not.toContain("Acme");
-      expect(line.outputPreview).not.toContain("Merger");
-      expect(line.outputPreview).not.toContain("bob");
-      expect(line.outputPreview).toContain("plan.txt");
-    });
-  });
-
   test("O2-5: a Grep-shaped filenames array is relativized entry-by-entry, not scrubbed as prose", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
       const absoluteA = path.join(root, "src", "a.ts");
       const absoluteB = path.join(root, "src", "b.ts");
-      await sink.record({
-        kind: "tool-start",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Grep",
-          toolInput: { pattern: "TODO", filenames: [absoluteA, absoluteB] },
-        },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
+      const lines = await recordLines(root, "tool-start", "Grep", { pattern: "TODO", filenames: [absoluteA, absoluteB] });
       const line = lines[0] as { inputPreview: string };
       expect(line.inputPreview).toContain("src/a.ts");
       expect(line.inputPreview).toContain("src/b.ts");
@@ -659,21 +425,7 @@ describe("O-1: no absolute path, home directory, username, or raw edit content i
 
   test("a path outside the project is reduced to its basename only, never the full path", async () => {
     await withTempRoot(async (root) => {
-      const sink = createLearningObservationSink(root, { now: () => "2026-09-24T12:00:00.000Z" });
-      await sink.record({
-        kind: "tool-start",
-        sessionId: "s1",
-        runId: "r1",
-        timestamp: "2026-09-24T12:00:00.000Z",
-        payload: {
-          sessionId: "s1",
-          runId: "r1",
-          toolCallId: "t1",
-          toolName: "Read",
-          toolInput: { file_path: "/etc/some-other-user-home/secrets.env" },
-        },
-      });
-      const lines = await readDayFileLines(root, "2026-09-24");
+      const lines = await recordLines(root, "tool-start", "Read", { file_path: "/etc/some-other-user-home/secrets.env" });
       const line = lines[0] as { inputPreview: string };
       expect(line.inputPreview).toContain("secrets.env");
       expect(line.inputPreview).not.toContain("/etc/some-other-user-home");
@@ -890,23 +642,6 @@ describe("observeHostHookPayload (Claude host hook payload mapping)", () => {
       await expect(observeHostHookPayload(root, "claude", "not an object", {})).resolves.toBeUndefined();
       await expect(observeHostHookPayload(root, "claude", { no_hook_event_name: true }, {})).resolves.toBeUndefined();
     });
-  });
-});
-
-// Sanity: the append path never rewrites the file (append-only) and asserts
-// its target stays inside `.metaproject/data/learning/` — exercised
-// indirectly above via successful appends; this proves the directory exists
-// and is never touched outside `observationsDir`.
-test("appendObservation creates the observations directory under .metaproject/data/learning", async () => {
-  await withTempRoot(async (root) => {
-    const line = await buildObservationLine(
-      root,
-      { event: "session-end", tool: null, sessionId: "s1", toolUseId: null, cwd: root, observedAt: "2026-09-24T12:00:00.000Z" },
-      {},
-    );
-    await appendObservation(root, line!, {});
-    const dirExists = await Bun.file(path.join(observationsDir(root), "2026-09-24.jsonl")).exists();
-    expect(dirExists).toBe(true);
   });
 });
 

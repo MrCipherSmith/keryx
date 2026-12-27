@@ -98,12 +98,12 @@ function mockParserModule(): unknown {
 
 // Create a temp workspace whose lockfile pins a real on-disk grammar file so the
 // Asset Resolver verifies it (availability-true), with a config grammarsPath (T1).
-async function makeWorkspaceWithGrammar(): Promise<{ root: string; grammarsDir: string }> {
+async function makeWorkspaceWithGrammar(language = "typescript"): Promise<{ root: string; grammarsDir: string }> {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-ts-"));
   const grammarsDir = path.join(root, "grammars");
   await mkdir(path.join(root, ".metaproject"), { recursive: true });
   await mkdir(grammarsDir, { recursive: true });
-  const wasmPath = path.join(grammarsDir, "tree-sitter-typescript.wasm");
+  const wasmPath = path.join(grammarsDir, `tree-sitter-${language}.wasm`);
   const bytes = Buffer.from("fake-grammar-bytes");
   await writeFile(wasmPath, bytes);
   const sha = createHash("sha256").update(bytes).digest("hex");
@@ -112,9 +112,9 @@ async function makeWorkspaceWithGrammar(): Promise<{ root: string; grammarsDir: 
     JSON.stringify({
       schemaVersion: 1,
       assets: {
-        "tree-sitter-typescript": {
+        [`tree-sitter-${language}`]: {
           version: "0.22.0",
-          url: "https://example.dev/tree-sitter-typescript.wasm",
+          url: `https://example.dev/tree-sitter-${language}.wasm`,
           sha256: sha,
           size: bytes.length,
         },
@@ -237,38 +237,6 @@ test("AC5.req3 — grammar asset resolves and verifies, but the runtime refuses 
   }
 });
 
-test("AC5.req3 — missing and incompatible are genuinely different values end to end (adapter diagnosis -> warn reason -> requireSymbols code), never the same outcome", async () => {
-  const missingRoot = await mkdtemp(path.join(tmpdir(), "keryx-ts-diag-a-"));
-  const incompatibleWorkspace = await makeWorkspaceWithGrammar();
-  try {
-    await mkdir(path.join(missingRoot, ".metaproject"), { recursive: true });
-    const missingSpec = createTreesitterSpec(missingRoot, { languages: ["typescript"], grammarsPath: null });
-    const missingAdapter = missingSpec.load({ dep: mockParserModule(), asset: null }) as unknown as {
-      isAvailable(): Promise<boolean>;
-      getDiagnoses(): { language: string; status: string; reason: string }[];
-    };
-    await missingAdapter.isAvailable();
-
-    const incompatibleSpec = createTreesitterSpec(incompatibleWorkspace.root, {
-      languages: ["typescript"],
-      grammarsPath: incompatibleWorkspace.grammarsDir,
-    });
-    const incompatibleAdapter = incompatibleSpec.load({
-      dep: brokenLanguageParserModule(new Error("bad wasm magic number")),
-      asset: null,
-    }) as unknown as {
-      isAvailable(): Promise<boolean>;
-      getDiagnoses(): { language: string; status: string; reason: string }[];
-    };
-    await incompatibleAdapter.isAvailable();
-
-    expect(missingAdapter.getDiagnoses()[0]?.status).not.toBe(incompatibleAdapter.getDiagnoses()[0]?.status);
-  } finally {
-    await rm(missingRoot, { recursive: true, force: true });
-    await rm(incompatibleWorkspace.root, { recursive: true, force: true });
-  }
-});
-
 function emptySource(filePath: string): SourceFile {
   return { path: filePath, contentHash: "", read: async () => ({ content: "", contentHash: "" }) };
 }
@@ -314,69 +282,10 @@ test("AC1.1 additive write path — enrich writes symbols.jsonl + calls.jsonl vi
   }
 });
 
-test("Java grammar resolution — grammarForFile selects java for .java files", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "keryx-java-"));
+test.each(["java", "python"])("%s grammar resolution — a pinned grammar makes the adapter available", async (language) => {
+  const { root, grammarsDir } = await makeWorkspaceWithGrammar(language);
   try {
-    const grammarsDir = path.join(root, "grammars");
-    await mkdir(path.join(root, ".metaproject"), { recursive: true });
-    await mkdir(grammarsDir, { recursive: true });
-
-    const wasmPath = path.join(grammarsDir, "tree-sitter-java.wasm");
-    const bytes = Buffer.from("fake-java-grammar");
-    await writeFile(wasmPath, bytes);
-    const sha = createHash("sha256").update(bytes).digest("hex");
-
-    await writeFile(
-      path.join(root, ".metaproject", "assets.lock.json"),
-      JSON.stringify({
-        schemaVersion: 1,
-        assets: {
-          "tree-sitter-java": {
-            version: "0.1.13",
-            url: "https://example.dev/tree-sitter-java.wasm",
-            sha256: sha,
-            size: bytes.length,
-          },
-        },
-      }),
-    );
-
-    const spec = createTreesitterSpec(root, { languages: ["java"], grammarsPath: grammarsDir });
-    const adapter = spec.load({ dep: mockParserModule(), asset: null });
-    expect(await adapter.isAvailable()).toBe(true);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("Python grammar resolution — grammarForFile selects python for .py files", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "keryx-python-"));
-  try {
-    const grammarsDir = path.join(root, "grammars");
-    await mkdir(path.join(root, ".metaproject"), { recursive: true });
-    await mkdir(grammarsDir, { recursive: true });
-
-    const wasmPath = path.join(grammarsDir, "tree-sitter-python.wasm");
-    const bytes = Buffer.from("fake-python-grammar");
-    await writeFile(wasmPath, bytes);
-    const sha = createHash("sha256").update(bytes).digest("hex");
-
-    await writeFile(
-      path.join(root, ".metaproject", "assets.lock.json"),
-      JSON.stringify({
-        schemaVersion: 1,
-        assets: {
-          "tree-sitter-python": {
-            version: "0.1.13",
-            url: "https://example.dev/tree-sitter-python.wasm",
-            sha256: sha,
-            size: bytes.length,
-          },
-        },
-      }),
-    );
-
-    const spec = createTreesitterSpec(root, { languages: ["python"], grammarsPath: grammarsDir });
+    const spec = createTreesitterSpec(root, { languages: [language], grammarsPath: grammarsDir });
     const adapter = spec.load({ dep: mockParserModule(), asset: null });
     expect(await adapter.isAvailable()).toBe(true);
   } finally {

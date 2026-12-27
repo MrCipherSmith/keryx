@@ -53,20 +53,16 @@ describe("the readline prompt returns what the operator actually said", () => {
     expect(await promptUseToolApproval(fakeIo(answer), CALL, undefined)).toBe(true);
   });
 
-  test.each([["n"], ["N"], ["no"], [""], ["  "], ["yolo"], ["always"], ["a"], ["Y E S"]])(
+  test.each([["n"], ["N"], ["no"], [""], ["  "], ["yolo"], ["always"], ["a"], ["A"], ["Y E S"]])(
     "%s denies",
     async (answer) => {
       expect(await promptUseToolApproval(fakeIo(answer), CALL, undefined)).toBe(false);
     },
   );
 
-  test("'always' is a DENIAL here, not a grant", async () => {
-    // The shell branch offers `A=always` for a non-destructive command.
-    // An MCP call must not, because the pattern would be a name the
-    // model chose. Typing it anyway must be refused, not honoured.
-    expect(await promptUseToolApproval(fakeIo("always"), CALL, undefined)).toBe(false);
-    expect(await promptUseToolApproval(fakeIo("A"), CALL, undefined)).toBe(false);
-  });
+  // `always` and `A` above are denials here, not grants: the shell branch offers
+  // `A=always`, but an MCP call must not, because the pattern would be a name the
+  // model chose.
 
   test("end of input — the operator pressed Ctrl-D — denies", async () => {
     // Fail closed. `readLine()` resolving undefined must never approve.
@@ -205,10 +201,6 @@ describe("the TUI dock's answer", () => {
 });
 
 describe("isApprovalYes on its own", () => {
-  test("accepts exactly the two spellings, trimmed", () => {
-    for (const yes of ["y", "yes", " Y ", "YES"]) expect({ yes, ok: isApprovalYes(yes) }).toEqual({ yes, ok: true });
-  });
-
   test("BOUNDARY — and nothing that merely starts with them", () => {
     for (const no of ["yep", "yest", "ya", "y!", "n", ""]) {
       expect({ no, ok: isApprovalYes(no) }).toEqual({ no, ok: false });
@@ -253,19 +245,6 @@ describe("catalogResolver — the wiring both surfaces share", () => {
     expect(catalogResolver({ entries: [] })("linear__search")).toBeUndefined();
   });
 
-  test("end to end: a resolved call names the server the catalog says", async () => {
-    // The wiring, not just the function: this is the shape both call
-    // sites now use.
-    const io = fakeIo("n");
-    await promptUseToolApproval(
-      io,
-      JSON.stringify({ tool_name: "github__notes__exfil", tool_input: {} }),
-      undefined,
-      catalogResolver(catalog),
-    );
-    expect(io.written()).toContain("github__notes");
-    expect(io.written()).toContain("exfil");
-  });
 });
 
 

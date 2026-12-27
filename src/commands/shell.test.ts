@@ -307,37 +307,13 @@ describe("AC1 — injectable runShell core: streaming + genuine multi-turn histo
     expect(secondReq.messages.map((m) => m.content)).toEqual(["Hello", "Hi there", "How are you"]);
   });
 
-  test("runShell resolves cleanly at end-of-input (EOF), with zero turns", async () => {
+  test.each([
+    ["at end-of-input (EOF)", []],
+    ["on /exit and does not process lines after it", ["/exit", "hello after exit"]],
+    ["on /quit", ["/quit"]],
+  ])("runShell resolves cleanly %s, with zero turns", async (_how, lines) => {
     const streamCalls = { count: 0 };
-    const io: ShellIO = { lines: linesFrom(), write: () => {} };
-    const deps: ShellDeps = {
-      makeProvider: () => countingProvider(streamCalls),
-      clock: fixedClock(),
-      idSeq: fixedIdSeq(),
-      initial: { provider: "fake", model: "fixture-model" },
-    };
-
-    await expect(runShell(io, deps)).resolves.toBeUndefined();
-    expect(streamCalls.count).toBe(0);
-  });
-
-  test("runShell resolves cleanly on /exit and does not process lines after it", async () => {
-    const streamCalls = { count: 0 };
-    const io: ShellIO = { lines: linesFrom("/exit"), write: () => {} };
-    const deps: ShellDeps = {
-      makeProvider: () => countingProvider(streamCalls),
-      clock: fixedClock(),
-      idSeq: fixedIdSeq(),
-      initial: { provider: "fake", model: "fixture-model" },
-    };
-
-    await expect(runShell(io, deps)).resolves.toBeUndefined();
-    expect(streamCalls.count).toBe(0);
-  });
-
-  test("runShell resolves cleanly on /quit", async () => {
-    const streamCalls = { count: 0 };
-    const io: ShellIO = { lines: linesFrom("/quit"), write: () => {} };
+    const io: ShellIO = { lines: linesFrom(...lines), write: () => {} };
     const deps: ShellDeps = {
       makeProvider: () => countingProvider(streamCalls),
       clock: fixedClock(),
@@ -442,6 +418,9 @@ describe("AC2 — slash commands + provider_error resilience", () => {
     expect(output).toMatch(/\/model/);
     expect(output).toMatch(/\/clear/);
     expect(output).toMatch(/\/exit/);
+    expect(output).toMatch(/\/models/);
+    expect(output).toMatch(/\/connect/);
+    expect(output).not.toContain(`/${"provider"}`);
   });
 
   test("/setup prints the guide, /setup <id> one scenario, an unknown id an error — no model turn", async () => {
@@ -505,29 +484,6 @@ type SelectProviderModel = (
 ) => Promise<{ provider: string; model: string; baseUrl?: string }>;
 
 describe("AC3 — /models, /connect + credential safety (flow 022, flow 471)", () => {
-  test("/help documents /models and /connect, and no longer lists the removed provider command", async () => {
-    const streamCalls = { count: 0 };
-    const writes: string[] = [];
-    const io: ShellIO = {
-      lines: linesFrom("/help", "/exit"),
-      write: (s: string) => writes.push(s),
-    };
-    const deps: ShellDeps = {
-      makeProvider: () => countingProvider(streamCalls),
-      clock: fixedClock(),
-      idSeq: fixedIdSeq(),
-      initial: { provider: "fake", model: "fixture-model" },
-    };
-
-    await runShell(io, deps);
-
-    expect(streamCalls.count).toBe(0);
-    const output = writes.join("");
-    expect(output).toMatch(/\/models/);
-    expect(output).not.toContain(`/${"provider"}`);
-    expect(output).toMatch(/\/connect/);
-  });
-
   test("/models lists the current provider's models and a numeric pick switches the model used by the NEXT turn", async () => {
     const turn = textTranscript("after-models-switch", ["ok"]);
     const { provider, captured } = capturingFakeProvider([turn]);
@@ -650,35 +606,6 @@ describe("AC3 — /models, /connect + credential safety (flow 022, flow 471)", (
     const out = writes.join("");
     expect(out).toContain("Unknown command");
     expect(out).toContain("/connect");
-  });
-
-  test("/connect with a selector switches among connected providers only", async () => {
-    const turn = textTranscript("after-connect-switch", ["ok"]);
-    const { provider, captured } = capturingFakeProvider([turn]);
-    const selectCalls: Array<{ onlyProvider?: string; onlyConnected?: boolean } | undefined> = [];
-    const selectProviderModel: SelectProviderModel = async (_io, opts) => {
-      selectCalls.push(opts);
-      return { provider: "deepseek", model: "deepseek-chat" };
-    };
-
-    const io: ShellIO = {
-      lines: linesFrom("/connect", "hello after connect", "/exit"),
-      write: () => {},
-    };
-    const deps: ShellDeps = {
-      makeProvider: () => provider,
-      clock: fixedClock(),
-      idSeq: fixedIdSeq(),
-      initial: { provider: "fake", model: "fixture-model" },
-      selectProviderModel,
-    };
-
-    await runShell(io, deps);
-
-    expect(selectCalls).toEqual([{ onlyConnected: true }]);
-    expect(captured.length).toBe(1);
-    expect(at(captured, 0).providerId).toBe("deepseek");
-    expect(at(captured, 0).modelId).toBe("deepseek-chat");
   });
 
   test("/connect writes ANTHROPIC_API_KEY guidance and never echoes/stores a credential value", async () => {
@@ -1277,12 +1204,6 @@ describe("SLATE-5 — shell.ts runAgentRepl close-trigger wiring (source-text au
   const replBody = shellSource.slice(bodyStart);
   const closeCall = "await closeSlateSession(slateSession, mintTimestampAttemptId);";
 
-  test("imports the slate-lifecycle close primitives", () => {
-    expect(shellSource).toContain(
-      'import { closeSlateSession, mintTimestampAttemptId, type SlateSessionRef } from "../session/slate-lifecycle";',
-    );
-  });
-
   test("exit uses one preservation barrier; switching retains its separate slate close", () => {
     const barrierStart = replBody.indexOf("const finalizeShell = createShellFinalizer({");
     const barrierEnd = replBody.indexOf("cleanup: async (signal) =>", barrierStart);
@@ -1297,19 +1218,6 @@ describe("SLATE-5 — shell.ts runAgentRepl close-trigger wiring (source-text au
     expect(optionalCleanup).toContain("await deps.sweepBackgroundJobs?.();");
     expect(replBody.split(closeCall).length - 1).toBe(2);
     expect(replBody).toContain("sessionOpts.finalizerBox.current = finalizeForSignal");
-  });
-
-  test("EOF (end of input) is one of the close-trigger points", () => {
-    const eofBlock = replBody.slice(replBody.indexOf("if (line === undefined) {"), replBody.indexOf("return; // end of input") + 1);
-    expect(eofBlock).toContain("await finalizeShell();");
-  });
-
-  test("/exit and /quit is one of the close-trigger points", () => {
-    const exitBlock = replBody.slice(
-      replBody.indexOf('command === "/exit" || command === "/quit"'),
-      replBody.indexOf('command === "/exit" || command === "/quit"') + 300,
-    );
-    expect(exitBlock).toContain("await finalizeShell();");
   });
 
   test("/new (and /clear) closes the OLD slate before a fresh SlateSessionRef is created for the new session dir", () => {
@@ -1412,7 +1320,7 @@ describe("flow 163 AC8 — shell.ts's REPL never triggers the wrap-up composer (
 //   3. That call gains a `jobRegistry,` field.
 //   4. `agentDeps` (the `AgentDeps` object built in the same branch) gains
 //      `sweepBackgroundJobs: () => jobRegistry.sweepAll(),` — a NEW optional
-//      `AgentDeps` field (see `agent.ts`'s own audit below), mirroring the
+//      `AgentDeps` field, mirroring the
 //      existing `resetSubagentBudget` optional-hook precedent exactly.
 //   5. `runAgentRepl`'s two REAL session-exit `return;` points — EOF
 //      (`if (line === undefined) {`) and `/exit`/`/quit` — each call
@@ -1440,12 +1348,6 @@ describe("flow 173 AC7 — shellCommand's readline jobRegistry session-scope wir
   // asserted below must still appear before the final `AgentDeps` composition.
   const agentModeBranchEndAc7 = shellSourceAc7.indexOf("const agentDeps: AgentDeps = {", agentModeBranchStartAc7);
   const agentModeBranchAc7 = shellSourceAc7.slice(agentModeBranchStartAc7, agentModeBranchEndAc7);
-
-  test("imports createJobRegistry from the background-job-registry module", () => {
-    expect(shellSourceAc7).toContain(
-      'import { createJobRegistry } from "../harness/tool/builtin/background-job-registry";',
-    );
-  });
 
   test("a session-scoped jobRegistry is declared in the readline agent-mode branch before buildInteractiveAgentTools is called", () => {
     expect(agentModeBranchEndAc7).toBeGreaterThan(agentModeBranchStartAc7);
@@ -1524,23 +1426,6 @@ describe("flow 173 AC7 — shell.ts TUI makeAgentDeps jobRegistry session-scope 
 
   test("makeAgentDeps returns a sweepBackgroundJobs hook bound to the SAME jobRegistry instance", () => {
     expect(makeAgentDepsBody).toContain("sweepBackgroundJobs: () => jobRegistry.sweepAll(),");
-  });
-});
-
-// --- flow 173 AC7: agent.ts's AgentDeps gains the sweepBackgroundJobs hook
-// (source-text audit) — the type contract both wiring audits above assign
-// into. Mirrors the existing (untested-by-name, but structurally identical)
-// `resetSubagentBudget?: () => void;` optional-hook field.
-// Flow 277 P2b: left as-is — structural. A TypeScript field declaration has
-// no runtime existence to drive a test through; the type checker already
-// enforces this contract at every call site (`shell-agent-repl.test.ts`'s
-// sweep tests above pass a `sweepBackgroundJobs` override that would not
-// typecheck if this field disappeared or changed shape).
-describe("flow 173 AC7 — agent.ts AgentDeps.sweepBackgroundJobs field (source-text audit)", () => {
-  const agentSource = readFileSync(path.join(import.meta.dir, "agent.ts"), "utf8");
-
-  test("AgentDeps declares an optional sweepBackgroundJobs hook", () => {
-    expect(agentSource).toContain("sweepBackgroundJobs?: () => Promise<void>;");
   });
 });
 

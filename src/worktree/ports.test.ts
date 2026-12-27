@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { ensureCheckout, listLiveCheckoutIdsSync } from "./checkout";
+import { ensureCheckout } from "./checkout";
 import { allocatePorts, portsJournalPath, readWorktreeEnv, releasePorts } from "./ports";
 import { addWorktree, createFixture, fixtureGit, removeWorktree, type Fixture } from "./test-support";
 
@@ -73,17 +73,6 @@ describe("allocatePorts", () => {
     }
   });
 
-  test("concurrent allocation from two worktrees yields distinct ports", async () => {
-    fixture = createFixture();
-    const a = addWorktree(fixture, "wt-a");
-    const b = addWorktree(fixture, "wt-b");
-    const [first, second] = await Promise.all([
-      allocatePorts({ cwd: a, config, isPortFree: always }),
-      allocatePorts({ cwd: b, config, isPortFree: always }),
-    ]);
-    expect(first.ports.web).not.toBe(second.ports.web);
-  });
-
   test("several names in one worktree get distinct ports", async () => {
     fixture = createFixture();
     const a = addWorktree(fixture, "wt-a");
@@ -118,18 +107,6 @@ describe("allocatePorts", () => {
       .split("\n")
       .map((line) => (JSON.parse(line) as { checkoutId: string }).checkoutId);
     expect(new Set(ids)).toEqual(new Set(results.map((entry) => entry.checkoutId)));
-  });
-
-  test("a worktree labelled after another allocation started keeps its record (live set read under the lock)", async () => {
-    fixture = createFixture();
-    const a = addWorktree(fixture, "wt-a");
-    const b = addWorktree(fixture, "wt-b");
-    const second = await allocatePorts({ cwd: b, config, isPortFree: always });
-    // `a` allocates after b's record exists; b's label was created long after nothing here pre-reads it.
-    await allocatePorts({ cwd: a, config, isPortFree: always });
-    const journalText = readFileSync(portsJournalPath(path.join(fixture.main, ".git")), "utf8");
-    expect(journalText).toContain(second.checkoutId);
-    expect(listLiveCheckoutIdsSync(path.join(fixture.main, ".git"))).toContain(second.checkoutId);
   });
 
   test("worktree.env is written through a temp file and leaves none behind", async () => {

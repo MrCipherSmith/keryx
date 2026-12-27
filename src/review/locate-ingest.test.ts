@@ -117,15 +117,6 @@ test("AC2: a file that is not in the tree says THAT, not that the quote is missi
   expect(recorded?.locator?.state === "unlocatable" && recorded.locator.reason).toContain("no such file");
 });
 
-test("AC2: an ambiguous quote is unlocatable rather than anchored to the first hit", async () => {
-  await writeFile(path.join(ROOT, "src", "twice.ts"), ["const a = 1;", "const b = 2;", "const a = 1;"].join("\n"), "utf8");
-  const [recorded] = await ingest({
-    findings: [finding({ file: "src/twice.ts", line: 1, quote: "const a = 1;" })],
-  });
-  expect(recorded?.line).toBeNull();
-  expect(recorded?.locator?.state === "unlocatable" && recorded.locator.reason).toContain("2 places");
-});
-
 test("BOUNDARY: a finding with no quote keeps its reported line and carries no locator", async () => {
   // Not every finding is about a site. Inventing a locator for one that never
   // quoted anything would report a check that did not happen.

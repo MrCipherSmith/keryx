@@ -31,7 +31,7 @@
 //
 // It was not free. Each of the two tables was a projection of the same pair
 // onto a different component, so each was right about its own question and
-// silent about the other; and a third consumer, `mutation/execute.ts`, gave up
+// silent about the other; and a third consumer (since removed) gave up
 // on ordering entirely and asked two independent yes/no questions — which is
 // the correct decomposition, arrived at by accident because ordering three
 // values would have produced nonsense for what it needed.

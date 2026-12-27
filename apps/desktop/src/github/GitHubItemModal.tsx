@@ -90,10 +90,6 @@ function reasonScreen(
     return <EmptyState title="This project has no GitHub repository." icon="pr" actions={opts.url
       ? <Button onClick={() => void openExternal(opts.url!)}>Open on GitHub</Button> : undefined} />;
   }
-  if (reason === "skipped" || reason === "no-account") {
-    return <EmptyState title="GitHub is not connected" icon="user"
-      actions={<Button onClick={opts.onChooseAccount}>Choose an account</Button>} />;
-  }
   if (reason === "ssh-host-unavailable" && opts.ssh) {
     return <SshGitHubUnavailable ssh={opts.ssh} account={opts.account ?? null} onSettings={opts.onChooseAccount} />;
   }
@@ -274,7 +270,6 @@ function GitHubItemModalOpen({
         onDiscussionLoaded={github.pulls.noteDiscussion}
         onRefreshBoard={github.pulls.refresh}
         onAccessLost={github.pulls.board.accessLost}
-        onClose={() => github.closeItem()}
       />;
     } else body = <Spinner label="Loading pull request" />;
   } else if (item.kind === "issue-origin") {

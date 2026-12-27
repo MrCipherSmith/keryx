@@ -89,34 +89,16 @@ describe("round-3 siblings: the fix repaired the named site and left these", () 
     ["npm test | grep -m 3 error", "pass", "grep -m takes a value"],
     ["bun test | grep -C 2 fail", "pass", "grep -C takes a value"],
     ["echo hi | rg hi", "pass", "rg downstream is a filter"],
+    [
+      "git log --format=%B | grep -v '^Co-Authored-By'",
+      "block",
+      // A deliberate divergence from an outside proposal, which wanted this to pass.
+      "`git log` is guarded for output volume, not as a code search: a downstream filter does not bound it, and `keryx ctx run -- <command>` or the escape marker covers the exception",
+    ],
   ];
 
   for (const [command, want, why] of CASES) {
     test(`${want}: ${command} — ${why}`, () => {
-      expect(verdict(command)).toBe(want);
-    });
-  }
-});
-
-describe("the outside proposal's own specimens", () => {
-  // A proposal filed from another session listed five pass/block cases as the
-  // detail that "decides whether the hook survives its first day". Four are now
-  // as it asked. The fifth is a deliberate divergence and is asserted as such,
-  // so that changing it later is a decision rather than an accident.
-  const SPECIMENS: ReadonlyArray<readonly [string, "pass" | "block", string]> = [
-    ["npm run test:unit | grep -E 'Test Files|Tests '", "pass", "agreed"],
-    ["keryx ctx rg 'foo' | grep -c 'bar'", "pass", "agreed"],
-    ["grep -rn 'foo' src/", "block", "agreed"],
-    ["grep -n 'foo' src/some/file.ts", "block", "agreed"],
-    [
-      "git log --format=%B | grep -v '^Co-Authored-By'",
-      "block",
-      "DIVERGENCE: `git log` is in the guard for output volume, not for being a code search. A downstream filter does not bound it, `keryx ctx run -- <command>` exists for exactly this, and the escape marker covers the exception.",
-    ],
-  ];
-
-  for (const [command, want, note] of SPECIMENS) {
-    test(`${want}: ${command} (${note.slice(0, 40)})`, () => {
       expect(verdict(command)).toBe(want);
     });
   }
@@ -127,9 +109,5 @@ describe("the escape marker still works", () => {
     const result = classifyCommand("grep -rn 'foo' src/ # keryx:raw comparing against a vendored copy");
     expect(result.block).toBe(false);
     expect(result.escapeReason).toBe("comparing against a vendored copy");
-  });
-
-  test("the marker is what allows it — without it the same command blocks", () => {
-    expect(verdict("grep -rn 'foo' src/")).toBe("block");
   });
 });

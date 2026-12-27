@@ -392,64 +392,6 @@ export type PairedBenchmarkManifestV2 = {
   speedClaim?: BenchmarkSpeedClaim;
 };
 
-export type CreateV2TemplateOptions = {
-  ladder?: BenchmarkLadder;
-  model?: string;
-  requestedModel?: string;
-  servedModel?: string;
-  effort?: string;
-  caseKind?: BenchmarkCaseKind;
-  cacheState?: CacheState;
-  tokenCap?: number | null;
-};
-
-export function createPairedBenchmarkTemplateV2(
-  taskIds: string[],
-  options: CreateV2TemplateOptions = {},
-): PairedBenchmarkManifestV2 {
-  const unique = [...new Set(taskIds)].sort();
-  if (unique.length < 3 || unique.length > 5) throw new Error("benchmark template requires 3-5 unique task ids");
-  const ladder = options.ladder ?? "metastore";
-  const model = options.model ?? "unknown";
-  const requestedModel = options.requestedModel ?? model;
-  const servedModel = options.servedModel ?? model;
-  const effort = options.effort ?? "unknown";
-  const caseKind = options.caseKind ?? "stochastic";
-  const cacheState = options.cacheState ?? "unknown";
-  const tokenCap = options.tokenCap ?? null;
-  const seedCount = caseKind === "stochastic" ? STOCHASTIC_MIN_RUNS : DETERMINISTIC_MIN_RUNS;
-  const seeds = Array.from({ length: seedCount }, (_, index) => index + 1);
-  const variants: BenchmarkVariantV2[] = caseKind === "stochastic"
-    ? ["context-on", "context-off"]
-    : ["context-on"];
-  const base = (task_id: string, variant: BenchmarkVariantV2): PairedBenchmarkRunV2 => ({
-    task_id,
-    variant,
-    run_id: "",
-    ladder,
-    model,
-    requestedModel,
-    servedModel,
-    effort,
-    cacheState,
-    leakageAssertion: "not-applicable",
-    caseKind,
-    tokenCap,
-    seeds: [...seeds],
-    quality: "unknown",
-    // No metric fields are pre-populated: a metric appears only once measured, never
-    // zero-filled. correctness / oracle / cost / distribution are intentionally absent.
-    human_interventions: null,
-  });
-  return {
-    protocol: "paired-3-5-v2",
-    ladder,
-    task_ids: unique,
-    runs: unique.flatMap((task_id) => variants.map((variant) => base(task_id, variant))),
-    speedClaim: { claimed: false },
-  };
-}
-
 function isV2Run(value: unknown): value is PairedBenchmarkRunV2 {
   return Boolean(
     value &&

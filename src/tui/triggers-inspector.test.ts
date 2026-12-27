@@ -27,6 +27,7 @@ import {
   settle,
   writeTriggers,
 } from "./ops-sidebar.test-helpers";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const OTUI = await loadOpenTui();
 const otuiTest = test.skipIf(OTUI === undefined);
@@ -79,7 +80,7 @@ async function fixture(): Promise<string> {
  */
 function cli(root: string, ...args: string[]): string {
   const configDir = path.join(root, ".keryx-home");
-  return execFileSync(process.execPath, [CLI, "trigger", ...args], {
+  return execFileSync(process.execPath, [...SAFE_BUN_SPAWN_ARGS, CLI, "trigger", ...args], {
     cwd: root,
     encoding: "utf8",
     env: { ...process.env, XDG_DATA_HOME: configDir, APPDATA: configDir },

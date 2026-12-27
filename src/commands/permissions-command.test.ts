@@ -26,6 +26,7 @@ import {
   permissionsSlashText,
   removePermission,
 } from "./permissions-command";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 
@@ -283,10 +284,10 @@ describe("keryx permissions (CLI)", () => {
   test("a real process lists and removes against the config directory", () => {
     saveShellPermissions({ allow: ["ls -la"] }, path.join(dir, "keryx"));
     const env = { ...process.env, XDG_DATA_HOME: dir };
-    const listed = Bun.spawnSync(["bun", "src/cli.ts", "permissions", "list"], { cwd: REPO_ROOT, env });
+    const listed = Bun.spawnSync(["bun", ...SAFE_BUN_SPAWN_ARGS, "src/cli.ts", "permissions", "list"], { cwd: REPO_ROOT, env });
     expect(listed.exitCode).toBe(0);
     expect(listed.stdout.toString()).toContain("1. ls -la");
-    const removed = Bun.spawnSync(["bun", "src/cli.ts", "permissions", "remove", "1"], { cwd: REPO_ROOT, env });
+    const removed = Bun.spawnSync(["bun", ...SAFE_BUN_SPAWN_ARGS, "src/cli.ts", "permissions", "remove", "1"], { cwd: REPO_ROOT, env });
     expect(removed.exitCode).toBe(0);
     expect(loadShellPermissions(path.join(dir, "keryx")).allow).toEqual([]);
   });

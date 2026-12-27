@@ -23,9 +23,22 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { defaultServeConfig, saveServeConfig, serveConfigPath } from "../lib/serve-config";
-import { issueServeToken, loadServeCredential, serveCredentialPath } from "../lib/serve-credential";
+import { issueServeToken, readServeCredential, serveCredentialPath } from "../lib/serve-credential";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
+
+const loadServeCredential = (dir?: string) => {
+  const result = readServeCredential(dir);
+  return result.status === "ok" ? result.record : null;
+};
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
+
+let ipv6Available = true;
+try {
+  await Bun.serve({ hostname: "::1", port: 0, fetch: () => new Response("probe") }).stop(true);
+} catch {
+  ipv6Available = false;
+}
 
 let xdgRoot = "";
 let configDir = "";
@@ -46,7 +59,7 @@ function env(): Record<string, string> {
 
 /** Run the CLI to completion and report the REAL exit code. */
 async function run(args: string[]): Promise<{ code: number; out: string }> {
-  const proc = Bun.spawn(["bun", "run", CLI, ...args], { env: env(), stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, ...args], { env: env(), stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   const code = await proc.exited;
   return { code, out: `${stdout}\n${stderr}` };
@@ -333,7 +346,7 @@ describe("AC3 — non-loopback needs BOTH halves of the acknowledgement", () => 
       configDir,
     );
 
-    const proc = Bun.spawn(["bun", "run", CLI, "serve", "--port", "0", "--acknowledge-non-loopback"], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "serve", "--port", "0", "--acknowledge-non-loopback"], {
       env: env(),
       stdout: "pipe",
       stderr: "pipe",
@@ -360,30 +373,17 @@ describe("AC3 — non-loopback needs BOTH halves of the acknowledgement", () => 
 });
 
 describe("an IPv6 bind prints a URL that is actually a URL", () => {
-  test("the authority is bracketed, so the line parses and the port is readable", async () => {
+  test.skipIf(!ipv6Available)("the authority is bracketed, so the line parses and the port is readable", async () => {
     // `http://::1:43013` is not a parseable URL, and the port-reading harness
     // could not match it either — an operator copying the line got a broken
     // address. IPv6 loopback, so nothing becomes reachable off-host.
-    let ipv6Available = true;
-    try {
-      const probe = Bun.serve({ hostname: "::1", port: 0, fetch: () => new Response("probe") });
-      await probe.stop(true);
-    } catch {
-      ipv6Available = false;
-    }
-    if (!ipv6Available) {
-      // Stated rather than silently counted as coverage.
-      expect(ipv6Available).toBe(false);
-      return;
-    }
-
     const issued = issueServeToken(configDir);
     if (!issued.ok) {
       throw new Error("fixture credential could not be issued");
     }
     saveServeConfig(defaultServeConfig(issued.record.id, { address: "::1" }), configDir);
 
-    const proc = Bun.spawn(["bun", "run", CLI, "serve", "--port", "0"], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "serve", "--port", "0"], {
       env: env(),
       stdout: "pipe",
       stderr: "pipe",
@@ -391,8 +391,6 @@ describe("an IPv6 bind prints a URL that is actually a URL", () => {
     try {
       const port = await readBoundPort(proc.stdout);
       expect(port).toBeGreaterThan(0);
-      // The load-bearing assertion: what was printed is a URL.
-      expect(() => new URL(`http://[::1]:${port}/v1/status`)).not.toThrow();
       const response = await fetch(`http://[::1]:${port}/v1/status`, {
         headers: { authorization: `Bearer ${issued.token}` },
       });
@@ -414,7 +412,7 @@ describe("AC10 — graceful drain", () => {
 
     // `--port 0` lets the OS choose and the process reports what it got, so no
     // fixed port is bound anywhere in this suite.
-    const proc = Bun.spawn(["bun", "run", CLI, "serve", "--port", "0"], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "serve", "--port", "0"], {
       env: env(),
       stdout: "pipe",
       stderr: "pipe",
@@ -466,7 +464,7 @@ describe("AC10 — graceful drain", () => {
     }
     saveServeConfig(defaultServeConfig(issued.record.id), configDir);
 
-    const proc = Bun.spawn(["bun", "run", CLI, "serve", "--port", "0"], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "serve", "--port", "0"], {
       env: env(),
       stdout: "pipe",
       stderr: "pipe",

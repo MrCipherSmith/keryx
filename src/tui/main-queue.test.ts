@@ -5,11 +5,9 @@ import {
   drainIdleMainQueue,
   dropQueuedBySource,
   editMainQueueItem,
-  formatMainQueueMarker,
   formatQueueListing,
   formatQueueRow,
   QUEUE_FORCE_HELP,
-  queueWaitReason,
   parseQueueCommand,
   pendingQueueEditFor,
   QueuedMainQuestion,
@@ -19,12 +17,6 @@ import {
 } from "./main-queue";
 
 const q = (id: string, question: string): QueuedMainQuestion => ({ id, question, displayQuestion: question });
-
-test("formatMainQueueMarker renders qN (N)", () => {
-  expect(formatMainQueueMarker(0)).toBe("> q1 (1)");
-  expect(formatMainQueueMarker(1)).toBe("> q2 (2)");
-  expect(formatMainQueueMarker(2)).toBe("> q3 (3)");
-});
 
 test("removeMainQueueItem is non-destructive and splices", () => {
   const items = [q("a", "A"), q("b", "B"), q("c", "C")];
@@ -218,13 +210,6 @@ test("dropQueuedBySource splits the Telegram lines out in queue order and keeps 
 });
 
 // Flow 426 AC6: a queued message says what it waits for.
-
-test("AC6: the wait reason names the turn, or the call whose approval is pending", () => {
-  expect(queueWaitReason({ kind: "turn" })).toBe("waits for the current turn");
-  expect(queueWaitReason({ kind: "approval", call: "keryx harness wave --spec tier.json" })).toBe(
-    "waits for approval of: keryx harness wave --spec tier.json",
-  );
-});
 
 test("AC6: describePendingCall shows the shell command, else the tool name, on one capped line", () => {
   expect(describePendingCall("shell_exec", JSON.stringify({ command: "keryx   harness\nwave" }))).toBe("keryx harness wave");

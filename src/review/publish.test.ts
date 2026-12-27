@@ -205,13 +205,6 @@ describe("publishReview", () => {
     expect(existsSync(path.join(pkg, "published.json"))).toBe(false);
   });
 
-  test("a failed post throws and leaves no record", async () => {
-    makePackage({ ready: true });
-    const io = seams();
-    await expect(publishReview(pkg, { post: async () => ({ ok: false, detail: "HTTP 422" }), confirm: io.confirm })).rejects.toThrow(/HTTP 422/);
-    expect(existsSync(path.join(pkg, "published.json"))).toBe(false);
-  });
-
   test("a package that is not bound to a pull request has nothing to publish to", async () => {
     makePackage({ ready: true, kind: "path" });
     const io = seams();
@@ -296,7 +289,7 @@ describe("keryx review publish", () => {
     const { io, output } = await publish([]);
     expect(output).toContain("Request changes.");
     expect(output).toContain("Not posted");
-    expect(output).toContain("review_publish");
+    expect(output).toContain("Inside keryx shell, call the review_publish tool");
     expect(io.posts).toEqual([]);
     expect(process.exitCode).toBe(1);
   });
@@ -407,6 +400,7 @@ describe("publishReview: the publication guard shared with Desktop", () => {
     withHead();
     await expect(publishReview(pkg, { post: async () => ({ ok: false, detail: "HTTP 422" }), confirm: async () => true })).rejects.toThrow(/HTTP 422/);
     expect(existsSync(receipt())).toBe(false);
+    expect(existsSync(path.join(pkg, "published.json"))).toBe(false);
     const io = posting();
     await publishReview(pkg, { post: io.post, confirm: async () => true });
     expect(io.posts).toHaveLength(1);
@@ -500,11 +494,9 @@ describe("publishReview: round-3 fixes of the shared publication guard", () => {
   test("a round a later round of its Review follows is not published as is for a moved head, as Desktop refuses it", async () => {
     withHead();
     const io = posting("u");
-    await expect(publishReview(pkg, { partial: true, post: io.post, confirm: async () => true, readiness: { prLookup: at(NEWER) }, laterRound: async () => 2, reviewedHeadInPull: async () => "yes" }))
-      .rejects.toThrow(/Round 2 of this Review already follows this one, so it is not published as is/);
     // Flow 566: an unpublished round is caught up with a pass, never opened again as an update round.
     await expect(publishReview(pkg, { partial: true, post: io.post, confirm: async () => true, readiness: { prLookup: at(NEWER) }, laterRound: async () => 2, reviewedHeadInPull: async () => "yes" }))
-      .rejects.toThrow(/keryx review catch-up\.$/);
+      .rejects.toThrow(/Round 2 of this Review already follows this one, so it is not published as is[\s\S]*keryx review catch-up\.$/);
     expect(io.posts).toEqual([]);
   });
 

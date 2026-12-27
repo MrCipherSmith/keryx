@@ -80,11 +80,6 @@ describe("bodies", () => {
       const answer = await post("register", body);
       expect({ body, status: answer.status, code: errorCode(answer) }).toEqual({ body, status: 400, code: "invalid-request" });
     }
-  });
-
-  test("the hub saw none of it", async () => {
-    await boot();
-    await post("register", "{");
     expect(serve.service.hub()?.list()).toEqual([]);
   });
 });

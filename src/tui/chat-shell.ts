@@ -486,17 +486,15 @@ export async function mountChatShell(
   });
   chrome.onEscapeInterrupt(bridge.interruptTurn);
   let readConversation = (): readonly NormalizedMessage[] => [];
-  let historyDirectory: string | undefined;
   let historyModal: ModalHandle | undefined;
-  bridge.io.onConversationReady = (read, resumed, directory) => {
+  bridge.io.onConversationReady = (read, resumed) => {
     historyModal?.close();
     historyModal = undefined;
     readConversation = read;
-    historyDirectory = directory;
     if (resumed) appendConversationPreview(otui, chrome, read());
   };
   const showHistory = (): void => {
-    if (!chrome.overlayActive()) historyModal = openHistoryModal(otui, chrome, historySnapshot(readConversation(), [], historyDirectory));
+    if (!chrome.overlayActive()) historyModal = openHistoryModal(otui, chrome, historySnapshot(readConversation()));
   };
   const unsubscribeHistoryKey = onKeypress(r, (key) => {
     if (!isHistoryShortcut(key) || chrome.overlayActive()) return;

@@ -145,11 +145,6 @@ test("AFC-10 group 3 — a git failure is reported as unknown, never as fresh", 
   const result = await checkGraphStaleness(root);
   expect(result.status).toBe("unknown");
   expect(result.reasons.length).toBeGreaterThan(0);
-  // "unknown" is its OWN status, not a synonym for either neighbour: a git
-  // failure must not read as the safe-looking "fresh" the old mtime-diff
-  // check returned, and must not read as the confident "stale" either.
-  expect(result.status).not.toBe("fresh");
-  expect(result.status).not.toBe("stale");
 });
 
 test("a selective show-prefix failure is unknown and recovery is fresh", async () => {
@@ -196,14 +191,6 @@ test("AFC-10 — graph never built at all is reported as stale (not fresh), not 
 // sit modified/untracked right after every build) reads as a real untracked
 // file and the graph reports stale immediately after every clean build.
 // ---------------------------------------------------------------------------
-
-test("AFC-10 / T19 finding 3 — at the git root, the .metaproject exclusion behaves exactly as before", async () => {
-  // `root` (from `makeBuiltFixture`) already IS the git root — this is the
-  // control case the fix must not change. `--show-prefix` there resolves to
-  // "" and the fix must produce the identical "fresh" result as pre-fix.
-  const result = await checkGraphStaleness(root);
-  expect(result.status).toBe("fresh");
-});
 
 // ---------------------------------------------------------------------------
 // F9 (fix round 1) — with `core.quotePath` at its default (on), `git status

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { validateJson, type JsonSchema } from "../../../gdskills/contracts";
 import { loadChildSchema, type AcceptanceCriterion, type ChildReport } from "./contract";
-import { REPORT_SCHEMA_CLIS, deriveReportSchema, reportSchemaFor, validateCliReport } from "./report-forms";
+import { REPORT_SCHEMA_CLIS, deriveReportSchema, validateCliReport } from "./report-forms";
 
 const FIXTURES = path.join(import.meta.dir, "..", "..", "..", "gdskills", "contracts", "fixtures", "child-report");
 const load = (file: string): ChildReport => JSON.parse(readFileSync(path.join(FIXTURES, file), "utf8")) as ChildReport;
@@ -39,20 +39,18 @@ describe("deriveReportSchema (D-23)", () => {
 
   test("an inline form names no dialect or document id at any level (claude 2.1.332 exits 1 on a root $schema)", async () => {
     for (const cli of ["claude", "agy", "grok"] as const) {
-      const used = keywords(await reportSchemaFor(cli));
+      const used = keywords(deriveReportSchema(await loadChildSchema("child-report"), cli));
       expect(used.has("$schema")).toBe(false);
       expect(used.has("$id")).toBe(false);
     }
   });
 
   test("codex: strict — every object closed with every property required, and no allOf, pattern or minLength anywhere", async () => {
-    const strict = await reportSchemaFor("codex");
+    const strict = deriveReportSchema(await loadChildSchema("child-report"), "codex");
     const used = keywords(strict);
     for (const dropped of ["allOf", "if", "then", "pattern", "minLength", "maxLength", "maxItems"]) expect(used.has(dropped)).toBe(false);
     expect(strict.additionalProperties).toBe(false);
     expect([...(strict.required as string[])].sort()).toEqual(Object.keys(strict.properties as object).sort());
-    // `commits` is gone from the canonical schema (D-17), so it is gone here too.
-    expect(Object.keys(strict.properties as object)).not.toContain("commits");
   });
 
   test("never changes the canonical schema it derives from", async () => {
@@ -66,7 +64,7 @@ describe("deriveReportSchema (D-23)", () => {
 describe("validateCliReport (AC28)", () => {
   test("a report valid in claude's form but breaking the canonical allOf (DONE with a partial criterion) is invalid", async () => {
     const report = { ...load("valid-done.json"), acceptance: [{ id: "AC1", status: "partial" }] };
-    const form = (await reportSchemaFor("claude")) as JsonSchema;
+    const form = (deriveReportSchema(await loadChildSchema("child-report"), "claude")) as JsonSchema;
     expect(await validateJson(report, form)).toEqual([]);
     const result = await validateCliReport(report, "claude", expectOne);
     expect(result.valid).toBe(false);

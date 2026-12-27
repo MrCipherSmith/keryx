@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { IssueSummary } from "../../../../src/integrations/issues-contract";
 import { boundSessionIndex, type SessionInfo } from "../acp/types";
-import { assignedToViewerOnly, DEFAULT_SOURCE, defaultFilters, groupForRow, issueGroups, issuePeople, issueSubject, SOURCES, toggleChoice, visibleRows, type ProjectBoard, type Row } from "./model";
+import { assignedToViewerOnly, DEFAULT_SOURCE, defaultFilters, groupForRow, issueGroups, issuePeople, issueSubject, toggleChoice, visibleRows, type ProjectBoard, type Row } from "./model";
 
 const issue: IssueSummary = {
   ref: { host: "github.com", nodeId: "I_a", repositoryId: "R_a", owner: "org", repo: "sample", number: 3, url: "https://github.com/org/sample/issues/3" },
@@ -32,12 +32,6 @@ describe("issue grouping", () => {
 });
 
 describe("issue filters and sources", () => {
-  test("the Flow stage filter is gone", () => {
-    expect(Object.keys(defaultFilters)).not.toContain("stage");
-    const rows: Row[] = [{ issue: { ...issue, work: { stage: "done" } } }, { issue: { ...closed, work: { stage: "none" } } }];
-    expect(visibleRows(rows, { ...defaultFilters, state: "all" })).toHaveLength(2);
-  });
-
   test("the people filters offer the loaded issues' people, the viewer and the names already chosen", () => {
     const rows: Row[] = [{ issue: { ...issue, author: "sam", assignees: ["lee", "Ada"] } }, { issue: { ...closed, author: "Sam", assignees: [] } }];
     const people = issuePeople(rows, { ...defaultFilters, author: "gone", assignee: "Unassigned, lee" }, "me");
@@ -62,8 +56,6 @@ describe("issue filters and sources", () => {
 
   test("the project repository is the default source and the viewer scopes stay selectable", () => {
     expect(DEFAULT_SOURCE).toBe("repository");
-    expect(SOURCES.repository).toBe("Project repository");
-    expect(Object.keys(SOURCES)).toEqual(["repository", "assigned", "created", "mentioned", "subscribed", "project"]);
   });
 });
 

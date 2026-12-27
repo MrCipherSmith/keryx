@@ -81,10 +81,22 @@ export type FrontmatterScope = "top" | "metadata";
  */
 export function frontmatterLines(content: string): string[] | undefined {
   const text = content.startsWith("\uFEFF") ? content.slice(1) : content;
-  const lines = text.split(/\r?\n/);
-  if (lines[0]?.trimEnd() !== "---") return undefined;
-  const close = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
-  return close === -1 ? undefined : lines.slice(1, close);
+  const lines: string[] = [];
+  // Reads line by line and stops at the closing fence. Splitting the whole file with /\r?\n/ took most of the time of
+  // every catalog read once Bun ran that regular expression without its JIT, as it does late in a long test process.
+  for (let start = 0, opened = false; ; ) {
+    const end = text.indexOf("\n", start);
+    const stop = end === -1 ? text.length : end > start && text[end - 1] === "\r" ? end - 1 : end;
+    const line = text.slice(start, stop);
+    const fence = line.trimEnd() === "---";
+    if (!opened) {
+      if (!fence) return undefined;
+      opened = true;
+    } else if (fence) return lines;
+    else lines.push(line);
+    if (end === -1) return undefined;
+    start = end + 1;
+  }
 }
 
 /** The top-level fields of the frontmatter, or `undefined` when there is none. */

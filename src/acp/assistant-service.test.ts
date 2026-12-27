@@ -198,7 +198,6 @@ test("restarts back off along the sequence, and a child that ran long enough sta
   const b = box;
   const events: string[] = [];
   let spawned = 0;
-  let stable = false;
   service = startAssistantService({
     dir: b.dir,
     cwd: b.base,
@@ -213,13 +212,11 @@ test("restarts back off along the sequence, and a child that ran long enough sta
       const child = fakeChild((frame, reply) => void handshakeAnswers(frame, reply));
       // Children 1–4 crash at once; child 5 runs for 80 ms (past stableMs) and then crashes.
       const life = spawned === 5 ? 80 : 1;
-      if (spawned === 5) stable = true;
       setTimeout(() => child.conn.kill(), life);
       return child.conn;
     },
   });
   await until(() => events.length >= 5, "five restarts");
-  expect(stable).toBe(true);
   expect(events.slice(0, 5)).toEqual(["in 5 ms", "in 10 ms", "in 20 ms", "in 20 ms", "in 5 ms"]);
 }, 20_000);
 

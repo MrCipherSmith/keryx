@@ -11,7 +11,7 @@
 // `task-<n>-<pid>`; the internal field names stay `jobId` for compatibility
 // with the existing tool surface.
 // The default spawner (`realSpawner`) reuses `shell-exec-tool.ts`'s
-// `resolveShellEnv`/`resolveSandboxedSpawn` — the SAME env-resolution +
+// `resolveShellEnv`/`resolveShellSpawn` — the SAME env-resolution +
 // OS-sandbox posture the synchronous path applies, including its fail-closed
 // refusal when the sandbox launcher is unavailable (flow 173 review findings
 // F-001/F-014: this module previously spawned bare, bypassing the sandbox
@@ -47,7 +47,7 @@ export interface BackgroundProcessHandle {
 /**
  * Starts a detached background process for `command` in `cwd`. May return
  * synchronously (existing test fakes) or a `Promise` (the real spawner, which
- * must `await resolveShellEnv()`/`resolveSandboxedSpawn()` first — see this
+ * must `await resolveShellEnv()`/`resolveShellSpawn()` first — see this
  * module's header comment) — `JobRegistry.start()` awaits either.
  */
 export type BackgroundSpawner = (
@@ -457,13 +457,6 @@ interface InternalJob {
    */
   recorder: TranscriptRecorder | undefined;
   /**
-   * First {@link TASK_OUTPUT_HEAD_BYTES} of the transcript, mirrored into
-   * `info.outputHead`. Append-only: never rebased by the ring's truncation and
-   * never shrunk on exit, because it is what the synchronous-shaped result of
-   * a short command is built from.
-   */
-  outputHead: string;
-  /**
    * Set the moment a kill is requested for this task (flow 173 F-007). The
    * real `onExit` handler consults this to report status `"killed"` whenever
    * it is set, regardless of which signal (SIGTERM/SIGKILL) actually ended the
@@ -503,7 +496,7 @@ function nowIso(): string {
 
 /**
  * The real default spawner: a detached `sh -c <command>` subprocess, spawned
- * through the SAME `resolveShellEnv`/`resolveSandboxedSpawn` pipeline
+ * through the SAME `resolveShellEnv`/`resolveShellSpawn` pipeline
  * `shell-exec-tool.ts`'s synchronous path uses (flow 173 F-001/F-014) — same
  * saved-API-key env, same OS-sandbox posture, same fail-closed refusal when a
  * requested sandbox launcher is unavailable (thrown here as an `Error`;
@@ -788,9 +781,9 @@ export function createJobRegistry(options?: {
   function appendOutput(job: InternalJob, chunk: string, stream: "stdout" | "stderr"): void {
     job.outputBuffer += chunk;
     job.recorder?.push(chunk, stream);
-    if (job.outputHead.length < TASK_OUTPUT_HEAD_BYTES) {
-      job.outputHead = (job.outputHead + chunk).slice(0, TASK_OUTPUT_HEAD_BYTES);
-      job.info.outputHead = job.outputHead;
+    const head = job.info.outputHead ?? "";
+    if (head.length < TASK_OUTPUT_HEAD_BYTES) {
+      job.info.outputHead = (head + chunk).slice(0, TASK_OUTPUT_HEAD_BYTES);
     }
     armIdleTimer(job); // any output proves the task is alive
     onEvent?.({ type: "output", jobId: job.info.jobId, chunk, stream });
@@ -909,7 +902,6 @@ export function createJobRegistry(options?: {
         handle,
         outputBuffer: "",
         recorder: phase === "foreground" ? new TranscriptRecorder() : undefined,
-        outputHead: "",
         readCursor: 0,
         droppedBytes: 0,
         exited: false,
@@ -1162,7 +1154,7 @@ export function createJobRegistry(options?: {
           durationMs,
           // The ring holds the tail (shrunk on exit); the head snapshot is the
           // fallback for a task whose ring was emptied by a reader.
-          output: job.outputBuffer.length > 0 ? job.outputBuffer : job.outputHead,
+          output: job.outputBuffer.length > 0 ? job.outputBuffer : job.info.outputHead ?? "",
         });
       }
       return drained;

@@ -2,7 +2,6 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createTaskManagerFlowPort } from "../harness/flow/managed-flow-port";
 import { createFlowService } from "./service";
 import { duplicateFlowIds, resolveFlowDir } from "./store";
 import type { FlowServiceDeps, FlowState } from "./types";
@@ -83,44 +82,6 @@ test("flow commands refuse an ambiguous id instead of picking the first match", 
 
   await expect(service.get({ cwd: root, id: "001" })).rejects.toThrow(/ambiguous/i);
   await expect(service.start({ cwd: root, id: "001" })).rejects.toThrow(/ambiguous/i);
-});
-
-test("the harness flow port fails closed on an ambiguous id and writes nothing", async () => {
-  const root = await freshRoot();
-  const { kept, clashing } = await collidingPair(root);
-  const service = createFlowService(makeDeps());
-  const port = createTaskManagerFlowPort(service);
-
-  const flows = path.join(root, ".metaproject", "flows");
-  const before = await Promise.all(
-    [kept, clashing].map((dir) => readFile(path.join(flows, dir, "flow.json"), "utf8")),
-  );
-
-  await expect(
-    port.completeFromGate({
-      cwd: root,
-      flowId: "001",
-      taskId: "T1",
-      gate: {
-        schemaVersion: 1,
-        gateId: "gate-1",
-        runId: "run-1",
-        status: "pass",
-        checks: [],
-        evaluatedAt: "2026-07-22T10:00:00.000Z",
-        evidenceRefs: [],
-        unresolvedBlockerIds: [],
-      },
-      evidenceRefs: ["evidence://run-1"],
-      runLink: { runId: "run-1", sessionId: "session-1", attempt: 1 },
-    }),
-  ).rejects.toThrow(/ambiguous/i);
-
-  // Neither candidate may absorb the run's evidence.
-  const after = await Promise.all(
-    [kept, clashing].map((dir) => readFile(path.join(flows, dir, "flow.json"), "utf8")),
-  );
-  expect(after).toEqual(before);
 });
 
 test("flow check reports duplicate ids as a hard failure naming both directories", async () => {

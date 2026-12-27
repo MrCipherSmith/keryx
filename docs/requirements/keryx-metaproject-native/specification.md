@@ -85,7 +85,6 @@ export interface MetaprojectPort {
   graphQuery(input: { query: "cycles" | "orphans" }): Promise<GraphQueryResult>;
   memorySearch(input: { query: string; module?: string; status?: string; limit?: number }): Promise<MemorySearchResult>;
   readWiki(input: { path: string }): Promise<WikiPageResult>;
-  describeContext(): Promise<ContextSummaryResult>;
 }
 ```
 
@@ -97,7 +96,6 @@ Backing (MP-2), per the module catalog:
 | `memorySearch` | `createMemoryService()` (`search`, deterministic ranked) | ✅ in-process |
 | `searchCode` | `keryx ctx rg` artifact / bounded argv CLI (gdctx is CLI-only) | fallback |
 | `readWiki` | `.metaproject/wiki/**` file read (gdwiki is file-based) | ✅ file read |
-| `describeContext` | gdgraph `context` + wiki index summary | mixed |
 
 ## Unified Tool Surface (MP-3)
 

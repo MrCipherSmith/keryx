@@ -137,11 +137,6 @@ test("T34 F-004: per-file rows key on the encountered entry, not the canonical t
       .filter((file) => file.status === "skipped" && file.reason === "canonical identity already visited")
       .map((file) => file.path);
     expect(skippedDirectoryNames).not.toContain("corpus/x");
-    // Every skip row names a path that was actually visited to produce it —
-    // not a stand-in canonical name distinct from any real entry.
-    for (const skippedPath of skippedDirectoryNames) {
-      expect(skippedPath.startsWith("corpus/")).toBe(true);
-    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

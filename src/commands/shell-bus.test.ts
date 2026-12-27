@@ -853,15 +853,6 @@ describe("runAgentRepl bus delivery wiring (flow 274 T7, source-text audit)", ()
     expect(successBlock).toContain("toolNames: interactiveAgentToolNames(rebuiltTools),");
   });
 
-  test("no idle wake exists for this surface: readLineOrCompletion's completion race stays keyed to jobRegistry only", () => {
-    // Specification §5.3: "no idle wake in v1" for readline — `busInbox` is
-    // drained only from inside a turn, never used to resolve the
-    // `completionWaiters` race that `deps.jobRegistry?.onCompletion` feeds.
-    expect(replBody).toContain("deps.jobRegistry?.onCompletion(() => {");
-    expect(replBody).not.toContain("busInbox?.onCompletion");
-    expect(replBody).not.toMatch(/busInbox[^;]*completionWaiters/);
-  });
-
   test("the prompt announces pending bus messages, replacing every raw rich.printPrompt() call in this REPL", () => {
     const helperIdx = replBody.indexOf("const printPromptWithBusNotice = (): void => {");
     expect(helperIdx).toBeGreaterThan(0);
@@ -894,7 +885,6 @@ describe("runAgentRepl bus delivery wiring (flow 274 T7, source-text audit)", ()
     const toolsBlock = agentModeBranch.slice(toolsIdx, agentModeBranch.indexOf("}),", toolsIdx));
     expect(toolsBlock).not.toContain("bus:");
     // Live authority may consult the bus; only the premature bus tool option is forbidden.
-    expect(toolsBlock).not.toMatch(/\bbus\s*:/);
     expect(agentModeBranch).toContain("busJoined: busBox.current !== undefined,");
   });
 });

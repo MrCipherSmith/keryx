@@ -101,7 +101,7 @@ test("with both, the external hook runs instead and its result is returned verba
     task: "Find why the resume suite is flaky",
     mode: "read_only",
     label: "codex-1",
-    runtime: { kind: "external", agent: "codex-cli", sandbox: "read-only" },
+    runtime: { kind: "external", agent: "codex-cli", sandbox: "read-only", model: null, timeoutMs: 30_000 },
   });
 
   expect(result).toEqual(EXTERNAL_RESULT);
@@ -110,7 +110,7 @@ test("with both, the external hook runs instead and its result is returned verba
   expect(seen[0]?.mode).toBe("read_only");
   // The block is passed through unvalidated: the fail-closed validator lives in
   // the external runtime, and a second reader here would diverge from it.
-  expect(seen[0]?.runtime).toEqual({ kind: "external", agent: "codex-cli", sandbox: "read-only" });
+  expect(seen[0]?.runtime).toEqual({ kind: "external", agent: "codex-cli", sandbox: "read-only", model: null, timeoutMs: 30_000 });
 });
 
 test("a runtime block that is not external falls through to the native path", async () => {
@@ -198,27 +198,6 @@ test("the runtime block requires only `kind`, and offers only the implemented sa
   // runtime by a distinct code; offering it here would spend a dispatch to
   // learn something the schema already knows.
   expect(runtime.properties.sandbox?.enum).toEqual(["read-only"]);
-});
-
-test("a dispatch that names an agent and sandbox reaches the hook unchanged", async () => {
-  // The schema and the seam agree: what the schema permits is what arrives.
-  const seen: unknown[] = [];
-  const tool = makeTool(async (request) => {
-    seen.push(request.runtime);
-    return EXTERNAL_RESULT;
-  });
-  await tool.invoke({
-    task: "t",
-    mode: "read_only",
-    runtime: { kind: "external", agent: "claude-cli", sandbox: "read-only", model: null, timeoutMs: 30_000 },
-  });
-  expect(seen[0]).toEqual({
-    kind: "external",
-    agent: "claude-cli",
-    sandbox: "read-only",
-    model: null,
-    timeoutMs: 30_000,
-  });
 });
 
 test("an empty task is still refused before the hook is consulted", async () => {

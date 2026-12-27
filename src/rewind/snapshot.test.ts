@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
 import { existsSync } from "node:fs";
-import { exists, makeProject, write } from "./rewind.test-helpers";
+import { makeProject, write } from "./rewind.test-helpers";
 import { git, gitOk, initShadow, REWIND_MAX_FILE_BYTES, shadowRepo } from "./shadow";
 import { captureTree, changedFiles } from "./snapshot";
 
@@ -17,7 +17,6 @@ test("shadow repo lives under the rewind dir and initShadow is idempotent", asyn
   expect(repo.gitDir.startsWith(project.rewindDir)).toBe(true);
   expect(existsSync(path.join(repo.gitDir, "HEAD"))).toBe(true);
   await initShadow(repo);
-  expect(exists(project.root, ".git/rewind")).toBe(false);
 });
 
 test("captureTree is stable for an unchanged work tree and differs after an edit", async () => {
@@ -59,9 +58,6 @@ test("files over 5 MB are skipped and reported by name", async () => {
   write(project.root, "small.txt", "s");
   const result = await captureTree(repo);
   expect(result.skipped).toEqual(["big.bin"]);
-  const empty = await captureTree(repo);
-  const names = await changedFiles(repo, (await captureTree(repo)).tree, empty.tree);
-  expect(names).toEqual([]);
 });
 
 test("a local git command is not capped at 6 MiB of output", async () => {

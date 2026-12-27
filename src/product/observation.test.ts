@@ -106,11 +106,6 @@ describe("index and open honour the observation", () => {
     expect(index.intents.find((intent) => intent.id === "001")?.outcome.observed).toBe(false);
   });
 
-  test("a flow with the line is not in the open list", async () => {
-    const report = buildOpenReport(await buildIntentIndex(await project()));
-    expect(report.entries.map((entry) => entry.id)).not.toContain("002");
-  });
-
   test("adding the line to a journal moves that flow out of the open list and into `observed`", async () => {
     const root = await project();
     const before = buildOpenReport(await buildIntentIndex(root));

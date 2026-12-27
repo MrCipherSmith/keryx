@@ -134,7 +134,7 @@ describe("the layers block of a reviewer payload (AC5)", () => {
     const block = await buildLayersBlock({ projectRoot: fixture.root, packageDir: fixture.packageDir, files: many });
     expect(block.files).toHaveLength(MAX_BLOCK_FILES);
     expect(block.truncated[0]).toMatchObject({ section: "files", shown: MAX_BLOCK_FILES, total: MAX_BLOCK_FILES + 5 });
-    await expect(buildLayersBlock({ projectRoot: fixture.root, packageDir: fixture.packageDir, files: ["src/a.ts"], maxBytes: 40 })).rejects.toThrow("maxBytes is 40");
+    await expect(buildLayersBlock({ projectRoot: fixture.root, packageDir: fixture.packageDir, files: ["src/a.ts"], maxBytes: 40 })).rejects.toThrow(/every list empty; maxBytes is 40/);
   });
 
   test("drops back to depth 1 when depth 2 would not fit", async () => {
@@ -179,13 +179,6 @@ describe("the byte cap holds for every list the block carries", () => {
     const cut = block.truncated.find((entry) => entry.section === "files");
     expect(cut?.shown).toBe(block.files.length);
     expect(cut?.total).toBe(files.length);
-  });
-
-  test("still refuses when the fixed overhead alone is over the cap", async () => {
-    await refresh();
-    await expect(
-      buildLayersBlock({ projectRoot: fixture.root, packageDir: fixture.packageDir, files: ["src/a.ts"], maxBytes: 50 }),
-    ).rejects.toThrow(/every list empty/);
   });
 
   test("a long overflow is cut to the cap and no further", async () => {
@@ -240,7 +233,6 @@ describe("a reader that failed is reported as unavailable, not as empty", () => 
     expect(block.unavailable[0]?.reason).toContain("util.ts: Graph target");
     expect(block.affected.files).toContain("src/b.ts");
     expect(layersBlockLines(block).join("\n")).toContain("affected: unavailable (not computed for 1 of 2 file(s)");
-    expect((JSON.parse(JSON.stringify(block)) as { unavailable: unknown[] }).unavailable).toHaveLength(1);
   });
 
   test.skipIf(!canLock)("a wiki that cannot be read is unavailable with the reason, not an empty list", async () => {

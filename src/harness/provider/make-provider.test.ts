@@ -140,47 +140,25 @@ describe("makeProvider — shared provider-selection factory (review-polish item
 
 // --- flow 047: openrouter provider ------------------------------------------
 
-test("openrouter with a key constructs the OpenAI-compatible network provider", () => {
-  const provider = makeProvider(
-    "openrouter",
-    "openai/gpt-4o-mini",
-    makeOpts({ env: { OPENROUTER_API_KEY: "sk-or-xxx" } }),
-  );
-  expect(provider.describe().descriptor.providerId).toBe("ollama");
-});
-
-test("openrouter without a key falls back to the offline FakeProvider (fail-closed)", () => {
-  const provider = makeProvider("openrouter", "m", makeOpts({ env: {} }));
-  expect(provider.describe().descriptor.providerId).toBe("fake-provider");
-});
-
 // --- flow 085: additional OpenAI-compatible registry providers --------------
 
-test("deepseek with DEEPSEEK_API_KEY constructs the OpenAI-compatible network provider", () => {
-  const provider = makeProvider("deepseek", "deepseek-chat", makeOpts({ env: { DEEPSEEK_API_KEY: "sk-ds" } }));
+// zai is GLM: its versioned coding endpoint is reached via chatPath.
+test.each([
+  ["openrouter", "openai/gpt-4o-mini", "OPENROUTER_API_KEY"],
+  ["deepseek", "deepseek-chat", "DEEPSEEK_API_KEY"],
+  ["grok", "grok-2", "XAI_API_KEY"],
+  ["github-copilot", "gpt-4o", "GITHUB_COPILOT_TOKEN"],
+  ["zai", "glm-4.6", "ZAI_API_KEY"],
+])("%s (%s) with %s constructs the OpenAI-compatible network provider", (name, model, keyVar) => {
+  const provider = makeProvider(name, model, makeOpts({ env: { [keyVar]: "test-key" } }));
   expect(provider.describe().descriptor.providerId).toBe("ollama");
 });
 
-test("grok with XAI_API_KEY constructs the OpenAI-compatible network provider", () => {
-  const provider = makeProvider("grok", "grok-2", makeOpts({ env: { XAI_API_KEY: "xai-test" } }));
-  expect(provider.describe().descriptor.providerId).toBe("ollama");
-});
-
-test("github-copilot with GITHUB_COPILOT_TOKEN constructs the OpenAI-compatible network provider", () => {
-  const provider = makeProvider("github-copilot", "gpt-4o", makeOpts({ env: { GITHUB_COPILOT_TOKEN: "copilot-test" } }));
-  expect(provider.describe().descriptor.providerId).toBe("ollama");
-});
-
-test("deepseek / zai / cerebras / groq / moonshot WITHOUT their key fail closed to FakeProvider", () => {
-  for (const name of ["deepseek", "zai", "cerebras", "groq", "moonshot", "grok", "github-copilot"]) {
+test("openrouter / deepseek / zai / cerebras / groq / moonshot WITHOUT their key fail closed to FakeProvider", () => {
+  for (const name of ["openrouter", "deepseek", "zai", "cerebras", "groq", "moonshot", "grok", "github-copilot"]) {
     const provider = makeProvider(name, "m", makeOpts({ env: {} }));
     expect(provider.describe().descriptor.providerId).toBe("fake-provider");
   }
-});
-
-test("zai (GLM) constructs a network provider from ZAI_API_KEY (versioned coding endpoint via chatPath)", () => {
-  const provider = makeProvider("zai", "glm-4.6", makeOpts({ env: { ZAI_API_KEY: "sk-zai" } }));
-  expect(provider.describe().descriptor.providerId).toBe("ollama");
 });
 
 // --- flow 090: credential-scoped child construction (AC4) -------------------

@@ -82,8 +82,6 @@ import {
 import { checkSkillSelected, checkSkillSelectedLeaveOneOut, nearestSkills } from "./scout";
 
 export type Strictness = "low" | "medium" | "high";
-/** Kept for backward compatibility — the deterministic graders only. `"judge"` is its own expectation kind (see `JudgeExpectation`), not a `Grader` value, since it carries no `value` field. */
-export type Grader = "contains" | "regex" | "not-contains" | "model";
 
 /** The deterministic shape, re-exported under its original name — unchanged (`grader`/`value`), so every existing `evals.json` and every existing caller stays byte-for-byte compatible. */
 export type ExpectedBehavior = DeterministicExpectation | JudgeExpectation;
@@ -264,8 +262,6 @@ export interface EvalOptions {
   readonly strictness?: Strictness;
   readonly trials?: number;
   readonly runner?: Runner;
-  /** Whether model-graded expectations were REQUESTED (e.g. CLI `--model-grader`) — informational only; whether they can actually be graded depends on `modelGraderFn`. */
-  readonly modelGrader?: boolean;
   /** The injectable grading capability itself (F10) — when absent, `"model"`-graded expectations are reported `status: "skipped"`, never counted as passed. */
   readonly modelGraderFn?: ModelGrader;
   /** R1-11: the catalog scope `catalog` was loaded with — stamped onto the report's `scope` field verbatim (this function does not re-derive it from `catalog` itself, since a caller may hand-build a catalog array with no scope of its own). */
@@ -300,8 +296,7 @@ export class EvalSpecError extends Error {
   }
 }
 
-const VALID_GRADERS: readonly Grader[] = ["contains", "regex", "not-contains", "model"];
-const VALID_EXPECTATION_GRADERS: readonly string[] = [...VALID_GRADERS, "judge"];
+const VALID_EXPECTATION_GRADERS: readonly string[] = ["contains", "regex", "not-contains", "model", "judge"];
 
 function isValidRegexPattern(value: string): boolean {
   try {

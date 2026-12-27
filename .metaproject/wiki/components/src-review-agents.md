@@ -20,14 +20,14 @@ The module has four layers. `types.ts` defines the vocabulary: `ReviewAgentRole`
 
 `controller.ts` holds `ReviewAgentController`. Each operation runs under an authority check, and the controller records the assignment, its result and its coverage. The state it returns has the fencing token replaced by `[redacted]`. `store.ts` persists the state to `review-agents-state.json` and takes the controller lease with a fencing token (`acquireReviewAgentControllerLease`, `mutateReviewAgentState`). `lifecycle.ts` provides per-assignment and per-run deadlines and a lease heartbeat.
 
-The edges to agents are adapters and transports. `entity-admission.ts` checks the four entities (`review-scout`, `review-coordinator`, `review-worker`, `review-validator`) against the agent catalog and decides which source actions each may take (`read-source`, `write-source`, `write-result`). `terminal-host.ts` serves a Unix-socket host for review-agent terminal requests, configured through the `KERYX_REVIEW_AGENTS_ROOT_*` environment variables. `external-adapter.ts` and `external-transport.ts` carry the external bridge (`spawn`, `status`, `wait`, `result`, `cancel`) over a socket, with grants and the `KERYX_REVIEW_AGENTS_BRIDGE_*` variables. `result-validation.ts` checks what an agent returns, through `validatedReviewAgentResult` and `reviewAgentResultStatus`.
+The edges to agents are adapters and transports. `entity-admission.ts` checks the four entities (`review-scout`, `review-coordinator`, `review-worker`, `review-validator`) against the agent catalog and returns the role, skills and children each may use; a definition that is not read-only is refused. `terminal-host.ts` serves a Unix-socket host for review-agent terminal requests, configured through the `KERYX_REVIEW_AGENTS_ROOT_*` environment variables. `external-adapter.ts` and `external-transport.ts` carry the external bridge (`spawn`, `status`, `wait`, `result`, `cancel`) over a socket, with grants and the `KERYX_REVIEW_AGENTS_BRIDGE_*` variables. `result-validation.ts` checks what an agent returns, through `validatedReviewAgentResult` and `reviewAgentResultStatus`.
 
 ## Key concepts
 
 - **Run state**: `ReviewAgentRunState`, held in `review-agents-state.json`. It has the controller lease, the assignments keyed by dispatch ID, the results and the coverage records.
 - **Assignment**: one unit of work for one role, with a status. The terminal statuses are `completed`, `blocked`, `failed`, `cancelled` and `unresolved`.
 - **Controller lease and fencing token**: only the holder of the current token may mutate state. The token is redacted in every returned state.
-- **Plan**: areas and boundaries, split into assignments with coverage requirements. A registered plan has a revision, and `assertPlanRevision` rejects a stale one.
+- **Plan**: areas and boundaries, split into assignments with coverage requirements. A plan is registered only for the run's own revision, and its validators must be other agents than the ones whose work they check.
 - **Authority**: each operation asks an injected `ReviewAgentAuthority`, and the answer may carry an `authorityRef`.
 
 ## Main flows

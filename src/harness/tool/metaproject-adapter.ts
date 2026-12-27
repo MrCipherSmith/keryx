@@ -6,7 +6,6 @@ import { freshnessReportPath, readWikiFreshnessMetric } from "../../health/metri
 //   - graphAffected / graphQuery → createGdgraphService() (affected / query / loadGraph)
 //   - memorySearch                → createMemoryService()  (search, deterministic ranked)
 //   - readWiki                    → a root-confined file read under .metaproject/wiki/
-//   - describeContext             → gdgraph loadGraph counts + wiki index presence
 //
 // The service FACTORIES are INJECTABLE via `deps` (defaulting to the real
 // factories) so unit tests substitute fakes — no real graph build, no subprocess,
@@ -64,7 +63,6 @@ import type { EvidencePackage } from "../../wiki/evidence";
 import { loadDeletionTrail, searchRemovals, type Attribution } from "../../forgetting/service";
 import type { WikiAskInput, WikiAskResult as WikiAskFacadeResult } from "../../wiki/types";
 import type {
-  ContextSummaryResult,
   FlowStatusResult,
   GraphAffectedResult,
   GraphFindResult,
@@ -316,7 +314,7 @@ const DEFAULT_DEPS: MetaprojectAdapterDeps = {
     createFlowService({
       tracker: githubAdapter,
       healthGate: async (cwd) => {
-        const result = await createCodeHealthService().gate({ cwd });
+        const result = await createCodeHealthService().gate({ cwd, wholeProject: true });
         return { status: result.status, reasons: result.reasons };
       },
       securityGate: (cwd) => securityFlowGate(cwd),
@@ -1151,34 +1149,6 @@ export function createMetaprojectAdapter(
       const registry = await readSectionRegistryState(cwd);
       const resolution = resolveSectionIdentity(index, registry, input.ref);
       return { ref: input.ref, resolution };
-    },
-
-    async describeContext(): Promise<ContextSummaryResult> {
-      let graphNodes = 0;
-      let graphEdges = 0;
-      let graphError: string | undefined;
-      try {
-        const graph = await loadGraphShared();
-        graphNodes = graph.nodes.length;
-        graphEdges = graph.edges.length;
-      } catch (cause) {
-        graphError = errorMessage(cause);
-      }
-      let hasWikiIndex: boolean;
-      try {
-        await readFile(join(cwd, ".metaproject", "wiki", "index.md"), "utf8");
-        hasWikiIndex = true;
-      } catch {
-        hasWikiIndex = false;
-      }
-      return {
-        root: cwd,
-        graphNodes,
-        graphEdges,
-        hasWikiIndex,
-        staleness: await staleness(),
-        ...(graphError !== undefined ? { error: graphError } : {}),
-      };
     },
 
     // --- flow 043: additive read operations over gdgraph / testing / health -----

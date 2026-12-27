@@ -53,11 +53,6 @@ export function deriveReportSchema(canonical: JsonSchema, cli: ReportSchemaCli):
   return withoutDialectKeys(rest) as Record<string, unknown>;
 }
 
-/** The shipped canonical report schema in one CLI's form. */
-export async function reportSchemaFor(cli: ReportSchemaCli): Promise<Record<string, unknown>> {
-  return deriveReportSchema(await loadChildSchema("child-report"), cli);
-}
-
 /**
  * Validate a report a CLI returned under its derived form, against the
  * canonical schema and the brief. For codex the nulls its strict form forces

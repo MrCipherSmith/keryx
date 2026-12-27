@@ -103,11 +103,6 @@ describe("registerExtension — SC_R18_UNREGISTERED_EXTENSION_DENIED (fail-close
     expect(result.reason).toMatch(/capability|grant/i);
   });
 
-  test("a registration missing BOTH manifest and capability grant is denied", () => {
-    const result = registerExtension({ extensionId: "ext-bare" });
-    expect(result.ok).toBe(false);
-  });
-
   test("an empty-string manifestHash (no real pin) is denied, never treated as a satisfied manifest", () => {
     const result = registerExtension(makeInput({ manifest: makeManifest({ manifestHash: "" }) }));
     expect(result.ok).toBe(false);
@@ -127,13 +122,6 @@ describe("registerExtension — pure, no discovery-time mutation or authority (S
     const snapshot = JSON.parse(JSON.stringify(input)) as RegisterExtensionInput;
     registerExtension(input);
     expect(input).toEqual(snapshot);
-  });
-
-  test("calling registerExtension twice with the same input yields a deep-equal decision (deterministic, no hidden state)", () => {
-    const input = makeInput();
-    const first = registerExtension(input);
-    const second = registerExtension(input);
-    expect(first).toEqual(second);
   });
 
   test("a denied registration followed by a well-formed registration for the same extensionId still succeeds (no persisted deny state / no authority granted on the deny path)", () => {

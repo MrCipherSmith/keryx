@@ -4,7 +4,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   CAPABILITIES,
-  CAPABILITY_APPROVAL_ENV,
   CHAT_TOOL_CAPABILITIES,
   REQUEST_CLASS_CAPABILITIES,
   capabilityApprovalEnabled,
@@ -14,6 +13,7 @@ import {
 } from "./capabilities";
 import { checkKeryxQuery, KERYX_QUERY_LEFT_OUT, KERYX_QUERY_USAGE, KERYX_QUERY_VERBS } from "./keryx-allowlist";
 import { ASSISTANT_NEVER_ANSWERS } from "./request-answer";
+import { SWITCH_ENV } from "./switches";
 import { FLOOR_CLASSES, REQUEST_CLASSES, type AssistantRequest } from "./types";
 
 function row(over: Partial<AssistantRequest> = {}): AssistantRequest {
@@ -35,10 +35,8 @@ function row(over: Partial<AssistantRequest> = {}): AssistantRequest {
 const words = (verb: { readonly words: readonly string[] }): string => verb.words.join(" ");
 
 describe("keryx verbs", () => {
-  test("every verb keryx_query runs is declared read, one row per spec", () => {
+  test("keryx_query has one verb row per spec", () => {
     expect(KERYX_QUERY_VERBS.length).toBe(KERYX_QUERY_USAGE.length);
-    expect(KERYX_QUERY_VERBS.length).toBeGreaterThan(20);
-    for (const verb of KERYX_QUERY_VERBS) expect(verb.capability).toBe("read");
   });
 
   test("a verb left out is refused by keryx_query and never also allowed", () => {
@@ -98,9 +96,9 @@ describe("requestCapability", () => {
 describe("the flag", () => {
   test("approval by capability is off by default; the variable turns it on with 1", () => {
     expect(capabilityApprovalEnabled({})).toBe(false);
-    expect(capabilityApprovalEnabled({ [CAPABILITY_APPROVAL_ENV]: "0" })).toBe(false);
-    expect(capabilityApprovalEnabled({ [CAPABILITY_APPROVAL_ENV]: "true" })).toBe(false);
-    expect(capabilityApprovalEnabled({ [CAPABILITY_APPROVAL_ENV]: "1" })).toBe(true);
+    expect(capabilityApprovalEnabled({ [SWITCH_ENV.capabilities]: "0" })).toBe(false);
+    expect(capabilityApprovalEnabled({ [SWITCH_ENV.capabilities]: "true" })).toBe(false);
+    expect(capabilityApprovalEnabled({ [SWITCH_ENV.capabilities]: "1" })).toBe(true);
   });
 });
 

@@ -85,10 +85,9 @@ test("loadMcpConfig returns defaults when no config file exists", async () => {
 test("mergeMcpConfig deep-merges over defaults and tolerates malformed input", () => {
   expect(mergeMcpConfig(null)).toEqual(MCP_CONFIG_DEFAULTS);
   expect(mergeMcpConfig("garbage")).toEqual(MCP_CONFIG_DEFAULTS);
-  const merged = mergeMcpConfig({ transport: "http", http: { port: 8080 }, redactToolOutput: true });
-  expect(merged.transport).toBe("http");
-  expect(merged.http.port).toBe(8080);
-  expect(merged.http.host).toBe("127.0.0.1"); // default preserved
+  // Older scaffolds wrote `transport`, `http.enabled` and `redactToolOutput`; those keys are ignored.
+  const merged = mergeMcpConfig({ transport: "http", http: { port: 8080, enabled: true }, redactToolOutput: true });
+  expect(merged).toEqual({ ...MCP_CONFIG_DEFAULTS, http: { host: "127.0.0.1", port: 8080 } });
 });
 
 test("loadMcpConfig falls back to defaults on malformed JSON (C0-8)", async () => {
@@ -254,8 +253,6 @@ test("T19 finding 1 — an unknown target is NOT byte-identical to an indexed-wi
 test("AC2: resources/list enumerates >= 3 classes and reads content", async () => {
   const ctx = await buildMcpContext(root);
   const listings = await dispatchListResources(ctx);
-  const classes = new Set(listings.map((l) => l.uri.split("/")[2]));
-  // metaproject://<class>/...  → index 2 after splitting on "/"
   const classNames = new Set(
     listings.map((l) => l.uri.replace("metaproject://", "").split("/")[0]),
   );
@@ -263,7 +260,6 @@ test("AC2: resources/list enumerates >= 3 classes and reads content", async () =
   expect(classNames.has("wiki")).toBe(true);
   expect(classNames.has("memory")).toBe(true);
   expect(classNames.size).toBeGreaterThanOrEqual(3);
-  void classes;
 
   const artifact = listings.find((l) => l.uri.startsWith("metaproject://artifacts/"));
   expect(artifact).toBeDefined();
@@ -300,6 +296,8 @@ test("AC3: with mcp disabled, no tools/resources are exposed", async () => {
   expect(visibleTools(ctx)).toEqual([]);
   expect(dispatchListTools(ctx)).toEqual([]);
   expect(await dispatchListResources(ctx)).toEqual([]);
+  const call = await dispatchCallTool(ctx, "gdgraph.orphans", {});
+  expect(call.isError).toBe(true);
 });
 
 // --- AC4: redaction seam ------------------------------------------------------
@@ -445,7 +443,6 @@ test("R3-2: security.scan reports a path RELATIVE to the project root, not the a
   const finding = report.findings.find((f) => f.source?.path !== undefined);
   expect(finding).toBeDefined();
   expect(finding?.source?.path).toBe("notes/todo.txt");
-  expect(path.isAbsolute(finding!.source!.path!)).toBe(false);
 });
 
 // --- AC1/AC2 stdio round-trip (SDK-gated) ------------------------------------

@@ -9,7 +9,6 @@ import {
   localLimitViolation,
   materialOf,
   metaOf,
-  nextStep,
   StepPlanner,
   type Acknowledged,
   type SendStep,
@@ -27,6 +26,9 @@ const INSTALLATION = "installation-one";
 const NOW = "2026-01-02T03:04:05.000Z";
 const ROOMY: SessionSyncLimits = { maxRequestBytes: 1_000_000, maxLineBytes: 100_000, maxArchiveLines: 1000, maxOwnerBytes: 10_000_000 };
 
+/** One step planned on its own. */
+const nextStep = (material: UploadMaterial, ack: Acknowledged, installationId: string): Step => new StepPlanner(material, installationId).next(ack);
+
 const line = (index: number, size = 40): UploadLine => ({ role: index % 2 === 0 ? "user" : "assistant", content: `${index}:`.padEnd(size, "x") });
 const lines = (count: number, size = 40): UploadLine[] => Array.from({ length: count }, (_, index) => line(index, size));
 const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
@@ -40,7 +42,7 @@ function uploadOf(archive: UploadLine[], context: UploadLine[] = archive, summar
     localSessionId: "local-session-one",
     projectPath,
     summary: { ...SUMMARY, ...summary },
-    archive: { lines: archive, canonical, prefixDigest: prefixDigest(canonical) },
+    archive: { lines: archive, canonical },
     context: { lines: context, digest: contextDigest(context.map(canonicalLine)) },
     skippedLines: 0,
     withheldLines: 0,
@@ -308,7 +310,7 @@ describe("nextStep", () => {
     expect(body).toEqual({
       operationId: body.operationId, installationId: INSTALLATION,
       expectedGeneration: 0, expectedNextSeq: 0, expectedPrefixDigest: EMPTY_PREFIX_DIGEST,
-      lines: m.upload.archive.lines, resultPrefixDigest: m.upload.archive.prefixDigest,
+      lines: m.upload.archive.lines, resultPrefixDigest: prefixDigest(m.upload.archive.canonical),
       context: { contextVersion: 1, lines: m.upload.context.lines, digest: m.upload.context.digest },
       meta: m.meta,
     });
@@ -325,7 +327,7 @@ describe("nextStep", () => {
     const m = material(lines(5), lines(2));
     const ack = fresh({ generation: 3, seq: 3, prefixDigest: prefixDigestAt(m.upload.archive.canonical, 3), contextVersion: 7, contextDigest: m.upload.context.digest, uploadComplete: true });
     const body = appendOf(nextStep(m, ack, INSTALLATION));
-    expect(body).toMatchObject({ expectedGeneration: 3, expectedNextSeq: 3, expectedPrefixDigest: ack.prefixDigest, lines: m.upload.archive.lines.slice(3), resultPrefixDigest: m.upload.archive.prefixDigest, meta: m.meta });
+    expect(body).toMatchObject({ expectedGeneration: 3, expectedNextSeq: 3, expectedPrefixDigest: ack.prefixDigest, lines: m.upload.archive.lines.slice(3), resultPrefixDigest: prefixDigest(m.upload.archive.canonical), meta: m.meta });
     expect("context" in body).toBe(false);
     expect("more" in body).toBe(false);
 
@@ -369,16 +371,16 @@ describe("nextStep", () => {
 
   test("every line on the Hub but the upload not completed: an empty closing append says nothing follows", () => {
     const m = material(lines(3), lines(2));
-    const ack = fresh({ seq: 3, prefixDigest: m.upload.archive.prefixDigest, contextVersion: 1, contextDigest: m.upload.context.digest, uploadComplete: false });
+    const ack = fresh({ seq: 3, prefixDigest: prefixDigest(m.upload.archive.canonical), contextVersion: 1, contextDigest: m.upload.context.digest, uploadComplete: false });
     const body = appendOf(nextStep(m, ack, INSTALLATION));
-    expect(body).toMatchObject({ expectedNextSeq: 3, lines: [], resultPrefixDigest: m.upload.archive.prefixDigest, meta: m.meta });
+    expect(body).toMatchObject({ expectedNextSeq: 3, lines: [], resultPrefixDigest: prefixDigest(m.upload.archive.canonical), meta: m.meta });
     expect("more" in body).toBe(false);
     expect("context" in body).toBe(false);
   });
 
   test("an equal archive with a changed context is a context request of the next version", () => {
     const m = material(lines(3), lines(2));
-    const ack = fresh({ generation: 2, seq: 3, prefixDigest: m.upload.archive.prefixDigest, contextVersion: 4, contextDigest: "an-older-context", uploadComplete: true });
+    const ack = fresh({ generation: 2, seq: 3, prefixDigest: prefixDigest(m.upload.archive.canonical), contextVersion: 4, contextDigest: "an-older-context", uploadComplete: true });
     expect(nextStep(m, ack, INSTALLATION)).toEqual({
       kind: "context",
       body: { operationId: expect.any(String), installationId: INSTALLATION, expectedGeneration: 2, context: { contextVersion: 5, lines: m.upload.context.lines, digest: m.upload.context.digest } },
@@ -389,7 +391,7 @@ describe("nextStep", () => {
 
   test("nothing differs: done when the Hub said the upload is complete, a refresh when this call does not know", () => {
     const m = material(lines(3), lines(2));
-    const ack = fresh({ seq: 3, prefixDigest: m.upload.archive.prefixDigest, contextVersion: 1, contextDigest: m.upload.context.digest });
+    const ack = fresh({ seq: 3, prefixDigest: prefixDigest(m.upload.archive.canonical), contextVersion: 1, contextDigest: m.upload.context.digest });
     expect(nextStep(m, { ...ack, uploadComplete: true }, INSTALLATION)).toEqual({ kind: "done" });
     expect(nextStep(m, { ...ack, uploadComplete: undefined }, INSTALLATION)).toEqual({ kind: "refresh" });
   });
@@ -400,7 +402,7 @@ describe("nextStep", () => {
     const body = replaceOf(nextStep(m, shorter, INSTALLATION));
     expect(body).toEqual({
       operationId: body.operationId, installationId: INSTALLATION, expectedGeneration: 4,
-      lines: m.upload.archive.lines, resultPrefixDigest: m.upload.archive.prefixDigest,
+      lines: m.upload.archive.lines, resultPrefixDigest: prefixDigest(m.upload.archive.canonical),
       // A replace always carries the context, changed or not, and the metadata.
       context: { contextVersion: 3, lines: m.upload.context.lines, digest: m.upload.context.digest },
       meta: m.meta,

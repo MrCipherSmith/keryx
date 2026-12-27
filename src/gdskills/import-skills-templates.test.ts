@@ -247,6 +247,8 @@ describe("the security gate and symlink containment cover templates", () => {
     expect(dry.imported[0]?.status).toBe("would-refuse");
     expect(dry.templates[0]?.status).toBe("would-refuse");
     expect(await exists(PACKAGE)).toBe(false);
+    exitNonZeroOnRefusal(dry);
+    expect(process.exitCode).toBe(0);
   });
 
   test("--allow-flagged lets the package land with its template", async () => {
@@ -255,6 +257,9 @@ describe("the security gate and symlink containment cover templates", () => {
     const result = await importPackage(pkg, { allowFlagged: true });
     expect(result.imported[0]?.status).toBe("imported");
     expect(await exists(`${PACKAGE}/SKILL.md`)).toBe(true);
+    expect(result.templates[0]?.status).toBe("imported");
+    expect(result.templates[0]?.reason).toContain("--allow-flagged");
+    expect(await read(`${TEMPLATES}/bad.md`)).toBe(INJECTION);
   });
 
   test("a differing flagged template is refused, not offered a --force that then fails", async () => {
@@ -283,24 +288,6 @@ describe("the security gate and symlink containment cover templates", () => {
     expect(result.imported[0]?.status).toBe("refused");
     expect(result.templates).toEqual([]);
     expect(await exists(TEMPLATES)).toBe(false);
-  });
-
-  test("a dry run says would-refuse and exits clean", async () => {
-    const pkg = await writePackage();
-    await writeTemplate(pkg, "bad.md", INJECTION);
-    const result = await importPackage(pkg, { dryRun: true });
-    expect(result.templates[0]?.status).toBe("would-refuse");
-    exitNonZeroOnRefusal(result);
-    expect(process.exitCode).toBe(0);
-  });
-
-  test("--allow-flagged writes it and the row says so", async () => {
-    const pkg = await writePackage();
-    await writeTemplate(pkg, "bad.md", INJECTION);
-    const result = await importPackage(pkg, { allowFlagged: true });
-    expect(result.templates[0]?.status).toBe("imported");
-    expect(result.templates[0]?.reason).toContain("--allow-flagged");
-    expect(await read(`${TEMPLATES}/bad.md`)).toBe(INJECTION);
   });
 
   test("a template path that resolves outside the project refuses the whole run, dry run included", async () => {

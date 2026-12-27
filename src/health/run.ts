@@ -198,14 +198,20 @@ export async function runHealth(input: HealthRunInput): Promise<HealthRunResult>
     sourceAnalysis,
   });
   const projectMetrics = metrics.find((m) => m.key === "project");
-  const gate = computeGate({
-    findings,
-    projectMetrics,
-    sources: sourceInfos,
-    config,
-    strict,
-    newSources: [...newSources],
-  });
+  // Scores and the baseline comparison above always cover the whole project; `--changed` narrows what is listed and
+  // what the gate counts.
+  const inScope = selector.kind === "changed" && changedFiles !== null ? inChangedScope(findings, changedFiles) : findings;
+  const gateInput = { projectMetrics, sources: sourceInfos, config, newSources: [...newSources] };
+  const projectGate = computeGate({ ...gateInput, findings });
+  const gate = inScope === findings
+    ? projectGate
+    : computeGate({ ...gateInput, findings: inScope, outsideChangedScope: findings.filter((finding) => !inScope.includes(finding)) });
+  if (selector.kind === "changed" && changedFiles === null) {
+    gate.reasons.unshift(`NOTE: git could not list the files changed since ${selector.since ?? "HEAD"}, so the whole project is reported`);
+  }
+  if (inScope !== findings) {
+    for (const info of sourceInfos) info.findings = inScope.filter((finding) => finding.source === info.source).length;
+  }
 
   // D1: project-level hotspot ranking (churn×complexity, desc). Additive and
   // nullable; deterministic (reuses the already-loaded churn + source analysis).
@@ -219,13 +225,14 @@ export async function runHealth(input: HealthRunInput): Promise<HealthRunResult>
   const report: HealthReport = {
     schemaVersion: config.schemaVersion,
     generatedAt: new Date().toISOString(),
-    scope: describeSelector(selector),
+    scope: selector.kind === "changed" && changedFiles === null ? "project" : describeSelector(selector),
     strict,
     gitRef: await currentGitRef(cwd),
     gate,
+    ...(inScope === findings ? {} : { projectGate }),
     sources: sourceInfos,
     metrics,
-    findings,
+    findings: inScope,
     hotspots,
     wikiFreshness,
     scoredSources: measured,
@@ -237,7 +244,7 @@ export async function runHealth(input: HealthRunInput): Promise<HealthRunResult>
       : {}),
   };
 
-  const paths = await writeOutputs(cwd, report, config, stamp);
+  const paths = await writeOutputs(cwd, report, stamp);
 
   // Accept-current baseline on the first run (none exists yet), recording
   // which sources it measured. After that, only `health baseline update`
@@ -568,7 +575,6 @@ function filteredInfo(source: string, cfg: SourceConfig): SourceRunInfo {
 export async function writeOutputs(
   cwd: string,
   report: HealthReport,
-  config: HealthConfig,
   stamp: string,
 ): Promise<{ markdownPath: string; jsonPath: string }> {
   const artifacts = path.join(dataRoot(cwd), "artifacts");
@@ -581,13 +587,13 @@ export async function writeOutputs(
   const historyJson = path.join(history, `${stamp}.json`);
   const serialized = `${JSON.stringify(report, null, 2)}\n`;
 
-  await writeFile(markdown, renderReportMarkdown(report, config), "utf8");
+  await writeFile(markdown, renderReportMarkdown(report), "utf8");
   if (report.runId) {
     const runJson = path.join(artifacts, "runs", `${report.runId}.json`);
     const runMarkdown = path.join(artifacts, "runs", `${report.runId}.md`);
     if (await pathExists(runJson)) throw new Error(`immutable health run already exists: ${report.runId}`);
     await writeFileAtomic(runJson, serialized);
-    await writeFileAtomic(runMarkdown, renderReportMarkdown(report, config));
+    await writeFileAtomic(runMarkdown, renderReportMarkdown(report));
     await writeFileAtomic(
       json,
       `${JSON.stringify({
@@ -610,6 +616,10 @@ export async function writeOutputs(
   };
 }
 
+/**
+ * The project-relative files that differ from the ref, untracked ones included; null when git cannot say. `--relative`
+ * and `ls-files` both name them from `cwd`, as findings do, also when the project is a subdirectory of the repository.
+ */
 async function resolveChanged(
   cwd: string,
   selector: ScopeSelector,
@@ -618,14 +628,20 @@ async function resolveChanged(
     return null;
   }
   const ref = selector.since ?? "HEAD";
-  const result = await runCommand(
-    ["git", "diff", "--name-only", ...revisionOperand(ref)],
-    cwd,
-  );
-  if (result.exitCode !== 0) {
+  const [diff, untracked] = await Promise.all([
+    runCommand(["git", "diff", "--name-only", "--relative", "-z", ...revisionOperand(ref), "--"], cwd),
+    runCommand(["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd),
+  ]);
+  if (diff.exitCode !== 0 || untracked.exitCode !== 0) {
     return null;
   }
-  return result.stdout.split("\n").map((l) => l.trim()).filter(Boolean);
+  return [...new Set(`${diff.stdout}${untracked.stdout}`.split("\0").filter(Boolean))];
+}
+
+/** A finding with no file is about the run itself, and a failing test about the code it runs, so both stay. */
+function inChangedScope(findings: Finding[], changedFiles: readonly string[]): Finding[] {
+  const changed = new Set(changedFiles);
+  return findings.filter((finding) => finding.file === null || finding.source === "tests" || changed.has(finding.file));
 }
 
 async function currentGitRef(cwd: string): Promise<string | null> {

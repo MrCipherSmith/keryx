@@ -6,15 +6,13 @@ import {
   mainModelRoutingClassifierAdapter,
 } from "./classifier-adapters";
 import type { RoutingClassifierAdapter } from "./classifier-chain";
-import type { ModelRef } from "./model-class";
-import { resolveJevClassifierCredential } from "../decision/jev-classifier";
+import { resolveJevApiKeyResolution } from "../decision/jev-client";
 
 export const ROUTING_CLASSIFIER_ADAPTER_REGISTRY: ReadonlySet<string> = new Set(["jev", "model"]);
 
 export interface BuildRoutingClassifierAdaptersInput {
   readonly config: NormalizedRoutingConfig;
   readonly sessionProvider: string;
-  readonly fallbackModel?: ModelRef;
   readonly env: Record<string, string | undefined>;
   readonly jevEnabled: boolean;
   readonly jevAllowed?: boolean;
@@ -55,7 +53,7 @@ export function buildRoutingClassifierAdapters(
         || !providerAllowed(input.config, input.sessionProvider, target.providerId)
         || !input.externalAllowed(target.providerId, target.modelId)
         || !(input.classifierAllowed?.(target.providerId, target.modelId) ?? true)
-        || resolveJevClassifierCredential(input.env, input.userConfigDir).key === undefined;
+        || resolveJevApiKeyResolution(input.env, input.userConfigDir).key === undefined;
       if (denied) return unavailableAdapter(entry.adapterId);
       return jevRoutingClassifierAdapter(entry.adapterId, {
         ...(input.fetch === undefined ? {} : { fetch: input.fetch }),

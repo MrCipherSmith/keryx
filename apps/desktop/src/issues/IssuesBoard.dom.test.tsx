@@ -560,17 +560,6 @@ test("AC13 the project repository is the default source; the other sources stay 
   expect(localStorage.getItem(sourceKey())).toBe("assigned");
 });
 
-test("AC13 a stored source preference wins over the project repository default", async () => {
-  localStorage.setItem(account + ".source", "assigned");
-  const sources: unknown[] = [];
-  await render(async (_login, action, args) => {
-    if (action === "list") { sources.push((args as { source: string }).source); return page([issue]); }
-    throw new Error("Unexpected " + action);
-  });
-  expect(sources).toEqual(["assigned"]);
-  expect(host.querySelector<HTMLSelectElement>('select[aria-label="Issue source"]')!.value).toBe("assigned");
-});
-
 test("AC11 issues without a Flow spread over Open and Closed; Closed appears only when the state filter includes it", async () => {
   const rows = [other(5, { work: { stage: "none" } }), other(6, { state: "closed", work: { stage: "none" } }), other(7, { work: { stage: "active" } })];
   const read: Read = async (_login, action, args) => {
@@ -604,7 +593,6 @@ test("AC11 the Flow stage filter is gone and a stored stage preference is ignore
   expect(host.querySelector('button[aria-label="Remove label filter"]')).not.toBeNull();
   await click(button("Filters (1)"));
   expect(host.textContent).not.toContain("Keryx stage");
-  expect(host.textContent).not.toContain("All stages");
 });
 
 test("issue ids, titles, people and dates in the detail panel and the list are on the selectable allowlist", () => {
@@ -818,6 +806,7 @@ test("UX-011: a source stored per account by an earlier Desktop is read until th
     return page([issue]);
   };
   await render(read, viewer.login, () => {}, undefined, "/legacy");
+  expect(host.querySelector<HTMLSelectElement>('select[aria-label="Issue source"]')!.value).toBe("created");
   await render(read, viewer.login, () => {}, undefined, "/chosen");
   expect(sources).toEqual(["created", "mentioned"]);
 });

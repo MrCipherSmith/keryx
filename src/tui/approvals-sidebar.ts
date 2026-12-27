@@ -3,7 +3,7 @@
 //   - sidebar section `sb-approvals`: ONE row, `N pending · /approvals`, present only
 //     while something is pending. Zero rows otherwise, so it can never push the
 //     Model / Context / Tools / Status / Ready labels off a 24-row terminal;
-//   - `/approvals`: the list modal (`./approvals-inspector.ts`); a click on the row too;
+//   - `/approvals`: the list modal (`./approvals-inspector.ts`);
 //   - a poll of the approval store (it lives in the config dir, so the project
 //     watcher never sees it): the row, an open modal and a one-line transcript
 //     notice for each approval that arrives while the shell is open. Approvals
@@ -141,9 +141,6 @@ export function mountApprovalsSidebar(options: ApprovalsSidebarOptions): Approva
       new core.TextRenderable(r, {
         id: "sb-approvals-row",
         content: new core.StyledText(chunks),
-        onMouseDown: () => {
-          show();
-        },
       }),
     );
   };

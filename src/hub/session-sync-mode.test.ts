@@ -135,7 +135,6 @@ test("a checkout that is not connected refuses to set a mode", async () => {
 
 test("setting a mode keeps every other binding field and updates both copies", async () => {
     const f = await open();
-    await f.connector.submit("nothing").catch(() => undefined);
     const [before] = await f.copies();
     const withExtras: HubBinding = { ...before, lastRevisionId: "rev-1", lastAppliedRevisionId: "rev-0" };
     await writeFile(f.mirror(), JSON.stringify(withExtras));

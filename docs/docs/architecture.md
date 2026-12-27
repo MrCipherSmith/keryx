@@ -273,16 +273,14 @@ flowchart TB
   AP -->|"stale · expired · consumed"| X2
   EX --> EV["Evidence + append-only session<br/><i>redacted, or not persisted at all</i>"]
   EV --> CG["evaluateCompletion<br/><i>completion/gate.ts:111</i><br/>reports; never advances flow state"]
-  CG --> MFP["ManagedFlowPort.completeFromGate<br/><i>the ONLY route to FlowService.taskDone</i>"]
 ```
 
 Every arrow above is a named function. The seam table in the harness analysis
 carries the full list with citations; the properties worth stating in prose are:
 
-1. **The harness never writes `flow.json`** — three independent mechanisms. The
+1. **The harness never writes `flow.json`** — two independent mechanisms. The
    policy engine denies a `flow.json` target *even with a matching approval*
-   (`isManagedFlowFile` and the "managed flow-state guard" step in `policy/engine.ts`); the managed-flow port performs no filesystem
-   write and imports only Task Manager *types*; and `child/spawn.ts` accepts no
+   (`isManagedFlowFile` and the "managed flow-state guard" step in `policy/engine.ts`), and `child/spawn.ts` accepts no
    `FlowService` or filesystem handle, so nothing in the child path can reach a
    write structurally.
 2. **An approval authorizes one action.** It is valid only when
@@ -293,13 +291,11 @@ carries the full list with citations; the properties worth stating in prose are:
 4. **Headless never silently allows.** An `ask` with no live approver becomes
    `deny`. This is what makes a remote turn's recorded denial correct rather
    than incidental.
-5. **A transport cannot upgrade a decision.** CLI and RPC both delegate to the
-   same `runOffline`; framing carries data, the engine decides policy.
+5. **A transport cannot upgrade a decision.** The engine inside
+   `runOffline` decides policy; a transport only carries data.
 6. **Nothing is persisted unscanned.** A failed scan blocks persistence entirely
    and emits only a reason — no preview, no hash, no category.
-7. **History is append-only.** Entries are content-addressed and deep-frozen;
-   compaction adds a derived record and throws `EvidenceDeletionError` if any
-   prior entry would disappear.
+7. **History is append-only.** Entries are content-addressed and deep-frozen.
 
 ### A third child runtime: vendor CLIs (`src/harness/external/`)
 
@@ -688,7 +684,7 @@ gdskills also ships **five JSON Schema contracts** (`subagent-dispatch`/`-result
 
 ## Known limitations / tech-debt
 
-- **Declared-but-unused config (aspirational flags).** testing's `changedSelection.strategies` (esp. `gdgraph`), `runner:"script"|"direct"`, and `artifacts.historyLimit`/`keepRawLogs` are surfaced but not honored (selection is always heuristic, history is never pruned, no gdgraph wiring). memory's `ingest.allowAutoAccept` is now read only to warn that it is deprecated and ignored (ingest and reflection always write `draft`). (health's churn *is* now a scoring input — it feeds the additive D1 hotspot penalty, `churn×complexity` per file via `hotspotPenalty`, `src/health/scoring.ts` — but its `scoring.hotspotWeight` defaults to `0`, so the penalty is exactly inert until explicitly enabled.)
+- **Declared-but-unused config (aspirational flags).** testing's `changedSelection.strategies` (esp. `gdgraph`) and `runner:"script"|"direct"` are surfaced but not honored (selection is always heuristic, no gdgraph wiring). memory's `ingest.allowAutoAccept` is now read only to warn that it is deprecated and ignored (ingest and reflection always write `draft`). (health's churn *is* now a scoring input — it feeds the additive D1 hotspot penalty, `churn×complexity` per file via `hotspotPenalty`, `src/health/scoring.ts` — but its `scoring.hotspotWeight` defaults to `0`, so the penalty is exactly inert until explicitly enabled.)
 - **Duplication / drift risk.** cli-core keeps near-duplicate copies of `installManagedHook`, `writeTextIf*`, `copyFileIfChanged`, `runtimeSourcePath`, and `escapeRegExp` in both `init.ts` and `update.ts`. rules maintains routing-policy strings in two places and has two parallel entrypoint-discovery functions. memory has two `slugify` implementations. health's `sources` subcommand duplicates status-detection logic separate from the run path.
 - **Facades defined but not wired.** `GdWikiService` and analogous service facades exist for DI/testing symmetry, but the CLI handlers call the free functions directly. memory's `reflect`/`relevant` deliberately sit *outside* the `MemoryService` interface.
 - **Thin test coverage in `rules`.** `src/rules/` has co-located tests (eight files), but its highest-risk logic is thinly covered: the heuristic `classifySection` and the policy migration/de-dup in `ensureMetaprojectReference`.

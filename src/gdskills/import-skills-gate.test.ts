@@ -41,11 +41,6 @@ beforeEach(async () => {
   cwd = await mkdtemp(path.join(tmpdir(), "keryx-import-gate-"));
   source = await mkdtemp(path.join(tmpdir(), "keryx-import-gate-src-"));
   await mkdir(path.join(cwd, ".metaproject", "data", "gdskills"), { recursive: true });
-  await writeFile(
-    path.join(cwd, PROJECT_SKILLS_MANIFEST_PATH),
-    `${JSON.stringify({ modules: { gdskills: {} } }, null, 2)}\n`,
-    "utf8",
-  );
   await enableSecurity("advisory");
 });
 

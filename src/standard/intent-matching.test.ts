@@ -33,6 +33,17 @@ const EXPECTED: ReadonlyArray<readonly [string, string]> = [
   ["подтверди страницу вики", "wiki verify"],
   ["stamp wiki provenance", "wiki verify"],
 
+  // Indexing and maintenance phrases. The three "статус …" ones are close enough
+  // that a collision or ranking regression between them would otherwise be silent.
+  ["сделай индексацию вики", "wiki index"],
+  ["построй граф", "gdgraph build"],
+  ["проанализируй тесты", "test analyze"],
+  ["статус тестов", "test status"],
+  ["переиндексируй память", "memory index"],
+  ["статус ctx", "ctx status"],
+  ["статус проекта", "status"],
+  ["статус модулей", "modules status"],
+
   // The five that returned nothing. Four are fixed; the fifth is deliberately
   // still unmatched and is asserted separately below.
   ["rebuild the graph", "gdgraph build"], // filler word defeated the substring test
@@ -50,25 +61,6 @@ describe("intent matching", () => {
       if (top !== command) wrong.push(`${query}: expected ${command}, got ${top}`);
     }
     expect(wrong).toEqual([]);
-  });
-
-  test("a filler word does not defeat a phrase", () => {
-    // The defect itself, stated as one assertion so a regression names itself.
-    expect(matchIntent("rebuild the graph")[0]?.command).toBe("gdgraph build");
-    expect(matchIntent("rebuild graph")[0]?.command).toBe("gdgraph build");
-  });
-
-  test("word order does not matter once the words are all present", () => {
-    expect(matchIntent("refresh the wiki")[0]?.command).toBe("wiki refresh");
-    expect(matchIntent("wiki refresh")[0]?.command).toBe("wiki refresh");
-  });
-
-  test("an exact substring outranks the same words scattered through a query", () => {
-    // Both rules can fire for one query; the verbatim phrase is the stronger
-    // evidence and must win, or a longer loosely-matched phrase could displace
-    // the command the user actually named.
-    const hits = matchIntent("wiki freshness");
-    expect(hits[0]?.command).toBe("wiki freshness");
   });
 
   test("an ambiguous query stays unmatched and is answered with candidates", () => {

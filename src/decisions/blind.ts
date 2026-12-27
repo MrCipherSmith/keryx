@@ -9,9 +9,6 @@
 import { readFile } from "node:fs/promises";
 import { configFile } from "./store";
 
-/** Flow 392 probability that a question is asked blind. Superseded by the arm weights in arms.ts (D is 0.2 by default); kept for the exports that still name it. */
-export const BLIND_PROBABILITY = 1 / 3;
-
 /**
  * STRONG terms: a question that names one is always irreversible, wherever it
  * appears (the question, an option, the --action tag), whatever the config says

@@ -74,11 +74,7 @@ export function autonomousScopeFile(runDir: string, cwd: string): string {
 }
 
 export const AUTONOMOUS_PROFILE = {
-  id: AUTONOMOUS_PROFILE_ID,
-  permissionMode: "trust",
   reviewSystem: "review-auto",
-  /** Review the source only: a run with nobody to open a browser skips any check that needs one. */
-  sourceOnly: true,
   /**
    * Review rounds one run opens on one head. A second round reviews the same commit with the same reviewers and finds
    * what the first found; only a head that moved during the run is worth another (flow 457, audit row 15).

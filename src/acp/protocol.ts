@@ -2,8 +2,8 @@
 //
 // THIS IS THE ONE FILE A PROTOCOL VERSION BUMP TOUCHES (AC7). Everything that
 // is true of ACP v1 and could stop being true of ACP v2 lives here: the version
-// constant, the method names, the capability shapes, and every request,
-// response and notification payload. `./jsonrpc.ts` (envelopes), `./framing.ts`
+// constant, the method names, the capability shapes, and the request,
+// response and notification payloads keryx uses. `./jsonrpc.ts` (envelopes), `./framing.ts`
 // (newline framing) and `./dispatch.ts` (routing) are version-agnostic by
 // construction and must stay that way — if a change to ACP forces an edit
 // outside this file, that is the signal that the split has decayed, and
@@ -49,10 +49,6 @@ export const ACP_PROTOCOL_VERSION = 1;
 
 /** Every version keryx can serve, newest last. */
 export const ACP_SUPPORTED_PROTOCOL_VERSIONS: readonly number[] = [ACP_PROTOCOL_VERSION];
-
-/** Provenance of every shape in this file, quoted in the version-pin test. */
-export const ACP_SCHEMA_SOURCE =
-  "agent-client-protocol schema/v1/schema.json @ 2026-09-22";
 
 export type AcpProtocolVersion = number;
 
@@ -178,11 +174,6 @@ export const ACP_REFUSED_AGENT_METHODS: ReadonlyMap<string, AcpMethodRefusal> = 
   ],
 ]);
 
-/** The refusal for `method`, or `undefined` when it is not a refused ACP method. */
-export function refusalFor(method: string): AcpMethodRefusal | undefined {
-  return ACP_REFUSED_AGENT_METHODS.get(method);
-}
-
 /**
  * The error a refused-but-known ACP method answers with.
  *
@@ -272,12 +263,6 @@ export function negotiateProtocolVersion(requested: unknown): AcpVersionNegotiat
       `keryx serves ${ACP_SUPPORTED_PROTOCOL_VERSIONS.join(", ")} and cannot speak anything older`,
     ),
   };
-}
-
-/** The same refusal as an `AcpError`, for a handler that throws rather than returns. */
-export function unsupportedProtocolVersion(requested: unknown, reason: string): AcpError {
-  const error = unsupportedVersionError(requested, reason);
-  return new AcpError(error.code, error.message, error.data);
 }
 
 // ---------------------------------------------------------------------------
@@ -508,13 +493,6 @@ export const KERYX_AUTH_METHODS: readonly AcpAuthMethod[] = Object.freeze([]);
 // initialize
 // ---------------------------------------------------------------------------
 
-export interface AcpInitializeRequest {
-  readonly protocolVersion: AcpProtocolVersion;
-  readonly clientCapabilities?: AcpClientCapabilities;
-  readonly clientInfo?: AcpImplementation | null;
-  readonly _meta?: AcpMeta;
-}
-
 export interface AcpInitializeResponse {
   readonly protocolVersion: AcpProtocolVersion;
   readonly agentCapabilities?: AcpAgentCapabilities;
@@ -570,23 +548,10 @@ export type AcpMcpServer = AcpMcpServerStdio | AcpMcpServerHttp | AcpMcpServerSs
 // session/new, session/load, session/list
 // ---------------------------------------------------------------------------
 
-export interface AcpNewSessionRequest {
-  readonly cwd: string;
-  readonly mcpServers: readonly AcpMcpServer[];
-  readonly additionalDirectories?: readonly string[];
-  readonly _meta?: AcpMeta;
-}
-
 export interface AcpSessionMode {
   readonly id: AcpSessionModeId;
   readonly name: string;
   readonly description?: string | null;
-  readonly _meta?: AcpMeta;
-}
-
-export interface AcpSetSessionModeRequest {
-  readonly sessionId: AcpSessionId;
-  readonly modeId: AcpSessionModeId;
   readonly _meta?: AcpMeta;
 }
 
@@ -641,13 +606,6 @@ export interface AcpSessionConfigOption {
   readonly _meta?: AcpMeta;
 }
 
-export interface AcpSetSessionConfigOptionRequest {
-  readonly sessionId: AcpSessionId;
-  readonly configId: AcpSessionConfigId;
-  readonly value: AcpSessionConfigValueId;
-  readonly _meta?: AcpMeta;
-}
-
 /** The COMPLETE list, not just the option that changed — a change may move others. */
 export interface AcpSetSessionConfigOptionResponse {
   readonly configOptions: readonly AcpSessionConfigOption[];
@@ -682,23 +640,9 @@ export interface AcpNewSessionResponse {
   readonly _meta?: AcpMeta;
 }
 
-export interface AcpLoadSessionRequest {
-  readonly sessionId: AcpSessionId;
-  readonly cwd: string;
-  readonly mcpServers: readonly AcpMcpServer[];
-  readonly additionalDirectories?: readonly string[];
-  readonly _meta?: AcpMeta;
-}
-
 export interface AcpLoadSessionResponse {
   readonly modes?: AcpSessionModeState | null;
   readonly configOptions?: readonly AcpSessionConfigOption[] | null;
-  readonly _meta?: AcpMeta;
-}
-
-export interface AcpListSessionsRequest {
-  readonly cwd?: string | null;
-  readonly cursor?: string | null;
   readonly _meta?: AcpMeta;
 }
 
@@ -721,12 +665,6 @@ export interface AcpListSessionsResponse {
 // session/prompt and session/cancel
 // ---------------------------------------------------------------------------
 
-export interface AcpPromptRequest {
-  readonly sessionId: AcpSessionId;
-  readonly prompt: readonly AcpContentBlock[];
-  readonly _meta?: AcpMeta;
-}
-
 /**
  * Why a turn stopped.
  *
@@ -741,26 +679,8 @@ export type AcpStopReason =
   | "refusal"
   | "cancelled";
 
-export const ACP_STOP_REASONS: readonly AcpStopReason[] = [
-  "end_turn",
-  "max_tokens",
-  "max_turn_requests",
-  "refusal",
-  "cancelled",
-];
-
 export interface AcpPromptResponse {
   readonly stopReason: AcpStopReason;
-  readonly _meta?: AcpMeta;
-}
-
-export interface AcpCancelNotification {
-  readonly sessionId: AcpSessionId;
-  readonly _meta?: AcpMeta;
-}
-
-export interface AcpCancelRequestNotification {
-  readonly requestId: string | number | null;
   readonly _meta?: AcpMeta;
 }
 
@@ -874,19 +794,6 @@ export type AcpRequestPermissionOutcome =
 export interface AcpRequestPermissionResponse {
   readonly outcome: AcpRequestPermissionOutcome;
   readonly _meta?: AcpMeta;
-}
-
-/** `true` only for an explicit allow; `cancelled` and every reject are `false`. */
-export function permissionGranted(
-  response: AcpRequestPermissionResponse,
-  options: readonly AcpPermissionOption[],
-): boolean {
-  const outcome = response.outcome;
-  if (outcome.outcome !== "selected") {
-    return false;
-  }
-  const chosen = options.find((option) => option.optionId === outcome.optionId);
-  return chosen?.kind === "allow_once" || chosen?.kind === "allow_always";
 }
 
 // ---------------------------------------------------------------------------
@@ -1024,7 +931,7 @@ export interface AcpSessionNotification {
 }
 
 // ---------------------------------------------------------------------------
-// fs/* and terminal/*
+// fs/*
 // ---------------------------------------------------------------------------
 
 export interface AcpReadTextFileRequest {
@@ -1037,51 +944,6 @@ export interface AcpReadTextFileRequest {
 
 export interface AcpReadTextFileResponse {
   readonly content: string;
-  readonly _meta?: AcpMeta;
-}
-
-export interface AcpWriteTextFileRequest {
-  readonly sessionId: AcpSessionId;
-  readonly path: string;
-  readonly content: string;
-  readonly _meta?: AcpMeta;
-}
-
-export interface AcpWriteTextFileResponse {
-  readonly _meta?: AcpMeta;
-}
-
-export interface AcpCreateTerminalRequest {
-  readonly sessionId: AcpSessionId;
-  readonly command: string;
-  readonly args?: readonly string[];
-  readonly env?: readonly AcpEnvVariable[];
-  readonly cwd?: string | null;
-  readonly outputByteLimit?: number | null;
-  readonly _meta?: AcpMeta;
-}
-
-export interface AcpCreateTerminalResponse {
-  readonly terminalId: AcpTerminalId;
-  readonly _meta?: AcpMeta;
-}
-
-export interface AcpTerminalExitStatus {
-  readonly exitCode?: number | null;
-  readonly signal?: string | null;
-  readonly _meta?: AcpMeta;
-}
-
-export interface AcpTerminalHandleRequest {
-  readonly sessionId: AcpSessionId;
-  readonly terminalId: AcpTerminalId;
-  readonly _meta?: AcpMeta;
-}
-
-export interface AcpTerminalOutputResponse {
-  readonly output: string;
-  readonly truncated: boolean;
-  readonly exitStatus?: AcpTerminalExitStatus | null;
   readonly _meta?: AcpMeta;
 }
 

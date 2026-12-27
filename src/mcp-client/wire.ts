@@ -18,9 +18,6 @@ export const ELICITATION_CREATE_METHOD = "elicitation/create";
 /** The one inbound notification method this module cares about. */
 export const CODEX_EVENT_METHOD = "codex/event";
 
-/** The `codex/event` `msg.type` that carries the decision vocabulary for an elicitation. */
-export const EXEC_APPROVAL_REQUEST_MSG_TYPE = "exec_approval_request";
-
 /**
  * Standard MCP fields on an `elicitation/create` request's `params` — anything
  * else is a vendor field, per the T5 live probe's field list
@@ -91,15 +88,4 @@ export function parseCodexEventNotification(message: unknown): RawCodexEventNoti
     : undefined;
 
   return { msgType, callId, availableDecisions, raw: msg };
-}
-
-/** Whether a parsed `codex/event` is the exec-approval-request variant this module correlates against. */
-export function isExecApprovalRequestEvent(event: RawCodexEventNotification): boolean {
-  return event.msgType === EXEC_APPROVAL_REQUEST_MSG_TYPE;
-}
-
-/** `vendor.codex_call_id`, when present and a string. This is codex's own correlation key. */
-export function extractCodexCallId(request: RawElicitationRequest): string | undefined {
-  const raw = request.vendor.codex_call_id;
-  return typeof raw === "string" ? raw : undefined;
 }

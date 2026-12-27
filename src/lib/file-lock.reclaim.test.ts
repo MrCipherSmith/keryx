@@ -26,75 +26,56 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("a waiter whose stale judgement is outdated never removes the fresh lock another waiter took", () => {
+/**
+ * Waiter A's side of the race: `act` is waiter B, run once right after A judges the lock stale. `expectRivalKeptLock`
+ * checks that B really ran, that A never entered beside it, that B's lock survived and that nothing was left aside.
+ */
+function raceAgainst(act: () => void) {
   let entered = false;
   let raced = false;
-  const result = withFileLock(lockPath, () => {
-    entered = true;
-    return "A";
-  }, {
-    staleMs: 1_000,
-    timeoutMs: 200,
-    raceHook: (point) => {
+  return {
+    enter: () => {
+      entered = true;
+      return "A";
+    },
+    raceHook: (point: string) => {
       if (point !== "stale-judged" || raced) return;
       raced = true;
-      // B breaks the dead holder's lock and holds a fresh one before A acts on its judgement.
-      rmSync(lockPath);
-      writeFileSync(lockPath, "holder-B");
+      act();
     },
+    expectRivalKeptLock: (result: string | null) => {
+      expect(raced).toBe(true);
+      expect(entered).toBe(false);
+      expect(result).toBeNull();
+      expect(readFileSync(lockPath, "utf8")).toBe("holder-B");
+      expect(readdirSync(dir).filter((name) => name.includes(".aside."))).toEqual([]);
+    },
+  };
+}
+
+test("a waiter whose stale judgement is outdated never removes the fresh lock another waiter took", () => {
+  const a = raceAgainst(() => {
+    // B breaks the dead holder's lock and holds a fresh one before A acts on its judgement.
+    rmSync(lockPath);
+    writeFileSync(lockPath, "holder-B");
   });
-  expect(raced).toBe(true);
-  // A waited for B (who never released here) and gave up; it never ran alongside B.
-  expect(entered).toBe(false);
-  expect(result).toBeNull();
-  expect(readFileSync(lockPath, "utf8")).toBe("holder-B");
-  expect(readdirSync(dir).filter((name) => name.includes(".aside."))).toEqual([]);
+  // A waits for B (who never releases here) and gives up; it never runs alongside B.
+  const result = withFileLock(lockPath, a.enter, { staleMs: 1_000, timeoutMs: 200, raceHook: a.raceHook });
+  a.expectRivalKeptLock(result);
 });
 
 test("a fresh lock that reuses the stale lock's inode is still recognised as fresh", () => {
   // Linux gives a just-freed inode number to the next file created, so on CI waiter B's fresh lock usually carries the
   // dead lock's inode. Rewriting the same file in place reproduces that on every platform: same dev and ino, new mtime.
-  let entered = false;
-  let raced = false;
-  const result = withFileLock(lockPath, () => {
-    entered = true;
-    return "A";
-  }, {
-    staleMs: 1_000,
-    timeoutMs: 200,
-    raceHook: (point) => {
-      if (point !== "stale-judged" || raced) return;
-      raced = true;
-      writeFileSync(lockPath, "holder-B");
-    },
-  });
-  expect(raced).toBe(true);
-  expect(entered).toBe(false);
-  expect(result).toBeNull();
-  expect(readFileSync(lockPath, "utf8")).toBe("holder-B");
-  expect(readdirSync(dir).filter((name) => name.includes(".aside."))).toEqual([]);
+  const a = raceAgainst(() => writeFileSync(lockPath, "holder-B"));
+  const result = withFileLock(lockPath, a.enter, { staleMs: 1_000, timeoutMs: 200, raceHook: a.raceHook });
+  a.expectRivalKeptLock(result);
 });
 
 test("the asynchronous wait keeps the same rule for a fresh lock on the stale lock's inode", async () => {
-  let entered = false;
-  let raced = false;
-  const result = await withFileLockAsync(lockPath, () => {
-    entered = true;
-    return "A";
-  }, {
-    staleMs: 1_000,
-    timeoutMs: 200,
-    raceHook: (point) => {
-      if (point !== "stale-judged" || raced) return;
-      raced = true;
-      writeFileSync(lockPath, "holder-B");
-    },
-  });
-  expect(raced).toBe(true);
-  expect(entered).toBe(false);
-  expect(result).toBeNull();
-  expect(readFileSync(lockPath, "utf8")).toBe("holder-B");
-  expect(readdirSync(dir).filter((name) => name.includes(".aside."))).toEqual([]);
+  const a = raceAgainst(() => writeFileSync(lockPath, "holder-B"));
+  const result = await withFileLockAsync(lockPath, a.enter, { staleMs: 1_000, timeoutMs: 200, raceHook: a.raceHook });
+  a.expectRivalKeptLock(result);
 });
 
 test("a stale lock nobody else touched is still reclaimed and released", () => {
@@ -112,27 +93,12 @@ test("a dead holder's lock that another waiter already replaced is left alone (b
     `const { withFileLock } = await import(${JSON.stringify(path.join(import.meta.dir, "file-lock.ts"))}); withFileLock(${JSON.stringify(lockPath)}, () => process.kill(process.pid, "SIGKILL"));`,
   ]);
   expect(spawned.signalCode).toBe("SIGKILL");
-  let entered = false;
-  let raced = false;
-  const result = withFileLock(lockPath, () => {
-    entered = true;
-    return "A";
-  }, {
-    breakDeadHolder: true,
-    staleMs: 60_000,
-    timeoutMs: 200,
-    raceHook: (point) => {
-      if (point !== "stale-judged" || raced) return;
-      raced = true;
-      // B breaks the dead holder's lock and holds a fresh one, on the same inode, before A acts on its judgement.
-      writeFileSync(lockPath, "holder-B");
-    },
+  const a = raceAgainst(() => {
+    // B breaks the dead holder's lock and holds a fresh one, on the same inode, before A acts on its judgement.
+    writeFileSync(lockPath, "holder-B");
   });
-  expect(raced).toBe(true);
-  expect(entered).toBe(false);
-  expect(result).toBeNull();
-  expect(readFileSync(lockPath, "utf8")).toBe("holder-B");
-  expect(readdirSync(dir).filter((name) => name.includes(".aside."))).toEqual([]);
+  const result = withFileLock(lockPath, a.enter, { breakDeadHolder: true, staleMs: 60_000, timeoutMs: 200, raceHook: a.raceHook });
+  a.expectRivalKeptLock(result);
 }, 20_000);
 
 test("a fresh lock is waited on, never broken", () => {

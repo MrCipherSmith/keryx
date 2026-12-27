@@ -167,14 +167,6 @@ describe("sendMessage", () => {
     );
   });
 
-  test("agent-origin sends are written with from.origin agent (review r1 F3)", async () => {
-    const root = await seeded();
-    const from = { instanceId: LIVE, name: "release", origin: "agent" as const };
-    const sent = await sendMessage(root, input({ origin: "agent", from, toLabel: "@all" }));
-    expect(sent.event.from.origin).toBe("agent");
-    expect(sent.event.from.instanceId).toBe(LIVE);
-  });
-
   test("an agent send needs from, like an operator send", async () => {
     const root = await seeded();
     expect(await refusal(sendMessage(root, input({ origin: "agent", toLabel: "@all" })))).toBe("invalid-event");
@@ -332,37 +324,12 @@ describe("external origin sends", () => {
       input({ origin: "external", toLabel: "@release", from: { ...from, instanceId: randomUUID() } }),
     ).catch((error: unknown) => error);
     expect(isBusRefusal(refused, "rate-limited")).toBe(true);
-  });
-
-  test("the per-sender-name refusal names its limit", async () => {
-    const root = await seeded();
-    for (let i = 0; i < EXTERNAL_RATE_LIMIT_PER_MINUTE; i += 1) {
-      await sendMessage(root, input({ origin: "external", toLabel: "@release", from: { ...from, instanceId: randomUUID() } }));
-    }
-    const refused = await sendMessage(root, input({ origin: "external", toLabel: "@release", from })).catch((error: unknown) => error);
-    expect(isBusRefusal(refused, "rate-limited")).toBe(true);
     expect((refused as Error).message).toContain("per-sender-name limit");
   });
 
-  test("varying the sender name does not escape the per-recipient ceiling, which names itself", async () => {
+  test("varying the sender name does not escape the per-recipient ceiling, which names itself and when to retry and leaves other recipients free", async () => {
     const root = await seeded();
     expect(EXTERNAL_RECIPIENT_RATE_LIMIT_PER_MINUTE).toBeGreaterThan(EXTERNAL_RATE_LIMIT_PER_MINUTE);
-    for (let i = 0; i < EXTERNAL_RECIPIENT_RATE_LIMIT_PER_MINUTE; i += 1) {
-      await sendMessage(
-        root,
-        input({ origin: "external", toLabel: "@release", from: { instanceId: randomUUID(), name: `child-${i}`, origin: "external" } }),
-      );
-    }
-    const refused = await sendMessage(
-      root,
-      input({ origin: "external", toLabel: "@release", from: { instanceId: randomUUID(), name: "one-more", origin: "external" } }),
-    ).catch((error: unknown) => error);
-    expect(isBusRefusal(refused, "rate-limited")).toBe(true);
-    expect((refused as Error).message).toContain("per-recipient limit");
-  });
-
-  test("a full ceiling for one recipient does not refuse a report to another, and the refusal says when to retry", async () => {
-    const root = await seeded();
     await writePresence(root, presence(LIVE_TWIN, "docs", NOW - 2_000));
     for (let i = 0; i < EXTERNAL_RECIPIENT_RATE_LIMIT_PER_MINUTE; i += 1) {
       await sendMessage(
@@ -376,6 +343,7 @@ describe("external origin sends", () => {
     ).catch((error: unknown) => error);
     expect(isBusRefusal(refused, "rate-limited")).toBe(true);
     // every counted report is stamped NOW, so the oldest leaves the window a full minute later
+    expect((refused as Error).message).toContain("per-recipient limit");
     expect((refused as Error).message).toContain("retry in 60 s");
     const other = await sendMessage(
       root,

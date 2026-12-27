@@ -85,19 +85,6 @@ describe("SandboxedProcessAdapter", () => {
     expect(inner.received?.path).toBe("/usr/bin/sandbox-exec");
   });
 
-  test("launcher unavailable + failClosed ⇒ spawn-error, inner never called", () => {
-    const inner = new RecordingAdapter();
-    const a = new SandboxedProcessAdapter({
-      profile: { ...profile, required: true },
-      inner,
-      platform: "linux",
-      launcherAvailable: false,
-    });
-    const obs = a.spawn(command);
-    expect(obs.kind).toBe("spawn-error");
-    expect(inner.received).toBeUndefined();
-  });
-
   test("launcher unavailable + relaxed (not required) ⇒ delegates unsandboxed", () => {
     const inner = new RecordingAdapter();
     const a = new SandboxedProcessAdapter({
@@ -144,6 +131,7 @@ describe("SandboxedProcessAdapter", () => {
     expect(typeof obs.errorMessage).toBe("string");
     expect((obs.errorMessage ?? "").length).toBeGreaterThan(0);
     expect(obs.errorMessage).toContain(command.path);
+    expect(inner.received).toBeUndefined();
   });
 
   test("AC-H2: clean-exit 71 after wrap ⇒ spawn-error with structured detail", () => {

@@ -153,24 +153,6 @@ export function parseMarkdownTables(text: string): MarkdownPart[] {
   return parts.length > 0 ? parts : [{ kind: "prose", text }];
 }
 
-/** Balanced content widths for a bordered table at a constrained terminal width. */
-export function tableColumnWidths(table: MarkdownTable, availableWidth: number): number[] {
-  const columns = table.headers.length;
-  if (columns === 0) {
-    return [];
-  }
-  const minimum = 3;
-  const borderColumns = columns + 1;
-  const usable = Math.max(columns * minimum, Math.floor(availableWidth) - borderColumns);
-  const base = Math.max(minimum, Math.floor(usable / columns));
-  let remainder = Math.max(0, usable - base * columns);
-  return Array.from({ length: columns }, () => {
-    const width = base + (remainder > 0 ? 1 : 0);
-    remainder = Math.max(0, remainder - 1);
-    return width;
-  });
-}
-
 /**
  * Fence marker + info-string language of `line`, or `undefined` when the line is
  * not a fence. The single source of truth for fence detection: `segmentMarkdown`,

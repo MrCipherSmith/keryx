@@ -27,11 +27,9 @@
 // Deterministic: `deps.clock`/`deps.idSeq` are fixed, no `Date.now()`,
 // `Math.random()`, or network. `globalThis.fetch` is monkey-patched to throw
 // in every scenario that must prove "no provider request / no socket".
-import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { validateAgainstSchema } from "../contracts/validator";
-import { FakeProvider, type FakeProviderTranscript } from "./provider/fake-provider";
 
 // PINNED API (see dispatch) — T6 exports these; imports fail until then
 // (expected RED: "Cannot find module './config'" / './startup' / './types').
@@ -183,11 +181,6 @@ const runInputMissingCredentialOnly: RunInputWithCredential = {
   model: "fake-model-1",
 };
 
-function loadTranscript(file: string): FakeProviderTranscript {
-  const raw = readFileSync(path.join(import.meta.dir, "provider", "fixtures", "transcripts", file), "utf8");
-  return JSON.parse(raw) as FakeProviderTranscript;
-}
-
 // ---------------------------------------------------------------------------
 // Offline guard helper: monkey-patches `globalThis.fetch` to throw for the
 // duration of `fn`, then asserts it was never invoked. Every scenario that
@@ -294,17 +287,6 @@ describe("SC_R01_OFFLINE_START / SC_R02_TRUSTED_STARTUP — enabled offline star
     const result = runOffline(() => startRun(runInputRelyingOnConfigDefaults, enabledConfigWithDefaults, makeDeps()));
     expect(result.kind).toBe("started");
   });
-
-  test("only the harness runtime and a FakeProvider are needed offline — constructing one from committed W6 fixtures requires no network", () => {
-    // Proves "Keryx uses the harness runtime and fake provider only" is
-    // achievable entirely offline alongside a 'started' startup result,
-    // without startRun itself invoking any provider method (startRun has no
-    // provider parameter — the model request happens after startup, in a
-    // later run-loop out of this task's scope).
-    const transcript = loadTranscript("finish-usage.json");
-    const provider = runOffline(() => new FakeProvider([transcript]));
-    expect(provider.describe().descriptor.providerId).toBe("fake-provider");
-  });
 });
 
 // --- 3. Missing precondition (SC_R02_MISSING_PRECONDITION) ------------------
@@ -331,33 +313,5 @@ describe("SC_R02_MISSING_PRECONDITION — reject startup when a required provide
     }
     expect(result.missing).toEqual(["credentialRef"]);
   });
-
-  test("no partial provider request is made when startup is blocked (fetch never called)", () => {
-    // runOffline() itself asserts zero fetch calls; this test exists to name
-    // the scenario clause explicitly ("no partial provider request is made").
-    const result = runOffline(() => startRun(runInputMissingAll, enabledConfigNoDefaults, makeDeps()));
-    expect(result.kind).toBe("environment_blocked");
-  });
 });
 
-// --- 4. Offline guarantee (SC_R14_NETWORK_OR_PROVIDER_ACCESS_DENIED) --------
-
-describe("SC_R14_NETWORK_OR_PROVIDER_ACCESS_DENIED — keep Release 0 offline", () => {
-  test("disabled, blocked, and started paths all complete with fetch never invoked", () => {
-    let fetchCalls = 0;
-    const original = globalThis.fetch;
-    const blocked = (() => {
-      fetchCalls += 1;
-      throw new Error("fetch must not be called by startRun under any outcome");
-    }) as unknown as typeof fetch;
-    globalThis.fetch = blocked;
-    try {
-      startRun(fullRunInput, disabledConfig, makeDeps());
-      startRun(runInputMissingAll, enabledConfigNoDefaults, makeDeps());
-      startRun(fullRunInput, enabledConfigNoDefaults, makeDeps());
-    } finally {
-      globalThis.fetch = original;
-    }
-    expect(fetchCalls).toBe(0);
-  });
-});

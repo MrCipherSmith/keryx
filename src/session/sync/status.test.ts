@@ -176,7 +176,7 @@ describe("the status change feed", () => {
     expect(w.changes[0]).toEqual({
       sessionDir: w.dir,
       status: expect.objectContaining({ state: "retrying", reason: "transport", detail: "the Hub did not answer", attempts: 1 }),
-      before: { state: "none", synced: false },
+      before: { synced: false },
     });
   });
 
@@ -201,7 +201,6 @@ describe("the status change feed", () => {
     w.note();
     expect(w.states()).toEqual(["pending", "retrying", "failing", "failing", "blocked", "synced"]);
     expect(w.changes.map((change) => change.status.reason)).toEqual([undefined, "transport", "transport", "not-found", "token-missing", undefined]);
-    expect(w.changes.map((change) => change.before.state)).toEqual(["none", "pending", "retrying", "failing", "failing", "blocked"]);
   });
 
   test("sessions are told apart: what one was notified does not silence or wake another", () => {
@@ -237,7 +236,7 @@ describe("the status change feed", () => {
     w.note();
     expect(w.states().slice(3)).toEqual(["failing", "pending", "synced"]);
     expect(w.lines().slice(4)).toEqual([undefined, SESSION_SYNC_SENT_LINE]);
-    expect(w.changes.at(-1)?.before).toEqual({ state: "pending", problem: "failing", synced: true });
+    expect(w.changes.at(-1)?.before).toEqual({ problem: "failing", synced: true });
     // Recovered: the next synced after a quiet turn says nothing again.
     w.queue();
     w.note();

@@ -83,10 +83,6 @@ const DEFAULT_TESTING_CONFIG: TestingConfig = {
     postCommitRefresh: false,
     prePushGate: false,
   },
-  artifacts: {
-    keepRawLogs: true,
-    historyLimit: 50,
-  },
 };
 
 export function testingDataRoot(cwd: string): string {
@@ -95,7 +91,7 @@ export function testingDataRoot(cwd: string): string {
 
 // Flow 234 T21 (finding 2, major): pure computation, no disk write. Asking what
 // the current testing context looks like is a question, not a command - a
-// read-only caller (`findRelatedTests`, `test suggest`) must be able to get an
+// read-only caller (e.g. `test suggest`) must be able to get an
 // up-to-date answer without persisting a snapshot and dirtying the working
 // tree. `analyzeTestingProject` below is this function plus the persistence,
 // reserved for callers whose actual job is to refresh the on-disk snapshot.
@@ -393,7 +389,7 @@ export async function loadCompatibleTestingReport(
 }
 
 // Flow 234 T21 (finding 2): relatedness for a context already in hand - shared
-// by `findRelatedTests` and by callers (e.g. `test suggest`) that already
+// by callers (e.g. `test suggest`) that already
 // computed the context once and must not walk the tree a second time to ask
 // this question.
 export async function relatedTestsInContext(
@@ -405,17 +401,6 @@ export async function relatedTestsInContext(
   const naming = relatedNaming(normalized, context.testFiles);
   const imported = await findTestsByImportedTargets(cwd, [normalized], context.testFiles);
   return Array.from(new Set([...naming, ...imported])).sort();
-}
-
-export async function findRelatedTests(cwd: string, target: string): Promise<string[]> {
-  // AFC-09 (flow 234, AC2): a cached context.json can go stale the moment a test is
-  // added, renamed, or deleted, or the checkout changes - re-analyze so relatedness
-  // is always computed against what is actually on disk right now.
-  // Flow 234 T21 (finding 2): this is a read-only question, not a command - compute
-  // the context WITHOUT persisting a snapshot, so answering "what tests relate to
-  // X" never dirties the working tree.
-  const context = await computeTestingContext(cwd);
-  return relatedTestsInContext(cwd, context, target);
 }
 
 async function ensureContext(cwd: string): Promise<TestingContext> {
@@ -563,10 +548,6 @@ export async function loadTestingConfig(cwd: string): Promise<TestingConfig> {
       hooks: {
         ...DEFAULT_TESTING_CONFIG.hooks,
         ...(parsed.hooks ?? {}),
-      },
-      artifacts: {
-        ...DEFAULT_TESTING_CONFIG.artifacts,
-        ...(parsed.artifacts ?? {}),
       },
     };
   } catch {

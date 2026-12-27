@@ -21,12 +21,6 @@ describe("splitRows", () => {
     expect(rows).toHaveLength(4);
   });
 
-  test("a comment picked on the deleted line carries side old and startLine 9", () => {
-    const pair = rows[2];
-    if (pair?.type !== "pair" || !pair.left) throw new Error("expected a pair with a left cell");
-    expect({ side: pair.left.side, startLine: pair.left.no }).toEqual({ side: "old", startLine: 9 });
-  });
-
   test("surplus deletions and additions face an empty cell", () => {
     const r = splitRows(numberedDiffLines(["@@ -1,3 +1,1 @@", "-a", "-b", "-c", "+x"].join("\n")));
     expect(r).toHaveLength(4);

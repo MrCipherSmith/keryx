@@ -1,13 +1,9 @@
-// Flow 358 — the model-id VERSION helpers, moved out of
-// `src/harness/routing/derive-default-table.ts` so the tier resolution in
-// `./model-tier.ts` can order GENERATIONS within one family without an import
-// cycle (`derive-default-table` and `model-profile` both import `model-tier`;
-// `model-tier` importing back from either would close the loop). This file is
+// Flow 358 — the model-id VERSION helpers: the tier resolution in
+// `./model-tier.ts` orders GENERATIONS within one family with them. This file is
 // PURE and imports nothing, so anything may depend on it.
 //
 // Flow 327 (Routing A2), AC10 wrote these rules — see the comments on each
-// helper. They are unchanged by the move; `derive-default-table.ts` re-exports
-// `familyKey`/`parseModelVersion` so its own tests and callers keep working.
+// helper.
 //
 // Conservative by construction (item 2, rewritten round 2: real Anthropic ids
 // are HYPHENATED — `claude-opus-4-8`, `claude-haiku-4-5` — never dotted). A
@@ -102,12 +98,6 @@ export function familyKey(modelId: string): string {
   return trimmed.join("-");
 }
 
-/** One maximal run of adjacent tokens this parser treats as belonging to a single version, plus the token(s) it comprises. */
-interface VersionGroup {
-  readonly startIndex: number;
-  readonly tokens: readonly string[];
-}
-
 /**
  * Every maximal run of adjacent "numeric-ish" tokens in `tokens`, in order —
  * NOT yet validated/parsed, just grouped. A dotted token (`5.5`) or a
@@ -116,13 +106,13 @@ interface VersionGroup {
  * real id this parser targets). Adjacent BARE digit tokens (`4`, `8`) merge
  * into one group, which is what makes a hyphenated version parseable at all.
  */
-function findVersionGroups(tokens: readonly string[]): VersionGroup[] {
-  const groups: VersionGroup[] = [];
+function findVersionGroups(tokens: readonly string[]): string[][] {
+  const groups: string[][] = [];
   let i = 0;
   while (i < tokens.length) {
     const token = tokens[i]!;
     if (DOTTED_VERSION_TOKEN.test(token) || LETTER_VARIANT_TOKEN.test(token)) {
-      groups.push({ startIndex: i, tokens: [token] });
+      groups.push([token]);
       i += 1;
       continue;
     }
@@ -131,7 +121,7 @@ function findVersionGroups(tokens: readonly string[]): VersionGroup[] {
       while (end < tokens.length && BARE_DIGITS_TOKEN.test(tokens[end]!) && !DOTTED_VERSION_TOKEN.test(tokens[end]!)) {
         end += 1;
       }
-      groups.push({ startIndex: i, tokens: tokens.slice(i, end) });
+      groups.push(tokens.slice(i, end));
       i = end;
       continue;
     }
@@ -161,8 +151,7 @@ function findVersionGroups(tokens: readonly string[]): VersionGroup[] {
  *    long/date-like token with short ones) — refused; not a recognised
  *    version shape.
  */
-function parseVersionGroup(group: VersionGroup): number | undefined {
-  const { tokens } = group;
+function parseVersionGroup(tokens: readonly string[]): number | undefined {
   if (tokens.length === 1) {
     const [token] = tokens;
     if (DATE_LIKE_TOKEN.test(token!)) return undefined;

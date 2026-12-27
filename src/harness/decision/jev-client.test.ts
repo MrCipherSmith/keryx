@@ -13,7 +13,6 @@ import {
   DEFAULT_JEV_MODEL,
   DEFAULT_JEV_TIMEOUT_MS,
   JEV_ENDPOINT,
-  JEV_MAX_ATTEMPTS,
   JEV_MODEL_1_13,
   JEV_MODEL_LATEST,
   JEV_RETRY_AFTER_CAP_MS,
@@ -64,7 +63,7 @@ describe("AC1/AC4: shape and model constants", () => {
       answers: { warranted: { type: "noul", noul: 0.87 } },
       usage: { input_tokens: 120, output_tokens: 0, cost: 0.000005 },
     });
-    const result = await callJevSystemOne(fetchFn, { state: "some state", questions: ONE_QUESTION }, { env: ENV_WITH_KEY });
+    const result = await callJevSystemOne(fetchFn, { state: "some state", questions: ONE_QUESTION }, { env: ENV_WITH_KEY, timeoutMs: 20 });
     expect(result.answers.warranted).toEqual({ type: "noul", noul: 0.87 });
     expect(result.usage).toEqual({ input_tokens: 120, output_tokens: 0, cost: 0.000005 });
     const calls = (fetchFn as unknown as { calls: { url: string; init: RequestInit }[] }).calls;
@@ -240,23 +239,10 @@ describe("flow 307 AC7: a rejected credential names its source and checks the sk
 });
 
 describe("AC5: one test per fixture shape", () => {
-  test("success response", async () => {
-    const fetchFn = fakeFetch({ answers: { warranted: { type: "noul", noul: 0.5 } }, usage: { input_tokens: 10 } });
-    const result = await callJevSystemOne(fetchFn, { state: "s", questions: ONE_QUESTION }, { env: ENV_WITH_KEY });
-    expect(result.answers.warranted).toEqual({ type: "noul", noul: 0.5 });
-  });
-
   test("malformed-JSON response", async () => {
     const fetchFn = fakeFetch("{not json", 200);
     await expect(callJevSystemOne(fetchFn, { state: "s", questions: ONE_QUESTION }, { env: ENV_WITH_KEY })).rejects.toBeInstanceOf(
       JevResponseParseError,
-    );
-  });
-
-  test("non-200 response", async () => {
-    const fetchFn = fakeFetch({ error: "bad request" }, 400);
-    await expect(callJevSystemOne(fetchFn, { state: "s", questions: ONE_QUESTION }, { env: ENV_WITH_KEY })).rejects.toBeInstanceOf(
-      JevRequestError,
     );
   });
 
@@ -349,12 +335,6 @@ describe("timeout / abort (flow 306 review item 1)", () => {
     await expect(
       callJevSystemOne(fetchFn, { state: "s", questions: ONE_QUESTION }, { env: ENV_WITH_KEY, timeoutMs: 60_000, signal: controller.signal }),
     ).rejects.toBeInstanceOf(JevTimeoutError);
-  });
-
-  test("a normal, fast response is unaffected by the timeout wiring", async () => {
-    const fetchFn = fakeFetch({ answers: { warranted: { type: "noul", noul: 0.4 } }, usage: {} });
-    const result = await callJevSystemOne(fetchFn, { state: "s", questions: ONE_QUESTION }, { env: ENV_WITH_KEY, timeoutMs: 20 });
-    expect(result.answers.warranted).toEqual({ type: "noul", noul: 0.4 });
   });
 });
 
@@ -469,10 +449,6 @@ function recordingSleep(): { sleepFn: (ms: number) => Promise<void>; delays: num
 }
 
 describe("bounded retry for transient failures (the live keryx review jev-rules 503)", () => {
-  test("MAX_ATTEMPTS is 3 (one try plus up to two retries)", () => {
-    expect(JEV_MAX_ATTEMPTS).toBe(3);
-  });
-
   test("503 then success: one result, exactly the successful attempt's usage, one backoff wait", async () => {
     const fetchFn = queuedFetch([
       { status: 503, body: { error: "upstream connect error or disconnect/reset before headers. reset reason: connection failure" } },

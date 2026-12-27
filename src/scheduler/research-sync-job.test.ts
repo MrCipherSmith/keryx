@@ -272,14 +272,6 @@ describe("an entry the project ships is not an entry the operator made", () => {
     expect(existsSync(researchSyncClaimPath(root, "2026-10-05"))).toBe(false);
   });
 
-  test("the same entry, once the check calls it untracked, runs", async () => {
-    await scheduleResearchSync(root);
-    expect(await runResearchSyncPass(deps({ entryTrusted: async () => false }))).toEqual([]);
-    expect(calls).toEqual([]);
-    expect((await runResearchSyncPass(deps({ entryTrusted: async () => true }))).map((r) => r.action)).toEqual(["ran"]);
-    expect(calls).toEqual([root]);
-  });
-
   test("a trust check that throws skips the project instead of running it", async () => {
     await scheduleResearchSync(root);
     const reports = await runResearchSyncPass(

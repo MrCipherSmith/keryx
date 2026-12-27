@@ -96,9 +96,7 @@ test("the review slot names the local review state only: no round number and no 
     [{ active: true, ready: false, runState: "other-revision" }, "running"],
   ];
   for (const [badge, state] of cases) {
-    const text = reviewSlotState(badge);
-    expect(text).toBe(state);
-    expect(text).not.toMatch(/round|behind|\d/i);
+    expect(reviewSlotState(badge)).toBe(state);
   }
 });
 

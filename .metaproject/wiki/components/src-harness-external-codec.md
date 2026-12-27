@@ -35,7 +35,7 @@ Each per-CLI file exports one `ExternalAgentCodec` object (typed in `src/harness
 - `antigravity-cli.ts` builds `agy -p` argv with `--output-format stream-json` and folds `step_update` events onto the canonical `ExternalEvent` stream. It never emits `--dangerously-skip-permissions`.
 - `grok-build.ts` builds `grok -p` argv with `--output-format stream-json`. A `worktree-write` run adds `--allow Edit --allow Write`. The file states that no flag that skips or auto-approves permissions is emitted on any path.
 
-Callers in this repository are `src/harness/external/runtime.ts` (for non-ACP entries), `src/tui/external-delivery.ts`, and `src/acp/child-channel-adapters.ts`. The registry tests and `supervise.test.ts` also import the lookup.
+Callers in this repository are `src/harness/external/runtime.ts` (for non-ACP entries) and `src/acp/child-channel-adapters.ts`. The registry tests and `supervise.test.ts` also import the lookup.
 
 ## Key concepts
 

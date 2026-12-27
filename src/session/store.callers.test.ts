@@ -34,7 +34,6 @@ const THROWING_READERS = [
   "openSession(",
   "loadContext(",
   "loadArchive(",
-  "loadTranscript(",
   "exportSessionMarkdown(",
 ] as const;
 

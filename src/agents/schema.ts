@@ -129,7 +129,6 @@ function validateStringArrayField(
   data: Record<string, unknown>,
   field: string,
   errors: AgentSchemaError[],
-  options: { readonly required: boolean },
 ): void {
   const value = data[field];
   if (value === undefined) {
@@ -147,7 +146,6 @@ function validateStringArrayField(
   if (hasDuplicates(items as string[])) {
     pushError(errors, "duplicate-item", field, `${field} must not contain duplicate entries`);
   }
-  void options; // `required` is enforced by the required-field pass; kept for call-site clarity
 }
 
 function validateOrigin(value: unknown, errors: AgentSchemaError[]): void {
@@ -295,9 +293,9 @@ export function validateAgentFrontmatter(raw: unknown): AgentSchemaValidationRes
     }
   }
 
-  validateStringArrayField(data, "tools", errors, { required: true });
-  validateStringArrayField(data, "skills", errors, { required: false });
-  validateStringArrayField(data, "stacks", errors, { required: false });
+  validateStringArrayField(data, "tools", errors);
+  validateStringArrayField(data, "skills", errors);
+  validateStringArrayField(data, "stacks", errors);
 
   if (data.model_tier !== undefined && !isModelTier(data.model_tier)) {
     pushError(errors, "invalid-enum", "model_tier", `model_tier must be one of ${MODEL_TIERS.join(", ")}`);

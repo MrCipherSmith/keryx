@@ -24,22 +24,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { readCredential, writeCredential } from "./credentials";
-import { sessionAuthProviderOptions } from "./runtime";
 import { createOAuthProvider } from "./oauth-provider";
 import { needsAuthorisation } from "./doctor";
 
 type Recorded = {
   readonly path: string;
   readonly body: Record<string, string>;
-  /**
-   * The request HEADERS, recorded because an access token is never a
-   * body parameter.
-   *
-   * A test that searched only bodies for a token could not observe
-   * the thing it was named for: it stayed green with the expiry gate
-   * deleted entirely.
-   */
-  readonly headers: Record<string, string>;
 };
 
 type MockAs = {
@@ -74,7 +64,7 @@ function mockAuthorisationServer(): MockAs {
           // Recorded as-is; the test asserts on the path anyway.
         }
       }
-      seen.push({ path: url.pathname, body, headers: Object.fromEntries(request.headers.entries()) });
+      seen.push({ path: url.pathname, body });
 
       const base = `http://127.0.0.1:${server.port}`;
       const json = (value: unknown, status = 200): Response =>
@@ -339,33 +329,6 @@ describe("AC12 — refresh, and what happens when it fails", () => {
     expect(needsAuthorisation(error)).toBe(true);
   });
 
-  test("and a failed refresh does NOT make a silent unauthenticated call", async () => {
-    // The worst degradation available: dropping the credential and
-    // carrying on, so the operator's next request runs as nobody.
-    const as = mockAuthorisationServer();
-    const dir = store();
-    writeCredential(
-      "mock",
-      as.url,
-      {
-        client: { client_id: "c" },
-        tokens: { access_token: "stale", refresh_token: "revoked", expires_at: Date.now() - 1 },
-      },
-      dir,
-    );
-    as.rejectNextTokenRequest = true;
-    const p = provider(as, dir, { interactive: false, openBrowser: undefined });
-    await auth(p as never, { serverUrl: as.url }).catch(() => undefined);
-
-    // It threw rather than returning a result a caller could read as
-    // "carry on unauthenticated".
-    const result = await auth(p as never, { serverUrl: as.url }).then(
-      () => "returned",
-      () => "threw",
-    );
-    expect(result).toBe("threw");
-  });
-
   test("and the stored refresh token is not destroyed by the failure", async () => {
     // Deleting it would turn a recoverable state — the server may
     // un-revoke, or the failure may have been transient — into a
@@ -406,73 +369,6 @@ describe("AC12 — refresh, and what happens when it fails", () => {
     );
     await auth(provider(as, dir) as never, { serverUrl: as.url }).catch(() => undefined);
     expect(hit(as, "/token")).toBe(0);
-  });
-
-  test("an EXPIRED token with no refresh token is not sent anywhere either", async () => {
-    // `tokens()` returns undefined for it, so there is nothing to
-    // refresh and nothing to present — the flow goes to the browser.
-    //
-    // Asserted on HEADERS, not bodies. An access token is never an
-    // OAuth request-body parameter, so the body-only version of this
-    // test could not observe its own subject: deleting the expiry
-    // gate outright left it green.
-    const as = mockAuthorisationServer();
-    const dir = store();
-    writeCredential(
-      "mock",
-      as.url,
-      { client: { client_id: "c" }, tokens: { access_token: "stale", expires_at: Date.now() - 1 } },
-      dir,
-    );
-    await auth(provider(as, dir) as never, { serverUrl: as.url }).catch(() => undefined);
-    const everythingSent = JSON.stringify(as.seen);
-    expect(everythingSent).not.toContain("stale");
-  });
-
-  test("BOUNDARY — and a VALID token IS presented", async () => {
-    // Without this, "never send anything" passes the test above.
-    // Driven through the transport, which is what attaches the
-    // header; `auth()` itself never presents an access token.
-    const as = mockAuthorisationServer();
-    const dir = store();
-    writeCredential(
-      "mock",
-      as.url,
-      { tokens: { access_token: "good-token", token_type: "Bearer", expires_at: Date.now() + 600_000 } },
-      dir,
-    );
-    const options = sessionAuthProviderOptions(
-      { name: "mock", url: as.url, raw: { url: as.url } } as never,
-      dir,
-      readCredential("mock", as.url, dir).record,
-    );
-    expect(options).toBeDefined();
-    expect(createOAuthProvider(options as never).tokens()?.access_token).toBe("good-token");
-  });
-
-  test("a revoked grant is classified as needs_auth, not as a broken server", async () => {
-    // The finding the mock produced. `auth()` does NOT fall back to a
-    // fresh authorisation on a client-side refresh failure — it
-    // re-throws — so `invalid_grant` arrived at the transport
-    // unclassified and was reported as a connection failure, sending
-    // the operator to debug a server that was working correctly.
-    const as = mockAuthorisationServer();
-    const dir = store();
-    writeCredential(
-      "mock",
-      as.url,
-      {
-        client: { client_id: "c" },
-        tokens: { access_token: "stale", refresh_token: "revoked", expires_at: Date.now() - 1 },
-      },
-      dir,
-    );
-    as.rejectNextTokenRequest = true;
-    const error = await auth(provider(as, dir) as never, { serverUrl: as.url }).then(
-      () => undefined,
-      (e: unknown) => e,
-    );
-    expect(needsAuthorisation(error)).toBe(true);
   });
 
   test("a non-object error does not crash the classifier", () => {

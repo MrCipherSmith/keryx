@@ -1,12 +1,12 @@
 // AC7: a shell that needs permission asks in its topic, and the answer is a
 // button press by an allowed user. Everything else is a deny.
 //
-//   - the buttons appear in the session's topic;
-//   - a press of Allow by an allowed user grants, a press of Deny denies;
-//   - no press means deny at the timeout (and the topic is told);
-//   - a stranger's press, a press in another session's topic, a replay and an id
-//     the server never issued all change nothing;
+//   - the buttons appear in the session's topic and a press of Allow grants;
+//   - the prompt is shown as one literal block, redacted;
 //   - losing the connection denies, and so does asking without one.
+//
+// Deny, expiry, stranger, other-topic, replay and unknown-id presses are in
+// approval-edit.test.ts.
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { FakeSentMessage } from "./fake-bot-api";
@@ -15,7 +15,7 @@ import { checkTelegramHtml, renderTelegramHtml } from "./format-html";
 import { asCodeBlock } from "./code-block";
 import { approvalCallbackData, parseApprovalCallback } from "./protocol";
 import { call, makeRig, type Rig } from "./remote.http.test-helpers";
-import { OWNER_ID, settle, STRANGER_ID, until } from "./remote.test-helpers";
+import { OWNER_ID, requestApproval, until } from "./remote.test-helpers";
 import type { RemoteClient } from "./client";
 
 let rig: Rig;
@@ -59,7 +59,7 @@ describe("approval through the topic", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-ap-0001", "release");
-    const decision = client.requestApproval("Run `bun test`?", 10_000);
+    const decision = requestApproval(client, "Run `bun test`?", 10_000);
     const buttons = await untilButtons(threadId);
     expect(buttons.message.text).toContain("Run `bun test`?");
     // The prompt goes out as a code block, so what the operator approves is shown verbatim.
@@ -92,7 +92,7 @@ describe("approval through the topic", () => {
       rig = makeRig();
       await rig.startServe();
       const { client, threadId } = await session("sess-ap-9001", "release");
-      const decision = client.requestApproval(prompt, 10_000);
+      const decision = requestApproval(client, prompt, 10_000);
       const buttons = await untilButtons(threadId);
       const html = buttons.message.text;
       expect(buttons.message.parseMode).toBe("HTML");
@@ -136,110 +136,11 @@ describe("approval through the topic", () => {
     }
   });
 
-  test("Deny denies", async () => {
-    rig = makeRig();
-    await rig.startServe();
-    const { client, threadId } = await session("sess-ap-0002", "release");
-    const decision = client.requestApproval("Delete the build directory?", 10_000);
-    const buttons = await untilButtons(threadId);
-    press(threadId, buttons.deny);
-    expect(await decision).toBe("deny");
-    await until(() => (rig.api.message(buttons.message.messageId)?.text ?? "").includes("Denied by you"), "the question edited");
-    expect(rig.api.message(buttons.message.messageId)?.inlineKeyboard).toBeUndefined();
-    expect(textsIn(threadId)).not.toContain("Approval denied.");
-  });
-
-  test("no press: deny at the timeout, and the topic is told", async () => {
-    rig = makeRig();
-    await rig.startServe();
-    const { client, threadId } = await session("sess-ap-0003", "release");
-    const pending = client.requestApproval("Push to origin?", 400);
-    const buttons = await untilButtons(threadId);
-    const started = Date.now();
-    const decision = await pending;
-    expect(decision).toBe("deny");
-    expect(Date.now() - started).toBeLessThan(2_000);
-    // The question is edited into the expiry notice and loses its buttons.
-    await until(() => (rig.api.message(buttons.message.messageId)?.text ?? "").includes("Expired at"), "the expiry notice");
-    expect(rig.api.message(buttons.message.messageId)?.inlineKeyboard).toBeUndefined();
-    const before = textsIn(threadId).length;
-    // A late press after the expiry grants nothing and adds no message.
-    press(threadId, buttons.allow, OWNER_ID, buttons.message.messageId);
-    await settle();
-    await settle();
-    expect(textsIn(threadId)).not.toContain("Approval granted.");
-    expect(textsIn(threadId)).toHaveLength(before);
-    expect(rig.api.message(buttons.message.messageId)?.text).toContain("Expired at");
-  });
-
-  test("a press by a sender who is not allowed changes nothing", async () => {
-    rig = makeRig();
-    await rig.startServe();
-    const { client, threadId } = await session("sess-ap-0004", "release");
-    const decision = client.requestApproval("Install a package?", 600);
-    const buttons = await untilButtons(threadId);
-    press(threadId, buttons.allow, STRANGER_ID);
-    expect(await decision).toBe("deny");
-    expect(textsIn(threadId)).not.toContain("Approval granted.");
-  });
-
-  test("a press in another session's topic cannot answer this session's approval", async () => {
-    rig = makeRig();
-    await rig.startServe();
-    const a = await session("sess-ap-0005", "alpha");
-    const b = await session("sess-ap-0006", "beta");
-    const decision = a.client.requestApproval("Alpha asks", 10_000);
-    const buttons = await untilButtons(a.threadId);
-
-    press(b.threadId, buttons.allow);
-    await settle();
-    await settle();
-    let settled = false;
-    void decision.then(() => {
-      settled = true;
-    });
-    await settle();
-    expect(settled).toBe(false);
-
-    press(a.threadId, buttons.allow);
-    expect(await decision).toBe("allow");
-  });
-
-  test("a second press of the same button is a replay and does nothing", async () => {
-    rig = makeRig();
-    await rig.startServe();
-    const { client, threadId } = await session("sess-ap-0007", "release");
-    const decision = client.requestApproval("Once only", 10_000);
-    const buttons = await untilButtons(threadId);
-    press(threadId, buttons.allow);
-    expect(await decision).toBe("allow");
-    await until(() => (rig.api.message(buttons.message.messageId)?.text ?? "").includes("Allowed by you"), "first edit");
-    const after = textsIn(threadId).length;
-    press(threadId, buttons.allow);
-    press(threadId, buttons.deny);
-    await settle();
-    await settle();
-    // Nothing new is sent, and the message still shows the first answer.
-    expect(textsIn(threadId)).toHaveLength(after);
-    expect(rig.api.message(buttons.message.messageId)?.text).toContain("Allowed by you");
-    expect(rig.api.message(buttons.message.messageId)?.text).not.toContain("Denied by you");
-  });
-
-  test("a button for an id the server never issued is dropped", async () => {
-    rig = makeRig();
-    await rig.startServe();
-    const { client, threadId } = await session("sess-ap-0008", "release");
-    const decision = client.requestApproval("Forge me", 500);
-    await untilButtons(threadId);
-    press(threadId, approvalCallbackData("ap000000000000", "allow"));
-    expect(await decision).toBe("deny");
-  });
-
   test("losing the connection denies what was waiting", async () => {
     rig = makeRig();
     const serve = await rig.startServe();
     const { client, threadId } = await session("sess-ap-0009", "release");
-    const decision = client.requestApproval("Will serve survive?", 30_000);
+    const decision = requestApproval(client, "Will serve survive?", 30_000);
     await untilButtons(threadId);
     await serve.stop();
     expect(await decision).toBe("deny");
@@ -251,7 +152,7 @@ describe("approval through the topic", () => {
     const { client } = await session("sess-ap-0010", "release");
     await client.drop();
     const started = Date.now();
-    expect(await client.requestApproval("Anyone there?", 30_000)).toBe("deny");
+    expect(await requestApproval(client, "Anyone there?", 30_000)).toBe("deny");
     expect(Date.now() - started).toBeLessThan(1_000);
   });
 
@@ -288,7 +189,7 @@ describe("approval through the topic", () => {
     await rig.startServe();
     const { client, threadId } = await session("sess-ap-0013", "release");
     const secret = `ghp_${"A1b2C3d4E5".repeat(4)}`;
-    void client.requestApproval(`Use token ${secret}?`, 500);
+    void requestApproval(client, `Use token ${secret}?`, 500);
     await untilButtons(threadId);
     await client.reply(`the token is ${secret}`);
     await until(() => textsIn(threadId).some((text) => text.startsWith("the token is")), "the reply");

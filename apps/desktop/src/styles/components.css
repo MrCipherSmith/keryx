@@ -174,7 +174,6 @@ input, select, textarea { font: inherit; color: var(--fg); }
 .pill-in-progress { color: var(--accent-text); background: var(--accent-soft); }
 .pill-implemented, .pill-completing { color: var(--warn); background: var(--warn-soft); }
 .pill-done { color: var(--ok); background: var(--ok-soft); }
-.pill-closed { color: var(--fg-muted); background: var(--bg-sunken); }
 .pill-blocked { color: var(--danger); background: var(--danger-soft); }
 .tag {
   display: inline-flex; align-items: center; height: 18px; padding: 0 6px;
@@ -254,12 +253,6 @@ input, select, textarea { font: inherit; color: var(--fg); }
 .overlay[data-size="full"] > .dialog { width: 100%; height: 100%; max-height: 100%; }
 .overlay[data-size="full"] > .dialog > .dialog-body { flex: 1; min-height: 0; }
 
-.sheet-scrim { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, var(--bg-overlay) 50%, transparent); animation: fade-in var(--dur) ease-out; }
-.sheet {
-  position: absolute; top: 0; right: 0; bottom: 0; max-width: calc(100vw - var(--rail-w));
-  display: flex; flex-direction: column; background: var(--bg-surface); border-left: 1px solid var(--border);
-  box-shadow: var(--shadow-sheet); outline: none; animation: slide-in var(--dur) var(--ease-out);
-}
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes pop-in { from { opacity: 0; transform: scale(0.97); } }
 @keyframes slide-in { from { transform: translateX(24px); opacity: 0; } }

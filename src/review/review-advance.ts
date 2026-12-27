@@ -8,13 +8,8 @@
 import type { DeskReviewOptions } from "./desk-run-options";
 import type { DeskRevision, DeskRun, DeskRunKey, DeskRunSnapshot } from "./desk-run-types";
 import type { ReviewRecord } from "./review-state";
-import { nextStep, roundOptions, roundStatus, RoundRefusal, statusOptions, withoutAutoPublish, type AuthorEvent, type RoundStatus } from "./round-continuation";
+import { nextStep, roundOptions, roundStatus, RoundRefusal, statusOptions, type AuthorEvent, type RoundStatus } from "./round-continuation";
 import { newerRoundOf } from "./update-round";
-
-/** A new round keeps the reviewed attempt's settings, except automatic publication: the operator decides again. */
-export function updateRoundOptions(options: DeskReviewOptions | undefined): DeskReviewOptions | undefined {
-  return withoutAutoPublish(options);
-}
 
 const withdrawn = (run: DeskRun): boolean => run.decision?.action === "delete" || run.decision?.action === "archive";
 

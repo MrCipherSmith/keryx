@@ -31,7 +31,6 @@ describe("AcpSessionRegistry", () => {
     const registry = new AcpSessionRegistry({ providerId: "fake", modelId: "fake-model", dataDir });
     const state = registry.create(sub, undefined);
 
-    expect(state.requestedCwd).toBe(sub);
     expect(state.resolvedRoot).toBe(root);
     expect(state.handle.summary.projectPath).toBe(root);
     expect(state.sessionId).toBe(state.handle.summary.id);

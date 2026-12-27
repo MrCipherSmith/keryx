@@ -398,13 +398,6 @@ describe("rejections, each of which leaves the finding as it was", () => {
     }
   });
 
-  test("the claims the judge made are counted, applied plus rejected", () => {
-    const result = mergePremises(
-      [finding()],
-      parsed([claim({ verdict: "downgraded", severity: "minor", practice_sources: [SOURCE] }), claim({ finding_id: "ghost" })]),
-    );
-    expect(result.counts).toMatchObject({ claims: 2, applied: 1, rejected: 1 });
-  });
 });
 
 describe("the claims file", () => {
@@ -423,7 +416,6 @@ describe("the claims file", () => {
 
   test("reads the judge and model once", () => {
     expect(parsePremiseClaims({ judge: " review-premise ", model: "opus", premises: [] })).toEqual({ judge: "review-premise", model: "opus", claims: [] });
-    expect(parsePremiseClaims(undefined)).toBeUndefined();
   });
 
   test("the model is recorded on each premise", () => {

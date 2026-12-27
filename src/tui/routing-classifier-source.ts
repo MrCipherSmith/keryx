@@ -11,7 +11,6 @@ import {
   CLASSIFY_TURN_TIMEOUT_MS,
   type ClassifyTurnResult,
 } from "../harness/decision/classify-turn";
-import type { TaskClassifierUsage } from "../harness/decision/classifier";
 import {
   connectedPredicateFrom,
   describeAssignment,
@@ -19,7 +18,6 @@ import {
   type FlatPickerProvider,
   type RoutingCategory,
   } from "../harness/routing/table";
-import { selectClassifierModel } from "../harness/routing/classifier-model";
 import { hasCredential, type ProviderFactory } from "../harness/provider/single-turn";
 import { providerDescriptorId } from "../harness/provider/make-provider";
 import { envWithSavedApiKeys } from "../lib/shell-config";
@@ -113,27 +111,9 @@ export interface RoutingClassifierTurnResult {
 }
 
 /**
- * AC5/AC6/AC7: run the classifier chain, then resolve the winning category
- * through the SAME `resolveCategoryDetailed` — project + user + `derived`
- * layers, exactly what `keryx routing list` (`../commands/routing.ts`) and
- * `/routing` (`./routing-inspector.ts`) already build via `deriveDefaultTable`
- * (flow 327, PRD §6.3). Unlike those two call sites, this one is ALWAYS
- * inside a live turn — `opts.sessionProvider`/`opts.sessionModel` are
- * required fields here, never `undefined` — so the derived table always
- * builds; there is no "session not known yet" branch to guard for.
- *
- * This intentionally reaches further than `review`/`subagents`
- * (`commands/review.ts`, `spawn-subagent-tool.ts`), which still resolve from
- * project + user only (flow 305's original scope, predating the derived
- * layer). Without `derived` here, an operator who has configured nothing —
- * the common case — would see every category resolve to `session-default`,
- * making `/route on` a no-op: the whole point of this flow is to route an
- * UNCONFIGURED operator to the derived table's per-category pick (the
- * strongest model for planning/review, one step down for
- * subagents/docs/unattended, the smallest for quick), not just to honor
- * explicit configuration. Returns `undefined` when routing is off, the line
- * is a slash command / empty-vocabulary case (`classifyTurn` itself
- * returns `undefined`), or every stage refused.
+ * AC5/AC6/AC7: run the classifier chain, then route the winning category.
+ * Returns `undefined` when routing is off, the line is a slash command /
+ * empty-vocabulary case, or every stage refused.
  */
 /** Bound live catalog preparation even when the loader ignores cancellation. */
 async function loadTurnProviders(
@@ -205,7 +185,6 @@ async function runRoutingForTurn(
   profiles: ReturnType<typeof loadModelProfiles>,
   env: Record<string, string | undefined>,
   externalAllowed: (providerId: string, modelId?: string) => boolean,
-  fallbackModel: { readonly providerId: string; readonly modelId: string } | undefined,
   snapshotMeta: { readonly observedAt: string; readonly policyRevision: string; readonly capabilityRevision: string },
   capabilityFacts: ReadonlyMap<string, readonly RoutingCapability[]>,
   deadline: number,
@@ -267,7 +246,6 @@ async function runRoutingForTurn(
       actualCostUsd: classifierActualCost,
       adapterInput: {
         sessionProvider: opts.sessionProvider,
-        ...(fallbackModel === undefined ? {} : { fallbackModel }),
         env,
         jevEnabled: opts.jevEnabled,
         ...(opts.jevAllowed === undefined ? {} : { jevAllowed: opts.jevAllowed }),
@@ -384,7 +362,6 @@ export async function runRoutingClassifierForTurn(
   let external!: Awaited<ReturnType<typeof resolveExternalSetting>>;
   let externalProviders!: ReturnType<typeof loadExternalProvidersConfig>["config"];
   let externalAllowed!: ReturnType<typeof externalAllowedConnectedPredicate>;
-  let fallbackModel: { readonly providerId: string; readonly modelId: string } | undefined;
   try {
     profiles = loadModelProfiles(opts.userConfigDir);
     const loadedProviders = opts.providers === undefined ? opts.detected : await loadTurnProviders(opts.providers, opts.signal, Math.max(0, deadline - performance.now()));
@@ -399,11 +376,6 @@ export async function runRoutingClassifierForTurn(
     externalAllowed = externalAllowedConnectedPredicate(
       connectedPredicateFrom(providers), external.value === "on",
       externalProviders,
-    );
-    fallbackModel = selectClassifierModel(providers, profiles, (providerId, modelId) =>
-      externalAllowed(providerId, modelId) &&
-      (opts.classifierAllowed?.(providerId, modelId) ?? true) &&
-      (opts.providerFactory !== undefined || hasCredential(providerId, env)),
     );
   } catch (error) {
     return {
@@ -432,7 +404,7 @@ export async function runRoutingClassifierForTurn(
     }),
   };
   try {
-    return await runRoutingForTurn(line, opts, routingConfig, providers, profiles, env, externalAllowed, fallbackModel,
+    return await runRoutingForTurn(line, opts, routingConfig, providers, profiles, env, externalAllowed,
       snapshotMeta, capabilityFacts, deadline);
   } catch (error) {
     return {
@@ -470,18 +442,6 @@ export function renderRoutingTagLine(result: RoutingClassifierTurnResult): strin
   const source = classificationSource(result);
   const confidence = result.classification.result.ok ? ` ${pct(result.classification.result.confidence)}` : "";
   return `[${result.category} -> ${result.routed.providerId}/${result.routed.modelId}] (${source}${confidence}${result.fallbackReason !== undefined ? `; fallback: ${result.fallbackReason}` : ""})`;
-}
-
-/** AC9: the per-turn tag's usage detail line, when the classifying stage reached a real client. */
-export function renderRoutingUsageLine(usage: TaskClassifierUsage | undefined): string | undefined {
-  if (usage === undefined) return undefined;
-  const parts = [
-    usage.inputTokens !== undefined ? `↑${usage.inputTokens}` : undefined,
-    usage.outputTokens !== undefined ? `↓${usage.outputTokens}` : undefined,
-    usage.cost !== undefined ? `$${usage.cost.toFixed(4)}` : undefined,
-    usage.latencyMs !== undefined ? `${usage.latencyMs}ms` : undefined,
-  ].filter((p): p is string => p !== undefined);
-  return parts.length > 0 ? `usage: ${parts.join(" ")}` : undefined;
 }
 
 /** AC8: the `sb-route` sidebar line — `"on · N routed"` / `"off"`. */

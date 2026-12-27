@@ -78,6 +78,7 @@ import { runExternalChild, type ExternalChildOutcome, type RunExternalChildInput
 import { runExternalWriteChild, type ExternalWriteRunRecord, type ExternalWriteRunResult } from "../harness/external/write-run";
 import { discardWriteRun, landWriteRun, viewWriteRun, writeRunLandBlock, type WriteRunView } from "../harness/external/write-land";
 import type { ExternalSpawnPort } from "../harness/external/supervise";
+import { supervisionWarning, type SupervisionTrigger } from "../harness/external/supervision";
 import type { AcpChildOptions } from "../harness/external/acp-run";
 import { DEFAULT_MAX_EXTERNAL_DEPTH, watchSpawn } from "../harness/run-external-factory";
 import type { AgentIO } from "./agent";
@@ -579,6 +580,10 @@ async function runCommand(args: string[], deps: AgentsExternalDeps, log: (line: 
     ...(detect === undefined ? {} : { detect }),
     maxExternalDepth: DEFAULT_MAX_EXTERNAL_DEPTH,
     onWarning: (warning: string) => console.error(`warning: ${plain(warning)}`),
+    onSupervisionTrigger: (trigger: SupervisionTrigger) => {
+      const warning = supervisionWarning(trigger);
+      if (warning !== undefined) console.error(`warning: ${plain(warning)}`);
+    },
   };
 
   /** The spend ledger's line of a run that reached the agent (a process that never came up spent nothing). */

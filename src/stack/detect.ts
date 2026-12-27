@@ -1321,14 +1321,9 @@ export async function detectStack(cwd: string, opts: DetectStackOptions = {}): P
 
   const reason = reasons.length > 0 ? reasons.join("; ") : "no known stack signals found at the repository root";
 
-  const sortedTags: Record<string, boolean> = {};
-  for (const tag of ALL_TAGS) {
-    sortedTags[tag] = tags[tag] ?? false;
-  }
-
   return {
     schemaVersion: "1.0.0",
-    tags: sortedTags,
+    tags,
     uncertain,
     reason,
     matched: [...matched].sort(),

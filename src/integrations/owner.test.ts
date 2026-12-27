@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, test } from "bun:test";
 
 import { installRuntimeHook, uninstallRuntimeHook } from "../ctx/hook-install";
-import { ANTIGRAVITY_RUNTIME, CLAUDE_RUNTIME, CURSOR_RUNTIME } from "../ctx/runtimes";
+import { ANTIGRAVITY_RUNTIME, CURSOR_RUNTIME } from "../ctx/runtimes";
 import { installOrientRuntime, uninstallOrientRuntime } from "../ctx/orient-runtimes";
 import { installRuntimeHooks, uninstallRuntimeHooks } from "../security/agent-hooks";
 import { CLAUDE_RUNTIME as SECURITY_CLAUDE_RUNTIME } from "../security/agent-hooks/runtimes";
@@ -20,6 +20,7 @@ import { getHarnessAdapter, surfacesOf } from "./registry";
 import { createSettingsFileOwner, installSurfaces } from "./settings-file";
 import { settingsFileOwnerFor } from "./index";
 import type { Settings, SurfaceAdapter } from "./types";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 async function withTempDir<T>(run: (root: string) => Promise<T>): Promise<T> {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-integrations-owner-"));
@@ -253,7 +254,7 @@ describe("R2-F4(e): CLI smoke test — ctx install-hook --runtime antigravity re
       await writeFile(file, original, "utf8");
 
       const cliPath = path.join(import.meta.dir, "..", "cli.ts");
-      const result = spawnSync("bun", [cliPath, "ctx", "install-hook", "--runtime", "antigravity"], {
+      const result = spawnSync("bun", [...SAFE_BUN_SPAWN_ARGS, cliPath, "ctx", "install-hook", "--runtime", "antigravity"], {
         cwd: root,
         encoding: "utf8",
       });
@@ -264,13 +265,5 @@ describe("R2-F4(e): CLI smoke test — ctx install-hook --runtime antigravity re
       const after = await readFile(file, "utf8");
       expect(after).toBe(original);
     });
-  });
-});
-
-// Regression pin: CLAUDE_RUNTIME still resolves the real claude ctx-guard
-// runtime rather than a stale re-export left behind by the codec/registry move.
-describe("sanity", () => {
-  test("CLAUDE_RUNTIME is the claude ctx-guard runtime", () => {
-    expect(CLAUDE_RUNTIME.id).toBe("claude");
   });
 });

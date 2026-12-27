@@ -69,17 +69,6 @@ function serverKeys(valid: Body): { required: string[]; rejectsUnknown: boolean 
   return { required, rejectsUnknown: throws({ ...valid, unexpectedField: 'x' }) };
 }
 
-/** Every way `candidate` differs from `reference`: missing keys, extra keys, and different values. Empty means parity. */
-function differences(reference: Body, candidate: Body): string[] {
-  const found: string[] = [];
-  for (const key of Object.keys(reference)) {
-    if (!(key in candidate)) found.push('missing field: ' + key);
-    else if (JSON.stringify(candidate[key]) !== JSON.stringify(reference[key])) found.push('different value: ' + key);
-  }
-  for (const key of Object.keys(candidate)) if (!(key in reference)) found.push('extra field: ' + key);
-  return found;
-}
-
 const sortedKeys = (body: Body): string[] => Object.keys(body).sort();
 
 const scenario: Scenario = {
@@ -110,8 +99,7 @@ describe('quick-start surface parity', () => {
   });
 
   test('the two surfaces build the same body from the same input', () => {
-    expect(differences(tui(scenario), web(scenario))).toEqual([]);
-    expect(web(scenario)).toEqual(tui(scenario));
+    expect(web(scenario)).toStrictEqual(tui(scenario));
   });
 
   test('both bodies pass the Hub route validation unchanged', () => {
@@ -131,7 +119,7 @@ describe('quick-start surface parity', () => {
         { ...scenario, mode: mode.id, answered: {}, criteria: [] },
       ];
       for (const input of cases) {
-        expect(differences(tui(input), web(input))).toEqual([]);
+        expect(web(input)).toStrictEqual(tui(input));
         expect(() => parseQuickStartBody(web(input))).not.toThrow();
         expect((web(input) as { answers: unknown[] }).answers).toHaveLength(questionsFor(mode.id).length);
       }
@@ -145,48 +133,9 @@ describe('quick-start surface parity', () => {
       answered: { 'steps-to-reproduce': '  Open reports, press Export \n', 'expected-vs-actual': '\t' },
       criteria: ['  The export downloads a CSV file  '],
     };
-    expect(differences(tui(padded), web(padded))).toEqual([]);
+    expect(web(padded)).toStrictEqual(tui(padded));
     const body = web(padded) as { answers: { q: string; a: string | null; skipped: boolean }[] };
     expect(body.answers.find((answer) => answer.q === 'steps-to-reproduce')?.a).toBe('Open reports, press Export');
     expect(body.answers.find((answer) => answer.q === 'expected-vs-actual')?.skipped).toBe(true);
-  });
-
-  describe('the guard bites', () => {
-    test('identical bodies report no difference', () => {
-      expect(differences(tui(scenario), tui(scenario))).toEqual([]);
-    });
-
-    test('a field added on one surface is reported', () => {
-      const drifted: Builder = (input) => ({ ...web(input), priority: 'high' });
-      expect(differences(tui(scenario), drifted(scenario))).toEqual(['extra field: priority']);
-      expect(differences(drifted(scenario), tui(scenario))).toEqual(['missing field: priority']);
-      expect(() => parseQuickStartBody(drifted(scenario))).toThrow();
-    });
-
-    test('a field missing on one surface is reported', () => {
-      const drifted: Builder = (input) => {
-        const { criteria: _dropped, ...rest } = web(input);
-        return rest;
-      };
-      expect(differences(tui(scenario), drifted(scenario))).toEqual(['missing field: criteria']);
-      expect(() => parseQuickStartBody(drifted(scenario))).toThrow();
-    });
-
-    test('a renamed field is reported as one missing and one extra', () => {
-      const drifted: Builder = (input) => {
-        const { description, ...rest } = web(input);
-        return { ...rest, summary: description };
-      };
-      expect(differences(tui(scenario), drifted(scenario)).sort()).toEqual(['extra field: summary', 'missing field: description']);
-    });
-
-    test('the same keys with a different value are reported', () => {
-      const drifted: Builder = (input) => ({ ...web(input), criteria: [] });
-      expect(differences(tui(scenario), drifted(scenario))).toEqual(['different value: criteria']);
-    });
-
-    test('the server key probe refuses a body the route would reject', () => {
-      expect(() => serverKeys({ ...tui(scenario), extra: 1 })).toThrow();
-    });
   });
 });

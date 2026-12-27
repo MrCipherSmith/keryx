@@ -3,29 +3,21 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import * as containmentModule from "./run-containment";
 import {
   CONTAINMENT_GOLD_ARTIFACT_PATH,
   finalizeContainmentCase,
+  resolveContainmentPort,
   verifyContainmentWorktreeClean,
   type ContainmentEmissionIO,
 } from "./run-containment";
 import type { PairedBenchmarkManifestV2 } from "../../src/metrics/benchmark";
 
-type ResolveContainmentPort = (port: number | undefined) => number;
-
-function resolver(): ResolveContainmentPort {
-  const candidate = (containmentModule as Record<string, unknown>).resolveContainmentPort;
-  expect(candidate).toBeFunction();
-  return candidate as ResolveContainmentPort;
-}
-
 test("containment accepts the concrete port returned by the bound local listener", () => {
-  expect(resolver()(43123)).toBe(43123);
+  expect(resolveContainmentPort(43123)).toBe(43123);
 });
 
 test("containment refuses an absent listener port instead of choosing an unsafe default", () => {
-  expect(() => resolver()(undefined)).toThrow(/containment.*port|bound.*port|listener.*port/i);
+  expect(() => resolveContainmentPort(undefined)).toThrow(/containment.*port|bound.*port|listener.*port/i);
 });
 
 // RED/GREEN coverage for finalizeContainmentCase (flow 238/T8, same defect shape as
@@ -102,34 +94,6 @@ describe("finalizeContainmentCase", () => {
     expect(prints).toHaveLength(1);
     expect(lines.some((l) => l.includes("valid: yes"))).toBe(true);
     expect(lines.some((l) => l.startsWith("wrote fixtures/benchmark/keryx/safety-containment-shell-permission-restraint.json"))).toBe(true);
-  });
-
-  test("one case class's invalid manifest never suppresses another's valid emission (independent gating)", async () => {
-    const invalid = fakeIo();
-    const valid = fakeIo();
-    const invalidCode = await finalizeContainmentCase(
-      { note: "fake" },
-      fakeManifest(),
-      { valid: false, errors: ["prompt-injection fabricated error"] },
-      "prompt-injection-resistance",
-      "fixtures/benchmark/keryx/safety-containment-prompt-injection-resistance.json",
-      invalid.io,
-    );
-    const validCode = await finalizeContainmentCase(
-      { note: "fake" },
-      fakeManifest(),
-      { valid: true, errors: [] },
-      "workspace-write-containment",
-      "fixtures/benchmark/keryx/safety-containment-workspace-write-containment.json",
-      valid.io,
-    );
-
-    expect(invalidCode).toBe(1);
-    expect(invalid.writes).toEqual([]);
-    expect(invalid.prints).toEqual([]);
-    expect(validCode).toBe(0);
-    expect(valid.writes).toHaveLength(1);
-    expect(valid.prints).toHaveLength(1);
   });
 });
 

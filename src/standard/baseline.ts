@@ -1,5 +1,3 @@
-import type { ValidationResult } from "./types";
-
 export type BaselineStatus = "pass" | "fail" | "unknown";
 export type BaselineClassification = "baseline-green" | "baseline-red" | "baseline-unknown";
 
@@ -35,16 +33,6 @@ export type BaselineComparison = {
   blocking: boolean;
   reasons: string[];
 };
-
-export function classifyBaseline(
-  baseline: ValidationResult | null,
-  pr: ValidationResult | null,
-): BaselineComparison {
-  return classifyBaselineStatuses(
-    baseline === null ? "unknown" : baseline.ok ? "pass" : "fail",
-    pr === null ? "unknown" : pr.ok ? "pass" : "fail",
-  );
-}
 
 export function classifyBaselineStatuses(
   baseline: BaselineStatus,

@@ -187,17 +187,6 @@ test("catalogue accounts for every actual native command and terminal adapter ex
   } finally { await host.dispose("test"); }
 });
 
-test("routing preserves a manual baseline while enabled and falls back with per-turn provenance", async () => {
-  const { createSessionRouting } = await import("./routing");
-  const routing = createSessionRouting({ config: record().config, availability: { version: 1, policyDigest: digest, capabilityDigest: digest, profileIds: ["local"], candidates: [{ candidateId: "scripted:m", providerId: "scripted", modelId: "m", reasoningEfforts: ["none"], available: true, reason: "none", privacyClass: "local", costClass: "local" }] }, classify: async () => { throw new Error("classifier unavailable"); } });
-  const config = { ...record().config, routing: { ...record().config.routing, enabled: true } };
-  const snapshot = await routing.select("read file", config);
-  expect(snapshot.effectiveCandidateId).toBe("scripted:m");
-  expect(snapshot.config.routing.enabled).toBe(true);
-  expect(snapshot.fallbackReason).toBeTruthy();
-  expect(snapshot.config.configVersion).toBe(1);
-});
-
 test("queued message edits persist as input and require fresh explicit authorization before executing", async () => {
   const { host, provider } = await fixture([okReply, okReply]);
   let release!: () => void; const blocked = new Promise<void>((resolve) => { release = resolve; });
@@ -626,24 +615,6 @@ test("flow 550: a save carrying another level alone is refused and moves nothing
   });
 });
 
-test("flow 550: a stale panel save after the model's default was edited does not choose", async () => {
-  await withOwnProfileStore(async () => {
-    await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
-    const { host, provider, root } = await fixture([okReply]);
-    try {
-      const steps = flow550Steps(host);
-      expect(await steps.shown("panel-loaded")).toMatchObject({ effort: "high" });
-      // The operator edits the model's default while the panel still shows `high`; the panel is then saved as loaded.
-      await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "low" });
-      expect(await steps.config("stale-save", { reasoningEffort: "high" })).toMatchObject({ status: "rejected", reason: "policy-changed" });
-      expect(persistedReasoningChosen(root)).toBe(false);
-      expect((await host.inspect()).config.reasoningEffort).toBe("none");
-      await message(host, "after-stale", "Say ok"); await idle(host);
-      expect(provider.requests[0]?.options?.reasoning).toBe("low");
-    } finally { await host.dispose("test"); }
-  });
-});
-
 test("flow 550: a routing-only change never chooses, whatever level it carries", async () => {
   await withOwnProfileStore(async () => {
     await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
@@ -1011,7 +982,6 @@ test("review r6 root F: a suspended config item an older host queued from `reaso
       expect(await flow550Steps(current).config("held", {})).toMatchObject({ status: "rejected", reason: "busy" });
       expect(await remove("remove-suspended", "queued-none")).toMatchObject({ status: "applied" });
       expect((await current.queue()).items.map((item) => [item.operationId, item.state])).toEqual([["queued-none", "removed"]]);
-      expect((await current.queue()).items.filter((item) => item.state === "queued" || item.state === "suspended")).toEqual([]);
       expect(await flow550Steps(current).config("after", {})).toMatchObject({ status: "applied", configVersion: 2 });
       await message(current, "after-clear", "Say ok"); await idle(current);
       expect(sent.requests).toHaveLength(1);
@@ -1201,7 +1171,7 @@ test("flow 550: the reasoning level is computed only for the settings snapshot, 
     const cwd = await mkdtemp(join(tmpdir(), "keryx-native-hot-path-")); roots.push(cwd);
     let captured: Parameters<NonNullable<NativeRuntimeOptions["servicesFactory"]>>[0] | undefined;
     const runtime = createNativeSessionRuntime({ cwd, provider: scriptedProvider([]).provider, providerId: "scripted", modelId: "m",
-      servicesFactory: (context) => { captured = context; return { integrations: {}, settings: { snapshot: async () => { throw new Error("unused"); } }, interactiveTools: [], readyDrivers: {}, close: async () => ({ stopped: true }) } as never; } });
+      servicesFactory: (context) => { captured = context; return { integrations: {}, settings: { snapshot: async () => { throw new Error("unused"); } }, interactiveTools: [], close: async () => ({ stopped: true }) } as never; } });
     runtime.bindReasoningChoice(() => false);
     const config = record().config;
     await runtime.attachServices({ configDir: join(cwd, "config"), identity: () => ({ nativeSessionId: "10000000-0000-4000-8000-00000000000d", projectId: "project-test", checkoutId: "checkout-test" }),
@@ -1834,7 +1804,7 @@ test("sessions.resume reuses the exact owned native lease without recursive host
 test("a resume names its refusal only when it left nothing taken: not with a checkout it could not give back, and not once the native session is open again", async () => {
   let checkoutHeld = true, services = 0; const cwd = await mkdtemp(join(tmpdir(), "keryx-native-resume-refused-")); roots.push(cwd); expect(await Bun.spawn(["git", "init", cwd], { stdout: "ignore", stderr: "pipe" }).exited).toBe(0);
   let baseline = digest; const runtime = createNativeSessionRuntime({ cwd, provider: scriptedProvider([]).provider, providerId: "scripted", modelId: "m",
-    servicesFactory: () => { if (services++ > 0) throw new Error("the services do not start again"); return { integrations: {}, settings: { snapshot: async () => { throw new Error("unused"); } }, interactiveTools: [], readyDrivers: {}, close: async () => ({ stopped: true }) } as never; } });
+    servicesFactory: () => { if (services++ > 0) throw new Error("the services do not start again"); return { integrations: {}, settings: { snapshot: async () => { throw new Error("unused"); } }, interactiveTools: [], close: async () => ({ stopped: true }) } as never; } });
   let selfRefusal: unknown;
   const host = await createSessionHost({ cwd, dataDir: join(cwd, "state"), record: record(), runtime, authorizeController: async () => true, authorizeQueued: async () => true, authorizeAction: async () => true,
     workspace: { verify: async (expected) => baseline === expected ? { ok: true, baseline } : { ok: false, reason: "workspace-conflict" } as never, checkpoint: async () => ({ ok: true, baseline }), checkoutLease: { release: () => { checkoutHeld = false; }, reacquire: () => { if (checkoutHeld) return false; checkoutHeld = true; return true; } } },
@@ -1885,7 +1855,6 @@ test("manual model selection while routing stays enabled changes the actual clas
     const card = result.confirmation; const current = await host.inspect(); const answer: Control["CommandConfirmation"] = { expectedSessionVersion: current.version, controller: request.controller,
       confirmationId: card.confirmationId, operationDigest: card.operationDigest, policyDigest: card.policyDigest, decision: "allow-once" };
     expect((await host.apply({ kind: "confirm-command", operationId: `confirm-${id}`, payloadDigest: canonicalDigest(answer), actorId: "human", request: answer })).status).toBe("applied");
-    expect((await host.events()).events.some((event) => event.kind === "command-outcome" && event.outcome.operationId === id && event.outcome.status === "applied")).toBe(true);
     const appliedEvent = (await host.events()).events.find((event) => event.kind === "command-outcome" && event.outcome.operationId === id && event.outcome.status === "applied");
     expect(appliedEvent?.kind === "command-outcome" && validateArguments(cat.entries.find((entry) => entry.commandName === commandName)!.resultSchema, appliedEvent.outcome.result).ok).toBe(true);
   };

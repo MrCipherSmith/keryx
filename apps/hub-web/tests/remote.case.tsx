@@ -501,19 +501,6 @@ test("a session says which of the machine's reports the Hub could not record, an
   expect(screen.getByText("run state #2: stale-reference")).toBeInTheDocument();
   expect(entry.closest("details")!.parentElement).toHaveTextContent("The Hub could not record some of what the machine reported about this session");
 });
-test("a chosen Flow whose list is failing says so, offers a retry and keeps Create session disabled", async () => {
-  const original = vi.mocked(globalThis.fetch).getMockImplementation()!;
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
-    String(url).endsWith("/flows")
-      ? Response.json({ error: { code: "unavailable", message: "Flows down" } }, { status: 503 })
-      : original(url, init));
-  useDraftStore.getState().put("remote-create:2:p", { ...launchDraft, flowId: "f1" });
-  show();
-  fireEvent.click(await screen.findByRole("button", { name: "New session" }));
-  expect(await screen.findByText(/Flows could not be loaded/)).toBeVisible();
-  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Create session" })).toBeDisabled();
-});
 test("a chosen Flow whose list is still loading names that as the blocker", async () => {
   const original = vi.mocked(globalThis.fetch).getMockImplementation()!;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
@@ -658,6 +645,7 @@ test("a chosen Flow that cannot be checked stays visible in the select and can b
   show();
   fireEvent.click(await screen.findByRole("button", { name: "New session" }));
   expect(await screen.findByText(/Flows could not be loaded/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   const select = screen.getByLabelText("Flow for the first message (optional)") as HTMLSelectElement;
   expect(select).toHaveValue("f1");
   expect(screen.getByRole("option", { name: "f1 · not checked yet" })).toBeDisabled();

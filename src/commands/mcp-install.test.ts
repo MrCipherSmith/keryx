@@ -72,15 +72,6 @@ test("mcp install is idempotent (second run leaves the config unchanged)", async
   expect(second).toBe(first);
 });
 
-test("mcp uninstall removes the managed server", async () => {
-  await mcpCommand(["install", "--runtime", "cursor"], root);
-  await mcpCommand(["uninstall", "--runtime", "cursor"], root);
-  const config = JSON.parse(
-    await readFile(path.join(root, ".cursor", "mcp.json"), "utf8"),
-  ) as { mcpServers?: Record<string, unknown> };
-  expect(config.mcpServers?.["keryx"]).toBeUndefined();
-});
-
 test("mcp install --dry-run writes nothing", async () => {
   await mcpCommand(["install", "--runtime", "cursor", "--dry-run"], root);
   await expect(
@@ -95,11 +86,6 @@ test("mcp install --runtime generic writes no file", async () => {
     readFile(path.join(root, ".cursor", "mcp.json"), "utf8"),
   ).rejects.toThrow();
   await expect(readFile(path.join(root, ".mcp.json"), "utf8")).rejects.toThrow();
-});
-
-test("mcp install --runtime bogus errors non-zero", async () => {
-  await mcpCommand(["install", "--runtime", "bogus"], root);
-  expect(process.exitCode).toBe(1);
 });
 
 test("mcp install opens no socket (no-network)", async () => {

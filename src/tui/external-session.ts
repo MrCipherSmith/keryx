@@ -68,7 +68,6 @@ interface MutableRun {
   sandbox?: ExternalSandbox;
   worktreePath?: string;
   argv?: readonly string[];
-  resumeArgv?: readonly string[];
   sessionRef?: string;
   reportsCost?: boolean;
   costUnits?: number;
@@ -145,14 +144,6 @@ export class ExternalRunStore {
     if (run === undefined) return;
     run.warnings.push(warning);
     this.emit({ id, kind: "warning" });
-  }
-
-  /** Attach the argv that continues this session by hand (Command tab, D-11). */
-  setResumeArgv(id: string, argv: readonly string[]): void {
-    const run = this.runs.get(id);
-    if (run === undefined) return;
-    run.resumeArgv = argv;
-    this.emit({ id, kind: "event" });
   }
 
   /** Fold a finished run's outcome onto the record. */

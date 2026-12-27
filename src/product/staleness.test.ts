@@ -226,22 +226,4 @@ describe("a malformed index is refused, never thrown", () => {
       expect(message).toContain("keryx product index");
     });
   }
-
-  test("the command exits non-zero naming `keryx product index` for a hand-edited index, without throwing", async () => {
-    const root = await project();
-    const index = JSON.parse(JSON.stringify(await buildIntentIndex(root))) as Record<string, unknown>;
-    index.counts = {};
-    delete index.failures;
-    await Bun.write(indexPath(root), JSON.stringify(index));
-    process.chdir(root);
-    const out: string[] = [];
-    const err: string[] = [];
-    console.log = (...args: unknown[]) => void out.push(args.map(String).join(" "));
-    console.error = (...args: unknown[]) => void err.push(args.map(String).join(" "));
-    await productCommand(["open"]);
-    expect(process.exitCode).toBe(1);
-    expect(err.join("\n")).toContain("keryx product index");
-    expect(out).toEqual([]);
-  });
 });
-

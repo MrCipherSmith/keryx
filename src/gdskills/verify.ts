@@ -49,7 +49,6 @@ type SkillMetadata = {
   version?: string | undefined;
   target?: string | undefined;
   module?: string | undefined;
-  status?: string | undefined;
   lastVerified?: string | undefined;
 };
 
@@ -390,7 +389,6 @@ function parseSkillMetadata(skillMd: string, registryEntry?: ProjectSkillRegistr
     version: importHeaderValue(skillMd, "Version") ?? parseSkillFrontmatter(skillMd).metadataVersion,
     target: importHeaderValue(skillMd, "Target") ?? registryEntry?.target,
     module: importHeaderValue(skillMd, "Module"),
-    status: importHeaderValue(skillMd, "Status"),
     lastVerified: importHeaderValue(skillMd, "Last Verified"),
   };
 }

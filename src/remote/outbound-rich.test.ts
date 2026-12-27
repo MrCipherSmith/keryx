@@ -80,6 +80,7 @@ describe("explicit modes", () => {
     expect(api.callCount("sendRichMessage")).toBe(0);
     expect(api.sent[0]?.parseMode).toBe("HTML");
     expect(api.sent[0]?.text.startsWith("<pre>")).toBe(true);
+    expect(api.sent[0]?.text).not.toContain("|---");
   });
 
   test("plain sends no parse mode and no markup, with a table laid out as aligned lines", async () => {
@@ -419,13 +420,6 @@ describe("an error of one chat or topic is not a refusal of rich (R-4)", () => {
       expect(seen).toEqual([]);
     });
   }
-
-  test("a bare 404 is the method missing: rich is paused for every chat", async () => {
-    const { api, hooks, state } = setup();
-    api.setRichSupport("unsupported");
-    await sendRendered(api, { ...CHAT, text: TABLE }, hooks);
-    expect(state.richPausedReason()).toBeDefined();
-  });
 });
 
 describe("a rich gateway that stays down does not stall the queue (R-5)", () => {

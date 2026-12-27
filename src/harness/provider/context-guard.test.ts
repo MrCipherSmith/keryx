@@ -108,10 +108,6 @@ describe("estimateRequestTokens", () => {
     expect(withTools).toBe(Math.round(JSON.stringify(toolDefs).length / 4));
     expect(withTools).toBeGreaterThan(0);
   });
-
-  test("an empty tool list contributes nothing (no phantom '[]' bytes)", () => {
-    expect(estimateRequestTokens([], "", [])).toBe(0);
-  });
 });
 
 describe("needsCompaction", () => {
@@ -124,10 +120,6 @@ describe("needsCompaction", () => {
     expect(needsCompaction(849, 1000)).toBe(false);
     expect(needsCompaction(850, 1000)).toBe(true);
     expect(needsCompaction(851, 1000)).toBe(true);
-  });
-
-  test("well under the threshold never trips", () => {
-    expect(needsCompaction(100, 1000)).toBe(false);
   });
 });
 

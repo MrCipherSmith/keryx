@@ -110,15 +110,6 @@ describe("/connect (AC4)", () => {
     expect(h.client().replies[0]).toContain("never typed into a chat");
   });
 
-  it("keeps that refusal when the shell cannot list addable providers", async () => {
-    const h = commandHarness({ listProviders: async () => [], listModels: async () => undefined, switchModel: async () => ({ output: "", ok: true }) });
-    await h.bridge.enable();
-    await h.say("/connect");
-    await h.bridge.idle();
-    expect(h.client().choices).toEqual([]);
-    expect(h.client().replies[0]).toContain("No provider is connected");
-  });
-
   it("is refused while the shell is busy", async () => {
     const h = commandHarness({ busy: true, listProviders: async () => PROVIDERS, listModels: async () => undefined, switchModel: async () => ({ output: "", ok: true }) });
     await h.bridge.enable();

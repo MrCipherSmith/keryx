@@ -44,24 +44,13 @@ import type { RoutingAssignment, RoutingConfigLayer } from "../harness/routing/c
 import { readRoutingSettings } from "../harness/routing/settings";
 import type { RoutingCategory } from "../harness/routing/table";
 import { describeRoutingAssignment } from "../harness/routing/trust";
-import { MODEL_TIERS, type ModelTier } from "../gdskills/model-tier";
+import type { ModelTier } from "../gdskills/model-tier";
 
 /**
- * The routing categories this operator policy assigns a tier to, and which
- * tier. Categories `table.ts` defines but this policy is silent on
- * (`default`, `coding`) are left to the session's own model, exactly as an
- * unrouted category already resolves — this module adds no opinion there.
+ * Ordered so the rendered line's category list reads planning/review first, trivial last.
+ * Categories `table.ts` defines but this policy is silent on (`default`, `coding`)
+ * are left to the session's own model.
  */
-export const MODEL_CHOICE_CATEGORY_TIERS: Readonly<Partial<Record<RoutingCategory, ModelTier>>> = {
-  planning: "deep",
-  review: "deep",
-  subagents: "standard",
-  docs: "standard",
-  unattended: "standard",
-  quick: "light",
-};
-
-/** Ordered so the rendered line's category list reads planning/review first, trivial last. */
 const MODEL_CHOICE_CATEGORY_ORDER: readonly RoutingCategory[] = ["planning", "review", "subagents", "docs", "unattended", "quick"];
 
 /** Tier word an operator-facing sentence uses, matching `model-selection.mdc`'s own vocabulary. */
@@ -70,13 +59,6 @@ const TIER_WORD: Readonly<Record<ModelTier, string>> = {
   standard: "one tier down",
   light: "the smallest tier",
 };
-
-/** Every `ModelTier` in `TIER_WORD` — a compile-time check that the table above stays total. */
-const _TIER_WORD_IS_TOTAL: readonly ModelTier[] = MODEL_TIERS.map((tier) => {
-  void TIER_WORD[tier];
-  return tier;
-});
-void _TIER_WORD_IS_TOTAL;
 
 /** Where a project opts out. Mirrors `REVIEW_GATE_CONFIG_PATH`'s own "absence is normal" contract. */
 export const MODEL_GUIDANCE_CONFIG_PATH = ".metaproject/tasks.config.json";
@@ -119,7 +101,7 @@ export async function readModelGuidanceConfig(projectRoot: string): Promise<Mode
 }
 
 export interface ModelChoiceResolution {
-  /** Only the categories `MODEL_CHOICE_CATEGORY_TIERS` addresses AND the project routing table actually (and approvedly) resolves. */
+  /** Only the categories `MODEL_CHOICE_CATEGORY_ORDER` lists AND the project routing table actually (and approvedly) resolves. */
   readonly assignments: Readonly<Partial<Record<RoutingCategory, RoutingAssignment>>>;
   /** True when the project's `routing.config.json` exists but is not yet approved (`keryx routing trust`) — surfaced for the status line, never for the committed doc. */
   readonly untrusted: boolean;

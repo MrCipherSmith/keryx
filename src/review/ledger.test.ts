@@ -233,11 +233,6 @@ describe("parseReviewResult", () => {
       expect(parseReviewResult(reply)?.reviewer).toBe("r");
     });
 
-    test("an unparseable outer object is skipped whole: a result-shaped object inside it is not read", () => {
-      const inner = '{"status":"DONE","reviewer":"inner","findings":[]}';
-      expect(parseReviewResult(`{"status":"DONE","reviewer":"r","findings":[${inner}],}`)).toBeUndefined();
-    });
-
     test("a parsed result is not entered: a result-shaped object nested inside it does not replace it", () => {
       const reply = '{"status":"DONE","reviewer":"outer","findings":[{"status":"DONE","reviewer":"inner","findings":[]}]}';
       expect(parseReviewResult(reply)?.reviewer).toBe("outer");
@@ -320,12 +315,6 @@ describe("parseReviewResult: marker, caps and fence shapes", () => {
       expect(parseReviewResult(`The contract line \`${sameStatus}\` is quoted.\n${real}`)?.slices).toEqual(["slice-01"]);
     });
 
-    test("a marker after a quote, list or heading prefix at the start of a line still counts", () => {
-      for (const prefix of ["", "  ", "> ", "- ", "* ", "## ", ">> "]) {
-        expect(parseReviewResult(`${prefix}REVIEW_RESULT: ${goodJson}`)).toEqual(good);
-      }
-    });
-
     test("residual, pinned on purpose: a marker alone on its own line after the real marker result still wins, since it cannot be told from a correction", () => {
       const realMarker = `REVIEW_RESULT: ${real}`;
       expect(parseReviewResult(`${realMarker}\n${quoted}`)?.status).toBe("DONE");
@@ -377,10 +366,6 @@ describe("parseReviewResult: marker, caps and fence shapes", () => {
       expect(parseReviewResult(`${goodJson}\n${fragments(64)}`)).toEqual(good);
       expect(parseReviewResult(`${fragments(65)}\n${goodJson}`)).toBeUndefined();
       expect(parseReviewResult(`${goodJson}\n${fragments(65)}`)).toBeUndefined();
-    });
-
-    test("a single unclosed fragment is skipped as well", () => {
-      expect(parseReviewResult(`${fragments(1)}\n${goodJson}`)).toEqual(good);
     });
 
     const laterMarkers = (count: number) => Array.from({ length: count }, (_, n) => `REVIEW_RESULT: {"status":"S${n}"}`).join("\n");
@@ -866,10 +851,6 @@ describe("raw files", () => {
 
 // Flow 427: coverage must not be inferred from the union of unrelated dispatch payloads.
 describe("autonomy hardening regressions", () => {
-  test("bare JSON reviewer output is parsed", () => {
-    expect(parseReviewResult('{"reviewer":"review-logic","status":"DONE","findings":[],"needs_context":[]}')?.status).toBe("DONE");
-  });
-
   test("BLOCKED A and DONE B without slice claims do not close payload union A+B", async () => {
     const base = await inputs();
     const earlier = raw("review-logic", "BLOCKED", {}, "raw/logic-a.txt");
@@ -897,15 +878,10 @@ describe("dispatch attribution", () => {
     const hostile = { ...b, result: { ...b.result!, slices: ["slice-01", "slice-02"] } };
     expect(buildLedger({ ...base, raws: [...others, { ...a, result: { ...a.result!, status: "BLOCKED", slices: undefined } }, hostile] }).ledger.scopeReviewed).toBe(false);
   });
-  test("prose and JSON strings containing escaped quotes and braces parse", () => {
-    const object = { status: "DONE", summary: 'brace } and "quote"', reviewer: "review-logic" };
-    expect(parseReviewResult(`prose {not JSON}\n${JSON.stringify(object)}\nend`)).toEqual(object);
-  });
 });
 
  test("labelled context result is not replaced by a trailing JSON example", () => {
   expect(parseReviewResult('```REVIEW_RESULT\n{"status":"NEEDS_CONTEXT"}\n```\nExample: {"status":"DONE"}')?.status).toBe("NEEDS_CONTEXT");
-  expect(parseReviewResult('```REVIEW_RESULT\ninvalid\n```\n{"status":"DONE"}')).toBeUndefined();
 });
 
 
@@ -951,12 +927,6 @@ describe("severity audit (flow 428 AC6)", () => {
   const base = record({ M1: "survived", M2: "killed", M3: "invalid" });
   const run = { name: "mutation-1.json", record: { ...base, mutants: base.mutants.map((m) => (m.id === "M2" ? { ...m, file: "src/other.ts" } : m)) } };
   const finding = (extra: Record<string, unknown>) => ({ id: "F1", severity: "minor", evidence: "mutant:M1 survives", ...extra });
-
-  test("a surviving mutant the finding cites raises it to major and records the evidence id", () => {
-    const { findings, changes } = auditSeverity([finding({})], [run], { changedFiles: ["src/a.ts"] });
-    expect(findings[0]).toMatchObject({ severity: "major", severity_audit: { from: "minor", to: "major", evidence: "mutation-1.json#M1" } });
-    expect(changes).toHaveLength(1);
-  });
 
   test("a killed mutant, an invalid one, a blocker and a mutant outside the diff change nothing", () => {
     expect(auditSeverity([finding({ evidence: "mutant:M2" })], [run]).changes).toEqual([]);

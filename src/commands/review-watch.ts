@@ -2,6 +2,7 @@ import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { withFileLock } from "../lib/fs";
+import { printJson, printText } from "../lib/terminal-print";
 import { reviewGitCommonDir } from "../review/board-github";
 import { mainCheckout, parseWatcherKey, verifyIdentity, watcherDiscoveryEnvironment, watcherWorktrees } from "../review/watcher-project";
 import {
@@ -160,11 +161,8 @@ export async function requestWatch(
 
 export async function runReviewWatch(args: string[]) {
   if (!args.length || args[0] === "--help" || args[0] === "-h") {
-    console.log(WATCH_USAGE);
+    printText(WATCH_USAGE);
     return;
   }
-  const result = await requestWatch(process.cwd(), parseWatchArgs(args));
-  await new Promise<void>((resolve, reject) =>
-    process.stdout.write(JSON.stringify(result) + "\n", (error) => (error ? reject(error) : resolve())),
-  );
+  await printJson(await requestWatch(process.cwd(), parseWatchArgs(args)));
 }

@@ -17,10 +17,6 @@ type Values = Record<ChatConfigKey, string>;
 
 const EMPTY: Values = { "chat.provider": "", "chat.model": "" };
 const LABEL: Readonly<Record<ChatConfigKey, string>> = { "chat.provider": "Chat provider", "chat.model": "Chat model" };
-const FIELDS: ReadonlyArray<{ key: ChatConfigKey; label: string }> = [
-  { key: "chat.provider", label: "Chat provider" },
-  { key: "chat.model", label: "Chat model" },
-];
 const CHANGED_ELSEWHERE = "The chat model changed elsewhere (the assistant chat, another window or the CLI) since this tab loaded.";
 
 function valuesOf(config: AssistantConfigValues): Values {
@@ -73,7 +69,7 @@ export function ChatModelSection({ api, config, loaded, readConfig, models }: {
 
   const saved = config ? baseline : EMPTY;
   const changed = (key: ChatConfigKey) => draft[key].trim() !== saved[key];
-  const dirty = config !== null && FIELDS.some(({ key }) => changed(key));
+  const dirty = config !== null && (changed("chat.provider") || changed("chat.model"));
   const picking = models.length > 0;
   const providers = [...new Set([...models.map((choice) => choice.provider), ...[saved["chat.provider"], draft["chat.provider"]].filter(Boolean)])];
   const ownModels = models.filter((choice) => choice.provider === draft["chat.provider"]);

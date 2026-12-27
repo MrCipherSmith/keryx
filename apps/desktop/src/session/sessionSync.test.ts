@@ -163,7 +163,6 @@ describe("the title-bar element", () => {
 
   test("a problem with neither reason nor message is named once: the label is not said twice", () => {
     expect(html(view("stopped"))).toBe('<span class="session-sync-state is-stopped" role="status" title="Hub sync stopped">Hub sync stopped</span>');
-    expect(html(view("stopped"))).not.toContain("aria-label");
   });
 
   test("it is a status and no control: one span, no button, no tab stop that would show a sighted person nothing", () => {

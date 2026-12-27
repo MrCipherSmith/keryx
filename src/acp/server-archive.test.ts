@@ -91,19 +91,8 @@ test("ACP host: the archive keeps the turn that triggered an overflow compaction
     expect(archive.length).toBeGreaterThan(context.length);
     // Nothing is duplicated by the cursor re-pointing.
     expect(archiveText.filter((c) => c === "answer-1")).toHaveLength(1);
-  } finally {
-    await h.end();
-  }
-});
 
-test("ACP host: a compaction says how many messages it removed", async () => {
-  const h = harness({ providerId: "test", modelId: "test-model", provider: scriptedProvider([5]) });
-  try {
-    const sessionId = await startSession(h);
-    for (const text of ["q1", "q2", "q3", "q4", "q5-triggers-overflow"]) {
-      await prompt(h, sessionId, text);
-    }
-
+    // The compaction says how many messages it removed, once.
     const notices = h.frames
       .map((f) => f.params?.["update"] as { content?: { text?: string }; _meta?: { keryx?: { system?: boolean } } } | undefined)
       .filter((u) => u?._meta?.keryx?.system === true)
@@ -124,8 +113,6 @@ test("ACP host: archive.jsonl keeps every turn when nothing shrinks", async () =
 
     const dataDir = path.join(h.projectDir, "data");
     const archive = loadArchive(h.projectDir, sessionId, dataDir).map((m) => m.content);
-    expect(archive.filter((c) => c === "first question")).toHaveLength(1);
-    expect(archive.filter((c) => c === "second question")).toHaveLength(1);
     expect(archive).toEqual(["first question", "answer-1", "second question", "answer-2"]);
   } finally {
     await h.end();
@@ -171,7 +158,6 @@ test("ACP session/load: the next prompt does not rewrite the archive from the co
       "new question",
       "answer-1",
     ]);
-    expect(archive).not.toContain("[Compacted summary of earlier turns]");
   } finally {
     await h.end();
   }

@@ -18,12 +18,13 @@ import {
   nativeSearchMessage,
   parseToolName,
 } from "./runtimes";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 const REPO = path.join(import.meta.dir, "..", "..");
 
 async function hook(payload: string): Promise<{ code: number; err: string }> {
-  const proc = Bun.spawn(["bun", CLI, "ctx", "hook", "claude"], {
+  const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "ctx", "hook", "claude"], {
     cwd: REPO,
     stdin: new TextEncoder().encode(payload),
     stdout: "pipe",
@@ -190,9 +191,5 @@ describe("codex declares only what is evidenced", () => {
     // widened codex's installed matcher for something that never fires.
     expect(CODEX_RUNTIME.nativeSearchTools).toBeUndefined();
     expect(preToolUseMatcher(CODEX_RUNTIME)).toBe("Bash");
-  });
-
-  test("claude still declares Grep, so the mechanism is live", () => {
-    expect(CLAUDE_RUNTIME.nativeSearchTools).toContain("Grep");
   });
 });

@@ -13,7 +13,7 @@
 // seam in the whole subsystem is the process spawn, and it lives elsewhere.
 //
 // The vendor event vocabularies are folded onto ONE canonical `ExternalEvent`
-// set so `reduceAgents`/`reduceState` consume external children unchanged.
+// set so `reduceAgents` consumes external children unchanged.
 
 /** Permission level a dispatch may request for an external child. */
 export type ExternalSandbox = "read-only" | "worktree-write";
@@ -155,9 +155,6 @@ export type ExternalEvent =
     }
   | { readonly kind: "child_finished"; readonly text?: string }
   | { readonly kind: "child_failed"; readonly message: string };
-
-/** Terminal event kinds. Everything else — including `retry` — continues the run. */
-export const TERMINAL_EVENT_KINDS: readonly ExternalEvent["kind"][] = ["child_finished", "child_failed"];
 
 /** True when this event ends the run. Pure. */
 export function isTerminalEvent(event: ExternalEvent): boolean {

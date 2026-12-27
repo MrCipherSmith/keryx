@@ -6,8 +6,6 @@
 // `.metaproject/flows/182-.../context.md` ("T5 live probe findings").
 import { describe, expect, test } from "bun:test";
 import {
-  extractCodexCallId,
-  isExecApprovalRequestEvent,
   isJsonRpcNotificationMessage,
   isJsonRpcRequestMessage,
   parseCodexEventNotification,
@@ -77,16 +75,6 @@ describe("parseElicitationCreateRequest", () => {
     expect(parseElicitationCreateRequest("not json")).toBeUndefined();
   });
 
-  test("requestedSchema being the empty-object shape is parsed as-is, not treated as an error (T5 finding: this is normal)", () => {
-    const parsed = parseElicitationCreateRequest({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "elicitation/create",
-      params: { message: "ok?", requestedSchema: { type: "object", properties: {} } },
-    });
-    expect(parsed?.requestedSchema).toEqual({ type: "object", properties: {} });
-  });
-
   test("missing params is handled without throwing", () => {
     const parsed = parseElicitationCreateRequest({ jsonrpc: "2.0", id: 1, method: "elicitation/create" });
     expect(parsed).toBeDefined();
@@ -95,7 +83,7 @@ describe("parseElicitationCreateRequest", () => {
   });
 });
 
-describe("parseCodexEventNotification / isExecApprovalRequestEvent", () => {
+describe("parseCodexEventNotification", () => {
   test("unpacks call_id and available_decisions from an exec_approval_request", () => {
     const message = {
       jsonrpc: "2.0",
@@ -113,17 +101,15 @@ describe("parseCodexEventNotification / isExecApprovalRequestEvent", () => {
     expect(event?.msgType).toBe("exec_approval_request");
     expect(event?.callId).toBe("call-123");
     expect(event?.availableDecisions).toEqual(["approved", "abort"]);
-    expect(isExecApprovalRequestEvent(event!)).toBe(true);
   });
 
-  test("a different msg.type is parsed but not an exec-approval-request", () => {
+  test("a different msg.type is parsed, without a call id or decisions", () => {
     const event = parseCodexEventNotification({
       jsonrpc: "2.0",
       method: "codex/event",
       params: { msg: { type: "turn_aborted", reason: "interrupted" } },
     });
     expect(event).toBeDefined();
-    expect(isExecApprovalRequestEvent(event!)).toBe(false);
     expect(event?.callId).toBeUndefined();
     expect(event?.availableDecisions).toBeUndefined();
   });
@@ -144,35 +130,5 @@ describe("parseCodexEventNotification / isExecApprovalRequestEvent", () => {
       params: { msg: { type: "exec_approval_request", call_id: "c1", available_decisions: ["approved", 7, null] } },
     });
     expect(event?.availableDecisions).toEqual(["approved"]);
-  });
-});
-
-describe("extractCodexCallId", () => {
-  test("reads vendor.codex_call_id when present and a string", () => {
-    const parsed = parseElicitationCreateRequest({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "elicitation/create",
-      params: { message: "ok?", codex_call_id: "call-abc" },
-    });
-    expect(extractCodexCallId(parsed!)).toBe("call-abc");
-  });
-
-  test("undefined when absent or not a string", () => {
-    const withoutId = parseElicitationCreateRequest({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "elicitation/create",
-      params: { message: "ok?" },
-    });
-    expect(extractCodexCallId(withoutId!)).toBeUndefined();
-
-    const withWrongType = parseElicitationCreateRequest({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "elicitation/create",
-      params: { message: "ok?", codex_call_id: 123 },
-    });
-    expect(extractCodexCallId(withWrongType!)).toBeUndefined();
   });
 });

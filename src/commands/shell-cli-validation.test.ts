@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseShellCliFlags, shellCommand } from "./shell";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 describe("Shell CLI validation before startup", () => {
   for (const arg of ["--help", "-h"]) {
@@ -60,7 +61,7 @@ for (const [args, exitCode] of [
   test(`actual CLI ${args.join(" ")} exits without credentials or Keryx file writes`, () => {
     const cwd = mkdtempSync(path.join(tmpdir(), "keryx-shell-cli-"));
     try {
-      const result = spawnSync(process.execPath, [path.resolve(import.meta.dir, "../cli.ts"), "shell", ...args], {
+      const result = spawnSync(process.execPath, [...SAFE_BUN_SPAWN_ARGS, path.resolve(import.meta.dir, "../cli.ts"), "shell", ...args], {
         cwd, encoding: "utf8", timeout: 10_000, input: "",
         env: { PATH: process.env.PATH ?? "", NO_COLOR: "1", XDG_CONFIG_HOME: path.join(cwd, "config"), XDG_CACHE_HOME: path.join(cwd, "cache") },
       });

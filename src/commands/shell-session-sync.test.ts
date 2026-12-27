@@ -10,7 +10,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { createSession } from "../session/store";
 import { enqueueOutboxEntry, recordOutboxBlocked, recordOutboxFailure } from "../session/sync/outbox";
-import { SESSION_SYNC_EXIT_FLUSH_MS, type SessionSyncSender, type SessionSyncSenderOptions } from "../session/sync/sender";
+import { type SessionSyncSender, type SessionSyncSenderOptions } from "../session/sync/sender";
 import { subscribeSessionSync } from "../session/sync/signal";
 import { noteSessionSyncOutcome, resetSessionSyncStatusFeed, subscribeSessionSyncStatus } from "../session/sync/status";
 import type { UploadOutcome } from "../session/sync/uploader";
@@ -74,10 +74,6 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
   process.exitCode = 0;
   resetSessionSyncStatusFeed();
-});
-
-test("the exit flush waits three seconds at most", () => {
-  expect(SESSION_SYNC_EXIT_FLUSH_MS).toBe(3_000);
 });
 
 test("signal shutdown: the session is released right after the finalizer; the flush runs beside the job sweep and the MCP close, and the exit waits for it", async () => {

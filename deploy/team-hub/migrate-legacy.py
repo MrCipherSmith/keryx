@@ -394,7 +394,6 @@ def info_for(database):
         summary["retentionPolicy"] = {"events": 10000, "documentChanges": 5000, "verifiedImmutableDocumentVersions": body["_verifiedDocumentHistory"]["versions"]}
         summary["stateDigest"] = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         active = 0
-        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "remote_run" in tables:
             active += sum(1 for (raw,) in db.execute("SELECT body FROM remote_run")
                           if not (value := json.loads(raw)).get("terminalAt") and value.get("state") not in TERMINAL)

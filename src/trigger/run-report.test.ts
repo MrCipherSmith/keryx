@@ -5,29 +5,20 @@ import { describe, expect, test } from "bun:test";
 import {
   blockKeyOf,
   decideNotification,
+  findRunReport,
   notificationBody,
-  parseRunReport,
   RUN_REPORT_BLOCK_REASON_MAX,
   RUN_REPORT_NOTIFY_MAX,
-  RUN_REPORT_SCHEMA,
-  RUN_REPORT_SCHEMA_JSON,
   RUN_REPORT_SUMMARY_MAX,
   sanitiseNotifyText,
   sanitiseReport,
 } from "./run-report";
 
+const parseRunReport = (finalMessage: string) => findRunReport(finalMessage)?.report;
 const identity = (text: string): string => text;
 const mask = (text: string): string => text.replace(/sk-[A-Za-z0-9]{10,}/g, "[redacted]");
 
-describe("the exported schema document", () => {
-  test("is closed, requires did_work, summary and blocked, and is the same document as its JSON form", () => {
-    expect(RUN_REPORT_SCHEMA.additionalProperties).toBe(false);
-    expect([...RUN_REPORT_SCHEMA.required]).toEqual(["did_work", "summary", "blocked"]);
-    expect(JSON.parse(RUN_REPORT_SCHEMA_JSON)).toEqual(RUN_REPORT_SCHEMA);
-  });
-});
-
-describe("parseRunReport", () => {
+describe("findRunReport", () => {
   const body = { did_work: true, summary: "Merged two PRs", blocked: false };
 
   test("accepts the whole message as JSON", () => {

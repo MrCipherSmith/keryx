@@ -1,7 +1,4 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { historySnapshot } from "./history-reader";
 import { openHistoryModal } from "./history-modal";
 import { loadOpenTui, mountChrome } from "./ops-sidebar.test-helpers";
@@ -36,14 +33,11 @@ test.skipIf(otui === undefined)("search jumps to individual hits in long archive
     await h.mockInput.pressKeys(["n", "e", "e", "d", "l", "e"]);
     await waitFor("1/3");
     expect(h.captureCharFrame()).toContain("First Needle");
-    expect(h.captureCharFrame()).toContain("1/3");
     h.mockInput.pressArrow("down");
     await waitFor("Later needle");
-    expect(h.captureCharFrame()).toContain("Later needle");
     expect(h.captureCharFrame()).toContain("2/3");
     h.mockInput.pressArrow("down");
     await waitFor("Last NEEDLE");
-    expect(h.captureCharFrame()).toContain("Last NEEDLE");
     expect(h.captureCharFrame()).toContain("3/3");
     h.mockInput.pressArrow("up");
     await waitFor("Later needle");
@@ -54,10 +48,8 @@ test.skipIf(otui === undefined)("search jumps to individual hits in long archive
     expect(h.captureCharFrame()).not.toContain("Later needle");
     await h.mockMouse.click(find().x + 2, find().y);
     await waitFor("Later needle");
-    expect(h.captureCharFrame()).toContain("Later needle");
     h.mockInput.pressKey("x");
     await waitFor("No matches");
-    expect(h.captureCharFrame()).toContain("No matches");
     expect(h.chrome.overlayActive()).toBe(true);
     h.mockInput.pressEscape();
     await h.flush();
@@ -68,16 +60,14 @@ test.skipIf(otui === undefined)("search jumps to individual hits in long archive
   }
 });
 
-test.skipIf(otui === undefined)("a disk archive keeps only one window mounted and scrolls beyond both edges", async () => {
+test.skipIf(otui === undefined)("a long archive keeps only one window mounted and scrolls beyond both edges", async () => {
   const h = await mountChrome(otui!, { width: 110, height: 26, kittyKeyboard: true });
-  const directory = mkdtempSync(path.join(tmpdir(), "keryx-history-modal-"));
   const messages = Array.from({ length: 1200 }, (_, index) => ({
     role: "assistant" as const,
     content: `Message ${String(index).padStart(4, "0")}${index === 3 || index === 1100 ? " archive hit" : ""}`,
   }));
-  writeFileSync(path.join(directory, "archive.jsonl"), messages.map((item) => JSON.stringify(item)).join("\n") + "\n");
   try {
-    openHistoryModal(otui!.core, h.chrome, historySnapshot(messages, [], directory));
+    openHistoryModal(otui!.core, h.chrome, historySnapshot(messages));
     const has = (...text: string[]) => waitForHistoryFrame(h, (frame) => text.every((word) => frame.includes(word)));
     await has("Message 1199");
     const row = (index: number) => h.renderer.root.findDescendantById(`history-entry-${index}`);
@@ -113,6 +103,5 @@ test.skipIf(otui === undefined)("a disk archive keeps only one window mounted an
     expect(mounted()).toBe(20);
   } finally {
     h.destroy();
-    rmSync(directory, { recursive: true, force: true });
   }
 });

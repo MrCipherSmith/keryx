@@ -613,10 +613,7 @@ export async function runFlowNextDispatch(
   try {
     return await withFileLock(
       dispatchLockPath(projectRoot, flow),
-      async () => {
-        await dispatchLockHoldSeam();
-        return dispatchLocked(projectRoot, entry, flow, dispatch, deps, runId);
-      },
+      () => dispatchLocked(projectRoot, entry, flow, dispatch, deps, runId),
       { timeoutMs: 0 },
     );
   } catch (error) {
@@ -629,22 +626,6 @@ export async function runFlowNextDispatch(
       );
     }
     throw error;
-  }
-}
-
-/** TEST SEAM, never set in production: hold the per-flow dispatch lock until a file exists (same shape as the maintenance-lock seam). */
-async function dispatchLockHoldSeam(): Promise<void> {
-  const release = process.env["KERYX_DISPATCH_LOCK_HOLD_UNTIL"];
-  if (release === undefined || release.length === 0) return;
-  const { writeFile, stat } = await import("node:fs/promises");
-  await writeFile(`${release}.acquired`, `${process.pid}\n`, "utf8");
-  for (;;) {
-    try {
-      await stat(release);
-      return;
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
   }
 }
 
@@ -735,7 +716,6 @@ async function dispatchLocked(
     hide: [parent],
     env: process.env,
     home: homedir(),
-    ...(typeof process.getuid === "function" ? { uid: process.getuid() } : {}),
   });
   if (!sandbox.ok && dispatch.permissionMode === "trust") {
     return refusal(

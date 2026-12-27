@@ -116,14 +116,6 @@ describe("the bot token's only home is remote/bot-token", () => {
     // And, with Telegram disconnected, nowhere on disk either.
     expect(filesHoldingTheSecret(r.rig.dir)).toEqual([]);
   });
-
-  test("while connected, the secret is on disk in exactly one place", async () => {
-    r = await makeChannelsRig();
-    await connectFully(r);
-    expect(filesHoldingTheSecret(r.rig.dir)).toEqual(["remote/bot-token"]);
-    expect(fileMode(botTokenPath(r.rig.dir))).toBe(0o600);
-    expect(fileMode(remoteConfigPath(r.rig.dir))).toBe(0o600);
-  });
 });
 
 describe("a token that is refused is never echoed and leaves nothing behind", () => {

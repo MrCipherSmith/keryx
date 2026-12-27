@@ -12,7 +12,6 @@ import {
   renderExecutionPlanSnapshot,
   executionPlanStaleness,
   setExecutionPlan,
-  updateExecutionPlan,
   updateExecutionPlanItems,
   type ExecutionPlan,
   type ExecutionPlanItem,
@@ -72,11 +71,7 @@ test("REGRESSION: a session with NO slate at all can publish, read and update a 
   // `blocked`, not `in_progress`: `implement` is already the plan's single
   // active item, and `validateItems` correctly refuses a second one — that rule
   // is not what this test is about.
-  const progressed = await updateExecutionPlan(dir, {
-    expectedRevision: created.revision,
-    itemId: "verify",
-    status: "blocked",
-  });
+  const progressed = await updateExecutionPlanItems(dir, { expectedRevision: created.revision, updates: [{ itemId: "verify", status: "blocked" }] });
   expect(progressed.revision).toBe(2);
   expect(progressed.items.find((item) => item.id === "verify")?.status).toBe("blocked");
   // Writing a plan opened no slate on the side.
@@ -91,11 +86,7 @@ test("REGRESSION: closing the Slate (archive-on-flow-done) no longer destroys th
   expect(await readSlate(dir)).toBeUndefined();
 
   expect(await getExecutionPlan(dir)).toEqual(created);
-  const after = await updateExecutionPlan(dir, {
-    expectedRevision: created.revision,
-    itemId: "implement",
-    status: "completed",
-  });
+  const after = await updateExecutionPlanItems(dir, { expectedRevision: created.revision, updates: [{ itemId: "implement", status: "completed" }] });
   expect(after.revision).toBe(2);
 });
 
@@ -106,7 +97,7 @@ test("a plan stored the old way (inside slate.json) is still read, and migrates 
 
   expect(await getExecutionPlan(dir)).toEqual(legacy);
 
-  const next = await updateExecutionPlan(dir, { expectedRevision: 3, itemId: "verify", status: "completed" });
+  const next = await updateExecutionPlanItems(dir, { expectedRevision: 3, updates: [{ itemId: "verify", status: "completed" }] });
   expect(next.revision).toBe(4);
   // Migrated: the new revision lives in plan.json; the slate keeps the old copy.
   expect((JSON.parse(await readFile(executionPlanPath(dir), "utf8")) as { revision: number }).revision).toBe(4);
@@ -142,27 +133,13 @@ test("`proposed` is a real status, and a plan published for approval is NOT acti
   expect(executionPlanApprovalItems(awaiting).map((item) => item.id)).toEqual(["t1", "t2"]);
 
   // An approved item becomes real work again.
-  const approved = await updateExecutionPlan(dir, {
-    expectedRevision: awaiting.revision,
-    itemId: "t1",
-    status: "pending",
-  });
+  const approved = await updateExecutionPlanItems(dir, { expectedRevision: awaiting.revision, updates: [{ itemId: "t1", status: "pending" }] });
   expect(hasActionableExecutionPlanItems(approved)).toBe(true);
   expect(executionPlanApprovalItems(approved).map((item) => item.id)).toEqual(["t2"]);
 
   // …and work in progress always was.
   expect(hasActionableExecutionPlanItems({ revision: 9, items: [{ id: "x", title: "x", status: "in_progress" }] })).toBe(true);
   expect(hasActionableExecutionPlanItems(undefined)).toBe(false);
-});
-
-test("an unknown status is still rejected — the new member did not loosen validation", async () => {
-  const dir = await sessionDir();
-  await expect(
-    setExecutionPlan(dir, {
-      expectedRevision: 0,
-      items: [{ id: "bad", title: "Bad", status: "awaiting-approval" as ExecutionPlanItem["status"] }],
-    }),
-  ).rejects.toThrow(/status/i);
 });
 
 test("a corrupt plan.json degrades to 'no plan' instead of wedging every plan tool call", async () => {
@@ -194,33 +171,21 @@ test("setExecutionPlan rejects duplicate ids, invalid statuses, and multiple in-
   ).rejects.toThrow(/in_progress|progress/i);
 });
 
-test("updateExecutionPlan preserves ids, supports every terminal state, and rejects stale revisions visibly", async () => {
+test("updateExecutionPlanItems preserves ids, supports every terminal state, and rejects stale revisions visibly", async () => {
   const dir = await sessionDir();
   const created = await setExecutionPlan(dir, { expectedRevision: 0, items });
-  const completed = await updateExecutionPlan(dir, {
-    expectedRevision: created.revision,
-    itemId: "implement",
-    status: "completed",
-  });
+  const completed = await updateExecutionPlanItems(dir, { expectedRevision: created.revision, updates: [{ itemId: "implement", status: "completed" }] });
   expect(completed.revision).toBe(2);
   expect(completed.items.map((item) => item.id)).toEqual(items.map((item) => item.id));
 
-  const blocked = await updateExecutionPlan(dir, {
-    expectedRevision: completed.revision,
-    itemId: "verify",
-    status: "blocked",
-  });
+  const blocked = await updateExecutionPlanItems(dir, { expectedRevision: completed.revision, updates: [{ itemId: "verify", status: "blocked" }] });
   expect(blocked.items.find((item) => item.id === "verify")?.status).toBe("blocked");
 
-  const skipped = await updateExecutionPlan(dir, {
-    expectedRevision: blocked.revision,
-    itemId: "verify",
-    status: "skipped",
-  });
+  const skipped = await updateExecutionPlanItems(dir, { expectedRevision: blocked.revision, updates: [{ itemId: "verify", status: "skipped" }] });
   expect(skipped.items.find((item) => item.id === "verify")?.status).toBe("skipped");
 
   await expect(
-    updateExecutionPlan(dir, { expectedRevision: created.revision, itemId: "verify", status: "pending" }),
+    updateExecutionPlanItems(dir, { expectedRevision: created.revision, updates: [{ itemId: "verify", status: "pending" }] }),
   ).rejects.toThrow(/revision|conflict|stale/i);
 });
 
@@ -299,7 +264,7 @@ test("updateExecutionPlanItems finishes one step and starts the next in one revi
   expect(moved.revision).toBe(2);
   expect(moved.items.map((item) => item.status)).toEqual(["completed", "completed", "in_progress"]);
   // Each move alone in the other order would break the one-in_progress rule; the batch is checked on its result.
-  await expect(updateExecutionPlan(dir, { expectedRevision: 2, itemId: "implement", status: "in_progress" })).rejects.toThrow(
+  await expect(updateExecutionPlanItems(dir, { expectedRevision: 2, updates: [{ itemId: "implement", status: "in_progress" }] })).rejects.toThrow(
     "at most one item may be in_progress",
   );
 });

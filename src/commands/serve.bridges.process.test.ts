@@ -12,6 +12,7 @@ import { hubIdentity, saveEnrollment } from "../lib/hub-machine/config";
 import { writeMachinePolicy } from "../lib/hub-machine/policy";
 import { defaultServeConfig, saveServeConfig } from "../lib/serve-config";
 import { issueServeToken } from "../lib/serve-credential";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 let xdgRoot = "";
@@ -50,7 +51,7 @@ test("serve lists on its port and drains on a signal while a Hub bridge handshak
   const issued = issueServeToken(configDir);
   if (!issued.ok) throw new Error("fixture credential could not be issued");
   saveServeConfig(defaultServeConfig(issued.record.id), configDir);
-  const proc = Bun.spawn(["bun", "run", CLI, "serve", "--port", "0"], {
+  const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "serve", "--port", "0"], {
     cwd: xdgRoot, env: { ...process.env, XDG_DATA_HOME: xdgRoot, APPDATA: xdgRoot } as Record<string, string>, stdout: "pipe", stderr: "pipe",
   });
   try {

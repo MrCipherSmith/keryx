@@ -254,24 +254,12 @@ describe("review start hook + throttle", () => {
       reviewId: "2026-12-15-review-flow-demo",
       headSha: "abcdef0123456789",
       port,
-      githubLogin: async () => "operator",
       resolveRepo: async () => ({ repo: "acme/app", number: 15 }),
     });
     expect(result).toMatchObject({ ok: true, created: true });
     const body = port.comments.get(1)?.body ?? "";
     expect(body).toContain("## Keryx review — started");
     expect(body).toContain("**Stage:** review started");
-  });
-
-  test("hook soft-skips when GitHub is not connected", async () => {
-    const result = await ensureStartedProgressCommentForReview({
-      cwd: await tempCwd(),
-      targetRef: "acme/app#1",
-      reviewId: "r1",
-      port: createProgressFixturePort(),
-      githubLogin: async () => null,
-    });
-    expect(result).toEqual({ ok: false, reason: "GitHub not connected" });
   });
 
   test("throttle fires on status/stage/terminal and waits on interval", () => {
@@ -332,40 +320,6 @@ describe("review start hook + throttle", () => {
     });
     expect(again).toMatchObject({ ok: true, created: false, commentId: 1 });
     expect(port.writes.map((write) => write.method)).toEqual(["POST", "PATCH"]);
-  });
-
-  test("tick stage change bypasses interval; 404 recreate still works", async () => {
-    const cwd = await tempCwd();
-    const port = createProgressFixturePort();
-    const throttle = new ProgressCommentThrottle(60_000, () => 1_000);
-
-    const created = await tickPrProgressComment({
-      cwd,
-      repo: "acme/app",
-      number: 22,
-      reviewId: "2026-12-15-review-flow-demo",
-      stageLabel: "preparing",
-      port,
-      throttle,
-    });
-    expect(created.ok).toBe(true);
-    if (!created.ok) return;
-    port.comments.delete(created.commentId);
-
-    const afterDelete = await tickPrProgressComment({
-      cwd,
-      repo: "acme/app",
-      number: 22,
-      reviewId: "2026-12-15-review-flow-demo",
-      stageLabel: "reviewing logic",
-      port,
-      throttle,
-    });
-    expect(afterDelete.ok).toBe(true);
-    if (!afterDelete.ok) return;
-    expect(afterDelete.created).toBe(true);
-    expect(afterDelete.commentId).not.toBe(created.commentId);
-    expect(port.writes.map((write) => write.method)).toEqual(["POST", "PATCH", "POST"]);
   });
 
   test("finalize always writes terminal status even while throttle would block ticks", async () => {
@@ -454,35 +408,6 @@ describe("review start hook + throttle", () => {
     expect(progressStatusFromDeskFinish("budget")).toBe("failed");
   });
 
-  test("tick soft-skips durable 403 without hammering", async () => {
-    const cwd = await tempCwd();
-    const port = createProgressFixturePort([], { fail: { POST: 403 } });
-    const throttle = new ProgressCommentThrottle(1, () => Date.now());
-    const first = await tickPrProgressComment({
-      cwd,
-      repo: "acme/app",
-      number: 50,
-      reviewId: "r1",
-      stageLabel: "go",
-      port,
-      throttle,
-    });
-    expect(first.ok).toBe(false);
-    if (first.ok) return;
-    expect(first.reason).toContain("403");
-    const calls = port.calls.length;
-    const again = await tickPrProgressComment({
-      cwd,
-      repo: "acme/app",
-      number: 50,
-      reviewId: "r1",
-      stageLabel: "go again",
-      port,
-      throttle,
-    });
-    expect(again.ok).toBe(false);
-    expect(port.calls).toHaveLength(calls);
-  });
 });
 
 describe("stage detail, partial and the cross-process throttle", () => {

@@ -95,8 +95,4 @@ describe("AC7: the ACP host's /help is grouped", () => {
       /not-a-real-command.*HELP_GROUPS/,
     );
   });
-
-  test("every REAL advertised ACP command has a HELP_GROUPS entry (the throw above never fires in production)", () => {
-    expect(() => acpCommandHelpText()).not.toThrow();
-  });
 });

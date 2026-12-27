@@ -17,7 +17,7 @@ Summary: "`src/harness/provider/openai` groups 2 file(s). Depends on `src/harnes
 
 ## How it works
 
-`OpenAiProvider` (`openai-provider.ts`) is built from an `OpenAiProviderDeps` bag. It exposes `describe()`, `descriptorDocument()` and `stream()`. `stream()` is an async generator that runs one guarded attempt. A private `providerId` getter returns `"openai"`, or `"openai-codex"` when `deps.codex` is set. That id is the one stamped on reasoning replay items and checked when reasoning items are sent back.
+`OpenAiProvider` (`openai-provider.ts`) is built from an `OpenAiProviderDeps` bag. It exposes `describe()` and `stream()`. `stream()` is an async generator that runs one guarded attempt. A private `providerId` getter returns `"openai"`, or `"openai-codex"` when `deps.codex` is set. That id is the one stamped on reasoning replay items and checked when reasoning items are sent back.
 
 Helpers in the same file do the work inside `stream()`. `toResponsesInput` builds the flat Responses `input` array and pairs tool calls with their outputs through `linkToolCalls` from `../tool-call-linking`. `ownedReasoningItems` returns only the reasoning items whose provider id matches the current one. `extractErrorFields` and `classifyHttpError` map a failed response to the neutral error kinds. `mergeUsage` folds the split token counts into one usage record. The body is framed with `AnthropicSSEParser` from `../anthropic/sse`. `raceReadAgainstDeadline` races each read against a first-byte or idle deadline, and `drainAndCheckAbort` yields queued events while it checks the caller's abort signal. `isTransportFailure`, `retryableFor` and `withRetryAfter` from `../provider-port` classify and annotate the errors.
 
@@ -28,8 +28,6 @@ Two wire branches share this code, chosen by whether `deps.codex` is set. The na
 - **`OpenAiProvider`**: the `ProviderPort` implementation. `stream()` stamps each event with a per-attempt `sequence` and the `attemptId`, and redacts the API key from any error message before it is yielded.
 - **`OpenAiProviderDeps`**: the injected dependencies. It holds `fetch` (required), `grant`, `codex` (`accountId`, which selects the subscription transport), `clock` (used for retry-after dates), and `firstByteTimeoutMs` and `idleTimeoutMs`. Both timeouts default to `DEFAULT_STREAM_TIMEOUT_MS`, 120 s.
 - **`OpenAiCapabilityGrant`**: the network grant, with `network: true`, an `apiKey` and an optional `baseUrl`. Without `network: true` and a non-empty key, `stream()` yields an `authentication` error and never calls `fetch`.
-- **`OpenAiModelDescriptor`**: a `modelId` and `revision` pair. `DEFAULT_MODEL` is `gpt-4.1`. The Codex branch reports `gpt-5.4` in `descriptorDocument()`.
-- **`OpenAiProviderDescriptorDocument`**: the durable descriptor that `descriptorDocument()` returns, with the provider id, models and capabilities.
 - **Reasoning replay item**: the `reasoning_replay` event. It carries the raw reasoning output item, stamped with the adapter's provider id, so a later turn can resend it. Items stamped with another id are skipped.
 
 ## Main flows
@@ -50,8 +48,6 @@ Two wire branches share this code, chosen by whether `deps.codex` is set. The na
 |--------|------|-------------|
 | `OpenAiCapabilityGrant` | interface | Authorized capability or grant for OpenAI provider usage |
 | `OpenAiProviderDeps` | interface | Dependencies required by the OpenAI provider layer |
-| `OpenAiModelDescriptor` | interface | OpenAI model metadata or provider information |
-| `OpenAiProviderDescriptorDocument` | interface | Document-style provider configuration description |
 | `OpenAiProvider` | class | Concrete OpenAI provider implementation |
 
 ### Key Files

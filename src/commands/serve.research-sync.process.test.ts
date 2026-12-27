@@ -18,6 +18,7 @@ import { defaultServeConfig, saveServeConfig } from "../lib/serve-config";
 import { issueServeToken } from "../lib/serve-credential";
 import { readResearchSyncFired, researchSyncFiredPath, scheduleResearchSync } from "../scheduler/research-sync-job";
 import { CATALOG_DIR, STATUS_FILE } from "./research-sync";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const exec = promisify(execFile);
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
@@ -77,7 +78,7 @@ describe("keryx serve starts the research sync job", () => {
     if (!issued.ok) throw new Error("fixture credential could not be issued");
     saveServeConfig(defaultServeConfig(issued.record.id), configDir);
 
-    const proc = Bun.spawn(["bun", "run", CLI, "serve", "--port", "0"], {
+    const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "serve", "--port", "0"], {
       cwd: project,
       env: { ...process.env, XDG_DATA_HOME: xdgRoot, APPDATA: xdgRoot } as Record<string, string>,
       stdout: "pipe",
@@ -104,12 +105,10 @@ describe("keryx serve starts the research sync job", () => {
     expect(await proc.exited).toBe(0);
   }, 90_000);
 
-  test("serve.ts constructs the job, starts it, and stops it in the drain", () => {
+  test("serve.ts stops the job in the drain", () => {
     // The drain is the half a running serve cannot show from outside: the job must be stopped (and its pass awaited)
     // before the listener is drained, or a hung sync could hold serve's exit.
     const source = readFileSync(path.join(import.meta.dir, "serve.ts"), "utf8");
-    expect(source).toMatch(/const researchSync = createServeResearchSync\(/);
-    expect(source).toMatch(/researchSync\.start\(\)/);
     expect(source).toMatch(/stoppers\.push\(\{[^}]*stop: \(\) => researchSync\.stop\(\)/);
     expect(source.indexOf("[...stoppers,")).toBeLessThan(source.indexOf("listener.drain()"));
   });

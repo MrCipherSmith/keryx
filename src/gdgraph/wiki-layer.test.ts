@@ -1,14 +1,13 @@
-// LWG wiki layer (flow 223, phase 0): AC1, AC5, AC6, AC7, AC10, AC13.
+// LWG wiki layer (flow 223, phase 0): AC1, AC5, AC6, AC10, AC13.
 
 import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildGraph } from "./build";
-import { getFilesDescribedBy, getPagesDescribing, loadGraph } from "./query";
+import { loadGraph } from "./query";
 import type { GraphData } from "./types";
-import { buildWikiLayer, computeFingerprints, wikiPageId } from "./wiki-layer";
+import { buildWikiLayer } from "./wiki-layer";
 
 const GRAPH: GraphData = {
   nodes: [
@@ -32,7 +31,6 @@ function page(relativePath: string, overrides: Partial<{ title: string; pageType
 describe("buildWikiLayer", () => {
   test("AC1: emits a page node per page and describes edges for resolved paths", () => {
     const layer = buildWikiLayer({
-      projectRoot: "/x",
       graph: GRAPH,
       validModules: new Set(["src/ctx"]),
       pages: [page("components/src-ctx.md")],
@@ -50,7 +48,6 @@ describe("buildWikiLayer", () => {
 
   test("AC6: an unbuilt graph yields an EMPTY layer, not a layer of orphans", () => {
     const layer = buildWikiLayer({
-      projectRoot: "/x",
       graph: GRAPH,
       validModules: undefined,
       pages: [page("components/src-ctx.md")],
@@ -65,14 +62,12 @@ describe("buildWikiLayer", () => {
 
   test("AC5: the module set drives the layer — a stubbed set changes the output", () => {
     const withModules = buildWikiLayer({
-      projectRoot: "/x",
       graph: GRAPH,
       validModules: new Set(["src/ctx"]),
       pages: [page("components/src-ctx.md")],
       pageContents: new Map([["components/src-ctx.md", "# Page\n"]]),
     });
     const withoutModules = buildWikiLayer({
-      projectRoot: "/x",
       graph: GRAPH,
       validModules: undefined,
       pages: [page("components/src-ctx.md")],
@@ -83,7 +78,6 @@ describe("buildWikiLayer", () => {
 
   test("AC10: a page describing nothing is undecidable and emits no edges", () => {
     const layer = buildWikiLayer({
-      projectRoot: "/x",
       graph: GRAPH,
       validModules: new Set(["src/ctx"]),
       pages: [page("architecture/overview.md", { pageType: "architecture" })],
@@ -96,7 +90,6 @@ describe("buildWikiLayer", () => {
 
   test("asset nodes are never describable targets", () => {
     const layer = buildWikiLayer({
-      projectRoot: "/x",
       graph: GRAPH,
       validModules: new Set(["src/ctx"]),
       pages: [page("components/x.md")],
@@ -107,54 +100,7 @@ describe("buildWikiLayer", () => {
   });
 });
 
-describe("computeFingerprints (AC7)", () => {
-  test("rows are stable and sorted by path", () => {
-    const records = [
-      { path: "b.ts", contentHash: "b1" },
-      { path: "a.ts", contentHash: "a1" },
-    ];
-    const first = computeFingerprints(records, new Map([["a.ts", 5]]));
-    const second = computeFingerprints(records, new Map([["a.ts", 5]]));
-
-    expect(first.map((f) => f.path)).toEqual(["a.ts", "b.ts"]);
-    expect(first).toEqual(second);
-    expect(first.map((f) => f.contentHash)).toEqual(["a1", "b1"]);
-    // A file whose mtime could not be read is recorded as 0, not dropped.
-    expect(first[1]?.mtimeMs).toBe(0);
-  });
-});
-
-describe("reverse queries (AC3)", () => {
-  const graph: GraphData = {
-    ...GRAPH,
-    describes: [
-      { id: "d1", from: wikiPageId("components/a.md"), to: "src/ctx/index.ts", pattern: "src/ctx", origin: "key-files" },
-      { id: "d2", from: wikiPageId("components/b.md"), to: "src/ctx/index.ts", pattern: "src/ctx/index.ts", origin: "frontmatter" },
-      { id: "d3", from: wikiPageId("components/b.md"), to: "src/ctx/run.ts", pattern: "src/ctx/run.ts", origin: "frontmatter" },
-    ],
-  };
-
-  test("a file covered by two pages returns both, and nothing else", () => {
-    expect(getPagesDescribing(graph, "src/ctx/index.ts")).toEqual([
-      "wiki:components/a.md",
-      "wiki:components/b.md",
-    ]);
-    expect(getPagesDescribing(graph, "src/ctx/run.ts")).toEqual(["wiki:components/b.md"]);
-  });
-
-  test("the forward direction is available from the same layer", () => {
-    expect(getFilesDescribedBy(graph, wikiPageId("components/b.md"))).toEqual([
-      "src/ctx/index.ts",
-      "src/ctx/run.ts",
-    ]);
-  });
-
-  test("no layer means no information, and an empty answer says so honestly", () => {
-    expect(getPagesDescribing({ nodes: [], edges: [] }, "src/ctx/index.ts")).toEqual([]);
-  });
-});
-
-describe("end-to-end build (AC1, AC7, AC13)", () => {
+describe("end-to-end build (AC1, AC13)", () => {
   async function fixture(): Promise<string> {
     const root = await mkdtemp(path.join(tmpdir(), "lwg-build-"));
     await mkdir(path.join(root, "src", "ctx"), { recursive: true });
@@ -188,15 +134,11 @@ describe("end-to-end build (AC1, AC7, AC13)", () => {
 
     const graph = await loadGraph(root);
     expect(graph.wikiPages?.map((p) => p.id)).toEqual(["wiki:components/src-ctx.md"]);
-    expect(getFilesDescribedBy(graph, "wiki:components/src-ctx.md")).toEqual(["src/ctx/run.ts"]);
+    expect(graph.describes?.map((edge) => [edge.from, edge.to])).toEqual([["wiki:components/src-ctx.md", "src/ctx/run.ts"]]);
 
     const manifest = JSON.parse(await readFile(path.join(storage, "build-manifest.json"), "utf8"));
-    expect(manifest.files.map((f: { path: string }) => f.path)).toEqual([
-      "src/ctx/index.ts",
-      "src/ctx/run.ts",
-    ]);
-    expect(manifest.files[1].contentHash).toBe(createHash("sha256").update("export const run = () => 1;\n").digest("hex"));
-    expect(manifest.files[0].mtimeMs).toBeGreaterThan(0);
+    // `src/metrics/inventory.ts` reports a graph without a numeric version as corrupt.
+    expect(manifest).toEqual({ version: 1 });
   });
 
   test("AC2: a graph with no layer files loads with the fields simply absent", async () => {

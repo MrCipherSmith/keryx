@@ -131,7 +131,7 @@ function termWeight(df: number, total: number): number {
  *
  * WHY THIS EXISTS (AC6, flow 235)
  *
- * `findSymbols` matched a query term against the whole lowercased name with
+ * Symbol search matched a query term against the whole lowercased name with
  * `includes`, which lets a term hide in the middle of an unrelated identifier.
  * Measured at the real command line on 2026-09-08:
  * `keryx gdgraph find "kubernetes helm chart"` — a query about nothing in this
@@ -449,14 +449,6 @@ function rankSymbols(matches: readonly SymbolFindResult[], limit = 15): SymbolFi
       (a, b) => b.score - a.score || a.path.localeCompare(b.path) || a.startLine - b.startLine,
     )
     .slice(0, limit);
-}
-
-export function findSymbols(graph: GraphData, query: string, limit = 15): SymbolFindResult[] {
-  return rankSymbols(scanSymbols(graph, query), limit);
-}
-
-export function findNodes(graph: GraphData, query: string, limit = 20): FindResult[] {
-  return rankFiles(scanFiles(graph, query).matches, limit);
 }
 
 /**

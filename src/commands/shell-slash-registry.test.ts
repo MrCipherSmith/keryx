@@ -116,13 +116,6 @@ describe("AC9 — the readline chat surface derives its commands from the regist
     expect(output).not.toContain("Unknown command");
   });
 
-  test("/session-info and /info are not registered", async () => {
-    for (const name of ["/session-info", "/info"]) {
-      const output = await chatOutput(name);
-      expect(output).toContain("Unknown command");
-    }
-  });
-
   test("the chat help text carries the CHAT semantics of /model and /connect (R4)", async () => {
     const output = await chatOutput("/help");
     const model = AGENT_SLASH_COMMANDS.find((c) => c.name === "/model");
@@ -142,7 +135,7 @@ describe("AC9 — the readline chat surface derives its commands from the regist
 describe("AC9 — the readline agent surface derives its commands from the registry", () => {
   test("its help text uses the registry's AGENT wording for the commands it implements", () => {
     const help = readlineAgentHelpText();
-    for (const name of ["/help", "/expand", "/new", "/clear", "/compact", "/rewind", "/status", "/flows", "/exit"]) {
+    for (const name of ["/help", "/expand", "/new", "/clear", "/compact", "/rewind", "/status", "/flows", "/exit", "/approvals", "/external-diff", "/sessions", "/reviews"]) {
       const command = AGENT_SLASH_COMMANDS.find((c) => c.name === name);
       expect(command).toBeDefined();
       if (command === undefined) {
@@ -153,23 +146,6 @@ describe("AC9 — the readline agent surface derives its commands from the regis
     }
   });
 
-  test("flow 369: /approvals is advertised with the registry's agent wording", () => {
-    const command = AGENT_SLASH_COMMANDS.find((c) => c.name === "/approvals");
-    expect(command).toBeDefined();
-    if (command === undefined) {
-      return;
-    }
-    expect(readlineAgentHelpText()).toContain(describeCommand(command, "agent"));
-    expect(commandsForMode("chat").map((c) => c.name)).not.toContain("/approvals");
-  });
-
-  test("flow 370: /external-diff is agent-only and advertised with the registry's agent wording", () => {
-    const command = AGENT_SLASH_COMMANDS.find((c) => c.name === "/external-diff");
-    expect(command?.modes).toEqual(["agent"]);
-    expect(readlineAgentHelpText()).toContain(describeCommand(command!, "agent"));
-    expect(commandsForMode("chat").map((c) => c.name)).not.toContain("/external-diff");
-  });
-
   test("it does not advertise picker-only or agent commands it cannot run", () => {
     const help = readlineAgentHelpText();
     expect(help).not.toContain("/models");
@@ -178,29 +154,6 @@ describe("AC9 — the readline agent surface derives its commands from the regis
     expect(help).not.toContain("/think");
     expect(help).not.toContain("/copy");
     expect(help).not.toContain("/resume");
-  });
-
-  test("flow 534: /sessions is advertised with the registry's agent wording, now that the readline shell lists and opens sessions", () => {
-    const command = AGENT_SLASH_COMMANDS.find((c) => c.name === "/sessions");
-    expect(command?.modes).toEqual(["agent"]);
-    expect(readlineAgentHelpText()).toContain(describeCommand(command!, "agent"));
-  });
-
-  test("/rewind is agent-only, and the readline agent help advertises it with the registry wording", () => {
-    const rewind = AGENT_SLASH_COMMANDS.find((c) => c.name === "/rewind");
-    expect(rewind?.modes).toEqual(["agent"]);
-    expect(commandsForMode("chat").map((c) => c.name)).not.toContain("/rewind");
-    expect(readlineAgentHelpText()).toContain(describeCommand(rewind!, "agent"));
-  });
-
-  test("/exit carries the AGENT wording here and the CHAT wording in runShell", async () => {
-    const exit = AGENT_SLASH_COMMANDS.find((c) => c.name === "/exit");
-    expect(exit).toBeDefined();
-    if (exit === undefined) {
-      return;
-    }
-    expect(readlineAgentHelpText()).toContain(describeCommand(exit, "agent"));
-    expect(await chatOutput("/help")).toContain(describeCommand(exit, "chat"));
   });
 });
 
@@ -241,16 +194,6 @@ describe("/reviews — the readline equivalent of the TUI modal", () => {
     return out.join("");
   }
 
-  test("the readline agent help advertises it with the registry's wording", () => {
-    const command = AGENT_SLASH_COMMANDS.find((c) => c.name === "/reviews");
-    expect(command).toBeDefined();
-    if (command === undefined) return;
-    expect(command.modes).not.toContain("chat");
-    const help = readlineAgentHelpText();
-    expect(help).toContain("/reviews");
-    expect(help).toContain(describeCommand(command, "agent"));
-  });
-
   test("typed in the agent REPL it prints the metrics block and says when nothing is on record", async () => {
     const output = await agentOutput("/reviews");
     expect(output).toContain("Review metrics: 0 review(s) on 0 pull request(s).");
@@ -266,11 +209,6 @@ describe("/reviews — the readline equivalent of the TUI modal", () => {
     expect(output).not.toContain("Unknown command");
   });
 
-  test("/review is a different command and is left alone", () => {
-    expect(AGENT_SLASH_COMMANDS.find((c) => c.name === "/review")).toBeDefined();
-    expect(AGENT_SLASH_COMMANDS.filter((c) => c.name === "/reviews")).toHaveLength(1);
-  });
-
   test("typed in chat it is explained as agent-mode only", async () => {
     const output = await chatOutput("/reviews");
     expect(output).toContain("only available in agent mode");
@@ -279,7 +217,7 @@ describe("/reviews — the readline equivalent of the TUI modal", () => {
 });
 
 describe("AC8 — an agent-only command typed in chat fails cleanly", () => {
-  for (const name of ["/expand", "/think", "/copy", "/resume", "/sessions", "/rewind", "/external-diff"]) {
+  for (const name of ["/expand", "/think", "/copy", "/resume", "/sessions", "/rewind", "/external-diff", "/approvals"]) {
     test(`${name} explains that it is agent-mode only, and starts no turn`, async () => {
       const output = await chatOutput(name);
       expect(output).toContain(name);

@@ -27,6 +27,7 @@ import { addServer, removeServer, setServerEnabled } from "./store";
 import { approveServer } from "./trust";
 import { clearCredential, writeCredential } from "./credentials";
 import type { ResolvedMcpServer } from "./config";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(HERE, "..");
@@ -126,7 +127,7 @@ describe("AC11 — the SDK is never a STATIC dependency", () => {
     // pass) — kept because it catches a different class: a module that
     // parses but throws at load.
     const result = Bun.spawnSync({
-      cmd: ["bun", path.join(SRC, "cli.ts"), "mcp", "--help"],
+      cmd: ["bun", ...SAFE_BUN_SPAWN_ARGS, path.join(SRC, "cli.ts"), "mcp", "--help"],
       stdout: "pipe",
       stderr: "pipe",
     });

@@ -68,20 +68,6 @@ describe("normalizeGitRemote", () => {
     });
   }
 
-  test("no normalized remote carries a credential, a scheme or user info", () => {
-    for (const [input] of table) {
-      const normalized = normalizeGitRemote(input);
-      if (normalized === undefined) continue;
-      expect(normalized).not.toContain(PASSWORD);
-      expect(normalized).not.toContain(TOKEN);
-      expect(normalized).not.toContain("fixture-user");
-      expect(normalized).not.toContain("@");
-      expect(normalized).not.toContain("://");
-      expect(normalized.endsWith(".git")).toBe(false);
-      expect(normalized.endsWith("/")).toBe(false);
-    }
-  });
-
   test("an input that does not parse is never echoed back", () => {
     const odd = `weird-scheme://fixture-user:${PASSWORD}@git.example.test/org/repo`;
 

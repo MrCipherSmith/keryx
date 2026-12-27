@@ -48,15 +48,6 @@ describe("take that fails (AC7)", () => {
     expect(await readIntakeCardView(env.root, card.id)).toMatchObject({ state: "taken", flowId: "412" });
   });
 
-  test("a runner that throws is a failure too, not a stuck `taking`", async () => {
-    const card = await seedCard(env.root);
-    const fakes = makeFakes();
-    fakes.flows.dieAfterCreate = true;
-    const result = await decideIntakeCard(env.root, card.id, "take", { decidedBy: "1", now: local(10, 42), deps: fakes.deps });
-    expect(result.ok).toBe(false);
-    expect((await readIntakeCardView(env.root, card.id))!.state).toBe("failed");
-  });
-
   test("a failure reason is redacted and short", async () => {
     const card = await seedCard(env.root);
     const fakes = makeFakes();

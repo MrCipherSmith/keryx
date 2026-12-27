@@ -67,12 +67,3 @@ test("mcp dispatch opens no socket / makes no network call (T-4)", async () => {
 
   expect(networkAttempts).toBe(0);
 });
-
-test("AC3/AC9: mcp-disabled workspace exposes nothing", async () => {
-  await writeManifest(false);
-  const ctx = await buildMcpContext(root);
-  expect(dispatchListTools(ctx)).toEqual([]);
-  expect(await dispatchListResources(ctx)).toEqual([]);
-  const call = await dispatchCallTool(ctx, "gdgraph.orphans", {});
-  expect(call.isError).toBe(true);
-});

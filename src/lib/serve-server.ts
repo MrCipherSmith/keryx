@@ -79,7 +79,6 @@ import {
 import {
   readServeCredential,
   verifyServeToken,
-  type ServeCredentialRecord,
   type ServeCredentialResult,
 } from "./serve-credential";
 
@@ -124,7 +123,6 @@ export type ServeRefusalReason =
 export interface ServeStartupOk {
   ok: true;
   config: ServeConfig;
-  credential: ServeCredentialRecord;
   /** True when the bind address is reachable beyond loopback. */
   nonLoopback: boolean;
   /**
@@ -284,7 +282,7 @@ export function resolveServeStartup(input: ServeStartupInput): ServeStartup {
     );
   }
 
-  return { ok: true, config, credential: credential.record, nonLoopback, profile: remoteProfile };
+  return { ok: true, config, nonLoopback, profile: remoteProfile };
 }
 
 // ---------------------------------------------------------------------------

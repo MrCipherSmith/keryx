@@ -130,7 +130,7 @@ test("a folder chosen from the plus menu is attached and sent without a caption"
   await act(async () => menuItem("Add folder")?.click());
   expect(host.querySelector('[aria-label="Remove folder"]')?.tagName).toBe("BUTTON");
   await key("Enter");
-  expect(sent).toEqual([["", [], [{ kind: "folder", label: "folder", path: "/project/folder" }]]]);
+  expect(sent).toEqual([["", [], [{ kind: "folder", label: "folder", path: "/project/folder" }], []]]);
 });
 
 test("choosing a file from the plus menu saves it and sends its path", async () => {
@@ -154,7 +154,7 @@ test("choosing a file from the plus menu saves it and sends its path", async () 
   expect(stored).toEqual([["txt", "aGVsbG8="]]);
   expect(host.querySelector('[aria-label="Remove notes.TXT"]')?.tagName).toBe("BUTTON");
   await key("Enter");
-  expect(sent).toEqual([["", [], [{ kind: "file", label: "notes.TXT", path }]]]);
+  expect(sent).toEqual([["", [], [{ kind: "file", label: "notes.TXT", path }], []]]);
 });
 
 test("discard releases unsent files but sending retains stored attachments", async () => {
@@ -188,7 +188,7 @@ test("a Windows folder path from the picker is accepted and labelled by its last
   await act(async () => menuItem("Add folder")?.click());
   expect(host.querySelector('[aria-label="Remove proj"]')?.tagName).toBe("BUTTON");
   await key("Enter");
-  expect(sent).toEqual([["", [], [{ kind: "folder", label: "proj", path: "C:\\work\\proj" }]]]);
+  expect(sent).toEqual([["", [], [{ kind: "folder", label: "proj", path: "C:\\work\\proj" }], []]]);
 });
 
 test("the textarea is a combobox whose popup attributes follow the open list", async () => {

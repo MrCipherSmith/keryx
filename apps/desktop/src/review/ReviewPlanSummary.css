@@ -31,4 +31,3 @@
 .review-diff-blocks > [data-kind="del"] { background: var(--danger); }
 
 .review-plan-summary-stage { padding-top: var(--sp-2); border-top: 1px solid var(--border); color: var(--fg-muted); }
-.review-plan-summary-operator { margin: 0; }

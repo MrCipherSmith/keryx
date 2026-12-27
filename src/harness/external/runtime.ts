@@ -55,13 +55,11 @@ const DEFAULT_BUDGET_THRESHOLD_FRACTION = 0.8;
 
 /**
  * Milliseconds of silence that counts as a §7.6 `no_progress` trigger.
- * Hardcoded, same reasoning as {@link DEFAULT_BUDGET_THRESHOLD_FRACTION}. Thirty
- * seconds reads as a reasonable "the child has gone quiet" window for a single
- * CLI agent turn — long enough that normal thinking/tool-call gaps do not fire
- * it, short enough that a genuinely stuck child is flagged well before the
- * run's overall `timeoutMs` ceiling.
+ * Hardcoded, same reasoning as {@link DEFAULT_BUDGET_THRESHOLD_FRACTION}. The
+ * operator is shown it, so an ordinary gap (a long think, a test run) must not
+ * fire it, and a stuck child must still be flagged well before `timeoutMs`.
  */
-const DEFAULT_NO_PROGRESS_INTERVAL_MS = 30_000;
+const DEFAULT_NO_PROGRESS_INTERVAL_MS = 120_000;
 
 /**
  * The completion vocabulary, restated locally.
@@ -178,11 +176,9 @@ export interface RunExternalChildDeps {
   readonly onWarning?: (warning: string) => void;
   /**
    * §7.6 supervision triggers (AC12), forwarded from `superviseExternalRun`
-   * unchanged. This is the wire-out ONLY: nothing in this module reacts to a
-   * fired trigger by injecting a message, killing the child, or escalating —
-   * per §7.6 that reaction is the PARENT's decision, and there is no existing
-   * consumer plumbing for it. A caller that wants a reaction implements it in
-   * this callback; this runtime just delivers the trigger.
+   * unchanged. Nothing here reacts to a fired trigger by injecting a message,
+   * killing the child, or escalating. The callers show it to the operator as a
+   * warning (`supervisionWarning`), who can stop the run.
    */
   readonly onSupervisionTrigger?: (trigger: SupervisionTrigger) => void;
   /** ACP-only wiring (flow 292): approver, unattended, requested mode, test seams. Ignored for a line-stream agent. */
@@ -227,7 +223,6 @@ function refuse(status: ExternalCompletionStatus, output: string): ExternalChild
 interface ResultSchemaPrep {
   readonly schema: Awaited<ReturnType<typeof loadSchema>>;
   readonly schemaText: string;
-  readonly schemaPath: string;
   readonly schemaDir: string;
 }
 
@@ -251,9 +246,7 @@ async function prepareResultSchema(): Promise<
     const schema = await loadSchema("subagent-result");
     const schemaText = JSON.stringify(schema, null, 2);
     schemaDir = await mkdtemp(path.join(tmpdir(), "keryx-external-result-schema-"));
-    const schemaPath = path.join(schemaDir, "subagent-result.schema.json");
-    await writeFile(schemaPath, schemaText, "utf8");
-    return { ok: true, schema, schemaText, schemaPath, schemaDir };
+    return { ok: true, schema, schemaText, schemaDir };
   } catch (error) {
     if (schemaDir !== undefined) {
       await rm(schemaDir, { recursive: true, force: true }).catch(() => undefined);
@@ -417,7 +410,7 @@ export async function runExternalChild(
   // downgrade AC13 forbids, just relocated one step earlier).
   const schemaPrep = await prepareResultSchema();
   if (!schemaPrep.ok) return refuse("Error", schemaPrep.reason);
-  const { schema: resultSchema, schemaText: resultSchemaText, schemaPath: resultSchemaPath, schemaDir } = schemaPrep;
+  const { schema: resultSchema, schemaText: resultSchemaText, schemaDir } = schemaPrep;
 
   // Bundled and dialect-free, because `claude -p` takes the document inline and
   // its validator resolves refs only inside what it was handed — see
@@ -431,7 +424,7 @@ export async function runExternalChild(
   // bundled); results are still validated against the full contract, after the nulls the strict
   // copy forces on optional properties are dropped.
   const codexStrict = entry.id === "codex-cli";
-  let resultSchemaPathForCodec = resultSchemaPath;
+  let resultSchemaPathForCodec: string | undefined;
   if (codexStrict) {
     resultSchemaPathForCodec = path.join(schemaDir, STRICT_SCHEMA_FILE);
     try {
@@ -491,7 +484,7 @@ export async function runExternalChild(
         ...(input.runtime.maxCostUnits === undefined || input.runtime.maxCostUnits === null
           ? {}
           : { maxCostUnits: input.runtime.maxCostUnits }),
-        resultSchemaPath: resultSchemaPathForCodec,
+        ...(resultSchemaPathForCodec === undefined ? {} : { resultSchemaPath: resultSchemaPathForCodec }),
         // The inline form for claude, the staged file for codex — see
         // `resultSchemaInline` above.
         resultSchema: resultSchemaInline,

@@ -157,7 +157,6 @@ test("history opens at the latest page, then prepends earlier messages with expl
   fireEvent.click(older);
   expect(await within(history).findByText("First message")).toBeVisible();
   expect(within(history).getByRole("button", { name: "No older messages" })).toHaveFocus();
-  expect(within(history).getByText("First message")).toBeVisible();
   expect(within(history).getByText("Human")).toBeVisible();
   fireEvent.click(within(history).getByRole("button", { name: "Open run" }));
   expect(navigate).toHaveBeenCalledWith({

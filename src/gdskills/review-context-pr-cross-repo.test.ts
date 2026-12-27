@@ -303,7 +303,6 @@ describe("the skill states the rules the schemas now carry", () => {
     // already shape 1 or 2 and the enumeration does not have to grow.
     const rubric = SKILL.slice(SKILL.indexOf("### `blocker` — merge-blocking"));
     expect(rubric).toContain("Exactly four shapes");
-    expect(SKILL).not.toContain("Exactly five shapes");
     const closed = rubric.slice(0, rubric.indexOf("### `major`"));
     // "Exactly four shapes" IS a contract — five other reviewer skills cite that
     // count — so it stays a literal. The rest matches identifiers only.
@@ -321,6 +320,18 @@ describe("the skill states the rules the schemas now carry", () => {
       .filter((file) => /the four shapes/.test(readFileSync(file, "utf8")));
     expect(citing.length).toBeGreaterThan(0); // non-vacuity: these citations exist
     expect(SKILL).toContain("Exactly four shapes");
+  });
+
+  test("no reviewer skill's reference to the four shapes was falsified", () => {
+    // The cross-references are prose in other files; the number they name has to
+    // match the list they name it about.
+    const reviewDir = path.join(import.meta.dir, "bundled", "skills", "review");
+    const cited = readdirSync(reviewDir)
+      .map((dir) => path.join(reviewDir, dir, "SKILL.md"))
+      .filter((file) => existsSync(file))
+      .flatMap((file) => [...readFileSync(file, "utf8").matchAll(/\bthe (two|three|four|five|six|seven|\d+) shapes\b/gi)])
+      .map((match) => match[1]?.toLowerCase());
+    expect([...new Set(cited)]).toEqual(["four"]);
   });
 
   test("an open producer is re-read every round rather than pinned once", () => {

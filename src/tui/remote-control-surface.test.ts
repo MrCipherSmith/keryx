@@ -64,7 +64,7 @@ function events(count: number): RemoteEvent[] {
 // ---- sidebar row -----------------------------------------------------------
 
 test("sidebar row: Remote is off, the topic name, or offline", () => {
-  expect(projectRemoteRow(undefined, SIDEBAR_TEXT_WIDTH)).toMatchObject({ text: "off", role: "muted", action: "open" });
+  expect(projectRemoteRow(undefined, SIDEBAR_TEXT_WIDTH)).toMatchObject({ text: "off", role: "muted" });
   expect(projectRemoteRow(OFF, SIDEBAR_TEXT_WIDTH)).toMatchObject({ text: "off", role: "muted" });
   expect(projectRemoteRow(ON, SIDEBAR_TEXT_WIDTH)).toMatchObject({ text: "keryx-demo", role: "ok" });
   expect(projectRemoteRow(OFFLINE, SIDEBAR_TEXT_WIDTH)).toMatchObject({ text: "offline", role: "attention" });
@@ -209,8 +209,6 @@ otuiTest("sidebar: clicking the label or the value opens the modal and starts no
     await clickNode(h, findById(h.chrome.sidebarTop, "sb-remote-v"));
     await clickNode(h, findById(h.chrome.sidebarTop, "sb-remote-k"));
     expect(opened).toBe(2);
-    expect(panel.activate()).toBe("open");
-    expect(opened).toBe(3);
   } finally {
     panel.dispose();
     h.destroy();
@@ -280,7 +278,6 @@ function openModalFake(
   let renderTab!: (tabId: string, body: unknown, ctx?: { width?: number }) => void;
   let keyHandler: ((key: Key) => void) | undefined;
   let released = false;
-  let closed = 0;
   const handle = presentRemoteControl(
     (_otui, _chrome, modalInput) => {
       input = modalInput as never;
@@ -327,11 +324,7 @@ function openModalFake(
     text: (tab: string) => painted.get(tab)?.content ?? "",
     press: (name: string) => keyHandler?.({ name, sequence: name }),
     released: () => released,
-    close: () => {
-      closed += 1;
-      handle?.close();
-    },
-    closed: () => closed,
+    close: () => handle?.close(),
   };
 }
 
@@ -536,16 +529,6 @@ test("commands tab: only remote commands, newest first, with the time", () => {
   expect(lines.join("\n")).not.toContain("heartbeat");
 });
 
-test("commands tab: a refused command is listed with the reason", () => {
-  const lines = formatRemoteCommandLines({ ...ON, events: COMMAND_EVENTS });
-  expect(lines.some((line) => line.includes("refused /mcp") && line.includes("Not available remotely"))).toBe(true);
-});
-
-test("commands tab: a confirmation still waiting for a press is listed", () => {
-  const lines = formatRemoteCommandLines({ ...ON, events: COMMAND_EVENTS });
-  expect(lines.some((line) => line.includes("/mode waiting for a press in the topic"))).toBe(true);
-});
-
 test("commands tab: an empty note, and at most the ring size", () => {
   expect(formatRemoteCommandLines(ON)).toEqual(["No remote commands yet."]);
   const many = Array.from({ length: REMOTE_EVENT_LIMIT + 5 }, (_, i) => at(i % 60, "command", `/cmd${i}`));
@@ -559,7 +542,7 @@ test("modal commands tab: paints the recent remote commands and follows the live
   expect(m.text("commands")).toBe("No remote commands yet.");
   status = { ...ON, events: COMMAND_EVENTS };
   m.switchTo("commands");
-  expect(m.text("commands")).toContain("refused /mcp");
+  expect(m.text("commands")).toContain("refused /mcp: Not available remotely. Run it in the shell.");
   expect(m.text("commands")).toContain("/mode waiting for a press in the topic");
   expect(m.text("commands")).not.toContain("fix the build");
 });
@@ -786,8 +769,8 @@ otuiTest("transcript: an automatic and a manual restore each leave a notice line
         start: async () => ({ ok: true, name: "keryx-demo", threadId: 7, runTimeoutMs: 0, reused: false }),
         close: async () => undefined,
         reply: async () => true,
-        requestApproval: async () => "deny" as const,
-        requestChoice: async () => undefined,
+        askApproval: async () => ({ decision: "deny" as const }),
+        askChoice: async () => ({ kind: "none" as const }),
       }) as unknown as RemoteClientLike;
     const host: RemoteBridgeHost = {
       sessionId: () => "sess-tui-1",

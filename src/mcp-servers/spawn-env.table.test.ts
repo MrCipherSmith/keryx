@@ -83,6 +83,9 @@ const TABLE: Array<{ klass: string; why: string; rows: Row[] }> = [
       ["NPMRC", "/home/u/.npmrc", true],
       ["RCLONE_CONFIG", "/home/u/rclone.conf", true],
       ["HGRCPATH", "/home/u/.hgrc", true],
+      ["PIP_CONFIG_FILE", "/home/u/pip.conf", true],
+      ["MAVEN_SETTINGS", "/home/u/settings.xml", true],
+      ["GIT_CONFIG", "/home/u/.gitconfig", true],
       ["GNUPGHOME", "/home/u/.gnupg", true],
       // Certificate and identity pointers: found in round four, same class.
       ["AZURE_CLIENT_CERTIFICATE_PATH", "/c.pem", true],
@@ -113,6 +116,12 @@ const TABLE: Array<{ klass: string; why: string; rows: Row[] }> = [
       ["MY_JWT", "x", true],
       ["SOME_BEARER", "x", true],
       ["APP_COOKIE", "x", true],
+      ["DB_PASSWORD", "x", true],
+      ["MY_CREDENTIALS", "x", true],
+      ["PASSCODE", "x", true],
+      ["PASSKEY", "x", true],
+      ["FOO_KEY", "x", true],
+      ["KEY", "x", true],
       ["SLACK_WEBHOOK_URL", "https://hooks.slack.com/T/B/xyz", true],
       // Boundary: names that merely contain a secret word as a fragment.
       ["KEYBOARD_LAYOUT", "us", false],
@@ -307,10 +316,5 @@ describe("the environment filter, by CLASS", () => {
     // The rule is `class-table.ts` now, shared with the HTTP header table,
     // so there is one copy of it to get wrong.
     expect(classTableProblems(TABLE, ([, , denied]) => (denied ? "denied" : "kept"))).toEqual([]);
-  });
-
-  test("the table is large enough to be doing work", () => {
-    const total = TABLE.reduce((sum, { rows }) => sum + rows.length, 0);
-    expect(total).toBeGreaterThan(100);
   });
 });

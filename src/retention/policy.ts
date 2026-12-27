@@ -16,12 +16,12 @@
 // accumulating with nothing ever bounding it.
 //
 // Policy shape — age + total bytes, oldest-first — deliberately mirrors
-// `src/wiki/freshness/queue.ts` (MAX_LINES + MAX_BYTES, one rotation
-// generation) rather than inventing a second shape for a third growing store.
-// The adaptation: that queue is one append-only file, so its second axis is
-// line count; these stores are directories of many small immutable files (or,
+// `src/wiki/freshness/queue.ts` (MAX_BYTES, one rotation generation)
+// rather than inventing a second shape for a third growing store. The
+// adaptation: that queue is one append-only file, so one size limit is enough;
+// these stores are directories of many small immutable files (or,
 // for a conflict sidecar, one small directory per refused write), so the
-// natural second axis is entry age, not a line count that has no meaning here.
+// natural second axis is entry age.
 //
 //   - Age is the primary axis. gdctx raw logs and artifacts are the evidence
 //     behind routed-search summaries an agent may still want to open, so this

@@ -117,13 +117,6 @@ describe("renderExternalTranscript", () => {
     expect(lines.at(-1)).toContain("running");
   });
 
-  test("width clips every line", () => {
-    const lines = renderExternalTranscript([{ kind: "assistant_text", text: "0123456789" }], {
-      summary: false,
-      width: 6,
-    });
-    expect(lines).toEqual(["01234…"]);
-  });
 });
 
 describe("foldExternalTranscript", () => {
@@ -208,13 +201,12 @@ describe("formatExternalCommand", () => {
         argv: ["codex", "exec", "--json", "do the thing\nwith a newline"],
         worktreePath: "/tmp/wt/ext-1",
         sessionRef: "thread-7",
-        resumeArgv: ["codex", "exec", "resume", "thread-7", "check the tests"],
       }),
     );
     expect(text).toContain("codex");
     expect(text).toContain("Shell form");
     expect(text).toContain("cd /tmp/wt/ext-1");
-    expect(text).toContain("codex exec resume thread-7 'check the tests'");
+    expect(text).toContain("# session handle: thread-7");
   });
 
   test("no session handle means the detach block says the run cannot be continued", () => {

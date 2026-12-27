@@ -99,7 +99,6 @@ export async function createMachineHub(options: MachineHubOptions): Promise<Mach
 
 export type SharedShell = {
   shellId: string;
-  machine: { machineId: string; secret: string };
   /** Path of the shell for a person: `/hub/v2/projects/<project>/live-shells/<shell>`. */
   detailPath: string;
   /** The machine's poll: the base state with `patch` over it. */
@@ -127,7 +126,7 @@ export async function shareShell(hub: MachineHub): Promise<SharedShell> {
     return hub.call(machinePath, { method: "POST", origin: null, token: machine.secret, body: { ...base, ...patch } });
   };
   return {
-    shellId, machine, post,
+    shellId, post,
     beat: async () => { await success(await post(last)); },
     detailPath: `/hub/v2/projects/${hub.project.id}/live-shells/${shellId}`,
     update: async (patch) => success<LiveShellReply>(await post(patch)),

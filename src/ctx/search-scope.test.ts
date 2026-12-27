@@ -168,8 +168,4 @@ describe("a search that did not run, and lines that are not matches", () => {
   test("exit 1 is ripgrep's honest no-matches and stays a real verdict", () => {
     expect(completenessLine({ shown: 0, total: 0, unit: "matches" }, scope, 1)).toContain("`complete`");
   });
-
-  test("an omitted exit code leaves existing callers unchanged", () => {
-    expect(completenessLine({ shown: 1, total: 1, unit: "matches" }, scope)).toContain("`complete`");
-  });
 });

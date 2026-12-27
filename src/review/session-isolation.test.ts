@@ -166,13 +166,10 @@ describe("session isolation (two sessions, one checkout)", () => {
     expect(await recordActiveCall(root, { source: "tool", caller: CALLER_ORCHESTRATOR, tool: "memory_search", input: { query: "hijack" } }, { sessionId: SESSION_A })).toBe(false);
     expect(readFileSync(orchestratorLogPath(pkgB), "utf8")).not.toContain("hijack");
 
-    // Project pointer still names B, but A must not fall back to it.
-    const projectPointer = JSON.parse(readFileSync(path.join(root, ACTIVE_REVIEW_DIR, "active-review.json"), "utf8")) as { id: string };
-    // After writeActiveReview for gone-a, project pointer may be gone-a; restore B as project-active like a concurrent takeover.
+    // Another session takes over the project pointer; A must not fall back to it.
     await writeActiveReview(root, { id: "pkg-b-stale", dir: pkgB, sessionId: SESSION_B, callerToken: "token-b" });
     expect(await resolveActiveReview(root, SESSION_A)).toBeUndefined();
     expect((await resolveActiveReview(root, SESSION_B))?.dir).toBe(pkgB);
-    expect(projectPointer).toBeDefined();
   });
 
   test("session_reviews naming vs gate: naming from history still required for delivery", async () => {

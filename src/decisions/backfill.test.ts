@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { access, mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { GROUP_SUBCOMMANDS } from "../lib/group-subcommands";
 import { importBackfill, parseBackfill, renderImportResult } from "./import";
 import { buildReport, renderReport, renderReportLine } from "./report";
 import { answerDecision, changeAnswer, giveReason, latestAnsweredDecision, loadReport, openDecision, recordReason, reportLine } from "./service";
@@ -152,10 +151,6 @@ describe("import", () => {
     expect(printed.split("\n")[0]).toBe("Imported: 2, skipped: 0, with recommendation: 2, answered: 2, deviations: 0, malformed: 1");
     expect(printed).toMatch(/Malformed \(skipped\):\n {2}line 2: /);
   }));
-
-  fixtureTest("the summary line has no malformed part when every line was read", async () => {
-    expect(renderImportResult(await importBackfill(root, file(entry())))).not.toContain("malformed");
-  });
 
   fixtureTest("a file of only bad lines imports nothing and says so", async () => {
     const result = await importBackfill(root, "{broken\n[1]\n");
@@ -410,19 +405,10 @@ describe("report", () => {
     expect(renderReport(buildReport([]))).toBe("No decisions recorded yet.");
   });
 
-  fixtureTest("the JSON report carries the backfilled section", async () => {
-    await seed();
-    const json = JSON.parse(JSON.stringify(await loadReport(root))) as { backfilled: { total: number; matchShare: number; deviations: unknown[] }; total: number };
-    expect(json.total).toBe(3);
-    expect(json.backfilled).toMatchObject({ total: 6, matchShare: 0.5 });
-    expect(json.backfilled.deviations).toHaveLength(2);
-  });
-
   fixtureTest("--line is one line in Russian", async () => {
     await seed();
     const line = await reportLine(root);
     expect(line).toBe("Журнал решений: всего 9 (до: 6, после: 3). Совпадение с рекомендацией: видимая 50% (1/2), скрытая 100% (1/1); до: 50% (2/4).");
-    expect(line.includes("\n")).toBe(false);
   });
 
   fixtureTest("--line says нет данных where a denominator is 0", async () => {
@@ -464,11 +450,5 @@ describe("lookups never reach a backfilled decision", () => {
     await expect(recordReason(root, "bf-p12-q0", "later thought", undefined, { replace: true })).rejects.toThrow(/backfilled historical record/);
     await expect(giveReason({ cwd: root, id: "bf-p12-q0", text: "later thought" })).rejects.toThrow(/backfilled historical record/);
     expect(await readRecords(root)).toEqual(before);
-  });
-});
-
-describe("the CLI knows the subcommand", () => {
-  fixtureTest("`keryx decisions import` is in the known first-subcommand list, so the top-level check lets it through", () => {
-    expect(GROUP_SUBCOMMANDS.get("decisions")).toContain("import");
   });
 });

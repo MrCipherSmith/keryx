@@ -3,7 +3,7 @@
 // `<think>` block embedded in the TEXT the model returned; this file covers
 // the separate, EVENT-based reasoning channel (`reasoning_delta`) added by
 // flow 268 T11 — `runModelTurn` (already pinned reasoning-clean by
-// `../harness/provider/single-turn.reasoning-guard.test.ts`) is the only
+// `../harness/provider/single-turn.test.ts`) is the only
 // thing standing between a reasoning-capable provider and the page
 // `wikiEnrich` writes, so this exercises that seam end-to-end through the
 // real `wikiEnrich` entry point.

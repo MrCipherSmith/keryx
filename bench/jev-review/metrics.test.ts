@@ -1,6 +1,6 @@
 // Flow 331, AC3/AC4/AC7 — metric computation.
 import { describe, expect, test } from "bun:test";
-import { ANECDOTAL_THRESHOLD_N, bootstrapMeanCi95, computeMetrics, hasMeasuredRate, varianceReport } from "./metrics";
+import { ANECDOTAL_THRESHOLD_N, bootstrapMeanCi95, computeMetrics, varianceReport } from "./metrics";
 import type { ComponentArmResult, ComponentNotAvailable } from "./types";
 
 const usage = { jevCalls: 0, inputTokens: 0, cost: 0, wallClockMs: 0 };
@@ -36,7 +36,6 @@ describe("computeMetrics: accuracy (closed-world classification, e.g. ci-triage)
     if (!metrics.available) throw new Error("unreachable");
     expect(metrics.accuracy?.n).toBe(4);
     expect(metrics.accuracy?.rate).toBeCloseTo(0.75, 5);
-    expect(hasMeasuredRate(metrics.accuracy)).toBe(true);
   });
 
   test("any unscored prediction (correct: null) makes accuracy unmeasured, not partially counted", () => {

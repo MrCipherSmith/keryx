@@ -7,8 +7,6 @@ import {
   BOUNDED_TOTAL_LIMIT,
   FLOW_394_REPLAY_TOTAL,
   REPLAY_WINDOW,
-  formatBounded,
-  formatComparison,
   generateSession,
   runBoundedReplay,
   runReplay,
@@ -66,13 +64,6 @@ describe("replay-session-shape fixture", () => {
 });
 
 describe("AC9: replay of the 2026-10-01 session shape", () => {
-  test("prints the numbers", async () => {
-    const c = await replay();
-    console.log(formatComparison(c));
-    expect(c.after.windowTokens).toBe(REPLAY_WINDOW);
-    expect(c.before.compactions).toBe(0); // main: unknown codex window, no auto-compaction
-  });
-
   test("peak per-request estimated input stays below the compaction threshold of the window", async () => {
     const { after } = await replay();
     expect(after.peakEstimate).toBeLessThan(0.85 * REPLAY_WINDOW);
@@ -95,10 +86,6 @@ describe("flow 393 AC3: replay of the bounded request", () => {
     const { flow394 } = await bounded();
     expect(flow394.totalEstimate).toBe(FLOW_394_REPLAY_TOTAL);
     expect(flow394.peakEstimate).toBe(96_783);
-  });
-
-  test("prints the numbers", async () => {
-    console.log(formatBounded(await bounded()));
   });
 
   test("peak per-request input is at most 64,000 estimated tokens", async () => {

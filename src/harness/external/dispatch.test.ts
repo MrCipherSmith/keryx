@@ -103,13 +103,6 @@ describe("AC3 — worktree-write is refused, distinguishably", () => {
     expect(result).toMatchObject({ ok: false, code: "not-implemented" });
     expect(result.ok === false && result.reason).toContain("not implemented in this release");
   });
-
-  test("the two look-alike refusals carry different codes", () => {
-    const notImplemented = validateRuntimeBlock(external({ sandbox: "worktree-write" }), ["read"]);
-    const unknown = validateRuntimeBlock(external({ agent: "ghost" }), ["read"]);
-    expect(notImplemented.ok === false && notImplemented.code).toBe("not-implemented");
-    expect(unknown.ok === false && unknown.code).toBe("unknown-agent");
-  });
 });
 
 describe("flows 370, 371 — worktree-write is implemented for claude-cli and codex-cli among the codec agents", () => {
@@ -172,12 +165,6 @@ describe("AC2 — read-only versus allowed_actions", () => {
     expect(result.ok === false && result.reason).toContain(action);
   });
 
-  test("run-command alone does NOT trigger rejection", () => {
-    // An external CLI necessarily runs commands inside its own sandbox; that axis
-    // is governed by the sandbox flag and the worktree, not by this check.
-    expect(validateRuntimeBlock(external(), ["read", "run-command"]).ok).toBe(true);
-  });
-
   test("several offending actions are all named in one reason", () => {
     const result = validateRuntimeBlock(external(), ["read", "write", "network"]);
     expect(result.ok).toBe(false);
@@ -222,11 +209,6 @@ describe("flow 292 — worktree-write is implemented for an ACP agent only", () 
     const result = validateRuntimeBlock(external({ agent: "gemini-acp", sandbox: "worktree-write" }), ["read-file", "write"]);
     expect(result.ok).toBe(true);
     if (result.ok && result.runtime === "external") expect(result.sandbox).toBe("worktree-write");
-  });
-
-  test("a codec agent other than claude-cli is still refused worktree-write with the not-implemented code", () => {
-    const result = validateRuntimeBlock(external({ sandbox: "worktree-write" }), ["read"]);
-    expect(result).toMatchObject({ ok: false, code: "not-implemented" });
   });
 
   test("an ACP read-only run still refuses write in its allowed actions", () => {

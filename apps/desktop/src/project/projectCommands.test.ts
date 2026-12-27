@@ -85,10 +85,6 @@ const EXISTING: ProjectCommand[] = [
   { id: "wiki-refresh", group: "Wiki", label: "Wiki refresh", description: "Regenerate Reference blocks from the graph", args: ["wiki", "refresh"] },
 ];
 
-/** One group's entries in menu order, without the free-text description. */
-const inGroup = (group: string) =>
-  PROJECT_COMMANDS.filter((c) => c.group === group).map((c) => ({ id: c.id, label: c.label, args: [...c.args] }));
-
 test("AC8: the menu commands fall in the Project, Check and Wiki groups, each with a unique id", () => {
   const ids = PROJECT_COMMANDS.map((c) => c.id);
   expect(new Set(ids).size).toBe(ids.length);
@@ -98,24 +94,6 @@ test("AC8: the menu commands fall in the Project, Check and Wiki groups, each wi
   expect(PROJECT_COMMANDS.some((c) => c.args.includes("enrich"))).toBe(false);
 });
 
-test("AC8: Project adds Graph build (gdgraph build) and Sync (sync --apply) after Init and Update", () => {
-  expect(inGroup("Project")).toEqual([
-    { id: "init", label: "Init", args: ["init"] },
-    { id: "update", label: "Update", args: ["update"] },
-    { id: "graph-build", label: "Graph build", args: ["gdgraph", "build"] },
-    { id: "sync", label: "Sync", args: ["sync", "--apply"] },
-  ]);
-});
-
-test("AC8: the Check group holds Status, Doctor, Standard doctor and Review doctor", () => {
-  expect(inGroup("Check")).toEqual([
-    { id: "status", label: "Status", args: ["status"] },
-    { id: "doctor", label: "Doctor", args: ["doctor"] },
-    { id: "standard-doctor", label: "Standard doctor", args: ["standard", "doctor"] },
-    { id: "review-doctor", label: "Review doctor", args: ["review", "doctor", "--exit-zero"] },
-  ]);
-});
-
 test("Diagnose runs the review doctor for that pull request's URL", () => {
   expect(reviewDoctorArgs("Org/Repo", 9409)).toEqual(["review", "doctor", "--pr", "https://github.com/Org/Repo/pull/9409", "--exit-zero"]);
   expect(commandLine(reviewDoctorArgs("Org/Repo", 9409))).toBe("keryx review doctor --pr https://github.com/Org/Repo/pull/9409 --exit-zero");
@@ -123,5 +101,4 @@ test("Diagnose runs the review doctor for that pull request's URL", () => {
 
 test("AC8: Init, Update and the six Wiki entries are unchanged", () => {
   for (const want of EXISTING) expect(PROJECT_COMMANDS.find((c) => c.id === want.id)).toEqual(want);
-  expect(inGroup("Wiki").map((c) => c.id)).toEqual(["wiki-status", "wiki-collect", "wiki-index", "wiki-validate", "wiki-freshness", "wiki-refresh"]);
 });

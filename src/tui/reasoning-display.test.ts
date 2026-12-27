@@ -2,13 +2,11 @@ import { expect, test } from "bun:test";
 import {
   formatReasoningBlockSummary,
   formatReasoningDurationSeconds,
-  formatReasoningHeader,
   formatReasoningOneLiner,
   formatReasoningTokenCount,
   parseThinkDisplayMode,
   reasoningLivePreviewLines,
   resolveThinkDisplayMode,
-  THINK_DISPLAY_MODES,
 } from "./reasoning-display";
 
 // --- flow 268 T17 (AC16): duration/token primitives -------------------------
@@ -32,44 +30,15 @@ test("formatReasoningTokenCount formats sub-1000 exactly and 1000+ as one-decima
 
 // --- flow 268 T17 (AC16): header formatters ---------------------------------
 
-test("formatReasoningHeader: duration + tokens", () => {
-  expect(formatReasoningHeader({ hasText: true, redacted: false, durationMs: 12_000, tokens: 1800 })).toBe(
-    "◆ thought for 12s · 1.8k tokens",
-  );
-});
-
-test("formatReasoningHeader: duration only (tokens unknown)", () => {
-  expect(formatReasoningHeader({ hasText: true, redacted: false, durationMs: 12_000 })).toBe("◆ thought for 12s");
-});
-
-test("formatReasoningHeader: tokens only (duration unknown)", () => {
-  expect(formatReasoningHeader({ hasText: true, redacted: false, tokens: 1800 })).toBe("◆ thought · 1.8k tokens");
-});
-
-test("formatReasoningHeader: nothing known", () => {
-  expect(formatReasoningHeader({ hasText: true, redacted: false })).toBe("◆ thought");
-});
-
-test("formatReasoningHeader: redacted with no visible text and no duration", () => {
-  expect(formatReasoningHeader({ hasText: false, redacted: true })).toBe("◆ thought · hidden by provider");
-});
-
-test("formatReasoningHeader: redacted with no visible text but a known duration", () => {
-  expect(formatReasoningHeader({ hasText: false, redacted: true, durationMs: 12_000 })).toBe(
-    "◆ thought for 12s · hidden by provider",
-  );
-});
-
-test("formatReasoningHeader: partially redacted round WITH visible text omits the hidden fragment", () => {
-  expect(formatReasoningHeader({ hasText: true, redacted: true, durationMs: 5_000 })).toBe("◆ thought for 5s");
-});
-
 test("formatReasoningBlockSummary mirrors the header without the ◆ thought prefix", () => {
   expect(formatReasoningBlockSummary({ hasText: true, redacted: false, durationMs: 12_000, tokens: 1800 })).toBe(
     "for 12s · 1.8k tokens",
   );
   expect(formatReasoningBlockSummary({ hasText: true, redacted: false })).toBe("");
   expect(formatReasoningBlockSummary({ hasText: false, redacted: true })).toBe("hidden by provider");
+  expect(formatReasoningBlockSummary({ hasText: true, redacted: true, durationMs: 5_000 })).toBe("for 5s");
+  expect(formatReasoningBlockSummary({ hasText: true, redacted: false, durationMs: 12_000 })).toBe("for 12s");
+  expect(formatReasoningBlockSummary({ hasText: true, redacted: false, tokens: 1800 })).toBe("1.8k tokens");
 });
 
 test("formatReasoningOneLiner: duration known, keeps the (N lines) suffix", () => {
@@ -108,10 +77,6 @@ test("resolveThinkDisplayMode falls back to auto for absent or invalid persisted
   expect(resolveThinkDisplayMode(undefined)).toBe("auto");
   expect(resolveThinkDisplayMode("not-a-mode")).toBe("auto");
   expect(resolveThinkDisplayMode("expand")).toBe("expand");
-});
-
-test("THINK_DISPLAY_MODES lists every mode /think's usage line advertises", () => {
-  expect(THINK_DISPLAY_MODES).toEqual(["auto", "expand", "hide"]);
 });
 
 // --- flow 268 T17 (AC16): live preview line selection -----------------------

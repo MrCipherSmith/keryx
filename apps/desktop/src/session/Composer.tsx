@@ -406,8 +406,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     const finishSend = localDraft.beginSend(sentFiles);
     let ok = false;
     try {
-      // The comments argument is only passed when there are some, so a send without them looks as it always did.
-      ok = await (comments.length > 0 ? onSend(t, images, local, comments) : onSend(t, images, local));
+      ok = await onSend(t, images, local, comments);
     } finally {
       finishSend(ok);
     }

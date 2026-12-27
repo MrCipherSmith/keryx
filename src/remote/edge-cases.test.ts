@@ -11,7 +11,6 @@ import {
   DEFAULT_ORPHAN_MS,
   DEFAULT_REMOTE_PERMISSION_MODE,
   DEFAULT_RUN_TIMEOUT_MS,
-  LEGACY_RUN_TIMEOUT_MS,
   loadRemoteConfig,
   parseRemoteConfig,
   saveRemoteConfig,
@@ -284,9 +283,8 @@ describe("config", () => {
       },
     });
     expect(DEFAULT_ORPHAN_MS).toBe(10 * 60_000);
-    // Flow 396: no run limit by default (the old 30 minutes is LEGACY_RUN_TIMEOUT_MS, an explicit opt-in).
+    // Flow 396: no run limit by default (a limit is an explicit opt-in).
     expect(DEFAULT_RUN_TIMEOUT_MS).toBe(0);
-    expect(LEGACY_RUN_TIMEOUT_MS).toBe(30 * 60_000);
     expect(DEFAULT_APPROVAL_WAIT_MS).toBe(15 * 60_000);
   });
 

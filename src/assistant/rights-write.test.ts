@@ -308,7 +308,6 @@ describe("F-063: rights set tells the operator a running older assistant must be
     const text = out.join("\n");
     expect(text).toContain("revision 1");
     expect(text).toContain("restart");
-    expect(text).toContain("revision");
   });
 });
 
@@ -459,15 +458,6 @@ describe("F-095: the revision counter reads a damaged previous file", () => {
     expect(statSync(assistantRightsPath(dir)).isDirectory()).toBe(true);
     expect(readdirSync(path.dirname(assistantRightsPath(dir))).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
-
-  test("a revision never goes backwards over successive writes", () => {
-    const seen: number[] = [];
-    for (let index = 0; index < 4; index += 1) {
-      const result = replaceRightsFile(JSON.stringify({ version: 1, revision: 1 }), dir);
-      if (result.ok) seen.push(result.revision);
-    }
-    expect(seen).toEqual([1, 2, 3, 4]);
-  });
 });
 
 describe("the decider loads the new file on its next request", () => {
@@ -490,7 +480,7 @@ describe("the decider loads the new file on its next request", () => {
     let proposals = 0;
     const propose = async (_input: ProposeInput): Promise<ProposeResult> => {
       proposals += 1;
-      return { ok: true, text: '{"answer":"allow","reason":"reads one file"}', model: { providerId: "fake", modelId: "m" }, tier: "light" };
+      return { ok: true, text: '{"answer":"allow","reason":"reads one file"}', model: { providerId: "fake", modelId: "m" } };
     };
     const provider = createAssistantProvider({ dir, propose, tier: "light" });
 

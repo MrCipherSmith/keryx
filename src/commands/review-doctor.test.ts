@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -57,10 +57,9 @@ describe("runReviewDoctor exit code", () => {
   test("findings exit 1; --exit-zero keeps the report and exits 0, for runners that read 1 as a failed command", async () => {
     const previousData = process.env.KERYX_DATA_DIR;
     const previousExit = process.exitCode;
-    const write = process.stdout.write.bind(process.stdout);
     let printed = "";
     process.env.KERYX_DATA_DIR = deskRoot;
-    process.stdout.write = ((chunk: string | Uint8Array) => { printed += String(chunk); return true; }) as typeof process.stdout.write;
+    const log = spyOn(console, "log").mockImplementation((text: string) => void (printed += text));
     try {
       const args = ["--pr", "https://github.com/Org/Repo/pull/8", "--cwd", project];
       process.exitCode = 0;
@@ -73,7 +72,7 @@ describe("runReviewDoctor exit code", () => {
       expect(process.exitCode).toBe(0);
       expect(printed).toContain("nothing-found");
     } finally {
-      process.stdout.write = write;
+      log.mockRestore();
       process.exitCode = previousExit;
       if (previousData === undefined) delete process.env.KERYX_DATA_DIR;
       else process.env.KERYX_DATA_DIR = previousData;

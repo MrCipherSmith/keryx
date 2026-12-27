@@ -9,7 +9,6 @@ import {
   readProjectContextConfig,
   resolveMaxBytes,
   writeProjectContextEnforcement,
-  writeProjectContextMaxBytes,
 } from "./project-context-config";
 
 const roots: string[] = [];
@@ -89,11 +88,10 @@ test("an invalid --max-bytes flag falls back to the configured cap and warns", a
 test("writes keep every other key and create the block when it is missing", async () => {
   const root = await project({ review: { jev: { edit_guard: true } }, gdskills: { other: 1 } });
   await writeProjectContextEnforcement(root, "block");
-  await writeProjectContextMaxBytes(root, 65536);
   const written = JSON.parse(await readFile(path.join(root, ".metaproject/tasks.config.json"), "utf8"));
   expect(written.review.jev.edit_guard).toBe(true);
   expect(written.gdskills.other).toBe(1);
-  expect(written.gdskills.projectContext).toEqual({ enforcement: "block", maxBytes: 65536 });
+  expect(written.gdskills.projectContext).toEqual({ enforcement: "block" });
   expect((await readProjectContextConfig(root)).enforcement).toBe("block");
 });
 
@@ -107,9 +105,4 @@ test("a write refuses to overwrite a config file that is not valid JSON", async 
   const root = await project("{broken");
   await expect(writeProjectContextEnforcement(root, "block")).rejects.toThrow("not valid JSON");
   expect(await readFile(path.join(root, ".metaproject/tasks.config.json"), "utf8")).toBe("{broken");
-});
-
-test("a write refuses an out-of-range cap", async () => {
-  const root = await project();
-  await expect(writeProjectContextMaxBytes(root, 100)).rejects.toThrow("4096");
 });

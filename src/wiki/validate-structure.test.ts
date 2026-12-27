@@ -115,11 +115,4 @@ describe("the sentinel is not a path (regression)", () => {
     });
     expect(await issuesOf(cwd, "describes")).toEqual([]);
   });
-
-  test("a genuinely missing path is still reported", async () => {
-    const cwd = await project({
-      "components/a.md": `${HEAD}Describes:\n  - src/gone.ts\n\n## Overview\n\nProse.\n`,
-    });
-    expect((await issuesOf(cwd, "describes")).join(" ")).toContain("src/gone.ts");
-  });
 });

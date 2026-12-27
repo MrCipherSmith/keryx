@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { createWorktree } from "./create";
 import { prepareWorktree, readPrepareState } from "./prepare";
@@ -76,11 +76,6 @@ describe("create + prepare (AC4)", () => {
     expect(printed).not.toContain("also-secret");
   });
 
-  test("keeps the mode of a copied env file", async () => {
-    const created = await create("wt-mode");
-    expect(statSync(path.join(created.path, ".env")).mode & 0o777).toBe(statSync(path.join(project.main, ".env")).mode & 0o777);
-  });
-
   test("a second prepare is a no-op: dependencies skipped, env kept, state recorded", async () => {
     const created = await create("wt-idem");
     const first = await readPrepareState(await gitDirOf(created.path));
@@ -107,6 +102,7 @@ describe("create + prepare (AC4)", () => {
   });
 
   test("a failed install is reported, the worktree is kept and the other steps still run", async () => {
+    rmSync(path.join(project.main, "node_modules"), { recursive: true, force: true });
     const created = await createWorktree({
       cwd: project.main,
       name: "wt-fail",
@@ -115,15 +111,9 @@ describe("create + prepare (AC4)", () => {
       runInstall: async () => ({ code: 1, stderr: "registry unreachable" }),
       isPortFree: everyPortFree,
     });
-    // The copy-on-write clone may satisfy the dependency without an install; force one by
-    // checking the report shape either way.
-    if (created.prepare.deps?.[0]?.method === "clone") {
-      expect(created.prepare.ok).toBe(true);
-    } else {
-      expect(created.prepare.ok).toBe(false);
-      expect(created.prepare.errors.join("\n")).toContain("registry unreachable");
-      expect(created.prepare.ports).toBeDefined();
-    }
+    expect(created.prepare.ok).toBe(false);
+    expect(created.prepare.errors.join("\n")).toContain("registry unreachable");
+    expect(created.prepare.ports).toBeDefined();
     expect(existsSync(created.path)).toBe(true);
   });
 

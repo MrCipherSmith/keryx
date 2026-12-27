@@ -30,7 +30,6 @@ test("P0-7: approval-context advisory lookup is best-effort and purity-character
         return result;
       },
       readWiki: async ({ path: filePath }) => ({ path: filePath, content: "", isError: false }),
-      describeContext: async () => ({ root, graphNodes: 0, graphEdges: 0, hasWikiIndex: false }),
     };
     const before = await snapshotProject(root, SNAPSHOT_OPTIONS);
     const context = await buildApprovalContext(port, "bun test src/memory/service.ts authority boundary");

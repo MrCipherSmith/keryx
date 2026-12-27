@@ -48,8 +48,6 @@ export type NormalizedEntrypointTargets = {
   legacy: LegacyEntrypoint[];
   /** `root` items that were dropped: unknown shapes, unknown runtimes, unsafe paths, duplicates. */
   ignored: unknown[];
-  /** True when the manifest does not already hold exactly `targets`. */
-  needsRewrite: boolean;
 };
 
 const RUNTIMES: readonly EntrypointRuntime[] = ["claude", "codex"];
@@ -136,10 +134,7 @@ export function normalizeEntrypointTargets(agentEntrypoints: unknown): Normalize
   }
 
   const targets: EntrypointTargets = { root, claudeSettings };
-  const needsRewrite =
-    JSON.stringify(raw.root) !== JSON.stringify(targets.root) ||
-    JSON.stringify(raw.claudeSettings) !== JSON.stringify(targets.claudeSettings);
-  return { targets, legacy, ignored, needsRewrite };
+  return { targets, legacy, ignored };
 }
 
 /**

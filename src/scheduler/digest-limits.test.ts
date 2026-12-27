@@ -124,12 +124,13 @@ describe("AC7: the time limit", () => {
 
   test("the limit trips once: the first reason stays, whatever trips after it", () => {
     const timer = manualTimeout();
-    const limits = startLimits({ maxSeconds: 5, memoryLimitMb: 100 }, { armTimeout: timer.armTimeout, rssMb: () => 500, armWatch: () => () => {} });
+    let rss = 500;
+    const limits = startLimits({ maxSeconds: 5, memoryLimitMb: 100 }, { armTimeout: timer.armTimeout, rssMb: () => rss, armWatch: () => () => {} });
     timer.fire();
+    rss = 1000;
     expect(limits.tripped()).toBe("timeout");
     expect(limits.signal.aborted).toBe(true);
     expect(limits.checkpoint()).toBe(true);
-    limits.spendStopped();
     expect(limits.tripped()).toBe("timeout");
     expect(limits.reason()).toBe("timed out after 5s");
     limits.dispose();
@@ -308,12 +309,6 @@ describe("AC7: the dollar limit", () => {
     clock.advance(10 * 60_000);
     await runDigest(env, name, { runGh: gh().run, now: clock.now, sink, makeProvider: () => provider });
     expect(provider.calls()).toBe(0);
-    expect((await lastRecord()).cost).toMatchObject({ recorded: true, usd: 0 });
-  });
-
-  test("the gh calls cost nothing: the digest's money is only ever the summary", async () => {
-    name = await addDigestSchedule(env);
-    await runDigest(env, name, { runGh: gh().run, summarize: fakeSummary().summarize, now: clock.now, sink });
     expect((await lastRecord()).cost).toMatchObject({ recorded: true, usd: 0 });
   });
 });

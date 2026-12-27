@@ -158,14 +158,8 @@ test("Z.AI GLM uses versioned paas/v4 endpoints (no /v1) via path overrides", ()
   expect(coding?.baseUrl).toBe("https://api.z.ai/api/coding/paas/v4");
 });
 
-test("Z.AI curated fallbacks include current GLM-5.x / Coding Plan models", () => {
-  const zai = providerByName("zai");
+test("Z.AI Coding Plan fallbacks list the newest model first", () => {
   const coding = providerByName("zai-coding");
-  expect(zai?.models).toContain("glm-5.2");
-  expect(zai?.models).toContain("glm-5.1");
-  expect(coding?.models).toContain("glm-5.2");
-  expect(coding?.models).toContain("glm-5-turbo");
-  expect(coding?.models).toContain("glm-4.7");
   // Newest first so a fallback-only picker surfaces 5.2 without scrolling.
   expect(coding?.models[0]).toBe("glm-5.2");
 });
@@ -225,19 +219,6 @@ test("fetchOpenAiCompatModels: default /v1/models path; no auth header without a
   expect(models).toEqual(["deepseek-chat"]);
   expect(calledUrl).toBe("https://api.deepseek.com/v1/models");
   expect(hadAuth).toBe(false);
-});
-
-test("fetchOpenAiCompatModels: local keyless provider can be probed without auth", async () => {
-  const rapid = providerByName("rapid-mlx");
-  expect(rapid).toBeDefined();
-  let calledWithAuth: string | undefined;
-  const fetchFn = (async (_url: string, init?: RequestInit) => {
-    calledWithAuth = (init?.headers as Record<string, string> | undefined)?.authorization;
-    return { ok: true, json: async () => ({ data: [{ id: "qwen3.5-9b-4bit" }] }) } as Response;
-  }) as unknown as typeof fetch;
-  const models = await fetchOpenAiCompatModels(fetchFn, rapid!);
-  expect(models).toEqual(["qwen3.5-9b-4bit"]);
-  expect(calledWithAuth).toBeUndefined();
 });
 
 test("fetchOpenAiCompatModels: returns no models on non-2xx / throw / empty", async () => {

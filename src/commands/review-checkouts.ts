@@ -8,6 +8,7 @@
 import { hostname } from "node:os";
 import path from "node:path";
 import { resolveProjectRoot } from "../lib/contained-path";
+import { printLine, printText } from "../lib/terminal-print";
 import { deskRunRoot } from "../review/desk-run-store";
 import { findLeftoverCheckouts, removeLeftoverCheckouts, type LeftoverCheckout } from "../review/package-checkouts";
 import { readReviewCheckoutsEntry, readReviewCheckoutsLast, readReviewCheckoutsUnfinished, scheduleReviewCheckouts, unscheduleReviewCheckouts } from "../scheduler/review-checkouts-job";
@@ -78,9 +79,13 @@ function describe(checkout: LeftoverCheckout, projectRoot: string): string {
 
 /** Runs the command; returns the process exit code. */
 export async function runReviewCheckouts(args: readonly string[], deps: ReviewCheckoutsDeps = {}): Promise<number> {
-  const log = deps.log ?? ((line: string) => console.log(line));
+  const log = deps.log ?? printLine;
+  const logJson = (value: unknown): void => {
+    if (deps.log === undefined) console.log(JSON.stringify(value, null, 2));
+    else deps.log(JSON.stringify(value, null, 2));
+  };
   if (args.includes("--help") || args.includes("-h")) {
-    log(CHECKOUTS_HELP);
+    (deps.log ?? printText)(CHECKOUTS_HELP);
     return 0;
   }
   const projectRoot = resolveProjectRoot(deps.cwd ?? process.cwd());
@@ -117,7 +122,7 @@ export async function runReviewCheckouts(args: readonly string[], deps: ReviewCh
     const last = entry === undefined ? undefined : await readReviewCheckoutsLast(projectRoot);
     if (args.includes("--json")) {
       const unfinished = entry === undefined ? undefined : await readReviewCheckoutsUnfinished(projectRoot);
-      log(JSON.stringify({ found, ...(entry !== undefined ? { schedule: { ...entry, ...(last !== undefined ? { last } : {}), ...(unfinished !== undefined ? { unfinished } : {}) } } : {}) }, null, 2));
+      logJson({ found, ...(entry !== undefined ? { schedule: { ...entry, ...(last !== undefined ? { last } : {}), ...(unfinished !== undefined ? { unfinished } : {}) } } : {}) });
     }
     else if (found.length === 0) log("review checkouts: none left");
     else {
@@ -143,7 +148,7 @@ export async function runReviewCheckouts(args: readonly string[], deps: ReviewCh
     return 0;
   }
   const result = await removeLeftoverCheckouts(projectRoot, found, { attemptsRoot, includeOpen, includeRemnants, openIdleDays: idleDays });
-  if (args.includes("--json")) log(JSON.stringify(result, null, 2));
+  if (args.includes("--json")) logJson(result);
   else {
     log(`review checkouts: removed ${result.removed.length}, kept ${result.kept.length}, failed ${result.failed.length}`);
     for (const checkout of result.removed) log(`  removed ${describe(checkout, projectRoot)}`);

@@ -188,7 +188,7 @@ export async function runJevSelect(args: string[]): Promise<void> {
   // selection lever nobody has measured yet must never cost reviewer
   // coverage on its own account. `apiKey` is resolved BEFORE the gate (flow
   // 346) so the shared default-on resolver can see whether a credential is
-  // actually available — see `readJevSelectEnabled`'s own doc.
+  // actually available — see `readJevSelectEnabledDetailed`'s own doc.
   const apiKey = fixturesDir === undefined ? resolveJevApiKey(process.env) : undefined;
   const selectGate =
     fixturesDir === undefined ? await readJevSelectEnabledDetailed(cwd, { jevAvailable: apiKey !== undefined && apiKey.length > 0 }) : undefined;

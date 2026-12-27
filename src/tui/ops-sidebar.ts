@@ -6,7 +6,7 @@
 // `handleCommand`. The headless tests mount the very same function on a real
 // shell chrome, so what they prove is the shipped wiring, not a replica.
 //
-// Section order in `sidebarTop` is fixed: sb-jobs → sb-governance →
+// Section order in `sidebarTop` is fixed: sb-governance →
 // sb-triggers → (flow 295) sb-schedules. Flow 295 mounts its section after
 // calling this, and can subscribe to `ops.watcher` instead of starting a
 // second poller.

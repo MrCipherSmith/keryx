@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createFlowService } from "../flow/service";
 import { completionStateNote } from "./flow";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 let root = "";
@@ -16,7 +17,7 @@ async function git(...args: string[]): Promise<void> {
 }
 
 async function keryx(args: string[]): Promise<{ code: number; output: string }> {
-  const proc = Bun.spawn([process.execPath, CLI, ...args], {
+  const proc = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], {
     cwd: root,
     stdout: "pipe",
     stderr: "pipe",

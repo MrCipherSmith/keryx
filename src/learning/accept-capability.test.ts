@@ -3,7 +3,7 @@
 // (and, once T8 lands, accept.ts) may import it" an enforced property rather
 // than a convention nobody checks.
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createAcceptCapability, isAcceptCapability } from "./accept-capability";
 
@@ -52,10 +52,6 @@ describe("accept-capability import discipline", () => {
   test("self-check: the pattern actually matches this file's own import", () => {
     const content = readFileSync(path.join(SRC_ROOT, "learning", "accept-capability.test.ts"), "utf8");
     expect(IMPORT_SPECIFIER_PATTERN.test(content)).toBe(true);
-  });
-
-  test("sanity: the audit actually inspects files (self-check)", () => {
-    expect(statSync(path.join(SRC_ROOT, "learning", "accept-capability.ts")).isFile()).toBe(true);
   });
 });
 

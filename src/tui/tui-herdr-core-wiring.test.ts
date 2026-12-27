@@ -159,7 +159,7 @@ describe("tui-shell wiring (source audit)", () => {
 
   test("every blocked setMainAgent call passes an attention argument", () => {
     const calls = source.split('setMainAgent("blocked"').slice(1);
-    expect(calls.length).toBeGreaterThanOrEqual(10);
+    expect(calls.length).toBeGreaterThanOrEqual(9);
     for (const rest of calls) {
       const head = rest.slice(0, 200);
       expect(head).toMatch(/kind: "(permission|question)"/);

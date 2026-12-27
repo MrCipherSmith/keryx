@@ -10,7 +10,6 @@ import type { NormalizedMessage } from "../../src/harness/provider/types";
 import {
   CLEARED_PREFIX,
   COLLAPSED_PREFIX,
-  MIN_VOLUME_TOKENS,
   MechanismTracker,
   VolumeTracker,
   codexVolume,
@@ -124,10 +123,6 @@ describe("VolumeTracker", () => {
     for (let i = 0; i < 4; i += 1) shallow.onToolCall("read_file", JSON.stringify({ path: `${prefix}mod-0${i}.ts` }));
     shallow.onToolResult("x");
     expect(shallow.result().volumeOk).toBe(false);
-  });
-
-  test("the default floor is the documented 60K tokens", () => {
-    expect(MIN_VOLUME_TOKENS).toBe(60_000);
   });
 });
 

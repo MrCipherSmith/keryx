@@ -172,12 +172,6 @@ test("the send keys are the Send button's tooltip, and the row keeps its text fo
   await act(() => root.render(null));
 });
 
-test("a long provider or model label carries its full text in the title and truncates", async () => {
-  await act(() => root.render(createElement(Composer, props("H", createRef()))));
-  const labels = Array.from(host.querySelectorAll<HTMLElement>(".chip-btn .truncate"));
-  for (const l of labels) expect(l.getAttribute("title")).toBe(l.textContent);
-});
-
 // ---- provider accounts (flow 542) ---------------------------------------------------------------------
 
 test("an account's models show its name on the provider chip and in the menu; the value stays the account id", async () => {

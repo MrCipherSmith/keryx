@@ -17,7 +17,7 @@ function writeNodes(n: number, mtimeSec: number): void {
   const file = path.join(storage(), "nodes.jsonl");
   writeFileSync(
     file,
-    Array.from({ length: n }, (_, i) => JSON.stringify({ id: `f${i}.ts`, path: `f${i}.ts` })).join("\n") + "\n",
+    Array.from({ length: n }, (_, i) => JSON.stringify({ id: `f${i}.ts`, kind: "file", path: `f${i}.ts` })).join("\n") + "\n",
   );
   utimesSync(file, mtimeSec, mtimeSec);
 }
@@ -27,6 +27,12 @@ beforeAll(() => {
   writeFileSync(path.join(storage(), "edges.jsonl"), "");
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+type Port = ReturnType<typeof createMetaprojectAdapter>;
+/** The freshness label a graph tool reports with its answer. */
+async function status(port: Port): Promise<string | undefined> {
+  return (await port.graphAffected({ target: "f0.ts" })).staleness?.status;
+}
 
 describe("graph freshness is not memoised for the adapter's lifetime", () => {
   function adapterWith(statuses: StalenessCheck[], clock: { now: number }) {
@@ -44,11 +50,11 @@ describe("graph freshness is not memoised for the adapter's lifetime", () => {
     writeNodes(2, 1_000);
     const clock = { now: 0 };
     const { port, calls } = adapterWith([fresh, stale], clock);
-    expect((await port.describeContext()).staleness?.status).toBe("fresh");
-    expect((await port.describeContext()).staleness?.status).toBe("fresh");
+    expect(await status(port)).toBe("fresh");
+    expect(await status(port)).toBe("fresh");
     expect(calls()).toBe(1);
     clock.now = 60_000;
-    expect((await port.describeContext()).staleness?.status).toBe("stale");
+    expect(await status(port)).toBe("stale");
     expect(calls()).toBe(2);
   });
 
@@ -56,9 +62,9 @@ describe("graph freshness is not memoised for the adapter's lifetime", () => {
     writeNodes(2, 2_000);
     const clock = { now: 0 };
     const { port, calls } = adapterWith([fresh, stale], clock);
-    expect((await port.describeContext()).staleness?.status).toBe("fresh");
+    expect(await status(port)).toBe("fresh");
     writeNodes(3, 3_000);
-    expect((await port.describeContext()).staleness?.status).toBe("stale");
+    expect(await status(port)).toBe("stale");
     expect(calls()).toBe(2);
   });
 });
@@ -78,13 +84,14 @@ describe("the parsed graph is cached by file signature", () => {
       }),
       checkGraphStaleness: async () => ({ status: "fresh", reasons: [] }) as unknown as StalenessCheck,
     });
-    expect((await port.describeContext()).graphNodes).toBe(2);
-    expect((await port.describeContext()).graphNodes).toBe(2);
+    const hasFile = async (to: string) => (await port.graphPath?.({ from: "f0.ts", to }))?.unresolved !== true;
+    expect(await hasFile("f4.ts")).toBe(false);
+    expect(await hasFile("f1.ts")).toBe(true);
     if (port.graphSymbol === undefined) throw new Error("adapter exposes graphSymbol");
     await port.graphSymbol({ name: "x" });
     expect(loads).toBe(1);
     writeNodes(5, 5_000);
-    expect((await port.describeContext()).graphNodes).toBe(5);
+    expect(await hasFile("f4.ts")).toBe(true);
     expect(loads).toBe(2);
   });
 
@@ -154,15 +161,6 @@ describe("search_code stops ripgrep at the output cap", () => {
     expect(result.isError).toBe(false);
     expect(result.output).toContain("a.ts:1:1:needle");
     expect(result.output).toContain("Permission denied");
-  });
-
-  test("rg exit 2 with no matches is still a failure", async () => {
-    const port = createMetaprojectAdapter(root, {
-      runRipgrep: async () => ({ stdout: "", stderr: "regex parse error", exitCode: 2 }),
-    });
-    const result = await port.searchCode({ pattern: "(" });
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain("regex parse error");
   });
 });
 

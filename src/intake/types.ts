@@ -51,7 +51,6 @@ export interface IntakeEvent {
   readonly url?: string;
   /** `updatedAt` (a run's `createdAt`, a comment's `createdAt`, a board entry's `status|closedAt|verdict`). */
   readonly stamp: string;
-  readonly author?: string;
   /** Untrusted text for the assessor only: a ticket body or a comment. Never stored. */
   readonly body?: string;
 }

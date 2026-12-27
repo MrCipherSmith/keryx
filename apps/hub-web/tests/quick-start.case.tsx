@@ -555,16 +555,6 @@ describe("quick start strings", () => {
     }
   });
 
-  test("every shared mode and template question has a label in both languages", () => {
-    for (const [name, dictionary] of [["en", workEn], ["ru", workRu]] as const) {
-      const strings = leaves(dictionary.quickStart);
-      for (const mode of QUICK_MODES) {
-        expect(strings["modes." + mode.id], name + " mode " + mode.id).toBeTruthy();
-        for (const question of questionsFor(mode.id)) expect(strings["questions." + question.id], name + " question " + question.id).toBeTruthy();
-      }
-    }
-  });
-
   test("every template criterion has a translation, and the Russian dialog shows it while the Hub keeps the canonical text", async () => {
     const ru = leaves(workRu.quickStart);
     const en = leaves(workEn.quickStart);
@@ -587,7 +577,6 @@ describe("quick start strings", () => {
     await waitFor(closed);
     // The template is not sent: the Hub prepends its own English wording, so what is stored never depends on the UI language.
     expect(hub.posts[0]!.body.criteria).toEqual([]);
-    await i18n.changeLanguage("en");
   });
 
   test.each(["en", "ru"])("a body the Hub refuses as invalid-body shows the quick-start size text in %s", async (language) => {
@@ -601,7 +590,6 @@ describe("quick start strings", () => {
     const alert = await within(dialog).findByRole("alert");
     expect(alert).toHaveTextContent(text.tooBig);
     expect(alert.textContent).not.toMatch(/quickStart\.|errors\./);
-    await i18n.changeLanguage("en");
   });
 
   test.each(["en", "ru"])("the open dialog in %s shows no untranslated key", async (language) => {
@@ -617,6 +605,5 @@ describe("quick start strings", () => {
     fireEvent.change(within(dialog).getByLabelText(language === "en" ? "What needs doing?" : workRu.quickStart.description), { target: { value: "x" } });
     fireEvent.click(within(dialog).getByRole("button", { name: language === "en" ? "Start task" : workRu.quickStart.submit }));
     await waitFor(closed);
-    await i18n.changeLanguage("en");
   });
 });

@@ -258,6 +258,11 @@ describe("scope_drift — tool call targets a path outside the dispatch's declar
     expect(kindsOf(triggers)).not.toContain("scope_drift");
   });
 
+  test("the worktree named through macOS's /private link is not outside itself", () => {
+    const events: ExternalEvent[] = [{ kind: "tool_call", name: "Read", detail: '{"file_path":"/private/tmp/wt-1/a.ts"}' }];
+    expect(kindsOf(detect(events, baseConfig({ declaredScopePath: "/tmp/wt-1" })))).not.toContain("scope_drift");
+  });
+
   test("AT MOST ONE scope_drift even with two offending tool calls", () => {
     const events: ExternalEvent[] = [
       { kind: "tool_call", name: "Read", detail: '{"file_path":"/etc/passwd"}' },

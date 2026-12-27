@@ -112,8 +112,7 @@ const READERS: ReadonlyArray<{ file: string; label: string; call: string }> = [
     file: "serve-credentials.json",
     label: "readServeCredential",
     call: `const m = await import("SRC/lib/serve-credential.ts");
-           m.readServeCredential(DIR);
-           m.loadServeCredential(DIR);`,
+           m.readServeCredential(DIR);`,
   },
 ];
 
@@ -764,70 +763,31 @@ describe("every reader of the shared config directory goes through the bounded h
       .map(([file]) => file);
   }
 
-  test("the importer predicate sees every loading position and spelling", () => {
+  test("the importer predicate reports a real load and neither a mention nor another module", () => {
     // The self-check, planting what the PREVIOUS version could not see rather
     // than what the current one already matches. That inversion is the recorded
     // lesson, and all four guards rewritten last round violated it — each
-    // planted only the shapes its new regex had just learned.
+    // planted only the shapes its new regex had just learned. Every other
+    // loading position and spelling is pinned on `loadsModule` itself in
+    // `config-dir.ast.test.ts`.
     const planted = new Map([
-      ["probe/static.ts", 'import { code } from "./config-dir.scan";'],
-      ["probe/re-export.ts", 'export { code } from "../lib/config-dir.scan";'],
-      ["probe/require.ts", 'const { code } = require("./config-dir.scan");'],
-      ["probe/dynamic.ts", 'const m = await import("./config-dir.scan");'],
-      // The four that defeated the regex.
+      // Defeated the regex.
       ["probe/extension.ts", 'import { code } from "./config-dir.scan.ts";'],
-      ["probe/js-extension.ts", 'const m = require("./config-dir.scan.js");'],
-      ["probe/side-effect.ts", 'import "./config-dir.scan";'],
-      ["probe/template.ts", "const m = await import(`../lib/config-dir.scan`);"],
       // Neither of these loads it.
       ["probe/comment.ts", "// see ./config-dir.scan for what the scan can do"],
       ["probe/unrelated.ts", 'import { readConfigFile } from "./config-dir";'],
     ]);
-    expect(scannerImporters(planted).sort()).toEqual([
-      "probe/dynamic.ts",
-      "probe/extension.ts",
-      "probe/js-extension.ts",
-      "probe/re-export.ts",
-      "probe/require.ts",
-      "probe/side-effect.ts",
-      "probe/static.ts",
-      "probe/template.ts",
-    ]);
-  });
-
-  test("only test files import the scanner this guard is built on", () => {
-    // `config-dir.scan.ts` is test-support code in the production source tree.
-    // Its own header argues, correctly, that it must NOT be a `.test.` file:
-    // `sourceFiles()` filters those out, and a scanner that cannot see itself
-    // has a blind spot by construction. That argument is sound and the file
-    // stays where it is.
-    //
-    // What was missing is the pin. It is an ordinary export from `src/lib/`, so
-    // nothing stopped a production module importing it, and it ships in whatever
-    // the build emits from that directory. This round took it from three
-    // importers to five and across a package boundary for the first time —
-    // `harness/policy/profiles.test.ts` is the first `src/harness` -> `src/lib`
-    // edge that takes test scaffolding rather than a runtime utility, into the
-    // most protected module in the tree.
-    //
-    // Its header says it must not be exempt from the rules it implements. This
-    // is the rule it was one short of.
-    //
-    // Equivalent to `scannerImporters(scanTreeSources(SRC))`, but derived from
-    // the cached `importersOfEverything` (see the `beforeAll` above) instead
-    // of re-reading and re-parsing the tree: the predicate is per-file, so
-    // filtering the "everything" importer set down to non-test files gives
-    // the exact same answer as computing it over the non-test subset directly.
-    expect(importersOfEverything.filter((file) => !file.includes(".test."))).toEqual([]);
+    expect(scannerImporters(planted)).toEqual(["probe/extension.ts"]);
   });
 
   test("the importer scan sees the test files that DO import it", () => {
-    // The numerator. `treeSources` filters `.test.` files out, so the assertion
-    // above is over production files only — and would pass just as well if the
-    // predicate matched nothing at all. This drives the same predicate over the
-    // whole tree including tests, and names what it finds. (`allSources`/
-    // `importersOfEverything` are the cached full-tree read and importer scan
-    // from the `beforeAll` above.)
+    // `config-dir.scan.ts` is test-support code in the production source tree
+    // (it must not be a `.test.` file, or `sourceFiles()` would hide it from its
+    // own scan), so nothing else stops a production module importing it and
+    // shipping it. This exact list is that pin: every entry is a test file, and
+    // any new importer fails it. It also shows the predicate matches something.
+    // (`importersOfEverything` is the cached full-tree importer scan from the
+    // `beforeAll` above.)
     const importers = importersOfEverything;
 
     expect(importers).toEqual([
@@ -837,11 +797,6 @@ describe("every reader of the shared config directory goes through the bounded h
       "lib/serve-server.test.ts",
       "session/store.callers.test.ts",
     ]);
-    // Every one a test file, which is the property the guard above asserts the
-    // complement of.
-    for (const importer of importers) {
-      expect({ importer, isTest: importer.includes(".test.") }).toEqual({ importer, isTest: true });
-    }
   });
 
   test("a per-call exemption excuses only that call, not the file", () => {

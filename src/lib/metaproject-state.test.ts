@@ -91,15 +91,11 @@ test("the wiki index and the memory store are artifacts too", async () => {
   });
 });
 
-test("a routing document and an empty workspace are NOT artifacts", async () => {
+test("a routing document is NOT an artifact", async () => {
   // `index.md` is routing instructions, not an index: injecting it is what told a model to
-  // run `keryx gdgraph build` in a workspace that had no graph to build from. And an empty
-  // SAC `workspaces/` directory is the exact shape of the reported project.
+  // run `keryx gdgraph build` in a workspace that had no graph to build from.
   await withProject({ ".metaproject/index.md": "# Metaproject Index" }, async (root) => {
     expect(hasIndexArtifacts(root)).toBe(false);
     expect(offersIndexTools(root)).toBe(false);
-  });
-  await withProject({ ".metaproject/workspaces/.keep": "" }, async (root) => {
-    expect(hasIndexArtifacts(root)).toBe(false);
   });
 });

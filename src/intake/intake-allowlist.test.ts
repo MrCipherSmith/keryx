@@ -9,7 +9,6 @@ import { local, setupIntakeEnv, type IntakeTestEnv } from "./intake.test-helpers
 import { createIntakePressHandler } from "./press";
 import { appendIntakeRecord, readIntakeCardView } from "./store";
 import { type Harness, makeHarness, OWNER_ID, STRANGER_ID, until } from "../remote/remote.test-helpers";
-import { renderIntakeCard } from "./card";
 
 let env: IntakeTestEnv;
 let h: Harness;
@@ -51,7 +50,7 @@ describe("allowlist (AC13)", () => {
     await until(() => h.api.edits.length === 1, "operator edit");
     expect(fakes.flows.initCalls).toHaveLength(1);
     expect(h.api.edits).toHaveLength(1);
-    expect((await readIntakeCardView(env.root, card.id))!.decidedBy).toBe(String(OWNER_ID));
+    expect(await readIntakeCardView(env.root, card.id)).toMatchObject({ state: "taken", decidedBy: String(OWNER_ID) });
   });
 
   test("a press from the operator takes the card and edits it in place without buttons", async () => {
@@ -64,17 +63,7 @@ describe("allowlist (AC13)", () => {
     expect(edit.messageId).toBe(message.messageId);
     const after = h.api.sent.find((m) => m.messageId === message.messageId)!;
     expect(after.inlineKeyboard ?? []).toEqual([]);
-    expect(renderIntakeCard((await readIntakeCardView(env.root, card.id))!, "✅ взято")).toContain("✅ взято");
     await until(() => h.api.answeredCallbacks.length > 0, "toast");
     expect(h.api.answeredCallbacks[0]!.text).toContain("flow 412");
-  });
-
-  test("the stranger's press is the only difference: the same card is still takeable by the operator afterwards", async () => {
-    const { card, fakes, message, data } = await setup();
-    h.api.pushCallback({ fromId: STRANGER_ID, data, threadId: message.messageThreadId!, messageId: message.messageId });
-    h.api.pushCallback({ fromId: OWNER_ID, data, threadId: message.messageThreadId!, messageId: message.messageId });
-    await until(() => (h.api.answeredCallbacks as readonly { text?: string }[]).some((c) => c.text?.includes("flow 412") === true), "operator toast");
-    expect(fakes.flows.initCalls).toHaveLength(1);
-    expect(await readIntakeCardView(env.root, card.id)).toMatchObject({ state: "taken", decidedBy: String(OWNER_ID) });
   });
 });

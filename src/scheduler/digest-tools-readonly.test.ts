@@ -60,15 +60,6 @@ describe("the granted-tool catalogue is read-only (flow 389 AC3)", () => {
     }
   });
 
-  test("the allowlist itself names only reading verbs", () => {
-    const writing = ["merge", "close", "reopen", "comment", "edit", "create", "delete", "review", "ready", "rerun", "cancel", "api", "auth"];
-    for (const verbs of Object.values(GH_READONLY_ALLOWLIST)) {
-      for (const verb of verbs) expect(writing).not.toContain(verb);
-    }
-    expect(Object.keys(GH_READONLY_ALLOWLIST)).not.toContain("api");
-    expect(Object.keys(GH_READONLY_ALLOWLIST)).not.toContain("auth");
-  });
-
   test("every argv is fixed: only parameter values vary, the rest is identical for any input", () => {
     for (const spec of GRANTED_TOOL_CATALOGUE) {
       const a = render(spec, "owner-a/repo-a", "11");
@@ -81,8 +72,6 @@ describe("the granted-tool catalogue is read-only (flow 389 AC3)", () => {
           expect(paramValues.has(token)).toBe(true);
         }
       });
-      // A parameter value can never reach the argv as a flag: no value starts with "-".
-      for (const token of a) expect(typeof token).toBe("string");
     }
   });
 

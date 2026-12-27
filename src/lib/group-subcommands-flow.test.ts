@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { GROUP_SUBCOMMANDS } from "./group-subcommands";
+import { SAFE_BUN_SPAWN_ARGS } from "./safe-exec";
 
 const SRC = path.join(import.meta.dir, "..");
 
@@ -26,7 +27,7 @@ test("`keryx flow outcome author` reaches its handler through the real router", 
   try {
     mkdirSync(path.join(dir, ".metaproject"), { recursive: true });
     const run = (args: string[]) =>
-      spawnSync(process.execPath, [path.join(SRC, "cli.ts"), ...args], { cwd: dir, encoding: "utf8" });
+      spawnSync(process.execPath, [...SAFE_BUN_SPAWN_ARGS, path.join(SRC, "cli.ts"), ...args], { cwd: dir, encoding: "utf8" });
 
     const init = run(["flow", "init", "--title", "route check", "--outcome-author", "human"]);
     expect(init.status).toBe(0);
@@ -68,7 +69,7 @@ test("every subcommand commands/assistant.ts dispatches is listed for the router
 test("`keryx assistant audit` reaches its handler through the real router", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "keryx-assistant-route-"));
   try {
-    const run = spawnSync(process.execPath, [path.join(SRC, "cli.ts"), "assistant", "audit", "--json"], {
+    const run = spawnSync(process.execPath, [...SAFE_BUN_SPAWN_ARGS, path.join(SRC, "cli.ts"), "assistant", "audit", "--json"], {
       cwd: dir,
       encoding: "utf8",
       env: { ...process.env, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir, HOME: dir },

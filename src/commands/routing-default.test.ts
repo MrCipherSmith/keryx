@@ -56,8 +56,7 @@ describe("keryx routing uses primary routing by default", () => {
     const d = await deps();
     const result = await run(["list", "--json"], d);
     expect(result.error).toBeUndefined();
-    const parsed = JSON.parse(result.stdout) as { engineVersion?: unknown; decisions: { category: string; decision: { status: string; assignmentSource: string } }[] };
-    expect(parsed.engineVersion).toBeUndefined();
+    const parsed = JSON.parse(result.stdout) as { decisions: { category: string; decision: { status: string; assignmentSource: string } }[] };
     expect(parsed.decisions.map((d) => d.category)).toEqual([...ROUTING_CATEGORIES]);
     for (const { decision } of parsed.decisions) {
       expect(decision.status).toBe("selected");
@@ -78,8 +77,6 @@ describe("keryx routing uses primary routing by default", () => {
         docs: { mode: "class", modelClass: "light" },
       },
     });
-    expect(auth.routing).toBeUndefined();
-    expect(auth.routingV2).toBeUndefined();
     const listed = JSON.parse((await run(["list", "--json"], d)).stdout) as { decisions: { category: string; decision: { assignmentSource: string; selection?: { modelId: string } } }[] };
     const review = listed.decisions.find((row) => row.category === "review")!;
     expect(review.decision.assignmentSource).toBe("user");

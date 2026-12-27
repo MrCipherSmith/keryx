@@ -107,14 +107,6 @@ Adopt canary deploys for the release pipeline.
     expect(output).toContain("confirmedBy: unknown");
   });
 
-  test("--json output is unaffected by the markdown renderer wiring", async () => {
-    await memoryCommand(["search", "canary deploys release pipeline", "--json"]);
-
-    expect(process.exitCode).toBe(0);
-    const payload = JSON.parse(loggedOut.join("\n")) as { results: Array<{ path: string }> };
-    expect(payload.results.map((r) => r.path)).toContain("decisions/canary.md");
-  });
-
   // T24 (flow 234) F-005 (MAJOR): `--json` used to hand-roll five fields
   // (score/title/type/status/path), dropping every AC6 provenance carrier the
   // human text form above already shows (version, provenance.source/link,
@@ -377,8 +369,7 @@ describe("keryx memory search — a genuinely unreadable memory store (real chmo
 
   const skip = process.getuid?.() === 0 || process.platform === "win32";
 
-  test("exits 2 (not 0) and reports store-unreadable, --json", async () => {
-    if (skip) return;
+  test.skipIf(skip)("exits 2 (not 0) and reports store-unreadable, --json", async () => {
     await chmod(lessonsDir, 0o000);
 
     await memoryCommand(["search", "kept", "--json"]);
@@ -389,8 +380,7 @@ describe("keryx memory search — a genuinely unreadable memory store (real chmo
     expect(payload.error).toMatch(/memory store could not be read/);
   });
 
-  test("exits 2 (not 0) and reports store-unreadable, human text on stderr", async () => {
-    if (skip) return;
+  test.skipIf(skip)("exits 2 (not 0) and reports store-unreadable, human text on stderr", async () => {
     await chmod(lessonsDir, 0o000);
 
     await memoryCommand(["search", "kept"]);

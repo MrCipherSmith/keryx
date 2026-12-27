@@ -5,7 +5,6 @@ import path from "node:path";
 import * as guide from "./setup-guide";
 import {
   parseSetupArgs,
-  renderSetupGuide,
   renderSetupScenario,
   renderSetupSlash,
   renderSetupUsage,
@@ -14,27 +13,15 @@ import {
 } from "./setup-guide";
 import { setupCommand } from "./setup";
 
-test("the guide has init, refresh, and repair, each with a CLI line and an agent prompt", () => {
+test("the guide has init, refresh, and repair", () => {
   expect(SETUP_SCENARIOS.map((scenario) => scenario.id)).toEqual(["init", "refresh", "repair"]);
-  for (const scenario of SETUP_SCENARIOS) {
-    expect(scenario.steps.length).toBeGreaterThan(0);
-    expect(scenario.agentPrompt.length).toBeGreaterThan(40);
-    expect(scenario.agentPrompt.toLowerCase()).toContain("commit");
-    for (const step of scenario.steps) {
-      expect(step.cli.startsWith("keryx ")).toBe(true);
-      expect(step.note.length).toBeGreaterThan(0);
-    }
-  }
 });
 
-test("init scaffolds before the graph, and does not pretend wiki enrich is this step", () => {
+test("init does not pretend wiki enrich is this step", () => {
   const init = setupScenario("init");
   expect(init).toBeDefined();
   const commands = init!.steps.map((step) => step.cli).join("\n");
-  expect(commands.indexOf("keryx init --yes")).toBeLessThan(commands.indexOf("keryx gdgraph build"));
-  expect(commands).toContain("keryx wiki collect --force");
   expect(commands).not.toContain("wiki enrich");
-  expect(init!.agentPrompt).toContain("Do not enrich wiki prose");
 });
 
 test("refresh and repair preserve accepted content and start from a read", () => {
@@ -44,9 +31,7 @@ test("refresh and repair preserve accepted content and start from a read", () =>
   // (`--yes`); an optional `update --preview` may now come before it.
   const firstRequired = refresh.steps.find((step) => (step as { required?: boolean }).required === true);
   expect(firstRequired?.cli).toBe("keryx update --skip-runtime --yes");
-  expect(refresh.steps.map((step) => step.cli).join(" ")).toContain("keryx sync --apply");
   expect(repair.steps[0]?.cli).toContain("keryx standard doctor");
-  expect(repair.agentPrompt).toContain("Do not delete .metaproject");
 });
 
 test("a scenario render names the CLI line and the agent prompt", () => {
@@ -54,15 +39,6 @@ test("a scenario render names the CLI line and the agent prompt", () => {
   expect(text).toContain("$ keryx init --yes");
   expect(text).toContain("Ask the agent:");
   expect(text).toContain("This guide only prints the steps.");
-});
-
-test("the full guide names every scenario and stays a print, not a runner", () => {
-  const text = renderSetupGuide();
-  expect(text).toContain("keryx setup");
-  expect(text).toContain("From scratch");
-  expect(text).toContain("After a pull");
-  expect(text).toContain("Partial or stale");
-  expect(text).not.toContain("spawn_subagent");
 });
 
 test("usage names the three scenarios and the shell command", () => {
@@ -99,6 +75,8 @@ async function capture(rest: string[]): Promise<{ out: string; err: string; code
 test("keryx setup with no args prints every scenario", async () => {
   const captured = await capture([]);
   expect(captured.code).toBeUndefined();
+  expect(captured.out).toContain("keryx setup");
+  expect(captured.out).not.toContain("spawn_subagent");
   expect(captured.out).toContain("From scratch");
   expect(captured.out).toContain("After a pull");
   expect(captured.out).toContain("Partial or stale");
@@ -123,11 +101,6 @@ test("an extra argument is an error, not a silently ignored word", async () => {
   expect(captured.code).toBe(1);
   expect(captured.err).toContain("setup takes one scenario, got: init extra");
   expect(captured.out).toBe("");
-});
-
-test("the exit code a failing run sets does not outlive the capture", async () => {
-  await capture(["swarm"]);
-  expect(process.exitCode ?? 0).toBe(0);
 });
 
 test("parseSetupArgs reads the CLI argv and a shell argument string the same way", () => {

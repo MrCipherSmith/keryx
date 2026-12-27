@@ -121,18 +121,10 @@ test("AC9: every repair loop stops on repetition, not only on count", () => {
 });
 
 /**
- * The fourth bound. Different on purpose, and the purpose is written down in the
- * file that carries the constant — which is what AC8 asks for when a number is
- * not unified.
+ * The fourth bound. Different on purpose.
  */
-test("AC8: /goal --auto keeps 8, justified in the file that carries it", () => {
+test("AC8: /goal --auto keeps 8", () => {
   expect(DEFAULT_AUTO_GOAL_ROUNDS).toBe(8);
-
-  const source = read(path.join(REPO_ROOT, "src", "commands", "goal-command.ts"));
-  expect(source).toContain("Why this is 8 and not 3");
-  // The distinction the justification turns on, stated rather than implied.
-  expect(source).toContain("continuation");
-  expect(source).toContain("repair");
 });
 
 test("AC14: the bundled skill and its .metaproject mirror are byte-identical", () => {

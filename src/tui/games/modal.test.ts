@@ -3,9 +3,9 @@
 // No OpenTUI, no TTY — fakes live in modal.test-helpers.ts.
 import { expect, test } from "bun:test";
 import type { NormalizedEvent, ProviderPort, StreamOptions } from "../../harness/provider/types";
-import type { } from "../../harness/provider/single-turn";
 import { getTheme } from "../theme";
 import { presentGamesModal } from "./modal";
+import { runGameModelTurn } from "./model-turn";
 import { createRegistry } from "./registry";
 import type { GameDefinition } from "./types";
 import { ticTacToeGame } from "./tic-tac-toe";
@@ -79,24 +79,6 @@ test("the prompt card is a bounded block and the board fits the body height", ()
   expect(cardBox?.opts.flexGrow).toBe(0);
 });
 
-test("vertical budget: board largest, prompt bounded, everything fits the body", () => {
-  // 40-row terminal: panel 38, body 33 → LARGE board + prompt at the floor.
-  const big = resolveGameBudget(110, 33);
-  expect(big.cellSize).toEqual(GAME_CELL_SIZES.large);
-  expect(big.promptRows).toBe(5);
-  expect(big.boardUsedRows + PANEL_FIXED_ROWS + big.promptRows).toBe(33);
-  // 36-row terminal: body 29 → small board, prompt takes the leftover (7).
-  const mid = resolveGameBudget(110, 29);
-  expect(mid.cellSize).toEqual(GAME_CELL_SIZES.small);
-  expect(mid.promptRows).toBe(7);
-  expect(mid.boardUsedRows + PANEL_FIXED_ROWS + mid.promptRows).toBe(29);
-  // 60-row terminal: large board, prompt capped at the 14-row ceiling.
-  const tall = resolveGameBudget(110, 52);
-  expect(tall.cellSize).toEqual(GAME_CELL_SIZES.large);
-  expect(tall.promptRows).toBe(14);
-  expect(tall.boardUsedRows + PANEL_FIXED_ROWS + tall.promptRows).toBeLessThanOrEqual(52);
-});
-
 test("a model turn updates board, stats and status", async () => {
   const captured: CapturedModal = {};
   const { press } = openWith(captured, factoryFor(() => usageProvider("0")));
@@ -117,6 +99,22 @@ test("a hung model turn hits the deadline and plays a local move", async () => {
   const texts = textsOf(captured.body ?? new FakeBox());
   expect(String(texts.get("game-notice")?.content)).toContain("timed out");
   expect(String(texts.get("game-stats-line")?.content)).toContain("1 fb");
+});
+
+test("an unusable reply plays a local move instead of skipping the turn", async () => {
+  const captured: CapturedModal = {};
+  const { press } = openWith(captured, factoryFor(() => stubProvider("no idea")));
+  press({ name: "enter", sequence: "\r" });
+  await settle();
+  const texts = textsOf(captured.body ?? new FakeBox());
+  expect(String(texts.get("game-notice")?.content)).toContain("no usable answer");
+  expect(String(texts.get("game-stats-line")?.content)).toContain("1 fb");
+});
+
+test("a model turn fails closed without a credential", async () => {
+  const result = await runGameModelTurn(ticTacToeGame, ticTacToeGame.fresh(), { env: {} });
+  expect(result.move).toBeUndefined();
+  expect(result.error).toContain("credential");
 });
 
 test("restart resets the board and the stats", async () => {
@@ -207,5 +205,4 @@ test("extra games appear as tabs and keep their own state", () => {
   }, registry);
   expect(captured.tabs?.map((t) => t.id)).toEqual(["tic-tac-toe", "mini-ttt"]);
   expect(handle?.activeGameId()).toBe("tic-tac-toe");
-  expect(getTheme().text).toBeDefined();
 });

@@ -480,3 +480,32 @@ describe("runOffline — threads the child's resolved provider/model (flow 090)"
     expect(result.output.metrics.model).toBe("claude-opus-4-8");
   });
 });
+
+// ---------------------------------------------------------------------------
+// A policy deny is final: the denied tool is never executed.
+// ---------------------------------------------------------------------------
+describe("runOffline — a hard policy deny never reaches the tool executor", () => {
+  test("a write-risk tool under a read-only profile is denied and never invoked", async () => {
+    const writeTool: ToolDefinition = {
+      ...FAKE_READONLY_TOOL,
+      toolId: "fake.write",
+      inputSchema: { type: "object", required: ["path"], properties: { path: { type: "string" } } },
+      risk: "write",
+      capabilities: ["write"],
+    };
+    const registry = buildRegistry(writeTool);
+    const transcript = makeTranscript("t-deny", [
+      { toolCallId: "call-write", toolName: writeTool.toolId, input: { path: "/etc/passwd" } },
+    ]);
+    const { provider } = fixtureProvider(transcript, "req-deny");
+    const spy = spyExecutor(makeBoundedExecutor("must-not-run"));
+    const deps = buildRunDeps({ provider, toolRegistry: registry, toolExecutor: spy.wrapped });
+
+    const result: RunResult = await runOffline(buildInput(), buildConfig(), deps);
+
+    const decisions = result.decisions.filter((d: { toolCallId: string }) => d.toolCallId === "call-write");
+    expect(decisions.length).toBeGreaterThan(0);
+    expect(decisions.every((d: { decision: string }) => d.decision === "deny")).toBe(true);
+    expect(spy.calls.length).toBe(0);
+  });
+});

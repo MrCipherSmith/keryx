@@ -41,8 +41,9 @@ Version: 0.4.2
 is covered by tests that run offline against the recorded transcripts in
 `fixtures/external/`. Two things it does *not* mean:
 
-- **§7.6 is not implemented.** None of the supervision triggers exists and the
-  folded parent view has no consumer (R15 unmet — marked again inline there).
+- **§7.6 is implemented for the operator only.** The triggers are detected and
+  shown to the operator as warnings; the parent agent does not receive them (R15
+  unmet — marked again inline there).
 - **No vendor process has ever been spawned by this code.** Every test uses a
   fake spawn port. The live smoke test is tracked separately, and until it runs,
   "implemented" means "implemented and offline-verified", not "proven".
@@ -104,10 +105,8 @@ src/tui/
   external-transcript.ts    pure event -> terminal-shaped lines
   external-session.ts       the run store
   external-inspector.ts     Work / Meta / Command modal
-  external-operator.ts      queues, live handles, delivery execution
-  external-delivery.ts      executes a delivery intent against a live handle
+  external-operator.ts      live handles, /delegate, Stop
   external-bridge.ts        module-level run signals + spawn approver
-  addressee-queue.ts        per-addressee queues on the widened main-queue moves
 fixtures/external/
   manifest.json             per file: version, argv, and captured vs hand-authored
   codex-cli/, claude-cli/   recorded transcripts
@@ -433,7 +432,7 @@ dispatch remains valid. See
 ### 6.2 Canonical event mapping
 
 Vendor events are folded onto the existing `agent-event` contract so
-`reduceAgents` and `reduceState` consume external children unchanged.
+`reduceAgents` consumes external children unchanged.
 
 Observed event types, captured live in T1 (codex 0.147.0, claude 2.1.220):
 
@@ -555,6 +554,10 @@ inherits an open stdin announces that it is reading from it and waits.
 
 ### 7.5 Operator messages
 
+> **NOT IMPLEMENTED.** Queues and a delivery planner were built but never
+> connected to the shell, so they were removed. The operator can stop a running
+> child, not message it. The text below is the design.
+
 Messages use the pure helpers in `src/tui/main-queue.ts`, generalised from a
 single main queue to a queue per addressee. `remove` and `edit` are unchanged.
 
@@ -596,14 +599,13 @@ On any trigger the parent may inject a correcting message, kill the child, or
 escalate to the operator. The operator's modal continues to render every event
 regardless — rendering costs no tokens (D-10).
 
-> **NOT IMPLEMENTED as of 0.4.0.** None of the five triggers exists in the
-> codebase, and the folded view has no consumer: the parent agent currently
-> receives an external child's result and nothing before it. The plumbing that
-> would carry them does exist — the supervisor emits canonical events live
-> through `onEvent`, and the operator surface already consumes that stream — so
-> this is an unbuilt consumer rather than a missing seam. R15 is therefore
-> **unmet**, and saying so here is the point: the rest of this section reads as
-> shipped behaviour and is not.
+> **PARTLY IMPLEMENTED.** All five triggers are detected
+> (`src/harness/external/supervision.ts`). Every trigger except `phase_changed` is
+> shown to the operator as a warning: in the run's Work and Meta tabs in
+> `keryx shell`, in the chat log in Keryx Desktop, and on stderr of
+> `keryx agents external run`. The operator can stop the run from the Work tab.
+> The parent agent still receives an external child's result and nothing before
+> it, so R15 is **unmet**.
 
 ### 7.7 Failure
 
@@ -653,8 +655,8 @@ children alongside native ones.
 
 ### 8.2 TUI
 
-- External children appear in the subagent sidebar rendered by
-  `paintSubagentSidebar`, visually marked with their runtime.
+- External children appear in the Work card's Subagents tab, together with
+  native subagents.
 - Selecting one opens the shared `openModal` host with tabs **Work** (live
   structured transcript), **Meta** (agent, model, sandbox, session id, cost,
   turns, worktree path) and **Command** (the exact launch argv, plus the detach
@@ -677,7 +679,7 @@ carries it exactly as specified in §6.1; no separate authoring format exists.
 | `needsWorktree` / `WorktreePort` | existing predicate and port; real adapter already shipped |
 | `quarantineChildSummary` | applied to all external free text before parent context |
 | `keryx security check-output` | applied alongside quarantine |
-| `reduceAgents` / `reduceState` | consume canonical events unchanged |
+| `reduceAgents` | consumes canonical events unchanged |
 | `SubagentCompletionStatus` | reused verbatim; no new status values |
 | `decide()` | gates every spawn, operator- or model-initiated |
 | `src/capability/` | opt-in gate, deterministic refusal when unavailable |

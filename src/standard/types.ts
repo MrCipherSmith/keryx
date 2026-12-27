@@ -7,8 +7,6 @@
 
 export type ProfileName = "minimal" | "agent" | "ci" | "full";
 
-export const PROFILE_NAMES: ProfileName[] = ["minimal", "agent", "ci", "full"];
-
 // A single validation/diagnostic finding. `fix` carries an actionable hint used
 // by `standard doctor`.
 export type Issue = {

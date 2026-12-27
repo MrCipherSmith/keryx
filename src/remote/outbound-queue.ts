@@ -184,16 +184,13 @@ export class OutboundQueue {
   }
 
   /** Forget everything queued for one topic (the topic is being deleted). */
-  discardForThread(chatId: number, threadId: number): number {
-    let removed = 0;
+  discardForThread(chatId: number, threadId: number): void {
     for (const entry of this.log.pending()) {
       if (entry.chatId === chatId && entry.threadId === threadId) {
         this.sentHooks.delete(entry.id);
         this.log.ack(entry.id);
-        removed += 1;
       }
     }
-    return removed;
   }
 
   /** Send what can be sent. Single-flight: concurrent callers share one run. */

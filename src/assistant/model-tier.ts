@@ -22,7 +22,6 @@
 
 import { randomUUID } from "node:crypto";
 import { loadOrRefreshProviderCatalog, catalogToFlatPickerProviders } from "../harness/provider-catalog";
-import type { NormalizedUsage } from "../harness/provider/types";
 import type { ModelCallListener } from "../harness/provider/model-call-meter";
 import { hasCredential, runModelTurn, type ModelTurnInput } from "../harness/provider/single-turn";
 import { routingDigest, type NormalizedRoutingConfig } from "../harness/routing/config";
@@ -160,7 +159,7 @@ export interface ProposeDeps {
 }
 
 export type ProposeResult =
-  | { ok: true; text: string; model: ModelRef; tier: AssistantTier; usage?: NormalizedUsage }
+  | { ok: true; text: string; model: ModelRef }
   | { ok: false; reason: string };
 
 /**
@@ -193,8 +192,6 @@ export async function proposeWithModel(input: ProposeInput, deps: ProposeDeps = 
       ok: true,
       text: turn.text,
       model: resolved.model,
-      tier: input.tier,
-      ...(turn.usage === undefined ? {} : { usage: turn.usage }),
     };
   } catch {
     return { ok: false, reason: "exception" };

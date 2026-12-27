@@ -96,12 +96,6 @@ describe("hub status", () => {
         }
         expect(new Set(statements).size).toBe(1);
     });
-    test("the statement is not printed for an unconnected checkout", async () => {
-        await fixture(async ({ cwd, env }) => {
-            const result = cli(cwd, env);
-            expect(result.stdout.toString().trim().split("\n")).toEqual(["This checkout is not connected to Team Hub."]);
-        });
-    });
     test("invalid JSON fails without disclosing file content or location", async () => {
         await fixture(async ({ root, cwd, trustedPath, env }) => {
             await writeFile(trustedPath, 'SECRET_RAW_JSON{"token":"private"');

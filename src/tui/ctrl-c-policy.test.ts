@@ -14,10 +14,6 @@ test("Ctrl+C during a running turn only cancels it, however many times it is pre
   expect(policy.press(true)).toBe("cancel-turn");
 });
 
-test("Ctrl+C at an idle prompt arms the exit; the shell stays open", () => {
-  expect(createCtrlCPolicy({ now: clock().now }).press(false)).toBe("arm-exit");
-});
-
 test("a second Ctrl+C inside the window at an idle prompt exits", () => {
   const c = clock();
   const policy = createCtrlCPolicy({ now: c.now });

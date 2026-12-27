@@ -142,29 +142,18 @@ describe("keryx doctor: entrypoints (flow 361, AC11)", () => {
   });
 
   // Flow 363 AC7: the rules-export block, where a keryx before 0.3.47 left it.
+  // Review round 1, F-005: each runtime's own target only.
   test("an uncommitted keryx:rules block in a tracked CLAUDE.md or AGENTS.md whose scope is local warns, with keryx update as the fix", async () => {
     const committed = { "AGENTS.md": AGENTS, "CLAUDE.md": "# Claude\n" };
-    for (const file of ["CLAUDE.md", "AGENTS.md"]) {
+    for (const [file, target, other] of [["CLAUDE.md", "CLAUDE.local.md", "AGENTS.override.md"], ["AGENTS.md", "AGENTS.override.md", "CLAUDE.local.md"]] as const) {
       await withRepo("keryx-doctor-entry-rules-", { ...MIGRATED, committed }, async (root) => {
         await writeFreshLocalTargets(root);
-        await writeRel(root, file, `${committed[file as keyof typeof committed]}\n${RULES_BLOCK}`);
-        const before = await snapshot(root);
-        expectWarn(await checkEntrypoints(root), file, "keryx:rules", "uncommitted");
-        expect(await snapshot(root)).toEqual(before);
-      });
-    }
-  });
-
-  // Flow 363 review round 1, F-005: each runtime's own target, and a fix that clears the warning.
-  test("a stray keryx:rules block names its own runtime's local target only", async () => {
-    const committed = { "AGENTS.md": AGENTS, "CLAUDE.md": "# Claude\n" };
-    for (const [file, target, other] of [["CLAUDE.md", "CLAUDE.local.md", "AGENTS.override.md"], ["AGENTS.md", "AGENTS.override.md", "CLAUDE.local.md"]] as const) {
-      await withRepo("keryx-doctor-entry-rules-own-", { ...MIGRATED, committed }, async (root) => {
-        await writeFreshLocalTargets(root);
         await writeRel(root, file, `${committed[file]}\n${RULES_BLOCK}`);
+        const before = await snapshot(root);
         const check = await checkEntrypoints(root);
-        expectWarn(check, `belongs in ${target}`);
+        expectWarn(check, file, "keryx:rules", "uncommitted", `belongs in ${target}`);
         expect(check.detail).not.toContain(other);
+        expect(await snapshot(root)).toEqual(before);
       });
     }
   });

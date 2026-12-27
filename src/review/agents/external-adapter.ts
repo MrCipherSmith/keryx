@@ -103,7 +103,6 @@ export interface ExternalGeneralBridge {
     readonly allowedOperations?: readonly ExternalBridgeOperation[];
   }) => ExternalBridgeGrant;
   readonly invoke: (token: string, request: ExternalBridgeRequest) => Promise<ExternalBridgeResponse>;
-  readonly revoke: (token: string, reason?: string) => Promise<boolean>;
   readonly revokeParent: (
     parentDispatchId: string,
     reason?: string,
@@ -229,26 +228,6 @@ export function createExternalGeneralBridge(options: {
     }
   };
 
-  const revoke: ExternalGeneralBridge["revoke"] = async (token, reason = "external bridge grant revoked") => {
-    const record = records.get(tokenDigest(token));
-    if (record === undefined || record.revoked) return false;
-    record.revoked = true;
-    persist();
-    const failures: Error[] = [];
-    await Promise.all(
-      [...record.dispatchIds].map(async (dispatchId) => {
-        try {
-          if (await options.controller.isTerminal(dispatchId)) return;
-          await options.controller.cancel(dispatchId, reason);
-        } catch (error) {
-          failures.push(error instanceof Error ? error : new Error(String(error)));
-        }
-      }),
-    );
-    if (failures.length > 0) throw new AggregateError(failures, "failed to cancel every child while revoking bridge grant");
-    return true;
-  };
-
   const revokeParent: ExternalGeneralBridge["revokeParent"] = async (
     parentDispatchId,
     reason = "external general grant revoked",
@@ -277,7 +256,7 @@ export function createExternalGeneralBridge(options: {
     return { cancelled: cancelled.sort(), failures: failures.sort((a, b) => a.dispatchId.localeCompare(b.dispatchId)) };
   };
 
-  return { issue, invoke, revoke, revokeParent };
+  return { issue, invoke, revokeParent };
 }
 
 export interface ExternalGeneralRunnerInput {

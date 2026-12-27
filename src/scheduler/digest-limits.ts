@@ -1,9 +1,5 @@
 // Flow 389 (AC7): the limits of one digest run.
 //
-//   dollar  the dispatch `ceilingUsd`. The digest's only model call is the optional
-//           summary; it is reserved under the project-wide spend lock and metered
-//           (flow 295's `reserveTriggerSpend` and `createSpendMeter`). Reaching the
-//           reservation stops the call. The tool calls cost nothing.
 //   memory  `action.digest.memoryLimitMb`, checked against how much this process's
 //           resident set has GROWN since the run started (so the size of the host
 //           serve does not matter), at every checkpoint (after each repository and
@@ -18,7 +14,7 @@
 
 import { defaultArmTimeout } from "../commands/trigger-agent-task";
 
-export type LimitKind = "timeout" | "memory" | "spend";
+export type LimitKind = "timeout" | "memory";
 
 export interface DigestLimitDeps {
   readonly armTimeout?: (ms: number, fire: () => void) => () => void;
@@ -37,8 +33,6 @@ export interface RunLimits {
   reason(): string | undefined;
   /** Check the memory limit now. Call after each step. Returns true when the run must stop. */
   checkpoint(): boolean;
-  /** Record that the dollar limit was reached (called by the spend meter's abort hook). */
-  spendStopped(): void;
   /** Stop the timer and the watch. Idempotent. */
   dispose(): void;
 }
@@ -88,7 +82,6 @@ export function startLimits(
       checkMemory();
       return tripped !== undefined;
     },
-    spendStopped: () => trip("spend", "spend cap reached — the run was stopped at its remaining allowance"),
     dispose: () => {
       if (disposed) return;
       disposed = true;

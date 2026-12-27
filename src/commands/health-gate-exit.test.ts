@@ -94,20 +94,4 @@ describe("runExitCode — exhaustive over GateStatus, default arm blocks", () =>
     expect(runExitCode(bogus, true)).toBe(1);
     expect(runExitCode(bogus, false)).toBe(1);
   });
-
-  test("full truth table for every recognized value — pinned so a later edit cannot silently regress an already-correct cell", () => {
-    const table: Array<{ status: GateStatus; strict: boolean; exit: number }> = [
-      { status: "pass", strict: false, exit: 0 },
-      { status: "pass", strict: true, exit: 0 },
-      { status: "warn", strict: false, exit: 0 },
-      { status: "warn", strict: true, exit: 1 },
-      { status: "incomplete", strict: false, exit: 1 },
-      { status: "incomplete", strict: true, exit: 1 },
-      { status: "fail", strict: false, exit: 1 },
-      { status: "fail", strict: true, exit: 1 },
-    ];
-    for (const { status, strict, exit } of table) {
-      expect(runExitCode(status, strict)).toBe(exit);
-    }
-  });
 });

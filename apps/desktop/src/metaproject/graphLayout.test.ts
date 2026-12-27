@@ -9,10 +9,9 @@ import type {
 import {
   COLUMN_CAP,
   computeViewport,
-  edgeKindStyle,
+  VIEWPORT_PADDING,
   layoutNeighborhood,
   legendFor,
-  nodeKindStyle,
   shortenMiddle,
   toOpaqueColor,
   type LayoutBox,
@@ -146,11 +145,6 @@ describe("layoutNeighborhood — depth 1 (AC1, AC2)", () => {
     }
   });
 
-  test("a neighbour with edges in both directions is placed with outgoing", () => {
-    const both = layout.nodes.find((item) => item.id === "file:0");
-    expect(both?.side).toBe("outgoing");
-  });
-
   test("no two boxes overlap: nodes, group captions and overflow entries", () => {
     expect(layout.captions.length).toBeGreaterThan(0);
     expect(layout.overflow.length).toBe(1);
@@ -196,7 +190,7 @@ describe("layoutNeighborhood — depth 1 (AC1, AC2)", () => {
 
   test("a depth-1 layout fits a 440 px wide canvas at zoom 0.8 or more", () => {
     const viewport = computeViewport(layout, 440, 194);
-    expect(layout.bounds.width * 0.8 <= 440 - 2 * viewport.padding).toBeTrue();
+    expect(layout.bounds.width * 0.8 <= 440 - 2 * VIEWPORT_PADDING).toBeTrue();
     expect(viewport.zoom >= 0.8).toBeTrue();
   });
 });
@@ -204,11 +198,6 @@ describe("layoutNeighborhood — depth 1 (AC1, AC2)", () => {
 describe("layoutNeighborhood — depth 2 (AC2, AC3)", () => {
   const input = depthTwoProjection();
   const layout = layoutNeighborhood(input);
-
-  test("the fixture is the measured size", () => {
-    expect(input.nodes.length).toBe(200);
-    expect(input.edges.length).toBe(269);
-  });
 
   test("no two boxes overlap and no column holds more than 12 nodes", () => {
     expect(overlapping(layout)).toEqual([]);
@@ -449,29 +438,6 @@ describe("human-readable labels (G7)", () => {
     const captions = layoutNeighborhood(input).captions.map((item) => item.text).sort();
     expect(captions).toEqual(["Assets · 1", "Wiki links · 1"]);
     expect(legendFor(input).lines.map((line) => `${line.label}: ${line.kinds.join(", ")}`)).toEqual(["Solid line: Imports, Assets", "Dashed line: Wiki links"]);
-  });
-});
-
-describe("style mapping", () => {
-  const kinds: MetaprojectNodeKind[] = ["module", "file", "symbol", "wiki", "spec", "change", "archive"];
-
-  test("each of the seven node kinds has a distinct shape-or-border treatment", () => {
-    const treatments = kinds.map((kind) => {
-      const style = nodeKindStyle(kind);
-      return `${style.shape}|${style.borderStyle}|${style.borderWidth}`;
-    });
-    expect(new Set(treatments).size).toBe(7);
-  });
-
-  test("the nine relationship kinds map onto solid, dashed and dotted lines", () => {
-    const styles = {
-      imports: "solid", calls: "solid", asset: "solid",
-      describes: "dashed", links: "dashed", "changes-spec": "dashed", "spec-context": "dashed",
-      contains: "dotted", defines: "dotted",
-    } as const;
-    for (const [kind, line] of Object.entries(styles)) {
-      expect(edgeKindStyle(kind as MetaprojectEdgeKind).lineStyle).toBe(line);
-    }
   });
 });
 

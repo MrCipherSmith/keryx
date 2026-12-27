@@ -141,6 +141,7 @@ describe("scope-hash basis (AC11)", () => {
     });
     expect(result.basis).toBe("scope-hash");
     expect(result.changed).toBe(false);
+    expect(result.gitFailure).toBeUndefined();
   });
 
 });
@@ -215,23 +216,6 @@ describe("a git failure yields unknown (AFC-22 clause 2 / AFC-W05 clause 3)", ()
       graph,
       git: noGit,
       gitAvailable: false,
-    });
-    expect(result.basis).toBe("scope-hash");
-    expect(result.gitFailure).toBeUndefined();
-  });
-
-  test("a VerifiedAt this history has never heard of (AC12) is still preserved — not confused with a git failure", async () => {
-    const { cwd, graph, paths } = await fixture();
-    const scope = await computeVerifiedScope(cwd, paths, graph);
-    const result = await evaluatePageFreshness({
-      cwd,
-      page: { path: "components/x.md", verifiedAt: SHA, verifiedScope: scope },
-      describePaths: paths,
-      graph,
-      // git IS available and DID answer cat-file — it just said "no". That
-      // is AC12's legitimate fallthrough, not a failure.
-      git: scriptedGit({ "cat-file": refused(), log: ok("c1") }),
-      gitAvailable: true,
     });
     expect(result.basis).toBe("scope-hash");
     expect(result.gitFailure).toBeUndefined();

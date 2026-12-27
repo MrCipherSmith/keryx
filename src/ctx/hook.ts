@@ -14,12 +14,6 @@ import { readStdinBounded } from "../lib/bounded-stdin";
 import { classifyCommand } from "./hook-classify";
 import { getRuntime, nativeSearchMessage, parseToolName, refusalAction, type HookAction } from "./runtimes";
 
-// Re-exports kept for callers/tests that imported these from hook.ts.
-export { classifyCommand, buildBlockMessage, type HookClassification } from "./hook-classify";
-export { CTX_HOOK_SENTINEL } from "./runtimes";
-
-export const CTX_HOOK_COMMAND = "keryx ctx hook claude";
-
 /**
  * How long the harness gets to deliver its payload.
  *

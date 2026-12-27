@@ -76,10 +76,10 @@ test('real socket sends machine bearer/subprotocol, waits for welcome and fences
     }
 });
 test('HTTP bytes are capped while streaming and transport failures return typed sanitized outcomes',async()=>{
- const {readBoundedResponse,enrollMachineResult}=await import('./client');let pulls=0,cancelled=false;
+ const {readBoundedResponse,enrollMachine}=await import('./client');let pulls=0,cancelled=false;
  const response=new Response(new ReadableStream({pull(controller){pulls++;controller.enqueue(new Uint8Array(8192));},cancel(){cancelled=true;}}));
  await expect(readBoundedResponse(response,16384)).rejects.toThrow('quota-exceeded');expect(pulls).toBeLessThanOrEqual(4);expect(cancelled).toBe(true);
- const outcome=await enrollMachineResult('https://user:secret@hub.example',{code:'c'.repeat(22),agentVersion:'test',ledgerId:'ledger'});expect(outcome.ok).toBe(false);if(!outcome.ok){expect(outcome.error.name).toBe('MachineError');expect(outcome.error.message).not.toContain('secret');}
+ const failure=await enrollMachine('https://user:secret@hub.example',{code:'c'.repeat(22),agentVersion:'test',ledgerId:'ledger'}).then(()=>null,(error:Error)=>error);expect(failure?.name).toBe('MachineError');expect(failure?.message).not.toContain('secret');
 });
 test('fresh grants are consumed once at the exact application boundary',async()=>{
  const {createGrantApplication}=await import('./client');const now=Date.now();let clock=100;let calls=0;

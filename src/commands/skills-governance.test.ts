@@ -36,19 +36,49 @@ afterEach(() => {
   process.exitCode = 0;
 });
 
+// Every one of these is refused up front: exit 1 and a message naming the flag. R2-8 (flow 309 review
+// round 2): a value-taking flag given with NO value used to read like the flag being absent
+// (`optionValue` returns `undefined` either way) and silently fall back to the default.
+const SKILL = "core/reviewer-skill-creator";
+const GO_BUILD_FIX_SKILL = "go/go-build-fix";
+const SOURCE_REF = "testing.some-pattern-aaaaaaaa";
+
+describe("keryx skills eval/scout/stocktake/judge-check: a bad or missing flag value is refused", () => {
+  test.each([
+    ["eval --trials abc (non-numeric, not silently NaN)", ["eval", SKILL, "--trials", "abc"], "--trials must be a positive integer"],
+    ["eval --trials 0", ["eval", SKILL, "--trials", "0"], "--trials must be a positive integer"],
+    ["eval --trials with no value", ["eval", SKILL, "--trials", "--json"], "--trials must be a positive integer"],
+    ["eval --strictness unknown (not downgraded to low)", ["eval", SKILL, "--strictness", "hihg"], "--strictness must be one of low, medium, high"],
+    ["eval --strictness trailing with no value", ["eval", SKILL, "--strictness"], "--strictness requires a value"],
+    ["eval --strictness followed by another flag", ["eval", SKILL, "--strictness", "--json"], "--strictness requires a value"],
+    ["eval --runner with no value", ["eval", SKILL, "--runner", "--json"], "--runner requires a value"],
+    ["eval --scope unknown", ["eval", SKILL, "--scope", "bogus"], "--scope must be 'bundled' or 'all'"],
+    ["eval --scope with no value", ["eval", SKILL, "--scope"], "--scope requires a value"],
+    ["scout --scope with no value", ["scout", "some query", "--scope"], "--scope requires a value"],
+    ["scout --scope unknown", ["scout", "some query", "--scope", "everything"], "--scope must be 'bundled' or 'all'"],
+    ["stocktake --scope with no value", ["stocktake", "--scope"], "--scope requires a value"],
+    ["scout --record with no value (does not swallow the next flag)", ["scout", "some query", "--record", "--json"], "--record requires a value"],
+    ["scout --origin without --source-ref", ["scout", "some query", "--record", "/tmp/x", "--origin", "learned"], "--origin and --source-ref must be given together"],
+    ["scout --source-ref without --origin", ["scout", "some query", "--record", "/tmp/x", "--source-ref", SOURCE_REF], "--origin and --source-ref must be given together"],
+    ["scout --origin/--source-ref without --record", ["scout", "some query", "--origin", "learned", "--source-ref", SOURCE_REF], "--origin/--source-ref require --record"],
+    ["scout --origin other than learned", ["scout", "some query", "--record", "/tmp/x", "--origin", "generated", "--source-ref", SOURCE_REF], "--origin must be one of learned"],
+    ["scout --source-ref that is neither a learned-pattern nor a grad- id", ["scout", "some query", "--record", "/tmp/x", "--origin", "learned", "--source-ref", "NOT VALID!"], "is not a valid learned-pattern or graduation-proposal id"],
+    ["eval --judge with no value", ["eval", GO_BUILD_FIX_SKILL, "--judge"], "--judge requires a value"],
+    ["eval --reverify with no pack-dir", ["eval", "--reverify"], "Usage: keryx skills eval --reverify"],
+    ["eval --reverify with no --judge", ["eval", "--reverify", "/nonexistent-pack"], "--judge is required"],
+    ["eval --reverify --judge with no value", ["eval", "--reverify", "/nonexistent-pack", "--judge"], "--judge requires a value"],
+    ["eval --reverify --sample abc (non-numeric)", ["eval", "--reverify", "/nonexistent-pack", "--judge", "deepseek", "--sample", "abc"], "--sample must be a positive integer"],
+    ["judge-check without --judge", ["judge-check", GO_BUILD_FIX_SKILL], "--judge is required"],
+    ["judge-check --samples 0", ["judge-check", GO_BUILD_FIX_SKILL, "--judge", "deepseek", "--samples", "0"], "--samples must be a positive integer"],
+    ["judge-check --samples abc (non-numeric)", ["judge-check", GO_BUILD_FIX_SKILL, "--judge", "deepseek", "--samples", "abc"], "--samples must be a positive integer"],
+  ])("%s", async (_name, argv, message) => {
+    await skillsGovernanceCommand(argv);
+    expect(process.exitCode).toBe(1);
+    expect(errors.some((line) => line.includes(message))).toBe(true);
+  });
+});
+
 describe("keryx skills eval: --trials validation", () => {
-  test("--trials abc (non-numeric) is refused, not silently NaN", async () => {
-    await skillsGovernanceCommand(["eval", "core/reviewer-skill-creator", "--trials", "abc"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--trials must be a positive integer"))).toBe(true);
-  });
-
-  test("--trials 0 is refused (not a positive integer)", async () => {
-    await skillsGovernanceCommand(["eval", "core/reviewer-skill-creator", "--trials", "0"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--trials must be a positive integer"))).toBe(true);
-  });
-
   test("--trials=3 (equals form) is honored, not silently ignored", async () => {
     await skillsGovernanceCommand(["eval", "core/reviewer-skill-creator", "--trials=3", "--json"]);
     // A valid --trials=3 must not hit the validation-error exit path.
@@ -57,115 +87,15 @@ describe("keryx skills eval: --trials validation", () => {
 });
 
 describe("keryx skills eval: --strictness validation", () => {
-  test("an unknown --strictness value is refused, not silently downgraded to 'low'", async () => {
-    await skillsGovernanceCommand(["eval", "core/reviewer-skill-creator", "--strictness", "hihg"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--strictness must be one of low, medium, high"))).toBe(true);
-  });
-
   test("a valid --strictness value is accepted", async () => {
     await skillsGovernanceCommand(["eval", "core/reviewer-skill-creator", "--strictness", "medium", "--json"]);
     expect(errors.some((line) => line.includes("--strictness must be one of"))).toBe(false);
   });
 });
 
-// R2-8 (flow 309 review round 2): a value-taking flag given with NO value at
-// all (trailing, or immediately followed by another flag) used to read
-// exactly like the flag being absent (`optionValue` returns `undefined`
-// either way) and silently fall back to the default instead of being
-// refused — same class as F3/F9/F13.
-describe("R2-8: valueless flags are refused, not silently defaulted", () => {
-  test("--strictness with no value (trailing) is refused", async () => {
-    await skillsGovernanceCommand(["eval", "core/reviewer-skill-creator", "--strictness"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--strictness requires a value"))).toBe(true);
-  });
-
-  test("--strictness with no value (followed by another flag) is refused", async () => {
-    await skillsGovernanceCommand(["eval", "core/reviewer-skill-creator", "--strictness", "--json"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--strictness requires a value"))).toBe(true);
-  });
-
-  test("--trials with no value is refused, not silently defaulted to 3", async () => {
-    await skillsGovernanceCommand(["eval", "core/reviewer-skill-creator", "--trials", "--json"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--trials must be a positive integer"))).toBe(true);
-  });
-
-  test("--runner with no value is refused, not silently treated as omitted", async () => {
-    await skillsGovernanceCommand(["eval", "core/reviewer-skill-creator", "--runner", "--json"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--runner requires a value"))).toBe(true);
-  });
-
-  test("keryx skills scout --scope with no value is refused, not silently defaulted to 'bundled'", async () => {
-    await skillsGovernanceCommand(["scout", "some query", "--scope"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--scope requires a value"))).toBe(true);
-  });
-
-  test("keryx skills scout --scope with an unknown value is refused, not silently defaulted to 'bundled'", async () => {
-    await skillsGovernanceCommand(["scout", "some query", "--scope", "everything"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--scope must be 'bundled' or 'all'"))).toBe(true);
-  });
-
-  test("keryx skills stocktake --scope with no value is refused, not silently defaulted to 'bundled'", async () => {
-    await skillsGovernanceCommand(["stocktake", "--scope"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--scope requires a value"))).toBe(true);
-  });
-
-  test("keryx skills scout --record with no value is refused, not silently swallowing the next flag as its value", async () => {
-    await skillsGovernanceCommand(["scout", "some query", "--record", "--json"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--record requires a value"))).toBe(true);
-  });
-});
-
 // Flow 312, W3 T10: `--origin learned --source-ref <id>` — the provenance a
 // `keryx learn graduate` skill-target proposal's own `nextSteps` prints.
 describe("keryx skills scout --origin/--source-ref (flow 312, W3 T10)", () => {
-  test("--origin without --source-ref is refused", async () => {
-    await skillsGovernanceCommand(["scout", "some query", "--record", "/tmp/x", "--origin", "learned"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--origin and --source-ref must be given together"))).toBe(true);
-  });
-
-  test("--source-ref without --origin is refused", async () => {
-    await skillsGovernanceCommand(["scout", "some query", "--record", "/tmp/x", "--source-ref", "testing.some-pattern-aaaaaaaa"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--origin and --source-ref must be given together"))).toBe(true);
-  });
-
-  test("--origin/--source-ref without --record is refused", async () => {
-    await skillsGovernanceCommand(["scout", "some query", "--origin", "learned", "--source-ref", "testing.some-pattern-aaaaaaaa"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--origin/--source-ref require --record"))).toBe(true);
-  });
-
-  test("an --origin value other than 'learned' is refused", async () => {
-    await skillsGovernanceCommand([
-      "scout",
-      "some query",
-      "--record",
-      "/tmp/x",
-      "--origin",
-      "generated",
-      "--source-ref",
-      "testing.some-pattern-aaaaaaaa",
-    ]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--origin must be one of learned"))).toBe(true);
-  });
-
-  test("a --source-ref that matches neither the learned-pattern id pattern nor grad- is refused", async () => {
-    await skillsGovernanceCommand(["scout", "some query", "--record", "/tmp/x", "--origin", "learned", "--source-ref", "NOT VALID!"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("is not a valid learned-pattern or graduation-proposal id"))).toBe(true);
-  });
-
   test("a well-formed learned-pattern id source-ref is accepted and recorded", async () => {
     const packDir = mkdtempSync(path.join(tmpdir(), "scout-origin-record-"));
     try {
@@ -334,18 +264,6 @@ describe("R1-14: keryx skills eval --runner / --scope CLI wiring", () => {
     }
   });
 
-  test("eval --scope bogus is refused up front, not silently defaulted", async () => {
-    await skillsGovernanceCommand(["eval", "core/reviewer-skill-creator", "--scope", "bogus"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--scope must be 'bundled' or 'all'"))).toBe(true);
-  });
-
-  test("eval --scope with no value is refused, not silently defaulted to 'all'", async () => {
-    await skillsGovernanceCommand(["eval", "core/reviewer-skill-creator", "--scope"]);
-    expect(process.exitCode).toBe(1);
-    expect(errors.some((line) => line.includes("--scope requires a value"))).toBe(true);
-  });
-
   test("eval with a valid --scope bundled is accepted and recorded on the report", async () => {
     const logs: string[] = [];
     const logSpy = spyOn(console, "log").mockImplementation((...args: unknown[]) => {
@@ -466,8 +384,6 @@ describe("R1-14: keryx skills scout --record --skill-name excludes the candidate
 // fully offline via a fake, deterministic `Judge` builder — never the real
 // `buildEvalJudge`, never a network call.
 describe("flow 316: keryx skills eval --judge / judge-check", () => {
-  const GO_BUILD_FIX_SKILL = "go/go-build-fix";
-
   /** Wraps a plain `Judge` as the `buildJudge` seam — ignores the provider spec/options entirely (these tests do not exercise `buildEvalJudge`'s own fail-closed construction, which is covered by `model-eval-judge.test.ts`). */
   function fakeJudgeBuilder(judge: Judge): typeof buildEvalJudge {
     return (() => judge) as typeof buildEvalJudge;
@@ -519,39 +435,9 @@ describe("flow 316: keryx skills eval --judge / judge-check", () => {
         logSpy.mockRestore();
       }
     });
-
-    test("--judge with no value is refused", async () => {
-      await skillsGovernanceCommand(["eval", GO_BUILD_FIX_SKILL, "--judge"]);
-      expect(process.exitCode).toBe(1);
-      expect(errors.some((line) => line.includes("--judge requires a value"))).toBe(true);
-    });
   });
 
   describe("eval --reverify (flow 317, FU3: the live re-judge sampler)", () => {
-    test("with no pack-dir argument is refused with usage", async () => {
-      await skillsGovernanceCommand(["eval", "--reverify"]);
-      expect(process.exitCode).toBe(1);
-      expect(errors.some((line) => line.includes("Usage: keryx skills eval --reverify"))).toBe(true);
-    });
-
-    test("with no --judge is refused", async () => {
-      await skillsGovernanceCommand(["eval", "--reverify", "/nonexistent-pack"]);
-      expect(process.exitCode).toBe(1);
-      expect(errors.some((line) => line.includes("--judge is required"))).toBe(true);
-    });
-
-    test("--judge with no value is refused", async () => {
-      await skillsGovernanceCommand(["eval", "--reverify", "/nonexistent-pack", "--judge"]);
-      expect(process.exitCode).toBe(1);
-      expect(errors.some((line) => line.includes("--judge requires a value"))).toBe(true);
-    });
-
-    test("--sample abc (non-numeric) is refused, not silently NaN", async () => {
-      await skillsGovernanceCommand(["eval", "--reverify", "/nonexistent-pack", "--judge", "deepseek", "--sample", "abc"]);
-      expect(process.exitCode).toBe(1);
-      expect(errors.some((line) => line.includes("--sample must be a positive integer"))).toBe(true);
-    });
-
     test("a pack dir with no governance/eval.json fails with a named error, not a thrown exception", async () => {
       const judge: Judge = async () => ({ verdict: "pass", reason: "unused" });
       const dir = mkdtempSync(path.join(tmpdir(), "reverify-empty-pack-"));
@@ -668,12 +554,6 @@ describe("flow 316: keryx skills eval --judge / judge-check", () => {
   });
 
   describe("judge-check", () => {
-    test("--judge is required", async () => {
-      await skillsGovernanceCommand(["judge-check", GO_BUILD_FIX_SKILL]);
-      expect(process.exitCode).toBe(1);
-      expect(errors.some((line) => line.includes("--judge is required"))).toBe(true);
-    });
-
     test("exits 1 on a misjudged canned answer (a judge that always says pass fails the anti-gaming proof)", async () => {
       const alwaysPass: Judge = async () => ({ verdict: "pass", reason: "everything looks fine" });
       await skillsGovernanceCommand(["judge-check", GO_BUILD_FIX_SKILL, "--judge", "deepseek"], {
@@ -756,18 +636,6 @@ describe("flow 316: keryx skills eval --judge / judge-check", () => {
         buildJudge: fakeJudgeBuilder(countingJudge),
       });
       expect(calls).toBeGreaterThan(0);
-    });
-
-    test("--samples 0 is refused", async () => {
-      await skillsGovernanceCommand(["judge-check", GO_BUILD_FIX_SKILL, "--judge", "deepseek", "--samples", "0"]);
-      expect(process.exitCode).toBe(1);
-      expect(errors.some((line) => line.includes("--samples must be a positive integer"))).toBe(true);
-    });
-
-    test("--samples abc (non-numeric) is refused", async () => {
-      await skillsGovernanceCommand(["judge-check", GO_BUILD_FIX_SKILL, "--judge", "deepseek", "--samples", "abc"]);
-      expect(process.exitCode).toBe(1);
-      expect(errors.some((line) => line.includes("--samples must be a positive integer"))).toBe(true);
     });
 
     // R1-8: an error-carrying verdict is a mismatch, never a silent pass.

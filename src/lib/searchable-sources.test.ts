@@ -174,36 +174,6 @@ function textFiles(): Map<string, string> {
   return found;
 }
 
-/**
- * Every extension present anywhere the guard walks, so the BINARY list cannot
- * quietly grow to cover a text format.
- *
- * The previous version scanned only `src/` while the guard itself covered the
- * whole repository, so an unlisted extension outside `src/` was neither
- * scanned nor reported — unguarded, and silently so.
- */
-function extensionsPresent(): Set<string> {
-  const present = new Set<string>();
-  const seen = (dir: string, prefix: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-      if (isSkipped(relative)) {
-        continue;
-      }
-      if (entry.isDirectory()) {
-        seen(path.join(dir, entry.name), relative);
-      } else {
-        const dot = entry.name.lastIndexOf(".");
-        if (dot > 0) {
-          present.add(entry.name.slice(dot).toLowerCase());
-        }
-      }
-    }
-  };
-  seen(REPO, "");
-  return present;
-}
-
 describe("every source file can be found by a text search", () => {
   // Reading every text file in the repository takes a few seconds, and bun's
   // default per-test budget is five. Stated as a number so a real regression in
@@ -253,24 +223,6 @@ describe("every source file can be found by a text search", () => {
     expect(isSkipped("scripts/logs/thing.ts")).toBe(false);
     expect(isSkipped("src/artifacts/thing.ts")).toBe(false);
     expect(isSkipped("docs/requirements/keryx-shell-benchmark/harness/README.md")).toBe(false);
-  });
-
-  test("the binary list holds nothing that is actually text", () => {
-    // Now that the default is to scan, the remaining way to go blind is for a
-    // text format to be excused as binary. So the excuses are checked against
-    // the tree: every extension the guard skips must have at least one file,
-    // and that file must actually be binary — a NUL in the first kilobyte is
-    // the same test the tools themselves apply.
-    const present = extensionsPresent();
-    const excused = [...BINARY].filter((extension) => present.has(extension));
-    const files = textFiles();
-    expect(files.size).toBeGreaterThan(1000);
-    // Nothing excused as binary may be missing from the tree entirely without
-    // anyone noticing it drifted — but an unused excuse is harmless, so this
-    // only pins that the ones in use are real.
-    for (const extension of excused) {
-      expect(extension.startsWith(".")).toBe(true);
-    }
   });
 
   test("the four files that carried one still spell the separator as an escape", () => {

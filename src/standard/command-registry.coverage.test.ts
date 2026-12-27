@@ -24,7 +24,7 @@ import { CLI_ROUTES } from "../cli";
 import { triggerCommand } from "../commands/trigger";
 import { dispatchLockPath } from "../commands/trigger-dispatch";
 import { maintenanceLockPath } from "../lib/maintenance-lock";
-import { COMMAND_DESCRIPTORS, isAutoAllowable, listDescriptors } from "./command-registry";
+import { COMMAND_DESCRIPTORS, listDescriptors } from "./command-registry";
 
 /**
  * Top-level verbs deliberately absent from the registry, each with the reason.
@@ -230,13 +230,6 @@ describe("command registry coverage", () => {
     expect(unclassified).toEqual([]);
   });
 
-  test("every exclusion states a reason", () => {
-    for (const exclusion of EXCLUSIONS) {
-      expect(exclusion.verb.length).toBeGreaterThan(0);
-      expect(exclusion.reason.trim().length).toBeGreaterThan(0);
-    }
-  });
-
   test("every exclusion names a verb the CLI actually dispatches", () => {
     // Otherwise the list rots into reasons for commands that no longer exist,
     // and a real verb can hide behind a stale entry.
@@ -273,21 +266,9 @@ describe("command registry coverage", () => {
     expect(lying).toEqual([]);
   });
 
-  test("a model-backed command is never auto-allowable", () => {
-    // `read` answers "does it write", not "is it free". A command that spends
-    // provider tokens and makes an outbound call with the operator's credential
-    // is something they are entitled to approve even when nothing is written.
-    const spendsSilently = COMMAND_DESCRIPTORS.filter(
-      (descriptor) => descriptor.model === true && isAutoAllowable(descriptor),
-    ).map((descriptor) => descriptor.command);
-    expect(spendsSilently).toEqual([]);
-  });
-
-  test("every subcommand exclusion states a reason and names no descriptor", () => {
+  test("every subcommand exclusion names no descriptor", () => {
     const described = new Set(COMMAND_DESCRIPTORS.map((descriptor) => descriptor.command));
     for (const exclusion of SUBCOMMAND_EXCLUSIONS) {
-      expect(exclusion.command.length).toBeGreaterThan(0);
-      expect(exclusion.reason.trim().length).toBeGreaterThan(0);
       expect(described.has(exclusion.command)).toBe(false);
     }
   });

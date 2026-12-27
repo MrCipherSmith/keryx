@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   ReviewPlanError,
-  assertPlanRevision,
-  canValidateFinding,
   createReviewPlan,
   createReviewRuntimePlanRegistration,
   evaluateReviewPlan,
@@ -210,19 +208,7 @@ describe("review agents coverage planning", () => {
     expect(first.planHash).not.toBe(second.planHash);
   });
 
-  test("invalidates the plan when the reviewed revision changes", () => {
-    const plan = createReviewPlan(completeInput());
-
-    expect(assertPlanRevision(plan, "abc123")).toEqual({ ok: true });
-    expect(assertPlanRevision(plan, "def456")).toEqual({
-      ok: false,
-      reason: "stale_revision",
-      plannedRevision: "abc123",
-      actualRevision: "def456",
-    });
-  });
-
-  test("allows only an independent validator instance to validate a finding", () => {
+  test("refuses a validator that is the same agent as another assignment", () => {
     const input = completeInput();
     input.assignments.push({
       id: "self-validator",
@@ -233,20 +219,7 @@ describe("review agents coverage planning", () => {
       scopeIds: [],
       coverage: [],
     });
-    const plan = createReviewPlan(input);
 
-    expect(canValidateFinding(plan, "validator", "logic-worker")).toEqual({ ok: true });
-    expect(canValidateFinding(plan, "self-validator", "logic-worker")).toEqual({
-      ok: false,
-      reason: "same_agent_instance",
-    });
-    expect(canValidateFinding(plan, "logic-worker", "security-worker")).toEqual({
-      ok: false,
-      reason: "assignment_is_not_validator",
-    });
-    expect(canValidateFinding(plan, "validator", "validator")).toEqual({
-      ok: false,
-      reason: "same_assignment",
-    });
+    expect(() => createReviewPlan(input)).toThrow("validator self-validator is the same agent as logic-worker");
   });
 });

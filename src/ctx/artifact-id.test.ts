@@ -42,10 +42,6 @@ describe("artifactIdCandidate", () => {
   test("keeps the sortable timestamp prefix and the _<kind> suffix", () => {
     const id = artifactIdCandidate("run", FROZEN, "a3f9c1");
     expect(id).toBe("2026-09-07T21-00-21-619Z-a3f9c1_run");
-    // `ctx show` resolves an address by basename + extension, so the pair still
-    // addresses as `<id>.log` / `<id>.md`.
-    expect(id.endsWith("_run")).toBe(true);
-    expect(id.startsWith("2026-09-07T21-00-21-619Z")).toBe(true);
   });
 
   test("a kind carrying path separators cannot escape its directory", () => {

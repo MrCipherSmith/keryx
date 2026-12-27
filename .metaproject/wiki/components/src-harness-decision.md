@@ -18,9 +18,9 @@ The module has three layers. The transport layer is `jev-client.ts`, whose `call
 
 `deterministic-shortcuts.ts` holds the model-free stage: `isSlashCommandLine` excludes slash commands, and `classifyDeterministic` maps review wording (`REVIEW_RE`) and short greetings to `review` or `quick` without any network call. Bare acknowledgements such as "yes" are left out on purpose, because they need the previous turn to classify.
 
-The classifier layer sits on the `TaskClassifier` interface in `classifier.ts`. Its `classify` method never throws; it resolves to a `TaskClassifierResult` that is either `{ok: true, category, confidence, source}` or `{ok: false, reason}`. `NullClassifier` is the terminal stage that always declines. `JevTaskClassifier` (`jev-classifier.ts`) asks one `choice` question over per-category criteria plus one `noul` confidence question, and refuses any pick below `DEFAULT_JEV_CLASSIFIER_CONFIDENCE_THRESHOLD` (0.45). `MainModelTaskClassifier` (`main-model-classifier.ts`) truncates the task to `MAIN_MODEL_CLASSIFIER_TASK_CHARS` (2000) and sends it through `runModelTurn` to the session's own provider and model with `maxOutputTokens: 16`, parses the first line of the reply as the category label, and reports a fixed confidence of `MAIN_MODEL_CLASSIFIER_CONFIDENCE` (0.7) because a short reply carries no real probability.
+`classifier.ts` and `classify-turn.ts` now hold only the shared result types (`TaskClassifierResult`, `TaskClassifierSource`, `TaskClassifierUsage`, `ClassifyTurnResult`) and `CLASSIFY_TURN_TIMEOUT_MS` (3s). The classifiers themselves live in `src/harness/routing/`: `classifier-adapters.ts` holds the Jev and main-model adapters, and a pick below the configured `classifier.minConfidence` is refused.
 
-The orchestration layer is `classify-turn.ts`. `classifyTurn` runs the chain deterministic shortcut, then Jev (only when `jevEnabled` is set and a credential resolves), then the main-model classifier (only when a fallback model exists), then `NullClassifier`. All stages share one deadline of `CLASSIFY_TURN_TIMEOUT_MS` (3s). When a fallback exists, Jev gets at most half of that budget. Each stage is wrapped by `withTimeout`, which races the stage against an abort timer and an external signal, so a hung stage degrades to the next one.
+The orchestration layer is also in `src/harness/routing/`: `routing-turn-service.ts` resolves a turn, `classifier-production.ts` builds the configured adapters, and `classifier-chain.ts` runs them in order.
 
 ## Key concepts
 
@@ -33,9 +33,9 @@ The orchestration layer is `classify-turn.ts`. `classifyTurn` runs the chain det
 
 ## Main flows
 
-1. **Routing a shell request.** `classifyTurn(line, categories, opts)` returns `undefined` for a slash-command line or an empty vocabulary. A deterministic match returns at once with confidence 1. Otherwise, when `jevEnabled` is set and a credential resolves, `JevTaskClassifier.classify` redacts the task, builds the `state` string and both questions, and calls `callJevSystemOne`. A pick below threshold is recorded in `trace` and the chain falls through. Next comes `MainModelTaskClassifier` if a fallback exists, and last `NullClassifier`. The `trace` array keeps every stage that was tried.
+1. **Routing a shell request.** The deterministic shortcuts in this module are tried first. Otherwise the turn goes to the classifier chain in `src/harness/routing/`, whose Jev adapter calls `callJevSystemOne` from this module.
 2. **A Jev call.** `callJevSystemOne` runs the external-switch check, resolves the key, and preflights the budget. It then loops over `attemptJevRequest`, which wires one `AbortController` to both the timeout and any caller signal. A retryable outcome sleeps and continues. A success parses the JSON body, validates each requested answer with `validatedAnswer`, and returns a `JevResult` whose `usage` comes from the successful attempt only, so cost is counted once per call.
-3. **Failure containment.** Any error thrown inside a stage, including a timeout, is caught by `withTimeout` and turned into `{ok: false, reason}`. The next stage then runs, and `classifyTurn` never throws into the TUI turn dispatch.
+3. **Failure containment.** A classifier stage that throws or times out is refused by the chain and the next stage runs, so classification never throws into the TUI turn dispatch.
 
 ---
 

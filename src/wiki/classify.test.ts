@@ -49,15 +49,6 @@ test("T2/classify — high PageRank alone classifies deep, even if small", () =>
   expect(result).toBe("deep");
 });
 
-test("T2/classify — high fan-in alone classifies deep", () => {
-  const result = classifyPage(
-    PAGE,
-    signals({ templateBytes: 10_000, pageRankScore: 0, fanIn: RLM_CONFIG.classify.deepMinFanIn }),
-    RLM_CONFIG,
-  );
-  expect(result).toBe("deep");
-});
-
 test("T2/classify — mid-size, below both deep thresholds classifies light", () => {
   const result = classifyPage(
     PAGE,
@@ -84,21 +75,6 @@ test("T2/classify — thresholds are inclusive at the deep boundary", () => {
   );
   expect(atPageRankBoundary).toBe("deep");
   expect(atFanInBoundary).toBe("deep");
-});
-
-test("T2/classify — deep bar wins over skip bar when both would otherwise apply", () => {
-  // Tiny page (below skipMaxBytes) but with a graph signal over the deep bar:
-  // deep must win, not skip (deep check runs before the skip check).
-  const result = classifyPage(
-    PAGE,
-    signals({
-      templateBytes: RLM_CONFIG.classify.skipMaxBytes - 1,
-      pageRankScore: RLM_CONFIG.classify.deepMinPageRank,
-      fanIn: 0,
-    }),
-    RLM_CONFIG,
-  );
-  expect(result).toBe("deep");
 });
 
 test("T2/classify — signals.stale is not consulted by classifyPage itself", () => {

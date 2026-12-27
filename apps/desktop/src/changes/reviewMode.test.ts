@@ -65,27 +65,6 @@ test("open on a file selects it when the list has it", () => {
   expect(s.diff.path).toBe("b.ts");
 });
 
-test("AC1: close drops every read; the view reopens fresh and an answer from before the close writes nothing", () => {
-  let s = reviewReducer(initialReviewState(), { type: "open" });
-  const stale = s.basesReq;
-  s = reviewReducer(s, { type: "close" });
-  expect(s.open).toBeFalse();
-  expect(s.basesReq).toBe(0);
-  const after = reviewReducer(s, { type: "basesLoaded", req: stale, value: BASES });
-  expect(after).toEqual(s);
-  const reopened = reviewReducer(s, { type: "open" });
-  expect(reopened.basesReq).not.toBe(stale);
-  // The old answer must not land in the reopened view either.
-  expect(reviewReducer(reopened, { type: "basesLoaded", req: stale, value: BASES })).toEqual(reopened);
-});
-
-test("AC1: closing keeps nothing of the view's data, and a close without an open is a no-op", () => {
-  const s = run(loaded(), { type: "close" });
-  expect(s.list.value).toBeUndefined();
-  expect(s.diff.value).toBeUndefined();
-  expect(run(initialReviewState(), { type: "close" }).open).toBeFalse();
-});
-
 test("AC14: a base switch reloads the list, resets the cursor and keeps the selected file when present", () => {
   let s = loaded(["a.ts", "b.ts"], "b.ts");
   s = run(s, { type: "setCursor", cursor: 4 });
@@ -296,11 +275,9 @@ test("a base switch clears the old base's list error and loads the new base", ()
   expect(s.list.status).toBe("loading");
 });
 
-test("refresh and turn end do nothing while the view is closed", () => {
+test("a turn end does nothing while the view is closed", () => {
   const s = initialReviewState();
-  expect(reviewReducer(s, { type: "refresh" })).toEqual(s);
   expect(reviewReducer(s, { type: "turnEnded" })).toEqual(s);
-  expect(reviewReducer(s, { type: "selectBase", kind: "local" })).toEqual(s);
 });
 
 test("short revisions: a commit is cut to 7 characters, WORKTREE reads as the working tree", () => {

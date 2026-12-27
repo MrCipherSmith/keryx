@@ -25,7 +25,6 @@ const open = (over: Partial<OpenManagedReview> = {}): OpenManagedReview => ({
   reviewId: "pkg-r05",
   packageDir: ".metaproject/reviews/pkg-r05",
   blockers: reconcileRefusals(),
-  signature: "s1",
   rawResults: 22,
   plannedDispatches: 22,
   ...over,

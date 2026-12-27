@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { GAME_CELL_SIZES, boardRegionRows, gameBoardWidth, resolveCellSize, resolveGameBudget } from "./layout";
-import { GAME_MODEL_TIMEOUT_MS, PANEL_FIXED_ROWS, PROMPT_MAX_ROWS, PROMPT_MIN_ROWS } from "../constants";
+import { PANEL_FIXED_ROWS, PROMPT_MAX_ROWS, PROMPT_MIN_ROWS } from "../constants";
 
 test("resolveCellSize takes the largest board that fits width and height", () => {
   // Height 30 is plenty — the width is the gate.
@@ -37,12 +37,8 @@ test("resolveGameBudget splits the body so board + panel sum to it exactly", () 
   for (const [bodyRows, cellHeight, promptRows] of cases) {
     const b = resolveGameBudget(110, bodyRows);
     expect(b.cellSize.height).toBe(cellHeight);
+    expect(b.boardUsedRows).toBe(boardRegionRows(cellHeight));
     expect(b.promptRows).toBe(promptRows);
     expect(b.boardUsedRows + PANEL_FIXED_ROWS + b.promptRows).toBeLessThanOrEqual(bodyRows);
   }
-});
-
-test("GAME_MODEL_TIMEOUT_MS is raised for slow local models", () => {
-  // Was 12s in game-modal.ts; flow 174 raised it so local models can answer.
-  expect(GAME_MODEL_TIMEOUT_MS).toBe(60_000);
 });

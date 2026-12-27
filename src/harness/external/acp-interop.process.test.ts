@@ -12,10 +12,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AgentIO } from "../../commands/agent";
-import { listSessions, loadTranscript } from "../../session/store";
+import { listSessions, loadContext } from "../../session/store";
 import { superviseAcpRun, type SuperviseAcpOutcome } from "./acp-client";
 import { clampForeignMode } from "./acp-permission";
 import { createBunSpawnPort } from "./bun-spawn-port";
+import { SAFE_BUN_SPAWN_ARGS } from "../../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "..", "cli.ts");
 const TIMEOUT_MS = 90_000;
@@ -59,7 +60,7 @@ function fixture(): string {
 async function drive(requestApproval: AgentIO["requestApproval"] | undefined): Promise<SuperviseAcpOutcome> {
   return superviseAcpRun(
     {
-      argv: [process.execPath, "run", CLI, "acp", "--fixture", fixture(), "--data-dir", innerData],
+      argv: [process.execPath, ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "acp", "--fixture", fixture(), "--data-dir", innerData],
       cwd: workdir,
       env: { ...(process.env as Record<string, string>), XDG_DATA_HOME: root, APPDATA: root },
       prompt: "run the command",
@@ -77,7 +78,7 @@ async function drive(requestApproval: AgentIO["requestApproval"] | undefined): P
 function innerTranscript(): string {
   const sessions = listSessions(workdir, innerData);
   expect(sessions.length).toBeGreaterThan(0);
-  return sessions.map((session) => JSON.stringify(loadTranscript(workdir, session.id, innerData))).join("\n");
+  return sessions.map((session) => JSON.stringify(loadContext(workdir, session.id, innerData))).join("\n");
 }
 
 describe("AC9 — keryx answers keryx's own permission question", () => {

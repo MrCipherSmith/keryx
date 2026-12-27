@@ -16,7 +16,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describeUseToolApproval, isMcpToolCall } from "./approval-render";
+import { isMcpToolCall } from "./approval-render";
 import { evaluateShellApproval } from "../commands/shell-approval";
 import { createMcpRuntime } from "./runtime";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -55,15 +55,6 @@ describe("AC7 — an MCP call never reaches the shell approval machinery", () =>
     }
   });
 
-  test("neither surface offers `always` for an MCP call", () => {
-    // The description says so structurally, and the type says `false`, so
-    // a caller cannot offer the option by forgetting to check.
-    const described = describeUseToolApproval(
-      JSON.stringify({ tool_name: "linear__create_issue", tool_input: {} }),
-    );
-    expect(described.rememberable).toBe(false);
-  });
-
   test("and the shell evaluator, if it HAD been reached, would have offered one", () => {
     // The counterfactual, so this file states a real difference rather
     // than asserting a property that held anyway. A non-destructive
@@ -97,24 +88,13 @@ describe("AC9 — one renderer, and neither surface re-derives it", () => {
     // reaching it, which the ordering test above pins.
     const shell = source("commands/shell.ts");
     // The BRANCH, not a comment mentioning it. `tool !== "shell_exec"`
-    // appears earlier in prose explaining why the elicitation has its own
-    // path, and matching that read the wrong position — the first version
-    // of this test failed for that reason rather than for a real one.
+    // can also appear earlier in prose, and matching that read the wrong
+    // position — the first version of this test failed for that reason
+    // rather than for a real one.
     const mcpBranch = shell.indexOf("if (isMcpToolCall(tool)) {");
     const genericBranch = shell.indexOf('if (tool !== "shell_exec") {');
     expect(mcpBranch).toBeGreaterThanOrEqual(0);
     expect(genericBranch).toBeGreaterThan(mcpBranch);
-  });
-
-  test("the renderer needs no terminal, which is why it can be tested at all", () => {
-    // Asserted by calling it with nothing mocked. If it ever grew a
-    // dependency on `otui`, a renderer, or process state, this would
-    // stop compiling or stop running — and the class table next door
-    // would have to be rewritten as a TUI test, which is how the
-    // rendering came to be untested in the first place.
-    const described = describeUseToolApproval('{"tool_name":"a__b","tool_input":{"x":1}}');
-    expect(described.server).toBe("a");
-    expect(described.tool).toBe("b");
   });
 });
 

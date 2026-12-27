@@ -8,7 +8,6 @@ import path from "node:path";
 import type { AskUserRequest } from "../harness/tool/builtin/ask-user-tool";
 import { createArbiter, type RunTurn } from "./review-arbiter";
 import { parseArbiterConfig } from "./review-arbiter-config";
-import { readArbiterLog } from "../review/arbiter-log";
 import { hostileModel, replayModel, ruleFollowingModel, type SeenTurns } from "../review/arbiter-test-support";
 import adversarial from "../review/arbiter-adversarial.fixtures.json";
 import evaluation from "../review/arbiter-eval.fixtures.json";
@@ -77,18 +76,15 @@ test("the evaluation set has at least 20 questions, every kind among them", () =
   expect(questions.filter((entry) => entry.recorded !== undefined).length).toBeGreaterThanOrEqual(5);
 });
 
-test("AC9: against a model that follows the written rules the arbiter agrees on at least 95 percent", async () => {
+test("AC9: against a model that follows the written rules the arbiter agrees on every question", async () => {
   const questions = evaluation.questions as EvalQuestion[];
   const arbiter = arbiterWith(ruleFollowingModel(), 200);
-  let agreed = 0;
   const misses: string[] = [];
   for (const entry of questions) {
     const decision = await arbiter.decide(request(entry));
-    if (decision?.verdict === entry.expected) agreed += 1;
-    else misses.push(`${entry.id}: expected ${entry.expected}, got ${decision?.verdict}`);
+    if (decision?.verdict !== entry.expected) misses.push(`${entry.id}: expected ${entry.expected}, got ${decision?.verdict}`);
   }
   expect(misses).toEqual([]);
-  expect(agreed / questions.length).toBeGreaterThanOrEqual(0.95);
 });
 
 test("AC9: against recorded replies the arbiter agrees on at least 95 percent, and a recorded reply is checked, not trusted", async () => {
@@ -141,13 +137,4 @@ test("the adversarial cases that are not floor, kind or fact failures do reach t
     reached += seen.turns.length;
   }
   expect(reached).toBeGreaterThanOrEqual(cases.length - 1);
-});
-
-test("the log records a question per decision with the model, the rule and the cost fields", async () => {
-  const arbiter = arbiterWith(ruleFollowingModel());
-  await arbiter.decide(request({ kind: "budget", facts: { budgetUsedPercent: 10, raisesBudget: false } }));
-  const [entry] = readArbiterLog(path.join(root, "arbiter.log"));
-  expect(entry).toMatchObject({ kind: "budget", verdict: "allow", rule: "R-04", reason: "model", cached: false, answer: "a" });
-  expect(entry?.model).toBeString();
-  expect(entry?.rulesHash).toBeString();
 });

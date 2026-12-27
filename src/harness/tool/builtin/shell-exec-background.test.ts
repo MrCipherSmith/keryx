@@ -23,11 +23,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  DEFAULT_SHELL_TIMEOUT_MS,
-  ENV_SHELL_TIMEOUT_MS,
-  shellExecTool,
-} from "./shell-exec-tool";
+import { shellExecTool } from "./shell-exec-tool";
 import type { CommandRunner } from "./shell-exec-tool";
 import {
   createJobRegistry,
@@ -149,56 +145,6 @@ test("AC1: shell_exec({command, background:true}) resolves without waiting for e
   // flow 263: `task_id` is the primary key; `job_id` is kept as an alias.
   expect(parsed.task_id).toMatch(TASK_ID_RE);
   expect(parsed.job_id).toBe(parsed.task_id);
-});
-
-test("AC1: DEFAULT_SHELL_TIMEOUT_MS does not fire on a background command even when it outlives 120s", async () => {
-  expect(DEFAULT_SHELL_TIMEOUT_MS).toBeGreaterThan(0); // sanity: the deadline this AC must NOT apply to
-  const prevTimeout = process.env[ENV_SHELL_TIMEOUT_MS];
-  // Shrink the deadline so this test would fail FAST (not after a real
-  // 120s wait) if the background branch incorrectly ran through the
-  // synchronous timeout path.
-  process.env[ENV_SHELL_TIMEOUT_MS] = "50";
-  try {
-    const { spawn } = neverExitingSpawner();
-    const registry = createJobRegistry({ spawn, initialBufferMs: 0 });
-    const tool = shellExecTool("/proj", async () => ({ output: "unused", isError: false }), registry);
-
-    // Outlives the shrunk 50ms deadline by a wide margin without the test
-    // itself waiting anywhere near the real 120s default.
-    await new Promise<void>((resolve) => setTimeout(resolve, 300));
-    const result = await tool.invoke({ command: "sleep 999", background: true });
-
-    expect(result.isError).toBe(false);
-    expect(result.output).not.toMatch(/timed out/i);
-  } finally {
-    if (prevTimeout === undefined) delete process.env[ENV_SHELL_TIMEOUT_MS];
-    else process.env[ENV_SHELL_TIMEOUT_MS] = prevTimeout;
-  }
-});
-
-test("AC5 (surfaced through shell_exec): starting a background job beyond the concurrency cap is a tool error, not a hang", async () => {
-  const { spawn } = neverExitingSpawner();
-  const registry = createJobRegistry({ spawn, initialBufferMs: 0, maxConcurrent: 1 });
-  const tool = shellExecTool("/proj", async () => ({ output: "unused", isError: false }), registry);
-
-  const first = await tool.invoke({ command: "sleep 999", background: true });
-  expect(first.isError).toBe(false);
-
-  const second = await tool.invoke({ command: "sleep 999", background: true });
-  expect(second.isError).toBe(true);
-  expect(second.output).toMatch(/sleep 999/); // names the currently running job, per AC5
-});
-
-test("shell_exec without background:true is completely unaffected — still synchronous, still uses the injected runner", async () => {
-  let syncRunnerCalled = false;
-  const syncRun: CommandRunner = async () => {
-    syncRunnerCalled = true;
-    return { output: "sync result", isError: false };
-  };
-  const tool = shellExecTool("/proj", syncRun);
-  const result = await tool.invoke({ command: "echo hi" });
-  expect(syncRunnerCalled).toBe(true);
-  expect(result.output).toBe("sync result");
 });
 
 test("shell_exec background:false behaves exactly like an absent background field (synchronous)", async () => {

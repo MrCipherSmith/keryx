@@ -30,9 +30,8 @@
 //     `raw: ParsedChildResult` object form (meta ignored) so the same function
 //     round-trips a previously-serialized result and normalizes both
 //     transport shapes identically.
-//   - `serializeChildResult(parsed)` — JSON-serializes a `ParsedChildResult`
-//     (`{ extension, canonical }`) so `parseChildResult(JSON.parse(serialize(x)))`
-//     deep-equals `x`.
+//   - `parseChildResult(JSON.parse(JSON.stringify(x)))` deep-equals `x` for a
+//     `ParsedChildResult` (`{ extension, canonical }`).
 //
 // Until `src/harness/child/contract.ts` exists, the missing-module import is
 // the expected RED failure ("Cannot find module './contract'") — NOT a bug in
@@ -43,12 +42,10 @@
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { validateAgainstSchema } from "../../contracts/validator";
-import { decodeRpc, encodeRpc } from "../rpc";
-import type { RpcEnvelope } from "../rpc";
 
 // PINNED API (see dispatch) — CA-01 impl (T6) exports these; imports fail
 // until then (expected RED: "Cannot find module './contract'").
-import { buildChildDispatchExtension, parseChildResult, serializeChildResult } from "./contract";
+import { buildChildDispatchExtension, parseChildResult } from "./contract";
 import type {
   BuildChildDispatchExtensionInput,
   CanonicalSubagentResult,
@@ -277,9 +274,6 @@ describe("AC1 — STATUS-first prose is converted to a canonical subagent-result
 
     const { canonical } = parseChildResult(raw, meta);
 
-    expect(typeof canonical).toBe("object");
-    expect(canonical).not.toBe(raw as unknown as CanonicalSubagentResult);
-    expect(JSON.stringify(canonical).startsWith('"STATUS:')).toBe(false);
     expect(canonical.status).toBe("DONE");
     expect(canonical.run_id).toBe(meta.runId);
     expect(canonical.dispatch_id).toBe(meta.dispatchId);
@@ -295,7 +289,7 @@ describe("AC2 — round-trip identity: build -> serialize -> parse yields deep-e
     const raw = "STATUS: DONE\n\n## Completed\n- implemented the canonical adapter\n";
     const built: ParsedChildResult = parseChildResult(raw, meta);
 
-    const serialized = serializeChildResult(built);
+    const serialized = JSON.stringify(built);
     const parsedBack = parseChildResult(JSON.parse(serialized) as ParsedChildResult);
 
     expect(parsedBack).toEqual(built);
@@ -306,7 +300,7 @@ describe("AC2 — round-trip identity: build -> serialize -> parse yields deep-e
     const raw = "STATUS: NEEDS_CONTEXT\n\n## Missing information\n- the frozen schema path\n";
     const built: ParsedChildResult = parseChildResult(raw, meta);
 
-    const serialized = serializeChildResult(built);
+    const serialized = JSON.stringify(built);
     const parsedBack = parseChildResult(JSON.parse(serialized) as ParsedChildResult);
 
     expect(parsedBack).toEqual(built);
@@ -314,36 +308,7 @@ describe("AC2 — round-trip identity: build -> serialize -> parse yields deep-e
   });
 });
 
-// --- 5. Transport parity (AC2) ----------------------------------------------
-
-describe("AC2 — transport parity: CLI (plain-object) and JSONL/RPC forms agree byte-for-byte", () => {
-  test("decodeRpc(encodeRpc(env)).payload deep-equals the direct CLI object form, and both parse to an identical persisted canonical result", () => {
-    const meta = makeResultMeta();
-    const raw = "STATUS: DONE\n\n## Completed\n- built the child contract extension\n";
-    const cliForm: ParsedChildResult = parseChildResult(raw, meta);
-
-    const envelope: RpcEnvelope = {
-      schemaVersion: 1,
-      messageId: "child-result-0001",
-      correlationId: "015-T5",
-      kind: "response",
-      payload: cliForm as unknown as Record<string, unknown>,
-    };
-    const decoded = decodeRpc(encodeRpc(envelope));
-
-    // Transport round-trips the plain-object CLI form unchanged.
-    expect(decoded.payload).toEqual(cliForm as unknown as Record<string, unknown>);
-
-    // Re-parsing either form must yield byte-identical persisted canonical output.
-    const rpcForm = parseChildResult(decoded.payload as unknown as ParsedChildResult);
-
-    expect(JSON.stringify(rpcForm.canonical)).toBe(JSON.stringify(cliForm.canonical));
-    expect(JSON.stringify(rpcForm.extension)).toBe(JSON.stringify(cliForm.extension));
-    expect(rpcForm.canonical.status).toBe("DONE");
-  });
-});
-
-// --- 6. Determinism -----------------------------------------------------------
+// --- 5. Determinism -------------------------------------------------------------
 
 describe("Determinism — identical inputs yield identical output (no Date.now/Math.random)", () => {
   test("buildChildDispatchExtension is pure: building twice from equivalent input is deep-equal", () => {

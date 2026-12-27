@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createAcceptCapability } from "./accept-capability";
-import { applyReviewerProfile, LearningReviewerProfileError, renderReviewerProfile } from "./reviewer-profile";
+import { applyReviewerProfile, renderReviewerProfile } from "./reviewer-profile";
 import { reviewerIdFor } from "./reviewer-id";
 import { writePattern } from "./store";
 import type { LearnedPattern } from "./types";
@@ -188,12 +188,6 @@ describe("applyReviewerProfile", () => {
       await expect(readFile(path.join(root, result.path), "utf8")).rejects.toThrow();
     });
   });
-});
-
-test("LearningReviewerProfileError carries its reason", () => {
-  const error = new LearningReviewerProfileError("some-reason", "message");
-  expect(error.reason).toBe("some-reason");
-  expect(error.name).toBe("LearningReviewerProfileError");
 });
 
 // R6-F1 (review round 6, PR #691): `refuseIfAttributed` used to run a plain,

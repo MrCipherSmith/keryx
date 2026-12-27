@@ -37,15 +37,12 @@ export interface WikiHoverCitation {
   readonly path: string;
   readonly title: string;
   readonly excerpt: string;
-  readonly source: "wiki" | "memory";
   /** Forward-compatible only — no current `keryx wiki ask` output sets this (see module header finding). */
   readonly stale?: boolean;
 }
 
 export interface WikiHoverResult {
-  readonly question: string;
   readonly citations: readonly WikiHoverCitation[];
-  readonly answerMarkdown: string;
 }
 
 /**
@@ -71,11 +68,6 @@ export function renderHoverMarkdown(result: WikiHoverResult): string {
   return hasStale ? `${body}\n\n_⚠ may be outdated_` : body;
 }
 
-/** True when this result has at least one citation flagged stale — used by tests and any future status-bar/tree summarisation. */
-export function hasStalenessSignal(result: WikiHoverResult): boolean {
-  return result.citations.some((citation) => citation.stale === true);
-}
-
 /**
  * Parse `keryx wiki ask`'s stdout (plain markdown — there is no `--json`
  * flag, see the module header finding) into `WikiHoverResult`-shaped data.
@@ -87,9 +79,9 @@ export function hasStalenessSignal(result: WikiHoverResult): boolean {
  * extension has *something* better than raw markdown to render today, while
  * staying honest that no staleness signal can come from this path. A parse
  * failure (unexpected format, e.g. "no matching pages" wording) degrades to
- * zero citations with the raw markdown preserved, never a thrown error.
+ * zero citations, never a thrown error.
  */
-export function parseWikiAskMarkdown(question: string, markdown: string): WikiHoverResult {
+export function parseWikiAskMarkdown(markdown: string): WikiHoverResult {
   const citationLine = /^\d+\.\s+\*\*(.+?)\*\*\s+—\s+(.+?)\s+\(`(.+?)`\)\s*$/;
   const citations: WikiHoverCitation[] = [];
 
@@ -102,11 +94,10 @@ export function parseWikiAskMarkdown(question: string, markdown: string): WikiHo
       title,
       excerpt,
       path,
-      source: path.startsWith("memory/") ? "memory" : "wiki",
     });
   }
 
-  return { question, citations, answerMarkdown: markdown };
+  return { citations };
 }
 
 export interface HoverCacheEntry {

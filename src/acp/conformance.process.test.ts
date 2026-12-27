@@ -256,9 +256,6 @@ describe("AC8 — one conformance run drives the whole ACP surface, in order", (
         expect(cancelUpdate.rawOutput).toBe(LOCAL_DENIAL);
         const cancelReply = await client.waitFor((m) => m.id === cancelPromptId, "the cancelled turn's reply");
         expect(cancelReply.result).toEqual({ stopReason: "cancelled" });
-        // The client never answered this ask (F-14): the server settled it
-        // locally, which `cancelClosed`/`cancelUpdate` above already prove.
-        expect(cancelAsk.id).toBeDefined();
 
         // AC4: nothing for this session arrives on the wire after the cancelled reply.
         const framesAfterCancelReply = client.messages();

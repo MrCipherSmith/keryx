@@ -17,6 +17,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 const CLI = path.join(REPO_ROOT, "src", "cli.ts");
@@ -50,7 +51,7 @@ test("a refused start exits with its error, and leaves no MCP server behind", ()
 
   const started = Date.now();
   const proc = Bun.spawnSync(
-    ["bun", CLI, "shell", "--provider", "deepseek", "--model", "unused", "--no-tui", "--deny-tools", "web_serch", "-p", "x"],
+    ["bun", ...SAFE_BUN_SPAWN_ARGS, CLI, "shell", "--provider", "deepseek", "--model", "unused", "--no-tui", "--deny-tools", "web_serch", "-p", "x"],
     { cwd, env, stdout: "pipe", stderr: "pipe", timeout: 40_000 },
   );
   const elapsed = Date.now() - started;

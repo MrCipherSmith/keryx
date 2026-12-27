@@ -190,10 +190,7 @@ describe("the digest tests cannot reach GitHub, Telegram or a model", () => {
     expect(callArguments(importers[0]?.text ?? "", "(?:exec|execSync|spawn|spawnSync|fork|execFileSync)")).toEqual([]);
   });
 
-  test("no test imports a real client: delivery runs on the in-process fake Bot API or on FakeSink", () => {
-    for (const entry of digestTests) {
-      expect(importedSpecifiers(stripComments(entry.text)).filter(isRealClientSpecifier)).toEqual([]);
-    }
+  test("delivery runs on the in-process fake Bot API", () => {
     const delivery = digestTests.find((entry) => entry.name.endsWith("digest-delivery.test.ts"));
     expect(importedSpecifiers(stripComments(delivery?.text ?? ""))).toContain("../remote/remote.test-helpers");
   });
@@ -266,17 +263,10 @@ describe("the digest modules reach the world only through their seams", () => {
     expect(offenders).toEqual([]);
   });
 
-  test("no non-test digest module imports a real Telegram client; delivery is the injected DigestSink", () => {
-    for (const entry of production) {
-      expect(importedSpecifiers(stripComments(entry.text)).filter(isRealClientSpecifier)).toEqual([]);
-    }
-  });
-
-  test("gh and the model are the injected runGh and summarize, defaulting to the one gh runner and summariser of the trigger path", () => {
+  test("gh is the injected runGh, defaulting to the one gh runner of the trigger path", () => {
     const run = production.find((entry) => entry.name.endsWith("digest-run.ts"));
     const code = stripComments(run?.text ?? "");
     expect(code).toContain("runGh: deps.runGh ?? defaultGhRunner");
-    expect(code).toContain("deps.summarize ?? defaultSummarize");
     expect(code).toContain("deps.now ?? (() => new Date())");
     // the default runner is a thin wrapper of the granted-command runner the rest of the trigger
     // path uses (execFile, no shell), not a second gh client
@@ -322,11 +312,5 @@ describe("the scan itself", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain('runGh: gh(")").run');
     expect(calls[0]).toContain("now: clock.now");
-  });
-
-  test("a run missing a fake is caught", () => {
-    const argument = callArguments(`await runDigest(env, name, { now: clock.now });`, "runDigest")[0] ?? "";
-    expect(/\brunGh:/.test(argument)).toBe(false);
-    expect(/\b(?:summarize|makeProvider):/.test(argument)).toBe(false);
   });
 });

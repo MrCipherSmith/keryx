@@ -59,7 +59,6 @@ import { loadOAuthGrant } from "../lib/oauth/grants";
 import { mergeLiveCodexModels, startLiveCodexModels } from "./live-codex-models";
 import { loadRoutingProviders, routingMaySwitchModel } from "./routing-providers";
 import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
-import { loadRankHints } from "../harness/routing/model-profile";
 import { providerByName, resolveProviderModelParamsByName } from "./providers";
 import { makeProvider } from "../harness/provider/make-provider";
 import { accountCredentialEnv, isFurtherAccount, providerTypeOf } from "../lib/provider-accounts";
@@ -181,7 +180,6 @@ import { applySavedApiKeys, envWithSavedApiKeys, loadShellConfig, saveShellConfi
 import { formatReasoningOneLiner, resolveThinkDisplayMode } from "../tui/reasoning-display";
 import { parseShellExecCommand, shellPermissionsFingerprint } from "../lib/shell-permissions";
 import { extractPatchText } from "../lib/patch-risk";
-import { describeElicitationPrompt, MCP_ELICITATION_TOOL_PREFIX } from "../mcp-client/elicitation";
 import { getProjectPermissionMode, setProjectPermissionMode } from "../lib/permission-mode-config";
 import {
   DEFAULT_PERMISSION_MODE,
@@ -901,7 +899,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
   const resetConversation = (): void => {
     history = [];
     archive = [];
-    io.onConversationReady?.(readConversation, false, live?.dir);
+    io.onConversationReady?.(readConversation, false);
   };
   let resumed = false;
   // The session lease this loop holds (specification §6). Mirrored into the
@@ -953,7 +951,7 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
       system(`${cause instanceof Error ? cause.message : String(cause)}\nStarting a new session.\n`);
     }
   }
-  io.onConversationReady?.(readConversation, resumed, live?.dir);
+  io.onConversationReady?.(readConversation, resumed);
   const releaseLease = (): void => {
     releaseSessionLease(lease);
     holdLease(undefined);
@@ -2220,34 +2218,6 @@ export async function runAgentRepl(
         const patch = extractPatchText(input);
         out(`\n${GUTTER}${style.yellow("Approve apply_patch?")}\n`);
         out(`${indentBlock(renderDiff(patch), GUTTER)}\n`);
-        if (meta?.destructive === true) {
-          out(`${GUTTER}${style.yellow("deletes a file, touches .git/, or touches many files in one call")}\n`);
-        }
-        if (meta?.credentials === true) {
-          out(`${GUTTER}${style.yellow("touches the agent's own permission/credential files")}\n`);
-        }
-        out(`\n${GUTTER}${style.dim("[y/N] ")}`);
-        const answer = ((await toolApprovalLine()) ?? "").trim();
-        const approved = /^y(es)?$/i.test(answer);
-        out(approved ? style.green(`${keyboardApprovalLine("approved", process.env)}\n`) : style.red("denied\n"));
-        if (!approved) {
-          return false;
-        }
-        return meta?.fingerprint !== undefined
-          ? { approved: true, fingerprint: meta.fingerprint }
-          : true;
-      }
-      if (tool.startsWith(MCP_ELICITATION_TOOL_PREFIX)) {
-        // T12 (specification.md §8): render the elicitation's own human-readable
-        // `message` (and vendor command, when present) — never the raw escaped
-        // JSON `input` string `supervise-mcp.ts` actually sends, which the
-        // generic `tool !== "shell_exec"` branch below would otherwise show.
-        const described = describeElicitationPrompt(tool, input) ?? { message: input, command: undefined };
-        out(`\n${GUTTER}${style.yellow("Approve codex elicitation?")}\n`);
-        out(`${indentBlock(described.message, GUTTER)}\n`);
-        if (described.command !== undefined) {
-          out(`${GUTTER}${style.dim(`command: ${described.command}`)}\n`);
-        }
         if (meta?.destructive === true) {
           out(`${GUTTER}${style.yellow("deletes a file, touches .git/, or touches many files in one call")}\n`);
         }
@@ -4401,7 +4371,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
   // readline agent REPL (`agentDepsBase` below), since both branches are
   // sequential code in THIS function, not two separate closures. Outranks
   // `KERYX_REASONING_EFFORT` and the persisted global setting (see
-  // `resolveReasoningEffort`'s precedence doc) for as long as THIS process
+  // `hostReasoningEffortSource`'s precedence doc) for as long as THIS process
   // runs; a fresh process instead reads the persisted
   // `ShellConfig.reasoningEffort` the command also writes, so the choice
   // survives a restart even though this in-memory override does not.
@@ -4751,7 +4721,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           // Precedence: this session's `/reasoning` override (set below, via
           // `setReasoningOverride`) > KERYX_REASONING_EFFORT env > the
           // operator's persisted global setting > "off". See
-          // `resolveReasoningEffort`'s doc comment.
+          // `hostReasoningEffortSource`'s doc comment.
           ...resolveReasoningEffortFields({
             sessionOverride: reasoningSessionOverride,
             globalEffort: loadShellConfig(runtime.cacheDir).reasoningEffort,
@@ -5308,7 +5278,6 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         describeProvider: (providerId, modelId, childBaseUrl) =>
           baseFactory(providerId, modelId, childProviderBaseUrl({ providerId: provider, baseUrl }, providerId, childBaseUrl, runtime.cacheDir)).describe(),
         getDetectedProviders: () => readlineCatalogue.read!(),
-        getRankHints: (providerId) => loadRankHints(providerId),
         // Finding 1 fix (fix round, code review of PR #306): read
         // `slateSessionBox.current` BY REFERENCE, at fold time — same
         // "live box" idiom this exact call site already uses for

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   setExecutionPlan,
-  updateExecutionPlan,
+  updateExecutionPlanItems,
   type ExecutionPlan,
   type ExecutionPlanStatus,
 } from "../session/execution-plan";
@@ -171,7 +171,6 @@ test("the modal paints the summary, the bar, the legend and one row per item", (
   // The collision this title fixes: `/plan` is the read-only MODE command, and a
   // modal that shares its name is read as an extension of it.
   expect(host.input().title).toBe("Session plan");
-  expect(host.input().title).not.toBe("/plan");
 });
 
 test("the Meta tab reports the revision, the active item, blocked ids and where the plan lives", () => {
@@ -221,7 +220,7 @@ test("closing the modal unsubscribes — a later plan write repaints nothing", a
   const before = host.nodes().length;
   handle?.close();
 
-  await updateExecutionPlan(dir, { expectedRevision: created.revision, itemId: "t1", status: "completed" });
+  await updateExecutionPlanItems(dir, { expectedRevision: created.revision, updates: [{ itemId: "t1", status: "completed" }] });
 
   expect(host.nodes()).toHaveLength(before);
 });

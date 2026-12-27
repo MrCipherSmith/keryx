@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import path from "node:path";
 import { createWorktree, type CreateResult } from "../worktree/create";
 import { createProjectFixture, everyPortFree, type ProjectFixture } from "../worktree/project-fixture";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../..");
 
@@ -22,7 +23,7 @@ beforeEach(async () => {
 afterEach(() => project.cleanup());
 
 function runCli(cwd: string, ...argv: string[]): { exitCode: number; stdout: string; stderr: string } {
-  const run = Bun.spawnSync(["bun", path.join(REPO_ROOT, "src/cli.ts"), ...argv], {
+  const run = Bun.spawnSync(["bun", ...SAFE_BUN_SPAWN_ARGS, path.join(REPO_ROOT, "src/cli.ts"), ...argv], {
     cwd,
     env: { ...process.env, HOME: project.userHome, KERYX_HOME: project.userHome, XDG_CONFIG_HOME: project.userHome, XDG_DATA_HOME: project.userHome },
   });

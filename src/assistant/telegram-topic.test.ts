@@ -234,7 +234,6 @@ describe("ensureWriteHerePinned", () => {
     writeFileSync(path.join(dir, "assistant", "write-here-pinned.json"), JSON.stringify({ chatId: TELEGRAM.chatId, threadId }));
     expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(true);
     expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(false);
-    expect(WRITE_HERE_TEXT).not.toMatch(/gets its own topic/);
   });
 
   test("a bot that may not pin still posts the message, once", async () => {

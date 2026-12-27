@@ -567,13 +567,11 @@ export async function recentEvents(
  */
 export async function countRecent(
   root: string,
-  options: { origin: BusOrigin; sinceMs: number; now?: () => number; instanceId?: string; fromName?: string; toInstanceId?: string },
+  options: { origin: BusOrigin; sinceMs: number; now?: () => number; instanceId?: string },
 ): Promise<number> {
   const events = await recentEvents(root, options);
   return events.filter(
     (event) =>
-      (options.instanceId === undefined || event.from.instanceId === options.instanceId) &&
-      (options.fromName === undefined || event.from.name === options.fromName) &&
-      (options.toInstanceId === undefined || event.to.includes(options.toInstanceId)),
+      (options.instanceId === undefined || event.from.instanceId === options.instanceId),
   ).length;
 }

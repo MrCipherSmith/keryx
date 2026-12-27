@@ -30,10 +30,9 @@ Five files carry the contract and the gate. `types.ts` holds the shapes, mirrori
 - **`ToolProvenance`** ties an invocation to its project root, worktree, session, turn and tool-call id.
 - **`ToolCall` and `ToolInvocation`** are the call envelope (`toolName`, `input`, `runId`, `sessionId`) and the value passed to the port: the call, its provenance, an optional budget and an `AbortSignal`.
 - **`CausalIds`** holds `runId`, `sessionId` and `correlationId`, the identifiers that trace an execution back to its run.
-- **`ToolExecutionState` and `ToolExecutionStateValue`** record the write-ahead state of an execution: `prepared`, `executing`, `succeeded`, `failed`, `cancelled`, `outcome-unknown` or `reconciled`.
 - **`ToolResult`** is the persisted outcome, carrying `status`, `outputHash` and `redaction`.
 - **`ToolExecutorPort`** has one method, `invoke(invocation)`. It exposes no filesystem or shell handle.
-- **`ToolRegistrySnapshot`** is an immutable view of the registry. Its wire form is `ToolWireRecord`.
+- **`ToolRegistrySnapshot`** is an immutable view of the registry. Its wire form lists `toolId`, `version` and `definitionHash` per tool.
 - **`MetaprojectPort`, `MetaprojectAdapterDeps` and `createMetaprojectAdapter`** are the port the adapter implements, its injectable dependencies, and the factory that builds it.
 
 ## Architecture

@@ -589,38 +589,6 @@ test("D7 reads gh with its own request: another reader's list in flight neither 
   await act(async () => { await other; });
 });
 
-test("applyResult drops an action in flight and settles it, and a new poll it carries refetches once", async () => {
-  const github = backend();
-  github.state.watcher = watching;
-  await mount(github.deps);
-  await waitFor("ann's snapshot and watcher state", readyForAnn);
-  const reads = github.calls.board.length;
-  const events: string[] = [];
-  const observer = {
-    started: () => { events.push("started"); }, succeeded: () => { events.push("succeeded"); },
-    failed: (message: string) => { events.push("failed " + message); }, settled: () => { events.push("settled"); },
-  };
-  github.holds.actions.close();
-  let action: Promise<void> = Promise.resolve();
-  await act(async () => { action = layer().watcher.request({ kind: "pause" }, observer); });
-  expect(events).toEqual(["started"]);
-
-  const applied: ReviewWatcherSnapshot = { ...watching, lastAttemptAt: "2026-11-20T12:00:00Z", lastSuccessAt: "2026-11-20T12:00:00Z" };
-  await act(async () => { layer().watcher.applyResult(applied); });
-  expect(events).toEqual(["started", "settled"]);
-  expect(layer().watcher.status).toEqual(applied);
-  await waitFor("the poll's refetch", () => github.calls.board.length === reads + 1);
-  expect(layer().watcher.polls).toBe(1);
-
-  // The dropped action's late answer changes nothing and settles nothing again.
-  github.state.watcher = { ...watching, state: "paused", installed: false };
-  await act(async () => { github.holds.actions.open(); await action; });
-  await settle();
-  expect(events).toEqual(["started", "settled"]);
-  expect(layer().watcher.status).toEqual(applied);
-  expect(layer().watcher.polls).toBe(1);
-});
-
 const T0 = "2026-11-20T11:00:00Z";
 const T1 = "2026-11-20T12:00:00Z";
 

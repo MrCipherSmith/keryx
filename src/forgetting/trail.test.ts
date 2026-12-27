@@ -131,25 +131,6 @@ describe('"no record" is never rendered as "never existed"', () => {
     }
   });
 
-  test("no verdict in the union can ever be `never-existed`", async () => {
-    const root = await scratch();
-    try {
-      await appendDeletionRecord(root, WIKI_REMOVAL);
-      const trail = await loadDeletionTrail(root);
-      const verdicts = [
-        lookupRemoval(trail, { candidates: ["keryx:page/billing"] }).verdict,
-        lookupRemoval(trail, { candidates: ["nothing-like-this"] }).verdict,
-        searchRemovals(trail, "quantum flux capacitor").verdict,
-      ];
-      // A structural assertion, not a spelling one: the moment someone adds a
-      // `never-existed` member to satisfy a caller that wants a confident
-      // answer, this fails and the argument happens here rather than silently.
-      expect(verdicts.some((verdict) => String(verdict).includes("never"))).toBe(false);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-
   test("a negative answer states which layers this trail has never recorded", async () => {
     const root = await scratch();
     try {

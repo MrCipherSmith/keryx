@@ -2,10 +2,10 @@
 // (ordinary into arm A, blind into arm D); a record already in the journal without an
 // `arm` is read the same way; the report shows them apart and a flag leaves them out.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { effectiveArm, isLegacy, stampLegacy } from "./legacy";
+import { effectiveArm, isLegacy } from "./legacy";
 import { importBackfill } from "./import";
 import { answerDecision, openDecision } from "./journal";
 import { buildReport, renderReport } from "./report";
@@ -80,26 +80,10 @@ describe("AC11: importing the pre-v2 records stamps legacy", () => {
     expect(result.imported).toBe(0);
     expect(result.malformed[0]?.message).toMatch(/"mode" must be/);
   });
-
-  test("importing the same file again changes nothing: the stamp is idempotent", async () => {
-    const text = `${entry()}\n${entry({ id: "bf-2", mode: "blind" })}\n`;
-    await importBackfill(root, text);
-    const file = await resolveJournalFile(root);
-    const once = await readFile(file, "utf8");
-    const again = await importBackfill(root, text);
-    expect(again).toMatchObject({ imported: 0, skipped: 2 });
-    expect(await readFile(file, "utf8")).toBe(once);
-  });
 });
 
 describe("AC11: a record already in the journal without an arm is read as legacy", () => {
-  test("ordinary becomes A, blind becomes D, and stamping twice is the same as once", () => {
-    const ordinary = stampLegacy(oldOpen("old-1", "ordinary"));
-    const blind = stampLegacy(oldOpen("old-2", "blind"));
-    expect(ordinary).toMatchObject({ arm: "A", legacy: true });
-    expect(blind).toMatchObject({ arm: "D", legacy: true });
-    expect(stampLegacy(ordinary)).toEqual(ordinary);
-    expect(stampLegacy(blind)).toEqual(blind);
+  test("a record without an arm reads as A or D by its mode", () => {
     expect(effectiveArm(oldOpen("old-3", "blind"))).toBe("D");
     expect(isLegacy(oldOpen("old-1", "ordinary"))).toBe(true);
   });
@@ -109,7 +93,6 @@ describe("AC11: a record already in the journal without an arm is read as legacy
     const open = (await readJournal(root)).records[0] as OpenRecord;
     expect(result.arm).toBe("C");
     expect(isLegacy(open)).toBe(false);
-    expect(stampLegacy(open)).toBe(open);
   });
 });
 

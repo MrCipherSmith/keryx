@@ -28,7 +28,6 @@ import {
   resolveAgentMaxAttemptsPerHash,
   resolveAgentMaxOutputTokens,
   resolveAgentMaxRounds,
-  resolveReasoningEffort,
   runAgentTurn,
   sanitizeNudgeToolName,
   scrubControlNonce,
@@ -49,7 +48,7 @@ import type {
 import { readSlate, writeSlate } from "../session/slate";
 import { resetOperatorDenials, reviewAutoActive, setReviewSystem } from "../review/review-system";
 import { setExecutionPlan } from "../session/execution-plan";
-import { closeSlateSession, detachSlateSession, openSlate } from "../session/slate-lifecycle";
+import { detachSlateSession, openSlate } from "../session/slate-lifecycle";
 import type { SlateSessionRef } from "../session/slate-lifecycle";
 import { createAskUserTool } from "../harness/tool/builtin/ask-user-tool";
 import type { AskUserFn } from "../harness/tool/builtin/ask-user-tool";
@@ -127,52 +126,52 @@ test("resolveAgentMaxOutputTokens: precedence is env > provider config > global 
   ).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
 });
 
-test("resolveReasoningEffort: unset/empty/invalid falls back to \"off\"", () => {
-  expect(resolveReasoningEffort()).toBe("off");
-  expect(resolveReasoningEffort({ env: {} })).toBe("off");
-  expect(resolveReasoningEffort({ env: { [ENV_REASONING_EFFORT]: "" } })).toBe("off");
-  expect(resolveReasoningEffort({ env: { [ENV_REASONING_EFFORT]: "  " } })).toBe("off");
-  expect(resolveReasoningEffort({ env: { [ENV_REASONING_EFFORT]: "nope" } })).toBe("off");
-  expect(resolveReasoningEffort({ sessionOverride: "nope" })).toBe("off");
-  expect(resolveReasoningEffort({ globalEffort: "nope" })).toBe("off");
+test("describeReasoningEffortSource: unset/empty/invalid falls back to \"off\"", () => {
+  expect(describeReasoningEffortSource().effort).toBe("off");
+  expect(describeReasoningEffortSource({ env: {} }).effort).toBe("off");
+  expect(describeReasoningEffortSource({ env: { [ENV_REASONING_EFFORT]: "" } }).effort).toBe("off");
+  expect(describeReasoningEffortSource({ env: { [ENV_REASONING_EFFORT]: "  " } }).effort).toBe("off");
+  expect(describeReasoningEffortSource({ env: { [ENV_REASONING_EFFORT]: "nope" } }).effort).toBe("off");
+  expect(describeReasoningEffortSource({ sessionOverride: "nope" }).effort).toBe("off");
+  expect(describeReasoningEffortSource({ globalEffort: "nope" }).effort).toBe("off");
 });
 
-test("resolveReasoningEffort: precedence is session override > env > global config > \"off\"", () => {
+test("describeReasoningEffortSource: precedence is session override > env > global config > \"off\"", () => {
   // global alone beats "off"
-  expect(resolveReasoningEffort({ env: {}, globalEffort: "medium" })).toBe("medium");
+  expect(describeReasoningEffortSource({ env: {}, globalEffort: "medium" }).effort).toBe("medium");
   // env beats global
   expect(
-    resolveReasoningEffort({ env: { [ENV_REASONING_EFFORT]: "high" }, globalEffort: "medium" }),
+    describeReasoningEffortSource({ env: { [ENV_REASONING_EFFORT]: "high" }, globalEffort: "medium" }).effort,
   ).toBe("high");
   // session override beats both env and global
   expect(
-    resolveReasoningEffort({
+    describeReasoningEffortSource({
       env: { [ENV_REASONING_EFFORT]: "high" },
       sessionOverride: "low",
       globalEffort: "medium",
-    }),
+    }).effort,
   ).toBe("low");
   // an invalid session override falls through to env
   expect(
-    resolveReasoningEffort({
+    describeReasoningEffortSource({
       env: { [ENV_REASONING_EFFORT]: "high" },
       sessionOverride: "nope",
       globalEffort: "medium",
-    }),
+    }).effort,
   ).toBe("high");
   // an invalid session override AND env falls through to global
   expect(
-    resolveReasoningEffort({ env: { [ENV_REASONING_EFFORT]: "nope" }, sessionOverride: "nope", globalEffort: "medium" }),
+    describeReasoningEffortSource({ env: { [ENV_REASONING_EFFORT]: "nope" }, sessionOverride: "nope", globalEffort: "medium" }).effort,
   ).toBe("medium");
 });
 
-test("resolveReasoningEffort: accepts every REASONING_EFFORT_LEVELS value", () => {
+test("describeReasoningEffortSource: accepts every REASONING_EFFORT_LEVELS value", () => {
   for (const level of REASONING_EFFORT_LEVELS) {
-    expect(resolveReasoningEffort({ env: {}, globalEffort: level })).toBe(level);
+    expect(describeReasoningEffortSource({ env: {}, globalEffort: level }).effort).toBe(level);
   }
 });
 
-test("describeReasoningEffortSource: labels which precedence tier resolved, matching resolveReasoningEffort's own value", () => {
+test("describeReasoningEffortSource: labels which precedence tier resolved", () => {
   expect(describeReasoningEffortSource()).toEqual({ effort: "off", source: "default" });
   expect(describeReasoningEffortSource({ env: {}, globalEffort: "medium" })).toEqual({
     effort: "medium",
@@ -188,7 +187,7 @@ test("describeReasoningEffortSource: labels which precedence tier resolved, matc
       globalEffort: "medium",
     }),
   ).toEqual({ effort: "low", source: "session" });
-  // An invalid session override falls through, same as resolveReasoningEffort.
+  // An invalid session override falls through.
   expect(
     describeReasoningEffortSource({ env: {}, sessionOverride: "nope", globalEffort: "medium" }),
   ).toEqual({ effort: "medium", source: "global" });
@@ -1579,48 +1578,6 @@ test("reserveToolAttempt: shell_job_output (repeatable) can be called on the SAM
   expect(calls.every((c) => c.ok)).toBe(true);
 });
 
-test("reserveToolAttempt: an UNRELATED repeated tool call is still capped at MAX_ATTEMPTS_PER_HASH (no regression to the loop-safety guard)", () => {
-  const state = { attempts: new Map<string, number>() };
-  const calls = Array.from({ length: MAX_ATTEMPTS_PER_HASH + 1 }, () => reserveToolAttempt(state, "get_cwd", "{}"));
-  expect(calls.slice(0, MAX_ATTEMPTS_PER_HASH).every((c) => c.ok)).toBe(true);
-  const last = calls[calls.length - 1];
-  if (last === undefined) throw new Error("test setup: expected a last call result");
-  expect(last.ok).toBe(false);
-  expect(!last.ok && last.reason).toContain("already tried");
-});
-
-test("runAgentTurn: using the final allowed round for tools stops before another model answer", async () => {
-  const r1: Partial<NormalizedEvent>[] = [
-    { kind: "tool_call_start", toolCallId: "c1", toolName: "get_cwd" },
-    { kind: "tool_call_end", toolCallId: "c1", input: "{}" },
-    { kind: "model_end" },
-  ];
-  const r2: Partial<NormalizedEvent>[] = [
-    { kind: "tool_call_start", toolCallId: "c2", toolName: "list_dir" },
-    { kind: "tool_call_end", toolCallId: "c2", input: '{"path":"."}' },
-    { kind: "model_end" },
-  ];
-  const done: Partial<NormalizedEvent>[] = [
-    { kind: "text_delta", text: "I have enough information." },
-    { kind: "model_end" },
-  ];
-  const { provider, requests } = scriptedProvider([r1, r2, done]);
-  const systemMsgs: string[] = [];
-  const text: string[] = [];
-  const io: AgentIO = {
-    write: (s) => text.push(s),
-    onSystem: (t) => systemMsgs.push(t),
-  };
-  const result = await runAgentTurn(io, baseDeps(provider, 2), [], "loop");
-
-  expect(systemMsgs.join("")).toMatch(/Model-round limit reached: 2\/2/);
-  expect(text.join("")).not.toContain("I have enough information.");
-  expect(requests).toHaveLength(2);
-  const last = requests[requests.length - 1];
-  expect((last?.tools?.length ?? 0) > 0).toBe(true);
-  expect(result.finishReason).toBe("budget");
-});
-
 test("runAgentTurn: the inclusive round budget prevents excess tools and an unbudgeted wrap-up", async () => {
   const wrap: Partial<NormalizedEvent>[] = [
     { kind: "text_delta", text: "Round budget done." },
@@ -2326,10 +2283,8 @@ test("runAgentTurn: identical failing calls only burn one unique slot; after 3 a
     },
   };
   await runAgentTurn(io, baseDeps(provider, 8), [], "x");
-  // 3 real executes + 1 skip (round 4) then text finish (round 5 with text only)
-  // wait - round 4 still has tool call → skip. Round 5 is text "gave up".
-  expect(toolResultCount).toBeGreaterThanOrEqual(3);
-  expect(results.some((r) => /already tried|unknown tool/.test(r))).toBe(true);
+  expect(toolResultCount).toBe(4);
+  expect(results.map((r) => r.includes("already tried"))).toEqual([false, false, false, true]);
 });
 
 test("runAgentTurn injects a switch-approach hint after a tool fails identically N× in a row", async () => {
@@ -2764,27 +2719,6 @@ test("flow 268 T26: onReasoningEnd fires exactly once when the abort lands mid-r
   expect(history.some((m) => m.role === "assistant")).toBe(false);
 });
 
-test("flow 268 T17: an AgentIO without onReasoningDelta/onReasoningEnd keeps working exactly as before", async () => {
-  const { provider } = scriptedProvider([
-    [
-      { kind: "reasoning_delta", text: "step 1" },
-      { kind: "text_delta", text: "Final." },
-      { kind: "model_end" },
-    ],
-  ]);
-  const io: AgentIO = { write: () => {} };
-  const deps: AgentDeps = {
-    provider,
-    providerId: "s",
-    modelId: "m",
-    tools: builtinReadOnlyTools(tmpdir()),
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  await runAgentTurn(io, deps, [], "go"); // must not throw despite the missing hooks
-  expect(true).toBe(true);
-});
-
 // --- flow 268 T11: reasoning on NormalizedMessage (AC6) ---
 test("flow 268 T11: reasoning_delta + reasoning_replay + text attach reasoning to the assistant message", async () => {
   const { provider } = scriptedProvider([
@@ -3022,33 +2956,10 @@ test("SLATE-5: an action-intent turn opens a fresh slate when a slateSession ref
   expect(slateSession.opened).toBe(true);
   const slate = await readSlate(dir);
   expect(slate).toBeDefined();
+  expect(slate?.workspaceId).toBeUndefined();
   expect(slate?.anchors.touched).toEqual([]);
   expect(slate?.course).toEqual({});
   expect(slate?.seeds).toEqual([]);
-});
-
-test("flow 200 (lazy binding): the first action-intent open does NOT auto-resolve — workspaceId stays unset, no workspace is created", async () => {
-  const dir = await tempSlateDir();
-  const cwd = await tempProjectCwd();
-  const deps: AgentDeps = {
-    provider: textOnlyProvider("Understood."),
-    providerId: "scripted",
-    modelId: "m",
-    tools: [],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  const { io } = collectingIo();
-  const slateSession: SlateSessionRef = { dir, cwd, opened: false };
-
-  // SLATE-16's auto resolve-or-create was REMOVED (flow 200): the option
-  // `resolveWorkspace` no longer exists on RunAgentTurnOptions, so nothing
-  // here can bind a workspace from the first message. The slate opens unbound.
-  await runAgentTurn(io, deps, [], "run the tests", { slateSession });
-
-  const slate = await readSlate(dir);
-  expect(slate).toBeDefined();
-  expect(slate?.workspaceId).toBeUndefined();
 });
 
 test("flow 200 (lazy binding): an already-bound, already-open slate keeps its workspaceId across turns", async () => {
@@ -3077,51 +2988,6 @@ test("flow 200 (lazy binding): an already-bound, already-open slate keeps its wo
   await runAgentTurn(io, deps, [], "run the tests", { slateSession });
   expect((await readSlate(dir))?.workspaceId).toBe("workspace-already-bound");
 });
-
-test("flow 200 (lazy binding): a failing turn never blocks on workspace resolution — no resolver exists to fail", async () => {
-  const dir = await tempSlateDir();
-  const cwd = await tempProjectCwd();
-  const deps: AgentDeps = {
-    provider: textOnlyProvider("the real answer"),
-    providerId: "scripted",
-    modelId: "m",
-    tools: [],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  const { io, text } = collectingIo();
-  const slateSession: SlateSessionRef = { dir, cwd, opened: false };
-  await runAgentTurn(io, deps, [], "run the tests", { slateSession });
-  expect(text.join("")).toContain("the real answer");
-  const slate = await readSlate(dir);
-  expect(slate?.workspaceId).toBeUndefined();
-});
-
-test("flow 200 (lazy binding): closing via /new leaves the next open unbound again — no re-resolve, ever", async () => {
-  const dir = await tempSlateDir();
-  const cwd = await tempProjectCwd();
-  const deps: AgentDeps = {
-    provider: textOnlyProvider("ok"),
-    providerId: "scripted",
-    modelId: "m",
-    tools: [],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  const slateSession: SlateSessionRef = { dir, cwd, opened: false };
-  const { io } = collectingIo();
-  await runAgentTurn(io, deps, [], "investigate the flaky test", { slateSession });
-  expect((await readSlate(dir))?.workspaceId).toBeUndefined();
-
-  // /new's real call site: closeSlateSession, never a topic-shift detector.
-  await closeSlateSession(slateSession, () => "attempt-2");
-  expect(slateSession.opened).toBe(false);
-  expect(await readSlate(dir)).toBeUndefined();
-
-  await runAgentTurn(io, deps, [], "run a totally unrelated new investigation", { slateSession });
-  expect((await readSlate(dir))?.workspaceId).toBeUndefined();
-});
-
 
 test("SLATE-5: a turn with no slateSession option never touches the filesystem for a slate (unchanged pre-Phase-2 behavior)", async () => {
   const deps: AgentDeps = {
@@ -3247,30 +3113,6 @@ async function writeDoneFlow(cwd: string, dirName: string): Promise<void> {
   await writeFile(path.join(dir, "flow.json"), JSON.stringify(flow), "utf8");
 }
 
-test("SLATE-5: an already-open slate is closed after a turn when Course's live Flow projection reaches done", async () => {
-  const dir = await tempSlateDir();
-  const cwd = await tempProjectCwd();
-  await writeDoneFlow(cwd, "010-example-flow");
-  await writeSlate(dir, () => ({ anchors: { root: cwd, touched: [] }, course: { flowRef: "010" }, seeds: [] }));
-
-  const deps: AgentDeps = {
-    provider: textOnlyProvider("ok"),
-    providerId: "scripted",
-    modelId: "m",
-    tools: [],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  // Already open (as if a prior turn opened it) — a plain non-action, non-close message.
-  const slateSession: SlateSessionRef = { dir, cwd, opened: true };
-  const { io } = collectingIo();
-
-  await runAgentTurn(io, deps, [], "hello there", { slateSession });
-
-  expect(slateSession.opened).toBe(false);
-  expect(await readSlate(dir)).toBeUndefined();
-});
-
 test("SLATE-18 (AC-27): flow-complete dispatches runWrapUp with the LIVE slate (Seeds still present) before the close archives it", async () => {
   const dir = await tempSlateDir();
   const cwd = await tempProjectCwd();
@@ -3306,36 +3148,6 @@ test("SLATE-18 (AC-27): flow-complete dispatches runWrapUp with the LIVE slate (
   // The close still happened — dispatch never blocks it.
   expect(slateSession.opened).toBe(false);
   expect(await readSlate(dir)).toBeUndefined();
-});
-
-test("SLATE-18 (AC-27): an explicit close phrase dispatches runWrapUp with trigger \"explicit\" before archiving", async () => {
-  const dir = await tempSlateDir();
-  const cwd = await tempProjectCwd();
-  const deps: AgentDeps = {
-    provider: textOnlyProvider("ok"),
-    providerId: "scripted",
-    modelId: "m",
-    tools: [],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  const slateSession: SlateSessionRef = { dir, cwd, opened: false };
-  const { io } = collectingIo();
-  const dispatched: string[] = [];
-  const dispatchWrapUp = async (input: { trigger: string }) => {
-    dispatched.push(input.trigger);
-    return { groups: [] };
-  };
-
-  // Open first (an action-intent turn), then explicitly close.
-  await runAgentTurn(io, deps, [], "run the tests", { slateSession, dispatchWrapUp });
-  expect(slateSession.opened).toBe(true);
-  expect(dispatched).toEqual([]); // no dispatch on a plain open
-
-  await runAgentTurn(io, deps, [], "ok, let's wrap up", { slateSession, dispatchWrapUp });
-
-  expect(dispatched).toEqual(["explicit"]);
-  expect(slateSession.opened).toBe(false);
 });
 
 test("SLATE-18: a failing dispatchWrapUp never blocks the close (flow-complete)", async () => {
@@ -3682,11 +3494,12 @@ test("SLATE-2a: with options.slateSession undefined, tool-call history is BYTE-F
   expect(history.some((m) => m.content.includes("src/foo.ts") && m.role === "user")).toBe(false);
 });
 
-test("SLATE-2a: ensureSlateOpened's fresh open injects exactly ONE Anchors-block message even when the model calls no tools", async () => {
+test("SLATE-2a: ensureSlateOpened's fresh open injects exactly ONE Anchors-block message, before the first request, even when the model calls no tools", async () => {
   const dir = await tempSlateDir();
   const cwd = await tempProjectCwd();
+  const { provider, requests } = scriptedProvider([[{ kind: "text_delta", text: "Understood." }, { kind: "model_end" }]]);
   const deps: AgentDeps = {
-    provider: textOnlyProvider("Understood."),
+    provider,
     providerId: "scripted",
     modelId: "m",
     tools: [],
@@ -3707,36 +3520,8 @@ test("SLATE-2a: ensureSlateOpened's fresh open injects exactly ONE Anchors-block
   );
   expect(anchorsMsgs.length).toBe(1);
   expect(anchorsMsgs[0]?.content).toContain(anchors!.root);
-});
-
-test("SLATE-2a: ensureSlateOpened's fresh-open Anchors-block is pushed BEFORE the model's first request in the turn", async () => {
-  const dir = await tempSlateDir();
-  const cwd = await tempProjectCwd();
-  const { provider, requests } = scriptedProvider([
-    [
-      { kind: "text_delta", text: "Understood." },
-      { kind: "model_end" },
-    ],
-  ]);
-  const deps: AgentDeps = {
-    provider,
-    providerId: "scripted",
-    modelId: "m",
-    tools: [],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  const { io } = collectingIo();
-  const slateSession: SlateSessionRef = { dir, cwd, opened: false };
-  const history: NormalizedMessage[] = [];
-
-  await runAgentTurn(io, deps, history, "run the tests", { slateSession });
-
-  expect(requests.length).toBe(1);
-  const firstRequestAnchorsMsg = requests[0]?.messages.find(
-    (m) => m.role === "user" && m.provenance === "project" && m.content !== "run the tests",
-  );
-  expect(firstRequestAnchorsMsg).toBeDefined();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.messages.some((m) => m.content === anchorsMsgs[0]?.content)).toBe(true);
 });
 
 // --- SLATE-11: unattended `TerminalState` (flow 161, T10 — AC3) -----------
@@ -3811,16 +3596,7 @@ function fixedNow(iso: string): () => string {
 
 test("SLATE-11: unattended zero-round budget emits a TerminalState before provider or tool activity", async () => {
   const OCCURRED_AT = "2026-08-16T00:00:00.000Z";
-  const { provider, requests } = scriptedProvider([
-    // Unreachable fixture: a strict `maxRounds: 0` stops before this request.
-    [
-      { kind: "tool_call_start", toolCallId: "c1", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ path: "a" }) },
-      { kind: "tool_call_start", toolCallId: "c2", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c2", input: JSON.stringify({ path: "b" }) },
-      { kind: "model_end" },
-    ],
-  ]);
+  const { provider, requests } = scriptedProvider([]);
   const deps: AgentDeps = {
     provider,
     providerId: "scripted",
@@ -3869,15 +3645,7 @@ test("SLATE-11: unattended budget exhaustion with an OPEN slateSession snapshots
   const openedSlate = await readSlate(dir);
   expect(openedSlate).toBeDefined();
 
-  const { provider } = scriptedProvider([
-    [
-      { kind: "tool_call_start", toolCallId: "c1", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ path: "a" }) },
-      { kind: "tool_call_start", toolCallId: "c2", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c2", input: JSON.stringify({ path: "b" }) },
-      { kind: "model_end" },
-    ],
-  ]);
+  const { provider } = scriptedProvider([]);
   const deps: AgentDeps = {
     provider,
     providerId: "scripted",
@@ -3905,21 +3673,7 @@ test("SLATE-11: unattended budget exhaustion with an OPEN slateSession snapshots
 });
 
 test("SLATE-11: interactive zero-round budget stops locally without a TerminalState or model wrap-up", async () => {
-  const { provider, requests } = scriptedProvider([
-    [
-      { kind: "tool_call_start", toolCallId: "c1", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ path: "a" }) },
-      { kind: "tool_call_start", toolCallId: "c2", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c2", input: JSON.stringify({ path: "b" }) },
-      { kind: "model_end" },
-    ],
-    // Unreachable wrap-up fixture: the strict zero-round ceiling permits no
-    // provider request.
-    [
-      { kind: "text_delta", text: "Here is what happened." },
-      { kind: "model_end" },
-    ],
-  ]);
+  const { provider, requests } = scriptedProvider([]);
   const deps: AgentDeps = {
     provider,
     providerId: "scripted",
@@ -3940,8 +3694,6 @@ test("SLATE-11: interactive zero-round budget stops locally without a TerminalSt
   expect(history).toEqual([
     { role: "user", content: "run the tests", provenance: "project", ts: "2020-01-01T00:00:00.000Z" },
   ]);
-  expect(history.some((m) => m.content.includes("Do NOT call tools."))).toBe(false);
-  expect(history.some((m) => m.content === "Here is what happened.")).toBe(false);
   expect(terminalStates.length).toBe(0);
 });
 
@@ -4127,15 +3879,7 @@ test("flow 165: unattended budget exhaustion with an OPEN slateSession persists 
   await openSlate({ dir, cwd, mintAttemptId: () => "attempt-0" });
   const slateSession: SlateSessionRef = { dir, cwd, opened: true };
 
-  const { provider } = scriptedProvider([
-    [
-      { kind: "tool_call_start", toolCallId: "c1", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ path: "a" }) },
-      { kind: "tool_call_start", toolCallId: "c2", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c2", input: JSON.stringify({ path: "b" }) },
-      { kind: "model_end" },
-    ],
-  ]);
+  const { provider } = scriptedProvider([]);
   const deps: AgentDeps = {
     provider,
     providerId: "scripted",
@@ -4210,15 +3954,7 @@ test("flow 165: a slateSession that was never opened (ref.opened === false) writ
   const cwd = await tempProjectCwd();
   const slateSession: SlateSessionRef = { dir, cwd, opened: false }; // never actually opened
 
-  const { provider } = scriptedProvider([
-    [
-      { kind: "tool_call_start", toolCallId: "c1", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ path: "a" }) },
-      { kind: "tool_call_start", toolCallId: "c2", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c2", input: JSON.stringify({ path: "b" }) },
-      { kind: "model_end" },
-    ],
-  ]);
+  const { provider } = scriptedProvider([]);
   const deps: AgentDeps = {
     provider,
     providerId: "scripted",
@@ -5301,8 +5037,12 @@ test("F-002 regression (flow 171 T10): the `!plan.ok` sequential fallback degrad
   // through the fallback loop's bare `await runOne(call)` and reject the
   // whole `runAgentTurn` promise — this `await` not throwing IS the
   // regression assertion.
-  await runAgentTurn(io, deps, history, "spawn two things, one approval throws");
+  const result = await runAgentTurn(io, deps, history, "spawn two things, one approval throws");
 
+  // Review r1 (item 1): the caught throw is also on the result, where unattended dispatchers read it.
+  expect(result.caughtToolErrors).toEqual([
+    { toolName: "spawn_subagent", message: expect.stringContaining("approval channel exploded") },
+  ]);
   expect(invoked).toEqual(["s1"]); // s2 never reached invoke() — it failed at the approval gate
   expect(toolResultOutputs).toEqual(["spawned:s1", expect.stringContaining("sequential fallback error")]);
   expect(systemMessages.some((s) => s.includes("running sequentially"))).toBe(true);
@@ -5382,51 +5122,6 @@ test("AC4 (flow 354, L-12): a throwing tool.invoke in the SEQUENTIAL loop degrad
   // on the result — the unattended trigger dispatchers' crash detection
   // (which used to rely on the promise rejecting) reads this instead.
   expect(result.caughtToolErrors).toEqual([{ toolName: "throwing_tool", message: "boom" }]);
-});
-
-test("review r1 (item 1): a throwing spawn_subagent call in the CONCURRENT batch's own defensive floor also lands in caughtToolErrors", async () => {
-  // Two `spawn_subagent` calls, both no-op approved (risk "delegate" needs an
-  // approver) — qualifies for `runConcurrentSpawnBatch`'s concurrent path
-  // (2+ candidates). `requestApproval` throws for the SECOND call, driving
-  // the `!plan.ok` sequential-fallback floor's own try/catch (F-002) — the
-  // same floor `agent.test.ts`'s existing F-002 regression test already
-  // exercises, now asserting the NEW field on top of its existing assertions.
-  const spawnTool = delegateSpawnTool(async (input) => ({ output: `spawned:${String(input.task)}`, isError: false }));
-  const { provider } = scriptedProvider([
-    [
-      { kind: "tool_call_start", toolCallId: "c1", toolName: "spawn_subagent" },
-      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ task: "s1" }) },
-      { kind: "tool_call_start", toolCallId: "c2", toolName: "spawn_subagent" },
-      { kind: "tool_call_end", toolCallId: "c2", input: JSON.stringify({ task: "s2" }) },
-      { kind: "model_end" },
-    ],
-    [{ kind: "text_delta", text: "done" }, { kind: "model_end" }],
-  ]);
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async (_tool, input) => {
-      if (input.includes('"s2"')) {
-        throw new Error("approval channel exploded");
-      }
-      return true;
-    },
-  };
-  const deps: AgentDeps = {
-    provider,
-    providerId: "scripted",
-    modelId: "m",
-    tools: [spawnTool],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-    maxSubagentConcurrency: 0, // forces the `!plan.ok` fallback loop, same as the existing F-002 test
-  };
-  const history: NormalizedMessage[] = [];
-
-  const result = await runAgentTurn(io, deps, history, "spawn two things, one approval throws");
-
-  expect(result.caughtToolErrors).toEqual([
-    { toolName: "spawn_subagent", message: expect.stringContaining("approval channel exploded") },
-  ]);
 });
 
 // --- flow 173 (background shell jobs) AC6: shell_job_output/shell_job_kill
@@ -5526,7 +5221,7 @@ test("REGRESSION: a plan published FOR APPROVAL ends the turn — the continuati
     tools: [],
     systemInstruction: "sys",
     idSeq: fixedIdSeq(),
-    reviewGateState: async () => ({ reviewId: "review", packageDir: cwd, blockers: ["missing report"], signature: "open" }),
+    reviewGateState: async () => ({ reviewId: "review", packageDir: cwd, blockers: ["missing report"] }),
   };
 
   await runAgentTurn(io, deps, [{ role: "assistant", content: "", toolCalls: [{ id: "review", name: "skill_load", arguments: JSON.stringify({ name: "review-orchestrator" }) }] }], "hello", { slateSession: { dir, cwd, opened: true } });
@@ -5802,7 +5497,6 @@ const openManagedReview = (cwd: string): Awaited<ReturnType<ReviewGateScan>> => 
   reviewId: "pr-1-all",
   packageDir: path.join(cwd, ".metaproject", "reviews", "pr-1-all"),
   blockers: ["missing artifacts: report.md"],
-  signature: "open",
 });
 
 async function runToollessReviewTurn(

@@ -27,7 +27,7 @@
 import { isAskRow } from "./escalation";
 import { KERYX_QUERY_LEFT_OUT, KERYX_QUERY_VERBS } from "./keryx-allowlist";
 import { effectiveClass } from "./answer-provider";
-import { assistantSwitchOn, SWITCH_ENV } from "./switches";
+import { assistantSwitchOn } from "./switches";
 import { REQUEST_CLASSES, type AssistantRequest, type RequestClass } from "./types";
 
 export type Capability = "read" | "change-with-card" | "never";
@@ -39,9 +39,6 @@ export const CAPABILITY_MEANING: Readonly<Record<Capability, string>> = {
   "change-with-card": "it changes something: the operator confirms it on a card first",
   never: "the assistant never does it; the operator does, on their own surface",
 };
-
-/** The flag that lets capabilities decide what the assistant answers for a project session (off by default). */
-export const CAPABILITY_APPROVAL_ENV = SWITCH_ENV.capabilities;
 
 /** Whether capabilities decide the assistant's answers to project sessions' requests: the `capabilities` switch. */
 export function capabilityApprovalEnabled(env: NodeJS.ProcessEnv = process.env): boolean {

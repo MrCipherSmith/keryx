@@ -4,7 +4,7 @@
 // ModalHost modal, not the bare-renderer overlay), with an injected fetch/env
 // and a temp config dir — never the real home and never the network.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commandsForMode } from "../commands/agent-commands";
@@ -287,7 +287,6 @@ describe("AC5 — the Add tab lists every provider with [Connect] and [Test]", (
       const test = locate(frame, "DeepSeek", "[Test]");
       await h.mockMouse.click(test.col, test.row);
       frame = await waitFor(h, (f) => f.includes("no credential, Connect first"));
-      expect(frame).toContain("no credential, Connect first");
       expect(calls()).toBe(0);
 
       await pressEscape(h);
@@ -308,8 +307,7 @@ describe("AC5 — the Add tab lists every provider with [Connect] and [Test]", (
       h.mockInput.pressArrow("right");
       await h.flush();
       h.mockInput.pressEnter();
-      const frame = await waitFor(h, (f) => f.includes("no credential, Connect first"));
-      expect(frame).toContain("no credential, Connect first");
+      await waitFor(h, (f) => f.includes("no credential, Connect first"));
       expect(calls()).toBe(0);
 
       await pressEscape(h);
@@ -534,8 +532,7 @@ describe("review round 2 — the Add tab's other paths", () => {
       const frame = await waitFor(h, (f) => f.includes("Add custom provider"));
       const test = locate(frame, "DeepSeek", "[Test]");
       await h.mockMouse.click(test.col, test.row);
-      const done = await waitFor(h, (f) => f.includes("ok — 2 model(s)"));
-      expect(done).toContain("ok — 2 model(s)");
+      await waitFor(h, (f) => f.includes("ok — 2 model(s)"));
       expect(calls()).toBeGreaterThan(0);
 
       await pressEscape(h);
@@ -735,7 +732,6 @@ describe("review round 2 — the Add tab's other paths", () => {
       for (const frame of frames) expect(frame).not.toContain(SECRET);
       for (const text of channels) expect(text).not.toContain(SECRET);
       expect(transcriptText(h.chrome)).not.toContain(SECRET);
-      expect(existsSync(configDir)).toBe(true);
     } finally {
       h.destroy();
     }

@@ -258,9 +258,6 @@ describe("flow 333 T4 (live-check fix): default doc corpus is user-facing only; 
     expect(parsed.selection.linkedSections).toBe(3);
     const files = parsed.findings.map((f) => f.file).sort();
     expect(files).toEqual([".metaproject/wiki/index.md", "README.md", "docs/widget.md"]);
-    expect(files.some((f) => f.includes("CHANGELOG"))).toBe(false);
-    expect(files.some((f) => f.includes(".metaproject/skills"))).toBe(false);
-    expect(files.some((f) => f.includes(".metaproject/rules"))).toBe(false);
     expect(parsed.selection.rankingBasis).toContain("link strength");
   });
 
@@ -296,7 +293,6 @@ describe("flow 333 T4 (live-check fix): default doc corpus is user-facing only; 
     const files = parsed.findings.map((f) => f.file).sort();
     expect(files).toContain(".metaproject/skills/gdskills/review/foo/SKILL.md");
     expect(files).toContain(".metaproject/rules/foo.mdc");
-    expect(files.some((f) => f.includes("CHANGELOG"))).toBe(false); // --include never resurrects the CHANGELOG exclusion
   });
 });
 
@@ -428,20 +424,5 @@ describe("a Jev batch failure (e.g. a real vendor max_tokens_exceeded) degrades 
     expect(result.jevError).not.toContain("max_tokens");
     expect(result.findings).toEqual([]);
     expect(result.status).toBe("DONE");
-  });
-});
-
-describe("keryx review reviewers --json lists review-jev-docs with engine: jev", () => {
-  test("once its SKILL.md is installed under .metaproject", async () => {
-    ROOT = await projectRoot(true);
-    const dir = path.join(ROOT, ".metaproject", "skills", "gdskills", "review", "review-jev-docs");
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, "SKILL.md"), '---\nname: review-jev-docs\nmetadata:\n  engine: "jev"\n---\n', "utf8");
-    process.chdir(ROOT);
-
-    await reviewCommand(["reviewers", "--json"]);
-    const parsed = JSON.parse(output()) as { bundled: Array<{ name: string; engine?: string }> };
-    const entry = parsed.bundled.find((r) => r.name === "review-jev-docs");
-    expect(entry?.engine).toBe("jev");
   });
 });

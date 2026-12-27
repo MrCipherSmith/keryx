@@ -15,7 +15,7 @@ import { origin } from "../../hub/session-sync/hub-harness.test-support";
 import { resetEntropyGateForTests, setEntropyBackendEnabledForTests } from "../../security/entropy-gate";
 import { redactSensitiveText } from "../../security/redact";
 import { listSessions, loadArchive, loadContext, persistHistory } from "../store";
-import { EMPTY_CONTEXT_DIGEST, EMPTY_PREFIX_DIGEST, canonicalLine } from "./canonical";
+import { EMPTY_CONTEXT_DIGEST, EMPTY_PREFIX_DIGEST, canonicalLine, prefixDigest } from "./canonical";
 import { buildSyncFixtureSession } from "./fixture.test-support";
 import { collectCheckoutGitState, type CheckoutGitState } from "./git-state";
 import { HubSyncClient, type HubSyncFetch } from "./hub-client";
@@ -157,11 +157,11 @@ describe("two installations and one Hub (AC1)", () => {
       // The restored session, read by the upload serializer, has the Hub's two digests.
       const again = serializeSessionForUpload(result.sessionDir);
       expect(again.context.digest).toBe(hubBefore.session.contextDigest);
-      expect(again.archive.prefixDigest).toBe(hubBefore.session.prefixDigest);
+      expect(prefixDigest(again.archive.canonical)).toBe(hubBefore.session.prefixDigest);
       expect(again.archive.canonical).toEqual(hubBefore.lines.map(canonicalLine));
       expect(again.context.lines.map(canonicalLine)).toEqual(hubBefore.context.lines.map(canonicalLine));
       expect(again.context.digest).not.toBe(EMPTY_CONTEXT_DIGEST);
-      expect(again.archive.prefixDigest).not.toBe(EMPTY_PREFIX_DIGEST);
+      expect(prefixDigest(again.archive.canonical)).not.toBe(EMPTY_PREFIX_DIGEST);
       expect({ skipped: again.skippedLines, withheld: again.withheldLines }).toEqual({ skipped: 0, withheld: 0 });
       expect(result.archiveLines).toBe(hubBefore.lines.length);
       expect(result.contextLines).toBe(hubBefore.context.lines.length);
@@ -246,7 +246,7 @@ describe("two installations and one Hub (AC1)", () => {
     expect(contents(archive)).toEqual(contents(hub.lines));
     expect(archive.map((line) => line.toolCalls?.[0]?.arguments)).toEqual(hub.lines.map((line) => (line.toolCalls as { arguments: string }[] | undefined)?.[0]?.arguments));
     const again = serializeSessionForUpload(result.sessionDir);
-    expect(again.archive.prefixDigest).toBe(hub.session.prefixDigest);
+    expect(prefixDigest(again.archive.canonical)).toBe(hub.session.prefixDigest);
     expect(again.context.digest).toBe(hub.session.contextDigest);
   });
 });
@@ -310,7 +310,7 @@ describe("the shape of the download", () => {
     expect(loadArchive(second.cwd, result.session.id, second.dataDir).map((line) => line.content)).toEqual(history.map((line) => line.content));
     expect(loadContext(second.cwd, result.session.id, second.dataDir).map((line) => line.content)).toEqual(["paged turn 5", "paged turn 6"]);
     const again = serializeSessionForUpload(result.sessionDir);
-    expect(again.archive.prefixDigest).toBe(hub.session.prefixDigest);
+    expect(prefixDigest(again.archive.canonical)).toBe(hub.session.prefixDigest);
     expect(again.context.digest).toBe(hub.session.contextDigest);
   });
 
@@ -337,7 +337,7 @@ describe("the shape of the download", () => {
     expect({ archive: result.archiveLines, context: result.contextLines }).toEqual({ archive: 3, context: 3 });
     expect(contents(loadContext(second.cwd, result.session.id, second.dataDir))).toEqual(contents(lines));
     expect(contents(loadArchive(second.cwd, result.session.id, second.dataDir))).toEqual(contents(lines));
-    expect(serializeSessionForUpload(result.sessionDir).archive.prefixDigest).toBe((await reader.getSession(session.id)).prefixDigest);
+    expect(prefixDigest(serializeSessionForUpload(result.sessionDir).archive.canonical)).toBe((await reader.getSession(session.id)).prefixDigest);
   });
 });
 
@@ -351,6 +351,7 @@ const STORE_FILES: string[] = [
   "context.jsonl",
   "preservation/CURRENT",
   "preservation/HISTORY",
+  "preservation/SUMMARY",
   "preservation/generations/<generation>.json",
   "summary.json",
   "transcript.jsonl",

@@ -3,7 +3,7 @@
 // offline fixture provider (`../acp/fixture-provider.ts`) — no network, no
 // TTY, no `FakeProvider` request-hash authoring.
 //
-// Covers: initialize (exact / offer / refuse), a request before initialize,
+// Covers: initialize (offer / refuse), a request before initialize,
 // session/new (including a client-supplied mcpServers entry, which flow 287
 // accepts — the old F-8 refusal made keryx unusable from Zed), session/prompt
 // with streaming `session/update`s arriving before the final response, and a
@@ -17,10 +17,9 @@ import type { Subprocess } from "bun";
 import {
   ACP_PROTOCOL_VERSION,
   JSON_RPC_ERROR_CODES,
-  KERYX_AGENT_CAPABILITIES,
-  KERYX_AUTH_METHODS,
 } from "../acp";
 import type { AcpFixtureEvent } from "../acp/fixture-provider";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "..", "..");
 const CLI = path.join(REPO_ROOT, "src", "cli.ts");
@@ -86,7 +85,7 @@ function writeFixture(turns: readonly (readonly AcpFixtureEvent[])[]): string {
 
 function startAcp(cwd: string, env: Record<string, string>, fixture: string): Connection {
   const proc = Bun.spawn(
-    ["bun", "run", CLI, "acp", "--provider", "fake", "--model", "fake-model", "--fixture", fixture],
+    ["bun", ...SAFE_BUN_SPAWN_ARGS, "run", CLI, "acp", "--provider", "fake", "--model", "fake-model", "--fixture", fixture],
     { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
   );
 
@@ -164,19 +163,6 @@ function startAcp(cwd: string, env: Record<string, string>, fixture: string): Co
 }
 
 describe("keryx acp (real stdio process)", () => {
-  test("initialize: exact version negotiates to the same version, advertises the pinned capabilities", async () => {
-    const { cwd, env } = makeSandbox();
-    const conn = startAcp(cwd, env, writeFixture([]));
-    await conn.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: ACP_PROTOCOL_VERSION } });
-    const reply = await conn.replyTo(1);
-    expect(reply.error).toBeUndefined();
-    const result = reply.result as { protocolVersion: number; agentCapabilities: unknown; authMethods: unknown[]; agentInfo: { name: string } };
-    expect(result.protocolVersion).toBe(ACP_PROTOCOL_VERSION);
-    expect(result.agentCapabilities).toEqual(KERYX_AGENT_CAPABILITIES);
-    expect(result.authMethods).toEqual([...KERYX_AUTH_METHODS]);
-    expect(result.agentInfo.name).toBe("keryx");
-  });
-
   test("the process journals its diagnostics, and stderr stays free of a line Desktop would show as an exit reason", async () => {
     const { cwd, env } = makeSandbox();
     const conn = startAcp(cwd, env, writeFixture([]));

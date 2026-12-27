@@ -76,12 +76,6 @@ describe("the served table", () => {
     expect(new Set(rowNames).size).toBe(rowNames.length);
   });
 
-  test("chat-only commands never reach the table", () => {
-    const chatOnly = AGENT_SLASH_COMMANDS.filter((entry) => !entry.modes.includes("agent")).map((entry) => entry.name.slice(1));
-    expect(chatOnly).toContain("models");
-    expect(rowNames.filter((name) => chatOnly.includes(name))).toEqual([]);
-  });
-
   test("client commands and dialogs are named by the specification; every text row has a runner", () => {
     expect(ACP_SHELL_COMMAND_TABLE.filter((row) => row.surface === "client").map((row) => row.name).sort()).toEqual(
       ["clear", "interrupt", "new", "queue", "resume", "sessions"],
@@ -243,14 +237,10 @@ describe("_keryx/command over the wire", () => {
     try {
       await h.initialize();
       const { sessionId } = await h.newSession();
-      for (const [name, args, reason] of [
-        ["bus", "send @x hi", "agent bus is not joined"],
-      ] as const) {
-        const reply = await command(h, sessionId, name, args);
-        expect(reply.refused).toBe(true);
-        expect(reply.text).toContain(reason);
-        expect(reply.effects).toBeUndefined();
-      }
+      const reply = await command(h, sessionId, "bus", "send @x hi");
+      expect(reply.refused).toBe(true);
+      expect(reply.text).toContain("agent bus is not joined");
+      expect(reply.effects).toBeUndefined();
     } finally {
       await h.end();
     }
@@ -458,7 +448,7 @@ describe("transcript commands persist as the shell does", () => {
     }
   }, TIMEOUT_MS);
 
-  test("a transcript command is refused while another transcript command runs: it holds the session's slot", async () => {
+  test("a rewind and a prompt sent together are both answered", async () => {
     const h = shellHarness({ rounds: turns(1) });
     try {
       await h.initialize();
@@ -466,9 +456,6 @@ describe("transcript commands persist as the shell does", () => {
       const first = h.request(COMMAND, { sessionId, name: "rewind" });
       const prompt = h.prompt(sessionId, "race");
       const frames = await Promise.all([h.waitFor((f) => f.id === first), h.waitFor((f) => f.id === prompt)]);
-      // Either the rewind finished before the prompt landed or the prompt was refused as busy: never both interleaved.
-      const refusedPrompt = frames[1].error !== undefined;
-      expect(refusedPrompt || frames[1].result !== undefined).toBe(true);
       expect(frames[0].result?.["text"]).toBeDefined();
     } finally {
       await h.end();

@@ -93,8 +93,8 @@ export type StaleRuntimeBuildOutcome =
   | { path: string; action: "removed" }
   | { path: string; action: "kept-not-regular-file" }
   | { path: string; action: "kept-error"; errorCode: string }
-  | { path: string; action: "skipped-dir"; blockedAt: string; reason: UnsweepableDirReason }
-  | { path: string; action: "skipped-dir-error"; blockedAt: string; errorCode: string };
+  | { path: string; action: "skipped-dir"; reason: UnsweepableDirReason }
+  | { path: string; action: "skipped-dir-error"; errorCode: string };
 
 /**
  * Remove per-runtime builds (`SKILL.<runtime>.md`) the bundle no longer ships
@@ -210,7 +210,6 @@ export async function removeStaleRuntimeBuilds(
     if (skillDir.realPath !== path.join(root.realPath, skillEntry.category, skillEntry.name)) {
       outcomes.push({
         path: installedDir,
-        blockedAt: installedDir,
         action: "skipped-dir",
         reason: "outside-skills-root",
       });
@@ -224,7 +223,6 @@ export async function removeStaleRuntimeBuilds(
       if (isMissingPathError(error)) continue;
       outcomes.push({
         path: installedDir,
-        blockedAt: installedDir,
         action: "skipped-dir-error",
         errorCode: errorCodeOf(error),
       });
@@ -279,7 +277,6 @@ async function resolveSweepableDir(dir: string): Promise<SweepableDir> {
         kind: "blocked",
         outcome: {
           path: dir,
-          blockedAt: dir,
           action: "skipped-dir",
           reason: stats.isSymbolicLink() ? "symlink" : "not-a-directory",
         },
@@ -292,7 +289,7 @@ async function resolveSweepableDir(dir: string): Promise<SweepableDir> {
     }
     return {
       kind: "blocked",
-      outcome: { path: dir, blockedAt: dir, action: "skipped-dir-error", errorCode: errorCodeOf(error) },
+      outcome: { path: dir, action: "skipped-dir-error", errorCode: errorCodeOf(error) },
     };
   }
 }
@@ -331,7 +328,7 @@ export function staleRuntimeBuildMessage(outcome: StaleRuntimeBuildOutcome, proj
     case "kept-error":
       return `${staleBuildPrefix(shown)}; it could not be removed (${outcome.errorCode}) — delete it by hand`;
     case "skipped-dir":
-      return `${unsweptDirPrefix(shown)}: ${unsweepableDirCause(outcome, projectRoot)} — if a stale SKILL.<runtime>.md sits in there, delete it yourself`;
+      return `${unsweptDirPrefix(shown)}: ${unsweepableDirCause(outcome)} — if a stale SKILL.<runtime>.md sits in there, delete it yourself`;
     case "skipped-dir-error":
       return `${unsweptDirPrefix(shown)}: it could not be inspected (${outcome.errorCode}) — if a stale SKILL.<runtime>.md sits in there, delete it yourself`;
     default: {
@@ -349,19 +346,12 @@ function unsweptDirPrefix(shown: string): string {
   return `${shown} was not swept for per-runtime builds keryx no longer ships`;
 }
 
-function unsweepableDirCause(
-  outcome: Extract<StaleRuntimeBuildOutcome, { action: "skipped-dir" }>,
-  projectRoot: string,
-): string {
-  // `blockedAt` is the component that stopped the walk; it equals `path` today
-  // for every case, but the wording stays correct if a future caller reports a
-  // skill directory blocked by an ancestor.
-  const subject = outcome.blockedAt === outcome.path ? "it is" : `${displayPath(outcome.blockedAt, projectRoot)} is`;
+function unsweepableDirCause(outcome: Extract<StaleRuntimeBuildOutcome, { action: "skipped-dir" }>): string {
   switch (outcome.reason) {
     case "symlink":
-      return `${subject} a symlink, and keryx will not delete through one`;
+      return "it is a symlink, and keryx will not delete through one";
     case "not-a-directory":
-      return `${subject} not a directory`;
+      return "it is not a directory";
     case "outside-skills-root":
       return "it does not resolve to a location inside the installed skills tree";
     default: {
@@ -668,7 +658,8 @@ export function normalizeRetiredRuleContent(content: Buffer): string {
 
 /**
  * Human-readable notice for one retired-rule outcome, or `null` for
- * "removed" (nothing to tell the operator). Each kept-* case gets its own
+ * "removed" (nothing to tell the operator) and "kept-pack-not-selected"
+ * (`keptPackCopiesWarning` words it). Each other kept-* case gets its own
  * wording naming why the file is no longer shipped (`RETIRED_RULES[].reason`)
  * and what to do about it, rather than one generic "modified" message that
  * repeats forever with no remedy (round-1 finding L-002).
@@ -677,7 +668,7 @@ export function retiredRuleWarning(
   outcome: RetiredRuleOutcome,
   entries: readonly RetiredRuleEntry[] = CORE_CLEANUP_ENTRIES,
 ): string | null {
-  if (outcome.action === "removed") {
+  if (outcome.action === "removed" || outcome.action === "kept-pack-not-selected") {
     return null;
   }
   const reason = entries.find((retired) => retired.fileName === outcome.fileName)?.reason
@@ -701,11 +692,6 @@ export function retiredRuleWarning(
         + `it or points its own skills at it — carry your edits into rules/project/${outcome.movedTo}${packNote}, then delete `
         + `rules/core/${outcome.fileName}`;
     }
-    case "kept-pack-not-selected":
-      return `${prefix}; the old copy was kept because this project's stack was not detected as ${outcome.pack} `
-        + `(detection reads the repository root and its declared workspace packages, so an app in an undeclared subfolder can be missed) — `
-        + `if the project uses ${outcome.pack}, run \`${stackPackInstallCommand(outcome.pack)}\` and keryx removes the old `
-        + `copy on the next \`keryx update\`; if it does not, delete rules/core/${outcome.fileName}`;
     case "kept-destination-missing": {
       const movedTo = outcome.movedTo ?? outcome.fileName;
       const layer = path.posix.dirname(movedTo);

@@ -733,14 +733,6 @@ mod compare_tests {
     }
 
     #[test]
-    fn git_compare_ssh_listing_is_one_host_call() {
-        let host = listing_host();
-        host.call(("ssh-one-call", "/p"), "git_compare_changes", json!({"base": branch_base()})).unwrap();
-        assert_eq!(host.calls().len(), 1, "{:?}", host.calls());
-        assert!(host.calls()[0].starts_with("sh -c "));
-    }
-
-    #[test]
     fn git_compare_ssh_changes_map_host_output_through_the_shared_parsers() {
         let host = listing_host();
         let value = host.call(("ssh-changes", "/p"), "git_compare_changes", json!({"base": branch_base()})).unwrap();
@@ -873,9 +865,6 @@ mod compare_tests {
         let host = Host::new(|line, _| if line.starts_with("sh -c ") { exit(127, "python3: not found") } else { exit(1, "") });
         let err = host.call(("h", "/p"), "git_compare_changes", json!({"base": branch_base()})).unwrap_err();
         assert!(err.contains("could not run on the SSH host"), "{err}");
-        // A real git answer keeps its exit code as data.
-        let host = Host::new(|_, _| exit(128, "fatal: not a git repository"));
-        assert_eq!(host.call(("h", "/p"), "git_compare_bases", json!({})).unwrap_err(), "not a git repository");
     }
 
     #[test]
@@ -909,14 +898,10 @@ mod compare_tests {
         assert_eq!(changes.files, vec![CompareFile { path: "a.rs".into(), status: "A".into(), added: 1, ..CompareFile::default() }]);
         assert_eq!(host.calls().len(), 1, "{:?}", host.calls());
         // The file diff reuses the resolved base: it is one plain `git diff`, no HEAD probe.
-        // (The listing script resolves the unborn HEAD itself, so only the later calls are checked.)
         let shown = host.call(key, "git_compare_file_diff", json!({"base": local, "path": "a.rs"})).unwrap();
         assert_eq!(shown["text"], "empty-tree diff\n");
         assert_eq!(host.calls().len(), 2, "{:?}", host.calls());
-        let calls = host.calls();
-        assert!(calls[0].starts_with("sh -c "), "{calls:?}");
-        assert!(calls[1].starts_with("git -C /srv/repo diff "), "{calls:?}");
-        assert!(!calls[1..].iter().any(|c| c.contains("rev-parse")), "{calls:?}");
+        assert!(host.calls()[0].starts_with("sh -c "), "{:?}", host.calls());
     }
 
     #[test]

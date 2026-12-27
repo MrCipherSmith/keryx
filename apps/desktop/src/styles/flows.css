@@ -48,7 +48,6 @@
 }
 .flow-card-main { display: grid; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .card-actions { display: flex; align-items: center; gap: var(--sp-1); }
-.card-actions .icon-btn { flex: none; }
 .flow-list .col-actions { width: calc(28px + 2 * var(--sp-3)); }
 .flow-card:hover { border-color: var(--border-strong); }
 .flow-card.is-selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -100,8 +99,6 @@
 .meta-row > div { display: flex; align-items: center; gap: 5px; }
 .meta-row dt, .meta-row dd { margin: 0; display: flex; align-items: center; }
 .sheet-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); padding-bottom: var(--sp-2); }
-.flow-state-bar { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: var(--sp-2); }
-.flow-state-item { display: inline-flex; }
 .flow-next-step { margin: 0 0 var(--sp-3); font-size: var(--fs-sm); color: var(--fg-muted); }
 .tabs { display: flex; gap: 2px; padding: 0 var(--sp-4); border-bottom: 1px solid var(--border); flex: none; overflow-x: auto; }
 .tab {

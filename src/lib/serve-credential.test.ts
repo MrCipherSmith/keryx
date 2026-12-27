@@ -28,13 +28,17 @@ import {
   constantTimeEqual,
   credentialFingerprint,
   issueServeToken,
-  loadServeCredential,
   readServeCredential,
   revokeServeToken,
   rotateServeToken,
   serveCredentialPath,
   verifyServeToken,
 } from "./serve-credential";
+
+const loadServeCredential = (dir?: string) => {
+  const result = readServeCredential(dir);
+  return result.status === "ok" ? result.record : null;
+};
 
 let configDir = "";
 

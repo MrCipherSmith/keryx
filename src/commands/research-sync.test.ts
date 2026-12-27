@@ -20,10 +20,11 @@ import {
   LATEST_EXPORT,
   STATUS_FILE,
   namesOffLimits,
-  readLastSyncRun,
   runResearchSync,
   type SyncDeps,
 } from "./research-sync";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
+import { readRunLine } from "./research-sync-status";
 
 const exec = promisify(execFile);
 const REAL = path.resolve(import.meta.dir, "..", "..");
@@ -268,7 +269,7 @@ describe("AC5: the status page", () => {
     // AC11 of flow 392 also needs two weeks of use and an operator's judgement: the page reports numbers, not the verdict.
     expect(page).toMatch(/числа (не )?достигнуты \(numeric targets (not )?met\)/);
     expect(page).not.toContain("выполнено");
-    expect(await readLastSyncRun(root)).toBe("2026-10-05 04:00 UTC");
+    expect(readRunLine(page)).toBe("2026-10-05 04:00 UTC");
   });
 });
 
@@ -505,9 +506,6 @@ describe("AC8: a failed run", () => {
         expect(`${name}: ${what}: ${pattern.test(body)}`).toBe(`${name}: ${what}: false`);
       }
     }
-    // The timer in serve looks once every few minutes and runs nothing hourly: the only interval is the check.
-    const serveBody = sources.find((s) => s.name === "serve-research-sync.ts")?.body ?? "";
-    expect(/hourly|\bcron\b/i.test(serveBody)).toBe(false);
   });
 });
 
@@ -518,7 +516,7 @@ const COMMAND_TIMEOUT_MS = 30_000;
 describe("the command", () => {
   const run = async (cwd: string, ...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> => {
     try {
-      const { stdout, stderr } = await exec(process.execPath, [CLI, ...args], { cwd, timeout: 120_000 });
+      const { stdout, stderr } = await exec(process.execPath, [...SAFE_BUN_SPAWN_ARGS, CLI, ...args], { cwd, timeout: 120_000 });
       return { code: 0, stdout, stderr };
     } catch (error) {
       const failed = error as { code?: number; stdout?: string; stderr?: string };

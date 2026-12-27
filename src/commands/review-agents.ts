@@ -1,15 +1,14 @@
 import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
+import { printError } from "../lib/terminal-print";
 import { exportReviewAgentResult } from "../review/agents/package-export";
 import { ReviewAgentController } from "../review/agents/controller";
 import { validateReviewAgentConfig } from "../review/agents/config";
-import {
-  createReviewPlan,
-  createReviewRuntimePlanRegistration,
-  type ReviewAssignmentKind,
-  type ReviewPlanInput,
-  type ReviewRuntimePlanRegistration,
-  type ReviewRuntimePlanWaveInput,
+import type {
+  ReviewAssignmentKind,
+  ReviewPlanInput,
+  ReviewRuntimePlanRegistration,
+  ReviewRuntimePlanWaveInput,
 } from "../review/agents/planning";
 import {
   REVIEW_AGENTS_BRIDGE_RUN_DIR_ENV,
@@ -27,7 +26,6 @@ import {
 import type {
   ReviewAgentAdmission,
   ReviewAgentConfig,
-  ReviewAgentControllerDependencies,
   ReviewAgentRole,
   ReviewAgentRoleCeiling,
   ReviewAgentRunCeilings,
@@ -429,115 +427,19 @@ async function readConfigFile(configFile: string): Promise<ReviewAgentConfig> {
   return parseConfigPayload(decoded);
 }
 
-function assertSubset(requested: readonly string[] | undefined, ceiling: readonly string[] | undefined, field: string): void {
-  const allowed = new Set(ceiling ?? []);
-  const over = (requested ?? []).filter((item) => !allowed.has(item));
-  if (over.length > 0) throw new Error(`${field} exceeds host ceiling: ${over.join(", ")}`);
-}
-
-function assertWithinHostCeiling(requested: ReviewAgentConfig, ceiling: ReviewAgentConfig): void {
-  if (requested.profile !== ceiling.profile) throw new Error(`profile exceeds host ceiling: ${requested.profile}`);
-  for (const field of RUN_CEILING_FIELDS) {
-    if (requested.runCeilings[field] > ceiling.runCeilings[field]) throw new Error(`runCeilings.${field} exceeds host ceiling`);
-  }
-  for (const role of CONFIG_ROLES) {
-    for (const field of ROLE_CEILING_FIELDS) {
-      if (requested.roleCeilings[role][field] > ceiling.roleCeilings[role][field]) throw new Error(`roleCeilings.${role}.${field} exceeds host ceiling`);
-    }
-  }
-  assertSubset(requested.allowedAdapters, ceiling.allowedAdapters, "allowedAdapters");
-  assertSubset(requested.allowedEntities, ceiling.allowedEntities, "allowedEntities");
-  assertSubset(requested.allowedSkills, ceiling.allowedSkills, "allowedSkills");
-  if (requested.fallbackPolicy !== ceiling.fallbackPolicy) throw new Error("fallbackPolicy must match the host ceiling");
-  if (requested.costMode !== ceiling.costMode) throw new Error("costMode must match the host ceiling");
-  if (requested.costMode === "measured-cost") {
-    const requestedSpend = requested.spendingCeiling;
-    const ceilingSpend = ceiling.spendingCeiling;
-    if (requestedSpend === undefined || ceilingSpend === undefined || requestedSpend.currency !== ceilingSpend.currency || requestedSpend.amount > ceilingSpend.amount) {
-      throw new Error("spendingCeiling exceeds host ceiling");
-    }
-  }
-}
-
-/**
- * The default remains fail-closed until the shell/session host supplies its
- * live adapters and authority. Opening persisted state alone must never mint
- * authority or silently turn a status-only CLI into an execution runtime.
- */
-export function createReviewAgentCliFactory(
-  host: Pick<ReviewAgentControllerDependencies, "adapters" | "authority" | "entityPolicies" | "clock" | "id" | "ownerId" | "leaseMs"> & {
-    readonly configCeiling?: ReviewAgentConfig;
-  },
-): ReviewAgentCliFactory {
-  const controllers = new Map<string, Promise<ReviewAgentController>>();
-  const open = (storageDir: string): Promise<ReviewAgentController> => {
-    const key = path.resolve(storageDir);
-    const existing = controllers.get(key);
-    if (existing !== undefined) return existing;
-    const pending = ReviewAgentController.open({
-      storageDir: key,
-      adapters: host.adapters,
-      authority: host.authority,
-      ...(host.entityPolicies === undefined ? {} : { entityPolicies: host.entityPolicies }),
-      ...(host.clock === undefined ? {} : { clock: host.clock }),
-      ...(host.id === undefined ? {} : { id: host.id }),
-      ...(host.ownerId === undefined ? {} : { ownerId: host.ownerId }),
-      ...(host.leaseMs === undefined ? {} : { leaseMs: host.leaseMs }),
-    });
-    controllers.set(key, pending);
-    void pending.catch(() => controllers.delete(key));
-    return pending;
-  };
-  return {
-    open,
-    create: host.configCeiling === undefined
-      ? async () => { throw new Error("review agents start unavailable: host config ceiling is not bound"); }
-      : async (storageDir, input) => {
-          const ownerId = host.ownerId;
-          if (ownerId === undefined || ownerId.trim() === "") throw new Error("review agents start unavailable: host ownerId is not bound");
-          assertWithinHostCeiling(input.config, host.configCeiling!);
-          const key = path.resolve(storageDir);
-          if (controllers.has(key)) throw new Error(`review agents run is already open: ${key}`);
-          const pending = ReviewAgentController.create({
-            storageDir: key,
-            runId: input.runId,
-            revision: input.revision,
-            config: input.config,
-            adapters: host.adapters,
-            authority: host.authority,
-            ...(host.entityPolicies === undefined ? {} : { entityPolicies: host.entityPolicies }),
-            ...(host.clock === undefined ? {} : { clock: host.clock }),
-            ...(host.id === undefined ? {} : { id: host.id }),
-            ownerId,
-            ...(host.leaseMs === undefined ? {} : { leaseMs: host.leaseMs }),
-          });
-          controllers.set(key, pending);
-          void pending.catch(() => controllers.delete(key));
-          return pending;
-        },
-    ...(host.ownerId === undefined || host.ownerId.trim() === ""
-      ? {}
-      : {
-          registerPlan: async (storageDir: string, input: ReviewAgentCliPlanInput) => {
-            const plan = createReviewPlan(input.plan);
-            const registration = createReviewRuntimePlanRegistration(plan, input.waves);
-            const controller = await open(storageDir);
-            await controller.registerPlan(registration);
-            return registration;
-          },
-        }),
-  };
-}
-
 /**
  * A direct terminal invocation can inspect durable status and capabilities,
- * but cannot spawn, cancel or read results until a shell/session host binds
- * live authority. This binding grants nothing implicitly.
+ * but cannot start a run, register a plan, spawn, cancel or read results: that
+ * needs a shell/session host with live authority. Opening persisted state alone
+ * must never mint authority.
  */
-export const statusOnlyReviewAgentCliFactory = createReviewAgentCliFactory({
-  adapters: [],
-  authority: { authorize: () => false },
-});
+export const statusOnlyReviewAgentCliFactory: ReviewAgentCliFactory = {
+  open: (runDir) => ReviewAgentController.open({
+    storageDir: path.resolve(runDir),
+    adapters: [],
+    authority: { authorize: () => false },
+  }),
+};
 
 export function reviewAgentsCliFactoryFromEnv(
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -568,8 +470,10 @@ export function reviewAgentsCliFactoryFromEnv(
 }
 
 export async function runReviewAgentsCommand(args: readonly string[], deps: ReviewAgentCliDeps): Promise<number> {
-  const log = deps.log ?? console.log;
-  const error = deps.error ?? console.error;
+  const log = (value: unknown): void => {
+    if (deps.log === undefined) console.log(JSON.stringify(value));
+    else deps.log(JSON.stringify(value));
+  };
   try {
     const command = args[0];
     if (command === undefined || !(COMMANDS as readonly string[]).includes(command)) {
@@ -601,7 +505,7 @@ export async function runReviewAgentsCommand(args: readonly string[], deps: Revi
     if (typedCommand === "plan") {
       if (deps.factory.registerPlan === undefined) throw new Error("review agents plan unavailable: host has no plan-registration binding");
       const { version: _version, ...input } = planPayload!;
-      log(JSON.stringify(await deps.factory.registerPlan(runDir, input)));
+      log(await deps.factory.registerPlan(runDir, input));
       return 0;
     }
 
@@ -646,10 +550,11 @@ export async function runReviewAgentsCommand(args: readonly string[], deps: Revi
         }
         break;
     }
-    log(JSON.stringify(result));
+    log(result);
     return exitCode;
   } catch (cause) {
-    error(cause instanceof Error ? cause.message : String(cause));
+    if (deps.error === undefined) printError(cause);
+    else deps.error(cause instanceof Error ? cause.message : String(cause));
     return 1;
   }
 }

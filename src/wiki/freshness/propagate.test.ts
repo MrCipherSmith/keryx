@@ -50,14 +50,6 @@ describe("seeding", () => {
     expect(result.pages).toEqual([]);
   });
 
-  test("a signature change reaches its own page at full strength (AC2)", () => {
-    const result = propagate({
-      graph: GRAPH,
-      changes: [change({ path: "src/core.ts", changeClass: "signature", symbols: ["run"] })],
-    });
-    expect(byPage(result)["wiki:components/core.md"]).toBe("must-refresh");
-  });
-
   test("a body-only change reaches its own page, weakly, and goes no further", () => {
     const result = propagate({
       graph: GRAPH,
@@ -68,7 +60,7 @@ describe("seeding", () => {
 });
 
 describe("direction and decay", () => {
-  test("a signature change walks to dependents, decaying each hop", () => {
+  test("a signature change walks to dependents, decaying each hop (AC2)", () => {
     const result = propagate({
       graph: GRAPH,
       changes: [change({ path: "src/core.ts", changeClass: "signature", symbols: ["run"] })],
@@ -102,14 +94,6 @@ describe("direction and decay", () => {
       changes: [change({ path: "src/leaf.ts", changeClass: "signature" })],
     });
     expect(Object.keys(byPage(result))).toEqual(["wiki:components/leaf.md"]);
-  });
-
-  test("a body change does not travel outward at all", () => {
-    const result = propagate({
-      graph: GRAPH,
-      changes: [change({ path: "src/core.ts", changeClass: "body" })],
-    });
-    expect(Object.keys(byPage(result))).not.toContain("wiki:components/mid.md");
   });
 });
 

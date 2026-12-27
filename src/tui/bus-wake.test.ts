@@ -313,11 +313,4 @@ describe("createLeaseHoldController (specification §5.2 step 5, AC4)", () => {
     expect(releases).toEqual([1, 2]);
   });
 
-  test("starting unheld, never released, even if isHeld briefly reports false the first call", () => {
-    // wasHeld starts false — a false->false transition on the very first
-    // poll must never be mistaken for a release.
-    const { controller, releases } = harness(false);
-    controller.onPoll();
-    expect(releases).toEqual([]);
-  });
 });

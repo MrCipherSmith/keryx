@@ -210,7 +210,7 @@ test("a running assistant whose pid is unknown shows Running without a pid", asy
   expect(text).not.toContain("pid");
 });
 
-test("a status without answerable requests has no form fields and no answer buttons, and no read-only phase note", async () => {
+test("a status without answerable requests has no form fields and no answer buttons", async () => {
   await mount(async () => status);
   expect(host.querySelectorAll("input, textarea, select, form")).toHaveLength(0);
   expect(host.querySelector('[role="dialog"]')).toBeNull();
@@ -218,8 +218,6 @@ test("a status without answerable requests has no form fields and no answer butt
   expect(labels).toHaveLength(2);
   expect(labels[0]).toBe("Refresh");
   expect(labels[1]).toContain("Bash");
-  expect(host.textContent).not.toContain("Read-only");
-  expect(host.textContent).not.toContain("later phase");
 });
 
 test("a hidden (retained) view does not poll, and showing it again reads once", async () => {

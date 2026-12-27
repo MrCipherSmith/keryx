@@ -18,6 +18,7 @@
 import path from "node:path";
 import type { Subprocess } from "bun";
 import { ACP_CLIENT_METHODS } from "./protocol";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 /** `src/cli.ts`, resolved relative to this file so every caller in `src/acp/` gets the same path. */
 export const ACP_CLI = path.join(import.meta.dir, "..", "cli.ts");
@@ -65,6 +66,7 @@ export class AcpProcessClient {
     const cli = options.cli ?? ACP_CLI;
     const args = [
       "bun",
+      ...SAFE_BUN_SPAWN_ARGS,
       "run",
       cli,
       "acp",

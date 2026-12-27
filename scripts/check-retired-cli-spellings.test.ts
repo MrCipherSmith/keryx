@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { collectFiles, exemptions, isWasIsRow, scanText, scanTree } from "./check-retired-cli-spellings";
+import { collectFiles, exemptions, pairedCellRanges, scanText, scanTree } from "./check-retired-cli-spellings";
+
+const isWasIsRow = (line: string): boolean => pairedCellRanges(line).length > 0;
 
 /**
  * `scanTree()` walks the entire documentation corpus — ~1000 markdown files
@@ -197,15 +199,6 @@ test("a live instruction wearing a table's clothes is NOT exempt", () => {
   // catch, documentation re-teaching the retired name.
   const line = "| Tip | run `keryx mcp install --runtime cursor` (or the new `keryx integrate cursor`) |";
   expect(isWasIsRow(line)).toBe(false);
-});
-
-test("a real was->is row is still exempt, suffixes and all", () => {
-  // The pairing rule must not be so strict that genuine rename records trip it;
-  // real rows carry argument suffixes.
-  expect(
-    isWasIsRow("| `keryx mcp uninstall --runtime <editor>` | `keryx integrate --remove <editor>` |"),
-  ).toBe(true);
-  expect(isWasIsRow("| `keryx mcp serve` | `keryx serve-mcp` |")).toBe(true);
 });
 
 test("a retired spelling paired with the WRONG replacement is not exempt", () => {

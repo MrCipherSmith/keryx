@@ -24,7 +24,6 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
-  process.exitCode = 0;
 });
 
 function request(id: string, sessionId = "s1"): AssistantRequest {

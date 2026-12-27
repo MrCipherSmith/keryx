@@ -5,8 +5,6 @@ import { createShellChrome, type ShellChrome, type ShellChromeOptions } from "./
 import { commandsForMode } from "../commands/agent-commands";
 import {
   THEME_PICKER_FOOTER,
-  THEME_PREVIEW_CODE,
-  THEME_PREVIEW_MARKDOWN,
   formatThemePickerRows,
   isThemeCommand,
   moveThemeSelection,
@@ -35,13 +33,6 @@ test("moveThemeSelection clamps at the ends", () => {
   expect(moveThemeSelection("auto", 1)).toBe("groknight");
   expect(moveThemeSelection("mint", 1)).toBe("mint");
   expect(moveThemeSelection("mint", -1)).toBe("sand");
-});
-
-test("preview sample includes markdown and a code fence body", () => {
-  expect(THEME_PREVIEW_MARKDOWN).toContain("## Assistant");
-  expect(THEME_PREVIEW_MARKDOWN).toContain("**without applying**");
-  expect(THEME_PREVIEW_MARKDOWN).toContain("`inline code`");
-  expect(THEME_PREVIEW_CODE).toContain("export function greet");
 });
 
 test("presentThemePicker opens a compact 1-tab modal and applies only on Enter", () => {

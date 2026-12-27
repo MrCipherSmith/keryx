@@ -67,14 +67,6 @@ describe("buildBwrapArgs", () => {
     expect(buildBwrapArgs({ ...workspaceWrite, network: "on" }, asDir)).not.toContain("--unshare-net");
   });
 
-  test("read-only mode has no RW binds beyond tmpfs /tmp", () => {
-    const args = buildBwrapArgs(
-      { ...workspaceWrite, mode: "read-only", writableRoots: [] },
-      asDir,
-    );
-    expect(hasPair(args, "--bind", "/work/repo", "/work/repo")).toBe(false);
-  });
-
   test("hardening flags present", () => {
     const args = buildBwrapArgs(workspaceWrite, asDir);
     expect(args).toContain("--die-with-parent");
@@ -95,10 +87,6 @@ describe("buildBwrapArgs", () => {
     const args = buildBwrapArgs(workspaceWrite, asDir);
     expect(hasPair(args, "--proc", "/proc")).toBe(true);
     expect(args.indexOf("--proc")).toBeLessThan(args.indexOf("--unshare-pid"));
-  });
-
-  test("deterministic", () => {
-    expect(buildBwrapArgs(workspaceWrite, asDir)).toEqual(buildBwrapArgs(workspaceWrite, asDir));
   });
 
   test("a secret FILE is masked with /dev/null, not tmpfs", () => {

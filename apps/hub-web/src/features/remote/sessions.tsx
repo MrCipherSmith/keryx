@@ -439,7 +439,6 @@ export function SessionSurface({
       settings={<Settings record={record} control={control} />}
       operations={
         <>
-          {" "}
           <Panel title={t("versions")}>
             <dl className="grid grid-cols-2 gap-3">
               <Definition label={t("sessionVersion")}>

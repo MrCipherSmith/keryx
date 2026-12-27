@@ -136,77 +136,40 @@ describe("AC4 — keryx harness run --provider fake runs fully offline and print
   });
 });
 
-describe("AC4 — keryx harness run --provider anthropic with no ANTHROPIC_API_KEY fails closed with NO network", () => {
-  test("prints a clear fail-closed message mentioning ANTHROPIC_API_KEY; fetch is NEVER invoked", async () => {
+describe("AC4 — keryx harness run with no provider credential fails closed with NO network", () => {
+  test.each([
+    ["anthropic", "claude-3-5-sonnet-20241022", "anthropic_api_key"],
+    ["openai", "gpt-4o-mini", "openai_api_key"],
+    ["gemini", "gemini-2.0-flash-001", "gemini_api_key"],
+  ])("--provider %s prints a clear fail-closed message naming its key variable; fetch is NEVER invoked", async (provider, model, variable) => {
     const { fetch: fetchMock, callCount } = makeThrowingFetch();
     const { logs, restore } = captureConsoleLog();
 
     try {
-      await harnessCommand(
-        ["run", "--provider", "anthropic", "--model", "claude-3-5-sonnet-20241022", "hello"],
-        fixedDeps({ fetch: fetchMock, env: {} }),
-      );
+      await harnessCommand(["run", "--provider", provider, "--model", model, "hello"], fixedDeps({ fetch: fetchMock, env: {} }));
     } finally {
       restore();
     }
 
     expect(callCount()).toBe(0);
     const combined = logs.join("\n").toLowerCase();
-    expect(combined.includes("anthropic_api_key")).toBe(true);
+    expect(combined).toContain(variable);
     // A clear fail-closed signal: some recognizable failure/refusal wording.
     expect(/fail|refus|denied|missing|require|not set/.test(combined)).toBe(true);
   });
 });
 
-describe("AC4 — keryx harness run --provider openai with no OPENAI_API_KEY fails closed with NO network", () => {
-  test("prints a clear fail-closed message mentioning OPENAI_API_KEY; fetch is NEVER invoked", async () => {
-    const { fetch: fetchMock, callCount } = makeThrowingFetch();
-    const { logs, restore } = captureConsoleLog();
-
-    try {
-      await harnessCommand(
-        ["run", "--provider", "openai", "--model", "gpt-4o-mini", "hello"],
-        fixedDeps({ fetch: fetchMock, env: {} }),
-      );
-    } finally {
-      restore();
-    }
-
-    expect(callCount()).toBe(0);
-    const combined = logs.join("\n").toLowerCase();
-    expect(combined.includes("openai_api_key")).toBe(true);
-    expect(/fail|refus|denied|missing|require|not set/.test(combined)).toBe(true);
-  });
-});
-
-describe("AC4 — keryx harness run --provider gemini with no GEMINI_API_KEY/GOOGLE_API_KEY fails closed with NO network", () => {
-  test("prints a clear fail-closed message mentioning GEMINI_API_KEY; fetch is NEVER invoked", async () => {
-    const { fetch: fetchMock, callCount } = makeThrowingFetch();
-    const { logs, restore } = captureConsoleLog();
-
-    try {
-      await harnessCommand(
-        ["run", "--provider", "gemini", "--model", "gemini-2.0-flash-001", "hello"],
-        fixedDeps({ fetch: fetchMock, env: {} }),
-      );
-    } finally {
-      restore();
-    }
-
-    expect(callCount()).toBe(0);
-    const combined = logs.join("\n").toLowerCase();
-    expect(combined.includes("gemini_api_key")).toBe(true);
-    expect(/fail|refus|denied|missing|require|not set/.test(combined)).toBe(true);
-  });
-});
-
 describe("AC4 (flow 021, T5) — `keryx harness run` UX fix: empty/missing --provider or prompt prints usage, no run", () => {
-  test('"run" with no other args (no --provider, no prompt) prints usage and never runs runOffline', async () => {
+  test.each<[string, string[]]>([
+    ["no other args (no --provider, no prompt)", ["run"]],
+    ["an empty --provider", ["run", "--provider", "", "--model", "fixture-model", "hello there"]],
+    ["an empty prompt", ["run", "--provider", "fake", "--model", "fixture-model"]],
+  ])('"run" with %s prints usage and never runs runOffline', async (_label, args) => {
     const { fetch: fetchMock, callCount } = makeThrowingFetch();
     const { logs, restore } = captureConsoleLog();
 
     try {
-      await harnessCommand(["run"], fixedDeps({ fetch: fetchMock, env: {} }));
+      await harnessCommand(args, fixedDeps({ fetch: fetchMock, env: {} }));
     } finally {
       restore();
     }
@@ -215,44 +178,6 @@ describe("AC4 (flow 021, T5) — `keryx harness run` UX fix: empty/missing --pro
     const combined = logs.join("\n");
     expect(combined).toContain("Usage: keryx harness run");
     // Must NOT have fallen through to a structured (blocked/failed) run result.
-    expect(/"status"\s*:\s*"(blocked|failed)"/.test(combined)).toBe(false);
-  });
-
-  test('"run" with an empty --provider prints usage and never runs runOffline', async () => {
-    const { fetch: fetchMock, callCount } = makeThrowingFetch();
-    const { logs, restore } = captureConsoleLog();
-
-    try {
-      await harnessCommand(
-        ["run", "--provider", "", "--model", "fixture-model", "hello there"],
-        fixedDeps({ fetch: fetchMock, env: {} }),
-      );
-    } finally {
-      restore();
-    }
-
-    expect(callCount()).toBe(0);
-    const combined = logs.join("\n");
-    expect(combined).toContain("Usage: keryx harness run");
-    expect(/"status"\s*:\s*"(blocked|failed)"/.test(combined)).toBe(false);
-  });
-
-  test('"run" with an empty prompt prints usage and never runs runOffline', async () => {
-    const { fetch: fetchMock, callCount } = makeThrowingFetch();
-    const { logs, restore } = captureConsoleLog();
-
-    try {
-      await harnessCommand(
-        ["run", "--provider", "fake", "--model", "fixture-model"],
-        fixedDeps({ fetch: fetchMock, env: {} }),
-      );
-    } finally {
-      restore();
-    }
-
-    expect(callCount()).toBe(0);
-    const combined = logs.join("\n");
-    expect(combined).toContain("Usage: keryx harness run");
     expect(/"status"\s*:\s*"(blocked|failed)"/.test(combined)).toBe(false);
   });
 });
@@ -270,44 +195,6 @@ describe("SLATE-8 — keryx harness run --unattended flag parses correctly", () 
   test("parseArgs leaves unattended undefined when --unattended is absent", () => {
     const parsed = parseArgs(["run", "--provider", "fake", "--model", "fixture-model", "hello"]);
     expect(parsed.unattended).toBeUndefined();
-  });
-
-  test("--unattended flag parses to true when present", async () => {
-    const { fetch: fetchMock, callCount } = makeThrowingFetch();
-    const { logs, restore } = captureConsoleLog();
-
-    try {
-      await harnessCommand(
-        ["run", "--provider", "fake", "--model", "fixture-model", "--unattended", "hello"],
-        fixedDeps({ fetch: fetchMock, env: {} }),
-      );
-    } finally {
-      restore();
-    }
-
-    expect(callCount()).toBe(0);
-    expect(logs.length).toBeGreaterThan(0);
-    const result = lastJson(logs);
-    expect(Array.isArray(result.events)).toBe(true);
-  });
-
-  test("--unattended flag has falsy default when absent", async () => {
-    const { fetch: fetchMock, callCount } = makeThrowingFetch();
-    const { logs, restore } = captureConsoleLog();
-
-    try {
-      await harnessCommand(
-        ["run", "--provider", "fake", "--model", "fixture-model", "hello"],
-        fixedDeps({ fetch: fetchMock, env: {} }),
-      );
-    } finally {
-      restore();
-    }
-
-    expect(callCount()).toBe(0);
-    expect(logs.length).toBeGreaterThan(0);
-    const result = lastJson(logs);
-    expect(Array.isArray(result.events)).toBe(true);
   });
 });
 
@@ -498,20 +385,6 @@ describe("SLATE-15 — keryx harness run --goal / --workspace flags (flow 161, T
     // any of that, same posture as the existing usage-guard tests.
     expect(/"status"\s*:\s*"(blocked|failed)"/.test(combined)).toBe(false);
     expect(combined).not.toContain('"events"');
-  });
-});
-
-describe("AC4 — src/cli.ts registers the harness command (source-text audit)", () => {
-  test("the root CLI dispatch mentions the harness command", () => {
-    const cliSource = readFileSync(path.join(import.meta.dir, "..", "cli.ts"), "utf8");
-    expect(/harness/i.test(cliSource)).toBe(true);
-  });
-});
-
-describe("D-02 invariant — the harness CLI never writes flow.json (source-text audit)", () => {
-  test("src/commands/harness.ts contains no flow.json write reference", () => {
-    const source = readFileSync(path.join(import.meta.dir, "harness.ts"), "utf8");
-    expect(/flow\.json/i.test(source)).toBe(false);
   });
 });
 

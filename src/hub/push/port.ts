@@ -41,8 +41,6 @@ export type PushTriggerOutcome = "offered" | "held-at-terminal";
 /** The push member of the Hub application. */
 export type HubPushPort = {
   availability(): PushAvailability;
-  /** The presence window; 0 turns suppression off. */
-  presenceSeconds: number;
   /** Every person who holds a device, once, with the identity to rebuild their principal from. */
   owners(): PushOwner[];
   /** Queues the notice for every device of the named owners and returns at once. Sends nothing while push is unavailable. */
@@ -56,8 +54,6 @@ export type HubPushPort = {
   locallyActive(shellId: string): void;
   /** A live-shell event was not offered because its machine is over its allowance; counted as `throttled`. */
   throttled(): void;
-  /** Queues the notice for the named subscriptions and returns at once. */
-  sendTo(subscriptionIds: readonly string[], notice: PushNotice): void;
   /** Resolves once nothing waits and nothing is in flight, or at once after `stop`. */
   settle(): Promise<void>;
   /** Drops what waits and aborts what is in flight; the store may be closed afterwards. */

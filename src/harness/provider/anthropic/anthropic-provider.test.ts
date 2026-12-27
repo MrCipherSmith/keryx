@@ -28,8 +28,8 @@
 // see subagent-result "concern"):
 //
 // AC1 says (verbatim): "...every yielded event validates via `assertEventValid`
-// against the frozen event schema...". `assertEventValid` (`provider-port.ts`)
-// is hardcoded to validate against `harness-event.schema.json` — the DURABLE
+// against the frozen event schema...". The frozen schema for that,
+// `harness-event.schema.json`, is the DURABLE
 // event ENVELOPE (schemaVersion/eventId/runId/sessionId/correlationId/sequence/
 // eventType/timestamp/source/reliability/payload, `additionalProperties:false`).
 // A bare in-memory `NormalizedEvent` (kind/sequence/attemptId/text/...) has
@@ -37,14 +37,11 @@
 // rejects as additional properties, so NO `ProviderPort.stream()` — including
 // this REAL adapter, which AC1 itself requires to `implement ProviderPort`
 // returning `AsyncIterable<NormalizedEvent>` — can ever produce a bare event
-// that independently satisfies `harness-event.schema.json`. This is not new to
-// RP-01: the W6 FakeProvider suite (`fake-provider.test.ts`, section "emitted
-// NormalizedEvents vs. harness-event.schema.json") hit and documented the
-// identical gap, and resolved it by (a) asserting a bare NormalizedEvent is
-// correctly REJECTED, and (b) demonstrating the defensible bridging shape (a
-// hand-built minimal envelope carrying the event's `attemptId`) that DOES
-// validate. This suite mirrors that exact precedent below ("AC1 schema-gap
-// bridging (mirrors W6 precedent)") instead of asserting the literally
+// that independently satisfies `harness-event.schema.json`. This suite
+// (a) asserts a bare NormalizedEvent is correctly REJECTED, and (b)
+// demonstrates the defensible bridging shape (a hand-built minimal envelope
+// carrying the event's `attemptId`) that DOES validate, below ("AC1 schema-gap
+// bridging") instead of asserting the literally
 // unsatisfiable claim. Flagged prominently for the orchestrator to decide
 // whether AC1's wording should be amended via `keryx flow ac update`.
 // ---------------------------------------------------------------------------
@@ -57,14 +54,10 @@ import { describe, expect, test } from "bun:test";
 import type {
   AnthropicCapabilityGrant,
   AnthropicProviderDeps,
-  AnthropicProviderDescriptorDocument,
 } from "./anthropic-provider";
 import { AnthropicProvider, withCacheBreakpoints } from "./anthropic-provider";
-import { assertEventValid, defaultRetryable } from "../provider-port";
+import { defaultRetryable } from "../provider-port";
 import type { NormalizedError, NormalizedEvent, NormalizedEventKind, NormalizedRequest, StreamOptions } from "../types";
-// Reused (not rewritten) to validate `descriptorDocument()` against the
-// frozen `provider-descriptor.schema.json`, exactly as `provider-port.ts`
-// reuses it for `assertRequestValid`/`assertEventValid`.
 import { validateAgainstSchema } from "../../../contracts/validator";
 
 // Frozen schemas dir, computed relative to this file
@@ -340,6 +333,7 @@ describe("AC1 — opts.signal cancels the in-flight attempt", () => {
     expect(events.some((evt) => evt.kind === "model_end")).toBe(false);
     const trailing = events[events.length - 1]!;
     expect(trailing.kind).toBe("provider_error");
+    expect(events.filter((evt) => evt.kind === "provider_error" && evt.error?.kind === "cancelled")).toHaveLength(1);
     const error = trailing.error as NormalizedError;
     expect(error.kind).toBe("cancelled");
     // defaultRetryable("cancelled") is unambiguously false (a deterministic
@@ -364,29 +358,6 @@ describe("AC2 — storage-off / privacy-retention contract", () => {
 
     expect(description.descriptor.providerId).toBe("anthropic");
     expect(description.capabilities.streaming).toBe(true);
-  });
-
-  test("descriptorDocument() validates against the frozen provider-descriptor.schema.json with storage/retention/continuation = false", () => {
-    // Bridges the in-memory `ProviderDescription` (returned by `describe()`,
-    // per the frozen W5 `ProviderPort` interface) to the DURABLE descriptor
-    // document shape `provider-descriptor.schema.json` actually validates
-    // (schemaVersion/providerId/providerRevision/models/capabilities/
-    // remoteState) — the same kind of bridging gap documented for
-    // harness-event.schema.json below, but here RP-01's own AC2 evidence
-    // requirement ("pinned research and provider fixtures pass; storage off
-    // by default") is best satisfied by the adapter owning a small pure
-    // method that produces this exact validating document, rather than
-    // requiring `describe()` itself to change its frozen W5 return shape.
-    const { fetch: fetchMock } = makeHappyPathFetchMock();
-    const provider = new AnthropicProvider({ fetch: fetchMock, grant: validGrant() });
-    const doc: AnthropicProviderDescriptorDocument = provider.descriptorDocument();
-
-    expect(doc.providerId).toBe("anthropic");
-    expect(doc.remoteState).toEqual({ storage: false, retention: false, continuation: false });
-
-    const result = validateAgainstSchema("provider-descriptor.schema.json", doc, { schemaDir: SCHEMA_DIR });
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
   });
 
   test("the credential (apiKey) never appears in any yielded event, including provider_error messages", async () => {
@@ -667,16 +638,16 @@ describe("AC4 — malformed / torn SSE and truncated streams fail closed", () =>
   });
 });
 
-// --- AC1 schema-gap bridging (mirrors W6 precedent) --------------------------
+// --- AC1 schema-gap bridging --------------------------
 
-describe("emitted NormalizedEvents vs. harness-event.schema.json (same gap W6 FakeProvider documented)", () => {
+describe("emitted NormalizedEvents vs. harness-event.schema.json", () => {
   test("a bare NormalizedEvent yielded by AnthropicProvider has no 1:1 mapping to the durable harness-event envelope and is correctly rejected", async () => {
     const { fetch: fetchMock } = makeHappyPathFetchMock();
     const provider = new AnthropicProvider({ fetch: fetchMock, grant: validGrant() });
     const events = await collectEvents(provider.stream(buildRequest("request-schema-gap"), { attemptId: "attempt-schema-gap" }));
     const bareEvent = events[1]!; // a text_delta NormalizedEvent
 
-    const result = assertEventValid(bareEvent, SCHEMA_DIR);
+    const result = validateAgainstSchema("harness-event.schema.json", bareEvent, { schemaDir: SCHEMA_DIR });
     expect(result.valid).toBe(false);
     expect(result.errors.length).toBeGreaterThan(0);
   });
@@ -695,7 +666,7 @@ describe("emitted NormalizedEvents vs. harness-event.schema.json (same gap W6 Fa
       reliability: "exact",
       payload: { kind: "model", modelAttemptId: "attempt-schema-gap" },
     };
-    const result = assertEventValid(envelope, SCHEMA_DIR);
+    const result = validateAgainstSchema("harness-event.schema.json", envelope, { schemaDir: SCHEMA_DIR });
     expect(result.valid).toBe(true);
     expect(result.errors).toEqual([]);
   });

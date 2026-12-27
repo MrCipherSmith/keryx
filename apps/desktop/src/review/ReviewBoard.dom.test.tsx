@@ -568,8 +568,6 @@ test("toolbar dialogs render under document.body so the board's containment cann
   const backend = rulesBackend([]);
   await render(async () => snapshot([pr]), "/project", ++renderKey, undefined, undefined, undefined, watcherDisabled, backend.command);
   const trapped = (dialog: Element | null) => !dialog || dialog.closest(".review-board") !== null || dialog.closest(".overlay")?.parentElement !== document.body;
-  // Review rules moved to the Reviews toolbar (src/reviews/ReviewsView.dom.test.tsx).
-  expect([...document.body.querySelectorAll("button")].some(b => b.getAttribute("aria-label") === "Review rules")).toBe(false);
   await click(button("PR watcher · Off"));
   expect(trapped(document.body.querySelector('[role="dialog"]'))).toBe(false);
   expect(document.body.querySelector('.review-board [role="dialog"]')).toBeNull();
@@ -880,8 +878,6 @@ test("board and list expose GitHub state and pending requests separately and run
     const tags = [...document.body.querySelectorAll(".review-tags")].find(node => node.textContent?.includes("Changes requested"));
     expect(Array.from(tags!.children, child => child.textContent)).toEqual(["Open", "Changes requested", "Review requested"]);
     await click(button("Run review for #105"));
-    // The review interface moved to the Reviews tab: the PR panel launches without a review tab.
-    expect([...document.body.querySelectorAll("button")].some(b => b.textContent === "Keryx review")).toBe(false);
     expect(starts).toHaveLength(mode === "Board" ? 1 : 2);
     await click(button("Close details"));
   }
@@ -1256,18 +1252,6 @@ test("a request handled after the load stays out of the tab signal when the scop
   expect(indicators.at(-1)).toBeNull();
 });
 
-test("saved historical filters on the first load still seed the tab signal from the open pull requests", async () => {
-  saveReviewFilters(reviewFilterKey("/seed-test", "repo1", "ann"), { ...EMPTY_FILTERS, state: ["merged"] });
-  const mine: ReviewCard = { ...pr, reviewers: ["ann"], decision: null };
-  const indicators: import("./ReviewBoard").ReviewTabIndicator[] = [];
-  const load: typeof fetchReviewBoard = async (_cwd, scope) => snapshot(scope === "merged" ? [] : [mine]);
-  await act(async () => root.render(createElement(ReviewBoard, {
-    key: ++renderKey, cwd: "/seed-test", flows: [], onOpenFlow() {}, load, watcherCommand: watcherDisabled,
-    onIndicatorChange: indicator => indicators.push(indicator),
-  })));
-  expect(indicators.at(-1)).toBe("attention");
-});
-
 test("recovery from access loss on a historical view seeds the tab signal from the open pull requests", async () => {
   saveReviewFilters(reviewFilterKey("/lost-test", "repo1", "ann"), { ...EMPTY_FILTERS, state: ["merged"] });
   const mine: ReviewCard = { ...pr, reviewers: ["ann"], decision: null };
@@ -1575,6 +1559,7 @@ test("a seed answered for another account is dropped and the next historical loa
   const seed = board.held("open");
   await act(async () => seed.resolve(as("ann", [ann601])));
   expect(board.indicators.at(-1)).toBeNull();
+  expect(document.body.textContent).toContain("Signed in as bob");
   board.account.open = "answer";
   board.requested();
   await click(button("Refresh pull requests"));
@@ -1604,32 +1589,6 @@ test("a reply read after a failed refresh stays out of the tab signal on a histo
   await click(button("Filters"));
   await click(option("PR state", "Open")); await click(option("PR state", "Draft")); await click(option("PR state", "Merged"));
   await click(button("Apply filters"));
-  expect(indicators.at(-1)).toBeNull();
-});
-
-test("an open seed answered for another account does not enter the tab signal", async () => {
-  saveReviewFilters(reviewFilterKey("/seed-identity-test", "repo1", "ann"), { ...EMPTY_FILTERS, state: ["merged"] });
-  let openViewer = "ann";
-  let failure = "";
-  const bobRequest: ReviewCard = { ...pr, number: 202, reviewers: ["bob"], decision: null };
-  const indicators: import("./ReviewBoard").ReviewTabIndicator[] = [];
-  const load: typeof fetchReviewBoard = async (_cwd, scope) => {
-    if (failure) throw new Error(failure);
-    if (scope === "merged") return snapshot([]);
-    return { ...snapshot(openViewer === "bob" ? [bobRequest] : []), viewer: openViewer };
-  };
-  await act(async () => root.render(createElement(ReviewBoard, {
-    key: ++renderKey, cwd: "/seed-identity-test", flows: [], onOpenFlow() {}, load, watcherCommand: watcherDisabled,
-    onIndicatorChange: indicator => indicators.push(indicator),
-  })));
-  expect(indicators.at(-1)).toBeNull();
-  failure = "access: Grant revoked";
-  await click(button("Refresh pull requests"));
-  failure = "";
-  // The historical load answers for ann, the open seed that follows answers for bob.
-  openViewer = "bob";
-  await click(button("Refresh pull requests"));
-  expect(document.body.textContent).toContain("Signed in as ann");
   expect(indicators.at(-1)).toBeNull();
 });
 

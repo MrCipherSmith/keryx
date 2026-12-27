@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { saveEnrollment, loadEnrollment, allowCheckout, listEnrollments, machineConfigPath, removeEnrollment } from './config';
+import { saveEnrollment, loadEnrollment, allowCheckout, listEnrollments, hubIdentity, machineStateDir, removeEnrollment } from './config';
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0))
     rmSync(d, { recursive: true, force: true }); });
@@ -14,7 +14,7 @@ test('pair persists an owner-only secret separately from public mapping and gran
     expect(enrollment.mappings).toEqual([]);
     expect(statSync(enrollment.secretPath).mode & 0o777).toBe(0o600);
     expect(statSync(path.dirname(enrollment.secretPath)).mode & 0o777).toBe(0o700);
-    expect(readFileSync(machineConfigPath(d), 'utf8')).not.toContain('s'.repeat(43));
+    expect(readFileSync(path.join(machineStateDir(d, hubIdentity('https://hub.example')), 'config.json'), 'utf8')).not.toContain('s'.repeat(43));
 });
 test('remote public plaintext endpoints and credential-bearing URLs are refused', () => {
     for (const hubUrl of ['http://hub.example', 'https://u:p@hub.example', 'https://hub.example/?token=x'])
@@ -47,11 +47,10 @@ test('a machine with no Hub enrollment lists none even when its config path cros
 test('world-readable enrollment parent refuses before credential reads', () => {
     const d = dir();
     saveEnrollment(d, { hubUrl: 'https://hub.example', machineId: 'machine-a', secret: 's'.repeat(43) });
-    require('node:fs').chmodSync(path.dirname(machineConfigPath(d)), 0o755);
+    require('node:fs').chmodSync(path.dirname(path.join(machineStateDir(d, hubIdentity('https://hub.example')), 'config.json')), 0o755);
     expect(() => loadEnrollment(d)).toThrow('unsafe');
 });
 test('two Hub enrollments use separate protected directories, credentials and ledger identities; selection is explicit', async () => {
- const {hubIdentity,machineStateDir,listEnrollments}=await import('./config');
  const {MachineLedger}=await import('./ledger'); const d=dir();
  saveEnrollment(d,{hubUrl:'https://hub-a.example',machineId:'a',secret:'a'.repeat(43)});
  saveEnrollment(d,{hubUrl:'https://hub-b.example',machineId:'b',secret:'b'.repeat(43)});
@@ -61,7 +60,7 @@ test('two Hub enrollments use separate protected directories, credentials and le
  const la=new MachineLedger(path.join(machineStateDir(d,a.hubId),'control.sqlite')); const lb=new MachineLedger(path.join(machineStateDir(d,b.hubId),'control.sqlite'));expect(la.ledgerId).not.toBe(lb.ledgerId);la.close();lb.close();
 });
 test('closed enrollment schema rejects nested unknown keys and duplicate checkout identities',()=>{
- const d=dir();saveEnrollment(d,{hubUrl:'https://hub.example',machineId:'machine-a',secret:'s'.repeat(43)});const file=machineConfigPath(d);const value=JSON.parse(readFileSync(file,'utf8'));value.mappings=[{projectId:'p',checkoutId:'c',cwd:'/tmp',profileId:'native',shell:'sh'}];require('node:fs').writeFileSync(file,JSON.stringify(value));expect(()=>loadEnrollment(d)).toThrow('invalid-enrollment');
+ const d=dir();saveEnrollment(d,{hubUrl:'https://hub.example',machineId:'machine-a',secret:'s'.repeat(43)});const file=path.join(machineStateDir(d, hubIdentity('https://hub.example')), 'config.json');const value=JSON.parse(readFileSync(file,'utf8'));value.mappings=[{projectId:'p',checkoutId:'c',cwd:'/tmp',profileId:'native',shell:'sh'}];require('node:fs').writeFileSync(file,JSON.stringify(value));expect(()=>loadEnrollment(d)).toThrow('invalid-enrollment');
 });
 test('live daemon ownership excludes allowance and unpair changes across processes',async()=>{
  const {acquireMachineDaemon}=await import('./config');const d=dir();saveEnrollment(d,{hubUrl:'https://hub.example',machineId:'machine-a',secret:'s'.repeat(43)});const config=loadEnrollment(d)!;const daemon=acquireMachineDaemon(d,config.hubId);expect(()=>allowCheckout(d,{projectId:'p',checkoutId:'c',cwd:dir(),profileId:'native'},config.hubId)).toThrow('machine-busy');expect(()=>require('./config').removeEnrollment(d,config.hubId)).toThrow('machine-busy');daemon.release();

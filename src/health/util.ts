@@ -1,7 +1,6 @@
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import path from "node:path";
-import { pathExists } from "../lib/fs";
 
 export type CommandResult = {
   stdout: string;
@@ -134,9 +133,6 @@ async function walk(root: string, dir: string, out: string[], incompleteReasons:
   }
   for (const entry of entries) {
     if (entry.name.startsWith(".") && entry.name !== ".") {
-      if (entry.isDirectory() && !IGNORED_DIRS.has(entry.name)) {
-        // allow hidden dirs that are not ignored? keep it simple: skip hidden dirs.
-      }
       continue;
     }
     const abs = path.join(dir, entry.name);
@@ -149,19 +145,6 @@ async function walk(root: string, dir: string, out: string[], incompleteReasons:
       out.push(path.relative(root, abs));
     }
   }
-}
-
-export async function countLoc(cwd: string, files: string[]): Promise<number> {
-  let total = 0;
-  for (const file of files) {
-    const abs = path.join(cwd, file);
-    if (!(await pathExists(abs))) {
-      continue;
-    }
-    const content = await readFile(abs, "utf8");
-    total += content.split("\n").length;
-  }
-  return total;
 }
 
 export function moduleOfFile(file: string): string | null {

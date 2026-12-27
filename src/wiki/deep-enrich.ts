@@ -40,24 +40,12 @@
 // child produced any text before failing) — a `wiki enrich` batch run over N
 // pages must never fail outright because ONE deep child ran out of budget.
 //
-// AC7 provenance grounding correction: `toToolDefinitions()`'s
-// `replay: { deterministic: true, recordedResultSupported: true }` metadata
-// (`metaproject-operations.ts:719`) is real, but it is consumed by the
-// SEPARATE `ToolRegistry`/`harness/run/run.ts`/`harness/replay/replay.ts`
-// durable-execution pipeline — NOT by `runAgentTurn`'s tool-calling loop.
-// `runAgentTurn` (`commands/agent.ts`) calls `deps.tools`
-// (`InteractiveTool[]`, built here via `toInteractiveTools`) directly —
-// `executeCall(...)` in that file's tool-execution loop invokes
-// `tool.invoke(input)` in-process and appends the result straight into
-// `history` as a `role:"tool"` message; it never touches `ToolRegistry` or
-// any replay/provenance store (confirmed: `commands/agent.ts` imports
-// nothing from `harness/tool/registry.ts` or `harness/replay/*`). So for
-// THIS execution path, `ToolDefinition.replay` metadata records nothing —
-// per-tool-call provenance is NOT automatic here and must be wired
-// explicitly. This module does that itself via `AgentIO.onToolCall`/
-// `onToolResult`, returning an ordered `toolCalls` log (name, input, isError)
-// on every `EnrichPageDeepResult` variant so a caller can persist/audit it
-// per page (AC7) without re-deriving this from `runAgentTurn` internals.
+// AC7 provenance: `runAgentTurn`'s tool-calling loop invokes `tool.invoke(input)`
+// in-process and appends the result to `history`; it touches no `ToolRegistry` and
+// no replay store, so per-tool-call provenance is NOT automatic here. This module
+// records it itself via `AgentIO.onToolCall`/`onToolResult`, returning an ordered
+// `toolCalls` log (name, input, isError) on every `EnrichPageDeepResult` variant so
+// a caller can persist/audit it per page (AC7).
 
 import { randomUUID, createHash } from "node:crypto";
 import { runAgentTurn, type AgentDeps, type AgentIO } from "../commands/agent";

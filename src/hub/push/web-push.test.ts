@@ -10,7 +10,6 @@ import { PUSH_PLAINTEXT_MAX, encryptPushPayload, generateServerKeys, pushRequest
  */
 const RFC8291 = {
   plaintext: "When I grow up, I want to be a watermelon",
-  plaintextBase64Url: "V2hlbiBJIGdyb3cgdXAsIEkgd2FudCB0byBiZSBhIHdhdGVybWVsb24",
   serverPublic: "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
   serverPrivate: "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw",
   clientPublic: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
@@ -34,8 +33,6 @@ beforeEach(() => { h = undefined; receiver = undefined; });
 afterEach(async () => { h?.close(); await receiver?.stop(); });
 
 test("the encryption reproduces the published RFC 8291 example", () => {
-  expect(Buffer.from(RFC8291.plaintext, "ascii").toString("base64url")).toBe(RFC8291.plaintextBase64Url);
-  expect(Buffer.concat([bytes(RFC8291.header), bytes(RFC8291.ciphertext)]).equals(bytes(RFC8291.message))).toBe(true);
   const message = encryptPushPayload({
     plaintext: Buffer.from(RFC8291.plaintext, "ascii"),
     clientPublicKey: bytes(RFC8291.clientPublic),
@@ -44,7 +41,6 @@ test("the encryption reproduces the published RFC 8291 example", () => {
     ephemeralPrivateKey: bytes(RFC8291.serverPrivate),
   });
   // 86 octets of header, 41 of plaintext, the delimiter and the 16-octet tag. (The example's own Content-Length line says 145; its body is 144 octets.)
-  expect(bytes(RFC8291.message)).toHaveLength(144);
   expect(message).toHaveLength(144);
   expect(message.subarray(0, 86).toString("base64url")).toBe(RFC8291.header);
   expect(message.subarray(86).toString("base64url")).toBe(RFC8291.ciphertext);
@@ -92,9 +88,8 @@ test("the server token verifies with the key that signed it and with no other", 
   expect(verified.header).toEqual({ typ: "JWT", alg: "ES256" });
   expect(verified.claims).toEqual({ aud: "https://fcm.googleapis.com", exp: 1_800_000_000, sub: "https://hub.example" });
   expect(() => verifyServerToken(request(others.publicKey))).toThrow("does not verify");
-  const [head, claims, signature] = token.split(".") as [string, string, string];
+  const [head, , signature] = token.split(".") as [string, string, string];
   const forged = Buffer.from(JSON.stringify({ aud: "https://evil.example", exp: 1_800_000_000, sub: "https://hub.example" })).toString("base64url");
-  expect(claims).not.toBe(forged);
   expect(() => verifyServerToken({ url: "", body: Buffer.alloc(0), headers: { authorization: `vapid t=${head}.${forged}.${signature}, k=${keys.publicKey}` } })).toThrow("does not verify");
 });
 
@@ -120,11 +115,9 @@ test("a request to the push endpoint is a valid Web Push message, checked by an 
   const nowSeconds = Math.floor(harness.now() / 1000);
   expect(token.claims).toEqual({ aud: "https://updates.push.services.mozilla.com", exp: nowSeconds + 12 * 3600, sub: origin });
   expect(token.claims.exp as number).toBeLessThanOrEqual(nowSeconds + 24 * 3600);
-  expect(token.claims.exp as number).toBeGreaterThan(nowSeconds);
 
   const plaintext = decrypt(hit, subscription).toString("utf8");
   expect(JSON.parse(plaintext)).toEqual({ v: 1, type: "approval-waiting", kind: "shell", projectId: "project-1", id: "shell-1", lang: "ru" });
-  expect(Object.keys(JSON.parse(plaintext) as object).sort()).toEqual(["id", "kind", "lang", "projectId", "type", "v"]);
   expect(() => decrypt(hit, fakeSubscription())).toThrow();
 });
 

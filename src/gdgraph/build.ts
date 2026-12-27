@@ -209,7 +209,7 @@ export async function buildGraph(projectRoot: string, options: { dataDir?: strin
   // `edges.jsonl` written above are never revisited (AC13).
   try {
     const { enrichBuildWithWikiLayer } = await import("./wiki-layer");
-    await enrichBuildWithWikiLayer({ projectRoot, graph, fileRecords: sources, ...(dataDir === undefined ? {} : { dataDir }) });
+    await enrichBuildWithWikiLayer({ projectRoot, graph, ...(dataDir === undefined ? {} : { dataDir }) });
   } catch {
     // Wiki absent, unreadable, or the layer module unavailable ⇒ no layer.
   }

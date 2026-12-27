@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { rejectUnknownFlags, unknownFlags } from "../lib/args";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 // One refusal for every command (cli-interface-design.mdc, decision 4): an
 // unknown flag exits 1 and prints one stderr line that names the flag.
@@ -12,7 +13,7 @@ const REPO_ROOT = path.resolve(import.meta.dir, "../..");
 function runCli(...argv: string[]): { exitCode: number; stdout: string; stderr: string } {
   // A throwaway HOME: a guard that fails to refuse must not write the real user layer (routing set).
   const home = mkdtempSync(path.join(tmpdir(), "keryx-unknown-flags-home-"));
-  const run = Bun.spawnSync(["bun", "src/cli.ts", ...argv], { cwd: REPO_ROOT, env: { ...process.env, HOME: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home } });
+  const run = Bun.spawnSync(["bun", ...SAFE_BUN_SPAWN_ARGS, "src/cli.ts", ...argv], { cwd: REPO_ROOT, env: { ...process.env, HOME: home, XDG_CONFIG_HOME: home, XDG_DATA_HOME: home } });
   return { exitCode: run.exitCode ?? -1, stdout: run.stdout.toString(), stderr: run.stderr.toString() };
 }
 

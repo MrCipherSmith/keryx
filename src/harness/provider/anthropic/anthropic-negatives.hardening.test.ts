@@ -175,17 +175,20 @@ describe("H-01 red-team — timeout: deadline-driven abort AFTER fetch() has alr
 // ---------------------------------------------------------------------------
 
 describe("H-01 red-team — rate-limit variants beyond W14's single 429(+valid retry-after) case", () => {
-  test("429 with NO retry-after header -> rate_limit, retryable, retryAfterMs absent (not a crash, not present)", async () => {
+  test.each([
+    ["NO retry-after header", "no-header", {}],
+    ["a NON-NUMERIC retry-after header", "nan-header", { "retry-after": "soon" }],
+  ])("429 with %s -> rate_limit, retryable, retryAfterMs absent", async (_label, id, headers) => {
     const { fetch: fetchMock, calls } = makeFetchMock(
       () =>
         new Response(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "slow down" } }), {
           status: 429,
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", ...headers },
         }),
     );
     const provider = new AnthropicProvider({ fetch: fetchMock, grant: validGrant() });
 
-    const events = await collectEvents(provider.stream(buildRequest("request-429-no-header"), { attemptId: "attempt-429-no-header" }));
+    const events = await collectEvents(provider.stream(buildRequest(`request-429-${id}`), { attemptId: `attempt-429-${id}` }));
 
     expect(calls).toHaveLength(1);
     expect(events).toHaveLength(1);
@@ -196,33 +199,6 @@ describe("H-01 red-team — rate-limit variants beyond W14's single 429(+valid r
     expect(error.kind).toBe("rate_limit");
     expect(error.retryable).toBe(true);
     expect(error.retryAfterMs).toBeUndefined();
-    expect(Number.isNaN(error.retryAfterMs)).toBe(false);
-    expect(events.some((e) => e.kind === "model_end")).toBe(false);
-  });
-
-  test("429 with a NON-NUMERIC retry-after header -> fail-closed rate_limit, no NaN retryAfterMs", async () => {
-    const { fetch: fetchMock, calls } = makeFetchMock(
-      () =>
-        new Response(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "slow down" } }), {
-          status: 429,
-          headers: { "content-type": "application/json", "retry-after": "soon" },
-        }),
-    );
-    const provider = new AnthropicProvider({ fetch: fetchMock, grant: validGrant() });
-
-    const events = await collectEvents(provider.stream(buildRequest("request-429-nan-header"), { attemptId: "attempt-429-nan-header" }));
-
-    expect(calls).toHaveLength(1);
-    expect(events).toHaveLength(1);
-    const evt = events[0];
-    if (evt === undefined) throw new Error("expected exactly one event");
-    expect(evt.kind).toBe("provider_error");
-    const error = evt.error as NormalizedError;
-    expect(error.kind).toBe("rate_limit");
-    expect(error.retryable).toBe(true);
-    // The non-numeric header must never become `NaN * 1000 = NaN` on the wire.
-    expect(error.retryAfterMs).toBeUndefined();
-    expect(Number.isNaN(error.retryAfterMs)).toBe(false);
     expect(events.some((e) => e.kind === "model_end")).toBe(false);
   });
 });
@@ -262,8 +238,7 @@ describe("H-01 red-team — truncation mid-tool-call (torn SSE inside input_json
     expect(events.some((e) => e.kind === "tool_call_delta")).toBe(true);
     // ... but never closed: the partial `input_json_delta` fragment must
     // never be surfaced as a completed `tool_call_end` (which would make a
-    // downstream `toolCallExecutable()` gate treat unfinished JSON as safe
-    // to parse/execute).
+    // downstream consumer treat unfinished JSON as safe to parse/execute).
     expect(events.some((e) => e.kind === "tool_call_end")).toBe(false);
     expect(events.some((e) => e.kind === "model_end")).toBe(false);
 

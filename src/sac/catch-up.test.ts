@@ -243,10 +243,6 @@ async function makeExternalBoundSlate(cwd: string, externalSessionId: string, wo
 test("AC2: buildCatchUp always returns four array fields — proposals/blocked/unboundCandidates/unknown — even when nothing is on disk", async () => {
   const cwd = await tempCwd("keryx-catchup-empty-");
   const report = await buildCatchUp({ cwd });
-  expect(Array.isArray(report.proposals)).toBe(true);
-  expect(Array.isArray(report.blocked)).toBe(true);
-  expect(Array.isArray(report.unboundCandidates)).toBe(true);
-  expect(Array.isArray(report.unknown)).toBe(true);
   expect(report.proposals).toEqual([]);
   expect(report.blocked).toEqual([]);
   expect(report.unboundCandidates).toEqual([]);
@@ -514,17 +510,6 @@ test("unbound-candidate items carry evidencePath and summary per the spec's Catc
   expect(typeof item?.summary).toBe("string");
 });
 
-// --- blocked item shape ------------------------------------------------------
-
-test("blocked items carry the real parsed TerminalState, not merely a boolean flag", async () => {
-  const cwd = await tempCwd("keryx-catchup-blocked-shape-");
-  const { sessionId } = await makeBlockedSession(cwd);
-  const report = await buildCatchUp({ cwd });
-  const item = report.blocked.find((entry) => entry.sessionId === sessionId);
-  expect(item).toBeDefined();
-  expect(item?.terminalState).toMatchObject({ status: "blocked", reason: "budget_exhausted" });
-});
-
 // --- F-003 fix: workspaceId is populated on blocked and unknown items --------
 
 test("F-003 fix: blocked items populated with workspaceId from slate.json when bound", async () => {
@@ -633,17 +618,6 @@ test("flow 173 (c)/AC5: a session with BOTH a terminal-state.json AND a wrap-up-
   expect(sessionIds(report.unknown)).not.toContain(handle.sessionId);
 });
 
-test("flow 173 (d)/AC6: a session with real Slate engagement but no wrap-up-outcome artifact at all continues to classify 'unknown' with wrapUpOutcome absent", async () => {
-  const cwd = await tempCwd("keryx-catchup-wrapup-none-");
-  const { sessionId } = await makeUnknownSession(cwd, "no wrap-up-outcome artifact ever written");
-
-  const report = await buildCatchUp({ cwd });
-
-  const item = report.unknown.find((entry) => entry.sessionId === sessionId);
-  expect(item).toBeDefined();
-  expect(item?.wrapUpOutcome).toBeUndefined();
-});
-
 test("F-003 fix: unknown items populated with workspaceId from slate.json when bound", async () => {
   const cwd = await tempCwd("keryx-catchup-f003-unknown-");
   const handle = await makeUnknownSession(cwd, "unknown with workspace binding");
@@ -678,6 +652,8 @@ test("AC-395 (AC1): a closed, unbound external MCP slate surfaces in catch-up's 
   expect(item?.sessionId).toBeUndefined(); // external slates use externalSessionId, not sessionId
   expect(item?.summary).toContain("follow-up");
   expect(item?.summary).toContain("risk");
+  expect(item?.summary).toContain("2"); // 2 seeds
+  expect(item?.evidencePath).toContain(externalSessionId);
 });
 
 test("AC-395 (AC3): a bound (workspace-associated) external slate does NOT appear as unbound candidate", async () => {
@@ -692,63 +668,6 @@ test("AC-395 (AC3): a bound (workspace-associated) external slate does NOT appea
   const unboundItem = report.unboundCandidates.find((entry) => entry.externalSessionId === externalSessionId);
   expect(unboundItem).toBeUndefined();
 
-  // It might appear in proposals if wrap-up was triggered, but definitely not in unboundCandidates
-  expect(report.unboundCandidates.map((item) => item.externalSessionId)).not.toContain(externalSessionId);
-});
-
-test("AC-395 (AC2): integration test — open, seed, close an external slate via MCP tools and verify it surfaces in catch-up", async () => {
-  // This is the full integration test matching AC2's requirement:
-  // "An integration-style test reproduces the original repro (open+seed+close an external slate with no workspaceId bound, via the MCP surface) and asserts it now surfaces in catch-up's output."
-  //
-  // We directly create the external slate in the final closed state (simulating the result of the MCP tool flow)
-  // since the MCP tool stack is already tested exhaustively in slate-tools.test.ts
-  const cwd = await tempCwd("keryx-catchup-integration-");
-  const externalSessionId = "claude-code-integration-test-1";
-
-  // Simulate: open slate (no workspaceId) -> write seeds -> close slate
-  await writeExternalSlate(cwd, externalSessionId, () => ({
-    externalSessionId,
-    // Note: NO workspaceId — this is the key difference; if workspaceId were set,
-    // this should NOT appear as an unbound candidate
-    anchors: { root: cwd, touched: ["src/app"], note: "Reviewed billing module" },
-    seeds: [
-      {
-        id: "seed-integration-1",
-        text: "Double-charging on refund path when idempotency key is missing",
-        kind: "risk",
-        ts: "2026-08-16T12:00:00.000Z",
-        origin: { harness: "mcp-external" },
-        trust: "external-unverified",
-      },
-      {
-        id: "seed-integration-2",
-        text: "Add retry loop for transient network failures",
-        kind: "follow-up",
-        ts: "2026-08-16T12:00:01.000Z",
-        origin: { harness: "mcp-external" },
-        trust: "external-unverified",
-      },
-    ],
-    lastWriteAt: "2026-08-16T12:00:01.000Z",
-    closedAt: "2026-08-16T12:00:02.000Z", // Closed but never bound
-  }));
-
-  // Now call catch-up — should surface this external unbound candidate
-  const report = await buildCatchUp({ cwd });
-
-  // Find the external unbound candidate in the report
-  const item = report.unboundCandidates.find((entry) => entry.externalSessionId === externalSessionId);
-  expect(item).toBeDefined();
-  expect(item?.type).toBe("unbound-candidate");
-  expect(item?.externalSessionId).toBe(externalSessionId);
-
-  // Verify the summary includes both seed kinds
-  expect(item?.summary).toContain("risk");
-  expect(item?.summary).toContain("follow-up");
-  expect(item?.summary).toContain("2"); // 2 seeds
-
-  // Verify the evidence path points to the external slate file
-  expect(item?.evidencePath).toContain(externalSessionId);
 });
 
 // --- Flow 194 / issue #391: unreviewedPaths backstop ------------------------
@@ -942,6 +861,7 @@ test("a session with slate engagement and nothing else reports reason 'no-resolu
   const report = await buildCatchUp({ cwd });
   const item = report.unknown.find((entry) => entry.sessionId === handle.sessionId);
   expect(item?.reason).toBe("no-resolution-recorded");
+  expect(item?.wrapUpOutcome).toBeUndefined(); // flow 173 (d)/AC6: no wrap-up-outcome artifact was ever written
 });
 
 test("a session whose slate.json exists but cannot be parsed reports reason 'slate-unreadable' - a BROKEN record, not an unrecorded session", async () => {

@@ -99,8 +99,10 @@ describe("R1-F1: adversarial descriptions/bodies do not break or inject into the
         const definition: AgentDefinition = { ...BASE, ...overrides };
         const parsed = parseHostExport(definition, runtime) as Record<string, unknown>;
         if (overrides.description !== undefined) {
-          const value = runtime === "codex" ? (parsed as { description?: unknown }).description : (parsed as { description?: unknown }).description;
-          expect(value).toBe(definition.description);
+          expect((parsed as { description?: unknown }).description).toBe(definition.description);
+        }
+        if (overrides.body !== undefined && (runtime === "codex" || runtime === "kiro")) {
+          expect(parsed[runtime === "codex" ? "developer_instructions" : "prompt"]).toContain(definition.body);
         }
       });
     }

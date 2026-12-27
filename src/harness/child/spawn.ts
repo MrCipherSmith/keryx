@@ -15,7 +15,7 @@
 // (`child-result:${status}`) and, for the `NEEDS_CONTEXT` case, the missing
 // bounded artifact is named on `artifact.path`.
 //
-// D-02: neither function accepts a `FlowService`/`ManagedFlowPort`/fs handle.
+// D-02: neither function accepts a `FlowService`/fs handle.
 // Structurally nothing here can reach a flow.json write — the PARENT owns status
 // and completion, advancing the flow from the evidence the child returned. Pure
 // aside from the injected `deps.idSeq`/`deps.clock` and, when the caller passes
@@ -77,8 +77,6 @@ export interface SpawnChildInput {
   allowedProviders?: ReadonlySet<string>;
   /** Deterministic tier -> selection map for `{kind:"tier"}` requests. */
   modelTiers?: Record<string, ModelSelection>;
-  /** Parsed `KERYX_SUBAGENT_MODEL` override (undefined when unset / `inherit`). */
-  modelEnvOverride?: ModelSelection;
   /**
    * Classifies a provider id for the model gate. Default {@link providerClass}
    * (accounts of the user data dir); a host with its own config dir binds
@@ -166,7 +164,6 @@ export function spawnChild(input: SpawnChildInput, deps: SpawnChildDeps): ChildS
       policy: policy.policy,
       providerClass: input.providerClass ?? providerClass,
       ...(input.modelTiers !== undefined ? { tiers: input.modelTiers } : {}),
-      ...(input.modelEnvOverride !== undefined ? { envOverride: input.modelEnvOverride } : {}),
     });
     if (!model.ok) {
       return { ok: false, reason: `model resolution denied: ${model.reason}` };

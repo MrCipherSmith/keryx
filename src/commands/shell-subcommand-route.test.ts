@@ -2,7 +2,7 @@
 // lines are recognized, which ask first, and that nothing destructive runs on a "no".
 
 import { describe, expect, test } from "bun:test";
-import { matchSharedSubcommand, routeSharedSubcommandLine, runSharedSubcommand, sharedSubcommandCommands, type SharedSubcommandActions } from "./shell-subcommand-route";
+import { matchSharedSubcommand, routeSharedSubcommandLine, runSharedSubcommand, type SharedSubcommandActions } from "./shell-subcommand-route";
 import type { ActionResult } from "./shell-subcommands";
 
 /** Every action records its call and answers ok; nothing touches disk. */
@@ -42,13 +42,6 @@ function recorder(): { actions: SharedSubcommandActions; calls: string[] } {
 const cwd = "/nowhere";
 
 describe("which lines are shared subcommands", () => {
-  test("a bare command is not matched: it keeps opening its modal", () => {
-    const { actions } = recorder();
-    for (const command of sharedSubcommandCommands()) {
-      expect(matchSharedSubcommand(command, { cwd, actions })).toBeUndefined();
-    }
-  });
-
   test("a name or an unknown word after a command is not matched", () => {
     const { actions } = recorder();
     for (const line of ["/schedules nightly", "/triggers nightly", "/routing frobnicate", "/review layers", "/review parity", "/conform now", "/governance report", "/ac"]) {

@@ -1,4 +1,4 @@
-export { ensureCheckout, readCheckout, isMainCheckout, listLiveCheckoutIds, type Checkout } from "./checkout";
+export { ensureCheckout, readCheckout, isMainCheckout, type Checkout } from "./checkout";
 export { loadWorktreeConfig, WorktreeConfigError, WORKTREE_CONFIG_PATH, type WorktreeConfig } from "./config";
 export { resolveWorktreeContext, type WorktreeContext } from "./context";
 export { createWorktree, DEFAULT_BASE, type CreateOptions, type CreateResult } from "./create";

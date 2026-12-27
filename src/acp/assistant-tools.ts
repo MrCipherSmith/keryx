@@ -47,7 +47,6 @@ import { PROJECT_REPLY_FOLLOWS } from "./assistant-project-replies";
 import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import type { AskProjectFn, StopProjectFn } from "./assistant-session-control";
 import type { AcpClientRequestOutcome } from "./client-requests";
-import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import type { AcpClientCapabilities } from "./protocol";
 
 /** The `initialize.clientCapabilities._meta.keryx` flag a client sets when it forwards `send_to_project`. */
@@ -1376,6 +1375,3 @@ export function assistantTools(deps: AcpAssistantToolsInput): InteractiveTool[] 
     projectRequestAnswerTool(deps, deps.now),
   ];
 }
-
-/** The agent → client request `project_session_send` sends (documented with the other extension methods). */
-export const ASSISTANT_SEND_TO_PROJECT_METHOD = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;

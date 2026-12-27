@@ -96,7 +96,6 @@ test("formatAcMarkersSummary and formatAcCheckLines: not run vs. a cached result
   expect(formatAcMarkersSummary(ITEM)).toBe("AC: not run");
   const notRunLines = formatAcCheckLines(ITEM).join("\n");
   expect(notRunLines).toContain("No acceptance-criteria check has been run");
-  expect(notRunLines).toContain("c");
 
   const checked: FlowInspectorItem = {
     ...ITEM,

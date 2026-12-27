@@ -53,8 +53,3 @@ export function whatWaitsClauses(sources: WaitSources): WaitClause[] {
   }
   return clauses;
 }
-
-/** The whole line as text, clauses joined with " · "; empty when nothing waits (the line is then not drawn). */
-export function whatWaitsText(clauses: readonly WaitClause[]): string {
-  return clauses.map(clause => clause.text).join(" · ");
-}

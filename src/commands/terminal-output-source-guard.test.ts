@@ -11,37 +11,6 @@ import ts from "typescript";
 // runs the commands on hostile ones.
 
 const ROOT = path.join(import.meta.dir, "..", "..");
-const OLDER = "older than this branch, not converted";
-
-/** Files that may print on their own, each with its reason. A file that no longer needs its entry fails the test. */
-const EXEMPT: Readonly<Record<string, string>> = {
-  "src/commands/review-accounts.ts": OLDER,
-  "src/commands/review-advance.ts": OLDER,
-  "src/commands/review-agents.ts": OLDER,
-  "src/commands/review-agents-serve.ts": OLDER,
-  "src/commands/review-board.ts": OLDER,
-  "src/commands/review-bot.ts": OLDER,
-  "src/commands/review-catch-up.ts": OLDER,
-  "src/commands/review-checkouts.ts": OLDER,
-  "src/commands/review-desk-publish.ts": OLDER,
-  "src/commands/review-desk-run.ts": OLDER,
-  "src/commands/review-doctor.ts": OLDER,
-  "src/commands/review-jev-contract.ts": OLDER,
-  "src/commands/review-jev-docs.ts": OLDER,
-  "src/commands/review-jev-edit-guard.ts": OLDER,
-  "src/commands/review-jev-profile.ts": OLDER,
-  "src/commands/review-jev-risk.ts": OLDER,
-  "src/commands/review-jev-scenarios.ts": OLDER,
-  "src/commands/review-jev-triage.ts": OLDER,
-  "src/commands/review-layers.ts": OLDER,
-  "src/commands/review-pr-context.ts": OLDER,
-  "src/commands/review-reviews.ts": OLDER,
-  "src/commands/review-rules.ts": OLDER,
-  "src/commands/review-run.ts": OLDER,
-  "src/commands/review-session-context.ts": OLDER,
-  "src/commands/review-state.ts": OLDER,
-  "src/commands/review-watch.ts": OLDER,
-};
 
 const PRINTS = new Set(["log", "error", "warn", "info", "debug"]);
 /** `process.stdout` and `process.stderr` may be asked about; writing and handing them on is a print. */
@@ -130,22 +99,15 @@ function guardedFiles(): string[] {
 
 const printsOf = (file: string): string[] => directPrints(readFileSync(path.join(ROOT, file), "utf8"), file);
 
-test("no file of keryx skills, learn or review prints past src/lib/terminal-print.ts, the exempt ones apart", () => {
+test("no file of keryx skills, learn or review prints past src/lib/terminal-print.ts", () => {
   const files = guardedFiles();
   expect(files).toContain("src/commands/skills.ts");
   expect(files).toContain("src/commands/learn-probe.ts");
   expect(files).toContain("src/commands/review.ts");
   expect(files).toContain("src/gdskills/remove-skill.ts");
   expect(files).toContain("src/learning/store.ts");
-  const offenders = files.filter((file) => !Object.hasOwn(EXEMPT, file)).flatMap((file) => printsOf(file).map((print) => `${file}:${print}`));
+  const offenders = files.flatMap((file) => printsOf(file).map((print) => `${file}:${print}`));
   expect(offenders).toEqual([]);
-});
-
-test("every exemption is still needed, has a reason, and none covers keryx skills or keryx learn", () => {
-  const files = new Set(guardedFiles());
-  expect(Object.keys(EXEMPT).filter((file) => !files.has(file) || printsOf(file).length === 0)).toEqual([]);
-  expect(Object.values(EXEMPT).filter((reason) => reason.trim() === "")).toEqual([]);
-  expect(Object.keys(EXEMPT).filter((file) => !/^src\/commands\/review[\w.-]*\.ts$/.test(file))).toEqual([]);
 });
 
 test.each([

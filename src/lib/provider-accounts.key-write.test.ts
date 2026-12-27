@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { accountApiKey, addProviderAccount, ProviderAccountError, setProviderAccountKey } from "./provider-accounts";
+import { addProviderAccount, ownAccountCredential, ProviderAccountError, setProviderAccountKey } from "./provider-accounts";
 import { loadShellConfig, saveApiKey, shellConfigPath } from "./shell-config";
 
 const FIRST_KEY = "test-only-first-key";
@@ -50,7 +50,7 @@ describe.skipIf(process.getuid?.() === 0 || process.platform === "win32")("setPr
     } finally {
       chmodSync(frozen, 0o700);
     }
-    expect(accountApiKey(id, dir)).toBeUndefined();
+    expect(ownAccountCredential(id, dir)).toBeUndefined();
     expect(loadShellConfig(dir).apiKeys).toEqual({ DEEPSEEK_API_KEY: FIRST_KEY });
   });
 });

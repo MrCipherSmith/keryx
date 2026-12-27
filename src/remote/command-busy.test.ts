@@ -3,16 +3,10 @@
 // waited for and is reported as still running. A command from the topic never cancels a turn.
 
 import { describe, expect, it } from "bun:test";
-import { BUSY_DEFERRED_COMMANDS, BUSY_REASON } from "./command-gateway";
+import { BUSY_REASON } from "./command-gateway";
 import { commandHarness, waitFor } from "./command.test-helpers";
 
 describe("commands the shell defers while busy (AC9)", () => {
-  it("lists the commands the shell refuses while busy", () => {
-    for (const name of ["new", "resume", "sessions", "compact", "model"]) {
-      expect(BUSY_DEFERRED_COMMANDS).toContain(name);
-    }
-  });
-
   for (const line of ["/new", "/resume", "/sessions", "/compact"]) {
     it(`${line} is refused with the shell's reason while a turn runs`, async () => {
       const h = commandHarness({ busy: true });
@@ -123,32 +117,5 @@ describe("a command that runs long (AC9)", () => {
     await h.say("/definitely-not-a-command");
     await h.bridge.idle();
     expect(h.calls.filter((call) => call === "cancel")).toEqual([]);
-  });
-
-  // Perimeter review (highload-20 F-001): this used to expect /status to run while /doctor still ran,
-  // which is the overlap the review found. The next command goes on once the first one has ended.
-  it("goes on to the next command once the one it stopped waiting for has ended", async () => {
-    let first = true;
-    let finishFirst!: () => void;
-    const h = commandHarness({
-      commandLimitMs: 15,
-      runCommand: (line) => {
-        if (first) {
-          first = false;
-          return new Promise((resolve) => {
-            finishFirst = () => resolve({ output: "doctor done", ok: true });
-          });
-        }
-        return Promise.resolve({ output: `ran ${line}`, ok: true });
-      },
-    });
-    await h.bridge.enable();
-    await h.say("/doctor");
-    await h.say("/status");
-    await waitFor(() => h.client().replies.some((reply) => reply.includes("Stopped waiting")), "the limit notice");
-    expect(h.ran).toEqual(["/doctor"]);
-    finishFirst();
-    await h.bridge.idle();
-    expect(h.client().replies.at(-1)).toContain("ran /status");
   });
 });

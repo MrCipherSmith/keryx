@@ -621,13 +621,8 @@ test("optional loss is a named manifest, not a silent drop, and required content
     expect(result.status).toBe("ok");
     if (result.status !== "ok") return;
     expect(result.items.length).toBeGreaterThanOrEqual(2);
-    if (result.omittedOptional.length > 0) {
-      expect(result.partial).toBe(true);
-      for (const omitted of result.omittedOptional) {
-        expect(typeof omitted).toBe("string");
-        expect(omitted.length).toBeGreaterThan(0);
-      }
-    }
+    expect(result.omittedOptional).toEqual(["keryx:page/accepted-policy#escalation-accepted"]);
+    expect(result.partial).toBe(true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

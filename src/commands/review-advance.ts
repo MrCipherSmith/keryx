@@ -12,38 +12,33 @@ import { sessionProjectRoot } from "../review/session-attempt";
 import type { AdvanceFollowedReview } from "../review/watcher-follow";
 import { resolveWatcherCheckout } from "../review/watcher-project";
 import { resolveProjectRoot } from "../lib/contained-path";
+import { printError, printJson, printLines, printText } from "../lib/terminal-print";
 
 export const ADVANCE_USAGE =
   "keryx review advance --json --repo owner/name --number N [--id UUID] [--repository-id ID --viewer LOGIN] [--base SHA --head SHA] [--requested-at ISO]";
 const sha = /^[0-9a-f]{40}$/;
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 
-async function print(value: unknown): Promise<void> {
-  await new Promise<void>((resolve, reject) =>
-    process.stdout.write(JSON.stringify(value) + "\n", (error) => (error ? reject(error) : resolve())),
-  );
-}
-
 /**
  * Runs a `--json` round command: a {@link RoundRefusal} prints `{ version, ok: false, code, message, hint? }` and exits 1,
- * so a caller reads the machine code; any other failure is thrown as before.
+ * so a caller reads the machine code; any other failure is thrown as before. `lines` is the text output, line by line.
  */
-export async function printRoundResult(json: boolean, run: () => Promise<unknown>, text?: (value: unknown) => string): Promise<void> {
+export async function printRoundResult(json: boolean, run: () => Promise<unknown>, lines?: (value: unknown) => readonly string[]): Promise<void> {
   try {
     const value = await run();
-    if (json || text === undefined) await print(value);
-    else console.log(text(value));
+    if (json || lines === undefined) await printJson(value);
+    else printLines(lines(value));
   } catch (error) {
     if (!(error instanceof RoundRefusal)) throw error;
-    if (json) await print(refusalJson(error));
-    else console.error(`error: ${error.message}`);
+    if (json) await printJson(refusalJson(error));
+    else printError(error, { before: ["error: "] });
     process.exitCode = 1;
   }
 }
 
 export async function runReviewAdvance(args: string[], cwd = process.cwd()): Promise<void> {
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
-    console.log(ADVANCE_USAGE);
+    printText(ADVANCE_USAGE);
     return;
   }
   const { values: v } = parseArgs({

@@ -8,7 +8,6 @@
 import { callDiagnostics } from "../lib/call-diagnostics";
 
 export const DIAG_COMMAND = "/diag";
-export const DIAG_SUMMARY = `Dump the tool-call diagnostics (in-flight calls, stage ages, dock queue) to a file: ${DIAG_COMMAND}`;
 
 export function isDiagCommand(line: string): boolean {
   return (line.trim().split(/\s+/)[0] ?? "") === DIAG_COMMAND;

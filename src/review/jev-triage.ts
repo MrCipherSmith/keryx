@@ -31,6 +31,7 @@
 // import-policy ratchet is at its cap; every caller outside `src/security/`
 // reaches redaction through `src/security/service.ts`.
 
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { estimateTokens } from "./cost";
 import { redactSensitiveText } from "../security/service";
 
@@ -450,5 +451,5 @@ export function renderTriageMarkdown(result: JevTriageRunResult): string {
       lines.push(`- [${v.id}] p=${v.p !== undefined ? v.p.toFixed(2) : "n/a"}`);
     }
   }
-  return `${lines.join("\n")}\n`;
+  return `${terminalSafeLines(lines)}\n`;
 }

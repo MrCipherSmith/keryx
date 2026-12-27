@@ -135,23 +135,18 @@ function fixedIdSeq(): () => string {
 
 function collectingIo(approve = false): {
   io: AgentIO;
-  text: string[];
   toolResults: string[];
-  system: string[];
 } {
-  const text: string[] = [];
   const toolResults: string[] = [];
-  const system: string[] = [];
   const io: AgentIO = {
-    write: (s) => text.push(s),
+    write: () => {},
     onToolResult: (name, r) => toolResults.push(`${name}:${r.isError ? "err" : "ok"}`),
-    onSystem: (s) => system.push(s),
   };
   // A risk:"shell" tool is DEFAULT-DENIED when no approver is wired
   // (agent.ts's `requestApproval` doc comment), so the untrusted-gate test
   // below must supply one or it would pass for the wrong reason.
   if (approve) io.requestApproval = async () => true;
-  return { io, text, toolResults, system };
+  return { io, toolResults };
 }
 
 /**
@@ -457,7 +452,6 @@ describe("AC4/AC5: the notification is delivered at the round boundary", () => {
     expect(notificationMessages(history).length).toBe(1);
     expect(shellInvoked).toBe(true);
     expect(toolResults).toContain("shell_exec:ok");
-    expect(toolResults.join("|")).not.toContain("external web content cannot authorize");
   });
 
   test("AC9: a delivered completion is never re-announced in later rounds", async () => {

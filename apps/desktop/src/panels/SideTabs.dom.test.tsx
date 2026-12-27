@@ -76,7 +76,6 @@ let shell: typeof import("../shell/AppShell");
 let ToastProvider: typeof import("../components/Toasts").ToastProvider;
 let delegateBus: typeof import("../session/delegateBus");
 let sideSlots: typeof import("./sideSlots");
-let sideGroups: typeof import("./sideGroups");
 
 beforeAll(async () => {
   registerDom();
@@ -90,7 +89,6 @@ beforeAll(async () => {
   ToastProvider = (await import("../components/Toasts")).ToastProvider;
   delegateBus = await import("../session/delegateBus");
   sideSlots = await import("./sideSlots");
-  sideGroups = await import("./sideGroups");
   host = document.createElement("div");
   document.body.append(host);
   root = client.createRoot(host);
@@ -132,7 +130,7 @@ async function mount(over: { view?: "session" | "settings" | "flows"; onView?: (
     ...(over.note ? { hubShare: { state: "off" as const, pending: false, note: over.note } } : {}),
     ...(over.sessionSync ? { sessionSync: over.sessionSync } : {}) };
   const s = new Proxy(
-    { state, permissions: [], asks: [], extensions: over.extensions ?? [] as string[], ...(over.hubStore ? { hubSessions: { store: over.hubStore } } : {}), rpc: async () => ({}), fatal: null, marks: over.marks ?? {}, loadSession: over.loadSession, canOrganize: true, focusDelegateTerminal: () => false, refreshTasks: async () => {} },
+    { state, permissions: [], asks: [], extensions: over.extensions ?? [] as string[], ...(over.hubStore ? { hubSessions: { store: over.hubStore } } : {}), rpc: async () => ({}), fatal: null, marks: over.marks ?? {}, loadSession: over.loadSession, canOrganize: true, refreshTasks: async () => {} },
     { get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : () => {}) },
   );
   await act(() =>
@@ -263,21 +261,15 @@ test("Files keeps its search across groups: Code · Files, Terminal, Code · Fil
   expect(document.getElementById(subTab("Files").getAttribute("aria-controls")!)).toBe(files.closest(".side-pane"));
 });
 
-test("there is no separate Activity or info column or resize handle any more", async () => {
+test("the only resize handle is the side panel's own", async () => {
   await mount();
   await setGroup("session", { session: "agents" });
-  const view = document.querySelector(".session-view")!;
-  expect(view.className).not.toContain("with-activity");
-  expect(view.className).not.toContain("with-info");
   expect(document.querySelectorAll('[role="separator"]')).toHaveLength(1); // the side panel's own
 });
 
 test("Session group and collapsed sessions are accessible without title-bar panel toggles", async () => {
   await mount({ subagents: [AGENT] });
   expect(document.querySelector('.titlebar-right [aria-label="Activity"]')).toBeNull();
-  expect(document.querySelector('.titlebar-right [aria-label="Session info"]')).toBeNull();
-  expect(document.querySelector('.titlebar-right [aria-label="Terminal"]')).toBeNull();
-  expect(document.querySelector(".session-topbar")).toBeNull();
   await click(groupBtn("Session"));
   expect(prefs.getPrefs().sidePanel).toBe("session");
   expect(groupBtn("Session").getAttribute("aria-pressed")).toBe("true");
@@ -380,24 +372,6 @@ test("opening a held session's archived delegate terminal selects its owner befo
   } finally {
     await act(() => delegateBus.setDelegateApi(null));
   }
-});
-
-test("toggling Session opens the panel on it and closes the panel when it is open", async () => {
-  await mount();
-  await act(() => sideGroups.toggleSideGroup("session"));
-  expect(prefs.getPrefs().sidePanel).toBe("session");
-  expect(groupBtn("Session").getAttribute("aria-pressed")).toBe("true");
-  await act(() => sideGroups.toggleSideGroup("session"));
-  expect(prefs.getPrefs().sidePanel).toBeNull();
-});
-
-test("the old infoPanel preference opens Session · Overview; activityWidth is dropped", () => {
-  const p = prefs.parsePrefs(JSON.stringify({ infoPanel: true, activityWidth: 500 }));
-  expect(p.sidePanel).toBe("session");
-  expect(p.sidePanelSub.session).toBe("overview");
-  expect("activityWidth" in p).toBe(false);
-  expect(prefs.parsePrefs(JSON.stringify({ infoPanel: true, sidePanel: "browser" })).sidePanel).toBe("browser");
-  expect(prefs.parsePrefs(JSON.stringify({ sidePanel: "nonsense" })).sidePanel).toBeNull();
 });
 
 test("keyboard resizing moves both workspace separators in the arrow direction and respects their limits", async () => {

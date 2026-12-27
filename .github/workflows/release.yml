@@ -300,7 +300,6 @@ jobs:
       # An empty extraction fails the job: a release whose notes are blank is
       # worse than no release, because it looks intentional.
       - name: Extract the changelog section for this version
-        id: notes
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           awk -v v="$VERSION" '

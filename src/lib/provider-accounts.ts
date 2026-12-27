@@ -414,19 +414,6 @@ export function setProviderAccountKey(id: string, apiKey: string, dir?: string):
 }
 
 /**
- * The API key further account `id` carries in its own record, if any. The one
- * read of where a further account's key lives (review finding ARC-W2-F-010):
- * `undefined` for the first account of a type (its key is the provider's own,
- * in `apiKeys` or the env), for an id that is not an account and for an
- * account signed in with a grant.
- */
-export function accountApiKey(id: string, dir?: string): string | undefined {
-  const record = ownAccountRecord(storedAccounts(dir), id);
-  if (!isFurtherRecord(record, id)) return undefined;
-  return record.apiKey !== undefined && record.apiKey.length > 0 ? record.apiKey : undefined;
-}
-
-/**
  * Remove account `id`: its record, and for a non-first account also what
  * auth.json holds under its id ({@link withoutIdEntries}: grant, endpoint,
  * model params) — that id only, in one write. For the first account only the

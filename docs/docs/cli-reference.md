@@ -360,12 +360,9 @@ Jev (when a credential resolves) is tried first, then the session's own
 model with a strict one-token label prompt, each stage bounded by a 3s
 timeout — a timeout, error, or low-confidence answer falls back to the next
 stage, and with nothing left, the turn simply runs on the session's own
-model, exactly as before this feature existed. Jev's own pick is trusted
-starting at confidence 0.45 (`DEFAULT_JEV_CLASSIFIER_CONFIDENCE_THRESHOLD`,
-`src/harness/decision/jev-classifier.ts`) — measured against a real key:
-100% (20/20) on the sample set used to tune it, and 95% (19/20) on a
-separate, held-out set of 20 new requests never used to pick the threshold
-(`scripts/routing-classifier-live-check-holdout.ts`).
+model, exactly as before this feature existed. A classifier's pick is trusted
+only at or above the routing configuration's `classifier.minConfidence`
+(default 0.7).
 
 The category is resolved through the same project → user → derived → default
 precedence `keryx routing list`/`/routing` use (`keryx routing` above). An
@@ -1423,11 +1420,10 @@ Refusals print a named message, exit non-zero and write nothing:
 - `/delegate <agent> <task>` hands a bounded read-only task to a vendor coding
   CLI hosted as a child agent (`keryx agents external list` for the ids). It is
   refused with a named reason when the capability is off — which is the default.
-  The child appears in the subagent sidebar with a `⤳` marker and opens a
+  The child appears in the Work card's Subagents tab and opens a
   **Work / Meta / Command** modal: the live transcript, the run's metadata, and
-  the exact launch argv plus how to continue the session by hand. Operator
-  messages to a running child use the same `/queue` semantics
-  (`remove`/`edit`/`force`); `force` here is kill-plus-resume, not an abort. See
+  the exact launch argv plus its session handle. **Stop** in the Work tab ends the
+  run; you cannot send a message to a running child. See
   [the harness page](./harness.md#external-children-a-vendor-cli-as-a-child-agent).
 - `/remote-control [name|off|status]` mirrors this session into a topic of a
   Telegram supergroup. **Off by default**, and it only works when `keryx serve`
@@ -3574,8 +3570,7 @@ notifies. The run record's `agentTask.runReport` holds
 redacted, link-defanged and capped as below), or `report: "absent"` when the message carries
 no valid report; a missing report never fails or changes the outcome of a run. The written
 report shows the turn's prose and the parsed report (summary, block reason, notify), not the
-JSON object. The schema is also exported as `RUN_REPORT_SCHEMA_JSON` for a runner that can take
-it inline; the agent-task turn itself is only asked for the object in its prompt. When the
+JSON object. The agent-task turn itself is only asked for the object in its prompt. When the
 report sets `notify`, or `blocked: true`, the dispatcher **queues** ONE notification in the
 schedule's delivery queue; a run never sends it itself. The `keryx serve` ticker sends it to
 the project's remote session topic, else the `Digest` service topic, so it goes out only while
@@ -4622,7 +4617,7 @@ keryx skills stocktake [--scope bundled|all] [--quick] [--json]
 | `remove <module>/<name>` | `--dry-run`, `--json` | Remove a project skill — the inverse of `create`/`import`, in this order: the verification report, the catalog row, the package directory (its imported `templates/` with it, and its `<module>/` directory when it was the last skill there), and the `projectSkillRegistry` entry last. Each part is listed as `removed` or `absent`; an already-missing part is not an error, and a skill whose entry and package are gone is still found by a leftover catalog row or verification report, so a skill half-removed by hand can be finished. If a step fails (e.g. a read-only directory), the error names that part and lists what is already gone and what is still in place (a package directory whose removal failed part-way is listed as `(may be partly removed)`); the registry entry is still there, so re-running the same command after fixing the cause finishes the removal. `--dry-run` lists what would be removed and changes nothing. Refused with exit `1`, always before anything is changed: a bundled skill (use `install`/`uninstall`); an unknown name (names are case-sensitive: `Review/Alpha` is refused, naming the registered `review/alpha`, even on a case-insensitive filesystem); a skill whose package directory is on disk only under another spelling (`review/Alpha/` for `review/alpha`) — the refusal names the on-disk spelling; rename the directory to the registered one and retry; a registry entry whose `path` is not its own `.metaproject/project-skills/<module>/<name>` or whose module/name is not a plain path segment; a symlink where something would be deleted (`project-skills/`, the `<module>/` directory, the package itself, the reports directory) — nothing is deleted through a link and the link is not unlinked; a `metaproject.json` or `catalog.md` that resolves outside the project (one reached through a symlink inside the project is rewritten in place and listed with its `resolvedPath`). A verification report whose body names another package (`skillPath`) is left alone even when its file name matches. Imported rules, runtime exports and learning proposals are left in place. The [overlay](#skill-overlays) record is not changed, so the next `overlay update` installs a removed overlay package again. |
 | `overlay install` | `--from <dir\|git-url>` (required), `--ref <ref>`, `--path <dir>`, `--dry-run`, `--force`, `--allow-flagged`, `--json` | Install a team's whole set of project skills and rules. See [Skill overlays](#skill-overlays). |
 | `overlay update` | the same; `--from` is optional | Bring the installed overlay up to date, keeping local edits. See [Skill overlays](#skill-overlays). |
-| `verify <skill-or-target>` | `--dry-run`, `--json` | Verify a project skill against evidence; write a report. `--all` verifies every registered skill; with `--json` it prints `{ schemaVersion, results: [...] }` (`--json-legacy-array` restores the old bare array for one release, with a stderr deprecation notice). `--bundled --json` also carries a numeric `schemaVersion`. |
+| `verify <skill-or-target>` | `--dry-run`, `--json` | Verify a project skill against evidence; write a report. `--all` verifies every registered skill; with `--json` it prints `{ schemaVersion, results: [...] }`. `--bundled --json` also carries a numeric `schemaVersion`. |
 | `verify --bundled` | `--root <dir>`, `--json` | Structurally validate the **shipped** skill tree (the 65 `SKILL.md` files copied into every install), not this project's project-skills. Exits `1` on any finding and on an empty tree. |
 | `learn --from-<source> <path> --skill <m>/<s>` | `--from-review\|--from-test\|--from-failure\|--from-health\|--from-memory <path>`, `--skill`, `--dry-run`, `--json` | Create an auditable learning proposal (does not mutate SKILL.md). |
 | `learn apply <proposal.json>` | `--dry-run`, `--json` | Apply a reviewed proposal to SKILL.md + changelog; bump patch version. |
@@ -4971,6 +4966,12 @@ keryx health trend [--scope <key>] [--limit <n>]
 | `explain <file-or-module>` | `--narrate`, `--provider <p>`, `--json` | Print a scope's metrics + its first 20 findings from the last report. `--narrate` adds a model-written explanation and **needs a credential** — without one it exits `1`. Note it returns `0` before reaching the model when the scope has no metrics yet; run `keryx health run` first. |
 | `baseline update` | `--scope <sel>` | Write current scores into the baseline (all scopes, or those matching the selector). Runs health first if no report exists. |
 | `trend` | `--scope <scope-key>`, `--limit <n>` | Print a scope's health-score trend over history. Defaults: scope `project`, limit `20`. |
+
+**`--changed`** lists, and counts in the gate, only findings in files that differ from `--since <ref>` (default `HEAD`),
+untracked files included. Failing tests and findings that name no file always count. Scores, trends and the regression
+check still cover the whole project. A change can break a file it does not touch, so the gate reasons say how many
+findings were left out, and `keryx flow complete` always uses the verdict over all of them. When git cannot answer (no
+repository, an unknown ref), the whole project is reported and the reasons say so.
 
 **Lint is a capability, not a tool name (flow 352, AC1–AC3).** `health` runs the
 linter the project actually has: ESLint is detected from its config files, oxlint
@@ -6025,26 +6026,12 @@ for `deep`. The resolution source is recorded on every dispatch as
 | `discovered` | Ranking worked and a model other than the session's was assigned. |
 | `session-ranked` | Ranking worked and the tier is the session model itself. |
 | `session-fallback` | Ranking was refused or ambiguous; the session model is kept, and `tier_reasons` says why. |
-| `agent-ranked` | The deterministic ranking could not settle the tier and the fallback agent ordered the candidates. |
 
 `tier_reasons` ends with a `resolve:<reason>` entry naming the rule that resolved
-the tier (for example `resolve:kept-older-generation-pricier`).
+the tier (for example `resolve:kept-older-generation`).
 
-**The agent fallback** runs only for a tier the deterministic ranking cannot settle.
-It compares candidate models; it never rates how hard a task is. It is shown
-discovered model ids and the prices from `model-profiles.json` (a missing price is
-left out, never sent as zero) and must answer JSON. Ids it was not shown are
-dropped, the session model must be placed in the order, and it can never put
-`standard` or `deep` below the session model. A failure, timeout (20 s) or malformed
-answer yields the session model. It runs on the light tier of the session's own
-provider, so no other provider is called. A validated order is cached in
-`tier-rank-cache.json` next to `model-profiles.json`, keyed by a hash of the
-catalogue; an unchanged catalogue makes zero further calls, and a failure is
-remembered in memory for five minutes rather than on disk.
-
-`keryx review tier` prints `tier_resolution` (including `agent-ranked`) and pins a
-model id only when the agent picked one other than the session's; the interactive
-shell's `spawn_subagent` records the same source and reason in its run-trace row.
+`keryx review tier` prints `tier_resolution` and pins a model id only when discovery
+assigned one other than the session's.
 
 Disable it per project with `.metaproject/tasks.config.json`:
 
@@ -7437,7 +7424,9 @@ each driver's `model` from `review tier`, and runs every reviewer as a read-only
 `maxParallel` at once (`plan.json` `launchOptions.maxParallel`, else the Desktop or session review options, else 10).
 Each reply is saved to the driver's `result`: the reviewer's final text, then a `KERYX_USAGE` line with its token use,
 which `review ledger build` adds up. A reviewer's session is temporary, so it does not appear among the project's
-sessions or on the agent bus. An empty or rate-limited reviewer is retried once after a wait, and a
+sessions or on the agent bus. An empty reviewer is retried once after a wait. Rate-limited
+reviewers are retried with half as many at once, and once more with half of that; if the provider still refuses, they are
+listed in `notRun` and nothing more is asked of it. A
 failing reviewer does not stop the others. Then `next` runs again. With `--json`, `--run` prints `{schemaVersion,
 package, maxParallel, results, notRun, next}`; each entry of `results` has `reviewer` and `status` (`ok`, `empty`,
 `rate_limited` or `failed`). It exits 1 when a reviewer failed, was empty or was rate-limited, or when the plan is not
@@ -7450,7 +7439,7 @@ unattended run). Inside keryx shell the `review_dispatch` tool does the same thr
 that is `after_merge: true`.
 
 A rate-limited reviewer child gives up once its retries of one request would wait longer than 60 seconds in all, and the
-wave then retries it once, after the provider's `retry-after` (at most 5 minutes, 30 seconds when it names none).
+wave then retries it as above, each time after the provider's `retry-after` (at most 5 minutes, 30 seconds when it names none).
 
 When the plan covers what is dispatched (`keryx review estimate` asks for no confirmation, or
 a confirmation is recorded for this plan) and there is something to dispatch, `next` adds a

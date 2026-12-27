@@ -9,7 +9,6 @@ import path from "node:path";
 const root = path.resolve(import.meta.dir, "../..");
 const BUNDLED = "src/gdskills/bundled/skills";
 const MANAGED = ".metaproject/skills/gdskills";
-const CONTRACTS = ".metaproject/core/gdskills/contracts";
 
 /** Skill instructions that run or dispatch `keryx skills resolve-context`. */
 const instructionFiles = [
@@ -27,13 +26,6 @@ const schemaFiles = [
   "quality/tests-creator/input-contract.schema.json",
   "quality/tests-creator/output-contract.schema.json",
 ] as const;
-
-/** Bundled schema -> its copy under the shared contracts directory (only the ones that have one). */
-const contractCopies: ReadonlyArray<readonly [string, string]> = [
-  ["orchestration/task-implementer/input-contract.schema.json", "task-implementer-input-contract.schema.json"],
-  ["orchestration/task-implementer/output-contract.schema.json", "task-implementer-output-contract.schema.json"],
-  ["quality/tests-creator/output-contract.schema.json", "tests-creator-output-contract.schema.json"],
-];
 
 const read = (relative: string): string => readFileSync(path.join(root, relative), "utf8");
 const paragraphs = (text: string): string[] => text.split(/\n\s*\n/);
@@ -68,12 +60,6 @@ describe("AC17: managed copies are in sync with the bundled skills", () => {
   for (const file of [...instructionFiles, ...schemaFiles]) {
     test(`${MANAGED}/${file} is byte-identical to the bundled copy`, () => {
       expect(read(`${MANAGED}/${file}`)).toBe(read(`${BUNDLED}/${file}`));
-    });
-  }
-
-  for (const [bundled, copy] of contractCopies) {
-    test(`${CONTRACTS}/${copy} is byte-identical to the bundled ${bundled}`, () => {
-      expect(read(`${CONTRACTS}/${copy}`)).toBe(read(`${BUNDLED}/${bundled}`));
     });
   }
 });

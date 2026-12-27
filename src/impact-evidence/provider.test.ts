@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   createImpactEvidenceProvider,
-  impactEvidenceHookClass,
   normalizeRequestFiles,
   redactCommandForLog,
 } from "./provider";
@@ -47,11 +46,6 @@ describe("impact-evidence provider", () => {
 
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
-  });
-
-  test("impactEvidenceHookClass: gate-advisory by default, gate in strict mode", () => {
-    expect(impactEvidenceHookClass(false)).toBe("gate-advisory");
-    expect(impactEvidenceHookClass(true)).toBe("gate");
   });
 
   test("AC10: a second edit of the same file injects no block; a different file gets its own full block", async () => {

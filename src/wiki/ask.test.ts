@@ -57,7 +57,7 @@ test("returns deterministic citations from wiki + memory and never mutates the s
   const second = await wikiAsk({ cwd: root, question: "how are failed payments retried" });
 
   // Deterministic: two runs are byte-identical.
-  expect(second.answerMarkdown).toBe(first.answerMarkdown);
+  expect(second).toEqual(first);
   expect(first.citations.length).toBeGreaterThan(0);
 
   // Provenance is confined to this project's wiki/memory.
@@ -271,25 +271,6 @@ test("AC1 (wiki): a hyphenated Valid-From, the memory spelling, is honoured on t
   expect(paths).not.toContain("wiki/architecture/hyphenated-future.md");
 });
 
-test("repeated identical questions are byte-identical and leave the tree untouched", async () => {
-  await writeFile(
-    path.join(root, ".metaproject", "wiki", "architecture", "session-mode.md"),
-    "# Session mode\n\nStatus: accepted\n\nSession mode configures context switching between command runs.\n",
-    "utf8",
-  );
-
-  const first = await wikiAsk({ cwd: root, question: "session mode context switching" });
-  expect(first.citations).toContainEqual(
-    expect.objectContaining({ path: "wiki/architecture/session-mode.md" }),
-  );
-
-  const second = await wikiAsk({ cwd: root, question: "session mode context switching" });
-  // Determinism is what makes "the second run reused something it learned"
-  // observable at all: with nothing persisted, both runs must be identical.
-  expect(second).toEqual(first);
-  expect(await readRuntimeDictionary()).toBeNull();
-});
-
 // AFC-06 (flow 234) T22 -- AC1's second half: "historical режим явно
 // размечен". Default retrieval must stay exactly as the tests above already
 // pin it (no `asOf` ⇒ non-current items excluded, no `historical` field on
@@ -391,4 +372,16 @@ test("R1-F4: a Target-Harnesses-restricted memory entry is cited only to the har
 
   const unbound = await wikiAsk({ cwd: root, question: "zebrafish restricted decision" });
   expect(unbound.citations.some((c) => c.path === "memory/decisions/codex-only.md")).toBe(false);
+});
+
+test("AC1 (wiki): when a page carries both spellings, the wiki (unhyphenated) one wins", async () => {
+  await writeFile(
+    path.join(root, ".metaproject", "wiki", "architecture", "both-spellings.md"),
+    "# Both spellings probe\n\nType: architecture\nStatus: accepted\nValid-From: 2999-01-01\nValidFrom: 2026-01-01\n\n## Summary\n\nBoth spellings precedence probe rollout instructions.\n",
+    "utf8",
+  );
+
+  const result = await wikiAsk({ cwd: root, question: "both spellings precedence probe rollout instructions" });
+
+  expect(result.citations.map((c) => c.path)).toContain("wiki/architecture/both-spellings.md");
 });

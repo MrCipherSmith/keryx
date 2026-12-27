@@ -28,7 +28,6 @@ test("the service writes origin {kind, quote, source} into flow.json, quote byte
 
   const onDisk = await readRawFlow(env.root, result.dir);
   expect(onDisk.origin).toEqual({ kind: "human-request", quote: QUOTE, source: SOURCE });
-  expect(onDisk.origin?.quote).toBe(QUOTE);
 });
 
 test("the quote keeps surrounding whitespace and a trailing newline exactly", async () => {

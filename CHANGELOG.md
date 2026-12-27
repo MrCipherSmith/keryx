@@ -8,16 +8,28 @@ All notable changes to `keryx` are documented here. The format follows
 ### Added
 
 - **Keryx Desktop: the Assistant screen lists the sessions the assistant created in your projects.** Sessions that need you come first, then the working ones, then the recent ones. Each row has a status icon with its words, the project's label and the time of the last activity, and a click opens the session in its own project, also when that project is closed. Sessions the assistant created before the update are found once, where their history shows it. `keryx assistant status --json` has the same list as `createdSessions`.
+- Keryx Desktop: a link to a project file in a session's messages opens the file in the side panel's Files tab. A line in the link (`file.ts:42`, `file.ts#L42`) is marked and scrolled to. Only files inside the session's project open; links in pull request and issue text are unchanged.
+- In `keryx shell`, a running external agent (`claude-cli`, `codex-cli`) opens in the Work card with its own transcript, details and launch command, and a **Stop** button. When it goes quiet for two minutes, nears its cost or time limit, seems to ask a question, or works outside its worktree, that is shown there, in the Desktop chat log and by `keryx agents external run` as a warning.
 
 ### Changed
 
+- `keryx health run --changed` lists, and counts in the gate, only findings in changed and untracked files. Until now it reported the whole project. Failing tests always count, scores still cover the whole project, and the output says how many findings were left out. `keryx flow complete` still judges all of them.
+- When the provider limits requests, `keryx review next --run` and the `review_dispatch` tool retry the limited reviewers with half as many at once, at most twice, instead of once at full width.
+- `keryx review agents` refuses a plan in which a validator is the same agent as one whose work it checks.
 - `keryx ctx rg`, `read`, `run` and `diff` load only the small bundle the hooks use, so they start several times faster. Their output is the same.
 - The gdgraph `post-commit` hook rebuilds the graph in the background, so a commit no longer waits for it. One build runs at a time per checkout, and a commit made meanwhile is built after it. Right after a commit the graph can still be the previous one. `KERYX_GDGRAPH_HOOK_REBUILD=wait` restores the old behaviour. Run `keryx update --hooks` to get the new hook.
 - The security `pre-push` hook scans all pushed files in one process instead of starting keryx once per file. The verdict for each file is the same. `keryx security scan --files-from <list|->` is the new form it uses. Run `keryx update --hooks` to get the new hook; with an older keryx on PATH it scans one by one as before.
 
 ### Fixed
 
+- The queue of the gdwiki `post-commit` hook no longer grows without limit: over 5 MiB it is moved to `freshness-queue.1.jsonl`, which replaces the older one. Run `keryx update --hooks` to get the new hook.
+- The assistant no longer posts a card for a request whose session ended while the suggestion was prepared.
+- Every `keryx review` command now shows control characters in a value from GitHub, a review package, a project file or a model (`\x1b`) instead of sending them to the terminal, and a line break in one no longer starts a line of its own. New since 1.0.3: `bot run`, `bot post`, `metrics`, `catch-up`, `state`, `doctor`, `layers`, `checkouts`, `run`, `agents`, `session-context`, `jev-contract`, `jev-docs`, `jev-risk`, `jev-scenarios`, `jev-triage` and `jev-edit-guard`. `--json` prints these values as they are. The check that refuses a direct print has no exempt files left.
 - The agent hook that routes shell commands through `keryx ctx` no longer refuses a command for the text of a heredoc, a comment or a quoted argument, nor a read whose output goes to a file (`cat <<EOF > notes.md`, `tail -30 log > part.txt`). A heredoc fed to a shell is still read as commands.
+
+### Removed
+
+- `keryx skills verify --all --json-legacy-array`: the flag was kept for one release. Read `results` from the versioned object that `--json` prints. Settings that switched nothing are gone from new config files (`transport`, `http.enabled` and `redactToolOutput` for MCP, `gate.failOnMissingRequiredSource` for health, `artifacts` for testing); old files that carry them still load.
 
 ## [1.0.3] - 2026-12-26
 

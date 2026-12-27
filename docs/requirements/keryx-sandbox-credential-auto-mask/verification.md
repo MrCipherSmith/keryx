@@ -4,20 +4,11 @@ Version: 0.2.0
 ## Purpose
 
 Live / operator dual-axis verification of sandbox credential masking after a
-keryx update. Complements automated unit tests in
-`src/harness/process/sandbox/dual-axis-report.test.ts` and
-`mask-resolve.test.ts`.
+keryx update. Complements the automated unit tests in
+`src/harness/process/sandbox/mask-resolve.test.ts`.
 
-**Default CI does not run live network dual-axis** (AC-V6 / AC-O4). Flag-gate any live
-smokes yourself:
-
-```bash
-# Dry-run / redaction / Axis C (always runs under normal bun test):
-bun test src/harness/process/sandbox/dual-axis-live.smoke.test.ts
-
-# Live dual-axis block (Axis A may SKIP if multi-agent unavailable):
-KERYX_DUAL_AXIS_LIVE=1 bun test src/harness/process/sandbox/dual-axis-live.smoke.test.ts
-```
+**CI does not run the live network dual-axis check** (AC-V6 / AC-O4). It is a
+manual procedure.
 
 Never print real API key values in logs. If a secret substring appears under
 RUN_DIR/REPORT, the run is **FAIL** regardless of axis functional pass.
@@ -88,22 +79,13 @@ RUN_DIR/
 | B | … | … |
 | C | … | … |
 
-Pure helper (CI-safe): `buildDualAxisReportMarkdown` in
-`src/harness/process/sandbox/dual-axis-report.ts`.
-
 ## Redaction gate (hard fail)
 
 If the real key substring appears **anywhere** under `RUN_DIR`, the run is
 **FAIL** regardless of axis functional pass.
 
-```ts
-import { scanArtifactsForSecrets, overallDualAxisVerdict } from ".../dual-axis-report";
-
-const scan = scanArtifactsForSecrets(artifacts, [realKey]); // never log realKey
-if (scan.totalHits > 0) {
-  // overall = FAIL
-}
-```
+Search the artifacts for the key without printing it, for example
+`grep -rlF -f <file-with-key> "$RUN_DIR"`, which lists only file names.
 
 ## Overall verdict
 

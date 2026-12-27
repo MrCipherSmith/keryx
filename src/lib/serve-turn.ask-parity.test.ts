@@ -226,15 +226,6 @@ describe("an `ask` terminates in a recorded denial (AC5)", () => {
     expect(recordOf(run.turnId, configDir).result).toBeDefined();
     expect(eventsOf(run.turnId, -1, configDir).some((e) => e.terminal === true)).toBe(true);
   });
-
-  test("the denial is not produced by the absence of an approval store", async () => {
-    // D3 says the `ask` boundary is STATED rather than emergent. The difference
-    // is testable: the reason code names the release boundary, so a future
-    // slice that adds approvals has to change this line deliberately rather
-    // than discovering that the behaviour quietly changed underneath it.
-    const run = await runAsking();
-    expect(run.result.reasonCode).toContain("approvals-not-implemented");
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -310,9 +301,6 @@ describe("parity between the HTTP path and the local harness path (AC2)", () => 
       hooksEnv: { KERYX_HOOKS: "off" },
     });
 
-    const remoteRecord = recordOf(remote.turnId, configDir);
-    expect(remoteRecord).not.toBeNull();
-
     // The remote run's decisions are not returned to the caller by design — a
     // transport does not get the decision trail — so parity is asserted on what
     // BOTH sides expose: the classification, the profile it was made under, and
@@ -361,7 +349,6 @@ describe("parity between the HTTP path and the local harness path (AC2)", () => 
     });
 
     expect(remote.result.origin).toBe(REMOTE_ORIGIN);
-    expect(remote.result.origin).not.toBe("local-tty");
     // `remote:<slug>` per turn-result.schema.json.
     expect(remote.result.origin).toMatch(/^remote:[a-z0-9-]+$/);
   });

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { buildInitFlags, emitModulesJson, modulesForTest, modulesCommand } from "./modules";
+import { buildInitFlags, emitModulesJson, modulesCommand } from "./modules";
 
 type ModulesPayload = {
   schemaVersion: number;
@@ -25,19 +25,6 @@ describe("keryx modules --json", () => {
     const payload = parse(new Set(["gdgraph"]));
     expect(payload.schemaVersion).toBe(1);
     expect(Array.isArray(payload.modules)).toBe(true);
-  });
-
-  test("describes every module, not only the enabled ones", () => {
-    const payload = parse(new Set(["gdgraph"]));
-    const names = payload.modules.map((module) => module.name);
-    expect(names).toContain("gdgraph");
-    expect(names).toContain("gdctx");
-    expect(names).toContain("gdwiki");
-    expect(names).toContain("gdskills");
-    expect(names).toContain("health");
-    expect(names).toContain("testing");
-    expect(names).toContain("memory");
-    expect(names).toContain("tasks");
   });
 
   test("reports enablement per module", () => {
@@ -56,12 +43,6 @@ describe("keryx modules --json", () => {
     const names = parse(new Set()).modules.map((module) => module.name);
     expect(names).toEqual([...names].sort());
     expect(names).not.toEqual([]);
-  });
-
-  test("an empty enabled set still describes every module", () => {
-    const payload = parse(new Set());
-    expect(payload.modules.length).toBeGreaterThan(0);
-    expect(payload.modules.every((module) => module.enabled === false)).toBe(true);
   });
 
   test("carries a description for each module", () => {
@@ -159,7 +140,7 @@ describe("modulesCommand --json wiring", () => {
 // re-sent to preserve it.
 describe("D1 — modules must know every module, in both directions", () => {
   test("the module list covers every module the manifest can hold", () => {
-    const names = new Set(modulesForTest().map((m) => m.name));
+    const names = new Set((JSON.parse(emitModulesJson(new Set())) as ModulesPayload).modules.map((m) => m.name));
     for (const expected of [
       "gdgraph",
       "gdctx",

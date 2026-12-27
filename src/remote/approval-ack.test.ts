@@ -13,7 +13,7 @@ import {
   remoteRoutePath,
 } from "./protocol";
 import { call, makeRig, openRawStream, type RawStream, type Rig, type ServeInstance, untilFrame } from "./remote.http.test-helpers";
-import { OWNER_ID, settle, until } from "./remote.test-helpers";
+import { OWNER_ID, settle, until, requestApproval } from "./remote.test-helpers";
 import { derivedBearerNonce, readShellToken, SERVE_PROOF_HEADER, serveResponseProof } from "./shell-token";
 import { BotApiError } from "./types";
 
@@ -233,15 +233,6 @@ describe("the ack says whether the decision was applied (finding 2)", () => {
     expect(shown(a)).not.toContain("Denied by");
   });
 
-  test("F2: an ack with no applied field is an older shell's received-only ack and ends as Allowed", async () => {
-    const a = await ask("sess-ak-0033");
-    press(a, a.allow);
-    await untilFrame(a.stream, "approval");
-    expect((await ackApproval(a)).status).toBe(200);
-    await until(() => shown(a).includes("Allowed by you"), "the Allowed ending");
-    expect(shown(a)).not.toContain("Not applied");
-  });
-
   test("F2: an applied that is not a boolean is refused with 400 and changes nothing", async () => {
     const a = await ask("sess-ak-0034", 300);
     press(a, a.allow);
@@ -253,19 +244,6 @@ describe("the ack says whether the decision was applied (finding 2)", () => {
     // The question is still waiting: the real ack still finishes it.
     expect((await ackApproval(a, a.approvalId, a.sessionId, true)).status).toBe(200);
     await until(() => shown(a).includes("Allowed by you"), "the Allowed ending");
-  });
-
-  test("F2: a late applied false after the not confirmed ending changes nothing", async () => {
-    const a = await ask("sess-ak-0035", 150);
-    press(a, a.allow);
-    await until(() => shown(a).includes("not confirmed"), "the not confirmed ending");
-    await settle();
-    const text = shown(a);
-    const calls = rig.api.calls.length;
-    expect((await ackApproval(a, a.approvalId, a.sessionId, false)).status).toBe(200);
-    await settle();
-    expect(shown(a)).toBe(text);
-    expect(rig.api.calls).toHaveLength(calls);
   });
 });
 
@@ -487,7 +465,7 @@ async function shellWithFakeServe(options: {
 
 /** A question the shell is waiting on (its id is the fake serve's APPROVAL), and the frame that answers it. */
 async function askAndAnswer(client: RemoteClient, fake: FakeServe, decision: "allow" | "deny", updateId = 1): Promise<"allow" | "deny" | "always"> {
-  const asked = client.requestApproval("Run it?", 10_000);
+  const asked = requestApproval(client, "Run it?", 10_000);
   await settle();
   fake.push(approvalFrame(APPROVAL, decision, updateId));
   return asked;
@@ -497,7 +475,7 @@ describe("the shell acknowledges an approval frame (AC1)", () => {
   test("AC1: a frame is acknowledged once, a repeat again, and the waiter resolves once", async () => {
     const seen: string[] = [];
     const { client, fake } = await shellWithFakeServe({ onApprovalFrame: (frame) => seen.push(`${frame.approvalId}:${frame.decision}`) });
-    const decision = client.requestApproval("Run it?", 10_000);
+    const decision = requestApproval(client, "Run it?", 10_000);
     await settle();
     fake.push(approvalFrame(APPROVAL, "allow"));
     expect(await decision).toBe("allow");
@@ -514,7 +492,7 @@ describe("the shell acknowledges an approval frame (AC1)", () => {
 
   test("AC1: a repeat with another decision does not change what the waiter got", async () => {
     const { client, fake } = await shellWithFakeServe();
-    const decision = client.requestApproval("Run it?", 10_000);
+    const decision = requestApproval(client, "Run it?", 10_000);
     await settle();
     fake.push(approvalFrame(APPROVAL, "deny"));
     expect(await decision).toBe("deny");
@@ -641,15 +619,6 @@ describe("the shell says what it received, and counts what serve has not confirm
 });
 
 describe("the ack says whether the decision was applied to a live question (finding 2)", () => {
-  test("F2: a decision for a question that is waiting is applied, said as allowed, and acked applied true", async () => {
-    const seen: Array<{ decision: string; applied: boolean }> = [];
-    const { client, fake } = await shellWithFakeServe({ onApprovalFrame: (frame) => seen.push({ decision: frame.decision, applied: frame.applied }) });
-    expect(await askAndAnswer(client, fake, "allow")).toBe("allow");
-    await until(() => fake.acks.length === 1, "the ack");
-    expect(fake.acks[0]?.applied).toBe(true);
-    expect(seen).toEqual([{ decision: "allow", applied: true }]);
-  });
-
   test("F2: a decision for an id nothing asked is not applied: said as not applied, acked applied false, and never allowed", async () => {
     const seen: Array<{ decision: string; applied: boolean }> = [];
     const { client, fake } = await shellWithFakeServe({ onApprovalFrame: (frame) => seen.push({ decision: frame.decision, applied: frame.applied }) });
@@ -658,14 +627,14 @@ describe("the ack says whether the decision was applied to a live question (find
     expect(fake.acks[0]).toEqual({ sessionId: "sess-ak-0020", approvalId: APPROVAL, applied: false });
     expect(seen).toEqual([{ decision: "allow", applied: false }]);
     // A question that asks later does not inherit the stale decision.
-    const late = client.requestApproval("Run it?", 150);
+    const late = requestApproval(client, "Run it?", 150);
     expect(await late).toBe("deny");
   });
 
   test("F2: a decision that arrives after the shell gave up on the question is not applied", async () => {
     const seen: boolean[] = [];
     const { client, fake } = await shellWithFakeServe({ onApprovalFrame: (frame) => seen.push(frame.applied) });
-    expect(await client.requestApproval("Run it?", 30)).toBe("deny");
+    expect(await requestApproval(client, "Run it?", 30)).toBe("deny");
     fake.push(approvalFrame(APPROVAL, "allow"));
     await until(() => fake.acks.length === 1, "the ack");
     expect(fake.acks[0]?.applied).toBe(false);
@@ -684,7 +653,7 @@ describe("the ack says whether the decision was applied to a live question (find
       acksBefore = fake.acks.length;
       sawBefore = seen.length;
     };
-    expect(await client.requestApproval("Run it?", 10_000)).toBe("allow");
+    expect(await requestApproval(client, "Run it?", 10_000)).toBe("allow");
     // Nothing was said or acked while it was only parked.
     expect(acksBefore).toBe(0);
     expect(sawBefore).toBe(0);

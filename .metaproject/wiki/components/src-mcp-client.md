@@ -11,32 +11,32 @@ Title: Module src/mcp-client
 Version: 1.0.0
 Type: component
 Status: accepted
-Summary: "`src/mcp-client` is the client-side facade for MCP server integrations. It bundles the files used to connect to Codex, HTTP, and stdio MCP servers, convert MCP messages into application-friendly shapes, and manage elicitation prompts that require an approve or deny decision."
+Summary: "`src/mcp-client` is the client-side facade for MCP server integrations. It bundles the files used to connect to Codex, HTTP, and stdio MCP servers, and convert MCP messages into application-friendly shapes."
 ---
 
 # Module src/mcp-client
 
 ## Summary
 
-`src/mcp-client` is the client side of MCP server integrations. It opens Codex, stdio and HTTP connections, normalises tool metadata, and turns a server's `elicitation/create` request into an approve or deny answer. It does not implement servers.
+`src/mcp-client` is the client side of MCP server integrations. It opens Codex, stdio and HTTP connections, normalises tool metadata, and parses the raw messages of the Codex connection. It does not implement servers.
 
 ## Overview
 
-The module opens connections, normalises what servers report, and answers approval prompts. The SDK (`@modelcontextprotocol/sdk`) is loaded lazily in `client.ts`, so a missing SDK surfaces as `McpClientSdkMissingError` rather than an import failure at startup. Tool metadata is normalised into `McpToolDescriptor`.
+The module opens connections and normalises what servers report. The SDK (`@modelcontextprotocol/sdk`) is loaded lazily in `client.ts`, so a missing SDK surfaces as `McpClientSdkMissingError` rather than an import failure at startup. Tool metadata is normalised into `McpToolDescriptor`.
 
 ### Dependencies
 
 `src/mcp-client` depends on:
-- `src/lib` for shared utilities; `elicitation.ts` imports `src/lib/command-risk` to classify commands
+- `src/lib` for shared utilities
 - `src/harness/external`, which the graph reports as a dependency but which the source files read only mention in comments
 
 ### Consumers
 
-This module is consumed by `src/mcp-servers`, `src/harness/external` (for `supervise-mcp.ts`), `src/commands` (`shell.ts`), and `src/tui` (`tui-shell.ts`).
+This module is consumed by `src/mcp-servers`, `src/commands` (`mcp-servers.ts`) and `src/session` (`native-services-production.ts`).
 
 ## How it works
 
-The module is organized around four layers:
+The module is organized around three layers:
 
 ### Connection entry points
 
@@ -67,21 +67,6 @@ The module is organized around four layers:
 
 `wire.ts` parses raw JSON-RPC messages, already decoded from JSON, into the module's types. It never throws and needs no SDK. It exists because the SDK's Zod schema strips unknown keys such as `codex_call_id`, so the raw message has to be read before any schema sees it. `parseElicitationCreateRequest` keeps every non-standard param in `vendor`, and `parseCodexEventNotification` unpacks `params.msg`.
 
-### Elicitation adapter
-
-`elicitation.ts` contains the core logic for MCP elicitation:
-
-- `toPendingElicitation` - converts a raw request into a `PendingElicitation`, reading `codex_call_id` from `vendor`
-- `correlateElicitation` - matches the call id against a recent `exec_approval_request` `codex/event` and returns the `available_decisions` vocabulary, or `uncorrelated`
-- `pickApproveDecision` / `pickDenyDecision` - choose a verdict from that vocabulary. The approve value is `approved` when present, and the deny value prefers `abort`
-- `buildElicitationResponse` - builds the reply. An uncorrelated request, or an unrecognised vocabulary, is declined without a `decision` field
-- `classifyElicitationRisk` - the risk seam. It reuses `isDestructiveCommand` and `touchesAgentCredentials` from `src/lib/command-risk` on the unwrapped command text, and escalates every `patch-approval` elicitation to destructive
-- `describeElicitationPrompt` - reads a tool name that starts with `MCP_ELICITATION_TOOL_PREFIX` and extracts a readable message and command for the operator prompt. The TUI and `commands/shell.ts` both call it.
-
-### Command parsing helpers
-
-`extractCodexCommand` and `unwrapShellWrappedCommand` support interpreting command-shaped values that appear in Codex or MCP flows.
-
 ## Key concepts
 
 ### McpServerConnection
@@ -104,22 +89,6 @@ The Codex-backed connection path includes:
 - `buildCodexMcpServerArgv` - returns `["codex", "mcp-server"]`
 - `codexMcpClientPort` - the production `McpClientPort`, `{ connect: connectCodexMcpClient }`
 
-### Elicitation
-
-An interaction in which an MCP server asks for confirmation or supplemental input. The module models this with:
-
-- `ElicitationPromptText` - represents the prompt content
-- `ElicitationVerdict` - the approve or deny decision
-- `CorrelationResult` - outcome of correlating a prompt with pending context
-
-### Approve and deny decisions
-
-`pickApproveDecision` and `pickDenyDecision` provide the decision primitives used when responding to elicitation prompts.
-
-### Command extraction
-
-`extractCodexCommand` and `unwrapShellWrappedCommand` extract command payloads from wrapped command structures, supporting flows where a command must be inspected or surfaced to users.
-
 ## Main flows
 
 ### Establishing an MCP connection
@@ -139,13 +108,9 @@ If an external SDK is required but unavailable, the connection path surfaces `Mc
 2. `toToolDescriptors` maps that metadata to `McpToolDescriptor` values
 3. Consumers in `src/mcp-servers`, `src/commands`, and `src/tui` render or dispatch those descriptors without MCP-specific parsing. The `annotations` hint is what risk classification reads to tell read-only tools from destructive ones.
 
-### Processing an elicitation prompt
+### Receiving an elicitation request
 
-1. The raw `elicitation/create` request is captured from the transport tap in `client.ts` and stored by request id. When the SDK asks for a response, the registered handler reads it back. With no consumer registered, the handler declines at once so the child is not left waiting.
-2. `toPendingElicitation` converts the raw request into a `PendingElicitation`, and `correlateElicitation` matches its `callId` against the recent `exec_approval_request` event, returning a `CorrelationResult`
-3. `pickApproveDecision` or `pickDenyDecision` chooses a value from that correlated vocabulary, and `classifyElicitationRisk` supplies the destructive and credentials flags the approval gate needs
-4. `buildElicitationResponse` turns the `ElicitationVerdict` into the `{action, decision}` payload that codex reads. This payload is returned as the raw JSON-RPC result.
-5. `supervise-mcp.ts` names the synthetic approval tool `MCP_ELICITATION_TOOL_PREFIX` plus the request id. `describeElicitationPrompt` recognises that prefix and extracts the prompt that the TUI (`tui-shell.ts`) and `commands/shell.ts` show the operator.
+The raw `elicitation/create` request is captured from the transport tap in `client.ts` and stored by request id. When the SDK asks for a response, the registered handler reads it back. No production code registers a handler: the supervisor that did was removed, and without one the request is declined at once so the child is not left waiting.
 
 ## Reference (from code graph)
 
@@ -164,27 +129,14 @@ Extracted deterministically by `keryx wiki collect`; regenerated by `--force`. T
 | `toToolDescriptors` | function |
 | `connectHttpMcpServer` | function |
 | `connectStdioMcpServer` | function |
-| `CorrelationResult` | type |
-| `correlateElicitation` | function |
-| `pickApproveDecision` | function |
-| `pickDenyDecision` | function |
-| `ElicitationVerdict` | type |
-| `buildElicitationResponse` | function |
-| `toPendingElicitation` | function |
-| `extractCodexCommand` | function |
-| `unwrapShellWrappedCommand` | function |
-| `MCP_ELICITATION_TOOL_PREFIX` | constant |
-| `ElicitationPromptText` | interface |
 
 ### Key files
 
 | File | Import count | Imports |
 |------|--------------|---------|
 | `src/mcp-client/client.ts` | 21 | 2 |
-| `src/mcp-client/elicitation.ts` | 5 | 3 |
 | `src/mcp-client/types.ts` | 7 | 0 |
 | `src/mcp-client/wire.ts` | 6 | 1 |
-| `src/mcp-client/elicitation.test.ts` | 0 | 3 |
 | `src/mcp-client/fixtures.test.ts` | 0 | 3 |
 
 ### Module dependencies

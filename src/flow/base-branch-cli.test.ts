@@ -16,6 +16,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { uniqueTestRoot } from "../lib/test-tmp";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 
@@ -65,7 +66,7 @@ async function repoWithTwoBranches(): Promise<{ root: string; commitOnMain: stri
 }
 
 async function keryx(cwd: string, args: string[]): Promise<{ code: number; output: string }> {
-  const proc = Bun.spawn([process.execPath, CLI, ...args], {
+  const proc = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",

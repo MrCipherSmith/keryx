@@ -367,30 +367,28 @@ export function createMcpRuntime(options: McpRuntimeOptions): McpRuntime {
   }
 
   async function closeNow(): Promise<void> {
-    {
-      // Bounded. `close()` used to `await settled` outright, so quitting a
-      // session — or the TUI failing to init and falling through to readline
-      // — blocked for as long as the outstanding dials took. That is the
-      // per-server `startup_timeout_sec`, which has no upper bound in the
-      // config, times the concurrency batches: eight unreachable servers at
-      // the 15s default is thirty seconds of blank terminal.
-      // Abort FIRST. The grace below is for dials that are about to
-      // succeed; aborting is what deals with the ones that will not, and
-      // without it a `close()` inside the handshake budget left the child
-      // running and the parent exited out from under it.
-      dialling.abort();
-      await within(settled, CLOSE_GRACE_MS);
-      await closeOnce(states);
-      // AWAIT the kills the abort started, bounded by how long the SDK's
-      // graceful close actually takes to reach SIGKILL. Returning before
-      // this is what orphaned the child: the caller's very next statement
-      // is `process.exit`, and "still closed, just not awaited" is only
-      // true while the process survives.
-      await within(Promise.all(kills), KILL_GRACE_MS);
-      // Whatever lands after all of that is still closed — a dial that has
-      // not even reached the abort handler yet.
-      void settled.then(() => closeOnce(states)).catch(() => {});
-    }
+    // Bounded. `close()` used to `await settled` outright, so quitting a
+    // session — or the TUI failing to init and falling through to readline
+    // — blocked for as long as the outstanding dials took. That is the
+    // per-server `startup_timeout_sec`, which has no upper bound in the
+    // config, times the concurrency batches: eight unreachable servers at
+    // the 15s default is thirty seconds of blank terminal.
+    // Abort FIRST. The grace below is for dials that are about to
+    // succeed; aborting is what deals with the ones that will not, and
+    // without it a `close()` inside the handshake budget left the child
+    // running and the parent exited out from under it.
+    dialling.abort();
+    await within(settled, CLOSE_GRACE_MS);
+    await closeOnce(states);
+    // AWAIT the kills the abort started, bounded by how long the SDK's
+    // graceful close actually takes to reach SIGKILL. Returning before
+    // this is what orphaned the child: the caller's very next statement
+    // is `process.exit`, and "still closed, just not awaited" is only
+    // true while the process survives.
+    await within(Promise.all(kills), KILL_GRACE_MS);
+    // Whatever lands after all of that is still closed — a dial that has
+    // not even reached the abort handler yet.
+    void settled.then(() => closeOnce(states)).catch(() => {});
   }
 }
 

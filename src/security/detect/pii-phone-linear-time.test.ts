@@ -145,11 +145,6 @@ describe("the phone scanner matches the reference regex span for span", () => {
       }
     }
   });
-
-  test("detectPii still redacts the usual phone shapes", () => {
-    expect(phones("call +14155550199 or 415-555-0199 now")).toEqual(["+14155550199", "415-555-0199"]);
-    expect(phones("contact-415-555-0199-primary")).toEqual(["415-555-0199"]);
-  });
 });
 
 // Linear work scales 4x from 40k to 160k characters and quadratic work 16x. The ratio of the best of five

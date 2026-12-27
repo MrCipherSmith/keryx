@@ -791,11 +791,6 @@ export async function ensurePrProgressComment(input: EnsureProgressCommentInput)
   });
 }
 
-/** Convenience alias: same as ensure (create or patch). */
-export async function updatePrProgressComment(input: EnsureProgressCommentInput): Promise<ProgressCommentResult> {
-  return ensurePrProgressComment(input);
-}
-
 // ---------------------------------------------------------------------------
 // Throttle (stage ticks — wire later; exported so callers share one clock)
 // ---------------------------------------------------------------------------
@@ -984,8 +979,6 @@ export type StartedProgressHookInput = {
   port?: ProgressGitHubPort;
   /** Injected for tests. Default: `gh repo view` when the ref is a bare number. */
   resolveRepo?: (ref: string) => Promise<{ repo: string; number: number } | { reason: string }>;
-  /** Injected for tests / Desktop: when provided, a falsy login soft-skips. */
-  githubLogin?: (cwd: string) => Promise<string | null>;
   now?: () => string;
 };
 
@@ -1027,10 +1020,6 @@ export async function ensureStartedProgressCommentForReview(
   try {
     if (Bun.which("gh") === null && input.port === undefined) {
       return { ok: false, reason: "gh is not installed" };
-    }
-    // Optional connection probe (Desktop/tests). Unbound CLI still tries ambient gh and soft-skips on 401/403.
-    if (input.githubLogin !== undefined && !(await input.githubLogin(input.cwd))) {
-      return { ok: false, reason: "GitHub not connected" };
     }
 
     const resolved = await (input.resolveRepo ?? ((ref) => defaultResolveRepo(input.cwd, ref)))(input.targetRef);

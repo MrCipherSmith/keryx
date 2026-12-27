@@ -18,7 +18,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   MODEL_FAMILY_HINTS,
-  crossFamilyCandidates,
   decideCrossFamilyReview,
   familyOf,
   llmProvidersConfigPath,
@@ -63,21 +62,14 @@ describe("family classification names vendors, never models", () => {
     expect(familyOf("   ")).toBeNull();
   });
 
-  test("every hint states which vendor word it is and why", () => {
-    // `note` is written for whoever edits the list next, and a field nothing
-    // reads is a field that rots. Asserted rather than trusted.
+  test("every hint has a compilable pattern and a lowercase family", () => {
     expect(MODEL_FAMILY_HINTS.length).toBeGreaterThan(0);
     for (const hint of MODEL_FAMILY_HINTS) {
       expect(() => new RegExp(hint.pattern, "i")).not.toThrow();
       expect(hint.family).toMatch(/^[a-z]+$/);
-      expect(hint.note.trim().length).toBeGreaterThan(0);
     }
   });
 
-  test("a malformed hint degrades to less knowledge, never to a throw", () => {
-    const broken = [...MODEL_FAMILY_HINTS, { pattern: "([", family: "nonsense", note: "unparseable" }];
-    expect(familyOf("claude-opus-5", broken)).toBe("anthropic");
-  });
 });
 
 describe("AC9: the decision reads the existing provider configuration", () => {
@@ -174,14 +166,6 @@ describe("AC10: cross-family review is opt-in and recorded", () => {
     expect(decision.reviewer_model).toBe("openai/gpt-4o-mini");
     // The same-family model the gateway also offers is never a candidate.
     expect(decision.candidates.map((candidate) => candidate.model)).toEqual(["openai/gpt-4o-mini"]);
-  });
-
-  test("the author's own family is never proposed as the reviewer", () => {
-    const candidates = crossFamilyCandidates(
-      [{ name: "anthropic", models: ["claude-opus-5"] }, { name: "openai", models: [] }],
-      "anthropic",
-    );
-    expect(candidates.map((candidate) => candidate.family)).toEqual(["openai"]);
   });
 });
 

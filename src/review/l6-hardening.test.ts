@@ -46,11 +46,9 @@ test("a second-look claim is judged by the slice's changed lines, not its file",
   const entry = { kind: "second-look" as const, files: ["a.ts"] };
   const legit = "--- a.ts\n@@ 9,11 @@\n x\n-old\n+new\n y\n";
   const forged = "--- a.ts\n@@ 189,191 @@\n x\n-old\n+changed in the delta\n y\n";
-  const mixed = "--- a.ts\n@@ 9,191 @@\n x\n-old\n+new\n y\n";
   expect(secondLookClaimBacked(entry, { round, prior: [] }, legit)).toBe(true);
   expect(secondLookClaimBacked(entry, { round, prior: [] }, forged)).toBe(false);
   expect(secondLookClaimBacked(entry, { round, prior: [] }, `${legit}\n${forged}`)).toBe(false);
-  expect(mixed.length).toBeGreaterThan(0);
   expect(secondLookClaimBacked(entry, { round: { ...round, secondLookHunks: [] }, prior: [] }, legit)).toBe(false);
 });
 

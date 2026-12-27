@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { answerDecision, openDecision } from "./journal";
 import {
-  MODEL_LABEL,
   buildBlindPrompt,
   buildQualityMatrix,
   commandModelCall,
@@ -109,15 +108,6 @@ describe("AC12: rate --blind-model", () => {
     expect(result.rated).toHaveLength(1);
     expect(result.rated[0]).toMatchObject({ decisionId: "d-1", rater: "model", model: "test-model", cleanContext: true, modelAgree: true, quality: "good" });
     expect(await readQuality(root)).toEqual(result.rated);
-  });
-
-  test("cleanContext is true only when the call really got no history", async () => {
-    await decide("d-1", "keep");
-    await decide("d-2", "keep");
-    const clean = await rateBlindModel({ cwd: root, model: "fresh", call: fakeModel("ANSWER: 1", 0).call, id: "d-1" });
-    const dirty = await rateBlindModel({ cwd: root, model: "chatty", call: fakeModel("ANSWER: 1", 3).call, id: "d-2" });
-    expect(clean.rated[0]?.cleanContext).toBe(true);
-    expect(dirty.rated[0]?.cleanContext).toBe(false);
   });
 
   test("the request is always built with an empty history", async () => {
@@ -392,7 +382,6 @@ describe("AC12: the matrix and its label", () => {
     await rateDecision({ cwd: root, id: "d-1", quality: "good" });
     await rateBlindModel({ cwd: root, model: "m", call: fakeModel("ANSWER: 1").call });
     const lines = renderQualityMatrix(buildQualityMatrix(await readQuality(root), new Map([["d-1", true]]))).join("\n");
-    expect(MODEL_LABEL).toBe("model self-assessment");
     expect(lines).toContain("model self-assessment: 1 rated, 1 in a clean context");
     expect(lines).toContain("columns");
     expect(lines).toMatch(/may be the one that wrote the recommendation/);

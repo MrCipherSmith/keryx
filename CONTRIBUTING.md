@@ -85,11 +85,11 @@ in the job summary. An expired or
 malformed entry fails `bun run check:quarantine` (part of `check:static`), so fix
 the test or renew the entry deliberately. The list is empty by default.
 
-On `main`, AC8 runs the root suite sequentially with the normal Bun preload and
-compares Bun's completed file list with the planned inventory. A push skips that
-run when the merged pull request's CI already passed, on its first attempt, for
-the identical git tree (`scripts/ci-verified-tree.ts`); the daily run on `main`
-always does it. Release checks
+A push to `main` runs the same five partitions, and skips them when the merged
+pull request's CI already passed, on its first attempt, for the identical git
+tree (`scripts/ci-verified-tree.ts`). The daily run on `main` and manual runs
+always run the root suite sequentially in one process with the normal Bun preload
+and compare Bun's completed file list with the planned inventory. Release checks
 also run the full sequential suite through `bun run check`.
 
 ## Branch and Pull Request Flow

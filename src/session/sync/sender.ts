@@ -128,18 +128,6 @@ interface StoredRun {
   missing: boolean;
 }
 
-function readStoredRun(sessionDir: string): StoredRun {
-  // The store reads its own file; a summary in a checkpoint that is not committed yet is the one the upload serializes.
-  const facts = readSessionRunFacts(sessionDir);
-  if (facts.status !== "ok") return { kind: "unreadable", statedInteractive: false, missing: facts.status === "missing" };
-  const unreadable: StoredRun = { kind: "unreadable", statedInteractive: false, missing: false };
-  const { provider, runMode } = facts;
-  if (provider !== undefined && typeof provider !== "string") return unreadable;
-  const stated = runMode === undefined || runMode === "interactive" ? runMode : "unattended";
-  const kind = resolveSessionRunKind({ ...(provider !== undefined ? { provider } : {}), ...(stated !== undefined ? { runMode: stated } : {}) }, true);
-  return { kind, statedInteractive: kind === "interactive" && runMode === "interactive", missing: false };
-}
-
 /**
  * The run kind from `summary.json`, read again at send time: an outbox entry is
  * only an identifier, and what it names may be an unattended or external-agent
@@ -149,8 +137,16 @@ function readStoredRun(sessionDir: string): StoredRun {
  * summary need not state its run mode. {@link syncSession} asks for more before
  * it sends such a session.
  */
-export function storedSessionRunKind(sessionDir: string): StoredSessionRunKind {
-  return readStoredRun(sessionDir).kind;
+export function readStoredRun(sessionDir: string): StoredRun {
+  // The store reads its own file; a summary in a checkpoint that is not committed yet is the one the upload serializes.
+  const facts = readSessionRunFacts(sessionDir);
+  if (facts.status !== "ok") return { kind: "unreadable", statedInteractive: false, missing: facts.status === "missing" };
+  const unreadable: StoredRun = { kind: "unreadable", statedInteractive: false, missing: false };
+  const { provider, runMode } = facts;
+  if (provider !== undefined && typeof provider !== "string") return unreadable;
+  const stated = runMode === undefined || runMode === "interactive" ? runMode : "unattended";
+  const kind = resolveSessionRunKind({ ...(provider !== undefined ? { provider } : {}), ...(stated !== undefined ? { runMode: stated } : {}) }, true);
+  return { kind, statedInteractive: kind === "interactive" && runMode === "interactive", missing: false };
 }
 
 // ── One session ─────────────────────────────────────────────────────────────

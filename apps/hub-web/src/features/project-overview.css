@@ -295,8 +295,7 @@
 .project-integration dd {
   overflow-wrap: anywhere;
 }
-.project-section > [role="alert"],
-.project-section > .hub-notice {
+.project-section > [role="alert"] {
   margin: 12px;
 }
 .project-section > .hub-flow-table .hub-flow-meta {
@@ -321,9 +320,6 @@
   .project-flow-section .hub-flow-table-row {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 10px 14px;
-  }
-  .project-flow-section .hub-flow-table-heading {
-    display: none;
   }
   .project-decisions-grid {
     grid-template-columns: minmax(0, 1fr);

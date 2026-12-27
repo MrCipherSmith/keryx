@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { flowsRoot } from "../flow/store";
+import { terminalSafeLines } from "../lib/terminal-safe";
 import { flowReviewsRoot, reviewsRoot, strayMetaprojectDirs } from "./package-location";
 import { ACTIVE_REVIEW_DIR } from "./active-review";
 import { deskRunRoot } from "./desk-run-store";
@@ -576,7 +577,7 @@ export function renderDoctor(report: DoctorReport): string {
   for (const finding of report.findings) {
     out.push(`  [${finding.severity}] ${finding.code}: ${finding.message}`, `      fix: ${finding.fix}`);
   }
-  return `${out.join("\n")}\n`;
+  return `${terminalSafeLines(out)}\n`;
 }
 
 // ---------------------------------------------------------------------------
@@ -705,5 +706,5 @@ export function renderDoctorAll(all: DoctorAllReport): string {
   }
   out.push("", `${all.reports.length} pull request${all.reports.length === 1 ? "" : "s"}, ${withFindings.length} with findings: ${severityCounts(every)}`);
   out.push("one pull request with every store: keryx review doctor --pr <url>");
-  return `${out.join("\n")}\n`;
+  return `${terminalSafeLines(out)}\n`;
 }

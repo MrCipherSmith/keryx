@@ -172,6 +172,6 @@ export function ReviewPlanSummary({ data }: { data: ReviewPlanSummaryData }) {
       </details>}
     </section>
     <p className="review-plan-summary-stage" role="status">Current stage: {readableStage(data.stage, data.runState, data.assignmentProgress)}</p>
-    {data.operatorStep && <Banner tone="warn" as="p" className="review-plan-summary-operator" role="alert">{data.operatorStep}</Banner>}
+    {data.operatorStep && <Banner tone="warn" as="p" role="alert">{data.operatorStep}</Banner>}
   </section>;
 }

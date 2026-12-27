@@ -7,7 +7,7 @@
 // fails on the import, not on an assertion.
 
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { RetentionFsDeps } from "./fs-deps";
@@ -281,15 +281,5 @@ describe("sweepProject", () => {
     const report = await sweepProject(cwd, defaultFsDeps, { dryRun: true, targetIds: ["gdctx-raw"] });
 
     expect(report.targets.map((t) => t.id)).toEqual(["gdctx-raw"]);
-  });
-});
-
-describe("cleanup", () => {
-  test("temp dirs used by this suite are real directories under the OS tmp root", async () => {
-    // Sanity check the fixture helper itself so a silent path bug in `project()`
-    // does not make every other test above pass against the wrong directory.
-    const cwd = await project();
-    expect(cwd.startsWith(tmpdir())).toBe(true);
-    await rm(cwd, { recursive: true, force: true });
   });
 });

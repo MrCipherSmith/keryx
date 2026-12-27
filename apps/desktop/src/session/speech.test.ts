@@ -1,37 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Item } from "./reducer";
-import { appendDictation, lastReply, speakableChunks, speakableLines, wantsRecap } from "./speech";
-
-const agent = (id: number, text: string): Item => ({ kind: "agent", id, text });
-const user = (id: number, text: string): Item => ({ kind: "user", id, text });
-const thought = (id: number, text: string): Item => ({ kind: "thought", id, text });
-const tool = (id: number): Item => ({
-  kind: "tool", id, toolCallId: `t${id}`, title: "Read", toolKind: "read", status: "completed", content: [], autoApproved: true, startedAt: 0, endedAt: 1,
-});
-
-describe("lastReply", () => {
-  test("is the agent text after the turn's last tool call", () => {
-    const items = [user(1, "fix it"), agent(2, "Looking."), tool(3), agent(4, "Fixed the bug."), agent(5, "Tests pass.")];
-    expect(lastReply(items)).toBe("Fixed the bug.\n\nTests pass.");
-  });
-
-  test("skips a trailing thought or note, but not one between two messages", () => {
-    expect(lastReply([user(1, "hi"), agent(2, "Hello."), thought(3, "done")])).toBe("Hello.");
-    expect(lastReply([agent(1, "Earlier."), thought(2, "hmm"), agent(3, "Final.")])).toBe("Final.");
-  });
-
-  test("skips a Run card that trails the message", () => {
-    const run = { kind: "terminalRun", id: 9 } as unknown as Item;
-    expect(lastReply([user(1, "hi"), agent(2, "Run this."), run])).toBe("Run this.");
-  });
-
-  test("is nothing when the turn ended on a tool call or said nothing", () => {
-    expect(lastReply([user(1, "run"), agent(2, "Running."), tool(3)])).toBeNull();
-    expect(lastReply([user(1, "hi")])).toBeNull();
-    expect(lastReply([user(1, "hi"), agent(2, "  ")])).toBeNull();
-    expect(lastReply([])).toBeNull();
-  });
-});
+import { appendDictation, speakableChunks, speakableLines, wantsRecap } from "./speech";
 
 describe("speakableLines", () => {
   test("drops code blocks, tables and rules", () => {

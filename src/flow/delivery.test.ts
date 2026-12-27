@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { appendFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { uniqueTestRoot } from "../lib/test-tmp";
 import { branchConflict } from "./delivery";
 import { createFlowService } from "./service";
@@ -43,7 +44,7 @@ async function repo(branch = "feat/flow"): Promise<string> {
 }
 
 async function keryx(cwd: string, ...args: string[]): Promise<{ code: number; out: string; stdout: string }> {
-  const proc = Bun.spawn([process.execPath, CLI, ...args], {
+  const proc = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, ...args], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",

@@ -564,8 +564,3 @@ export function renderAcCheckAdvisoryNotice(verdicts: readonly AcCheckVerdict[])
     ` (\`keryx flow check-ac\` for detail)`
   );
 }
-
-/** Markdown section attached to a review package (AC6). */
-export function renderAcCheckMarkdown(input: { readonly flowId: string; readonly verdicts: readonly AcCheckVerdict[]; readonly jevAsked: boolean }): string {
-  return renderAcCheckReport({ flowId: input.flowId, verdicts: input.verdicts, jevAsked: input.jevAsked });
-}

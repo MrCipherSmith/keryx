@@ -50,7 +50,6 @@ export interface Rig {
   api: FakeBotApi;
   notices: string[];
   events: RemoteEvent[];
-  serveTokenFor(): string;
   startServe(options?: ServeOptions): Promise<ServeInstance>;
   makeClient(options: Omit<RemoteClientOptions, "dir">): RemoteClient;
   cleanup(): Promise<void>;
@@ -90,7 +89,6 @@ export function makeRig(rigOptions: RigOptions = {}): Rig {
     api,
     notices,
     events,
-    serveTokenFor: () => issued.token,
     async startServe(options = {}) {
       const service = options.remote === false ? undefined : openRemoteService({
         dir,

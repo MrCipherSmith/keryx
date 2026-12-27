@@ -34,7 +34,7 @@ describe("collectCanonicalRules", () => {
     );
     const { rules, skipped } = await collectCanonicalRules(root);
     expect(rules).toEqual([
-      { relativePath: "rules/core/git-concurrency.mdc", title: "Git Concurrency", description: "No git stash in a shared tree." },
+      { relativePath: "rules/core/git-concurrency.mdc", description: "No git stash in a shared tree." },
     ]);
     expect(skipped).toEqual([]);
   });
@@ -43,7 +43,7 @@ describe("collectCanonicalRules", () => {
     await writeRule("core/execution-metrics.md", "---\ntype: rule\nid: execution-metrics\n---\n\n# Execution Metrics\n\nBody.\n");
     const { rules } = await collectCanonicalRules(root);
     expect(rules).toEqual([
-      { relativePath: "rules/core/execution-metrics.md", title: "Execution Metrics", description: "Execution Metrics" },
+      { relativePath: "rules/core/execution-metrics.md", description: "Execution Metrics" },
     ]);
   });
 
@@ -51,7 +51,7 @@ describe("collectCanonicalRules", () => {
     await writeRule("misc/no-heading-rule.md", "Just body text, no heading.\n");
     const { rules } = await collectCanonicalRules(root);
     expect(rules).toEqual([
-      { relativePath: "rules/misc/no-heading-rule.md", title: "No Heading Rule", description: "No Heading Rule" },
+      { relativePath: "rules/misc/no-heading-rule.md", description: "No Heading Rule" },
     ]);
   });
 
@@ -159,7 +159,7 @@ describe("collectCanonicalRules", () => {
 describe("renderRulesBlockBody", () => {
   test("renders the markers, heading, and one list item per rule", () => {
     const body = renderRulesBlockBody([
-      { relativePath: "rules/core/git-concurrency.mdc", title: "Git Concurrency", description: "No git stash in a shared tree." },
+      { relativePath: "rules/core/git-concurrency.mdc", description: "No git stash in a shared tree." },
     ]);
     expect(body.startsWith(`${RULES_BLOCK_START_MARKER}\n`)).toBe(true);
     expect(body.endsWith(`${RULES_BLOCK_END_MARKER}\n`)).toBe(true);
@@ -172,13 +172,5 @@ describe("renderRulesBlockBody", () => {
     expect(body.startsWith(`${RULES_BLOCK_START_MARKER}\n`)).toBe(true);
     expect(body.endsWith(`${RULES_BLOCK_END_MARKER}\n`)).toBe(true);
     expect(body).toContain("No canonical rules found.");
-  });
-
-  test("is deterministic for the same input", () => {
-    const rules = [
-      { relativePath: "rules/a.mdc", title: "A", description: "A rule." },
-      { relativePath: "rules/b.mdc", title: "B", description: "B rule." },
-    ];
-    expect(renderRulesBlockBody(rules)).toBe(renderRulesBlockBody(rules));
   });
 });

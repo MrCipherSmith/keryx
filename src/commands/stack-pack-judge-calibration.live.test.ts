@@ -110,8 +110,6 @@ describe("stack-pack judge anti-gaming, LIVE against DeepSeek (KERYX_LIVE_JUDGE=
   });
 
   if (!LIVE) {
-    test("skipped: set KERYX_LIVE_JUDGE=1 to run the live DeepSeek anti-gaming check", () => {
-      expect(LIVE).toBe(false);
-    });
+    test.skip("skipped: set KERYX_LIVE_JUDGE=1 to run the live DeepSeek anti-gaming check", () => {});
   }
 });

@@ -582,12 +582,6 @@ export interface RegisterResponse {
   approvalTimeoutMs?: number;
 }
 
-export interface HeartbeatResponse {
-  schemaVersion: string;
-  name: string;
-  threadId: number;
-}
-
 export interface ApprovalResponse {
   schemaVersion: string;
   approvalId: string;

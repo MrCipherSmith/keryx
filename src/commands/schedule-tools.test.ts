@@ -268,17 +268,4 @@ describe("flow 302: schedule_create refuses a missing credential before drafting
     expect(existsSync(scheduleStorePath(root))).toBe(false);
     expect(await readdir(unitDir)).toEqual([]);
   });
-
-  test("a priceable provider with a usable credential still drafts", async () => {
-    const [create] = scheduleTools({
-      projectRoot: root,
-      defaults: () => ({ provider: "anthropic", model: "m" }),
-      host: host(),
-      env: {},
-      checkCredential: async () => ({ ok: true }),
-    });
-    const result = await create!.confirmation!(input);
-    if ("error" in result) throw new Error(result.error);
-    expect(result.card[0]).toBe('Schedule "check-github" — confirm to store it and install a background timer');
-  });
 });

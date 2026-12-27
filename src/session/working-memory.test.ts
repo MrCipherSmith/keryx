@@ -505,34 +505,6 @@ test("a small result is never packed, and a pack without a trail step names the 
 
 // ---- the composed rewrite -------------------------------------------------------------
 
-test("rewriteWorkingMemory applies a worthwhile batch as one rewrite and reports the steps dropped", async () => {
-  const history = longHistory(14);
-  let flushed = 0;
-  const res = await rewriteWorkingMemory({
-    history,
-    sessionDir: dir,
-    slate: slate({ notes: { n: { text: "note", ts: "t" } } }),
-    frame: frameOpts,
-    contextWindow: 128_000,
-    profile: profileFor("openai-codex"),
-    remainingRounds: 12,
-    atPlanBoundary: false,
-    forced: false,
-    beforeApply: () => {
-      flushed += 1;
-    },
-  });
-  // 14 rounds of 200-byte results save little; with a cached prefix the gate may decline
-  if (res.applied) {
-    expect(flushed).toBe(1);
-    expect(res.droppedSteps.length).toBeGreaterThan(0);
-    expect(pairingIsValid(history)).toBe(true);
-  } else {
-    expect(flushed).toBe(0);
-    expect(res.decision?.reason).toBe("cost-exceeds-saving");
-  }
-});
-
 test("rewriteWorkingMemory skips a cheap batch under a steep cache discount and applies it when forced", async () => {
   const base = {
     sessionDir: dir,
@@ -545,9 +517,19 @@ test("rewriteWorkingMemory skips a cheap batch under a steep cache discount and 
   };
   const skipped = longHistory(14);
   const before = JSON.stringify(skipped);
-  const s = await rewriteWorkingMemory({ ...base, history: skipped, forced: false });
+  let flushed = 0;
+  const s = await rewriteWorkingMemory({
+    ...base,
+    history: skipped,
+    forced: false,
+    beforeApply: () => {
+      flushed += 1;
+    },
+  });
   expect(s.applied).toBe(false);
   expect(s.decision?.apply).toBe(false);
+  expect(s.decision?.reason).toBe("cost-exceeds-saving");
+  expect(flushed).toBe(0);
   expect(JSON.stringify(skipped)).toBe(before); // a skipped rewrite changes nothing
 
   const forcedHistory = longHistory(14);
@@ -570,8 +552,17 @@ test("rewriteWorkingMemory with a big saving applies on its own, and the next ba
     atPlanBoundary: false,
     forced: false,
   };
-  const res = await rewriteWorkingMemory({ ...base, history });
+  let flushed = 0;
+  const res = await rewriteWorkingMemory({
+    ...base,
+    history,
+    beforeApply: () => {
+      flushed += 1;
+    },
+  });
   expect(res.applied).toBe(true);
+  expect(flushed).toBe(1);
+  expect(res.droppedSteps.length).toBeGreaterThan(0);
   expect(res.decision?.apply).toBe(true);
   expect(res.savedTokens).toBeGreaterThan(20_000);
   expect(history.filter(isSlateFrameMessage)).toHaveLength(2);

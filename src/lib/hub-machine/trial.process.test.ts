@@ -1,11 +1,9 @@
 import{expect,test}from'bun:test';import{existsSync,lstatSync,readFileSync,readdirSync,rmSync,writeFileSync}from'node:fs';import path from'node:path';
 import{startMachineTrial,ledgerDiagnosis,SERVE_ENTRY,TRIAL_CONTEXT,TRIAL_INDEX,TRIAL_PROFILE,supervisedMarker,trialTurn,type TrialTarget}from'./trial.test-support';
 import{hubCommandReceipt,hubSessionPending}from'../../hub/remote-v2/fixture.test-support';
-import{canonicalDigest,type Control,type FrameOf}from'../../remote-control/protocol';import{createMachineCommandCatalogue}from'./production';import{localControlPath}from'./local-control';import{machineStateDir}from'./config';import{MachineLedger}from'./ledger';import{resolveRemoteProfile}from'../../harness/policy/profiles';import{detectSandboxLauncher}from'../../harness/process/sandbox/detect';
+import{canonicalDigest,type Control,type FrameOf}from'../../remote-control/protocol';import{localControlPath}from'./local-control';import{machineStateDir}from'./config';import{MachineLedger}from'./ledger';import{resolveRemoteProfile}from'../../harness/policy/profiles';import{detectSandboxLauncher}from'../../harness/process/sandbox/detect';
 type Trial=Awaited<ReturnType<typeof startMachineTrial>>;type RunEvent=FrameOf<'run-event'>['payload'];
 type Inventory={connected:boolean;inventory:{inventoryVersion:number;checkouts:{checkoutId:string;headSha:string;clean:boolean;available:boolean;agentProfiles:{profileId:string;adapter:string;readiness:string;reason:string;capabilityDigest:string;policyDigest:string}[]}[]}|null};
-/** Production resolution refuses a profile with `adapter-unsupported` while the shipped command catalogue still lists an implementation gap. */
-const catalogueGaps=createMachineCommandCatalogue(canonicalDigest([])).entries.filter(entry=>entry.availability==='implementation-gap').map(entry=>entry.commandName);
 /**
  * The trial serves the production `remote-restricted` profile, whose isolation is required-fail-closed: production resolution
  * reports it `containment-missing` on a host without the platform sandbox launcher (sandbox-exec on macOS, bwrap on Linux), so no
@@ -92,23 +90,18 @@ test.skipIf(!launcher.available)(`two keryx serve processes start their machine 
   // The serve-owned bridge reached the Hub over its WebSocket transport and published the mapped checkout as production resolution decided it.
   const machine=await hub.wait(()=>hub.call<Inventory>(`/hub/v2/machines/${target.machineId}`),v=>v.connected&&v.inventory!==null);
   const checkout=machine.inventory!.checkouts.find(c=>c.checkoutId===target.checkoutId)!;expect(checkout.agentProfiles).toHaveLength(1);
-  if(catalogueGaps.length>0){
-   expect(checkout.agentProfiles[0]).toEqual({profileId:TRIAL_PROFILE,adapter:'keryx-native-v1',readiness:'setup-required',reason:'adapter-unsupported',capabilityDigest:canonicalDigest([]),policyDigest:target.machinePolicyDigest});
-   // A Hub session is refused end to end: nothing starts on a checkout production resolution did not make ready.
-   const profile=checkout.agentProfiles[0]!;expect(await hub.raw(`/hub/v2/projects/${trial.projectId}/sessions`,{machineId:target.machineId,checkoutId:target.checkoutId,agentProfileId:TRIAL_PROFILE,expectedInventoryVersion:machine.inventory!.inventoryVersion,expectedHeadSha:checkout.headSha,capabilityDigest:profile.capabilityDigest,policyDigest:profile.policyDigest,title:'Refused on an unready profile'})).toMatchObject({status:409,data:{error:{code:'stale-reference'}}});
-  }else expect(checkout.agentProfiles[0]).toMatchObject({profileId:TRIAL_PROFILE,adapter:'keryx-native-v1',readiness:'ready',reason:'none',policyDigest:canonicalDigest(resolveRemoteProfile(TRIAL_PROFILE))});
+  expect(checkout.agentProfiles[0]).toMatchObject({profileId:TRIAL_PROFILE,adapter:'keryx-native-v1',readiness:'ready',reason:'none',policyDigest:canonicalDigest(resolveRemoteProfile(TRIAL_PROFILE))});
   // The project's shared Hub context synced on connect into the machine's own managed cache; the developer's checkout stayed untouched and clean.
   expect(syncedContext(target).documents.map(d=>({path:d.path,content:d.content}))).toContainEqual(TRIAL_CONTEXT);expect(checkoutState(target)).toEqual({index:TRIAL_INDEX,status:''});
   expect(notices(target)).toEqual([]);
  }
- if(catalogueGaps.length>0)expect(trial.provider.calls).toEqual([]);
  // Ctrl-C drains through serve itself: the bridges and the owner socket go before the listener, and the process exits cleanly.
  expect(await trial.stop()).toEqual([0,0]);
  for(const target of trial.targets){expect(target.serve.stdout.some(line=>/\bstopped\b/.test(line))).toBe(true);expect(()=>lstatSync(localControlPath(target.configDir))).toThrow();}
  }finally{await trial.stop();rmSync(trial.root,{recursive:true,force:true});}
 },60000);
 
-test.skipIf(catalogueGaps.length>0||!launcher.available)(`two serve machines run a real tool turn and a real supervised cancellation on production profiles${catalogueGaps.length>0?` (pending P3: production resolution refuses adapter-unsupported while the catalogue lists ${catalogueGaps.join(', ')})`:''}${needsSandbox}`,async()=>{
+test.skipIf(!launcher.available)(`two serve machines run a real tool turn and a real supervised cancellation on production profiles${needsSandbox}`,async()=>{
  const trial=await startMachineTrial();try{
  const hub=hubClient(trial);await hub.login();expect(trial.targets).toHaveLength(2);
  const calls=(target:TrialTarget,ordinal:number)=>trial.provider.calls.filter(c=>c.machine===target.machine&&c.ordinal===ordinal).map(({reply,toolName})=>toolName?{reply,toolName}:{reply});
@@ -142,7 +135,7 @@ test.skipIf(catalogueGaps.length>0||!launcher.available)(`two serve machines run
  }finally{await trial.stop();rmSync(trial.root,{recursive:true,force:true});}
 },120000);
 
-test.skipIf(catalogueGaps.length>0||!launcher.available)(`a serve killed mid-run stays uncertain until the operator recovers it locally and a human resolves it in Hub, then resumes on the restarted daemon with history and the owned baseline kept and queued work never replayed, while a commit made with serve connected reaches Hub${needsSandbox}`,async()=>{
+test.skipIf(!launcher.available)(`a serve killed mid-run stays uncertain until the operator recovers it locally and a human resolves it in Hub, then resumes on the restarted daemon with history and the owned baseline kept and queued work never replayed, while a commit made with serve connected reaches Hub${needsSandbox}`,async()=>{
  const trial=await startMachineTrial({spareCheckout:true});const[target,other]=trial.targets as [TrialTarget,TrialTarget];const marker=supervisedMarker(target.machine,2);try{
  const hub=hubClient(trial);await hub.login();
  const calls=(ordinal:number)=>trial.provider.calls.filter(c=>c.machine===target.machine&&c.ordinal===ordinal).map(({reply,toolName})=>toolName?{reply,toolName}:{reply});
@@ -279,7 +272,7 @@ test.skipIf(catalogueGaps.length>0||!launcher.available)(`a serve killed mid-run
  }finally{killGroup(marker);await trial.stop();rmSync(trial.root,{recursive:true,force:true});}
 },180000);
 
-test.skipIf(catalogueGaps.length>0||!launcher.available)(`a Hub restart while both serve machines stay up keeps running and approval-paused work owned: no restart, no repeated tool or provider round, no takeover${needsSandbox}`,async()=>{
+test.skipIf(!launcher.available)(`a Hub restart while both serve machines stay up keeps running and approval-paused work owned: no restart, no repeated tool or provider round, no takeover${needsSandbox}`,async()=>{
  const trial=await startMachineTrial();const[target,other]=trial.targets as [TrialTarget,TrialTarget];const marker=supervisedMarker(target.machine,1);try{
  const hub=hubClient(trial);await hub.login();
  const calls=(ordinal:number)=>trial.provider.calls.filter(c=>c.machine===target.machine&&c.ordinal===ordinal).map(({reply,toolName})=>toolName?{reply,toolName}:{reply});

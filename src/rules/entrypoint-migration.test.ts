@@ -64,12 +64,12 @@ test("block committed in HEAD migrates as shared", async () => {
   try {
     await initRepo(root);
     await commitAll(root, { "CLAUDE.md": `# Team\n\n${BLOCK}\nRules\n`, ".claude/settings.json": MANAGED_SETTINGS });
-    expect(await decideLegacyEntrypointScope(root, claudeMd)).toEqual({ scope: "shared", reason: "managed-in-head", head: "equal" });
-    expect(await decideLegacyEntrypointScope(root, settings)).toEqual({ scope: "shared", reason: "managed-in-head", head: "equal" });
+    expect(await decideLegacyEntrypointScope(root, claudeMd)).toEqual({ scope: "shared" });
+    expect(await decideLegacyEntrypointScope(root, settings)).toEqual({ scope: "shared" });
 
     // Still shared when the working tree has since drifted from HEAD.
     await writeFile(path.join(root, "CLAUDE.md"), "# Team\n\nRules, edited\n");
-    expect(await decideLegacyEntrypointScope(root, claudeMd)).toEqual({ scope: "shared", reason: "managed-in-head", head: "differs" });
+    expect(await decideLegacyEntrypointScope(root, claudeMd)).toEqual({ scope: "shared" });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -82,8 +82,8 @@ test("block only in the working tree migrates as local", async () => {
     await commitAll(root, { "AGENTS.md": "# Team\n\nRules\n", ".claude/settings.json": PLAIN_SETTINGS });
     await writeFile(path.join(root, "AGENTS.md"), `# Team\n\n${BLOCK}\nRules\n`);
     await writeFile(path.join(root, ".claude/settings.json"), MANAGED_SETTINGS);
-    expect(await decideLegacyEntrypointScope(root, agentsMd)).toEqual({ scope: "local", reason: "not-managed-in-head", head: "differs" });
-    expect(await decideLegacyEntrypointScope(root, settings)).toEqual({ scope: "local", reason: "not-managed-in-head", head: "differs" });
+    expect(await decideLegacyEntrypointScope(root, agentsMd)).toEqual({ scope: "local" });
+    expect(await decideLegacyEntrypointScope(root, settings)).toEqual({ scope: "local" });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -94,7 +94,7 @@ test("a fenced example or a prose mention in HEAD is not a committed block", asy
   try {
     await initRepo(root);
     await commitAll(root, { "AGENTS.md": `# Team\n\nThe block opens with <!-- keryx:index --> inline.\n\n\`\`\`md\n${BLOCK}\`\`\`\n` });
-    expect(await decideLegacyEntrypointScope(root, agentsMd)).toEqual({ scope: "local", reason: "not-managed-in-head", head: "equal" });
+    expect(await decideLegacyEntrypointScope(root, agentsMd)).toEqual({ scope: "local" });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -105,11 +105,11 @@ test("an untracked file, a missing file and a repository with no commit all migr
   try {
     await initRepo(root);
     await writeFile(path.join(root, "CLAUDE.md"), BLOCK);
-    expect(await decideLegacyEntrypointScope(root, claudeMd)).toEqual({ scope: "local", reason: "not-in-head", head: "untracked" });
+    expect(await decideLegacyEntrypointScope(root, claudeMd)).toEqual({ scope: "local" });
 
     await commitAll(root, { "README.md": "readme\n" });
-    expect(await decideLegacyEntrypointScope(root, claudeMd)).toEqual({ scope: "local", reason: "not-in-head", head: "untracked" });
-    expect(await decideLegacyEntrypointScope(root, agentsMd)).toEqual({ scope: "local", reason: "not-in-head", head: "untracked" });
+    expect(await decideLegacyEntrypointScope(root, claudeMd)).toEqual({ scope: "local" });
+    expect(await decideLegacyEntrypointScope(root, agentsMd)).toEqual({ scope: "local" });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -119,7 +119,7 @@ test("outside a git repository every legacy entry migrates as local", async () =
   const root = uniqueTestRoot(tmpdir(), "keryx-entry-migrate-nogit");
   try {
     await writeFile(path.join(root, "CLAUDE.md"), BLOCK);
-    expect(await decideLegacyEntrypointScope(root, claudeMd)).toEqual({ scope: "local", reason: "not-a-git-repository", head: "untracked" });
+    expect(await decideLegacyEntrypointScope(root, claudeMd)).toEqual({ scope: "local" });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -149,7 +149,6 @@ test("resolveLegacyEntrypointTargets settles each legacy entry on its own eviden
 
     // The resolved model is the entry form: a second pass has nothing left to decide.
     const again = normalizeEntrypointTargets(resolved.targets);
-    expect(again.needsRewrite).toBe(false);
     expect(again.legacy).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });

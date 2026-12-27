@@ -11,11 +11,6 @@ import { createKeryxExternalGeneralRunner } from "./keryx-general-runner";
 
 export interface KeryxExternalGeneralHost {
   readonly adapter: ReviewAgentAdapter;
-  readonly limitations: {
-    readonly toolProfile: "bridge-only";
-    readonly sourceRead: false;
-    readonly authRefresh: false;
-  };
   /** Call only after the controller has cancelled/waited all active dispatches. */
   readonly close: () => Promise<void>;
 }
@@ -51,7 +46,6 @@ export async function createKeryxExternalGeneralHost(options: {
   readonly grantTtlMs: number;
   /** Durable digest-only grant store; required so reconnect/restart never widens or loses scope. */
   readonly grantStore: ExternalBridgeGrantStore;
-  readonly adapterId?: string;
 }): Promise<KeryxExternalGeneralHost> {
   const preflight = await options.preflightProvider({
     provider: options.provider,
@@ -93,14 +87,13 @@ export async function createKeryxExternalGeneralHost(options: {
       compileInstructions: options.compileInstructions,
     });
     const adapter = createExternalGeneralAdapter({
-      id: options.adapterId ?? "keryx-external-general",
+      id: "keryx-external-general",
       bridge,
       runner,
       grantTtlMs: options.grantTtlMs,
     });
     return {
       adapter,
-      limitations: { toolProfile: "bridge-only", sourceRead: false, authRefresh: false },
       close: server.close,
     };
   } catch (error) {

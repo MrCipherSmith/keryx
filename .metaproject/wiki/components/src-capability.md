@@ -26,7 +26,7 @@ The module is layered from dependency-free primitives up to command wiring.
 
 `seam.ts` defines `CapabilitySpec`, `CapabilityAdapter` and `CapabilityLoadContext`. `resolveCapability` runs four gates in order: the manifest enables the id (`isCapabilityEnabled`), the optional dependency imports, the asset resolves and verifies through `loadAssetsLock`, `registryFromLock` and `resolveAsset`, and the built adapter's `isAvailable()` returns true. A disabled capability returns `null` silently. A failure after that point warns once. An outer try/catch ensures the function never throws. `runCapabilityOrFallback` runs `adapter.run()` and calls the caller's fallback when the adapter is `null` or `run()` throws.
 
-`wiring.ts` is the write side. It defines `CapabilityDescriptor` (id, flag, module, kind, and optional dependency, asset, config and defaults) and the enriched `CapabilityManifestEntry`. It also provides `parseCapabilitySelections`, `upsertModuleCapability`, `reconcileManifestCapability`, `deepMerge`, `defaultCapabilityConfig`, `loadCapabilityConfig` and `renderCapabilityConfig`.
+`wiring.ts` is the write side. It defines `CapabilityDescriptor` (id, flag, module, kind, and optional dependency and asset) and the enriched `CapabilityManifestEntry`. It also provides `parseCapabilitySelections`, `upsertModuleCapability`, and `reconcileManifestCapability`.
 
 `registry.ts` holds `CAPABILITY_REGISTRY`, which currently contains only `EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR`. It connects the registry to `init` through `registerCapabilitiesFromArgs` and `applyCapabilitySelections`, and to `update` through `reconcileCapabilitiesOnUpdate`. Writes go through `writeContained`. `REFERENCE_CAPABILITY_DESCRIPTOR` is a non-shipping fixture for tests.
 
@@ -53,11 +53,11 @@ A caller passes a `CapabilitySpec` to `resolveCapability(cwd, spec)`. `isCapabil
 
 ### 2. Opt-in at `keryx init` (registry.ts, wiring.ts)
 
-`init` passes its raw args to `registerCapabilitiesFromArgs`. `parseCapabilitySelections` emits a selection for each registry descriptor whose `--<flag>` or `--no-<flag>` appears, and `--no-` wins when both are present. `applyCapabilitySelections` returns early when there are no selections or no manifest. Otherwise it calls `reconcileManifestCapability`, which upserts the entry into the owning module's `capabilities[]` and skips a module that is absent. When the descriptor has a `config` path, it writes `renderCapabilityConfig` output, then rewrites `metaproject.json` with `writeContained`. `external-agents` has no `config`, so only the manifest changes.
+`init` passes its raw args to `registerCapabilitiesFromArgs`. `parseCapabilitySelections` emits a selection for each registry descriptor whose `--<flag>` or `--no-<flag>` appears, and `--no-` wins when both are present. `applyCapabilitySelections` returns early when there are no selections or no manifest. Otherwise it calls `reconcileManifestCapability`, which upserts the entry into the owning module's `capabilities[]` and skips a module that is absent. It then rewrites `metaproject.json` with `writeContained`.
 
 ### 3. Reconciliation at `keryx update` (registry.ts, wiring.ts)
 
-`reconcileCapabilitiesOnUpdate` walks the registry. For each descriptor it reads the current state with `capabilityCurrentlyEnabled`, so an operator's choice survives, and calls `reconcileManifestCapability`. A newly registered capability is therefore added with `enabled: false`. If the descriptor has a `config` file that is missing, `loadCapabilityConfig` builds it from the defaults and writes it.
+`reconcileCapabilitiesOnUpdate` walks the registry. For each descriptor it reads the current state with `capabilityCurrentlyEnabled`, so an operator's choice survives, and calls `reconcileManifestCapability`. A newly registered capability is therefore added with `enabled: false`.
 
 ### 4. Gating an external agent dispatch (external-agents.ts)
 

@@ -1,13 +1,13 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { mkdir } from "node:fs/promises";
 import { expect, test } from "bun:test";
 import {
   CLAUDE_ORIENT,
   CURSOR_ORIENT,
   CODEX_ORIENT,
   ORIENT_SENTINEL,
+  installOrientRuntime,
   orientRuntimeIds,
   resolveOrientRuntimes,
 } from "./orient-runtimes";
@@ -21,13 +21,9 @@ async function withTempDir(run: (root: string) => Promise<void>): Promise<void> 
   }
 }
 
-// A tiny inline installer mirroring src/commands/orient.ts install path.
 async function install(root: string, runtime: typeof CLAUDE_ORIENT): Promise<Record<string, unknown>> {
-  const file = runtime.locate(root);
-  await mkdir(path.dirname(file), { recursive: true });
-  const merged = runtime.merge({});
-  await writeFile(file, `${JSON.stringify(merged, null, 2)}\n`, "utf8");
-  return JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+  expect(await installOrientRuntime(root, runtime.id)).toEqual([]);
+  return JSON.parse(await readFile(runtime.locate(root), "utf8")) as Record<string, unknown>;
 }
 
 test("resolve classifies verified / unknown / unsupported (windsurf, zed)", () => {

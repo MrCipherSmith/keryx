@@ -34,7 +34,6 @@ import {
   renderShellOutput,
   type ShellTranscript,
 } from "./shell-transcript";
-import type { DetectOptions } from "../../process/sandbox/detect";
 import {
   resolveShellEnv,
   resolveShellSpawn,
@@ -200,16 +199,6 @@ function taskHandleResult(args: {
     }),
     isError: false,
   };
-}
-
-export async function resolveSandboxedSpawn(
-  root: string,
-  command: string,
-  baseEnv: Record<string, string>,
-  detectOpts?: DetectOptions,
-): Promise<{ ok: true; plan: SandboxSpawnPlan } | { ok: false; result: InteractiveToolResult }> {
-  const resolved = await resolveShellSpawn(root, command, baseEnv, detectOpts);
-  return resolved.ok ? resolved : { ok: false, result: { output: resolved.error, isError: true } };
 }
 
 /**

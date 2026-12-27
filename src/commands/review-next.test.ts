@@ -67,15 +67,11 @@ test("only wave-events changes: without --apply the one file written is tool-cal
   expect((await readFile(waveEventsPath(pkg), "utf8")).split("\n").filter(Boolean)).toHaveLength(1);
 });
 
-test("only wave-events changes: --help says so, and the read-only line no longer claims nothing was written", async () => {
+test("only wave-events changes: --help says so", async () => {
   printNextHelp();
   const help = logs.join("\n");
   expect(help).toContain("appends an event to tool-calls/wave-events.jsonl");
   expect(help).toContain("the only file it writes without");
-  logs = [];
-
-  await reviewCommand(["next", "--package", pkg, "--reviewers", "review-logic"]);
-  expect(logs.join("\n")).not.toContain("read-only: nothing was written");
 });
 
 test("a merged pull request is said while reviewers are still to be dispatched", async () => {

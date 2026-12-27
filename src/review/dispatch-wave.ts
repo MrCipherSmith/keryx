@@ -5,6 +5,7 @@ import { AGENT_CONDUCT_DISPATCH_CONSTRAINT } from "../lib/agent-conduct";
 import { writeFileAtomic } from "../lib/fs";
 import { terminalSafeLines } from "../lib/terminal-safe";
 import { deskReviewOptions, sessionReviewOptions } from "./autonomous-profile";
+import { MAX_RETRY_AFTER_SECONDS, nextAfterRateLimit, rateLimitState } from "./caps";
 import { PR_CONTEXT_MD } from "./context-collect";
 import { packageScopeFiles, projectRootOfPackage } from "./coverage";
 import { scopeBFiles } from "./coverage-complete";
@@ -33,10 +34,10 @@ export const INPUTS_DIR = "inputs";
 export const DISPATCH_WAVE_SCHEMA_VERSION = 1;
 /** Wait before the one retry of an empty reply. */
 export const DEFAULT_EMPTY_BACKOFF_MS = 15_000;
-/** Wait before the one retry of a rate-limited reply when it names no `retry-after`. */
+/** Wait before each retry of a rate-limited reply when it names no `retry-after`. */
 export const DEFAULT_RATE_LIMIT_BACKOFF_MS = 30_000;
-/** The longest `retry-after` honoured (the skill's MAX_RETRY_AFTER_SECONDS). */
-export const MAX_RETRY_AFTER_MS = 300_000;
+/** The longest `retry-after` honoured. */
+export const MAX_RETRY_AFTER_MS = MAX_RETRY_AFTER_SECONDS * 1000;
 /** The largest finding set the reviewer contract can carry. */
 const MAX_FINDINGS = 100;
 
@@ -60,10 +61,7 @@ export type ResolvedModel = { model: ReviewerModelBlock; modelClass?: string | u
 /** Everything a spawner needs for one reviewer; paths come both absolute and project-relative. */
 export type ReviewerSpawn = {
   reviewer: string;
-  wave: number;
-  attempt: number;
   projectRoot: string;
-  packageDir: string;
   /** The child's task text: pointers to its definition, its input and its slices. */
   task: string;
   inputPath: string;
@@ -72,9 +70,7 @@ export type ReviewerSpawn = {
   resultFile: string;
   /** This wave's slice ids, and their files absolute and project-relative, in the same order. */
   slices: string[];
-  slicePaths: string[];
   sliceFiles: string[];
-  definition?: string | undefined;
   model: ReviewerModelBlock;
   modelClass?: string | undefined;
   reviewWave: { package: string; pass: string };
@@ -92,7 +88,7 @@ export type DispatchWaveDeps = {
   runWave: <T, R>(items: readonly { id: string; value: T }[], maxParallel: number, run: (value: T) => Promise<R>) => Promise<Map<string, R>>;
   /** Asked once, when there is something to dispatch and before any input is built: why no reviewer could run, if so. */
   blocked?: () => string | undefined | Promise<string | undefined>;
-  /** Injected wait for the backoff before the retry. Default: a timer. */
+  /** Injected wait for the backoff before a retry. Default: a timer. */
   wait?: (ms: number) => Promise<void>;
   /** Default: the real `reviewNext`. */
   next?: typeof reviewNext;
@@ -125,7 +121,7 @@ export type DispatchWaveResult = {
   package: string;
   maxParallel: number;
   results: DispatchWaveEntry[];
-  /** Reviewers still empty or rate-limited after their one retry, then the ones `review next` lists. */
+  /** Reviewers still empty after their one retry or rate-limited after two halvings of the wave, then the ones `review next` lists. */
   notRun: Array<{ reviewer: string; reason: string }>;
   /** `review next` after the wave; when nothing was dispatched, the answer that said so. */
   next: NextResult;
@@ -184,16 +180,14 @@ type DriverJson = Record<string, unknown> & { reviewer?: unknown; definition?: u
 type Prepared = {
   dispatch: NextDispatch;
   spawn: ReviewerSpawn;
-  driverPath: string;
 };
 
 type Outcome = { status: ReviewerStatus; detail?: string; text?: string };
 
-/** One wave: build, validate and write every input, spawn them all bounded by `maxParallel`, retry once, ask `next` again. */
+/** One wave: build, validate and write every input, spawn them all bounded by `maxParallel`, retry the empty and rate-limited ones, ask `next` again. */
 export async function dispatchWave(options: DispatchWaveOptions, deps: DispatchWaveDeps): Promise<DispatchWaveResult> {
   const packageDir = path.resolve(options.packageDir);
   const next = deps.next ?? reviewNext;
-  const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const maxParallel = positiveInteger(options.maxParallel) ?? (await reviewMaxParallel(packageDir));
   // `--apply`'s answer: a re-cut slice a stalled reviewer is handed exists on disk before it is spawned.
   const before = await next({ packageDir, reviewers: options.reviewers, apply: true });
@@ -221,7 +215,7 @@ export async function dispatchWave(options: DispatchWaveOptions, deps: DispatchW
     try {
       const prepared = await prepareReviewer({ dispatch, packageDir, projectRoot, manifest, round, reviewers, resolveModel: deps.resolveModel });
       if ("refused" in prepared) {
-        results.set(key, { reviewer: dispatch.reviewer, status: "failed", wave: dispatch.wave, attempts: 0, detail: prepared.refused, ...prepared.paths });
+        results.set(key, { reviewer: dispatch.reviewer, status: "failed", wave: dispatch.wave, attempts: 0, detail: prepared.refused });
         continue;
       }
       ready.push(prepared);
@@ -230,33 +224,7 @@ export async function dispatchWave(options: DispatchWaveOptions, deps: DispatchW
     }
   }
 
-  const first = await runReviewers(ready, maxParallel, deps);
-  const retry: Prepared[] = [];
-  let backoff = 0;
-  for (const prepared of ready) {
-    const outcome = first.get(taskKey(prepared.dispatch)) ?? { status: "failed" as const, detail: "the spawner returned no outcome" };
-    if (outcome.status === "empty" || outcome.status === "rate_limited") {
-      retry.push({ ...prepared, spawn: { ...prepared.spawn, attempt: 2 } });
-      const wanted = outcome.status === "rate_limited"
-        ? retryAfterMs(outcome.text ?? "") ?? options.rateLimitBackoffMs ?? DEFAULT_RATE_LIMIT_BACKOFF_MS
-        : options.emptyBackoffMs ?? DEFAULT_EMPTY_BACKOFF_MS;
-      backoff = Math.max(backoff, Math.min(wanted, MAX_RETRY_AFTER_MS));
-    }
-    results.set(taskKey(prepared.dispatch), entryOf(prepared, outcome, 1));
-  }
-
-  const notRun: DispatchWaveResult["notRun"] = [];
-  if (retry.length > 0) {
-    await wait(backoff);
-    const second = await runReviewers(retry, maxParallel, deps);
-    for (const prepared of retry) {
-      const outcome = second.get(taskKey(prepared.dispatch)) ?? { status: "failed" as const, detail: "the spawner returned no outcome" };
-      results.set(taskKey(prepared.dispatch), entryOf(prepared, outcome, 2));
-      if (outcome.status === "empty" || outcome.status === "rate_limited") {
-        notRun.push({ reviewer: prepared.dispatch.reviewer, reason: `${outcome.status === "empty" ? "empty reply" : "rate limited"} after one retry` });
-      }
-    }
-  }
+  const notRun = await runWithRetries(ready, maxParallel, options, deps, results);
 
   const after = await next({ packageDir, reviewers: options.reviewers });
   const listed = new Set(notRun.map((entry) => entry.reviewer));
@@ -279,6 +247,63 @@ function entryOf(prepared: Prepared, outcome: Outcome, attempts: number): Dispat
     result: prepared.spawn.resultFile,
     ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
   };
+}
+
+/**
+ * Runs `ready` and retries what did not answer, filling `results` and returning who never did. An empty reply gets one
+ * retry. A rate-limited one is retried with the wave halved after the longest `retry-after` of its round; a rate limit
+ * after the second halving stops the retries, so the provider is not asked again ({@link nextAfterRateLimit}).
+ */
+async function runWithRetries(
+  ready: readonly Prepared[],
+  maxParallel: number,
+  options: DispatchWaveOptions,
+  deps: DispatchWaveDeps,
+  results: Map<string, DispatchWaveEntry>,
+): Promise<DispatchWaveResult["notRun"]> {
+  const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const notRun: DispatchWaveResult["notRun"] = [];
+  const emptyOnce = new Set<string>();
+  // What really runs at once: halving a limit the wave never reached would slow nothing down.
+  let state = rateLimitState(Math.max(1, Math.min(maxParallel, ready.length)));
+  let round = [...ready];
+  for (let attempt = 1; round.length > 0; attempt += 1) {
+    const outcomes = await runReviewers(round, state.waveSize, deps);
+    const limited: Prepared[] = [];
+    const empty: Prepared[] = [];
+    let backoff = 0;
+    for (const prepared of round) {
+      const key = taskKey(prepared.dispatch);
+      const outcome = outcomes.get(key) ?? { status: "failed" as const, detail: "the spawner returned no outcome" };
+      results.set(key, entryOf(prepared, outcome, attempt));
+      let wanted = 0;
+      if (outcome.status === "rate_limited") {
+        limited.push(prepared);
+        wanted = retryAfterMs(outcome.text ?? "") ?? options.rateLimitBackoffMs ?? DEFAULT_RATE_LIMIT_BACKOFF_MS;
+      } else if (outcome.status === "empty") {
+        if (emptyOnce.has(key)) {
+          notRun.push({ reviewer: prepared.dispatch.reviewer, reason: "empty reply after one retry" });
+          continue;
+        }
+        emptyOnce.add(key);
+        empty.push(prepared);
+        wanted = options.emptyBackoffMs ?? DEFAULT_EMPTY_BACKOFF_MS;
+      }
+      backoff = Math.max(backoff, Math.min(wanted, MAX_RETRY_AFTER_MS));
+    }
+    if (limited.length > 0) {
+      const decision = nextAfterRateLimit(state, limited.map((prepared) => taskKey(prepared.dispatch)), empty.map((prepared) => taskKey(prepared.dispatch)));
+      if (decision.action === "blocked") {
+        for (const { dispatch } of limited) notRun.push({ reviewer: dispatch.reviewer, reason: `rate limited after ${state.halvings} halvings of the wave` });
+        for (const { dispatch } of empty) notRun.push({ reviewer: dispatch.reviewer, reason: "empty reply, not retried: the provider is still rate-limiting" });
+        return notRun;
+      }
+      state = decision.state;
+    }
+    round = [...limited, ...empty];
+    if (round.length > 0) await wait(backoff);
+  }
+  return notRun;
 }
 
 /**
@@ -323,7 +348,7 @@ async function outsideSlices(packageDir: string): Promise<string[]> {
 }
 
 /** The reviewer's input, validated and written, its driver's `model` filled, and the spawn request; or why not. */
-async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refused: string; paths: { input?: string } }> {
+async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refused: string }> {
   const { dispatch, packageDir, projectRoot, manifest, round } = input;
   const rel = (file: string): string => toPosix(path.relative(projectRoot, file));
   const name = `${dispatch.reviewer}-w${dispatch.wave}`;
@@ -334,7 +359,7 @@ async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refuse
 
   const resolved = await input.resolveModel(dispatch);
   if (resolved.model.dispatchable === false) {
-    return { refused: "routing did not authorize a model for this reviewer (review tier: dispatchable false)", paths: {} };
+    return { refused: "routing did not authorize a model for this reviewer (review tier: dispatchable false)" };
   }
 
   const slices = manifest.slices.filter((entry) => dispatch.slices.includes(entry.id));
@@ -382,7 +407,7 @@ async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refuse
   const inputPath = path.join(packageDir, INPUTS_DIR, `${name}.json`);
   const check = await checkDispatch([reviewerInput], { manifest, pathExists: (file) => existsSync(path.resolve(projectRoot, file)) });
   if (!check.ok) {
-    return { refused: `reviewer input refused by dispatch-check: ${check.errors.map((error) => `${error.code}${error.path === undefined ? "" : ` ${error.path}`}: ${error.message}`).join("; ")}`, paths: {} };
+    return { refused: `reviewer input refused by dispatch-check: ${check.errors.map((error) => `${error.code}${error.path === undefined ? "" : ` ${error.path}`}: ${error.message}`).join("; ")}` };
   }
   await writeFileAtomic(inputPath, `${JSON.stringify(reviewerInput, null, 2)}\n`);
 
@@ -403,24 +428,19 @@ async function prepareReviewer(input: PrepareInput): Promise<Prepared | { refuse
   const reviewWave = dispatch.reviewWave ?? { package: packageDir, pass: "round" };
   const spawn: ReviewerSpawn = {
     reviewer: dispatch.reviewer,
-    wave: dispatch.wave,
-    attempt: 1,
     projectRoot,
-    packageDir,
     task: reviewerTask({ dispatch, inputFile: rel(inputPath), resultFile: rel(resultPath), sliceFiles, definition, model: resolved.model }),
     inputPath,
     inputFile: rel(inputPath),
     resultPath,
     resultFile: rel(resultPath),
     slices: [...dispatch.slices],
-    slicePaths: [...dispatch.paths],
     sliceFiles,
-    ...(definition === undefined ? {} : { definition }),
     model: resolved.model,
     ...(resolved.modelClass === undefined ? {} : { modelClass: resolved.modelClass }),
     reviewWave: { package: rel(path.resolve(reviewWave.package)), pass: reviewWave.pass },
   };
-  return { dispatch, spawn, driverPath };
+  return { dispatch, spawn };
 }
 
 /** The reviewer's task: pointers, never pasted contracts (Reviewer brief, lines U, Y, Z). */
@@ -489,7 +509,7 @@ export function parseTierJson(stdout: string): ResolvedModel | undefined {
 export function renderDispatchWave(result: Pick<DispatchWaveResult, "maxParallel" | "results" | "notRun">): string {
   const lines = [`review dispatch: ${result.results.length} reviewer(s), at most ${result.maxParallel} at once`];
   for (const entry of result.results) {
-    lines.push(`- ${entry.reviewer} wave ${entry.wave}: ${entry.status}${entry.attempts > 1 ? " (after one retry)" : ""}${entry.detail === undefined ? "" : ` — ${entry.detail}`}${entry.result === undefined ? "" : `  result: ${entry.result}`}`);
+    lines.push(`- ${entry.reviewer} wave ${entry.wave}: ${entry.status}${entry.attempts > 1 ? ` (attempt ${entry.attempts})` : ""}${entry.detail === undefined ? "" : ` — ${entry.detail}`}${entry.result === undefined ? "" : `  result: ${entry.result}`}`);
   }
   for (const entry of result.notRun) lines.push(`- **Not run:** ${entry.reviewer} — ${entry.reason}; never counted as a clean pass`);
   return terminalSafeLines(lines);

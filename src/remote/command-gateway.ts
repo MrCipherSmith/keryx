@@ -134,15 +134,12 @@ export type GatewayDecision =
   /** Never run from the topic. `known` is false for a name no command has. */
   | { kind: "refuse"; command: string; reason: string; known: boolean };
 
-const MENU_NAME = /^[a-z0-9_]{1,32}$/;
-
 /** The menu spelling of a command: hyphens become underscores. */
 export function menuName(name: string): string {
   return name.replace(/-/g, "_");
 }
 
 const BY_NAME = new Map(REMOTE_COMMANDS.map((spec) => [spec.name, spec]));
-const BY_MENU = new Map(REMOTE_COMMANDS.map((spec) => [menuName(spec.name), spec]));
 
 /** `/Help@my_bot args` becomes `{ token: "help", args: "args" }`. */
 function split(line: string): { token: string; args: string } {
@@ -196,8 +193,8 @@ export function classifyRemoteCommand(line: string): GatewayDecision {
   }
   const canonical = token.replace(/_/g, "-");
   // Own properties only: the token is typed by the sender, and `/constructor` must not find Object's.
-  const refusedReason = refusedFor(canonical) ?? refusedFor(token);
-  const spec = BY_NAME.get(canonical) ?? BY_MENU.get(token);
+  const refusedReason = refusedFor(canonical);
+  const spec = BY_NAME.get(canonical);
 
   if (canonical === "remote-control") {
     const sub = args.split(/\s+/)[0]?.toLowerCase() ?? "";
@@ -338,9 +335,4 @@ export function isBusyDeferred(name: string): boolean {
 /** Whether a command from the topic waits for an idle main instead of being refused while a turn runs. */
 export function isQueuedWhenBusy(name: string): boolean {
   return QUEUED_WHEN_BUSY_COMMANDS.includes(name);
-}
-
-/** Every menu name is valid for Telegram; the test holds this. */
-export function menuNamesAreValid(): boolean {
-  return REMOTE_COMMANDS.every((spec) => MENU_NAME.test(menuName(spec.name)));
 }

@@ -106,7 +106,7 @@ export function derivePolicyProfileId(interactive: boolean, readOnly: boolean): 
 
 /**
  * A `HookRuntime` bundled with the session/run identity fields every fired
- * payload needs (`HookPayloadBase.sessionId`/`.runId`) but that `HookRuntime`
+ * payload needs (`sessionId`/`runId`) but that `HookRuntime`
  * itself does not expose publicly (`src/harness/hooks/runtime.ts` is off
  * limits for this task — it keeps them private). `AgentDeps.hooks` carries
  * this shape rather than a bare `HookRuntime` for exactly that reason.

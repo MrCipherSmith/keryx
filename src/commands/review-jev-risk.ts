@@ -12,6 +12,7 @@
 
 import { readFile } from "node:fs/promises";
 import { optionValue } from "../lib/args";
+import { printErrorText, printText } from "../lib/terminal-print";
 import { revisionOperand } from "../lib/git-revision";
 import { DEFAULT_CONTEXT_LINES, buildReviewScope } from "../review/scope";
 import type { ScopedRegion } from "../review/scope";
@@ -252,7 +253,7 @@ export async function runJevRisk(args: string[]): Promise<void> {
 
   const refusal = await jevRiskGateRefusal(cwd);
   if (refusal !== undefined) {
-    console.error(refusal);
+    printErrorText(refusal);
     process.exitCode = 1;
     return;
   }
@@ -300,5 +301,5 @@ export async function runJevRisk(args: string[]): Promise<void> {
     console.log(JSON.stringify(result, null, 2));
     return;
   }
-  console.log(renderRiskMarkdown(result));
+  printText(renderRiskMarkdown(result));
 }

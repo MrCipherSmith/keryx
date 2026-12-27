@@ -96,6 +96,7 @@ describe("AC1: linkSectionsToDiff — path > symbol > verb, first match wins", (
     expect(linked).toHaveLength(1);
     expect(linked[0]!.linkKind).toBe("path");
     expect(linked[0]!.linkedTo).toBe("src/widget.ts");
+    expect(linked[0]!.matchCount).toBe(1);
   });
 
   test("a headingless preamble is never linked (nothing to name in a finding)", () => {
@@ -130,12 +131,6 @@ describe("AC1: linkSectionsToDiff — path > symbol > verb, first match wins", (
     const linked = linkSectionsToDiff(sections, [region(), region({ path: "src/other.ts", text: "+export const x = 1;" })]);
     expect(linked).toHaveLength(1);
     expect(linked[0]!.matchCount).toBe(2);
-  });
-
-  test("matchCount is 1 when only one link resolves to changed code", () => {
-    const sections = extractDocSections("docs/widget.md", "## Widget\n\nSee `src/widget.ts` for details.");
-    const linked = linkSectionsToDiff(sections, [region()]);
-    expect(linked[0]!.matchCount).toBe(1);
   });
 });
 

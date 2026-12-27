@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { printJson, printText } from "../lib/terminal-print";
 import { PR_WATCH_TOPICS, type PrRepairSource } from "../review/watcher-types";
 import { applyReviewRuleAction } from "../review/review-rules";
 import type { ReviewRuleAction } from "../review/review-rule-types";
@@ -77,7 +78,7 @@ export function parseRuleRequest(raw: string): ReviewRuleAction {
 
 export async function runReviewRules(args: string[]) {
   if (args.includes("--help") || args.includes("-h")) {
-    console.log(RULES_USAGE);
+    printText(RULES_USAGE);
     return;
   }
   const { values } = parseArgs({
@@ -105,8 +106,5 @@ export async function runReviewRules(args: string[]) {
       source = { repositoryId: pull.headRepository.id, branch: pull.headRefName };
     }
   }
-  const snapshot = applyReviewRuleAction(project, key, action, source);
-  await new Promise<void>((resolve, reject) =>
-    process.stdout.write(JSON.stringify(snapshot) + "\n", (error) => (error ? reject(error) : resolve())),
-  );
+  await printJson(applyReviewRuleAction(project, key, action, source));
 }

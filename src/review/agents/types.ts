@@ -1,5 +1,4 @@
 export const REVIEW_AGENTS_STATE_VERSION = 1 as const;
-export const REVIEW_AGENTS_CONFIG_VERSION = 1 as const;
 
 export type ReviewAgentRole = "coordinator" | "worker" | "scout" | "validator";
 export type ReviewAgentAssignmentStatus =
@@ -145,19 +144,7 @@ export type ReviewAgentRequestObservation = (requestNumber: number, usage?: Revi
 export interface ReviewAgentAdapterContext {
   readonly observeRequest?: ReviewAgentRequestObservation;
   readonly signal: AbortSignal;
-  readonly controller: ReviewAgentScopedController;
-  readonly spawnChild: (input: ReviewAgentSpawnInput) => Promise<ReviewAgentTerminalResult>;
   readonly spawnChildren: (inputs: readonly ReviewAgentSpawnInput[]) => Promise<readonly ReviewAgentTerminalResult[]>;
-}
-
-export interface ReviewAgentScopedController {
-  readonly spawn: (input: ReviewAgentSpawnInput) => Promise<ReviewAgentAdmission>;
-  readonly status: (dispatchId: string) => Promise<ReviewAgentAssignmentRecord | undefined>;
-  readonly wait: (dispatchId: string, options?: { signal?: AbortSignal }) => Promise<ReviewAgentTerminalResult>;
-  readonly result: (dispatchId: string) => Promise<ReviewAgentStoredResult | undefined>;
-  readonly cancel: (dispatchId: string, reason: string) => Promise<void>;
-  /** Releases the coordinator execution slot while the named descendants settle, then reacquires it. */
-  readonly waitChildren: (dispatchIds: readonly string[]) => Promise<readonly ReviewAgentTerminalResult[]>;
 }
 
 export interface ReviewAgentAdapter {

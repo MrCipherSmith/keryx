@@ -28,12 +28,6 @@ test("a comment with rev names the revision on its side", () => {
   expect(lineCommentRange(OLD_REV)).toBe("src/c.ts:9");
 });
 
-test("a comment without rev keeps the plain side label", () => {
-  const plain: LineComment = { ...OLD_REV, rev: undefined };
-  expect(lineCommentLocation(plain)).toBe("src/c.ts:9 (old)");
-  expect(formatLineComments([plain])).toBe("Line comments:\n- src/c.ts:9 (old): Gone");
-});
-
 test("the block is appended to the user's text, or stands alone when there is none", () => {
   expect(textWithLineComments("fix it", [A])).toBe("fix it\n\nLine comments:\n- src/a.ts:12-14 (new): Rename this");
   expect(textWithLineComments("  \n", [A])).toBe("Line comments:\n- src/a.ts:12-14 (new): Rename this");

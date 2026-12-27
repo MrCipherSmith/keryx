@@ -155,7 +155,6 @@ describe("writeContained", () => {
   // dropping it to the process default (0644).
   test("preserves the existing file's mode across an atomic overwrite", async () => {
     await writeContained(root, "secret.txt", "one", { mode: 0o600 });
-    await Bun.file(path.join(root, "secret.txt")).exists(); // sanity: file exists before chmod check
     const before = (await import("node:fs/promises").then((m) => m.stat(path.join(root, "secret.txt")))).mode & 0o777;
     expect(before).toBe(0o600);
     await writeContained(root, "secret.txt", "two");
@@ -195,7 +194,6 @@ describe("writeContained", () => {
   });
 
   test("allows a symlink that resolves back inside root", async () => {
-    await writeFile(path.join(root, "real.txt"), "r\n", "utf8");
     await mkdir(path.join(root, "linked-dir"));
     await symlink(path.join(root, "linked-dir"), path.join(root, "alias"));
     await writeContained(root, "alias/inside.txt", "ok\n");

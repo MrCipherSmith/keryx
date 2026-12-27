@@ -54,11 +54,6 @@ describe("previousRoundAttempts", () => {
     expect(previousRoundAttempt([current, partial], current)).toEqual({ attempt: partial, partial: true });
   });
 
-  test("a completed attempt with other settings is the previous round, not partial", () => {
-    const done = run("done", { effectiveOptionsKey: "settings-A", options: { maxTokens: 5 } as DeskRun["options"] });
-    expect(previousRoundAttempt([current, done], current)).toEqual({ attempt: done, partial: false });
-  });
-
   test("never the attempt being executed nor another attempt of its own round; the newest earlier round wins", () => {
     const sameRound = run("same-round", { headSha: SHA("c"), round: 2 });
     const round1 = run("round-1", { round: 1 });
@@ -79,13 +74,6 @@ describe("previousRoundAttempts", () => {
     expect(previousRoundAttempt([legacyCurrent, sameRange, older], legacyCurrent)?.attempt.id).toBe("older");
   });
 
-  test("T14 B1: a partial newest round falls back to the complete round before it, in that order", () => {
-    const round2 = run("round-2", { headSha: SHA("c"), round: 2, state: "partial", result: result({ coverage: "partial" }) });
-    const round1 = run("round-1", { round: 1 });
-    const round3 = run("current", { headSha: SHA("d"), round: 3, state: "running", result: null });
-    expect(previousRoundAttempts([round3, round2, round1], round3).map((item) => item.attempt.id)).toEqual(["round-2", "round-1"]);
-  });
-
   test("T14 B2: the earlier-round rule skips withdrawn and imported attempts and the attempt's own round", () => {
     const decision = (action: "archive" | "delete"): DeskRun["decision"] => ({ action, reason: "r", at: "2026-11-24T01:00:00.000Z" });
     const runs = [current, run("same-round", { headSha: SHA("c"), round: 2 }), run("archived", { decision: decision("archive") }),
@@ -104,12 +92,9 @@ describe("previousRoundAttempts", () => {
     expect(previousRunInputs([round3], round3, (attemptId) => `/runs/${attemptId}`)).toEqual([]);
   });
 
-  test("the worker has one previous-attempt rule: no options-key or completed-and-complete filter of its own", () => {
+  test("the worker takes previous attempts from previousRunInputs", () => {
     const source = readFileSync(path.join(import.meta.dir, "desk-run-service.ts"), "utf8");
     expect(source).toContain("previousRunInputs(store.history(key).runs, run,");
-    expect(source).not.toContain("function previousRoundAttempt");
-    expect(source).not.toContain("deskOptionsKey(item.options)");
-    expect(source).not.toMatch(/item\.result\?\.coverage === "complete"/);
   });
 });
 

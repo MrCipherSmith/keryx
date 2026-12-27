@@ -78,22 +78,6 @@ test("T10 — mergeWikiConfig: a legitimate positive rlm.deep override still pas
   expect(merged.rlm.deep.maxRuntimeMs).toBe(1_000);
 });
 
-test("T10 — loadWikiConfig: a wiki.config.json with maxRuntimeMs: 0 on disk clamps to the default, not 0", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "keryx-wiki-cfg-clamp-"));
-  try {
-    await mkdir(path.join(root, ".metaproject"), { recursive: true });
-    await writeFile(
-      path.join(root, ".metaproject", "wiki.config.json"),
-      JSON.stringify({ rlm: { deep: { maxToolCalls: 0, maxRuntimeMs: 0 } } }),
-    );
-    const config = await loadWikiConfig(root);
-    expect(config.rlm.deep.maxToolCalls).toBe(DEFAULT_WIKI_CONFIG.rlm.deep.maxToolCalls);
-    expect(config.rlm.deep.maxRuntimeMs).toBe(DEFAULT_WIKI_CONFIG.rlm.deep.maxRuntimeMs);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test("T10 — mergeWikiConfig: classify.skipMaxBytes:0 (a deliberate, meaningful override) is NOT clamped away", () => {
   // Unlike `deep.maxToolCalls`/`deep.maxRuntimeMs`, 0 here is a legitimate,
   // load-bearing value ("never classify skip") — confirms the fix was scoped

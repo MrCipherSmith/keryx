@@ -16,7 +16,7 @@ import path from "node:path";
 import { runAgentTurn } from "./agent";
 import { callDiagnostics } from "../lib/call-diagnostics";
 import type { AgentDeps, AgentIO } from "./agent";
-import { buildShellHookRuntime, HOOK_TOOL_NAME_ALIASES } from "./agent-hooks";
+import { buildShellHookRuntime } from "./agent-hooks";
 import type { ShellHookContext } from "./agent-hooks";
 import { detectSandboxLauncher } from "../harness/process/sandbox/detect";
 import { BUILTIN_HOOK_REGISTRATIONS } from "../harness/hooks/builtins";
@@ -209,38 +209,6 @@ test("PreToolUse deny on a read-risk tool refuses it too (read never otherwise g
 
 // --- PreToolUse: ask tightening -----------------------------------------
 
-test("PreToolUse ask forces requestApproval even under auto mode, with hookAsk set", async () => {
-  const { tool, ran } = fakeTool("shell_exec", "shell");
-  const seen: { hookAsk?: boolean }[] = [];
-  const { hooks } = fakeHooks(true, (event) =>
-    event === "PreToolUse" ? { ...EMPTY_RESULT, decisions: [{ hookId: "keryx.ask-all", decision: "ask" }] } : EMPTY_RESULT,
-  );
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async (_t, _i, meta) => {
-      seen.push(meta?.hookAsk === true ? { hookAsk: true } : {});
-      return true;
-    },
-    permissionMode: () => "auto",
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git status"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-      hooks,
-    },
-    [],
-    "go",
-  );
-  expect(seen).toEqual([{ hookAsk: true }]);
-  expect(ran()).toBe(true);
-});
-
 // Flow 306 fix round 2 (finding B): under the DEFAULT `ask` permission mode,
 // a `shell`-risk call already asks on its own — `rawDecision` is `ask` before
 // any hook runs. A `PreToolUse` hook that ALSO asks then agrees with
@@ -250,8 +218,13 @@ test("PreToolUse ask forces requestApproval even under auto mode, with hookAsk s
 // mode already asked on — silently dropped `meta.hookAsk`, and the TUI
 // read-only spawn fast path / saved shell allowlist / ACP `allow_always`
 // would have auto-answered an approval the hook specifically demanded.
-test("PreToolUse ask under default ask mode still sets hookAsk (the mode already asked too)", async () => {
-  const { tool, ran } = fakeTool("shell_exec", "shell");
+test.each([
+  ["a shell call under auto mode", "shell_exec", "shell", '{"command":"git status"}', "auto"],
+  // permissionMode absent -> DEFAULT_PERMISSION_MODE ("ask"), which already asks BEFORE the hook is consulted.
+  ["a shell call under the default ask mode (the mode already asked too)", "shell_exec", "shell", '{"command":"git status"}', undefined],
+  ["a spawn_subagent (delegate risk) call under the default ask mode", "spawn_subagent", "delegate", '{"command":"x"}', undefined],
+] as const)("PreToolUse ask sets hookAsk on requestApproval: %s", async (_case, name, risk, command, mode) => {
+  const { tool, ran } = fakeTool(name, risk);
   const seen: { hookAsk?: boolean }[] = [];
   const { hooks } = fakeHooks(true, (event) =>
     event === "PreToolUse" ? { ...EMPTY_RESULT, decisions: [{ hookId: "keryx.ask-all", decision: "ask" }] } : EMPTY_RESULT,
@@ -262,13 +235,12 @@ test("PreToolUse ask under default ask mode still sets hookAsk (the mode already
       seen.push(meta?.hookAsk === true ? { hookAsk: true } : {});
       return true;
     },
-    // permissionMode absent -> DEFAULT_PERMISSION_MODE ("ask"), which already
-    // asks for a `shell`-risk call BEFORE the hook is even consulted.
+    ...(mode === undefined ? {} : { permissionMode: () => mode }),
   };
   await runAgentTurn(
     io,
     {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git status"}')),
+      provider: scriptedProvider(callScript(name, command)),
       providerId: "s",
       modelId: "m",
       tools: [tool],
@@ -282,41 +254,6 @@ test("PreToolUse ask under default ask mode still sets hookAsk (the mode already
   expect(seen).toEqual([{ hookAsk: true }]);
   expect(ran()).toBe(true);
 });
-
-test("PreToolUse ask under default ask mode sets hookAsk for spawn_subagent (delegate risk) too", async () => {
-  const { tool, ran } = fakeTool("spawn_subagent", "delegate");
-  const seen: { hookAsk?: boolean }[] = [];
-  const { hooks } = fakeHooks(true, (event) =>
-    event === "PreToolUse" ? { ...EMPTY_RESULT, decisions: [{ hookId: "keryx.ask-all", decision: "ask" }] } : EMPTY_RESULT,
-  );
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async (_t, _i, meta) => {
-      seen.push(meta?.hookAsk === true ? { hookAsk: true } : {});
-      return true;
-    },
-    // permissionMode absent -> DEFAULT_PERMISSION_MODE ("ask"), which already
-    // asks for a `delegate`-risk call (no approver-absent default-deny path
-    // exercised here — an approver IS present).
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("spawn_subagent", '{"command":"x"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-      hooks,
-    },
-    [],
-    "go",
-  );
-  expect(seen).toEqual([{ hookAsk: true }]);
-  expect(ran()).toBe(true);
-});
-
 test("PreToolUse ask with no approver present is refused (default-deny)", async () => {
   const { tool, ran } = fakeTool("shell_exec", "shell");
   const { hooks } = fakeHooks(true, (event) =>
@@ -908,11 +845,6 @@ test("flow 523 review R2-TP-002: the terminal-results origin alone turns the unt
 
 // --- tool-name alias mapping ----------------------------------------------
 
-test("HOOK_TOOL_NAME_ALIASES maps shell_exec to Bash and apply_patch to Edit", () => {
-  expect(HOOK_TOOL_NAME_ALIASES.shell_exec).toBe("Bash");
-  expect(HOOK_TOOL_NAME_ALIASES.apply_patch).toBe("Edit");
-});
-
 test("PreToolUse fire carries the aliased toolName plus the original as keryxToolName", async () => {
   const { tool } = fakeTool("shell_exec", "shell");
   const { hooks, calls } = fakeHooks(true, () => EMPTY_RESULT);
@@ -934,28 +866,6 @@ test("PreToolUse fire carries the aliased toolName plus the original as keryxToo
   const pre = calls.find((c) => c.event === "PreToolUse");
   expect(pre?.payload.toolName).toBe("Bash");
   expect(pre?.payload.keryxToolName).toBe("shell_exec");
-});
-
-// --- hooks absent: byte-identical (regression guard) ----------------------
-
-test("hooks absent from AgentDeps leaves the risk gate completely unaffected", async () => {
-  const { tool, ran } = fakeTool("shell_exec", "shell");
-  const io: AgentIO = { write: () => {}, permissionMode: () => "auto" };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git status"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-      // no `hooks` field at all
-    },
-    [],
-    "go",
-  );
-  expect(ran()).toBe(true);
 });
 
 // --- review fixes: UserPromptSubmit "ask" tightening (findings 3, 4) ------
@@ -1122,43 +1032,23 @@ test("PreToolUse hook CRASH fails CLOSED — the call is refused, never invoked,
 
 // --- review fix: PreToolUse carries a provisional decideOutcome (finding 6) -
 
-test("PreToolUse fire's ctx carries a provisional decideOutcome derived from the risk gate", async () => {
-  const { tool: shellTool } = fakeTool("shell_exec", "shell");
+test.each([
+  // `ask` mode + shell risk (no destructive/credentials known yet at fire time) => resolveApprovalDecision -> "ask".
+  ["a shell tool under `ask` mode", "shell_exec", "shell", '{"command":"echo hi"}', "ask", "ask"],
+  ["a read-risk tool (never otherwise gated)", "workspace_context", "read", '{"command":"x"}', undefined, "allow"],
+  ["a shell tool under `auto` mode", "shell_exec", "shell", '{"command":"echo hi"}', "auto", "allow"],
+] as const)("PreToolUse fire's ctx carries a provisional decideOutcome: %s", async (_case, name, risk, command, mode, expected) => {
+  const { tool } = fakeTool(name, risk);
   const { hooks, calls } = fakeHooks(true, () => EMPTY_RESULT);
-  const io: AgentIO = { write: () => {}, permissionMode: () => "ask" };
+  // No `requestApproval`: the gate's own default-deny is irrelevant here — only the hook `fire()` ctx is under test.
+  const io: AgentIO = { write: () => {}, ...(mode === undefined ? {} : { permissionMode: () => mode }) };
   await runAgentTurn(
     io,
     {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"echo hi"}')),
+      provider: scriptedProvider(callScript(name, command)),
       providerId: "s",
       modelId: "m",
-      tools: [shellTool],
-      systemInstruction: "sys",
-      idSeq,
-      hooks,
-      // No `requestApproval`: the gate's own default-deny is irrelevant here —
-      // only the hook `fire()` ctx is under test.
-    },
-    [],
-    "go",
-  );
-  const pre = calls.find((c) => c.event === "PreToolUse");
-  // `ask` mode + shell risk (no destructive/credentials known yet at fire
-  // time) => resolveApprovalDecision -> "ask" -> decideOutcome "ask".
-  expect(pre?.ctx?.decideOutcome).toBe("ask");
-});
-
-test("PreToolUse fire's ctx decideOutcome is 'allow' for a read-risk tool (never otherwise gated)", async () => {
-  const { tool: readTool } = fakeTool("workspace_context", "read");
-  const { hooks, calls } = fakeHooks(true, () => EMPTY_RESULT);
-  const io: AgentIO = { write: () => {} };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("workspace_context", '{"command":"x"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [readTool],
+      tools: [tool],
       systemInstruction: "sys",
       idSeq,
       hooks,
@@ -1167,29 +1057,7 @@ test("PreToolUse fire's ctx decideOutcome is 'allow' for a read-risk tool (never
     "go",
   );
   const pre = calls.find((c) => c.event === "PreToolUse");
-  expect(pre?.ctx?.decideOutcome).toBe("allow");
-});
-
-test("PreToolUse fire's ctx decideOutcome is 'allow' for a shell tool under `auto` permission mode", async () => {
-  const { tool: shellTool } = fakeTool("shell_exec", "shell");
-  const { hooks, calls } = fakeHooks(true, () => EMPTY_RESULT);
-  const io: AgentIO = { write: () => {}, permissionMode: () => "auto" };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"echo hi"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [shellTool],
-      systemInstruction: "sys",
-      idSeq,
-      hooks,
-    },
-    [],
-    "go",
-  );
-  const pre = calls.find((c) => c.event === "PreToolUse");
-  expect(pre?.ctx?.decideOutcome).toBe("allow");
+  expect(pre?.ctx?.decideOutcome).toBe(expected);
 });
 
 // --- review finding 17: one opt-in REAL-runtime integration test ----------

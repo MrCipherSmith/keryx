@@ -52,7 +52,6 @@ describe("what an edit changes", () => {
     expect(text).toContain("@@ -1,1 +1,2 @@\n-old\n+new\n+more");
     expect(text).not.toContain("Not shown in full");
     expect(card.inlineKeyboard.flat().map((button) => button.text)).toEqual(ALL);
-    expect(card.fullyShown).toBe(true);
     expect(checkTelegramHtml(card.text)).toMatchObject({ ok: true });
   });
 
@@ -73,7 +72,6 @@ describe("what an edit changes", () => {
     expect(text).toContain("First change, in src/a.ts:\n@@ -1,0 +1,1000 @@\n+line 0 ");
     expect(text).toMatch(/Not shown in full: only the start of the first change is above \(\d+ lines of 1011\); every file it touches is listed\. Full diff: Keryx Desktop → project → session → Changes/);
     expect(card.inlineKeyboard.flat().map((button) => button.text)).toEqual(ALL);
-    expect(card.fullyShown).toBe(false);
     expect(text.length).toBeLessThanOrEqual(4_096);
   });
 

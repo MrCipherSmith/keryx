@@ -10,23 +10,8 @@ import { classifyBusyDispatch } from "./busy-dispatch";
 import { formatBusLeasesLines, formatBusLogLines, formatBusPeersLines } from "./bus-panel";
 import { parseBusCommand } from "./bus-command";
 import { formatFleetSidebarWithPeers, type FleetPeer, type FleetWorker } from "./worker-fleet";
-import type { BusPeer, RenderedBusEvent } from "../bus/client";
-import { formatBusEventLine } from "../bus/display";
+import type { BusPeer } from "../bus/client";
 import type { BusEvent, PauseLease, PresenceRecord } from "../bus/schema";
-
-/** A minimal `RenderedBusEvent`, overridable per test. */
-function renderedEvent(overrides: Partial<RenderedBusEvent> = {}): RenderedBusEvent {
-  return {
-    id: "00000000-0000-4000-8000-000000000001",
-    seq: 1,
-    shortId: "00000000",
-    fromName: "release",
-    fromInstanceId: "00000000-0000-4000-8000-000000000001",
-    kind: "notice",
-    preview: "ready for review",
-    ...overrides,
-  };
-}
 
 const source = readFileSync(path.join(import.meta.dir, "tui-shell.ts"), "utf8");
 
@@ -80,6 +65,38 @@ function peer(overrides: Partial<PresenceRecord> = {}, state: "live" | "stale" =
   return { record: presence(overrides), state, ageMs: 0 };
 }
 
+/** An "@all" turns lease held by `release`, overridable per test. */
+function lease(overrides: Partial<PauseLease> = {}): PauseLease {
+  return {
+    schemaVersion: 1,
+    leaseId: "00000000-0000-4000-8000-000000000002",
+    holder: { instanceId: "00000000-0000-4000-8000-000000000001", name: "release", origin: "operator" },
+    targets: ["*"],
+    scope: "turns",
+    reason: "cutting the release branch",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    expiresAt: "2026-01-01T01:00:00.000Z",
+    requestEventSeq: 1,
+    ...overrides,
+  };
+}
+
+/** A notice from `release` to "@all", overridable per test. */
+function busEvent(overrides: Partial<BusEvent> = {}): BusEvent {
+  return {
+    schemaVersion: 1,
+    seq: 1,
+    id: "00000000-0000-4000-8000-000000000001",
+    ts: "2026-01-01T00:00:00.000Z",
+    from: { instanceId: "00000000-0000-4000-8000-000000000001", name: "release", origin: "operator" },
+    to: ["*"],
+    toLabel: "@all",
+    kind: "notice",
+    body: "ready for review",
+    ...overrides,
+  };
+}
+
 describe("formatFleetSidebarWithPeers (fleet sidebar Peers group, AC5)", () => {
   test("no peers reproduces formatFleetSidebar's own output exactly", () => {
     const workers: FleetWorker[] = [{ id: "agent:main", label: "main", status: "queued" }];
@@ -125,7 +142,6 @@ describe("formatFleetSidebarWithPeers (fleet sidebar Peers group, AC5)", () => {
   // module boundary as a plain string, not the closed `PresenceStatus` enum).
   test("an unrecognized peer status falls back to a glyph instead of throwing", () => {
     const peers: FleetPeer[] = [{ name: "release", state: "live", status: "somethingnew", activity: "" }];
-    expect(() => formatFleetSidebarWithPeers([], peers, 12)).not.toThrow();
     expect(formatFleetSidebarWithPeers([], peers, 12)).toContain("●? @release");
   });
 });
@@ -148,22 +164,6 @@ describe("classifyBusyDispatch: the bus target (AC1, AC4)", () => {
     for (const line of ["/bus @release hi", "/bus send @release hi", "/bus ask @release hi", "/bus reply abc hi", "/bus name qa"]) {
       expect(classifyBusyDispatch({ line, commandName: "/bus", ...base })).toBe("bus");
     }
-  });
-});
-
-describe("formatBusEventLine (specification §5.2: transcript rendering; review r1 F4)", () => {
-  // review r1 F4: the TUI transcript line is `../bus/display`'s own
-  // `formatBusEventLine(RenderedBusEvent)` — the ONE place both surfaces
-  // format an event line — imported directly by `tui-shell.ts`. `bus-panel.ts`
-  // no longer keeps its own copy (was a 3-arg `(fromName, kind, preview)`
-  // function with no `#seq`, which is what made a `/bus reply` id invisible
-  // to the operator in the first place).
-  test("renders ⇄ [#seq] @from kind: preview", () => {
-    expect(formatBusEventLine(renderedEvent({ seq: 7 }))).toBe("⇄ [#7] @release notice: ready for review");
-  });
-
-  test("an empty preview still renders the from/kind, just with nothing after the colon", () => {
-    expect(formatBusEventLine(renderedEvent({ kind: "handoff", preview: "" }))).toBe("⇄ [#1] @release handoff: ");
   });
 });
 
@@ -289,18 +289,8 @@ describe("/bus modal tab content builders (specification §7.2)", () => {
   });
 
   test("Leases: active leases only, holder, targets, reason, expiry", () => {
-    const lease: PauseLease = {
-      schemaVersion: 1,
-      leaseId: "00000000-0000-4000-8000-000000000002",
-      holder: { instanceId: "00000000-0000-4000-8000-000000000001", name: "release", origin: "operator" },
-      targets: ["*"],
-      scope: "turns",
-      reason: "cutting the release branch",
-      createdAt: "2026-01-01T00:00:00.000Z",
-      expiresAt: "2026-01-01T01:00:00.000Z",
-      requestEventSeq: 1,
-    };
-    const lines = formatBusLeasesLines([lease]);
+    const held = lease();
+    const lines = formatBusLeasesLines([held]);
     expect(lines[0]).toContain("turns");
     expect(lines[0]).toContain("@release");
     expect(lines[0]).toContain("@all");
@@ -316,52 +306,22 @@ describe("/bus modal tab content builders (specification §7.2)", () => {
   // this instance (specification §4.3: `["*"]` targets everyone but the
   // holder — D-03), so the operator can tell at a glance which apply to them.
   test("Leases: selfInstanceId marks a lease that targets this instance (@all)", () => {
-    const lease: PauseLease = {
-      schemaVersion: 1,
-      leaseId: "00000000-0000-4000-8000-000000000002",
-      holder: { instanceId: "00000000-0000-4000-8000-000000000001", name: "release", origin: "operator" },
-      targets: ["*"],
-      scope: "turns",
-      reason: "cutting the release branch",
-      createdAt: "2026-01-01T00:00:00.000Z",
-      expiresAt: "2026-01-01T01:00:00.000Z",
-      requestEventSeq: 1,
-    };
-    const [mine] = formatBusLeasesLines([lease], "00000000-0000-4000-8000-000000000099");
+    const held = lease();
+    const [mine] = formatBusLeasesLines([held], "00000000-0000-4000-8000-000000000099");
     expect(mine).toContain("→ you");
-    const [notMine] = formatBusLeasesLines([lease]);
+    const [notMine] = formatBusLeasesLines([held]);
     expect(notMine).not.toContain("→ you");
   });
 
   test("Leases: selfInstanceId never marks the lease's own holder (D-03)", () => {
-    const lease: PauseLease = {
-      schemaVersion: 1,
-      leaseId: "00000000-0000-4000-8000-000000000002",
-      holder: { instanceId: "00000000-0000-4000-8000-000000000001", name: "release", origin: "operator" },
-      targets: ["*"],
-      scope: "turns",
-      reason: "cutting the release branch",
-      createdAt: "2026-01-01T00:00:00.000Z",
-      expiresAt: "2026-01-01T01:00:00.000Z",
-      requestEventSeq: 1,
-    };
-    const [line] = formatBusLeasesLines([lease], "00000000-0000-4000-8000-000000000001");
+    const held = lease();
+    const [line] = formatBusLeasesLines([held], "00000000-0000-4000-8000-000000000001");
     expect(line).not.toContain("→ you");
   });
 
   test("Leases: selfInstanceId does not mark a lease that names other concrete instances only", () => {
-    const lease: PauseLease = {
-      schemaVersion: 1,
-      leaseId: "00000000-0000-4000-8000-000000000002",
-      holder: { instanceId: "00000000-0000-4000-8000-000000000001", name: "release", origin: "operator" },
-      targets: ["00000000-0000-4000-8000-000000000003"],
-      scope: "turns",
-      reason: "cutting the release branch",
-      createdAt: "2026-01-01T00:00:00.000Z",
-      expiresAt: "2026-01-01T01:00:00.000Z",
-      requestEventSeq: 1,
-    };
-    const [line] = formatBusLeasesLines([lease], "00000000-0000-4000-8000-000000000099");
+    const held = lease({ targets: ["00000000-0000-4000-8000-000000000003"] });
+    const [line] = formatBusLeasesLines([held], "00000000-0000-4000-8000-000000000099");
     expect(line).not.toContain("→ you");
   });
 
@@ -370,18 +330,11 @@ describe("/bus modal tab content builders (specification §7.2)", () => {
   // the operator's terminal.
   test("Leases: holder name and reason are displaySafe'd (review r1 F3)", () => {
     const ESC = "\x1b";
-    const lease: PauseLease = {
-      schemaVersion: 1,
-      leaseId: "00000000-0000-4000-8000-000000000002",
+    const held = lease({
       holder: { instanceId: "00000000-0000-4000-8000-000000000001", name: `evil${ESC}[31mname`, origin: "operator" },
-      targets: ["*"],
-      scope: "turns",
       reason: `cutting${ESC}[31m the release branch`,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      expiresAt: "2026-01-01T01:00:00.000Z",
-      requestEventSeq: 1,
-    };
-    const lines = formatBusLeasesLines([lease]);
+    });
+    const lines = formatBusLeasesLines([held]);
     expect(lines[0]).not.toContain(ESC);
     expect(lines[0]).toContain("evilname");
     expect(lines[0]).toContain("cutting the release branch");
@@ -409,17 +362,7 @@ describe("/bus modal tab content builders (specification §7.2)", () => {
   // review r1 F4: an operator copies either the `#seq` or the short id into
   // `/bus reply <ref>` — both must be on the line.
   test("Log: shows both #seq and the 8-character short id (review r1 F4)", () => {
-    const event: BusEvent = {
-      schemaVersion: 1,
-      seq: 42,
-      id: "a1b2c3d4-0000-4000-8000-000000000001",
-      ts: "2026-01-01T00:00:00.000Z",
-      from: { instanceId: "00000000-0000-4000-8000-000000000001", name: "release", origin: "operator" },
-      to: ["*"],
-      toLabel: "@all",
-      kind: "notice",
-      body: "ready for review",
-    };
+    const event = busEvent({ seq: 42, id: "a1b2c3d4-0000-4000-8000-000000000001" });
     const [line] = formatBusLogLines([event]);
     expect(line).toContain("#42");
     expect(line).toContain("a1b2c3d4");
@@ -429,17 +372,11 @@ describe("/bus modal tab content builders (specification §7.2)", () => {
   // same escape-sequence guard as the Peers/Leases tabs above.
   test("Log: fromName and toLabel are displaySafe'd (review r1 F3)", () => {
     const ESC = "\x1b";
-    const event: BusEvent = {
-      schemaVersion: 1,
-      seq: 1,
-      id: "00000000-0000-4000-8000-000000000001",
-      ts: "2026-01-01T00:00:00.000Z",
+    const event = busEvent({
       from: { instanceId: "00000000-0000-4000-8000-000000000001", name: `evil${ESC}[31mname`, origin: "operator" },
-      to: ["*"],
       toLabel: `@all${ESC}[31m`,
-      kind: "notice",
       body: "hi",
-    };
+    });
     const [line] = formatBusLogLines([event]);
     expect(line).not.toContain(ESC);
     expect(line).toContain("evilname");
@@ -447,17 +384,11 @@ describe("/bus modal tab content builders (specification §7.2)", () => {
   });
 
   test("Log: an external-origin sender carries the unverified mark", () => {
-    const event: BusEvent = {
-      schemaVersion: 1,
-      seq: 3,
-      id: "00000000-0000-4000-8000-000000000003",
-      ts: "2026-01-01T00:00:00.000Z",
+    const event = busEvent({
       from: { instanceId: "00000000-0000-4000-8000-000000000009", name: "scribe", origin: "external" },
       to: ["00000000-0000-4000-8000-000000000001"],
       toLabel: "@release",
-      kind: "notice",
-      body: "done",
-    };
+    });
     const [line] = formatBusLogLines([event]);
     expect(line).toContain("@scribe (external, unverified) → @release");
   });
@@ -562,8 +493,7 @@ describe("tui-shell.ts wiring (source-text audit — a renderer-less test cannot
     // `buildBusJoinCallbacks` (`./bus-join.ts`) builds both, and this exact
     // guarantee ("bail out before touching anything once destroyed") is
     // proven directly against the real function in `bus-join.test.ts`
-    // ("onEvent bails out...", "onPeers bails out..."), with a BOUNDARY test
-    // proving the non-destroyed case still fires. Nothing here can reach
+    // ("onEvent bails out...", "onPeers bails out..."). Nothing here can reach
     // that closure without a renderer, so there is no replacement audit.
 
     // review r1 F6: the join-resolution decision itself (leave a destroyed
@@ -601,23 +531,7 @@ describe("tui-shell.ts wiring (source-text audit — a renderer-less test cannot
 
   // review r1 F4: `/bus reply <ref>` goes through the client's own
   // `resolveRef`/`reply` (`../bus/client`) instead of a local id→name map.
-  //
-  // The absence half is structural (no file in the module reimplements the
-  // old, buggy "recently seen senders" map) and is scanned module-wide so it
-  // keeps working wherever the `/bus reply` dispatch ends up after
-  // tui-shell.ts is split — a plain `!source.includes(...)` on a single file
-  // would silently stop covering the code the moment that code moves.
-  //
-  // The dispatch-block check (that a parsed `reply` actually calls
-  // `client.reply(...)`) still needs a seam — SEAM REQUEST: extract a
-  // `dispatchBusCommand(parsed: ParsedBusCommand, deps): Promise<...>`
-  // (parallel to `parseBusCommand` in `./bus-command.ts`) so a headless test
-  // can call it directly with a fake `client` and assert `.reply(id, text)`
-  // was invoked — see docs/requirements/keryx-shell-split/audits-tui-other.md.
-  // Left anchored on `tui-shell.ts` alone (Priority 3: report, do not force)
-  // until that seam lands.
-  test("/bus reply goes through client.reply, no local recentBusSenders map", () => {
-    expect(readTuiModuleSources()).not.toContain("recentBusSenders");
+  test("/bus reply goes through client.reply", () => {
     const replyIdx = source.indexOf('if (parsed.kind === "reply") {');
     expect(replyIdx).toBeGreaterThanOrEqual(0);
     const block = source.slice(replyIdx, source.indexOf("return;", replyIdx));
@@ -697,7 +611,7 @@ describe("flow 274 T7 — TUI bus delivery wiring (source-text audit)", () => {
     expect(end).toBeGreaterThan(start);
     const block = source.slice(start, end);
     expect(block).toContain("drainSites.workInFlight()");
-    expect(block).toContain("turnLoop.queue.length === 0");
+    expect(block).toContain("turnLoop.queue.length === 0 &&");
     expect(block).toContain("inbox: busInbox,");
     expect(block).toContain("consecutiveAutoWakes");
     expect(block).toContain("resolveMaxAutoWake()");

@@ -13,9 +13,6 @@ export type MarkdownHeading = { level: number; text: string; slug: string };
 
 export type SectionFound = {
   found: true;
-  /** The heading text as written, without hashes and closing hashes. */
-  heading: string;
-  level: number;
   /** The section, heading line included, byte for byte as in the file. */
   text: string;
   /** UTF-8 size of {@link text}: what the resolver counts against the budget. */
@@ -24,7 +21,6 @@ export type SectionFound = {
 
 export type SectionMissing = {
   found: false;
-  anchor: string;
   reason: string;
   /** Heading texts the file does have, in order, so a caller can suggest one. */
   available: string[];
@@ -123,7 +119,7 @@ function matchesAnchor(heading: MarkdownHeading, wanted: string, wantedSlug: str
 export function extractSection(markdown: string, anchor: string): SectionResult {
   const headings = scanHeadings(markdown);
   const wanted = anchor.trim().replace(/^#+\s*/, "").trim();
-  const missing = (reason: string): SectionMissing => ({ found: false, anchor, reason, available: headings.map((h) => h.text) });
+  const missing = (reason: string): SectionMissing => ({ found: false, reason, available: headings.map((h) => h.text) });
   if (wanted === "") return missing("anchor is empty");
 
   const wantedSlug = slugifyHeading(wanted);
@@ -133,5 +129,5 @@ export function extractSection(markdown: string, anchor: string): SectionResult 
 
   const next = headings.slice(index + 1).find((candidate) => candidate.level <= heading.level);
   const text = markdown.slice(heading.start, next?.start ?? markdown.length);
-  return { found: true, heading: heading.text, level: heading.level, text, bytes: Buffer.byteLength(text, "utf8") };
+  return { found: true, text, bytes: Buffer.byteLength(text, "utf8") };
 }

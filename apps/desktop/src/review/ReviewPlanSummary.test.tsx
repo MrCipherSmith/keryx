@@ -37,7 +37,6 @@ test("ReviewPlanSummary marks unavailable or incomplete plan/file data without i
   const html = renderToStaticMarkup(createElement(ReviewPlanSummary, { data: { ...data, filesComplete: false, checks: [] } }));
   expect(html).toContain("File list is partial or unavailable.");
   expect(html).toContain("No reviewer assignments are recorded in this plan.");
-  expect(html).not.toContain("review-security-code");
 });
 
 test("ReviewPlanSummary labels missing preparation facts and never substitutes a stale percentage", () => {
@@ -56,7 +55,6 @@ test("ReviewPlanSummary separates completed assignments from a finished review",
     assignmentProgress: { planned: 15, finished: 15, completed: 15 },
   } }));
   expect(preparing).toContain("Current stage: All reviewer assignments finished · preparing final checks and report");
-  expect(preparing).not.toContain("Current stage: Review finished");
 
   const finished = renderToStaticMarkup(createElement(ReviewPlanSummary, { data: {
     ...data,
@@ -85,7 +83,6 @@ test("ReviewPlanSummary shows each dispatched assignment's tier, provider/model,
   expect(html).toContain("Wave 2 · Selected tier: strong");
   expect(html).toContain("Dispatch model: anthropic / claude-sonnet");
   expect(html).toContain("security-sensitive project reviewer");
-  expect(html).toContain("Show reviewer assignments");
 });
 
 test("ReviewPlanSummary lists files as GitHub does: quiet directory, file name, coloured counts and a diffstat", () => {

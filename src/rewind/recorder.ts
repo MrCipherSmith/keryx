@@ -42,7 +42,6 @@ export interface RewindRecorder {
   previewRestore?(seq: number, signal: AbortSignal): Promise<RewindRestorePlan>;
   /** After the conversation is cut at `seq`, later snapshots no longer point at a real message: keep them as file-only restore points. */
   detachHistoryAfter(seq: number): Promise<void>;
-  enabled(): boolean;
 }
 
 export function rewindDisabledByEnv(env: Record<string, string | undefined> = process.env): boolean {
@@ -118,7 +117,6 @@ export function createRewindRecorder(options: RewindRecorderOptions): RewindReco
   };
 
   return {
-    enabled,
     beginTurn(input) {
       turn = { archiveIndex: input.archiveIndex, prompt: input.prompt };
     },

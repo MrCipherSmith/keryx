@@ -412,8 +412,6 @@ export async function installBundledRules(
   outcomes: RetiredRuleOutcome[];
   overrideOutcomes: ProjectOverrideOutcome[];
   registryMoves: MovedRegistryEntry[];
-  /** The stack packs whose rules this run installed under `rules/stacks/`. */
-  stackPacks: string[];
   warning: string | null;
 }> {
   const sourcePathFor = seams.sourcePathFor ?? bundledRulesSourcePath;
@@ -475,7 +473,6 @@ export async function installBundledRules(
     outcomes,
     overrideOutcomes,
     registryMoves,
-    stackPacks: stackInstall.installed,
     warning: warnings.length === 0 ? null : warnings.join("; "),
   };
 }
@@ -491,14 +488,13 @@ async function installStackPackRules(
   metaprojectRoot: string,
   stacksSourceRoot: string,
   packs: readonly string[],
-): Promise<{ installed: string[]; warnings: string[] }> {
-  const installed: string[] = [];
+): Promise<{ warnings: string[] }> {
   const warnings: string[] = [];
   const toInstall = packs.filter((pack) => existsSync(bundledPackRulesPath(stacksSourceRoot, pack)));
-  if (toInstall.length === 0) return { installed, warnings };
+  if (toInstall.length === 0) return { warnings };
   const stacksTarget = path.join(metaprojectRoot, "rules", STACK_RULES_LAYER_DIR);
   const root = await checkInstallDestination(stacksTarget, path.relative(metaprojectRoot, stacksTarget));
-  if (!root.usable) return { installed, warnings: [root.warning] };
+  if (!root.usable) return { warnings: [root.warning] };
   const projectRoot = path.dirname(metaprojectRoot);
   const known = await readKnownHashes(projectRoot, STACK_RULES_RECORD, `.metaproject/rules/${STACK_RULES_LAYER_DIR}/`);
   const record: Record<string, string> = { ...known.recorded };
@@ -525,13 +521,12 @@ async function installStackPackRules(
     for (const [file, bytes] of files) {
       if (!preserved.kept.has(file)) record[stackRuleRel(pack, file)] = sha256Bytes(bytes);
     }
-    installed.push(pack);
   }
   const recordError = await writeHashRecord(projectRoot, STACK_RULES_RECORD, record);
   if (recordError !== null) {
     warnings.push(`${STACK_RULES_RECORD} could not be written (${recordError}); the next \`keryx update\` cannot tell an edited stack rule from an older keryx version of it`);
   }
-  return { installed, warnings };
+  return { warnings };
 }
 
 /**

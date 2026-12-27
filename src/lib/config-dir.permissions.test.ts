@@ -69,21 +69,40 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
+/**
+ * Every writer, driven by the two loops below. `wideFile: false` keeps a writer out of the widened-FILE loop:
+ * `saveApiKey` shares `auth.json` with `saveShellConfig`, and the credential store refuses a widened file instead.
+ * `saveShellPermissions` and `saveSandboxDefaults` were missed by an earlier sweep; the former decides which shell
+ * commands run without asking.
+ */
+const writers: ReadonlyArray<{ name: string; file: string; wideFile: boolean; write: () => void }> = [
+  { name: "saveShellConfig", file: "auth.json", wideFile: true, write: () => saveShellConfig({ provider: "openrouter" }, configDir) },
+  { name: "saveApiKey", file: "auth.json", wideFile: false, write: () => saveApiKey("OPENROUTER_API_KEY", "not-a-real-key", configDir) },
+  { name: "saveServeConfig", file: "serve.json", wideFile: true, write: () => expect(saveServeConfig(defaultServeConfig("cred-id"), configDir)).toBe(true) },
+  {
+    name: "saveProjectRegistry, through registerProject",
+    file: "projects.json",
+    wideFile: true,
+    write: () => {
+      const project = path.join(base, "project");
+      mkdirSync(path.join(project, ".metaproject"), { recursive: true });
+      expect(registerProject(project, { dir: configDir }).ok).toBe(true);
+    },
+  },
+  { name: "issueServeToken", file: "serve-credentials.json", wideFile: false, write: () => expect(issueServeToken(configDir).ok).toBe(true) },
+  { name: "saveShellPermissions", file: "permissions.json", wideFile: true, write: () => saveShellPermissions({ allow: ["git status"] }, configDir) },
+  { name: "saveSandboxDefaults", file: "sandbox.json", wideFile: true, write: () => saveSandboxDefaults({ maskMode: "auto" }, configDir) },
+];
+
 describe("ensureKeryxConfigDir", () => {
-  test("creates the directory owner-only under a permissive umask", () => {
-    if (process.platform === "win32") {
-      return;
-    }
+  test.skipIf(process.platform === "win32")("creates the directory owner-only under a permissive umask", () => {
     const created = ensureKeryxConfigDir(configDir);
 
     expect(created).toBe(configDir);
     expect(mode(configDir)).toBe("700");
   });
 
-  test("tightens a directory that already exists group-writable", () => {
-    if (process.platform === "win32") {
-      return;
-    }
+  test.skipIf(process.platform === "win32")("tightens a directory that already exists group-writable", () => {
     widenConfigDir();
 
     ensureKeryxConfigDir(configDir);
@@ -96,12 +115,9 @@ describe("ensureKeryxConfigDir", () => {
     expect(ensureKeryxConfigDir(configDir)).toBe(keryxConfigDir(configDir));
   });
 
-  test("never throws when the directory cannot be created", () => {
+  test.skipIf(process.platform === "win32")("never throws when the directory cannot be created", () => {
     // Best-effort by contract: every caller treats a persistence failure as
     // "the operator re-enters it next time", not as a crash.
-    if (process.platform === "win32") {
-      return;
-    }
     const locked = path.join(base, "locked");
     mkdirSync(locked, { recursive: true });
     chmodSync(locked, 0o500);
@@ -131,27 +147,15 @@ describe("every writer tightens a FILE that already exists too wide", () => {
     return file;
   }
 
-  test("saveShellConfig, over an auth.json that already exists 0664", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    const file = widenFile("auth.json");
+  for (const { name, file, write } of writers.filter((writer) => writer.wideFile)) {
+    test.skipIf(process.platform === "win32")(`${name}, over a ${file} that already exists 0664`, () => {
+      const target = widenFile(file);
 
-    saveShellConfig({ provider: "openrouter" }, configDir);
+      write();
 
-    expect(mode(file)).toBe("600");
-  });
-
-  test("saveServeConfig, over a serve.json that already exists 0664", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    const file = widenFile("serve.json");
-
-    expect(saveServeConfig(defaultServeConfig("cred-id"), configDir)).toBe(true);
-
-    expect(mode(file)).toBe("600");
-  });
+      expect(mode(target)).toBe("600");
+    });
+  }
 
   test("the credential store REFUSES a widened file rather than tightening it", () => {
     // Deliberately different from the other three, and stronger. A widened
@@ -172,47 +176,19 @@ describe("every writer tightens a FILE that already exists too wide", () => {
     expect(readFileSync(file, "utf8")).toBe("{}\n");
   });
 
-  test("a NEW credential store is created owner-only", () => {
+  test.skipIf(process.platform === "win32")("a NEW credential store is created owner-only", () => {
     // The positive half, so the refusal above is not the only thing measured.
-    if (process.platform === "win32") {
-      return;
-    }
     expect(issueServeToken(configDir).ok).toBe(true);
 
     expect(mode(path.join(configDir, "serve-credentials.json"))).toBe("600");
   });
 
-  test("saveShellPermissions, over a permissions.json that already exists 0664", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    const file = widenFile("permissions.json");
-
-    saveShellPermissions({ allow: ["git status"] }, configDir);
-
-    expect(mode(file)).toBe("600");
-  });
-
-  test("saveSandboxDefaults, over a sandbox.json that already exists 0664", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    const file = widenFile("sandbox.json");
-
-    saveSandboxDefaults({ maskMode: "auto" }, configDir);
-
-    expect(mode(file)).toBe("600");
-  });
-
-  test("the quarantine copy of a damaged registry is owner-only", () => {
+  test.skipIf(process.platform === "win32")("the quarantine copy of a damaged registry is owner-only", () => {
     // `copyFileSync` carries the SOURCE file's mode, so repairing a registry
     // that was group-readable left a group-readable copy sitting beside the
     // freshly-tightened original — measured by a review as 0664 next to 0600.
     // Unreachable today because the directory is 0700, which is exactly the
     // reasoning that justified leaving the directory hole open for two rounds.
-    if (process.platform === "win32") {
-      return;
-    }
     const file = widenFile("projects.json");
     writeFileSync(file, "{not json", "utf8");
     chmodSync(file, 0o664);
@@ -227,93 +203,26 @@ describe("every writer tightens a FILE that already exists too wide", () => {
     expect(mode(path.join(configDir, copies[0]!))).toBe("600");
     expect(mode(file)).toBe("600");
   });
-
-  test("the project registry, over a projects.json that already exists 0664", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    const file = widenFile("projects.json");
-    const project = path.join(base, "registry-project");
-    mkdirSync(path.join(project, ".metaproject"), { recursive: true });
-
-    expect(registerProject(project, { dir: configDir }).ok).toBe(true);
-
-    expect(mode(file)).toBe("600");
-  });
 });
 
 describe("every writer of the shared config directory tightens it", () => {
-  test("saveShellConfig", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
+  for (const { name, file, write } of writers) {
+    test.skipIf(process.platform === "win32")(name, () => {
+      widenConfigDir();
 
-    saveShellConfig({ provider: "openrouter" }, configDir);
+      write();
 
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "auth.json"))).toBe("600");
-  });
+      expect(mode(configDir)).toBe("700");
+      expect(mode(path.join(configDir, file))).toBe("600");
+    });
+  }
 
-  test("saveApiKey", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
-
-    saveApiKey("OPENROUTER_API_KEY", "not-a-real-key", configDir);
-
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "auth.json"))).toBe("600");
-  });
-
-  test("saveServeConfig", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
-
-    expect(saveServeConfig(defaultServeConfig("cred-id"), configDir)).toBe(true);
-
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "serve.json"))).toBe("600");
-  });
-
-  test("saveProjectRegistry, through registerProject", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
-    const project = path.join(base, "project");
-    mkdirSync(path.join(project, ".metaproject"), { recursive: true });
-
-    expect(registerProject(project, { dir: configDir }).ok).toBe(true);
-
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "projects.json"))).toBe("600");
-  });
-
-  test("issueServeToken", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
-
-    expect(issueServeToken(configDir).ok).toBe(true);
-
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "serve-credentials.json"))).toBe("600");
-  });
-
-  test("the session store, which creates the shared directory on `keryx shell`", () => {
+  test.skipIf(process.platform === "win32")("the session store, which creates the shared directory on `keryx shell`", () => {
     // The writer the first sweep missed. `createSession` used a mode-less
     // recursive `mkdirSync`, and with `KERYX_DATA_DIR` unset its top level IS
     // this directory — so on a fresh install under `umask 002` the first
     // `keryx shell` created `~/.local/share/keryx` at 0775 before any config
     // writer existed to tighten it, and every level of `sessions/` with it.
-    if (process.platform === "win32") {
-      return;
-    }
     const previousXdg = process.env.XDG_DATA_HOME;
     process.env.XDG_DATA_HOME = base;
     try {
@@ -343,13 +252,10 @@ describe("every writer of the shared config directory tightens it", () => {
     }
   });
 
-  test("the session store tightens levels that ALREADY exist wide", () => {
+  test.skipIf(process.platform === "win32")("the session store tightens levels that ALREADY exist wide", () => {
     // `mode` on `mkdirSync` is a no-op on an existing directory, so an install
     // upgraded from a release without this fix keeps its 0775 `sessions/`
     // forever unless something walks down and forces each level.
-    if (process.platform === "win32") {
-      return;
-    }
     const previousXdg = process.env.XDG_DATA_HOME;
     process.env.XDG_DATA_HOME = base;
     try {
@@ -372,15 +278,12 @@ describe("every writer of the shared config directory tightens it", () => {
     }
   });
 
-  test("the session store tightens sessions/ under KERYX_DATA_DIR too", () => {
+  test.skipIf(process.platform === "win32")("the session store tightens sessions/ under KERYX_DATA_DIR too", () => {
     // The first version of this fix skipped the walk entirely when the data
     // root was not the shared config directory — scoped to the call site the
     // finding named, again — so every install that sets `KERYX_DATA_DIR` kept a
     // permanently group-writable `sessions/`, and transcripts anyone in the
     // group could read or unlink.
-    if (process.platform === "win32") {
-      return;
-    }
     const dataDir = path.join(base, "data");
     mkdirSync(path.join(dataDir, "sessions"), { recursive: true });
     chmodSync(dataDir, 0o775);
@@ -415,7 +318,7 @@ describe("every writer of the shared config directory tightens it", () => {
     expect(mode(dataDir)).toBe("775");
   });
 
-  test("a KERYX_DATA_DIR whose OWN path contains `sessions` is not walked from the wrong root", () => {
+  test.skipIf(process.platform === "win32")("a KERYX_DATA_DIR whose OWN path contains `sessions` is not walked from the wrong root", () => {
     // The fixture the previous version of this guard used could not fail:
     // `<tmp>/keryx-configdir-mode-XXXX/data` contains no `sessions` segment, so
     // an implementation that searched the path for the FIRST `/sessions/` gave
@@ -423,9 +326,6 @@ describe("every writer of the shared config directory tightens it", () => {
     // watched the walk chmod both `<base>/sessions` — a directory shared with
     // whatever else lives there — and the data root itself, while the comment
     // beside it claimed the data root was left alone.
-    if (process.platform === "win32") {
-      return;
-    }
     const outer = path.join(base, "sessions");
     const dataDir = path.join(outer, "keryx");
     mkdirSync(path.join(dataDir, "sessions"), { recursive: true });
@@ -454,40 +354,9 @@ describe("every writer of the shared config directory tightens it", () => {
     expect({ level: "above it", mode: mode(outer) }).toEqual({ level: "above it", mode: "775" });
   });
 
-  test("saveShellPermissions", () => {
-    // Missed by the round-3 sweep. It shares a directory with `auth.json` and,
-    // on a host where `KERYX_DATA_DIR` is set so `createSession` never touches
-    // the config dir, it is the writer that CREATES it — at 0775. It is also
-    // the file that decides which shell commands run without asking.
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
-
-    saveShellPermissions({ allow: ["git status"] }, configDir);
-
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "permissions.json"))).toBe("600");
-  });
-
-  test("saveSandboxDefaults", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
-
-    saveSandboxDefaults({ maskMode: "auto" }, configDir);
-
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "sandbox.json"))).toBe("600");
-  });
-
-  test("saveShellPermissions and saveSandboxDefaults CREATE the directory owner-only", () => {
+  test.skipIf(process.platform === "win32")("saveShellPermissions and saveSandboxDefaults CREATE the directory owner-only", () => {
     // The sharper case: no other writer has run, so whatever mode these two
     // leave is the mode `auth.json` is later created into.
-    if (process.platform === "win32") {
-      return;
-    }
     saveShellPermissions({ allow: ["git status"] }, configDir);
     expect(mode(configDir)).toBe("700");
 
@@ -496,14 +365,11 @@ describe("every writer of the shared config directory tightens it", () => {
     expect(mode(configDir)).toBe("700");
   });
 
-  test("a later writer does not re-loosen what an earlier one tightened", () => {
+  test.skipIf(process.platform === "win32")("a later writer does not re-loosen what an earlier one tightened", () => {
     // The realistic ordering: serve tightens, then the operator opens the shell
     // and switches model. A mode-less `mkdirSync` there is harmless on an
     // existing directory, but any writer that re-created or re-chmodded it wide
     // would silently reopen the hole this file exists to close.
-    if (process.platform === "win32") {
-      return;
-    }
     widenConfigDir();
     expect(issueServeToken(configDir).ok).toBe(true);
     expect(mode(configDir)).toBe("700");

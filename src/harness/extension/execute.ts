@@ -1,5 +1,4 @@
-// Extension execution — canonical dispatch, escalation gate, and NEEDS_CONTEXT
-// retry (flow 023, R2-1 / W12+ / W15+ / T6, reviewer track: security/contract).
+// Extension execution — canonical dispatch and escalation gate (flow 023, R2-1 / W12+ / W15+ / T6, reviewer track: security/contract).
 //
 // Composes ONLY already-GREEN modules — no rewrite of prior behavior:
 //   - W15 registry (`registerExtension`/`CapabilityGrant`) bounds discovery:
@@ -56,7 +55,6 @@ export interface DispatchExtensionInput {
   canonicalContractVersion: string;
   task: { title: string; description: string };
   acceptanceCriteria: string[];
-  dispatchArtifact: DispatchArtifactRef;
   resultArtifact: DispatchArtifactRef;
 }
 
@@ -264,78 +262,4 @@ export function evaluateExtensionGrant(
   }
 
   return { ok: true };
-}
-
-// ---------------------------------------------------------------------------
-// retryWithContext — NEEDS_CONTEXT same-id / add-only artifact / immutable prior.
-// ---------------------------------------------------------------------------
-
-/** A bounded context artifact reference. */
-export interface ArtifactRefLike {
-  path: string;
-  kind: string;
-  exists: boolean;
-}
-
-/** Inputs to {@link retryWithContext}. */
-export interface RetryWithContextInput {
-  priorAttempt: {
-    dispatchId: string;
-    contextRefs: ArtifactRefLike[];
-    childResult: ParsedChildResult;
-  };
-  missingArtifactRef: ArtifactRefLike;
-  /** MUST equal `priorAttempt.dispatchId`; a mismatch is refused. */
-  dispatchId: string;
-}
-
-/** Injected dependencies — none. */
-export type RetryWithContextDeps = Record<string, never>;
-
-/** Result of {@link retryWithContext}. */
-export type RetryWithContextResult =
-  | {
-      ok: true;
-      retryDispatch: { dispatchId: string; contextRefs: ArtifactRefLike[] };
-      addedContext: string[];
-    }
-  | { ok: false; reason: string };
-
-/**
- * Handle a NEEDS_CONTEXT child result naming ONE missing bounded artifact by
- * producing a retry dispatch with the SAME dispatch id that adds ONLY that
- * artifact to the bounded context.
- *
- * Fail-closed: only a NEEDS_CONTEXT prior result may retry, and only for the
- * SAME dispatch id (never silently retries a different dispatch). NEVER mutates
- * `priorAttempt` — the retry's context is a fresh array `[...prior, missing]`,
- * so the frozen prior record is deep-equal before and after.
- */
-export function retryWithContext(
-  input: RetryWithContextInput,
-  _deps: RetryWithContextDeps,
-): RetryWithContextResult {
-  const { priorAttempt, missingArtifactRef, dispatchId } = input;
-
-  if (priorAttempt.childResult.canonical.status !== "NEEDS_CONTEXT") {
-    return {
-      ok: false,
-      reason: "Retry refused: only a NEEDS_CONTEXT prior result may be retried.",
-    };
-  }
-  if (dispatchId !== priorAttempt.dispatchId) {
-    return {
-      ok: false,
-      reason: "Retry refused: dispatchId does not match the prior attempt.",
-    };
-  }
-
-  return {
-    ok: true,
-    retryDispatch: {
-      dispatchId: priorAttempt.dispatchId,
-      contextRefs: [...priorAttempt.contextRefs, missingArtifactRef],
-    },
-    addedContext: [missingArtifactRef.path],
-  };
 }

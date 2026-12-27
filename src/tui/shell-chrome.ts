@@ -445,8 +445,6 @@ export interface ShellChrome {
 
   /** True while the `/` dropdown is open AND owns the keyboard. */
   menuActive(): boolean;
-  /** Close the dropdown and hand the keyboard back to the composer. */
-  closeMenu(): void;
   /**
    * Hide the dropdown and release its keyboard claim WITHOUT clearing the
    * composer or grabbing focus — for callers about to raise an overlay (an
@@ -456,8 +454,6 @@ export interface ShellChrome {
    * menu. Idempotent.
    */
   hideMenu(): void;
-  /** Re-run the menu filter against the current composer value. */
-  refilterMenu(): void;
 
   /**
    * True while any overlay owns the keyboard: the dock, a `withOverlay` run, or
@@ -1830,9 +1826,7 @@ export async function createShellChrome(
     syncComposerHeight,
 
     menuActive: () => menu.visible && menuNav,
-    closeMenu,
     hideMenu,
-    refilterMenu: refilter,
 
     overlayActive,
     addOverlaySource,

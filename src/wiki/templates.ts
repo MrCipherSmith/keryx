@@ -48,7 +48,6 @@ export const WIKI_COVERAGE_VERDICTS = [
   "unknown",
   "not-applicable",
 ] as const;
-export type WikiCoverageVerdict = (typeof WIKI_COVERAGE_VERDICTS)[number];
 
 export const WIKI_QUESTIONS_HEADING = "Questions this page must close";
 

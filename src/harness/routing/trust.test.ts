@@ -13,7 +13,6 @@ import {
   loadRoutingTrustStore,
   revokeProjectRouting,
   routingLayerFingerprint,
-  routingTrustKey,
 } from "./trust";
 import type { RoutingConfigLayer } from "./config";
 
@@ -69,11 +68,6 @@ test("approval is keyed by PROJECT ROOT — two different projects with the same
   await approveProjectRouting(cwdA, TABLE, configDir);
   expect(isProjectRoutingApproved(cwdA, TABLE, configDir)).toBe(true);
   expect(isProjectRoutingApproved(cwdB, TABLE, configDir)).toBe(false);
-});
-
-test("routingTrustKey normalizes to an absolute path — a relative cwd and its absolute form key the same", async () => {
-  const cwd = await tempDir("keryx-routing-trust-cwd-");
-  expect(routingTrustKey(cwd)).toBe(path.resolve(cwd));
 });
 
 test("revokeProjectRouting withdraws approval", async () => {

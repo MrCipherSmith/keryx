@@ -3,13 +3,11 @@
 // used to accept it; a review is finished when `keryx review complete` accepts
 // the package, not when the model stops writing. Deterministic: no model judges.
 
-import { constants, readFileSync, type Dirent, type Stats } from "node:fs";
-import { lstat, opendir, readdir, readFile, stat } from "node:fs/promises";
+import { readFileSync, type Dirent } from "node:fs";
+import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { createHash } from "node:crypto";
 import { resolveProjectActiveReview, sessionReleasedReviewIds } from "./active-review";
 import { reviewCompletionBlockers, reviewsRoot } from "./managed";
-import { SCRATCH_DIR } from "./mutate";
 import { readManifestHead } from "./package-location";
 import { lastPassOf, listReviewStates } from "./review-state";
 import { parseReviewResult } from "./ledger";
@@ -32,72 +30,7 @@ export type OpenManagedReview = {
   rawResults?: number | undefined;
   /** Dispatches the package planned (`drivers/*.json`, one per reviewer and wave); 0 or undefined when unknown. */
   plannedDispatches?: number | undefined;
-  /**
-   * Changes whenever the package or the working data under it gains or changes an artifact within what the gate reads:
-   * at most {@link MAX_SIGNATURE_FILES} entries per tree (data/review and the package), newest first, with the mutation
-   * scratch left out. A tree larger than that ends in the truncation marker, and a change past that point is not seen.
-   */
-  signature: string;
 };
-
-/** At most this many file hashes are remembered between stops; the oldest goes first. */
-export const MAX_HASHED_FILES = 4096;
-/** The trees the gate signs per stop: the working data under `data/review` and the package itself. */
-export const SIGNATURE_WALKS_PER_STOP = 2;
-/**
- * Entries (files and directories) one {@link dirSignature} walk visits before it stops and marks the signature
- * truncated. The gate walks {@link SIGNATURE_WALKS_PER_STOP} trees per stop, so their budgets together stay within
- * {@link MAX_HASHED_FILES}: an unchanged tree is then served entirely from the hash cache on the next stop.
- */
-export const MAX_SIGNATURE_FILES = MAX_HASHED_FILES / SIGNATURE_WALKS_PER_STOP;
-/**
- * A remembered hash is reused only for a file whose timestamps were already this much older than the moment it was
- * hashed. Inside a filesystem's timestamp granularity a same-size rewrite can leave size and times unchanged (git's
- * "racily clean" entries); such a file is hashed again on every stop.
- */
-const RACY_WINDOW_MS = 2_000;
-/** File -> its stat key and content hash, so a stop re-reads only the files that changed since the last one. */
-const fileHashes = new Map<string, { key: string; hash: string }>();
-
-/** The number of file hashes currently remembered (for tests). */
-export const hashedFileCount = (): number => fileHashes.size;
-
-let fileReads = 0;
-/** How many times {@link fileHash} actually read a file's bytes (a cache miss), since the process started (for tests). */
-export const hashReadCount = (): number => fileReads;
-
-/**
- * A file larger than this is signed by its size, times and inode instead of its content, so one evaluation never reads
- * more than this from one file (a log redirected into a package can grow without bound). A rewrite of such a file with
- * the same bytes then reads as a change.
- */
-export const MAX_CONTENT_HASH_BYTES = 1024 * 1024;
-
-/**
- * `now` is injectable so a test can age a file past {@link RACY_WINDOW_MS} without sleeping. Anything that is not a
- * regular file (a FIFO, a socket, a device) is never opened: reading a FIFO blocks until a writer appears.
- */
-export async function fileHash(file: string, now: number = Date.now()): Promise<string> {
-  return hashWithInfo(file, await stat(file).catch(() => undefined), now);
-}
-
-/** {@link fileHash} for a file whose stat the caller already holds. */
-async function hashWithInfo(file: string, info: Stats | undefined, now: number = Date.now()): Promise<string> {
-  if (info === undefined) return "unreadable";
-  if (!info.isFile()) return `special:${(info.mode & constants.S_IFMT).toString(8)}`;
-  const key = `${info.size}:${info.mtimeMs}:${info.ctimeMs}:${info.ino}`;
-  if (info.size > MAX_CONTENT_HASH_BYTES) return `meta:${key}`;
-  const hit = fileHashes.get(file);
-  if (hit !== undefined && hit.key === key) return hit.hash;
-  fileReads += 1;
-  const hash = await readFile(file).then((body) => createHash("sha256").update(body).digest("hex")).catch(() => "unreadable");
-  fileHashes.delete(file);
-  if (hash !== "unreadable" && now - Math.max(info.mtimeMs, info.ctimeMs) > RACY_WINDOW_MS) {
-    fileHashes.set(file, { key, hash });
-    if (fileHashes.size > MAX_HASHED_FILES) fileHashes.delete(fileHashes.keys().next().value as string);
-  }
-  return hash;
-}
 
 /** Thrown when the turn's signal aborts a gate scan; `name` is `AbortError` so callers can tell it from a failed read. */
 export class ReviewGateAbortedError extends Error {
@@ -109,83 +42,6 @@ export class ReviewGateAbortedError extends Error {
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted === true) throw new ReviewGateAbortedError();
-}
-
-/** Appended where a walk ran out of budget; fixed text keeps an unchanged tree's signature stable. */
-export const TRUNCATION_MARKER = "…truncated";
-
-type SignatureOptions = {
-  /** Absolute paths never walked or hashed. */
-  skip?: ReadonlySet<string> | undefined;
-  /** Entries this walk may still visit; shared by the recursion so one tree has one budget. */
-  budget?: { remaining: number };
-  signal?: AbortSignal | undefined;
-  /** The clock {@link fileHash} judges a file's age by; a test moves it instead of sleeping. */
-  now?: number | undefined;
-};
-
-/**
- * At most `limit` entries of `dir`, in the order the filesystem lists them (stable for an unchanged directory), and
- * whether it holds more. A directory of 10^5 entries costs `limit` reads, not a full listing and sort.
- */
-async function listEntries(dir: string, limit: number): Promise<{ entries: Dirent[]; more: boolean }> {
-  const handle = await opendir(dir);
-  try {
-    const entries: Dirent[] = [];
-    for (let entry = await handle.read(); entry !== null; entry = await handle.read()) {
-      if (entries.length >= limit) return { entries, more: true };
-      entries.push(entry);
-    }
-    return { entries, more: false };
-  } finally {
-    // Bun 1.3 returns void here, while Node returns a Promise. Await supports both;
-    // calling .catch() on the result discards a successful listing on older Bun.
-    await handle.close();
-  }
-}
-
-/** Code-unit order: deterministic, and far cheaper than locale collation. */
-const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
-/**
- * A signature of the files under `dir` (by content; a file unchanged since the last stop is not read again, and one
- * over {@link MAX_CONTENT_HASH_BYTES} is signed by its metadata): at most {@link MAX_SIGNATURE_FILES} entries (files
- * and directories), newest first by mtime and then by name, with `skip` left out and symlinks and special files never
- * read. Newest first, so when the budget runs out what is cut off is the oldest history, not what this session just
- * wrote. A directory is listed only as far as the budget can reach. When the budget runs out the signature ends in
- * {@link TRUNCATION_MARKER}, so a change past that point is not seen.
- */
-async function dirSignature(dir: string, options: SignatureOptions = {}): Promise<string> {
-  const { skip, signal, now } = options;
-  const budget = options.budget ?? { remaining: MAX_SIGNATURE_FILES };
-  try {
-    const { entries, more } = await listEntries(dir, budget.remaining + 1);
-    const walked = entries
-      .map((entry) => ({ entry, file: path.join(dir, entry.name) }))
-      .filter(({ entry, file }) => !entry.isSymbolicLink() && skip?.has(file) !== true);
-    const dated = await mapBounded(walked, SCAN_CONCURRENCY, async (item) => ({ ...item, info: await lstat(item.file).catch(() => undefined) }));
-    dated.sort((a, b) => (b.info?.mtimeMs ?? 0) - (a.info?.mtimeMs ?? 0) || byName(a.entry.name, b.entry.name));
-    const parts: string[] = [];
-    for (const { entry, file, info } of dated) {
-      throwIfAborted(signal);
-      if (budget.remaining <= 0) {
-        parts.push(TRUNCATION_MARKER);
-        return parts.join(",");
-      }
-      budget.remaining -= 1;
-      // The stat is the authority on the type; a filesystem that lists an entry with no type still gets it right.
-      const isDirectory = info?.isDirectory() ?? entry.isDirectory();
-      const content = isDirectory ? await dirSignature(file, { skip, budget, signal, now }) : await hashWithInfo(file, info, now);
-      parts.push(`${entry.name}:${content}`);
-    }
-    // The listing stopped short of the directory's end: what it did not list is not seen either.
-    if (more) parts.push(TRUNCATION_MARKER);
-    return parts.join(",");
-  } catch (error) {
-    // A cancelled scan must reach the caller; every other failure keeps the old meaning of "nothing readable here".
-    if (error instanceof ReviewGateAbortedError) throw error;
-    return "";
-  }
 }
 
 type PackageCandidate = { dir: string; mtime: number; id: string; root: string };
@@ -391,9 +247,6 @@ const GREP_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-m", "--max-count", "-
 const READER_VALUE_OPTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   head: HEAD_TAIL_VALUE_OPTIONS,
   tail: HEAD_TAIL_VALUE_OPTIONS,
-  cat: NO_VALUE_OPTIONS,
-  less: NO_VALUE_OPTIONS,
-  more: NO_VALUE_OPTIONS,
 };
 /** grep options that take the pattern (or the pattern file) from the option, so a file operand is every positional word. */
 const GREP_PATTERN_OPTIONS: ReadonlySet<string> = new Set(["-e", "--regexp", "-f", "--file"]);
@@ -930,6 +783,8 @@ function namedPackageDirs(cwd: string, named: Partial<SessionReviewNames>): Read
 
 /** At most this many package manifests of one root are read at once. */
 const SCAN_CONCURRENCY = 16;
+/** A raw result larger than this is never read, so it never counts as a finished dispatch. */
+const MAX_RAW_RESULT_BYTES = 1024 * 1024;
 
 type NamedPackageScan = { open: PackageCandidate[]; closed: boolean };
 
@@ -994,7 +849,7 @@ async function dispatchProgress(packageDir: string): Promise<Pick<OpenManagedRev
       if (path.dirname(file) !== rawDir || path.extname(file) !== ".txt" || seen.has(file)) return false;
       seen.add(file);
       const info = await lstat(file);
-      if (!info.isFile() || info.size > MAX_CONTENT_HASH_BYTES) return false;
+      if (!info.isFile() || info.size > MAX_RAW_RESULT_BYTES) return false;
       const reply = parseReviewResult(await readFile(file, "utf8"));
       return reply?.reviewer === driver.reviewer && (reply.status === "DONE" || reply.status === "DONE_WITH_CONCERNS");
     } catch { return false; /* Unreadable evidence never counts as a result. */ }
@@ -1052,12 +907,11 @@ export async function sessionBinding(roots: readonly string[], sessionIds: reado
 /**
  * The gate state of a session bound to a review round. The round's own package is the only one it looks at; a round with
  * no package is reported as that (never replaced by the newest package of the project, which may be a concurrent
- * session's). The signature is the package's own: another session's writes under the shared `data/review` tree must not
- * look like this session's progress. A package closed BEFORE the round opened is not its finish (a round can be pointed at
+ * session's). A package closed BEFORE the round opened is not its finish (a round can be pointed at
  * an old closed package with `state round --package`): the gate stays on and says so. `null` once it closed after.
  */
-async function boundReviewGateState(binding: SessionBinding, options: { signal?: AbortSignal | undefined; now?: number | undefined }): Promise<OpenManagedReview | null> {
-  const { signal, now } = options;
+async function boundReviewGateState(binding: SessionBinding, options: { signal?: AbortSignal | undefined }): Promise<OpenManagedReview | null> {
+  const { signal } = options;
   const label = displayId(binding.stateId, binding.root);
   const mark = { stateId: binding.stateId, round: binding.round };
   if (binding.packageDir === null) {
@@ -1067,7 +921,6 @@ async function boundReviewGateState(binding: SessionBinding, options: { signal?:
       blockers: [
         `round ${binding.round} of review ${label} has no package bound: no package is chosen for it from the project; bind the one this round reviews with \`keryx review state round --review ${label} --package <dir>\`, or, when this round will not be reviewed, let it go with \`keryx review release ${binding.stateId}\``,
       ],
-      signature: `unbound#${binding.stateId}#${binding.round}`,
       binding: mark,
     };
   }
@@ -1077,7 +930,6 @@ async function boundReviewGateState(binding: SessionBinding, options: { signal?:
       reviewId: label,
       packageDir: "",
       blockers: [`round ${binding.round} of review ${label} binds package ${path.relative(binding.root, binding.packageDir)}, which has no readable manifest.json`],
-      signature: `unreadable#${binding.stateId}#${binding.round}`,
       binding: mark,
     };
   }
@@ -1088,19 +940,16 @@ async function boundReviewGateState(binding: SessionBinding, options: { signal?:
       reviewId: label,
       packageDir: "",
       blockers: [`round ${binding.round} of review ${label} binds package ${path.relative(binding.root, binding.packageDir)}, which was closed before this round opened: bind the package this round reviews`],
-      signature: `closed-before#${binding.stateId}#${binding.round}`,
       binding: mark,
     };
   }
   throwIfAborted(signal);
   const blockers = await reviewCompletionBlockers(binding.packageDir);
   throwIfAborted(signal);
-  const packageSignature = await dirSignature(binding.packageDir, { budget: { remaining: MAX_SIGNATURE_FILES }, signal, now });
   return {
     reviewId: displayId(path.basename(binding.packageDir), binding.packageDir),
     packageDir: binding.packageDir,
     blockers,
-    signature: [blockers.join("|"), packageSignature].join("#"),
     binding: mark,
     ...await dispatchProgress(binding.packageDir),
   };
@@ -1116,9 +965,9 @@ export async function findReviewGateState(
   cwd: string,
   since: number,
   named: Partial<SessionReviewNames> = {},
-  options: { signal?: AbortSignal | undefined; now?: number | undefined; sessionIds?: readonly string[] | undefined } = {},
+  options: { signal?: AbortSignal | undefined; sessionIds?: readonly string[] | undefined } = {},
 ): Promise<OpenManagedReview | null> {
-  const { signal, now } = options;
+  const { signal } = options;
   throwIfAborted(signal);
   const roots = [...new Set([cwd, ...(named.roots ?? [])].map((r) => path.resolve(r)))];
   // A session that knows its own id is held to its own review: the Desktop round it joined, else only what it named.
@@ -1131,7 +980,7 @@ export async function findReviewGateState(
   // Respect an open binding. A completed binding must not hide another open
   // package explicitly named in this session; never fall back to foreign packages.
   const bound = binding !== undefined && binding.packageDir !== null
-    ? await boundReviewGateState(binding, { signal, now })
+    ? await boundReviewGateState(binding, { signal })
     : undefined;
   if (bound !== undefined && bound !== null) {
     if (await isReleasedPackage(bound.reviewId, path.basename(bound.packageDir), named, sessionIds, roots)) return null;
@@ -1145,54 +994,25 @@ export async function findReviewGateState(
   if (best !== null && (await isReleasedPackage(best.id, path.basename(best.dir), named, sessionIds, roots))) return null;
   if (best === null) {
     if (bound === null) return null;
-    if (binding !== undefined) return boundReviewGateState(binding, { signal, now });
+    if (binding !== undefined) return boundReviewGateState(binding, { signal });
     if (scanned.some((entry) => entry.closed)) return null;
   }
-  const workingRoot = best?.root ?? cwd;
-  // The mutation pass's scratch holds full worktree copies (hundreds of thousands of files after an interrupted run) and
-  // is not review evidence, so the walk never enters it.
-  const working = await dirSignature(path.join(workingRoot, ".metaproject", "data", "review"), {
-    skip: new Set([path.join(workingRoot, SCRATCH_DIR)]),
-    budget: { remaining: MAX_SIGNATURE_FILES },
-    signal,
-    now,
-  });
   if (best === null) {
     return {
       reviewId: "(no package yet)",
       packageDir: "",
       blockers: [NO_PACKAGE_BLOCKER],
-      signature: `none#${working}`,
     };
   }
   throwIfAborted(signal);
   const blockers = await reviewCompletionBlockers(best.dir);
   throwIfAborted(signal);
-  const packageSignature = await dirSignature(best.dir, { budget: { remaining: MAX_SIGNATURE_FILES }, signal, now });
   return {
     reviewId: displayId(best.id, best.dir),
     packageDir: best.dir,
     blockers,
-    signature: [blockers.join("|"), packageSignature, working].join("#"),
     ...await dispatchProgress(best.dir),
   };
-}
-
-/**
- * True when the transcript shows the review skill was loaded or a command started or continued a managed review.
- * Standalone diagnostics, lookups and help do not count, but explicit resume commands such as `status` do.
- */
-export function reviewRunSeenInHistory(history: ReadonlyArray<HistoryMessage>): boolean {
-  return new SessionReviewTracker(process.cwd()).update(history).runSeen === true;
-}
-
-/** The earliest message timestamp in the transcript: packages closed before it are not this run's. */
-export function sessionStartedAt(history: ReadonlyArray<{ ts?: string | undefined }>): number {
-  for (const message of history) {
-    const at = message.ts === undefined ? Number.NaN : Date.parse(message.ts);
-    if (!Number.isNaN(at)) return at;
-  }
-  return Date.now();
 }
 
 /** How the agent closes the package: the card when this session has the tool, the command otherwise (a session with no card tool). */
@@ -1375,8 +1195,7 @@ export function reviewGateBackoffMs(stalls: number): number {
 }
 
 /** The state one session's gate keeps between turns: a new turn does not reset how long it has been going nowhere. */
-/** `executed` counts tool calls the session ran (monotonic: compaction rewrites the history, never this). */
-export type ReviewGateSession = { stalls: number; lastSignature: string | undefined; toolCalls: number; emptyRounds: number; executed: number };
+export type ReviewGateSession = { stalls: number; lastSignature: string | undefined; emptyRounds: number };
 
 const gateSessions = new WeakMap<object, ReviewGateSession>();
 
@@ -1384,7 +1203,7 @@ const gateSessions = new WeakMap<object, ReviewGateSession>();
 export function reviewGateSession(history: object): ReviewGateSession {
   let session = gateSessions.get(history);
   if (session === undefined) {
-    session = { stalls: 0, lastSignature: undefined, toolCalls: 0, emptyRounds: 0, executed: 0 };
+    session = { stalls: 0, lastSignature: undefined, emptyRounds: 0 };
     gateSessions.set(history, session);
   }
   return session;

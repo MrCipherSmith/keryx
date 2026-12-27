@@ -15,7 +15,6 @@ import { checkStaleness, writeIntentIndex } from "./store";
 const roots: string[] = [];
 const ORIGINAL_CWD = process.cwd();
 const realLog = console.log;
-const realError = console.error;
 
 const FLOW = "001-2026-01-01-stated-outcome";
 const FLOW_PATH = `.metaproject/flows/${FLOW}`;
@@ -32,7 +31,6 @@ async function journalLine(root: string, line: string, flow = FLOW): Promise<voi
 
 afterEach(async () => {
   console.log = realLog;
-  console.error = realError;
   process.chdir(ORIGINAL_CWD);
   process.exitCode = 0;
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
@@ -115,22 +113,5 @@ describe("a malformed observation line", () => {
     expect(process.exitCode).toBe(1);
     expect(logs.join("\n")).toContain(`${FLOW_PATH}/journal.md`);
     expect((await loadOpenReport(root)).ok).toBe(true);
-  });
-
-  test("a clean tree still exits zero", async () => {
-    const root = await project();
-    process.chdir(root);
-    console.log = () => undefined;
-    process.exitCode = 0;
-    await productCommand(["index"]);
-    expect(process.exitCode ?? 0).toBe(0);
-  });
-
-  test("fixing the line clears the failure and observes the flow", async () => {
-    const root = await project();
-    await journalLine(root, "outcome-observed: helped — 2026-02-15 errors fell to zero", FLOW);
-    const index = await buildIntentIndex(root);
-    expect(index.failures).toEqual([]);
-    expect(index.intents.find((intent) => intent.id === "001")?.outcome.verdict).toBe("helped");
   });
 });

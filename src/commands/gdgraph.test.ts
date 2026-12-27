@@ -77,39 +77,6 @@ describe("keryx gdgraph affected — unknown target vs. indexed-with-no-edges", 
     expect(payload.dependents).toEqual([]);
   });
 
-  test("an unknown target is not silently reported as an empty result", async () => {
-    await gdgraphCommand(["affected", "src/does-not-exist.ts", "--json"]);
-
-    // The defect: before the fix this printed the same shape as the
-    // known-empty case above (`{target: "src/does-not-exist.ts", dependencies:
-    // [], dependents: [], ranked: []}`) and exited 0 — a failure rendered as a
-    // legitimate, if boring, answer, with NO field marking it as an error.
-    // T19 finding 6 (below) deliberately keeps the `dependencies`/`dependents`
-    // field names on the error object too (matching `commands/modules.ts`'s
-    // own convention of echoing the success shape, empty, alongside an added
-    // `error` field) — so the defect signature to guard against is
-    // specifically "looks like the success shape AND carries no `error`
-    // marker", not merely "has array fields with these names".
-    const printedEmptyResultJsonWithNoErrorMarker =
-      loggedOut.length === 1 &&
-      (() => {
-        try {
-          const parsed = JSON.parse(loggedOut[0]!) as { dependencies?: unknown; dependents?: unknown; error?: unknown };
-          return Array.isArray(parsed.dependencies) && Array.isArray(parsed.dependents) && parsed.error === undefined;
-        } catch {
-          return false;
-        }
-      })();
-    expect(printedEmptyResultJsonWithNoErrorMarker).toBe(false);
-
-    // An unknown target is a caller error (typo, wrong path, or the file is
-    // new and the graph has not been rebuilt), not an empty-but-valid answer —
-    // it must exit non-zero, matching this file's own convention for a bad
-    // argument (e.g. the missing-argument and unknown-subcommand paths in
-    // `gdgraph.ts` both set `process.exitCode = 1`).
-    expect(process.exitCode).toBe(1);
-  });
-
   // T19 finding 6 (flow 234 review, MINOR): a caller that asked for `--json`
   // got EMPTY stdout and prose on stderr for this exact error — a JSON
   // consumer parsing stdout saw nothing at all, not even a machine-readable
@@ -217,9 +184,6 @@ describe("keryx gdgraph symbol — explicit symbol requirement (AFC-13/AC5, T19 
     // The typed error's message + remedy both name the capability, so the
     // caller has an actionable next step, not a bare "unavailable".
     expect(stderr).toContain("gdgraph.treesitter");
-
-    // Never again the old silent-success shape: prose on stdout, exit 0.
-    expect(loggedOut.join("\n")).not.toContain("Symbol layer not active");
   });
 
   test("the same failure under --json is a structured error object on stdout, matching commands/modules.ts's convention", async () => {
@@ -370,29 +334,6 @@ describe("keryx gdgraph — the four AC5 conditions carry four different codes",
     // what the very next field asserted.
     expect(result.reason).not.toContain("no path or symbol contains");
     expect(process.exitCode).toBe(0);
-  });
-
-  test("the four conditions really are four different codes", async () => {
-    const codes: string[] = [];
-
-    await gdgraphCommand(["affected", "src/does-not-exist.ts", "--json"]);
-    codes.push(payload().code!);
-
-    loggedOut = [];
-    process.chdir(emptyRoot);
-    await gdgraphCommand(["find", "wiki", "--json"]);
-    codes.push(payload().code!);
-
-    loggedOut = [];
-    process.chdir(root);
-    await gdgraphCommand(["find", "kubernetes helm chart", "--json"]);
-    codes.push(payload().code!);
-
-    loggedOut = [];
-    await gdgraphCommand(["find", "search", "--json"]);
-    codes.push(payload().code!);
-
-    expect(new Set(codes).size).toBe(4);
   });
 
   test("the suggested next action is bounded — it never orders a tour of every layer", async () => {

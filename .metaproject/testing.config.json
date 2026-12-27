@@ -13,9 +13,5 @@
   "hooks": {
     "postCommitRefresh": true,
     "prePushGate": false
-  },
-  "artifacts": {
-    "keepRawLogs": true,
-    "historyLimit": 50
   }
 }

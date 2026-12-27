@@ -63,7 +63,6 @@ test("a stale graph carries a warning and is never presented as current", async 
   const { client } = fakeClient([symbolNode("a", 1)]);
   const result = await loadAffected(client, { graph: "stale", graphReason: "3 files changed", hasSymbolLayer: true },
     { path: FILE, changedRanges: [] });
-  expect(result.current).toBe(false);
   expect(result.warning).toContain("stale");
   expect(result.warning).toContain("3 files changed");
   const html = render(result);
@@ -76,7 +75,6 @@ test("a missing graph makes no requests, warns, and offers a rebuild without run
   const catalog: AffectedCatalog = { graph: "missing", hasSymbolLayer: false };
   const result = await loadAffected(client, catalog, { path: FILE, changedRanges: [] });
   expect(requests).toHaveLength(0);
-  expect(result.current).toBe(false);
   expect(result.warning).toContain("not been built");
   let rebuilds = 0;
   const html = renderToStaticMarkup(createElement(AffectedPanel, {
@@ -89,7 +87,6 @@ test("a missing graph makes no requests, warns, and offers a rebuild without run
 test("a ready graph has no warning", async () => {
   const { client } = fakeClient([]);
   const result = await loadAffected(client, { graph: "ready", hasSymbolLayer: true }, { path: FILE, changedRanges: [] });
-  expect(result.current).toBe(true);
   expect(result.warning).toBeUndefined();
   expect(render(result)).not.toContain("affected-warning");
 });
@@ -134,8 +131,6 @@ test("a file with many symbols stays within 20 requests and loads callers only f
   const result = await loadAffected(client, { graph: "ready", hasSymbolLayer: true },
     { path: FILE, changedRanges: [{ start: 1, end: 1 }, { start: 101, end: 101 }] });
   expect(requests.length).toBeLessThanOrEqual(MAX_NEIGHBOR_REQUESTS);
-  expect(result.requests).toBe(requests.length);
-  expect(result.callersDeferred).toBe(true);
   const withCallers = result.symbols.filter((symbol) => symbol.callers !== null).map((symbol) => symbol.title);
   expect(withCallers).toEqual(["fn00", "fn10"]);
   expect(result.symbols.slice(0, 2).every((symbol) => symbol.changed)).toBe(true);

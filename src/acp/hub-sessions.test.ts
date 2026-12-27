@@ -30,6 +30,7 @@ import {
 import { ensureInstallationId } from "../session/sync/state";
 import { serializeSessionForUpload } from "../session/sync/upload-serializer";
 import { uploadSession } from "../session/sync/uploader";
+import { prefixDigest } from "../session/sync/canonical";
 import {
   createHubSessionsHandlers,
   HUB_SESSION_ID_MAX_LENGTH,
@@ -269,7 +270,7 @@ describe("_keryx/hub_session_pull", () => {
 
     const copy = await hubLines(w, hubId);
     const again = serializeSessionForUpload(sessionDir(wsB.cwd, answer.sessionId, wsB.dataDir));
-    expect(again.archive.prefixDigest).toBe(copy.session.prefixDigest);
+    expect(prefixDigest(again.archive.canonical)).toBe(copy.session.prefixDigest);
     expect(again.context.digest).toBe(copy.session.contextDigest);
     // The Hub was only read.
     expect(client.wire.mutations()).toEqual([]);
@@ -349,18 +350,10 @@ describe("_keryx/hub_session_pull", () => {
     await shareWithProject(hubId);
     const nowhere = { collectGitState: async () => undefined };
     const asked = (await asGuest(wsB, nowhere).pull({ cwd: wsB.cwd, hubSessionId: hubId })) as { confirm: { recorded: string; current: null } };
-    const confirmed = (await asGuest(wsB, nowhere).pull({ cwd: wsB.cwd, hubSessionId: hubId, confirmRepositoryMismatch: asked.confirm })) as { sessionId: string };
-    expect(localIds(wsB)).toEqual([confirmed.sessionId]);
-  });
-
-  test("a checkout with no known repository is asked about with current null", async () => {
-    const wsA = space();
-    const wsB = space();
-    const { hubId } = await publish(wsA, "no-repository-here");
-    await shareWithProject(hubId);
-    const asked = await asGuest(wsB, { collectGitState: async () => undefined }).pull({ cwd: wsB.cwd, hubSessionId: hubId });
     expect(asked).toEqual({ confirm: { recorded: REPO, current: null } });
     expect(localIds(wsB)).toEqual([]);
+    const confirmed = (await asGuest(wsB, nowhere).pull({ cwd: wsB.cwd, hubSessionId: hubId, confirmRepositoryMismatch: asked.confirm })) as { sessionId: string };
+    expect(localIds(wsB)).toEqual([confirmed.sessionId]);
   });
 
   test("another person's private session is refused in words that do not say whether it exists", async () => {

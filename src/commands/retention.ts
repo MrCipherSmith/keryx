@@ -14,7 +14,7 @@
 import { optionValue } from "../lib/args";
 import { AUTO_SWEEP_ENV, readAutoSweepStamp } from "../retention/auto-sweep";
 import { defaultFsDeps, type RetentionFsDeps } from "../retention/fs-deps";
-import { sweepProject, type SweepReport, type TargetSweepResult } from "../retention/sweep";
+import { sweepProject, type SweepReport } from "../retention/sweep";
 
 export interface RetentionCommandDeps {
   cwd?: string;
@@ -198,9 +198,3 @@ function renderReport(report: SweepReport, options: { statusOnly: boolean }): st
   lines.push(report.scopeNote);
   return lines.join("\n");
 }
-
-// Re-export for callers that want the shaped report without going through
-// stdout (e.g. a future MCP tool) — kept here rather than only in
-// `src/retention/sweep.ts` so the CLI's own default `cwd`/`fsDeps` resolution
-// is available too.
-export type { SweepReport, TargetSweepResult };

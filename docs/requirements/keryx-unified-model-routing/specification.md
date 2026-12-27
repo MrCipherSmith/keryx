@@ -12,7 +12,7 @@ Package: keryx-unified-model-routing. Runtime owner: src/harness/routing. Вер
 | Текущий механизм | Наблюдение | Точка интеграции |
 |---|---|---|
 | [Таблица](../../../src/harness/routing/table.ts) | override/project/user/derived/session | Заменить сборку решений общим resolver |
-| [Derived](../../../src/harness/routing/derive-default-table.ts) | Ранг по имени, optional task-cost input | Убрать из активной резолюции Routing |
+| Derived (`derive-default-table.ts`, удалён) | Ранг по имени, optional task-cost input | Убрать из активной резолюции Routing |
 | [Профили](../../../src/harness/routing/model-profile.ts) | Operator tier hints отдельно от derived ranking | Каталог фактов + отдельное членство в классах |
 | [Subagent](../../../src/harness/tool/builtin/spawn-subagent-tool.ts) | model_tier обходит категорию subagents | Рекомендация класса ниже конфигурации |
 | [Review](../../../src/commands/review.ts) | Категория переопределяет результат tier | Общий request/decision |

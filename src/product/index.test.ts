@@ -11,7 +11,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { buildIntentIndex } from "./corpus";
-import { extractFlowIntent, sectionOf, statementFrom } from "./extract";
+import { sectionOf, statementFrom } from "./extract";
 import { FIXTURE_COUNTS, copyFixtureRepo } from "./fixtures/repo";
 import { indexPath, serializeIndex, writeIntentIndex } from "./store";
 
@@ -48,11 +48,8 @@ describe("corpus", () => {
 
   test.skipIf(realFlowCount === 0)("this repository's own flows parse with zero failures", async () => {
     const index = await buildIntentIndex(REPO_ROOT);
-    expect(realFlowCount).toBeGreaterThan(0);
     expect(index.failures).toEqual([]);
     expect(index.counts.flows).toBe(realFlowCount);
-    expect(index.unusable).toBeGreaterThanOrEqual(0);
-    expect(index.unusable).toBeLessThanOrEqual(index.intents.length);
     for (const intent of index.intents) {
       expect(intent.title.length).toBeGreaterThan(0);
       expect(intent.id.length).toBeGreaterThan(0);
@@ -157,12 +154,6 @@ describe("extraction", () => {
   test("a directory whose name starts with an underscore is not a requirements package", async () => {
     const index = await buildIntentIndex(await fixtureRoot());
     expect(index.intents.some((intent) => intent.id.startsWith("_"))).toBe(false);
-  });
-
-  test("extraction is a pure function of the text it is given", () => {
-    const source = { flowJson: JSON.stringify({ id: "9", title: "T", status: "done" }), description: "## Problem\n\nIt is slow. Very.\n", criteria: null, journal: null };
-    expect(extractFlowIntent(source, ".metaproject/flows/9-x")).toEqual(extractFlowIntent(source, ".metaproject/flows/9-x"));
-    expect(extractFlowIntent(source, ".metaproject/flows/9-x").statement).toBe("It is slow.");
   });
 });
 

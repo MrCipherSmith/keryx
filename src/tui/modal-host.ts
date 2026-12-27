@@ -107,23 +107,6 @@ function onKeypress(r: Renderer, handler: (key: KeypressEvent) => void): () => v
 
 const BACKDROP_ID = "modal-backdrop";
 const PANEL_ID = "modal-panel";
-/**
- * Alpha of the backdrop's fill, 0 (transparent) to 1 (opaque). Fully opaque so
- * underlying transcript text does not bleed into the modal margins (flow 269 AC1).
- */
-export const BACKDROP_ALPHA = 1.0;
-
-/**
- * The backdrop's fill: the theme's own background hex, fully opaque so the
- * transcript and sidebar do not bleed through around the panel. `RGBA` comes off
- * the runtime `otui` parameter, never a top-level `@opentui/core` import —
- * this module's own optional-dependency rule (see the file header).
- */
-function backdropFillColor(otui: OpenTui): InstanceType<OpenTui["RGBA"]> {
-  const color = otui.RGBA.fromHex(getTheme().bg);
-  color.a = BACKDROP_ALPHA;
-  return color;
-}
 /** Inset between the opaque backdrop edge and the bordered panel. */
 export const MODAL_PANEL_MARGIN = 1;
 /** Border (2) + horizontal padding (2). Subtract from the panel to wrap text. */
@@ -137,9 +120,6 @@ export const MODAL_PANEL_SIZE_RATIO = 0.95;
 export const MODAL_PANEL_MAX_HEIGHT_RATIO = 0.85;
 /** Header + tab strip + footer + rounded border. */
 export const MODAL_CHROME_ROWS = 5;
-/** @deprecated Use resolveModalPanelSize; kept as the floor for footer-fit tests. */
-export const MODAL_PANEL_WIDTH = MODAL_PANEL_MIN_WIDTH;
-export const MODAL_PANEL_HEIGHT = MODAL_PANEL_MIN_HEIGHT;
 /** Fallback wrap budget before the panel has a measured width. */
 export const MODAL_PANEL_INNER_WIDTH = MODAL_PANEL_MIN_WIDTH - MODAL_PANEL_CHROME_X;
 
@@ -256,13 +236,11 @@ type HostState = {
   chrome: ModalChrome;
   backdrop: Box;
   panel: Box;
-  header: Box;
   titleText: Text;
   closeText: Text;
   tabStrip: Box;
   scroll: ScrollBox;
   body: Box;
-  footer: Box;
   footerText: Text;
   open: boolean;
   generation: number;
@@ -272,8 +250,6 @@ type HostState = {
   tabCleanup: (() => void) | undefined;
   onClose: (() => void) | undefined;
   input: OpenModalInput | undefined;
-  releaseOverlay: (() => void) | undefined;
-  unsubKeys: (() => void) | undefined;
   savedScrollTop: number | undefined;
   savedFocus: Renderer["currentFocusedRenderable"];
   unsubTheme: () => void;
@@ -495,15 +471,7 @@ function ensureHost(otui: OpenTui, chrome: ModalChrome): HostState {
     left: 0,
     width: "100%",
     height: "100%",
-    // A translucent FILL COLOR (the color's own alpha channel), never the
-    // `opacity` prop: `opacity` composes onto every descendant (this box's
-    // own docstring above records the transcript-bleed-through regression
-    // that came from setting it on a modal ancestor), so `panel` — a real
-    // child of this box, added below — would fade along with it. Baking
-    // alpha into backgroundColor's RGBA instead only affects backdrop's own
-    // painted pixels; `panel`'s unrelated `backgroundColor` (still a plain
-    // opaque string) is untouched either way.
-    backgroundColor: backdropFillColor(otui),
+    backgroundColor: getTheme().bg,
     zIndex: 100,
     flexDirection: "column",
     justifyContent: "center",
@@ -519,8 +487,8 @@ function ensureHost(otui: OpenTui, chrome: ModalChrome): HostState {
   // visible backdrop margin).
   const panel = new otui.BoxRenderable(r, {
     id: PANEL_ID,
-    width: MODAL_PANEL_WIDTH,
-    height: MODAL_PANEL_HEIGHT,
+    width: MODAL_PANEL_MIN_WIDTH,
+    height: MODAL_PANEL_MIN_HEIGHT,
     flexShrink: 0,
     flexGrow: 0,
     flexDirection: "column",
@@ -607,13 +575,11 @@ function ensureHost(otui: OpenTui, chrome: ModalChrome): HostState {
     chrome,
     backdrop,
     panel,
-    header,
     titleText,
     closeText,
     tabStrip,
     scroll,
     body,
-    footer,
     footerText,
     open: false,
     generation: 0,
@@ -623,16 +589,14 @@ function ensureHost(otui: OpenTui, chrome: ModalChrome): HostState {
     tabCleanup: undefined,
     onClose: undefined,
     input: undefined,
-    releaseOverlay: undefined,
-    unsubKeys: undefined,
     savedScrollTop: undefined,
     savedFocus: null,
     unsubTheme: () => {},
     mountedAt: mountTarget,
   };
 
-  state.releaseOverlay = chrome.addOverlaySource(() => state.open, { kind: "modal" });
-  state.unsubKeys = onKeypress(r, (key) => {
+  chrome.addOverlaySource(() => state.open, { kind: "modal" });
+  onKeypress(r, (key) => {
     if (!state.open || state.input === undefined) {
       return;
     }

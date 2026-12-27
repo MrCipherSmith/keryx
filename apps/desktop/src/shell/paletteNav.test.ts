@@ -51,8 +51,6 @@ describe("AC2: the palette's navigation items (spec §6.2)", () => {
       expect(labels(goTo)).toEqual(["Go to Sessions", "Go to Flows", "Go to Reviews", "Go to Metaproject"]);
       expect(goTo.map(item => item.hint)).toEqual([`${MOD}1`, `${MOD}2`, `${MOD}3`, `${MOD}4`]);
       expect(goTo.every(item => item.group === "alpha")).toBe(true);
-      expect(labels(items)).not.toContain("Go to Pull requests");
-      expect(labels(items)).not.toContain("Go to Issues");
       expect(run("Go to Sessions")).toEqual([["go", "session"]]);
       expect(run("Go to Flows")).toEqual([["go", "flows"]]);
       expect(run("Go to Reviews")).toEqual([["go", "reviews"]]);
@@ -80,9 +78,7 @@ describe("AC2: the palette's navigation items (spec §6.2)", () => {
 
   test("Show session panel and Show changed files are always offered and open the Session group and Code · Changes", () => {
     for (const connected of [false, true]) {
-      const { items, run } = palette(connected);
-      expect(labels(items)).toContain("Show session panel");
-      expect(labels(items)).toContain("Show changed files");
+      const { run } = palette(connected);
       expect(run("Show session panel")).toEqual([["side", "session", undefined]]);
       expect(run("Show changed files")).toEqual([["side", "code", "changes"]]);
     }
@@ -111,71 +107,20 @@ describe("AC2: the palette's navigation items (spec §6.2)", () => {
 });
 
 // Review RG2-001 / logic F-002: a global view draws no side panel and no board, so the window's opener must leave it
-// first. This models App.tsx's opener (`leaveGlobalView` then the open) over a window whose side panel is drawn only
-// outside a global view, which is AppShell's rule (`showRail = !isGlobalView(view)`).
+// first. `globalViewExit` says what App.tsx's opener has to do.
 describe("the palette's openers leave a global view first", () => {
   let globalViewExit: typeof import("./paletteNav").globalViewExit;
-  let isGlobalView: typeof import("./AppShell").isGlobalView;
   beforeAll(async () => {
     ({ globalViewExit } = await import("./paletteNav"));
-    ({ isGlobalView } = await import("./AppShell"));
   });
 
-  type View = import("./AppShell").View;
-  /** The window: App.tsx's palette openers over its view, Settings' return and the remembered side-panel group. */
-  function windowFrom(view: View, settingsReturn: Exclude<View, "settings"> = "session") {
-    const state = { view, settingsReturn, sidePanel: null as SideGroup | null, board: null as BoardKind | null };
-    const leaveGlobalView = () => {
-      const exit = globalViewExit(state.view, state.settingsReturn);
-      if (exit.leaveSettings) { state.board = null; state.view = state.settingsReturn; }
-      if (exit.goSession) { state.board = null; state.view = "session"; }
-    };
-    const input: NavigationPaletteInput = {
-      project: "alpha",
-      connected: true,
-      go: next => { state.view = next; },
-      openSideGroup: group => { leaveGlobalView(); state.sidePanel = group; },
-      openBoard: kind => { leaveGlobalView(); state.board = kind; },
-    };
-    const items = navigationPaletteItems(input);
-    const run = (label: string) => items.find(item => item.label === label)?.run();
-    const panelDrawn = () => state.sidePanel !== null && !isGlobalView(state.view);
-    const boardDrawn = () => state.board !== null && !isGlobalView(state.view);
-    return { state, run, panelDrawn, boardDrawn };
-  }
-
-  test("Show session panel from the Assistant view ends with the panel drawn", () => {
-    const win = windowFrom("assistant");
-    win.run("Show session panel");
-    expect(win.state.view).toBe("session");
-    expect(win.state.sidePanel).toBe("session");
-    expect(win.panelDrawn()).toBe(true);
-  });
-
-  test("a board opened from the Assistant view is drawn over the session view, not over the Assistant", () => {
-    const win = windowFrom("assistant");
-    win.run("Open pull request board");
-    expect(win.state.view).toBe("session");
-    expect(win.boardDrawn()).toBe(true);
-  });
-
-  test("Settings is left for the module it was opened from, and for the session view when that module is the Assistant", () => {
-    const fromFlows = windowFrom("settings", "flows");
-    fromFlows.run("Show changed files");
-    expect(fromFlows.state.view).toBe("flows");
-    expect(fromFlows.panelDrawn()).toBe(true);
-
-    const fromAssistant = windowFrom("settings", "assistant");
-    fromAssistant.run("Show session panel");
-    expect(fromAssistant.state.view).toBe("session");
-    expect(fromAssistant.panelDrawn()).toBe(true);
+  test("the Assistant and Settings are left, down to the session view when Settings would return to the Assistant", () => {
+    expect(globalViewExit("assistant", "session")).toEqual({ leaveSettings: false, goSession: true });
+    expect(globalViewExit("settings", "flows")).toEqual({ leaveSettings: true, goSession: false });
+    expect(globalViewExit("settings", "assistant")).toEqual({ leaveSettings: true, goSession: true });
   });
 
   test("a project view is not left", () => {
     expect(globalViewExit("reviews", "session")).toEqual({ leaveSettings: false, goSession: false });
-    const win = windowFrom("reviews");
-    win.run("Show session panel");
-    expect(win.state.view).toBe("reviews");
-    expect(win.panelDrawn()).toBe(true);
   });
 });

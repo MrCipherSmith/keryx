@@ -77,9 +77,7 @@ describe("balance capability", () => {
     expect(calls.some((u) => u.endsWith("/v1/credits"))).toBe(true);
   });
 
-  test("no balance endpoint -> undefined, non-2xx -> undefined", async () => {
-    const zai = balanceCapableProvider("zai");
-    expect(zai).toBeUndefined();
+  test("non-2xx -> undefined", async () => {
     const deepseek = balanceCapableProvider("deepseek")!;
     const bad = await fetchProviderBalance(jsonFetch({}, false), deepseek, "k");
     expect(bad).toBeUndefined();

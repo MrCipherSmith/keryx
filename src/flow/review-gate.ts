@@ -252,7 +252,6 @@ export type GateFinding = {
         verdict?: string | undefined;
         method?: string | undefined;
         evidence?: string | undefined;
-        verifier?: string | undefined;
       }
     | undefined;
   /**
@@ -278,11 +277,8 @@ export type GateFinding = {
 export type VerificationStats = {
   mode: string;
   claimsReceived: number | null;
-  claimsApplied: number | null;
   refuted: number | null;
-  findingsIn: number | null;
   findingsRetained: number | null;
-  findingsRemoved: number | null;
 };
 
 export type ReviewRoundRecord = {
@@ -307,20 +303,9 @@ export type ReviewRoundRecord = {
   head: string | null;
   /** `manifest.target`: what the round reviewed. Absent when the manifest does not say. */
   target?: ReviewRound["target"];
-  mode: string | null;
-  coverage: Array<{ reviewer: string; status: string; reason: string }>;
   findings: GateFinding[];
   /** Parsed out of `scope.md`. `null` when the round recorded none. */
   verification: VerificationStats | null;
-  /** Flow 459: the premise check's stage counts out of `scope.md`; `null` when the round recorded none. Absent on a hand-built record. */
-  premise?: PremiseStats | null | undefined;
-};
-
-export type PremiseStats = {
-  claimsReceived: number | null;
-  claimsApplied: number | null;
-  claimsRejected: number | null;
-  held: number | null;
 };
 
 function readRecord(value: unknown): Record<string, unknown> | null {
@@ -362,7 +347,6 @@ function toGateFinding(raw: unknown, round: string, index: number): GateFinding 
             verdict: readString(verification["verdict"]),
             method: readString(verification["method"]),
             evidence: readString(verification["evidence"]),
-            verifier: readString(verification["verifier"]),
           },
         }
       : {}),
@@ -392,24 +376,8 @@ export function parseVerificationStats(scopeMarkdown: string): VerificationStats
   return {
     mode,
     claimsReceived: matchNumber(scopeMarkdown, "claims_received"),
-    claimsApplied: matchNumber(scopeMarkdown, "claims_applied"),
     refuted: matchNumber(scopeMarkdown, "refuted"),
-    findingsIn: matchNumber(scopeMarkdown, "findings_in"),
     findingsRetained: matchNumber(scopeMarkdown, "findings_retained"),
-    findingsRemoved: matchNumber(scopeMarkdown, "findings_removed_by_verifier"),
-  };
-}
-
-/** The `## Premise check` counts out of `scope.md`; `null` when the block is not there (no premise judge ran). */
-export function parsePremiseStats(scopeMarkdown: string): PremiseStats | null {
-  if (matchLine(scopeMarkdown, "premise_claims_received") === null) {
-    return null;
-  }
-  return {
-    claimsReceived: matchNumber(scopeMarkdown, "premise_claims_received"),
-    claimsApplied: matchNumber(scopeMarkdown, "premise_claims_applied"),
-    claimsRejected: matchNumber(scopeMarkdown, "premise_claims_rejected"),
-    held: matchNumber(scopeMarkdown, "premise_held"),
   };
 }
 
@@ -478,22 +446,6 @@ export async function readReviewRounds(cwd: string, flowDir: string): Promise<Re
     const reviewId = readString(manifest?.["reviewId"]) ?? name;
     const target = readRecord(manifest?.["target"]);
     const [kind, ref] = [readString(target?.["kind"]), readString(target?.["ref"])];
-    const coverageRaw = manifest?.["coverage"];
-    const coverage = Array.isArray(coverageRaw)
-      ? coverageRaw.flatMap((item) => {
-          const record = readRecord(item);
-          const reviewer = readString(record?.["reviewer"]);
-          return reviewer === undefined
-            ? []
-            : [
-                {
-                  reviewer,
-                  status: readString(record?.["status"]) ?? "",
-                  reason: readString(record?.["reason"]) ?? "",
-                },
-              ];
-        })
-      : [];
 
     const scopePath = path.join(packageDir, "scope.md");
     const scope = (await pathExists(scopePath)) ? await readScopeMarkdown(scopePath) : null;
@@ -511,11 +463,8 @@ export async function readReviewRounds(cwd: string, flowDir: string): Promise<Re
       problems,
       head: readString(target?.["head"]) ?? null,
       ...(kind === undefined || ref === undefined ? {} : { target: { kind, ref } }),
-      mode: readString(manifest?.["mode"]) ?? null,
-      coverage,
       findings,
       verification: scope === null ? null : parseVerificationStats(scope),
-      premise: scope === null ? null : parsePremiseStats(scope),
     });
   }
   rounds.sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
@@ -1121,26 +1070,6 @@ export type ExternalCommentsGate = (input: {
 }) => Promise<ExternalCommentsReport | null>;
 
 /**
- * Coverage reviewer names that DESCRIBE an external-comment collection.
- *
- * Kept for the failure message and for `keryx review status`, and deliberately
- * NOT a way to satisfy condition 4 any more. It was one, and it was a one-flag
- * bypass: `manifest.coverage` is written by `normalizeCoverage` straight from
- * `keryx review ingest --reviewers …`, with `status: "run"` and the reason
- * "selected for managed review package". Nothing collected anything.
- * `--reviewers pr-comments` therefore completed a flow with thirty unanswered
- * comments on its pull request, and the gate said so in the passing detail.
- *
- * What replaced it is {@link durableExternalCommentsGate}, which reads the
- * record the collector actually writes.
- */
-export const EXTERNAL_COMMENT_COVERAGE_REVIEWERS: readonly string[] = [
-  "external-comments",
-  "pr-comments",
-  "review-comment-collector",
-];
-
-/**
  * `https://<host>/<owner>/<repo>/pull/<n>` -> the key the collector files under. The repository keeps its case: file
  * names are made from it as written.
  */
@@ -1392,11 +1321,9 @@ export type ReviewGateVerdict = {
   conditions: ReviewGateCondition[];
   roundsSeen: number;
   ingestedRounds: number;
-  capReached: boolean;
 };
 
 export type ReviewGateInput = {
-  cwd: string;
   flowDir: string;
   flow: FlowState;
   config: ReviewGateConfig;
@@ -1748,7 +1675,6 @@ export function evaluateReviewGate(input: ReviewGateInput): ReviewGateVerdict {
       conditions,
       roundsSeen: rounds.length,
       ingestedRounds: ingested.length,
-      capReached,
     };
   }
 
@@ -1772,7 +1698,6 @@ export function evaluateReviewGate(input: ReviewGateInput): ReviewGateVerdict {
     conditions,
     roundsSeen: rounds.length,
     ingestedRounds: ingested.length,
-    capReached,
   };
 }
 
@@ -1969,8 +1894,7 @@ function ownCommentsCondition(input: ReviewGateInput): ReviewGateCondition {
   if (report === undefined || report === null) {
     // Nothing answered the question at all. Note what this is NOT: it is not
     // "the round manifest named a collector in its coverage", which is written
-    // from a CLI flag and collects nothing. See
-    // {@link EXTERNAL_COMMENT_COVERAGE_REVIEWERS}.
+    // from a CLI flag and collects nothing.
     return {
       id: "external-comments",
       status: "unobserved",
@@ -2046,7 +1970,6 @@ export async function runReviewGate(input: {
       conditions: [],
       roundsSeen: 0,
       ingestedRounds: 0,
-      capReached: false,
     };
   }
 
@@ -2087,7 +2010,6 @@ export async function runReviewGate(input: {
       : undefined;
 
   return evaluateReviewGate({
-    cwd: input.cwd,
     flowDir: input.flowDir,
     flow: input.flow,
     config,

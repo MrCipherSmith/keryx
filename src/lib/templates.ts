@@ -3,6 +3,7 @@ import { renderProjectMetaprojectReferenceBlock } from "./agent-entrypoint-block
 import { ORCHESTRATORS_INLINE_NOTE } from "./orchestrators-inline";
 import { renderMetaprojectGitignoreBlock as renderGeneratedGitignoreBlock } from "./metaproject-gitignore";
 import { CONTRACTS } from "../gdskills/contracts";
+import { MAX_BYTES as QUEUE_MAX_BYTES, QUEUE_FILE, ROTATED_FILE as QUEUE_ROTATED_FILE } from "../wiki/freshness/queue";
 
 export type RoutingModuleFlags = {
   enableGdgraph: boolean;
@@ -2529,7 +2530,7 @@ KERYX_ENTRY
   [ "$relevant" = true ] || return 0
 
   queue_dir=".metaproject/data/wiki"
-  queue_file="$queue_dir/freshness-queue.jsonl"
+  queue_file="$queue_dir/${QUEUE_FILE}"
   [ -d "$queue_dir" ] || mkdir -p "$queue_dir" 2>/dev/null || return 0
 
   # Cap the path list rather than write an unbounded line. A capped or
@@ -2542,7 +2543,15 @@ KERYX_ENTRY
   else
     # \`printf '%s'\` without a trailing newline: \$changed_files already ends
     # with one, and the extra produced a phantom empty path in every entry.
-    paths_json="$(printf '%s' "$changed_files" | sed -e '/^$/d' -e 's/\\\\/\\\\\\\\/g' -e 's/"/\\\\"/g' -e 's/^/"/' -e 's/$/"/' | paste -sd, - 2>/dev/null || echo '')"
+    # sed also joins the lines, so no second process is needed for that.
+    paths_json="$(printf '%s' "$changed_files" | sed -e '/^$/d' -e 's/\\\\/\\\\\\\\/g' -e 's/"/\\\\"/g' -e 's/^/"/' -e 's/$/"/' -e 'H;$!d;x;s/\\n//;s/\\n/,/g' 2>/dev/null || echo '')"
+  fi
+
+  # A queue nobody drains must not grow for ever. Over the limit it becomes the
+  # one older generation, which the drain reads first; the generation before it
+  # is dropped. \`find -size\` counts 512-byte blocks.
+  if [ -n "$(find "$queue_file" -size +${QUEUE_MAX_BYTES / 512} 2>/dev/null)" ]; then
+    mv -f "$queue_file" "$queue_dir/${QUEUE_ROTATED_FILE}" 2>/dev/null || true
   fi
 
   {

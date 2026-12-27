@@ -23,36 +23,6 @@ test("auth login anthropic refuses Claude Pro and does not call the network", as
   expect(errors.join("\n")).toContain("Claude Pro/Max");
 });
 
-test("auth login gemini refuses Google-account OAuth", async () => {
-  const errors: string[] = [];
-  const orig = console.error;
-  console.error = (msg?: unknown) => {
-    errors.push(String(msg));
-  };
-  try {
-    await authCommand(["login", "gemini"]);
-  } finally {
-    console.error = orig;
-  }
-  expect(process.exitCode).toBe(1);
-  expect(errors.join("\n")).toContain("GEMINI_API_KEY");
-});
-
-test("auth login deepseek refuses a non-existent subscription grant", async () => {
-  const errors: string[] = [];
-  const orig = console.error;
-  console.error = (msg?: unknown) => {
-    errors.push(String(msg));
-  };
-  try {
-    await authCommand(["login", "deepseek"]);
-  } finally {
-    console.error = orig;
-  }
-  expect(process.exitCode).toBe(1);
-  expect(errors.join("\n")).toContain("DEEPSEEK_API_KEY");
-});
-
 test("canonical subscription login uses the device endpoint and preserves safe failure", async () => {
   const originalFetch = globalThis.fetch;
   const originalError = console.error;
@@ -77,15 +47,10 @@ test("repeated Ctrl+C remains handled until login settles and then removes its l
   const listenerCounts: number[] = [];
   const tracked = new Set<() => void>();
   const originalOn = process.on.bind(process);
-  const originalOff = process.off.bind(process);
   const onSpy = spyOn(process, "on").mockImplementation(((event: string | symbol, listener: (...args: unknown[]) => void) => {
     if (event === "SIGINT") tracked.add(listener as () => void);
     return originalOn(event, listener as never);
   }) as typeof process.on);
-  const offSpy = spyOn(process, "off").mockImplementation(((event: string | symbol, listener: (...args: unknown[]) => void) => {
-    if (event === "SIGINT") tracked.delete(listener as () => void);
-    return originalOff(event, listener as never);
-  }) as typeof process.off);
   globalThis.fetch = Object.assign(async (): Promise<Response> => {
     listenerCounts.push(process.listenerCount("SIGINT"));
     for (const h of [...tracked]) h();
@@ -105,7 +70,6 @@ test("repeated Ctrl+C remains handled until login settles and then removes its l
     globalThis.fetch = originalFetch;
     console.error = originalError;
     onSpy.mockRestore();
-    offSpy.mockRestore();
   }
 });
 

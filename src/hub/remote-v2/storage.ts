@@ -94,8 +94,6 @@ export function remoteRepository(db: Database, options:Partial<RemoteBudgets>={}
     budgets,
     /** Nested calls use a SQLite savepoint on this same shared connection. */
     atomic<T>(action:()=>T):T { return db.transaction(action)(); },
-    sessionRuns(sessionId:string):number{return db.query<{n:number},[string]>("SELECT COUNT(*) AS n FROM remote_run WHERE sessionId=?").get(sessionId)!.n;},
-    unresolvedSessionCommands(sessionId:string):number{return db.query<{n:number},[string]>(`SELECT COUNT(*) AS n FROM remote_command WHERE sessionId=? AND COALESCE(json_extract(body,'$.status'),'unknown') NOT IN ${ENDED_COMMANDS_SQL}`).get(sessionId)!.n;},
     /**
      * Commands still to be delivered (`pending`), and the delivered ones the machine is asked about again: any without a final answer (it
      * keeps the operation unclear and the session from a local release), and one that still holds a session's slot whatever its answer was,

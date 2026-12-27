@@ -317,8 +317,7 @@ export function createWorkHttp(deps: Dependencies) {
                     const versionText=suffix[3]!,digest=url.searchParams.get('digest');
                     if(!/^[1-9][0-9]{0,15}$/.test(versionText)||!Number.isSafeInteger(Number(versionText))||!digest||url.searchParams.getAll('digest').length!==1||!/^[a-f0-9]{64}$/.test(digest)||[...url.searchParams.keys()].some(key=>key!=='digest'))fail(400,'invalid-document-reference','Exact version and digest are required');
                     const reference={documentId:suffix[1]!,version:Number(versionText),contentDigest:digest};
-                    const archived=deps.store.work.documentVersion(projectId,reference);
-                    const document=archived;
+                    const document=deps.store.work.documentVersion(projectId,reference);
                     if(!document||document.projectId!==projectId||document.id!==reference.documentId||document.version!==reference.version||document.contentDigest!==digest||Buffer.byteLength(document.content)>1024*1024||sha256(document.content)!==digest)fail(404,'document-version-unavailable','Exact document content is unavailable');
                     const {id,path,kind,version,contentDigest,content}=document;
                     return json({document:{id,projectId,path,kind,version,contentDigest,content},eventCursor:eventCursor(actor,projectId,sequence)});

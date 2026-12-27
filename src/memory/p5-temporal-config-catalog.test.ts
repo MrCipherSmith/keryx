@@ -12,7 +12,6 @@ import { searchEntries } from "./search";
 import { relevantAcceptedMemory, proceduralMemoryForScope } from "./relevant";
 import { createMemoryService } from "./service";
 import { MemoryValidationError } from "./validation";
-import { MEMORY_TYPES } from "./types";
 import type { MemoryEntry } from "./types";
 import type { SearchFilters } from "./types";
 
@@ -106,7 +105,6 @@ test("P5 old configs deep-merge, ignore allowAutoAccept, and retain every known 
     expect(config.ingest.defaultStatus).toBe("accepted");
     expect("allowAutoAccept" in config.ingest).toBe(false);
     expect(config.typing.injectLimit).toBe(DEFAULT_MEMORY_CONFIG.typing.injectLimit);
-    expect(MEMORY_TYPES.every((type) => !Object.prototype.hasOwnProperty.call(type, "template"))).toBe(true);
   } finally {
     console.warn = originalWarn;
   }

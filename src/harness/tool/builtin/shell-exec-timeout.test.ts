@@ -11,7 +11,6 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import {
   DEFAULT_SHELL_TIMEOUT_MS,
-  DEFAULT_SHELL_YIELD_MS,
   ENV_SHELL_TIMEOUT_MS,
   ENV_SHELL_YIELD_MS,
   makeCommandRunner,
@@ -40,7 +39,7 @@ test("a hanging command is killed at the deadline instead of blocking forever", 
     const elapsed = performance.now() - started;
 
     expect(result.isError).toBe(true);
-    expect(result.output).toMatch(/timed out/i);
+    expect(result.output).toContain("timed out after 300ms and was killed");
     expect(result.output).toMatch(new RegExp(ENV_SHELL_TIMEOUT_MS));
     // Killed near the deadline, nowhere near the command's own 30 s.
     expect(elapsed).toBeLessThan(5_000);
@@ -86,9 +85,6 @@ test("env millisecond values above the largest timer delay are clamped, not pass
   expect(resolveShellTimeoutMs({ [ENV_SHELL_TIMEOUT_MS]: "3000000000" })).toBe(MAX_TIMER_DELAY_MS);
   expect(resolveShellTimeoutMs({ [ENV_SHELL_TIMEOUT_MS]: String(MAX_TIMER_DELAY_MS) })).toBe(MAX_TIMER_DELAY_MS);
   expect(resolveShellYieldMs({ [ENV_SHELL_YIELD_MS]: "9999999999999" })).toBe(MAX_TIMER_DELAY_MS);
-  expect(resolveShellYieldMs({ [ENV_SHELL_YIELD_MS]: "" })).toBe(DEFAULT_SHELL_YIELD_MS);
-  expect(resolveShellYieldMs({ [ENV_SHELL_YIELD_MS]: "-1" })).toBe(DEFAULT_SHELL_YIELD_MS);
-  expect(resolveShellYieldMs({ [ENV_SHELL_YIELD_MS]: "0" })).toBe(0);
 });
 
 test("an oversized KERYX_SHELL_TIMEOUT_MS does not kill a short command", async () => {

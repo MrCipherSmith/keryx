@@ -67,10 +67,6 @@ function recordingFactory(): {
   };
 }
 
-const neverFixture = (): ProviderPort => {
-  throw new Error("the fixture provider must not be reachable without --fixture");
-};
-
 describe("parseAcpArgs", () => {
   test("no flags means no provider and no model — not a fake default", () => {
     expect(parseAcpArgs([])).toEqual({});
@@ -89,7 +85,7 @@ describe("AC1 — no flags resolves what keryx shell would use, through its own 
   test("the saved keryx shell selection is used, and it is exactly what resolveTuiStartup answers", async () => {
     const dir = configDir({ provider: "ollama", model: "qwen3:8b", baseUrl: "http://127.0.0.1:11434" });
     const factory = recordingFactory();
-    const resolution = await resolveAcpProvider({}, { configDir: dir, makeProvider: factory.make, loadFixture: neverFixture });
+    const resolution = await resolveAcpProvider({}, { configDir: dir, makeProvider: factory.make });
 
     const shell = await resolveTuiStartup({ detect: async () => [], configDir: dir });
     expect(resolution.kind).toBe("ready");
@@ -111,11 +107,10 @@ describe("AC1 — no flags resolves what keryx shell would use, through its own 
     // No `makeProvider` injected: this is `realMakeProvider` itself. Ollama
     // needs no credential, so construction is offline and deterministic.
     const dir = configDir({ provider: "ollama", model: "qwen3:8b" });
-    const resolution = await resolveAcpProvider({}, { configDir: dir, loadFixture: neverFixture });
+    const resolution = await resolveAcpProvider({}, { configDir: dir });
     expect(resolution.kind).toBe("ready");
     if (resolution.kind !== "ready") return;
     expect(resolution.provider).toBeInstanceOf(OllamaProvider);
-    expect(resolution.provider).not.toBeInstanceOf(FakeProvider);
   });
 
   test("explicit --provider/--model override the saved selection", async () => {
@@ -123,7 +118,7 @@ describe("AC1 — no flags resolves what keryx shell would use, through its own 
     const factory = recordingFactory();
     const resolution = await resolveAcpProvider(
       { provider: "deepseek", model: "deepseek-chat" },
-      { configDir: dir, makeProvider: factory.make, loadFixture: neverFixture },
+      { configDir: dir, makeProvider: factory.make },
     );
     expect(resolution.kind).toBe("ready");
     if (resolution.kind !== "ready") return;
@@ -136,7 +131,7 @@ describe("AC1 — no flags resolves what keryx shell would use, through its own 
     const dir = configDir({ provider: "anthropic", model: "claude-x" });
     const resolution = await resolveAcpProvider(
       {},
-      { configDir: dir, makeProvider: () => new FakeProvider([]), loadFixture: neverFixture },
+      { configDir: dir, makeProvider: () => new FakeProvider([]) },
     );
     expect(resolution.kind).toBe("unconfigured");
     if (resolution.kind !== "unconfigured") return;
@@ -148,20 +143,21 @@ describe("AC1 — no flags resolves what keryx shell would use, through its own 
     const factory = recordingFactory();
     const resolution = await resolveAcpProvider(
       { provider: "fake", model: "fake-model" },
-      { configDir: configDir(), makeProvider: factory.make, loadFixture: neverFixture },
+      { configDir: configDir(), makeProvider: factory.make },
     );
     expect(resolution.kind).toBe("unconfigured");
     expect(factory.calls).toEqual([]);
   });
 
   test("--fixture is the one way to the scripted provider", async () => {
-    const scripted = { describe: () => ({}) } as unknown as ProviderPort;
+    const dir = configDir();
+    const fixture = path.join(dir, "fixture.json");
+    writeFileSync(fixture, JSON.stringify({ turns: [] }));
     const factory = recordingFactory();
-    const resolution = await resolveAcpProvider(
-      { fixture: "/fixture.json" },
-      { configDir: configDir(), makeProvider: factory.make, loadFixture: () => scripted },
-    );
-    expect(resolution).toMatchObject({ kind: "ready", provider: scripted, source: "fixture" });
+    const resolution = await resolveAcpProvider({ fixture }, { configDir: dir, makeProvider: factory.make });
+    expect(resolution).toMatchObject({ kind: "ready", source: "fixture", providerId: "fixture" });
+    if (resolution.kind !== "ready") return;
+    expect(resolution.provider.describe().descriptor.providerId).toBe("acp-fixture");
     expect(factory.calls).toEqual([]);
   });
 });
@@ -170,7 +166,7 @@ describe("AC2 — nothing configured is an answer that says what to configure", 
   test("no saved selection and no flags: unconfigured, naming keryx shell and --provider/--model", async () => {
     const dir = configDir();
     const factory = recordingFactory();
-    const resolution = await resolveAcpProvider({}, { configDir: dir, makeProvider: factory.make, loadFixture: neverFixture });
+    const resolution = await resolveAcpProvider({}, { configDir: dir, makeProvider: factory.make });
     expect(resolution.kind).toBe("unconfigured");
     if (resolution.kind !== "unconfigured") return;
     expect(resolution.message).toContain("no provider is configured");
@@ -182,7 +178,7 @@ describe("AC2 — nothing configured is an answer that says what to configure", 
 
   test("half a pair is refused rather than silently ignored", async () => {
     const dir = configDir({ provider: "ollama", model: "qwen3:8b" });
-    const resolution = await resolveAcpProvider({ provider: "deepseek" }, { configDir: dir, loadFixture: neverFixture });
+    const resolution = await resolveAcpProvider({ provider: "deepseek" }, { configDir: dir });
     expect(resolution.kind).toBe("unconfigured");
     if (resolution.kind !== "unconfigured") return;
     expect(resolution.message).toContain("--provider was given without --model");
@@ -225,7 +221,6 @@ describe("T13 — the shell's order: saved grants are refreshed BEFORE the selec
             seenKeys.push(process.env.XAI_API_KEY);
             return { describe: () => ({}) } as unknown as ProviderPort;
           },
-          loadFixture: neverFixture,
         },
       );
       expect(resolution.kind).toBe("ready");
@@ -253,7 +248,7 @@ describe("T13 — per-turn settings resolved the way keryx shell resolves them",
       });
       const resolution = await resolveAcpProvider(
         {},
-        { configDir: dir, makeProvider: recordingFactory().make, loadFixture: neverFixture },
+        { configDir: dir, makeProvider: recordingFactory().make },
       );
       expect(resolution.kind).toBe("ready");
       if (resolution.kind !== "ready") return;
@@ -353,7 +348,7 @@ describe("flow 288 — model choices and switching come from keryx shell's sourc
 
   test("a ready resolution carries the model source", async () => {
     const dir = configDir({ provider: "ollama", model: "qwen3:8b" });
-    const resolution = await resolveAcpProvider({}, { configDir: dir, makeProvider: make, loadFixture: neverFixture });
+    const resolution = await resolveAcpProvider({}, { configDir: dir, makeProvider: make });
     expect(resolution.kind === "ready" && resolution.models !== undefined).toBe(true);
   });
 });
@@ -457,19 +452,19 @@ describe("F-064 — the assistant chat has its own model, apart from keryx shell
     const dir = configDir({ provider: "ollama", model: "shell-model" });
     const chat = { provider: "deepseek", model: "deepseek-chat" };
     const viaChat = recordingFactory();
-    const started = await resolveAcpProvider({}, { configDir: dir, assistantChat: chat, makeProvider: viaChat.make, loadFixture: neverFixture });
+    const started = await resolveAcpProvider({}, { configDir: dir, assistantChat: chat, makeProvider: viaChat.make });
     expect(started).toMatchObject({ kind: "ready", providerId: "deepseek", modelId: "deepseek-chat", source: "assistant-config" });
     expect(viaChat.calls.map((call) => call.name)).toEqual(["deepseek"]);
 
     const viaFlags = recordingFactory();
     const flagged = await resolveAcpProvider(
       { provider: "ollama", model: "llama" },
-      { configDir: dir, assistantChat: chat, makeProvider: viaFlags.make, loadFixture: neverFixture },
+      { configDir: dir, assistantChat: chat, makeProvider: viaFlags.make },
     );
     expect(flagged).toMatchObject({ providerId: "ollama", modelId: "llama", source: "flags" });
 
     const viaShell = recordingFactory();
-    const fallback = await resolveAcpProvider({}, { configDir: dir, makeProvider: viaShell.make, loadFixture: neverFixture });
+    const fallback = await resolveAcpProvider({}, { configDir: dir, makeProvider: viaShell.make });
     expect(fallback).toMatchObject({ providerId: "ollama", modelId: "shell-model", source: "shell-config" });
   });
 
@@ -480,7 +475,7 @@ describe("F-064 — the assistant chat has its own model, apart from keryx shell
     const dir = configDir({ provider: "ollama", model: "shell-model", baseUrls: { deepseek: GATEWAY } });
     rememberModelFor("assistant", { shellConfigDir: dir, assistantDir: dir })(acpModelChoice("deepseek", "deepseek-chat", GATEWAY));
     const made = recordingFactory();
-    const restarted = await resolveAcpProvider({}, { configDir: dir, assistantChat: readAssistantChatSelection(dir), makeProvider: made.make, loadFixture: neverFixture });
+    const restarted = await resolveAcpProvider({}, { configDir: dir, assistantChat: readAssistantChatSelection(dir), makeProvider: made.make });
     expect(restarted).toMatchObject({ kind: "ready", providerId: "deepseek", modelId: "deepseek-chat", source: "assistant-config" });
     expect(made.calls).toEqual([{ name: "deepseek", model: "deepseek-chat", baseUrl: GATEWAY }]);
   });
@@ -488,25 +483,25 @@ describe("F-064 — the assistant chat has its own model, apart from keryx shell
   test("chat.provider equal to keryx shell's saved provider runs on the shell's saved endpoint", async () => {
     const dir = configDir({ provider: "deepseek", model: "deepseek-chat", baseUrl: GATEWAY, baseUrls: { deepseek: GATEWAY } });
     const made = recordingFactory();
-    await resolveAcpProvider({}, { configDir: dir, assistantChat: { provider: "deepseek", model: "deepseek-reasoner" }, makeProvider: made.make, loadFixture: neverFixture });
+    await resolveAcpProvider({}, { configDir: dir, assistantChat: { provider: "deepseek", model: "deepseek-reasoner" }, makeProvider: made.make });
     expect(made.calls).toEqual([{ name: "deepseek", model: "deepseek-reasoner", baseUrl: GATEWAY }]);
   });
 
   test("a saved baseUrl no baseUrls entry gives to the provider is not applied: it may be another one's", async () => {
     const dir = configDir({ provider: "deepseek", model: "deepseek-chat", baseUrl: GATEWAY });
     const made = recordingFactory();
-    await resolveAcpProvider({}, { configDir: dir, assistantChat: { provider: "deepseek", model: "deepseek-reasoner" }, makeProvider: made.make, loadFixture: neverFixture });
+    await resolveAcpProvider({}, { configDir: dir, assistantChat: { provider: "deepseek", model: "deepseek-reasoner" }, makeProvider: made.make });
     expect(made.calls).toEqual([{ name: "deepseek", model: "deepseek-reasoner", baseUrl: undefined }]);
   });
 
   test("another provider's saved endpoint is never applied, and --base-url still wins", async () => {
     const dir = configDir({ provider: "ollama", model: "shell-model", baseUrl: "http://ollama.lan:11434" });
     const plain = recordingFactory();
-    await resolveAcpProvider({}, { configDir: dir, assistantChat: { provider: "deepseek", model: "deepseek-chat" }, makeProvider: plain.make, loadFixture: neverFixture });
+    await resolveAcpProvider({}, { configDir: dir, assistantChat: { provider: "deepseek", model: "deepseek-chat" }, makeProvider: plain.make });
     expect(plain.calls).toEqual([{ name: "deepseek", model: "deepseek-chat", baseUrl: undefined }]);
 
     const flagged = recordingFactory();
-    await resolveAcpProvider({ baseUrl: "https://flag.example" }, { configDir: configDir({ baseUrls: { deepseek: GATEWAY } }), assistantChat: { provider: "deepseek", model: "deepseek-chat" }, makeProvider: flagged.make, loadFixture: neverFixture });
+    await resolveAcpProvider({ baseUrl: "https://flag.example" }, { configDir: configDir({ baseUrls: { deepseek: GATEWAY } }), assistantChat: { provider: "deepseek", model: "deepseek-chat" }, makeProvider: flagged.make });
     expect(flagged.calls[0]?.baseUrl).toBe("https://flag.example");
   });
 

@@ -30,11 +30,6 @@ src/harness/process/sandbox/
                       enabled/auto-derived. Wired into `shell_exec` and
                       `keryx harness exec`. (See the
                       keryx-sandbox-credential-auto-mask package.)
-  dual-axis-report.ts dual-axis verification report renderer (Axis A model/network,
-                      Axis B shell_exec mask, Axis C harness parity) consumed by
-                      the operator runbook and the flag-gated live smoke test
-                      (`dual-axis-live.smoke.test.ts`, gated by
-                      `KERYX_DUAL_AXIS_LIVE=1`).
   index.ts            public surface
 ```
 
@@ -62,16 +57,14 @@ interface SandboxProfile {
 
 ### Projection from policy
 
-`sandboxProfileFromPolicy({ policy, cwd, tmpDir, home, allowedDomains, dangerFullAccess })`:
+`sandboxProfileFromPolicy({ policy, cwd, tmpDir, home })`:
 
 | Policy input | Profile result |
 |---|---|
-| `dangerFullAccess` | `danger-full-access`, network on, containment skipped entirely |
 | `defaults.write === "deny"` | `read-only`, no writable roots |
 | otherwise | `workspace-write`, writable = `[cwd, tmpDir]` |
 | `defaults.network !== "allow"` | `network: "off"` |
-| `defaults.network === "allow"` + no allowlist | `network: "on"` |
-| `defaults.network === "allow"` + allowlist | `network: "restricted"` |
+| `defaults.network === "allow"` | `network: "on"` |
 | `requiredControls.isolation === "required-fail-closed"` | `required: true` |
 
 ### Default profile

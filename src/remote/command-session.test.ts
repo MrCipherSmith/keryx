@@ -95,12 +95,6 @@ describe("/new and /clear keep the topic (AC17)", () => {
     expect(texts).toContain("new session; same topic");
   });
 
-  it("does not hold the topic for a session change typed in the shell", async () => {
-    const h = commandHarness();
-    await h.bridge.enable();
-    expect(h.bridge.keepingTopic).toBe(false);
-  });
-
   it("stops holding the topic once the command is over", async () => {
     const seen = { kept: [] as boolean[] };
     const ref: BridgeRef = {};

@@ -290,28 +290,13 @@ describe("the MCP approval rendering, by CLASS", () => {
   });
 });
 
-describe("an MCP call is never rememberable", () => {
-  // F-032. The grant pattern would be a qualified tool name the MODEL
-  // supplied, written into the operator's permission file. The field is
-  // typed `false` so a caller cannot offer the option by forgetting to
-  // check, and asserted here so it cannot be widened later without a
-  // test going red.
-  test("the description says so, for every shape of call", () => {
-    for (const { rows } of TABLE) {
-      for (const row of rows) {
-        expect(describeUseToolApproval(row.input).rememberable).toBe(false);
-      }
-    }
-  });
-});
-
 describe("the printed lines, not just the description", () => {
   // Found by the mutation sweep. With the prompt inlined in `shell.ts`,
   // inverting `if (meta?.destructive === true)` survived — nothing in
   // the suite drives the readline approval path, because every test
   // stubs `requestApproval` wholesale. The same is quietly true of the
-  // `apply_patch` and elicitation branches beside it; this one is now
-  // the exception rather than another instance.
+  // `apply_patch` branch beside it; this one is now the exception
+  // rather than another instance.
 
   const described = describeUseToolApproval(
     JSON.stringify({ tool_name: "linear__create_issue", tool_input: { title: "x" } }),

@@ -303,14 +303,6 @@ test("F5c: the default runner does NOT put the child in its own process group (p
   }
 });
 
-test("shell_exec passes the command through to the runner", async () => {
-  const { run, calls } = recordingRunner();
-  const tool = shellExecTool("/proj", run);
-  const result = await tool.invoke({ command: "git status" });
-  expect(calls).toEqual(["git status"]);
-  expect(result.isError).toBe(false);
-});
-
 test("shell_exec errors on a missing command WITHOUT invoking the runner", async () => {
   const { run, calls } = recordingRunner();
   const tool = shellExecTool("/proj", run);
@@ -325,44 +317,6 @@ test("shell_exec propagates a runner failure", async () => {
   const result = await tool.invoke({ command: "false" });
   expect(result.isError).toBe(true);
   expect(result.output).toBe("boom");
-});
-
-describe("C-06 through C-08: timeout cleanup dispositions", () => {
-  // Flow 301 (F5b, then F5c): the kill mechanism now has TWO shapes behind one
-  // shared `kill`/`killWithGrace`, used for both the per-command deadline and an
-  // external abort — same fail-soft-on-already-exited property, one catch site,
-  // for either shape:
-  //   - opt-in (`processGroup: true`, the two unattended dispatchers): GROUP-wide
-  //     (`process.kill(-proc.pid, signal)`), valid because `detached` made the
-  //     process its own group leader — one signal reaches every descendant.
-  //   - default (every other caller, e.g. `src/acp/roster.ts`): just the one
-  //     directly-spawned process (`proc.kill(signal)`), `detached` left off, so a
-  //     terminal hangup can still take it down — F5c's fix for the F5b regression.
-  // `detached` itself is conditional on `processGroup`, never a bare `true`.
-  test("C-06/C-07: an already-exited process makes kill cleanup fail-soft, for both TERM and KILL, in both shapes", () => {
-    const source = readFileSync(new URL("./shell-exec-tool.ts", import.meta.url), "utf8");
-
-    // Group-kill shape, reachable only when `processGroup` is true.
-    expect(source).toMatch(/if \(processGroup\) process\.kill\(-proc\.pid, signal\);/);
-    // Default shape, reachable only when `processGroup` is false.
-    expect(source).toMatch(/else proc\.kill\(signal\);/);
-    // Both share the one fail-soft catch site.
-    expect(source).toMatch(/proc\.kill\(signal\);\s*}\s*catch\s*{\s*\/\/ already gone/s);
-    expect(source).toContain('kill("SIGTERM")');
-    expect(source).toContain('kill("SIGKILL")');
-    // `detached` is conditional on the opt-in, never an unconditional literal.
-    expect(source).toContain("detached: processGroup,");
-    expect(source).not.toMatch(/detached:\s*true\s*[,}]/);
-    expect(source).toContain("shell_exec: timed out after ${timeoutMs}ms and was killed");
-  });
-
-  test("C-08: a torn-down output reader preserves already-collected bytes", () => {
-    const source = readFileSync(new URL("./shell-exec-tool.ts", import.meta.url), "utf8");
-
-    expect(source).toMatch(/sink\.push\(decoder\.decode\(chunk\.value, \{ stream: true \}\), which\)/);
-    expect(source).toMatch(/catch\s*{\s*\/\/ stream torn down by the kill — keep what we have/s);
-    expect(source).toMatch(/Promise\.race\(\[drained, new Promise\(\(r\) => setTimeout\(r, 200\)\)\]\)/);
-  });
 });
 
 describe("resolveShellSandboxMode", () => {

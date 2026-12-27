@@ -67,7 +67,6 @@ describe("planAsk", () => {
     const plan = planAsk({ question, context, excerpt: "+const x = 1;", turnRunning: false });
     expect(plan).toEqual({ kind: "prompt", text: `${question}\n\n${context}`, label: ASK_NEW_TURN_LABEL });
     expect(ASK_NEW_TURN_LABEL).toBe("Ask (new turn)");
-    if (plan.kind === "prompt") expect(plan.text).not.toContain("excerpt from diff");
   });
 
   test("a question too long even without an excerpt disables Ask with a reason", () => {

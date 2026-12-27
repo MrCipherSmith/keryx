@@ -485,8 +485,6 @@ test("AC9: the view shows the chat (transcript and composer) beside the side sec
   expect(text(side)).toContain("Sources covered: claude");
   expect(side.querySelectorAll('ul[aria-label="Pending requests"] li')).toHaveLength(1);
   expect(a.el.querySelector(".assistant-chat .transcript")).not.toBeNull();
-  // The read-only line of the first phase is gone.
-  expect(text(a.el)).not.toContain("Read-only");
   await type(a.el, "hello");
   await waitFor(() => text(a.el).includes("You said: hello"));
   expect(fake.storedId).toBe("chat-1");
@@ -893,7 +891,6 @@ test("settle also waits for work that sits behind a timer", async () => {
   const before = fake.activity;
   await settle();
   expect(fake.activity).toBe(before + 1);
-  expect(fake.forwardCalls).toBe(0);
 });
 
 async function runningTurn(fake: FakeAssistant, first = "first") {

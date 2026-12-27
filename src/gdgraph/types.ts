@@ -185,15 +185,3 @@ export type WikiLayer = {
   describes: DescribesEdge[];
 };
 
-/**
- * Per-file content fingerprint (LWG-2), written to
- * `storage/build-manifest.json`. Kept out of `GraphNode` so `nodes.jsonl`
- * stays byte-stable for its existing consumers; the incremental rebuild
- * (LWG-3, phase 4) is the intended reader.
- */
-export type FileFingerprint = {
-  path: string;
-  /** sha256 of the file's content at build time. */
-  contentHash: string;
-  mtimeMs: number;
-};

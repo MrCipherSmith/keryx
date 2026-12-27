@@ -10,7 +10,7 @@ import type { NormalizedMessage } from "../../harness/provider/types";
 import type { SessionLine } from "../../hub/session-sync/contract";
 import { origin } from "../../hub/session-sync/hub-harness.test-support";
 import { RESTORED_SYSTEM_LINE_HEADER } from "../restored-history";
-import { EMPTY_PREFIX_DIGEST, canonicalLine } from "./canonical";
+import { EMPTY_PREFIX_DIGEST, canonicalLine, prefixDigest } from "./canonical";
 import { HubSyncClient } from "./hub-client";
 import { restoreHubSession } from "./restore";
 import { syncWire, type SyncWorld } from "./sender.test-support";
@@ -82,7 +82,7 @@ export async function restoreSessionWithSystemLine(w: SyncWorld, cwd: string, da
 /** What the stored session says about the lines the Hub holds, read by the upload serializer. */
 export function storedAgainstHub(session: RestoredSystemLineSession): { prefixDigest: string; hubLines: string[] } {
   const again = serializeSessionForUpload(session.sessionDir);
-  return { prefixDigest: again.archive.prefixDigest, hubLines: again.archive.canonical.slice(0, session.hub.canonical.length) };
+  return { prefixDigest: prefixDigest(again.archive.canonical), hubLines: again.archive.canonical.slice(0, session.hub.canonical.length) };
 }
 
 /** The lines of a request that hold the hostile text, whatever their role. */

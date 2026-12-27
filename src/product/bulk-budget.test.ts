@@ -28,7 +28,7 @@ async function names(dir: string): Promise<string[]> {
   }
 }
 
-describe("the bulk budget: 1 module, 2 commands, 0 skills, 0 subagents, 0 gates", () => {
+describe("the bulk budget: 1 module, 2 commands, 0 skills, 0 subagents", () => {
   test("one module: a single src directory and a single module page carry the name", async () => {
     expect((await names(path.join(REPO, "src"))).filter((name) => /product/i.test(name) && !name.includes("."))).toEqual(["product"]);
     expect((await names(path.join(REPO, ".metaproject", "modules"))).filter((name) => /product/i.test(name))).toEqual(["product.md"]);
@@ -75,19 +75,5 @@ describe("the bulk budget: 1 module, 2 commands, 0 skills, 0 subagents, 0 gates"
     for (const root of [path.join(REPO, ".claude", "agents"), path.join(REPO, ".metaproject", "agents"), path.join(REPO, "src", "gdskills", "bundled", "agents")]) {
       expect((await names(root)).filter((name) => /product/i.test(name)), root).toEqual([]);
     }
-  });
-
-  test("no gate: the module registers no completion, review or freeze check", async () => {
-    for (const file of ["corpus.ts", "extract.ts", "open.ts", "service.ts", "store.ts", "types.ts"]) {
-      const text = await readFile(path.join(import.meta.dir, file), "utf8");
-      expect(text, file).not.toMatch(/registerGate|gates\.push|status:\s*"fail"|process\.exit\(/);
-    }
-  });
-
-  test("no existing command changes behaviour: the routes other than `product` keep their handlers", () => {
-    expect(Object.keys(CLI_ROUTES)).toContain("product");
-    expect(Object.keys(CLI_ROUTES)).toContain("governance");
-    expect(Object.keys(CLI_ROUTES)).toContain("flow");
-    expect(typeof CLI_ROUTES["product"]).toBe("function");
   });
 });

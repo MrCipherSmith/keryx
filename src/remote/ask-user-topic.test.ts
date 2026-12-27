@@ -48,11 +48,10 @@ async function bridgeWith(answer: ChoiceAnswer | "throw", connected = true): Pro
         start: async () => ({ ok: true, name: "topic", threadId: 7, runTimeoutMs: 0 }),
         close: async () => undefined,
         reply: async () => true,
-        requestApproval: async (prompt: string) => {
+        askApproval: async (prompt: string) => {
           approvals.push(prompt);
-          return "deny";
+          return { decision: "deny" as const };
         },
-        requestChoice: async () => undefined,
         askChoice: async (text: string, rows: string[][], _timeoutMs: number, options: Asked["options"] = {}) => {
           asked.push({ text, rows, options });
           if (answer === "throw") throw new Error("stream dropped");

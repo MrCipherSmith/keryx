@@ -49,7 +49,6 @@ import type {
   OllamaProviderDeps,
 } from "./ollama-provider";
 import { OllamaProvider } from "./ollama-provider";
-import { validateAgainstSchema } from "../../../contracts/validator";
 import { defaultRetryable } from "../provider-port";
 import type {
   NormalizedError,
@@ -59,20 +58,6 @@ import type {
   NormalizedToolDefinition,
   StreamOptions,
 } from "../types";
-
-// Frozen schemas dir, computed relative to this file
-// (src/harness/provider/ollama/ -> repo root).
-const SCHEMA_DIR = path.join(
-  import.meta.dir,
-  "..",
-  "..",
-  "..",
-  "..",
-  "docs",
-  "requirements",
-  "keryx-project-agent-harness",
-  "schemas",
-);
 
 const TEXT_FIXTURE_PATH = path.join(import.meta.dir, "fixtures", "text-stream.recorded.sse");
 const TOOL_FIXTURE_PATH = path.join(import.meta.dir, "fixtures", "tool-call-stream.recorded.sse");
@@ -273,23 +258,8 @@ describe("AC1 — recorded text-stream SSE transcript normalizes to model_start,
   });
 
   test("no provider SDK / provider-wire type crosses the ProviderPort boundary (thin fetch/SSE only)", () => {
-    const modulePaths = [
-      path.join(import.meta.dir, "ollama-provider.ts"),
-      path.join(import.meta.dir, "normalize.ts"),
-    ];
-    const sdkImportPattern = /from ["']ollama["']|@ollama\/|ollama-js/i;
-    for (const modulePath of modulePaths) {
-      let source: string;
-      try {
-        source = readFileSync(modulePath, "utf8");
-      } catch {
-        // normalize.ts is an optional pinned module (may be inlined into
-        // ollama-provider.ts per the dispatch) — a missing file is not itself
-        // a violation.
-        continue;
-      }
-      expect(sdkImportPattern.test(source)).toBe(false);
-    }
+    const source = readFileSync(path.join(import.meta.dir, "ollama-provider.ts"), "utf8");
+    expect(source).not.toMatch(/from ["']ollama["']|@ollama\/|ollama-js/i);
   });
 });
 
@@ -415,9 +385,9 @@ describe("AC1 — opts.signal cancels the in-flight attempt", () => {
   });
 });
 
-// --- AC1: describe()/descriptorDocument() (local, stateless) ----------------
+// --- AC1: describe() (local, stateless) -------------------------------------
 
-describe("AC1 — describe()/descriptorDocument() advertise storage/retention/continuation = false", () => {
+describe("AC1 — describe() advertises the provider identity", () => {
   test("describe() advertises the ollama provider identity", () => {
     const { fetch: fetchMock } = makeTextFetchMock();
     const provider = new OllamaProvider({ fetch: fetchMock, grant: validGrant() });
@@ -427,18 +397,6 @@ describe("AC1 — describe()/descriptorDocument() advertise storage/retention/co
     expect(description.capabilities.streaming).toBe(true);
   });
 
-  test("descriptorDocument() validates against the frozen provider-descriptor.schema.json with storage/retention/continuation = false", () => {
-    const { fetch: fetchMock } = makeTextFetchMock();
-    const provider = new OllamaProvider({ fetch: fetchMock, grant: validGrant() });
-    const doc = provider.descriptorDocument();
-
-    expect(doc.providerId).toBe("ollama");
-    expect(doc.remoteState).toEqual({ storage: false, retention: false, continuation: false });
-
-    const result = validateAgainstSchema("provider-descriptor.schema.json", doc, { schemaDir: SCHEMA_DIR });
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
-  });
 });
 
 // --- AC3: provider negatives fail-closed (9-kind taxonomy) ------------------

@@ -5,7 +5,7 @@
 // A component belongs here when it is in DESIGN.md. Dialog is drawn, by the real component inside a frame
 // (`.kit-stage` in dev/kit.tsx) that makes its fixed overlay fill the frame instead of the page; the page is
 // static markup, so no effect runs and the dialog has no focus trap or Esc layer here. The other overlays that
-// need a live document (Sheet, Menu, Toasts) are listed there and not drawn here.
+// need a live document (Menu, Toasts) are listed there and not drawn here.
 
 import type { ReactNode } from "react";
 import { Button, IconButton } from "./Button";

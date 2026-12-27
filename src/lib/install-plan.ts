@@ -123,15 +123,6 @@ export type InstallJournal = Readonly<{
 
 export type DivergenceResolution = "accept-version" | "keep-existing";
 
-export type BlockedStep = Readonly<{
-  id: string;
-  path: string;
-  recordedWriterVersion: string | null;
-  writerVersion: string;
-  expectedBaseDigest: string | null;
-  recordedDigest: string | null;
-}>;
-
 export type InstallApplyReport = Readonly<{
   intent: string;
   planId: string;
@@ -140,7 +131,7 @@ export type InstallApplyReport = Readonly<{
   skipped: readonly string[];
   kept: readonly string[];
   failed: readonly Readonly<{ id: string; error: string }>[];
-  blocked: readonly BlockedStep[];
+  blocked: readonly string[];
   pending: readonly string[];
   carriedOver: readonly string[];
   notices: readonly string[];
@@ -160,10 +151,7 @@ export class InstallCrashSignal extends Error {
 }
 
 export class InstallPlanBlockedError extends Error {
-  constructor(
-    message: string,
-    readonly conflicts: readonly BlockedStep[],
-  ) {
+  constructor(message: string) {
     super(message);
     this.name = "InstallPlanBlockedError";
   }
@@ -231,10 +219,7 @@ export async function readInstallJournal(metaprojectRoot: string): Promise<Insta
   try {
     const parsed = JSON.parse(await readFile(installJournalPath(metaprojectRoot), "utf8")) as InstallJournal;
     return parsed && typeof parsed === "object" && parsed.steps ? parsed : undefined;
-  } catch (error) {
-    if (isNotFound(error)) {
-      return undefined;
-    }
+  } catch {
     // A corrupt journal is not a reason to refuse the run: it is resume state,
     // not the record of truth. The run proceeds as if it were the first one.
     return undefined;
@@ -351,7 +336,7 @@ export async function applyInstallPlan(input: {
   }
 
   if (conflicts.length > 0 && input.resolution === undefined) {
-    const blocked = conflicts.map((step) => toBlockedStep(step, plan));
+    const blocked = conflicts.map((step) => step.id);
     return {
       intent: plan.intent,
       planId: plan.planId,
@@ -638,17 +623,6 @@ export function blockedMessage(report: InstallApplyReport): string {
   lines.push("  --accept-version   publish this version's content over the divergent bytes (not undoable)");
   lines.push("  --keep-existing    leave the divergent bytes in place and record that this run did not publish them");
   return lines.join("\n");
-}
-
-function toBlockedStep(step: PlannedStep, plan: InstallPlan): BlockedStep {
-  return {
-    id: step.id,
-    path: step.path,
-    recordedWriterVersion: step.recordedWriterVersion,
-    writerVersion: plan.writerVersion,
-    expectedBaseDigest: step.expectedBaseDigest,
-    recordedDigest: plan.previous?.steps[step.id]?.digest ?? null,
-  };
 }
 
 function formatConflictLine(step: PlannedStep, writerVersion: string): string {

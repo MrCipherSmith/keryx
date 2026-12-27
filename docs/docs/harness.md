@@ -8,17 +8,15 @@ This page is the feature-level tour. [Architecture](./architecture.md#the-agent-
 has the internals and the seam-by-seam citations; [CLI reference](./cli-reference.md#harness)
 has every flag.
 
-## Four doors, one set of rules
+## Three doors, one set of rules
 
 | Door | Command | Shape |
 |---|---|---|
 | CLI | `keryx harness run\|exec\|extension\|wave\|replay` | Scriptable, CI-facing, one prompt or one contained command per invocation |
-| JSONL / RPC | `runViaRpc` (`src/harness/rpc.ts`) | The same assembly framed as JSON envelopes, for embedding rather than a CLI verb |
 | Loopback HTTP | `keryx serve` | Authenticated, loopback-bound; a bot or another product drives turns |
 | Interactive | `keryx shell` | A TUI with its own interactive tool set (`InteractiveTool`) under the same policy profile |
 
-CLI and RPC delegate to the same `runOffline`, so a transport cannot upgrade a
-decision — framing carries data, the policy engine decides policy. The
+The CLI runs `runOffline`, where the policy engine decides policy. The
 interactive shell runs its own turn loop over its own tool set
 (`src/harness/tool/builtin/interactive-tools.ts`, not the `ToolRegistry` that
 `harness run` and `serve` use) under the same policy profile; it is a different
@@ -74,9 +72,8 @@ writing to the fork never touches its source, so you can take a conversation in 
 second direction without losing the first. Merging branches is deliberately out of
 scope.
 
-Compaction (`/compact`) shortens the model window and keeps the archive intact —
-an entry never disappears; the compactor raises `EvidenceDeletionError` if one
-would.
+Compaction (`/compact`) shortens the model window and keeps the archive intact:
+an entry never disappears.
 
 ## The policy engine — three answers, not two
 
@@ -161,9 +158,8 @@ driven by a flow with frozen acceptance criteria states what it must show — an
 run with no requirements stated evaluates the last two, which is the right default
 for an ad-hoc run with no flow behind it.
 
-The gate **reports**; it never advances flow state itself. The single route from a
-gate verdict into Task Manager is `ManagedFlowPort.completeFromGate`, and the
-harness never writes `flow.json` — the policy engine denies that target even with
+The gate **reports**; it never advances flow state itself. The harness never
+writes `flow.json` — the policy engine denies that target even with
 a matching approval.
 
 ## Child agents with budgets
@@ -351,32 +347,21 @@ the worktree, and its own internal tools stay outside keryx's view — see the
 [ACP client guide](./guides/acp-client.md). Full reference:
 [CLI reference](./cli-reference.md#agents-external).
 
-External children appear in the subagent sidebar with a `⤳` marker and open a
+External children appear in the Work card's Subagents tab and open a
 modal with three tabs: **Work** (the live structured transcript, folded from the
 vendor's own event stream), **Meta** (agent, model, sandbox, session handle,
 cost, turns, tokens, worktree path, parse skips, warnings) and **Command** (the
 exact launch argv, a copy-pasteable shell form, and how to detach). Missing
 figures render as missing and never as zero; a run that announced no session
-handle says so rather than offering a command that cannot work.
+handle says so rather than offering a command that cannot work. The Work tab also
+shows the run's warnings and, while it runs, a **Stop** button that ends the
+vendor's process.
 
-Messages to a running child use the existing queue semantics — `remove`, `edit`,
-`force` — per addressee, and every delivery reports which route it actually took.
-`claude` accepts messages on an open stdin channel, and `keryx shell` launches
-its runs steerable so that channel exists; `codex` has no mid-run input channel
-at all, so its messages can only travel by resume. Steerability is a spawn-time
-decision and cannot be revisited: the flag that accepts a later message also
-forbids the positional prompt a one-shot run starts with, so there is no
-conversion afterwards.
+You cannot send a message to a running child. To correct one, press **Stop** and
+start it again with a better task.
 
-`force` is **kill-plus-resume**, not an abort. Writing to a live stdin would
-queue the message behind the turn already in flight, which is the opposite of
-what `force` asks for, so the run is terminated instead and the resume command is
-recorded. It costs a restart, not the accumulated work — and where no resume
-handle was ever announced it degrades to a plain kill and says plainly that the
-message was not delivered.
-
-**keryx never spawns a resume itself.** It builds the exact resume argv through
-the agent's own codec and shows it in the Command tab; running it in a real
+**keryx never spawns a resume itself.** The Command tab shows the session handle
+when the agent announced one; resuming with the agent's own command in a real
 terminal is yours to do. The worktree is gone by then, and the tab says so.
 
 ### Write mode for `claude-cli` and `codex-cli`
@@ -426,9 +411,10 @@ The full flow, the refusals and the limits are in
   `codex` sandbox was measured live on `codex` 0.159.2 in a scratch repository.
   A read-only `codex` child is launched without `--ignore-rules`, so an exec-policy
   rule of yours that allows a command can still run it outside the sandbox there.
-- **No supervision triggers.** The specification describes a folded,
-  trigger-driven view of a *running* child for the parent agent. None of it is
-  implemented: the parent receives the child's result and nothing before it.
+- **Supervision reaches the operator, not the parent agent.** A `claude-cli` or
+  `codex-cli` run that goes quiet, nears its cost or time limit, seems to ask a
+  question, or works outside its worktree is reported as a warning, once per
+  reason. The parent agent receives the child's result and nothing before it.
 - **`/delegate` does not pass the policy engine or the subagent admission
   ledger.** A recorded, reasoned amendment rather than an oversight; the model's
   own `spawn_subagent` path passes both.

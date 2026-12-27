@@ -1,4 +1,4 @@
-// Flow 454 AC9: the guide, the CLI reference and the changelog describe the automatic orchestrator log and carry its four
+// Flow 454 AC9: the guide and the CLI reference describe the automatic orchestrator log and carry its four
 // honest limits.
 
 import { describe, expect, test } from "bun:test";
@@ -10,7 +10,6 @@ const read = (...parts: string[]): string => readFileSync(path.join(REPO, ...par
 
 const GUIDE = read("docs", "docs", "guides", "review-with-a-record.md");
 const CLI = read("docs", "docs", "cli-reference.md");
-const CHANGELOG = read("CHANGELOG.md");
 
 const LIMITS = [
   "only calls through keryx are visible",
@@ -46,13 +45,5 @@ describe("AC9: the automatic orchestrator log is documented", () => {
     expect(text).toContain("which keryx writes itself");
     expect(text).toContain("`.metaproject/data/review-active/active-review.json`");
     for (const limit of LIMITS) expect(text).toContain(limit);
-  });
-
-  test("the changelog entry carries the four limits and the unattributed rule", () => {
-    // Any section: a release moves the entry out of [Unreleased].
-    const entry = CHANGELOG.split("\n").find((line) => line.startsWith("- **keryx writes the review orchestrator's call log"));
-    expect(entry).toBeDefined();
-    for (const limit of LIMITS) expect(flat(entry!)).toContain(limit);
-    expect(entry).toContain("warns in the item's detail and never blocks");
   });
 });

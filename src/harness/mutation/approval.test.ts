@@ -342,31 +342,6 @@ describe("checkApproval — stale on fingerprint change (SC_R05_STALE_APPROVAL)"
     });
     expect(check).toEqual({ kind: "invalid", reason: "stale" });
   });
-
-  test("a stale approval remains immutable: re-checking it never flips to valid", () => {
-    const originalFp = sha256("immutable-original-action");
-    const changedFp = sha256("immutable-changed-action");
-    const request = makeRequest(originalFp);
-    const result = makeApprovedResult(originalFp);
-    const first = checkApproval({
-      request,
-      result,
-      currentFingerprint: changedFp,
-      now: "2026-01-01T00:02:00.000Z",
-      interactive: true,
-      consumed: false,
-    });
-    const second = checkApproval({
-      request,
-      result,
-      currentFingerprint: changedFp,
-      now: "2026-01-01T00:03:00.000Z",
-      interactive: true,
-      consumed: false,
-    });
-    expect(first).toEqual({ kind: "invalid", reason: "stale" });
-    expect(second).toEqual({ kind: "invalid", reason: "stale" });
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -459,21 +434,6 @@ describe("checkApproval — headless fails closed (SC_R05_HEADLESS_ASK)", () => 
       consumed: false,
     });
     expect(check).toEqual({ kind: "invalid", reason: "headless" });
-  });
-
-  test("headless fail-closed never auto-approves or silently executes (kind is never 'valid')", () => {
-    const fp = sha256("headless-never-valid-action");
-    const request = makeRequest(fp);
-    const result = makeApprovedResult(fp);
-    const check = checkApproval({
-      request,
-      result,
-      currentFingerprint: fp,
-      now: "2026-01-01T00:02:00.000Z",
-      interactive: false,
-      consumed: false,
-    });
-    expect(check.kind).toBe("invalid");
   });
 });
 

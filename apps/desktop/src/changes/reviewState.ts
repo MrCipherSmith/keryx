@@ -47,7 +47,6 @@ export type ReviewAction =
   /** `kind` and `cursor` reopen the view at a place (R9): the base is applied when the bases arrive, the position once the
    *  file is listed. */
   | { type: "open"; path?: string | null; kind?: BaseKind | null; cursor?: number | null }
-  | { type: "close" }
   | { type: "basesLoaded"; req: number; value: CompareBases }
   | { type: "basesFailed"; req: number; message: string }
   | { type: "selectBase"; kind: BaseKind }
@@ -156,9 +155,6 @@ export function reviewReducer(s: ReviewState, a: ReviewAction): ReviewState {
       const restoreCursor = path && a.cursor ? Math.max(1, Math.floor(a.cursor)) : null;
       return readBases({ ...initialReviewState(s.next), open: true, selectedFile: path, pendingKind: a.kind ?? null, restoreCursor });
     }
-    case "close":
-      // No read is current any more, so every answer still in flight is stale.
-      return initialReviewState(s.next);
     case "basesLoaded": {
       if (!s.open || a.req === 0 || a.req !== s.basesReq) return s;
       const loaded: ReviewState = { ...s, basesReq: 0, bases: { status: "ready", value: a.value } };
@@ -180,7 +176,6 @@ export function reviewReducer(s: ReviewState, a: ReviewAction): ReviewState {
       return failed.base ? readList(failed, true) : failed;
     }
     case "selectBase": {
-      if (!s.open) return s;
       const bases = s.bases.value;
       // Queued: applied when the bases arrive. A base the user picks replaces the place the view was opened at.
       if (!bases || s.bases.status !== "ready") {
@@ -225,7 +220,6 @@ export function reviewReducer(s: ReviewState, a: ReviewAction): ReviewState {
       // A turn can move HEAD or the upstream: the bases are read again, which re-reads the list when the base held.
       return s.open ? readBases(s) : s;
     case "refresh": {
-      if (!s.open) return s;
       if (!s.base || s.bases.status !== "ready") return readBases(s);
       return readList(s, true);
     }

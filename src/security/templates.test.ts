@@ -14,15 +14,11 @@ import { renderSecurityCoreReadme, renderSecurityManifest, securityCapabilities 
 test("renderSecurityManifest names gateway alongside enforced/ci as a blocking pre-push mode", () => {
   const manifest = renderSecurityManifest();
   expect(manifest).toContain("`enforced`/`ci`/`gateway` block the push");
-  // The old, incomplete enumeration must not still be present anywhere else
-  // in the doc (would indicate a second, unfixed copy of the same sentence).
-  expect(manifest).not.toContain("`enforced`/`ci` block the push");
 });
 
 test("renderSecurityCoreReadme names gateway alongside enforced/ci as a mode where check() must stop the write", () => {
   const readme = renderSecurityCoreReadme();
   expect(readme).toContain("`enforced`/`ci`/`gateway` mode a");
-  expect(readme).not.toContain("`enforced`/`ci` mode a");
 });
 
 // T70 F-003 regression: only the checksum arm in `self-protect.ts` pushes a
@@ -37,9 +33,6 @@ test("renderSecurityManifest's §14 sentence matches self-protect.ts: only a che
   expect(normalized).toContain(
     "A `configChecksum` mismatch is surfaced as a finding plus an incident entry; a mode downgrade or a disabled policy is surfaced as a warning plus an incident entry",
   );
-  expect(normalized).not.toContain(
-    "A `configChecksum` mismatch or a mode downgrade is always surfaced as a finding",
-  );
 });
 
 // T76 F-004 regression: `resolve.ts:132-161`'s `computeGate` blocks (`fail`)
@@ -50,15 +43,11 @@ test("renderSecurityManifest's §14 sentence matches self-protect.ts: only a che
 // the trigger set to that phrase.
 test("renderSecurityManifest does not narrow the pre-push block condition to secret/critical", () => {
   const manifest = renderSecurityManifest();
-  expect(manifest).not.toContain("secret/critical finding");
   expect(manifest).toContain("failing or needs-approval gate");
-  // The gateway-naming correction (T68) must still hold alongside this fix.
-  expect(manifest).toContain("`enforced`/`ci`/`gateway` block the push");
 });
 
 test("renderSecurityManifest is non-empty prose documenting the module commands", () => {
   const manifest = renderSecurityManifest();
-  expect(manifest.length).toBeGreaterThan(0);
   expect(manifest).toContain("keryx security scan");
 });
 

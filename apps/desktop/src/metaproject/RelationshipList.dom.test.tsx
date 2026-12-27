@@ -88,12 +88,6 @@ test("evidence is a closed disclosure with at most two example lines and never a
   expect(host.textContent).not.toContain("d".repeat(64));
 });
 
-test("a module import's disclosure is labelled with its count", async () => {
-  await act(async () => { root.render(createElement(List, { projection: projection(), select: () => {} })); });
-  const toggle = host.querySelector<HTMLButtonElement>('[data-direction="outgoing"] .metaproject-rel-toggle');
-  expect(toggle?.textContent?.trim()).toBe("7 imports");
-});
-
 test("evidence that only repeats the neighbour's path becomes an origin tag, not lines", async () => {
   await act(async () => { root.render(createElement(List, { projection: projection(), select: () => {} })); });
   const item = host.querySelector('[data-direction="incoming"] button[title="src/app.ts"]')!.closest("li")!;

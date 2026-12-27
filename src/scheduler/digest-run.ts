@@ -9,7 +9,7 @@
 // runs at all) only summarises the result and has no tools.
 //
 //   1. lock, confirmed hash, pinned binaries      -> refusal before anything runs
-//   2. limits (time, memory, dollars)             -> one AbortSignal that stops everything
+//   2. limits (time, memory)                      -> one AbortSignal that stops everything
 //   3. gh: the granted read-only tools, per repo  -> items, or a failure entry per source
 //   4. the board: the product index               -> items, and the "merged, effect not checked" chains
 //   5. snapshot, diff, content                    -> what changed, what is stuck, what needs a decision
@@ -254,7 +254,6 @@ async function runLocked(
         text,
         signal: limits.signal,
         env,
-        onSpendStop: limits.spendStopped,
         ...(deps.makeProvider !== undefined ? { makeProvider: deps.makeProvider } : {}),
       });
       cost = result.cost;

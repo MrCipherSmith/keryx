@@ -229,7 +229,6 @@ describe("listLiveSessions", () => {
     const absent = await listLiveSessions({ dir, projects: () => [], presence: () => [], leases: () => [] });
     expect(absent.sources.find((entry) => entry.source === "remote-registry")?.status).toBe("unavailable");
 
-    ensureRemoteDir(dir);
     const file = path.join(ensureRemoteDir(dir), "sessions.json");
     const record = (name: string, sessionId: string, status: string) => ({
       name,

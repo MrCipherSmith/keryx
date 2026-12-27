@@ -107,18 +107,9 @@ describe("review-pr-contract dispatch", () => {
   });
 });
 
-describe("the synthetic fixture and the skill's checklist form", () => {
-  test("an unticked Documentation box plus a new user-visible row yields the expectation the skill's row carries", async () => {
-    const body = await readFile(path.join(FIXTURES, "pr-context.md"), "utf8");
-    const diff = await readFile(path.join(FIXTURES, "change.diff"), "utf8");
+describe("the skill's checklist form", () => {
+  test("the row for an unticked Documentation box carries the expectation for a new user-visible string or row", async () => {
     const skill = await readFile(SKILL, "utf8");
-
-    // The fixture holds both halves of the disagreement.
-    const boxes = [...body.matchAll(/^- \[( |x)\] (.+)$/gim)].map((m) => ({ ticked: m[1]!.toLowerCase() === "x", text: m[2]! }));
-    expect(boxes.find((b) => b.text === "Documentation needed")).toEqual({ ticked: false, text: "Documentation needed" });
-    const added = diff.split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++"));
-    const row = added.find((l) => /<tr>.*<th>[^<]+<\/th>/.test(l));
-    expect(row).toContain("Last seen");
 
     // The skill states the expectation for exactly this pair, in its four-cell checklist form.
     expect(skill).toContain("| Box or claim (quoted) | State | What the diff shows (`file:line`, quoted) | Expectation |");

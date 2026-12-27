@@ -155,35 +155,8 @@ describe("runModelTurn", () => {
     ).toBe("anthropic");
   });
 
-  test("C-02: saved-shell resolution failure falls through to deterministic candidates", () => {
-    expect(resolveAutoProvider({}, { preferSavedShell: false })).toEqual({ provider: "anthropic" });
-    expect(resolveAutoProvider({ OPENAI_API_KEY: "fixture-key" }, { preferSavedShell: false }).provider).toBe("openai");
-  });
-
-  test("temperature is forwarded to the provider request's options.temperature when set", async () => {
-    let seenOptions: unknown;
-    const factory: ProviderFactory = (_name, _model, _opts) => ({
-      describe: stubProvider("x").describe,
-      async *stream(request, opts: StreamOptions): AsyncIterable<NormalizedEvent> {
-        seenOptions = request.options;
-        yield { kind: "text_delta", sequence: 0, attemptId: opts.attemptId, text: "x" };
-        yield { kind: "model_end", sequence: 1, attemptId: opts.attemptId };
-      },
-    });
-    await runModelTurn({
-      system: "s",
-      user: "u",
-      provider: "anthropic",
-      env: {},
-      preferSavedShell: false,
-      providerFactory: factory,
-      requestId: "t-temp",
-      temperature: 0,
-    });
-    expect(seenOptions).toEqual({ temperature: 0 });
-  });
-
-  test("options.temperature is absent from the request entirely when not set — no key at all, not merely undefined", async () => {
+  /** Runs one turn and returns the `options` the provider request carried. */
+  async function requestOptions(temperature?: number): Promise<unknown> {
     let seenOptions: unknown;
     const factory: ProviderFactory = () => ({
       describe: stubProvider("x").describe,
@@ -200,9 +173,18 @@ describe("runModelTurn", () => {
       env: {},
       preferSavedShell: false,
       providerFactory: factory,
-      requestId: "t-no-temp",
+      requestId: "t-temp",
+      ...(temperature !== undefined ? { temperature } : {}),
     });
-    expect(seenOptions).toBeUndefined();
+    return seenOptions;
+  }
+
+  test("temperature is forwarded to the provider request's options.temperature when set", async () => {
+    expect(await requestOptions(0)).toEqual({ temperature: 0 });
+  });
+
+  test("options.temperature is absent from the request entirely when not set — no key at all, not merely undefined", async () => {
+    expect(await requestOptions()).toBeUndefined();
   });
 
   test("runModelTurn without --provider uses auto provider from env keys", async () => {
@@ -250,6 +232,27 @@ describe("runModelTurn instrumentation", () => {
     expect(result.usage?.inputTokens).toBe(10);
     expect(result.usage?.outputTokens).toBe(2);
     expect(result.latencyMs).toBeGreaterThanOrEqual(0);
+  });
+
+  test("a reasoning-only stream (no text_delta) leaves text empty, never falls back to reasoning text", async () => {
+    const factory: ProviderFactory = () => ({
+      describe: stubProvider("x").describe,
+      async *stream(_request, opts: StreamOptions): AsyncIterable<NormalizedEvent> {
+        yield { kind: "reasoning_delta", sequence: 0, attemptId: opts.attemptId, text: "only reasoning, no answer" };
+        yield { kind: "model_end", sequence: 1, attemptId: opts.attemptId };
+      },
+    });
+    const result = await runModelTurn({
+      system: "s",
+      user: "u",
+      provider: "anthropic",
+      env: {},
+      preferSavedShell: false,
+      providerFactory: factory,
+      requestId: "t-reasoning-only",
+    });
+    expect(result.text).toBe("");
+    expect(result.reasoning).toBe(true);
   });
 });
 

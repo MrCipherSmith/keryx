@@ -112,9 +112,8 @@ function parsePage(
     verifiedScope: provenance.verifiedScope,
     describes: provenance.describes,
     // AFC-06 (flow 234) AC1: same fields `MemoryEntry` carries, read the same
-    // way `Status` already is here, so `computeLifecycle` (via
-    // `parsePageLifecycle`, `./provenance.ts`) sees a populated page instead
-    // of undefined for every field.
+    // way `Status` already is here, so `computeLifecycle` sees a populated
+    // page instead of undefined for every field.
     // Both spellings, because the two surfaces disagree and always have:
     // memory frontmatter hyphenates these names, wiki frontmatter does not.
     // An author who copies a working entry from one to the other otherwise
