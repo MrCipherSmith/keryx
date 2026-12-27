@@ -100,25 +100,16 @@ different line.
 only discovered models above the session are a larger size class whose version is
 older than the session's, size words alone cannot call them stronger, and
 `deep` must not move onto a model that is older-generation and — by the
-profile price — the more expensive one. Without an agent the tier keeps the
-session's model as `session-fallback`, with the reason recorded (reason id
-`kept-older-generation`, or `kept-older-generation-pricier` when the profile
-price shows it costs more). The agent fallback below is the only other way out.
+profile price — the more expensive one. The tier keeps the session's model as
+`session-fallback`, with the reason recorded (reason id
+`kept-older-generation`).
 
-The routing "derived default table" (`deriveDefaultTable`,
-`src/harness/routing/derive-default-table.ts`, flow 327/PRD §6.3) is that
-different consumer: it picks one model per routing category (`review`,
-`subagents`, `quick`, …) from a whole connected catalogue, not a tier
-relative to the session. The operator decided, 2026-09-25 (review of PR #718:
-a session's newer release lost a tie to an older release of the SAME family
-it should have beaten), that WITHIN the same family and vendor a newer
-version ranks higher there — the family word (a size marker from this same
-`MODEL_RANK_HINTS` list) already carries the size class, so version is free
-to order generations within it. That table reuses
-`rankModelId`/`MODEL_RANK_HINTS` UNMODIFIED for the size axis and adds its
-own separate, conservative version parse on top of it. Since flow 358 the tier
-resolution reads the same version parse (`src/gdskills/model-version.ts`, shared
-so neither module imports the other).
+The operator decided, 2026-09-25 (review of PR #718: a session's newer release
+lost a tie to an older release of the SAME family it should have beaten), that
+WITHIN the same family and vendor a newer version ranks higher. The family word
+(a size marker from `MODEL_RANK_HINTS`) already carries the size class, so
+version is free to order generations within it. The parse lives in
+`src/gdskills/model-version.ts`.
 
 That version parse (`parseModelVersion`/`familyKey`, round 2) reads BOTH a
 dotted id (`vendor-opus-5.5`, `gemini-3.8-flash`) and a real
@@ -166,35 +157,6 @@ Degrading capability because discovery failed is the worst of the three outcomes
 Do not "fix" a fallback by adding model ids to the code. Add a size word to the
 hints if one genuinely applies, or leave it: running on the session's model is a
 correct answer.
-
-## The agent fallback: comparing candidate models, nothing else
-
-When the ranking is **refused** but the provider did report other models, or a
-tier is **ambiguous** (an older-generation larger class, above), an injected
-agent may be asked to put the candidate models in order. It is a port
-(`TierRankAgent`): `src/gdskills/model-tier.ts` holds no network and no
-filesystem, the caller supplies the real one, and a test supplies a fake.
-
-Its limits are the point:
-
-- **It compares candidate models and never rates a task's own difficulty.** It is
-  shown no task, no diff and no user text — only the discovered ids and the
-  profile prices — and it is asked one question: which of these models is more
-  capable than which. The tier is still computed by `assignTier` from signals
-  the orchestrator holds.
-- It must answer JSON, `{"order": [...]}`, best first, and must place the session's
-  own model. An id that was not discovered is dropped. An agent error, a
-  timeout, a malformed answer, or one that leaves out the session's model
-  resolves to the session's model, exactly as without an agent.
-- It never places `standard` or `deep` below the session: `deep` is only ever taken
-  from above the session in its order, `standard` is never asked. A larger
-  class of an older generation that costs more than the session's model is
-  refused whatever it says.
-- The result is cached by a hash of the candidate catalogue with prices, so an
-  identical catalogue asks once.
-- It runs on the **light** tier of the session's own provider — the cheap step
-  below the session, or the session model itself when nothing sits below.
-- A resolution it produced is recorded `tier_resolution: agent-ranked`.
 
 ## Where this actually runs
 
@@ -280,9 +242,8 @@ arithmetic straight back in the caller's head.
 
 ## Adaptive: `inherit: true`
 
-A model is named only when discovery — or, failing that, the agent fallback —
-assigned one **other than** the session's (`tier_resolution: discovered` or
-`agent-ranked`). In every other case — no session named, ranking
+A model is named only when discovery assigned one **other than** the session's
+(`tier_resolution: discovered`). In every other case — no session named, ranking
 refused, or the tier resolving to the session's own model — the block carries the
 tier and `inherit: true`, and the **host** resolves it against the models its own
 dispatch tool offers:
@@ -305,14 +266,13 @@ the outcomes occurred, and what was on the table when it did —
 `model.model_discovery` in
 `.metaproject/core/gdskills/contracts/subagent-dispatch.schema.json`.
 
-`tier_resolution` distinguishes four facts that must not be flattened:
+`tier_resolution` distinguishes three facts that must not be flattened:
 
 | Value | Means |
 |---|---|
 | `discovered` | a discovered model was assigned to this tier |
 | `session-ranked` | ranking worked and placed the tier at the session's model |
 | `session-fallback` | ranking was refused or was ambiguous; the session's model is kept |
-| `agent-ranked` | the agent fallback put the candidates in order and its answer was used |
 
 "Fell back to the session model" and "assigned the session model because it
 ranked there" are different facts. A run that cannot be explained afterwards is
@@ -338,9 +298,7 @@ recording them is one copy rather than four decisions.
   the resolution code.
 - Take the candidate set from runtime detection. Never from a literal list of
   what exists.
-- The agent fallback compares candidate models. Never ask any model to rate a
-  task's own difficulty, and never let the fallback place `standard` or `deep`
-  below the session's model.
+- Never ask any model to rate a task's own difficulty.
 - When the candidates cannot be ranked, the block is adaptive (`inherit: true`).
   The host never goes below its session model for `standard` or `deep`, and takes
   a lighter class only for a `light` tier.

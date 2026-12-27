@@ -116,7 +116,7 @@ export interface ShellConfig {
    * through `src/harness/routing/config.ts`'s `loadRoutingConfig`/
    * `saveRoutingConfig`, never raw here, like every other structured field
    * above. Not validated at this layer (a raw best-effort reader/writer); an
-   * invalid hand-edited entry is simply ignored by `resolveCategory`'s own
+   * invalid hand-edited entry is simply ignored by that
    * loader.
    */
   routing?: Record<string, unknown>;

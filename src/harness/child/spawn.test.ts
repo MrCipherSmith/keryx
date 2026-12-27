@@ -8,8 +8,7 @@
 // This file covers AC4 (`acceptance-criteria.md`):
 //   - NEEDS_CONTEXT / blocked / failed child dispositions are returned to the
 //     parent AS EVIDENCE (`EvidenceRecord`);
-//   - the parent owns status and completion — a child completion flows ONLY
-//     through the W11 `ManagedFlowPort` (the child NEVER writes flow.json;
+//   - the parent owns status and completion (the child NEVER writes flow.json;
 //     no `writeFlow`/flow.json write is reachable from `src/harness/child/**`);
 //   - prior attempts are immutable (reuse W8; a new attempt never mutates a
 //     prior attempt's record).
@@ -40,11 +39,8 @@
 //     (the `NEEDS_CONTEXT` case), `artifact.path` names it; `provenance` is
 //     `trustLevel:"derived"`, `sourceKind:"child-agent-result"`. Pure aside
 //     from `deps.idSeq()`/`deps.clock()`.
-//   - Neither function accepts a `FlowService`/`ManagedFlowPort`/fs handle —
-//     structurally, nothing under `src/harness/child/**` can reach a
-//     flow.json write. The PARENT (not the child) is the only caller that
-//     ever imports `ManagedFlowPort`/`createTaskManagerFlowPort` and advances
-//     the flow, using the evidence the child returned.
+//   - Neither function accepts a `FlowService`/fs handle — structurally,
+//     nothing under `src/harness/child/**` can reach a flow.json write.
 //
 // Until `src/harness/child/spawn.ts` exists, the missing-module import is the
 // expected RED failure ("Cannot find module './spawn'") — NOT a bug in this

@@ -1584,8 +1584,7 @@ export function attachUsageIo(io: AgentIO, chrome: UsageChrome): AgentIO & { res
  * operator turn, a pinned session model, or every classifier stage refused
  * all leave `input.category` `undefined`, and `"default"` is the category
  * that actually describes an unrouted turn (the session's own model runs
- * unconditionally, `SESSION_UNCHANGED_CATEGORIES` /
- * `derive-default-table.ts`).
+ * unconditionally).
  *
  * A `0`/`0` turn (aborted before any provider round ever reported usage) is
  * dropped, same guard `attachUsageIo` itself uses for the cumulative
@@ -9057,9 +9056,7 @@ export async function launchTuiAgentShell(opts: {
     const showRouting = (): void => {
       openRouting(otui, chrome, {
         cwd: inspectorCwd(),
-        // Flow 327 (AC12) — the session's own provider/model, for the
-        // `derived` layer (`deriveDefaultTable`, PRD §6.3 — derives from the
-        // SESSION's current provider only).
+        // Flow 327 (AC12) — the session's own provider/model.
         session: { providerId: currentSel.provider, modelId: currentSel.model },
         // Flow 468: an empty catalog cache falls back to the live detection `/model` uses.
         ...(opts.redetect !== undefined ? { redetect: opts.redetect } : {}),

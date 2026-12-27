@@ -56,7 +56,6 @@ The file imports only `node:crypto`.
 
 ## Dependents
 
-- `src/harness/budget` — 2 imports
 - `src/harness` — 1 import
 
 ## Public API
@@ -89,7 +88,6 @@ The file imports only `node:crypto`.
 
 - [Wiki Index](../index.md)
 - [Module src/contracts](src-contracts.md)
-- [Module src/harness/budget](src-harness-budget.md)
 - [Module src/harness](src-harness.md)
 
 ## Changelog

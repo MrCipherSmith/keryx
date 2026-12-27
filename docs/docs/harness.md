@@ -8,17 +8,15 @@ This page is the feature-level tour. [Architecture](./architecture.md#the-agent-
 has the internals and the seam-by-seam citations; [CLI reference](./cli-reference.md#harness)
 has every flag.
 
-## Four doors, one set of rules
+## Three doors, one set of rules
 
 | Door | Command | Shape |
 |---|---|---|
 | CLI | `keryx harness run\|exec\|extension\|wave\|replay` | Scriptable, CI-facing, one prompt or one contained command per invocation |
-| JSONL / RPC | `runViaRpc` (`src/harness/rpc.ts`) | The same assembly framed as JSON envelopes, for embedding rather than a CLI verb |
 | Loopback HTTP | `keryx serve` | Authenticated, loopback-bound; a bot or another product drives turns |
 | Interactive | `keryx shell` | A TUI with its own interactive tool set (`InteractiveTool`) under the same policy profile |
 
-CLI and RPC delegate to the same `runOffline`, so a transport cannot upgrade a
-decision — framing carries data, the policy engine decides policy. The
+The CLI runs `runOffline`, where the policy engine decides policy. The
 interactive shell runs its own turn loop over its own tool set
 (`src/harness/tool/builtin/interactive-tools.ts`, not the `ToolRegistry` that
 `harness run` and `serve` use) under the same policy profile; it is a different
@@ -74,9 +72,8 @@ writing to the fork never touches its source, so you can take a conversation in 
 second direction without losing the first. Merging branches is deliberately out of
 scope.
 
-Compaction (`/compact`) shortens the model window and keeps the archive intact —
-an entry never disappears; the compactor raises `EvidenceDeletionError` if one
-would.
+Compaction (`/compact`) shortens the model window and keeps the archive intact:
+an entry never disappears.
 
 ## The policy engine — three answers, not two
 
@@ -161,9 +158,8 @@ driven by a flow with frozen acceptance criteria states what it must show — an
 run with no requirements stated evaluates the last two, which is the right default
 for an ad-hoc run with no flow behind it.
 
-The gate **reports**; it never advances flow state itself. The single route from a
-gate verdict into Task Manager is `ManagedFlowPort.completeFromGate`, and the
-harness never writes `flow.json` — the policy engine denies that target even with
+The gate **reports**; it never advances flow state itself. The harness never
+writes `flow.json` — the policy engine denies that target even with
 a matching approval.
 
 ## Child agents with budgets

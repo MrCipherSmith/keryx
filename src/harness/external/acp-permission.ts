@@ -5,8 +5,8 @@
 // question into keryx's own decision and back into an ACP answer.
 //
 // THE ONE DECISION FUNCTION. Every answer goes through `resolveApprovalDecision`
-// (`src/commands/permission-mode.ts`) — the same gate every keryx tool call and
-// every codex elicitation (`./supervise-mcp.ts`) already uses. There is no second
+// (`src/commands/permission-mode.ts`) — the same gate every keryx tool call
+// already uses. There is no second
 // policy here, only a mapping onto that one.
 //
 // WHAT THE AGENT TELLS US IS SELF-REPORTED. The tool call's `kind`, `rawInput` and

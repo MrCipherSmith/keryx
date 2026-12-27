@@ -6,7 +6,6 @@ import {
   mainModelRoutingClassifierAdapter,
 } from "./classifier-adapters";
 import type { RoutingClassifierAdapter } from "./classifier-chain";
-import type { ModelRef } from "./model-class";
 import { resolveJevApiKeyResolution } from "../decision/jev-client";
 
 export const ROUTING_CLASSIFIER_ADAPTER_REGISTRY: ReadonlySet<string> = new Set(["jev", "model"]);
@@ -14,7 +13,6 @@ export const ROUTING_CLASSIFIER_ADAPTER_REGISTRY: ReadonlySet<string> = new Set(
 export interface BuildRoutingClassifierAdaptersInput {
   readonly config: NormalizedRoutingConfig;
   readonly sessionProvider: string;
-  readonly fallbackModel?: ModelRef;
   readonly env: Record<string, string | undefined>;
   readonly jevEnabled: boolean;
   readonly jevAllowed?: boolean;
