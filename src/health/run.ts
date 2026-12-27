@@ -203,7 +203,6 @@ export async function runHealth(input: HealthRunInput): Promise<HealthRunResult>
     projectMetrics,
     sources: sourceInfos,
     config,
-    strict,
     newSources: [...newSources],
   });
 
@@ -237,7 +236,7 @@ export async function runHealth(input: HealthRunInput): Promise<HealthRunResult>
       : {}),
   };
 
-  const paths = await writeOutputs(cwd, report, config, stamp);
+  const paths = await writeOutputs(cwd, report, stamp);
 
   // Accept-current baseline on the first run (none exists yet), recording
   // which sources it measured. After that, only `health baseline update`
@@ -568,7 +567,6 @@ function filteredInfo(source: string, cfg: SourceConfig): SourceRunInfo {
 export async function writeOutputs(
   cwd: string,
   report: HealthReport,
-  config: HealthConfig,
   stamp: string,
 ): Promise<{ markdownPath: string; jsonPath: string }> {
   const artifacts = path.join(dataRoot(cwd), "artifacts");
@@ -581,13 +579,13 @@ export async function writeOutputs(
   const historyJson = path.join(history, `${stamp}.json`);
   const serialized = `${JSON.stringify(report, null, 2)}\n`;
 
-  await writeFile(markdown, renderReportMarkdown(report, config), "utf8");
+  await writeFile(markdown, renderReportMarkdown(report), "utf8");
   if (report.runId) {
     const runJson = path.join(artifacts, "runs", `${report.runId}.json`);
     const runMarkdown = path.join(artifacts, "runs", `${report.runId}.md`);
     if (await pathExists(runJson)) throw new Error(`immutable health run already exists: ${report.runId}`);
     await writeFileAtomic(runJson, serialized);
-    await writeFileAtomic(runMarkdown, renderReportMarkdown(report, config));
+    await writeFileAtomic(runMarkdown, renderReportMarkdown(report));
     await writeFileAtomic(
       json,
       `${JSON.stringify({

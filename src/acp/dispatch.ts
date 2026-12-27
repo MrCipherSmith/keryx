@@ -117,16 +117,6 @@ export class AcpDispatcher {
     return this;
   }
 
-  /** Every request method with a handler, sorted — for tests and diagnostics. */
-  registeredRequestMethods(): string[] {
-    return [...this.requests.keys()].sort();
-  }
-
-  /** Every notification method with a handler, sorted. */
-  registeredNotificationMethods(): string[] {
-    return [...this.notifications.keys()].sort();
-  }
-
   /**
    * Decodes one framed line and dispatches it.
    *

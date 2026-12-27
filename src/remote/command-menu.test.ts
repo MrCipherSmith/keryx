@@ -2,7 +2,7 @@
 // in the topic lists the same set.
 
 import { afterEach, describe, expect, it } from "bun:test";
-import { classifyRemoteCommand, menuNamesAreValid, REMOTE_COMMANDS, REMOTE_REFUSED, remoteHelpText, remoteMenu } from "./command-gateway";
+import { classifyRemoteCommand, REMOTE_COMMANDS, REMOTE_REFUSED, remoteHelpText, remoteMenu } from "./command-gateway";
 import { commandHarness } from "./command.test-helpers";
 import type { RemoteEvent } from "./hub";
 import { type Harness, makeHarness, until } from "./remote.test-helpers";
@@ -61,7 +61,6 @@ describe("the command menu (AC12)", () => {
   });
 
   it("uses names Telegram accepts and descriptions within its limit", () => {
-    expect(menuNamesAreValid()).toBe(true);
     for (const entry of remoteMenu()) {
       expect(entry.command).toMatch(/^[a-z0-9_]{1,32}$/);
       expect(entry.description.length).toBeGreaterThan(0);

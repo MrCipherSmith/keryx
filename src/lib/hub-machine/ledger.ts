@@ -184,7 +184,6 @@ export class MachineLedger {
         }).immediate();
     }
     finishRunRecovery(id:string,digest:string,result:unknown):void{const body=JSON.stringify(result);if(Buffer.byteLength(body)>65536)throw new MachineError('quota-exceeded');if(this.db.query("UPDATE machine_run_recovery SET phase='complete',result=? WHERE id=? AND digest=? AND (result IS NULL OR result=?)").run(body,id,digest,body).changes!==1)throw new MachineError('payload-conflict');}
-    runRecoveryClaims():Array<{requestId:string;runId:string;step:string;state:'starting'|'complete'}>{return this.db.query<{id:string;runId:string;step:string;phase:string},[]>('SELECT id,runId,step,phase FROM machine_run_recovery ORDER BY id LIMIT 1000').all().map(row=>({requestId:row.id,runId:row.runId,step:row.step,state:row.phase==='complete'?'complete':'starting'}));}
     reconciliation(reconciliationId:string):{report:Control['ReconciliationReport'];receipt:Control['ReconciliationReceipt']}|null{const row=this.db.query<{report:string;receipt:string},[string]>("SELECT report,receipt FROM machine_reconciliations WHERE json_extract(receipt,'$.reconciliationId')=?").get(reconciliationId);return row?{report:JSON.parse(row.report),receipt:JSON.parse(row.receipt)}:null;}
     /**
      * After an exact human `lost` resolution only: the launch tombstone is kept, marked lost, and the run's logs enter retention. What the same

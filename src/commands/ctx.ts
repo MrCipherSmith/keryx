@@ -947,7 +947,6 @@ export const RG_SAFE_FLAGS = new Set([
   "--no-heading", "--heading",
   "--stats",
   "--crlf",
-  "--word-regexp",
 ]);
 
 /**

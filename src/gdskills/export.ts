@@ -29,10 +29,6 @@ export const SKILL_RUNTIMES = [...HARNESS_SKILL_RUNTIMES, "plugin"] as const;
 
 export type SkillRuntime = (typeof SKILL_RUNTIMES)[number];
 
-export function isHarnessSkillRuntime(value: SkillRuntime): value is HarnessSkillRuntime {
-  return (HARNESS_SKILL_RUNTIMES as readonly string[]).includes(value);
-}
-
 /**
  * The file name of a runtime's own build. `claude`'s is the canonical
  * `SKILL.md`; every other harness's is `SKILL.<runtime>.md`, which a skill

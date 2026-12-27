@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
-import { isCodexOverrideStale } from "../rules/entrypoint-writers";
+import { codexOverrideState } from "../rules/entrypoint-writers";
 import { rulesCommand } from "./rules";
 
 // R1-F20 (round 4 fix): the reviewer's cloned-repo reproduction —
@@ -350,7 +350,7 @@ When reviewing or implementing pipeline changes, use the review orchestrator wor
     const override = await readFile(path.join(root, "AGENTS.override.md"), "utf8");
     expect(override).toContain("<!-- keryx:index -->");
     // The override is regenerated AFTER the rewrite, so it is not born stale.
-    expect(await isCodexOverrideStale(root, { path: "AGENTS.override.md", source: "AGENTS.md" })).toBe(false);
+    expect(await codexOverrideState(root, { path: "AGENTS.override.md", source: "AGENTS.md" })).toBe("fresh");
     expect(override).toContain(await readFile(path.join(root, "AGENTS.md"), "utf8"));
     expect(claude).not.toContain("src/pipelines modules");
     expect(index).toContain("routing.md");

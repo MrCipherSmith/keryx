@@ -9,7 +9,7 @@
 // exists to stop.
 
 import { MANAGED_KEY } from "../integrations/settings-json";
-import { classifyAgainstHead, readHeadBlob, type HeadStatus } from "../lib/git-head";
+import { readHeadBlob } from "../lib/git-head";
 import { resolveGitCommonDir } from "../lib/git-worktrees";
 import {
   localClaudeSettingsTarget,
@@ -23,16 +23,6 @@ import { hasManagedIndexBlock } from "./managed-index-block";
 
 export type LegacyScopeDecision = {
   scope: EntrypointScope;
-  reason:
-    /** The block / managed hooks are in `HEAD`'s version: the team committed them. */
-    | "managed-in-head"
-    /** `HEAD` has the file, without the block / managed hooks. */
-    | "not-managed-in-head"
-    /** `HEAD` has no such file: untracked, missing, or no commit yet. */
-    | "not-in-head"
-    | "not-a-git-repository";
-  /** The file against `HEAD`, for the caller choosing between restore, strip and leave-in-place. */
-  head: HeadStatus;
 };
 
 export type ResolvedLegacyEntrypointTargets = {
@@ -64,17 +54,14 @@ export function settingsTextHasManagedHooks(text: string): boolean {
 /** Decides the migrated scope of one legacy entry from `HEAD`'s version of its file. */
 export async function decideLegacyEntrypointScope(projectRoot: string, legacy: LegacyEntrypoint): Promise<LegacyScopeDecision> {
   if ((await resolveGitCommonDir(projectRoot)) === undefined) {
-    return { scope: "local", reason: "not-a-git-repository", head: "untracked" };
+    return { scope: "local" };
   }
   const committed = await readHeadBlob(projectRoot, legacy.path);
   if (committed === undefined) {
-    return { scope: "local", reason: "not-in-head", head: "untracked" };
+    return { scope: "local" };
   }
-  const head = await classifyAgainstHead(projectRoot, legacy.path);
   const managed = legacy.kind === "claudeSettings" ? settingsTextHasManagedHooks(committed) : hasManagedIndexBlock(committed);
-  return managed
-    ? { scope: "shared", reason: "managed-in-head", head }
-    : { scope: "local", reason: "not-managed-in-head", head };
+  return { scope: managed ? "shared" : "local" };
 }
 
 /**

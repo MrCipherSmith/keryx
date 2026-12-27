@@ -2,10 +2,7 @@ import { test, expect } from "bun:test";
 import { computeTrend, type HistoryPoint } from "./history";
 
 function points(scores: number[]): HistoryPoint[] {
-  return scores.map((score, index) => ({
-    generatedAt: `t${index}`,
-    gate: "pass",
-    projectScore: score,
+  return scores.map((score) => ({
     scores: { project: score, "module:x": score - 1 },
   }));
 }

@@ -102,12 +102,6 @@ export function familyKey(modelId: string): string {
   return trimmed.join("-");
 }
 
-/** One maximal run of adjacent tokens this parser treats as belonging to a single version, plus the token(s) it comprises. */
-interface VersionGroup {
-  readonly startIndex: number;
-  readonly tokens: readonly string[];
-}
-
 /**
  * Every maximal run of adjacent "numeric-ish" tokens in `tokens`, in order —
  * NOT yet validated/parsed, just grouped. A dotted token (`5.5`) or a
@@ -116,13 +110,13 @@ interface VersionGroup {
  * real id this parser targets). Adjacent BARE digit tokens (`4`, `8`) merge
  * into one group, which is what makes a hyphenated version parseable at all.
  */
-function findVersionGroups(tokens: readonly string[]): VersionGroup[] {
-  const groups: VersionGroup[] = [];
+function findVersionGroups(tokens: readonly string[]): string[][] {
+  const groups: string[][] = [];
   let i = 0;
   while (i < tokens.length) {
     const token = tokens[i]!;
     if (DOTTED_VERSION_TOKEN.test(token) || LETTER_VARIANT_TOKEN.test(token)) {
-      groups.push({ startIndex: i, tokens: [token] });
+      groups.push([token]);
       i += 1;
       continue;
     }
@@ -131,7 +125,7 @@ function findVersionGroups(tokens: readonly string[]): VersionGroup[] {
       while (end < tokens.length && BARE_DIGITS_TOKEN.test(tokens[end]!) && !DOTTED_VERSION_TOKEN.test(tokens[end]!)) {
         end += 1;
       }
-      groups.push({ startIndex: i, tokens: tokens.slice(i, end) });
+      groups.push(tokens.slice(i, end));
       i = end;
       continue;
     }
@@ -161,8 +155,7 @@ function findVersionGroups(tokens: readonly string[]): VersionGroup[] {
  *    long/date-like token with short ones) — refused; not a recognised
  *    version shape.
  */
-function parseVersionGroup(group: VersionGroup): number | undefined {
-  const { tokens } = group;
+function parseVersionGroup(tokens: readonly string[]): number | undefined {
   if (tokens.length === 1) {
     const [token] = tokens;
     if (DATE_LIKE_TOKEN.test(token!)) return undefined;

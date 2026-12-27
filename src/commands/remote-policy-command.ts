@@ -176,7 +176,3 @@ export async function remotePolicyText(rest: string, deps: RemotePolicyDeps = {}
   }
   return `${["Telegram permissions:", ...postureLines(posture), SHELL_MODE_NOTE, REMOTE_POLICY_USAGE].join("\n")}\n`;
 }
-
-export function isRemotePolicyCommand(line: string): boolean {
-  return (line.trim().split(/\s+/)[0] ?? "") === REMOTE_POLICY_COMMAND;
-}

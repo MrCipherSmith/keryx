@@ -9,7 +9,6 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
-  accountApiKey,
   addProviderAccount,
   codexAccountOption,
   isFurtherAccount,
@@ -17,6 +16,7 @@ import {
   providerEnvKeys,
   renameProviderAccount,
   accountCredentialEnv,
+  ownAccountCredential,
 } from "./provider-accounts";
 import { oauthEnvKeyFor, saveOAuthGrant } from "./oauth/grants";
 import { OPENAI_COMPAT_PROVIDERS } from "./provider-registry";
@@ -94,17 +94,17 @@ describe("OAuth access tokens of further accounts", () => {
   });
 });
 
-describe("accountApiKey", () => {
+describe("ownAccountCredential", () => {
   test("the key a further account carries in its own record; nothing for the first account or an id that is not an account", () => {
     const dir = tempDir();
     const keyed = addProviderAccount("deepseek", { apiKey: "test-only-second" }, dir);
     const keyless = addProviderAccount("deepseek", {}, dir);
     renameProviderAccount("deepseek", "Personal", dir);
-    expect(accountApiKey(keyed, dir)).toBe("test-only-second");
-    expect(accountApiKey(keyless, dir)).toBeUndefined();
-    expect(accountApiKey("deepseek", dir)).toBeUndefined();
-    expect(accountApiKey("groq", dir)).toBeUndefined();
-    expect(accountApiKey("constructor", dir)).toBeUndefined();
+    expect(ownAccountCredential(keyed, dir)).toEqual({ value: "test-only-second", source: "api-key" });
+    expect(ownAccountCredential(keyless, dir)).toBeUndefined();
+    expect(ownAccountCredential("deepseek", dir)).toBeUndefined();
+    expect(ownAccountCredential("groq", dir)).toBeUndefined();
+    expect(ownAccountCredential("constructor", dir)).toBeUndefined();
   });
 });
 

@@ -145,7 +145,6 @@ const SESSION_STATE_ALLOWLIST = [
 
 interface Manifest {
   readonly main?: string;
-  readonly types?: string;
   readonly exports?: Record<string, string>;
   readonly bin?: Record<string, string>;
   readonly files?: string[];

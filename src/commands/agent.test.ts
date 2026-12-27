@@ -28,7 +28,6 @@ import {
   resolveAgentMaxAttemptsPerHash,
   resolveAgentMaxOutputTokens,
   resolveAgentMaxRounds,
-  resolveReasoningEffort,
   runAgentTurn,
   sanitizeNudgeToolName,
   scrubControlNonce,
@@ -127,52 +126,52 @@ test("resolveAgentMaxOutputTokens: precedence is env > provider config > global 
   ).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
 });
 
-test("resolveReasoningEffort: unset/empty/invalid falls back to \"off\"", () => {
-  expect(resolveReasoningEffort()).toBe("off");
-  expect(resolveReasoningEffort({ env: {} })).toBe("off");
-  expect(resolveReasoningEffort({ env: { [ENV_REASONING_EFFORT]: "" } })).toBe("off");
-  expect(resolveReasoningEffort({ env: { [ENV_REASONING_EFFORT]: "  " } })).toBe("off");
-  expect(resolveReasoningEffort({ env: { [ENV_REASONING_EFFORT]: "nope" } })).toBe("off");
-  expect(resolveReasoningEffort({ sessionOverride: "nope" })).toBe("off");
-  expect(resolveReasoningEffort({ globalEffort: "nope" })).toBe("off");
+test("describeReasoningEffortSource: unset/empty/invalid falls back to \"off\"", () => {
+  expect(describeReasoningEffortSource().effort).toBe("off");
+  expect(describeReasoningEffortSource({ env: {} }).effort).toBe("off");
+  expect(describeReasoningEffortSource({ env: { [ENV_REASONING_EFFORT]: "" } }).effort).toBe("off");
+  expect(describeReasoningEffortSource({ env: { [ENV_REASONING_EFFORT]: "  " } }).effort).toBe("off");
+  expect(describeReasoningEffortSource({ env: { [ENV_REASONING_EFFORT]: "nope" } }).effort).toBe("off");
+  expect(describeReasoningEffortSource({ sessionOverride: "nope" }).effort).toBe("off");
+  expect(describeReasoningEffortSource({ globalEffort: "nope" }).effort).toBe("off");
 });
 
-test("resolveReasoningEffort: precedence is session override > env > global config > \"off\"", () => {
+test("describeReasoningEffortSource: precedence is session override > env > global config > \"off\"", () => {
   // global alone beats "off"
-  expect(resolveReasoningEffort({ env: {}, globalEffort: "medium" })).toBe("medium");
+  expect(describeReasoningEffortSource({ env: {}, globalEffort: "medium" }).effort).toBe("medium");
   // env beats global
   expect(
-    resolveReasoningEffort({ env: { [ENV_REASONING_EFFORT]: "high" }, globalEffort: "medium" }),
+    describeReasoningEffortSource({ env: { [ENV_REASONING_EFFORT]: "high" }, globalEffort: "medium" }).effort,
   ).toBe("high");
   // session override beats both env and global
   expect(
-    resolveReasoningEffort({
+    describeReasoningEffortSource({
       env: { [ENV_REASONING_EFFORT]: "high" },
       sessionOverride: "low",
       globalEffort: "medium",
-    }),
+    }).effort,
   ).toBe("low");
   // an invalid session override falls through to env
   expect(
-    resolveReasoningEffort({
+    describeReasoningEffortSource({
       env: { [ENV_REASONING_EFFORT]: "high" },
       sessionOverride: "nope",
       globalEffort: "medium",
-    }),
+    }).effort,
   ).toBe("high");
   // an invalid session override AND env falls through to global
   expect(
-    resolveReasoningEffort({ env: { [ENV_REASONING_EFFORT]: "nope" }, sessionOverride: "nope", globalEffort: "medium" }),
+    describeReasoningEffortSource({ env: { [ENV_REASONING_EFFORT]: "nope" }, sessionOverride: "nope", globalEffort: "medium" }).effort,
   ).toBe("medium");
 });
 
-test("resolveReasoningEffort: accepts every REASONING_EFFORT_LEVELS value", () => {
+test("describeReasoningEffortSource: accepts every REASONING_EFFORT_LEVELS value", () => {
   for (const level of REASONING_EFFORT_LEVELS) {
-    expect(resolveReasoningEffort({ env: {}, globalEffort: level })).toBe(level);
+    expect(describeReasoningEffortSource({ env: {}, globalEffort: level }).effort).toBe(level);
   }
 });
 
-test("describeReasoningEffortSource: labels which precedence tier resolved, matching resolveReasoningEffort's own value", () => {
+test("describeReasoningEffortSource: labels which precedence tier resolved", () => {
   expect(describeReasoningEffortSource()).toEqual({ effort: "off", source: "default" });
   expect(describeReasoningEffortSource({ env: {}, globalEffort: "medium" })).toEqual({
     effort: "medium",
@@ -188,7 +187,7 @@ test("describeReasoningEffortSource: labels which precedence tier resolved, matc
       globalEffort: "medium",
     }),
   ).toEqual({ effort: "low", source: "session" });
-  // An invalid session override falls through, same as resolveReasoningEffort.
+  // An invalid session override falls through.
   expect(
     describeReasoningEffortSource({ env: {}, sessionOverride: "nope", globalEffort: "medium" }),
   ).toEqual({ effort: "medium", source: "global" });
@@ -3811,16 +3810,7 @@ function fixedNow(iso: string): () => string {
 
 test("SLATE-11: unattended zero-round budget emits a TerminalState before provider or tool activity", async () => {
   const OCCURRED_AT = "2026-08-16T00:00:00.000Z";
-  const { provider, requests } = scriptedProvider([
-    // Unreachable fixture: a strict `maxRounds: 0` stops before this request.
-    [
-      { kind: "tool_call_start", toolCallId: "c1", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ path: "a" }) },
-      { kind: "tool_call_start", toolCallId: "c2", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c2", input: JSON.stringify({ path: "b" }) },
-      { kind: "model_end" },
-    ],
-  ]);
+  const { provider, requests } = scriptedProvider([]);
   const deps: AgentDeps = {
     provider,
     providerId: "scripted",
@@ -3869,15 +3859,7 @@ test("SLATE-11: unattended budget exhaustion with an OPEN slateSession snapshots
   const openedSlate = await readSlate(dir);
   expect(openedSlate).toBeDefined();
 
-  const { provider } = scriptedProvider([
-    [
-      { kind: "tool_call_start", toolCallId: "c1", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ path: "a" }) },
-      { kind: "tool_call_start", toolCallId: "c2", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c2", input: JSON.stringify({ path: "b" }) },
-      { kind: "model_end" },
-    ],
-  ]);
+  const { provider } = scriptedProvider([]);
   const deps: AgentDeps = {
     provider,
     providerId: "scripted",
@@ -3905,21 +3887,7 @@ test("SLATE-11: unattended budget exhaustion with an OPEN slateSession snapshots
 });
 
 test("SLATE-11: interactive zero-round budget stops locally without a TerminalState or model wrap-up", async () => {
-  const { provider, requests } = scriptedProvider([
-    [
-      { kind: "tool_call_start", toolCallId: "c1", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ path: "a" }) },
-      { kind: "tool_call_start", toolCallId: "c2", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c2", input: JSON.stringify({ path: "b" }) },
-      { kind: "model_end" },
-    ],
-    // Unreachable wrap-up fixture: the strict zero-round ceiling permits no
-    // provider request.
-    [
-      { kind: "text_delta", text: "Here is what happened." },
-      { kind: "model_end" },
-    ],
-  ]);
+  const { provider, requests } = scriptedProvider([]);
   const deps: AgentDeps = {
     provider,
     providerId: "scripted",
@@ -4127,15 +4095,7 @@ test("flow 165: unattended budget exhaustion with an OPEN slateSession persists 
   await openSlate({ dir, cwd, mintAttemptId: () => "attempt-0" });
   const slateSession: SlateSessionRef = { dir, cwd, opened: true };
 
-  const { provider } = scriptedProvider([
-    [
-      { kind: "tool_call_start", toolCallId: "c1", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ path: "a" }) },
-      { kind: "tool_call_start", toolCallId: "c2", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c2", input: JSON.stringify({ path: "b" }) },
-      { kind: "model_end" },
-    ],
-  ]);
+  const { provider } = scriptedProvider([]);
   const deps: AgentDeps = {
     provider,
     providerId: "scripted",
@@ -4210,15 +4170,7 @@ test("flow 165: a slateSession that was never opened (ref.opened === false) writ
   const cwd = await tempProjectCwd();
   const slateSession: SlateSessionRef = { dir, cwd, opened: false }; // never actually opened
 
-  const { provider } = scriptedProvider([
-    [
-      { kind: "tool_call_start", toolCallId: "c1", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c1", input: JSON.stringify({ path: "a" }) },
-      { kind: "tool_call_start", toolCallId: "c2", toolName: "probe" },
-      { kind: "tool_call_end", toolCallId: "c2", input: JSON.stringify({ path: "b" }) },
-      { kind: "model_end" },
-    ],
-  ]);
+  const { provider } = scriptedProvider([]);
   const deps: AgentDeps = {
     provider,
     providerId: "scripted",

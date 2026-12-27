@@ -399,11 +399,6 @@ export const REQUIRED_FRONTMATTER_CHECKS = {
   metadata: "frontmatter:metadata",
 } as const satisfies Record<string, BundledSkillCheck>;
 
-/** The required field names, for callers that only need the list. */
-export const REQUIRED_FRONTMATTER_FIELDS = Object.keys(
-  REQUIRED_FRONTMATTER_CHECKS,
-) as readonly (keyof typeof REQUIRED_FRONTMATTER_CHECKS)[];
-
 // ---------------------------------------------------------------------------
 // Description quality (flow 257 T7)
 // ---------------------------------------------------------------------------
@@ -440,7 +435,7 @@ export const REQUIRED_FRONTMATTER_FIELDS = Object.keys(
  * before", "Use after", or "Use while" — phrases that read as equally valid
  * English but that this sweep has no shipped example to verify against. A
  * set that admits a phrase nothing on disk uses is an aspiration, the same
- * defect `REQUIRED_FRONTMATTER_FIELDS`'s comment already refuses for required
+ * defect `REQUIRED_FRONTMATTER_CHECKS`'s comment already refuses for required
  * fields. Widen this set only once a shipped description actually needs the
  * wider phrase — the check adapts to the tree, not the other way round.
  */
@@ -669,19 +664,7 @@ export const MAX_DESCRIPTION_LENGTH = 1024;
 // the router's own scoring asks: of everything either description would
 // match a query against, how much do both share.
 //
-// THRESHOLD: >= `DESCRIPTION_COLLISION_THRESHOLD` (0.75) is a finding, naming
-// both skills and the score. AC6 also asks for pairs at >= 0.50 to be visible
-// as a non-failing note — but neither `BundledSkillEvaluation` nor
-// `renderBundledEvaluation` carries any channel for a non-failing observation
-// alongside `findings`; every existing check reports by being silent or by
-// adding a finding, nothing between. Inventing a second reporting channel for
-// one check would be exactly the kind of aspiration `ALLOWED_DESCRIPTION_
-// TRIGGER_PHRASES`'s comment above refuses ("derived from what the tree
-// already does", not from what one check alone would like to have). The
-// 0.50 tier is therefore left OUT of `findings` entirely: `collisionPairs`
-// below is exported so a caller — an operator, or the top-10 report flow 257
-// T11 hands to T12 — can still ask "what is close to the line" directly,
-// without this check treating "close" as a failure.
+// THRESHOLD: only a pair at >= `DESCRIPTION_COLLISION_THRESHOLD` (0.75) is a finding.
 //
 // Pairwise, not per-file: unlike every check above, one description's
 // collision status depends on every OTHER skill's description, not on its own
@@ -691,15 +674,6 @@ export const MAX_DESCRIPTION_LENGTH = 1024;
 
 /** Jaccard similarity threshold at which two descriptions are a finding. */
 export const DESCRIPTION_COLLISION_THRESHOLD = 0.75;
-
-/**
- * The tier AC6 asks to be visible without failing. Not read by
- * `evaluateBundledTree` — see the comment above for why no non-failing
- * channel exists to gate on it — kept here so the number this check
- * distinguishes from a real finding is written down once, not repeated at
- * every call site that reports on `collisionPairs`.
- */
-export const DESCRIPTION_COLLISION_WATCH_THRESHOLD = 0.5;
 
 /** One pair of skills whose descriptions collide, and the score they collided at. */
 export interface DescriptionCollisionPair {
@@ -749,38 +723,6 @@ export function collisionPairs(
     }
   }
   return out.sort((x, y) => y.similarity - x.similarity || x.a.localeCompare(y.a) || x.b.localeCompare(y.b));
-}
-
-/** Canonical, order-independent key for one pair — `(a, b)` and `(b, a)` resolve to the same entry, since similarity is symmetric. */
-export function collisionPairKey(a: string, b: string): string {
-  return [a, b].sort().join(" :: ");
-}
-
-/** An exemption from one `description:collision` finding, with the reason a human can check. */
-export interface DescriptionCollisionExemption {
-  /** Why this pair ships at or above the threshold anyway. Must name T12 — see `collisionReasonNamesOwner`. */
-  readonly reason: string;
-}
-
-/**
- * Real collisions the shipped tree has TODAY, each owed to flow 257's T12 (the
- * task this dispatch hands the list to, per AC6) rather than fixed here: T11
- * owns this check and its fixtures, not the wording of any bundled skill's
- * description, and three OTHER tasks (T13, T14, T15) are editing skill bodies
- * and descriptions concurrently as this file is written — editing a
- * description out from under one of them is exactly the collision a worktree
- * split exists to prevent. An entry here is what keeps the shipped tree's
- * `description:collision` finding count at zero while T12 has not yet acted;
- * it is not a permanent allowance the way `PERMANENT_ANATOMY_EXEMPTIONS` is; a
- * key surviving here after T12 lands is itself something T3 (flow 257's final
- * verification task) should notice, the same role `PENDING_ANATOMY_BACKFILL`
- * plays for the anatomy checks above.
- */
-export const KNOWN_DESCRIPTION_COLLISIONS: ReadonlyMap<string, DescriptionCollisionExemption> = new Map([]);
-
-/** Every entry's reason must name flow 257's T12, or this map has quietly become a silent, unowned suppression list. */
-export function collisionReasonNamesOwner(reason: string): boolean {
-  return /\bT12\b/.test(reason);
 }
 
 // ---------------------------------------------------------------------------
@@ -2047,11 +1989,8 @@ export function evaluateBundledTree(root: string = defaultBundledRoot()): Bundle
   //
   // Runs once, over every skill's description collected above, not inside the
   // per-document loop — a description's collision status is a property of the
-  // PAIR, decidable only once both sides are known. `KNOWN_DESCRIPTION_
-  // COLLISIONS` (see its comment) is checked here so a pair T12 has not yet
-  // resolved does not fail the shipped tree while it is still in flight.
+  // PAIR, decidable only once both sides are known.
   for (const { a, b, similarity } of collisionPairs(descriptionsByKey, DESCRIPTION_COLLISION_THRESHOLD)) {
-    if (KNOWN_DESCRIPTION_COLLISIONS.has(collisionPairKey(a, b))) continue;
     // Attributed to `b` (the lexicographically later skill of the pair, per
     // `collisionPairs`' sort) so the finding still has exactly one home
     // directory, the same convention `frontmatter:name-unique` uses for its
@@ -2059,9 +1998,9 @@ export function evaluateBundledTree(root: string = defaultBundledRoot()): Bundle
     findings.push({
       check: "description:collision",
       skill: b.split("/").slice(1).join("/") || b,
-      file: descriptionFileByKey.get(b) ?? `skills/${b}/SKILL.md`,
+      file: descriptionFileByKey.get(b) ?? `${b}/SKILL.md`,
       line: null,
-      message: `description collides with \`${a}\` at Jaccard similarity ${similarity.toFixed(2)} (>= ${DESCRIPTION_COLLISION_THRESHOLD}) on the router's own tokenisation — an agent routing between \`${a}\` and \`${b}\` has near-identical text to choose between; narrow one or both descriptions, or record the pair in KNOWN_DESCRIPTION_COLLISIONS with a reason naming its owner.`,
+      message: `description collides with \`${a}\` at Jaccard similarity ${similarity.toFixed(2)} (>= ${DESCRIPTION_COLLISION_THRESHOLD}) on the router's own tokenisation — an agent routing between \`${a}\` and \`${b}\` has near-identical text to choose between; narrow one or both descriptions.`,
     });
   }
 

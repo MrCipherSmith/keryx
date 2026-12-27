@@ -490,7 +490,7 @@ describe("the decider loads the new file on its next request", () => {
     let proposals = 0;
     const propose = async (_input: ProposeInput): Promise<ProposeResult> => {
       proposals += 1;
-      return { ok: true, text: '{"answer":"allow","reason":"reads one file"}', model: { providerId: "fake", modelId: "m" }, tier: "light" };
+      return { ok: true, text: '{"answer":"allow","reason":"reads one file"}', model: { providerId: "fake", modelId: "m" } };
     };
     const provider = createAssistantProvider({ dir, propose, tier: "light" });
 

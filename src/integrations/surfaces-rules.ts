@@ -55,8 +55,6 @@ import {
   type SurfaceAdapter,
 } from "./types";
 
-export const LAST_VERIFIED_RULES_EXPORT = "2026-09-24";
-
 interface RulesSpecResult {
   readonly spec: ManagedBlockSpec;
   readonly skipped: readonly SkippedCanonicalRule[];

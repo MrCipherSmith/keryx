@@ -568,7 +568,6 @@ async function runLocked(
       hide: [scratchParent],
       env: process.env,
       home: homedir(),
-      ...(typeof process.getuid === "function" ? { uid: process.getuid() } : {}),
     });
     if (!sandbox.ok && dispatch.permissionMode !== "ask") {
       return refusal(

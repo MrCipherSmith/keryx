@@ -22,7 +22,6 @@ import {
   type AgentExportRuntime,
   AGENT_EXPORT_RUNTIMES,
   verifyAgents,
-  type AgentVerifyResult,
   type VerifyAgentsReport,
   generateStackAgentPair,
   type StackPackForAgentGeneration,
@@ -628,7 +627,3 @@ function printGenerateHelp(): void {
     { flag: "--json", desc: "Emit the per-file outcome as JSON." },
   ]);
 }
-
-// Re-exported for CLI help composition in `agents.ts`.
-export { printListHelp, printShowHelp, printExportHelp, printVerifyHelp, printGenerateHelp };
-export type { AgentVerifyResult };

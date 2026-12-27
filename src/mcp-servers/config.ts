@@ -501,8 +501,6 @@ export type LoadOptions = {
    * failing on the machine of anyone who uses those tools.
    */
   home?: string | undefined;
-  /** Set false to read native config only. Used by `store.ts`'s writers. */
-  compat?: boolean | undefined;
 };
 
 /**
@@ -532,45 +530,43 @@ export function loadMcpServers(options: LoadOptions): ResolvedMcpConfig {
   // whose author never agreed to keryx's semantics, so it must never
   // shadow the operator's own keryx config. Within compat the order is
   // `compatFiles`', fixed and asserted rather than emergent.
-  if (options.compat !== false) {
-    // An ISOLATED config directory means an isolated environment.
-    //
-    // When a caller supplies `configDir` and no `home`, the user-global
-    // compat files are skipped and only project-local ones are read.
-    // Without this, every test that injects a temp `configDir` also
-    // read the developer's real `~/.claude.json` and `~/.cursor/mcp.json`
-    // — 69 of them failed the moment compat landed, because their
-    // results depended on who ran them and on what that person happened
-    // to have configured in other tools.
-    //
-    // I wrote that hazard into `LoadOptions.home`'s doc comment and then
-    // shipped the unsafe default anyway; the tests caught it in one run.
-    const home = options.home ?? (options.configDir === undefined ? undefined : NO_HOME);
-    for (const entry of compatFiles(options.cwd, home)) {
-      const read = readCompatFile(entry, options.cwd);
-      // AC4: tagged `foreign` HERE, once, rather than at each parser inside
-      // `compat.ts` (Grok TOML, Claude Desktop JSON, generic `.mcp.json`
-      // shape) — this loop is the one place that already knows every file
-      // it is about to read came from `compatFiles`, so the tag cannot
-      // drift from what that enumeration actually is.
-      problems.push(...read.problems.map((p) => ({ ...p, foreign: true })));
-      for (const [name, value] of Object.entries(read.servers) as Array<[string, McpServerEntry]>) {
-        const found = entryProblems(name, value);
-        if (found.length > 0) {
-          // Validated exactly like a native entry, and rejected out loud.
-          // A malformed compat entry that is silently dropped is
-          // indistinguishable from one that was never written — and the
-          // operator would go looking in the wrong file.
-          for (const message of found) problems.push({ file: entry.file, message, foreign: true });
-          continue;
-        }
-        winner.set(name, {
-          entry: value,
-          source: entry.source,
-          file: entry.file,
-          projectLocal: entry.projectLocal,
-        });
+  // An ISOLATED config directory means an isolated environment.
+  //
+  // When a caller supplies `configDir` and no `home`, the user-global
+  // compat files are skipped and only project-local ones are read.
+  // Without this, every test that injects a temp `configDir` also
+  // read the developer's real `~/.claude.json` and `~/.cursor/mcp.json`
+  // — 69 of them failed the moment compat landed, because their
+  // results depended on who ran them and on what that person happened
+  // to have configured in other tools.
+  //
+  // I wrote that hazard into `LoadOptions.home`'s doc comment and then
+  // shipped the unsafe default anyway; the tests caught it in one run.
+  const home = options.home ?? (options.configDir === undefined ? undefined : NO_HOME);
+  for (const entry of compatFiles(options.cwd, home)) {
+    const read = readCompatFile(entry, options.cwd);
+    // AC4: tagged `foreign` HERE, once, rather than at each parser inside
+    // `compat.ts` (Grok TOML, Claude Desktop JSON, generic `.mcp.json`
+    // shape) — this loop is the one place that already knows every file
+    // it is about to read came from `compatFiles`, so the tag cannot
+    // drift from what that enumeration actually is.
+    problems.push(...read.problems.map((p) => ({ ...p, foreign: true })));
+    for (const [name, value] of Object.entries(read.servers) as Array<[string, McpServerEntry]>) {
+      const found = entryProblems(name, value);
+      if (found.length > 0) {
+        // Validated exactly like a native entry, and rejected out loud.
+        // A malformed compat entry that is silently dropped is
+        // indistinguishable from one that was never written — and the
+        // operator would go looking in the wrong file.
+        for (const message of found) problems.push({ file: entry.file, message, foreign: true });
+        continue;
       }
+      winner.set(name, {
+        entry: value,
+        source: entry.source,
+        file: entry.file,
+        projectLocal: entry.projectLocal,
+      });
     }
   }
 

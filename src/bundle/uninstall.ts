@@ -63,9 +63,7 @@ async function removeNowEmptyParents(root: string, relFilePath: string): Promise
 interface ValidatedRecord {
   relPath: string;
   normalizedRelPath: string;
-  absolute: string;
   action: "remove" | "kept" | "missing";
-  currentBytes?: Buffer;
 }
 
 export async function uninstallBundle(opts: UninstallBundleOptions): Promise<UninstallBundleResult> {
@@ -160,14 +158,14 @@ export async function uninstallBundle(opts: UninstallBundleOptions): Promise<Uni
     const currentBytes = currentFile.bytes;
 
     if (currentBytes === undefined) {
-      validated.push({ relPath, normalizedRelPath: normalized.path, absolute, action: "missing" });
+      validated.push({ relPath, normalizedRelPath: normalized.path, action: "missing" });
       continue;
     }
     if (sha256Hex(currentBytes) !== record.sha256) {
-      validated.push({ relPath, normalizedRelPath: normalized.path, absolute, action: "kept" });
+      validated.push({ relPath, normalizedRelPath: normalized.path, action: "kept" });
       continue;
     }
-    validated.push({ relPath, normalizedRelPath: normalized.path, absolute, action: "remove" });
+    validated.push({ relPath, normalizedRelPath: normalized.path, action: "remove" });
   }
 
   // R3-F17: PHASE 2 — every record validated with no refusal; now actually

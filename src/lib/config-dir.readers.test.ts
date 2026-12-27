@@ -112,8 +112,7 @@ const READERS: ReadonlyArray<{ file: string; label: string; call: string }> = [
     file: "serve-credentials.json",
     label: "readServeCredential",
     call: `const m = await import("SRC/lib/serve-credential.ts");
-           m.readServeCredential(DIR);
-           m.loadServeCredential(DIR);`,
+           m.readServeCredential(DIR);`,
   },
 ];
 

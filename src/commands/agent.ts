@@ -769,7 +769,7 @@ export interface AgentDeps {
    * an unrecognized string is treated the same as absent — no `options` key
    * reaches the request at all, so a stale/invalid value here can never
    * corrupt a request. A caller resolves this itself (see
-   * {@link resolveReasoningEffort}'s precedence doc: session override > env
+   * {@link resolveReasoningEffortFields}'s precedence: session override > env
    * `KERYX_REASONING_EFFORT` > the operator's persisted global setting >
    * `"off"`) before building `AgentDeps`, mirroring how {@link maxOutputTokens}
    * above is resolved — this deterministic core never reads config files or
@@ -1512,65 +1512,16 @@ export function resolveAgentMaxOutputTokens(
 // profile imports too); re-exported so callers keep importing it from here.
 export { isReasoningEffortLevel, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel };
 
-/** Env override for {@link resolveReasoningEffort} (2nd-highest precedence, below a session override). */
+/** Env override for {@link resolveReasoningEffortFields} (2nd-highest precedence, below a session override). */
 export const ENV_REASONING_EFFORT = "KERYX_REASONING_EFFORT";
 
-/**
- * Resolve the reasoning effort level for the main agent turn (and its
- * budget-exhausted wrap-up — see `AgentDeps.reasoningEffort`'s doc comment).
- * Precedence, highest first:
- *   1. `sessionOverride` — set by the `/reasoning <level>` shell command for
- *      THIS session (see `resolveReasoningEffort`'s callers in
- *      `commands/shell.ts`/`tui/tui-shell.ts`); an unrecognized value falls
- *      through to the next source, exactly like an unset one.
- *   2. `env[ENV_REASONING_EFFORT]` (`KERYX_REASONING_EFFORT`); unset, empty,
- *      or unrecognized falls through.
- *   3. `globalEffort` — the operator's persisted global setting
- *      (`ShellConfig.reasoningEffort`); unrecognized falls through.
- *   4. `"off"` (default: no reasoning requested — matches every existing
- *      caller that never set anything here).
- *
- * Pure and side-effect-free, mirroring {@link resolveAgentMaxOutputTokens}:
- * no config file or env is read by THIS function — callers pass
- * `process.env` in production and already-resolved session/global values,
- * which keeps this unit-testable without touching disk.
- */
-export function resolveReasoningEffort(
-  options: {
-    env?: Record<string, string | undefined>;
-    /** Set by the `/reasoning <level>` command for this session; `undefined` when never set. */
-    sessionOverride?: string | undefined;
-    /** A lookup that found nothing (no persisted setting) is `undefined`, same as an absent field. */
-    globalEffort?: string | undefined;
-  } = {},
-): ReasoningEffortLevel {
-  const env = options.env ?? process.env;
-  if (options.sessionOverride !== undefined && isReasoningEffortLevel(options.sessionOverride)) {
-    return options.sessionOverride;
-  }
-  const raw = env[ENV_REASONING_EFFORT];
-  if (raw !== undefined) {
-    const trimmed = raw.trim();
-    if (trimmed.length > 0 && isReasoningEffortLevel(trimmed)) {
-      return trimmed;
-    }
-  }
-  if (options.globalEffort !== undefined && isReasoningEffortLevel(options.globalEffort)) {
-    return options.globalEffort;
-  }
-  return "off";
-}
-
-/** Which precedence tier {@link resolveReasoningEffort} actually resolved from. */
+/** Which precedence tier actually resolved the reasoning effort. */
 export type ReasoningEffortSource = "session" | "env" | "global" | "default";
 
 /**
- * Labeled version of {@link resolveReasoningEffort} for a human-readable
- * `/reasoning` status line (no argument): same precedence/validation, but
- * also names WHICH tier won, so "off (default)" reads differently from
- * "off (saved config)". Not a second source of truth — every branch mirrors
- * `resolveReasoningEffort`'s own, so the two can never disagree on the
- * resolved value, only on whether the caller also wants to know why.
+ * The resolved reasoning effort and WHICH tier won, so a `/reasoning` status
+ * line (no argument) can read "off (default)" differently from
+ * "off (saved config)".
  */
 export function describeReasoningEffortSource(options?: {
   env?: Record<string, string | undefined>;
@@ -1603,7 +1554,26 @@ export function describeReasoningEffortSource(
   return { effort: decided.effort, source: decided.tier };
 }
 
-/** The host's own tiers (session, env, saved global, off), without the model's default. */
+/**
+ * The host's own reasoning-effort tiers for the main agent turn (and its
+ * budget-exhausted wrap-up — see `AgentDeps.reasoningEffort`'s doc comment),
+ * without the model's default. Precedence, highest first:
+ *   1. `sessionOverride` — set by the `/reasoning <level>` shell command for
+ *      THIS session (see `resolveReasoningEffortFields`'s callers in
+ *      `commands/shell.ts`/`tui/tui-shell.ts`); an unrecognized value falls
+ *      through to the next source, exactly like an unset one.
+ *   2. `env[ENV_REASONING_EFFORT]` (`KERYX_REASONING_EFFORT`); unset, empty,
+ *      or unrecognized falls through.
+ *   3. `globalEffort` — the operator's persisted global setting
+ *      (`ShellConfig.reasoningEffort`); unrecognized falls through.
+ *   4. `"off"` (default: no reasoning requested — matches every existing
+ *      caller that never set anything here).
+ *
+ * Pure and side-effect-free, mirroring {@link resolveAgentMaxOutputTokens}:
+ * no config file or env is read by THIS function — callers pass
+ * `process.env` in production and already-resolved session/global values,
+ * which keeps this unit-testable without touching disk.
+ */
 function hostReasoningEffortSource(options: {
   env?: Record<string, string | undefined>;
   sessionOverride?: string | undefined;
@@ -1628,7 +1598,7 @@ function hostReasoningEffortSource(options: {
 
 /**
  * The `AgentDeps` pair a host sets from its resolved effort: the level
- * ({@link resolveReasoningEffort}'s value) and which tier produced it, so the loop
+ * and which tier produced it, so the loop
  * can tell a session `/reasoning` (outranks the model's default) from env/saved.
  */
 export function resolveReasoningEffortFields(options: {
@@ -1660,7 +1630,7 @@ function turnReasoningEffort(deps: Pick<AgentDeps, "reasoningEffort" | "reasonin
  * request (flow 268): `temperature` (an operator's per-provider override,
  * `deps.modelParams.temperature` — see `AgentDeps.modelParams`'s doc comment)
  * and `reasoning` (the ALREADY-RESOLVED `reasoningEffort` level — see
- * {@link resolveReasoningEffort}'s precedence doc) are independent fields on
+ * {@link resolveReasoningEffortFields}'s precedence) are independent fields on
  * the same `options` object; either, both, or neither may be present.
  * `maxOutputTokens` is deliberately NOT read from `deps.modelParams` here —
  * unlike `temperature`/`timeoutMs`, it has its own single resolved value on
@@ -4154,7 +4124,6 @@ async function runAgentTurnCore(
   const reserveInvocation = (): boolean => {
     if (!hasInvocationCapacity()) return false;
     invocationBudget.invoked += 1;
-    gateSession.executed += 1;
     if (invocationBudget.maxCalls !== undefined && invocationBudget.invoked === invocationBudget.maxCalls) {
       invocationBudget.reached = true;
     }
@@ -4387,9 +4356,6 @@ async function runAgentTurnCore(
   // Cards of a managed review put to a person in this turn and not confirmed: the review waits for that person, so the
   // gate lets the stop through. Per turn: the operator's next message is a new instruction.
   const unconfirmedCards: UnconfirmedReviewCard[] = [];
-  // Tool calls the session ran, counted where they are dispatched: the history is rewritten in place by compaction, so
-  // counting its tool-call messages would drop below the remembered baseline and hide real progress.
-  const toolCallRounds = (): number => gateSession.executed;
   const gateSessionIds = (): string[] => options.reviewSessionId === undefined
     ? reviewGateSessionIds(options.slateSession?.dir, deps.hooks?.sessionId)
     : [options.reviewSessionId];
@@ -4434,7 +4400,6 @@ async function runAgentTurnCore(
     const { open, runSeen } = await scanReviewGate();
     if (runSeen && await options.hasReadySoloReview?.()) return false;
     if (isAborted()) return false;
-    const toolCalls = toolCallRounds();
     const writeRefusal = open === null ? undefined
       : await ownershipRefusal(open, history, gateSessionIds(), deps.cwd ?? process.cwd()).catch(() => undefined);
     const gate = decideReviewGate({
@@ -4457,7 +4422,6 @@ async function runAgentTurnCore(
       if (nudgedThisTurn && gate.stalls > 0) {
         gateSession.stalls = Math.max(gateSession.stalls, gate.stalls);
         gateSession.lastSignature = gate.signature;
-        gateSession.toolCalls = toolCalls;
         system("\n[review-gate] Nothing changed since the last reminder; ending the turn instead of repeating it.\n");
         return false;
       }
@@ -4481,7 +4445,6 @@ async function runAgentTurnCore(
       nudgedThisTurn = true;
       gateSession.stalls = gate.stalls;
       gateSession.lastSignature = gate.signature;
-      gateSession.toolCalls = toolCalls;
       reviewGateContinues += 1;
       system(`\n[review-gate] Review not complete (continue ${reviewGateContinues}); \`review complete\` still refuses. Continuing.\n`);
       history.push({
@@ -4497,7 +4460,6 @@ async function runAgentTurnCore(
       gateSession.stalls = Math.max(gateSession.stalls, MAX_REVIEW_GATE_STALLS);
       // Stall key is the completion-refusal fingerprint, not the package tree hash.
       gateSession.lastSignature = open === null || open === undefined ? undefined : reviewGateRefusalKey(open);
-      gateSession.toolCalls = toolCalls;
       system(`\n[review-gate] ${gate.report}\n`);
     }
     return false;

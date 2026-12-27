@@ -452,7 +452,6 @@ describe("scoutVetCandidate", () => {
     const candidateDir = mkdtempSync(path.join(tmpdir(), "scout-candidate-symlink-"));
     try {
       writeFileSync(path.join(candidateDir, "SKILL.md"), "---\nname: symlinked-candidate\n---\nBody.\n", "utf8");
-      const { symlinkSync } = await import("node:fs");
       symlinkSync(path.join(candidateDir, "SKILL.md"), path.join(candidateDir, "SKILL-link.md"));
       const result = await scoutVetCandidate(candidateDir);
       expect(result.available).toBe(false);

@@ -65,7 +65,6 @@ describe("the descriptor", () => {
     expect(EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR.id).toBe(EXTERNAL_AGENTS_CAPABILITY_ID);
     expect(EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR.optionalDependency).toBeUndefined();
     expect(EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR.asset).toBeUndefined();
-    expect(EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR.config).toBeUndefined();
   });
 
   test("its id matches the seam's `module.name` shape", () => {

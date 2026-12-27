@@ -14,7 +14,7 @@
 //   - Its answer is a schema, not prose. keryx also checks that the rule the answer cites exists, covers the
 //     question kind, carries the same verdict, and that the rule's own conditions hold for the facts. Anything
 //     else, a timeout, a provider error, a missing credential, a cap or a refused model is `escalate`.
-//   - It has no tools: `ARBITER_PROFILE`.
+//   - It has no tools: the model turn carries no tool definitions.
 
 import { createHash } from "node:crypto";
 import type { AskUserRequest } from "../harness/tool/builtin/ask-user-tool";
@@ -41,18 +41,8 @@ import {
 import { appendArbiterLog, resolveArbiterLogFile, type ArbiterLogRecord, type ArbiterReason } from "../review/arbiter-log";
 import { arbiterSession } from "../review/arbiter-session";
 
-/**
- * What the arbiter is allowed to be. No tool of any kind: no shell, no file write, no web, no MCP. It is one
- * provider turn (`runModelTurn`), which carries no tool definitions. A test pins this shape.
- */
+/** The limits of the arbiter's one model turn (`runModelTurn`), which carries no tool definitions. */
 export const ARBITER_PROFILE = Object.freeze({
-  id: "review-arbiter",
-  tools: Object.freeze([]) as readonly string[],
-  shell: false,
-  write: false,
-  network: false,
-  /** The only outside call it makes: one model turn on the configured tier. */
-  modelCall: "single-turn",
   maxOutputTokens: 256,
   temperature: 0,
 });

@@ -72,8 +72,6 @@ function selected(dir: string, hubId?: string): string | null {
         throw new MachineError('hub-selection-required');
     return ids[0] ?? null;
 }
-export function machineConfigPath(dir: string, hubId?: string): string { const selectedId = selected(dir, hubId); if (!selectedId)
-    throw new MachineError('not-paired'); return path.join(machineStateDir(dir, selectedId), 'config.json'); }
 function validConfig(value: unknown, dir: string, hubId: string): value is MachineEnrollment {
     if (!object(value) || !keys(value, ['version', 'hubId', 'hubUrl', 'machineId', 'secretPath', 'mappings']) || value.version !== 2 || value.hubId !== hubId || typeof value.hubUrl !== 'string' || !id(value.machineId) || value.secretPath !== path.join(machineStateDir(dir, hubId), 'secret') || !Array.isArray(value.mappings) || value.mappings.length > 1000)
         return false;

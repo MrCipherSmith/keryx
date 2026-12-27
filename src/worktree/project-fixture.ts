@@ -14,8 +14,6 @@ export interface ProjectFixture extends Fixture {
   userHome: string;
   /** Title of the memory entry committed on `main`. */
   committedMemoryTitle: string;
-  /** Every install command the fake runner was asked to run. */
-  installs: string[];
   runInstall: RunInstall;
 }
 
@@ -55,13 +53,11 @@ export async function createProjectFixture(): Promise<ProjectFixture> {
   mkdirSync(path.join(main, "node_modules", "pkg"), { recursive: true });
   writeFileSync(path.join(main, "node_modules", "pkg", "index.js"), "module.exports = 1;\n");
 
-  const installs: string[] = [];
-  const runInstall: RunInstall = async (command, cwd) => {
-    installs.push(command);
+  const runInstall: RunInstall = async (_command, cwd) => {
     mkdirSync(path.join(cwd, "node_modules"), { recursive: true });
     return { code: 0 };
   };
-  return { ...fixture, userHome, committedMemoryTitle, installs, runInstall };
+  return { ...fixture, userHome, committedMemoryTitle, runInstall };
 }
 
 /** `git status --porcelain` (optionally with ignored files) of one checkout. */

@@ -15,7 +15,6 @@ import { checkStaleness, writeIntentIndex } from "./store";
 const roots: string[] = [];
 const ORIGINAL_CWD = process.cwd();
 const realLog = console.log;
-const realError = console.error;
 
 const FLOW = "001-2026-01-01-stated-outcome";
 const FLOW_PATH = `.metaproject/flows/${FLOW}`;
@@ -32,7 +31,6 @@ async function journalLine(root: string, line: string, flow = FLOW): Promise<voi
 
 afterEach(async () => {
   console.log = realLog;
-  console.error = realError;
   process.chdir(ORIGINAL_CWD);
   process.exitCode = 0;
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });

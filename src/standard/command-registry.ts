@@ -212,7 +212,7 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
     // I first set this `true` on the reasoning that it is read-only "in the
     // sense that matters", and the registry's own coverage guard rejected it:
     // a descriptor may not claim read-only while declaring side effects. The
-    // guard is right and the reasoning was not. `read` feeds `isAutoAllowable`,
+    // guard is right and the reasoning was not. `read` says it does not write,
     // so `true` here would let an agent invoke it with no approval — and it
     // writes. Whether the write is small is beside the point.
     //
@@ -2041,7 +2041,7 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
     // `read: false` unconditionally, even though the default invocation (no
     // `--apply`) deletes nothing — the same reasoning `wiki freshness` above
     // documents: a descriptor cannot promise a caller which path a given
-    // invocation takes, and `read` feeds `isAutoAllowable`. A consumer that
+    // invocation takes, and `read` is what a consumer goes by. A consumer that
     // auto-allows this because "it's usually just a dry run" would auto-allow
     // exactly the invocation that deletes files under .metaproject/. An
     // unreachable store or a failed removal also makes this exit 1 with
@@ -2312,23 +2312,6 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
   // Flow 295: `keryx schedule` (self-contained in ./schedule-descriptors.ts).
   ...SCHEDULE_DESCRIPTORS,
 ];
-
-/**
- * Whether a consumer may run this command without asking the operator.
- *
- * `read` answers one question only — does it mutate the workspace. It is NOT
- * the same question as "is it safe to run unattended", and conflating the two
- * is how three model-backed commands ended up eligible for silent execution:
- * `health explain`, `test suggest` and `flow plan` write nothing, so `read` is
- * legitimately true, but each spends provider tokens and makes an outbound call
- * carrying the operator's credential. Cost is a consequence the operator is
- * entitled to approve even when nothing is written.
- *
- * So auto-allow requires both: it does not write, and it does not spend.
- */
-export function isAutoAllowable(descriptor: CommandDescriptor): boolean {
-  return descriptor.read === true && descriptor.model !== true;
-}
 
 /** Deterministic sort key: module then command. */
 function sortKey(descriptor: CommandDescriptor): string {

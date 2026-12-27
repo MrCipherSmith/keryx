@@ -475,7 +475,6 @@ export interface IntakeFlushResult {
   readonly expired: number;
   readonly reminded: number;
   readonly failures: readonly IntakeFailure[];
-  readonly overflowCardId?: string;
   /** True when another flush held the lock: nothing was done. */
   readonly skipped?: boolean;
 }
@@ -607,7 +606,6 @@ async function flushLocked(root: string, deps: IntakeDeps): Promise<IntakeFlushR
   // Over the limit: one "ещё N событий" card, never a lost event. The folded cards stay open for a decision in the TUI.
   const over = regular.slice(allowance);
   let collapsed = 0;
-  let overflowId: string | undefined;
   if (over.length > 0) {
     // Fold into an overflow card that already exists: one still waiting to be sent (its delivery failed or is backing
     // off), else the latest one sent within the hour. A second overflow card is made only when there is neither.
@@ -619,7 +617,6 @@ async function flushLocked(root: string, deps: IntakeDeps): Promise<IntakeFlushR
     const target = waiting ?? live;
     const ids = over.map((c) => c.cardId);
     if (target !== undefined) {
-      overflowId = target.cardId;
       for (const id of ids) {
         const r = await appendIntakeIfState(root, id, ["queued"], { state: "collapsed", at: at.toISOString(), collapsedInto: target.cardId });
         if (r.ok) collapsed += 1;
@@ -637,7 +634,7 @@ async function flushLocked(root: string, deps: IntakeDeps): Promise<IntakeFlushR
         }
       }
     } else {
-      overflowId = overflowCardId(`${at.toISOString()}|${ids.join(",")}`);
+      const overflowId = overflowCardId(`${at.toISOString()}|${ids.join(",")}`);
       const first = contents[ids[0]!];
       const content: IntakeCardContent = {
         id: overflowId,
@@ -665,7 +662,7 @@ async function flushLocked(root: string, deps: IntakeDeps): Promise<IntakeFlushR
 
   const heldContents = await readIntakeCards(root);
   const held = (await readIntakeLedgerCards(root)).filter((c) => c.state === "queued" && heldContents[c.cardId] !== undefined).length;
-  return { ...base, sent, collapsed, held, ...(overflowId !== undefined ? { overflowCardId: overflowId } : {}) };
+  return { ...base, sent, collapsed, held };
 }
 
 // ---- the tick ---------------------------------------------------------------------------------

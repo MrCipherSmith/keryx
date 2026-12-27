@@ -378,7 +378,6 @@ export class RemoteBridge {
     this.router = new RemoteCommandRouter({
       host: {
         isBusy: () => this.host.isBusy(),
-        cancelTurn: () => this.host.cancelTurn(),
         stopTelegramTurn: () => this.stopTelegramTurn(),
         ...(this.host.runCommand !== undefined ? { runCommand: (line: string) => this.host.runCommand!(line) } : {}),
         ...(this.host.busyRefusal !== undefined ? { busyRefusal: (line: string) => this.host.busyRefusal!(line) } : {}),
@@ -988,14 +987,7 @@ export class RemoteBridge {
 
   /**
    * Ask the topic. Fails closed: with no client, no stream, a timeout or any
-   * error the answer is `deny`.
-   */
-  async requestApproval(prompt: string): Promise<"allow" | "deny"> {
-    return (await this.askApproval(prompt)).decision;
-  }
-
-  /**
-   * Like {@link requestApproval}; with `remember` the prompt carries an "Always: <pattern>" button
+   * error the answer is `deny`. With `remember` the prompt carries an "Always: <pattern>" button
    * (flow 396). Anything but an explicit press is a deny. The press is recorded with the user id.
    */
   async askApproval(

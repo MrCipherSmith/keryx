@@ -68,11 +68,6 @@ export interface WikiEnrichInput {
   /** Enrich only this page (slug or wiki-relative path). Default: all drafts. */
   page?: string;
   /**
-   * Batch mode marker (CLI `--all`). Without {@link force}, still means
-   * **draft pages only** — same as omitting a page argument.
-   */
-  all?: boolean;
-  /**
    * Include non-draft pages (e.g. `accepted`) in batch mode.
    * CLI: `--force`. Single `page` already matches any status.
    */

@@ -403,20 +403,20 @@ test("a turn that settles before the limit never cancels", async () => {
 test("approvals: an explicit allow is allow; deny, a throw, and a drop are all deny", async () => {
   const h = harness();
   await h.bridge.enable();
-  expect(await h.bridge.requestApproval("Approve bash?")).toBe("allow");
+  expect((await h.bridge.askApproval("Approve bash?")).decision).toBe("allow");
   expect(h.client().approvals[0]?.timeoutMs).toBe(50);
   h.client().approvalAnswer = "deny";
-  expect(await h.bridge.requestApproval("Approve bash?")).toBe("deny");
+  expect((await h.bridge.askApproval("Approve bash?")).decision).toBe("deny");
   h.client().approvalAnswer = "throw";
-  expect(await h.bridge.requestApproval("Approve bash?")).toBe("deny");
+  expect((await h.bridge.askApproval("Approve bash?")).decision).toBe("deny");
 });
 
 test("approvals fail closed with no client or while the stream is down", async () => {
   const h = harness();
-  expect(await h.bridge.requestApproval("Approve bash?")).toBe("deny");
+  expect((await h.bridge.askApproval("Approve bash?")).decision).toBe("deny");
   await h.bridge.enable();
   h.client().isConnected = false;
-  expect(await h.bridge.requestApproval("Approve bash?")).toBe("deny");
+  expect((await h.bridge.askApproval("Approve bash?")).decision).toBe("deny");
   expect(h.client().approvals).toEqual([]);
 });
 
@@ -554,10 +554,10 @@ test("AC8: the topic is asked for the configured wait, and a dropped stream is a
   const h = harness();
   await h.bridge.enable();
   h.bridge.applyPolicy({ approvalTimeoutMs: 900_000 });
-  expect(await h.bridge.requestApproval("run ls")).toBe("allow");
+  expect((await h.bridge.askApproval("run ls")).decision).toBe("allow");
   expect(h.client().approvals[0]?.timeoutMs).toBe(900_000);
   h.client().approvalAnswer = "throw";
-  expect(await h.bridge.requestApproval("run ls")).toBe("deny");
+  expect((await h.bridge.askApproval("run ls")).decision).toBe("deny");
   const events = h.bridge.status().events.map((event) => event.text);
   expect(events.some((text) => text.startsWith("denied"))).toBe(true);
 });
@@ -639,10 +639,10 @@ test("fail closed: a client without askApproval (legacy path) denies anything bu
   const client = h.client() as unknown as { approvalAnswer: unknown };
   for (const odd of ["yes", undefined, null, 1, "ALLOW", "", {}]) {
     client.approvalAnswer = odd;
-    expect(await h.bridge.requestApproval("run ls")).toBe("deny");
+    expect((await h.bridge.askApproval("run ls")).decision).toBe("deny");
   }
   client.approvalAnswer = "allow";
-  expect(await h.bridge.requestApproval("run ls")).toBe("allow");
+  expect((await h.bridge.askApproval("run ls")).decision).toBe("allow");
 });
 
 test("mapApprovalAnswer keeps only well-formed ids and user ids", () => {

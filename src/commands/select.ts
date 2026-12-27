@@ -27,7 +27,6 @@ import { openVerificationUrl } from "../lib/oauth/open-url";
 import { isLoopbackHost, isPrivateEgressHost } from "../harness/mutation/guard";
 import {
   allOpenAiCompatProviders,
-  fetchOpenAiCompatModels,
   isProviderPlatformSupported,
   providerByName,
   resolveProviderBaseUrl,
@@ -83,17 +82,6 @@ export interface DetectProvidersDeps {
 
 /** Mirrors `OllamaProvider`'s `DEFAULT_BASE_URL` (loopback Ollama default). */
 const DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434";
-
-/**
- * Fetch OpenRouter's LIVE model list (`GET /api/v1/models`, public — no key) so the
- * picker offers all models (filterable by name, e.g. `:free`). Thin wrapper over the
- * generic {@link fetchOpenAiCompatModels} for the `openrouter` registry entry;
- * falls back to its curated list on any failure. Never throws.
- */
-export async function fetchOpenRouterModels(fetchFn: typeof fetch): Promise<string[]> {
-  const openrouter = providerByName("openrouter");
-  return openrouter === undefined ? [] : fetchOpenAiCompatModels(fetchFn, openrouter);
-}
 
 /** The always-available offline echo provider's model list. */
 const FAKE_MODELS: readonly string[] = ["fake-echo"];

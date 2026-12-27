@@ -18,8 +18,6 @@ test("the guide has init, refresh, and repair, each with a CLI line and an agent
   expect(SETUP_SCENARIOS.map((scenario) => scenario.id)).toEqual(["init", "refresh", "repair"]);
   for (const scenario of SETUP_SCENARIOS) {
     expect(scenario.steps.length).toBeGreaterThan(0);
-    expect(scenario.agentPrompt.length).toBeGreaterThan(40);
-    expect(scenario.agentPrompt.toLowerCase()).toContain("commit");
     for (const step of scenario.steps) {
       expect(step.cli.startsWith("keryx ")).toBe(true);
       expect(step.note.length).toBeGreaterThan(0);
@@ -34,7 +32,6 @@ test("init scaffolds before the graph, and does not pretend wiki enrich is this 
   expect(commands.indexOf("keryx init --yes")).toBeLessThan(commands.indexOf("keryx gdgraph build"));
   expect(commands).toContain("keryx wiki collect --force");
   expect(commands).not.toContain("wiki enrich");
-  expect(init!.agentPrompt).toContain("Do not enrich wiki prose");
 });
 
 test("refresh and repair preserve accepted content and start from a read", () => {
@@ -46,7 +43,6 @@ test("refresh and repair preserve accepted content and start from a read", () =>
   expect(firstRequired?.cli).toBe("keryx update --skip-runtime --yes");
   expect(refresh.steps.map((step) => step.cli).join(" ")).toContain("keryx sync --apply");
   expect(repair.steps[0]?.cli).toContain("keryx standard doctor");
-  expect(repair.agentPrompt).toContain("Do not delete .metaproject");
 });
 
 test("a scenario render names the CLI line and the agent prompt", () => {

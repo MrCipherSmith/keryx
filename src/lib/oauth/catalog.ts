@@ -3,7 +3,6 @@
 // sanctions third-party clients. Claude Pro/Max, Gemini Google-account
 // login, and DeepSeek subscription OAuth are not in this file as grants.
 
-import type { OAuthGrantMethod } from "./grants";
 // Leaf over auth.json; no cycle.
 import { OPENAI_CODEX_TYPE } from "../codex-type";
 import { accountRecord, isFurtherRecord, providerTypeOf } from "../provider-account-records";
@@ -141,11 +140,4 @@ export function deviceCodeMethodLabel(provider: string, dir?: string): string {
   if (type === "github-copilot") return "Login with GitHub Copilot";
   if (type === OPENAI_CODEX_TYPE) return "ChatGPT Plus/Pro (headless)";
   return "Device authorization";
-}
-
-export function oauthMethodOf(method: AuthMethodKind): OAuthGrantMethod | undefined {
-  if (method === "device-code" || method === "oauth-pkce-loopback") {
-    return method;
-  }
-  return undefined;
 }

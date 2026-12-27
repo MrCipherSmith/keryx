@@ -88,7 +88,6 @@ export function parseAssignedIssues(repo: string, stdout: string): Parsed<Intake
     const updated = str(r["updatedAt"]);
     if (n === undefined || updated === undefined) continue;
     const url = str(r["url"]);
-    const author = login(r["author"]);
     const body = str(r["body"]);
     events.push({
       key: `issue:${repo}#${n}`,
@@ -98,7 +97,6 @@ export function parseAssignedIssues(repo: string, stdout: string): Parsed<Intake
       title: str(r["title"]) ?? `#${n}`,
       ...(url !== undefined ? { url } : {}),
       stamp: updated,
-      ...(author !== undefined ? { author } : {}),
       ...(body !== undefined ? { body: body.slice(0, BODY_MAX) } : {}),
     });
   }
@@ -114,7 +112,6 @@ export function parseReviewRequests(repo: string, stdout: string): Parsed<Intake
     const updated = str(r["updatedAt"]);
     if (n === undefined || updated === undefined) continue;
     const url = str(r["url"]);
-    const author = login(r["author"]);
     events.push({
       key: `review:${repo}#${n}`,
       kind: "review",
@@ -123,7 +120,6 @@ export function parseReviewRequests(repo: string, stdout: string): Parsed<Intake
       title: str(r["title"]) ?? `#${n}`,
       ...(url !== undefined ? { url } : {}),
       stamp: updated,
-      ...(author !== undefined ? { author } : {}),
     });
   }
   return events;
@@ -169,7 +165,6 @@ export function parseOwnPrs(repo: string, stdout: string): Parsed<OwnPrs> {
         title: `PR #${n}: ${prTitle}`,
         ...(url !== undefined ? { url } : {}),
         stamp: created,
-        ...(author !== undefined ? { author } : {}),
         ...(body !== undefined ? { body: body.slice(0, BODY_MAX) } : {}),
       });
     }

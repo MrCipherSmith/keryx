@@ -10,7 +10,7 @@ import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PROJECT_ROOT_PIN_FILE } from "../session/paths";
-import { resolveContainedPath,resolveContainedPathSync, resolveProjectRoot } from "./contained-path";
+import { resolveContainedPath, resolveProjectRoot } from "./contained-path";
 
 let root = "";
 let outsideDir = "";
@@ -63,8 +63,6 @@ describe("resolveContainedPath", () => {
     const result = await resolveContainedPath(root, "../top.ts", cwd);
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.path).toBe(path.join(root, "top.ts"));
-    const sync = resolveContainedPathSync(root, "../top.ts", cwd);
-    expect(sync.ok).toBe(true);
     // Containment is still judged against the project root.
     const outside = await resolveContainedPath(root, "../../elsewhere/secret.txt", cwd);
     expect(outside.ok).toBe(false);
@@ -168,25 +166,5 @@ describe("resolveProjectRoot", () => {
     // Control: a sibling without the pin still walks up to the git work tree.
     await mkdir(path.join(home, ".keryx", "other"), { recursive: true });
     expect(resolveProjectRoot(path.join(home, ".keryx", "other"))).toBe(home);
-  });
-});
-
-describe("resolveContainedPathSync", () => {
-  test("matches the async result for an inside path", () => {
-    const result = resolveContainedPathSync(root, "src/inside.ts");
-    expect(result.ok).toBe(true);
-  });
-
-  test("matches the async result for an escaping symlink", () => {
-    const result = resolveContainedPathSync(root, "src/escape.txt");
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.reason).toBe("outside-project");
-    }
-  });
-
-  test("matches the async result for a traversal", () => {
-    const result = resolveContainedPathSync(root, "../elsewhere/secret.txt");
-    expect(result.ok).toBe(false);
   });
 });

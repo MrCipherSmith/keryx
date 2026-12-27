@@ -82,9 +82,7 @@ export async function runLearnProbe(args: readonly string[], deps: LearnProbeDep
     if (!recovery.value && pattern.status !== "candidate" && pattern.status !== "accepted") return refuse("probe-ineligible-status");
     const eligible = { ...pattern, status: pattern.status === "accepted" ? "accepted" as const : "candidate" as const };
     const plan = recovery.value ?? buildProbePlan({ pattern: eligible, taskId, runs, maxUsd: budget, estimateUsd: null,
-      createdAt: (deps.now?.() ?? new Date()).toISOString(),
-      environment: { provider, model, commit, baseRef: "HEAD", taskSetDigest: hashProbeBytes(bytes),
-        baselineDigest: hashProbeBytes(JSON.stringify([PROBE_BASELINE, ["get_cwd", "list_dir", "read_file"], "probe-score-v1"])) } });
+      createdAt: (deps.now?.() ?? new Date()).toISOString(), environment });
     if (dryRun) {
       if (json) outJson({ schemaVersion: 1, dryRun: true, plan });
       else out(JSON.stringify(plan, null, 2));

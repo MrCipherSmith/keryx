@@ -254,8 +254,6 @@ test("T19 finding 1 — an unknown target is NOT byte-identical to an indexed-wi
 test("AC2: resources/list enumerates >= 3 classes and reads content", async () => {
   const ctx = await buildMcpContext(root);
   const listings = await dispatchListResources(ctx);
-  const classes = new Set(listings.map((l) => l.uri.split("/")[2]));
-  // metaproject://<class>/...  → index 2 after splitting on "/"
   const classNames = new Set(
     listings.map((l) => l.uri.replace("metaproject://", "").split("/")[0]),
   );
@@ -263,7 +261,6 @@ test("AC2: resources/list enumerates >= 3 classes and reads content", async () =
   expect(classNames.has("wiki")).toBe(true);
   expect(classNames.has("memory")).toBe(true);
   expect(classNames.size).toBeGreaterThanOrEqual(3);
-  void classes;
 
   const artifact = listings.find((l) => l.uri.startsWith("metaproject://artifacts/"));
   expect(artifact).toBeDefined();

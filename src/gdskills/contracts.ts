@@ -801,17 +801,6 @@ async function resolveRef(
   const bundled = schemaCache.get(ref);
   if (bundled) return bundled;
 
-  if (ref === "review-finding.schema.json") {
-    const cached = schemaCache.get("review-finding");
-    if (cached) {
-      return cached;
-    }
-
-    const schema = await loadSchema("review-finding");
-    schemaCache.set("review-finding", schema);
-    return schema;
-  }
-
   // Any other sibling schema, resolved by filename from the directories that
   // hold one. `reviewer-input.schema.json` has always carried
   // `$ref: review-context.schema.json`, and before this the validator threw on

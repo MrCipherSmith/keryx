@@ -22,7 +22,7 @@ import {
 } from "../integrations/service";
 import { ensureMetaprojectReference } from "../rules/agent-entrypoints";
 import { defaultEntrypointTargets } from "../rules/entrypoint-targets";
-import { isCodexOverrideStale } from "../rules/entrypoint-writers";
+import { codexOverrideState } from "../rules/entrypoint-writers";
 import { doctorIntegration, installIntegration } from "../integrations/installer";
 import { containFromMetaprojectPath, updateCommand } from "./update";
 import { initCommand } from "./init";
@@ -1267,13 +1267,13 @@ test("flow 361: Codex override carries the full AGENTS.md plus the block and is 
 
     const revised = `${agents}\n## New section\n\nAdded upstream.\n`;
     await writeFile(path.join(root, "AGENTS.md"), revised, "utf8");
-    expect(await isCodexOverrideStale(root, LOCAL_CODEX)).toBe(true);
+    expect(await codexOverrideState(root, LOCAL_CODEX)).toBe("stale");
 
     await runEntrypointUpdate(root);
     const second = await readFile(path.join(root, "AGENTS.override.md"), "utf8");
     expect(second.endsWith(revised)).toBe(true);
     expect(countOccurrences(second, BLOCK_START)).toBe(1);
-    expect(await isCodexOverrideStale(root, LOCAL_CODEX)).toBe(false);
+    expect(await codexOverrideState(root, LOCAL_CODEX)).toBe("fresh");
     expect(await readFile(path.join(root, "AGENTS.md"), "utf8")).toBe(revised);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -1440,7 +1440,7 @@ test("flow 363 AC4: update and rules sync regenerating AGENTS.override.md keep t
     expect(regenerated.indexOf("<!-- /keryx:index -->")).toBeLessThan(regenerated.indexOf(RULES_START));
     expect(regenerated.indexOf(RULES_START)).toBeLessThan(regenerated.indexOf("# Team"));
     // The staleness hash is AGENTS.md's alone.
-    expect(await isCodexOverrideStale(root, LOCAL_CODEX)).toBe(false);
+    expect(await codexOverrideState(root, LOCAL_CODEX)).toBe("fresh");
     expect(await readFile(path.join(root, "AGENTS.md"), "utf8")).toBe(revised);
 
     const afterFirst = await snapshotTree(root);

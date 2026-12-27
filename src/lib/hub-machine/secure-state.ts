@@ -1,4 +1,4 @@
-import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { MachineError } from './errors';
@@ -28,5 +28,4 @@ export function ownerLock(dir:string,name:string):{nonce:string;release():void}{
  try{protectedWrite(file,nonce,true);}catch(cause){if((cause as NodeJS.ErrnoException).code==='EEXIST')throw new MachineError('machine-busy',{cause});throw cause;}
  return {nonce,release(){if(protectedRead(file,128)!==nonce)throw new MachineError('lease-owner-mismatch');unlinkSync(file);}};
 }
-export const canonicalLocalPath=(file:string)=>realpathSync(file);
 export function validateProtectedFile(file:string,maxBytes:number):void{const fd=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW);try{const stat=fstatSync(fd);own(stat,0o077);if(!stat.isFile()||stat.size>maxBytes)throw new MachineError('unsafe-config-size');}finally{closeSync(fd);}}

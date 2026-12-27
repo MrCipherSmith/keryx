@@ -6,32 +6,8 @@
 // The store is the assistant's own file, keyed by project PATH. Like the machine topic id, a record is read from disk
 // on every use, never cached.
 
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { assistantProjectTopicsPath, ensureAssistantDir } from "./paths";
-const AGENT_WORKTREE = /^(.*?)[/\\]\.(?:claude|keryx)[/\\]worktrees[/\\][^/\\]+/;
-const GIT_WORKTREE_DIR = /^(.*)[/\\]\.git[/\\]worktrees[/\\][^/\\]+[/\\]?$/;
-
-/**
- * The repository a path belongs to: a worktree gives its main checkout, so both share one topic. An agent
- * worktree is read from the path (it may be gone already); any other from the `gitdir:` line of its `.git` file.
- * Anything else is the path itself.
- */
-export function repositoryRoot(project: string): string {
-  const agent = AGENT_WORKTREE.exec(project)?.[1];
-  if (agent !== undefined && agent !== "") return agent;
-  const root = path.resolve(project);
-  try {
-    const gitdir = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(path.join(root, ".git"), "utf8"))?.[1];
-    const main = gitdir === undefined ? undefined : GIT_WORKTREE_DIR.exec(path.resolve(root, gitdir))?.[1];
-    if (main !== undefined && main !== "") return main;
-  } catch {
-    // `.git` is a directory, or there is none: not a worktree.
-  }
-  return root;
-}
-
 export interface ProjectTopicRecord {
   project: string;
   chatId: number;
@@ -74,10 +50,6 @@ function writeRecords(dir: string | undefined, records: ProjectTopicRecord[]): v
 
 const same = (record: ProjectTopicRecord, project: string, chatId: number): boolean => record.project === project && record.chatId === chatId;
 
-export function readProjectTopic(dir: string | undefined, project: string, chatId: number): ProjectTopicRecord | undefined {
-  return readRecords(dir).find((record) => same(record, project, chatId));
-}
-
 /** The project a topic of `chatId` belongs to, read from disk now; `undefined` for any other topic. */
 export function projectOfThread(dir: string | undefined, chatId: number, threadId: number): ProjectTopicRecord | undefined {
   return readRecords(dir).find((record) => record.chatId === chatId && record.threadId === threadId);
@@ -85,8 +57,4 @@ export function projectOfThread(dir: string | undefined, chatId: number, threadI
 
 export function saveProjectTopic(dir: string | undefined, saved: ProjectTopicRecord): void {
   writeRecords(dir, [...readRecords(dir).filter((record) => !same(record, saved.project, saved.chatId)), saved]);
-}
-
-export function forgetProjectTopic(dir: string | undefined, project: string, chatId: number): void {
-  writeRecords(dir, readRecords(dir).filter((record) => !same(record, project, chatId)));
 }

@@ -102,8 +102,6 @@ export interface AcpShellRosterInput {
   readonly operatorCards?: boolean;
   /** With `operatorCards`: the session's current provider and model, which `schedule_create` uses when the model names none. */
   readonly scheduleDefaults?: ScheduleToolBinding["defaults"];
-  /** The session's `spawn_subagent`. Absent → the tool is denied. */
-  readonly spawnTool?: InteractiveTool;
   /**
    * The model-started external run (trust/auto only, in the client's terminal). Absent → `spawn_subagent`
    * offers native children only and refuses `runtime.kind: "external"` by name.

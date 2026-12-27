@@ -2,7 +2,6 @@ import { buildBlockMessage, classifyCommand, type HookClassification } from "./h
 import {
   CTX_HOOK_SENTINEL,
   HARNESS_ADAPTERS,
-  MANAGED_KEY,
   UNSUPPORTED_CTX_GUARD,
   allowAction,
   ctxHookCommand,
@@ -13,7 +12,6 @@ import {
   surfacesOf,
   type Confidence as IntegrationConfidence,
   type DecisionCodec,
-  type HarnessAdapter,
   type HookAction,
   type Settings as IntegrationSettings,
   type SurfaceAdapter,
@@ -47,7 +45,7 @@ import {
 // Sentinel discipline: managed JSON groups carry `_keryxManaged:"ctx-agent-hooks"`
 // so uninstall removes ONLY our entry and re-install is idempotent.
 
-export { CTX_HOOK_SENTINEL, MANAGED_KEY };
+export { CTX_HOOK_SENTINEL };
 
 export type Settings = IntegrationSettings;
 export type { HookAction };
@@ -73,8 +71,6 @@ export interface CtxRuntime {
   merge?(settings: Settings): Settings;
   strip?(settings: Settings): Settings;
   validate?(settings: Settings): string[];
-  customInstall?(projectRoot: string): Promise<string[]>;
-  customUninstall?(projectRoot: string): Promise<boolean>;
 }
 
 /** The matcher a runtime installs: the shell, plus its own native search tools. */
@@ -163,40 +159,6 @@ function runtimeFromSurface(adapterId: string, surface: SurfaceAdapter, decision
     ...(surface.merge !== undefined ? { merge: surface.merge } : {}),
     ...(surface.strip !== undefined ? { strip: surface.strip } : {}),
     ...(surface.validate !== undefined ? { validate: surface.validate } : {}),
-    // Flow 313 (W4 portability) review round 2 fix (R2-F6): `SurfaceAdapter.customInstall`
-    // may now return the richer `CustomInstallResult` (a surface that can
-    // partially succeed, skipping part of what it manages with a warning
-    // rather than failing outright — e.g. `rules-export` skipping one unsafe
-    // rule name). `CtxRuntime` itself is a narrower, ctx-guard-only view (see
-    // `SUBSYSTEM_CTX_GUARD` filter below) that never carries a `rules-export`
-    // surface, so this just normalizes the return shape down to the plain
-    // `string[]` (errors only — a ctx-guard surface has no warnings channel
-    // to preserve) `CtxRuntime` expects, mirroring `customUninstall`'s own
-    // normalization just below.
-    ...(surface.customInstall !== undefined
-      ? {
-          customInstall: async (projectRoot: string) => {
-            const outcome = await surface.customInstall!(projectRoot);
-            return Array.isArray(outcome) ? outcome : [...outcome.errors];
-          },
-        }
-      : {}),
-    // T17: `SurfaceAdapter.customUninstall` may now return the richer
-    // `CustomUninstallResult` (a surface that can keep part of what it
-    // manages, e.g. `agents`'s hand-edited files) alongside the plain
-    // `boolean` every ctx-guard surface here still returns. `CtxRuntime`
-    // itself is a narrower, ctx-guard-only view (see `SUBSYSTEM_CTX_GUARD`
-    // filter below) that never carries an `agents` surface, so this just
-    // normalizes the return shape down to the `boolean` `CtxRuntime` expects
-    // rather than widening that type for a case it never sees.
-    ...(surface.customUninstall !== undefined
-      ? {
-          customUninstall: async (root: string) => {
-            const outcome = await surface.customUninstall!(root);
-            return typeof outcome === "boolean" ? outcome : outcome.removed;
-          },
-        }
-      : {}),
   };
 }
 
@@ -259,4 +221,3 @@ export function resolveRuntimes(ids: string[]): {
 }
 
 export { classifyCommand, buildBlockMessage, type HookClassification };
-export type { HarnessAdapter };

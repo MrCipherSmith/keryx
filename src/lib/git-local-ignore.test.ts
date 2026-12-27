@@ -5,7 +5,6 @@ import { expect, test } from "bun:test";
 import * as localIgnore from "./git-local-ignore";
 import {
   explainIgnoredPaths,
-  isMetaprojectIgnoredAsWhole,
   isPathIgnored,
   planLocalIgnoreBlock,
   replaceLocalIgnoreBlock,
@@ -55,34 +54,6 @@ test("isPathIgnored answers for untracked and for tracked paths", async () => {
     // "not ignored" here; `--no-index` is what gives the rule's own answer.
     expect(await isPathIgnored(root, ".claude/settings.json")).toEqual({ git: true, ignored: true });
     expect(await isPathIgnored(root, "AGENTS.override.md")).toEqual({ git: true, ignored: false });
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("isMetaprojectIgnoredAsWhole is true only for a blanket rule", async () => {
-  const root = uniqueTestRoot(tmpdir(), "keryx-local-ignore-whole");
-  try {
-    await initRepo(root);
-    expect(await isMetaprojectIgnoredAsWhole(root)).toEqual({ git: true, ignored: false });
-
-    await writeFile(path.join(root, ".gitignore"), ".metaproject/runtime/\n.metaproject/data/**/raw/\n");
-    expect(await isMetaprojectIgnoredAsWhole(root)).toEqual({ git: true, ignored: false });
-
-    // Holds before the directory exists and after.
-    await writeFile(path.join(root, ".gitignore"), ".metaproject/\n");
-    expect(await isMetaprojectIgnoredAsWhole(root)).toEqual({ git: true, ignored: true });
-    await mkdir(path.join(root, ".metaproject"));
-    expect(await isMetaprojectIgnoredAsWhole(root)).toEqual({ git: true, ignored: true });
-
-    await writeFile(path.join(root, ".gitignore"), ".metaproject\n");
-    expect(await isMetaprojectIgnoredAsWhole(root)).toEqual({ git: true, ignored: true });
-
-    // A blanket rule in info/exclude counts just the same.
-    await rm(path.join(root, ".gitignore"));
-    await mkdir(path.join(root, ".git", "info"), { recursive: true });
-    await writeFile(path.join(root, ".git", "info", "exclude"), ".metaproject/\n");
-    expect(await isMetaprojectIgnoredAsWhole(root)).toEqual({ git: true, ignored: true });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -178,7 +149,6 @@ test("outside a git repository every call reports it instead of throwing", async
   const root = uniqueTestRoot(tmpdir(), "keryx-local-ignore-nogit");
   try {
     expect(await isPathIgnored(root, "CLAUDE.local.md")).toEqual({ git: false });
-    expect(await isMetaprojectIgnoredAsWhole(root)).toEqual({ git: false });
     expect(await resolveLocalExcludePath(root)).toBeUndefined();
     expect(await replaceLocalIgnoreBlock(root, LOCAL_TARGETS)).toEqual({ status: "not-a-git-repository" });
   } finally {

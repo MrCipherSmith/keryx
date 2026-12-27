@@ -3,7 +3,6 @@ import { pathExists } from "../lib/fs";
 import { readFile } from "node:fs/promises";
 import { normalizeEntrypointTargets, type EntrypointScope } from "../rules/entrypoint-targets";
 import type { MetaprojectManifest, ProfileEvaluation, ProfileName } from "./types";
-import { PROFILE_NAMES } from "./types";
 
 // The version of the Metaproject Standard this reference implementation targets.
 // Matches docs/requirements/metaproject-standard/*.md (Version: 0.1.0).
@@ -183,5 +182,3 @@ export async function evaluateProfiles(
     undeclaredSatisfied,
   };
 }
-
-export { PROFILE_NAMES };

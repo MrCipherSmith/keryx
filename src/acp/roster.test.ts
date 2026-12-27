@@ -18,7 +18,9 @@ import { builtinReadOnlyTools, type InteractiveTool } from "../harness/tool/buil
 import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import { METAPROJECT_OPERATIONS } from "../harness/tool/metaproject-operations";
 import { ACP_TOOL_KIND_OTHER_EXCEPTIONS, toolKindFor } from "./agent-io";
-import { ACP_CLIENT_MCP_TOOL_NAMES, buildAcpSessionTools } from "./roster";
+import { buildAcpSessionTools } from "./roster";
+
+const ACP_CLIENT_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(["search_tool", "use_tool"]);
 
 const stubSpawn: InteractiveTool = {
   definition: {

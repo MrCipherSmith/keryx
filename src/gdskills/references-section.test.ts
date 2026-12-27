@@ -35,8 +35,6 @@ describe("extractSection", () => {
     expect(result.found).toBe(true);
     if (!result.found) return;
     expect(result.text).toBe("## Theming\n\nTheme text.\n\n");
-    expect(result.heading).toBe("Theming");
-    expect(result.level).toBe(2);
   });
 
   test("keeps deeper headings inside the section", () => {
@@ -87,7 +85,7 @@ describe("extractSection", () => {
     for (const anchor of ["tailwind-4-cascade", "#tailwind-4-cascade"]) {
       const result = extractSection(DOC, anchor);
       expect(result.found).toBe(true);
-      if (result.found) expect(result.heading).toBe("Tailwind 4 cascade");
+      if (result.found) expect(result.text.startsWith("### Tailwind 4 cascade")).toBe(true);
     }
   });
 
@@ -107,7 +105,6 @@ describe("extractSection", () => {
     const result = extractSection(text, "Alpha");
     expect(result.found).toBe(true);
     if (!result.found) return;
-    expect(result.heading).toBe("Alpha");
     expect(result.text).toBe("## Alpha ##\r\n\r\nbody\r\n\r\n");
   });
 
@@ -115,7 +112,6 @@ describe("extractSection", () => {
     const result = extractSection(DOC, "Does not exist");
     expect(result.found).toBe(false);
     if (result.found) return;
-    expect(result.anchor).toBe("Does not exist");
     expect(result.reason).toContain("Does not exist");
     expect(result.available).toContain("Theming");
   });

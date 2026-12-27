@@ -5,8 +5,6 @@
 // expected to show. Rendering here is the very code the outbound path runs (`formatReply` for the
 // split, `firstStep` for the mode, `renderTelegramHtml` / `renderRichMessage` / `renderPlainText`
 // for the text), only without the Bot API call, so a sample cannot drift from a real send.
-// (`format-sample.ts` is the older script that shows how plain replies are split; this one shows
-// how a reply with a table and lists is written in each mode.)
 
 import { formatReply } from "./format";
 import { checkTelegramHtml, renderTelegramHtml } from "./format-html";

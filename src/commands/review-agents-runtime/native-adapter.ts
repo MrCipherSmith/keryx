@@ -1,14 +1,10 @@
 import { AGENT_CONDUCT_PROMPT_BLOCK } from "../../lib/agent-conduct";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import { loadAgentCatalog } from "../../agents/catalog";
 import {
   runAgentTurn,
   type AgentIO,
   type ApprovalMeta,
   type ApprovalResponse,
 } from "../agent";
-import { bundledSkillMarkdownPath } from "../../gdskills/catalog";
 import type { InteractiveTool } from "../../harness/tool/builtin/interactive-tools";
 import type { NormalizedMessage, ProviderPort } from "../../harness/provider/types";
 import { wrapProvider } from "../../lib/wrap-provider";
@@ -55,8 +51,8 @@ export interface ReviewAgentNativeAdapterOptions {
     meta?: ApprovalMeta,
   ) => Promise<ApprovalResponse>;
   readonly permissionMode?: AgentIO["permissionMode"];
-  readonly entityInstructions?: (request: ReviewAgentAdapterRequest) => string | Promise<string>;
-  readonly skillInstructions?: (skillRef: string, request: ReviewAgentAdapterRequest) => string | Promise<string>;
+  readonly entityInstructions: (request: ReviewAgentAdapterRequest) => string | Promise<string>;
+  readonly skillInstructions: (skillRef: string, request: ReviewAgentAdapterRequest) => string | Promise<string>;
   readonly idSeq?: () => string;
   readonly nowMs?: () => number;
   /** How long cancel waits for the in-process turn to actually settle before failing unconfirmed. */
@@ -69,8 +65,6 @@ export class ReviewAgentNativeAdapterError extends Error {
   constructor(
     readonly code:
       | "duplicate-dispatch"
-      | "unknown-entity"
-      | "unknown-skill"
       | "empty-result"
       | "turn-incomplete"
       | "cancelled",
@@ -131,8 +125,8 @@ export function createReviewAgentNativeAdapter(options: ReviewAgentNativeAdapter
       try {
         const [binding, entity, skill, inheritedTools] = await Promise.all([
           options.providerFor(request),
-          resolveEntityInstructions(options, request),
-          resolveSkillInstructions(options, request),
+          options.entityInstructions(request),
+          request.skillRef === undefined ? "" : options.skillInstructions(request.skillRef, request),
           options.toolsFor?.(request) ?? [],
         ]);
         throwIfAborted(signal, request.dispatchId);
@@ -282,43 +276,6 @@ async function waitForStop(stopped: Promise<void>, graceMs: number, dispatchId: 
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
-}
-
-async function resolveEntityInstructions(
-  options: ReviewAgentNativeAdapterOptions,
-  request: ReviewAgentAdapterRequest,
-): Promise<string> {
-  if (options.entityInstructions !== undefined) return options.entityInstructions(request);
-  const loaded = loadAgentCatalog(options.cwd).agents.find((agent) => agent.definition.name === request.entity);
-  if (loaded === undefined) {
-    throw new ReviewAgentNativeAdapterError("unknown-entity", `agent entity ${request.entity} is not installed`);
-  }
-  return [
-    `Entity: ${loaded.definition.name}`,
-    `Declared role: ${loaded.definition.role}`,
-    loaded.definition.body.trim(),
-  ].filter(Boolean).join("\n\n");
-}
-
-async function resolveSkillInstructions(
-  options: ReviewAgentNativeAdapterOptions,
-  request: ReviewAgentAdapterRequest,
-): Promise<string> {
-  if (request.skillRef === undefined) return "";
-  if (options.skillInstructions !== undefined) return options.skillInstructions(request.skillRef, request);
-  const candidates = [
-    path.join(options.cwd, ".metaproject", "project-skills", "review", request.skillRef, "SKILL.md"),
-    path.join(options.cwd, ".metaproject", "skills", "gdskills", "review", request.skillRef, "SKILL.md"),
-    bundledSkillMarkdownPath("review", request.skillRef),
-  ].filter((candidate): candidate is string => candidate !== undefined);
-  for (const candidate of candidates) {
-    try {
-      return await readFile(candidate, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-  }
-  throw new ReviewAgentNativeAdapterError("unknown-skill", `review skill ${request.skillRef} is not installed`);
 }
 
 function nativeSystemInstruction(

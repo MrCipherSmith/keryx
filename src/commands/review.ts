@@ -3169,49 +3169,47 @@ async function resolveConformExplainModel(cwd: string, routingTask: string): Pro
   const settings = readRoutingSettings({ cwd });
   const routingConfig = normalizeRoutingConfig(settings.layers, ROUTING_NORMALIZATION);
   for (const notice of settings.notices) printErrorLine(`routing: ${notice}`);
-  {
-    const session = resolveCallerSession();
-    if (session.providerId === "" || session.modelId === "") {
-      throw new Error(
-        "routing requires the caller session provider/model for review explanations: "
-          + "set KERYX_SESSION_PROVIDER and KERYX_SESSION_MODEL, or run inside `keryx shell`.",
-      );
-    }
-    const catalog = await tierCatalog([], session);
-    const budget = new RoutingBudgetLedger({
-      configUsd: routingConfig.execution.maxEstimatedCostUsd,
-      unknownCost: routingConfig.execution.unknownCost,
-    });
-    const receipt = await resolveReviewRouting(
-      cwd,
-      catalog,
-      session,
-      routingConfig,
-      routingTask,
-      {
-        capabilities: [],
-        inputTokensRequired: Math.max(1, Math.ceil(routingTask.length / 4)),
-        outputTokensReserved: 512,
-      },
-      budget,
+  const session = resolveCallerSession();
+  if (session.providerId === "" || session.modelId === "") {
+    throw new Error(
+      "routing requires the caller session provider/model for review explanations: "
+        + "set KERYX_SESSION_PROVIDER and KERYX_SESSION_MODEL, or run inside `keryx shell`.",
     );
-    if (receipt.decision.status !== "selected") {
-      const reason = receipt.decision.status === "blocked" ? receipt.decision.reason : receipt.decision.status;
-      const detail = contextUnknownLines(receipt.decision, "review").map((line) => ` ${line}`).join("");
-      throw new Error(`routing refused review explanation: ${reason} (decision ${receipt.decision.decisionId}).${detail}`);
-    }
-    const selected = receipt.decision.selection;
-    const profile = loadModelProfiles()[profileKey(selected.providerId, selected.modelId)];
-    return {
-      provider: selected.providerId,
-      model: selected.modelId,
-      routing: {
-        decisionId: receipt.decision.decisionId,
-        budget,
-        estimatedCostUsd: (inputTokens, outputTokens) => estimateModelCostUsd(profile, inputTokens, outputTokens),
-      },
-    };
   }
+  const catalog = await tierCatalog([], session);
+  const budget = new RoutingBudgetLedger({
+    configUsd: routingConfig.execution.maxEstimatedCostUsd,
+    unknownCost: routingConfig.execution.unknownCost,
+  });
+  const receipt = await resolveReviewRouting(
+    cwd,
+    catalog,
+    session,
+    routingConfig,
+    routingTask,
+    {
+      capabilities: [],
+      inputTokensRequired: Math.max(1, Math.ceil(routingTask.length / 4)),
+      outputTokensReserved: 512,
+    },
+    budget,
+  );
+  if (receipt.decision.status !== "selected") {
+    const reason = receipt.decision.status === "blocked" ? receipt.decision.reason : receipt.decision.status;
+    const detail = contextUnknownLines(receipt.decision, "review").map((line) => ` ${line}`).join("");
+    throw new Error(`routing refused review explanation: ${reason} (decision ${receipt.decision.decisionId}).${detail}`);
+  }
+  const selected = receipt.decision.selection;
+  const profile = loadModelProfiles()[profileKey(selected.providerId, selected.modelId)];
+  return {
+    provider: selected.providerId,
+    model: selected.modelId,
+    routing: {
+      decisionId: receipt.decision.decisionId,
+      budget,
+      estimatedCostUsd: (inputTokens, outputTokens) => estimateModelCostUsd(profile, inputTokens, outputTokens),
+    },
+  };
 }
 
 const CONFORM_EXPLAIN_OUTPUT_TOKENS = 512;

@@ -121,12 +121,3 @@ export async function writeProjectContextEnforcement(projectRoot: string, enforc
     block["enforcement"] = enforcement;
   });
 }
-
-export async function writeProjectContextMaxBytes(projectRoot: string, maxBytes: number): Promise<void> {
-  if (!isValidMaxBytes(maxBytes)) {
-    throw new Error(`maxBytes must be an integer from ${MAX_BYTES_FLOOR} to ${MAX_BYTES_CEILING}; got ${String(maxBytes)}.`);
-  }
-  await updateBlock(projectRoot, (block) => {
-    block["maxBytes"] = maxBytes;
-  });
-}

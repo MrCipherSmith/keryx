@@ -35,12 +35,6 @@ export interface SetupScenario {
   /** What the agent is asked to achieve; the head of the generated prompt. */
   readonly goal: string;
   readonly steps: readonly SetupStep[];
-  /**
-   * The generated prompt for the required steps, with a placeholder project root.
-   * Kept so a caller that only holds a scenario has something to paste; the shell and
-   * `keryx setup` build the real one with {@link buildSetupAgentPrompt}.
-   */
-  readonly agentPrompt: string;
 }
 
 export interface SetupPromptOptions {
@@ -99,7 +93,7 @@ export function buildSetupAgentPrompt(
   return lines.join("\n");
 }
 
-const SCENARIO_DEFINITIONS: readonly Omit<SetupScenario, "agentPrompt">[] = [
+export const SETUP_SCENARIOS: readonly SetupScenario[] = [
   {
     id: "init",
     tab: "Init",
@@ -424,14 +418,6 @@ const SCENARIO_DEFINITIONS: readonly Omit<SetupScenario, "agentPrompt">[] = [
     ],
   },
 ];
-
-/** Stands in for the root in {@link SetupScenario.agentPrompt}; the real prompt names the project. */
-const PROMPT_ROOT_PLACEHOLDER = "<project root>";
-
-export const SETUP_SCENARIOS: readonly SetupScenario[] = SCENARIO_DEFINITIONS.map((definition) => ({
-  ...definition,
-  agentPrompt: buildSetupAgentPrompt(definition, { projectRoot: PROMPT_ROOT_PLACEHOLDER, includeOptional: false }),
-}));
 
 export function setupScenario(id: string): SetupScenario | undefined {
   return SETUP_SCENARIOS.find((scenario) => scenario.id === id);

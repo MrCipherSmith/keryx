@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findNodes, findSymbols } from "./find";
+import { findCandidates } from "./find";
 import type { GraphData, SymbolNode } from "./types";
 
 function fileNode(path: string) {
@@ -24,30 +24,30 @@ const GRAPH: GraphData = {
 };
 
 test("finds files by concept and ranks by matched terms", () => {
-  const results = findNodes(GRAPH, "pipeline clone");
+  const results = findCandidates(GRAPH, "pipeline clone").files;
   expect(results[0]?.path).toBe("src/pipelines/utils/clone-pipeline.ts");
   expect(results[0]?.matched.sort()).toEqual(["clone", "pipeline"]);
 });
 
 test("ranks pipeline-variables highest for that query", () => {
-  const results = findNodes(GRAPH, "pipeline variables store");
+  const results = findCandidates(GRAPH, "pipeline variables store").files;
   expect(results[0]?.path).toContain("pipeline-variables-store.ts");
 });
 
 test("drops stopwords and short tokens from the query", () => {
-  const results = findNodes(GRAPH, "the clone of a pipeline");
+  const results = findCandidates(GRAPH, "the clone of a pipeline").files;
   expect(results[0]?.path).toBe("src/pipelines/utils/clone-pipeline.ts");
   // "the", "of", "a" must not have matched anything on their own
   expect(results.every((r) => !r.matched.includes("the"))).toBe(true);
 });
 
 test("returns empty for a query that matches no path", () => {
-  expect(findNodes(GRAPH, "kubernetes helm chart")).toEqual([]);
+  expect(findCandidates(GRAPH, "kubernetes helm chart").files).toEqual([]);
 });
 
 test("fan-in breaks ties (more-depended-on file ranks higher)", () => {
   // both match "pipeline api" equally; pipeline-api has 2 dependents
-  const results = findNodes(GRAPH, "pipeline");
+  const results = findCandidates(GRAPH, "pipeline").files;
   const apiIdx = results.findIndex((r) => r.path.endsWith("pipeline-api.ts"));
   expect(results[apiIdx]?.dependents).toBe(2);
 });
@@ -57,7 +57,7 @@ function sym(id: string, name: string, path: string, line: number): SymbolNode {
 }
 
 const SYMBOL_GRAPH: GraphData = {
-  nodes: [],
+  nodes: [fileNode("src/a.ts")],
   edges: [],
   symbols: [
     sym("a#clonePipeline", "clonePipeline", "src/a.ts", 12),
@@ -66,15 +66,15 @@ const SYMBOL_GRAPH: GraphData = {
   ],
 };
 
-test("findSymbols ranks an exact name match above a substring match", () => {
-  const results = findSymbols(SYMBOL_GRAPH, "clonePipeline");
+test("symbol search ranks an exact name match above a substring match", () => {
+  const results = findCandidates(SYMBOL_GRAPH, "clonePipeline").symbols;
   expect(results[0]?.name).toBe("clonePipeline"); // exact-name bonus wins
   expect(results.map((r) => r.name)).toContain("clonePipelineDeep");
   expect(results.every((r) => r.name !== "unrelated")).toBe(true);
 });
 
-test("findSymbols returns [] when the symbol layer is absent", () => {
-  expect(findSymbols({ nodes: [], edges: [] }, "clonePipeline")).toEqual([]);
+test("symbol search returns [] when the symbol layer is absent", () => {
+  expect(findCandidates({ nodes: [fileNode("src/a.ts")], edges: [] }, "clonePipeline").symbols).toEqual([]);
 });
 
 // AC6 (AFC-M04, flow 235) — "объяснимые candidates". A candidate whose only
@@ -90,7 +90,7 @@ test("findSymbols returns [] when the symbol layer is absent", () => {
 // reading the name would see it.
 test("a query term buried mid-word does not capture a symbol", () => {
   const graph: GraphData = {
-    nodes: [],
+    nodes: [fileNode("src/x.ts")],
     edges: [],
     symbols: [
       sym("x#DispatchArtifactRef", "DispatchArtifactRef", "src/x.ts", 34),
@@ -99,10 +99,10 @@ test("a query term buried mid-word does not capture a symbol", () => {
     ],
   };
   // "chart" is inside "dispatCHARTifact" but is not a word there.
-  expect(findSymbols(graph, "chart").map((r) => r.name)).toEqual(["renderChart"]);
+  expect(findCandidates(graph, "chart").symbols.map((r) => r.name)).toEqual(["renderChart"]);
   // snake_case words are still words.
-  expect(findSymbols(graph, "search").map((r) => r.name)).toEqual(["web_search_tool"]);
+  expect(findCandidates(graph, "search").symbols.map((r) => r.name)).toEqual(["web_search_tool"]);
   // A prefix of the whole name still matches, so `find "clonePipeline"` keeps
   // returning `clonePipelineDeep`.
-  expect(findSymbols(graph, "render").map((r) => r.name)).toEqual(["renderChart"]);
+  expect(findCandidates(graph, "render").symbols.map((r) => r.name)).toEqual(["renderChart"]);
 });

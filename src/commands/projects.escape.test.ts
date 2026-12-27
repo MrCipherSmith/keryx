@@ -247,23 +247,16 @@ describe("help is reachable on every documented form", () => {
 
 describe("the write-failed branch", () => {
   test("forget reports a failed write distinctly, and sanitized", async () => {
-    // The last unguarded sanitizer site. It needs a registry that loads but
-    // cannot be rewritten, which an unwritable config directory produces.
+    // The last unguarded sanitizer site: an unwritable config directory makes the write fail.
     const project = makeProject("delta");
     await projectsCommand(["register", project]);
 
-    const onDisk = JSON.parse(readFileSync(fixtureRegistryPath(), "utf8")) as {
-      projects: Array<Record<string, unknown>>;
-    };
     const hostileId = `wf${HOSTILE}id`;
-    onDisk.projects[0]!.projectId = hostileId;
-    writeFileSync(fixtureRegistryPath(), JSON.stringify(onDisk), "utf8");
 
     // Make the registry directory's PARENT unwritable rather than the directory
     // itself. Locking the directory makes the lock file uncreatable, so the
     // helper spins the full 15s timeout — 45% of the whole suite's wall time —
-    // and never loads the registry at all, so the comment above would have been
-    // describing a path the test does not reach.
+    // and never loads the registry at all.
     const registryDir = path.dirname(fixtureRegistryPath());
     rmSync(registryDir, { recursive: true, force: true });
     chmodSync(configDir, 0o500);

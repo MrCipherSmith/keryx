@@ -118,10 +118,6 @@ export async function loadBaseline(
   return new Map(Object.entries(data?.scopes ?? {}));
 }
 
-export async function hasBaseline(cwd: string): Promise<boolean> {
-  return pathExists(baselinePath(cwd));
-}
-
 export async function writeBaseline(
   cwd: string,
   metrics: ScopeMetrics[],

@@ -33,8 +33,6 @@ export interface DeviceTokenSet {
   accessToken: string;
   refreshToken?: string;
   expiresInSeconds?: number;
-  scope?: string;
-  idToken?: string;
 }
 
 export type OAuthFetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -192,8 +190,6 @@ export async function pollDeviceCodeToken(
         access_token: string;
         refresh_token?: unknown;
         expires_in?: unknown;
-        scope?: unknown;
-        id_token?: unknown;
       };
       return {
         accessToken: rec.access_token,
@@ -201,8 +197,6 @@ export async function pollDeviceCodeToken(
           ? { refreshToken: rec.refresh_token }
           : {}),
         ...(typeof rec.expires_in === "number" ? { expiresInSeconds: rec.expires_in } : {}),
-        ...(typeof rec.scope === "string" ? { scope: rec.scope } : {}),
-        ...(typeof rec.id_token === "string" ? { idToken: rec.id_token } : {}),
       };
     }
 
@@ -260,15 +254,11 @@ export async function refreshAccessToken(
     access_token: string;
     refresh_token?: unknown;
     expires_in?: unknown;
-    scope?: unknown;
-    id_token?: unknown;
   };
   return {
     accessToken: rec.access_token,
     refreshToken:
       typeof rec.refresh_token === "string" && rec.refresh_token.length > 0 ? rec.refresh_token : request.refreshToken,
     ...(typeof rec.expires_in === "number" ? { expiresInSeconds: rec.expires_in } : {}),
-    ...(typeof rec.scope === "string" ? { scope: rec.scope } : {}),
-    ...(typeof rec.id_token === "string" ? { idToken: rec.id_token } : {}),
   };
 }

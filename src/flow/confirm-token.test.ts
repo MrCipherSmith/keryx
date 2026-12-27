@@ -15,9 +15,9 @@ import path from "node:path";
 import { completionSignatureNotes, flowCommand, runConfirm } from "../commands/flow";
 import { validateAgainstSchemaObject } from "../contracts/validator";
 import { buildGovernanceReport, renderGovernanceMarkdown } from "../governance/report";
-import { CONFIRMATION_CAVEAT, CONFIRMATION_TOKEN_TTL_MS, confirmTokenPath, describeConfirmationFailure } from "./confirm-token";
+import { CONFIRMATION_CAVEAT, CONFIRMATION_TOKEN_TTL_MS, checkConfirmationToken, confirmTokenPath, describeConfirmationFailure } from "./confirm-token";
 import { flowStateSchema } from "./schema";
-import { createFlowService } from "./service";
+import { confirmPreconditionError, createFlowService } from "./service";
 import { writeCleanReviewPackage } from "./review-fixtures";
 import type { FlowService, FlowServiceDeps, FlowState, TrackerAdapter } from "./types";
 
@@ -146,7 +146,6 @@ test("AC1: confirmMint refuses the wrong status, a flow that did not opt in, unf
   // Unfrozen criteria (the status check runs first, so bring it to a
   // confirmable status by reading the precondition directly).
   const unfrozen = await readyFlow(service, { freeze: false, title: "Unfrozen" });
-  const { confirmPreconditionError } = await import("./service");
   const state = await service.get({ cwd: ROOT, id: unfrozen.id });
   expect(confirmPreconditionError({ ...state, status: "implemented" }, false)).toMatch(/not frozen/);
 
@@ -279,7 +278,6 @@ test("AC2: expired, reused, other-flow, pre-criteria-change and mismatched token
   // `done` is terminal, so a second completion is refused before any gate;
   // check the spent state through the token store directly as well.
   expect(reused).toBeInstanceOf(Error);
-  const { checkConfirmationToken } = await import("./confirm-token");
   const state = await service.get({ cwd: ROOT, id: other.id });
   const check = await checkConfirmationToken(ROOT, other.dir, { flowId: other.id, acChecksum: state.acChecksum, target: `pr:${PR}` }, good.token, clock);
   expect(check).toEqual({ ok: false, reason: "token_used" });
@@ -417,7 +415,6 @@ test("review #661: a corrupt or malformed store fails as token_unreadable, and a
   const minted = await service.confirmMint({ cwd: ROOT, id });
   const good = JSON.parse(await readFile(confirmTokenPath(ROOT, dir), "utf8")) as Record<string, unknown>;
   const state = await service.get({ cwd: ROOT, id });
-  const { checkConfirmationToken } = await import("./confirm-token");
   const binding = { flowId: id, acChecksum: state.acChecksum, target: `pr:${PR}` };
   const cases: Array<[string, string]> = [
     ["null", "null"],
@@ -445,7 +442,6 @@ test("review #661: token_other_flow accepts flow ids of any length, not just thr
   const service = await fresh();
   const { id, dir } = await readyFlow(service);
   const state = await service.get({ cwd: ROOT, id });
-  const { checkConfirmationToken } = await import("./confirm-token");
   const check = await checkConfirmationToken(
     ROOT,
     dir,

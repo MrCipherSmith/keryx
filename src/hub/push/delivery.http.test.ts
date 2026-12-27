@@ -18,7 +18,7 @@ const tick = (): Promise<void> => new Promise<void>((resolve) => { setImmediate(
 beforeEach(() => { service = recordingFetch(); receiver = undefined; });
 afterEach(async () => { h?.close(); await receiver?.stop(); });
 
-test("a revoked subscription receives nothing on a later call of the sender entry point", async () => {
+test("a revoked subscription receives nothing on a later push", async () => {
   open();
   const person = await h.signIn();
   const kept = await registerDevice(h, person);
@@ -30,12 +30,6 @@ test("a revoked subscription receives nothing on a later call of the sender entr
   expect((await h.call(pushSubscriptionPath(revoked.device.id), "DELETE", person.headers)).status).toBe(200);
   await trigger([person.principalId]);
   expect(service.to(kept.subscription.endpoint)).toHaveLength(2);
-  expect(service.to(revoked.subscription.endpoint)).toHaveLength(1);
-
-  // Naming the revoked subscription directly reaches nothing either.
-  h.app.push!.sendTo([revoked.device.id, kept.device.id], notice);
-  await h.app.push!.settle();
-  expect(service.to(kept.subscription.endpoint)).toHaveLength(3);
   expect(service.to(revoked.subscription.endpoint)).toHaveLength(1);
 });
 

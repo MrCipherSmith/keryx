@@ -661,10 +661,8 @@ export function constructsWith(sourceFile: ts.SourceFile, required: readonly str
     // put the false positive straight back, and so did projecting two profiles.
     // A guard that fires on an evidence record gets deleted by whoever trips on
     // it, and then it protects nothing.
-    let values = 0;
     for (const property of literal.properties) {
       if (ts.isShorthandPropertyAssignment(property)) {
-        values += 1;
         continue;
       }
       if (!ts.isPropertyAssignment(property)) {
@@ -674,7 +672,6 @@ export function constructsWith(sourceFile: ts.SourceFile, required: readonly str
       if (!ts.isPropertyAccessExpression(value) || !ts.isIdentifier(value.expression)) {
         return false;
       }
-      values += 1;
     }
     // At least one value must actually be READ off an object; an object of
     // nothing but shorthand is a construction, not a projection.
@@ -683,7 +680,7 @@ export function constructsWith(sourceFile: ts.SourceFile, required: readonly str
         ts.isPropertyAssignment(property) &&
         ts.isPropertyAccessExpression(property.initializer),
     );
-    return values > 0 && readsSomething;
+    return readsSomething;
   };
 
   for (const node of walk(sourceFile)) {

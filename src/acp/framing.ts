@@ -43,12 +43,9 @@ export const ACP_MESSAGE_DELIMITER = "\n";
 export const ACP_DEFAULT_MAX_LINE_BYTES = 64 * 1024 * 1024;
 
 export class AcpFramingError extends Error {
-  readonly bufferedBytes: number;
-
-  constructor(message: string, bufferedBytes: number) {
+  constructor(message: string) {
     super(message);
     this.name = "AcpFramingError";
-    this.bufferedBytes = bufferedBytes;
   }
 }
 
@@ -70,10 +67,10 @@ export function encodeAcpMessage(message: JsonRpcMessage): string {
   // that possibility in the type system instead of in a comment.
   const json: string | undefined = JSON.stringify(message);
   if (json === undefined) {
-    throw new AcpFramingError("message is not JSON-serialisable", 0);
+    throw new AcpFramingError("message is not JSON-serialisable");
   }
   if (json.includes("\n") || json.includes("\r")) {
-    throw new AcpFramingError("encoded message contains an embedded newline", json.length);
+    throw new AcpFramingError("encoded message contains an embedded newline");
   }
   return `${json}${ACP_MESSAGE_DELIMITER}`;
 }
@@ -151,11 +148,9 @@ export class AcpLineFramer {
 
   private assertWithinLimit(): void {
     if (this.buffer.length > this.maxLineBytes) {
-      const buffered = this.buffer.length;
       this.buffer = "";
       throw new AcpFramingError(
         `no message delimiter within ${this.maxLineBytes} bytes; dropped the buffer`,
-        buffered,
       );
     }
   }

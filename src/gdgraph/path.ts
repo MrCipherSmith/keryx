@@ -8,8 +8,6 @@ import { resolveSymbols } from "./symbol";
 // rendered chain still shows the concrete hops. Pure over the in-memory graph.
 
 export interface PathResult {
-  fromToken: string;
-  toToken: string;
   fromResolved: string[];
   toResolved: string[];
   // Node-id chain from an A-endpoint to a B-endpoint, or [] when unconnected.
@@ -97,11 +95,11 @@ export function findPath(graph: GraphData, fromToken: string, toToken: string): 
   const fromResolved = resolveEndpoint(graph, fromToken);
   const toResolved = resolveEndpoint(graph, toToken);
   if (fromResolved.length === 0 || toResolved.length === 0) {
-    return { fromToken, toToken, fromResolved, toResolved, nodes: [] };
+    return { fromResolved, toResolved, nodes: [] };
   }
   const adj = buildAdjacency(graph);
   const nodes = bfs(adj, fromResolved, new Set(toResolved));
-  return { fromToken, toToken, fromResolved, toResolved, nodes };
+  return { fromResolved, toResolved, nodes };
 }
 
 // Render a node id as a human label: "name (path:line)" for a symbol, else the

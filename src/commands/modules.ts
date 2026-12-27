@@ -67,11 +67,6 @@ const MODULES: ModuleDef[] = [
   },
 ];
 
-/** The module table, for tests that assert its coverage. */
-export function modulesForTest(): readonly ModuleDef[] {
-  return MODULES;
-}
-
 /**
  * Build the `init` argv that reproduces `next` exactly.
  *

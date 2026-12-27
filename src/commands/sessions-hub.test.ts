@@ -35,6 +35,7 @@ import {
 import { ensureInstallationId, readSessionSyncState } from "../session/sync/state";
 import { serializeSessionForUpload } from "../session/sync/upload-serializer";
 import { uploadSession, type UploadSessionInput } from "../session/sync/uploader";
+import { prefixDigest } from "../session/sync/canonical";
 import { sessionsCommand } from "./sessions";
 import {
   sessionsForgetCommand,
@@ -221,7 +222,7 @@ describe("two people on one project (AC5)", () => {
     const copy = await hubLines(w, hubId);
     const again = serializeSessionForUpload(restored!.dir);
     expect(again.context.digest).toBe(copy.session.contextDigest);
-    expect(again.archive.prefixDigest).toBe(copy.session.prefixDigest);
+    expect(prefixDigest(again.archive.canonical)).toBe(copy.session.prefixDigest);
 
     // Only the owner decides: the second person's attempt is refused as not the owner, and nothing changed.
     const notOwner = await asGuest(sessionsShareCommand, wsB, [hubId, "--private"]);

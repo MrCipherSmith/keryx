@@ -52,8 +52,6 @@ export interface DelegateTerminalLaunch {
   readonly title: string;
   readonly argv: readonly string[];
   readonly cwd: string;
-  /** A model-started run: the client closes the tab (kills the process) once the first turn is returned or the process exits. */
-  readonly autoClose?: true;
   /**
    * Child kind the Desktop registers under +agents.
    * - omitted / `"external"`: a vendor CLI `/delegate` run
@@ -94,8 +92,6 @@ export interface DelegateTurnResult {
   readonly agentId: string;
   readonly turn: number;
   readonly text: string;
-  /** The run was started by the model: its text returns as the `spawn_subagent` result, and the client closes the tab. */
-  readonly autoClose?: true;
 }
 
 /** What `spawn_subagent` hands the external hook (`SpawnSubagentToolDeps.runExternal`). */
@@ -162,8 +158,6 @@ export interface SessionExternalRunsInput {
   readonly onRunStarted?: ((run: { agentId: string; label: string; task: string }) => void) | undefined;
   /** The session's permission mode, read at call time; absent counts as `ask`. */
   readonly permissionMode?: (() => PermissionMode) | undefined;
-  /** Tells the client to open a model-started run in its terminal (`_keryx/delegate_terminal`). */
-  readonly openTerminal?: ((launch: DelegateTerminalLaunch) => void) | undefined;
   /** How long a model-started run may take for its first turn (ms), when the dispatch names none. */
   readonly modelRunTimeoutMs?: number | undefined;
   /** Hook-file poll period in ms (0 = the test drives the watcher). */
@@ -350,7 +344,6 @@ export function createSessionExternalRuns(input: SessionExternalRunsInput): Sess
     readonly hookFile?: string;
     readonly hookArgs?: readonly string[];
     readonly interactiveArgv?: readonly string[];
-    readonly timeoutMs?: number;
   }
 
   /**
@@ -390,7 +383,6 @@ export function createSessionExternalRuns(input: SessionExternalRunsInput): Sess
       ...(hookFile !== undefined ? { hookFile } : {}),
       ...(hookArgs !== undefined ? { hookArgs } : {}),
       interactiveArgv,
-      timeoutMs: gate.config.defaultTimeoutMs,
     };
   };
 

@@ -4,7 +4,6 @@ import { pathExists } from "../lib/fs";
 import {
   METAPROJECT_SCHEMA,
   MODULE_SCHEMA,
-  SCHEMA_REGISTRY,
   type JsonSchema,
 } from "./schemas";
 import { evaluateProfiles, namedEntrypoints } from "./profiles";
@@ -23,7 +22,7 @@ import type {
 //   - `anyOf` (module.schema.json requires one of data/core/skills/...);
 //   - `format: date-time` (metaproject.schema.json `updatedAt`).
 // Runs synchronously against the bundled schemas (no file/network I/O) and
-// resolves named external refs (`module.schema.json`) through SCHEMA_REGISTRY.
+// resolves local `#/$defs/` refs only.
 // ---------------------------------------------------------------------------
 
 type SchemaError = { path: string; message: string };
@@ -63,12 +62,6 @@ function resolveRef(
       throw new Error(`Cannot resolve schema ref: ${ref}`);
     }
     return { schema, root: rootSchema };
-  }
-
-  const external = SCHEMA_REGISTRY[ref];
-  if (external) {
-    // Switch the root so nested `#/$defs` refs resolve within the target schema.
-    return { schema: external, root: external };
   }
 
   throw new Error(`Unsupported schema ref: ${ref}`);

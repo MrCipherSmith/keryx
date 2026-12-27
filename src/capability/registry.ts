@@ -13,10 +13,8 @@ import { pathExists } from "../lib/fs";
 import { writeContained } from "../lib/contained-write";
 import { EXTERNAL_AGENTS_CAPABILITY_DESCRIPTOR } from "./external-agents";
 import {
-  loadCapabilityConfig,
   parseCapabilitySelections,
   reconcileManifestCapability,
-  renderCapabilityConfig,
   type CapabilityDescriptor,
   type CapabilitySelection,
 } from "./wiring";
@@ -37,16 +35,11 @@ export const REFERENCE_CAPABILITY_DESCRIPTOR: CapabilityDescriptor = {
   kind: "ceiling",
   optionalDependency: "web-tree-sitter",
   asset: "gdref-fixture",
-  config: ".metaproject/gdref.config.json",
-  configDefaults: {
-    schemaVersion: 1,
-    capabilities: { transform: { enabled: false, asset: "gdref-fixture" } },
-  },
 };
 
 // Apply capability selections to a workspace: reconcile enriched manifest
-// entries and write each module config (deep-merged over defaults). Reads and
-// rewrites `metaproject.json` in place; never disables an enabled module. A
+// entries. Reads and rewrites
+// `metaproject.json` in place; never disables an enabled module. A
 // selection whose owning module is absent is skipped. No-op when `selections`
 // is empty (the Block 0 default), keeping `init` output byte-identical.
 export async function applyCapabilitySelections(
@@ -71,17 +64,6 @@ export async function applyCapabilitySelections(
   for (const selection of selections) {
     if (reconcileManifestCapability(manifest, selection)) {
       changed = true;
-      if (selection.descriptor.config) {
-        // R1-F1 (latent — the shipped registry is empty today):
-        // `descriptor.config` is already project-relative (e.g.
-        // ".metaproject/gdref.config.json"), so it is the `rel`
-        // writeContained needs directly; `cwd` is the containment root.
-        await writeContained(
-          cwd,
-          selection.descriptor.config,
-          renderCapabilityConfig(selection.descriptor, selection.enabled),
-        );
-      }
     }
   }
 
@@ -103,7 +85,7 @@ export async function registerCapabilitiesFromArgs(
 // `update` entry: reconcile registered capabilities into an existing manifest
 // without changing their enabled state (mirror `moduleEnabled` reconciliation).
 // A capability already present is refreshed; a newly-registered one is added
-// disabled (ceilings default OFF). Ensures each capability's config exists.
+// disabled (ceilings default OFF).
 export async function reconcileCapabilitiesOnUpdate(
   cwd: string,
   registry: readonly CapabilityDescriptor[] = CAPABILITY_REGISTRY,
@@ -128,11 +110,6 @@ export async function reconcileCapabilitiesOnUpdate(
     const selection: CapabilitySelection = { descriptor, enabled };
     if (reconcileManifestCapability(manifest, selection)) {
       changed = true;
-      if (descriptor.config && !(await pathExists(path.join(cwd, descriptor.config)))) {
-        // Materialize the config using the on-disk (or default) merged state.
-        const merged = await loadCapabilityConfig(cwd, descriptor, enabled);
-        await writeContained(cwd, descriptor.config, `${JSON.stringify(merged, null, 2)}\n`);
-      }
     }
   }
 

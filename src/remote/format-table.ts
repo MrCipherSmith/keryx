@@ -5,7 +5,7 @@
 // is the one place a table is recognised and measured:
 //
 //   - `tableAt` finds a table in a list of lines;
-//   - `renderTableText` lays it out as aligned monospace text (the HTML `<pre>` body and the
+//   - `renderTableLines` lays it out as aligned monospace text (the HTML `<pre>` body and the
 //     plain-text fallback): column widths come from DISPLAY width, so CJK and emoji do not
 //     break the alignment, and the separator row is dropped;
 //   - the rich renderer (format-rich.ts) takes the same parsed table and writes a native
@@ -218,18 +218,14 @@ export function renderStackedLines(table: MarkdownTable): string[] {
 
 /**
  * The table as monospace lines for the text modes: aligned columns, or stacked rows when a row would
- * be too long aligned. Passing `widths` forces the aligned layout.
+ * be too long aligned.
  */
-export function renderTableLines(table: MarkdownTable, widths?: readonly number[]): string[] {
-  if (widths === undefined && tableLayout(table) === "stacked") {
+export function renderTableLines(table: MarkdownTable): string[] {
+  if (tableLayout(table) === "stacked") {
     return renderStackedLines(table);
   }
-  const use = widths ?? columnWidths(table);
+  const use = columnWidths(table);
   return [table.header, ...table.rows].map((row) => renderTableRow(row, use, table.align));
-}
-
-export function renderTableText(table: MarkdownTable, widths?: readonly number[]): string {
-  return renderTableLines(table, widths).join("\n");
 }
 
 /**

@@ -199,10 +199,6 @@ function matchesIssueUrl(input: string, issue: Pick<IssueRef, "host" | "owner" |
     && match[2]!.toLowerCase() === issue.repo.toLowerCase() && Number(match[3]) === issue.number;
 }
 
-export function matchesIssueSource(source: { type: string; ref: string | null }, issue: IssueRef): boolean {
-  return source.type === "github-issue" && typeof source.ref === "string" && matchesIssueUrl(source.ref, issue);
-}
-
 export function isIssueViewer(value: unknown): value is IssueViewer {
   return object(value) && text(value.host) && text(value.nodeId) && text(value.login);
 }
