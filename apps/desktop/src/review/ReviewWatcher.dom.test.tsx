@@ -44,7 +44,6 @@ test("opening the watcher dialog asks the layer for the dialog cadence; closing,
     status: watcherOff, error: null, watching: false, polls: 0,
     reload: () => { reloads.push(reloads.length); },
     setDialogOpen: open => { dialogOpen.push(open); },
-    applyResult: () => {},
     request: async () => {},
   };
   const show = (active: boolean) => act(async () => { root.render(createElement(ReviewWatcher, { target: null, watcher, active })); });

@@ -439,16 +439,13 @@ export type ChildResumeCommandAnswer = ChildResumeCommandResult | ChildRefused;
 
 /** `child-task.schema.json`: the brief a managed child is started with. Only what the client shows is typed. */
 export interface ChildBrief {
-  contract_version: string;
   role: "implementer" | "reviewer" | "investigator" | "tester" | (string & {});
   title: string;
   objective: string;
-  acceptance_criteria: Array<{ id: string; text: string; check?: string }>;
-  scope?: { paths_in?: string[]; paths_out?: string[] };
-  constraints?: string[];
-  deliverable: { kind: string; description?: string };
-  verification?: Array<{ command: string; required?: boolean }>;
-  reporting: { checkpoint: string; escalation?: { every_turn?: boolean; max_auto_turns?: number } };
+  acceptance_criteria: Array<{ id: string; text: string }>;
+  scope?: { paths_out: string[] };
+  constraints: string[];
+  deliverable: { kind: string };
 }
 
 export type ChildReportStatus = "IN_PROGRESS" | "NEEDS_CONTEXT" | "BLOCKED" | "DONE" | "DONE_WITH_CONCERNS" | "FAILED";
@@ -456,41 +453,27 @@ export type CriterionStatus = "met" | "partial" | "not_met" | "not_applicable" |
 
 /** `child-report.schema.json`: the child's own claim at the end of a turn. */
 export interface ChildReport {
-  contract_version: string;
   status: ChildReportStatus | (string & {});
   summary: string;
   acceptance: Array<{ id: string; status: CriterionStatus | (string & {}); evidence?: string }>;
-  done: string[];
-  next: string[];
-  changed_files: Array<{ path: string; change: string; why?: string }>;
-  verification: Array<{ command: string; outcome: string; exit_code?: number | null; detail?: string }>;
-  findings: Array<{ id: string; severity: string; title: string; detail: string; file?: string; line?: number }>;
-  questions: Array<{ id: string; question: string; why: string }>;
+  questions: Array<{ id: string; question: string }>;
   blockers: Array<{ type: string; message: string }>;
 }
 
 /** `child-envelope.schema.json`: keryx's record of one ended turn: the report plus what keryx measured. */
 export interface ChildEnvelope {
-  contract_version: string;
-  child: { name: string; run_id: string; agent: string; tier: ChildTier; branch: string | null };
   turn: number;
   kind: "turn" | "failed" | "blocked" | "timeout" | "undelivered" | (string & {});
   report_valid: boolean;
   report: ChildReport | null;
   report_errors?: string[];
-  raw_text?: string;
   measured: {
-    duration_ms: number;
     tool_calls: number;
-    new_commits: number;
     commit: string | null;
-    commits_ahead: number;
     files_changed: number;
     dirty: boolean;
     permission_requests: number;
     permission_denials: number;
-    cost_usd: number | null;
-    undelivered?: number;
   };
   signals: {
     no_change: boolean;
@@ -504,9 +487,7 @@ export interface ChildEnvelope {
     escalated: boolean;
     reasons: string[];
     auto_continued_turns: number;
-    since_last_escalation?: { new_commits: number; files_changed: number; duration_ms: number; cost_usd: number | null };
   };
-  timestamp_utc: string;
 }
 
 export interface NewSessionResult {

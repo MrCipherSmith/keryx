@@ -29,7 +29,7 @@ Version: 0.4.0
 ## Этап 1 — Слой данных GitHub (R12)
 
 - `src/github/workspace.tsx`: провайдер окна проекта с `connected`, `reason`, `reviewConnected`, `reviewReason` (§7.2), `account`, обоими логинами (`viewers.board`, `viewers.review`), `pulls`, `issues`, `watcher`, `pullsIndicator`; `open` и `openBoard` пока переключают на сегодняшние экраны.
-- Чтение состояния наблюдения (60 с, 15 с при открытом диалоге, при фокусе и возврате видимости) и перечитывание снимка при новом `lastSuccessAt` переезжают из `review/ReviewWatcher.tsx` и `ReviewBoard` в слой; `ReviewWatcher` остаётся переключателем и диалогом и сообщает слою `setDialogOpen` и `applyResult`. Опрос GitHub в Desktop не добавляется — его по-прежнему делает keryx на хосте.
+- Чтение состояния наблюдения (60 с, 15 с при открытом диалоге, при фокусе и возврате видимости) и перечитывание снимка при новом `lastSuccessAt` переезжают из `review/ReviewWatcher.tsx` и `ReviewBoard` в слой; `ReviewWatcher` остаётся переключателем и диалогом и сообщает слою `setDialogOpen`. Опрос GitHub в Desktop не добавляется — его по-прежнему делает keryx на хосте.
 - Индикатор Pull requests считается в слое по сегодняшней формуле (`ReviewBoard.tsx:484, 498–542`), с `carriedAttention` и подпиской на прочитанные ответы.
 - Обратные вызовы `ReviewDetail` (`onDiscussionLoaded`, `onRunSnapshot`, `onRefreshBoard`, `onAccessLost`) идут в слой.
 - `ReviewBoard` и `IssuesBoard` получают данные из слоя; снимок issues хранится между посещениями и перечитывается при каждом показе, как сегодня.

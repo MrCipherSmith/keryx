@@ -39,47 +39,27 @@ export function readBrief(v: unknown): ChildBrief | undefined {
   if (!isObj(v)) return undefined;
   const title = str(v.title), objective = str(v.objective);
   const criteria = objects(v.acceptance_criteria)
-    .map((c) => ({ id: str(c.id), text: str(c.text), check: str(c.check) }))
-    .filter((c): c is { id: string; text: string; check: string | undefined } => !!c.id && c.text !== undefined)
-    .map(({ check, ...c }) => (check ? { ...c, check } : c));
+    .map((c) => ({ id: str(c.id), text: str(c.text) }))
+    .filter((c): c is { id: string; text: string } => !!c.id && c.text !== undefined);
   if (!title || objective === undefined || criteria.length === 0) return undefined;
-  const scope = isObj(v.scope) ? { paths_in: strings(v.scope.paths_in), paths_out: strings(v.scope.paths_out) } : undefined;
-  const deliverable = isObj(v.deliverable) ? { kind: str(v.deliverable.kind) ?? "", ...(str(v.deliverable.description) ? { description: str(v.deliverable.description)! } : {}) } : { kind: "" };
-  const reporting = isObj(v.reporting) ? v.reporting : {};
-  const escalation = isObj(reporting.escalation) ? reporting.escalation : undefined;
   return {
-    contract_version: str(v.contract_version) ?? "",
     role: str(v.role) ?? "",
     title,
     objective,
     acceptance_criteria: criteria,
-    ...(scope ? { scope } : {}),
+    ...(isObj(v.scope) ? { scope: { paths_out: strings(v.scope.paths_out) } } : {}),
     constraints: strings(v.constraints),
-    deliverable,
-    verification: objects(v.verification).flatMap((c) => (str(c.command) ? [{ command: str(c.command)!, ...(typeof c.required === "boolean" ? { required: c.required } : {}) }] : [])),
-    reporting: {
-      checkpoint: str(reporting.checkpoint) ?? "",
-      ...(escalation ? { escalation: {
-        ...(typeof escalation.every_turn === "boolean" ? { every_turn: escalation.every_turn } : {}),
-        ...(int(escalation.max_auto_turns) !== undefined ? { max_auto_turns: int(escalation.max_auto_turns)! } : {}),
-      } } : {}),
-    },
+    deliverable: { kind: isObj(v.deliverable) ? str(v.deliverable.kind) ?? "" : "" },
   };
 }
 
 function readReport(v: unknown): ChildReport | null {
   if (!isObj(v) || typeof v.status !== "string" || typeof v.summary !== "string") return null;
   return {
-    contract_version: str(v.contract_version) ?? "",
     status: v.status,
     summary: v.summary,
     acceptance: objects(v.acceptance).flatMap((a) => (str(a.id) && str(a.status) ? [{ id: str(a.id)!, status: str(a.status)!, ...(str(a.evidence) ? { evidence: str(a.evidence)! } : {}) }] : [])),
-    done: strings(v.done),
-    next: strings(v.next),
-    changed_files: objects(v.changed_files).flatMap((f) => (str(f.path) ? [{ path: str(f.path)!, change: str(f.change) ?? "" }] : [])),
-    verification: objects(v.verification).flatMap((c) => (str(c.command) ? [{ command: str(c.command)!, outcome: str(c.outcome) ?? "", ...(str(c.detail) ? { detail: str(c.detail)! } : {}) }] : [])),
-    findings: objects(v.findings).flatMap((f) => (str(f.id) && str(f.title) ? [{ id: str(f.id)!, severity: str(f.severity) ?? "", title: str(f.title)!, detail: str(f.detail) ?? "" }] : [])),
-    questions: objects(v.questions).flatMap((q) => (str(q.id) && str(q.question) ? [{ id: str(q.id)!, question: str(q.question)!, why: str(q.why) ?? "" }] : [])),
+    questions: objects(v.questions).flatMap((q) => (str(q.id) && str(q.question) ? [{ id: str(q.id)!, question: str(q.question)! }] : [])),
     blockers: objects(v.blockers).flatMap((b) => (str(b.message) ? [{ type: str(b.type) ?? "unknown", message: str(b.message)! }] : [])),
   };
 }
@@ -88,24 +68,17 @@ function readReport(v: unknown): ChildReport | null {
 export function readEnvelope(v: unknown): ChildEnvelope | undefined {
   if (!isObj(v) || int(v.turn) === undefined || !isObj(v.measured) || !isObj(v.signals) || !isObj(v.escalation)) return undefined;
   const m = v.measured, s = v.signals, e = v.escalation;
-  const child = isObj(v.child) ? v.child : {};
   const n = (x: unknown) => int(x) ?? 0;
-  const since = isObj(e.since_last_escalation) ? e.since_last_escalation : undefined;
   const report = v.report_valid === true ? readReport(v.report) : null;
   return {
-    contract_version: str(v.contract_version) ?? "",
-    child: { name: str(child.name) ?? "", run_id: str(child.run_id) ?? "", agent: str(child.agent) ?? "", tier: readTier(child.tier) ?? "restricted", branch: str(child.branch) ?? null },
     turn: int(v.turn)!,
     kind: str(v.kind) ?? "turn",
     report_valid: report !== null,
     report,
-    ...(report === null ? { report_errors: strings(v.report_errors), ...(str(v.raw_text) ? { raw_text: str(v.raw_text)! } : {}) } : {}),
+    ...(report === null ? { report_errors: strings(v.report_errors) } : {}),
     measured: {
-      duration_ms: n(m.duration_ms), tool_calls: n(m.tool_calls), new_commits: n(m.new_commits),
-      commit: str(m.commit) ?? null, commits_ahead: n(m.commits_ahead), files_changed: n(m.files_changed),
-      dirty: m.dirty === true, permission_requests: n(m.permission_requests), permission_denials: n(m.permission_denials),
-      cost_usd: readCost(m.cost_usd) ?? null,
-      ...(int(m.undelivered) !== undefined ? { undelivered: int(m.undelivered)! } : {}),
+      tool_calls: n(m.tool_calls), commit: str(m.commit) ?? null, files_changed: n(m.files_changed), dirty: m.dirty === true,
+      permission_requests: n(m.permission_requests), permission_denials: n(m.permission_denials),
     },
     signals: {
       no_change: s.no_change === true,
@@ -119,9 +92,7 @@ export function readEnvelope(v: unknown): ChildEnvelope | undefined {
       escalated: e.escalated === true,
       reasons: strings(e.reasons),
       auto_continued_turns: n(e.auto_continued_turns),
-      ...(since ? { since_last_escalation: { new_commits: n(since.new_commits), files_changed: n(since.files_changed), duration_ms: n(since.duration_ms), cost_usd: readCost(since.cost_usd) ?? null } } : {}),
     },
-    timestamp_utc: str(v.timestamp_utc) ?? "",
   };
 }
 

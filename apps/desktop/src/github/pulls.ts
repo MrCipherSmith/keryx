@@ -396,8 +396,6 @@ export function useWatcherStore({ cwd, target, command, enabled, onPoll, onAcces
   const pending = useRef<ReviewWatcherAction["kind"] | null>(null);
   const sequence = useRef(0);
   const previousPoll = useRef<string | null | undefined>(undefined);
-  // The observer of the action in flight, so a result applied from elsewhere can settle it.
-  const acting = useRef<WatcherActionObserver | null>(null);
   const callbacks = useRef({ onPoll, onAccessLost });
   callbacks.current = { onPoll, onAccessLost };
 
@@ -406,7 +404,6 @@ export function useWatcherStore({ cwd, target, command, enabled, onPoll, onAcces
     previousPoll.current = undefined;
     sequence.current++;
     pending.current = null;
-    acting.current = null;
   }, [key]);
 
   const accept = useCallback((result: ReviewWatcherSnapshot) => {
@@ -425,10 +422,7 @@ export function useWatcherStore({ cwd, target, command, enabled, onPoll, onAcces
     if (pending.current && (!mutation || pending.current !== "status")) return;
     const id = ++sequence.current;
     pending.current = action.kind;
-    if (mutation) {
-      acting.current = observer ?? null;
-      observer?.started();
-    }
+    if (mutation) observer?.started();
     try {
       const result = await command(cwd, target, action);
       if (sequence.current !== id) return;
@@ -446,24 +440,11 @@ export function useWatcherStore({ cwd, target, command, enabled, onPoll, onAcces
     } finally {
       if (sequence.current === id) {
         pending.current = null;
-        if (mutation) acting.current = null;
         observer?.settled();
       }
     }
   }, [enabled, command, cwd, target, accept, setStatus, setError]);
 
-  /**
-   * An action's result from elsewhere: reads in flight are dropped, and a new successful poll still counts. An action in
-   * flight is dropped too, and settled here, so its dialog does not stay busy.
-   */
-  const applyResult = useCallback((result: ReviewWatcherSnapshot) => {
-    const dropped = acting.current;
-    sequence.current++;
-    pending.current = null;
-    acting.current = null;
-    accept(result);
-    dropped?.settled();
-  }, [accept]);
   const reload = useCallback(() => { void request({ kind: "status" }); }, [request]);
 
   useEffect(() => {
@@ -486,7 +467,7 @@ export function useWatcherStore({ cwd, target, command, enabled, onPoll, onAcces
   }, [enabled, dialogOpen, request]);
 
   const watching = !!status && status.state === "enabled" && status.installed;
-  return { status, error, watching, request, reload, applyResult, setDialogOpen };
+  return { status, error, watching, request, reload, setDialogOpen };
 }
 
 /** The board's side of the layer's pull requests (not in spec §7.3: what `ReviewBoard` needs beyond the snapshot). */
@@ -541,7 +522,6 @@ export interface GitHubWatcher {
   status: ReviewWatcherSnapshot | null;
   reload(): void;
   setDialogOpen(open: boolean): void;
-  applyResult(status: ReviewWatcherSnapshot): void;
   /** Extra: the last status read's error (the snapshot is kept unless it was `access:`). */
   error: string | null;
   /** Extra: the watcher runs and its system timer is loaded, for the current target. */
@@ -600,10 +580,10 @@ export function usePullRequestsLayer({ watcherCommand, onWatcherPoll, loadDetail
     listRepositories, accessLost, mergeBadges, identityIs]);
   const pulls = useMemo<GitHubPulls>(() => ({ snapshot, loading, error, refresh, noteDiscussion, noteRunSnapshot, board }),
     [snapshot, loading, error, refresh, noteDiscussion, noteRunSnapshot, board]);
-  const { status, reload, setDialogOpen, applyResult, watching, request } = watcher;
+  const { status, reload, setDialogOpen, watching, request } = watcher;
   const readError = watcher.error || null;
-  const watcherValue = useMemo<GitHubWatcher>(() => ({ status, reload, setDialogOpen, applyResult, error: readError, watching, polls, request }),
-    [status, reload, setDialogOpen, applyResult, readError, watching, polls, request]);
+  const watcherValue = useMemo<GitHubWatcher>(() => ({ status, reload, setDialogOpen, error: readError, watching, polls, request }),
+    [status, reload, setDialogOpen, readError, watching, polls, request]);
   const pullsIndicator = enabled ? indicator : null;
   return useMemo(() => ({ pulls, watcher: watcherValue, pullsIndicator }), [pulls, watcherValue, pullsIndicator]);
 }

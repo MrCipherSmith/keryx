@@ -45,8 +45,8 @@ const check = (name: string) => {
 };
 
 /** A full-size dialog holding a probe (the board modal and its board), with the layers a test asks for. */
-function Scene({ over = false, sibling = false, sheet = false }: { over?: boolean; sibling?: boolean; sheet?: boolean }) {
-  const { Dialog, Sheet } = ui;
+function Scene({ over = false, sibling = false }: { over?: boolean; sibling?: boolean }) {
+  const { Dialog } = ui;
   return (
     <div>
       <Probe name="outside" />
@@ -55,7 +55,6 @@ function Scene({ over = false, sibling = false, sheet = false }: { over?: boolea
         {over ? <Dialog title="Filters" onClose={() => {}}><Probe name="filters" /></Dialog> : null}
       </Dialog>
       {sibling ? <Dialog title="Later dialog" onClose={() => {}}>Elsewhere</Dialog> : null}
-      {sheet ? <Sheet label="Details" onClose={() => {}}><Probe name="sheet" /></Sheet> : null}
     </div>
   );
 }
@@ -89,17 +88,6 @@ test("outside any layer the check equals overlayOpen()", async () => {
   await act(() => root.render(<Scene />));
   expect(ui.overlayOpen()).toBe(true);
   expect(check("outside")).toBe(true);
-});
-
-test("a Sheet is a layer for its content too", async () => {
-  const { Sheet } = ui;
-  await act(() => root.render(<Sheet label="Details" onClose={() => {}}><Probe name="sheet" /></Sheet>));
-  expect(check("sheet")).toBe(false);
-  await act(() => root.render(<Scene />));
-  await act(() => root.render(<Scene sheet />));
-  // Mounted after the board modal, the sheet is above it.
-  expect(check("board")).toBe(true);
-  expect(check("sheet")).toBe(false);
 });
 
 test("Esc still closes only the top layer, and the check follows the stack as that layer closes", async () => {
