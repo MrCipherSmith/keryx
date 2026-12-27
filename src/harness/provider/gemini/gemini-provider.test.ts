@@ -468,14 +468,6 @@ describe("AC5 — describe() capability matrix matches only research-confirmed c
     });
   });
 
-  test("descriptorDocument() validates the storage-off remote-state contract", () => {
-    const provider = new GeminiProvider({ fetch: makeHappyPathFetchMock().fetch });
-    const doc = provider.descriptorDocument();
-
-    expect(doc.providerId).toBe("gemini");
-    expect(doc.remoteState).toEqual({ storage: false, retention: false, continuation: false });
-    expect(doc.capabilities.parallelToolCalls).toBe(true);
-  });
 });
 
 // --- Reasoning metadata: thought:true parts map to reasoning_delta ----------

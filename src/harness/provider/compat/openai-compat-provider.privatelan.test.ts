@@ -23,7 +23,6 @@ const IDENTITY: OpenAiCompatIdentity = {
   defaultBaseUrl: "http://localhost:11434",
   providerRevision: "test-1",
   providerId: "test",
-  defaultModel: { modelId: "m", revision: "latest" },
 };
 
 // Each event is a `data:` line terminated by a blank line; the stream ends with

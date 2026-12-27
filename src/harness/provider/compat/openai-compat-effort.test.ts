@@ -10,11 +10,12 @@ import type { ModelCapabilityProfile, PartialCapabilities } from "../../routing/
 import type { NormalizedRequest } from "../types";
 import { OpenAiCompatEngine, type OpenAiCompatCapabilityGrant, type OpenAiCompatIdentity } from "./openai-compat-provider";
 
+const FIXTURE_MODEL = "fixture-model";
+
 const identity: OpenAiCompatIdentity = {
   providerId: "compat-effort-fixture",
   providerRevision: "test",
   defaultBaseUrl: "http://localhost:43126",
-  defaultModel: { modelId: "fixture-model", revision: "test" },
   providerLabel: "Compat effort fixture",
 };
 
@@ -40,7 +41,7 @@ async function sentBody(
   const engine = new OpenAiCompatEngine({ fetch: fetchMock, grant }, identity);
   const request: NormalizedRequest = {
     providerId: identity.providerId,
-    modelId: identity.defaultModel.modelId,
+    modelId: FIXTURE_MODEL,
     systemInstruction: "fixture",
     messages: [{ role: "user", content: "hello" }],
     budget: { maxOutputTokens: 32, runReservation: 32 },
@@ -152,13 +153,13 @@ describe("a wire at a reserved or prototype key writes nothing (review F-002 / F
     for (const path of ["model", "messages", "stream", "tools"]) {
       const body = await sentBody({ ...baseGrant, modelProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path } }) }, "high");
       expect(body).toEqual(await sentBody(baseGrant, undefined));
-      expect(body.model).toBe(identity.defaultModel.modelId);
+      expect(body.model).toBe(FIXTURE_MODEL);
     }
   });
 
   test("requestParams refuses the same keys", async () => {
     const body = await sentBody({ ...baseGrant, reasoning: { requestParams: JSON.parse('{"model":"x","stream":false,"__proto__":{"polluted":1},"max_tokens":7}') } }, undefined);
-    expect(body.model).toBe(identity.defaultModel.modelId);
+    expect(body.model).toBe(FIXTURE_MODEL);
     expect(body.stream).toBe(true);
     expect(body.max_tokens).toBe(7);
     expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
@@ -208,7 +209,7 @@ describe("reasoningEffortSent reports what the payload carries", () => {
   for (const { name, grant, level, field } of cases) {
     test(name, async () => {
       const engine = new OpenAiCompatEngine({ fetch: (async () => new Response(SSE)) as unknown as typeof fetch, grant }, identity);
-      const support = engine.reasoningEffortSent(identity.defaultModel.modelId, level);
+      const support = engine.reasoningEffortSent(FIXTURE_MODEL, level);
       const onWire = field(await sentBody(grant, level));
       if (support.kind === "sent") expect(onWire).toBe(support.level);
       else if (support.kind === "overridden") expect(onWire).toEqual(grant.reasoning?.requestParams?.[support.key]);

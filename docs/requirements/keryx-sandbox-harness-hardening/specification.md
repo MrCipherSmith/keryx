@@ -115,7 +115,6 @@ Probe matrix (minimum for H2):
 | Component | Integration |
 |-----------|-------------|
 | mask-resolve | Single source for fail-closed TLS |
-| dual-axis-report | Reuse redaction helpers in probe |
 | shell permissions | Already multiline-aware |
 | OpenTUI approval | May surface decisions; optional H3 |
 

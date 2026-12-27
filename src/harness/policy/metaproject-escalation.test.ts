@@ -23,7 +23,6 @@ function fakePort(overrides: Partial<MetaprojectPort> = {}): MetaprojectPort {
     graphQuery: async ({ query }) => (query === "orphans" ? { query, orphans: [] } : { query, cycles: [] }),
     memorySearch: async ({ query }) => ({ query, hits: [] }),
     readWiki: async ({ path }) => ({ path, content: "", isError: false }),
-    describeContext: async () => ({ root: "/x", graphNodes: 0, graphEdges: 0, hasWikiIndex: false }),
     ...overrides,
   };
 }

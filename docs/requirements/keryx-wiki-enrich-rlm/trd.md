@@ -97,9 +97,7 @@ exists elsewhere in the codebase (next paragraph).
 That existing work is `src/harness/tool/metaproject-operations.ts`: eleven descriptors
 (`search_code`, `graph_affected`, `graph_query`, `memory_search`, `read_wiki`, `graph_path`,
 `test_related`, `health_status`, `graph_symbol`, `repomap`, `wiki_ask`, `wiki_backlinks`;
-`metaproject-operations.ts:391-667`), every one `risk: "read"`, and `toToolDefinitions()`
-(`metaproject-operations.ts:704`) stamps each with
-`classification: { read: true, write: false, network: false, subprocess: false, credential: false }`.
+`metaproject-operations.ts:391-667`), every one `risk: "read"`.
 These are the "`gdgraph query/find/path`, read-only" tools the PRD is actually asking for —
 already built, already zero-approval, already deterministic and replay-supported. Confirming
 this is the intended shape: `spawn_subagent`'s own child tool assembly

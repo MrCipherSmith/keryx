@@ -14,7 +14,7 @@
 // Flow 183 T5: the compat-registry branch (OpenRouter/DeepSeek/Z.AI/Cerebras/
 // Groq/Moonshot/Grok/…) now constructs the extracted `OpenAiCompatEngine`
 // engine directly instead of the (now-thin-wrapper) `OllamaProvider`. Its
-// `describe()`/`descriptorDocument()` identity is pinned to `providerId:
+// `describe()` identity is pinned to `providerId:
 // "ollama"` / Ollama's `providerRevision` — UNCHANGED from before this
 // extraction (existing `make-provider.test.ts` assertions pin
 // `describe().descriptor.providerId === "ollama"` for these registry
@@ -50,7 +50,6 @@ const OLLAMA_COMPAT_IDENTITY = {
   providerRevision: "ollama-2024-10-22",
   providerId: "ollama",
   providerLabel: "Ollama",
-  defaultModel: { modelId: "llama3.1:latest", revision: "latest" },
 } as const;
 
 const NATIVE_ADAPTER_NAMES: ReadonlySet<string> = new Set(["openai-codex", "anthropic", "openai", "gemini", "ollama"]);

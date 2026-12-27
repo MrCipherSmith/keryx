@@ -1,17 +1,13 @@
 // Metaproject read-only tools for interactive agent mode (flow 035 / SA-01 Flow B).
 //
 // These give the agent keryx's differentiator — code search, graph blast-radius,
-// project memory, whole-graph queries, and wiki pages. Since flow 038 the tools
-// are a THIN PROJECTION of the single metaproject-operation descriptor source
-// (metaproject-operations.ts): when a `port` is provided the agent sources its
-// tools from `toInteractiveTools(METAPROJECT_OPERATIONS, port)`, so adding an
-// operation once surfaces it here and in the harness registry.
+// project memory, whole-graph queries, and wiki pages. The tools are a THIN
+// PROJECTION of the single metaproject-operation descriptor source
+// (metaproject-operations.ts), so adding an operation once surfaces it here.
 //
-// The subprocess fallback is preserved: when NO `port` is given the tools run
-// FIXED keryx read-only subcommands as a subprocess with an ARGV ARRAY (never a
-// shell string, so a pattern/file/query argument can never inject a command). And
-// even with a port, `search_code` — which has no in-process backing — degrades to
-// the subprocess runner rather than surfacing the port's "unavailable" result.
+// `search_code` degrades to a FIXED keryx read-only subcommand, run as a subprocess
+// with an ARGV ARRAY (never a shell string, so a pattern or path argument can never
+// inject a command), when the port returns an error.
 
 import { existsSync } from "node:fs";
 import { isCompiledBinaryEntry } from "../../../lib/self-invocation";
@@ -163,19 +159,6 @@ export function makeKeryxRunner(
   };
 }
 
-/** Require a non-empty string field from a tool input; else an error result. */
-function requireString(
-  input: Record<string, unknown>,
-  key: string,
-  tool: string,
-): { value: string } | { error: InteractiveToolResult } {
-  const value = input[key];
-  if (typeof value !== "string" || value.length === 0) {
-    return { error: { output: `${tool} requires a non-empty '${key}'`, isError: true } };
-  }
-  return { value };
-}
-
 /**
  * Wrap `port` so `searchCode` degrades to the subprocess `run`ner when the port
  * has no in-process backing (an `isError` result). The port is still CONSULTED
@@ -195,9 +178,9 @@ function withSearchFallback(port: MetaprojectPort, run: KeryxRunner, root: strin
       // symlinks out of the root (flow 292 T13).
       const args = ["ctx", "rg", "--", input.pattern];
       if (input.path !== undefined) {
-        // Same confinement as the non-port path: this fallback is reachable
-        // from the model whenever the port has no in-process backing, so
-        // leaving it open would defeat the check on the other branch.
+        // Confine the model-supplied path exactly as `read_file` does: without this,
+        // `search_code {pattern: ".", path: "<any readable file>"}` is an arbitrary
+        // read behind a tool the policy classifies as read-only and auto-approves.
         const confined = confineToRoot(root, input.path);
         if (confined === null) {
           return {
@@ -221,105 +204,10 @@ function withSearchFallback(port: MetaprojectPort, run: KeryxRunner, root: strin
 }
 
 /**
- * The read-only metaproject tools, bound to `root`. `run` defaults to a real keryx
- * subprocess runner and is injectable for deterministic tests. When `port` is
- * provided, the tools are the single-source descriptor projection
- * (`toInteractiveTools(METAPROJECT_OPERATIONS, port)`), with `search_code`
- * degrading to the subprocess runner when the port has no in-process backing.
- * When `port` is omitted, the original three subprocess-backed tools are returned
- * unchanged (backward compatible).
+ * The read-only metaproject tools, bound to `root`: the single-source descriptor projection
+ * (`toInteractiveTools(METAPROJECT_OPERATIONS, port)`), with `search_code` degrading to the
+ * subprocess `run`ner when the port has no in-process backing.
  */
-export function builtinMetaprojectTools(
-  root: string,
-  run: KeryxRunner = makeKeryxRunner(root),
-  port?: MetaprojectPort,
-): InteractiveTool[] {
-  if (port !== undefined) {
-    return toInteractiveTools(METAPROJECT_OPERATIONS, withSearchFallback(port, run, root));
-  }
-
-  const searchCode: InteractiveTool = {
-    definition: {
-      name: "search_code",
-      description:
-        "Search the project's code/text (compact ripgrep via `keryx ctx rg`). Input: { pattern: string, path?: string } (path relative to the project root).",
-      inputSchema: {
-        type: "object",
-        properties: { pattern: { type: "string" }, path: { type: "string" } },
-        required: ["pattern"],
-        additionalProperties: false,
-      },
-      risk: "read",
-    },
-    invoke: async (input) => {
-      const pattern = requireString(input, "pattern", "search_code");
-      if ("error" in pattern) {
-        return pattern.error;
-      }
-      const path = typeof input.path === "string" && input.path.length > 0 ? input.path : undefined;
-      // `--` first, for the reason given in the port fallback above.
-      const args = ["ctx", "rg", "--", pattern.value];
-      if (path !== undefined) {
-        // Confine the model-supplied path exactly as `read_file` does. Without
-        // this, `search_code {pattern: ".", path: "<any readable file>"}` returns
-        // every line of that file to the provider — an arbitrary read behind a
-        // tool the policy classifies as read-only and auto-approves.
-        const confined = confineToRoot(root, path);
-        if (confined === null) {
-          return {
-            output: `search_code: path escapes the project root: ${path}`,
-            isError: true,
-          };
-        }
-        args.push(confined);
-      }
-      return normalizeSearchResult(await run(args));
-    },
-  };
-
-  const graphAffected: InteractiveTool = {
-    definition: {
-      name: "graph_affected",
-      description:
-        "Show the blast radius (dependents) of a file via the code graph (`keryx gdgraph affected`). Input: { file: string } relative to the project root.",
-      inputSchema: {
-        type: "object",
-        properties: { file: { type: "string" } },
-        required: ["file"],
-        additionalProperties: false,
-      },
-      risk: "read",
-    },
-    invoke: async (input) => {
-      const file = requireString(input, "file", "graph_affected");
-      if ("error" in file) {
-        return file.error;
-      }
-      return run(["gdgraph", "affected", file.value]);
-    },
-  };
-
-  const memorySearch: InteractiveTool = {
-    definition: {
-      name: "memory_search",
-      description:
-        "Search project memory — decisions, lessons, constraints (`keryx memory search`). Input: { query: string }.",
-      inputSchema: {
-        type: "object",
-        properties: { query: { type: "string" } },
-        required: ["query"],
-        additionalProperties: false,
-      },
-      risk: "read",
-    },
-    invoke: async (input) => {
-      const query = requireString(input, "query", "memory_search");
-      if ("error" in query) {
-        return query.error;
-      }
-      return run(["memory", "search", query.value]);
-    },
-  };
-
-  return [searchCode, graphAffected, memorySearch];
+export function builtinMetaprojectTools(root: string, run: KeryxRunner, port: MetaprojectPort): InteractiveTool[] {
+  return toInteractiveTools(METAPROJECT_OPERATIONS, withSearchFallback(port, run, root));
 }

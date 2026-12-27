@@ -144,12 +144,12 @@ test("full result IDs remain distinct for two executions of the same skill", asy
 
 test("idempotency is parent-scoped and immutable within a parent", async () => {
   const childAdmissions: Array<{ first: unknown; mismatch: unknown }> = [];
-  const runtime = await controller({ maxConcurrency: 4, adapter: adapter(async (request, context) => {
+  const runtime = await controller({ maxConcurrency: 4, adapter: adapter(async (request) => {
     if (request.role !== "coordinator") return request.taskId;
-    const first = await context.controller.spawn({ taskId: "leaf-a", attempt: 1, idempotencyKey: "shared", entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["scope"] });
-    const mismatch = await context.controller.spawn({ taskId: "leaf-b", attempt: 1, idempotencyKey: "shared", entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["scope"] });
+    const first = await runtime.spawnChild(request.dispatchId, { taskId: "leaf-a", attempt: 1, idempotencyKey: "shared", entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["scope"] });
+    const mismatch = await runtime.spawnChild(request.dispatchId, { taskId: "leaf-b", attempt: 1, idempotencyKey: "shared", entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["scope"] });
     childAdmissions.push({ first, mismatch });
-    if (first.ok) await context.controller.wait(first.dispatchId);
+    if (first.ok) await runtime.wait(first.dispatchId);
     return first.ok ? first.dispatchId : "refused";
   }) });
   const a = await runtime.spawn({ taskId: "general-a", attempt: 1, entity: "review-coordinator", role: "coordinator", adapterId: "fake", scopeIds: ["scope"] });
@@ -258,13 +258,11 @@ test("recovery keeps unknown processes unresolved, reserved, and occupying concu
   gate.resolve("late"); await original.close(); await reopened.close();
 });
 
-test("coordinator elapsed deadline continues while scoped waitChildren releases active time", async () => {
+test("coordinator elapsed deadline continues while spawnChildren releases active time", async () => {
   let nowMs = Date.parse("2026-01-01T00:00:00.000Z");
   const runtime = await controller({ maxConcurrency: 2, adapter: adapter(async (request, context) => {
     if (request.role !== "coordinator") { nowMs += 5_001; return "child"; }
-    const child = await context.controller.spawn({ taskId: "leaf", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["scope"] });
-    if (!child.ok) throw new Error("child refused");
-    await context.controller.waitChildren([child.dispatchId]);
+    await context.spawnChildren([{ taskId: "leaf", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["scope"] }]);
     return "coordinator";
   }), clock: () => new Date(nowMs) });
   const admitted = await runtime.spawn({ taskId: "general", attempt: 1, entity: "review-coordinator", role: "coordinator", adapterId: "fake", scopeIds: ["scope"], maxRuntimeMs: 5_000 });
@@ -363,13 +361,13 @@ test("unresolved children and generals continue to consume their capacity ceilin
   const never = new Promise<never>(() => undefined); let secondChild: unknown;
   const fake: ReviewAgentAdapter = {
     id: "fake", capabilities: { readOnlyEnforced: true, resultPersistence: true, cancellation: true, hierarchy: true },
-    execute: async (request, context) => {
+    execute: async (request) => {
       if (request.role !== "coordinator") return never;
-      const first = await context.controller.spawn({ taskId: "leaf-1", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["scope"] });
+      const first = await runtime.spawnChild(request.dispatchId, { taskId: "leaf-1", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["scope"] });
       if (!first.ok) throw new Error("first child refused");
-      await waitUntil(async () => (await context.controller.status(first.dispatchId))?.status === "running");
-      await context.controller.cancel(first.dispatchId, "stop");
-      secondChild = await context.controller.spawn({ taskId: "leaf-2", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["scope"] });
+      await waitUntil(async () => (await runtime.status(first.dispatchId))?.status === "running");
+      await runtime.cancel(first.dispatchId, "stop");
+      secondChild = await runtime.spawnChild(request.dispatchId, { taskId: "leaf-2", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["scope"] });
       return { content: reviewResult() };
     },
     cancel: async () => { throw new Error("kill failed"); },
@@ -418,16 +416,16 @@ test("resumed coordinators and validators are selected ahead of ordinary backlog
 
 test("coordinator delegation attenuates scopes and preserves idempotent subset reuse", async () => {
   const admissions: unknown[] = [];
-  const runtime = await controller({ maxConcurrency: 3, adapter: adapter(async (request, context) => {
+  const runtime = await controller({ maxConcurrency: 3, adapter: adapter(async (request) => {
     if (request.role !== "coordinator") return request.scopeIds;
-    admissions.push(await context.controller.spawn({ taskId: "empty", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: [] }));
-    admissions.push(await context.controller.spawn({ taskId: "outside", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["outside"] }));
-    admissions.push(await context.controller.spawn({ taskId: "duplicate", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["a", "a"] }));
-    admissions.push(await context.controller.spawn({ taskId: "blank", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: [""] }));
-    const first = await context.controller.spawn({ taskId: "valid", attempt: 1, idempotencyKey: "valid", entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["a"] });
-    const reused = await context.controller.spawn({ taskId: "valid", attempt: 1, idempotencyKey: "valid", entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["a"] });
+    admissions.push(await runtime.spawnChild(request.dispatchId, { taskId: "empty", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: [] }));
+    admissions.push(await runtime.spawnChild(request.dispatchId, { taskId: "outside", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["outside"] }));
+    admissions.push(await runtime.spawnChild(request.dispatchId, { taskId: "duplicate", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["a", "a"] }));
+    admissions.push(await runtime.spawnChild(request.dispatchId, { taskId: "blank", attempt: 1, entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: [""] }));
+    const first = await runtime.spawnChild(request.dispatchId, { taskId: "valid", attempt: 1, idempotencyKey: "valid", entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["a"] });
+    const reused = await runtime.spawnChild(request.dispatchId, { taskId: "valid", attempt: 1, idempotencyKey: "valid", entity: "review-worker", role: "worker", adapterId: "fake", scopeIds: ["a"] });
     admissions.push(first, reused);
-    if (first.ok) await context.controller.wait(first.dispatchId);
+    if (first.ok) await runtime.wait(first.dispatchId);
     return "done";
   }) });
   const general = await runtime.spawn({ taskId: "scope-general", attempt: 1, entity: "review-coordinator", role: "coordinator", adapterId: "fake", scopeIds: ["a", "b"] });

@@ -40,8 +40,6 @@ export interface SubagentConfig {
   maxChildren?: number;
   /** Deterministic tier -> selection map for `{kind:"tier"}` model requests. */
   tiers?: Record<string, ModelSelection>;
-  /** Parsed `KERYX_SUBAGENT_MODEL` override (undefined when unset / `inherit`). */
-  envOverride?: ModelSelection;
 }
 
 /** A minimal provider-detection view: the credentialed providers a child may use. */
@@ -106,7 +104,7 @@ export function allowedProvidersFromDetected(
 
 /**
  * Assemble one bounded subagent: derive the allowlist from detection, build the
- * `spawnChild` input from `config` (caps/tiers/env override) against the ledger's
+ * `spawnChild` input from `config` (caps/tiers) against the ledger's
  * running remaining + child count, run the fail-closed guard chain
  * (caps -> budget -> policy -> model), and on success admit the reservation to the
  * shared ledger and map the resolved selection to a child run model. Any denial
@@ -145,7 +143,6 @@ export function spawnSubagent(
       ...(request.modelRequest !== undefined ? { modelRequest: request.modelRequest } : {}),
     },
     ...(config.tiers !== undefined ? { modelTiers: config.tiers } : {}),
-    ...(config.envOverride !== undefined ? { modelEnvOverride: config.envOverride } : {}),
     ...(ctx.parentLeafEntryId !== undefined ? { parentLeafEntryId: ctx.parentLeafEntryId } : {}),
     ...(ctx.providerClass !== undefined ? { providerClass: ctx.providerClass } : {}),
   };

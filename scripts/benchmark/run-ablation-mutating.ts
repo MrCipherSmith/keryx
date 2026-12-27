@@ -31,7 +31,7 @@ import { validatePairedBenchmark, type PairedBenchmarkManifestV2 } from "../../s
 import { buildAblationManifest, computeAblationDelta, type AblationTaskInput, type AblationVariant } from "../../src/metrics/ablation-runner";
 import { checkGoldLeakage } from "../../src/metrics/leakage";
 import { createGitWorktreePort } from "../../src/harness/child/git-worktree-port";
-import { builtinMetaprojectTools } from "../../src/harness/tool/builtin/metaproject-tools";
+import { benchmarkContextTools } from "./context-tools";
 import { builtinReadOnlyTools, type InteractiveTool } from "../../src/harness/tool/builtin/interactive-tools";
 import { shellExecTool } from "../../src/harness/tool/builtin/shell-exec-tool";
 import { workingMemoryTools } from "../../src/harness/tool/builtin/slate-memory-tools";
@@ -105,7 +105,7 @@ function buildTools(root: string, variant: AblationVariant, getSessionDir: () =>
   // Flow 393: a real session is a working-memory host, so the roster carries the four memory tools.
   const withShell = [...basic, shellExecTool(root), ...workingMemoryTools(getSessionDir, () => new Date().toISOString())];
   if (variant === "context-off") return withShell;
-  return [...withShell, ...builtinMetaprojectTools(root)];
+  return [...withShell, ...benchmarkContextTools(root)];
 }
 
 function buildSystemInstruction(variant: AblationVariant): string {

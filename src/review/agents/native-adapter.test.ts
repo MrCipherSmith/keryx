@@ -35,8 +35,6 @@ function request(overrides: Partial<ReviewAgentAdapterRequest> = {}): ReviewAgen
 function context(overrides: Partial<ReviewAgentAdapterContext> = {}): ReviewAgentAdapterContext {
   return {
     signal: new AbortController().signal,
-    controller: {} as ReviewAgentAdapterContext["controller"],
-    spawnChild: async () => terminal("child"),
     spawnChildren: async (children) => children.map((child) => terminal(child.taskId)),
     ...overrides,
   };

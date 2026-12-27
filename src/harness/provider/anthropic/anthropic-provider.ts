@@ -68,43 +68,12 @@ export interface AnthropicProviderDeps {
   readonly idleTimeoutMs?: number;
 }
 
-/** One model advertised by {@link AnthropicProvider.descriptorDocument}. */
-export interface AnthropicModelDescriptor {
-  modelId: string;
-  revision: string;
-}
-
-/**
- * The durable, schema-validating descriptor document for the Anthropic provider.
- * Validates against the frozen `provider-descriptor.schema.json` with
- * storage/retention/continuation pinned to `false` (storage-off contract).
- */
-export interface AnthropicProviderDescriptorDocument {
-  schemaVersion: number;
-  providerId: string;
-  providerRevision: string;
-  models: AnthropicModelDescriptor[];
-  capabilities: {
-    streaming: boolean;
-    tools: boolean;
-    parallelToolCalls: boolean;
-    cancellation: boolean;
-    structuredOutput?: boolean;
-  };
-  remoteState: { storage: false; retention: false; continuation: false };
-}
-
 /** Public Anthropic Messages API base URL used when the grant supplies none. */
 const DEFAULT_BASE_URL = "https://api.anthropic.com";
 /** Non-empty Anthropic API version header value. */
 const ANTHROPIC_VERSION = "2023-06-01";
-/** Stable provider revision advertised by `describe()` / `descriptorDocument()`. */
+/** Stable provider revision advertised by `describe()`. */
 const PROVIDER_REVISION = "anthropic-2024-10-22";
-/** The single model this adapter fixture pins. */
-const DEFAULT_MODEL: AnthropicModelDescriptor = {
-  modelId: "claude-3-5-sonnet-20241022",
-  revision: "20241022",
-};
 
 /** A normalized event without its per-attempt bookkeeping fields. */
 type EventBody = Omit<NormalizedEvent, "sequence" | "attemptId">;
@@ -674,23 +643,6 @@ export class AnthropicProvider implements ProviderPort {
     return {
       capabilities,
       descriptor: { providerId: "anthropic", providerRevision: PROVIDER_REVISION },
-    };
-  }
-
-  descriptorDocument(): AnthropicProviderDescriptorDocument {
-    return {
-      schemaVersion: 1,
-      providerId: "anthropic",
-      providerRevision: PROVIDER_REVISION,
-      models: [{ modelId: DEFAULT_MODEL.modelId, revision: DEFAULT_MODEL.revision }],
-      capabilities: {
-        streaming: true,
-        tools: true,
-        parallelToolCalls: true,
-        cancellation: true,
-        structuredOutput: false,
-      },
-      remoteState: { storage: false, retention: false, continuation: false },
     };
   }
 

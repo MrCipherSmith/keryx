@@ -3,7 +3,7 @@
 // the modal drives it the way the shell wires it.
 
 import { expect, test } from "bun:test";
-import { runSettingsCommand, settingsOpenDecision, type SettingsActionHandlers } from "./settings-actions";
+import { runSettingsCommand, type SettingsActionHandlers } from "./settings-actions";
 import { buildSettingsRows, type SettingRow, type SettingsSnapshot } from "./settings-model";
 import { CONFIRM_MIN_GAP_MS, openSettings } from "./settings-modal";
 import { clickNode, findById, keypressSource, loadOpenTui, mountChrome, settle } from "./ops-sidebar.test-helpers";
@@ -182,15 +182,6 @@ test("an unknown line does nothing", async () => {
   await runSettingsCommand("/nope x", r.handlers);
   expect(r.calls).toEqual([]);
   expect(r.system).toEqual([]);
-});
-
-test("settingsOpenDecision: an open overlay refuses silently, a busy turn refuses with a message, otherwise it opens", () => {
-  expect(settingsOpenDecision({ overlayActive: false, busy: false })).toEqual({ open: true });
-  expect(settingsOpenDecision({ overlayActive: true, busy: false })).toEqual({ open: false });
-  expect(settingsOpenDecision({ overlayActive: true, busy: true })).toEqual({ open: false });
-  const busy = settingsOpenDecision({ overlayActive: false, busy: true });
-  expect(busy.open).toBe(false);
-  expect(busy.open === false ? busy.message : undefined).toContain("/settings");
 });
 
 // The modal and the shell's dispatcher together: what the operator's key presses reach.

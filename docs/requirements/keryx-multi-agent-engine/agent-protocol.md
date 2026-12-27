@@ -52,7 +52,6 @@ re-opens an earlier denial. The same input twice yields deep-equal output.
   - **G3** provider is classifiable (not `unknown`).
 - **Tier** `{ tier }` resolves through the deterministic tier map; unknown tier =
   denial.
-- **Env override** `KERYX_SUBAGENT_MODEL` wins over all; literal `inherit` = unset.
 - **Denied, not degraded.** A failing gate returns `{ok:false, reason}` and the
   spawn is refused. The harness never substitutes `FakeProvider` for an
   orchestrated child (that fallback is for the interactive shell only).

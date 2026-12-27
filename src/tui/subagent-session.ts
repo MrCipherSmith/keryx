@@ -11,9 +11,8 @@
 // reset). Without either, entries accumulated for the rest of the shell
 // process's life: nothing ever called `clear()` or emitted `remove`.
 
-import { SIDEBAR_TEXT_WIDTH } from "./shell-chrome";
 import { formatDuration } from "./duration-format";
-import { humanFleetPhase, type FleetWorkerStatus } from "./worker-fleet";
+import type { FleetWorkerStatus } from "./worker-fleet";
 import type { SubagentFleetEvent, SubagentRuntimeKind, SubagentWorkKind } from "./subagent-bridge";
 
 export type SubagentWorkEvent = {
@@ -56,23 +55,6 @@ export type SubagentSession = {
   agentId?: string;
 };
 
-/**
- * Sidebar marker for an externally-executed child.
- *
- * One column, prefixed to the label rather than replacing the status glyph:
- * status and runtime are independent facts and a row must not have to choose
- * which one to show.
- */
-export const EXTERNAL_SUBAGENT_MARK = "⤳";
-
-const STATUS_GLYPH: Record<FleetWorkerStatus, string> = {
-  queued: "○",
-  running: "◐",
-  done: "●",
-  failed: "✗",
-  blocked: "◼",
-};
-
 const WORK_LABEL: Record<SubagentWorkKind, string> = {
   task: "task",
   text: "text",
@@ -82,47 +64,8 @@ const WORK_LABEL: Record<SubagentWorkKind, string> = {
   system: "sys",
 };
 
-function clip(s: string, max: number): string {
-  if (s.length <= max) {
-    return s;
-  }
-  return `${s.slice(0, Math.max(1, max - 1))}…`;
-}
-
 export function formatElapsed(ms: number): string {
   return formatDuration(ms);
-}
-
-export function formatSubagentRow(session: SubagentSession, width = SIDEBAR_TEXT_WIDTH): string {
-  const glyph = STATUS_GLYPH[session.status];
-  const phase = humanFleetPhase(session.status, session.detail);
-  // The runtime mark is taken out of the LABEL's budget, not added to the row
-  // width: the sidebar is a fixed-width column, and a row that grows to fit a
-  // marker is a row that wraps and destroys the list's alignment.
-  const mark = session.runtime === "external" ? EXTERNAL_SUBAGENT_MARK : "";
-  const budget = Math.max(4, width - glyph.length - 1);
-  const labelBudget = Math.max(1, Math.min(12, budget) - mark.length);
-  const label = `${mark}${clip(session.label, labelBudget)}`;
-  const used = glyph.length + 1 + label.length;
-  const detBudget = width - used - 1;
-  const det = detBudget >= 3 && phase.length > 0 ? ` ${clip(phase, detBudget)}` : "";
-  return clip(`${glyph} ${label}${det}`, width);
-}
-
-export function formatSubagentListHeader(count: number): string {
-  return `Subagents ${count}`;
-}
-
-export function formatSubagentList(sessions: readonly SubagentSession[], width = SIDEBAR_TEXT_WIDTH): string {
-  const lines = [formatSubagentListHeader(sessions.length)];
-  if (sessions.length === 0) {
-    lines.push(clip("(none)", width));
-    return lines.join("\n");
-  }
-  for (const session of sessions) {
-    lines.push(formatSubagentRow(session, width));
-  }
-  return lines.join("\n");
 }
 
 export function formatSubagentWork(session: SubagentSession): string {

@@ -46,6 +46,7 @@ import {
   builtinMetaprojectTools,
   makeKeryxRunner,
 } from "../../src/harness/tool/builtin/metaproject-tools";
+import { createMetaprojectAdapter } from "../../src/harness/tool/metaproject-adapter";
 import { createSpawnSubagentTool, type SpawnSubagentTool } from "../../src/harness/tool/builtin/spawn-subagent-tool";
 import {
   isShellCommandAllowed,
@@ -580,9 +581,9 @@ async function T1(): Promise<void> {
 }
 
 async function T2(): Promise<void> {
-  // Real `keryx ctx rg` subprocesses. Path-scoped to `src` so the raw-log
+  // Real ripgrep subprocesses. Path-scoped to `src` so the raw-log
   // artifacts stay bounded; the concurrency (10) is what is under test.
-  const tools = builtinMetaprojectTools(REPO_ROOT, makeKeryxRunner(REPO_ROOT));
+  const tools = builtinMetaprojectTools(REPO_ROOT, makeKeryxRunner(REPO_ROOT), createMetaprojectAdapter(REPO_ROOT));
   const search = tools.find((x) => x.definition.name === "search_code")!;
   const t = await timed(async () =>
     Promise.all(Array.from({ length: 10 }, () => search.invoke({ pattern: ".", path: "src" }))),

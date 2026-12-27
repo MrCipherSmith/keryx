@@ -30,9 +30,6 @@ src/harness/process/sandbox/
                       enabled/auto-derived. Wired into `shell_exec` and
                       `keryx harness exec`. (See the
                       keryx-sandbox-credential-auto-mask package.)
-  dual-axis-report.ts dual-axis verification report renderer (Axis A model/network,
-                      Axis B shell_exec mask, Axis C harness parity) consumed by
-                      the operator runbook.
   index.ts            public surface
 ```
 

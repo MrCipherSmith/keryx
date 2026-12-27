@@ -10,7 +10,7 @@ import type { FakeSentMessage } from "./fake-bot-api";
 import { parseChoiceCallback } from "./protocol";
 import { makeRig, type Rig } from "./remote.http.test-helpers";
 import { saveRemoteConfig } from "./config";
-import { FAKE_CHAT_ID, OWNER_ID, settle, STRANGER_ID, testConfig, until } from "./remote.test-helpers";
+import { FAKE_CHAT_ID, OWNER_ID, settle, STRANGER_ID, testConfig, until, requestChoice } from "./remote.test-helpers";
 
 const SECOND_ID = 4343;
 
@@ -58,7 +58,7 @@ describe("callback_data of a picker button (AC5)", () => {
     const { client, threadId } = await session("sess-pk-0001", "release");
     const long = "é".repeat(60);
     const rows = [0, 1, 2, 3, 4, 5, 6, 7].map((row) => [`${long}${row}a`, `${long}${row}b`, `${long}${row}c`]);
-    const pending = client.requestChoice("Pick one", rows, 5_000);
+    const pending = requestChoice(client, "Pick one", rows, 5_000);
     const { message, data } = await untilPicker(threadId);
     expect(data).toHaveLength(24);
     for (const value of data) {
@@ -75,7 +75,7 @@ describe("callback_data of a picker button (AC5)", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-pk-0002", "release");
-    const pending = client.requestChoice("Pick one", [["Delta"], ["Echo"]], 5_000);
+    const pending = requestChoice(client, "Pick one", [["Delta"], ["Echo"]], 5_000);
     const { message, data } = await untilPicker(threadId);
     for (const value of data) {
       expect(value).not.toContain("Delta");
@@ -89,7 +89,7 @@ describe("callback_data of a picker button (AC5)", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-pk-0003", "release");
-    const pending = client.requestChoice(`Pick (${SECRET})`, [[`k ${SECRET.slice(0, 50)}`]], 300);
+    const pending = requestChoice(client, `Pick (${SECRET})`, [[`k ${SECRET.slice(0, 50)}`]], 300);
     const { message } = await untilPicker(threadId);
     expect(JSON.stringify(message)).not.toContain("AbCdEfGhIjKlMnOp");
     expect(await pending).toBeUndefined();
@@ -101,13 +101,13 @@ describe("a question serve refuses (review of flow 387, L-4)", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-pk-0012", "release");
-    const open = Array.from({ length: 8 }, (_, index) => client.requestChoice(`Open ${index}`, [["Yes"], ["No"]], 5_000));
+    const open = Array.from({ length: 8 }, (_, index) => requestChoice(client, `Open ${index}`, [["Yes"], ["No"]], 5_000));
     await until(() => rig.api.sentTo(threadId).filter((message) => message.inlineKeyboard !== undefined).length === 8, "eight pickers in the topic");
     const ninth = await client.askChoice("One too many", [["Yes"], ["No"]], 5_000);
     expect(ninth.kind).toBe("none");
     expect(ninth.refusal ?? "").toMatch(/too many/i);
     // The plain wrapper keeps its old contract: no answer.
-    expect(await client.requestChoice("And again", [["Yes"]], 5_000)).toBeUndefined();
+    expect(await requestChoice(client, "And again", [["Yes"]], 5_000)).toBeUndefined();
     await client.drop();
     await Promise.all(open);
   });
@@ -127,7 +127,7 @@ describe("a press is single-use (AC5)", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-pk-0004", "release");
-    const pending = client.requestChoice("Pick a model", [["Alpha"], ["Beta"]], 5_000);
+    const pending = requestChoice(client, "Pick a model", [["Alpha"], ["Beta"]], 5_000);
     const { message, data } = await untilPicker(threadId);
     const sentBefore = textsIn(threadId).length;
     press(threadId, data[1] as string, message.messageId);
@@ -146,7 +146,7 @@ describe("a press is single-use (AC5)", () => {
     await rig.startServe();
     const { client, threadId } = await session("sess-pk-0014", "release");
     for (const [question, fromId, firstName, shown] of [["First?", 77, "Ann <b>", "(Ann &lt;b&gt;, "], ["Second?", 78, undefined, "(an allowed user, "]] as const) {
-      const pending = client.requestChoice(question, [["Alpha"], ["Beta"]], 5_000);
+      const pending = requestChoice(client, question, [["Alpha"], ["Beta"]], 5_000);
       await until(() => rig.api.sent.some((message) => message.text.includes(question)), "the question");
       const message = rig.api.sent.find((sent) => sent.text.includes(question))!;
       const data = (message.inlineKeyboard ?? []).flat()[0]?.callback_data ?? "";
@@ -162,7 +162,7 @@ describe("a press is single-use (AC5)", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-pk-0005", "release");
-    const pending = client.requestChoice("Pick", [["Alpha"], ["Beta"]], 5_000);
+    const pending = requestChoice(client, "Pick", [["Alpha"], ["Beta"]], 5_000);
     const { message, data } = await untilPicker(threadId);
     press(threadId, data[0] as string, message.messageId);
     expect(await pending).toBe(0);
@@ -183,7 +183,7 @@ describe("a press is single-use (AC5)", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-pk-0006", "release");
-    const pending = client.requestChoice("Pick", [["Alpha"], ["Beta"]], 5_000);
+    const pending = requestChoice(client, "Pick", [["Alpha"], ["Beta"]], 5_000);
     const { message, data } = await untilPicker(threadId);
     const forged = (data[0] as string).replace(/:\d+$/, ":9");
     press(threadId, forged, message.messageId);
@@ -199,7 +199,7 @@ describe("a press is bound to the person, the message, the topic and the session
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-pk-0007", "release");
-    const pending = client.requestChoice("Pick", [["Alpha"], ["Beta"]], 5_000, OWNER_ID);
+    const pending = requestChoice(client, "Pick", [["Alpha"], ["Beta"]], 5_000, OWNER_ID);
     const { message, data } = await untilPicker(threadId);
     press(threadId, data[0] as string, message.messageId, STRANGER_ID);
     await settle();
@@ -216,7 +216,7 @@ describe("a press is bound to the person, the message, the topic and the session
     expect(saved.ok).toBe(true);
     await rig.startServe();
     const { client, threadId } = await session("sess-pk-0010", "release");
-    const pending = client.requestChoice("Pick", [["Alpha"], ["Beta"]], 5_000, OWNER_ID);
+    const pending = requestChoice(client, "Pick", [["Alpha"], ["Beta"]], 5_000, OWNER_ID);
     const { message, data } = await untilPicker(threadId);
     const answered = rig.api.answeredCallbacks.length;
     press(threadId, data[0] as string, message.messageId, SECOND_ID);
@@ -234,7 +234,7 @@ describe("a press is bound to the person, the message, the topic and the session
     saveRemoteConfig(testConfig({ chatId: FAKE_CHAT_ID, allowedUserIds: [OWNER_ID, SECOND_ID] }), rig.dir);
     await rig.startServe();
     const { client, threadId } = await session("sess-pk-0011", "release");
-    const pending = client.requestChoice("Pick", [["Alpha"], ["Beta"]], 5_000);
+    const pending = requestChoice(client, "Pick", [["Alpha"], ["Beta"]], 5_000);
     const { message, data } = await untilPicker(threadId);
     press(threadId, data[0] as string, message.messageId, SECOND_ID);
     expect(await pending).toBe(0);
@@ -244,7 +244,7 @@ describe("a press is bound to the person, the message, the topic and the session
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-pk-0008", "release");
-    const pending = client.requestChoice("Pick", [["Alpha"], ["Beta"]], 5_000);
+    const pending = requestChoice(client, "Pick", [["Alpha"], ["Beta"]], 5_000);
     const { message, data } = await untilPicker(threadId);
     press(threadId, data[0] as string, message.messageId + 500);
     await settle();
@@ -259,7 +259,7 @@ describe("a press is bound to the person, the message, the topic and the session
     await rig.startServe();
     const a = await session("sess-pk-000a", "alpha");
     const b = await session("sess-pk-000b", "beta");
-    const pending = a.client.requestChoice("Pick", [["Alpha"], ["Beta"]], 5_000);
+    const pending = requestChoice(a.client, "Pick", [["Alpha"], ["Beta"]], 5_000);
     const { message, data } = await untilPicker(a.threadId);
     press(b.threadId, data[0] as string, message.messageId);
     await settle();
@@ -276,8 +276,8 @@ describe("a press is bound to the person, the message, the topic and the session
     await rig.startServe();
     const a = await session("sess-pk-000c", "alpha");
     const b = await session("sess-pk-000d", "beta");
-    const first = a.client.requestChoice("A?", [["x"], ["y"]], 600);
-    const second = b.client.requestChoice("B?", [["x"], ["y"]], 5_000);
+    const first = requestChoice(a.client, "A?", [["x"], ["y"]], 600);
+    const second = requestChoice(b.client, "B?", [["x"], ["y"]], 5_000);
     const pickerA = await untilPicker(a.threadId);
     const pickerB = await untilPicker(b.threadId);
     expect(pickerA.data[0]).not.toBe(pickerB.data[0]);
@@ -292,7 +292,7 @@ describe("a press after the prompt expired (AC5)", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-pk-0009", "release");
-    const pending = client.requestChoice("Pick", [["Alpha"], ["Beta"]], 300);
+    const pending = requestChoice(client, "Pick", [["Alpha"], ["Beta"]], 300);
     const { message, data } = await untilPicker(threadId);
     expect(await pending).toBeUndefined();
     await until(() => current(message.messageId).text.includes("Expired at"), "the expiry edit");
@@ -316,7 +316,7 @@ describe("a press after the prompt expired (AC5)", () => {
     let skewMs = 0;
     await rig.startServe({ service: { now: () => Date.now() + skewMs } });
     const { client, threadId } = await session("sess-pk-000f", "release");
-    const pending = client.requestChoice("Pick", [["Alpha"], ["Beta"]], 5_000);
+    const pending = requestChoice(client, "Pick", [["Alpha"], ["Beta"]], 5_000);
     const { message, data } = await untilPicker(threadId);
     // Past the 5 s the prompt was given; the real timer still has about 5 s to go.
     skewMs = 5_001;
@@ -333,7 +333,7 @@ describe("a press after the prompt expired (AC5)", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-pk-000e", "release");
-    const pending = client.requestChoice("Pick", [["Alpha"]], 300);
+    const pending = requestChoice(client, "Pick", [["Alpha"]], 300);
     const { message } = await untilPicker(threadId);
     expect(await pending).toBeUndefined();
     await until(() => current(message.messageId).text.includes("Expired at"), "the expiry edit");

@@ -89,8 +89,8 @@ async function rig(): Promise<Rig> {
           replies.push(text);
           return true;
         },
-        requestApproval: async () => "allow",
-        requestChoice: async () => undefined,
+        askApproval: async () => ({ decision: "allow" as const }),
+        askChoice: async () => ({ kind: "none" as const }),
       } as unknown as RemoteClientLike;
     },
   });

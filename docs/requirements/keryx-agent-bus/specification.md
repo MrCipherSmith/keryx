@@ -170,8 +170,7 @@ Kinds:
 | `lease-expired` | system, by whichever instance first sees a lease expired or its holder gone | none | no |
 
 `ack` is written only once the message has actually been placed in the agent's
-history, never on read. This follows the rule in `src/tui/external-delivery.ts`:
-never report as delivered what was not.
+history, never on read. The rule is: never report as delivered what was not.
 
 ### 4.3 Pause lease
 

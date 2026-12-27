@@ -158,7 +158,7 @@ test("AC4: the turn's abort signal reaches the gate scan, and an aborted turn is
     const signal = scanOptions?.signal;
     seenSignal = signal;
     if (signal === undefined) {
-      return { reviewId: "pr-1-all", packageDir: path.join(root, ".metaproject", "reviews", "pr-1-all"), blockers: ["missing artifacts: report.md"], signature: "never-aborted" };
+      return { reviewId: "pr-1-all", packageDir: path.join(root, ".metaproject", "reviews", "pr-1-all"), blockers: ["missing artifacts: report.md"] };
     }
     queueMicrotask(() => controller.abort());
     await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
@@ -174,7 +174,6 @@ const openReview = (): Awaited<ReturnType<typeof findReviewGateState>> => ({
   reviewId: "pr-1-all",
   packageDir: path.join(root, ".metaproject", "reviews", "pr-1-all"),
   blockers: ["missing artifacts: report.md"],
-  signature: "open",
 });
 
 test("a scan that aborts the turn and then RESOLVES the open review is not nudged (TP-004)", async () => {
@@ -315,7 +314,6 @@ const consolidationState = (): NonNullable<Awaited<ReturnType<typeof findReviewG
   reviewId: "pr-1-all",
   packageDir: ".metaproject/reviews/pr-1-all",
   blockers: ["raw observations are not reconciled"],
-  signature: "reconcile",
   rawResults: 22,
   plannedDispatches: 22,
 });
@@ -346,7 +344,7 @@ test("an empty round in a managed review is recorded and named, and only twice i
 
 test("shell history without a package or a Desktop round does not cause a review reminder", async () => {
   const { history } = await scripted([[{ kind: "text_delta", text: "Diagnostic finished." }, { kind: "model_end" }]], "hello", {
-    reviewGateState: async () => ({ ...consolidationState(), packageDir: "", blockers: ["no package"], signature: "unbound" }),
+    reviewGateState: async () => ({ ...consolidationState(), packageDir: "", blockers: ["no package"] }),
   });
   expect(history.some((m) => m.provenance === "harness" && m.content.includes("The managed review"))).toBe(false);
 });

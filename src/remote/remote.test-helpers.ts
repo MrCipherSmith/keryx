@@ -13,6 +13,8 @@ import {
   type RemoteConfig,
   REMOTE_CONFIG_SCHEMA_VERSION,
 } from "./config";
+import type { RemoteClient } from "./client";
+import type { ApprovalDecision } from "./protocol";
 import { FakeBotApi } from "./fake-bot-api";
 import { type DeliverMeta, type HubTimers, RemoteHub, type RemoteHubOptions } from "./hub";
 import { SESSION_LEASE_STALE_MS } from "../session/lease";
@@ -239,4 +241,21 @@ export function writeTokenFile(dir: string, token: string, mode = 0o600): string
   const file = path.join(remote, "bot-token");
   writeFileSync(file, `${token}\n`, { mode });
   return file;
+}
+
+/** The decision alone of {@link RemoteClient.askApproval}. */
+export async function requestApproval(client: RemoteClient, prompt: string, timeoutMs: number): Promise<ApprovalDecision> {
+  return (await client.askApproval(prompt, timeoutMs)).decision;
+}
+
+/** The pressed position alone of {@link RemoteClient.askChoice}, or undefined when nobody pressed. */
+export async function requestChoice(
+  client: RemoteClient,
+  text: string,
+  rows: string[][],
+  timeoutMs: number,
+  forUserId?: number,
+): Promise<number | undefined> {
+  const answer = await client.askChoice(text, rows, timeoutMs, forUserId === undefined ? {} : { forUserId });
+  return answer.kind === "index" ? answer.index : undefined;
 }

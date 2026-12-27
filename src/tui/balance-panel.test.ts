@@ -126,7 +126,7 @@ test("mountBalancePanel mounts NOTHING for providers without a balance endpoint"
   // The sidebar is a fixed-height column: three rows that permanently read "—"
   // are three rows taken off the panels below (Tools/Status/toast), which on an
   // 80x24 terminal simply fall off the screen. Nothing to show ⇒ zero height,
-  // the same rule the Subagents/Background-Jobs boxes follow.
+  // the same rule the Workspace box follows.
   const sidebar = makeSidebar();
   const handle = mountBalancePanel(sidebar, fakeOtui, {}, {
     provider: "zai",

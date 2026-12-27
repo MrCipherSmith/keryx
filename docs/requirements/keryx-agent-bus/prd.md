@@ -28,9 +28,8 @@ Verified against `main` at d6f864b3:
 
 The existing multi-agent machinery works only **inside** one shell process:
 
-- subagents and peer messaging in `src/harness/child/peer.ts`;
-- external children and per-addressee queues in `src/tui/addressee-queue.ts`
-  and `src/tui/external-delivery.ts`;
+- subagents in `src/harness/child/`;
+- external children in `src/tui/external-operator.ts`;
 - the worker fleet.
 
 RP-08 (`shared-agent-context-collaboration-worktrees`) plans cross-worktree

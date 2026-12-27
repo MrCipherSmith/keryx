@@ -779,8 +779,8 @@ otuiTest("transcript: an automatic and a manual restore each leave a notice line
         start: async () => ({ ok: true, name: "keryx-demo", threadId: 7, runTimeoutMs: 0, reused: false }),
         close: async () => undefined,
         reply: async () => true,
-        requestApproval: async () => "deny" as const,
-        requestChoice: async () => undefined,
+        askApproval: async () => ({ decision: "deny" as const }),
+        askChoice: async () => ({ kind: "none" as const }),
       }) as unknown as RemoteClientLike;
     const host: RemoteBridgeHost = {
       sessionId: () => "sess-tui-1",

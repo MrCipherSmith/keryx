@@ -13,7 +13,7 @@
 // seam in the whole subsystem is the process spawn, and it lives elsewhere.
 //
 // The vendor event vocabularies are folded onto ONE canonical `ExternalEvent`
-// set so `reduceAgents`/`reduceState` consume external children unchanged.
+// set so `reduceAgents` consumes external children unchanged.
 
 /** Permission level a dispatch may request for an external child. */
 export type ExternalSandbox = "read-only" | "worktree-write";

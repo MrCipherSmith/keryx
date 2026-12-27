@@ -15,7 +15,7 @@ import { FakeBotApi, type FakeSentMessage } from "./fake-bot-api";
 import { OutboundQueue } from "./outbound-queue";
 import { OWN_ANSWER_BUTTON_LABEL, OWN_ANSWER_WINDOW_MS, OWN_REPLY_PROMPT, ownCallbackData, parseChoiceCallback, parseOwnCallback } from "./protocol";
 import { makeRig, type Rig } from "./remote.http.test-helpers";
-import { FAKE_CHAT_ID, OWNER_ID, settle, testConfig, until } from "./remote.test-helpers";
+import { FAKE_CHAT_ID, OWNER_ID, settle, testConfig, until, requestApproval, requestChoice } from "./remote.test-helpers";
 
 const SECOND_ID = 4343;
 const LATE_NOTE = "no longer open";
@@ -184,7 +184,7 @@ describe("only the reply to the armed message resolves (AC5)", () => {
     await rig.startServe();
     const { client, threadId } = await session("sess-own-fwd2", "release");
     let decision: string | undefined;
-    void client.requestApproval("Run it?", 5_000).then((answer) => { decision = answer; });
+    void requestApproval(client, "Run it?", 5_000).then((answer) => { decision = answer; });
     const prompt = await untilPrompt(threadId);
     rig.api.pushMessage({ fromId: OWNER_ID, text: "allow", threadId, forwarded: true });
     await until(() => lines.length === 1, "the forwarded line");
@@ -397,7 +397,7 @@ describe("the question is shown once, and closed when answered elsewhere (AC7)",
     lines = [];
     await rig.startServe();
     const { client, threadId } = await session("sess-own-0013", "release");
-    const pending = client.requestChoice("Pick a model", [["Alpha"], ["Beta"]], 5_000);
+    const pending = requestChoice(client, "Pick a model", [["Alpha"], ["Beta"]], 5_000);
     const prompt = await untilPrompt(threadId);
     expect(ownButton(prompt)).toBeUndefined();
     expect(JSON.stringify(prompt.inlineKeyboard)).not.toContain(OWN_ANSWER_BUTTON_LABEL);
@@ -415,7 +415,7 @@ describe("the question is shown once, and closed when answered elsewhere (AC7)",
     const ownPrompt = await untilPrompt(threadId, 0);
     const forged = ownButton(ownPrompt) as string;
     let plain: number | undefined | "pending" = "pending";
-    void client.requestChoice("Pick a model", [["Alpha"], ["Beta"]], 5_000).then((value) => {
+    void requestChoice(client, "Pick a model", [["Alpha"], ["Beta"]], 5_000).then((value) => {
       plain = value;
     });
     const plainPrompt = await untilPrompt(threadId, 1);
@@ -583,7 +583,7 @@ describe("approvals have no own-answer path (AC8)", () => {
       const { client, threadId } = await session(`sess-own-08-${word}`, "release");
 
       let decision: string | undefined;
-      void client.requestApproval("Run `rm -rf build`?", 5_000).then((value) => {
+      void requestApproval(client, "Run `rm -rf build`?", 5_000).then((value) => {
         decision = value;
       });
       await until(() => rig.api.sentTo(threadId).some((message) => (message.inlineKeyboard ?? []).flat().some((button) => button.callback_data?.startsWith("ap:"))), "the approval");
@@ -624,7 +624,7 @@ describe("approvals have no own-answer path (AC8)", () => {
     lines = [];
     await rig.startServe();
     const { client, threadId } = await session("sess-own-0018", "release");
-    void client.requestApproval("Run `ls`?", 5_000);
+    void requestApproval(client, "Run `ls`?", 5_000);
     await until(() => rig.api.sentTo(threadId).some((message) => (message.inlineKeyboard ?? []).flat().some((button) => button.callback_data?.startsWith("ap:"))), "the approval");
     const approval = rig.api.sentTo(threadId).find((message) => (message.inlineKeyboard ?? []).flat().some((button) => button.callback_data?.startsWith("ap:"))) as FakeSentMessage;
     const own = client.askChoice("Which way?", OPTIONS, 5_000, { own: true });

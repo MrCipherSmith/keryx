@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { decideReviewGate, findReviewGateState, keryxReviewInvocations, reviewRunSeenInHistory, sessionBinding, stripHeredocBodies } from "./completion-gate";
+import { decideReviewGate, findReviewGateState, keryxReviewInvocations, sessionBinding, SessionReviewTracker, stripHeredocBodies } from "./completion-gate";
 import { openReviewRound, reviewStatePath, updateReviewRound } from "./review-state";
 import { releaseSessionReview } from "./active-review";
 
@@ -215,16 +215,6 @@ test("a round with no package lets a package this session named itself win, neve
   expect(found?.packageDir).toBe(mine);
 });
 
-test("a bound session's signature does not move with another session's writes under data/review", async () => {
-  const pkg = await writePackage("2026-r05");
-  await desktopReview(9464, "session-a", pkg);
-  const before = await findReviewGateState(root, 0, {}, { sessionIds: ["session-a"] });
-  await mkdir(path.join(root, ".metaproject", "data", "review"), { recursive: true });
-  await writeFile(path.join(root, ".metaproject", "data", "review", "other-session.json"), "{}");
-  const after = await findReviewGateState(root, 0, {}, { sessionIds: ["session-a"] });
-  expect(after?.signature).toBe(before?.signature);
-});
-
 test("heredoc reading: a body fed to a shell, a quoted or arithmetic << and an unterminated body keep their commands", () => {
   expect(stripHeredocBodies("bash <<EOF\nkeryx review start\nEOF")).toContain("keryx review start");
   expect(stripHeredocBodies("echo $((1<<n))\nkeryx review status x")).toContain("keryx review status x");
@@ -245,7 +235,7 @@ test("a line that starts `keryx review` inside a heredoc body is data, not a rev
   const command = "python3 - <<'EOF'\nbody = 1\nkeryx review ledger build --package $P\nEOF";
   expect(stripHeredocBodies(command)).toBe("python3 - <<'EOF'");
   const history = [{ toolCalls: [{ name: "shell_exec", arguments: JSON.stringify({ command: "cat > t.sh <<EOF\nkeryx review start --pr 1\nEOF" }) }] }];
-  expect(reviewRunSeenInHistory(history)).toBe(false);
+  expect(new SessionReviewTracker(process.cwd()).update(history).runSeen === true).toBe(false);
   // Commands around the heredoc still count, and a here-string is not a heredoc.
-  expect(reviewRunSeenInHistory([{ toolCalls: [{ name: "shell_exec", arguments: JSON.stringify({ command: "keryx review status pr-1 <<< x\nkeryx review start" }) }] }])).toBe(true);
+  expect(new SessionReviewTracker(process.cwd()).update([{ toolCalls: [{ name: "shell_exec", arguments: JSON.stringify({ command: "keryx review status pr-1 <<< x\nkeryx review start" }) }] }]).runSeen).toBe(true);
 });

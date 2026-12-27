@@ -1,7 +1,7 @@
 // Flow 295 T9 (AC10, AC13, AC14): the sidebar's Schedules section.
 //
 // It is mounted right after flow 300's Governance and Triggers sections (the fixed order
-// sb-jobs → sb-governance → sb-triggers → sb-schedules), and reads through the same seam,
+// sb-governance → sb-triggers → sb-schedules), and reads through the same seam,
 // `./trigger-ledger.ts`. It shows exactly the entries `isScheduledEntry` keeps. The Triggers
 // section shows only a "N scheduled" count for them.
 //

@@ -77,49 +77,18 @@ export interface OpenAiProviderDeps {
   readonly idleTimeoutMs?: number;
 }
 
-/** One model advertised by {@link OpenAiProvider.descriptorDocument}. */
-export interface OpenAiModelDescriptor {
-  modelId: string;
-  revision: string;
-}
-
-/**
- * The durable, schema-validating descriptor document for the OpenAI provider.
- * Validates against the frozen `provider-descriptor.schema.json` with
- * storage/retention/continuation pinned to `false` (storage-off contract).
- */
-export interface OpenAiProviderDescriptorDocument {
-  schemaVersion: number;
-  providerId: string;
-  providerRevision: string;
-  models: OpenAiModelDescriptor[];
-  capabilities: {
-    streaming: boolean;
-    tools: boolean;
-    parallelToolCalls: boolean;
-    cancellation: boolean;
-    structuredOutput?: boolean;
-  };
-  remoteState: { storage: false; retention: false; continuation: false };
-}
-
 /** Public OpenAI Responses API base URL used when the grant supplies none. */
 const DEFAULT_BASE_URL = "https://api.openai.com";
 /**
- * This adapter's provider id — advertised on `describe()`/`descriptorDocument()`
+ * This adapter's provider id — advertised on `describe()`
  * and the value a {@link ProviderReplayItem} must carry for
  * {@link toResponsesInput} to replay it (flow 268 T14). A replay item
  * stamped with a different provider's id is never this adapter's to
  * interpret and is ignored.
  */
 const PROVIDER_ID = "openai";
-/** Stable provider revision advertised by `describe()` / `descriptorDocument()`. */
+/** Stable provider revision advertised by `describe()`. */
 const PROVIDER_REVISION = "openai-responses-2026-08";
-/** The single model this adapter fixture pins. */
-const DEFAULT_MODEL: OpenAiModelDescriptor = {
-  modelId: "gpt-4.1",
-  revision: "2026-08",
-};
 
 /** A normalized event without its per-attempt bookkeeping fields. */
 type EventBody = Omit<NormalizedEvent, "sequence" | "attemptId">;
@@ -504,23 +473,6 @@ export class OpenAiProvider implements ProviderPort {
     };
   }
 
-  descriptorDocument(): OpenAiProviderDescriptorDocument {
-    return {
-      schemaVersion: 1,
-      providerId: this.providerId,
-      providerRevision: PROVIDER_REVISION,
-      models: [{ modelId: this.deps.codex === undefined ? DEFAULT_MODEL.modelId : "gpt-5.4", revision: DEFAULT_MODEL.revision }],
-      capabilities: {
-        streaming: true,
-        tools: true,
-        parallelToolCalls: true,
-        cancellation: true,
-        structuredOutput: true,
-      },
-      remoteState: { storage: false, retention: false, continuation: false },
-    };
-  }
-
   async *stream(request: NormalizedRequest, opts: StreamOptions): AsyncIterable<NormalizedEvent> {
     let sequence = 0;
     const stamp = (body: EventBody): NormalizedEvent => ({ ...body, sequence: sequence++, attemptId: opts.attemptId });
@@ -666,9 +618,8 @@ export class OpenAiProvider implements ProviderPort {
             // `store: false`: the same docs page confirms `encrypted_content`
             // is populated "when store is false" — required to get the
             // opaque bytes this adapter replays, and consistent with this
-            // adapter's storage-off contract (`descriptorDocument().
-            // remoteState` pins storage/retention/continuation to `false`;
-            // this adapter never sends a `previous_response_id`
+            // adapter's storage-off contract (this
+            // adapter never sends a `previous_response_id`
             // continuation, only a full replayed `input` array).
             store: false,
           }

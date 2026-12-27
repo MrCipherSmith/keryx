@@ -1,6 +1,6 @@
 // A bridge on a fake client, for the command tests of flow 387. No network, no serve.
 
-import type { InboundMeta, RemoteClientOptions, StartResult } from "./client";
+import type { ChoiceAnswer, InboundMeta, RemoteClientOptions, StartResult } from "./client";
 import type { CommandOutcome } from "./command-router";
 import type { MessageState } from "./protocol";
 import { RemoteBridge, type RemoteBridgeHost, type RemoteClientLike } from "./shell-bridge";
@@ -44,13 +44,13 @@ export interface CommandHarnessOptions {
   queuedCommandLimitMs?: number;
   /** The run limit serve delivered, in milliseconds; 0 (the default) is no limit. */
   runTimeoutMs?: number;
-  /** When set, serve refuses every question with this reason (the 429 and 409 answers); the fake then offers `askChoice`. */
+  /** When set, serve refuses every question with this reason (the 429 and 409 answers). */
   refuseChoice?: string;
   progressIntervalMs?: number;
   progressToolThreshold?: number;
   sessionState?: RemoteBridgeHost["sessionState"];
   turnRunning?: RemoteBridgeHost["turnRunning"];
-  /** Answer for `askApproval` (flow 396). Absent: the fake has no such method, as an old client. */
+  /** Answer for `askApproval` (flow 396). Absent: every question is denied. */
   askApproval?: NonNullable<RemoteClientLike["askApproval"]>;
 }
 
@@ -127,16 +127,17 @@ export function commandHarness(opts: CommandHarnessOptions = {}) {
           fake.replies.push(text);
           return true;
         },
-        requestApproval: async () => "deny" as const,
-        ...(opts.askApproval !== undefined ? { askApproval: opts.askApproval } : {}),
+        askApproval: opts.askApproval ?? (async () => ({ decision: "deny" as const })),
         reportState: async (updateId: number, state: MessageState) => {
           fake.reported.push([updateId, state]);
         },
-        ...(opts.refuseChoice !== undefined ? { askChoice: async () => ({ kind: "none" as const, refusal: opts.refuseChoice as string }) } : {}),
-        requestChoice: (text: string, rows: string[][], timeoutMs: number) =>
-          new Promise<number | undefined>((resolve) => {
+        askChoice: async (text: string, rows: string[][], timeoutMs: number): Promise<ChoiceAnswer> => {
+          if (opts.refuseChoice !== undefined) return { kind: "none", refusal: opts.refuseChoice };
+          const index = await new Promise<number | undefined>((resolve) => {
             fake.choices.push({ text, rows, timeoutMs, answer: resolve });
-          }),
+          });
+          return index === undefined ? { kind: "none" } : { kind: "index", index };
+        },
       };
       client = fake as unknown as CommandClient;
       return client;

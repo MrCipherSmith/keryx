@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import { createMetaprojectAdapter } from "./metaproject-adapter";
-import { METAPROJECT_OPERATIONS, toInteractiveTools, toToolDefinitions } from "./metaproject-operations";
+import { METAPROJECT_OPERATIONS, toInteractiveTools } from "./metaproject-operations";
 import { assertP0Purity, snapshotProject } from "../../memory/p0-test-utils";
 
 const FIXTURE = path.join(import.meta.dir, "..", "..", "..", "fixtures", "memory-reliability-p0");
@@ -36,14 +36,12 @@ test("P0-5: unified memory_search keeps read-only risk and projection parity", a
   const op = METAPROJECT_OPERATIONS.find((candidate) => candidate.name === "memory_search");
   expect(op).toBeDefined();
   expect(op?.risk).toBe("read");
-  expect(toToolDefinitions(METAPROJECT_OPERATIONS).find((tool) => tool.toolId === "metaproject:memory_search")?.risk).toBe("read");
   const interactive = toInteractiveTools(METAPROJECT_OPERATIONS, {
     searchCode: async () => ({ pattern: "", output: "", isError: false }),
     graphAffected: async ({ target }) => ({ target, affected: [] }),
     graphQuery: async ({ query }) => ({ query, cycles: [] }),
     memorySearch: async ({ query }) => ({ query, hits: [] }),
     readWiki: async ({ path: filePath }) => ({ path: filePath, content: "", isError: false }),
-    describeContext: async () => ({ root: "/tmp", graphNodes: 0, graphEdges: 0, hasWikiIndex: false }),
   });
   expect(interactive.find((tool) => tool.definition.name === "memory_search")?.definition.risk).toBe("read");
 });

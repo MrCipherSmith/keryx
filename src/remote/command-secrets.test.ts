@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { commandHarness, SECRET, waitFor } from "./command.test-helpers";
 import { makeRig, type Rig } from "./remote.http.test-helpers";
-import { until } from "./remote.test-helpers";
+import { until, requestApproval, requestChoice } from "./remote.test-helpers";
 
 const KEY_BODY = "AbCdEfGhIjKlMnOp";
 
@@ -142,7 +142,7 @@ describe("serve redacts what it sends to the topic, whatever the shell sent (AC1
 
   it("redacts the text of a question", async () => {
     const { client, threadId } = await open("sess-sec-0003");
-    const pending = client.requestChoice(`Run with ${SECRET}?`, [["Yes"], ["No"]], 200);
+    const pending = requestChoice(client, `Run with ${SECRET}?`, [["Yes"], ["No"]], 200);
     await until(() => rig.api.sentTo(threadId).some((message) => message.text.includes("Run with")), "the question");
     expect(topic(threadId)).not.toContain(KEY_BODY);
     expect(await pending).toBeUndefined();
@@ -150,7 +150,7 @@ describe("serve redacts what it sends to the topic, whatever the shell sent (AC1
 
   it("redacts the label of a question's button", async () => {
     const { client, threadId } = await open("sess-sec-0004");
-    const pending = client.requestChoice("Pick one", [[`k ${SECRET.slice(0, 50)}`], ["plain"]], 200);
+    const pending = requestChoice(client, "Pick one", [[`k ${SECRET.slice(0, 50)}`], ["plain"]], 200);
     await until(() => rig.api.sentTo(threadId).some((message) => message.inlineKeyboard !== undefined), "the picker");
     expect(topic(threadId)).not.toContain(KEY_BODY);
     expect(await pending).toBeUndefined();
@@ -158,7 +158,7 @@ describe("serve redacts what it sends to the topic, whatever the shell sent (AC1
 
   it("redacts the prompt of an approval", async () => {
     const { client, threadId } = await open("sess-sec-0005");
-    const pending = client.requestApproval(`run curl with ${SECRET}`, 200);
+    const pending = requestApproval(client, `run curl with ${SECRET}`, 200);
     await until(() => rig.api.sentTo(threadId).some((message) => message.text.includes("Approval needed")), "the approval");
     expect(topic(threadId)).not.toContain(KEY_BODY);
     await pending;

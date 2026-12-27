@@ -1,8 +1,6 @@
-// Background job inspector + clickable sidebar list (flow 173, T4/T5, AC8).
-// Presentation only: `BackgroundJobStore` owns job state. TUI open goes
-// through `openModal` from `./modal-host`. No private overlay. Structural
-// mirror of `subagent-inspector.ts` (flow 162) — same host, same
-// no-private-overlay rule, same `onMouseDown`-per-row sidebar pattern.
+// Background job inspector (flow 173, T4/T5, AC8). Presentation only:
+// `BackgroundJobStore` owns job state, and the caller passes the modal host.
+// Structural mirror of `subagent-inspector.ts` (flow 162).
 //
 // Differences from the subagent inspector, all deliberate:
 //   - Tabs are "Output"/"Meta" (not "Work"/"Meta") — a job has raw
@@ -15,19 +13,15 @@
 //     has no generic custom-action hook to bind a literal "k" keypress to;
 //     rather than add one (real, separate `modal-host.ts` scope), the kill
 //     action is rendered as a CLICKABLE row inside the Meta tab body — the
-//     same `onMouseDown` idiom already used for sidebar rows and the modal's
+//     same `onMouseDown` idiom already used by the modal's
 //     own tab strip/close-hint. The footer's `k: kill` entry stays a static
 //     key-hint label only (same as `←/→`/`esc`, which are ALSO not bound via
 //     a generic action table today).
 
-import { openModal } from "./modal-host";
-import { SIDEBAR_TEXT_WIDTH } from "./shell-chrome";
 import type { JobRegistry } from "../harness/tool/builtin/background-job-registry";
 import {
-  formatJobListHeader,
   formatJobMeta,
   formatJobOutput,
-  formatJobRow,
   type BackgroundJobEntry,
   type BackgroundJobStore,
   type BackgroundJobStoreHint,
@@ -256,69 +250,3 @@ export function presentJobInspector(
   return handle;
 }
 
-/** Open the shared host on Output + Meta. No-op when OpenTUI/chrome/id is missing. */
-export function openJobInspector(
-  otui: Parameters<typeof openModal>[0],
-  chrome: Parameters<typeof openModal>[1],
-  options: PresentJobInspectorOptions,
-): ModalHandle | undefined {
-  return presentJobInspector(
-    (hostOtui, hostChrome, input) => openModal(hostOtui as typeof otui, hostChrome as typeof chrome, input),
-    otui,
-    chrome,
-    options,
-  );
-}
-
-export type PaintBackgroundJobSidebarOptions = {
-  width?: number;
-  onOpen: (id: string) => void;
-};
-
-type SidebarParent = {
-  add?: (child: unknown) => void;
-  getChildren?: () => unknown[];
-  remove?: (child: unknown) => void;
-};
-
-/** Rebuild the clickable Background Jobs list. Each row opens the inspector. */
-export function paintBackgroundJobSidebar(
-  otui: unknown,
-  renderer: unknown,
-  parent: unknown,
-  entries: readonly BackgroundJobEntry[],
-  options: PaintBackgroundJobSidebarOptions,
-): void {
-  const box = parent as SidebarParent;
-  const ctor = (otui as OtuiLike).TextRenderable;
-  if (box.add === undefined || ctor === undefined) {
-    return;
-  }
-  if (box.getChildren !== undefined && box.remove !== undefined) {
-    for (const child of [...box.getChildren()]) {
-      box.remove(child);
-    }
-  }
-  if (entries.length === 0) {
-    return;
-  }
-  const width = options.width ?? SIDEBAR_TEXT_WIDTH;
-  box.add(
-    new ctor(renderer, {
-      id: "sb-jobs-h",
-      content: formatJobListHeader(entries.length),
-    }),
-  );
-  for (const entry of entries) {
-    const id = entry.jobId;
-    box.add(
-      new ctor(renderer, {
-        id: `sb-job-${id}`,
-        content: formatJobRow(entry, width),
-        onMouseDown: () => {
-          options.onOpen(id);
-        },
-      }),
-    );
-  }
-}
