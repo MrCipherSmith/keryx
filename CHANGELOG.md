@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Keryx Desktop: a link to a project file in a session's messages opens the file in the side panel's Files tab. A line in the link (`file.ts:42`, `file.ts#L42`) is marked and scrolled to. Only files inside the session's project open; links in pull request and issue text are unchanged.
+
 ### Changed
 
 - `keryx ctx rg`, `read`, `run` and `diff` load only the small bundle the hooks use, so they start several times faster. Their output is the same.
