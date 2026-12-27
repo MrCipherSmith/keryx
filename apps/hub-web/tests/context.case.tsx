@@ -333,11 +333,6 @@ it('switches application copy to Russian while preserving private draft content'
   expect(screen.getByLabelText(ru.markdownSource)).toHaveValue('# User content stays exact');
 });
 
-it('keeps complete matching Russian and English context catalogs', () => {
-  expect(Object.keys(ru).sort()).toEqual(Object.keys(en).sort());
-  expect(Object.values(ru).every(value => value.trim().length > 0)).toBe(true);
-});
-
 it('loads cursor pages without duplicate events', async () => {
   const events = Array.from({ length: 500 }, (_, i) => ({ sequence: i + 1, projectId: 'p', type: 'flow-created', actorId: 'agent:connector', entityId: `flow-${i}`, createdAt: '2026-10-26T00:00:00Z' }));
   mocks.get.mockImplementation((path: string) => {

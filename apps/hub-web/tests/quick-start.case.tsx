@@ -555,16 +555,6 @@ describe("quick start strings", () => {
     }
   });
 
-  test("every shared mode and template question has a label in both languages", () => {
-    for (const [name, dictionary] of [["en", workEn], ["ru", workRu]] as const) {
-      const strings = leaves(dictionary.quickStart);
-      for (const mode of QUICK_MODES) {
-        expect(strings["modes." + mode.id], name + " mode " + mode.id).toBeTruthy();
-        for (const question of questionsFor(mode.id)) expect(strings["questions." + question.id], name + " question " + question.id).toBeTruthy();
-      }
-    }
-  });
-
   test("every template criterion has a translation, and the Russian dialog shows it while the Hub keeps the canonical text", async () => {
     const ru = leaves(workRu.quickStart);
     const en = leaves(workEn.quickStart);

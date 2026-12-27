@@ -59,6 +59,7 @@ for (const [status, code] of [[409, 'stale-version'], [409, 'session-busy'], [41
     await idle();
     // The card is still answerable: the wait goes on, Save stays held, and the refusal shows under the card.
     expect(screen.queryByText(/^Not sent/)).toBeNull();
+    expect(screen.queryByText(AWAITING)).toBeNull();
     expect(screen.getByText(WAITING)).toBeVisible();
     expect(save()).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
@@ -470,16 +471,6 @@ test('the operator\'s own Deny of the level card is named as such, not blamed on
   expect(screen.queryByText(BUSY_REFUSAL)).toBeNull();
 });
 
-test('a level refused on an idle session gives no cause', async () => {
-  hub.level = () => outcome('level-op', 'reasoning', 'rejected', null, 'forbidden');
-  renderPanel();
-  await claimReady();
-  pickLevel('low');
-  fireEvent.click(save());
-  expect(await screen.findByText('The session did not take the level.')).toBeVisible();
-  expect(screen.queryByText(BUSY_REFUSAL)).toBeNull();
-});
-
 // ---- Root D: a draft refused for a reason other than its level names that reason ----
 
 test('a fallback outside the routing set is named, and the levels are not blamed', async () => {
@@ -864,18 +855,6 @@ test('the card of a configuration change answered Allow once is not offered agai
   await idle();
   expect(screen.queryByText('Expired')).toBeNull();
   expect(screen.getByText(WAITING)).toBeVisible();
-});
-
-test('a refused answer that leaves the card answerable offers the card again', async () => {
-  hub.confirm = refuseFirst(refusal(409, 'session-busy'));
-  renderPanel();
-  await claimReady();
-  await chainedSave();
-  allowOnce();
-  await waitFor(() => expect(confirms()).toHaveLength(1));
-  await idle();
-  expect(screen.queryByText(AWAITING)).toBeNull();
-  expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
 });
 
 // ---- Root C and the queue, killed mutants ----

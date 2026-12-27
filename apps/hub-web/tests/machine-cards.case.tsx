@@ -148,49 +148,6 @@ test("more sessions appends a page without hiding the first page", async () => {
   );
 });
 
-test("Flow association comes only from the active run and approval state is distinct from idle", async () => {
-  const original = vi.mocked(fetch).getMockImplementation()!;
-  vi.mocked(fetch).mockImplementation(async (url, init) => {
-    const path = String(url);
-    if (path.includes("/projects/p/sessions?"))
-      return Response.json({
-        sessions: [{ ...sessionFixture, activeRunId: "r", state: "busy" }],
-        cursor: 1,
-        hasMore: false,
-      });
-    if (path.endsWith("/runs/r"))
-      return Response.json({
-        runId: "r",
-        sessionId: "s",
-        projectId: "p",
-        machineId: "m",
-        checkoutId: "c",
-        state: "waiting-approval",
-        association: {
-          mode: "flow",
-          flowId: "f",
-          expectedFlowVersion: 1,
-          specDigest: "a".repeat(64),
-          criteriaDigest: "a".repeat(64),
-        },
-      });
-    return original(url, init);
-  });
-  show();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Details: Test session" }),
-  );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Active run Flow: f" }),
-  );
-  expect(navigate).toHaveBeenCalledWith({
-    projectId: "p",
-    tab: "flows",
-    flowId: "f",
-  });
-  expect(screen.getByText("Waiting for approval")).toBeVisible();
-});
-
 test("machine metadata resolves a candidate digest to provider and model without displaying the full digest", async () => {
   const candidateId = "a".repeat(64);
   const original = vi.mocked(fetch).getMockImplementation()!;
@@ -284,6 +241,9 @@ test('collapsed machine sessions expose active-run approval attention without lo
  expect(screen.getByRole('button',{name:'Details: Test session'})).toHaveAttribute('aria-expanded','false');
  expect(screen.getByRole('button',{name:'Active run Flow: f'})).toBeVisible();
  expect(requests.filter(path=>path.includes('/routing'))).toHaveLength(0);
+ expect(screen.getByText('Waiting for approval')).toBeVisible();
+ fireEvent.click(screen.getByRole('button',{name:'Active run Flow: f'}));
+ expect(navigate).toHaveBeenCalledWith({projectId:'p',tab:'flows',flowId:'f'});
 });
 
 function serveSessions(sessions: Partial<typeof sessionFixture>[]) {

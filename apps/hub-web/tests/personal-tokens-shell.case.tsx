@@ -99,17 +99,6 @@ describe("personal tokens page inside the shell", () => {
     expect(window.location.search).toBe("?view=tokens");
   });
 
-  test("switching project keeps the tokens tab", async () => {
-    hub();
-    goTo("?view=tokens");
-    render(<App />);
-    await screen.findByRole("heading", { level: 1, name: "Personal tokens" });
-    await screen.findByRole("option", { name: "Alpha project" });
-    fireEvent.change(screen.getByLabelText("Project", { exact: true }), { target: { value: "alpha" } });
-    await waitFor(() => expect(window.location.search).toBe("?project=alpha&view=tokens"));
-    expect(screen.getByRole("heading", { level: 1, name: "Personal tokens" })).toBeInTheDocument();
-  });
-
   test("a token value shown once survives a project switch", async () => {
     hub();
     goTo("?view=tokens");
@@ -121,7 +110,7 @@ describe("personal tokens page inside the shell", () => {
     const value = (await screen.findByLabelText("Token value")) as HTMLInputElement;
     expect(value.value).toBe(secret);
     fireEvent.change(screen.getByLabelText("Project", { exact: true }), { target: { value: "alpha" } });
-    await waitFor(() => expect(window.location.search).toContain("project=alpha"));
+    await waitFor(() => expect(window.location.search).toBe("?project=alpha&view=tokens"));
     expect(screen.getByRole("heading", { level: 1, name: "Personal tokens" })).toBeInTheDocument();
     expect((screen.getByLabelText("Token value") as HTMLInputElement).value).toBe(secret);
     fireEvent.change(screen.getByLabelText("Project", { exact: true }), { target: { value: "" } });

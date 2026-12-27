@@ -151,7 +151,7 @@ describe("personal tokens page", () => {
     renderHub(<PersonalTokensView />, context(personal));
     fireEvent.click(await screen.findByRole("button", { name: "Revoke: Laptop" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
-    expect(await screen.findByText(/^The token could not be revoked\./)).toBeInTheDocument();
+    expect(await screen.findByText(/^The token could not be revoked\..*\(not-found\)/)).toBeInTheDocument();
     expect(screen.getByText("Laptop")).toBeInTheDocument();
     expect(screen.getByText("Active")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Revoke: Laptop" })).toBeInTheDocument();
@@ -163,7 +163,7 @@ describe("personal tokens page", () => {
       healthy ? reply({ tokens: [token("t-1", "Laptop")] }) : failure("request-failed", 500),
     );
     renderHub(<PersonalTokensView />, context(personal));
-    expect(await screen.findByText(/The tokens could not be loaded/)).toBeInTheDocument();
+    expect(await screen.findByText(/The tokens could not be loaded\..*\(request-failed\)/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Create token" })).toBeDisabled();
     healthy = true;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -362,22 +362,6 @@ describe("personal tokens page: revoke rows, errors and layout", () => {
     expect(fetchSpy.mock.calls.some(([url]) => String(url) === "/hub/v1/personal-tokens/a%2Fb")).toBe(true);
   });
 
-  test("revoke failures name the cause", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) =>
-      init?.method === "DELETE" ? failure("not-found", 404) : reply({ tokens: [token("t-1", "Laptop")] }),
-    );
-    renderHub(<PersonalTokensView />, context(personal));
-    fireEvent.click(await screen.findByRole("button", { name: "Revoke: Laptop" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
-    expect(await screen.findByText(/The token could not be revoked\..*\(not-found\)/)).toBeInTheDocument();
-  });
-
-  test("a failed load shows the cause", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => failure("request-failed", 500));
-    renderHub(<PersonalTokensView />, context(personal));
-    expect(await screen.findByText(/The tokens could not be loaded\..*\(request-failed\)/)).toBeInTheDocument();
-  });
-
   test("a failed refetch keeps the last good list beside the error", async () => {
     let healthy = true;
     vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
@@ -451,6 +435,8 @@ describe("personal tokens page: focus and announcements", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Revoke: Laptop" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
     await screen.findByText(/could not be revoked/);
+    // A definite refusal does not claim the Hub failed to confirm.
+    expect(screen.queryByText(/did not confirm the request/)).not.toBeInTheDocument();
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Revoke: Laptop" })),
     );
@@ -510,15 +496,6 @@ describe("personal tokens page: focus and announcements", () => {
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Revoke: Laptop" })),
     );
     expect(screen.getByTestId("personal-token-announcer").textContent).toBe("");
-  });
-
-  test("a definite refusal of a revoke does not claim the Hub failed to confirm", async () => {
-    listWith([token("t-1", "Laptop")]);
-    renderHub(<PersonalTokensView />, context(personal));
-    fireEvent.click(await screen.findByRole("button", { name: "Revoke: Laptop" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
-    await screen.findByText(/could not be revoked/);
-    expect(screen.queryByText(/did not confirm the request/)).not.toBeInTheDocument();
   });
 
   test("a finished revoke does not take focus from a control the person moved to", async () => {
