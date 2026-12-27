@@ -12,7 +12,7 @@ const root = resolve(import.meta.dir, "..");
  * The parity variants that run a live owned turn (approvals, questions, interrupt, the full inventory) run under a profile
  * whose isolation is required-fail-closed, so the built-in gate hooks stay sandboxed: on a host without the platform
  * launcher (sandbox-exec on macOS, bwrap on Linux) `keryx.security-check-input` refuses every such turn before the
- * provider. Those tests skip only where the launcher is absent; the macOS real-host CI job runs this file with zero skips.
+ * provider. Those tests skip only where the launcher is absent; the CI jobs `linux-sandbox` and, daily, macOS real-host legs run this file with zero skips.
  */
 const launcher = detectSandboxLauncher();
 const needsSandbox = launcher.available ? "" : ` (skipped: live turns need the OS sandbox launcher; ${launcher.reason})`;

@@ -49,7 +49,9 @@ env:
 #     Runner of type hosted"), against 5 of 66 on Intel, also when nothing else
 #     of ours was running. The one leg an Intel Mac cannot stand in for, the
 #     darwin-arm64 native binary, still runs on a PR that changes the
-#     dependencies. The price: a regression only Apple Silicon shows is found
+#     dependencies. The Hub remote-session tests are too slow for an Intel Mac
+#     and run on Linux instead. The price: a regression only Apple Silicon (or,
+#     for those Hub tests, only macOS) shows is found
 #     up to a day later. GitHub plans more Macs for January-February 2027;
 #     measure the arm64 labels again then.
 #   * a push to main runs AC8 in the same five partitions as a PR, and skips it
@@ -775,8 +777,8 @@ jobs:
     # its 7 minutes of work.
     #
     # A pull request gets an Intel Mac, the daily and manual runs Apple Silicon
-    # (see the top of this file). Nothing these steps test depends on the CPU;
-    # what they need is macOS.
+    # (see the top of this file). The sandbox and pty steps need macOS, not a
+    # particular CPU.
     name: macOS real-host legs — OS sandbox + TUI pty launch
     needs: changes
     if: ${{ github.event_name != 'push' && needs.changes.outputs.real_host == 'true' }}
@@ -826,8 +828,14 @@ jobs:
       # required-fail-closed profile, and the serve-path trial resolves the
       # production `remote-restricted` profile, which refuses `containment-missing`
       # without a launcher. Both files skip exactly those tests where no launcher
-      # exists, so this zero-skip run proves the macOS behavior on every PR.
+      # exists, so this zero-skip run proves the macOS behavior.
+      #
+      # Not on a pull request: they are timing-bound, and an Intel Mac takes about
+      # twice as long as Apple Silicon. On 2026-12-27 a gate hook and two waits
+      # ran out there. A pull request with the same paths runs both files, with
+      # zero skips, in `linux-sandbox`.
       - name: Hub remote-session legs — native parity, serve-path trial (fail on skip)
+        if: ${{ github.event_name != 'pull_request' }}
         run: |
           bun ./scripts/opentui-tests-no-skips.ts \
             scripts/verify-native-coverage.test.ts \
@@ -908,9 +916,12 @@ jobs:
             src/commands/harness-exec.smoke.test.ts \
             src/commands/harness-exec-restricted.smoke.test.ts
 
-      - name: Hub serve-path and unattended sandbox (fail on skip)
+      # The native parity file also fails when the pinned source hashes of the
+      # coverage descriptor are stale. On a pull request this is its only run.
+      - name: Hub native parity, serve-path and unattended sandbox (fail on skip)
         run: |
           bun ./scripts/opentui-tests-no-skips.ts \
+            scripts/verify-native-coverage.test.ts \
             src/lib/hub-machine/trial.process.test.ts \
             src/harness/process/sandbox/unattended.test.ts
 

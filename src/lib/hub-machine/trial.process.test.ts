@@ -7,7 +7,7 @@ type Inventory={connected:boolean;inventory:{inventoryVersion:number;checkouts:{
 /**
  * The trial serves the production `remote-restricted` profile, whose isolation is required-fail-closed: production resolution
  * reports it `containment-missing` on a host without the platform sandbox launcher (sandbox-exec on macOS, bwrap on Linux), so no
- * session can start. These tests skip only there; the macOS real-host CI job runs this file with zero skips.
+ * session can start. These tests skip only there; the CI jobs `linux-sandbox` and, daily, macOS real-host legs run this file with zero skips.
  */
 const launcher=detectSandboxLauncher();const needsSandbox=launcher.available?'':` (skipped: production profiles need the OS sandbox launcher; ${launcher.reason})`;
 function hubClient(trial:Trial){
