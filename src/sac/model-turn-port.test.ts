@@ -68,10 +68,6 @@ async function tempCwdWithWorkspace(): Promise<string> {
   return cwd;
 }
 
-test("nothing is registered by default — core ships no model-turn implementation of its own", () => {
-  expect(resolveModelTurnPort()).toBeUndefined();
-});
-
 test("an explicitly passed port wins over the process-wide registration", async () => {
   const registered: ModelTurnPort = async () => ({ credentialAvailable: true, text: "registered" });
   const explicit: ModelTurnPort = async () => ({ credentialAvailable: true, text: "explicit" });

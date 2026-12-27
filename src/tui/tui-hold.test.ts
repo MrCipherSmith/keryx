@@ -34,9 +34,6 @@ describe("held turns: entry-point gates (specification §4.3, AC4)", () => {
     expect(between).toContain("const position = turnLoop.enqueue(line, displayLine, source, agentShaped ? \"agent-message\" : undefined);");
     expect(between).toContain("queued as q${position}.\\n");
     expect(between).toContain("return;");
-    // And it must return BEFORE the echo ever runs — i.e. this whole gate
-    // sits ahead of `appendUserEcho`, not the other way around.
-    expect(source.indexOf(between)).toBeLessThan(echoIdx);
   });
 
   test("the busy-branch side-worker dispatch is gated before the Main-queue/Side-1 composer choice, with no choice offered while held", () => {

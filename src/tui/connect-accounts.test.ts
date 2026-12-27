@@ -518,7 +518,6 @@ describe("Add tab — another account of a connected provider", () => {
 
       const done = await waitFor(h, (f) => f.includes("connected —") && f.includes("[Disconnect]"));
       expect(done).toContain("work (DeepSeek) connected — 2 model(s)");
-      expect(done).toContain("work (DeepSeek)");
       expect(done).not.toContain(SECOND_KEY);
       expect(bearers.at(-1)).toBe(`Bearer ${SECOND_KEY}`);
 
@@ -1241,8 +1240,7 @@ describe("Connected tab — account rows", () => {
       const rename = locate(frame, "deepseek-2 (DeepSeek)", "[Rename]");
       expect(rename.col).toBeGreaterThan(0);
       await h.mockMouse.click(rename.col, rename.row);
-      const step = await waitFor(h, (f) => f.includes("Rename deepseek-2 (DeepSeek)"));
-      expect(step).toContain("deepseek-2");
+      await waitFor(h, (f) => f.includes("Rename deepseek-2 (DeepSeek)"));
 
       await retype(h, "deepseek");
       h.mockInput.pressEnter();

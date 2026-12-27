@@ -334,8 +334,6 @@ describe("parseTerminalResultNote", () => {
       const result = accepted(entry);
       const parsed = parseTerminalResultNote(terminalResultNote(result, NONCE));
       expect(parsed).toEqual(result);
-      expect(JSON.stringify(parsed)).not.toContain("terminal-result-");
-      expect(JSON.stringify(parsed)).not.toContain("UNTRUSTED");
     }
   });
 

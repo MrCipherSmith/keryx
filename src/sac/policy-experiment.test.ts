@@ -6,7 +6,6 @@ import {
   createPolicyExperimentEvidenceAuthority,
   defaultPolicyExperimentConfig,
   evaluatePolicyExperiment,
-  formatPolicyEvaluationReport,
   hashPolicySandboxExecutionReceipt,
   hashPolicySandboxObservation,
   hashVerifiedTaskOutcome,
@@ -488,7 +487,6 @@ describe("sandboxed candidate evaluation and activation", () => {
     expect(report.holdout.status).toBe("pass");
     expect(report.adversarial.status).toBe("pass");
     expect(report.securityNonRegression).toBe(true);
-    expect(formatPolicyEvaluationReport(report)).toBe(formatPolicyEvaluationReport(report));
   });
 
   test("rejects corpus row and manifest mutations before evaluation", async () => {

@@ -70,10 +70,6 @@ describe("buildSeatbeltProfile", () => {
     expect(sb).not.toContain("(allow file-write* (subpath");
   });
 
-  test("deterministic", () => {
-    expect(buildSeatbeltProfile(workspaceWrite)).toBe(buildSeatbeltProfile(workspaceWrite));
-  });
-
   test("string escaping of a path with a quote", () => {
     const sb = buildSeatbeltProfile({ ...workspaceWrite, writableRoots: ['/w/a"b'] });
     expect(sb).toContain('\\"');

@@ -263,21 +263,15 @@ test("Files keeps its search across groups: Code · Files, Terminal, Code · Fil
   expect(document.getElementById(subTab("Files").getAttribute("aria-controls")!)).toBe(files.closest(".side-pane"));
 });
 
-test("there is no separate Activity or info column or resize handle any more", async () => {
+test("the only resize handle is the side panel's own", async () => {
   await mount();
   await setGroup("session", { session: "agents" });
-  const view = document.querySelector(".session-view")!;
-  expect(view.className).not.toContain("with-activity");
-  expect(view.className).not.toContain("with-info");
   expect(document.querySelectorAll('[role="separator"]')).toHaveLength(1); // the side panel's own
 });
 
 test("Session group and collapsed sessions are accessible without title-bar panel toggles", async () => {
   await mount({ subagents: [AGENT] });
   expect(document.querySelector('.titlebar-right [aria-label="Activity"]')).toBeNull();
-  expect(document.querySelector('.titlebar-right [aria-label="Session info"]')).toBeNull();
-  expect(document.querySelector('.titlebar-right [aria-label="Terminal"]')).toBeNull();
-  expect(document.querySelector(".session-topbar")).toBeNull();
   await click(groupBtn("Session"));
   expect(prefs.getPrefs().sidePanel).toBe("session");
   expect(groupBtn("Session").getAttribute("aria-pressed")).toBe("true");

@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { answerDecision, openDecision } from "./journal";
 import {
-  MODEL_LABEL,
   buildBlindPrompt,
   buildQualityMatrix,
   commandModelCall,
@@ -392,7 +391,6 @@ describe("AC12: the matrix and its label", () => {
     await rateDecision({ cwd: root, id: "d-1", quality: "good" });
     await rateBlindModel({ cwd: root, model: "m", call: fakeModel("ANSWER: 1").call });
     const lines = renderQualityMatrix(buildQualityMatrix(await readQuality(root), new Map([["d-1", true]]))).join("\n");
-    expect(MODEL_LABEL).toBe("model self-assessment");
     expect(lines).toContain("model self-assessment: 1 rated, 1 in a clean context");
     expect(lines).toContain("columns");
     expect(lines).toMatch(/may be the one that wrote the recommendation/);

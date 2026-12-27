@@ -117,7 +117,6 @@ describe("AC3: the Reviews screens", () => {
     expect(d7).toEqual({ connected: false, reason: null, reviewConnected: false, reviewReason: null });
     await show({ state: "error", ...d7 }, <p>Legacy Reviews</p>);
     expect(host.textContent).toBe("Legacy Reviews");
-    expect(host.textContent).not.toContain("GitHub is not connected");
   });
 
   test("connected for reviews: the Reviews list", async () => {

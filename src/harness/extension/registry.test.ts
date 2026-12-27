@@ -129,13 +129,6 @@ describe("registerExtension — pure, no discovery-time mutation or authority (S
     expect(input).toEqual(snapshot);
   });
 
-  test("calling registerExtension twice with the same input yields a deep-equal decision (deterministic, no hidden state)", () => {
-    const input = makeInput();
-    const first = registerExtension(input);
-    const second = registerExtension(input);
-    expect(first).toEqual(second);
-  });
-
   test("a denied registration followed by a well-formed registration for the same extensionId still succeeds (no persisted deny state / no authority granted on the deny path)", () => {
     const bare: RegisterExtensionInput = { extensionId: "ext-retry" };
     const denied = registerExtension(bare);

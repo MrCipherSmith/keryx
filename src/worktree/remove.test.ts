@@ -44,7 +44,6 @@ describe("remove", () => {
     const created = await create("wt-broken");
     const dir = path.join(project.base, "wt-broken");
     rmSync(path.join(dir, ".git"));
-    expect(existsSync(path.join(dir, "README.md")) || existsSync(dir)).toBe(true);
 
     await expect(removeWorktree({ cwd: project.main, name: dir, env: { KERYX_HOME: project.userHome } })).rejects.toThrow("is not a working tree any more");
     expect(existsSync(dir)).toBe(true);

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { remoteCommand } from "../commands/remote";
 import { checkRichMessage } from "./fake-bot-api";
-import { formatSampleText, renderAllSamples, renderSample, SAMPLE_REPLY } from "./rendering-sample";
+import { renderAllSamples, renderSample, SAMPLE_REPLY } from "./rendering-sample";
 import { containsTable } from "./format-rich";
 import { RENDER_MODES } from "./rendering-mode";
 
@@ -138,9 +138,5 @@ describe("keryx remote format-sample", () => {
       const code = readFileSync(file, "utf8").replace(/\/\/.*$/gm, "");
       expect(code, file).not.toMatch(new RegExp(`\\bfetch\\b|node:(?:http|https|net|tls|dgram|dns)|${["Web", "Socket"].join("")}|Bun\\.(?:serve|connect)`));
     }
-  });
-
-  test("the text renderer is stable for a fixed input", () => {
-    expect(formatSampleText(renderAllSamples())).toBe(formatSampleText(renderAllSamples()));
   });
 });

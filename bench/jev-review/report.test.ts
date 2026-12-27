@@ -19,7 +19,6 @@ describe("formatRate: AC4 rule 1 — never a bare percentage", () => {
   test("null / unmeasured never renders as 0% — it says 'not measured'", () => {
     expect(formatRate(null)).toBe("not measured (n=0)");
     expect(formatRate(deriveRate(0, 0, "exact"))).toBe("not measured (n=0)");
-    expect(formatRate(null)).not.toContain("0%");
   });
 });
 
@@ -122,7 +121,6 @@ describe("renderMarkdown: AC4 anecdotal labelling is rate-level (flow 331, small
     // The component-level tag (n=20) is not anecdotal...
     expect(row).toContain("(n=20)");
     // ...but precision's own n=3 is, and the row says so right next to that number.
-    expect(row).toContain("precision: 66.7% (n=3");
     expect(row).toMatch(/precision: 66\.7% \(n=3, 95% CI \[[^\]]*\]\) \*\*anecdotal\*\*/);
   });
 });

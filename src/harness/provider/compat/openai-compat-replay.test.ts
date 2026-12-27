@@ -231,8 +231,6 @@ describe("AC7 — emission: replay: \"minimax\", format: \"split\"", () => {
 
     const reasoning = events.filter((e) => e.kind === "reasoning_delta").map((e) => e.text ?? "").join("");
     expect(reasoning).toBe("The user wants a greeting in a friendly manner.");
-    expect(reasoning).not.toContain("<think>");
-    expect(reasoning).not.toContain("</think>");
 
     const replays = replayEvents(events);
     expect(replays).toHaveLength(1);

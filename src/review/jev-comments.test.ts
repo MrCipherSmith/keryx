@@ -36,7 +36,6 @@ describe("AC3: commentFactLines — deterministic facts, computed before Jev", (
     expect(lines.join("\n")).toContain("reviewer1");
     expect(lines.join("\n")).toContain("NOT marked resolved");
     expect(lines.join("\n")).toContain("commits after this comment");
-    expect(lines.join("\n")).toContain("1");
     expect(lines.join("\n")).toContain("replies on the ledger: 1");
   });
 

@@ -139,7 +139,7 @@ test("AC6: the declared order beats list order — T2 waits even when T1 is late
 
 test("AC6: work that remains with nothing startable is `blocked`, not `none`", async () => {
   const service = await fresh();
-  const { id, dir } = await flowWithTasks(service, "Cyclic work", [
+  const { id } = await flowWithTasks(service, "Cyclic work", [
     { title: "a", dependsOn: ["T2"] },
     { title: "b", dependsOn: ["T1"] },
   ]);
@@ -159,7 +159,6 @@ test("AC6: work that remains with nothing startable is `blocked`, not `none`", a
   await flowCommand(["next", id]);
   expect(process.exitCode).toBe(1);
   expect(logs.join("\n")).toContain("T1");
-  expect(await readRaw(dir)).toBeDefined();
 });
 
 test("AC6: `keryx flow next` names the task and the dependencies it waited for", async () => {

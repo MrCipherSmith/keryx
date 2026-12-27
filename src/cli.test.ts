@@ -54,10 +54,6 @@ test("`keryx shell` is dispatched via shellCommand, and bare `keryx` is not", ()
   expect(Object.keys(CLI_ROUTES)).toContain("shell");
   expect(CLI_ROUTES.shell).toBe(shellCommand);
   expect(CLI_ROUTES[""]).toBeUndefined();
-
-  const cliSource = readFileSync(path.join(import.meta.dir, "cli.ts"), "utf8");
-  expect(cliSource).toMatch(/!command/);
-  expect(cliSource).toMatch(/printHelp\(\)/);
 });
 
 test("`keryx review agents serve` reaches the public command instead of the unknown-subcommand guard", async () => {
@@ -67,7 +63,6 @@ test("`keryx review agents serve` reaches the public command instead of the unkn
   expect(result.code).toBe(1);
   expect(result.stdout).toBe("");
   expect(result.stderr).toContain("--project is required");
-  expect(result.stderr).not.toContain("Unknown command: v3");
 });
 
 test("dash alias is advertised in CLI help", async () => {

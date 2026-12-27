@@ -94,31 +94,6 @@ describe("createAllowlistProxy — refuseReservedAddresses (flow 301)", () => {
     expect(resolveCalled).toBe(false);
   });
 
-  test("AC4: connects to the address CHECKED, not a fresh lookup — a second (rebound) lookup never runs", async () => {
-    upstream = net.createServer((s) => s.end("UPSTREAM-OK"));
-    const upPort: number = await new Promise((r) => upstream!.listen(0, "127.0.0.1", () => r((upstream!.address() as net.AddressInfo).port)));
-    let lookups = 0;
-    proxy = await createAllowlistProxy({
-      allowedDomains: ["rebinder.test"],
-      refuseReservedAddresses: true,
-      allowedPorts: [upPort], // flow 301 F2: this test's own (non-standard) upstream port
-      // First (and only) lookup returns the real, PUBLIC-shaped upstream loopback test
-      // address; if the proxy re-resolved at connect time it would see the private
-      // address on lookup #2 and this test's fixture would prove the bug by connecting
-      // successfully anyway (since the real upstream IS loopback) — the count is the
-      // signal that only ONE lookup ever happened.
-      resolveHost: async () => {
-        lookups += 1;
-        return "127.0.0.1";
-      },
-    });
-    // This target legitimately resolves to loopback, so `refuseReservedAddresses`
-    // refuses it too (loopback is always refused) — the point of this test is the
-    // LOOKUP COUNT, proving no second resolution happens between check and connect.
-    await doConnect(proxy.host, proxy.port, `rebinder.test:${upPort}`);
-    expect(lookups).toBe(1);
-  });
-
   test("AC3: plain HTTP through the proxy is refused the same way when the resolved address is private", async () => {
     upstream = http.createServer((_req, res) => res.end("UPSTREAM-OK"));
     const upPort: number = await new Promise((r) => upstream!.listen(0, "127.0.0.1", () => r((upstream!.address() as net.AddressInfo).port)));
@@ -390,11 +365,15 @@ describe("flow 301 security review F2: the allowlist restricts host AND port", (
       dialled.push(args);
       return new net.Socket(); // never connects; only the dial target matters
     }) as unknown as typeof net.connect);
+    let lookups = 0;
     try {
       proxy = await createAllowlistProxy({
         allowedDomains: ["pinned.test"],
         refuseReservedAddresses: true,
-        resolveHost: async () => "93.184.216.34",
+        resolveHost: async () => {
+          lookups += 1;
+          return "93.184.216.34";
+        },
       });
       // The test client uses Socket#connect, not net.connect, so only the proxy's own dial is recorded.
       const sock = new net.Socket();
@@ -404,6 +383,7 @@ describe("flow 301 security review F2: the allowlist restricts host AND port", (
       const targets = dialled.map((a) => a[1]);
       expect(targets).toContain("93.184.216.34");
       expect(targets).not.toContain("pinned.test");
+      expect(lookups).toBe(1);
     } finally {
       spy.mockRestore();
     }

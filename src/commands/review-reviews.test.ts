@@ -11,7 +11,6 @@ import { openLeasedSession } from "../session/lease";
 import { openReviewRound, reviewStatePath, updateReviewRound } from "../review/review-state";
 import { DeskRunStore, readLocalBadges } from "../review/desk-run-store";
 import type { DeskFinish, DeskRunKey } from "../review/desk-run-types";
-import * as boardGithub from "../review/board-github";
 import { reviewNeedsViewer, type ReviewCompare } from "../review/review-entity";
 import * as boardCommand from "./review-board";
 import { MAX_REVIEW_COMPARES, parseCompare, readReviews, REVIEWS_USAGE, runReviewReviews, type CompareHeads } from "./review-reviews";
@@ -327,11 +326,6 @@ test("the command needs --json, refuses unknown flags and prints its usage on --
   await expect(runReviewReviews(["--json", "--state", "open"], root)).rejects.toThrow("--state");
   await expect(runReviewReviews(["--json", "--include-closed=yes"], root)).rejects.toThrow("--include-closed");
   await expect(runReviewReviews(["--json", "extra"], root)).rejects.toThrow(/positional/i);
-});
-
-test("the GitHub-bound JSON writer lives with the GitHub binding; the board command keeps its own private", () => {
-  expect(typeof boardGithub.writeBoundJson).toBe("function");
-  expect(Object.keys(boardCommand)).not.toContain("writeJson");
 });
 
 test("an interrupted review projects only pending model pins from its exact durable package", async () => {

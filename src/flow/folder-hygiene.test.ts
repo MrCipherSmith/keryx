@@ -351,7 +351,6 @@ test("a package without the flag reports folder-committed skipped, committed or 
   const gate = result.gates.find((entry) => entry.name === "folder-committed");
   expect(gate?.status).toBe("skipped");
   expect(gate?.detail).toContain("created before the gate");
-  expect(result.gates.some((entry) => entry.name === "folder-committed" && entry.status === "fail")).toBe(false);
 });
 
 test("outside a git repository the gate is skipped, not failed", async () => {
@@ -371,7 +370,7 @@ test("outside a git repository the gate is skipped, not failed", async () => {
 test("a HEAD that exists but does not hold flow.json: check warns and the gate fails", async () => {
   const root = await repo();
   const service = makeService();
-  const { id, dir } = await driveToGates(root, service);
+  const { id } = await driveToGates(root, service);
   await git(root, ["commit", "--allow-empty", "-q", "-m", "empty"]);
 
   const checked = await service.check({ cwd: root });
@@ -381,7 +380,6 @@ test("a HEAD that exists but does not hold flow.json: check warns and the gate f
   const result = await service.complete({ cwd: root, id });
   expect(result.gates.find((entry) => entry.name === "folder-committed")?.status).toBe("fail");
   expect(result.passed).toBe(false);
-  expect(dir.length).toBeGreaterThan(0);
 });
 
 test("a detached HEAD reads the committed folder the same way", async () => {

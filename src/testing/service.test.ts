@@ -96,7 +96,6 @@ test("excludes transient .claude worktree checkouts from test discovery", async 
   const context = await analyzeTestingProject(root);
 
   expect(context.testFiles).toEqual(["src/real.test.ts"]);
-  expect(context.testFiles.some((file) => file.includes(".claude/worktrees"))).toBe(false);
 });
 
 test("excludes repo-root .worktrees checkouts from test discovery", async () => {

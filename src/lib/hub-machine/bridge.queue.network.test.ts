@@ -19,34 +19,6 @@ async function allowConfig(s:Session,lease:Control['ControllerLease'],operationI
  await success(await settled(async()=>{const c=await s.read();return s.post('/config/confirm',{expectedSessionVersion:c.version,controller:s.binding(lease),confirmationId:shown.confirmation!.confirmationId,operationDigest:shown.confirmation!.operationDigest,policyDigest:shown.confirmation!.policyDigest,decision:'allow-once'});}));
 }
 const states=async(s:Session)=>(await s.queue()).items.filter(i=>i.state!=='removed').sort((a,b)=>a.position-b.position).map(i=>[i.kind,i.state]);
-test('controller claim refreshes pins when an applied native release overtakes its captured snapshot',async()=>{
- const m=await h.machine();const s=m.session,first=(await s.claim()).lease;
- await wait(async()=>hubSessionPending(h.hub().dataDir,s.sessionId),v=>v===false);
- const original=globalThis.fetch,extra:Record<string,unknown>={},statuses:number[]=[];let interleaved=false;
- globalThis.fetch=(async(input:RequestInfo|URL,init?:RequestInit)=>{
-  const request=new Request(input,init),url=new URL(request.url);
-  if(!interleaved&&request.method==='GET'&&url.pathname===s.path){
-   interleaved=true;
-   // Capture the real GET before the native release; return it only after the
-   // release has applied. The helper's ensuing CAS must now be stale.
-   const captured=await original(request),before=await captured.clone().json() as Control['SessionRecord'];
-   const released=await success<Control['ControllerReceipt']>(await s.post('/controller/release',{expectedSessionVersion:before.version,controller:s.binding(first)}));
-   extra.previousReleaseReceiptId=released.receiptId;
-   await wait(s.read,v=>v.controller?.state==='released');
-   await wait(async()=>hubSessionPending(h.hub().dataDir,s.sessionId),v=>v===false);
-   return captured;
-  }
-  const response=await original(request);
-  if(request.method==='POST'&&url.pathname===s.path+'/controller/claim')statuses.push(response.status);
-  return response;
- }) as typeof globalThis.fetch;
- try {
-  const second=(await s.claim(60,'takeover',extra)).lease;
-  expect(interleaved).toBe(true);expect(statuses).toEqual([409,200]);expect(second.controllerLeaseId).not.toBe(first.controllerLeaseId);
-  expect((await s.read()).controller?.controllerLeaseId).toBe(second.controllerLeaseId);
- } finally {globalThis.fetch=original;}
-});
-
 test('controller claim does not retry a real controller conflict',async()=>{
  const m=await h.machine(),s=m.session,first=(await s.claim()).lease;
  await wait(async()=>hubSessionPending(h.hub().dataDir,s.sessionId),v=>v===false);

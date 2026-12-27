@@ -41,8 +41,6 @@ describe("the HTTP client", () => {
       rich_message: MESSAGE,
       reply_markup: { inline_keyboard: KEYBOARD },
     });
-    expect(captured[0]?.body).not.toHaveProperty("text");
-    expect(captured[0]?.body).not.toHaveProperty("parse_mode");
   });
 
   test("with no thread and no keyboard those fields are absent, not null", async () => {
@@ -58,7 +56,6 @@ describe("the HTTP client", () => {
     await api.editRichMessage?.({ chatId: -100, messageId: 9, richMessage: MESSAGE });
     expect(captured[0]?.method).toBe("editMessageText");
     expect(captured[0]?.body).toEqual({ chat_id: -100, message_id: 9, rich_message: MESSAGE, reply_markup: { inline_keyboard: [] } });
-    expect(captured[0]?.body).not.toHaveProperty("text");
   });
 
   for (const status of [400, 403, 404, 405]) {

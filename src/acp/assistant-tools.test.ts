@@ -559,10 +559,6 @@ describe("the assistant tools over injected seams", () => {
       "[warning] Your message to alpha may not have been delivered: closed: whether it was sent is unknown",
     );
     expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { ok: true } })).toMatch(/^\[warning\] .*did not understand/);
-    // No raw session id and no instruction to the model reaches the operator.
-    const delivered = lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "3c0e-raw-id" } });
-    expect(delivered).not.toContain("3c0e-raw-id");
-    expect(delivered).not.toContain("do not send it again");
   });
 
   test("a client capability is read from initialize _meta.keryx only when it is exactly true", () => {

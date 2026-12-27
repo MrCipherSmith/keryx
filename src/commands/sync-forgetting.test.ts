@@ -261,8 +261,8 @@ describe("keryx sync reports the deletion it used to pass over (flow 242 lane E,
       await withCwd(cwd, () => syncCommand([]));
       const output = logged.join("\n");
       expect(output).toContain("## forgetting");
+      expect(output).toContain("no removed knowledge on record");
       expect(output).not.toContain("looked up now, it resolves to");
-      expect(output).not.toContain("· memory: NOT propagated\n      NOT PROPAGATED");
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
@@ -533,7 +533,6 @@ describe("the trail records the run's OWN act, not the registry's history (flow 
         "keryx:page/architecture-payments",
         "keryx:page/architecture-payments#constraints",
       ]);
-      expect(bob?.removed.map((item) => item.ref)).not.toContain("keryx:page/architecture-billing-charges");
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }

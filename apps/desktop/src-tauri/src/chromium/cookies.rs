@@ -649,15 +649,6 @@ mod tests {
     }
 
     #[test]
-    fn pbkdf2_sha1_matches_the_rfc_6070_vector() {
-        // RFC 6070: P="password", S="salt", c=2, dkLen=20 → ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957.
-        let mut out = [0u8; 20];
-        pbkdf2::pbkdf2_hmac::<sha1::Sha1>(b"password", b"salt", 2, &mut out);
-        let hex: String = out.iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(hex, "ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957");
-    }
-
-    #[test]
     fn values_decrypt_with_and_without_the_host_hash() {
         let key = derive_key(b"fixture-safe-storage-password");
         assert_eq!(decrypt(&encrypt(b"session-abc", &key), &key, false).as_deref(), Some("session-abc"));

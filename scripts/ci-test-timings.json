@@ -1040,7 +1040,6 @@
   "src/harness/process/sandbox/capability-matrix.doc-sync.test.ts": 1,
   "src/harness/process/sandbox/containment.smoke.test.ts": 1,
   "src/harness/process/sandbox/detect.test.ts": 2,
-  "src/harness/process/sandbox/dual-axis-live.smoke.test.ts": 1,
   "src/harness/process/sandbox/dual-axis-report.test.ts": 2,
   "src/harness/process/sandbox/forwarder.test.ts": 1208,
   "src/harness/process/sandbox/git-protect.test.ts": 4,

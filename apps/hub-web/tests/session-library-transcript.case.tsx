@@ -114,7 +114,6 @@ describe("stored lines to transcript entries", () => {
       { seq: 4, line: {} },
     ]);
     expect(odd.map((entry) => entry.kind)).toEqual(["unknown", "unknown", "unknown", "unknown", "unknown"]);
-    expect(odd).toHaveLength(5);
   });
 
   test("a tool call without argument text is kept with empty arguments, and an empty input gives no entry", () => {
@@ -140,7 +139,6 @@ describe("session library: the transcript of an open session", () => {
       "GET /hub/v1/projects/p1/synced-sessions/s-open",
       "GET /hub/v1/projects/p1/synced-sessions/s-open/archive?fromSeq=0&limit=200",
     ]);
-    expect(hub.calls.every((call) => call.method === "GET")).toBe(true);
   });
 
   test("shows who owns the session, its visibility, origin machine, synced time and git state", async () => {

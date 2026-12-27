@@ -198,8 +198,6 @@ test("argument digests", () => {
   expect(shell.length).toBe(80);
   expect(shell.startsWith("echo aaa")).toBe(true);
   expect(argDigest("custom", `{"k":"${"v".repeat(200)}"}`).length).toBe(80);
-  // deterministic
-  expect(argDigest("custom", `{"k":1}`)).toBe(argDigest("custom", `{"k":1}`));
 });
 
 // flow 387 review r2 F-025 / F-026: what a collapsed record reads back as.

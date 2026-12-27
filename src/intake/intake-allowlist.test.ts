@@ -9,7 +9,6 @@ import { local, setupIntakeEnv, type IntakeTestEnv } from "./intake.test-helpers
 import { createIntakePressHandler } from "./press";
 import { appendIntakeRecord, readIntakeCardView } from "./store";
 import { type Harness, makeHarness, OWNER_ID, STRANGER_ID, until } from "../remote/remote.test-helpers";
-import { renderIntakeCard } from "./card";
 
 let env: IntakeTestEnv;
 let h: Harness;
@@ -64,7 +63,6 @@ describe("allowlist (AC13)", () => {
     expect(edit.messageId).toBe(message.messageId);
     const after = h.api.sent.find((m) => m.messageId === message.messageId)!;
     expect(after.inlineKeyboard ?? []).toEqual([]);
-    expect(renderIntakeCard((await readIntakeCardView(env.root, card.id))!, "✅ взято")).toContain("✅ взято");
     await until(() => h.api.answeredCallbacks.length > 0, "toast");
     expect(h.api.answeredCallbacks[0]!.text).toContain("flow 412");
   });

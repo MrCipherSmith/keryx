@@ -43,8 +43,6 @@ describe("runModelProbe", () => {
     expect(report.chat.cacheWithKey).toBeUndefined();
     expect(report.chat.effort?.bogus).toBe("rejected");
     expect(report.responses.available).toBe(false);
-    // Never `api`: P6 decides which API a model uses.
-    expect("api" in report.measured).toBe(false);
     expect(requests.every((request) => request.authorization === "Bearer test-key")).toBe(true);
   });
 

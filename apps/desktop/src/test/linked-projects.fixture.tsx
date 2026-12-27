@@ -54,7 +54,6 @@ try {
   await act(async () => { root.render(<LinkedProjectsSettings cwd="/work/synergy" />); });
   await until("the first list", () => /vantage-backend/.test(text()));
   assert.deepEqual(calls[0], { command: "linked_projects", args: { cwd: "/work/synergy", action: "list" } });
-  assert.match(host.textContent ?? "", /vantage-backend/);
   assert.match(host.textContent ?? "", /The Spring Boot platform backend\./);
   assert.match(host.textContent ?? "", /Java \(Maven, Spring Boot\) · CLAUDE\.md/);
 
@@ -63,7 +62,6 @@ try {
   await until("the added project", () => /vantage-frontend/.test(text()) && button("Add folder…")?.disabled === false);
   assert.ok(calls.some(({ command }) => command === "pick_folder"));
   assert.deepEqual(calls.at(-1), { command: "linked_projects", args: { cwd: "/work/synergy", action: "add", target: "/work/vantage-frontend" } });
-  assert.match(host.textContent ?? "", /vantage-frontend/);
   assert.match(host.textContent ?? "", /Node\.js, React · keryx context/);
 
   // A cancelled picker changes nothing.
@@ -82,7 +80,6 @@ try {
   await until("the removal", () => !/Spring Boot platform/.test(text()));
   assert.deepEqual(calls.at(-1), { command: "linked_projects", args: { cwd: "/work/synergy", action: "remove", target: "vantage-backend" } });
   assert.equal(host.querySelector('[role="alert"]'), null);
-  assert.doesNotMatch(host.textContent ?? "", /Spring Boot platform/);
 
   // A slow first load that answers after an Add does not put back the list from before the Add.
   await act(async () => { root.render(<></>); });

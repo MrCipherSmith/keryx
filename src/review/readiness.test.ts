@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { reviewCommand } from "../commands/review";
-import { CHUNK_REVIEWER, ensureChunkPlan, recordChunk } from "./chunks";
+import { ensureChunkPlan, recordChunk } from "./chunks";
 import { CALLER_UNATTRIBUTED, recordLogStart, recordOrchestratorCall } from "./orchestrator-log";
 import { downgradedPremise, heldFinding, premiseAnswer } from "./premise-fixtures";
 import { commitFiles, git, initRepo } from "./git-fixture.test-helpers";
@@ -138,7 +138,6 @@ describe("the checklist on a package shaped like pr7932-r1 (AC1, AC2)", () => {
     expect(failingItems(report).map((item) => `${item.id}: ${item.evidence}`)).toEqual([]);
     expect(report.verdict).toBe("READY");
     expect(report.items.every((item) => item.status === "pass")).toBe(true);
-    expect(CHUNK_REVIEWER).toBeTruthy();
   });
 
   test("is read-only: computing it twice leaves every file as it was", async () => {
@@ -453,7 +452,6 @@ describe("keryx review complete goes through the checklist (AC3)", () => {
     const out = errors.join("\n");
     expect(out).toContain("verifier");
     expect(out).toContain("Not verified: 2");
-    expect(out).toContain("--waive");
     expect(out).toContain("--waive");
     expect(status()).toBe("draft");
     expect(() => readFileSync(path.join(pkg, "published.json"))).toThrow();

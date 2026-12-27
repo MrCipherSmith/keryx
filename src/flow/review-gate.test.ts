@@ -1564,10 +1564,6 @@ test("the gate runs where the specification puts it: seventh, after owner", asyn
   expect(names).toEqual([
     "acceptance-criteria",
     "pull-request",
-    // Added by flow 214, between the merge evidence it consumes and the task
-    // gate. The relationship this test is named for — review AFTER tasks — is
-    // unchanged, and is asserted below rather than left to the reader to
-    // recount when the list grows again.
     "base-branch",
     "tasks",
     "owner",
@@ -1577,8 +1573,6 @@ test("the gate runs where the specification puts it: seventh, after owner", asyn
     // Flow 299: evaluated when the attempt starts, reported last.
     "confirmation",
   ]);
-  expect(names.indexOf("review")).toBeGreaterThan(names.indexOf("tasks"));
-  expect(names.indexOf("review")).toBeGreaterThan(names.indexOf("owner"));
 });
 
 // --- configuration ---------------------------------------------------------

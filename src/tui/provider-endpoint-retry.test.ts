@@ -80,18 +80,6 @@ async function waitForFrameAfterEscape(
   }
 }
 
-test("Esc frame polling renders even when flush reports visual idle", async () => {
-  let rendered = false;
-  let renders = 0;
-  const h = {
-    flush: async () => {},
-    renderOnce: async () => { rendered = true; renders += 1; },
-    captureCharFrame: () => rendered ? "Select a provider" : "",
-  };
-  expect(await waitForFrameAfterEscape(h, (f) => f.includes("Select a provider"), 0)).toBe("Select a provider");
-  expect(renders).toBe(1);
-});
-
 /**
  * Replace an input's contents rather than appending to them.
  *

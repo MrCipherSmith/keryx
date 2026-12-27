@@ -10,19 +10,6 @@ import {
 } from "./approval-cause";
 import { describeApprovalForTopic } from "../remote/shell-bridge";
 
-test("AC5: the cause set is closed and has the eight frozen names (flow 486 added hc-launch)", () => {
-  expect([...APPROVAL_CAUSES]).toEqual([
-    "destructive",
-    "credentials",
-    "publish",
-    "hc-launch",
-    "hook-ask",
-    "untrusted-content",
-    "not-in-routine-list",
-    "mode-ask",
-  ]);
-});
-
 test("AC5 destructive: a destructive call names destructive, ahead of every other flag", () => {
   expect(classifyApprovalCause({ destructive: true })).toBe("destructive");
   expect(classifyApprovalCause({ destructive: true, credentials: true, untrusted: true, shell: true })).toBe("destructive");

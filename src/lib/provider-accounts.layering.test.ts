@@ -157,11 +157,6 @@ describe("import layering (no account-layer cycle through the commands layer)", 
     expect(REEXPORTED_REGISTRY).toBe(OPENAI_COMPAT_PROVIDERS);
   });
 
-  test("commands/providers no longer re-exports the account layer's codexAccountOption", async () => {
-    const providers = await import("../commands/providers");
-    expect("codexAccountOption" in providers).toBe(false);
-  });
-
   test("keryx auth imports nothing from keryx providers at runtime", () => {
     const imports = runtimeImports(path.join("..", "commands", "auth.ts"));
     expect(imports.filter((specifier) => specifier === "./providers")).toEqual([]);

@@ -172,13 +172,4 @@ describe("readOverlay behaves the same in every state the file can be in", () =>
     const loaded = loadMcpServers({ cwd: configDir, gitRoot: configDir, configDir, env: {} });
     expect(loaded.servers[0]?.enabled).toBe(true);
   });
-
-  test("every state the function can return from is represented", () => {
-    // `readOverlay` has five returns: absent, unreadable, no-`overrides`,
-    // valid, and the catch. The first fix touched one of them.
-    expect(STATES.length).toBeGreaterThanOrEqual(5);
-    expect(STATES.some((s) => s.write === undefined)).toBe(true);
-    expect(STATES.some((s) => s.unreadable === true)).toBe(true);
-    expect(STATES.some((s) => s.write === "{ not json")).toBe(true);
-  });
 });

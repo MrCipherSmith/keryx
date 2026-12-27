@@ -159,13 +159,7 @@ describe("T24 — format: inline-tags ignores reasoning/reasoning_content/reason
     // the trailing "\n" immediately before "</think>" survives here.
     expect(reasoning).toBe("The user just manner.Hi\n");
     expect(text).toBe("there! \u{1F44B}");
-    // The bug: the "reasoning" field's raw text used to surface a SECOND time
-    // alongside the inline-tags segments. Every occurrence of each phrase is
-    // accounted for above by the SINGLE reasoning string, not doubled.
-    expect(reasoning.split("The user just").length - 1).toBe(1);
     expect(events.filter((e) => e.kind === "text_delta").length).toBe(1);
-    expect(text).not.toContain("<think>");
-    expect(text).not.toContain("</think>");
   });
 });
 

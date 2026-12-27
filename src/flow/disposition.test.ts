@@ -62,9 +62,3 @@ test("done + disposition 'blocked' -> terminal-pass; explicit external blocker r
 test("done + disposition 'failed' -> terminal-fail; explicit failure requires review/fix (TM-01 §6.2/§6.4)", () => {
   expect(taskGateStatus(task({ status: "done", disposition: "failed" }))).toBe("terminal-fail");
 });
-
-test("disposition is immutable-by-contract once set (TM-01 §6.3) - documented via a second read returning the same value", () => {
-  const failed = task({ status: "done", disposition: "failed" });
-  expect(taskGateStatus(failed)).toBe("terminal-fail");
-  expect(taskGateStatus(failed)).toBe("terminal-fail"); // pure function: stable across calls
-});

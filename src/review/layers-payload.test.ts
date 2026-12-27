@@ -240,7 +240,6 @@ describe("a reader that failed is reported as unavailable, not as empty", () => 
     expect(block.unavailable[0]?.reason).toContain("util.ts: Graph target");
     expect(block.affected.files).toContain("src/b.ts");
     expect(layersBlockLines(block).join("\n")).toContain("affected: unavailable (not computed for 1 of 2 file(s)");
-    expect((JSON.parse(JSON.stringify(block)) as { unavailable: unknown[] }).unavailable).toHaveLength(1);
   });
 
   test.skipIf(!canLock)("a wiki that cannot be read is unavailable with the reason, not an empty list", async () => {

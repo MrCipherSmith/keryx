@@ -57,13 +57,6 @@ test('expired event cursors resync once and keep polling even when the cursor is
 });
 
 
-test('Git observation events do not request a nonexistent WorkRecord',async()=>{
- const {fetchEventRecords}=await import('../src/features/managed-work/cache');
- const base=demoWorkAdapter('p');const record=vi.fn();
- const changes=await fetchEventRecords({...base,record},undefined,[{entityType:'git-observation',entityId:'observation-id',entityVersion:null} as WorkEvent],new AbortController().signal);
- expect(record).not.toHaveBeenCalled();expect(changes).toEqual([]);
-});
-
 test('Git observation refresh advances the event cursor and a later WorkRecord event still applies',async()=>{
  vi.useFakeTimers();const client=new QueryClient();const base=demoWorkAdapter('p');const snapshot=await base.snapshot();
  const flow=snapshot.records.find(record=>record.kind==='flow')!;const next={...flow,version:flow.version+1};

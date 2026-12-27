@@ -1277,12 +1277,6 @@ describe("SLATE-5 — shell.ts runAgentRepl close-trigger wiring (source-text au
   const replBody = shellSource.slice(bodyStart);
   const closeCall = "await closeSlateSession(slateSession, mintTimestampAttemptId);";
 
-  test("imports the slate-lifecycle close primitives", () => {
-    expect(shellSource).toContain(
-      'import { closeSlateSession, mintTimestampAttemptId, type SlateSessionRef } from "../session/slate-lifecycle";',
-    );
-  });
-
   test("exit uses one preservation barrier; switching retains its separate slate close", () => {
     const barrierStart = replBody.indexOf("const finalizeShell = createShellFinalizer({");
     const barrierEnd = replBody.indexOf("cleanup: async (signal) =>", barrierStart);
@@ -1297,19 +1291,6 @@ describe("SLATE-5 — shell.ts runAgentRepl close-trigger wiring (source-text au
     expect(optionalCleanup).toContain("await deps.sweepBackgroundJobs?.();");
     expect(replBody.split(closeCall).length - 1).toBe(2);
     expect(replBody).toContain("sessionOpts.finalizerBox.current = finalizeForSignal");
-  });
-
-  test("EOF (end of input) is one of the close-trigger points", () => {
-    const eofBlock = replBody.slice(replBody.indexOf("if (line === undefined) {"), replBody.indexOf("return; // end of input") + 1);
-    expect(eofBlock).toContain("await finalizeShell();");
-  });
-
-  test("/exit and /quit is one of the close-trigger points", () => {
-    const exitBlock = replBody.slice(
-      replBody.indexOf('command === "/exit" || command === "/quit"'),
-      replBody.indexOf('command === "/exit" || command === "/quit"') + 300,
-    );
-    expect(exitBlock).toContain("await finalizeShell();");
   });
 
   test("/new (and /clear) closes the OLD slate before a fresh SlateSessionRef is created for the new session dir", () => {
@@ -1412,7 +1393,7 @@ describe("flow 163 AC8 — shell.ts's REPL never triggers the wrap-up composer (
 //   3. That call gains a `jobRegistry,` field.
 //   4. `agentDeps` (the `AgentDeps` object built in the same branch) gains
 //      `sweepBackgroundJobs: () => jobRegistry.sweepAll(),` — a NEW optional
-//      `AgentDeps` field (see `agent.ts`'s own audit below), mirroring the
+//      `AgentDeps` field, mirroring the
 //      existing `resetSubagentBudget` optional-hook precedent exactly.
 //   5. `runAgentRepl`'s two REAL session-exit `return;` points — EOF
 //      (`if (line === undefined) {`) and `/exit`/`/quit` — each call
@@ -1440,12 +1421,6 @@ describe("flow 173 AC7 — shellCommand's readline jobRegistry session-scope wir
   // asserted below must still appear before the final `AgentDeps` composition.
   const agentModeBranchEndAc7 = shellSourceAc7.indexOf("const agentDeps: AgentDeps = {", agentModeBranchStartAc7);
   const agentModeBranchAc7 = shellSourceAc7.slice(agentModeBranchStartAc7, agentModeBranchEndAc7);
-
-  test("imports createJobRegistry from the background-job-registry module", () => {
-    expect(shellSourceAc7).toContain(
-      'import { createJobRegistry } from "../harness/tool/builtin/background-job-registry";',
-    );
-  });
 
   test("a session-scoped jobRegistry is declared in the readline agent-mode branch before buildInteractiveAgentTools is called", () => {
     expect(agentModeBranchEndAc7).toBeGreaterThan(agentModeBranchStartAc7);
@@ -1524,23 +1499,6 @@ describe("flow 173 AC7 — shell.ts TUI makeAgentDeps jobRegistry session-scope 
 
   test("makeAgentDeps returns a sweepBackgroundJobs hook bound to the SAME jobRegistry instance", () => {
     expect(makeAgentDepsBody).toContain("sweepBackgroundJobs: () => jobRegistry.sweepAll(),");
-  });
-});
-
-// --- flow 173 AC7: agent.ts's AgentDeps gains the sweepBackgroundJobs hook
-// (source-text audit) — the type contract both wiring audits above assign
-// into. Mirrors the existing (untested-by-name, but structurally identical)
-// `resetSubagentBudget?: () => void;` optional-hook field.
-// Flow 277 P2b: left as-is — structural. A TypeScript field declaration has
-// no runtime existence to drive a test through; the type checker already
-// enforces this contract at every call site (`shell-agent-repl.test.ts`'s
-// sweep tests above pass a `sweepBackgroundJobs` override that would not
-// typecheck if this field disappeared or changed shape).
-describe("flow 173 AC7 — agent.ts AgentDeps.sweepBackgroundJobs field (source-text audit)", () => {
-  const agentSource = readFileSync(path.join(import.meta.dir, "agent.ts"), "utf8");
-
-  test("AgentDeps declares an optional sweepBackgroundJobs hook", () => {
-    expect(agentSource).toContain("sweepBackgroundJobs?: () => Promise<void>;");
   });
 });
 

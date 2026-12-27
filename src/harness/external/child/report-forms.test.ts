@@ -51,8 +51,6 @@ describe("deriveReportSchema (D-23)", () => {
     for (const dropped of ["allOf", "if", "then", "pattern", "minLength", "maxLength", "maxItems"]) expect(used.has(dropped)).toBe(false);
     expect(strict.additionalProperties).toBe(false);
     expect([...(strict.required as string[])].sort()).toEqual(Object.keys(strict.properties as object).sort());
-    // `commits` is gone from the canonical schema (D-17), so it is gone here too.
-    expect(Object.keys(strict.properties as object)).not.toContain("commits");
   });
 
   test("never changes the canonical schema it derives from", async () => {

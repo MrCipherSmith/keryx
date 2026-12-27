@@ -22,7 +22,6 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import * as guide from "../commands/setup-guide";
-import { SETUP_SCENARIOS } from "../commands/setup-guide";
 import {
   findById,
   keypressSource,
@@ -205,10 +204,6 @@ otuiTest("Esc closes the modal and gives focus back to the composer", async () =
   expect(h.chrome.textarea.focused).toBe(true);
 
   h.destroy();
-});
-
-test("the modal has one tab per scenario", () => {
-  expect(SETUP_SCENARIOS.map((scenario) => scenario.tab)).toEqual(["Init", "Refresh", "Repair"]);
 });
 
 // ---------------------------------------------------------------------------

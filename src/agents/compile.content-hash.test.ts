@@ -51,17 +51,6 @@ describe("R3-F1: content-sha256 verification is idempotent on unedited output", 
       const { content, format } = exportOf(BASE, runtime);
       expect(verifyAgentContentHash(format, content)).toBe(true);
     });
-
-    test(`${runtime}: re-finalizing the same content is a no-op (byte-identical, still verifies)`, () => {
-      const { content, format } = exportOf(BASE, runtime);
-      // Re-running finalize over already-finalized content is not part of
-      // the normal renderer path (renderers always start from a
-      // placeholder-bearing draft), but content that already verifies must
-      // never be mistaken for a draft — assert verification alone is stable
-      // across repeated calls.
-      expect(verifyAgentContentHash(format, content)).toBe(true);
-      expect(verifyAgentContentHash(format, content)).toBe(true);
-    });
   }
 });
 

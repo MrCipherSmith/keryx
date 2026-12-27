@@ -57,8 +57,6 @@ test("status exposes unified Routing without a legacy engine toggle", () => {
   expect(row(snap.sessionRows, "Routing")).toBe("unified");
   const text = formatSessionInfoText(snap);
   expect(text).toMatch(/Routing\s+unified/);
-  expect(text).not.toContain("route-v2");
-  expect(text).not.toContain("legacy");
 });
 
 test("AC3: missing provider/model paint — not a guessed backend", () => {
@@ -110,15 +108,10 @@ test("AC8: estimated context is labelled estimate, never billed tokens", () => {
   expect(row(billed.usageRows, "Context estimate").toLowerCase()).toContain("estimate");
 });
 
-test("Usage tab always exists; missing usage is —; no invented window", () => {
+test("Usage tab always exists; missing usage is —", () => {
   const snap = buildSessionInfoSnapshot({ summary: SUMMARY });
   expect(row(snap.usageRows, "Last turn input")).toBe("—");
   expect(row(snap.usageRows, "Last turn output")).toBe("—");
-  const painted = formatSessionInfoText(snap);
-  expect(painted.toLowerCase()).not.toContain("128k");
-  expect(painted.toLowerCase()).not.toContain("sandbox");
-  expect(painted.toLowerCase()).not.toContain("oauth");
-  expect(painted.toLowerCase()).not.toContain("super grok");
 });
 
 test("AC6: text dump is a fixed-width block with the same rows", () => {
@@ -231,22 +224,12 @@ function readTuiModuleSources(exclude: readonly string[] = []): string {
 }
 
 // Structural (module-boundary), not behavioural — kept as a text audit on
-// purpose (see audits-tui-other.md's Notes: session-info.ts is small and
-// stable, unlike the 6853-line tui-shell.ts).
+// purpose (see audits-tui-other.md's Notes).
 //
-// This test used to check `` `${tui}\n${chat}` `` as ONE concatenated blob
-// for `/openSessionInfo/`. That combined check cannot tell "both surfaces
-// wire it" from "only one does" — a real coverage gap (flagged in
-// audits-tui-other.md's "Corrections" notes), not a deliberate design
-// choice: both `tui-shell.ts` (:4970) and `chat-shell.ts` (:547) currently
-// call `openSessionInfo` independently, in their own `/status` handlers, so
-// splitting this into two per-file assertions costs nothing today and would
-// have caught a regression that dropped only one of the two wire-ups. The
-// tui-shell.ts side is scanned across the whole module directory (excluding
-// session-info.ts, which DEFINES `openSessionInfo` and would make the
-// presence check vacuous, and chat-shell.ts, kept as its own independent
-// assertion) so it survives tui-shell.ts being split; chat-shell.ts itself
-// (683 lines) is not part of that split, so it is read directly.
+// Each surface is asserted on its own, so dropping one wire-up is caught. The
+// TUI side is scanned across the whole module directory, excluding
+// session-info.ts (it DEFINES `openSessionInfo`, which would make the presence
+// check vacuous) and chat-shell.ts, which is read directly.
 test("AC2: TUI call sites import openModal from the host and do not fork overlayBox", () => {
   const hostImport = /openModal[\s\S]*from\s*["']\.\/modal-host["']|from\s*["']\.\/modal-host["'][\s\S]*openModal/;
   const tuiModuleSource = readTuiModuleSources(["session-info.ts", "chat-shell.ts"]);

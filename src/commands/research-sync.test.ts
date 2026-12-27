@@ -506,9 +506,6 @@ describe("AC8: a failed run", () => {
         expect(`${name}: ${what}: ${pattern.test(body)}`).toBe(`${name}: ${what}: false`);
       }
     }
-    // The timer in serve looks once every few minutes and runs nothing hourly: the only interval is the check.
-    const serveBody = sources.find((s) => s.name === "serve-research-sync.ts")?.body ?? "";
-    expect(/hourly|\bcron\b/i.test(serveBody)).toBe(false);
   });
 });
 

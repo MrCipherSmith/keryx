@@ -11,7 +11,6 @@ import {
   DOTENV_REFUSAL_EXIT_CODE,
   type DotenvReadOutcome,
   ensureSafeBunExec,
-  SAFE_BUN_SPAWN_ARGS,
   type SafeExecChild,
   type SafeExecDeps,
 } from "./safe-exec";
@@ -996,12 +995,6 @@ describe("ensureSafeBunExec", () => {
       fire();
       expect(exited()).toBeUndefined();
     });
-  });
-});
-
-describe("SAFE_BUN_SPAWN_ARGS", () => {
-  test("is exactly the two shebang flags, in the order --no-env-file then --config=/dev/null", () => {
-    expect(SAFE_BUN_SPAWN_ARGS).toEqual(["--no-env-file", "--config=/dev/null"]);
   });
 });
 

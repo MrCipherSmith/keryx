@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { NormalizedMessage } from "../harness/provider/types";
-import { PRUNE_MIN_SAVING_TOKENS, REASONING_KEEP_ROUNDS, planPrune, pruneToolOutputs } from "./prune";
+import { REASONING_KEEP_ROUNDS, planPrune, pruneToolOutputs } from "./prune";
 
 // Flow 387 T19: encrypted reasoning replay is kept only on the newest 3 assistant
 // messages that carry it. Small tool results here, so only the reasoning batch acts.
@@ -69,7 +69,6 @@ test("below the saving threshold nothing is stripped; fewer than 3 reasoning mes
   const few = session(3, 400_000);
   expect((await pruneToolOutputs(few, { sessionDir: undefined })).reasoningStripped).toBe(0);
   expect(planPrune(few).strips).toEqual([]);
-  expect(PRUNE_MIN_SAVING_TOKENS).toBe(20_000);
 });
 
 test("is idempotent", async () => {

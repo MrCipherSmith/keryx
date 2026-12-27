@@ -155,11 +155,6 @@ test("AC2: re-install is idempotent (no duplicate, byte-identical second run)", 
   await installMcpClient(root, ["cursor"]);
   const third = await readFile(file, "utf8");
   expect(third).toBe(first);
-
-  const config = await readConfig(file);
-  expect(Object.keys(config.mcpServers ?? {}).filter((k) => k === MCP_SERVER_NAME)).toEqual([
-    MCP_SERVER_NAME,
-  ]);
 });
 
 test("AC3: uninstall removes ONLY the managed entry, preserving other servers", async () => {

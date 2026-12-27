@@ -271,44 +271,6 @@ describe("SLATE-8 — keryx harness run --unattended flag parses correctly", () 
     const parsed = parseArgs(["run", "--provider", "fake", "--model", "fixture-model", "hello"]);
     expect(parsed.unattended).toBeUndefined();
   });
-
-  test("--unattended flag parses to true when present", async () => {
-    const { fetch: fetchMock, callCount } = makeThrowingFetch();
-    const { logs, restore } = captureConsoleLog();
-
-    try {
-      await harnessCommand(
-        ["run", "--provider", "fake", "--model", "fixture-model", "--unattended", "hello"],
-        fixedDeps({ fetch: fetchMock, env: {} }),
-      );
-    } finally {
-      restore();
-    }
-
-    expect(callCount()).toBe(0);
-    expect(logs.length).toBeGreaterThan(0);
-    const result = lastJson(logs);
-    expect(Array.isArray(result.events)).toBe(true);
-  });
-
-  test("--unattended flag has falsy default when absent", async () => {
-    const { fetch: fetchMock, callCount } = makeThrowingFetch();
-    const { logs, restore } = captureConsoleLog();
-
-    try {
-      await harnessCommand(
-        ["run", "--provider", "fake", "--model", "fixture-model", "hello"],
-        fixedDeps({ fetch: fetchMock, env: {} }),
-      );
-    } finally {
-      restore();
-    }
-
-    expect(callCount()).toBe(0);
-    expect(logs.length).toBeGreaterThan(0);
-    const result = lastJson(logs);
-    expect(Array.isArray(result.events)).toBe(true);
-  });
 });
 
 describe("SLATE-15 — keryx harness run --goal / --workspace flags (flow 161, T10 — AC1)", () => {
@@ -498,13 +460,6 @@ describe("SLATE-15 — keryx harness run --goal / --workspace flags (flow 161, T
     // any of that, same posture as the existing usage-guard tests.
     expect(/"status"\s*:\s*"(blocked|failed)"/.test(combined)).toBe(false);
     expect(combined).not.toContain('"events"');
-  });
-});
-
-describe("AC4 — src/cli.ts registers the harness command (source-text audit)", () => {
-  test("the root CLI dispatch mentions the harness command", () => {
-    const cliSource = readFileSync(path.join(import.meta.dir, "..", "cli.ts"), "utf8");
-    expect(/harness/i.test(cliSource)).toBe(true);
   });
 });
 

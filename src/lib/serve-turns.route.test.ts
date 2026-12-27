@@ -277,8 +277,6 @@ describe("the request schema is closed (AC3 — origin is unforgeable)", () => {
     const record = recordOf(turnId, configDir);
     expect(record?.origin).toBe(REMOTE_ORIGIN);
     expect(record?.result?.origin).toBe(REMOTE_ORIGIN);
-    // And it is not `local-tty` under any spelling.
-    expect(record?.origin).not.toBe("local-tty");
   });
 
   test("any unknown field is refused, not only origin", async () => {
@@ -678,7 +676,7 @@ describe("idempotency (AC7)", () => {
     expect(secondBody.turnId).toBe(firstBody.turnId);
     expect(secondBody.duplicate).toBe(true);
     // Nothing new started: exactly one record exists.
-    expect(recordOf(firstBody.turnId, configDir)).not.toBeNull();
+    expect(listTurnIds(configDir)).toEqual([firstBody.turnId]);
   });
 
   test("the claim holds across a restart", async () => {

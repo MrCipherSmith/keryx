@@ -400,7 +400,6 @@ test("without slices: a finished reply that names no slices is rejected with a r
   expect(next.rejected[0]!.reason).toContain("slices");
   expect(next.dispatches[0]).toMatchObject({ reviewer: "review-logic", slices: ids });
   expect(renderNext(next)).toContain("rejected");
-  expect(JSON.parse(JSON.stringify(next)).rejected).toHaveLength(1);
 
   // A list that is present, even empty, is not rejected: it is an honest "covered nothing".
   await writeRaw("review-logic-w1.txt", { reviewer: "review-logic", status: "DONE", slices: [] }, 2);

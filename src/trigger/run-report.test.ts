@@ -9,7 +9,6 @@ import {
   notificationBody,
   RUN_REPORT_BLOCK_REASON_MAX,
   RUN_REPORT_NOTIFY_MAX,
-  RUN_REPORT_SCHEMA,
   RUN_REPORT_SUMMARY_MAX,
   sanitiseNotifyText,
   sanitiseReport,
@@ -18,13 +17,6 @@ import {
 const parseRunReport = (finalMessage: string) => findRunReport(finalMessage)?.report;
 const identity = (text: string): string => text;
 const mask = (text: string): string => text.replace(/sk-[A-Za-z0-9]{10,}/g, "[redacted]");
-
-describe("the exported schema document", () => {
-  test("is closed, requires did_work, summary and blocked", () => {
-    expect(RUN_REPORT_SCHEMA.additionalProperties).toBe(false);
-    expect([...RUN_REPORT_SCHEMA.required]).toEqual(["did_work", "summary", "blocked"]);
-  });
-});
 
 describe("findRunReport", () => {
   const body = { did_work: true, summary: "Merged two PRs", blocked: false };

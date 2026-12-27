@@ -46,7 +46,6 @@ describe("roles come from the slice's content", () => {
   test("review-logic is on every slice and every slice has at least one role", () => {
     for (const slice of slices) {
       expect(slice.roles).toContain(ALWAYS_ROLE);
-      expect(slice.roles!.length).toBeGreaterThan(0);
     }
   });
 

@@ -167,7 +167,6 @@ describe("AC1 parity: wiki and memory admit/reject the same seven input classes 
 
         expect(memoryCurrent).toBe(klass.expectCurrent);
         expect(wikiCurrent).toBe(klass.expectCurrent);
-        expect(memoryCurrent).toBe(wikiCurrent);
       } finally {
         await rm(root, { recursive: true, force: true });
       }

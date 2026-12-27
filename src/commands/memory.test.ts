@@ -377,8 +377,7 @@ describe("keryx memory search — a genuinely unreadable memory store (real chmo
 
   const skip = process.getuid?.() === 0 || process.platform === "win32";
 
-  test("exits 2 (not 0) and reports store-unreadable, --json", async () => {
-    if (skip) return;
+  test.skipIf(skip)("exits 2 (not 0) and reports store-unreadable, --json", async () => {
     await chmod(lessonsDir, 0o000);
 
     await memoryCommand(["search", "kept", "--json"]);
@@ -389,8 +388,7 @@ describe("keryx memory search — a genuinely unreadable memory store (real chmo
     expect(payload.error).toMatch(/memory store could not be read/);
   });
 
-  test("exits 2 (not 0) and reports store-unreadable, human text on stderr", async () => {
-    if (skip) return;
+  test.skipIf(skip)("exits 2 (not 0) and reports store-unreadable, human text on stderr", async () => {
     await chmod(lessonsDir, 0o000);
 
     await memoryCommand(["search", "kept"]);

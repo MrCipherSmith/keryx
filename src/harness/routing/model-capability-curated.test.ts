@@ -560,10 +560,6 @@ describe("replay by exact base-URL host, for any provider id", () => {
     }
   });
 
-  test("the list holds every host with a replay mode", () => {
-    expect(new Set(REPLAY_BASE_URLS.map(hostOf).filter((host) => host in REPLAY_BY_HOST))).toEqual(new Set(Object.keys(REPLAY_BY_HOST)));
-  });
-
   test("the built-in deepseek gets its replay from the registry base URL alone", () => {
     expect(loadModelCapabilityProfile("deepseek", "deepseek-chat", { dir: EMPTY_DIR }).reasoning.replay.value).toBe("reasoning-content");
   });

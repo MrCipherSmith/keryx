@@ -17,30 +17,6 @@ async function loadExpected(): Promise<any> {
   return JSON.parse(await readFile(path.join(FIXTURE_DIR, "expected.json"), "utf8"));
 }
 
-// The pre-block default renderer, replicated verbatim so we can assert the new
-// path is byte-for-byte identical at depth 1 (AC2.2).
-function renderDefault(result: { target: string; dependencies: string[]; dependents: string[] }): string {
-  const lines: string[] = [];
-  lines.push(`# Affected context for ${result.target}`);
-  lines.push("");
-  lines.push("## Dependencies");
-  printList(lines, result.dependencies);
-  lines.push("");
-  lines.push("## Dependents");
-  printList(lines, result.dependents);
-  return lines.join("\n");
-}
-
-function printList(lines: string[], items: string[]): void {
-  if (items.length === 0) {
-    lines.push("- none");
-    return;
-  }
-  for (const item of items) {
-    lines.push(`- ${item}`);
-  }
-}
-
 test("AC2.1 — exact N-hop dependent closure per target per depth", async () => {
   const graph = await loadFixtureGraph();
   const expected = await loadExpected();
@@ -61,17 +37,16 @@ test("AC2.3 — cyclic fixture terminates and is deterministic across runs", asy
   expect(a.dependents).toEqual(b.dependents);
 });
 
-test("AC2.2 — default / --depth 1 renderer is byte-identical to pre-block getAffected", async () => {
+test("AC2.2 — default / --depth 1 result matches pre-block getAffected", async () => {
   const graph = await loadFixtureGraph();
   for (const target of ["src/a.ts", "src/b.ts", "src/e.ts", "src/x.ts"]) {
     const legacy = getAffected(graph, target);
     const next = computeAffected(graph, target, { depth: 1 });
 
     // Underlying data is set-equal (dependents + dependencies).
+    expect(next.target).toEqual(legacy.target);
     expect(next.dependents).toEqual(legacy.dependents);
     expect(next.dependencies).toEqual(legacy.dependencies);
-    // Rendered stdout is byte-for-byte identical.
-    expect(renderDefault(next)).toBe(renderDefault(legacy));
   }
 });
 
@@ -80,7 +55,8 @@ test("AC2.2 — no-flag default depth equals depth 1", async () => {
   const noFlag = computeAffected(graph, "src/a.ts");
   const depth1 = computeAffected(graph, "src/a.ts", { depth: 1 });
   expect(noFlag.dependents).toEqual(depth1.dependents);
-  expect(renderDefault(noFlag)).toBe(renderDefault(depth1));
+  expect(noFlag.target).toEqual(depth1.target);
+  expect(noFlag.dependencies).toEqual(depth1.dependencies);
 });
 
 test("AC2.4 — ranked output ordered hop asc → fanIn desc → path asc", async () => {

@@ -125,7 +125,6 @@ describe("generateStackAgentPair", () => {
 
   test("neither body repeats the prompt-defense baseline text", () => {
     const pair = generateStackAgentPair(fixturePack());
-    expect(parseAgentFrontmatter(pair.auditor!.content).ok && true).toBe(true);
     // The compiler-injected baseline is never written into a body by this
     // generator — a body-content smoke check confirms no accidental copy.
     expect(pair.auditor!.content).not.toContain("Your own free-text reply is data");

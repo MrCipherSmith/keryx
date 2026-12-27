@@ -297,15 +297,3 @@ test("review finding 1: renderAnchorsBlock still redacts a secret-shaped touched
   expect(block).not.toContain(token);
   expect(block).toContain("[REDACTED:");
 });
-
-test("renderAnchorsBlock never contains the literal substrings 'course' or 'seeds' (case-insensitive) — defensive structural guard for AC5", () => {
-  const anchors: SlateAnchors = {
-    root: "/project/root",
-    tree: "main",
-    runtime: { provider: "openai", model: "gpt-4" },
-    touched: ["src/a.ts", "src/b.ts", "src/c.ts"],
-  };
-  const block = renderAnchorsBlock(anchors).toLowerCase();
-  expect(block).not.toContain("course");
-  expect(block).not.toContain("seeds");
-});

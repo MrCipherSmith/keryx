@@ -75,7 +75,6 @@ describe("default ports", () => {
       payload: {},
     });
     // No throw, no return value to assert — this is the contract.
-    expect(true).toBe(true);
   });
 
   test("NOOP_IMPACT_EVIDENCE_PROVIDER.evidenceFor returns no context, no decision", async () => {

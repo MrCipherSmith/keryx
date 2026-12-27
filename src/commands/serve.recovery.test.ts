@@ -173,6 +173,9 @@ afterEach(() => {
   rmSync(xdgRoot, { recursive: true, force: true });
 });
 
+// Root ignores mode bits, so an unreadable file or a failed write cannot be set up.
+const asRoot = process.getuid?.() === 0;
+
 describe("config init refuses to replace an existing configuration", () => {
   test("a second init exits non-zero and changes nothing on disk", async () => {
     await run(["config", "init", ...CUSTOM]);
@@ -224,15 +227,12 @@ describe("config init refuses to replace an existing configuration", () => {
     expect(deployment().address).toBe("127.0.0.1");
   });
 
-  test("an UNREADABLE configuration is NOT replaceable without --force", async () => {
+  test.skipIf(asRoot)("an UNREADABLE configuration is NOT replaceable without --force", async () => {
     // The first version of the guard was `loadServeConfig(...) !== null`, which
     // conflates "malformed" with "I could not read it". A review chmodded a
     // perfectly valid configuration to 0200 and watched `config init` replace
     // it at exit 0 — the deployment destroyed by the very guard meant to
     // protect it, because the process could not see what it was overwriting.
-    if (process.getuid?.() === 0) {
-      return;
-    }
     await run(["config", "init", ...CUSTOM]);
     const before = readFileSync(serveConfigPath(configDir), "utf8");
     chmodSync(serveConfigPath(configDir), 0o200);
@@ -410,32 +410,21 @@ describe("the rotate-failure recovery instruction", () => {
     return failed;
   }
 
-  test("the failure is loud: non-zero, and it says the server will refuse to start", async () => {
-    if (process.getuid?.() === 0) {
-      // root ignores the mode bits, so the write succeeds and there is no
-      // window to reproduce. Skipping is honest; asserting would be theatre.
-      return;
-    }
+  test.skipIf(asRoot)("the failure is loud: non-zero, and it says the server will refuse to start", async () => {
     const failed = await rotateIntoTheWindow();
 
     expect(failed.exit).toBe(1);
     expect(failed.out).toContain("refuse to start");
   });
 
-  test("it does NOT tell the operator to run `config init`, which would reset the deployment", async () => {
-    if (process.getuid?.() === 0) {
-      return;
-    }
+  test.skipIf(asRoot)("it does NOT tell the operator to run `config init`, which would reset the deployment", async () => {
     const failed = await rotateIntoTheWindow();
 
     expect(failed.out).not.toContain("config init");
     expect(failed.out).toContain("keryx serve token rotate");
   });
 
-  test("following the instruction recovers AND preserves bind, port, profile and the acknowledgement", async () => {
-    if (process.getuid?.() === 0) {
-      return;
-    }
+  test.skipIf(asRoot)("following the instruction recovers AND preserves bind, port, profile and the acknowledgement", async () => {
     await rotateIntoTheWindow();
 
     const recovered = await run(["token", "rotate"]);
@@ -453,7 +442,7 @@ describe("the rotate-failure recovery instruction", () => {
     expect(loadServeConfig(configDir)!.credentialRef.id).toBe(record!.id);
   });
 
-  test("every configuration instruction the CLI prints EXITS 0 when executed", async () => {
+  test.skipIf(asRoot)("every configuration instruction the CLI prints EXITS 0 when executed", async () => {
     // The guard that replaces a substring check.
     //
     // Its first version asserted only that the printed text did not contain
@@ -653,7 +642,7 @@ describe("the rotate-failure recovery instruction", () => {
     expect({ count: failures.length, failures }).toEqual({ count: 0, failures: [] });
   }, 60_000);
 
-  test("every CREDENTIAL instruction the CLI prints is executed verbatim too", async () => {
+  test.skipIf(asRoot)("every CREDENTIAL instruction the CLI prints is executed verbatim too", async () => {
     // The other half of the class. The guard above enumerates configuration
     // states, so the `token rotate` family — printed by the credential checks
     // in `serve-server.ts`, by `token issue`'s refusal, and by the rotate
@@ -662,10 +651,6 @@ describe("the rotate-failure recovery instruction", () => {
     //
     // Same extractor, same sequence execution, different states: an instruction
     // is covered because it was RUN, not because a substring matched.
-    if (process.getuid?.() === 0) {
-      // The rotate window needs the mode bits to hold; root ignores them.
-      return;
-    }
     const states: Array<{ label: string; setup: () => Promise<void>; invoke: string[] }> = [
       {
         label: "configured, no credential yet",
@@ -911,10 +896,7 @@ describe("the rotate-failure recovery instruction", () => {
     expect(deployment()).toEqual(CUSTOM_DEPLOYMENT);
   });
 
-  test("status prints the same recovery instruction the failure does", async () => {
-    if (process.getuid?.() === 0) {
-      return;
-    }
+  test.skipIf(asRoot)("status prints the same recovery instruction the failure does", async () => {
     // The two disagreeing is how the wrong one survived review: `status` had it
     // right and the failure path did not, and only the failure path is read at
     // the moment it matters.

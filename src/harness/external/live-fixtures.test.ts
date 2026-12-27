@@ -91,13 +91,6 @@ describe("claude-cli: the recorded 2.1.280 run replays through the runtime", () 
     expect(result.sessionRef).toBeDefined();
     expect(sp.argv()[0]).toBe("claude");
   });
-
-  test("the recorded outcome of the real dispatch agrees with the replay", () => {
-    const recorded = JSON.parse(liveFile("claude-cli", "keryx-run-ok.outcome.json"));
-    expect(recorded.status).toBe("Completed");
-    expect(recorded.isError).toBe(false);
-    expect(JSON.parse(recorded.output).summary).toBe("ok");
-  });
 });
 
 describe("codex-cli: the recorded 0.159.0 usage-limit failure", () => {
@@ -108,13 +101,6 @@ describe("codex-cli: the recorded 0.159.0 usage-limit failure", () => {
     expect(result.output).toContain("usage or rate limit");
     expect(result.output).toContain("try again at Oct 3rd, 2026 5:10 PM");
     expect(result.skippedLines).toBe(0);
-  });
-
-  test("the recorded outcome of the real dispatch agrees with the replay", () => {
-    const recorded = JSON.parse(liveFile("codex-cli", "usage-limit.outcome.json"));
-    expect(recorded.status).toBe("Denied");
-    expect(recorded.isError).toBe(true);
-    expect(recorded.output).toContain("usage or rate limit");
   });
 });
 

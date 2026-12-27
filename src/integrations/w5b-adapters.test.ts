@@ -588,12 +588,6 @@ describe("zed instructions surface: probe-only, never writes/deletes AGENTS.md",
 });
 
 describe("opencode plugin surface: probe reports missing/stale/healthy", () => {
-  test("probe reports missing when the plugin file is absent", () => {
-    const opencode = getHarnessAdapter("opencode")!;
-    const surface = surfacesOf(opencode, { flag: "block" })[0]!;
-    expect(surface.probe).toBeDefined();
-  });
-
   test("probe: missing -> install -> healthy -> edited -> stale", async () => {
     await withTempDir(async (root) => {
       const opencode = getHarnessAdapter("opencode")!;

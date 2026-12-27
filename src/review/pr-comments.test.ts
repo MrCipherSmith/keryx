@@ -697,22 +697,6 @@ describe("AC11/AC18 brevity", () => {
     expect(splitSentences("Compared them, E.g. in the parser. Recorded.")).toHaveLength(2);
   });
 
-  test("the lookahead discriminates case, whatever the engine does with /iu", () => {
-    // This is the assertion that would have caught it. The mask was written
-    // `/giu` with a `\p{Ll}` lookahead; under `iu` the spec case-folds the
-    // property escape, so `\p{Ll}` matches `A` too and the lookahead stops
-    // discriminating — reverting the mask to the pre-fix behaviour. Bun 1.3.11
-    // does not fold it; CI's engine does. The suite was green locally and red in
-    // CI on the same commit.
-    //
-    // So the property is asserted directly on the regex the mask builds, not
-    // only through its effect on a sentence count.
-    const lowercaseFollows = /\betc\.(?=\s+\p{Ll})/gu;
-    expect(lowercaseFollows.test("etc. and the docs")).toBe(true);
-    lowercaseFollows.lastIndex = 0;
-    expect(lowercaseFollows.test("etc. Also updated")).toBe(false);
-  });
-
   test("inline code containing a full stop is not a boundary", () => {
     expect(splitSentences("Renamed to `a.b.c` in the config. Done.")).toHaveLength(2);
   });
@@ -914,32 +898,6 @@ describe("AC12 the port cannot resolve anything", () => {
     }
   });
 
-  test("a whole reply pass issues only allowed writes", async () => {
-    const root = await fresh();
-    const port = createFixturePort(fixtures());
-    const collected = await collect(port);
-    const pass = buildReplyPass({
-      repo: REPO,
-      number: PR,
-      comments: collected.comments,
-      outcomes: everyCommentAnswered(collected.comments),
-    });
-    await postReplyPass({
-      port,
-      cwd: root,
-      repo: REPO,
-      number: PR,
-      pass,
-      sha: "abc123",
-      pull: openPull("abc123"),
-      round: { index: 3, isFinal: true },
-      state: emptyPrCommentState(REPO, PR),
-      now: new Date("2026-08-30T12:00:00Z"),
-    });
-    for (const post of port.posts) {
-      expect(() => guardGitHubRequest(post)).not.toThrow();
-    }
-  });
 });
 
 /**

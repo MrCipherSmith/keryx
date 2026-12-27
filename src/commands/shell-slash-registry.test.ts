@@ -116,13 +116,6 @@ describe("AC9 — the readline chat surface derives its commands from the regist
     expect(output).not.toContain("Unknown command");
   });
 
-  test("/session-info and /info are not registered", async () => {
-    for (const name of ["/session-info", "/info"]) {
-      const output = await chatOutput(name);
-      expect(output).toContain("Unknown command");
-    }
-  });
-
   test("the chat help text carries the CHAT semantics of /model and /connect (R4)", async () => {
     const output = await chatOutput("/help");
     const model = AGENT_SLASH_COMMANDS.find((c) => c.name === "/model");
@@ -264,11 +257,6 @@ describe("/reviews — the readline equivalent of the TUI modal", () => {
     const output = await agentOutput("/external-diff");
     expect(output).toContain("Use keryx agents external review <run-id> and keryx agents external apply <run-id> in a terminal.");
     expect(output).not.toContain("Unknown command");
-  });
-
-  test("/review is a different command and is left alone", () => {
-    expect(AGENT_SLASH_COMMANDS.find((c) => c.name === "/review")).toBeDefined();
-    expect(AGENT_SLASH_COMMANDS.filter((c) => c.name === "/reviews")).toHaveLength(1);
   });
 
   test("typed in chat it is explained as agent-mode only", async () => {

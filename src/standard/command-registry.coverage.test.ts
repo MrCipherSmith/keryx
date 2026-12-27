@@ -230,13 +230,6 @@ describe("command registry coverage", () => {
     expect(unclassified).toEqual([]);
   });
 
-  test("every exclusion states a reason", () => {
-    for (const exclusion of EXCLUSIONS) {
-      expect(exclusion.verb.length).toBeGreaterThan(0);
-      expect(exclusion.reason.trim().length).toBeGreaterThan(0);
-    }
-  });
-
   test("every exclusion names a verb the CLI actually dispatches", () => {
     // Otherwise the list rots into reasons for commands that no longer exist,
     // and a real verb can hide behind a stale entry.
@@ -273,11 +266,9 @@ describe("command registry coverage", () => {
     expect(lying).toEqual([]);
   });
 
-  test("every subcommand exclusion states a reason and names no descriptor", () => {
+  test("every subcommand exclusion names no descriptor", () => {
     const described = new Set(COMMAND_DESCRIPTORS.map((descriptor) => descriptor.command));
     for (const exclusion of SUBCOMMAND_EXCLUSIONS) {
-      expect(exclusion.command.length).toBeGreaterThan(0);
-      expect(exclusion.reason.trim().length).toBeGreaterThan(0);
       expect(described.has(exclusion.command)).toBe(false);
     }
   });

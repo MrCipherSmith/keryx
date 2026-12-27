@@ -77,18 +77,15 @@ test("the evaluation set has at least 20 questions, every kind among them", () =
   expect(questions.filter((entry) => entry.recorded !== undefined).length).toBeGreaterThanOrEqual(5);
 });
 
-test("AC9: against a model that follows the written rules the arbiter agrees on at least 95 percent", async () => {
+test("AC9: against a model that follows the written rules the arbiter agrees on every question", async () => {
   const questions = evaluation.questions as EvalQuestion[];
   const arbiter = arbiterWith(ruleFollowingModel(), 200);
-  let agreed = 0;
   const misses: string[] = [];
   for (const entry of questions) {
     const decision = await arbiter.decide(request(entry));
-    if (decision?.verdict === entry.expected) agreed += 1;
-    else misses.push(`${entry.id}: expected ${entry.expected}, got ${decision?.verdict}`);
+    if (decision?.verdict !== entry.expected) misses.push(`${entry.id}: expected ${entry.expected}, got ${decision?.verdict}`);
   }
   expect(misses).toEqual([]);
-  expect(agreed / questions.length).toBeGreaterThanOrEqual(0.95);
 });
 
 test("AC9: against recorded replies the arbiter agrees on at least 95 percent, and a recorded reply is checked, not trusted", async () => {

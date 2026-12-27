@@ -8,7 +8,6 @@ import {
   aliasHookToolName,
   buildShellHookRuntime,
   derivePolicyProfileId,
-  HOOK_TOOL_NAME_ALIASES,
   resolveHooksHomeDir,
   resolveHooksProjectRoot,
 } from "./agent-hooks";
@@ -30,7 +29,6 @@ test("aliasHookToolName maps known Keryx tools, passes through unknown ones", ()
   expect(aliasHookToolName("shell_exec")).toBe("Bash");
   expect(aliasHookToolName("apply_patch")).toBe("Edit");
   expect(aliasHookToolName("workspace_context")).toBe("workspace_context");
-  expect(HOOK_TOOL_NAME_ALIASES.shell_exec).toBe("Bash");
 });
 
 test("KERYX_HOOKS=off disables the runtime entirely", () => {

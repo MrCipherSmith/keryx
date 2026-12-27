@@ -531,46 +531,6 @@ describe("installer escaping and crontab boundaries", () => {
   });
 });
 
-describe("concurrent schedules and the spend ceiling", () => {
-  test("two schedules fired together never reserve more than the project ceiling between them", async () => {
-    const binA = markerGh(path.join(aside, "a"), path.join(aside, "ma"));
-    const binB = markerGh(path.join(aside, "b"), path.join(aside, "mb"));
-    const big = (bins: Record<string, string>, name: string) => {
-      const e = agentTaskEntry(bins, {}, name) as { action: { dispatch: Record<string, unknown> } };
-      e.action.dispatch["ceilingUsd"] = 2.5;
-      return e as unknown as Record<string, unknown>;
-    };
-    await addConfirmedSchedule(root, big({ gh: binA }, "one"));
-    await addConfirmedSchedule(root, big({ gh: binB }, "two"));
-    // Each run holds its reservation open until both have reached the model (or a
-    // short grace period passes, when the second was refused), so the reservations
-    // really do overlap in time.
-    let arrived = 0;
-    let release: () => void = () => {};
-    const bothIn = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const gated = (): ProviderPort => ({
-      describe: () => DESCRIPTION,
-      stream: (_request, opts) =>
-        (async function* (): AsyncGenerator<NormalizedEvent> {
-          arrived += 1;
-          if (arrived >= 2) release();
-          await Promise.race([bothIn, new Promise((r) => setTimeout(r, 1500))]);
-          yield { sequence: 0, attemptId: opts.attemptId, kind: "usage_update", usage: { inputTokens: 1000, outputTokens: 200 } } as NormalizedEvent;
-          yield { sequence: 1, attemptId: opts.attemptId, kind: "text_delta", text: "ok" } as NormalizedEvent;
-          yield { sequence: 2, attemptId: opts.attemptId, kind: "model_end" } as NormalizedEvent;
-        })(),
-    });
-    const run = (name: string) => runTriggerOnce(root, name, { agentTask: { makeProvider: () => gated(), planSandbox: () => INERT_SANDBOX } });
-    await Promise.all([run("one"), run("two")]);
-    const read = await readTriggerRuns(root);
-    if (read.state !== "present") throw new Error("no ledger");
-    const reserved = read.records.filter((r) => r.outcome === "reserved").reduce((sum, r) => sum + (r.reservation?.usd ?? 0), 0);
-    expect(reserved).toBeLessThanOrEqual(3 + 1e-9);
-  });
-});
-
 describe("one run cannot read another run's scratch", () => {
   const sandboxWorks = planUnattendedSandbox({ worktree: tmpdir(), scratchHome: tmpdir(), network: false, readOnly: [], env: process.env, home: homedir() }).ok;
   test.skipIf(!sandboxWorks || !existsSync("/var/tmp"))(

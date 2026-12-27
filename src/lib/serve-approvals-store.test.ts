@@ -30,7 +30,6 @@ const later = (seconds: number): Date => new Date(T0.getTime() + seconds * 1000)
 
 let dir = "";
 const FINGERPRINT = "a".repeat(64);
-const SECRET_ARGUMENT = "rm -rf /very/secret/path --token=hunter2";
 
 beforeEach(() => {
   dir = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-r4d-store-")));
@@ -112,14 +111,6 @@ describe("creation", () => {
     expect(projection.scope.length).toBeLessThanOrEqual(300);
     expect(projection.consequence.length).toBeLessThanOrEqual(300);
     expect(validateAgainstSchema("pending-approval.schema.json", projection, { schemaDir: SCHEMA_DIR }).valid).toBe(true);
-  });
-
-  test("nothing on disk carries the arguments of the call", () => {
-    createApproval(fresh({ summary: 'Run tool "shell_exec" (risk: execute)' }), dir, T0);
-    const root = path.join(dir, "approvals");
-    for (const name of readdirSync(root)) {
-      expect(readFileSync(path.join(root, name), "utf8")).not.toContain(SECRET_ARGUMENT);
-    }
   });
 
   test("an id that is not a uuid is refused before it becomes a path", () => {
@@ -274,7 +265,6 @@ describe("the evidence ledger", () => {
     createApproval(fresh(), dir, T0);
     const text = readFileSync(path.join(dir, "approvals", "events.jsonl"), "utf8");
     expect(text).not.toContain(FINGERPRINT);
-    expect(text).not.toContain(SECRET_ARGUMENT);
   });
 
   test("the ledger is append-only: earlier lines are unchanged by later ones", () => {

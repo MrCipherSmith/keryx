@@ -260,9 +260,7 @@ describe("SC_R05_HARD_DENY — hard deny cannot be overridden", () => {
     expect(decision.decision).toBe("deny");
     const wire = asWire(decision);
     expect(wire.hardDeny).toBe(true);
-    if (wire.override !== undefined) {
-      expect(wire.override).toBe(false);
-    }
+    expect(wire.override).toBe(false);
     assertValidDecision(decision);
   });
 
@@ -312,7 +310,6 @@ describe("SC_R05_HEADLESS_ASK — fail closed when approval is required in headl
     const ctx = makeContext(monitoredProfile, { interactive: false });
     const decision = decide(call, ctx, makeDeps());
     expect(decision.decision).toBe("deny");
-    expect(decision.decision).not.toBe("allow");
     assertValidDecision(decision);
   });
 
@@ -345,8 +342,7 @@ describe("SC_R05_STALE_APPROVAL — invalidate an approval after a fingerprint c
       interactive: true,
     });
     const decision = decide(call, ctx, makeDeps());
-    expect(decision.decision).not.toBe("allow");
-    expect(["ask", "deny"]).toContain(decision.decision);
+    expect(decision.decision).toBe("ask");
     assertValidDecision(decision);
   });
 

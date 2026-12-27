@@ -7,7 +7,6 @@ import {
   parseThinkDisplayMode,
   reasoningLivePreviewLines,
   resolveThinkDisplayMode,
-  THINK_DISPLAY_MODES,
 } from "./reasoning-display";
 
 // --- flow 268 T17 (AC16): duration/token primitives -------------------------
@@ -78,10 +77,6 @@ test("resolveThinkDisplayMode falls back to auto for absent or invalid persisted
   expect(resolveThinkDisplayMode(undefined)).toBe("auto");
   expect(resolveThinkDisplayMode("not-a-mode")).toBe("auto");
   expect(resolveThinkDisplayMode("expand")).toBe("expand");
-});
-
-test("THINK_DISPLAY_MODES lists every mode /think's usage line advertises", () => {
-  expect(THINK_DISPLAY_MODES).toEqual(["auto", "expand", "hide"]);
 });
 
 // --- flow 268 T17 (AC16): live preview line selection -----------------------

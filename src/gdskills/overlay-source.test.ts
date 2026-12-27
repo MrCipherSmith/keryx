@@ -459,7 +459,6 @@ describe("overlay from a git repository", () => {
   test("--path narrows a directory source and is recorded", async () => {
     await run("install", { from: repo, path: "acme" });
     expect(await loadOverlayRecord(project)).toMatchObject({ path: "acme" });
-    expect(existsSync(path.join(project, OVERLAY_RECORD_PATH))).toBe(true);
   });
 });
 

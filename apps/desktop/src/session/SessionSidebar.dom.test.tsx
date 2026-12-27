@@ -200,7 +200,6 @@ test("subagents render as children under their session; none for a released or c
   const pill = node.querySelector(".session-row .session-agents")!;
   expect(pill.textContent).toBe("2 agents");
   expect(pill.querySelector(".session-agents-dot")).not.toBeNull();
-  expect(node.querySelector(".session-row .session-twist")).toBeNull();
   expect(node.querySelector(".session-row .session-item svg")).toBeNull();
   expect(pill.querySelector("svg")).toBeNull();
   expect(host.querySelector(".session-child-model")?.textContent).toBe("m-1");
@@ -248,7 +247,6 @@ test("the children list is indented with a thin guide line and smaller text; the
   expect(rule(".session-children")).toMatch(/border-left:\s*1px solid/);
   expect(rule(".session-children")).toMatch(/margin:[^;]*14px|padding:[^;]*8px/);
   expect(rule(".session-child")).toContain("font-size: var(--fs-xs)");
-  expect(css).not.toContain(".session-twist");
   const { setPrefs } = await import("../lib/prefs");
   await act(async () => setPrefs({ subagentTree: {} }));
   await render({ flags: [], trash: [] }, true, { marks: { a: mark([sub("s1")]) } });

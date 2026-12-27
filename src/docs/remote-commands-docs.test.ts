@@ -85,7 +85,6 @@ describe("the guide's Commands from the topic section (AC15)", () => {
 
   it("does not promise anything about secrets that the gateway does not keep", () => {
     expect(SECTION).toMatch(/never takes a secret as an argument/);
-    expect(SECTION).not.toMatch(/Co-Authored-By/i);
   });
 });
 

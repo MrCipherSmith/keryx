@@ -215,8 +215,6 @@ test("refreshModelProfiles: a shrunk-then-grown live list — vanished ids marke
   let stored = loadStoredModelProfiles(dir);
   expect(stored[profileKey("prov", "b")]!.available).toBe(false);
   expect(stored[profileKey("prov", "c")]!.available).toBe(false);
-  // Kept, not deleted.
-  expect(stored[profileKey("prov", "b")]).toBeDefined();
 
   const third = await refreshModelProfiles("prov", ["a", "b"], {}, { dir, now: () => 3000 });
   expect(third.added).toBe(0); // "b" was seen before — not a brand-new id.

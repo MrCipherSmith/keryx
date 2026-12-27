@@ -10,7 +10,6 @@ import {
   uncommittedFlowStateNote,
   uncommittedFlowStateNotes,
 } from "./uncommitted-state";
-import { uncommittedFlowStateNote as viaFacade } from "./service";
 
 const DIR = "359-2026-09-28-example";
 let root = "";
@@ -39,10 +38,6 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await rm(root, { recursive: true, force: true });
-});
-
-test("is re-exported through the flow service facade", () => {
-  expect(viaFacade).toBe(uncommittedFlowStateNote);
 });
 
 test("tracked and dirty: names the changed files, says nothing gates", async () => {

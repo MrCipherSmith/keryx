@@ -93,13 +93,6 @@ async function renderPanel(o: PanelOver = {}) {
   await act(() => root.render(React.createElement(Panel)));
 }
 
-test("does not show a project GitHub account button (D11)", async () => {
-  await renderPanel({ tab: "agents" });
-  expect(host.textContent).not.toContain("GitHub · @");
-  expect(document.querySelector(".activity-account")).toBeNull();
-  expect(document.querySelector(".activity-tabs")).toBeNull();
-});
-
 test("a task row shows command, status, phase, elapsed and the exit code", async () => {
   await renderPanel({ tasks: [task(), task({ id: "t2", command: "make", status: "failed", phase: "background", endedAt: Date.now(), exitCode: 2 })] });
   const rows = Array.from(document.querySelectorAll("[data-task]"));
@@ -107,7 +100,6 @@ test("a task row shows command, status, phase, elapsed and the exit code", async
   expect(rows[0]!.textContent).toContain("sleep 30");
   expect(rows[0]!.textContent).toContain("running · background · 5s");
   expect(rows[1]!.textContent).toContain("exit 2");
-  expect(document.querySelector(".activity-tabs")).toBeNull();
 });
 
 test("selecting a running task polls its output by cursor, marks a gap, and stops once it exits", async () => {
@@ -510,10 +502,8 @@ test("the Runs button of a schedule row opens that schedule's runs inside Schedu
 
 // ---- placement -------------------------------------------------------------------------------------
 
-test("the panel has no resize handle or close button of its own: the side panel owns both", async () => {
+test("the panel is labelled Agents", async () => {
   await renderPanel({ tab: "agents" });
-  expect(document.querySelector('.activity-panel [role="separator"]')).toBeNull();
-  expect(document.querySelector('[aria-label="Hide activity"]')).toBeNull();
   expect(document.querySelector(".activity-panel")!.getAttribute("aria-label")).toBe("Agents");
 });
 
@@ -546,7 +536,6 @@ test("the panel's content cannot widen it: the body clips x, long text wraps, a 
   expect(rule(".activity-body pre")).toContain("overflow: auto");
   expect(rule(".activity-body pre")).toContain("max-width: 100%");
   expect(rule(".activity-panel")).toContain("overflow: hidden");
-  expect(css).not.toContain("--activity-w"); // no column of its own any more
 });
 
 test("a run restored from history shows in Subagents as done, from history, without Open terminal", async () => {

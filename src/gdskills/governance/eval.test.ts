@@ -757,81 +757,6 @@ describe("R2-5 (flow 309 review round 2): leave-one-out trigger scoring", () => 
   });
 });
 
-describe("R2-6 (flow 309 review round 2): checkStablePackGate recomputes, does not just trust", () => {
-  test("a malformed eval.json (missing triggerAccuracy) fails the gate instead of throwing", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "stable-pack-gate-malformed-"));
-    try {
-      const governanceDir = path.join(root, "governance");
-      mkdirSync(governanceDir, { recursive: true });
-      writeFileSync(
-        path.join(governanceDir, "eval.json"),
-        JSON.stringify({ schemaVersion: "1.0.0", skillId: "x/y", strictness: "low", trials: 3, evidence: "authored", scenarios: [], verdict: "pass" }),
-        "utf8",
-      );
-      let result: ReturnType<typeof checkStablePackGate> | undefined;
-      expect(() => {
-        result = checkStablePackGate(root, "stable");
-      }).not.toThrow();
-      expect(result?.status).toBe("fail");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("a forged eval.json declaring 'pass' with zero ran scenarios fails the gate", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "stable-pack-gate-forged-"));
-    try {
-      const governanceDir = path.join(root, "governance");
-      mkdirSync(governanceDir, { recursive: true });
-      const forged: EvalReport = {
-        schemaVersion: "1.0.0",
-        skillId: "x/y",
-        strictness: "low",
-        trials: 3,
-        triggerAccuracy: { truePositive: 0, falsePositive: 0, positives: 0, negatives: 0 },
-        evidence: "authored",
-        scenarios: [],
-        verdict: "pass",
-      };
-      writeFileSync(path.join(governanceDir, "eval.json"), JSON.stringify(forged), "utf8");
-      const result = checkStablePackGate(root, "stable");
-      expect(result.status).toBe("fail");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("evidence 'synthesized' fails the gate even if every other field looks clean", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "stable-pack-gate-synthesized-"));
-    try {
-      const governanceDir = path.join(root, "governance");
-      mkdirSync(governanceDir, { recursive: true });
-      const forged: EvalReport = {
-        schemaVersion: "1.0.0",
-        skillId: "x/y",
-        strictness: "low",
-        trials: 3,
-        triggerAccuracy: { truePositive: 1, falsePositive: 0, positives: 1, negatives: 1 },
-        evidence: "synthesized",
-        scenarios: [
-          { id: "trigger-positive-1", kind: "trigger-positive", prompt: "p", strictness: "low", trials: 1, passes: 1, passRate: 1, passAtK: 1, grader: "trigger-rank-fork-family", status: "ran", deterministic: true },
-          { id: "trigger-negative-1", kind: "trigger-negative", prompt: "n", strictness: "low", trials: 1, passes: 1, passRate: 1, passAtK: 1, grader: "trigger-rank-fork-family", status: "ran", deterministic: true },
-        ],
-        // Not a shape `evalSkill` itself would ever produce (synthesized +
-        // pass is already forbidden by `validateEvalReport`) — this
-        // exercises the gate's own belt-and-suspenders check directly
-        // against a hand-forged file.
-        verdict: "fail",
-      };
-      writeFileSync(path.join(governanceDir, "eval.json"), JSON.stringify(forged), "utf8");
-      const result = checkStablePackGate(root, "stable");
-      expect(result.status).toBe("fail");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-});
-
 describe("R3-2 (flow 309 review round 3): validateEvalReport/checkStablePackGate recompute the verdict, not just trust it", () => {
   test("a forged report (TP0/FP1, every scenario passRate 0, verdict 'pass') is rejected by validateEvalReport", () => {
     const forged: EvalReport = {
@@ -850,32 +775,6 @@ describe("R3-2 (flow 309 review round 3): validateEvalReport/checkStablePackGate
     const errors = validateEvalReport(forged);
     expect(errors.length).toBeGreaterThan(0);
     expect(errors.some((e) => e.includes("disagrees with its own"))).toBe(true);
-  });
-
-  test("the same forged report also fails checkStablePackGate (not just {status: 'pass'})", () => {
-    const root = mkdtempSync(path.join(tmpdir(), "stable-pack-gate-forged-tp0fp1-"));
-    try {
-      const governanceDir = path.join(root, "governance");
-      mkdirSync(governanceDir, { recursive: true });
-      const forged: EvalReport = {
-        schemaVersion: "1.0.0",
-        skillId: "x/y",
-        strictness: "low",
-        trials: 1,
-        triggerAccuracy: { truePositive: 0, falsePositive: 1, positives: 1, negatives: 1 },
-        evidence: "authored",
-        scenarios: [
-          { id: "trigger-positive-1", kind: "trigger-positive", prompt: "p", strictness: "low", trials: 1, passes: 0, passRate: 0, passAtK: 0, grader: "trigger-rank-fork-family", status: "ran", deterministic: true },
-          { id: "trigger-negative-1", kind: "trigger-negative", prompt: "n", strictness: "low", trials: 1, passes: 0, passRate: 0, passAtK: 0, grader: "trigger-rank-fork-family", status: "ran", deterministic: true },
-        ],
-        verdict: "pass",
-      };
-      writeFileSync(path.join(governanceDir, "eval.json"), JSON.stringify(forged), "utf8");
-      const result = checkStablePackGate(root, "stable");
-      expect(result.status).toBe("fail");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 });
 

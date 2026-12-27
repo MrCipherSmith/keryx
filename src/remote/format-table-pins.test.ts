@@ -208,10 +208,6 @@ describe("AC4: the HTML and plain fallbacks of a table", () => {
     expect(block.cells.map((row) => row.map((one) => one.text))).toEqual([["a", "b"], ["1", "2"], ["5", undefined]]);
     expect(renderTelegramHtml(source)).toBe("<pre>a │ b\n1 │ 2\n5 │</pre>");
     expect(renderPlainText(source)).toBe("a │ b\n1 │ 2\n5 │");
-    for (const text of [renderTelegramHtml(source), renderPlainText(source)]) {
-      expect(text).not.toContain("3");
-      expect(text).not.toContain("4");
-    }
     // The splitter keeps the source as written: the drop happens when a part is rendered.
     expect(formatReply(source)).toEqual([source]);
   });
@@ -383,8 +379,6 @@ describe("AC5: a table too large for one message", () => {
         expect(text.split("x").length - 1).toBe(length);
         expect(text.startsWith("a: ")).toBe(true);
         expect(text.endsWith("\nb: y")).toBe(true);
-        // Only the one cell is cut: the last part holds the end of it and the next cell's line.
-        expect(parts[parts.length - 1]?.endsWith("\nb: y")).toBe(true);
       });
     }
 

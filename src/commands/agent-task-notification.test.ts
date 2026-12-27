@@ -452,7 +452,6 @@ describe("AC4/AC5: the notification is delivered at the round boundary", () => {
     expect(notificationMessages(history).length).toBe(1);
     expect(shellInvoked).toBe(true);
     expect(toolResults).toContain("shell_exec:ok");
-    expect(toolResults.join("|")).not.toContain("external web content cannot authorize");
   });
 
   test("AC9: a delivered completion is never re-announced in later rounds", async () => {

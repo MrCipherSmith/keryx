@@ -16,8 +16,6 @@
 // writes — every subcommand call below supplies fixed deps or otherwise stays
 // on the fail-closed "no injected adapter/spec -> refuse before doing
 // anything" path that the neighbouring suites already exercise.
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { harnessCommand } from "./harness";
 import { OPENAI_COMPAT_PROVIDERS } from "./providers";
@@ -100,30 +98,6 @@ describe("W5-AC3a — harness --help / unknown-subcommand usage text is pinned",
       restore();
     }
     expect(logs).toEqual([EXPECTED_USAGE]);
-  });
-});
-
-describe("W5-AC3a — harness dispatches exactly {run, exec, extension, wave, replay} (source-text audit)", () => {
-  test("the only args[0] values harnessCommand special-cases are exec/extension/wave/replay, then run", () => {
-    const source = readFileSync(path.join(import.meta.dir, "harness.ts"), "utf8");
-    // Pull the harnessCommand function body out (up to its own closing
-    // AC8-WRAPUP-TRIGGER-END marker) so this audit reads only the dispatch
-    // function itself, not the exec/extension/wave subcommand bodies below it
-    // which also happen to contain other `=== "..."` comparisons.
-    const start = source.indexOf("export async function harnessCommand(");
-    const end = source.indexOf("// AC8-WRAPUP-TRIGGER-END", start);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const body = source.slice(start, end);
-
-    const dispatchedSubcommands = [...body.matchAll(/subcommand === "([a-z]+)"/g)].map((m) => m[1]);
-    expect(dispatchedSubcommands).toEqual(["exec", "extension", "wave", "replay"]);
-
-    // "run" is not matched via `subcommand === "run"` — it is the fallthrough
-    // after `if (subcommand !== "run") { console.log(USAGE); return; }`. Pin
-    // that guard's presence too, so a rename of the implicit "run" path would
-    // also fail this audit.
-    expect(body).toContain('if (subcommand !== "run")');
   });
 });
 

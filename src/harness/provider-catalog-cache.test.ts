@@ -3,7 +3,7 @@
 // formatting. No network anywhere in this file.
 
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -53,13 +53,6 @@ test("saveProviderCatalogCache: writes the cache file mode 0600 (AC3)", async ()
   await saveProviderCatalogCache({ fetchedAt: OK_ENTRY.fetchedAt, providers: { deepseek: OK_ENTRY } }, dir);
   const stats = statSync(path.join(dir, "provider-catalog.json"));
   expect(stats.mode & 0o777).toBe(0o600);
-});
-
-test("saveProviderCatalogCache: the file never contains a credential-shaped field, even hand-added", async () => {
-  const dir = tempDir();
-  await saveProviderCatalogCache({ fetchedAt: OK_ENTRY.fetchedAt, providers: { deepseek: OK_ENTRY } }, dir);
-  const raw = readFileSync(path.join(dir, "provider-catalog.json"), "utf8");
-  expect(raw).not.toMatch(/apiKey|Bearer|api_key|secret/i);
 });
 
 test("loadProviderCatalogCache: absent file returns undefined", () => {

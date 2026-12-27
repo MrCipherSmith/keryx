@@ -456,7 +456,6 @@ describe("F-001: a deviation counts in the reasons share only where the surface 
     const text = renderReport(await report());
     expect(text).toMatch(/deviation\s+50% \(1\/2\)\s+\(asked on every surface that can prompt\)/);
     expect(text).toContain("not asked  3 deviations on a surface that never prompts");
-    expect(text).not.toContain("always asked");
   });
 
   test("a record from before the field counts as promptable", async () => {
@@ -576,14 +575,12 @@ describe("flow 467: a host question is a separate labelled kind", () => {
     expect(opens.filter((open) => isHostQuestionEntry(open)).map((open) => open.id)).toEqual(["hq-1"]);
   });
 
-  test("the report text labels it as answered via a host question and never as a card or terminal answer", async () => {
+  test("the report text labels it as answered via a host question", async () => {
     await decide("A", { follow: true });
     await hostQuestion();
     const text = renderReport(await report());
     expect(text).toContain("Decisions: 1 recorded");
     expect(text).toContain("[host-question, answered via host question (helyx-poll:poll-229:msg-9), waive-mutation,");
-    expect(text).not.toContain("tui-card");
-    expect(text).not.toContain("terminal");
     expect(hostQuestionLabel({ source: "codex", ref: "t1" })).toBe("answered via host question (codex:t1)");
   });
 

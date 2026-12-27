@@ -48,7 +48,7 @@ import type {
 import { readSlate, writeSlate } from "../session/slate";
 import { resetOperatorDenials, reviewAutoActive, setReviewSystem } from "../review/review-system";
 import { setExecutionPlan } from "../session/execution-plan";
-import { closeSlateSession, detachSlateSession, openSlate } from "../session/slate-lifecycle";
+import { detachSlateSession, openSlate } from "../session/slate-lifecycle";
 import type { SlateSessionRef } from "../session/slate-lifecycle";
 import { createAskUserTool } from "../harness/tool/builtin/ask-user-tool";
 import type { AskUserFn } from "../harness/tool/builtin/ask-user-tool";
@@ -2325,10 +2325,8 @@ test("runAgentTurn: identical failing calls only burn one unique slot; after 3 a
     },
   };
   await runAgentTurn(io, baseDeps(provider, 8), [], "x");
-  // 3 real executes + 1 skip (round 4) then text finish (round 5 with text only)
-  // wait - round 4 still has tool call → skip. Round 5 is text "gave up".
-  expect(toolResultCount).toBeGreaterThanOrEqual(3);
-  expect(results.some((r) => /already tried|unknown tool/.test(r))).toBe(true);
+  expect(toolResultCount).toBe(4);
+  expect(results.map((r) => r.includes("already tried"))).toEqual([false, false, false, true]);
 });
 
 test("runAgentTurn injects a switch-approach hint after a tool fails identically N× in a row", async () => {
@@ -2763,27 +2761,6 @@ test("flow 268 T26: onReasoningEnd fires exactly once when the abort lands mid-r
   expect(history.some((m) => m.role === "assistant")).toBe(false);
 });
 
-test("flow 268 T17: an AgentIO without onReasoningDelta/onReasoningEnd keeps working exactly as before", async () => {
-  const { provider } = scriptedProvider([
-    [
-      { kind: "reasoning_delta", text: "step 1" },
-      { kind: "text_delta", text: "Final." },
-      { kind: "model_end" },
-    ],
-  ]);
-  const io: AgentIO = { write: () => {} };
-  const deps: AgentDeps = {
-    provider,
-    providerId: "s",
-    modelId: "m",
-    tools: builtinReadOnlyTools(tmpdir()),
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  await runAgentTurn(io, deps, [], "go"); // must not throw despite the missing hooks
-  expect(true).toBe(true);
-});
-
 // --- flow 268 T11: reasoning on NormalizedMessage (AC6) ---
 test("flow 268 T11: reasoning_delta + reasoning_replay + text attach reasoning to the assistant message", async () => {
   const { provider } = scriptedProvider([
@@ -3021,33 +2998,10 @@ test("SLATE-5: an action-intent turn opens a fresh slate when a slateSession ref
   expect(slateSession.opened).toBe(true);
   const slate = await readSlate(dir);
   expect(slate).toBeDefined();
+  expect(slate?.workspaceId).toBeUndefined();
   expect(slate?.anchors.touched).toEqual([]);
   expect(slate?.course).toEqual({});
   expect(slate?.seeds).toEqual([]);
-});
-
-test("flow 200 (lazy binding): the first action-intent open does NOT auto-resolve — workspaceId stays unset, no workspace is created", async () => {
-  const dir = await tempSlateDir();
-  const cwd = await tempProjectCwd();
-  const deps: AgentDeps = {
-    provider: textOnlyProvider("Understood."),
-    providerId: "scripted",
-    modelId: "m",
-    tools: [],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  const { io } = collectingIo();
-  const slateSession: SlateSessionRef = { dir, cwd, opened: false };
-
-  // SLATE-16's auto resolve-or-create was REMOVED (flow 200): the option
-  // `resolveWorkspace` no longer exists on RunAgentTurnOptions, so nothing
-  // here can bind a workspace from the first message. The slate opens unbound.
-  await runAgentTurn(io, deps, [], "run the tests", { slateSession });
-
-  const slate = await readSlate(dir);
-  expect(slate).toBeDefined();
-  expect(slate?.workspaceId).toBeUndefined();
 });
 
 test("flow 200 (lazy binding): an already-bound, already-open slate keeps its workspaceId across turns", async () => {
@@ -3076,51 +3030,6 @@ test("flow 200 (lazy binding): an already-bound, already-open slate keeps its wo
   await runAgentTurn(io, deps, [], "run the tests", { slateSession });
   expect((await readSlate(dir))?.workspaceId).toBe("workspace-already-bound");
 });
-
-test("flow 200 (lazy binding): a failing turn never blocks on workspace resolution — no resolver exists to fail", async () => {
-  const dir = await tempSlateDir();
-  const cwd = await tempProjectCwd();
-  const deps: AgentDeps = {
-    provider: textOnlyProvider("the real answer"),
-    providerId: "scripted",
-    modelId: "m",
-    tools: [],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  const { io, text } = collectingIo();
-  const slateSession: SlateSessionRef = { dir, cwd, opened: false };
-  await runAgentTurn(io, deps, [], "run the tests", { slateSession });
-  expect(text.join("")).toContain("the real answer");
-  const slate = await readSlate(dir);
-  expect(slate?.workspaceId).toBeUndefined();
-});
-
-test("flow 200 (lazy binding): closing via /new leaves the next open unbound again — no re-resolve, ever", async () => {
-  const dir = await tempSlateDir();
-  const cwd = await tempProjectCwd();
-  const deps: AgentDeps = {
-    provider: textOnlyProvider("ok"),
-    providerId: "scripted",
-    modelId: "m",
-    tools: [],
-    systemInstruction: "sys",
-    idSeq: fixedIdSeq(),
-  };
-  const slateSession: SlateSessionRef = { dir, cwd, opened: false };
-  const { io } = collectingIo();
-  await runAgentTurn(io, deps, [], "investigate the flaky test", { slateSession });
-  expect((await readSlate(dir))?.workspaceId).toBeUndefined();
-
-  // /new's real call site: closeSlateSession, never a topic-shift detector.
-  await closeSlateSession(slateSession, () => "attempt-2");
-  expect(slateSession.opened).toBe(false);
-  expect(await readSlate(dir)).toBeUndefined();
-
-  await runAgentTurn(io, deps, [], "run a totally unrelated new investigation", { slateSession });
-  expect((await readSlate(dir))?.workspaceId).toBeUndefined();
-});
-
 
 test("SLATE-5: a turn with no slateSession option never touches the filesystem for a slate (unchanged pre-Phase-2 behavior)", async () => {
   const deps: AgentDeps = {
@@ -3908,8 +3817,6 @@ test("SLATE-11: interactive zero-round budget stops locally without a TerminalSt
   expect(history).toEqual([
     { role: "user", content: "run the tests", provenance: "project", ts: "2020-01-01T00:00:00.000Z" },
   ]);
-  expect(history.some((m) => m.content.includes("Do NOT call tools."))).toBe(false);
-  expect(history.some((m) => m.content === "Here is what happened.")).toBe(false);
   expect(terminalStates.length).toBe(0);
 });
 

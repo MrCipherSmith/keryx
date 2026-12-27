@@ -592,7 +592,6 @@ describe("row 14: the record a dispatch leaves at save_result_to", () => {
     expect(await saveDispatchRecord(target, { text: "partial two", final: false, usage: { ...usage(20), partial: true } })).toEqual({ kept: "complete" });
     expect(splitUsage(readFileSync(target, "utf8"))).toEqual({ body: "COMPLETE RESULT", usage: usage(10), others: [{ ...usage(20), partial: true }] });
     expect(statSync(target).mtimeMs).toBe(1_000_000);
-    expect(existsSync(`${target}.partial`)).toBe(false);
   });
 
   test("an empty placeholder never blocks a retry, and every dispatch's usage stays on the file", async () => {
@@ -679,7 +678,6 @@ describe("row 2: installed host skill copies older than the bundled ones", () =>
     expect(renderSkillDrift(drift)[0]).toContain("Refresh it: rm -rf");
     expect(skillVersion('---\nversion: "2.0.1"\n---\n')).toBe("2.0.1");
     expect(compareVersions("1.6.0", "1.11.0")).toBe(-1);
-    expect(existsSync(path.join(home, ".claude", "skills", "review-orchestrator", "SKILL.md"))).toBe(true);
   });
 
   test("the refresh hint quotes its paths, and the bundled root resolves the npm layout too (review M8)", () => {

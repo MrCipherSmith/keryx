@@ -33,20 +33,18 @@ test("a roster without the graph gets no instruction to call it", () => {
   expect(text).toContain("search_code");
 });
 
-test("read_file is described as paging by start_line, never as unable to", () => {
+test("read_file is described as paging by start_line", () => {
   for (const toolNames of [PLAIN_REPO_ROSTER, undefined]) {
     const text = buildAgentSystemInstruction(undefined, toolNames === undefined ? {} : { toolNames });
-    expect(text).not.toContain("cannot page");
     expect(text).toContain("start_line");
   }
 });
 
-test("web_search is described as DuckDuckGo by default, never as a missing-provider setup loop", () => {
+test("web_search is described as DuckDuckGo by default", () => {
   const text = buildAgentSystemInstruction(undefined, { toolNames: PLAIN_REPO_ROSTER });
   expect(text).toContain("DuckDuckGo by default");
   expect(text).toContain("You cannot switch providers");
   expect(text).toContain("/search-connect duckduckgo");
-  expect(text).not.toContain("when an active connected search provider is configured");
 });
 
 test("without a roster, the instruction still names every metaproject tool, as it always did", () => {

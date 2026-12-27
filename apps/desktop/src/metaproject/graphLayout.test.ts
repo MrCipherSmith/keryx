@@ -206,11 +206,6 @@ describe("layoutNeighborhood — depth 2 (AC2, AC3)", () => {
   const input = depthTwoProjection();
   const layout = layoutNeighborhood(input);
 
-  test("the fixture is the measured size", () => {
-    expect(input.nodes.length).toBe(200);
-    expect(input.edges.length).toBe(269);
-  });
-
   test("no two boxes overlap and no column holds more than 12 nodes", () => {
     expect(overlapping(layout)).toEqual([]);
     for (const count of nodesPerColumn(layout).values()) expect(count <= COLUMN_CAP).toBeTrue();

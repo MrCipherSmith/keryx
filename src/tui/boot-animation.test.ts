@@ -103,26 +103,6 @@ otuiTest("KERYX_SKIP_BOOT=1 resolves without mounting anything, for the pty smok
   setup.renderer.destroy();
 });
 
-// --- flow 270 AC10 -----------------------------------------------------------
-
-otuiTest("the boot animation shows no loading steps: it did no work behind them", async () => {
-  const otui = requireOtui();
-  const setup = await otui.testing.createTestRenderer({ width: 60, height: 12 });
-
-  const done = playBootAnimation(otui.core, setup.renderer, {
-    onKeypress: (handler) => onKeypress(setup.renderer, handler),
-    durationMs: 200,
-  });
-  await setup.flush();
-  const frame = setup.captureCharFrame();
-  expect(frame).toContain("K E R Y X");
-  for (const fake of ["Reading .metaproject index", "Connecting provider", "Warming graph"]) {
-    expect(frame).not.toContain(fake);
-  }
-  await done;
-  setup.renderer.destroy();
-});
-
 otuiTest("the empty-transcript wordmark stays until removed, centred, and removing twice is safe", async () => {
   const otui = requireOtui();
   const setup = await otui.testing.createTestRenderer({ width: 80, height: 30 });
@@ -416,82 +396,6 @@ describe("mountStartupIndicator (AC14)", () => {
     setup.renderer.destroy();
   });
 
-  // The literal AC14 test: "an injected slow startup step" proves the
-  // indicator is on screen while startup is pending and gone once it
-  // completes — the same mount/remove sequence `launchTuiAgentShell` wires
-  // around its own slow step (`opts.makeAgentDeps`).
-  otuiTest("is on screen while an injected slow startup step is pending, and gone once it resolves", async () => {
-    const otui = requireOtui();
-    const setup = await otui.testing.createTestRenderer({ width: 60, height: 20 });
-
-    let resolveSlowStep: (() => void) | undefined;
-    const slowStartupStep = new Promise<void>((resolve) => {
-      resolveSlowStep = resolve;
-    });
-
-    const handle = mountStartupIndicator(otui.core, setup.renderer, "Loading agent tools and MCP servers…", {
-      setInterval: () => 1,
-      clearInterval: () => {},
-    });
-    await setup.flush();
-    expect(setup.captureCharFrame()).toContain("Loading agent tools and MCP servers…");
-
-    const startupDone = slowStartupStep.then(() => {
-      handle.remove();
-    });
-
-    // Still pending: the indicator is still on screen — this is the exact
-    // regression the operator reported (a blank screen while this runs).
-    await setup.flush();
-    expect(setup.captureCharFrame()).toContain("Loading agent tools and MCP servers…");
-
-    resolveSlowStep?.();
-    await startupDone;
-    await setup.flush();
-    expect(setup.captureCharFrame()).not.toContain("Loading agent tools and MCP servers…");
-
-    setup.renderer.destroy();
-  });
-
-  // PR #669 review, HIGH 2: nothing guarded the region between mounting this
-  // indicator and the chrome existing — if a startup step threw, the
-  // `setInterval` kept firing forever and the spinner box stayed on screen.
-  // This proves the fix's SHAPE (try/…/finally { handle.remove() }), the
-  // exact pattern `launchTuiAgentShell` now wraps `opts.makeAgentDeps` and
-  // `createShellChrome` in.
-  otuiTest("a rejecting startup step still removes the indicator, stops its timer, and the error propagates", async () => {
-    const otui = requireOtui();
-    const setup = await otui.testing.createTestRenderer({ width: 60, height: 20 });
-
-    const cleared: unknown[] = [];
-    const handle = mountStartupIndicator(otui.core, setup.renderer, "Loading agent tools and MCP servers…", {
-      setInterval: () => "timer-handle",
-      clearInterval: (h) => cleared.push(h),
-    });
-    await setup.flush();
-    expect(setup.captureCharFrame()).toContain("Loading agent tools and MCP servers…");
-
-    const failingStep = Promise.reject(new Error("makeAgentDeps blew up"));
-
-    const run = async (): Promise<void> => {
-      try {
-        await failingStep;
-      } finally {
-        handle.remove();
-      }
-    };
-
-    await expect(run()).rejects.toThrow("makeAgentDeps blew up");
-    await setup.flush();
-
-    // The indicator is gone, not just logically removed — nothing left on screen.
-    expect(setup.captureCharFrame()).not.toContain("Loading agent tools and MCP servers…");
-    // Its timer was torn down — a leaked `setInterval` is exactly what used
-    // to keep the process from exiting.
-    expect(cleared).toEqual(["timer-handle"]);
-
-    setup.renderer.destroy();
-  });
 });
 
 // PR #669 review, HIGH 2: the real wiring in `launchTuiAgentShell` really

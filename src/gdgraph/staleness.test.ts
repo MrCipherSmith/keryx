@@ -145,11 +145,6 @@ test("AFC-10 group 3 — a git failure is reported as unknown, never as fresh", 
   const result = await checkGraphStaleness(root);
   expect(result.status).toBe("unknown");
   expect(result.reasons.length).toBeGreaterThan(0);
-  // "unknown" is its OWN status, not a synonym for either neighbour: a git
-  // failure must not read as the safe-looking "fresh" the old mtime-diff
-  // check returned, and must not read as the confident "stale" either.
-  expect(result.status).not.toBe("fresh");
-  expect(result.status).not.toBe("stale");
 });
 
 test("a selective show-prefix failure is unknown and recovery is fresh", async () => {

@@ -81,8 +81,6 @@ describe("the granted-tool catalogue is read-only (flow 389 AC3)", () => {
           expect(paramValues.has(token)).toBe(true);
         }
       });
-      // A parameter value can never reach the argv as a flag: no value starts with "-".
-      for (const token of a) expect(typeof token).toBe("string");
     }
   });
 

@@ -36,9 +36,6 @@ describe("the installed metaproject is internally consistent", () => {
 
   test("every project-skill package on disk is registered", () => {
     const root = path.join(METAPROJECT, "project-skills");
-    if (!existsSync(root)) {
-      return;
-    }
     const registry = manifest().modules?.gdskills?.projectSkillRegistry ?? [];
     const registered = new Set(registry.map((entry) => `${entry.module}/${entry.name}`));
 
@@ -71,9 +68,6 @@ describe("the installed metaproject is internally consistent", () => {
   // are maintained by hand — which is exactly why they need a gate.
   test("every installed gdskill appears in both generated indexes", () => {
     const skillsRoot = path.join(METAPROJECT, "skills", "gdskills");
-    if (!existsSync(skillsRoot)) {
-      return;
-    }
     const catalog = readFileSync(path.join(METAPROJECT, "skills", "catalog.md"), "utf8");
     const moduleManifest = readFileSync(path.join(METAPROJECT, "modules", "gdskills.md"), "utf8");
 

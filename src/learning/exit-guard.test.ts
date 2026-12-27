@@ -702,18 +702,3 @@ describe("source audit: only accept.ts assigns status:\"accepted\" to a learned 
     expect(isCommentLine(commentLine)).toBe(true);
   });
 });
-
-describe("source audit: accept-capability import discipline (AC11, referenced not duplicated)", () => {
-  // `src/learning/accept-capability.test.ts` already runs the full
-  // repo-wide import-specifier scan asserting that only `store.ts`,
-  // `accept.ts` and test files import `accept-capability.ts` — see its
-  // `describe("accept-capability import discipline")` block. Re-implementing
-  // that scan here would duplicate coverage rather than add any; this test
-  // only confirms that coverage still exists (the file and its guard test
-  // are present) so a Wave-3 exit-guard reader can find it.
-  test("accept-capability.test.ts still carries the import-discipline audit", () => {
-    const content = readFileSync(path.join(SRC_ROOT, "learning", "accept-capability.test.ts"), "utf8");
-    expect(content).toContain('describe("accept-capability import discipline"');
-    expect(content).toContain("only store.ts, accept.ts, and test files import accept-capability");
-  });
-});

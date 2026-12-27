@@ -5,7 +5,6 @@
 // key without touching anything else in `auth.json` or `routing.config.json`.
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ROUTING_CATEGORIES } from "./table";
@@ -50,7 +49,6 @@ describe("primary routing is the default engine", () => {
       expect(config.categories[category]).toEqual({ mode: "baseline" });
       expect(config.categorySources[category]).toBe("builtin");
     }
-    expect(existsSync(path.join(f.configDir, "routing-v2"))).toBe(false);
   });
 
   test("a canonical user layer applies without any activation marker", async () => {
@@ -107,7 +105,6 @@ describe("primary routing is the default engine", () => {
 
     const authAfter = await readJson(f.authFile);
     expect(authAfter).toEqual({ ...auth, modelRouting: { schemaVersion: 2, categories: { review: { mode: "model", target: MODEL } } } });
-    expect(authAfter.routingV2).toBeUndefined();
     const projectAfter = await readJson(f.projectFile);
     expect(projectAfter).toEqual({
       reviewChunks: { maxFiles: 3 },

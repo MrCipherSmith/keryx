@@ -85,10 +85,6 @@ describe("AC3 / AC11: the matcher keeps blind mode usable", () => {
     expect(isIrreversible(list, question)).toBe(false);
   });
 
-  test("the corpus is at least 20 questions", () => {
-    expect(ordinary.length).toBeGreaterThanOrEqual(20);
-  });
-
   test.each([
     ["Release 1.4 today?"],
     ["Publish the package to npm?"],

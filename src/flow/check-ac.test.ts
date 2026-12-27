@@ -264,7 +264,6 @@ describe("cache key", () => {
     expect(a).toBe(b);
     expect(a).not.toBe(c);
     expect(a).not.toBe(d);
-    expect(hashDiff("same")).toBe(hashDiff("same"));
   });
 });
 

@@ -233,7 +233,7 @@ test("a real local receiver gets the message; its 201 stamps delivery and its 41
   receiver = localReceiver();
   open(receiver.fetch);
   const person = await h.signIn();
-  const { device, subscription } = await registerDevice(h, person, fakeSubscription({ locale: "ru" }), { locale: "ru" });
+  const { subscription } = await registerDevice(h, person, fakeSubscription({ locale: "ru" }), { locale: "ru" });
   await trigger([person.principalId]);
   expect(receiver.hits).toHaveLength(1);
   expect(receiver.hits[0]!.path).toBe(new URL(subscription.endpoint).pathname);
@@ -244,5 +244,4 @@ test("a real local receiver gets the message; its 201 stamps delivery and its 41
   await trigger([person.principalId]);
   expect(receiver.hits).toHaveLength(2);
   expect(await listDevices(h, person)).toEqual([]);
-  expect(device.id).toBeString();
 });

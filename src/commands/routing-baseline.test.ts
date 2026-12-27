@@ -49,21 +49,6 @@ describe("the baseline is honest about itself", () => {
     }
   });
 
-  test("it covers the three classes that went unwatched", () => {
-    const queries = ROUTING_BASELINE.map((entry) => entry.query);
-    // Negatives: prompts that should name nothing.
-    expect(queries).toContain("commitment issues");
-    expect(queries).toContain("open the file");
-    expect(queries).toContain("проверка почты");
-    // Inflected forms of one-word triggers, which a boundary-anchored verbatim
-    // test silently loses.
-    expect(queries).toContain("run the deployment");
-    expect(queries).toContain("brainstorming ideas");
-    // Both directions of the defect under repair.
-    expect(queries).toContain("review");
-    expect(queries).toContain("frontend review");
-  });
-
   test("every skill it names exists", () => {
     // A typo in a `top` field would make the pair assert nothing forever.
     for (const entry of ROUTING_BASELINE) {
@@ -75,20 +60,5 @@ describe("the baseline is honest about itself", () => {
   test("it is big enough to be a corpus", () => {
     expect(ROUTING_BASELINE.length).toBeGreaterThanOrEqual(20);
     expect(BUNDLED_GDSKILLS.length).toBeGreaterThan(50);
-  });
-});
-
-describe("no second copy of the ranking exists", () => {
-  test("the baseline ranks through the shipped scorer, not a private reimplementation", () => {
-    // Three copies of this pipeline existed at one point — the CLI router, the
-    // per-prompt router, and a helper duplicated across two test files — and
-    // they disagreed. The duplication is what let a corpus pass while the
-    // shipped surface was silent.
-    const direct = top("frontend review");
-    const viaScorer = scoreBundledSkillRoute(
-      BUNDLED_GDSKILLS.find((skill) => skill.name === "review-frontend")!,
-      "frontend review",
-    );
-    expect(direct.score).toBe(viaScorer.score);
   });
 });

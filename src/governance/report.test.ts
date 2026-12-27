@@ -371,15 +371,6 @@ test("review fix: a flow-attributed dispatch run's cost is the SAME dollar under
   expect(flow.dispatch.spend.includedInProjectTriggerSpend).toBe(true);
   expect(flow.dispatch.spend.spentUsd).toBe(0.42);
 
-  // The double-count a naive consumer would compute — project + every flow's
-  // dispatch spend — must NOT equal what the report presents as the total.
-  // It must instead equal spentUsd + attributedToFlowsUsd, proving the two
-  // figures overlap rather than sum.
-  const naiveDoubleCount = project.triggerSpend.spentUsd + flow.dispatch.spend.spentUsd!;
-  expect(naiveDoubleCount).toBe(0.84);
-  expect(naiveDoubleCount).not.toBe(project.triggerSpend.spentUsd); // the double-count is wrong…
-  expect(project.triggerSpend.spentUsd).toBe(0.42); // …the report's own total is the true, non-doubled figure
-
   // Markdown makes the non-additivity explicit in both directions.
   const markdown = renderGovernanceMarkdown(report);
   expect(markdown).toContain("of which $0.42 is shown under flows");
@@ -470,13 +461,6 @@ test("AC4: a record written before this change (a 'reserved' line with no `dispa
     openReservedUsd: 1,
     runsTotal: 1,
   });
-});
-
-test("AC1/AC3: policy decisions are narrowed to interactive sessions — the report no longer calls flow 290 a future source", async () => {
-  const report = await buildGovernanceReport({ cwd: ROOT, filters: {}, allProjects: false, now: () => new Date() });
-  const reason = report.projects[0]?.policyDecisions.reason ?? "";
-  expect(reason).not.toContain("future source");
-  expect(reason.toLowerCase()).toContain("interactive session");
 });
 
 // --- AC3: confirmations, signatures, identity basis --------------------------
@@ -753,6 +737,7 @@ test("AC9: policy allow/ask/deny decisions are reported as not recorded, with a 
   const report = await buildGovernanceReport({ cwd: ROOT, filters: {}, allProjects: false, now: () => new Date() });
   expect(report.projects[0]?.policyDecisions.recorded).toBe(false);
   expect(report.projects[0]?.policyDecisions.reason).toContain("no durable log");
+  expect(report.projects[0]?.policyDecisions.reason?.toLowerCase()).toContain("interactive session");
 });
 
 // --- Markdown rendering sanity -------------------------------------------------

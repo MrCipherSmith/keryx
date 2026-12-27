@@ -309,11 +309,6 @@ describe("AC1 (AC-34): cross-hand isolation — a slate.* call for one externalS
 
     expect(await pathExists(outsideMarker)).toBe(false);
     expect(await pathExists(`${traversalId}.json`)).toBe(false);
-    // The legit external-slates dir must exist (created by an earlier
-    // passing test's beforeEach setup or by this call's own reclaim pass)
-    // but must never contain anything traversal-shaped.
-    const entriesAfter = await pathExists(externalSlatesDir()) ? await readdir(externalSlatesDir()) : [];
-    expect(entriesAfter.every((name) => !name.includes(".."))).toBe(true);
 
     await expect(
       tool("slate.writeSeed").invoke(cwd, { externalSessionId: traversalId, text: "should never land anywhere" }, { transport: "stdio" }),
@@ -361,9 +356,6 @@ describe("AC3 (AC-36): Anchors on an external slate are exactly what the caller 
       anchors: Record<string, unknown>;
     };
     expect(opened.anchors).toEqual(suppliedAnchors);
-    expect(opened.anchors).not.toHaveProperty("tree");
-    expect(opened.anchors).not.toHaveProperty("runtime");
-    expect(opened.anchors).not.toHaveProperty("fence");
 
     const persisted = await readExternalSlateFile(id);
     expect(persisted.anchors).toEqual(suppliedAnchors);
@@ -464,7 +456,6 @@ describe("AC5 (AC-38): slate.close never calls propose without a workspaceId bou
 
     const artifact = await findUnboundCandidateArtifact(cwd);
     expect(artifact).toBeDefined();
-    expect(artifact!.recordType).toBe("unbound-candidate");
     expect(JSON.stringify(artifact)).toContain("unbound candidate seed text");
   });
 

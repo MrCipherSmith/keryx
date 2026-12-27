@@ -7,7 +7,7 @@ import { WorkspaceService, localWorkspaceAuthorizationServer } from "../../sac/w
 import { loadInspectorWorkspace } from "../../tui/inspector-sources";
 import { renderSetupSlash } from "../../commands/setup-guide";
 import { readOpenIntents } from "../../commands/product";
-import { executeProjectInspection, projectInspectionCommands, type ProjectInspectionContext } from "./project-inspection";
+import { executeProjectInspection, type ProjectInspectionContext } from "./project-inspection";
 import { registerOpenIntentReader } from "./open-intents";
 
 // As the CLI registry does in every keryx process: the product command hands its reader to the session command port.
@@ -88,8 +88,6 @@ test("domain errors stay sanitized and bounded; direct contribution execution va
   const result = await executeProjectInspection(c, "flows", {});
   expect(result).toMatchObject({ ok: false, error: { code: "read-failed" } });
   expect(JSON.stringify(result)).not.toContain("private-token");
-  const entries = projectInspectionCommands(); expect(entries).toHaveLength(14);
-  expect(entries.map((entry) => entry.entry.commandName)).toContain("doctor");
 });
 
 test("workspace.slate opens the one slate the workspace inspector's Slate tab shows, selected by its session", async () => {

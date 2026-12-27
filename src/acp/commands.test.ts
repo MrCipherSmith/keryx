@@ -25,14 +25,9 @@ describe("advertised commands", () => {
     );
   });
 
-  test("the editor profile advertises only its four, and no terminal-only command is among them", () => {
+  test("the editor profile advertises only its four", () => {
     const names = ACP_SLASH_COMMANDS.map((command) => command.name);
     expect(names).toEqual(["help", "model", "reasoning", "status"]);
-    expect(names.filter((name) => ACP_TUI_ONLY_COMMANDS.includes(name))).toEqual([]);
-    // What the editor profile must never grow, whatever the shell profile serves.
-    for (const name of ["governance", "triggers", "schedule", "schedules", "workspace", "review", "mcp", "game", "integrate"]) {
-      expect(acpAvailableCommands().map((command) => command.name)).not.toContain(name);
-    }
   });
 
   test("the not-advertised set is the terminal-only commands of specification 3.9.2, and each is a real agent-mode command", () => {

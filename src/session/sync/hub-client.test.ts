@@ -20,7 +20,6 @@ import {
   HUB_SYNC_MAX_ANSWER_BYTES,
   HUB_SYNC_MAX_HISTORY_ANSWER_BYTES,
   HUB_SYNC_MAX_LIST_ANSWER_BYTES,
-  HUB_SYNC_REQUEST_TIMEOUT_MS,
   HubSyncClient,
   HubSyncRequestError,
   HubSyncTokenMissingError,
@@ -116,7 +115,6 @@ describe("requests", () => {
     const client = new HubSyncClient({ hubUrl: origin, projectId, token: () => token, fetch: toHub, timeoutSignal: (ms) => { asked.push(ms); return new AbortController().signal; } });
     await client.projectSettings();
     expect(asked).toEqual([30_000]);
-    expect(HUB_SYNC_REQUEST_TIMEOUT_MS).toBe(30_000);
   });
 
   test("the token is read for each request, and a trailing slash of the Hub URL does not double", async () => {

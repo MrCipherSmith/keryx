@@ -161,7 +161,6 @@ describe("the skill copies", () => {
     for (const copy of COPIES) {
       const text = await readFile(path.join(root, copy), "utf8");
       expect(text, copy).toContain("src/decisions/interviewer-path.test.ts");
-      expect(text, copy).not.toContain("runInterview");
     }
   });
 });

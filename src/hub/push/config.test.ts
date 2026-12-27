@@ -3,7 +3,6 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHubApplication, loadHubConfig, type HubServerConfig } from "../server";
-import { PUSH_PRESENCE_SECONDS_DEFAULT } from "./contract";
 import { isPresenceSeconds, resolvePushConfig } from "./index";
 
 let directory: string;
@@ -19,7 +18,6 @@ const application = (push: unknown): void => {
 };
 
 test("push is on by default with a 60 second presence window and no extra hosts", () => {
-  expect(PUSH_PRESENCE_SECONDS_DEFAULT).toBe(60);
   expect(loadHubConfig(environment()).push).toEqual({ enabled: true, presenceSeconds: 60, endpointHosts: [] });
   expect(resolvePushConfig(undefined)).toEqual({ enabled: true, presenceSeconds: 60, endpointHosts: [] });
   expect(resolvePushConfig({ presenceSeconds: 0 })).toEqual({ enabled: true, presenceSeconds: 0, endpointHosts: [] });

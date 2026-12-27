@@ -322,8 +322,6 @@ describe("AC11: the skill is internally consistent", () => {
   });
 
   test("one step numbering: the workflow checklist is the only Step 0/1 definition", () => {
-    expect(SKILL).not.toMatch(/^### Step 0: Is this a fix round\?/m);
-    expect(SKILL).not.toMatch(/^### Step 1: Determine Review Mode/m);
     expect(SKILL).toMatch(/^### Fix round check \(Step 1a\)/m);
     expect(SKILL).toMatch(/^### Step 2: Determine Review Mode/m);
   });
@@ -353,8 +351,6 @@ describe("AC11: the skill is internally consistent", () => {
     const strategy = section(SKILL, "## Model Strategy");
     expect(strategy).toContain("Step 6");
     expect(strategy.split("\n").length).toBeLessThanOrEqual(16);
-    expect(SKILL).not.toContain("Do NOT assign the tier");
-    expect(SKILL).not.toContain("Do not assign a model class");
   });
 
   test("no shouted emphasis in the instructions", () => {
@@ -480,7 +476,6 @@ describe("Flow 521 AC1-AC2: a moved head has one procedure, in SKILL.detail.md",
     expect(headMoved()).not.toMatch(/`src\/[\w/.-]+\.ts/);
     expect(stop).toContain("the stopped pass's findings reach it at most as context");
     expect(stop).toContain("names the slices it did not cover");
-    expect(stop).not.toContain("enters the new plan as unchecked");
   });
 
   test("a pass completed on a moved head names the reviewed SHA on the report's first line before complete", () => {
@@ -545,7 +540,6 @@ describe("Flow 521 AC1-AC2: a moved head has one procedure, in SKILL.detail.md",
     expect(publish).toContain("The body's first line is \"Reviewed `<reviewed sha>` — the PR has since moved on to `<new sha>`.\"");
     expect(publish).toContain("the body names the commits it did not check (`<reviewed sha>..<new sha>`)");
     expect(publish).toContain("never `--yes`");
-    expect(publish).not.toContain("when the head moved after the round completed");
     expect(publish.split("carry over by finding id").length - 1).toBe(1);
     expect(publish).toContain("The operator's answers per finding carry over by finding id.");
   });
@@ -571,7 +565,6 @@ describe("Flow 521 AC1-AC2: a moved head has one procedure, in SKILL.detail.md",
     // AC14: the fixed-range Desktop prompt names the same catch-up command as the skill, never advance.
     expect(fixed).toContain("This round is caught up to the new head by keryx review catch-up, outside this run.");
     expect(fixed).not.toContain("advance");
-    expect(fixed).not.toContain("New commits belong to a separate request");
     expect(bullet("**Unattended**")).toContain("its catch-up is `keryx review catch-up`, sent from Desktop, never by the run itself");
     expect(open).toContain("Catch the round up only if the head moved while you worked: review the new head as one more pass of the same round (keryx review plan for the new head, with --pass), never as a new round.");
     expect(open).not.toContain("advance");
@@ -582,15 +575,13 @@ describe("Flow 521 AC1-AC2: a moved head has one procedure, in SKILL.detail.md",
     expect(unattended).toContain("\"keep this range\" is `ignore`");
   });
 
-  test("SKILL.md points at the procedure in Round plan step 5 and in publication, and drops the old phrase", () => {
-    expect(SKILL).not.toContain("If head moved, re-check findings");
+  test("SKILL.md points at the procedure in Round plan step 5 and in publication", () => {
     const step5 = section(SKILL, "## Round plan — the order on every host").split("\n").find((line) => line.startsWith("5. ")) ?? "";
     expect(step5).toContain('`SKILL.detail.md` § "Head moved"');
     expect(step5.indexOf("Head moved")).toBeLessThan(step5.indexOf("`keryx review next"));
     const publication = section(SKILL, "## PR Review Report Publication");
     expect(publication).toContain('`SKILL.detail.md` § "Head moved"');
     expect(publication).toContain("a head that differs from the round's head, however it moved,");
-    expect(publication).not.toContain("after the round follows");
     expect(publication).toContain("Do not duplicate findings; cite extended ones.");
   });
 });

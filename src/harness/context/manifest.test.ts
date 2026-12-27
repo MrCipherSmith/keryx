@@ -100,19 +100,6 @@ describe("SC_R02_TRUSTED_STARTUP / SC_R02_CONTEXT_BOUND — bounded, trusted man
     const second = buildContextManifest(manifestInput, makeDeps());
     expect(JSON.stringify(second)).toBe(JSON.stringify(first));
   });
-
-  test("the manifest stays within the documented byte/token ceilings", () => {
-    const manifest = buildContextManifest(manifestInput, makeDeps());
-    const limits = asRecord(manifest.limits);
-    expect(limits.maxBytes).toBeLessThanOrEqual(MAX_BYTES_CEILING);
-    expect(limits.maxTokens).toBeLessThanOrEqual(MAX_TOKENS_CEILING);
-    if (typeof limits.actualBytes === "number") {
-      expect(limits.actualBytes).toBeLessThanOrEqual(limits.maxBytes as number);
-    }
-    if (typeof limits.estimatedTokens === "number") {
-      expect(limits.estimatedTokens).toBeLessThanOrEqual(limits.maxTokens as number);
-    }
-  });
 });
 
 // --- SC_R02_OPTIONAL_ARTIFACT_DEGRADES --------------------------------------

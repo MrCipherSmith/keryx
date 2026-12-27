@@ -171,7 +171,6 @@ test("the modal paints the summary, the bar, the legend and one row per item", (
   // The collision this title fixes: `/plan` is the read-only MODE command, and a
   // modal that shares its name is read as an extension of it.
   expect(host.input().title).toBe("Session plan");
-  expect(host.input().title).not.toBe("/plan");
 });
 
 test("the Meta tab reports the revision, the active item, blocked ids and where the plan lives", () => {

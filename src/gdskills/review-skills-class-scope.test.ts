@@ -91,15 +91,8 @@ describe("Wave C verifies by executing; it does not re-score by re-reading (AC6)
   // obvious-looking idea. It looked obvious the first time too.
   const orchestrator = readFileSync(path.join(REVIEW_ROOT, "review-orchestrator", "SKILL.md"), "utf8");
 
-  test("review-strict is gone from the bundle and from the catalog", () => {
+  test("review-strict is gone from the bundle", () => {
     expect(existsSync(path.join(REVIEW_ROOT, "review-strict"))).toBe(false);
-    expect(reviewerSkills()).not.toContain("review-strict");
-    const catalog = readFileSync(path.join(import.meta.dir, "catalog.ts"), "utf8");
-    expect(catalog).not.toContain('skill("review-strict"');
-    // Removed from the bundle is not enough: a bundled directory with no catalog
-    // entry is never installed, and a catalog entry with no directory installs a
-    // generated stub. Both halves have to move together.
-    expect(catalog).toContain('skill("review-verifier"');
   });
 
   test("review-verifier replaced it", () => {
@@ -164,19 +157,5 @@ describe("every reviewer that reports a severity requires class_scope", () => {
         return !REQUIRED_MARKERS.every((marker) => text.includes(marker));
       });
     expect(missing).toEqual([]);
-  });
-
-  test("an exempt skill is exempt because of its shape, not because it was skipped", () => {
-    // Each exemption claims something checkable: either the skill does not use
-    // the vocabulary at all, or it is a legacy opt-in profile. Pin the first
-    // half so the reason cannot quietly become false.
-    for (const [name, reason] of Object.entries(EXEMPT)) {
-      const text = readFileSync(path.join(REVIEW_ROOT, name, "SKILL.md"), "utf8");
-      if (reason.includes("does not use the blocker/major vocabulary")) {
-        expect(text.includes("blocker")).toBe(false);
-      } else {
-        expect(reason.length).toBeGreaterThan(40);
-      }
-    }
   });
 });

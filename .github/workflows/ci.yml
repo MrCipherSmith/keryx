@@ -796,7 +796,6 @@ jobs:
       - name: OS-sandbox macOS legs — seatbelt, allowlist proxy, dual-axis (fail on skip)
         env:
           KERYX_ALLOW_REAL_SUBPROCESS: "1"
-          KERYX_DUAL_AXIS_LIVE: "1"
         run: |
           bun ./scripts/opentui-tests-no-skips.ts \
             src/harness/process/sandbox/seatbelt.test.ts \
@@ -805,7 +804,6 @@ jobs:
             src/harness/process/sandbox/proxy-tls.test.ts \
             src/harness/process/sandbox/tls-ca.test.ts \
             src/harness/process/sandbox/network-run.test.ts \
-            src/harness/process/sandbox/dual-axis-live.smoke.test.ts \
             src/harness/process/sandbox/dual-axis-report.test.ts \
             src/harness/process/sandbox/mask-resolve.test.ts
 

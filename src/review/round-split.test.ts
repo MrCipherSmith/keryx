@@ -674,13 +674,11 @@ describe("review slice in a delta round", () => {
     expect(delta.slices.some((slice) => slice.kind === "fix")).toBe(true);
 
     // The ordinary case: a small fix on top of round 1 is cut from prev..head, smaller than the whole branch.
-    const pkg2 = await writeRound({ previous: { reviewId: "r1", reviewedHead: base }, range: { base, head }, mergeBase: base, fixHunks: [{ file: "src/a/a.ts", startLine: 10, endLine: 10, findingIds: ["F1"] }], newHunks: [] });
     const cut = await deltaSliceDiff({ range: { base: prev, head: fixed }, mergeBase: base }, 3, async (from) => (from === prev ? "x".repeat(10) : "y".repeat(100)));
     expect(cut).toEqual({ diff: "x".repeat(10) });
     const larger = await deltaSliceDiff({ range: { base: prev, head: fixed }, mergeBase: base }, 3, async (from) => (from === prev ? "x".repeat(100) : "y".repeat(10)));
     expect(larger.diff).toBe("y".repeat(10));
     expect(larger.note).toContain("larger than the round-1 diff");
-    expect(pkg2).toBe(pkg);
   });
 
   test("a round record edited after review start is refused by slice", async () => {

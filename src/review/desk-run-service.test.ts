@@ -104,12 +104,9 @@ describe("previousRoundAttempts", () => {
     expect(previousRunInputs([round3], round3, (attemptId) => `/runs/${attemptId}`)).toEqual([]);
   });
 
-  test("the worker has one previous-attempt rule: no options-key or completed-and-complete filter of its own", () => {
+  test("the worker takes previous attempts from previousRunInputs", () => {
     const source = readFileSync(path.join(import.meta.dir, "desk-run-service.ts"), "utf8");
     expect(source).toContain("previousRunInputs(store.history(key).runs, run,");
-    expect(source).not.toContain("function previousRoundAttempt");
-    expect(source).not.toContain("deskOptionsKey(item.options)");
-    expect(source).not.toMatch(/item\.result\?\.coverage === "complete"/);
   });
 });
 

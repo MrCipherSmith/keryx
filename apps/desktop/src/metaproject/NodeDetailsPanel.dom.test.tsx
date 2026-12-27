@@ -141,7 +141,6 @@ test("the counts fact is labelled Relationships, like the tab", async () => {
   await render();
   const keys = [...host.querySelectorAll(".metaproject-details-facts .info-key")].map(item => item.textContent);
   expect(keys).toContain("Relationships");
-  expect(keys).not.toContain("Relations");
 });
 
 test("Relationships is the default tab, grouped by direction, and a row selects the neighbour", async () => {
@@ -187,8 +186,6 @@ test("the Wiki tab lists linked pages with a clean preview and one primary actio
   const body = host.querySelector('[role="tabpanel"]');
   const text = body?.querySelector(".metaproject-details-preview")?.textContent ?? "";
   expect(text).toBe("The client sends requests to the server and retries twice on failure.");
-  expect(text).not.toMatch(/[>*`_]/);
-  expect(text).not.toContain("Covers");
   expect(body?.querySelectorAll(".btn-primary")).toHaveLength(1);
   await act(async () => { button("Open in Wiki").click(); });
   expect(opened).toEqual(["guide"]);

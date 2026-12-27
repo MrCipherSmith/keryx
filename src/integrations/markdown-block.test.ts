@@ -438,7 +438,6 @@ describe("uninstall deletes the file once nothing but the block/front matter is 
       expect(after).toContain("user note after the block");
       expect(after).not.toContain(INSTRUCTIONS_START_MARKER);
       expect(after).not.toContain(INSTRUCTIONS_END_MARKER);
-      expect(after).not.toContain("keryx:created-file");
     });
   });
 

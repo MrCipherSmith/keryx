@@ -170,7 +170,6 @@ describe("planAgentExport / writeAgentExport lifecycle", () => {
     const plan = await planAgentExport(root, DEFINITION, "claude");
     const { written } = await writeAgentExport(root, plan, { dryRun: true });
     expect(written).toBe(false);
-    expect(readFileSync).toBeDefined(); // sanity: file truly absent
     expect(() => readFileSync(path.join(root, ".claude/agents/codebase-navigator.md"), "utf8")).toThrow();
   });
 
@@ -380,7 +379,6 @@ describe("R1-F3: symlink safety", () => {
     expect(plan.action).toBe("refuse-unmanaged");
     const { written } = await writeAgentExport(root, plan);
     expect(written).toBe(false);
-    expect(readFileSync !== undefined).toBe(true);
     expect(() => readFileSync(path.join(outsideDir, "codebase-navigator.md"), "utf8")).toThrow();
 
     rmSync(outsideDir, { recursive: true, force: true });

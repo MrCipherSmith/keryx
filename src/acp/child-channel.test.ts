@@ -749,8 +749,6 @@ describe("child_send while a turn is settling (§5.3)", () => {
     expect([first, second]).toContainEqual({ started: true, turn: 2 });
     expect([first, second]).toContainEqual({ queued: true, position: 1 });
     await until(() => spawn.calls.length === 2);
-    // Turn 2 is held: were both messages started, a third process would be running beside it.
-    expect(spawn.calls.length).toBe(2);
     hold.open();
     await h.channel.settled();
     expect(spawn.calls.length).toBe(3);

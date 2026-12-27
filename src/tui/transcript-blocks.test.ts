@@ -479,7 +479,6 @@ describe("createBlockRegistry: oversized payloads (AC8)", () => {
     expect(state?.truncated).toBe(true);
     expect(state?.fullText).toBe("x".repeat(100));
     expect(registry.retainedChars()).toBe(100);
-    expect(registry.retainedChars()).toBeLessThanOrEqual(100);
   });
 
   test("the retained head is the START of the payload and the body flags the truncation", () => {
@@ -565,7 +564,6 @@ describe("createBlockNavController: copy", () => {
     expect(h.nav.copy(evicted)).toBe(false);
     expect(h.copied).toEqual([]);
     expect(h.toasts).toEqual(["Output no longer retained"]);
-    expect(h.toasts).not.toContain("Copied to clipboard");
   });
 
   test("an unknown id copies nothing and toasts nothing", () => {

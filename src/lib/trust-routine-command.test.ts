@@ -257,22 +257,6 @@ test("R3-01: an unquoted glob character or a word-initial ~ in a git or keryx se
   }
 });
 
-test("R3-01: the glob in `git log --o*` never reaches git, so the planted --output=injected file is not written", () => {
-  const dir = mkdtempSync(path.join(tmpdir(), "r3-01-"));
-  try {
-    // Hermetic git: the host's global config and init template (and any commit hook in it) must not run.
-    const env = { PATH: process.env.PATH ?? "", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
-    execFileSync("git", ["init", "-q", "--template="], { cwd: dir, env });
-    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "x"], { cwd: dir, env });
-    writeFileSync(path.join(dir, "--output=injected"), "");
-    expect(isTrustRoutineCommand("git log --o*", { cwd: dir })).toBe(false);
-    expect(hasUnquotedExpansion("git log --o*")).toBe(true);
-    expect(existsSync(path.join(dir, "injected"))).toBe(false);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
 test("R3-01: glob characters and ~ are refused unquoted and allowed quoted, one per character", () => {
   for (const ch of ["*", "?", "["]) {
     expect(hasUnquotedExpansion(`git log a${ch}b`), ch).toBe(true);

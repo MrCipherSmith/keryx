@@ -52,9 +52,3 @@ test('the "keryx: starting…" gate runs before the grant refresh, and before th
   // the refresh still runs before the official surface assignment.
   expect(refreshIdx).toBeLessThan(officialSurfaceIdx);
 });
-
-test("the write is a single call with the trailing newline in the same string — no partial line is possible", () => {
-  expect(source).toContain('process.stderr.write("keryx: starting…\\n");');
-  // Never split into a bare write followed by a separate newline write.
-  expect(source).not.toContain('process.stderr.write("keryx: starting…");');
-});

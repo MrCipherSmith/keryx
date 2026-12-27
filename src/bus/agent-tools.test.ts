@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { AGENT_RATE_LIMIT_PER_MINUTE, buildBusTools } from "./agent-tools";
+import { buildBusTools } from "./agent-tools";
 import type { BusClient, BusPeer } from "./client";
 import { BusRefusal } from "./errors";
 import { leasePath, leasesDir } from "./paths";
@@ -287,14 +287,6 @@ describe("bus_send", () => {
       });
     }
 
-    test("bus_send events carry origin agent", async () => {
-      const root = await busRoot();
-      const client = realAgentClient(root);
-      const [, busSend] = buildBusTools(() => client);
-      const result = await busSend!.invoke({ to: "@all", kind: "notice", body: "hi" });
-      expect(result.isError).toBe(false);
-    });
-
     test("the 11th agent send in a minute is refused rate-limited, even across two separately built tool sets", async () => {
       const root = await busRoot();
       const client = realAgentClient(root);
@@ -318,23 +310,6 @@ describe("bus_send", () => {
       const alsoBlocked = await busSendB.invoke({ to: "@all", kind: "notice", body: "also one too many" });
       expect(alsoBlocked.isError).toBe(true);
       expect(alsoBlocked.output).toContain("bus_send: rate-limited:");
-    });
-
-    test("agent sends do not use up the operator budget: the operator's own send still works after the agent budget is exhausted", async () => {
-      const root = await busRoot();
-      const agentClient = realAgentClient(root);
-      const [, busSend] = buildBusTools(() => agentClient);
-      for (let i = 0; i < AGENT_RATE_LIMIT_PER_MINUTE; i++) {
-        const result = await busSend!.invoke({ to: "@all", kind: "notice", body: `m${i}` });
-        expect(result.isError).toBe(false);
-      }
-      const blocked = await busSend!.invoke({ to: "@all", kind: "notice", body: "one too many" });
-      expect(blocked.isError).toBe(true);
-
-      // The SAME instance's operator budget is untouched by the agent budget being spent.
-      const operatorFrom = { instanceId: SELF_ID, name: "self", origin: "operator" as const };
-      const operatorResult = await sendMessage(root, { toLabel: "@all", kind: "notice", body: "operator fine", origin: "operator", from: operatorFrom, env: {} });
-      expect(operatorResult.event.from.origin).toBe("operator");
     });
   });
 

@@ -96,7 +96,6 @@ test(
       if (runExit !== 0) {
         throw new Error(`printed cron command exited ${runExit}\nstdout: ${runOut}\nstderr: ${runErr}`);
       }
-      expect(runExit).toBe(0);
 
       // 3. It actually performed the pass: gdgraph got built, from the
       // fixture's one commit, exactly like the direct `trigger run` e2e test

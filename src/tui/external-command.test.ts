@@ -8,18 +8,12 @@ import { describe, expect, test } from "bun:test";
 import { loadExternalAgentsConfig } from "../capability/external-agents";
 import { DEFAULT_EXTERNAL_PROVIDERS_CONFIG } from "../lib/external-providers";
 import {
-  EXTERNAL_AGENTS_COMMAND,
-  EXTERNAL_COMMAND,
   isExternalAgentsCommand,
   isExternalCommand,
   renderExternalSidebarValue,
   renderExternalStatusLines,
   runExternalAgentsCommand,
 } from "./external-command";
-
-test("EXTERNAL_COMMAND is /external", () => {
-  expect(EXTERNAL_COMMAND).toBe("/external");
-});
 
 describe("isExternalCommand", () => {
   test("matches the bare token, with or without arguments", () => {
@@ -63,7 +57,6 @@ describe("renderExternalStatusLines", () => {
 
 describe("/external-agents (flow 373)", () => {
   test("is its own token and never collides with /external", () => {
-    expect(EXTERNAL_AGENTS_COMMAND).toBe("/external-agents");
     expect(isExternalAgentsCommand("/external-agents")).toBe(true);
     expect(isExternalAgentsCommand("  /external-agents on ")).toBe(true);
     expect(isExternalAgentsCommand("/external")).toBe(false);

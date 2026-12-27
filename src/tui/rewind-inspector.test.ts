@@ -9,7 +9,6 @@ import {
   formatRewindModeLines,
   isRewindCommand,
   openRewind,
-  REWIND_COMMAND,
   REWIND_FOOTER,
   type RewindApplyResult,
   type RewindMode,
@@ -36,7 +35,6 @@ test("isRewindCommand matches only the /rewind token", () => {
   expect(isRewindCommand("  /rewind 3 both ")).toBe(true);
   expect(isRewindCommand("/rewinder")).toBe(false);
   expect(isRewindCommand("/guard")).toBe(false);
-  expect(REWIND_COMMAND).toBe("/rewind");
 });
 
 test("formatRewindListLines: an empty list explains when a snapshot is taken", () => {
@@ -87,10 +85,6 @@ test("formatRewindModeLines and formatRewindConfirmLines describe what will chan
   expect(filesOnly).not.toContain("cannot be undone");
   const historyOnly = formatRewindConfirmLines(entry, "history").join("\n");
   expect(historyOnly).not.toContain("undo point");
-});
-
-test("REWIND_FOOTER names the keys", () => {
-  expect(formatModalFooter(REWIND_FOOTER)).toContain("esc");
 });
 
 otuiTest("picking a turn, a mode and confirming applies the rewind and shows the result", async () => {

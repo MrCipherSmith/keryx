@@ -199,14 +199,6 @@ describe("things a second round of verification found still wrong", () => {
     expect(load({ s: { command: "x", startup_timeout_sec: 30 } }).problems).toEqual([]);
   });
 
-  test("the raw-JSON helper really does deliver a non-finite number", () => {
-    // Anti-vacuity for the test above: if `1e400` did not survive to the
-    // parser as Infinity, the "finite" assertion would be checking
-    // something else again.
-    const doc = JSON.parse('{"n":1e400}') as { n: number };
-    expect(Number.isFinite(doc.n)).toBe(false);
-  });
-
   test("a UTF-8 BOM does not make a valid config 'not valid JSON'", () => {
     // Windows editors write one by default, and the error named JSON
     // rather than the byte.

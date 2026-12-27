@@ -111,16 +111,6 @@ describe("a request that does not know `state` cannot end the flow", () => {
     expect(await resultOf(listener)).toEqual({ ok: true, code: "real" });
   });
 
-  test("BOUNDARY — WITH the right state, the error is honoured", async () => {
-    // Without this the fix could be "ignore every error", which would
-    // hang the operator on a refusal instead of reporting it.
-    const listener = listen();
-    await fetch(`${listener.redirectUrl}?error=access_denied&state=${listener.state}`);
-    const result = await resultOf(listener);
-    expect(result).not.toBe("never settled");
-    if (result !== "never settled") expect(result.ok).toBe(false);
-  });
-
   test("a state of the wrong LENGTH is refused, not crashed on", () => {
     // `timingSafeEqual` throws on unequal lengths; the comparison must
     // answer false rather than propagate that as a 500.
@@ -200,6 +190,7 @@ describe("AC9 — the authorisation server's own refusal is reported as itself",
     await fetch(`${listener.redirectUrl}?error=access_denied&state=${listener.state}`);
     const result = await resultOf(listener);
     expect(result).not.toBe("never settled");
+    expect(result).toMatchObject({ ok: false });
     if (result !== "never settled" && !result.ok) expect(result.reason).toContain("access_denied");
   });
 
@@ -210,6 +201,7 @@ describe("AC9 — the authorisation server's own refusal is reported as itself",
     );
     const result = await resultOf(listener);
     expect(result).not.toBe("never settled");
+    expect(result).toMatchObject({ ok: false });
     if (result !== "never settled" && !result.ok) {
       expect(result.reason).toContain("invalid_scope");
       expect(result.reason).toContain("Scope not granted");

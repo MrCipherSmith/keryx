@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ENV_PHASE_TRACE, tracePhase } from "./phase-trace";
@@ -18,6 +18,5 @@ test("is a no-op without the env, and never throws on an unwritable target", () 
   const dir = mkdtempSync(join(tmpdir(), "phase-trace-"));
   tracePhase("ignored", {});
   tracePhase("ignored", { [ENV_PHASE_TRACE]: "" });
-  expect(existsSync(join(dir, "x"))).toBe(false);
   expect(() => tracePhase("x", { [ENV_PHASE_TRACE]: join(dir, "missing", "deep", "t.log") })).not.toThrow();
 });

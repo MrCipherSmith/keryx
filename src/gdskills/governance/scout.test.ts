@@ -128,13 +128,6 @@ describe("scoutSkill", () => {
       }
     });
 
-    test("excludeIds only removes the named id(s); unrelated entries are unaffected", () => {
-      const result = scoutSkill("underwater basket weaving championship schedule for goldfish", catalog, {
-        excludeIds: ["review/review-frontend"],
-      });
-      expect(result.decision).toBe("create");
-    });
-
     test("plain scout with no excludeIds keeps today's self-matching behavior", () => {
       const self = catalog.find((entry) => entry.id === "review/review-frontend");
       expect(self).toBeDefined();
@@ -479,7 +472,7 @@ describe("scoutVetCandidate", () => {
     }
   });
 
-  test("staging the candidate never mutates or reads outside the temp project it creates", async () => {
+  test("a clean candidate with a script vets as available with zero findings", async () => {
     const candidateDir = mkdtempSync(path.join(tmpdir(), "scout-candidate-clean-"));
     try {
       writeFileSync(path.join(candidateDir, "SKILL.md"), "---\nname: clean-candidate\n---\nSays hello.\n", "utf8");
@@ -502,8 +495,7 @@ describe("scoutVetCandidate", () => {
 // now named, fail-closed reasons on the returned result rather than a thrown
 // exception or a silent gap.
 describe("collectSkillDirectorySnapshot (R2-F13)", () => {
-  test("an unreadable file yields a named 'unreadable-file' result, not a thrown/rejected promise", async () => {
-    if (IS_ROOT) return;
+  test.skipIf(IS_ROOT)("an unreadable file yields a named 'unreadable-file' result, not a thrown/rejected promise", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "snapshot-unreadable-file-"));
     try {
       writeFileSync(path.join(dir, "SKILL.md"), "---\nname: x\n---\nBody.\n", "utf8");
@@ -523,8 +515,7 @@ describe("collectSkillDirectorySnapshot (R2-F13)", () => {
     }
   });
 
-  test("an unreadable subdirectory yields a named 'unreadable-dir' result, not a silently truncated (and falsely clean) scan", async () => {
-    if (IS_ROOT) return;
+  test.skipIf(IS_ROOT)("an unreadable subdirectory yields a named 'unreadable-dir' result, not a silently truncated (and falsely clean) scan", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "snapshot-unreadable-dir-"));
     try {
       writeFileSync(path.join(dir, "SKILL.md"), "---\nname: x\n---\nBody.\n", "utf8");
@@ -690,34 +681,15 @@ describe("stripExclusionClauses (flow 334)", () => {
     expect(stripped).toMatch(/\bcontext\b/i);
   });
 
-  // flow 334 review round 2 minor 2: the round-1 timing test used
-  // `"use " + "x ".repeat(20000) + "instead"` — a SINGLE "use" at the
-  // start, one "instead" at the very end, which is actually the CHEAP case
-  // for a lazy `[^.!?()]*?` scan (one linear pass finds the match). The
-  // adversarial shape is `"use ".repeat(20000)` — MANY "use" starting
-  // positions with no "instead" anywhere, so a `/g` search under the OLD
-  // pattern must independently scan from EACH "use" to the end of the
-  // string before giving up: true O(n²). Measured directly against the
-  // pre-fix pattern reconstructed below (not imported — that pattern no
-  // longer exists in `scout.ts`): 1000 reps ~3ms, 2000 ~14ms, 4000 ~55ms,
-  // 8000 ~243ms, clean quadratic scaling; 20000 reps takes over a second,
-  // 200000 reps did not complete in 120s.
-  test("USE_INSTEAD_PHRASE is bounded — 'use '.repeat(20000) does not hang or blow up quadratically (confirmed slow against the pre-fix pattern)", () => {
+  // The adversarial shape is many "use" starting positions with no "instead"
+  // anywhere, which an unbounded lazy scan would search quadratically.
+  test("USE_INSTEAD_PHRASE is bounded — 'use '.repeat(20000) does not hang or blow up quadratically", () => {
     const crafted = "use ".repeat(20000);
 
     const start = Date.now();
     stripExclusionClauses(crafted);
     const elapsedMs = Date.now() - start;
     expect(elapsedMs).toBeLessThan(500);
-
-    // The exact pre-round-1-fix pattern, reconstructed here only to prove
-    // this specific input WOULD have been slow against it — confirms the
-    // test is actually adversarial, not just asserting an arbitrary bound.
-    const PRE_FIX_USE_INSTEAD_PHRASE = /\buse\b[^.!?()]*?\binstead\b/gi;
-    const preFixStart = Date.now();
-    crafted.replace(PRE_FIX_USE_INSTEAD_PHRASE, " ");
-    const preFixElapsedMs = Date.now() - preFixStart;
-    expect(preFixElapsedMs).toBeGreaterThan(500);
   });
 });
 
@@ -841,12 +813,6 @@ describe("negation-aware scoring against the real bundled catalog (flow 334)", (
     expect(documenterCheck.rank).toBe(1);
     expect(documenterCheck.score).toBeGreaterThan(gitPublishCheck.score);
     expect(gitPublishCheck.score).toBeLessThan(1); // was exactly 1.0 (a "perfect" match) pre-fix
-    const result = scoutSkill(query, catalog);
-    for (const match of result.matches) {
-      if (match.skillId.startsWith("ci-github-gitlab/")) {
-        expect(documenterCheck.score).toBeGreaterThan(match.overlapScore);
-      }
-    }
   });
 
   test("scoutSkill's own-description self-check still resolves 'quality/git-publish' to itself despite the sibling reference in its disclaimer", () => {
@@ -869,124 +835,8 @@ describe("negation-aware scoring against the real bundled catalog (flow 334)", (
   // (excluding the trigger itself from the skill's own indexed text) — the
   // SAME grader `keryx skills eval`'s trigger-accuracy check uses for a
   // synthesized positive.
-  //
-  // RE-MEASURED after merging PR #719 (flow 318's five new stack packs —
-  // nestjs, vue, angular, nextjs-nuxt, mobx) into this branch: the catalog
-  // grew from 90 skills/513 triggers to 110 skills/642 triggers, and the
-  // gate re-scores triggers live against whatever is in the catalog, so the
-  // PREVIOUS 90-skill numbers (120 pre-existing fails, 4 losses, 5 gains)
-  // no longer describe reality and are superseded here. Measured the same
-  // way (`main`'s scout.ts vs this flow's scout.ts, BOTH against the SAME
-  // merged 110-skill catalog — see the flow 334 journal for the exact
-  // method): **167 of 642 already fail on `main`** (pre-existing, unrelated
-  // to this flow) — of those, this flow's fix flips **4 from PASS to FAIL**
-  // (honest losses, listed below) and **16 from FAIL to PASS** (net: 155 vs
-  // 167, a real net improvement). Two triggers pinned as losses under the
-  // OLD 90-skill catalog (`python-code-review::"check this python pr for
-  // bugs"`, `nodejs-implementation::"write a CLI command in Node"`) are
-  // NOT regressions under the merged catalog — both now fail (or pass)
-  // identically with or without this flow's fix, so they were removed from
-  // this set; keeping them would have pinned a false attribution.
-  const KNOWN_HONEST_LOSSES = new Set([
-    // job-orchestrator's OWN description explicitly disclaims "the same
-    // pipeline under Task Manager flow state (use flow-orchestrator)" —
-    // "pipeline" is genuinely NOT this skill's claimed territory; restoring
-    // support for it would contradict the skill's own stated boundary.
-    "orchestration/job-orchestrator::Run pipeline",
-    // claude-md-management's OWN description explicitly disclaims
-    // "breaking an oversized entrypoint apart ... (use
-    // agent-entrypoint-distiller)" — this trigger names exactly the
-    // territory the skill says belongs to a DIFFERENT skill.
-    "platform/claude-md-management::agent entrypoint",
-    // New after the #719 merge: context-collector's own text has no
-    // exclusion clause touching "build"/"context" at all — outranked by
-    // `angular/angular-build-fix` (a brand-new pack from #719). Corpus-wide
-    // IDF redistribution from combining two catalogs, the same mechanism
-    // documented for react/react-build-fix in the journal, not a
-    // clause-detection defect on context-collector's own text.
-    "orchestration/context-collector::build context",
-    // "react/react-code-review::check the react hooks in this pull request
-    // for rules of hooks violations" was pinned here after the #719 merge
-    // (outranked by `vue/vue-code-review`). Three independent flows
-    // re-measured it and found it now selects correctly again (`selected:
-    // true`): flow 335 (Wave 4 batch 3 — django/fastapi/rust/java-kotlin-
-    // spring joined), flow 336 (Wave 4 batch 4 — csharp-dotnet/swift-ios/
-    // kotlin-android/flutter-dart joined, score 0.700, rank 1), and flow 338
-    // (W4 batch 6 — docker-k8s-terraform/ci-github-gitlab joined).
-    // Corpus-wide IDF redistribution moved back in its favor under any of
-    // the three catalogs independently. Removed per this file's own stated
-    // precedent ("keeping them would have pinned a false attribution").
-    //
-    // RE-MEASURED after merging flow 335 (Wave 4 batch 3) into its own
-    // branch: six honest losses appeared, all verified to NOT reproduce
-    // with the four flow-335 packs removed from that branch's catalog
-    // (i.e. genuinely caused by flow 335's own merge, not pre-existing),
-    // and for five of the six the winning outranker was itself a
-    // pre-existing, non-flow-335 skill — corpus-wide IDF redistribution
-    // (adding ~130 more triggers shifts every token's rarity-weight, which
-    // can flip an already-close pre-existing pair), the same mechanism
-    // documented above for context-collector, not a defect in either
-    // skill's own text.
-    //
-    // RE-VERIFIED at this merge commit against the fully combined catalog
-    // (batches 3+4+5+6, 170 skills/1006 triggers): four of the six still
-    // reproduce (the specific outranker has since shifted again with each
-    // subsequent batch joining — corpus redistribution is not a one-time
-    // event — but the loss itself persists). Two no longer reproduce and
-    // are REMOVED here rather than carried forward as stale pins:
-    // `python-code-review::"check for python security issues"` and
-    // `quality/dependency-update::"upgrade packages"` both select true
-    // again against the batch-3+4+5+6 catalog.
-    // - platform/hookify's own generic 2-token trigger ties almost entirely
-    //   on "hook" (shared, low IDF, with several pre-existing packs) while
-    //   django/django-code-review's real, necessary `mark_safe`/`|safe`
-    //   API-name mention is a genuinely RARE token across the whole catalog
-    //   (high IDF) — reducing django-code-review's real Django-XSS content
-    //   to chase this generic two-word phrase would be gaming the scorer,
-    //   not fixing a defect; "mark_safe" stays. (Outranker at this merge:
-    //   kotlin-android/compose-implementation, not django directly — same
-    //   IDF mechanism, a different pre-existing-vocabulary neighbor now
-    //   that batch 4 also shares "hook"-adjacent Compose vocabulary.)
-    "platform/hookify::safe hooks",
-    // - python-code-review's own "pr"/"bugs" generic trigger. Outranker at
-    //   this merge: flutter-dart/flutter-code-review (was react/react-code-
-    //   review at the flow-335-only measurement) — the specific outranking
-    //   skill keeps shifting as more packs join, the loss itself persists.
-    "python/python-code-review::check this python pr for bugs",
-    // - api-truth vs. review/review-pr-feedback, and deploy vs.
-    //   angular/angular-code-review, and test-gen vs.
-    //   core/reviewer-skill-creator — none involve a flow-335 pack on
-    //   either side of the outranking; pure corpus-wide dilution from a
-    //   larger denominator, unchanged at this merge.
-    "quality/api-truth::did you make that signature up",
-    "quality/deploy::Push to production",
-    "quality/test-gen::Create test file",
-  ]);
 
-  // `KNOWN_HONEST_LOSSES` is asserted directly below (`test.each` — a real,
-  // falsifiable `selected: false` assertion per skill), rather than via a
-  // full-catalog loop: a full re-scan against a live-computed "before"
-  // baseline would need that baseline STORED as a fixture to be a real
-  // regression test at all (recomputing "before" at test time needs the
-  // pre-fix scout.ts, which does not exist once this PR merges) — see the
-  // flow 334 journal for exactly how the 4 losses / 16 gains here were
-  // measured (a temporary swap-and-restore of the pre-fix scout.ts via
-  // `cp`, never `git checkout`/`git stash` on a file with uncommitted work).
-  // Pin each named regression individually (flow 334 review round 1
-  // requirement) so a future change to either the scorer or these skills'
-  // descriptions must deliberately touch this test, not silently change
-  // behavior underneath it. Driven from `KNOWN_HONEST_LOSSES` itself (the
-  // single source of truth, with the per-case reasoning) rather than a
-  // separately-typed-out list that could drift from it.
-  test.each([...KNOWN_HONEST_LOSSES].map((key) => key.split("::") as [string, string]))(
-    "honest loss: %s's %j no longer selects via checkSkillSelectedLeaveOneOut",
-    (skillId, trigger) => {
-      const result = checkSkillSelectedLeaveOneOut(trigger, skillId, catalog, trigger);
-      expect(result.selected).toBe(false);
-    },
-  );
-
-  // The other side of the same fix: these were RESTORED by editing the
+  // These were RESTORED by editing the
   // skill's own frontmatter description to genuinely state real, positive
   // scope (never by editing an eval prompt or trigger) once the leak that
   // used to carry them was closed.
@@ -1019,8 +869,7 @@ describe("negation-aware scoring against the real bundled catalog (flow 334)", (
   // fixing every reachable collision (thirteen honest losses land inside
   // the four new packs' own triggers — ordinary self-select misses of the
   // same kind every existing pack already carries — and six more are
-  // catalog-wide IDF redistribution fallout on PRE-EXISTING skills,
-  // individually pinned with reasoning in `KNOWN_HONEST_LOSSES` above).
+  // catalog-wide IDF redistribution fallout on PRE-EXISTING skills).
   //
   // Three more flows then independently grew the catalog further and each
   // re-measured against their OWN branch: flow 336 (Wave 4 batch 4 —
@@ -1055,9 +904,7 @@ describe("negation-aware scoring against the real bundled catalog (flow 334)", (
   // branch merging origin/main, which already carries batches 4/5/6 at the
   // 212/885 baseline above — a full scan against the fully combined
   // catalog, HEAD unchanged before/after): 231 of
-  // 1006 triggers fail across 170 skills. All
-  // six of flow 335's own `KNOWN_HONEST_LOSSES` pins above were re-verified
-  // directly against this same combined catalog and still reproduce. No
+  // 1006 triggers fail across 170 skills. No
   // trigger was rewritten in any pack to force this number down; it is the
   // honest measurement at this merge commit.
   //

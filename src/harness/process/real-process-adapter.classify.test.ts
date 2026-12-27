@@ -113,8 +113,6 @@ describe("classifyProcessResult — pure spawnSync-result -> ProcessObservation 
 
     const observation = classifyProcessResult(result, { observedHash: OBSERVED_HASH });
 
-    expect(observation.kind).not.toBe("deadline-exceeded");
-    expect(observation.kind).not.toBe("clean-exit");
     expect(observation.kind).toBe("spawn-error");
     expect(observation.errorMessage ?? "").toContain("SIGSEGV");
   });
@@ -124,8 +122,6 @@ describe("classifyProcessResult — pure spawnSync-result -> ProcessObservation 
 
     const observation = classifyProcessResult(result, { observedHash: OBSERVED_HASH });
 
-    expect(observation.kind).not.toBe("deadline-exceeded");
-    expect(observation.kind).not.toBe("clean-exit");
     expect(observation.kind).toBe("spawn-error");
     expect(observation.errorMessage ?? "").toContain("SIGTERM");
   });

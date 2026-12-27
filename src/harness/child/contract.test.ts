@@ -276,9 +276,6 @@ describe("AC1 — STATUS-first prose is converted to a canonical subagent-result
 
     const { canonical } = parseChildResult(raw, meta);
 
-    expect(typeof canonical).toBe("object");
-    expect(canonical).not.toBe(raw as unknown as CanonicalSubagentResult);
-    expect(JSON.stringify(canonical).startsWith('"STATUS:')).toBe(false);
     expect(canonical.status).toBe("DONE");
     expect(canonical.run_id).toBe(meta.runId);
     expect(canonical.dispatch_id).toBe(meta.dispatchId);

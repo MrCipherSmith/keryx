@@ -15,10 +15,6 @@ import {
   negotiateProtocolVersion,
   requireObjectParams,
   requireStringField,
-  type AcpAvailableCommand,
-  type AcpSessionConfigOption,
-  type AcpSessionUpdate,
-  type AcpSetSessionConfigOptionResponse,
 } from "./protocol";
 
 // AC7: the version and the wire shapes are pinned HERE, in one file, so a
@@ -168,30 +164,7 @@ test("no file outside protocol.ts names a protocol version or an ACP method", ()
   expect(offenders).toEqual([]);
 });
 
-// Flow 288, AC7: the shapes the published docs define for slash commands and
-// session config options ("Slash Commands", "Session Config Options"), typed
-// rather than `unknown[]`. Written out as typed literals so a drift in either
-// direction fails the typecheck, and asserted at runtime so this file says what
-// the wire carries.
 test("session/set_config_option is implemented, not refused (flow 288)", () => {
   expect(ACP_IMPLEMENTED_AGENT_METHODS).toContain(ACP_AGENT_METHODS.sessionSetConfigOption);
   expect(ACP_REFUSED_AGENT_METHODS.has(ACP_AGENT_METHODS.sessionSetConfigOption)).toBe(false);
-});
-
-test("available commands, config options and their updates carry the published fields", () => {
-  const command: AcpAvailableCommand = { name: "model", description: "Switch", input: { hint: "model id" } };
-  const option: AcpSessionConfigOption = {
-    id: "model",
-    name: "Model",
-    category: "model",
-    type: "select",
-    currentValue: "a/b",
-    options: [{ value: "a/b", name: "b", description: "a" }],
-  };
-  const response: AcpSetSessionConfigOptionResponse = { configOptions: [option] };
-  const commandsUpdate: AcpSessionUpdate = { sessionUpdate: "available_commands_update", availableCommands: [command] };
-  const optionsUpdate: AcpSessionUpdate = { sessionUpdate: "config_option_update", configOptions: [option] };
-  expect(response.configOptions[0]?.category).toBe("model");
-  expect(commandsUpdate).toMatchObject({ availableCommands: [{ name: "model", input: { hint: "model id" } }] });
-  expect(optionsUpdate).toMatchObject({ configOptions: [{ type: "select", currentValue: "a/b" }] });
 });

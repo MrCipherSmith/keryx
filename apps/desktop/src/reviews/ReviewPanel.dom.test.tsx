@@ -1291,7 +1291,7 @@ test("the current head keeps the dialog's verdict choice and Submit review", asy
   expect(dialog.querySelector(".review-publish-head-moved")).toBeNull();
   expect([...dialog.querySelectorAll<HTMLInputElement>("input")].some(node => node.matches(":disabled"))).toBe(false);
   expect(btn("Submit review").disabled).toBe(false);
-  expect([...dialog.querySelectorAll("button")].some(node => /^(Publish as is|Catch up round|Update review)/.test(node.textContent ?? ""))).toBe(false);
+  expect([...dialog.querySelectorAll("button")].some(node => /^(Publish as is|Catch up round)/.test(node.textContent ?? ""))).toBe(false);
   await click("Close");
 });
 
@@ -1756,8 +1756,6 @@ test("AC13 the Review panel's primary action follows the round: Catch up round, 
     const buttons = [...step()!.querySelectorAll("button")].map(node => node.textContent);
     expect(buttons).toEqual(button ? [button] : []);
   }
-  // Update review as a new-round action is gone.
-  expect(document.body.textContent).not.toContain("Update review");
 
   await act(() => root.render(null));
   await renderComponent({ cwd: "/project", target, review: cases[0]![0], runCommand: command, onRefresh() {}, onClose() {} });

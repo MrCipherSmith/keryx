@@ -128,11 +128,6 @@ describe("computeVerifiedScope (AC9)", () => {
     const after = await computeVerifiedScope(cwd, all, graph);
 
     expect(after).not.toBe(before);
-    // And confirm the premise: hashing only the first six would NOT have moved.
-    const topSix = all.slice(0, 6);
-    expect(await computeVerifiedScope(cwd, topSix, graph)).toBe(
-      await computeVerifiedScope(cwd, topSix, graph),
-    );
   });
 
   test("format is sha256-prefixed and order-independent", async () => {

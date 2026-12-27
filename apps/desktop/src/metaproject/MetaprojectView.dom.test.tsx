@@ -682,12 +682,11 @@ test("without a drawn graph the Filters button sits in a slim row of its own", a
   expect(host.querySelector(".metaproject-rgraph")).toBeNull();
 });
 
-test("the list header counts shown of total and the limited-catalog banner is gone", async () => {
+test("the list header counts shown of total", async () => {
   const read = (cwd: string, input: MetaprojectRequest): Promise<MetaprojectResponse> => input.action === "catalog"
     ? Promise.resolve({ ...catalog, truncated: true, counts: { files: 40, wiki: 9, modules: 3 } }) : request(cwd, input);
   await act(async () => { root.render(createElement(View, { cwd: "/project", request: read, onRebuild: async () => false })); });
   expect(host.querySelector(".metaproject-list h2")?.textContent).toBe("Catalog · 2 of 52");
-  expect(host.textContent).not.toContain("Catalog is limited");
   await typeQuery("client");
   expect(host.querySelector(".metaproject-list h2")?.textContent).toBe("Results · 1");
 });

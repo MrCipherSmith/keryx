@@ -58,7 +58,6 @@ test("an app attaches: it gets the chat's own initialize, opens the hosted chat 
   await app.request("session/new", { cwd: "~", mcpServers: [] });
   expect(app.texts("user_message_chunk").split("hello from Telegram")).toHaveLength(2);
   // The replay went to the app that opened the chat, not to the other one.
-  expect(app.texts("user_message_chunk")).toContain("hello from Telegram");
   expect(app.texts("agent_message_chunk")).toContain("Hi from Telegram's turn.");
   expect(app.updates().filter((u) => u.sessionUpdate === "user_message_chunk").every((u) => u._meta?.keryx?.replay === true)).toBe(true);
   expect(watcher.texts("agent_message_chunk")).not.toContain("Hi from Telegram's turn.");

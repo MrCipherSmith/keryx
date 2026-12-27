@@ -1,21 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
   JEV_DEFAULT_ON_KEYS,
-  RECOMMENDED_JEV_PROFILE,
   currentJevProfile,
   mergeRecommendedJevProfile,
   renderJevProfileMarkdown,
   resolveJevProfileFlag,
 } from "./jev-profile";
-
-describe("RECOMMENDED_JEV_PROFILE", () => {
-  test("ci_triage, select, and edit_guard are recommended; the rest are not", () => {
-    const on = RECOMMENDED_JEV_PROFILE.filter((entry) => entry.recommended).map((entry) => entry.key);
-    const off = RECOMMENDED_JEV_PROFILE.filter((entry) => !entry.recommended).map((entry) => entry.key);
-    expect(on.sort()).toEqual(["ci_triage", "edit_guard", "select"]);
-    expect(off.sort()).toEqual(["comments", "contract", "docs", "risk", "rules", "scenarios"]);
-  });
-});
 
 describe("mergeRecommendedJevProfile", () => {
   test("writes the recommended booleans into an empty config", () => {

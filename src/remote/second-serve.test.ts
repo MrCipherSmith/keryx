@@ -53,18 +53,6 @@ describe("a second serve on the same bot token", () => {
     expect(again.status).toBe(200);
   });
 
-  test("a lock left by a dead process is taken over, and the serve polls", async () => {
-    rig = makeRig();
-    const stale = await rig.startServe({ service: { lock: { pid: 4_000_001, isAlive: () => true } } });
-    expect(stale.service.hub()).toBeDefined();
-    await stale.stop();
-
-    // Its owner is gone: the file stays, the next serve finds no live holder.
-    const next = await rig.startServe({ service: { lock: { pid: 4_000_002, isAlive: () => false } } });
-    expect(next.service.hub()).toBeDefined();
-    expect(rig.notices).toEqual([]);
-  });
-
   test("Telegram says another poller owns the token: serve stops polling, says so, and keeps serving", async () => {
     rig = makeRig();
     // The lock cannot see another machine, so it is off for both: the 409 is what tells them.

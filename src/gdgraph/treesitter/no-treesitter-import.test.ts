@@ -50,15 +50,3 @@ test("no static import of web-tree-sitter anywhere in src/", async () => {
   // all. A guard that stops running as the codebase grows is the shape this
   // repository keeps finding, and it arrives silently.
 , 120_000);
-
-test("adapter declares web-tree-sitter as a lazy optionalDependency, never a static import", async () => {
-  const content = await readFile(ADAPTER, "utf8");
-  // The dep is loaded lazily by the seam (`await import(spec.optionalDependency)`
-  // in capability/seam.ts) using the id the adapter declares here.
-  expect(content).toContain('optionalDependency: "web-tree-sitter"');
-  // The adapter never statically imports the dep (types are structural).
-  expect(/from\s*['"]web-tree-sitter['"]/.test(content)).toBe(false);
-
-  const seam = await readFile(path.join(SRC_ROOT, "capability", "seam.ts"), "utf8");
-  expect(seam).toContain("await import(spec.optionalDependency)");
-});

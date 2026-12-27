@@ -10,7 +10,7 @@ import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools"
 import { runAgentTurn } from "./agent";
 import { callRound, collectingIo, makeDeps, okReply, scriptedProvider } from "./agent.test-helpers";
 import type { NormalizedMessage, NormalizedRequest } from "../harness/provider/types";
-import { readSlate, writeSlate, type Slate } from "../session/slate";
+import { writeSlate, type Slate } from "../session/slate";
 import { buildWorkingMemoryInstruction } from "../session/working-memory";
 
 let dir: string;
@@ -136,7 +136,6 @@ test("the note reaches the model as delimited data, and course and seeds never a
     expect(m.content).not.toContain("SECRET-COURSE-FLOWREF");
     expect(m.content).not.toContain("SECRET-SEED-TEXT");
   }
-  expect(await readSlate(dir)).toBeDefined();
 });
 
 test("a notice names the leaving steps, and it arrives before any of them is dropped", async () => {

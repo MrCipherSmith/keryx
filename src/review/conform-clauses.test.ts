@@ -51,11 +51,6 @@ describe("AC1: extractReferenceClauses — deterministic, no model call", () => 
     expect(first?.heading_path).toEqual(["Data Pipeline Contribution Policy (fixture)", "Before you open a change"]);
   });
 
-  test("re-extracting the same content reproduces byte-identical ids (idempotent, no model call)", async () => {
-    const text = await fixtureText();
-    expect(extractReferenceClauses(text)).toEqual(extractReferenceClauses(text));
-  });
-
   test("a not-checkable explicit marker is parsed with its reason", async () => {
     const clauses = extractReferenceClauses(await fixtureText());
     const signOff = clauses.find((c) => c.clause_id === "sign-off-1");

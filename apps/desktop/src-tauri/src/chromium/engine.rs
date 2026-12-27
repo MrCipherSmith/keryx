@@ -1574,9 +1574,7 @@ mod tests {
     }
 
     #[test]
-    fn local_projects_on_one_profile_share_a_browser_and_ssh_views_get_their_own() {
-        let shared = Path::new(crate::browser::SHARED_STORAGE);
-        assert_eq!(proc_key(shared, None), proc_key(shared, None));
+    fn each_local_project_and_each_ssh_project_gets_its_own_browser() {
         assert_ne!(proc_key(Path::new("/a"), None), proc_key(Path::new("/b"), None));
         let remote = Path::new("ssh:host:/srv/app");
         assert_ne!(proc_key(remote, Some("project-1")), proc_key(remote, Some("project-2")));

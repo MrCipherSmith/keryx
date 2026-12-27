@@ -136,9 +136,8 @@ test('R9.2 a Flow spec change before the turn\'s last action stops the run at it
  const current=await success<Flow>(await h.hub().call(`/hub/v1/projects/${h.hub().project.id}/flows/${flow.id}`,{cookie:h.hub().cookie}));
  const refused=await submit(run.result!.revisionId,current.version);expect(refused.status).toBe(409);expect(await refused.json()).toMatchObject({error:{code:'spec-changed'}});
  // The required human step stays in the session history, and the session is usable for a turn with current pins.
- const idle=await wait(s.read,v=>v.state==='idle'&&v.activeRunId===null);
+ await wait(s.read,v=>v.state==='idle'&&v.activeRunId===null);
  const history=await h.get<Control['HistoryPage']>(`${s.path}/history`);expect(history.messages.some(message=>message.role==='system-receipt'&&message.runId===turn.runId&&message.text.includes('pinned Flow changed'))).toBe(true);
- expect(idle.state).toBe('idle');
 },40000);
 test('R9.2 a Flow spec change caught at a model action also ends the run failed with the drift visible, never unknown or paused',async()=>{
  const m=await h.machine({approve:allowAll,scripts:[callRound('patch','apply_patch',newFilePatch('managed.txt','managed')),callRound('check','shell_exec',JSON.stringify({command:'echo checked'})),okReply]});const s=m.session;const lease=(await s.claim()).lease;

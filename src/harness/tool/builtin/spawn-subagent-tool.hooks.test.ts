@@ -466,14 +466,3 @@ test("native: a rejecting fire() on SubagentStart is treated as deny and release
   const startFires = fires.filter((f) => f.event === "SubagentStart");
   expect(startFires.length).toBe(1 + rounds);
 });
-
-test("hooks absent: neither SubagentStart nor SubagentStop ever fires (byte-identical)", async () => {
-  const tool = createSpawnSubagentTool({
-    cwd: process.cwd(),
-    getParentModel: () => ({ providerId: "ollama", modelId: "fake" }),
-    makeProvider: () => stubProvider("native child answer"),
-    getDetectedProviders: () => [{ name: "ollama" }],
-  });
-  const result = await tool.invoke({ task: "Review auth module", mode: "read_only", label: "auth-check" });
-  expect(result.isError).toBe(false);
-});

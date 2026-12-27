@@ -457,7 +457,6 @@ describe("voice, reactions and project tasks from Telegram", () => {
     writeChatListener(dir, process.pid);
     await handler(counting).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "f4", duration: 2, threadId, fileSize: 25 * 1024 * 1024 })]);
     await wait(() => api.sent.at(-1)?.text.includes("larger than 20 MB") === true, "the size refusal");
-    expect(api.sent.at(-1)?.text).toContain("larger than 20 MB");
     expect(ran).toBe(0);
     expect(listIncoming(dir)).toEqual([]);
   });

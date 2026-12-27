@@ -50,7 +50,6 @@ test("category preview resolves every row through one frozen native snapshot", (
     categories: Array<{ category: string; decision: { status: string; selection?: { providerId: string; modelId: string } } }>;
     lines: string[];
   };
-  expect(data).not.toHaveProperty("engineVersion");
   expect(data.snapshotDigest).toHaveLength(64);
   expect(data.categories).toHaveLength(ROUTING_CATEGORIES.length);
   expect(data.categories.find((row) => row.category === "review")?.decision).toMatchObject({

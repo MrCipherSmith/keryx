@@ -25,10 +25,8 @@ describe("AC5: the orchestrator skill tells the dispatcher to pass review_wave",
       // The chunk pass is part of Scope B, which lives in the detail document beside SKILL.md.
       const detail = readFileSync(path.join(path.dirname(file), "SKILL.detail.md"), "utf8");
       const line = detail.split("\n").find((l) => l.includes("review_wave") && l.includes('"pass": "<chunk id>"'));
-      expect(line).toBeDefined();
       expect(line).toContain("`spawn_subagent`");
       expect(line).toContain('"package": "${PKG}"');
-      expect(line).toContain('"pass": "<chunk id>"');
       expect(line).toContain('"pass": "round"');
       expect(line).toMatch(/each wave counts its own 32 children/);
       expect(line).toMatch(/at most 100 distinct waves/);

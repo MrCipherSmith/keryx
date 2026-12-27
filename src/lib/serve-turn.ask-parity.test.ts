@@ -310,9 +310,6 @@ describe("parity between the HTTP path and the local harness path (AC2)", () => 
       hooksEnv: { KERYX_HOOKS: "off" },
     });
 
-    const remoteRecord = recordOf(remote.turnId, configDir);
-    expect(remoteRecord).not.toBeNull();
-
     // The remote run's decisions are not returned to the caller by design — a
     // transport does not get the decision trail — so parity is asserted on what
     // BOTH sides expose: the classification, the profile it was made under, and
@@ -361,7 +358,6 @@ describe("parity between the HTTP path and the local harness path (AC2)", () => 
     });
 
     expect(remote.result.origin).toBe(REMOTE_ORIGIN);
-    expect(remote.result.origin).not.toBe("local-tty");
     // `remote:<slug>` per turn-result.schema.json.
     expect(remote.result.origin).toMatch(/^remote:[a-z0-9-]+$/);
   });

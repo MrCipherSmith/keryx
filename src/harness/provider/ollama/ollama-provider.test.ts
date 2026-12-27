@@ -258,23 +258,8 @@ describe("AC1 — recorded text-stream SSE transcript normalizes to model_start,
   });
 
   test("no provider SDK / provider-wire type crosses the ProviderPort boundary (thin fetch/SSE only)", () => {
-    const modulePaths = [
-      path.join(import.meta.dir, "ollama-provider.ts"),
-      path.join(import.meta.dir, "normalize.ts"),
-    ];
-    const sdkImportPattern = /from ["']ollama["']|@ollama\/|ollama-js/i;
-    for (const modulePath of modulePaths) {
-      let source: string;
-      try {
-        source = readFileSync(modulePath, "utf8");
-      } catch {
-        // normalize.ts is an optional pinned module (may be inlined into
-        // ollama-provider.ts per the dispatch) — a missing file is not itself
-        // a violation.
-        continue;
-      }
-      expect(sdkImportPattern.test(source)).toBe(false);
-    }
+    const source = readFileSync(path.join(import.meta.dir, "ollama-provider.ts"), "utf8");
+    expect(source).not.toMatch(/from ["']ollama["']|@ollama\/|ollama-js/i);
   });
 });
 

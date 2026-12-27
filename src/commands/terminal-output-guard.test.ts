@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
-import { sha256Hex } from "../gdskills/project-rules";
 import { createFlowService } from "../flow/service";
 import { git } from "../review/layers.test-helpers";
 import { finalizeProgressCommentForReview, type ProgressGitHubPort } from "../review/pr-progress-comment";
@@ -535,8 +534,4 @@ test("an error no command catches names its skill with control characters made v
   const run = Bun.spawnSync([process.execPath, ...SAFE_BUN_SPAWN_ARGS, cli, "skills", "verify", "--all"], { cwd: project });
   expect(run.exitCode).toBe(1);
   expectSafe(run.stderr.toString());
-});
-
-test("a hash the fixture pins is not the rule's, so the misses above are real", async () => {
-  expect(sha256Hex(await readFile(path.join(project, RULE), "utf8"))).not.toBe("0".repeat(64));
 });

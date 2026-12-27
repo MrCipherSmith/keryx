@@ -38,10 +38,6 @@ test('tui-shell.ts\'s busy-dispatch "help" case opens the help modal, like sessi
   expect(nextCaseIdx).toBeGreaterThan(caseIdx);
   const body = source.slice(caseIdx, nextCaseIdx);
   expect(body).toContain("openHelp();");
-  // The old busy-notice text — and its Cyrillic "и" typo — must be gone
-  // entirely, not just fixed in place.
-  expect(body).not.toContain("Main agent is busy. Type a normal question");
-  expect(source).not.toContain("/status и /flows");
 });
 
 test("classifyBusyDispatch: /interrupt routes to interrupt", () => {

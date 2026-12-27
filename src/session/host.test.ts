@@ -1011,7 +1011,6 @@ test("review r6 root F: a suspended config item an older host queued from `reaso
       expect(await flow550Steps(current).config("held", {})).toMatchObject({ status: "rejected", reason: "busy" });
       expect(await remove("remove-suspended", "queued-none")).toMatchObject({ status: "applied" });
       expect((await current.queue()).items.map((item) => [item.operationId, item.state])).toEqual([["queued-none", "removed"]]);
-      expect((await current.queue()).items.filter((item) => item.state === "queued" || item.state === "suspended")).toEqual([]);
       expect(await flow550Steps(current).config("after", {})).toMatchObject({ status: "applied", configVersion: 2 });
       await message(current, "after-clear", "Say ok"); await idle(current);
       expect(sent.requests).toHaveLength(1);
@@ -1885,7 +1884,6 @@ test("manual model selection while routing stays enabled changes the actual clas
     const card = result.confirmation; const current = await host.inspect(); const answer: Control["CommandConfirmation"] = { expectedSessionVersion: current.version, controller: request.controller,
       confirmationId: card.confirmationId, operationDigest: card.operationDigest, policyDigest: card.policyDigest, decision: "allow-once" };
     expect((await host.apply({ kind: "confirm-command", operationId: `confirm-${id}`, payloadDigest: canonicalDigest(answer), actorId: "human", request: answer })).status).toBe("applied");
-    expect((await host.events()).events.some((event) => event.kind === "command-outcome" && event.outcome.operationId === id && event.outcome.status === "applied")).toBe(true);
     const appliedEvent = (await host.events()).events.find((event) => event.kind === "command-outcome" && event.outcome.operationId === id && event.outcome.status === "applied");
     expect(appliedEvent?.kind === "command-outcome" && validateArguments(cat.entries.find((entry) => entry.commandName === commandName)!.resultSchema, appliedEvent.outcome.result).ok).toBe(true);
   };

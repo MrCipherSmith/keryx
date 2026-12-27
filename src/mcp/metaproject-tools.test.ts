@@ -35,7 +35,7 @@ function fullFakePort(): MetaprojectPort {
   return port;
 }
 
-test("every unified metaproject tool is invocable via MCP (no 'unknown operation')", async () => {
+test("every unified metaproject tool is invocable via MCP and read-only", async () => {
   const port = fullFakePort();
   const tools = toMcpTools(METAPROJECT_OPERATIONS, () => port);
   expect(tools).toHaveLength(METAPROJECT_OPERATIONS.length);
@@ -57,12 +57,7 @@ test("every unified metaproject tool is invocable via MCP (no 'unknown operation
   };
 
   for (const tool of tools) {
-    const result = await tool.invoke("/proj", minimalParams[tool.name] ?? {});
-    const asRecord = result as { error?: unknown };
-    // The fix: no registered operation returns the "unknown operation" sentinel.
-    expect(typeof asRecord.error === "string" && asRecord.error.includes("unknown metaproject operation")).toBe(
-      false,
-    );
+    await tool.invoke("/proj", minimalParams[tool.name] ?? {});
     expect(tool.mutating).toBe(false); // M-10 read-only preserved
   }
 });

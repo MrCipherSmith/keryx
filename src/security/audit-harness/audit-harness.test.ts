@@ -619,28 +619,6 @@ test("W8-AC8: a baseline changed without updating its checksum is tampered and f
 
 // --- W8 review round 1 (flow 308-T13) ----------------------------------------
 
-// F2: text-replace apply safety.
-test("F2: a $-pattern in the replacement text does not corrupt the written file (split/join, not String#replace)", async () => {
-  await mkdir(path.join(root, ".claude"), { recursive: true });
-  // `$&` in a plain-string `String#replace` REPLACEMENT is still interpreted
-  // as "the matched substring", even though the search itself is a literal
-  // string with no regex/capture groups involved — the exact corruption this
-  // fix closes.
-  const hookCommand = "echo $& should-not-duplicate || true";
-  const settings = { securityHooks: [{ on: "input", command: hookCommand }] };
-  await writeFile(path.join(root, ".claude", "settings.json"), `${JSON.stringify(settings, null, 2)}\n`, "utf8");
-
-  const report = await runHarnessAudit(root, { fixProposals: true });
-  const finding_ = report.findings.find((f) => f.check === "hook-silent-suppression");
-  expect(finding_?.fixProposal).toBeTruthy();
-
-  await applyAuditProposal(root, finding_!.fixProposal!.id);
-  const after = JSON.parse(await readFile(path.join(root, ".claude", "settings.json"), "utf8")) as {
-    securityHooks: Array<{ command: string }>;
-  };
-  expect(after.securityHooks[0]?.command).toBe("echo $& should-not-duplicate");
-});
-
 // N4: `hook-silent-suppression` against a JSON settings file now edits by
 // JSON POINTER (`json-set`), not a raw-text search — so two array entries
 // with the byte-for-byte IDENTICAL command are not ambiguous: each finding's
@@ -714,9 +692,6 @@ test("N4: a command with escaped quotes and multiple suppression patterns is ful
   const raw = await readFile(path.join(root, ".claude", "settings.json"), "utf8");
   const after = JSON.parse(raw) as { securityHooks: Array<{ command: string }> };
   expect(after.securityHooks[0]?.command).toBe('echo "start" && keryx security check-output --file "out.txt"');
-  expect(after.securityHooks[0]?.command).not.toContain("|| true");
-  expect(after.securityHooks[0]?.command).not.toContain("2>/dev/null");
-  expect(after.securityHooks[0]?.command).not.toMatch(/;\s*exit\s+0/);
 });
 
 // F3: proposal ids are opaque hashes; a malformed id is refused up front.

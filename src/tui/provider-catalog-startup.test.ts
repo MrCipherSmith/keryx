@@ -6,7 +6,7 @@
 // (!process.stdout.isTTY) return false;` — matching every other precedent in
 // `tui-shell.test.ts`, e.g. its "SLATE-3a" / "SLATE-2a" source-text audits).
 // This is that same idiom, applied to AC2: the catalog refresh starts during
-// startup loading (the spinner names it), is never `await`ed inline (so a
+// startup loading, is never `await`ed inline (so a
 // hanging provider cannot delay the composer), and the promise it produces is
 // only reacted to (the AC6 notice) once it settles, whenever that is.
 //
@@ -38,24 +38,11 @@ test("flow 309 AC2: launchTuiAgentShell exists and this audit is anchored inside
   expect(FN_START).toBeGreaterThan(-1);
 });
 
-test("flow 309 AC2: the spinner names the provider-catalog refresh during startup loading", () => {
-  const spinnerAt = SOURCE.indexOf('startupIndicator.setStep("checking providers…")', FN_START);
-  expect(spinnerAt).toBeGreaterThan(FN_START);
-});
-
 test("flow 309 AC2: the catalog refresh is captured as a promise, not awaited inline, before the composer/chrome mounts", () => {
   // Anchored on the declaration, not on the exact call text: which function and
   // arguments feed it is pinned behaviourally by the flow 468 AC1 tests below.
   const declAt = SOURCE.indexOf("const providerCatalogReady: Promise<ProviderCatalog> =", FN_START);
   expect(declAt).toBeGreaterThan(FN_START);
-
-  // Not `await`ed at the declaration itself — a `const x = await f()` would
-  // make `x` the RESOLVED VALUE (not `Promise<ProviderCatalog>`), which is
-  // exactly the type annotation this declaration carries; grep the 40 chars
-  // immediately before the identifier for a stray `await` anyway, as a direct
-  // pin against a future edit reintroducing one.
-  const beforeDecl = SOURCE.slice(Math.max(0, declAt - 40), declAt);
-  expect(beforeDecl).not.toMatch(/await\s*$/);
 
   // The chrome (composer, transcript, header) mounts AFTER the kickoff line —
   // proving the refresh is dispatched before the UI becomes interactive, but

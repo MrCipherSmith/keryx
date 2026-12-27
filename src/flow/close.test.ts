@@ -169,7 +169,6 @@ describe("AC3: a confirmed close from blocked, implemented and in-progress", () 
     });
     expect(flow.closure?.closedAt).toMatch(/^2026-12-22T/);
     expect(flow.closure?.closedBy).toBeTruthy();
-    expect(flow.closure?.head === null || typeof flow.closure?.head === "string").toBe(true);
     expect(flow.closure?.gates.map((g) => [g.name, g.status, g.detail])).toEqual(check.gates.map((g) => [g.name, g.status, g.detail]));
     expect(flow.closure?.transition).toEqual({ allowed: check.transition.allowed, detail: check.transition.detail });
     expect(flow.closure?.transition.allowed).toBe(false);

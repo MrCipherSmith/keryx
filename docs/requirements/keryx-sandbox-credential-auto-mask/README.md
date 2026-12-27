@@ -79,7 +79,7 @@ or in `~/.local/share/keryx/sandbox.json` / `.keryx/sandbox-policy.json`:
 | Resolution order | **env → project policy → global sandbox.json → built-in (`auto`)** |
 | Keys | `keryx shell` → `/connect` (user-global `auth.json`) — **never** in project policy |
 | Effective defaults | Inspect `~/.local/share/keryx/sandbox.json` and `.keryx/sandbox-policy.json` (no secrets stored). There is no separate CLI dump in this phase — docs-only. |
-| Live dual-axis | `KERYX_DUAL_AXIS_LIVE=1 bun test src/harness/process/sandbox/dual-axis-live.smoke.test.ts` (default CI off) |
+| Live dual-axis | Manual run, see [verification.md](verification.md) |
 
 Harness: `--mask-mode auto|manual|off` or `--auto-mask`.
 
@@ -148,4 +148,4 @@ Harness: `--mask-mode auto|manual|off` or `--auto-mask`.
 | Auto-mask from registry | **implemented** (P0; P0.b built-in default `auto`) |
 | Global `sandbox.json` defaults | **implemented** (P1) |
 | Project policy + init scaffold | **implemented** (P2) |
-| Live dual-axis smoke | **flag-gated** (`KERYX_DUAL_AXIS_LIVE=1`) |
+| Live dual-axis check | **manual** (operator runbook, `verification.md`) |

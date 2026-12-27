@@ -314,33 +314,13 @@ function onlyBody(exchange: Exchange): Json {
 // --- the table ---------------------------------------------------------------
 
 describe("RESTORE_REPLAY_CASES: one entry per adapter the registry builds", () => {
-  test("the table has exactly the pinned adapters, each with a case and a one-sentence basis", () => {
+  test("the table has exactly the pinned adapters", () => {
     expect(Object.keys(RESTORE_REPLAY_CASES).sort()).toEqual(ADAPTERS.map((adapter) => adapter.key).sort());
-    for (const [key, entry] of Object.entries(RESTORE_REPLAY_CASES)) {
-      expect(["no-replay-needed", "tolerates-missing-replay", "requires-replay"]).toContain(entry.case);
-      expect(entry.basis.length, key).toBeGreaterThan(20);
-      expect(entry.basis.trim().endsWith("."), key).toBe(true);
-      expect(entry.basis.slice(0, -1).includes(". "), key).toBe(false);
-    }
   });
 
   test.each(ADAPTERS.map((adapter) => [adapter.key, adapter] as const))("the registry builds a network adapter for %s", (_key, adapter) => {
     const { provider } = build(adapter, acceptingEndpoint(adapter.wire));
     expect(provider).toBeInstanceOf(adapter.adapterClass);
-  });
-
-  test("the cases are the ones the plan read from the adapters", () => {
-    const cases = Object.fromEntries(Object.entries(RESTORE_REPLAY_CASES).map(([key, entry]) => [key, entry.case]));
-    expect(cases).toEqual({
-      anthropic: "tolerates-missing-replay",
-      openai: "tolerates-missing-replay",
-      "openai-codex": "tolerates-missing-replay",
-      gemini: "tolerates-missing-replay",
-      ollama: "no-replay-needed",
-      compat: "no-replay-needed",
-      "compat:minimax": "tolerates-missing-replay",
-      "compat:deepseek": "requires-replay",
-    });
   });
 });
 

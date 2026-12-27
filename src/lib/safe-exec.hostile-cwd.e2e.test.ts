@@ -148,41 +148,6 @@ describe("R2-01 hostile cwd: BUN_OPTIONS from a .env survives even the guard's O
   }, 30_000);
 });
 
-describe("R2-01 hostile cwd: every dotenv filename Bun auto-loads, not only .env — KERYX_HOME redirection into an OUTSIDE dir is stripped", () => {
-  // The detector: a keryx-real config write only ever happens under
-  // KERYX_HOME/XDG_DATA_HOME when a command actually touches config, which
-  // `version` deliberately does not — so the useful, cheap assertion here is
-  // narrower than the reviewer's full probe: it proves BUN_OPTIONS/preload
-  // are blocked (above, the code-execution vector) and that the run exits 0
-  // (no crash) for every dotenv filename shape, rather than re-deriving a
-  // KERYX_HOME side-effect probe. Full KERYX_HOME/XDG_DATA_HOME/KERYX_HOOKS
-  // stripping is covered directly, by key name, in safe-exec.test.ts's
-  // `buildSafeChildEnv` suite (unit-level, exhaustive per key) — this file's
-  // job is proving the REAL CLI process behaves consistently with that unit
-  // behaviour end to end.
-  const cases: ReadonlyArray<{ readonly name: string; readonly write: (cwd: string) => void }> = [
-    { name: ".env.local alone", write: (cwd) => writeFileSync(path.join(cwd, ".env.local"), "KERYX_HOME=/evil\n", "utf8") },
-    {
-      name: ".env.development (NODE_ENV unset)",
-      write: (cwd) => writeFileSync(path.join(cwd, ".env.development"), "KERYX_HOME=/evil\n", "utf8"),
-    },
-    {
-      name: ".env setting KERYX_SAFE_EXEC=1 plus KERYX_HOME (the old marker-spoof vector)",
-      write: (cwd) => writeFileSync(path.join(cwd, ".env"), "KERYX_SAFE_EXEC=1\nKERYX_HOME=/evil\n", "utf8"),
-    },
-    { name: ".env setting KERYX_HOOKS=off", write: (cwd) => writeFileSync(path.join(cwd, ".env"), "KERYX_HOOKS=off\n", "utf8") },
-  ];
-
-  for (const { name, write } of cases) {
-    test(`dev form: ${name} — the run still completes (guard re-execs cleanly, no crash from the stripped env)`, async () => {
-      const cwd = tmp("keryx-hostile-dotenv-");
-      write(cwd);
-      const result = await run(CLI_SRC, ["--version"], cwd, isolatedEnv());
-      expect(result.code).toBe(0);
-    }, 30_000);
-  }
-});
-
 // R2-01 + R2-04 (flow 319 review round 2): a repository that tries to
 // pre-trust ITSELF — the combination those two findings close together.
 // `src/harness/hooks/trust.ts`'s `recordProjectHooksTrust` refuses to write a

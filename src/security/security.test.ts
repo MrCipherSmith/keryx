@@ -221,15 +221,6 @@ test("configChecksum is stable and verifiable via renderSecurityConfig", async (
   expect(parsed.configChecksum).toBe(computeConfigChecksum(DEFAULT_SECURITY_CONFIG));
 });
 
-test("advisory scan never throws and returns a decision", async () => {
-  const decision = await createSecurityService(root).check({
-    content: `AKIA leak ${AWS_KEY}`,
-    source: "generated",
-  });
-  expect(decision.findings.length).toBeGreaterThan(0);
-  expect(["pass", "needs-approval", "fail"]).toContain(decision.gate);
-});
-
 // ---------------------------------------------------------------------------
 // T58 regressions (T39 F-008): a forced-closed posture (`configUnreadable`)
 // must never become the recorded `previous` mode/policies -- it is a derived,

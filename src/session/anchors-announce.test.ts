@@ -15,8 +15,6 @@ const fullBlocks = (h: readonly NormalizedMessage[]): number =>
 test("20 touched changes leave exactly one full block; the rest grows by deltas only", () => {
   const history: NormalizedMessage[] = [{ role: "user", content: "do the thing", provenance: "project" }];
   const touched: string[] = [];
-  let firstBytes = 0;
-  let deltaBytes = 0;
   for (let i = 0; i < 20; i++) {
     touched.push(`src/file-${i}.ts`);
     const msg = anchorsAnnouncement(history, anchorsWith([...touched]));
@@ -26,19 +24,15 @@ test("20 touched changes leave exactly one full block; the rest grows by deltas 
     }
     expect(msg.injected).toBe(true);
     history.push(msg);
-    if (i === 0) {
-      firstBytes = msg.content.length;
-    } else {
+    if (i > 0) {
       expect(msg.content.startsWith("Anchors update:")).toBe(true);
       expect(msg.content).toContain(`+ src/file-${i}.ts`);
       // only the changed entry, never the earlier ones
       expect(msg.content).not.toContain(`src/file-${i - 1}.ts`);
-      deltaBytes += msg.content.length;
     }
   }
   expect(fullBlocks(history)).toBe(1);
   const anchorBytes = history.slice(1).reduce((n, m) => n + m.content.length, 0);
-  expect(anchorBytes).toBe(firstBytes + deltaBytes);
   // far below what 20 full blocks (the old behaviour) would have cost
   const naive = Array.from({ length: 20 }, (_, i) =>
     renderAnchorsBlock(anchorsWith(touched.slice(0, i + 1))).length,

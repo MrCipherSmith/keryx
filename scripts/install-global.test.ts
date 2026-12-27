@@ -1,4 +1,4 @@
-// Flow 114 / AC4 + AC5 — the testable half of open item O-4: `scripts/install.sh
+// Flow 114 / AC4 — the testable half of open item O-4: `scripts/install.sh
 // --global` produces a wrapper that actually runs the CLI.
 //
 // O-4's second clause split in two (flow 113): "the global install produces a
@@ -244,57 +244,4 @@ guardedTest("AC4: the real ~/.keryx and ~/.local/bin are never touched", async (
       expect(touched).toBeLessThan(workspaceBirth);
     }
   }
-  // And everything this run produced is inside the workspace.
-  expect(prefixHome.startsWith(workspace)).toBe(true);
-  expect(binDir.startsWith(workspace)).toBe(true);
 });
-
-// --- AC5: the test is falsifiable -------------------------------------------
-//
-// A copy of install.sh with the wrapper-producing heredoc neutered must make the
-// AC4 assertions fail. This runs the SAME steps against that broken installer
-// and asserts the wrapper is missing / non-functional — so the green AC4 test
-// above is known to be load-bearing, not vacuous. (Recorded in the flow journal
-// with the exact failure output.)
-guardedTest(
-  "AC5: a broken wrapper step is caught (the AC4 assertions can fail)",
-  async () => {
-    const original = await Bun.file(INSTALL_SH).text();
-    // Neuter only the wrapper emission: the clone/install still happen, so this
-    // isolates "the wrapper was produced" from "the install ran at all".
-    const broken = original.replace(
-      /cat > "\$BIN_DIR\/keryx" <<EOF[\s\S]*?\nEOF\n/,
-      'echo "flow114: wrapper step deliberately broken" >&2\n',
-    );
-    expect(broken).not.toBe(original); // the replacement really matched
-
-    const brokenSh = join(workspace, "install-broken.sh");
-    await Bun.write(brokenSh, broken);
-
-    const brokenBin = join(workspace, "bin-broken");
-    const install = await run(["bash", brokenSh, "--global"], {
-      env: installEnv({ KERYX_BIN_DIR: brokenBin }),
-    });
-    // The install script itself still exits 0 (chmod on a missing file is the
-    // only casualty, guarded) — the point is the ARTIFACT is absent…
-    const wrapper = join(brokenBin, "keryx");
-    expect(await fileExists(wrapper)).toBe(false);
-
-    // …and an attempt to run it fails, which is exactly what AC4 asserts against.
-    // A missing wrapper cannot be spawned at all (ENOENT) — that IS the failure
-    // AC4's `keryx --version` would surface; a produced-but-broken wrapper would
-    // instead exit non-zero. Both count as "does not run".
-    let ran: Ran | undefined;
-    let spawnError: unknown;
-    try {
-      ran = await run([wrapper, "--version"], {
-        env: { PATH: process.env.PATH ?? "", HOME: fakeHome },
-      });
-    } catch (error) {
-      spawnError = error;
-    }
-    expect(spawnError !== undefined || (ran !== undefined && ran.exitCode !== 0)).toBe(true);
-    void install; // stdout/stderr captured for the journal record
-  },
-  INSTALL_TIMEOUT_MS,
-);

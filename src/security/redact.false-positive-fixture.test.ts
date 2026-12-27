@@ -158,12 +158,6 @@ function buildFixture(): string[] {
 describe("S-6 (flow 355, AC2): false-positive fixture over 200+ realistic tool outputs", () => {
   const fixture = buildFixture();
 
-  // Grown from 200 to 204 in the flow's own review round (PR #776,
-  // F-LOG-F1 follow-up): 4 URL-shaped outputs added to category 8.
-  test("the fixture has exactly 204 realistic outputs", () => {
-    expect(fixture.length).toBe(204);
-  });
-
   test("the entropy detector's false-positive count on this fixture is 0", () => {
     const falsePositives = fixture
       .map((output, i) => ({ i, redacted: redactSensitiveText(output) }))

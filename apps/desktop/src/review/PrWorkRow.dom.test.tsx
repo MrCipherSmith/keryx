@@ -209,7 +209,7 @@ test("a Flow linked to a session bound to the PR is the card's Flow", async () =
   expect([...rows()[0]!.querySelectorAll(".pr-work-link")].map(b => b.textContent)).toEqual(["Run review", "Create Flow", "Open in session"]);
 });
 
-test("every action on a PR card and list row has visible text, and Fix review comments is not offered", async () => {
+test("every action on a PR card and list row has visible text", async () => {
   await render([pr, { ...reviewed, number: 102 }, { ...pr, number: 103, draft: true }], linked);
   for (const mode of ["Board", "List"]) {
     await click(button(mode));
@@ -222,7 +222,6 @@ test("every action on a PR card and list row has visible text, and Fix review co
       expect(container.textContent).toContain("Open on GitHub");
       expect(container.textContent).toContain("Subscribe");
     }
-    expect(document.body.textContent).not.toContain("Fix review comments");
   }
 });
 
@@ -294,13 +293,11 @@ test("a review that waits on the viewer gets the warn tone in its slot; other st
   for (const n of [101, 102, 103, 104]) expect(rows().find(row => row.getAttribute("aria-label") === `Keryx work for #${n}`)!.children).toHaveLength(3);
 });
 
-test("review.css: the work row's focus ring is drawn inside its buttons, the warn tone exists, and the unused review note rule is gone", () => {
+test("review.css: the work row's focus ring is drawn inside its buttons and the warn tone exists", () => {
   const css = readFileSync(new URL("../styles/review.css", import.meta.url), "utf8");
   const rule = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.*:()]/g, "\\$&")} \\{([^}]*)\\}`))?.[1] ?? "";
   expect(rule(".pr-work-link:focus-visible, .pr-work-more:focus-visible")).toMatch(/outline-offset:\s*-2px/);
-  expect(rule(".pr-work-row")).toContain("overflow: hidden");
   expect(rule(".pr-work-link.is-attention")).toContain("var(--warn)");
-  expect(css).not.toMatch(/\.review-note\b/);
 });
 
 test("the PR panel names the same Flow as the work row, a Flow linked to a bound session included", async () => {

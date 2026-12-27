@@ -72,9 +72,6 @@ describe("keryx learn promote: non-TTY refusal through the command layer", () =>
       const run = await capture(() => learnCommand(["promote", "testing.whatever-00000000"], deps));
       expect(run.exitCode).toBe(1);
       expect(run.stderr).toContain("promote-requires-terminal");
-      // Not the stub's own "not-implemented" — the command layer's own TTY
-      // guard must refuse before ever reaching `promotePattern`.
-      expect(run.stderr).not.toContain("not-implemented");
     });
   });
 

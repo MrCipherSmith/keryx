@@ -308,9 +308,4 @@ describe("the environment filter, by CLASS", () => {
     // so there is one copy of it to get wrong.
     expect(classTableProblems(TABLE, ([, , denied]) => (denied ? "denied" : "kept"))).toEqual([]);
   });
-
-  test("the table is large enough to be doing work", () => {
-    const total = TABLE.reduce((sum, { rows }) => sum + rows.length, 0);
-    expect(total).toBeGreaterThan(100);
-  });
 });

@@ -8,7 +8,6 @@ import { spawnSync } from "node:child_process";
 import {
   renderGdgraphCoreCli,
   renderGdgraphManifest,
-  renderGdctxManifest,
   renderMetaprojectReadme,
   renderGdgraphSkillReadme,
   renderHooksReadme,
@@ -55,7 +54,6 @@ test("generated index uses supported refresh commands only", () => {
     enableSecurity: true,
     ruleSources: [],
   });
-  expect(index).not.toContain("keryx index refresh");
   expect(index).toContain("keryx gdgraph build");
   expect(index).toContain("keryx wiki index");
   expect(index).toContain("keryx test analyze");
@@ -546,14 +544,10 @@ test("generated routing and manifests carry no stale references", () => {
   const routing = renderIndexMarkdown(flags);
   expect(routing).toContain("| mcp |");
   expect(renderIndexMarkdown({ ...flags, enableMcp: false })).not.toContain("| mcp |");
-  expect(routing).not.toContain("queries/latest.md");
-  expect(routing).not.toContain("run `keryx --help`");
   expect(routing).toContain("cli-reference.md");
   expect(renderIndexGateMarkdown(flags)).not.toContain("`keryx flow status` |");
   expect(renderIndexGateMarkdown(flags)).toContain("keryx flow status <id>");
   const gdgraph = renderGdgraphManifest();
-  expect(gdgraph).not.toContain("last line");
   expect(gdgraph.match(/artifacts\/summary\.md/g)?.length).toBe(1);
   expect(renderMetaprojectReadme(flags)).toContain('keryx gdgraph find "module pipelines"');
-  expect(renderGdctxManifest()).not.toContain("data/gdctx/queries/");
 });

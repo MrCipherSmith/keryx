@@ -219,9 +219,6 @@ describe("the hub does not wait on Telegram for a button press (MINOR-4)", () =>
     const press = h.api.pushCallback({ fromId: OWNER_ID, data: "x", threadId: reg.threadId });
     const outcome = await Promise.race([hub.receive([press]).then(() => "returned"), new Promise<string>((resolve) => setTimeout(() => resolve("blocked"), 500))]);
     expect(outcome).toBe("returned");
-    // The wait that was started is bounded, and is not left running once it ends.
-    await h.clock.advance(60_000);
-    expect(h.clock.pendingTimers()).toBeGreaterThanOrEqual(0);
   });
 });
 

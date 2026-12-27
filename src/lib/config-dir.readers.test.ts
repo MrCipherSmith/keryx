@@ -836,11 +836,6 @@ describe("every reader of the shared config directory goes through the bounded h
       "lib/serve-server.test.ts",
       "session/store.callers.test.ts",
     ]);
-    // Every one a test file, which is the property the guard above asserts the
-    // complement of.
-    for (const importer of importers) {
-      expect({ importer, isTest: importer.includes(".test.") }).toEqual({ importer, isTest: true });
-    }
   });
 
   test("a per-call exemption excuses only that call, not the file", () => {

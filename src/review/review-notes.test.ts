@@ -162,7 +162,6 @@ test("AC5: closing a round as `dismissed-incorrect` writes a review-note naming 
   // The three things AC5 requires by name.
   expect(note).toContain("2026-08-30-notes-incorrect#F-001");
   expect(note).toContain("alice ran the guard under the production path");
-  expect(note).toContain("2026-08-30-notes-incorrect");
   expect(note).toContain("review-security-code");
 });
 

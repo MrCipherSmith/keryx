@@ -472,12 +472,11 @@ describe("system instruction", () => {
     expect(buildAgentSystemInstruction("ORIENT", { herdrCore: "" })).toBe(without);
   });
 
-  test("with the section it is appended once, before the orientation, and is stable", () => {
+  test("with the section it is appended once, before the orientation", () => {
     const a = buildAgentSystemInstruction("ORIENT", { herdrCore: section });
     expect(a).toContain(section);
     expect(a.split(section).length).toBe(2);
     expect(a.indexOf(section)).toBeLessThan(a.indexOf("Project orientation"));
-    expect(buildAgentSystemInstruction("ORIENT", { herdrCore: section })).toBe(a);
   });
 });
 

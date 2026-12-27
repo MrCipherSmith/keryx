@@ -262,9 +262,6 @@ test("AC2: a stage that ran and dropped nothing records 0, not null", async () =
   // The whole point: none of the three is null, and none of them appears in
   // `not_measured`.
   expect(stats?.not_measured.map((row) => row.stage)).toEqual(["low_confidence"]);
-  // The two directions, side by side, in one assertion: the SAME field reads 0
-  // here and null in the test above, from the same producer.
-  expect(stats?.dropped_prefilter).not.toBeNull();
 });
 
 test("AC2: a carried-forward pre-filter block is `null`, not the counts it does not carry", async () => {

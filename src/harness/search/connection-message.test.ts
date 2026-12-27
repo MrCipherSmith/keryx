@@ -71,7 +71,6 @@ describe("both operator surfaces print the distinct wording", () => {
     // still tests directly, and the args-given branch, which now goes through
     // the controller's `connect`); shell.ts has the agent REPL's one.
     // Both TUI paths now go through connect(); the shell has its own one.
-    expect(tuiSource.split("describeConnectionFailure(tested.reason)").length - 1).toBe(0);
     expect(tuiSource.split("describeConnectionFailure(connected.reason").length - 1).toBe(2);
     expect(shellSource.split("describeConnectionFailure(connected.reason").length - 1).toBe(1);
   });
@@ -79,11 +78,5 @@ describe("both operator surfaces print the distinct wording", () => {
   test("both argument surfaces render the sentence from the shared helper", () => {
     expect(shellSource.split("connectedMessage(providerId, connected)").length - 1).toBe(1);
     expect(tuiSource.split("connectedMessage(providerId, connected)").length - 1).toBe(1);
-  });
-
-  test("no surface still hardcodes the old two-way reason ternary", () => {
-    for (const source of [tuiSource, shellSource]) {
-      expect(source).not.toContain('tested.reason === "missing-credential" ? "missing credential"');
-    }
   });
 });
