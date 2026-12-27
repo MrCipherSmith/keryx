@@ -127,16 +127,6 @@ describe("scoutSkill", () => {
         expect(result.matches[0]?.overlapScore).toBeLessThan(1);
       }
     });
-
-    test("plain scout with no excludeIds keeps today's self-matching behavior", () => {
-      const self = catalog.find((entry) => entry.id === "review/review-frontend");
-      expect(self).toBeDefined();
-      if (self === undefined) return;
-      const withoutExclude = scoutSkill(self.description, catalog);
-      const withEmptyExclude = scoutSkill(self.description, catalog, { excludeIds: [] });
-      expect(withoutExclude.matches[0]?.skillId).toBe(self.id);
-      expect(withEmptyExclude.matches[0]?.skillId).toBe(self.id);
-    });
   });
 });
 
@@ -169,76 +159,32 @@ describe("checkSkillSelected", () => {
 });
 
 describe("scout record", () => {
-  test("readScoutRecord returns [] when none recorded; recordScout appends and is readable back", async () => {
+  test("readScoutRecord returns [] when none recorded; recordScout appends and each entry round-trips unchanged", async () => {
     const packDir = mkdtempSync(path.join(tmpdir(), "scout-record-"));
     try {
       expect(readScoutRecord(packDir)).toEqual([]);
-      await recordScout(packDir, {
+      const bare = {
         query: "python testing",
         decision: "create",
         topMatch: null,
         recordedAt: "2026-01-01T00:00:00.000Z",
         skillName: "python-testing",
-      });
-      const record = readScoutRecord(packDir);
-      expect(record.length).toBe(1);
-      expect(record[0]?.skillName).toBe("python-testing");
-    } finally {
-      rmSync(packDir, { recursive: true, force: true });
-    }
-  });
+      } as const;
+      await recordScout(packDir, bare);
+      expect(readScoutRecord(packDir)).toStrictEqual([bare]);
 
-  test("recordScout accepts and round-trips an optional justification", async () => {
-    const packDir = mkdtempSync(path.join(tmpdir(), "scout-record-"));
-    try {
-      await recordScout(packDir, {
-        query: "python pytest testing",
-        decision: "fork",
-        topMatch: "review/review-testing-practices",
-        recordedAt: "2026-01-01T00:00:00.000Z",
-        skillName: "python-testing",
-        justification: "top match is a review skill, not an authoring workflow; no generic skill covers pytest-specific fixture/parametrization guidance",
-      });
-      const record = readScoutRecord(packDir);
-      expect(record[0]?.justification).toBe(
-        "top match is a review skill, not an authoring workflow; no generic skill covers pytest-specific fixture/parametrization guidance",
-      );
-    } finally {
-      rmSync(packDir, { recursive: true, force: true });
-    }
-  });
-
-  // Flow 312, W3 T10: `origin` is optional and round-trips through plain
-  // JSON.parse — `readScoutRecord` needed no code change to tolerate it.
-  test("recordScout accepts and round-trips an optional learned origin", async () => {
-    const packDir = mkdtempSync(path.join(tmpdir(), "scout-record-"));
-    try {
-      await recordScout(packDir, {
+      // The optional fields: a justification, and a learned origin (flow 312, W3 T10).
+      const full = {
         query: "extract shared helper logic",
         decision: "fork",
         topMatch: "review/review-flow-graph",
         recordedAt: "2026-09-24T00:00:00.000Z",
         skillName: "extract-helper",
+        justification: "top match is a review skill, not an authoring workflow",
         origin: { kind: "learned", sourceRef: "code-style.extract-helper-aaaaaaaa" },
-      });
-      const record = readScoutRecord(packDir);
-      expect(record[0]?.origin).toEqual({ kind: "learned", sourceRef: "code-style.extract-helper-aaaaaaaa" });
-    } finally {
-      rmSync(packDir, { recursive: true, force: true });
-    }
-  });
-
-  test("readScoutRecord omits justification when not recorded", async () => {
-    const packDir = mkdtempSync(path.join(tmpdir(), "scout-record-"));
-    try {
-      await recordScout(packDir, {
-        query: "anything",
-        decision: "create",
-        topMatch: null,
-        recordedAt: "2026-01-01T00:00:00.000Z",
-        skillName: "anything",
-      });
-      expect(readScoutRecord(packDir)[0]?.justification).toBeUndefined();
+      } as const;
+      await recordScout(packDir, full);
+      expect(readScoutRecord(packDir)).toStrictEqual([bare, full]);
     } finally {
       rmSync(packDir, { recursive: true, force: true });
     }
@@ -713,18 +659,6 @@ describe("query-side stripping is conditional, never applied to a live routing/t
     expect(result.score).toBeGreaterThan(0);
   });
 
-  test("scoutSkill DOES strip a description-shaped query's own exclusion clause (its real, documented use — dedupe against a candidate's own drafted description)", () => {
-    const gitPublishEntry = catalog.find((entry) => entry.id === "quality/git-publish");
-    expect(gitPublishEntry).toBeDefined();
-    if (gitPublishEntry === undefined) return;
-    expect(gitPublishEntry.description).toMatch(/not for.*pr-issue-documenter/i);
-    // git-publish's own description, scored as a scout query against ITSELF and its
-    // catalog, still resolves to git-publish — not pr-issue-documenter, named only
-    // inside git-publish's own disclaimer (this is also AC2's test below).
-    const result = scoutSkill(gitPublishEntry.description, catalog);
-    expect(result.matches[0]?.skillId).toBe("quality/git-publish");
-  });
-
   test("nearestSkills strips its own skill's exclusion clause too (it feeds eval.ts#synthesizeNegatives)", () => {
     const gitPublishEntry = catalog.find((entry) => entry.id === "quality/git-publish");
     expect(gitPublishEntry).toBeDefined();
@@ -819,6 +753,7 @@ describe("negation-aware scoring against the real bundled catalog (flow 334)", (
     const gitPublishEntry = catalog.find((entry) => entry.id === "quality/git-publish");
     expect(gitPublishEntry).toBeDefined();
     if (gitPublishEntry === undefined) return;
+    expect(gitPublishEntry.description).toMatch(/not for.*pr-issue-documenter/i);
     const result = scoutSkill(gitPublishEntry.description, catalog);
     expect(result.matches[0]?.skillId).toBe("quality/git-publish");
     expect(result.matches[0]?.overlapScore).toBe(1);

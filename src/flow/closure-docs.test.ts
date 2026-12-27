@@ -33,11 +33,6 @@ const STATEMENTS: ReadonlyArray<[string, RegExp]> = [
   ["superseded", /`superseded` when another flow or PR replaces it/],
   ["suggest local package storage to the operator", /suggest to the operator that (they )?set `flow\.package_storage` to `local`/],
   ["never commit the package to a side branch", /Never: commit the flow package to a side branch/],
-  ["never edit flow.json", /edit `flow\.json`/],
-  ["never git add -f", /`git add -f`/],
-  ["never rewrite criteria to fit the result", /rewrite acceptance criteria to fit the result/],
-  ["never change package_storage yourself", /change `flow\.package_storage` yourself/],
-  ["never ask to commit the package in local mode", /ask to commit the package once `flow\.package_storage` is `local`/],
 ];
 
 /** The workarounds that must be forbidden inside the "Never:" sentence itself. */

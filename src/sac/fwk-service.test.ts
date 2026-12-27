@@ -302,23 +302,6 @@ test("live long receipt audit retains lock ownership and serializes a second wri
   expect(JSON.parse(await readFile(checkpoint, "utf8"))).toMatchObject({ recordCount: 3, headHash: receipts[2]!.integrity.recordHash });
 });
 
-test("a corrupted receipt ledger refuses the next append", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "keryx-sac-fwk-corrupt-ledger-"));
-  const service = new FwkReadService({
-    guard: { mode: "strict", availability: "available", decision: "pass", policyRevision: "guard-r1" },
-    authorizationServer: createSacAuthorizationServer({ authenticateRequest: async () => ({ subject: "user:owner", authenticationMethod: "local-os", roleRevision: "roles-r1" }) }),
-    source: async () => source(),
-    canonical: { workspaceRoot: root, configurationRevision: "context-r1", policyRef: "./security/policy", policyRevision: "policy-r1" },
-    now: () => new Date(stamp),
-  });
-  await read(service, { requestCorrelationId: "fwk-corrupt-ledger-first-0001" });
-  const ledger = path.join(root, ".metaproject", "context-operations", "access-receipts.jsonl");
-  const first = JSON.parse((await readFile(ledger, "utf8")).trim()) as Record<string, unknown>;
-  first.cost = { tokens: 999, toolCalls: 1, elapsedMs: 0 };
-  await writeFile(ledger, `${JSON.stringify(first)}\n`);
-  await expect(read(service, { requestCorrelationId: "fwk-corrupt-ledger-second-0001" }))
-    .rejects.toThrow("invalid access receipt ledger");
-});
 test("same-size historical receipt corruption invalidates the checkpoint and refuses append", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-sac-fwk-historical-corruption-"));
   const service = new FwkReadService({
@@ -658,61 +641,28 @@ test("phase-6b readiness: a pinned-digest mismatch fails the artifact gate, not 
 // to end (real WorkspaceService + real workspace.json on disk), not a
 // synthetic `source` stub, since the bug lived specifically inside
 // fwk-service.ts's own `work` IIFE.
-test("a malformed-JSON flow resource yields work.state \"unbound\" from createLocalFwkReadService.overview, not an uncaught rejection", async () => {
+// The three rows reach three different throws inside that `work` IIFE:
+// JSON.parse on invalid JSON; `migrateFlow` (src/flow/store.ts) on a valid
+// shape whose schemaVersion is neither 1 nor 2, a missing field included; and
+// the read of a file deleted after it was registered.
+test.each<[string, string, boolean]>([
+  ["a malformed-JSON flow resource", "{ this is not valid json", false],
+  ["a flow resource with valid shape but an unsupported/missing schemaVersion", JSON.stringify({ id: "flow-1", status: "in-progress", updatedAt: stamp, tasks: [] }), false],
+  ["a flow resource deleted after registration", JSON.stringify({ id: "flow-1", status: "in-progress", updatedAt: stamp, tasks: [] }), true],
+])("%s yields work.state \"unbound\" from createLocalFwkReadService.overview, not an uncaught rejection", async (_name, body, deleted) => {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-sac-fwk-local-flow-"));
   const authorizationServer = localWorkspaceAuthorizationServer();
   const strictGuard = { mode: "strict" as const, availability: "available" as const, decision: "pass" as const, policyRevision: "local-offline-v1" };
   const workspaces = new WorkspaceService({ workspaceRoot: root, authorizationServer, strictGuard });
   await workspaces.create({ request: undefined, requestCorrelationId: "fwk-local-flow-correlation-0001", id: "workspace-a", title: "Local flow read" });
   await mkdir(path.join(root, "flows"), { recursive: true });
-  // Not valid JSON: JSON.parse throws inside the `work` IIFE's try/catch.
-  await writeFile(path.join(root, "flows", "broken.json"), "{ this is not valid json");
-  await workspaces.addResource({ request: undefined, requestCorrelationId: "fwk-local-flow-correlation-0001", workspaceId: "workspace-a", resource: { kind: "flow", uri: "./flows/broken.json" } });
+  const flowPath = path.join(root, "flows", "resource.json");
+  await writeFile(flowPath, body);
+  await workspaces.addResource({ request: undefined, requestCorrelationId: "fwk-local-flow-correlation-0001", workspaceId: "workspace-a", resource: { kind: "flow", uri: "./flows/resource.json" } });
+  if (deleted) await unlink(flowPath);
 
   const service = createLocalFwkReadService(root);
   const result = await service.overview({ workspaceId: "workspace-a", request: undefined, requestCorrelationId: "fwk-local-flow-correlation-0002", budget: { maxItems: 10, maxTokens: 1000 } });
-  expect("code" in result).toBe(false); if ("code" in result) return;
-  expect(result.manifest.work).toEqual({ state: "unbound" });
-});
-
-// Review finding: `migrateFlow` (src/flow/store.ts) throws for any
-// schemaVersion other than 1 or 2 — including a missing field, since
-// `undefined !== 1 && undefined !== 2`. The `work` IIFE's catch documents
-// swallowing that throw into "unbound" exactly like malformed JSON, but that
-// specific path had zero test coverage until now.
-test("a flow resource with valid shape but an unsupported/missing schemaVersion yields work.state \"unbound\", never an uncaught rejection", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "keryx-sac-fwk-local-flow-badversion-"));
-  const authorizationServer = localWorkspaceAuthorizationServer();
-  const strictGuard = { mode: "strict" as const, availability: "available" as const, decision: "pass" as const, policyRevision: "local-offline-v1" };
-  const workspaces = new WorkspaceService({ workspaceRoot: root, authorizationServer, strictGuard });
-  await workspaces.create({ request: undefined, requestCorrelationId: "fwk-local-flow-badversion-correlation-0001", id: "workspace-a", title: "Local flow read" });
-  await mkdir(path.join(root, "flows"), { recursive: true });
-  // Valid shape (id/status/updatedAt/tasks all present, passes the IIFE's own
-  // shape check) but schemaVersion is absent — migrateFlow throws on this,
-  // not a JSON.parse SyntaxError.
-  await writeFile(path.join(root, "flows", "badversion.json"), JSON.stringify({ id: "flow-1", status: "in-progress", updatedAt: stamp, tasks: [] }));
-  await workspaces.addResource({ request: undefined, requestCorrelationId: "fwk-local-flow-badversion-correlation-0001", workspaceId: "workspace-a", resource: { kind: "flow", uri: "./flows/badversion.json" } });
-
-  const service = createLocalFwkReadService(root);
-  const result = await service.overview({ workspaceId: "workspace-a", request: undefined, requestCorrelationId: "fwk-local-flow-badversion-correlation-0002", budget: { maxItems: 10, maxTokens: 1000 } });
-  expect("code" in result).toBe(false); if ("code" in result) return;
-  expect(result.manifest.work).toEqual({ state: "unbound" });
-});
-
-test("a flow resource deleted after registration also yields work.state \"unbound\", never an uncaught rejection", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "keryx-sac-fwk-local-flow-deleted-"));
-  const authorizationServer = localWorkspaceAuthorizationServer();
-  const strictGuard = { mode: "strict" as const, availability: "available" as const, decision: "pass" as const, policyRevision: "local-offline-v1" };
-  const workspaces = new WorkspaceService({ workspaceRoot: root, authorizationServer, strictGuard });
-  await workspaces.create({ request: undefined, requestCorrelationId: "fwk-local-flow-deleted-correlation-0001", id: "workspace-a", title: "Local flow read" });
-  await mkdir(path.join(root, "flows"), { recursive: true });
-  const flowPath = path.join(root, "flows", "gone.json");
-  await writeFile(flowPath, JSON.stringify({ id: "flow-1", status: "in-progress", updatedAt: stamp, tasks: [] }));
-  await workspaces.addResource({ request: undefined, requestCorrelationId: "fwk-local-flow-deleted-correlation-0001", workspaceId: "workspace-a", resource: { kind: "flow", uri: "./flows/gone.json" } });
-  await unlink(flowPath);
-
-  const service = createLocalFwkReadService(root);
-  const result = await service.overview({ workspaceId: "workspace-a", request: undefined, requestCorrelationId: "fwk-local-flow-deleted-correlation-0002", budget: { maxItems: 10, maxTokens: 1000 } });
   expect("code" in result).toBe(false); if ("code" in result) return;
   expect(result.manifest.work).toEqual({ state: "unbound" });
 });

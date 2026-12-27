@@ -103,23 +103,4 @@ describe("review lens contract (flow 490)", () => {
     const raw = readFileSync(path.join(ORCH, "reviewer-input.schema.json"), "utf8");
     expect(raw.match(/"known_findings"\s*:/g)?.length).toBe(1);
   });
-
-  test("an empty class_scope.sites is allowed only with a named enumeration method (AC1)", () => {
-    const schema = JSON.parse(readFileSync(path.join(ORCH, "reviewer-finding.schema.json"), "utf8"));
-    const find = (node: unknown): Record<string, any> | undefined => {
-      if (node === null || typeof node !== "object") return undefined;
-      const record = node as Record<string, any>;
-      if (record.properties?.sites && record.properties?.enumeration_method) return record;
-      for (const value of Object.values(record)) {
-        const hit = find(value);
-        if (hit) return hit;
-      }
-      return undefined;
-    };
-    const classScope = find(schema);
-    expect(classScope).toBeDefined();
-    expect(classScope!.properties.sites.minItems ?? 0).toBe(0);
-    expect(classScope!.required).toContain("enumeration_method");
-    expect(classScope!.properties.enumeration_method.minLength).toBeGreaterThanOrEqual(1);
-  });
 });

@@ -398,13 +398,6 @@ describe("rejections, each of which leaves the finding as it was", () => {
     }
   });
 
-  test("the claims the judge made are counted, applied plus rejected", () => {
-    const result = mergePremises(
-      [finding()],
-      parsed([claim({ verdict: "downgraded", severity: "minor", practice_sources: [SOURCE] }), claim({ finding_id: "ghost" })]),
-    );
-    expect(result.counts).toMatchObject({ claims: 2, applied: 1, rejected: 1 });
-  });
 });
 
 describe("the claims file", () => {

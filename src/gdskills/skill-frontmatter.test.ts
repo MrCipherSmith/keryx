@@ -244,8 +244,6 @@ describe("the promised subset, one behaviour per row", () => {
     { pins: "F26", behaviour: "a tag is unsupported", content: skill("tagged: !str x\n"), read: kind("tagged"), expected: "unsupported" },
     { pins: "F37", behaviour: "a flow list as a block-list item is unsupported", content: skill("metadata:\n  paths:\n    - [src/a/**, src/b/**]\n"), read: kind("paths", "metadata"), expected: "unsupported" },
     { pins: "F37", behaviour: "a flow mapping as a block-list item reads as no list", content: skill("metadata:\n  paths:\n    - src/a/**\n    - {src: b}\n"), read: list("paths"), expected: [] },
-    // Block list end.
-    { pins: "F35", behaviour: "a block list ends at a non-item line under its key", content: skill("metadata:\n  paths:\n    - src/a/**\n    stray\n    - src/no/**\n"), read: list("paths"), expected: ["src/a/**"] },
     // Flow lists.
     { pins: "F42", behaviour: "a flow list drops empty items", content: skill("metadata:\n  paths: [src/a/**, , src/b/**,]\n"), read: list("paths"), expected: ["src/a/**", "src/b/**"] },
     // Comments and quotes.

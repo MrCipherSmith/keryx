@@ -27,52 +27,6 @@ async function writeEntry(root: string, folder: string, name: string, content: s
 
 const NOW = new Date("2026-08-10T00:00:00.000Z");
 
-// Defect-3-scoped: a single fully-sourced entry is enough to show the "Related
-// Memory" section renders through the provenance-preserving formatter (which
-// carries version/provenance) instead of the old "- [status/type] title -
-// path" one-liner that never rendered them at all.
-test("AFC-25: Related Memory routes through the provenance-preserving report formatter", async () => {
-  const root = await scaffold();
-  try {
-    await writeEntry(
-      root,
-      "decisions",
-      "canary.md",
-      `# Roll out canary deploys for the release pipeline
-
-Version: 3.4.1
-Type: decision
-Status: accepted
-Confidence: high
-
-## Summary
-
-Adopt canary deploys for the release pipeline.
-
-## Provenance
-
-- Source: pr#901
-- Link: https://example.invalid/pr/901
-- Created: 2026-06-01
-- Updated: 2026-06-01
-`,
-    );
-    const { markdown } = await collectContext({
-      cwd: root,
-      title: "release pipeline canary deploys",
-      issueRef: null,
-      issueUrl: null,
-      tracker: null,
-      now: NOW,
-    });
-    expect(markdown).toContain("## Related Memory");
-    expect(markdown).toContain("version: 3.4.1");
-    expect(markdown).toContain("provenance: source=pr#901 link=https://example.invalid/pr/901");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 // The end-to-end proof of AC6 on the real path: a memory entry written to
 // disk as Markdown, with a real source fragment/version, a named confirming
 // participant, and a deferral caveat, driven through search -> compression ->

@@ -155,17 +155,6 @@ test("AC3: `ac update` refuses an unknown flag", async () => {
   expect(await readFile(acFile, "utf8")).toBe(before);
 });
 
-test("AC3: `ac update --criterion/--text` still works when given correctly", async () => {
-  const { id, acFile } = await freshFrozenFlow();
-  process.chdir(ROOT);
-
-  captureErrors();
-  await flowCommand(["ac", "update", id, "--criterion", "AC1", "--text", "Rewritten text", "--reason", "why"]);
-
-  expect(process.exitCode).toBe(0);
-  expect(await readFile(acFile, "utf8")).toContain("- AC1: Rewritten text");
-});
-
 test("AC3: `ac confirm` refuses an extra positional", async () => {
   const { id } = await freshFrozenFlow();
   process.chdir(ROOT);

@@ -42,7 +42,7 @@ test("a four-digit number is read whole by flowNumberOfDir, but a four-digit rem
 
 test("a date-named folder is not a flow folder, so it cannot poison the reserved numbers", async () => {
   const root = await repo();
-  await addRemoteRef(root, "origin/main", ["2026-notes", "2026-10-01-meeting", "008-2026-10-01-real"]);
+  await addRemoteRef(root, "origin/main", ["notes", "2026-notes", "2026-10-01-meeting", "008-2026-10-01-real"]);
 
   expect((await knownRemoteFlowDirs(root)).map((entry) => entry.dir)).toEqual(["008-2026-10-01-real"]);
   expect(await remoteFlowNumbers(root)).toEqual([8]);
@@ -122,13 +122,6 @@ test("the cap keeps main and the HEAD target and drops alphabetical stragglers; 
   expect(ordered[0]).toBe("refs/remotes/origin/main");
   expect(ordered[1]).toBe("refs/remotes/origin/zzz-default");
   expect(ordered).not.toContain("refs/remotes/origin/dup");
-});
-
-test("folders under the flows directory that are not numbered flow folders are ignored", async () => {
-  const root = await repo();
-  await addRemoteRef(root, "origin/main", ["notes", "009-2026-10-01-real"]);
-
-  expect((await knownRemoteFlowDirs(root)).map((entry) => entry.dir)).toEqual(["009-2026-10-01-real"]);
 });
 
 test("the number is the digits before the first dash", () => {

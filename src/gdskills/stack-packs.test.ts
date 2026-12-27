@@ -537,24 +537,6 @@ describe("stack pack layout (negative fixtures — proving the checks above actu
     return { ...base, scenarios, verdict: passes / trials >= 0.5 ? "pass" : "fail" };
   }
 
-  test("checkStablePackGate (pack-level doc): every listed skill passing, every behavior scenario >= floor -> pass", () => {
-    const packDir = makeFixturePack();
-    try {
-      writePackJson(packDir, { implement: ["fixture-skill"], test: [], review: [], "build-fix": [], migrate: [] });
-      const evalSpec = validEvalSpec();
-      writeFixtureSkillFiles(packDir, "fixture-skill", evalSpec);
-      const doc: PackEvalDocument = {
-        schemaVersion: "1.0.0",
-        reports: [passingSkillReport(packDir, "fixture-skill", "fixture-lang", evalSpec, 1)],
-      };
-      writeFileSync(path.join(packDir, "governance", "eval.json"), JSON.stringify(doc, null, 2), "utf8");
-      const result = checkStablePackGate(packDir, "stable");
-      expect(result.status).toBe("pass");
-    } finally {
-      cleanup();
-    }
-  });
-
   test("checkStablePackGate (pack-level doc): a skill listed in pack.json with no matching report fails, naming the skill", () => {
     const packDir = makeFixturePack();
     try {

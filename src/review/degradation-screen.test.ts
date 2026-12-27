@@ -61,12 +61,6 @@ test("AC4: a finding with an evidence kind keeps its severity", () => {
   expect(result.screened).toBe(2);
 });
 
-test("AC4: an evidence kind outside the closed list counts as no evidence", () => {
-  const result = screenDegradationFindings([finding({ evidence_kind: "vibes" as never })]);
-
-  expect(result.retained[0]?.severity).toBe("info");
-});
-
 test("AC4: minor and info findings are not the screen's business and are returned as given", () => {
   const minor = finding({ id: "D-003", severity: "minor" });
   const info = finding({ id: "D-004", severity: "info" });

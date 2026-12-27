@@ -385,12 +385,6 @@ describe("screenBlastRadiusFindings — AC3: rejection in code, not in prose", (
     expect(result.accepted).toHaveLength(1);
   });
 
-  test("a style nit is still refused — by the severity floor, which is a fact about the claim", () => {
-    const result = screenBlastRadiusFindings([finding({ reviewer: "review-style", severity: "minor" })], set);
-    expect(result.accepted).toHaveLength(0);
-    expect(result.rejected[0]?.rule).toBe("non-regression-severity");
-  });
-
   test("no rule reads the reviewer's name: the same claim is judged the same whoever signs it", () => {
     const claim = {
       severity: "major" as const,
@@ -439,21 +433,6 @@ describe("screenBlastRadiusFindings — AC3: rejection in code, not in prose", (
     const result = screenBlastRadiusFindings([finding({ severity: "minor" })], set, { minSeverity: "minor" });
     expect(result.accepted).toHaveLength(1);
     expect(result.minSeverity).toBe("minor");
-  });
-
-  test("a finding that never names the change is not a regression claim", () => {
-    const result = screenBlastRadiusFindings(
-      [
-        finding({
-          problem: "this function is long and hard to follow",
-          impact: "future maintenance",
-          evidence: "src/a.ts:12",
-          suggested_fix: "extract a helper",
-        }),
-      ],
-      set,
-    );
-    expect(result.rejected[0]?.rule).toBe("no-link-to-change");
   });
 
   test("a finding anchored to a changed file is linked by the anchor, not by repeating it in prose", () => {

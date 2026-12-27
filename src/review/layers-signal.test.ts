@@ -93,6 +93,8 @@ describe("a signal at any phase of a refresh leaves nothing behind", () => {
           while (!existsSync(ready) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
           expect(existsSync(ready)).toBe(true);
           expect(existsSync(layersLockPath(fixture.packageDir))).toBe(true);
+          // The build runs with its own checkout registered, so the count below proves it was removed.
+          if (phase === "the graph build") expect(registered()).toHaveLength(2);
 
           child.kill(signal);
           expect(await exited).toBe(signal);

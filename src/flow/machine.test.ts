@@ -22,6 +22,7 @@ test("rejects shortcuts and backward jumps", () => {
 test("blocked is reachable from anywhere except done", () => {
   expect(canTransition("initializing", "blocked")).toBe(true);
   expect(canTransition("completing", "blocked")).toBe(true);
+  for (const from of ["ready", "in-progress", "implemented"] as const) expect(canTransition(from, "blocked")).toBe(true);
   expect(canTransition("done", "blocked")).toBe(false);
   expect(canTransition("blocked", "blocked")).toBe(false);
 });
@@ -34,14 +35,6 @@ test("closed has no way out and no way in through the machine", () => {
   for (const from of ALL_STATUSES) expect(canTransition(from, "closed")).toBe(false);
   expect(() => assertTransition("in-progress", "closed")).toThrow(/Invalid flow transition/);
   expect(() => assertTransition("blocked", "closed")).toThrow(/Invalid flow transition/);
-});
-
-test("blocked is not reachable from closed, and no other source lost it", () => {
-  expect(canTransition("closed", "blocked")).toBe(false);
-  expect(() => assertTransition("closed", "blocked")).toThrow();
-  for (const from of ["initializing", "ready", "in-progress", "implemented", "completing"] as const) {
-    expect(canTransition(from, "blocked")).toBe(true);
-  }
 });
 
 test("only done and closed are terminal", () => {

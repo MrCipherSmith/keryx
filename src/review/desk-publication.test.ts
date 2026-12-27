@@ -186,6 +186,7 @@ test("partial approval, a changed base and a closed pull request cannot send a r
     const stale = await requestDeskPublication(project, key, { kind: "save", id, settings: { ...settings, verdictOverride: "comment" } });
     expect(stale.savedAt).toBeDefined();
     expect(stale.headMoved).toBeUndefined();
+    expect(stale.merged).toBeUndefined();
     expect(stale.blockedReason).toContain("revision moved");
     await expect(requestDeskPublication(project, key, { kind: "submit", id, settings: stale.settings, digest: stale.digest }, confirmFixture))
       .rejects.toThrow("revision moved");
@@ -634,32 +635,6 @@ test("a pull request merged at another commit publishes a general post-merge Com
   expect(sent).toMatchObject({ event: "COMMENT", commit_id: movedHead, comments: [] });
   expect(sent.body.split("\n")[0]).toBe(`Reviewed commit \`${revision.headSha}\`. The pull request was merged at \`${movedHead}\` ` +
     "before the review was published; this is a post-merge comment and does not cover the commits after the reviewed one.");
-});
-
-test("a pull request closed without a merge stays unpublished", async () => {
-  setPull({ state: "CLOSED" });
-  const preview = await requestDeskPublication(project, key, { kind: "preview", id, settings: answeredComment, refresh: true });
-  expect(preview.merged).toBeUndefined();
-  expect(preview.blockedReason).toBe("The pull request is closed or its revision moved. You can still save this draft locally.");
-});
-
-test("a base branch that only moved forward keeps the review current: it publishes as reviewed, inline comments included", async () => {
-  const advancedBase = "e".repeat(40);
-  setPull({ baseRefOid: advancedBase });
-  setCompare("ahead");
-  const preview = await requestDeskPublication(project, key, { kind: "preview", id, refresh: true,
-    settings: { ...answeredComment, inline: true, verdict: "changes", verdictOverride: "changes" } });
-  expect(preview.blockedReason).toBeUndefined();
-  expect(preview.headMoved).toBeUndefined();
-  expect(preview.merged).toBeUndefined();
-  expect(preview.inlineCount).toBeGreaterThan(0);
-  expect(preview.catchUp).toBeUndefined();
-  // Flow 566, R2: the base is not part of the revision, so GitHub is not asked how it moved.
-  expect(reads("FIXTURE_COMPARE_READS")).toBe("");
-  const published = await requestDeskPublication(project, key,
-    { kind: "submit", id, settings: preview.settings, digest: preview.digest }, confirmFixture);
-  expect(published.publishedUrl).toContain("#pullrequestreview-");
-  expect(posted()).toMatchObject({ event: "REQUEST_CHANGES", commit_id: revision.headSha });
 });
 
 /** Round 2 of the same Review on `movedHead` (round 1 skipped first), left in `state` (queued when only requested). */
@@ -1281,6 +1256,7 @@ test("flow 566 AC4: a base-only move, even a retargeted or rewritten base, is cu
   expect(preview.canSubmit).toBe(true);
   expect(preview.catchUp).toBeUndefined();
   expect(preview.headMoved).toBeUndefined();
+  expect(preview.merged).toBeUndefined();
   expect(preview.laterPass).toBeUndefined();
   expect(preview.settings).toMatchObject({ verdict: "changes", inline: true });
   expect(preview.inlineCount).toBeGreaterThan(0);

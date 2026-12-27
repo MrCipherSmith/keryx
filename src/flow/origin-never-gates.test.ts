@@ -73,38 +73,31 @@ async function drive(title: string, init: Partial<InitInput>, tamper?: (flow: Re
 }
 
 describe("no path refuses because of the origin", () => {
-  test("a flow with no origin goes through every transition", async () => {
+  // Every row carries four values: with three, bun would pass its `done` callback as `tamper`.
+  test.each<[string, string, Partial<InitInput>, ((flow: Record<string, unknown>) => void) | undefined]>([
+    ["a flow with no origin", "No origin", {}, undefined],
+    ["a flow whose origin evidence was refused (stays unknown)", "Refused evidence", { origin: "human-request" }, undefined],
+    ["a flow created with an invalid kind", "Invalid kind", { origin: "nonsense", originQuote: "q", originSource: "s" }, undefined],
+    [
+      "a flow whose flow.json carries an invalid origin kind",
+      "Tampered kind",
+      {},
+      (flow) => {
+        flow["origin"] = { kind: "robot", quote: "q" };
+      },
+    ],
+    [
+      "a flow whose flow.json carries a malformed origin (a string)",
+      "Tampered shape",
+      {},
+      (flow) => {
+        flow["origin"] = "human-request";
+      },
+    ],
+    ["a flow with a valid origin", "Valid origin", { origin: "agent-finding", originSource: "ci" }, undefined],
+  ])("%s goes through every transition", async (_label, title, init, tamper) => {
     await freshRoot();
-    await drive("No origin", {});
-  });
-
-  test("a flow whose origin evidence was refused (stays unknown) goes through every transition", async () => {
-    await freshRoot();
-    await drive("Refused evidence", { origin: "human-request" });
-  });
-
-  test("a flow created with an invalid kind goes through every transition", async () => {
-    await freshRoot();
-    await drive("Invalid kind", { origin: "nonsense", originQuote: "q", originSource: "s" });
-  });
-
-  test("a flow whose flow.json carries an invalid origin kind goes through every transition", async () => {
-    await freshRoot();
-    await drive("Tampered kind", {}, (flow) => {
-      flow["origin"] = { kind: "robot", quote: "q" };
-    });
-  });
-
-  test("a flow whose flow.json carries a malformed origin (a string) goes through every transition", async () => {
-    await freshRoot();
-    await drive("Tampered shape", {}, (flow) => {
-      flow["origin"] = "human-request";
-    });
-  });
-
-  test("a flow with a valid origin goes through every transition", async () => {
-    await freshRoot();
-    await drive("Valid origin", { origin: "agent-finding", originSource: "ci" });
+    await drive(title, init, tamper);
   });
 });
 

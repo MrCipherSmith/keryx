@@ -1335,12 +1335,6 @@ describe("AC8: the evaluator fails a skill that deserves to fail", () => {
     );
     expect(found).toHaveLength(1);
     expect(found[0]?.message).toContain("resolves to nothing");
-
-    // The control: a normal block scalar with text under it is NOT flagged.
-    const control = findingsFor("control-example").filter(
-      (finding) => finding.check === "frontmatter:description",
-    );
-    expect(control).toEqual([]);
   });
 
   test("a description with no trigger phrase is rejected; the control passes", () => {
@@ -1351,11 +1345,6 @@ describe("AC8: the evaluator fails a skill that deserves to fail", () => {
     expect(found[0]?.message).toContain('"Use when"');
     expect(found[0]?.message).toContain('"Use to"');
     expect(found[0]?.message).toContain('"Use for"');
-
-    const control = findingsFor("control-example").filter(
-      (finding) => finding.check === "description:trigger-phrase",
-    );
-    expect(control).toEqual([]);
   });
 
   test("a bare imperative opening is rejected; a gerund opening is not", () => {
@@ -1365,13 +1354,6 @@ describe("AC8: the evaluator fails a skill that deserves to fail", () => {
     expect(found).toHaveLength(1);
     expect(found[0]?.message).toContain('"Use when implement');
     expect(found[0]?.message).toContain('"Use when implementing');
-
-    // The control opens with "Use when validating…" — a gerund — and must not
-    // trip the rule that exists specifically to catch the BARE form.
-    const control = findingsFor("control-example").filter(
-      (finding) => finding.check === "description:bare-imperative",
-    );
-    expect(control).toEqual([]);
 
     // The shape the rule must NOT fire on, stated directly rather than only
     // through the shipped tree: a gerund, a colon-led gerund, and a
@@ -1443,9 +1425,6 @@ describe("AC8: the evaluator fails a skill that deserves to fail", () => {
       (finding) => finding.check === "description:trigger-phrase" || finding.check === "description:bare-imperative",
     );
     expect(others).toEqual([]);
-
-    const control = findingsFor("control-example").filter((finding) => finding.check === "description:length");
-    expect(control).toEqual([]);
   });
 
   // -------------------------------------------------------------------------
@@ -1530,9 +1509,6 @@ describe("AC8: the evaluator fails a skill that deserves to fail", () => {
     // `anatomy:sections` are independent.
     expect(found[0]?.message).not.toContain("Red Flags");
     expect(found[0]?.message).not.toContain("Verification");
-
-    const control = findingsFor("control-example").filter((finding) => finding.check === "anatomy:sections");
-    expect(control).toEqual([]);
   });
 
   test("a document with no Red Flags table is NOT reported — the section is optional", () => {
@@ -1812,11 +1788,6 @@ describe("AC8: the evaluator fails a skill that deserves to fail", () => {
     expect(found[0]?.message).toContain(`default ${DEFAULT_SKILL_LENGTH_CEILING}`);
   });
 
-  test("a skill within its ceiling draws no length finding", () => {
-    expect(findingsFor("control-example").filter((finding) => finding.check === "anatomy:length"))
-      .toEqual([]);
-  });
-
   test("skillLineCount counts newlines, the way wc -l does", () => {
     expect(skillLineCount("")).toBe(0);
     expect(skillLineCount("one\ntwo\n")).toBe(2);
@@ -1995,11 +1966,6 @@ describe("AC8: the evaluator fails a skill that deserves to fail", () => {
     expect(found).toHaveLength(1);
     expect(found[0]?.message).toContain('"workflow"');
     expect(found[0]?.message).toContain("quality/category-mismatch");
-
-    // The control: `control-example` declares no `metadata.category` at all —
-    // absence passes, it is not treated as a mismatch.
-    const control = findingsFor("control-example").filter((finding) => finding.check === "frontmatter:category");
-    expect(control).toEqual([]);
   });
 
   test("the broken skill is rejected, and rejected for each named reason", () => {

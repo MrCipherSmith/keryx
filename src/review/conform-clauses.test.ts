@@ -182,6 +182,7 @@ describe("Precision fix (flow 337): deterministic process/not-checkable pre-clas
     ["Plan the rollout across at least two release trains", "plan"],
     ["Decide whether this warrants a major version bump", "decide"],
     ["Design the endpoint in OpenAPI/schema first", "design"],
+    ["Ask whether to apply changes.", "ask whether"],
   ] as const)("process verb lead: %s -> pre-classified (verb: %s)", (text) => {
     expect(preClassifyProcessClause(text, codeContext)).toBeDefined();
   });
@@ -197,28 +198,15 @@ describe("Precision fix (flow 337): deterministic process/not-checkable pre-clas
     expect(preClassifyProcessClause(text, codeContext)).toBeUndefined();
   });
 
-  test("flow 337, item 2: a numbered step inside a fenced block is NOT a workflow step on its own — being fenced no longer qualifies it", () => {
-    expect(isWorkflowListStep({ ordered: true, headingPath: ["Core Principle: Contract Before Code"] })).toBe(false);
-  });
-
-  test("an ordered list under a heading literally naming 'workflow' is a workflow step even unfenced", () => {
-    expect(isWorkflowListStep({ ordered: true, headingPath: ["Release Workflow"] })).toBe(true);
-  });
-
-  test("a bulleted (non-ordered) list item is never a workflow step, fenced or not", () => {
-    expect(isWorkflowListStep({ ordered: false, headingPath: [] })).toBe(false);
-  });
-
-  test("an ordered, unfenced list under an unrelated heading is not a workflow step", () => {
-    expect(isWorkflowListStep({ ordered: true, headingPath: ["Rules"] })).toBe(false);
-  });
-
-  test("flow 337, item 1: an ordered list under a NON-workflow nearest heading is not a workflow step, even when an ANCESTOR heading says 'workflow'", () => {
-    expect(isWorkflowListStep({ ordered: true, headingPath: ["Rule Management Workflow", "Mandatory Behavior"] })).toBe(false);
-  });
-
-  test("flow 337, item 1: the nearest heading itself naming 'workflow' still counts, regardless of what its ancestors say", () => {
-    expect(isWorkflowListStep({ ordered: true, headingPath: ["Rules", "Release Workflow"] })).toBe(true);
+  test.each([
+    ["flow 337, item 2: a numbered step from a fenced block, under a non-workflow heading", true, ["Core Principle: Contract Before Code"], false],
+    ["an ordered list under a heading literally naming 'workflow'", true, ["Release Workflow"], true],
+    ["a bulleted (non-ordered) list item", false, [], false],
+    ["an ordered list under an unrelated heading", true, ["Rules"], false],
+    ["flow 337, item 1: a NON-workflow nearest heading under an ANCESTOR that says 'workflow'", true, ["Rule Management Workflow", "Mandatory Behavior"], false],
+    ["flow 337, item 1: the nearest heading names 'workflow', whatever its ancestors say", true, ["Rules", "Release Workflow"], true],
+  ] as const)("isWorkflowListStep: %s", (_case, ordered, headingPath, expected) => {
+    expect(isWorkflowListStep({ ordered, headingPath: [...headingPath] })).toBe(expected);
   });
 
   test("a code-property clause wins over the pre-classifier even inside a fenced numbered workflow list", () => {
@@ -302,26 +290,5 @@ describe("Flow 337 regression: the reviewer's exact counter-examples (12/62 fals
     // (that line is prose, not a list item), leaving the bare noun phrase.
     const doc = ["# Requirements Package Standard", "", "## README Contract", "- package purpose;", "- document index;", "- scope and non-goals;"].join("\n");
     notPreClassified(extractReferenceClauses(doc), "document index;");
-  });
-
-  test("the three true-process clauses the reviewer confirmed stay pre-classified (dropped), unaffected by the precision fix", () => {
-    const doc = [
-      "# API Contracts",
-      "",
-      "## Core Principle: Contract Before Code",
-      "- Review the contract for breaking changes.",
-      "- Ask whether to apply changes.",
-      "- Design the endpoint in OpenAPI/schema first.",
-    ].join("\n");
-    const clauses = extractReferenceClauses(doc);
-    for (const text of ["Review the contract for breaking changes.", "Ask whether to apply changes.", "Design the endpoint in OpenAPI/schema first."]) {
-      const clause = clauses.find((c) => c.text === text);
-      expect(clause?.explicit).toMatchObject({ not_checkable_reason: expect.stringContaining("Pre-classified process") });
-    }
-    const tagged = applyClauseTags(clauses, new Map());
-    for (const text of ["Review the contract for breaking changes.", "Ask whether to apply changes.", "Design the endpoint in OpenAPI/schema first."]) {
-      const tag = tagged.find((c) => c.text === text);
-      expect(tag).toMatchObject({ checkable: false, tag_source: "pre-classified" });
-    }
   });
 });

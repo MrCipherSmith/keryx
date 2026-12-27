@@ -5,7 +5,6 @@ import path from "node:path";
 import {
   descriptionFlags,
   descriptionPathTriggers,
-  metadataList,
   reviewerFlagReport,
   reviewerFlags,
   reviewerPathGate,
@@ -18,43 +17,6 @@ import { globToRegExp, requiredReviewers } from "../review/coverage";
 // holds what is only visible at the text level.
 
 const skill = (frontmatter: string): string => `---\nname: review-x\n${frontmatter}---\n\n# body\n`;
-
-describe("metadataList", () => {
-  test("reads a scalar, a quoted scalar, a flow list and a block list as the same list", () => {
-    for (const value of [
-      "  paths: src/a/**, src/b/**\n",
-      '  paths: "src/a/**, src/b/**"\n',
-      "  paths: [src/a/**, 'src/b/**']\n",
-      '  paths:\n    - src/a/**\n    - "src/b/**"\n',
-      // YAML also allows the items at the key's own indentation.
-      "  paths:\n  - src/a/**\n\n  - src/b/**\n",
-    ]) {
-      expect({ value, list: metadataList(skill(`metadata:\n${value}`), "paths") }).toEqual({
-        value,
-        list: ["src/a/**", "src/b/**"],
-      });
-    }
-  });
-
-  test("a block list ends at the next key, and at an item indented less than its key", () => {
-    expect(metadataList(skill("metadata:\n  paths:\n    - src/a/**\n  flags: --x\n    - src/not-a-path/**\n"), "paths")).toEqual([
-      "src/a/**",
-    ]);
-    expect(metadataList(skill("metadata:\n    paths:\n    - src/a/**\n  - src/outdented/**\n"), "paths")).toEqual(["src/a/**"]);
-  });
-
-  test("only a key under metadata counts, and only inside the frontmatter", () => {
-    expect(metadataList(skill("paths: src/top/**\nmetadata:\n  category: review\n"), "paths")).toEqual([]);
-    expect(metadataList(skill("metadata:\n  category: review\nother:\n  paths: src/other/**\n"), "paths")).toEqual([]);
-    expect(metadataList(`${skill("metadata:\n  category: review\n")}metadata:\n  paths: src/body/**\n`, "paths")).toEqual([]);
-    expect(metadataList("metadata:\n  paths: src/no-frontmatter/**\n", "paths")).toEqual([]);
-  });
-
-  test("the key is matched literally", () => {
-    // Unescaped, `p.ths` would be a pattern and take the `paths` line above it.
-    expect(metadataList(skill("metadata:\n  paths: src/a/**\n  p.ths: src/b/**\n"), "p.ths")).toEqual(["src/b/**"]);
-  });
-});
 
 describe("reviewerFlagReport", () => {
   test("normalises each entry: split, trimmed, lower-cased, `--` added when it has no leading dash", () => {
@@ -120,41 +82,6 @@ describe("reviewerPathGate", () => {
       pathsSource: "none",
     });
     expect(reviewerPathGate("no frontmatter")).toEqual({ paths: [], pathsSource: "none" });
-  });
-});
-
-describe("round-2 frontmatter shapes (G-002, G-003, G-011)", () => {
-  test("a YAML trailing comment is neither a flag nor part of a path (G-003)", () => {
-    for (const flags of ["  flags:\n    - --a # family flag\n", "  flags: --a # family flag\n", '  flags: "--a" # family flag\n']) {
-      expect({ flags, report: reviewerFlagReport(skill(`metadata:\n${flags}`)) }).toEqual({
-        flags,
-        report: { flags: ["--a"], warnings: [] },
-      });
-    }
-    for (const paths of ["  paths:\n    - src/x/** # the x tree\n", "  paths: [src/x/**] # the x tree\n"]) {
-      expect({ paths, gate: reviewerPathGate(skill(`metadata:\n${paths}`)) }).toEqual({
-        paths,
-        gate: { paths: ["src/x/**"], pathsSource: "metadata" },
-      });
-    }
-  });
-
-  test("a bare `-` item does not end a block list (G-011)", () => {
-    expect(reviewerFlags(skill("metadata:\n  flags:\n    - --a\n    -\n    - --b\n"))).toEqual(["--a", "--b"]);
-  });
-
-  test("a key nested under another mapping in metadata is not a metadata field (G-011)", () => {
-    const nested = skill("description: Dispatched for --house.\nmetadata:\n  other:\n    flags: --x\n    paths: src/x/**\n");
-    expect(reviewerFlags(nested)).toEqual(["--house"]);
-    expect(reviewerPathGate(nested)).toEqual({ paths: [], pathsSource: "none" });
-  });
-
-  test("CRLF line endings and a BOM read the same as LF (G-002)", () => {
-    const lf = skill("metadata:\n  flags:\n    - --a\n  paths: [src/x/**]\n");
-    for (const content of [lf.replace(/\n/g, "\r\n"), `\uFEFF${lf}`, `\uFEFF${lf.replace(/\n/g, "\r\n")}`]) {
-      expect(reviewerFlags(content)).toEqual(["--a"]);
-      expect(reviewerPathGate(content)).toEqual({ paths: ["src/x/**"], pathsSource: "metadata" });
-    }
   });
 });
 

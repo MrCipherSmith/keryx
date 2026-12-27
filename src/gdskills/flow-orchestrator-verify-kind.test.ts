@@ -1,12 +1,11 @@
 // Flow 422 (AC2): flow-orchestrator tells the agent to put a verification-kind marker on every criterion.
-// Pins the shipped bundled skill and its .metaproject copy, which must stay identical.
+// Pins the shipped bundled skill; skill-sync.test.ts holds its .metaproject copy to it.
 
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const BUNDLED = path.join(import.meta.dir, "bundled", "skills", "orchestration", "flow-orchestrator", "SKILL.md");
-const COPY = path.join(import.meta.dir, "..", "..", ".metaproject", "skills", "gdskills", "orchestration", "flow-orchestrator", "SKILL.md");
 const SKILL = readFileSync(BUNDLED, "utf8");
 const flat = (text: string): string => text.replace(/\s+/g, " ");
 
@@ -28,9 +27,5 @@ describe("flow-orchestrator: the verification kind of every criterion", () => {
     expect(step).toContain("Put the marker on every criterion before freeze");
     expect(step).toContain("an `unclassified` criterion cannot become data afterwards without a recorded rewrite");
     expect(step).toContain("keryx flow ac update");
-  });
-
-  test("the .metaproject copy is byte-identical to the bundled skill", () => {
-    expect(readFileSync(COPY, "utf8")).toBe(SKILL);
   });
 });

@@ -83,6 +83,13 @@ test("a quote that could not be checked at all (the head is not in this checkout
   expect((error as Error).message).toContain("F-001");
   expect((error as Error).message).toContain(missing.slice(0, 7));
   expect((error as Error).message).toContain("src/greet.ts");
+  // The refusal names the possible causes and the way out.
+  const message = (error as Error).message;
+  expect(message).toContain("the commit is not in this checkout");
+  expect(message).toContain("flagged quote_unlocated");
+  expect(message).toContain(`git cat-file -e ${missing.slice(0, 12)}`);
+  expect(message).toContain("dismiss the finding with evidence");
+  expect(message).not.toContain("without --head");
   await expect(readFile(path.join(dir, ".metaproject", "reviews"), "utf8")).rejects.toThrow();
 });
 
@@ -123,17 +130,6 @@ test("a dismissed finding and an external comment are not asked to resolve, even
   });
   const kept = JSON.parse(await readFile(path.join(dir, result.path, "findings.json"), "utf8"));
   expect(kept).toHaveLength(2);
-});
-
-test("the refusal names the possible causes and the way out", async () => {
-  const missing = "f".repeat(40);
-  const error = await ingest({ target: { kind: "report", ref: "review.md", head: missing } }).catch((e: Error) => e);
-  const message = (error as Error).message;
-  expect(message).toContain("the commit is not in this checkout");
-  expect(message).toContain("flagged quote_unlocated");
-  expect(message).toContain(`git cat-file -e ${missing.slice(0, 12)}`);
-  expect(message).toContain("dismiss the finding with evidence");
-  expect(message).not.toContain("without --head");
 });
 
 test("with no reviewed SHA the ingest does not refuse, as before", async () => {

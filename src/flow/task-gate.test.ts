@@ -193,13 +193,13 @@ test("AC3 — a task skipped WITHOUT a recorded reason fails the gate", async ()
 
   await service.taskDone({ cwd: ROOT, id, taskId: "T1" });
   await service.taskDone({ cwd: ROOT, id, taskId: "T2" });
-  await service.taskDone({ cwd: ROOT, id, taskId: "T3" });
+  await service.taskDone({ cwd: ROOT, id, taskId: "T3", disposition: "skipped" });
   await service.taskDone({ cwd: ROOT, id, taskId: "T4", disposition: "skipped" });
 
   const result = await service.complete({ cwd: ROOT, id });
   const tasks = result.gates.find((gate) => gate.name === "tasks");
   expect(tasks?.status).toBe("fail");
-  expect(tasks?.detail).toContain("skipped without a recorded reason: T4");
+  expect(tasks?.detail).toContain("skipped without a recorded reason: T3, T4");
   expect(result.passed).toBe(false);
 });
 

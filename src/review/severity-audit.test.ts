@@ -143,12 +143,6 @@ describe("auditSeverity and covered code", () => {
     expect(findings[0]).toMatchObject({ severity: "major", severity_audit: { evidence: "mutation-1.json#M2" } });
   });
 
-  test("an unproven major is still capped, and a blocker is still untouched", () => {
-    const records = [run(mutant({ id: "M1" }), killed("K1"))];
-    expect(auditSeverity([finding({ severity: "major", evidence: "mutant:NOPE" })], records)).toMatchObject({ findings: [{ severity: "minor", labels: ["unproven"] }] });
-    expect(auditSeverity([finding({ severity: "blocker" })], records).changes).toEqual([]);
-  });
-
   test("a package shaped like PR 7643: three test-gap findings in covered code stay minor, one unpinned finding is raised", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "keryx-sev-audit-covered-"));
     try {

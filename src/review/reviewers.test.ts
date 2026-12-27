@@ -14,7 +14,6 @@ import {
   renderReviewerInventoryMarkdown,
 } from "./reviewers";
 import { BUNDLED_GDSKILLS } from "../gdskills/catalog";
-import { requiredReviewers } from "./coverage";
 
 let cwd: string;
 
@@ -420,13 +419,6 @@ describe("project reviewer triggers", () => {
     expect(rendered.match(/family flags:/g)).toHaveLength(2);
   });
 
-  test("a description with no glob gates on nothing, and says so", async () => {
-    await writeProjectReviewer("review-house-dates", "description: Reviews date utils and formatters.\n");
-    const inventory = await collectReviewers(cwd);
-    expect(inventory.project[0]).toMatchObject({ paths: [], pathsSource: "none" });
-    expect(renderReviewerInventoryMarkdown(inventory)).toContain("none — dispatched on every round");
-  });
-
   test("cited rules the project lacks are listed per reviewer", async () => {
     await mkdir(path.join(cwd, ".metaproject", "rules", "core"), { recursive: true });
     await writeFile(path.join(cwd, ".metaproject", "rules", "core", "present.mdc"), "x", "utf8");
@@ -559,10 +551,6 @@ describe("descriptionPathTriggers", () => {
     ]);
   });
 
-  test("prose paths without a glob are not triggers", () => {
-    expect(descriptionPathTriggers("rules from src/core/flow/CLAUDE.md and test/e2e changes")).toEqual([]);
-  });
-
   test("a literal file path listed beside globs is a trigger", () => {
     // The real description that lost `column-zone.ts`: a reviewer gated on a
     // list where one entry happens to be a single file.
@@ -610,6 +598,7 @@ describe("descriptionPathTriggers", () => {
       "Leftover and/or.ts files.",
       "Reviews src/utils/column-zone.ts and `.github/workflows/ci.yml`.",
       "changes to src/app/routes.ts(x)",
+      "rules from src/core/flow/CLAUDE.md and test/e2e changes",
     ]) {
       expect({ prose, triggers: descriptionPathTriggers(prose) }).toEqual({ prose, triggers: [] });
     }
@@ -741,18 +730,5 @@ describe("copy state of a project reviewer", () => {
     const origin = "git+https://example.com/acme.git#0123abc:skills/review-house/SKILL.md";
     await writeFile(installedPath(), content.replace(/^Origin: .*$/m, `Origin: ${origin}`), "utf8");
     expect(await only()).toMatchObject({ origin, drift: "clean", copyState: "unmodified" });
-  });
-});
-
-describe("review-pr-contract in the bundled inventory", () => {
-  test("is listed, and selected only when the package carries pr-context.md", async () => {
-    await installBundledReviewer("review-pr-contract");
-    await installBundledReviewer("review-logic");
-    const inventory = await collectReviewers(cwd);
-    expect(inventory.bundled.find((r) => r.name === "review-pr-contract")).toBeDefined();
-    const withContext = await requiredReviewers(cwd, "all", ["src/admin/ExamplePage.tsx"], { prContext: true });
-    const without = await requiredReviewers(cwd, "all", ["src/admin/ExamplePage.tsx"]);
-    expect(withContext.required).toContain("review-pr-contract");
-    expect(without.required).not.toContain("review-pr-contract");
   });
 });

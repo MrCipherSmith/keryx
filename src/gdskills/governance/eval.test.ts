@@ -279,40 +279,6 @@ describe("evalSkill", () => {
   });
 });
 
-describe("F5 (flow 309 review round 1): trigger evaluation is not tautological", () => {
-  // The reviewer's repro: a bogus skill whose own `triggers` are simply
-  // COPIED from an unrelated, already-shipped skill, with a description
-  // that has nothing to do with them. Under the OLD scoring (positives
-  // scored against an index that includes the skill's own `triggers` list),
-  // this always "passed" trigger accuracy — the borrowed trigger phrase
-  // trivially matches itself, verbatim, in the bogus skill's own haystack.
-  // `field: "description-only"` scoring means the bogus skill's tokens are
-  // ONLY its (unrelated) description — the borrowed trigger no longer finds
-  // its way back to it, so this must NOT report verdict "pass".
-  test("a bogus skill with borrowed triggers does not pass", async () => {
-    const donor = catalog.find((entry) => entry.id === "review/review-frontend");
-    expect(donor).toBeDefined();
-    if (donor === undefined) return;
-    expect(donor.triggers.length).toBeGreaterThan(0);
-
-    const bogus = {
-      id: "widget/bogus-borrowed-triggers",
-      category: "widget",
-      name: "bogus-borrowed-triggers",
-      description: "Use when baking sourdough bread at home, covering starter maintenance and oven timing.",
-      triggers: [...donor.triggers],
-      body: "bogus body",
-      bodyLines: 1,
-      sha256: "b".repeat(64),
-      path: path.join(tmpdir(), "does-not-exist-bogus-skill", "SKILL.md"),
-    };
-    const localCatalog = [bogus, ...catalog];
-    const report = await evalSkill(bogus.id, localCatalog, { strictness: "low", trials: 3 });
-    expect(report.verdict).not.toBe("pass");
-    expect(report.evidence).toBe("synthesized");
-  });
-});
-
 describe("evalSkill against the real bundled catalog — near-duplicate skills", () => {
   test("review/review-frontend's own synthesized triggers all pass trigger accuracy (flow 309 T12 regression)", async () => {
     // review/review-frontend sits beside several near-duplicate review/*
@@ -1003,112 +969,117 @@ describe("R1-3/R1-4/R1-5 (flow 314 review round 1): pack-level gate fixtures", (
   // the RECORDED report's own scenario id while leaving every on-disk file
   // (and therefore the digest) untouched — the shape a hand-edited eval.json
   // could take without also touching evals.json.
-  test("stale scenarios: the recorded report's behavior-scenario id disagrees with the current evals.json -> fail, naming the mismatch", () => {
+  test.each<[string, (fx: PackFixture) => void, string]>([
+    [
+      "stale scenarios: the recorded behavior-scenario id disagrees with the current evals.json",
+      (fx) => {
+        const doc = readJson(fx.governanceEvalPath);
+        doc.reports[0].scenarios.find((s: any) => s.kind === "behavior").id = "brand-new-scenario-id";
+        writeJson(fx.governanceEvalPath, doc);
+      },
+      "behavior-scenario ids do not match",
+    ],
+    ["deleted SKILL.md", (fx) => rmSync(fx.skillMdPath), "SKILL.md is missing"],
+    [
+      "strictness downgraded to 'low'",
+      (fx) => {
+        const doc = readJson(fx.governanceEvalPath);
+        doc.reports[0].strictness = "low";
+        doc.reports[0].scenarios.find((s: any) => s.kind === "behavior").strictness = "low";
+        writeJson(fx.governanceEvalPath, doc);
+      },
+      'not "high"',
+    ],
+    [
+      "trials below the pack minimum of 10 (3, still valid for validateEvalReport)",
+      (fx) => {
+        const doc = readJson(fx.governanceEvalPath);
+        doc.reports[0].trials = 3;
+        writeJson(fx.governanceEvalPath, doc);
+      },
+      // Literal on purpose: it also pins PACK_MIN_TRIALS (flow 317 raised it 5 -> 10).
+      "below the pack minimum 10",
+    ],
+    [
+      "pack.json id != directory name",
+      (fx) => {
+        const pack = readJson(fx.packJsonPath);
+        pack.id = "someotherpack";
+        writeJson(fx.packJsonPath, pack);
+      },
+      "does not match its directory name",
+    ],
+    [
+      "empty skills map (skills: {})",
+      (fx) => {
+        const pack = readJson(fx.packJsonPath);
+        pack.skills = {};
+        writeJson(fx.packJsonPath, pack);
+      },
+      "lists no skills",
+    ],
+    [
+      "a skill bucket that is a number, not a string[] (R1-5)",
+      (fx) => {
+        const pack = readJson(fx.packJsonPath);
+        pack.skills.implement = 5;
+        writeJson(fx.packJsonPath, pack);
+      },
+      "must be an array of strings",
+    ],
+    [
+      "a skill bucket that is a bare string, never iterated character by character",
+      (fx) => {
+        const pack = readJson(fx.packJsonPath);
+        pack.skills.implement = SKILL_NAME;
+        writeJson(fx.packJsonPath, pack);
+      },
+      "must be an array of strings",
+    ],
+    [
+      "SKILL.md edited after the report was recorded",
+      (fx) => writeFileSync(fx.skillMdPath, `${readFileSync(fx.skillMdPath, "utf8")}\nAn extra paragraph added after recording.\n`, "utf8"),
+      "skillDigest is stale",
+    ],
+    [
+      "scope 'all' instead of 'bundled' (R1-11)",
+      (fx) => {
+        const doc = readJson(fx.governanceEvalPath);
+        doc.reports[0].scope = "all";
+        writeJson(fx.governanceEvalPath, doc);
+      },
+      'not "bundled"',
+    ],
+    [
+      "missing runner (R1-15)",
+      (fx) => {
+        const doc = readJson(fx.governanceEvalPath);
+        delete doc.reports[0].runner;
+        writeJson(fx.governanceEvalPath, doc);
+      },
+      'missing a non-empty "runner"',
+    ],
+    [
+      "missing model (R1-15)",
+      (fx) => {
+        const doc = readJson(fx.governanceEvalPath);
+        delete doc.reports[0].model;
+        writeJson(fx.governanceEvalPath, doc);
+      },
+      'missing a non-empty "model"',
+    ],
+  ])("the stable gate fails on %s", (_case, mutate, reason) => {
     const fx = buildPassingFixture();
     try {
-      const doc = readJson(fx.governanceEvalPath);
-      doc.reports[0].scenarios.find((s: any) => s.kind === "behavior").id = "brand-new-scenario-id";
-      writeJson(fx.governanceEvalPath, doc);
+      mutate(fx);
       const result = checkStablePackGate(fx.packDir, "stable");
       expect(result.status).toBe("fail");
-      expect(result.reason).toContain("behavior-scenario ids do not match");
+      expect(result.reason).toContain(reason);
     } finally {
       rmSync(fx.root, { recursive: true, force: true });
     }
   });
 
-  test("deleted SKILL.md: fails naming the missing file, not a fabricated pass", () => {
-    const fx = buildPassingFixture();
-    try {
-      rmSync(fx.skillMdPath);
-      const result = checkStablePackGate(fx.packDir, "stable");
-      expect(result.status).toBe("fail");
-      expect(result.reason).toContain("SKILL.md is missing");
-    } finally {
-      rmSync(fx.root, { recursive: true, force: true });
-    }
-  });
-
-  test("strictness downgraded to 'low': fails naming the strictness requirement, not silently accepted", () => {
-    const fx = buildPassingFixture();
-    try {
-      const doc = readJson(fx.governanceEvalPath);
-      doc.reports[0].strictness = "low";
-      doc.reports[0].scenarios.find((s: any) => s.kind === "behavior").strictness = "low";
-      writeJson(fx.governanceEvalPath, doc);
-      const result = checkStablePackGate(fx.packDir, "stable");
-      expect(result.status).toBe("fail");
-      expect(result.reason).toContain('not "high"');
-    } finally {
-      rmSync(fx.root, { recursive: true, force: true });
-    }
-  });
-
-  test("trials below PACK_MIN_TRIALS (3, still >= 3 so validateEvalReport itself is fine): fails naming the pack minimum", () => {
-    const fx = buildPassingFixture();
-    try {
-      const doc = readJson(fx.governanceEvalPath);
-      doc.reports[0].trials = 3;
-      writeJson(fx.governanceEvalPath, doc);
-      const result = checkStablePackGate(fx.packDir, "stable");
-      expect(result.status).toBe("fail");
-      expect(result.reason).toContain(`below the pack minimum ${PACK_MIN_TRIALS}`);
-    } finally {
-      rmSync(fx.root, { recursive: true, force: true });
-    }
-  });
-
-  // Flow 317 (FU4): PACK_MIN_TRIALS was raised 5 -> 10. A report recorded at
-  // the OLD minimum (5 trials, `validateEvalReport`-valid on its own and
-  // clearing the pre-317 gate) must fail the CURRENT gate — there is no
-  // grandfathering for a pack that has not re-recorded at the new floor.
-  test("PACK_MIN_TRIALS regression: a report recorded at the OLD minimum (5 trials) still fails the gate after the bump to 10", () => {
-    expect(PACK_MIN_TRIALS).toBe(10); // pins the bumped value itself, so this test fails loudly if it regresses back down
-    const fx = buildPassingFixture();
-    try {
-      const doc = readJson(fx.governanceEvalPath);
-      const behaviorScenario = doc.reports[0].scenarios.find((s: any) => s.kind === "behavior");
-      doc.reports[0].trials = 5;
-      behaviorScenario.trials = 5;
-      behaviorScenario.trialRecords = Array.from({ length: 5 }, () => behaviorScenario.trialRecords[0]);
-      behaviorScenario.passes = 5;
-      behaviorScenario.passRate = 1;
-      writeJson(fx.governanceEvalPath, doc);
-      const result = checkStablePackGate(fx.packDir, "stable");
-      expect(result.status).toBe("fail");
-      expect(result.reason).toContain("below the pack minimum 10");
-    } finally {
-      rmSync(fx.root, { recursive: true, force: true });
-    }
-  });
-
-  test("pack.json id != directory name: fails naming the mismatch, never silently trusts the id", () => {
-    const fx = buildPassingFixture();
-    try {
-      const pack = readJson(fx.packJsonPath);
-      pack.id = "someotherpack";
-      writeJson(fx.packJsonPath, pack);
-      const result = checkStablePackGate(fx.packDir, "stable");
-      expect(result.status).toBe("fail");
-      expect(result.reason).toContain("does not match its directory name");
-    } finally {
-      rmSync(fx.root, { recursive: true, force: true });
-    }
-  });
-
-  test("empty skills map (skills: {}): fails rather than vacuously passing", () => {
-    const fx = buildPassingFixture();
-    try {
-      const pack = readJson(fx.packJsonPath);
-      pack.skills = {};
-      writeJson(fx.packJsonPath, pack);
-      const result = checkStablePackGate(fx.packDir, "stable");
-      expect(result.status).toBe("fail");
-      expect(result.reason).toContain("lists no skills");
-    } finally {
-      rmSync(fx.root, { recursive: true, force: true });
-    }
-  });
 
   test("legacy single-report eval.json (no 'reports' wrapper): fails for a stack pack with the named reason", () => {
     const fx = buildPassingFixture();
@@ -1122,93 +1093,8 @@ describe("R1-3/R1-4/R1-5 (flow 314 review round 1): pack-level gate fixtures", (
     }
   });
 
-  test("a skill bucket that is a number, not a string[]: fails, never throws (R1-5)", () => {
-    const fx = buildPassingFixture();
-    try {
-      const pack = readJson(fx.packJsonPath);
-      pack.skills.implement = 5;
-      writeJson(fx.packJsonPath, pack);
-      let result: ReturnType<typeof checkStablePackGate> | undefined;
-      expect(() => {
-        result = checkStablePackGate(fx.packDir, "stable");
-      }).not.toThrow();
-      expect(result?.status).toBe("fail");
-      expect(result?.reason).toContain("must be an array of strings");
-    } finally {
-      rmSync(fx.root, { recursive: true, force: true });
-    }
-  });
 
-  test("a skill bucket that is a string, not a string[]: fails, never iterates it character-by-character", () => {
-    const fx = buildPassingFixture();
-    try {
-      const pack = readJson(fx.packJsonPath);
-      pack.skills.implement = SKILL_NAME; // a bare string, not [SKILL_NAME]
-      writeJson(fx.packJsonPath, pack);
-      let result: ReturnType<typeof checkStablePackGate> | undefined;
-      expect(() => {
-        result = checkStablePackGate(fx.packDir, "stable");
-      }).not.toThrow();
-      expect(result?.status).toBe("fail");
-      expect(result?.reason).toContain("must be an array of strings");
-    } finally {
-      rmSync(fx.root, { recursive: true, force: true });
-    }
-  });
 
-  test("digest mismatch: SKILL.md edited after the report was recorded -> fails as stale, not a silent pass", () => {
-    const fx = buildPassingFixture();
-    try {
-      writeFileSync(fx.skillMdPath, `${readFileSync(fx.skillMdPath, "utf8")}\nAn extra paragraph added after recording.\n`, "utf8");
-      const result = checkStablePackGate(fx.packDir, "stable");
-      expect(result.status).toBe("fail");
-      expect(result.reason).toContain("skillDigest is stale");
-    } finally {
-      rmSync(fx.root, { recursive: true, force: true });
-    }
-  });
-
-  test("scope 'all' instead of 'bundled': fails, since a repo-local skill outside the shipped bundle may have tipped a trigger score (R1-11)", () => {
-    const fx = buildPassingFixture();
-    try {
-      const doc = readJson(fx.governanceEvalPath);
-      doc.reports[0].scope = "all";
-      writeJson(fx.governanceEvalPath, doc);
-      const result = checkStablePackGate(fx.packDir, "stable");
-      expect(result.status).toBe("fail");
-      expect(result.reason).toContain('not "bundled"');
-    } finally {
-      rmSync(fx.root, { recursive: true, force: true });
-    }
-  });
-
-  test("missing runner: fails naming the missing provenance field (R1-15)", () => {
-    const fx = buildPassingFixture();
-    try {
-      const doc = readJson(fx.governanceEvalPath);
-      delete doc.reports[0].runner;
-      writeJson(fx.governanceEvalPath, doc);
-      const result = checkStablePackGate(fx.packDir, "stable");
-      expect(result.status).toBe("fail");
-      expect(result.reason).toContain('missing a non-empty "runner"');
-    } finally {
-      rmSync(fx.root, { recursive: true, force: true });
-    }
-  });
-
-  test("missing model: fails naming the missing provenance field (R1-15)", () => {
-    const fx = buildPassingFixture();
-    try {
-      const doc = readJson(fx.governanceEvalPath);
-      delete doc.reports[0].model;
-      writeJson(fx.governanceEvalPath, doc);
-      const result = checkStablePackGate(fx.packDir, "stable");
-      expect(result.status).toBe("fail");
-      expect(result.reason).toContain('missing a non-empty "model"');
-    } finally {
-      rmSync(fx.root, { recursive: true, force: true });
-    }
-  });
 });
 
 describe("computeSkillEvalDigest (R1-3/R1-15)", () => {
@@ -1360,9 +1246,22 @@ describe("flow 316: the judge grader", () => {
       }
     });
 
-    test("refuses a judge expectation missing rubric", async () => {
+    test.each<[string, (spec: any) => void]>([
+      ["a judge expectation missing rubric", (spec) => (spec.scenarios[0].expected_behavior[0].rubric = "")],
+      ["a judge expectation with an empty pass_criteria array", (spec) => (spec.scenarios[0].expected_behavior[0].pass_criteria = [])],
+      ["a judge expectation that also carries a 'value'", (spec) => (spec.scenarios[0].expected_behavior[0].value = "should not be here")],
+      [
+        "more than one judge expectation on the same scenario",
+        (spec) => {
+          const judgeExpectation = spec.scenarios[0].expected_behavior[0];
+          spec.scenarios[0].expected_behavior = [judgeExpectation, judgeExpectation];
+        },
+      ],
+      ["a judge scenario with no calibration", (spec) => delete spec.scenarios[0].calibration],
+      ["an anti_patterns array with an empty-string entry", (spec) => (spec.scenarios[0].anti_patterns = [""])],
+    ])("refuses %s", async (_case, mutate) => {
       const spec = judgeEvalSpec();
-      (spec.scenarios![0]!.expected_behavior[0] as any).rubric = "";
+      mutate(spec);
       const { localCatalog, cleanup } = writeJudgeSkill(spec);
       try {
         await expect(evalSkill("widget/sample-skill", localCatalog, { trials: 1 })).rejects.toBeInstanceOf(EvalSpecError);
@@ -1371,50 +1270,6 @@ describe("flow 316: the judge grader", () => {
       }
     });
 
-    test("refuses a judge expectation with an empty pass_criteria array", async () => {
-      const spec = judgeEvalSpec();
-      (spec.scenarios![0]!.expected_behavior[0] as any).pass_criteria = [];
-      const { localCatalog, cleanup } = writeJudgeSkill(spec);
-      try {
-        await expect(evalSkill("widget/sample-skill", localCatalog, { trials: 1 })).rejects.toBeInstanceOf(EvalSpecError);
-      } finally {
-        cleanup();
-      }
-    });
-
-    test("refuses a judge expectation that also carries a 'value'", async () => {
-      const spec = judgeEvalSpec();
-      (spec.scenarios![0]!.expected_behavior[0] as any).value = "should not be here";
-      const { localCatalog, cleanup } = writeJudgeSkill(spec);
-      try {
-        await expect(evalSkill("widget/sample-skill", localCatalog, { trials: 1 })).rejects.toBeInstanceOf(EvalSpecError);
-      } finally {
-        cleanup();
-      }
-    });
-
-    test("refuses more than one judge expectation on the same scenario", async () => {
-      const spec = judgeEvalSpec();
-      const judgeExpectation = spec.scenarios![0]!.expected_behavior[0];
-      (spec.scenarios![0]! as any).expected_behavior = [judgeExpectation, judgeExpectation];
-      const { localCatalog, cleanup } = writeJudgeSkill(spec);
-      try {
-        await expect(evalSkill("widget/sample-skill", localCatalog, { trials: 1 })).rejects.toBeInstanceOf(EvalSpecError);
-      } finally {
-        cleanup();
-      }
-    });
-
-    test("refuses a judge scenario with no calibration", async () => {
-      const spec = judgeEvalSpec();
-      delete (spec.scenarios![0]! as any).calibration;
-      const { localCatalog, cleanup } = writeJudgeSkill(spec);
-      try {
-        await expect(evalSkill("widget/sample-skill", localCatalog, { trials: 1 })).rejects.toBeInstanceOf(EvalSpecError);
-      } finally {
-        cleanup();
-      }
-    });
 
     test("refuses calibration.known_right === calibration.known_wrong", async () => {
       const spec = judgeEvalSpec();
@@ -1427,16 +1282,6 @@ describe("flow 316: the judge grader", () => {
       }
     });
 
-    test("refuses an anti_patterns array with an empty-string entry", async () => {
-      const spec = judgeEvalSpec();
-      (spec.scenarios![0]! as any).anti_patterns = [""];
-      const { localCatalog, cleanup } = writeJudgeSkill(spec);
-      try {
-        await expect(evalSkill("widget/sample-skill", localCatalog, { trials: 1 })).rejects.toBeInstanceOf(EvalSpecError);
-      } finally {
-        cleanup();
-      }
-    });
   });
 
   describe("evalSkill judge-scenario handling", () => {

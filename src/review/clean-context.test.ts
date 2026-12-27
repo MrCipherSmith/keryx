@@ -31,45 +31,43 @@ const section = (text: string): string => {
 };
 
 describe("AC1: the orchestrator skill has a Clean context section", () => {
-  for (const [label, root] of [["bundled", BUNDLED], ["project copy", LOCAL]] as const) {
-    for (const file of ["SKILL.md", "SKILL.detail.md"]) {
-      test(`${label} ${file} states where context may come from and what is not an input`, () => {
-        const body = section(read(root, ORCHESTRATOR, file));
-        expect(body).toMatch(/context stages|memory stage/i);
-        expect(body).toContain("session memory");
-        expect(body).toContain("`MEMORY.md`");
-        expect(body).toContain("earlier conversation");
-        expect(body).toMatch(/are not inputs|is not an input|not inputs/);
-      });
+  for (const file of ["SKILL.md", "SKILL.detail.md"]) {
+    test(`bundled ${file} states where context may come from and what is not an input`, () => {
+      const body = section(read(BUNDLED, ORCHESTRATOR, file));
+      expect(body).toMatch(/context stages|memory stage/i);
+      expect(body).toContain("session memory");
+      expect(body).toContain("`MEMORY.md`");
+      expect(body).toContain("earlier conversation");
+      expect(body).toMatch(/are not inputs|is not an input|not inputs/);
+    });
 
-      test(`${label} ${file} names the three accepted exceptions and no others`, () => {
-        const body = section(read(root, ORCHESTRATOR, file));
-        expect(body).toContain("`prior_findings`");
-        expect(body).toMatch(/review-notes/i);
-        expect(body).toContain("`memory_search`");
-        expect(body).toMatch(/only three|three accepted/i);
-      });
+    test(`bundled ${file} names the three accepted exceptions and no others`, () => {
+      const body = section(read(BUNDLED, ORCHESTRATOR, file));
+      expect(body).toContain("`prior_findings`");
+      expect(body).toMatch(/review-notes/i);
+      expect(body).toContain("`memory_search`");
+      expect(body).toMatch(/only three|three accepted/i);
+    });
 
-      test(`${label} ${file} names the blocking item and the operator-only waiver`, () => {
-        const body = section(read(root, ORCHESTRATOR, file));
-        expect(body).toContain("memory-outside-stage");
-        expect(body).toContain('--waive memory-outside-stage "<operator quote>"');
-        expect(body).toContain("orchestrator.jsonl");
-        expect(body).toContain("--memory-query");
-      });
+    test(`bundled ${file} names the blocking item and the operator-only waiver`, () => {
+      const body = section(read(BUNDLED, ORCHESTRATOR, file));
+      expect(body).toContain("memory-outside-stage");
+      expect(body).toContain('--waive memory-outside-stage "<operator quote>"');
+      expect(body).toContain("orchestrator.jsonl");
+      expect(body).toContain("--memory-query");
+    });
 
-      test(`${label} ${file} writes the named limit`, () => {
-        const body = section(read(root, ORCHESTRATOR, file));
-        expect(body).toMatch(/cannot (stop|be prevented)/);
-        expect(body).toContain("instruction plus detection, not isolation");
-        expect(body).toMatch(/personal memory outside `keryx memory` (are|is) not visible to the log/);
-      });
-    }
-
-    test(`${label} SKILL.md stays within the length ceiling`, () => {
-      expect(lineCount(read(root, ORCHESTRATOR))).toBeLessThanOrEqual(SKILL_CEILING);
+    test(`bundled ${file} writes the named limit`, () => {
+      const body = section(read(BUNDLED, ORCHESTRATOR, file));
+      expect(body).toMatch(/cannot (stop|be prevented)/);
+      expect(body).toContain("instruction plus detection, not isolation");
+      expect(body).toMatch(/personal memory outside `keryx memory` (are|is) not visible to the log/);
     });
   }
+
+  test(`bundled SKILL.md stays within the length ceiling`, () => {
+    expect(lineCount(read(BUNDLED, ORCHESTRATOR))).toBeLessThanOrEqual(SKILL_CEILING);
+  });
 
   test("the bundled and project copies are byte-identical", () => {
     for (const file of ["SKILL.md", "SKILL.detail.md"]) {
@@ -79,16 +77,14 @@ describe("AC1: the orchestrator skill has a Clean context section", () => {
 });
 
 describe("AC5: one general open-question rule", () => {
-  for (const [label, root] of [["bundled", BUNDLED], ["project copy", LOCAL]] as const) {
-    for (const file of ["SKILL.md", "SKILL.detail.md"]) {
-      test(`${label} ${file} sends an open question to the instructions, then the user, never memory or a guess`, () => {
-        const body = section(read(root, ORCHESTRATOR, file));
-        expect(body).toMatch(/Open questions?\.?\*\*/);
-        expect(body).toContain("AskUserQuestion");
-        expect(body).toMatch(/unattended/i);
-        expect(body).toMatch(/[Nn]ever answer from memory or a guess|A guess and a recollection are both wrong answers/);
-      });
-    }
+  for (const file of ["SKILL.md", "SKILL.detail.md"]) {
+    test(`bundled ${file} sends an open question to the instructions, then the user, never memory or a guess`, () => {
+      const body = section(read(BUNDLED, ORCHESTRATOR, file));
+      expect(body).toMatch(/Open questions?\.?\*\*/);
+      expect(body).toContain("AskUserQuestion");
+      expect(body).toMatch(/unattended/i);
+      expect(body).toMatch(/[Nn]ever answer from memory or a guess|A guess and a recollection are both wrong answers/);
+    });
   }
 
   test("the unattended case is exactly one STATUS line in the shape the skill status contract accepts", () => {
@@ -107,12 +103,10 @@ describe("AC2: every reviewer skill says its inputs are the reviewer payload onl
     expect(reviewers().length).toBeGreaterThan(10);
   });
 
-  for (const [label, root] of [["bundled", BUNDLED], ["project copy", LOCAL]] as const) {
-    test(`${label}: no review-*/SKILL.md lacks the sentence`, () => {
-      const missing = reviewers().filter((skill) => !/inputs are the reviewer payload only/.test(read(root, skill)));
-      expect(missing).toEqual([]);
-    });
-  }
+  test(`bundled: no review-*/SKILL.md lacks the sentence`, () => {
+    const missing = reviewers().filter((skill) => !/inputs are the reviewer payload only/.test(read(BUNDLED, skill)));
+    expect(missing).toEqual([]);
+  });
 
   test("the project copies match the bundled skills byte for byte", () => {
     const differing = reviewers().filter((skill) => read(LOCAL, skill) !== read(BUNDLED, skill));

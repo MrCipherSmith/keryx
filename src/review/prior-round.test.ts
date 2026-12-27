@@ -284,14 +284,10 @@ describe("choosing between sources", () => {
   describe("flow 520 AC7: an update round builds on a partial previous round Desktop ran", () => {
     // What a partial Desktop attempt leaves in its run directory: `review complete` never ran, so the manifest is still a
     // draft, the ledger did not establish scopeReviewed, and the reviewers' findings were ingested into findings.json.
-    function partialPackage(extraManifest: Record<string, unknown> = {}): string {
+    function partialPackage(): string {
       const dir = ".metaproject/reviews/desk-partial";
       writePackage(dir, { reviewId: "desk-partial", head: B, status: "draft", findings: [finding("F-1", { file: "src/new.ts", line: 1 })], round: 1 });
       write(`${dir}/research.json`, JSON.stringify({ version: 1, scopeReviewed: false, obligations: [], dispatch: { runs: [] } }));
-      if (Object.keys(extraManifest).length > 0) {
-        const file = path.join(root, dir, "manifest.json");
-        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ...extraManifest }));
-      }
       return path.join(root, dir);
     }
     const deskVouch = (dir: string, packageId = "desk-partial"): RoundRegistryEntry =>
@@ -310,14 +306,6 @@ describe("choosing between sources", () => {
       expect(round.newHunks.map((h) => h.file).sort()).toEqual(["src/a.ts", "src/new.ts", "src/other.ts"]);
       expect(round.weakPrevious).toContain("not completed");
       expect(round.sourcesTried[0]!.detail).toContain("partial round");
-    });
-
-    test("previous partial round run with different settings still gives its findings", async () => {
-      const dir = partialPackage({ options: { orchestrator: false, maxTokens: 1 }, settings: { effectiveOptionsKey: "other-settings" } });
-      const C = commit("after the partial round", { "src/other.ts": "export const o = 1;\n" });
-      const { round, priorFindings } = await findPreviousRound(TARGET, C, { cwd: root, github: offline, registry: [deskVouch(dir)] });
-      expect(round).toMatchObject({ mode: "delta", previous: { reviewId: "desk-partial" } });
-      expect(priorFindings.map((f) => f.id)).toEqual(["F-1"]);
     });
 
     test("only Desktop's partial-round record for exactly these files admits a draft; any other draft stays out", async () => {

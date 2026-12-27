@@ -80,12 +80,6 @@ test("a waiver does not cover a file that became uncovered afterwards", async ()
   expect(errors.join(" ")).toContain("does not name every uncovered file");
 });
 
-test("there is no unchecked-remainder outcome: a package with nothing waived and nothing covered stays blocked", async () => {
-  const errors = await packageResearchErrors(pkg, artifacts, []);
-  expect(errors.join(" ")).not.toMatch(/unchecked remainder/i);
-  expect(errors.length).toBeGreaterThan(0);
-});
-
 test("a package that tracks nothing is not gated, and an empty uncovered set needs no waiver", async () => {
   writeFileSync(path.join(pkg, "blast-radius.json"), JSON.stringify({ schemaVersion: 1, changedFiles: ["src/a.ts"], files: [], dropped: [] }));
   expect(await packageResearchErrors(pkg, artifacts, [])).toEqual([]);

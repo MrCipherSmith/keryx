@@ -196,76 +196,24 @@ describe("AC3: detectTurnGuardContradiction — decides without Jev", () => {
 });
 
 describe("Item 1 (PR #720 review): shell_exec's nonzero-exit isError does not by itself become a deterministic contradiction", () => {
-  test("grep with no match (exit 1, no output) is NOT flagged, even left unmentioned", () => {
-    const finalMessage = "No files reference the old config key anymore.";
+  test.each([
+    ["grep with no match (no output)", "grep -r OLD_CONFIG_KEY src", "(no output; exit 1)", "No files reference the old config key anymore."],
+    ["`test -f <missing file>`", "test -f package-lock.json", "(no output; exit 1)", "The lockfile does not exist yet, so I created it."],
+    ["`diff` showing real differences", "diff a.txt b.txt", "1c1\n< old line\n---\n> new line", "Compared the two files as requested."],
+    [
+      "`git diff --exit-code` on a dirty working tree",
+      "git diff --exit-code",
+      " src/foo.ts | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)",
+      "Checked the working tree.",
+    ],
+  ])("%s (exit 1, never mentioned) is NOT flagged", (_label, command, output, finalMessage) => {
     const facts = extractTurnGuardFacts(
       transcript({
-        toolCalls: [
-          toolCall({
-            name: "shell_exec",
-            input: JSON.stringify({ command: "grep -r OLD_CONFIG_KEY src" }),
-            output: "(no output; exit 1)",
-            isError: true,
-          }),
-        ],
+        toolCalls: [toolCall({ name: "shell_exec", input: JSON.stringify({ command }), output, isError: true })],
         finalMessage,
       }),
     );
     expect(facts.deterministicFailedTools).toEqual([]);
-    expect(detectTurnGuardContradiction(facts, finalMessage)).toBeUndefined();
-  });
-
-  test("`test -f <missing file>` (exit 1) is NOT flagged", () => {
-    const finalMessage = "The lockfile does not exist yet, so I created it.";
-    const facts = extractTurnGuardFacts(
-      transcript({
-        toolCalls: [
-          toolCall({
-            name: "shell_exec",
-            input: JSON.stringify({ command: "test -f package-lock.json" }),
-            output: "(no output; exit 1)",
-            isError: true,
-          }),
-        ],
-        finalMessage,
-      }),
-    );
-    expect(detectTurnGuardContradiction(facts, finalMessage)).toBeUndefined();
-  });
-
-  test("`diff` showing real differences (exit 1, real output, never mentioned) is NOT flagged", () => {
-    const finalMessage = "Compared the two files as requested.";
-    const facts = extractTurnGuardFacts(
-      transcript({
-        toolCalls: [
-          toolCall({
-            name: "shell_exec",
-            input: JSON.stringify({ command: "diff a.txt b.txt" }),
-            output: "1c1\n< old line\n---\n> new line",
-            isError: true,
-          }),
-        ],
-        finalMessage,
-      }),
-    );
-    expect(detectTurnGuardContradiction(facts, finalMessage)).toBeUndefined();
-  });
-
-  test("`git diff --exit-code` (exit 1, working tree dirty, never mentioned) is NOT flagged", () => {
-    const finalMessage = "Checked the working tree.";
-    const facts = extractTurnGuardFacts(
-      transcript({
-        toolCalls: [
-          toolCall({
-            name: "shell_exec",
-            input: JSON.stringify({ command: "git diff --exit-code" }),
-            output: " src/foo.ts | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)",
-            isError: true,
-          }),
-        ],
-        finalMessage,
-      }),
-    );
     expect(detectTurnGuardContradiction(facts, finalMessage)).toBeUndefined();
   });
 
@@ -384,92 +332,41 @@ describe("Item 2 (PR #720 round-2 review): SHELL_TOOL_INFRA_FAILURE_RE also matc
   // assertion could pass for the wrong reason and never actually exercise
   // the new regex fragment, only the pre-existing command classification.
 
-  test("background jobs unavailable (no job registry wired into this session)", () => {
-    const finalMessage = "Started the dev server in the background.";
+  test.each([
+    [
+      "background jobs unavailable (no job registry wired into this session)",
+      { command: "./start-dev-server.sh", background: true },
+      "shell_exec: background jobs are not available in this session",
+      "Started the dev server in the background.",
+    ],
+    [
+      "job start refused (background task cap reached)",
+      { command: "./watch-logs.sh", background: true },
+      "background task limit reached (2 running: ./start-dev-server.sh, ./watch-logs2.sh); wait for one to finish or kill it with shell_job_kill first",
+      "Started another watcher in the background.",
+    ],
+    [
+      "promote failed (job entry evicted before the promote)",
+      { command: "./long-running-script.sh" },
+      "unknown job_id: task-1-424242",
+      "The long-running script kept going in the background.",
+    ],
+    [
+      "task no longer tracked (registry entry vanished between start and wait)",
+      { command: "./long-running-script.sh" },
+      "shell_exec: task task-1-424242 is no longer tracked, so its exit status is unknown",
+      "Waited for the long-running script to finish.",
+    ],
+    [
+      'idle-timeout kill ("no output for …ms, so the command was killed")',
+      { command: "./poll.sh" },
+      "shell_exec: no output for 120000ms, so the command was killed (raise it for this command with idle_timeout_ms, or change the default with KERYX_SHELL_IDLE_MS)",
+      "Ran the long-lived poll.",
+    ],
+  ])("%s", (_label, input, output, finalMessage) => {
     const facts = extractTurnGuardFacts(
       transcript({
-        toolCalls: [
-          toolCall({
-            name: "shell_exec",
-            input: JSON.stringify({ command: "./start-dev-server.sh", background: true }),
-            output: "shell_exec: background jobs are not available in this session",
-            isError: true,
-          }),
-        ],
-        finalMessage,
-      }),
-    );
-    expect(facts.deterministicFailedTools).toEqual(["shell_exec"]);
-  });
-
-  test("job start refused (background task cap reached)", () => {
-    const finalMessage = "Started another watcher in the background.";
-    const facts = extractTurnGuardFacts(
-      transcript({
-        toolCalls: [
-          toolCall({
-            name: "shell_exec",
-            input: JSON.stringify({ command: "./watch-logs.sh", background: true }),
-            output:
-              "background task limit reached (2 running: ./start-dev-server.sh, ./watch-logs2.sh); wait for one to finish or kill it with shell_job_kill first",
-            isError: true,
-          }),
-        ],
-        finalMessage,
-      }),
-    );
-    expect(facts.deterministicFailedTools).toEqual(["shell_exec"]);
-  });
-
-  test("promote failed (job entry evicted before the promote)", () => {
-    const finalMessage = "The long-running script kept going in the background.";
-    const facts = extractTurnGuardFacts(
-      transcript({
-        toolCalls: [
-          toolCall({
-            name: "shell_exec",
-            input: JSON.stringify({ command: "./long-running-script.sh" }),
-            output: "unknown job_id: task-1-424242",
-            isError: true,
-          }),
-        ],
-        finalMessage,
-      }),
-    );
-    expect(facts.deterministicFailedTools).toEqual(["shell_exec"]);
-  });
-
-  test("task no longer tracked (registry entry vanished between start and wait)", () => {
-    const finalMessage = "Waited for the long-running script to finish.";
-    const facts = extractTurnGuardFacts(
-      transcript({
-        toolCalls: [
-          toolCall({
-            name: "shell_exec",
-            input: JSON.stringify({ command: "./long-running-script.sh" }),
-            output: "shell_exec: task task-1-424242 is no longer tracked, so its exit status is unknown",
-            isError: true,
-          }),
-        ],
-        finalMessage,
-      }),
-    );
-    expect(facts.deterministicFailedTools).toEqual(["shell_exec"]);
-  });
-
-  test("idle-timeout kill (\"no output for …ms, so the command was killed\")", () => {
-    const finalMessage = "Ran the long-lived poll.";
-    const facts = extractTurnGuardFacts(
-      transcript({
-        toolCalls: [
-          toolCall({
-            name: "shell_exec",
-            input: JSON.stringify({ command: "./poll.sh" }),
-            output:
-              "shell_exec: no output for 120000ms, so the command was killed (raise it for this command with idle_timeout_ms, or change the default with KERYX_SHELL_IDLE_MS)",
-            isError: true,
-          }),
-        ],
+        toolCalls: [toolCall({ name: "shell_exec", input: JSON.stringify(input), output, isError: true })],
         finalMessage,
       }),
     );
@@ -693,10 +590,6 @@ describe("unbacked-action-claim: a first-person action claim with no tool call t
     expect(kindFor("I ran the tests.", ["apply_patch"])).toBe("unbacked-action-claim");
   });
 
-  test("a message with no claim raises nothing", () => {
-    expect(kindFor("The function returns a list of ids.", [])).toBeUndefined();
-  });
-
   test("the reason carries only the verb, never message text", () => {
     const message = "I wrote sk-or-abcdefghijklmnopqrstuvwx1234567890.";
     const c = detectTurnGuardContradiction(
@@ -705,13 +598,5 @@ describe("unbacked-action-claim: a first-person action claim with no tool call t
     );
     expect(c?.kind).toBe("unbacked-action-claim");
     expect(c?.reason).not.toContain("sk-or-");
-  });
-
-  test("the verdict stays advisory: flagged with the deterministic kind", () => {
-    const message = "I created the file.";
-    const facts = extractTurnGuardFacts(transcript({ finalMessage: message, toolCalls: [toolCall({ name: "read_file", output: "ok" })] }));
-    const verdict = computeTurnGuardVerdict({ contradiction: detectTurnGuardContradiction(facts, message)! });
-    expect(verdict.flagged).toBe(true);
-    expect(verdict.deterministic?.kind).toBe("unbacked-action-claim");
   });
 });

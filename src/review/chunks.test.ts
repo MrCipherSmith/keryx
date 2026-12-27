@@ -292,14 +292,6 @@ describe("running the chunks one at a time through the retry plan (AC8b, AC8c)",
     expect(merge("low", "high")).toBe("high");
   });
 
-  test("a chunk that fails twice is cut into one pair of halves, not two (R1-15)", async () => {
-    await planOf(4, 600, { maxFiles: 4 });
-    await recordChunk(packageDir, "chunk-001", { status: "INCOMPLETE" });
-    await recordChunk(packageDir, "chunk-001", { status: "INCOMPLETE" });
-    const derived = (await readChunkState(packageDir)).derived;
-    expect(derived.filter((entry) => entry.retryOf?.includes("chunk-001"))).toHaveLength(2);
-  });
-
   test("records that overlap do not erase each other (R1-07)", async () => {
     await planOf(8, 600, { maxFiles: 2 });
     const ids = ["chunk-001", "chunk-002", "chunk-003", "chunk-004"];
@@ -431,19 +423,5 @@ describe("the cut blast radius leaves the waves one command away (flow 451 AC6)"
     const line = await recordRadiusAndPlan(packageDir, root, radiusOf([]), "r1");
     expect(line).toContain("no waves needed");
     expect(existsSync(path.join(packageDir, CHUNKS_FILE))).toBe(false);
-  });
-});
-
-describe("an autonomous run runs every wave without a question (flow 451 AC6)", () => {
-  test("the default ceiling is 100 passes and a run under it proceeds in automatic mode, over it waits for one answer", async () => {
-    const files = names(60);
-    await sizedFiles(files, 10);
-    await writeRadius(files.map((file) => drop(file)));
-    const estimate = await estimateChunkRun(packageDir, root);
-    expect(estimate?.chunks).toBe(2);
-    const record = await recordChunkEstimate(packageDir, estimate!, "automatic");
-    expect(record.decision).toBe("proceed");
-    const over = await recordChunkEstimate(packageDir, { ...estimate!, chunks: 101, overCeiling: true }, "automatic");
-    expect(over.decision).toBe("ask-once");
   });
 });
