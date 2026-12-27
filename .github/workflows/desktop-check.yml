@@ -23,6 +23,10 @@ on:
       - "src/acp/terminal-result.ts"
       - "src/session/terminal-note.ts"
       - "src/commands/setup-scenarios.ts"
+  # Once a day on Apple Silicon, which pull requests and pushes do not use.
+  schedule:
+    - cron: '13 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -36,7 +40,12 @@ concurrency:
 jobs:
   desktop-check:
     name: desktop check
-    runs-on: macos-15 # macos-14 is refused on this repo ("macos-14-arm64-us-default is not supported")
+    # Intel on pull requests and pushes: GitHub is short of Apple Silicon runners
+    # and never started 45 of 87 of these jobs over 2026-12-23..27 (the numbers
+    # and the reasons are at the top of ci.yml). The daily and manual runs keep
+    # the Apple Silicon build, which has code of its own (src/voice.rs), tested.
+    # macos-14 is refused on this repo ("macos-14-arm64-us-default is not supported").
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     steps:
       - name: Check out
