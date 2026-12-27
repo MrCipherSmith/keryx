@@ -1,8 +1,25 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { renderWorkInspector, workSidebarSnapshot } from "./sidebar-work";
 import { buildSidebarCards } from "./sidebar-cards";
 import { SubagentSessionStore } from "./subagent-session";
 import { BackgroundJobStore } from "./background-job-session";
+import { ExternalRunStore } from "./external-session";
+
+/** The two renderables the embedded inspectors need, as a plain tree. */
+class Node {
+  content: string;
+  children: Node[] = [];
+  constructor(_renderer: unknown, readonly opts: { id: string; content?: string; onMouseDown?: () => void }) {
+    this.content = opts.content ?? "";
+  }
+  add(child: Node): void { this.children.push(child); }
+  getChildren(): Node[] { return this.children; }
+  remove(child: Node): void { this.children = this.children.filter((entry) => entry !== child); }
+  destroy(): void {}
+}
+
+const otui = { BoxRenderable: Node, TextRenderable: Node } as unknown as Parameters<typeof renderWorkInspector>[0];
+const chrome = { renderer: { requestRender() {} } } as unknown as Parameters<typeof renderWorkInspector>[1];
 
 test("Work counts active and successful workers separately, without parsing rendered text", () => {
   const snapshot = workSidebarSnapshot([
@@ -35,22 +52,9 @@ test("embedded subagent inspector updates live and unsubscribes exactly once", (
   const agents = new SubagentSessionStore();
   const jobs = new BackgroundJobStore();
   agents.apply({ kind: "upsert", id: "a", label: "Agent A", status: "running", task: "Review" });
-  class Node {
-    content: string;
-    children: Node[] = [];
-    constructor(_renderer: unknown, readonly opts: { id: string; content?: string; onMouseDown?: () => void }) {
-      this.content = opts.content ?? "";
-    }
-    add(child: Node): void { this.children.push(child); }
-    getChildren(): Node[] { return this.children; }
-    remove(child: Node): void { this.children = this.children.filter((entry) => entry !== child); }
-    destroy(): void {}
-  }
   const body = new Node({}, { id: "body" });
   const dispose = renderWorkInspector(
-    { BoxRenderable: Node, TextRenderable: Node } as unknown as Parameters<typeof renderWorkInspector>[0],
-    { renderer: { requestRender() {} } } as unknown as Parameters<typeof renderWorkInspector>[1],
-    body, "subagents", "a", { agents, jobs, registry: { kill: async () => ({ ok: true }) } },
+    otui, chrome, body, "subagents", "a", { agents, jobs, registry: { kill: async () => ({ ok: true }) } },
   );
   const content = body.children[1]!;
   const work = content.children[0]!;
@@ -61,6 +65,51 @@ test("embedded subagent inspector updates live and unsubscribes exactly once", (
   dispose();
   agents.apply({ kind: "log", id: "a", entry: { kind: "tool", text: "after-close" } });
   expect(work.content).toBe(previous);
+});
+
+describe("an external agent's run in the Work card", () => {
+  function open(kill: (id: string) => { ok: true } | { ok: false; reason: string }) {
+    const agents = new SubagentSessionStore();
+    // `spawn_subagent` and `/delegate` list the run among the subagents under the same id.
+    agents.apply({ kind: "upsert", id: "ext:1", label: "Codex", status: "running", task: "Review" });
+    const store = new ExternalRunStore();
+    store.start("ext:1", { agentId: "codex-cli", agentLabel: "Codex" });
+    const body = new Node({}, { id: "body" });
+    renderWorkInspector(otui, chrome, body, "subagents", "ext:1", {
+      agents, jobs: new BackgroundJobStore(), registry: { kill: async () => ({ ok: true }) }, external: { store, kill },
+    });
+    const find = (id: string): Node | undefined => body.children.flatMap((child) => child.children).find((node) => node.opts.id === id);
+    return { store, body, find };
+  }
+
+  test("opens the external inspector, with its live transcript and warnings", () => {
+    const { store, body, find } = open(() => ({ ok: true }));
+    expect(body.children[0]?.children.map((tab) => tab.content.trim())).toEqual(["[ Work ]", "[ Meta ]", "[ Command ]"]);
+    store.event("ext:1", { kind: "tool_call", name: "command_execution", detail: "bun test" });
+    store.warn("ext:1", "No progress: nothing for 5 minutes");
+    expect(find("external-inspector-work")?.content).toContain("bun test");
+    expect(find("external-inspector-warnings")?.content).toBe("⚠ No progress: nothing for 5 minutes");
+  });
+
+  test("Stop kills the run once and goes away when it ends", () => {
+    const killed: string[] = [];
+    const { store, find } = open((id) => { killed.push(id); return { ok: true }; });
+    const stop = find("external-inspector-stop")!;
+    expect(stop.content).toBe("[ Stop ]");
+    stop.opts.onMouseDown?.();
+    stop.opts.onMouseDown?.();
+    expect(killed).toEqual(["ext:1"]);
+    expect(stop.content).toBe("Stopping…");
+    store.finish("ext:1", { status: "Timeout" });
+    expect(stop.content).toBe("");
+  });
+
+  test("a run with no process to stop says why", () => {
+    const { find } = open(() => ({ ok: false, reason: "no live process" }));
+    const stop = find("external-inspector-stop")!;
+    stop.opts.onMouseDown?.();
+    expect(stop.content).toBe("Not stopped: no live process");
+  });
 });
 
 test("Work job rows carry the status, the whole command, a short tab label and exit code plus run time", () => {

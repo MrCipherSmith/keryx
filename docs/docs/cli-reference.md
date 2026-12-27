@@ -4968,6 +4968,12 @@ keryx health trend [--scope <key>] [--limit <n>]
 | `baseline update` | `--scope <sel>` | Write current scores into the baseline (all scopes, or those matching the selector). Runs health first if no report exists. |
 | `trend` | `--scope <scope-key>`, `--limit <n>` | Print a scope's health-score trend over history. Defaults: scope `project`, limit `20`. |
 
+**`--changed`** lists, and counts in the gate, only findings in files that differ from `--since <ref>` (default `HEAD`),
+untracked files included. Failing tests and findings that name no file always count. Scores, trends and the regression
+check still cover the whole project. A change can break a file it does not touch, so the gate reasons say how many
+findings were left out, and `keryx flow complete` always uses the verdict over all of them. When git cannot answer (no
+repository, an unknown ref), the whole project is reported and the reasons say so.
+
 **Lint is a capability, not a tool name (flow 352, AC1–AC3).** `health` runs the
 linter the project actually has: ESLint is detected from its config files, oxlint
 from `.oxlintrc.*` or a `package.json` dependency, and each parses its own JSON
@@ -7433,7 +7439,9 @@ each driver's `model` from `review tier`, and runs every reviewer as a read-only
 `maxParallel` at once (`plan.json` `launchOptions.maxParallel`, else the Desktop or session review options, else 10).
 Each reply is saved to the driver's `result`: the reviewer's final text, then a `KERYX_USAGE` line with its token use,
 which `review ledger build` adds up. A reviewer's session is temporary, so it does not appear among the project's
-sessions or on the agent bus. An empty or rate-limited reviewer is retried once after a wait, and a
+sessions or on the agent bus. An empty reviewer is retried once after a wait. Rate-limited
+reviewers are retried with half as many at once, and once more with half of that; if the provider still refuses, they are
+listed in `notRun` and nothing more is asked of it. A
 failing reviewer does not stop the others. Then `next` runs again. With `--json`, `--run` prints `{schemaVersion,
 package, maxParallel, results, notRun, next}`; each entry of `results` has `reviewer` and `status` (`ok`, `empty`,
 `rate_limited` or `failed`). It exits 1 when a reviewer failed, was empty or was rate-limited, or when the plan is not
@@ -7446,7 +7454,7 @@ unattended run). Inside keryx shell the `review_dispatch` tool does the same thr
 that is `after_merge: true`.
 
 A rate-limited reviewer child gives up once its retries of one request would wait longer than 60 seconds in all, and the
-wave then retries it once, after the provider's `retry-after` (at most 5 minutes, 30 seconds when it names none).
+wave then retries it as above, each time after the provider's `retry-after` (at most 5 minutes, 30 seconds when it names none).
 
 When the plan covers what is dispatched (`keryx review estimate` asks for no confirmation, or
 a confirmation is recorded for this plan) and there is something to dispatch, `next` adds a

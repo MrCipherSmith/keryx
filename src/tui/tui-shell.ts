@@ -6025,6 +6025,7 @@ export async function launchTuiAgentShell(opts: {
             registry: { kill: (id) => deps.jobRegistry !== undefined
               ? deps.jobRegistry.kill(id)
               : Promise.resolve({ ok: false, error: "Job registry is unavailable." }) },
+            external: { store: external.store, kill: (id) => external.kill(id) },
           }),
         });
       },

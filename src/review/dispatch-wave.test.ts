@@ -253,7 +253,7 @@ describe("flow 566 R1: a later pass of round 1 carries its prior findings", () =
   });
 });
 
-describe("AC2: empty and rate-limited reviewers get one retry; a failed spawn never stops its siblings", () => {
+describe("AC2: empty and rate-limited reviewers are retried; a failed spawn never stops its siblings", () => {
   test("an empty reviewer is retried exactly once after the backoff, then listed as notRun", async () => {
     const { next } = await syntheticWave(["review-a", "review-b"]);
     const calls = new Map<string, number>();
@@ -275,21 +275,65 @@ describe("AC2: empty and rate-limited reviewers get one retry; a failed spawn ne
     expect(result.notRun).toEqual([{ reviewer: "review-a", reason: "empty reply after one retry" }]);
   });
 
-  test("a rate-limited reviewer is retried exactly once, honouring retry-after, then listed as notRun", async () => {
-    const { next } = await syntheticWave(["review-a"]);
-    let calls = 0;
+  test("a wave that stays rate-limited is halved twice, honouring retry-after, then listed as notRun", async () => {
+    const names = ["review-a", "review-b", "review-c", "review-d"];
+    const { next } = await syntheticWave(names);
+    const sizes: number[] = [];
     const waits: number[] = [];
-    const result = await dispatchWave({ packageDir: pkg }, {
+    let calls = 0;
+    const result = await dispatchWave({ packageDir: pkg, maxParallel: 10 }, {
       next,
-      runWave,
+      runWave: async (items, maxParallel, run) => { sizes.push(maxParallel); return await runWave(items, maxParallel, run); },
       resolveModel,
       wait: async (ms) => { waits.push(ms); },
       spawn: async () => { calls += 1; return { text: "STATUS: RATE_LIMITED\nretry-after: 7" }; },
     });
-    expect(calls).toBe(2);
-    expect(waits).toEqual([7000]);
-    expect(result.results[0]).toMatchObject({ reviewer: "review-a", status: "rate_limited", attempts: 2 });
-    expect(result.notRun).toEqual([{ reviewer: "review-a", reason: "rate limited after one retry" }]);
+    expect(sizes).toEqual([4, 2, 1]);
+    expect(calls).toBe(12);
+    expect(waits).toEqual([7000, 7000]);
+    expect(result.maxParallel).toBe(10);
+    expect(result.results.map(({ status, attempts }) => ({ status, attempts }))).toEqual(names.map(() => ({ status: "rate_limited" as const, attempts: 3 })));
+    expect(result.notRun).toEqual(names.map((reviewer) => ({ reviewer, reason: "rate limited after 2 halvings of the wave" })));
+  });
+
+  test("only the rate-limited reviewers run again, and one that answers after the second halving is ok", async () => {
+    const { next } = await syntheticWave(["review-a", "review-b"]);
+    const calls = new Map<string, number>();
+    const result = await dispatchWave({ packageDir: pkg }, {
+      next,
+      runWave,
+      resolveModel,
+      wait: noWait,
+      spawn: async (request) => {
+        const count = (calls.get(request.reviewer) ?? 0) + 1;
+        calls.set(request.reviewer, count);
+        return { text: request.reviewer === "review-a" && count < 3 ? "STATUS: RATE_LIMITED" : reply(request.reviewer, request.slices) };
+      },
+    });
+    expect(Object.fromEntries(calls)).toEqual({ "review-a": 3, "review-b": 1 });
+    expect(result.results.map((entry) => entry.status)).toEqual(["ok", "ok"]);
+    expect(result.notRun).toEqual([]);
+  });
+
+  test("an empty reviewer is not retried once the provider stays rate-limited", async () => {
+    const { next } = await syntheticWave(["review-a", "review-b"]);
+    let late = 0;
+    const result = await dispatchWave({ packageDir: pkg }, {
+      next,
+      runWave,
+      resolveModel,
+      wait: noWait,
+      spawn: async (request) => {
+        if (request.reviewer === "review-a") return { text: "STATUS: RATE_LIMITED" };
+        late += 1;
+        return { text: late < 3 ? "STATUS: RATE_LIMITED" : "" };
+      },
+    });
+    expect(late).toBe(3);
+    expect(result.notRun).toEqual([
+      { reviewer: "review-a", reason: "rate limited after 2 halvings of the wave" },
+      { reviewer: "review-b", reason: "empty reply, not retried: the provider is still rate-limiting" },
+    ]);
   });
 
   test("a reviewer that answers on its retry is ok and not listed as notRun", async () => {

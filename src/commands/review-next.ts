@@ -53,11 +53,11 @@ driver names).
 driver and the slice manifest, validates it against reviewer-input.schema.json, writes it to
 <package>/inputs/, fills each driver's "model" from \`keryx review tier\`, runs every reviewer at
 once (at most the review's maxParallel, default 10) as a read-only headless \`keryx shell\`, saves
-each reply to the driver's "result", retries an empty or rate-limited reviewer once after a backoff
-(still empty or rate-limited: Not run), then runs \`review next\` again. It prints each reviewer's
+each reply to the driver's "result", retries an empty reviewer once after a backoff and rate-limited
+ones with half as many at once, at most two halvings (still no reply: Not run), then runs \`review next\` again. It prints each reviewer's
 status (ok, empty, rate_limited, failed) and that answer; --json prints
 {schemaVersion, package, maxParallel, results:[{reviewer, status, …}], notRun, next}. Exit 1 when a
-reviewer failed or is Not run after its retry, or when the operator's plan does not cover the wave
+reviewer failed or is Not run after its retries, or when the operator's plan does not cover the wave
 (nothing is spawned then). Each saved reply ends with a KERYX_USAGE line, so \`review ledger build\` can
 state the spend. A reviewer's session is temporary: not in the project's sessions, not on the agent bus.
 

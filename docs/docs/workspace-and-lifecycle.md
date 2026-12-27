@@ -572,7 +572,7 @@ pre-push gate (blocks in `enforced`/`ci`/`gateway` mode).
 | Hook | Trigger | Behavior | Default under `--yes` |
 |---|---|---|---|
 | gdgraph post-commit | post-commit | rebuilds the graph (`keryx gdgraph build`) in the background after a graph-relevant commit, one build at a time per checkout; a failed build is reported by the next such commit. `KERYX_GDGRAPH_HOOK_REBUILD=wait` makes the commit wait for it, `=0` reverts it to a reminder | on |
-| gdwiki post-commit | post-commit | appends one entry to `data/wiki/freshness-queue.jsonl` for `keryx wiki freshness` to drain (installed with the gdgraph post-commit hook) | on (derived) |
+| gdwiki post-commit | post-commit | appends one entry to `data/wiki/freshness-queue.jsonl` (over 5 MiB it is moved to `freshness-queue.1.jsonl`, replacing the older one) for `keryx wiki freshness` to drain (installed with the gdgraph post-commit hook) | on (derived) |
 | gdskills post-commit | post-commit | skill verify / staleness reminder | on |
 | health post-commit | post-commit | reminder to re-run health | on |
 | dashboard post-commit | post-commit | rebuild the dashboard (installed if any post-commit hook is enabled) | on (derived) |

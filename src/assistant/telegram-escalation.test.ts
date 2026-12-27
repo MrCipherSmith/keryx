@@ -517,6 +517,21 @@ describe("the model is held to the row's remaining time (logic F-002)", () => {
   });
 });
 
+test("a session that ends while the model thinks gets no card", async () => {
+  submitRequest(request("r1", { askerPid: 4242 }), dir);
+  let alive = true;
+  const provider = {
+    async consider(): Promise<AnswerOutcome> {
+      alive = false;
+      return { kind: "escalate", reason: "suggest-only" };
+    },
+  };
+  const report = await escalatePending({ ...deps(provider), isAlive: () => alive });
+  expect(report.expired).toEqual(["r1"]);
+  expect(api.sent).toHaveLength(0);
+  expect(requestStatus("r1", dir)).toMatchObject({ status: "dropped", resolution: { reason: "session-gone" } });
+});
+
 describe("the message id kept with the row", () => {
   test("is stored beside the row without changing the request or the readers", async () => {
     const original = request("r1");

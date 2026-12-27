@@ -21,7 +21,7 @@
 //     artifact pair. The writer that grows a store is the only place that is
 //     guaranteed to run as often as the store grows — a health run, an init, or
 //     a hook may never run at all on a checkout that ctx-searches all day. This
-//     is the same shape as `src/wiki/freshness/queue.ts`, which rotates itself
+//     is the same shape as the wiki freshness queue, whose hook rotates it
 //     on append rather than waiting for a maintenance verb.
 //   · A sweep IS expensive on a hot path — it lists and stats every entry in
 //     both directories (~15,600 stats on this checkout), which is far more work
