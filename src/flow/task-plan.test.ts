@@ -7,6 +7,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { taskPlanLines } from "../commands/flow-task-plan";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { uniqueTestRoot } from "../lib/test-tmp";
 import type { GraphData } from "../gdgraph/types";
 import {
@@ -209,7 +210,7 @@ async function run(cwd: string, cmd: string[]): Promise<{ code: number; out: str
   ]);
   return { code, out: `${stdout}${stderr}` };
 }
-const keryx = (cwd: string, ...args: string[]) => run(cwd, [process.execPath, CLI, ...args]);
+const keryx = (cwd: string, ...args: string[]) => run(cwd, [process.execPath, ...SAFE_BUN_SPAWN_ARGS, CLI, ...args]);
 
 /** A repository with `used.ts` imported by `user.ts`, and a started flow with tasks T1… */
 async function started(): Promise<{ root: string; id: string; dir: string }> {

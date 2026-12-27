@@ -3,6 +3,7 @@ import {expect,test} from 'bun:test';
 import {chmodSync,renameSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {bridgeHarness,gated,newFilePatch,wait,type Machine,type Session} from './bridge.test-support';
+import {MachineBridge} from './bridge';
 import {MachineError} from './errors';
 import {callRound,okReply} from '../../commands/agent.test-helpers';
 import {success} from '../../hub/remote-v2/fixture.test-support';
@@ -401,3 +402,9 @@ test('the refusal of a command that never arrived waits behind the events before
  await back(m);await wait(async()=>reached,v=>v);await Bun.sleep(300);expect(refusals).toBe(0);const epoch=await hubEpoch(m);full=false;
  await free(s);expect(refusals).toBe(1);expect(await hubEpoch(m)).toBe(epoch);expect((await command(id)).status).toBe('rejected');
 },30_000);
+
+test('the first reconnect wait takes 10 ms to 1 s and nothing else',async()=>{
+ const m=await h.machine({checkouts:1,base});const options=(m.bridge as unknown as {options:ConstructorParameters<typeof MachineBridge>[0]}).options;
+ for(const reconnectBaseMs of [0,9,10.5,1001,Number.NaN])expect(()=>new MachineBridge({...options,reconnectBaseMs})).toThrow(new MachineError('invalid-reconnect-base'));
+ for(const reconnectBaseMs of [10,1000])expect(()=>new MachineBridge({...options,reconnectBaseMs})).not.toThrow();
+});
