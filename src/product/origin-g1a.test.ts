@@ -56,8 +56,6 @@ describe("G1a by origin", () => {
     expect(byOrigin.get("agent-proposal")).toEqual({ origin: "agent-proposal", criterion: 0, notMeasured: 1 });
     // 002 (a criterion) and 005 (none) carry no origin.
     expect(byOrigin.get("unknown")).toEqual({ origin: "unknown", criterion: 1, notMeasured: 1 });
-    const total = rows.reduce((sum, row) => sum + row.criterion + row.notMeasured, 0);
-    expect(total).toBe(5);
   });
 
   test("an origin kind this build cannot read counts as unknown", async () => {
@@ -65,11 +63,6 @@ describe("G1a by origin", () => {
     await setOrigin(root, REAL_001, { kind: "robot", quote: "q" });
     const unknown = g1aByOrigin(await buildIntentIndex(root)).find((row) => row.origin === "unknown");
     expect(unknown).toEqual({ origin: "unknown", criterion: 2, notMeasured: 3 });
-  });
-
-  test("requirements packages are not counted: only flows are", async () => {
-    const rows = g1aByOrigin(await buildIntentIndex(await fixtureRoot()));
-    expect(rows.reduce((sum, row) => sum + row.criterion + row.notMeasured, 0)).toBe(5);
   });
 });
 

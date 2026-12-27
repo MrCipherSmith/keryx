@@ -99,25 +99,15 @@ describe("release-tag", () => {
     expect(calls.some((c) => c[0] === "tag" && c[1] === "-a")).toBe(false);
   });
 
-  test("a pending job refuses", () => {
-    const { deps } = fake({ job: { status: "in_progress", conclusion: null } });
+  test.each([
+    ["a pending job refuses", { job: { status: "in_progress", conclusion: null } }, "still in_progress"],
+    ["a missing run refuses", { runs: [] }, "No ci.yml run on main"],
+    ["a run without the typecheck-and-tests job refuses", { job: null }, `no ${CI_JOB} job`],
+  ] as const)("%s", (_name, setup, message) => {
+    const { deps } = fake(setup as Setup);
     const r = releaseTag({ ...base, version: "0.6.10" }, deps);
     expect(r.ok).toBe(false);
-    expect(r.message).toContain("still in_progress");
-  });
-
-  test("a missing run refuses", () => {
-    const { deps } = fake({ runs: [] });
-    const r = releaseTag({ ...base, version: "0.6.10" }, deps);
-    expect(r.ok).toBe(false);
-    expect(r.message).toContain("No ci.yml run on main");
-  });
-
-  test("a run without the typecheck-and-tests job refuses", () => {
-    const { deps } = fake({ job: null });
-    const r = releaseTag({ ...base, version: "0.6.10" }, deps);
-    expect(r.ok).toBe(false);
-    expect(r.message).toContain(`no ${CI_JOB} job`);
+    expect(r.message).toContain(message);
   });
 
   test("a package.json version mismatch refuses before any CI lookup", () => {

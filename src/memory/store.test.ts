@@ -71,7 +71,7 @@ test("defaults status/confidence and empty placeholder summary", () => {
 // fields must parse following the file's existing conventions: a
 // "Confirmed-By" bullet under ## Provenance (alongside Source/Link/Created),
 // and a top-level "Caveat:" header field (alongside Version/Type/Status).
-test("AFC-25: parses a confirming participant and a caveat from provenance/header conventions", () => {
+test("AFC-25: parses an author, a confirming participant and a caveat from provenance/header conventions", () => {
   const md = `# Title Here
 
 Version: 0.1.0
@@ -88,36 +88,6 @@ A real summary here.
 
 - Source: review
 - Link: docs/x.md
-- Confirmed-By: reviewer:alice
-- Created: 2026-01-01
-- Updated: 2026-02-02
-`;
-  const entry = parseEntry("/abs/x.md", "decisions/x.md", "decision", md);
-  expect(entry.confirmedBy).toBe("reviewer:alice");
-  expect(entry.caveat).toBe("rollout deferred to Q3 pending security sign-off");
-});
-
-// T20 finding 2 (flow 234 review, BLOCKER): AC6 requires an "author" carrier
-// alongside the confirming participant, but no field existed on MemoryEntry,
-// nothing parsed it from disk, and nothing appeared in the compressed report.
-// Parses following the same convention as Confirmed-By: an "Author" bullet
-// under ## Provenance.
-test("T20 finding 2: parses an author from the Provenance section, same convention as Confirmed-By", () => {
-  const md = `# Title Here
-
-Version: 0.1.0
-Type: decision
-Status: accepted
-Confidence: high
-
-## Summary
-
-A real summary here.
-
-## Provenance
-
-- Source: review
-- Link: docs/x.md
 - Author: author:carol
 - Confirmed-By: reviewer:alice
 - Created: 2026-01-01
@@ -125,6 +95,8 @@ A real summary here.
 `;
   const entry = parseEntry("/abs/x.md", "decisions/x.md", "decision", md);
   expect(entry.author).toBe("author:carol");
+  expect(entry.confirmedBy).toBe("reviewer:alice");
+  expect(entry.caveat).toBe("rollout deferred to Q3 pending security sign-off");
 });
 
 // Flow 313 (W4) review R1-F3: `parseEntry`'s Source-Harness/Target-Harnesses
@@ -219,62 +191,6 @@ s
   expect(entry.targetHarnessesInvalid).toBe(true);
 });
 
-// Flow 313 (W4) review R2-F5: JS regex "." and "$" (without "m") both treat
-// "\r" as a line terminator "." never matches and "$" can't reach past — so
-// a CRLF (or lone-CR) file used to fail EVERY per-line header/field pattern
-// in this module, not merely mis-parse them. Discriminating: on pre-fix code
-// (content.split("\n") only, no normalisation) `Status:` and
-// `Target-Harnesses:` both fail to match a line ending in "\r", so
-// `entry.status` falls back to "draft" and `entry.targetHarnesses` reads as
-// null (unrestricted) instead of the real restriction — this asserts
-// neither happens.
-test("R2-F5: a CRLF-authored entry parses Status and Target-Harnesses instead of losing them", () => {
-  const lines = [
-    "# Title",
-    "",
-    "Version: 0.1.0",
-    "Type: decision",
-    "Status: accepted",
-    "Source-Harness: claude",
-    "Target-Harnesses: codex",
-    "",
-    "## Summary",
-    "",
-    "A summary.",
-    "",
-  ];
-  const crlf = lines.join("\r\n");
-  const entry = parseEntry("/abs/crlf.md", "decisions/crlf.md", "decision", crlf);
-  expect(entry.status).toBe("accepted");
-  expect(entry.sourceHarness).toBe("claude");
-  expect(entry.targetHarnesses).toEqual(["codex"]);
-  expect(entry.targetHarnessesInvalid).toBe(false);
-});
-
-// Same discriminating shape as above, but with a lone CR (old Mac-style)
-// line ending instead of CRLF — `\r` alone also breaks "." / "$" the same
-// way, independent of whether it is paired with a following "\n".
-test("R2-F5: a lone-CR-authored entry parses Status and Target-Harnesses instead of losing them", () => {
-  const lines = [
-    "# Title",
-    "",
-    "Version: 0.1.0",
-    "Type: decision",
-    "Status: accepted",
-    "Target-Harnesses: codex",
-    "",
-    "## Summary",
-    "",
-    "A summary.",
-    "",
-  ];
-  const cr = lines.join("\r");
-  const entry = parseEntry("/abs/cr.md", "decisions/cr.md", "decision", cr);
-  expect(entry.status).toBe("accepted");
-  expect(entry.targetHarnesses).toEqual(["codex"]);
-  expect(entry.targetHarnessesInvalid).toBe(false);
-});
-
 // Flow 313 (W4) review R3-F7 (re-listed under R2-F5), choke point d: the
 // shared `splitLogicalLines` handles U+2028/U+2029/U+0085 the same way it
 // already handles CRLF/CR — a `Target-Harnesses:` header separated from the
@@ -283,7 +199,11 @@ test("R2-F5: a lone-CR-authored entry parses Status and Target-Harnesses instead
 // `\r\n`/`\r`; `content.split("\n")` never split on U+2028/U+2029/U+0085 at
 // all, so the WHOLE file (title through Provenance) was one "line" and every
 // per-line pattern failed to match, exactly like the CRLF regression above.
+// CRLF and lone CR matter for the same reason: "." and "$" treat "\r" as a line
+// terminator, so a line still ending in it matched no header pattern.
 for (const [label, sep] of [
+  ["CRLF", "\r\n"],
+  ["a lone CR", "\r"],
   ["U+2028 LINE SEPARATOR", "\u2028"],
   ["U+2029 PARAGRAPH SEPARATOR", "\u2029"],
   ["U+0085 NEXT LINE", "\u0085"],

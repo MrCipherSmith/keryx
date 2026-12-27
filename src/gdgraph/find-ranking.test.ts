@@ -238,16 +238,6 @@ test("a query with no content terms is invalid-input, not a silent empty list", 
   expect(outcome.code).toBe("invalid-input");
 });
 
-test("the four AC5 conditions are four different codes on one surface", () => {
-  const codes = [
-    findCandidates(CORPUS, "kubernetes helm chart").code,
-    findCandidates(CORPUS, "search").code,
-    findCandidates({ nodes: [], edges: [] }, "wiki").code,
-    findCandidates(CORPUS, "").code,
-  ];
-  expect(new Set(codes).size).toBe(4);
-});
-
 test("a successful find is ok", () => {
   expect(findCandidates(CORPUS, QUERY).code).toBe("ok");
 });

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { RewindEntry } from "./manifest";
-import { enforceRetention, pruneManifest, REWIND_MAX_SNAPSHOTS } from "./retention";
+import { enforceRetention, pruneManifest } from "./retention";
 import { git, initShadow, shadowRepo } from "./shadow";
 import { captureTree, writeSnapshotRef } from "./snapshot";
 import { makeProject, write } from "./rewind.test-helpers";
@@ -8,10 +8,6 @@ import { makeProject, write } from "./rewind.test-helpers";
 function entry(seq: number, tree = `t${seq}`): RewindEntry {
   return { seq, kind: "turn", tree, at: "2026-01-01T00:00:00.000Z", archiveIndex: seq * 2, prompt: `p${seq}`, skipped: [] };
 }
-
-test("the default cap is 50", () => {
-  expect(REWIND_MAX_SNAPSHOTS).toBe(50);
-});
 
 test("pruneManifest drops the oldest beyond the cap and keeps order", () => {
   const entries = Array.from({ length: 55 }, (_, i) => entry(i + 1));

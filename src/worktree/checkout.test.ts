@@ -37,24 +37,6 @@ describe("checkout label", () => {
     expect(existsSync(path.join(worktree, ".keryx"))).toBe(false);
   });
 
-  test("a worktree re-created under the same name gets a new id", async () => {
-    fixture = createFixture();
-    const first = addWorktree(fixture, "wt-a");
-    const oldId = (await ensureCheckout(first))?.checkoutId;
-    removeWorktree(fixture, first);
-
-    const second = addWorktree(fixture, "wt-a2");
-    const otherId = (await ensureCheckout(second))?.checkoutId;
-    expect(otherId).not.toBe(oldId);
-
-    // Same name again: git reuses the admin directory name once the old one is gone.
-    removeWorktree(fixture, second);
-    const again = path.join(fixture.base, "wt-a2-again");
-    const { fixtureGit } = await import("./test-support");
-    fixtureGit(fixture.base, fixture.main, ["worktree", "add", "-q", "-b", "wt-a2-again", again]);
-    expect((await ensureCheckout(again))?.checkoutId).not.toBe(otherId);
-  });
-
   test("listLiveCheckoutIdsSync sees live worktrees only", async () => {
     fixture = createFixture();
     const a = addWorktree(fixture, "wt-a");

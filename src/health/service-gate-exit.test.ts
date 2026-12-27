@@ -121,7 +121,7 @@ test("gate() fails closed on an unrecognized/corrupted status instead of falling
  * but not the object `{status, reasons}` `gate()` expects — made
  * `latest.gate.status` throw a raw `TypeError` out of the method instead of
  * the module's own "no report; run `keryx health run` first" refusal that
- * already exists one branch up for a genuinely absent report. Both fixtures
+ * already exists one branch up for a genuinely absent report. The fixtures
  * below write raw JSON directly (not through `writeLatestGate`, which always
  * writes a well-shaped `gate` object) to reach that shape hole through the
  * real `readLatest()` parse path.
@@ -133,31 +133,6 @@ async function writeRawLatest(root: string, payload: unknown): Promise<void> {
   await writeFile(path.join(artifacts, "latest.json"), `${JSON.stringify(payload)}\n`, "utf8");
 }
 
-test("gate() treats a stored report with no gate key as unusable evidence, not a thrown error", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "keryx-health-gate-exit-no-gate-key-"));
-  try {
-    await writeRawLatest(root, {
-      schemaVersion: 2,
-      generatedAt: "2026-09-06T00:00:00.000Z",
-      scope: "project",
-      strict: true,
-      gitRef: null,
-      sources: [],
-      metrics: [],
-      findings: [],
-      // no `gate` key at all
-    });
-    const service = createCodeHealthService();
-
-    const result = await service.gate({ cwd: root });
-    expect(result.status).toBe("fail");
-    expect(result.exitCode).toBe(1);
-    expect(result.reasons).toEqual(["no report; run `keryx health run` first"]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 /**
  * T43: the same fixture set one level out — the stored report itself is not an
  * object, or does not parse at all. These outcomes were correct before this
@@ -168,8 +143,20 @@ test("gate() treats a stored report with no gate key as unusable evidence, not a
  * now decided by the shape-aware reader before any member is touched, and these
  * rows pin that the verdict did not move.
  */
-test("gate() treats a stored report that is not an object, or does not parse, as unusable evidence", async () => {
-  for (const body of ["null", '"pass"', "[]", "42", "{not json", "", "   \n "]) {
+test("gate() treats a stored report that is not an object, does not parse, or has no gate object, as unusable evidence", async () => {
+  const sound = {
+    schemaVersion: 2,
+    generatedAt: "2026-09-06T00:00:00.000Z",
+    scope: "project",
+    strict: true,
+    gitRef: null,
+    sources: [],
+    metrics: [],
+    findings: [],
+  };
+  const noGate = JSON.stringify(sound);
+  const gateArray = JSON.stringify({ ...sound, gate: [] });
+  for (const body of ["null", '"pass"', "[]", "42", "{not json", "", "   \n ", noGate, gateArray]) {
     const root = await mkdtemp(path.join(tmpdir(), "keryx-health-gate-exit-nonobject-"));
     try {
       const artifacts = path.join(root, ".metaproject", "data", "health", "artifacts");
@@ -187,31 +174,6 @@ test("gate() treats a stored report that is not an object, or does not parse, as
   }
 });
 
-test("gate() treats a stored report whose gate is a bare array as unusable evidence, not a thrown error", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "keryx-health-gate-exit-gate-array-"));
-  try {
-    await writeRawLatest(root, {
-      schemaVersion: 2,
-      generatedAt: "2026-09-06T00:00:00.000Z",
-      scope: "project",
-      strict: true,
-      gitRef: null,
-      gate: [],
-      sources: [],
-      metrics: [],
-      findings: [],
-    });
-    const service = createCodeHealthService();
-
-    const result = await service.gate({ cwd: root });
-    expect(result.status).toBe("fail");
-    expect(result.exitCode).toBe(1);
-    expect(result.reasons).toEqual(["no report; run `keryx health run` first"]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 /**
  * T57 F-003: `hasGateShape` validated `gate` but not the rest of the shape,
  * so a stored report whose `gate` is perfectly well-formed but whose
@@ -223,7 +185,10 @@ test("gate() treats a stored report whose gate is a bare array as unusable evide
  * `explain()` — mirroring the reviewer's own probe rows E18/E19
  * (`T57-health.ts`).
  */
-test("a stored report with a sound gate but ABSENT metrics/sources/findings is unusable evidence at gate(), status() and explain(), not a thrown error", async () => {
+test.each([
+  ["ABSENT metrics/sources/findings", { gate: { status: "pass", reasons: [] } }],
+  ["metrics as a STRING", { gate: { status: "fail", reasons: ["v"] }, metrics: "not-an-array", sources: [], findings: [] }],
+])("a stored report with a sound gate but %s is unusable evidence at gate(), status() and explain(), not a thrown error", async (_name, shape) => {
   const root = await mkdtemp(path.join(tmpdir(), "keryx-health-gate-exit-no-metrics-"));
   try {
     await writeRawLatest(root, {
@@ -232,8 +197,7 @@ test("a stored report with a sound gate but ABSENT metrics/sources/findings is u
       scope: "project",
       strict: true,
       gitRef: null,
-      gate: { status: "pass", reasons: [] },
-      // no `metrics`, `sources`, or `findings` key at all
+      ...shape,
     });
     const service = createCodeHealthService();
 
@@ -252,39 +216,6 @@ test("a stored report with a sound gate but ABSENT metrics/sources/findings is u
     expect(explainResult.found).toBe(false);
     expect(explainResult.metrics).toBeNull();
     expect(explainResult.findings).toEqual([]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("a stored report with a sound gate but metrics as a STRING is unusable evidence at gate(), status() and explain(), not a thrown error", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "keryx-health-gate-exit-metrics-string-"));
-  try {
-    await writeRawLatest(root, {
-      schemaVersion: 2,
-      generatedAt: "2026-09-06T00:00:00.000Z",
-      scope: "project",
-      strict: true,
-      gitRef: null,
-      gate: { status: "fail", reasons: ["v"] },
-      metrics: "not-an-array",
-      sources: [],
-      findings: [],
-    });
-    const service = createCodeHealthService();
-
-    const gateResult = await service.gate({ cwd: root });
-    expect(gateResult.status).toBe("fail");
-    expect(gateResult.exitCode).toBe(1);
-    expect(gateResult.reasons).toEqual(["no report; run `keryx health run` first"]);
-
-    const statusResult = await service.status({ cwd: root });
-    expect(statusResult.gate).toBeNull();
-    expect(statusResult.projectScore).toBeNull();
-
-    const explainResult = await service.explain({ cwd: root, target: "project" });
-    expect(explainResult.found).toBe(false);
-    expect(explainResult.metrics).toBeNull();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

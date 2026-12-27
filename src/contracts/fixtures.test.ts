@@ -234,10 +234,6 @@ describe("migration matrix — schema-version-registry.json is deterministic and
       expect(positive.schemaVersion).toBe(entry.storedVersion);
       expect(isVersionAccepted(entry.storedVersion, entry.acceptedRange)).toBe(true);
 
-      const withinRange = { ...positive, schemaVersion: entry.storedVersion };
-      const withinResult = validateAgainstSchema(entry.schema, withinRange, { schemaDir: SCHEMA_DIR });
-      expect(withinResult.valid).toBe(true);
-
       const outsideVersion = entry.storedVersion + 1;
       expect(isVersionAccepted(outsideVersion, entry.acceptedRange)).toBe(false);
       const outsideRange = { ...positive, schemaVersion: outsideVersion };

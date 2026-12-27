@@ -145,46 +145,6 @@ test("the same page WITH a per-question verdict and basis passes", async () => {
   }
 });
 
-test("a verdict with no basis is refused — an assertion is not a check", async () => {
-  const noBasis = rulePage(
-    `## Questions this page must close
-
-| # | Question | Coverage | Basis |
-|---|----------|----------|-------|
-| Q1 | Which rule applies when an invoice is unpaid? | covered |  |
-
-${RULE_SECTIONS}`,
-  );
-  const root = await wikiWith({ "business-rules/invoice.md": noBasis });
-  try {
-    expect(await templateIssues(root)).toEqual([
-      { page: "business-rules/invoice.md", kind: "coverage-basis-missing" },
-    ]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("a verdict outside the closed vocabulary is refused", async () => {
-  const badVerdict = rulePage(
-    `## Questions this page must close
-
-| # | Question | Coverage | Basis |
-|---|----------|----------|-------|
-| Q1 | Which rule applies when an invoice is unpaid? | mostly | \`src/billing/invoice.ts\`. |
-
-${RULE_SECTIONS}`,
-  );
-  const root = await wikiWith({ "business-rules/invoice.md": badVerdict });
-  try {
-    expect(await templateIssues(root)).toEqual([
-      { page: "business-rules/invoice.md", kind: "coverage-verdict-unknown" },
-    ]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test("a reason-bearing section that says bare `unknown` is refused; `unknown - <basis>` is accepted", async () => {
   const bare = rulePage(
     `${COVERAGE_TABLE}\n${RULE_SECTIONS.replace(

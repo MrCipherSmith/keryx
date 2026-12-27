@@ -149,17 +149,16 @@ describe("clean multi-ecosystem manifests", () => {
     expect(result.tags.fastapi).toBe(false);
   });
 
-  test("Cargo.toml", async () => {
-    const fs = fakeFs({ "/repo/Cargo.toml": '[package]\nname = "app"\nversion = "0.1.0"\n' });
+  test.each([
+    ["Cargo.toml", "/repo/Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n', "rust"],
+    ["Dockerfile", "/repo/Dockerfile", "FROM node:20\n", "docker"],
+    ["*.tf at root", "/repo/main.tf", 'resource "null_resource" "x" {}\n', "terraform"],
+    ["*.sql at root", "/repo/schema.sql", "CREATE TABLE t (id INT);\n", "sql"],
+  ] as const)("%s", async (_name, path, content, tag) => {
+    const fs = fakeFs({ [path]: content });
     const result = await detectStack("/repo", { fs });
-    expect(result.tags.rust).toBe(true);
+    expect(result.tags[tag]).toBe(true);
     expect(result.uncertain).toBe(false);
-  });
-
-  test("Dockerfile", async () => {
-    const fs = fakeFs({ "/repo/Dockerfile": "FROM node:20\n" });
-    const result = await detectStack("/repo", { fs });
-    expect(result.tags.docker).toBe(true);
   });
 
   test(".github/workflows", async () => {
@@ -169,18 +168,6 @@ describe("clean multi-ecosystem manifests", () => {
     );
     const result = await detectStack("/repo", { fs });
     expect(result.tags["github-actions"]).toBe(true);
-  });
-
-  test("*.tf at root", async () => {
-    const fs = fakeFs({ "/repo/main.tf": 'resource "null_resource" "x" {}\n' });
-    const result = await detectStack("/repo", { fs });
-    expect(result.tags.terraform).toBe(true);
-  });
-
-  test("*.sql at root", async () => {
-    const fs = fakeFs({ "/repo/schema.sql": "CREATE TABLE t (id INT);\n" });
-    const result = await detectStack("/repo", { fs });
-    expect(result.tags.sql).toBe(true);
   });
 
   test("pom.xml with spring-boot", async () => {
@@ -194,12 +181,12 @@ describe("clean multi-ecosystem manifests", () => {
 });
 
 describe("no signal for a family", () => {
-  test("empty repo: every tag false, uncertain false, reason non-empty", async () => {
+  test("empty repo: every tag false, uncertain false, reason names no path", async () => {
     const fs = fakeFs({});
     const result = await detectStack("/repo", { fs });
     expect(result.uncertain).toBe(false);
     expect(Object.values(result.tags).every((v) => v === false)).toBe(true);
-    expect(result.reason.length).toBeGreaterThan(0);
+    expect(result.reason).toBe("no known stack signals found at the repository root");
     expect(result.matched).toEqual([]);
   });
 });
@@ -497,29 +484,18 @@ describe("F1: fail-open on a read error other than absent", () => {
     }
   });
 
-  test("EIO on pyproject.toml marks python family uncertain and names the code", async () => {
-    const fs = faultyFs("/repo/pyproject.toml", "EIO");
+  test.each([
+    ["EIO on pyproject.toml marks python family uncertain and names the code", "/repo/pyproject.toml", "EIO", "manifest:pyproject.toml", "python"],
+    ["EACCES on Cargo.toml (markerFileSignal) marks rust uncertain", "/repo/Cargo.toml", "EACCES", "manifest:Cargo.toml", "rust"],
+    ["EACCES on pom.xml (jvmManifestSignal) marks jvm-family tags uncertain", "/repo/pom.xml", "EACCES", "manifest:pom.xml", "java"],
+    ["EACCES readDir on .github/workflows marks github-actions uncertain", "/repo/.github/workflows", "EACCES", "marker:github-workflows", "github-actions"],
+  ] as const)("%s", async (_name, path, code, id, tag) => {
+    const fs = faultyFs(path, code);
     const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "manifest:pyproject.toml");
+    const signal = result.perSignal.find((s) => s.signal === id);
     expect(signal?.uncertain).toBe(true);
-    expect(signal?.reason).toContain("EIO");
-    expect(result.tags.python).toBe(true);
-  });
-
-  test("EACCES on Cargo.toml (markerFileSignal) marks rust uncertain", async () => {
-    const fs = faultyFs("/repo/Cargo.toml", "EACCES");
-    const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "manifest:Cargo.toml");
-    expect(signal?.uncertain).toBe(true);
-    expect(result.tags.rust).toBe(true);
-  });
-
-  test("EACCES on pom.xml (jvmManifestSignal) marks jvm-family tags uncertain", async () => {
-    const fs = faultyFs("/repo/pom.xml", "EACCES");
-    const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "manifest:pom.xml");
-    expect(signal?.uncertain).toBe(true);
-    expect(result.tags.java).toBe(true);
+    expect(signal?.reason).toContain(code);
+    expect(result.tags[tag]).toBe(true);
   });
 
   test("EACCES readDir on the repository root marks dotnet, terraform, and sql uncertain", async () => {
@@ -536,14 +512,6 @@ describe("F1: fail-open on a read error other than absent", () => {
     expect(result.tags.sql).toBe(true);
     // The extension scan also reads the repo root, so c-cpp goes uncertain too.
     expect(result.tags["c-cpp"]).toBe(true);
-  });
-
-  test("EACCES readDir on .github/workflows marks github-actions uncertain", async () => {
-    const fs = faultyFs("/repo/.github/workflows", "EACCES");
-    const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "marker:github-workflows");
-    expect(signal?.uncertain).toBe(true);
-    expect(result.tags["github-actions"]).toBe(true);
   });
 
   test("EACCES readDir on a nested subdirectory during the extension scan marks c-cpp uncertain", async () => {
@@ -571,16 +539,7 @@ describe("F1: fail-open on a read error other than absent", () => {
   });
 });
 
-describe("F12: empty repo reason has no absolute path", () => {
-  test("'no known stack signals' reason names no path at all", async () => {
-    const fs = fakeFs({});
-    const result = await detectStack("/repo", { fs });
-    expect(result.reason).toBe("no known stack signals found at the repository root");
-    expect(result.reason).not.toContain("/repo");
-  });
-});
-
-describe("F14: pyproject broken-TOML heuristic tolerates valid multi-line/nested arrays", () => {
+describe("F14 / R2-9: pyproject broken-TOML heuristic (multi-line arrays, escaped backslashes, triple-quoted strings)", () => {
   test("a valid multi-line array of arrays is not flagged broken", async () => {
     const fs = fakeFs({
       "/repo/pyproject.toml":
@@ -593,130 +552,46 @@ describe("F14: pyproject broken-TOML heuristic tolerates valid multi-line/nested
     expect(result.tags.python).toBe(true);
   });
 
-  test("a valid multi-line array with an inline table element is not flagged broken", async () => {
-    const fs = fakeFs({
-      "/repo/pyproject.toml":
-        '[tool.poetry]\nname = "app"\nauthors = [\n    { name = "A", email = "a@example.com" },\n]\n',
-    });
+  test.each<[string, string, boolean, RegExp | undefined]>([
+    ["a valid multi-line array with an inline table element is not flagged broken", '[tool.poetry]\nname = "app"\nauthors = [\n    { name = "A", email = "a@example.com" },\n]\n', false, undefined],
+    ["a double quote inside a single-quoted string does not unbalance the quote count", "[tool.poetry]\nname = 'a \"quoted\" word'\n", false, undefined],
+    ["a genuinely unterminated table header is still flagged uncertain", '[tool.poetry\nname = "broken"\n', true, /structurally broken/],
+    ["a genuinely unterminated array is still flagged uncertain", '[tool.poetry]\nname = "app"\nmatrix = [\n    [1, 2],\n    [3, 4],\n', true, undefined],
+    ["an odd number of real unbalanced double quotes is still flagged uncertain", '[tool.poetry]\nname = "unterminated\n', true, /unbalanced quotes/],
+    ["an escaped backslash right before the closing quote does not unbalance the string", '[tool.poetry]\nname = "app"\nwin = "C:\\\\"\n', false, undefined],
+    // R3-5 (flow 309 review round 3): the original fixture ("[docs]") has
+    // BALANCED brackets, so it doesn't discriminate — the pre-fix code (no
+    // `"""` tracking; brackets/quotes scanned in "normal" state at all times,
+    // and a bare `\n` inside a `"` string silently resets to "normal" rather
+    // than flagging anything) also nets depth 0 for a balanced `[`...`]` pair,
+    // regardless of whether it understands triple-quoted strings at all.
+    // Rewritten with an UNBALANCED `[` (no closing `]`) inside the `"""`
+    // body: the fixed state machine must recognize this is string content
+    // (not table/array syntax) to still report `uncertain: false`; the
+    // pre-fix code counts the stray `[` in "normal" state and reports
+    // `uncertain: true` (verified against detect.ts@358c8d70, restored in a
+    // scratch copy).
+    ["an unbalanced '[' inside a triple-quoted \"\"\" string is content, not a table header (R3-5: discriminating fixture)", '[tool.poetry]\nname = "app"\ndescription = """\nSee [docs for more.\n"""\n', false, undefined],
+    // R3-5: a basic (single-line) string that ends in an escaped backslash
+    // pair, immediately followed on the SAME line by a genuinely unbalanced
+    // `[`. The pre-fix code's closing-quote check only looked at the single
+    // PRECEDING character (`text[i - 1] !== "\\"`), so the last of a `\\`
+    // pair reads as "this quote is escaped" and the string never closes —
+    // everything after it, including the real stray `[`, is silently
+    // swallowed as (mistaken) string content until the next bare newline
+    // resets to "normal" with nothing flagged. The fixed code consumes an
+    // escape pair (`\\`) two characters at a time, so it closes the string
+    // correctly and then genuinely finds the unterminated `[` that follows.
+    ["an escaped-backslash-terminated string followed by a real unbalanced '[' on the same line is still caught (R3-5: discriminating fixture)", '[tool.poetry]\nname = "app"\nwin = "C:\\\\" extra = [\n', true, /unterminated table header or array/],
+    ["a valid triple-quoted ''' literal string spanning lines is not flagged broken", "[tool.poetry]\nname = 'app'\npattern = '''\nC:\\Users\\[name]\n'''\n", false, undefined],
+    ["a triple-quoted \"\"\" string never closed by EOF is flagged uncertain", '[tool.poetry]\nname = "app"\ndescription = """\nSee [docs\n', true, /unterminated string/],
+    ["a triple-quoted ''' string never closed by EOF is flagged uncertain", "[tool.poetry]\nname = 'app'\npattern = '''\nC:\\Users\\open\n", true, /unterminated string/],
+  ])("%s", async (_name, toml, uncertain, reason) => {
+    const fs = fakeFs({ "/repo/pyproject.toml": toml });
     const result = await detectStack("/repo", { fs });
     const signal = result.perSignal.find((s) => s.signal === "manifest:pyproject.toml");
-    expect(signal?.uncertain).toBe(false);
-  });
-
-  test("a double quote inside a single-quoted string does not unbalance the quote count", async () => {
-    const fs = fakeFs({
-      "/repo/pyproject.toml": "[tool.poetry]\nname = 'a \"quoted\" word'\n",
-    });
-    const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "manifest:pyproject.toml");
-    expect(signal?.uncertain).toBe(false);
-  });
-
-  test("a genuinely unterminated table header is still flagged uncertain", async () => {
-    const fs = fakeFs({ "/repo/pyproject.toml": '[tool.poetry\nname = "broken"\n' });
-    const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "manifest:pyproject.toml");
-    expect(signal?.uncertain).toBe(true);
-    expect(signal?.reason).toMatch(/structurally broken/);
-  });
-
-  test("a genuinely unterminated array is still flagged uncertain", async () => {
-    const fs = fakeFs({
-      "/repo/pyproject.toml": '[tool.poetry]\nname = "app"\nmatrix = [\n    [1, 2],\n    [3, 4],\n',
-    });
-    const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "manifest:pyproject.toml");
-    expect(signal?.uncertain).toBe(true);
-  });
-
-  test("an odd number of real unbalanced double quotes is still flagged uncertain", async () => {
-    const fs = fakeFs({ "/repo/pyproject.toml": '[tool.poetry]\nname = "unterminated\n' });
-    const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "manifest:pyproject.toml");
-    expect(signal?.uncertain).toBe(true);
-    expect(signal?.reason).toMatch(/unbalanced quotes/);
-  });
-});
-
-describe("R2-9: escaped backslashes and triple-quoted strings", () => {
-  test("an escaped backslash right before the closing quote does not unbalance the string", async () => {
-    const fs = fakeFs({
-      "/repo/pyproject.toml": '[tool.poetry]\nname = "app"\nwin = "C:\\\\"\n',
-    });
-    const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "manifest:pyproject.toml");
-    expect(signal?.uncertain).toBe(false);
-  });
-
-  // R3-5 (flow 309 review round 3): the original fixture ("[docs]") has
-  // BALANCED brackets, so it doesn't discriminate — the pre-fix code (no
-  // `"""` tracking; brackets/quotes scanned in "normal" state at all times,
-  // and a bare `\n` inside a `"` string silently resets to "normal" rather
-  // than flagging anything) also nets depth 0 for a balanced `[`...`]` pair,
-  // regardless of whether it understands triple-quoted strings at all.
-  // Rewritten with an UNBALANCED `[` (no closing `]`) inside the `"""`
-  // body: the fixed state machine must recognize this is string content
-  // (not table/array syntax) to still report `uncertain: false`; the
-  // pre-fix code counts the stray `[` in "normal" state and reports
-  // `uncertain: true` (verified against detect.ts@358c8d70, restored in a
-  // scratch copy).
-  test("an unbalanced '[' inside a triple-quoted \"\"\" string is content, not a table header (R3-5: discriminating fixture)", async () => {
-    const fs = fakeFs({
-      "/repo/pyproject.toml":
-        '[tool.poetry]\nname = "app"\ndescription = """\nSee [docs for more.\n"""\n',
-    });
-    const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "manifest:pyproject.toml");
-    expect(signal?.uncertain).toBe(false);
-  });
-
-  // R3-5: a basic (single-line) string that ends in an escaped backslash
-  // pair, immediately followed on the SAME line by a genuinely unbalanced
-  // `[`. The pre-fix code's closing-quote check only looked at the single
-  // PRECEDING character (`text[i - 1] !== "\\"`), so the last of a `\\`
-  // pair reads as "this quote is escaped" and the string never closes —
-  // everything after it, including the real stray `[`, is silently
-  // swallowed as (mistaken) string content until the next bare newline
-  // resets to "normal" with nothing flagged. The fixed code consumes an
-  // escape pair (`\\`) two characters at a time, so it closes the string
-  // correctly and then genuinely finds the unterminated `[` that follows.
-  test("an escaped-backslash-terminated string followed by a real unbalanced '[' on the same line is still caught (R3-5: discriminating fixture)", async () => {
-    const fs = fakeFs({
-      "/repo/pyproject.toml": '[tool.poetry]\nname = "app"\nwin = "C:\\\\" extra = [\n',
-    });
-    const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "manifest:pyproject.toml");
-    expect(signal?.uncertain).toBe(true);
-    expect(signal?.reason).toMatch(/unterminated table header or array/);
-  });
-
-  test("a valid triple-quoted ''' literal string spanning lines is not flagged broken", async () => {
-    const fs = fakeFs({
-      "/repo/pyproject.toml": "[tool.poetry]\nname = 'app'\npattern = '''\nC:\\Users\\[name]\n'''\n",
-    });
-    const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "manifest:pyproject.toml");
-    expect(signal?.uncertain).toBe(false);
-  });
-
-  test("a triple-quoted \"\"\" string never closed by EOF is flagged uncertain", async () => {
-    const fs = fakeFs({
-      "/repo/pyproject.toml": '[tool.poetry]\nname = "app"\ndescription = """\nSee [docs\n',
-    });
-    const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "manifest:pyproject.toml");
-    expect(signal?.uncertain).toBe(true);
-    expect(signal?.reason).toMatch(/unterminated string/);
-  });
-
-  test("a triple-quoted ''' string never closed by EOF is flagged uncertain", async () => {
-    const fs = fakeFs({
-      "/repo/pyproject.toml": "[tool.poetry]\nname = 'app'\npattern = '''\nC:\\Users\\open\n",
-    });
-    const result = await detectStack("/repo", { fs });
-    const signal = result.perSignal.find((s) => s.signal === "manifest:pyproject.toml");
-    expect(signal?.uncertain).toBe(true);
-    expect(signal?.reason).toMatch(/unterminated string/);
+    expect(signal?.uncertain).toBe(uncertain);
+    if (reason !== undefined) expect(signal?.reason).toMatch(reason);
   });
 });
 

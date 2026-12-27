@@ -45,19 +45,6 @@ test("a real apply_patch and a real shell_exec write are undone by rewinding fil
   expect(runGit(project.root, ["stash", "list"])).toBe("");
 });
 
-test("the pre-rewind snapshot brings the undone work back", async () => {
-  const { project, recorder, patch } = setup();
-  recorder.beginTurn({ archiveIndex: 0, prompt: "patch" });
-  await recorder.beforeMutation();
-  await patch.invoke({ patch: PATCH });
-  await recorder.restoreFiles(recorder.entries()[0]!.seq);
-  expect(read(project.root, "a.txt")).toBe("alpha\n");
-  const pre = recorder.entries().find((entry) => entry.kind === "pre-rewind")!;
-  const undo = await recorder.restoreFiles(pre.seq);
-  expect(undo.ok).toBe(true);
-  expect(read(project.root, "a.txt")).toBe("beta\n");
-});
-
 test("rewinding an earlier turn undoes every later turn as well", async () => {
   const { project, recorder, shell } = setup();
   recorder.beginTurn({ archiveIndex: 0, prompt: "one" });

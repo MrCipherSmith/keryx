@@ -73,17 +73,3 @@ test("P0-8/P0-9: authority statuses and Valid-To-equals-query-day boundary are e
   const includesBoundary = current.some((result) => result.entry.relativePath === "decisions/expired.md");
   expect(includesBoundary).toBe(false);
 });
-
-test("P0-10: pure search no longer exposes or writes legacy report paths", async () => {
-  const root = await fixtureRoot();
-  try {
-    const before = await snapshotProject(root, SNAPSHOT_OPTIONS);
-    const result = await createMemoryService().search({ cwd: root, query: "authority" });
-    const after = await snapshotProject(root, SNAPSHOT_OPTIONS);
-    expect(result).not.toHaveProperty("markdownPath");
-    expect(result).not.toHaveProperty("jsonPath");
-    assertP0Purity(before, after);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});

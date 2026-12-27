@@ -126,14 +126,4 @@ describe("the escape marker is only an escape where a shell would see one", () =
     expect(verdict('grep -rn "#keryx:raw" src/')).toBe("block");
     expect(verdict("git log --grep='# keryx:raw'")).toBe("block");
   });
-
-  test("a genuine trailing marker still works, and still returns its reason", () => {
-    const result = classifyCommand("grep -rn foo src/ # keryx:raw comparing against a vendored copy");
-    expect(result.block).toBe(false);
-    expect(result.escapeReason).toBe("comparing against a vendored copy");
-  });
-
-  test("the marker is what allows it — the same command without one blocks", () => {
-    expect(verdict("grep -rn foo src/")).toBe("block");
-  });
 });

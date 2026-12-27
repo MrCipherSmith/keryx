@@ -36,13 +36,6 @@ test("healthScore normalizes per LOC and clamps to [0,100]", () => {
   expect(healthScore({ risk: 9999, coverage: 0, complexity: 0, loc: 10 }, C)).toBe(0);
 });
 
-test("trendOf classifies against baseline", () => {
-  expect(trendOf(95, 90)).toBe("improved");
-  expect(trendOf(85, 90)).toBe("regressed");
-  expect(trendOf(91, 90)).toBe("stable");
-  expect(trendOf(90, null)).toBe("unknown");
-});
-
 test("trendOf keeps the exact ±2 deadband while regressionScore records every decline", () => {
   expect([trendOf(87, 90), trendOf(88, 90), trendOf(89, 90), trendOf(90, 90), trendOf(91, 90), trendOf(92, 90), trendOf(93, 90), trendOf(90, null)]).toEqual([
     "regressed", "stable", "stable", "stable", "stable", "stable", "improved", "unknown",

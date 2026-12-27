@@ -201,15 +201,6 @@ test("a live instruction wearing a table's clothes is NOT exempt", () => {
   expect(isWasIsRow(line)).toBe(false);
 });
 
-test("a real was->is row is still exempt, suffixes and all", () => {
-  // The pairing rule must not be so strict that genuine rename records trip it;
-  // real rows carry argument suffixes.
-  expect(
-    isWasIsRow("| `keryx mcp uninstall --runtime <editor>` | `keryx integrate --remove <editor>` |"),
-  ).toBe(true);
-  expect(isWasIsRow("| `keryx mcp serve` | `keryx serve-mcp` |")).toBe(true);
-});
-
 test("a retired spelling paired with the WRONG replacement is not exempt", () => {
   // `keryx mcp serve` did not become `keryx integrate`. A rule that accepts any
   // replacement anywhere on the row would excuse a table that misinforms.

@@ -57,7 +57,7 @@ test("returns deterministic citations from wiki + memory and never mutates the s
   const second = await wikiAsk({ cwd: root, question: "how are failed payments retried" });
 
   // Deterministic: two runs are byte-identical.
-  expect(second.answerMarkdown).toBe(first.answerMarkdown);
+  expect(second).toEqual(first);
   expect(first.citations.length).toBeGreaterThan(0);
 
   // Provenance is confined to this project's wiki/memory.
@@ -269,25 +269,6 @@ test("AC1 (wiki): a hyphenated Valid-From, the memory spelling, is honoured on t
 
   // Future-dated under either spelling, so it is not current and not cited.
   expect(paths).not.toContain("wiki/architecture/hyphenated-future.md");
-});
-
-test("repeated identical questions are byte-identical and leave the tree untouched", async () => {
-  await writeFile(
-    path.join(root, ".metaproject", "wiki", "architecture", "session-mode.md"),
-    "# Session mode\n\nStatus: accepted\n\nSession mode configures context switching between command runs.\n",
-    "utf8",
-  );
-
-  const first = await wikiAsk({ cwd: root, question: "session mode context switching" });
-  expect(first.citations).toContainEqual(
-    expect.objectContaining({ path: "wiki/architecture/session-mode.md" }),
-  );
-
-  const second = await wikiAsk({ cwd: root, question: "session mode context switching" });
-  // Determinism is what makes "the second run reused something it learned"
-  // observable at all: with nothing persisted, both runs must be identical.
-  expect(second).toEqual(first);
-  expect(await readRuntimeDictionary()).toBeNull();
 });
 
 // AFC-06 (flow 234) T22 -- AC1's second half: "historical режим явно

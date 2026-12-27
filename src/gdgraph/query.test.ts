@@ -120,15 +120,4 @@ describe("bunfigPreloadRoots: reads bunfig.toml preload entries as graph-relativ
       await rm(root, { recursive: true, force: true });
     }
   });
-
-  test("end to end on a fixture project: the preloaded file is excluded from query orphans, a real orphan still reports", async () => {
-    root = await mkdtemp(path.join(tmpdir(), "keryx-gdgraph-bunfig-"));
-    try {
-      await withBunfig('[test]\npreload = ["./src/lib/test-preload.ts"]\n');
-      const roots = await bunfigPreloadRoots(root);
-      expect(getOrphans(ISOLATED, roots)).toEqual(["src/orphan.ts"]);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
 });

@@ -332,9 +332,10 @@ test("per-file coverage with no `total` still counts as applied coverage", async
   }
 });
 
-test("a coverage report seen for the first time is new measurement: its penalty is not a regression", async () => {
+/** Metrics for one file at 40% coverage against a clean baseline, with `newSources` measured for the first time. */
+function metricsWithNewSources(newSources: string[]) {
   const file = "src/a.ts";
-  const metrics = await computeMetrics({
+  return computeMetrics({
     cwd: "/nonexistent-keryx-health-fixture",
     config: DEFAULT_HEALTH_CONFIG,
     findings: [],
@@ -342,27 +343,19 @@ test("a coverage report seen for the first time is new measurement: its penalty 
     coverage: { status: "available", total: 40, byFile: new Map([[file, 40]]) },
     churn: new Map(),
     baseline: new Map([["project", { health_score: 100, risk_score: 0 }]]),
-    newSources: new Set(["coverage"]),
+    newSources: new Set(newSources),
     sourceAnalysis: new Map([[file, { file, loc: 2000, complexity: [] }]]),
   });
-  const project = metrics.find((m) => m.key === "project");
+}
+
+test("a coverage report seen for the first time is new measurement: its penalty is not a regression", async () => {
+  const project = (await metricsWithNewSources(["coverage"])).find((m) => m.key === "project");
   expect(project?.health_score).toBeLessThan(100);
   expect(project?.regression_score).toBe(0);
 });
 
 test("a coverage drop still counts when a DIFFERENT source is the new one", async () => {
-  const file = "src/a.ts";
-  const metrics = await computeMetrics({
-    cwd: "/nonexistent-keryx-health-fixture",
-    config: DEFAULT_HEALTH_CONFIG,
-    findings: [],
-    sourceFiles: [file],
-    coverage: { status: "available", total: 40, byFile: new Map([[file, 40]]) },
-    churn: new Map(),
-    baseline: new Map([["project", { health_score: 100, risk_score: 0 }]]),
-    newSources: new Set(["oxlint"]),
-    sourceAnalysis: new Map([[file, { file, loc: 2000, complexity: [] }]]),
-  });
+  const metrics = await metricsWithNewSources(["oxlint"]);
   expect(metrics.find((m) => m.key === "project")?.regression_score).toBeGreaterThan(0);
 });
 

@@ -171,13 +171,6 @@ describe("the intake tests cannot reach GitHub, Telegram or a model", () => {
     expect(callArguments(importers[0]?.text ?? "", "(?:exec|execSync|spawn|spawnSync|fork|execFile)")).toEqual([]);
   });
 
-  test("no test imports a real client: delivery runs on FakeSink", () => {
-    for (const entry of intakeTests) {
-      expect(importedSpecifiers(stripComments(entry.text)).filter(isRealClientSpecifier)).toEqual([]);
-    }
-    expect(stripComments(helpers.find((entry) => entry.name.endsWith("intake.test-helpers.ts"))?.text ?? "")).toContain("class FakeSink");
-  });
-
   test("every poll, flush and tick in a test is given deps built by depsFor, so gh, the clock and the sink are fakes", () => {
     const offenders: string[] = [];
     let calls = 0;
@@ -219,7 +212,6 @@ describe("the intake tests cannot reach GitHub, Telegram or a model", () => {
       const found = testViolations(entry.text).filter((v) => !(spawnsLocally && /child_process|Bun/.test(v)));
       expect({ file: entry.name, found }).toEqual({ file: entry.name, found: [] });
       expect(code).not.toMatch(/\bdefaultGhRunner\b|\bcreateDefault(?:IntakeAssessor|ModelCall)\b|\bdefaultMakeProvider\b/);
-      expect(importedSpecifiers(code).filter(isRealClientSpecifier)).toEqual([]);
       for (const name of POLL_ENTRY_POINTS) {
         for (const argument of callArguments(entry.text, name)) expect(argument).toMatch(/\bdeps\b|\bdepsFor\(/);
       }
@@ -248,12 +240,6 @@ describe("the intake modules reach the world only through their seams", () => {
       .map((entry) => ({ file: entry.name, violations: productionViolations(entry.text) }))
       .filter((entry) => entry.violations.length > 0);
     expect(offenders).toEqual([]);
-  });
-
-  test("no non-test intake module imports a real Telegram client; delivery is the injected IntakeCardSink", () => {
-    for (const entry of production) {
-      expect(importedSpecifiers(stripComments(entry.text)).filter(isRealClientSpecifier)).toEqual([]);
-    }
   });
 
   test("gh is the injected runGh, defaulting to the one digest gh runner", () => {

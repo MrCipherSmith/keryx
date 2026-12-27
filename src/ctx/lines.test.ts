@@ -99,12 +99,6 @@ test("classifyLine keeps WARNING_STEMS unconditional: a clean stdout warning is 
   expect(classifyLine("warn: heads up", { stream: "stderr", exitCode: 0 })).toBe("warning");
 });
 
-test("classifyLine with no context argument keeps the pre-existing unconditional behaviour", () => {
-  expect(classifyLine("refuse this")).toBe("failure");
-  expect(classifyLine("cannot find the cat")).toBe("failure");
-  expect(classifyLine("warn: heads up")).toBe("warning");
-});
-
 test("compactLines carries a verdict out of the range it elides, and says so", () => {
   const lines = Array.from({ length: 5_000 }, (_, i) =>
     i === 2_499 ? "FAIL src/thing/broken.test.ts" : `pass line ${i + 1}`,

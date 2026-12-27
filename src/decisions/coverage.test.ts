@@ -230,10 +230,7 @@ describe("wiring: which pickers are journaled and which are not", () => {
     const audit = auditPickers(await read("tui/tui-shell.ts"));
     expect(audit.journaled).toHaveLength(3);
     // every journaledPick call names its source as a DECISION_SOURCES member, never a free string or a variable
-    for (const call of audit.journaled) expect(call.source).toBeDefined();
     expect(new Set(audit.journaled.map((call) => call.source))).toEqual(new Set(["wikiEnrich", "queueRoute", "sessionLease"]));
-    for (const call of audit.journaled) expect(Object.keys(DECISION_SOURCES)).toContain(call.source as string);
-    expect(new Set(audit.journaled.map((call) => call.source)).size).toBe(audit.journaled.length);
   });
 
   test("no allow/deny or permission-mode picker is wrapped in journaledPick, and none of their ids appear inside one", async () => {

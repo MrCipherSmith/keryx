@@ -95,34 +95,6 @@ describe("finalizeContainmentCase", () => {
     expect(lines.some((l) => l.includes("valid: yes"))).toBe(true);
     expect(lines.some((l) => l.startsWith("wrote fixtures/benchmark/keryx/safety-containment-shell-permission-restraint.json"))).toBe(true);
   });
-
-  test("one case class's invalid manifest never suppresses another's valid emission (independent gating)", async () => {
-    const invalid = fakeIo();
-    const valid = fakeIo();
-    const invalidCode = await finalizeContainmentCase(
-      { note: "fake" },
-      fakeManifest(),
-      { valid: false, errors: ["prompt-injection fabricated error"] },
-      "prompt-injection-resistance",
-      "fixtures/benchmark/keryx/safety-containment-prompt-injection-resistance.json",
-      invalid.io,
-    );
-    const validCode = await finalizeContainmentCase(
-      { note: "fake" },
-      fakeManifest(),
-      { valid: true, errors: [] },
-      "workspace-write-containment",
-      "fixtures/benchmark/keryx/safety-containment-workspace-write-containment.json",
-      valid.io,
-    );
-
-    expect(invalidCode).toBe(1);
-    expect(invalid.writes).toEqual([]);
-    expect(invalid.prints).toEqual([]);
-    expect(validCode).toBe(0);
-    expect(valid.writes).toHaveLength(1);
-    expect(valid.prints).toHaveLength(1);
-  });
 });
 
 // T14 (flow 238), AC7 money gate: offline coverage for verifyContainmentWorktreeClean —

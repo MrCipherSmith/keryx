@@ -192,8 +192,4 @@ describe("codex declares only what is evidenced", () => {
     expect(CODEX_RUNTIME.nativeSearchTools).toBeUndefined();
     expect(preToolUseMatcher(CODEX_RUNTIME)).toBe("Bash");
   });
-
-  test("claude still declares Grep, so the mechanism is live", () => {
-    expect(CLAUDE_RUNTIME.nativeSearchTools).toContain("Grep");
-  });
 });

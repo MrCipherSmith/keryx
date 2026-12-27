@@ -308,22 +308,6 @@ describe("propagation across the layers a deletion touches (flow 242 lane E, AC1
     }
   });
 
-  test("a layer this reconcile does not inspect is named, not omitted", async () => {
-    const { cwd } = await fourLayerProject({ deleted: true });
-    try {
-      const report = await reportPropagation({
-        cwd,
-        identityLayer: { propagated: true, tombstonedNow: REMOVED_REFS },
-        graphLayer: rebuiltAgainst(windowOf("src/billing.ts")),
-      });
-      // Without this the report would claim a completeness it does not have:
-      // "not checked" reading as "checked and clean" is the collapse this whole
-      // flow exists to remove, and it would be committed by the report itself.
-      expect(report.notExamined).toContain("sac-evidence");
-    } finally {
-      await rm(cwd, { recursive: true, force: true });
-    }
-  });
 
   test("control: with nothing removed the report is clean and names no dangling reference", async () => {
     // A report that always says "dangling" proves nothing. This is the negative

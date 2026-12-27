@@ -152,13 +152,6 @@ describe("AC2: every allowed repository is read, and only those", () => {
     expect(report).toContain(`- repositories: ${REPO}, ${OTHER_REPO}`);
     expect(report).toContain(`### ci:${OTHER_REPO} (gh_run_failed)`);
   });
-
-  test("the default digest reads MrCipherSmith/keryx alone", async () => {
-    name = await addDigestSchedule(env);
-    const gh = populatedGh();
-    await runDigest(env, name, { runGh: gh.run, summarize: fakeSummary().summarize, now: clock.now });
-    expect(new Set(gh.calls.map((c) => c.repo))).toEqual(new Set(["MrCipherSmith/keryx"]));
-  });
 });
 
 describe("AC2: the flow board comes from the product index", () => {

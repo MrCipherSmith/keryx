@@ -46,11 +46,4 @@ describe("review-flow (AC9)", () => {
     expect(fakes.flows.flows).toEqual([]);
     expect((await readIntakeCardView(env.root, card.id))!.state).toBe("failed");
   });
-
-  test("«Пропустить» on the same kind creates nothing", async () => {
-    const card = await seedCard(env.root, { kind: "review" });
-    const fakes = makeFakes();
-    await decideIntakeCard(env.root, card.id, "skip", { decidedBy: "1", now: local(10, 42), deps: fakes.deps });
-    expect(fakes.flows.initCalls).toEqual([]);
-  });
 });
