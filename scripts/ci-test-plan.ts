@@ -1,8 +1,8 @@
-// File inventory for a clean CI checkout. The serial AC8 run checks this
-// inventory against Bun's actual discovery on main.
+// File inventory for a clean CI checkout. The daily serial AC8 run
+// on main checks this inventory against Bun's actual discovery.
 //
-// Pull requests split the WHOLE suite into `CI_SHARDS` partitions balanced by
-// measured duration. The weights come from `scripts/ci-test-timings.json`, a
+// Pull requests and pushes to main split the WHOLE suite into `CI_SHARDS`
+// partitions balanced by measured duration. The weights come from `scripts/ci-test-timings.json`, a
 // snapshot of per-file durations Bun wrote in CI (`--timings`). The previous
 // round-robin split by file index left one partition 60% longer than the rest,
 // and that partition decided when the required check finished. A file missing
