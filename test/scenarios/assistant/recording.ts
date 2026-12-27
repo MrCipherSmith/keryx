@@ -180,8 +180,6 @@ export function replayProvider(options: ReplayOptions): Replay {
 
 export interface Recorder {
   readonly provider: ProviderPort;
-  /** The rounds captured so far. */
-  readonly rounds: Round[];
   /** Writes `<scenario>.jsonl` and `<scenario>.meta.json`. A recording of no rounds is refused. */
   save(): void;
 }
@@ -212,7 +210,6 @@ export function recordingWriter(options: { scenario: string; live: ProviderPort;
   };
   return {
     provider,
-    rounds,
     save() {
       if (rounds.length === 0 || fingerprint === undefined) throw new Error(`scenario "${scenario}": the live model was never called, so there is nothing to record`);
       mkdirSync(dir, { recursive: true });
