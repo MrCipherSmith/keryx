@@ -42,7 +42,7 @@ The module is organized in three concentric layers.
 
 **McpContext** — the per-request runtime bundle assembled by `buildMcpContext`. It holds the resolved `McpConfig`, the `McpDiscovery` snapshot, the `cwd`, the `transport` kind, the bound `harnessIdentity` (or `null`), and the full tool registry (filtered for `readOnly` mode when set). Everything downstream in the dispatch core operates on this context rather than reading config files again.
 
-**McpConfig** — the structured configuration surface: transport choice (`stdio` | `http`), HTTP host/port/enabled, tool include/exclude filter lists, resource roots, and a `redactToolOutput` boolean. That flag is read by tests but is advisory only — `redact-seam.ts` enforces its output floor unconditionally, so it cannot be used to disable redaction.
+**McpConfig** — the structured configuration surface: HTTP host/port, tool include/exclude filter lists and resource roots. Redaction has no switch: `redact-seam.ts` enforces its output floor unconditionally.
 
 **Visibility filter** — `visibleTools()` in `dispatch.ts` first checks `ctx.discovery.mcpEnabled`/`exposeTools` (empty list if either is false), then filters by `ctx.discovery.isModuleExposed(tool.module)` (the manifest's per-module enablement plus an optional `expose.modules` allowlist) and `passesConfigFilter(name, config)` (the config-level tools include/exclude list). A tool that fails any layer is hidden from `tools/list` and is unreachable via `tools/call`.
 

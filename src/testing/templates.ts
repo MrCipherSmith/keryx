@@ -29,10 +29,6 @@ export function renderTestingConfig(input: {
         postCommitRefresh: input.postCommitRefresh,
         prePushGate: input.prePushGate,
       },
-      artifacts: {
-        keepRawLogs: true,
-        historyLimit: 50,
-      },
     },
     null,
     2,

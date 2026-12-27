@@ -79,7 +79,6 @@ export const DEFAULT_HEALTH_CONFIG: HealthConfig = {
     failOnPriorities: ["P0"],
     failOnRegressionDrop: 10,
     warnOnRegressionDrop: 3,
-    failOnMissingRequiredSource: true,
   },
 };
 
@@ -96,7 +95,6 @@ const STRICTEST_GATE: HealthConfig["gate"] = {
   failOnPriorities: ["P0", "P1", "P2", "P3"],
   failOnRegressionDrop: 0,
   warnOnRegressionDrop: 0,
-  failOnMissingRequiredSource: true,
 };
 
 export async function loadHealthConfig(cwd: string): Promise<HealthConfig> {

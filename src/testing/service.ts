@@ -83,10 +83,6 @@ const DEFAULT_TESTING_CONFIG: TestingConfig = {
     postCommitRefresh: false,
     prePushGate: false,
   },
-  artifacts: {
-    keepRawLogs: true,
-    historyLimit: 50,
-  },
 };
 
 export function testingDataRoot(cwd: string): string {
@@ -552,10 +548,6 @@ export async function loadTestingConfig(cwd: string): Promise<TestingConfig> {
       hooks: {
         ...DEFAULT_TESTING_CONFIG.hooks,
         ...(parsed.hooks ?? {}),
-      },
-      artifacts: {
-        ...DEFAULT_TESTING_CONFIG.artifacts,
-        ...(parsed.artifacts ?? {}),
       },
     };
   } catch {

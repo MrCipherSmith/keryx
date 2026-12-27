@@ -85,10 +85,9 @@ test("loadMcpConfig returns defaults when no config file exists", async () => {
 test("mergeMcpConfig deep-merges over defaults and tolerates malformed input", () => {
   expect(mergeMcpConfig(null)).toEqual(MCP_CONFIG_DEFAULTS);
   expect(mergeMcpConfig("garbage")).toEqual(MCP_CONFIG_DEFAULTS);
-  const merged = mergeMcpConfig({ transport: "http", http: { port: 8080 }, redactToolOutput: true });
-  expect(merged.transport).toBe("http");
-  expect(merged.http.port).toBe(8080);
-  expect(merged.http.host).toBe("127.0.0.1"); // default preserved
+  // Older scaffolds wrote `transport`, `http.enabled` and `redactToolOutput`; those keys are ignored.
+  const merged = mergeMcpConfig({ transport: "http", http: { port: 8080, enabled: true }, redactToolOutput: true });
+  expect(merged).toEqual({ ...MCP_CONFIG_DEFAULTS, http: { host: "127.0.0.1", port: 8080 } });
 });
 
 test("loadMcpConfig falls back to defaults on malformed JSON (C0-8)", async () => {

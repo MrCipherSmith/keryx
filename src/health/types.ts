@@ -48,7 +48,6 @@ export type HealthConfig = {
     failOnPriorities: Priority[];
     failOnRegressionDrop: number;
     warnOnRegressionDrop: number;
-    failOnMissingRequiredSource: boolean;
   };
   /**
    * Set only by `loadHealthConfig` (`config.ts`) when `health.config.json`

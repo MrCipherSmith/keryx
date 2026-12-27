@@ -1,9 +1,7 @@
 {
-  "transport": "stdio",
   "http": {
     "host": "127.0.0.1",
-    "port": 0,
-    "enabled": false
+    "port": 0
   },
   "tools": {
     "include": [
@@ -17,6 +15,5 @@
       "wiki",
       "memory"
     ]
-  },
-  "redactToolOutput": true
+  }
 }

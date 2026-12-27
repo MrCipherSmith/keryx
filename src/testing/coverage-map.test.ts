@@ -35,7 +35,6 @@ function baseConfig(overrides: Partial<TestingConfig["coverageMap"]> = {}): Test
     },
     smoke: { selectors: [] },
     hooks: { postCommitRefresh: false, prePushGate: false },
-    artifacts: { keepRawLogs: true, historyLimit: 50 },
   };
 }
 

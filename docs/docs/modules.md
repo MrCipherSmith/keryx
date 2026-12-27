@@ -544,8 +544,7 @@ resolves a command (prefer a package script, else direct `bun test`), runs it vi
 but per-test extraction is approximate. The **strict gate** is the key rule:
 `--strict --changed` with no matched tests is forced to fail (synthetic P0) when the
 fallback isn't `"none"` — this makes the pre-push hook block. Note some declared
-config (`changedSelection.strategies` incl. `gdgraph`, `runner` mode, `historyLimit`,
-`keepRawLogs`) is **latent/aspirational** — not honored by current logic.
+config (`changedSelection.strategies` incl. `gdgraph`, `runner` mode) is **latent/aspirational** — not honored by current logic.
 
 **Block D additions (coverage-map TIA + smoke tier).** An opt-in **Test Impact
 Analysis** (`src/testing/coverage-map.ts`, the `coverageMap` capability) selects tests
