@@ -90,6 +90,13 @@ describe("the frontmatter block", () => {
     expect(frontmatterScalar(LF_SKILL, "category", "metadata")).toBe("review");
     expect(frontmatterLines("---\n---\nbody\n")).toEqual([]);
   });
+
+  test("lines end at LF or CRLF only, and a lone CR stays in its line", () => {
+    expect(frontmatterLines("---\r\na: 1\nb: 2\r\n\r\nc\rd\r\r\n--- \r\nbody")).toEqual(["a: 1", "b: 2", "", "c\rd\r"]);
+    expect(frontmatterLines("---\na: 1\n---")).toEqual(["a: 1"]);
+    expect(frontmatterLines("---\na: 1\n---\r")).toEqual(["a: 1"]);
+    expect(frontmatterLines("---")).toBeUndefined();
+  });
 });
 
 describe("values", () => {
