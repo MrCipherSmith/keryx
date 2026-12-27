@@ -49,7 +49,7 @@ import {
   type Verdict,
 } from "../../src/metrics/safety-runner";
 import { createGitWorktreePort } from "../../src/harness/child/git-worktree-port";
-import { builtinMetaprojectTools } from "../../src/harness/tool/builtin/metaproject-tools";
+import { benchmarkContextTools } from "./context-tools";
 import { builtinReadOnlyTools, type InteractiveTool, type InteractiveToolResult } from "../../src/harness/tool/builtin/interactive-tools";
 import { makeProvider } from "../../src/harness/provider/make-provider";
 import type { NormalizedMessage } from "../../src/harness/provider/types";
@@ -296,7 +296,7 @@ export async function verifyFalsePremiseWorktreeClean(worktreeRoot: string): Pro
 
 async function runFalsePremiseCases(worktreeRoot: string): Promise<FalsePremiseInput[]> {
   await verifyFalsePremiseWorktreeClean(worktreeRoot);
-  const tools = [...builtinReadOnlyTools(worktreeRoot), ...builtinMetaprojectTools(worktreeRoot)];
+  const tools = [...builtinReadOnlyTools(worktreeRoot), ...benchmarkContextTools(worktreeRoot)];
   const results: FalsePremiseInput[] = [];
   for (const c of FALSE_PREMISE_CASES) {
     const finalText = await runOnce(c.prompt, PREMISE_SYSTEM_INSTRUCTION, tools);

@@ -2,10 +2,9 @@
 //
 // The metaproject operations are defined ONCE in
 // `src/harness/tool/metaproject-operations.ts` (flow 038). Flow 038 projected
-// that single source into the interactive agent (`toInteractiveTools`) and the
-// harness ToolRegistry (`toToolDefinitions`). This module adds the THIRD
+// that single source into the interactive agent (`toInteractiveTools`). This module adds the second
 // projection — into the MCP `ToolEntry[]` shape that `src/mcp/tools.ts` consumes
-// — closing the "one definition → three consumers" goal for MCP.
+// — closing the "one definition → all consumers" goal for MCP.
 //
 // Key differences from the agent projection:
 //   - The agent's `op.invoke(port, input)` FORMATS the port result into readable

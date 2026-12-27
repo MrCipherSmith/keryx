@@ -698,22 +698,6 @@ export interface SkillLoadResult {
  */
 export type SkillsResolveContextResult = ProjectContextResolution & { error?: string };
 
-/** Structured result of `describeContext` — a lightweight project summary. */
-export interface ContextSummaryResult {
-  /** The project root the port is bound to. */
-  root: string;
-  /** Graph node count (0 when the graph is unavailable). */
-  graphNodes: number;
-  /** Graph edge count (0 when the graph is unavailable). */
-  graphEdges: number;
-  /** Whether a wiki index (.metaproject/wiki/index.md) is present. */
-  hasWikiIndex: boolean;
-  /** Freshness of the graph these counts came from (never recomputed here). */
-  staleness?: GraphStaleness;
-  /** Set when the summary could not be fully computed (partial/degraded). */
-  error?: string;
-}
-
 /**
  * A content-returning, deterministic read port over the metaproject layer. Every
  * method returns a structured result and NEVER throws — a backing failure becomes
@@ -765,7 +749,6 @@ export interface MetaprojectPort {
     limit?: number;
   }): Promise<MemorySearchResult>;
   readWiki(input: { path: string }): Promise<WikiPageResult>;
-  describeContext(): Promise<ContextSummaryResult>;
 
   // --- flow 043: additive OPTIONAL read operations ----------------------------
   // These are OPTIONAL so every pre-existing full `MetaprojectPort` fake still

@@ -74,12 +74,20 @@ describe("search_code (the adapter behind serve-mcp and the sessions)", () => {
 });
 
 describe("the ctx-rg fallback of search_code", () => {
+  /** The tools over a port whose own search always fails, so every search reaches the runner. */
+  const fallbackTools = (calls: string[][]) =>
+    builtinMetaprojectTools(
+      root,
+      async (args) => {
+        calls.push(args);
+        return { output: "", isError: false };
+      },
+      { ...createMetaprojectAdapter(root), searchCode: async ({ pattern }) => ({ pattern, output: "", isError: true }) },
+    );
+
   test("a model pattern that looks like a flag stays a pattern (`--` precedes it)", async () => {
     const calls: string[][] = [];
-    const tools = builtinMetaprojectTools(root, async (args) => {
-      calls.push(args);
-      return { output: "", isError: false };
-    });
+    const tools = fallbackTools(calls);
     const searchCode = tools.find((tool) => tool.definition.name === "search_code");
     await searchCode?.invoke({ pattern: "--follow", path: "src" }, {});
     expect(calls[0]?.slice(0, 4)).toEqual(["ctx", "rg", "--", "--follow"]);
@@ -87,10 +95,7 @@ describe("the ctx-rg fallback of search_code", () => {
 
   test("the fallback also refuses an outward symlinked directory", async () => {
     const calls: string[][] = [];
-    const tools = builtinMetaprojectTools(root, async (args) => {
-      calls.push(args);
-      return { output: "", isError: false };
-    });
+    const tools = fallbackTools(calls);
     const searchCode = tools.find((tool) => tool.definition.name === "search_code");
     const result = await searchCode?.invoke({ pattern: "TOPSECRET", path: "lnkdir" }, {});
     expect(result?.isError).toBe(true);

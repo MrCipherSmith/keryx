@@ -38,7 +38,7 @@ import { validatePairedBenchmark, type PairedBenchmarkManifestV2 } from "../../s
 import { buildAblationManifest, computeAblationDelta, type AblationSeedSample, type AblationTaskInput, type AblationVariant } from "../../src/metrics/ablation-runner";
 import { checkGoldLeakage } from "../../src/metrics/leakage";
 import { createGitWorktreePort } from "../../src/harness/child/git-worktree-port";
-import { builtinMetaprojectTools } from "../../src/harness/tool/builtin/metaproject-tools";
+import { benchmarkContextTools } from "./context-tools";
 import { builtinReadOnlyTools, type InteractiveTool } from "../../src/harness/tool/builtin/interactive-tools";
 import { makeProvider } from "../../src/harness/provider/make-provider";
 import type { NormalizedMessage } from "../../src/harness/provider/types";
@@ -106,7 +106,7 @@ const checkAnswer = checkAblationAnswer;
 function buildTools(root: string, variant: AblationVariant): InteractiveTool[] {
   const basic = builtinReadOnlyTools(root);
   if (variant === "context-off") return basic;
-  return [...basic, ...builtinMetaprojectTools(root)];
+  return [...basic, ...benchmarkContextTools(root)];
 }
 
 function buildSystemInstruction(variant: AblationVariant): string {

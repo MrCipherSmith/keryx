@@ -151,7 +151,6 @@ function fakePortWithBlastRadius(count: number, seen: string[] = []): Metaprojec
     graphQuery: async ({ query }) => (query === "orphans" ? { query, orphans: [] } : { query, cycles: [] }),
     memorySearch: async ({ query }) => ({ query, hits: [] }),
     readWiki: async ({ path }) => ({ path, content: "", isError: false }),
-    describeContext: async () => ({ root: "/repo", graphNodes: 0, graphEdges: 0, hasWikiIndex: false }),
   };
 }
 
