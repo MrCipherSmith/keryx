@@ -37,13 +37,17 @@ const METHOD_TYPES = new Set([
   "method_declaration",
 ]);
 const CLASS_TYPES = new Set([
-  // TypeScript/JavaScript, Java
+  // TypeScript/JavaScript
   "class_declaration", "class",
+  // Java
+  "class_declaration",
   // Python
   "class_definition",
 ]);
 const INTERFACE_TYPES = new Set([
-  // TypeScript/JavaScript, Java
+  // TypeScript/JavaScript
+  "interface_declaration",
+  // Java
   "interface_declaration",
 ]);
 const CALL_TYPES = new Set([
