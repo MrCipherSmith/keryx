@@ -108,7 +108,7 @@ const CEILINGS_BY_KEY = {
   "orchestration/flow-orchestrator": 392,
   "orchestration/issue-analyzer": 373,
   "orchestration/job-orchestrator": 783,
-  "orchestration/task-implementer": 660,
+  "orchestration/task-implementer": 658,
   "planning/autodoc-analyst": 180,
   "planning/autodoc-architect": 179,
   "planning/autodoc-assembler": 145,
