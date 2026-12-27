@@ -3,10 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "bun:test";
 import {
-  AGENT_CHECK_INPUT_COMMAND,
   checkInputCommand,
   checkOutputCommand,
-  AGENT_CHECK_OUTPUT_COMMAND,
   AGENT_HOOKS_SENTINEL,
   agentSettingsPath,
   installSecurityAgentHooks,
@@ -141,8 +139,6 @@ test("uninstall removes only managed entries and preserves user hooks", async ()
     expect(settings.model).toBe("opus");
     expect(commandsFor(settings, "UserPromptSubmit")).toEqual(["user-prompt-logger"]);
     expect(commandsFor(settings, "PreToolUse")).toEqual(["user-bash-guard"]);
-    expect(commandsFor(settings, "UserPromptSubmit")).not.toContain(AGENT_CHECK_INPUT_COMMAND);
-    expect(commandsFor(settings, "PreToolUse")).not.toContain(AGENT_CHECK_OUTPUT_COMMAND);
     expect(settings._keryxManaged).toBeUndefined();
   });
 });

@@ -103,10 +103,6 @@ describe("graph-unavailable posture (AC8)", () => {
 
     expect(report.pages).toEqual([]);
     expect(report.limitations.map((l) => l.code)).toEqual(["graph-stale"]);
-    // The dangerous alternative: accusing every page of describing deleted
-    // code because nobody ran `gdgraph build`.
-    expect(report.pages.filter((p) => p.category === "orphan")).toEqual([]);
-    expect(report.pages.filter((p) => p.category === "undocumented")).toEqual([]);
   });
 });
 

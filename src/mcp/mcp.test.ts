@@ -442,7 +442,6 @@ test("R3-2: security.scan reports a path RELATIVE to the project root, not the a
   const finding = report.findings.find((f) => f.source?.path !== undefined);
   expect(finding).toBeDefined();
   expect(finding?.source?.path).toBe("notes/todo.txt");
-  expect(path.isAbsolute(finding!.source!.path!)).toBe(false);
 });
 
 // --- AC1/AC2 stdio round-trip (SDK-gated) ------------------------------------

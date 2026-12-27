@@ -213,7 +213,6 @@ describe("a whole poll makes only reading calls (AC14)", () => {
     expect(result.newEvents).toBe(4);
     expect(assessor.inputs.length).toBe(4);
 
-    const allowed = new Set(INTAKE_SPECS.map((spec) => JSON.stringify(render(spec, REPO, String(testConfig().rows)))));
     expect(gh.calls.length).toBeGreaterThanOrEqual(8);
     for (const call of gh.calls) {
       const expected = INTAKE_SPECS.map((spec) => buildGrantedArgv(spec, { repo: REPO, limit: String(testConfig().rows) }, [REPO])).filter((b) => b.ok).map((b) => (b.ok ? JSON.stringify(b.argv) : ""));
@@ -223,7 +222,6 @@ describe("a whole poll makes only reading calls (AC14)", () => {
       expect(call.argv).not.toContain("auth");
       expect(call.argv).not.toContain("api");
     }
-    expect(allowed.size).toBeGreaterThan(0);
   });
 
   test("text from a ticket or a comment never becomes an argument of a gh call", async () => {

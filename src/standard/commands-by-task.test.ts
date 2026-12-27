@@ -11,7 +11,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
-import { renderCommandsByTaskMarkdown } from "./help-groups";
+import { HELP_GROUP_ORDER, renderCommandsByTaskMarkdown } from "./help-groups";
 
 const DOCS_PAGE = path.join(import.meta.dir, "../../docs/docs/commands-by-task.md");
 const MKDOCS = path.join(import.meta.dir, "../../mkdocs.yml");
@@ -32,17 +32,7 @@ describe("AC9: docs/docs/commands-by-task.md agrees with HELP_GROUPS", () => {
     const generated = renderCommandsByTaskMarkdown();
     expect(generated).toContain("# Commands by task");
     expect(generated.length).toBeGreaterThan(1000);
-    for (const group of [
-      "Start here",
-      "Connect a model provider",
-      "Look and feel",
-      "Working in keryx shell",
-      "Project knowledge",
-      "Managed work",
-      "Automation",
-      "External agents, ACP and MCP",
-      "Maintenance and diagnostics",
-    ]) {
+    for (const { name: group } of HELP_GROUP_ORDER) {
       expect(generated).toContain(`## ${group}`);
     }
   });

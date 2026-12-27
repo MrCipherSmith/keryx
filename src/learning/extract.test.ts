@@ -878,15 +878,7 @@ describe("runExtract — a malformed review-learning config never leaves a half-
       await writePattern(root, staleFixture());
 
       const now = new Date("2026-09-24T00:00:00.000Z");
-      let report: Awaited<ReturnType<typeof runExtract>> | undefined;
-      let threw: unknown;
-      try {
-        report = await runExtract(root, { domain: "testing", now });
-      } catch (error) {
-        threw = error;
-      }
-      expect(threw).toBeUndefined();
-      expect(report).toBeDefined();
+      await runExtract(root, { domain: "testing", now });
 
       const after = await readPattern(root, "testing.stale-config-fixture-00000000", "project");
       expect(after?.confidence).toBeLessThan(0.4); // decay still applied

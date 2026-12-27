@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildIntentIndex, corpusFingerprint } from "./corpus";
-import { docpackObservationFrom, docpackObservationProblem, extractDocpackIntent } from "./extract";
+import { docpackObservationFrom, docpackObservationProblem } from "./extract";
 import { FIXTURE_COUNTS, copyFixtureRepo } from "./fixtures/repo";
 import { buildOpenReport } from "./service";
 
@@ -149,9 +149,4 @@ describe("a malformed docpack observation", () => {
       expect(pack?.status).toBe("open");
     });
   }
-
-  test("extraction of a package is a pure function of its text", () => {
-    const source = { name: "p", primary: "# P\n\n## Outcome observations\n\n- helped — fine\n", specification: null };
-    expect(extractDocpackIntent(source, "docs/requirements/p")).toEqual(extractDocpackIntent(source, "docs/requirements/p"));
-  });
 });

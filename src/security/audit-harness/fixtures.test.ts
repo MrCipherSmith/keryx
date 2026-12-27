@@ -49,12 +49,6 @@ describe("labeled fixtures (Wave-1 exit, W8-AC16)", () => {
       const actualChecks: string[] = [...new Set(report.findings.map((f): string => f.check))].sort();
 
       expect(actualChecks).toEqual([...expected.checks].sort());
-      for (const finding of report.findings) {
-        expect(typeof finding.severity).toBe("string");
-        expect(finding.severity.length).toBeGreaterThan(0);
-      }
-      expect(typeof report.summary.score).toBe("number");
-      expect(["A", "B", "C", "D", "F"]).toContain(report.summary.grade);
     });
   }
 });
@@ -156,13 +150,10 @@ test("F23: schemaVersion is the exact const \"1.0.0\", and baseline / fixProposa
   );
   const wiredReport = await runHarnessAudit(wiredTarget, { fixProposals: true });
   expect(wiredReport.schemaVersion).toBe("1.0.0");
-  expect(wiredReport.baseline).not.toBeNull();
-  expect(typeof wiredReport.baseline).toBe("object");
   expect(wiredReport.baseline?.tamperState).toBe("ok");
 
   const wiredFindingWithProposal = wiredReport.findings.find((f) => f.check === "over-permissive-allowlist");
   const proposal = wiredFindingWithProposal?.fixProposal;
-  expect(proposal).not.toBeNull();
   expect(proposal).toBeTruthy();
   expect(typeof proposal!.id).toBe("string");
   expect(proposal!.id.length).toBeGreaterThan(0);

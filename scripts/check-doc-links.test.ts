@@ -13,8 +13,6 @@ describe("blankCode", () => {
   test("blanks an inline code span while preserving length and line count", () => {
     const out = blankCode("see `[a](b.md)` here\nnext line");
     expect(out).toBe("see             here\nnext line");
-    expect(out.length).toBe("see `[a](b.md)` here\nnext line".length);
-    expect(out.split("\n")).toHaveLength(2);
   });
 
   test("blanks a fenced block, including link syntax at the start of a line inside it", () => {

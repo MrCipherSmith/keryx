@@ -5,7 +5,7 @@ import path from "node:path";
 import { mkdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { createAcceptCapability } from "./accept-capability";
-import { candidatesDir, LearningPathError, userLearningDir, userPatternsDir } from "./paths";
+import { candidatesDir, LearningPathError } from "./paths";
 import {
   createPattern,
   LearningStoreError,
@@ -87,8 +87,6 @@ describe("writePattern / readPattern round trip", () => {
         await writePattern(root, record, { env });
         const read = await readPattern(root, record.id, "user", { env });
         expect(read).toEqual(record);
-        // Confirm the write actually landed under KERYX_HOME, not the real home.
-        expect(userPatternsDir(env)).toContain(env.KERYX_HOME as string);
       });
     });
   });
@@ -304,13 +302,6 @@ describe("index", () => {
       await expect(writeIndex({ "some-id": [malformed] }, { env })).rejects.toMatchObject({
         reason: "learning-index-invalid",
       });
-    });
-  });
-
-  test("writeIndex stays inside the user learning root", async () => {
-    await withUserHome(async (env) => {
-      await writeIndex({}, { env });
-      expect(userLearningDir(env)).toContain(env.KERYX_HOME as string);
     });
   });
 

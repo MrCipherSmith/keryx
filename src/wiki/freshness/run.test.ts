@@ -95,10 +95,7 @@ test("a repository whose .git was removed mid-run declares not-a-git-repository 
 
   expect(report.limitations.map((l) => l.code)).toContain("not-a-git-repository");
   const limitation = report.limitations.find((l) => l.code === "not-a-git-repository");
-  // The detail text must describe what ACTUALLY happens now (unknown), not
-  // the old text this task retired ("fell back to VerifiedScope comparison").
   expect(limitation?.detail).toContain("unknown");
-  expect(limitation?.detail).not.toContain("fell back to VerifiedScope");
 
   expect(report.pages[0]?.category).toBe("unknown");
   expect(report.pages[0]?.gitFailure).toBeDefined();

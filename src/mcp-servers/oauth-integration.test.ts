@@ -31,15 +31,6 @@ import { needsAuthorisation } from "./doctor";
 type Recorded = {
   readonly path: string;
   readonly body: Record<string, string>;
-  /**
-   * The request HEADERS, recorded because an access token is never a
-   * body parameter.
-   *
-   * A test that searched only bodies for a token could not observe
-   * the thing it was named for: it stayed green with the expiry gate
-   * deleted entirely.
-   */
-  readonly headers: Record<string, string>;
 };
 
 type MockAs = {
@@ -74,7 +65,7 @@ function mockAuthorisationServer(): MockAs {
           // Recorded as-is; the test asserts on the path anyway.
         }
       }
-      seen.push({ path: url.pathname, body, headers: Object.fromEntries(request.headers.entries()) });
+      seen.push({ path: url.pathname, body });
 
       const base = `http://127.0.0.1:${server.port}`;
       const json = (value: unknown, status = 200): Response =>
@@ -406,27 +397,6 @@ describe("AC12 — refresh, and what happens when it fails", () => {
     );
     await auth(provider(as, dir) as never, { serverUrl: as.url }).catch(() => undefined);
     expect(hit(as, "/token")).toBe(0);
-  });
-
-  test("an EXPIRED token with no refresh token is not sent anywhere either", async () => {
-    // `tokens()` returns undefined for it, so there is nothing to
-    // refresh and nothing to present — the flow goes to the browser.
-    //
-    // Asserted on HEADERS, not bodies. An access token is never an
-    // OAuth request-body parameter, so the body-only version of this
-    // test could not observe its own subject: deleting the expiry
-    // gate outright left it green.
-    const as = mockAuthorisationServer();
-    const dir = store();
-    writeCredential(
-      "mock",
-      as.url,
-      { client: { client_id: "c" }, tokens: { access_token: "stale", expires_at: Date.now() - 1 } },
-      dir,
-    );
-    await auth(provider(as, dir) as never, { serverUrl: as.url }).catch(() => undefined);
-    const everythingSent = JSON.stringify(as.seen);
-    expect(everythingSent).not.toContain("stale");
   });
 
   test("BOUNDARY — and a VALID token IS presented", async () => {

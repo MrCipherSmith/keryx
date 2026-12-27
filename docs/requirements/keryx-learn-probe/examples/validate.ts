@@ -147,12 +147,6 @@ for (const [field, value] of [
 const missingOutcome = clone(bundle); missingOutcome.checkpoint.seeds.shift();
 check(!semantic(missingOutcome), "checkpoint/comparison missing outcome"); negative++;
 
-// Demonstrate separate late-drift output without mutating its published comparison.
-const published = JSON.stringify(comparison);
-const envelope = { schemaVersion: 1, comparison, finalization: { evidence: "skipped", reason: "environment-drift" } };
-check(JSON.stringify(envelope.comparison) === published, "separate outcome leaves comparison bytes alone");
-const positiveDuplicateTask = clone(task); positiveDuplicateTask.tasks.push(clone(task.tasks[0]));
-check(new Set(positiveDuplicateTask.tasks.map((t: any) => t.id)).size !== positiveDuplicateTask.tasks.length, "duplicate IDs need semantic rejection");
 const files: string[] = [];
 function walk(base = "") { for (const e of readdirSync(path.join(dir, base), { withFileTypes: true })) {
   const rel = path.join(base, e.name); if (e.isDirectory()) walk(rel); else files.push(rel);

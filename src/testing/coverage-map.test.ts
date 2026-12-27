@@ -10,7 +10,6 @@ import {
   parseLcov,
   parseV8Json,
   selectByCoverageMap,
-  serializeCoverageMap,
 } from "./coverage-map";
 import { staticChangedSelection } from "./selection";
 import { selectChangedTests, loadTestingConfig } from "./service";
@@ -79,9 +78,9 @@ test("parseV8Json extracts covered lines from istanbul/bun-style JSON", () => {
   expect(covered.get("src/a.ts")).toEqual([1, 5]);
 });
 
-// --- AC7: deterministic normalization + re-serialize identical -------------
+// --- AC7: deterministic normalization ---------------------------------------
 
-test("AC7: normalizeCoverageMap sorts keys/arrays and is a re-serialize fixed point", () => {
+test("AC7: normalizeCoverageMap sorts keys and sorts and deduplicates arrays", () => {
   const map = normalizeCoverageMap(
     {
       "z.test.ts": { coveredFiles: ["src/b.ts", "src/a.ts", "src/a.ts"] },
@@ -93,8 +92,6 @@ test("AC7: normalizeCoverageMap sorts keys/arrays and is a re-serialize fixed po
   expect(Object.keys(map.map)).toEqual(["a.test.ts", "z.test.ts"]);
   expect(map.map["z.test.ts"]?.coveredFiles).toEqual(["src/a.ts", "src/b.ts"]);
   expect(map.map["a.test.ts"]?.coveredLines?.["src/c.ts"]).toEqual([1, 5]);
-  // Re-serializing the normalized map yields an identical string.
-  expect(serializeCoverageMap(map)).toBe(serializeCoverageMap(map));
 });
 
 // --- AC8: coverage-map selection precision > static ------------------------

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { applyLearningProposal } from "../gdskills/learn";
 import { createAcceptCapability } from "./accept-capability";
-import { applyLearnedPattern, learnedPatternToProposal, LearningApplyError } from "./apply";
+import { applyLearnedPattern, learnedPatternToProposal } from "./apply";
 import { REVIEWER_COMMENT_TRIGGER_PREFIX } from "./reviewer-id";
 import { writePattern } from "./store";
 import type { LearnedPattern } from "./types";
@@ -432,13 +432,4 @@ describe("applyLearnedPattern", () => {
       await expect(readdir(proposalsDir)).rejects.toThrow();
     });
   });
-});
-
-// Re-exported so a caller catching a store failure alongside an apply
-// failure can narrow on one class if it wants to; asserted here so the class
-// stays exported.
-test("LearningApplyError carries its reason", () => {
-  const error = new LearningApplyError("some-reason", "message");
-  expect(error.reason).toBe("some-reason");
-  expect(error.name).toBe("LearningApplyError");
 });

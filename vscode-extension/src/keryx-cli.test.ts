@@ -1,6 +1,4 @@
 import { expect, test } from "bun:test";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { KeryxBinaryNotFoundError, runKeryx } from "./keryx-cli";
 
 // keryx-cli.ts has no `vscode` import, so it is exercisable directly with
@@ -28,11 +26,4 @@ test("runKeryx returns exitCode 0 and captures stdout for a successful process",
   const result = await runKeryx(["-e", "console.log('ok')"], process.cwd(), undefined, "node");
   expect(result.exitCode).toBe(0);
   expect(result.stdout.trim()).toBe("ok");
-});
-
-// Sanity check that promisify(execFile) itself behaves the way runKeryx
-// assumes (belt-and-suspenders on the Node API contract this module relies on).
-test("sanity: promisify(execFile) rejects on nonzero exit with stdout/stderr attached", async () => {
-  const execFileAsync = promisify(execFile);
-  await expect(execFileAsync("node", ["-e", "process.exit(2)"])).rejects.toMatchObject({ code: 2 });
 });

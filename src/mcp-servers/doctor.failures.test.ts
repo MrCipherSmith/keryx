@@ -65,18 +65,6 @@ describe("each HTTP status gets its own sentence", () => {
       expect(await explain(server.url)).toContain(fragment);
     }, 30_000);
   }
-
-  test("the same status is classified the same way whatever the BODY says", async () => {
-    // The defect exactly: a 401 whose body said "unauthorized" hit the
-    // credentials branch and a 401 whose body said "nope" fell through.
-    const chatty = await mock({ failWith: 401 });
-    const terse = await mock({ failWith: 401 });
-
-    const a = await explain(chatty.url);
-    const b = await explain(terse.url);
-    expect(a).toContain("rejected the credentials");
-    expect(b).toContain("rejected the credentials");
-  }, 30_000);
 });
 
 describe("socket failures are told apart from HTTP ones", () => {

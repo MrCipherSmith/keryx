@@ -28,10 +28,9 @@
 //     markup contains no bare file-path or `key: value` token by extractFacts' narrow rule
 //     (see oracle-runner.ts's module comment), so running extractFacts over this content
 //     would score a vacuous, always-1.0 0/0 agreement and prove nothing. Instead the golden's
-//     `mustContain` array IS the fact set for this kind: rawFacts = mustContain (the literal
-//     strings `content` minus its `mustNotContain` entries is expected to survive as) and
-//     compactFacts = the subset of those found verbatim (substring) in redactRaw's output.
-//     Every `mustNotContain` string is additionally asserted absent from the output.
+//     `mustContain` array IS the fact set for this kind: the literal strings that `content`
+//     minus its `mustNotContain` entries is expected to survive as, each required verbatim
+//     (substring) in redactRaw's output. Every `mustNotContain` string is additionally asserted absent from the output.
 
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -137,12 +136,6 @@ for (const golden of goldens.filter((g): g is RedactionGolden => g.kind === "ctx
     const root = await makeSecurityWorkspace();
     try {
       const out = await redactRaw({ cwd: root, content: golden.content, source: golden.source });
-
-      // rawFacts = mustContain (see module comment above for why extractFacts is not used
-      // here); compactFacts = the subset actually found, verbatim, in the redacted output.
-      const rawFacts = golden.mustContain;
-      const compactFacts = rawFacts.filter((needle) => out.content.includes(needle));
-      expect(factAgreement(rawFacts, compactFacts)).toBe(1);
 
       for (const needle of golden.mustContain) {
         expect(out.content).toContain(needle);

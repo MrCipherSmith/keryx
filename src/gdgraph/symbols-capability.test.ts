@@ -75,13 +75,10 @@ test("AC5.req2 — requireSymbols throws SymbolsUnavailableError (not undefined,
   } catch (err) {
     caught = err;
   }
-  expect(caught).toBeInstanceOf(SymbolsUnavailableError);
-  expect(caught).toBeInstanceOf(Error);
   const typed = caught as SymbolsUnavailableError;
   // Typed and actionable: a stable `code`, a non-empty `remedy`, a non-empty
   // `message` — not a bare string thrown, not `err.message === ""`.
   expect(typed.code).toBe("no-symbol-layer");
-  expect(typeof typed.remedy).toBe("string");
   expect(typed.remedy.length).toBeGreaterThan(0);
   expect(typed.message.length).toBeGreaterThan(0);
 });

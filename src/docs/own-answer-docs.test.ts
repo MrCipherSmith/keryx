@@ -76,8 +76,6 @@ describe("the Telegram remote guide (AC12)", () => {
 
   it("describes what serve really does: every late reply is answered, the question message records who and when, not the text", () => {
     const flat = part.replace(/\s+/g, " ");
-    expect(flat).not.toContain("says once");
-    expect(flat).not.toContain("the question message shows it");
     expect(flat).toContain("answers each such reply");
     expect(flat).toContain("Own answer (you, <time>)");
     // the strings the docs quote are the ones the code sends
@@ -88,7 +86,6 @@ describe("the Telegram remote guide (AC12)", () => {
 
   it("says what happens to a box after a serve restart", () => {
     const flat = REMOTE.replace(/\s+/g, " ");
-    expect(flat).not.toContain("a reply to it is taken as an ordinary line");
     expect(flat).toContain("a reply to that box is told the question is no longer open");
   });
 

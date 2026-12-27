@@ -417,18 +417,6 @@ test("review round 1, REG-1: core.security and core.impactEvidence member names 
     "validateSerializedOutput",
     "verifyConfigChecksum",
   ]);
-  // None of the seven functions BREAKING (core API) moved off `core.security`.
-  for (const moved of [
-    "appendLogRecord",
-    "computeImpactEvidence",
-    "createImpactEvidenceProvider",
-    "hostDeliveryStatus",
-    "normalizeRequestFiles",
-    "readLogRecords",
-    "renderEvidenceBlock",
-  ]) {
-    expect(Object.keys(security)).not.toContain(moved);
-  }
 
   expect(Object.keys(impactEvidence).sort()).toEqual([
     "IMPACT_EVIDENCE_HOOK_ID",

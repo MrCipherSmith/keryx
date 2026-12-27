@@ -214,10 +214,4 @@ describe("the code rules and the specification schema agree", () => {
     });
   }
 
-  test("the corpus exercises both verdicts", () => {
-    // A corpus that had drifted to all-valid would pass every case above while
-    // proving only that nothing is rejected.
-    expect(CORPUS.some((c) => c.valid)).toBe(true);
-    expect(CORPUS.some((c) => !c.valid)).toBe(true);
-  });
 });

@@ -173,12 +173,4 @@ describe("renderRulesBlockBody", () => {
     expect(body.endsWith(`${RULES_BLOCK_END_MARKER}\n`)).toBe(true);
     expect(body).toContain("No canonical rules found.");
   });
-
-  test("is deterministic for the same input", () => {
-    const rules = [
-      { relativePath: "rules/a.mdc", description: "A rule." },
-      { relativePath: "rules/b.mdc", description: "B rule." },
-    ];
-    expect(renderRulesBlockBody(rules)).toBe(renderRulesBlockBody(rules));
-  });
 });

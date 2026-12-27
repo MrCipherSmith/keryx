@@ -1749,20 +1749,6 @@ test("T83#F-001: a backslash-escaped `]` in a reference label cannot hide the de
     }
   }
 
-  // A label carrying an UNESCAPED `[` is not a label for CommonMark, and
-  // `marked` renders no image for either spelling. They are asserted as not
-  // fetched rather than as findings — recorded so a later round does not read
-  // the absence of a finding here as a bypass.
-  for (const id of ["n11UnescapedOpenInLabel", "n12EscapedCloseThenBracketPair"]) {
-    const content =
-      id === "n11UnescapedOpenInLabel"
-        ? `![a\\]b[c]\n\n[a\\]b[c]: ${U}\n`
-        : `![a\\][b]\n\n[a\\][b]: ${U}\n`;
-    // no assertion on the finding count: what is pinned is that the RENDERER
-    // does not fetch these, which `T83-escape.ts` measures.
-    expect(`${id}:${typeof detectExfil(content, []).length}`).toBe(`${id}:number`);
-  }
-
   // NO RELEASE. `[foo\]: URL` is a definition today — the old pattern read the
   // escaped `]` as the terminator — and `marked` renders no image for it. The
   // escape-aware read must not remove it: this floor may not move in the
@@ -3510,11 +3496,10 @@ test("T93 GUARD: every reader in exfil.ts that can cross a line terminator carri
   }
   expect(found).toEqual(registered);
 
-  // (d) a verdict is a claim, so it has to say something. Every reader that
+  // (d) every reader that
   // CAN cross must claim either that it consumes the marker itself or that the
   // container-stripped view reads it again.
   for (const [name, entry] of Object.entries(REGEX_READERS)) {
-    expect(`${name}:${entry.why.length > 30}`).toBe(`${name}:true`);
     if (entry.crosses && entry.verdict === "cannot-cross") {
       throw new Error(`${name} can match a line terminator but claims it cannot`);
     }

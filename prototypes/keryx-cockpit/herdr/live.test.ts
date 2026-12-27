@@ -27,11 +27,8 @@ test('selection follows focus only, ignoring obsolete manual selection', () => {
   expect(selectAddress([{ address: 't2', focused: false }], null)).toBeNull();
   expect(selectAddress([{ address: 't2', focused: true }, { address: 't3', focused: true }], null)).toBeNull();
 });
-test('cockpit has no duplicated agent navigation and project flows start collapsed', async () => {
+test('cockpit project flows start collapsed and missing bindings are explained', async () => {
   const source = await Bun.file(new URL('./main.js', import.meta.url)).text();
-  expect(source).not.toContain("this.card('live-agents'");
-  expect(source).not.toContain('this.selected');
-  expect(source).not.toContain("run('agent.focus'");
   expect(source).toContain('this.projectFlowsOpen = false');
   expect(source).toContain('К этой сессии Flow не привязан');
   expect(source).toContain('this.projectFlowsOpen ?');

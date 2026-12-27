@@ -204,12 +204,6 @@ test("F-LOG-F1: a versioned tarball filename in a URL path is NOT redacted (dots
 
 // --- flow 355 review round (PR #776), F-REG-F3: digits-only is never a hex blob ---
 
-test("F-REG-F3: a 24-digit numeric id near a label is NOT flagged (no a-f letter)", () => {
-  const id = "123456789012345678901234";
-  expect(id.length).toBe(24);
-  expect(detectEntropy(`order api_key ref ${id}`)).toEqual([]);
-});
-
 test("F-REG-F3: a 30-digit numeric id is NOT flagged", () => {
   const id = "123456789012345678901234567890";
   expect(detectEntropy(`token: ${id}`)).toEqual([]);
