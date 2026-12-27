@@ -289,7 +289,8 @@ Both do the same steps. keryx builds each reviewer input from its driver and the
 `reviewer-input.schema.json` and writes it to `<package>/inputs/<reviewer>-w<n>.json`. It fills each driver's model from
 `review tier`. It runs the whole wave read-only, at most `maxParallel` reviewers at once (from the plan's launch
 options, else the Desktop or session review options, else 10), and saves each reply to the driver's `result`. An empty
-or rate-limited reviewer is retried once after a wait; if it is still empty or rate-limited it is listed as not run.
+reviewer is retried once after a wait. Rate-limited reviewers are retried with half as many at once, at most two
+halvings. A reviewer that still has not answered is listed as not run.
 One failing reviewer does not stop the others. The answer lists each reviewer as `ok`, `empty`, `rate_limited` or
 `failed`, then the reviewers not run and the next `review next` result. Nothing is spawned while the plan is
 unconfirmed.
