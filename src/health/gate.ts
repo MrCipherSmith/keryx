@@ -52,6 +52,8 @@ export function computeGate(input: {
    * exclusion is visible and the operator knows how to end it.
    */
   newSources?: readonly string[];
+  /** Findings a `--changed` run leaves out of `findings`; counted in a note, since a change can cause one elsewhere. */
+  outsideChangedScope?: readonly Finding[];
 }): GateResult {
   const { findings, projectMetrics, sources, config } = input;
   const reasons: string[] = [];
@@ -69,6 +71,14 @@ export function computeGate(input: {
       `NOTE: not in the baseline yet, so not compared for regression: ${[...input.newSources].sort().join(", ")}; run \`keryx health baseline update\` to include them`,
     );
   }
+  const failPriorities = new Set(config.gate.failOnPriorities);
+  const outside = input.outsideChangedScope ?? [];
+  if (outside.length > 0) {
+    const blocking = outside.filter((f) => failPriorities.has(f.priority)).length;
+    reasons.push(
+      `NOTE: ${outside.length} finding(s) in files that did not change are not listed or counted${blocking > 0 ? `, ${blocking} of them at ${[...failPriorities].join("/")}` : ""}; a change can cause them, so run without \`--changed\` to see them`,
+    );
+  }
   let status: GateStatus = "pass";
   const escalate = (next: GateStatus, reason: string) => {
     reasons.push(`${next.toUpperCase()}: ${reason}`);
@@ -77,7 +87,6 @@ export function computeGate(input: {
     }
   };
 
-  const failPriorities = new Set(config.gate.failOnPriorities);
   const critical = findings.filter((f) => failPriorities.has(f.priority));
   if (critical.length > 0) {
     escalate(

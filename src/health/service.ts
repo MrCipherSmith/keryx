@@ -279,9 +279,9 @@ export function createCodeHealthService(): CodeHealthService {
           reasons: ["no report; run `keryx health run` first"],
         };
       }
-      const status = latest.gate.status;
+      const { status, reasons } = input.wholeProject === true ? latest.projectGate ?? latest.gate : latest.gate;
       const exitCode = gateExitCode(status, Boolean(input.strictWarn));
-      return { status, exitCode, reasons: latest.gate.reasons };
+      return { status, exitCode, reasons };
     },
 
     sources: (input: HealthSourcesInput) => detectStatuses(input.cwd),
