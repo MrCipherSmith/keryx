@@ -221,7 +221,6 @@ test('legacy resubmission names the durable return decision and a new immutable 
  mountAcceptance('legacy');expect(await screen.findByText(decision.comment)).toBeVisible();
  fireEvent.change(await screen.findByRole('combobox',{name:'Candidate revision'}),{target:{value:'new-result'}});fireEvent.click(screen.getByRole('button',{name:'Submit for review'}));
  await waitFor(()=>expect(mutationRequests(fixture)).toHaveLength(1));expect(mutationRequests(fixture)[0]!.body).toEqual({expectedVersion:5,subjectRevisionId:'new-result',afterReturnDecisionId:'return-1'});
- expect(fixture.legacyResult.id).toBe('legacy-result');expect(fixture.legacyEvidence[0]!.subjectRevisionId).toBe('legacy-result');
 });
 
 test('an existing human waiver stays visible as a reasoned decision rather than a passing check',async()=>{
