@@ -21,8 +21,8 @@ export interface OwnerLink {
   canComment: () => Promise<boolean>;
   /** Add a line comment to the owner's composer; rejects when it could not be sent. */
   comment: (comment: ReviewComment) => Promise<void>;
-  /** The owner's answer to the comment forwarded last (added, or refused with a reason). Without it the host's delivery is the answer. */
-  onCommentResult?: (handler: (payload: unknown) => void) => Promise<Unlisten>;
+  /** The owner's answer to the comment forwarded last (added, or refused with a reason). */
+  onCommentResult: (handler: (payload: unknown) => void) => Promise<Unlisten>;
   /** The owner's session starts or stops taking line comments. */
   onState: (handler: (canComment: boolean) => void) => Promise<Unlisten>;
   /** A turn ended in the owner. */
@@ -76,19 +76,15 @@ export function DetachedReview({ place, reattach = reviewReattach, close = revie
       link.onTurnEnded(() => {
         if (live) notifyWorktreeChanged(cwd);
       }),
-      ...(link.onCommentResult
-        ? [
-            link.onCommentResult((payload) => {
-              const waiting = pending.current;
-              if (!live || !waiting) return;
-              const result = decodeCommentResult(payload);
-              if (result.id !== waiting.id) return;
-              pending.current = null;
-              clearTimeout(waiting.timer);
-              waiting.resolve(result);
-            }),
-          ]
-        : []),
+      link.onCommentResult((payload) => {
+        const waiting = pending.current;
+        if (!live || !waiting) return;
+        const result = decodeCommentResult(payload);
+        if (result.id !== waiting.id) return;
+        pending.current = null;
+        clearTimeout(waiting.timer);
+        waiting.resolve(result);
+      }),
     ];
     Promise.all(offs)
       .catch(() => undefined)
@@ -133,22 +129,20 @@ export function DetachedReview({ place, reattach = reviewReattach, close = revie
     if (!canComment || pending.current) return false;
     const key = JSON.stringify(c);
     const id = givenUp.current?.key === key ? givenUp.current.id : crypto.randomUUID();
-    const answered = link.onCommentResult
-      ? new Promise<CommentResult>((resolve) => {
-          const timer = setTimeout(() => {
-            pending.current = null;
-            givenUp.current = { key, id };
-            resolve({ accepted: false, reason: "The project window did not answer.", id });
-          }, ANSWER_MS);
-          pending.current = { id, resolve, timer };
-        })
-      : null;
+    const answered = new Promise<CommentResult>((resolve) => {
+      const timer = setTimeout(() => {
+        pending.current = null;
+        givenUp.current = { key, id };
+        resolve({ accepted: false, reason: "The project window did not answer.", id });
+      }, ANSWER_MS);
+      pending.current = { id, resolve, timer };
+    });
     const drop = () => {
       if (pending.current) clearTimeout(pending.current.timer);
       pending.current = null;
     };
     return link.comment({ cwd: initial.cwd, comment: c, id }).then(
-      (): CommentResult | Promise<CommentResult> => answered ?? { accepted: true, reason: null, id },
+      (): Promise<CommentResult> => answered,
       (e): CommentResult => {
         drop();
         return { accepted: false, reason: errMessage(e), id };

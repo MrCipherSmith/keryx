@@ -271,10 +271,6 @@ function ConnectedTab({
           ? `${p.label} is disconnected here, but the same environment variable still connects ${shared.join(", ")}.`
           : `${p.label} is disconnected.`,
       );
-      setTests((t) => {
-        const { [p.id]: _gone, ...rest } = t;
-        return rest;
-      });
       await onChanged();
     } catch (e) {
       setNote(`Could not disconnect ${p.label}: ${errText(e)}`);

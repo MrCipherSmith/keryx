@@ -63,7 +63,6 @@ export function assistantClientMeta(answerMs: number | undefined): Record<string
 }
 
 export interface SendToProjectParams {
-  sessionId: string;
   project: string;
   text: string;
   newSession: boolean;
@@ -130,18 +129,17 @@ export function parseSendToProject(params: unknown): SendToProjectParams | { inv
   if (typeof params !== "object" || params === null || Array.isArray(params)) return { invalid: "the params are not an object" };
   const p = params as Record<string, unknown>;
   if (typeof p.project !== "string" || !p.project.trim()) return { invalid: "`project` is missing" };
-  const sessionId = typeof p.sessionId === "string" ? p.sessionId : "";
   if (p.ask === true) {
     if (typeof p.question !== "string" || !p.question.trim()) return { invalid: "`question` is missing" };
     if (p.question.trim().length > QUESTION_MAX) return { invalid: `\`question\` is longer than ${QUESTION_MAX} characters` };
-    return { sessionId, project: p.project, text: "", newSession: false, ask: true, question: p.question.trim() };
+    return { project: p.project, text: "", newSession: false, ask: true, question: p.question.trim() };
   }
   if (p.stop === true) {
     const target = p.projectSessionId;
     if (target !== undefined && !isSessionId(target)) return { invalid: "`projectSessionId` is not a session id" };
     if (p.text !== undefined && typeof p.text !== "string") return { invalid: "`text` is not a string" };
     const text = typeof p.text === "string" && p.text.trim() ? p.text : "";
-    return { sessionId, project: p.project, text, newSession: false, stop: true, ...originField(p.workOrigin), ...(typeof target === "string" ? { projectSessionId: target.trim() } : {}) };
+    return { project: p.project, text, newSession: false, stop: true, ...originField(p.workOrigin), ...(typeof target === "string" ? { projectSessionId: target.trim() } : {}) };
   }
   if (p.setModel === true) {
     // A model switch carries no text; its model and session are required, never dropped.
@@ -149,7 +147,6 @@ export function parseSendToProject(params: unknown): SendToProjectParams | { inv
     if (!model) return { invalid: "`model` is not a model value" };
     if (typeof p.projectSessionId !== "string" || !p.projectSessionId.trim()) return { invalid: "`projectSessionId` is missing" };
     return {
-      sessionId: typeof p.sessionId === "string" ? p.sessionId : "",
       project: p.project,
       text: "",
       newSession: false,
@@ -169,7 +166,6 @@ export function parseSendToProject(params: unknown): SendToProjectParams | { inv
   if (target !== undefined && (newSession || !isSessionId(target))) return { invalid: "`projectSessionId` is not an open session's id" };
   const model = newSession ? modelValue(p.model) : undefined;
   return {
-    sessionId: typeof p.sessionId === "string" ? p.sessionId : "",
     project: p.project,
     text: p.text,
     newSession,

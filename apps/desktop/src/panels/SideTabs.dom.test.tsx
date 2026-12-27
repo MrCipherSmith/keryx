@@ -132,7 +132,7 @@ async function mount(over: { view?: "session" | "settings" | "flows"; onView?: (
     ...(over.note ? { hubShare: { state: "off" as const, pending: false, note: over.note } } : {}),
     ...(over.sessionSync ? { sessionSync: over.sessionSync } : {}) };
   const s = new Proxy(
-    { state, permissions: [], asks: [], extensions: over.extensions ?? [] as string[], ...(over.hubStore ? { hubSessions: { store: over.hubStore } } : {}), rpc: async () => ({}), fatal: null, marks: over.marks ?? {}, loadSession: over.loadSession, canOrganize: true, focusDelegateTerminal: () => false, refreshTasks: async () => {} },
+    { state, permissions: [], asks: [], extensions: over.extensions ?? [] as string[], ...(over.hubStore ? { hubSessions: { store: over.hubStore } } : {}), rpc: async () => ({}), fatal: null, marks: over.marks ?? {}, loadSession: over.loadSession, canOrganize: true, refreshTasks: async () => {} },
     { get: (t, k) => (k in t ? (t as Record<string | symbol, unknown>)[k] : () => {}) },
   );
   await act(() =>

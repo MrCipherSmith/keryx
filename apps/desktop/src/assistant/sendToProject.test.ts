@@ -107,7 +107,7 @@ describe("answerSendToProject (the assistant chat's side)", () => {
       expect(!answer.opened && answer.reason.startsWith("invalid: ")).toBe(true);
     }
     expect(forwarded).toBe(false);
-    expect(parseSendToProject({ project: "/p", text: "t" })).toEqual({ sessionId: "", project: "/p", text: "t", newSession: false });
+    expect(parseSendToProject({ project: "/p", text: "t" })).toEqual({ project: "/p", text: "t", newSession: false });
   });
 
   test("the chat's mode goes to the host with the send; an unknown mode is dropped, never refused", async () => {

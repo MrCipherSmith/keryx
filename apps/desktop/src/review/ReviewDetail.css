@@ -57,7 +57,6 @@
 .check-tone-ok { color: var(--ok); }
 .check-tone-danger { color: var(--danger); }
 .check-tone-warn { color: var(--warn); }
-.sheet .tab[aria-pressed="true"] { color: var(--fg); border-bottom-color: var(--accent); }
 
 .desk-runs { display: grid; gap: var(--sp-3); }
 .desk-run { min-width: 0; border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3); }

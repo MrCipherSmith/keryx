@@ -39,20 +39,13 @@ export interface AffectedCatalog {
 }
 
 export interface AffectedResult {
-  path: string;
   graph: GraphFreshness;
-  /** Only `ready` is current; stale, missing and unknown results are never presented as current. */
-  current: boolean;
-  /** Set whenever `current` is false. */
+  /** Set whenever the graph is not `ready`. */
   warning?: string;
   hasSymbolLayer: boolean;
   importers: AffectedRef[];
   importersDepth: 1 | 2;
   symbols: AffectedSymbol[];
-  /** `neighbors` requests made for this file. */
-  requests: number;
-  /** Callers of some symbols are left for on-demand loading. */
-  callersDeferred: boolean;
   /** A neighbors request failed or the host truncated a projection. */
   partial: boolean;
 }
@@ -174,16 +167,15 @@ async function loadCallersRetrying(client: AffectedClient, symbolId: string, isS
 export async function loadAffected(client: AffectedClient, catalog: AffectedCatalog, input: LoadAffectedInput): Promise<AffectedResult> {
   const warning = freshnessWarning(catalog.graph, catalog.graphReason);
   const result: AffectedResult = {
-    path: input.path, graph: catalog.graph, current: catalog.graph === "ready",
+    graph: catalog.graph,
     ...(warning !== undefined ? { warning } : {}),
     hasSymbolLayer: catalog.hasSymbolLayer, importers: [], importersDepth: 1, symbols: [],
-    requests: 0, callersDeferred: false, partial: false,
+    partial: false,
   };
   if (catalog.graph === "missing") return result;
   const isStale = input.isStale ?? (() => false);
 
   try {
-    result.requests += 1;
     const { importers, truncated } = await loadImporters(client, input.path, 1);
     result.importers = importers;
     if (truncated) result.partial = true;
@@ -195,7 +187,6 @@ export async function loadAffected(client: AffectedClient, catalog: AffectedCata
   let symbols: AffectedSymbol[] = [];
   const root = fileNodeId(input.path);
   try {
-    result.requests += 1;
     const projection = await client.neighbors({ action: "neighbors", id: root, depth: 1, direction: "outgoing", kinds: ["defines"] });
     if (projection.truncated) result.partial = true;
     symbols = sortSymbols(neighborsOf(projection, root, "defines", "outgoing", "symbol").map((node) => ({
@@ -206,10 +197,8 @@ export async function loadAffected(client: AffectedClient, catalog: AffectedCata
   }
 
   if (isStale()) return result;
-  const budget = MAX_NEIGHBOR_REQUESTS - result.requests;
+  const budget = MAX_NEIGHBOR_REQUESTS - 2; // the importers and defines requests come first
   const targets = symbols.length <= budget ? symbols : symbols.filter((symbol) => symbol.changed).slice(0, budget);
-  result.callersDeferred = targets.length < symbols.length;
-  result.requests += targets.length;
   const loaded = new Map<string, AffectedSymbol>();
   let next = 0;
   const worker = async () => {

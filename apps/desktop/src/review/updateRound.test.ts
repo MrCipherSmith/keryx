@@ -49,7 +49,7 @@ describe("Catch up round (R1, R7)", () => {
   test("a session round is caught up by a continuation turn in its own session, as the next pass of the same round", () => {
     const session = run("s1", 1, B, { source: "session", sessionId: "session-1", options, prRound: 3 });
     const plan = catchUpPlan(key, [session], moved, "OPEN", "s1");
-    expect(plan).toMatchObject({ round: 1, pass: 2, prRound: 3, from: { baseSha: A, headSha: B }, to: moved });
+    expect(plan).toMatchObject({ round: 1, prRound: 3, to: moved });
     // R6: the round's settings, never automatic publication.
     expect(plan.options).toEqual({ mode: "auto", adaptive: true, modelPools: { strong: [], middle: [], light: [] } });
     expect(plan.session?.id).toBe("session-1");
@@ -65,14 +65,15 @@ describe("Catch up round (R1, R7)", () => {
   test("a round no session owns is caught up in the background with the round's settings", () => {
     const plan = catchUpPlan(key, [run("r1", 1, B, { options })], moved, "OPEN");
     expect(plan.session).toBeUndefined();
-    expect(plan).toMatchObject({ round: 1, pass: 2, to: moved });
+    expect(plan).toMatchObject({ round: 1, to: moved });
     expect(plan.options?.autoPublish).toBeUndefined();
   });
 
   test("a later pass is caught up from that pass, and the pass number keeps counting in the same round", () => {
     const runs = [run("p1", 1, B, { sessionId: "session-1", source: "session" }), run("p2", 1, C, { sessionId: "session-1", source: "session", pass: 2 })];
     const plan = catchUpPlan(key, runs, { baseSha: A, headSha: D }, "OPEN", "p2");
-    expect(plan).toMatchObject({ round: 1, pass: 3, from: { headSha: C }, to: { headSha: D } });
+    expect(plan).toMatchObject({ round: 1, to: { headSha: D } });
+    expect(plan.session?.prompt).toContain("pass 3 of the same round");
     // The card of the earlier pass no longer follows the round's last pass.
     expect(() => catchUpPlan(key, runs, { baseSha: A, headSha: D }, "OPEN", "p1")).toThrow(/^pass-exists: /);
   });

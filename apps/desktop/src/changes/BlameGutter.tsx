@@ -2,9 +2,8 @@
 // of the diff. Blame loads lazily for one file and never blocks the diff: a timeout or an error shows
 // a notice beside it, and the lines that are known stay visible.
 
-import { useCallback, useEffect, useState } from "react";
-import { type ChangesReviewSettings, gitBlame, settingsGet, settingsSetChangesReview } from "../platform/commands";
-import { saveChangesReview } from "./layout";
+import { useEffect, useState } from "react";
+import { gitBlame } from "../platform/commands";
 import type { BlameLine, BlameLines } from "./types";
 
 export type BlameState = "off" | "loading" | "ready" | "timedOut" | "error";
@@ -93,57 +92,4 @@ export function BlameNotice({ state, message }: { state: BlameState; message: st
     return <p className="changes-blame-notice" role="status">{`Blame unavailable: ${message ?? "unknown error"}`}</p>;
   }
   return null;
-}
-
-const DEFAULT_CHANGES_REVIEW: ChangesReviewSettings = { layout: "unified", wrap: false, blame: false };
-
-export interface BlameToggle {
-  /** The saved `changesReview.blame` value; false until the settings have loaded. */
-  blame: boolean;
-  /** True once the settings have been read (or failed to read). */
-  ready: boolean;
-  /** The reason the last read or save failed; null when it did not. */
-  error: string | null;
-  setBlame: (on: boolean) => Promise<void>;
-}
-
-/** The "Authors" toggle: read from the settings, saved through `settingsSetChangesReview` alone. */
-export function useBlameToggle(): BlameToggle {
-  const [settings, setSettings] = useState<ChangesReviewSettings>(DEFAULT_CHANGES_REVIEW);
-  const [ready, setReady] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let current = true;
-    settingsGet().then(
-      (stored) => {
-        if (!current) return;
-        setSettings(stored.changesReview ?? DEFAULT_CHANGES_REVIEW);
-        setReady(true);
-      },
-      (failure: unknown) => {
-        if (!current) return;
-        setError(reasonOf(failure));
-        setReady(true);
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, []);
-
-  const setBlame = useCallback(
-    async (on: boolean) => {
-      try {
-        const stored = await saveChangesReview(settings, { blame: on }, settingsSetChangesReview, settingsGet);
-        setSettings(stored);
-        setError(null);
-      } catch (failure: unknown) {
-        setError(reasonOf(failure));
-      }
-    },
-    [settings],
-  );
-
-  return { blame: settings.blame, ready, error, setBlame };
 }

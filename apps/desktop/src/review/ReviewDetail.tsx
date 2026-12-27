@@ -1,6 +1,6 @@
 import { Badge, Banner } from "../components/Status";
-import { Button, IconButton } from "../components/Button";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { Button } from "../components/Button";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
 import { Spinner } from "../components/ui";
@@ -20,7 +20,6 @@ import { markRepliesRead, readReplies, subscribeReviewReads } from "./reviewRead
 import { DiscussionMarkdown } from "./DiscussionMarkdown";
 import { openReviewLink, ReviewBrowserLink, reviewUrl } from "./ReviewBrowserLink";
 import { ReviewChecks } from "./ReviewChecks";
-import { PanelResizer } from "./PanelResizer";
 import type { ReviewLaunchModel } from "./ReviewLaunchDialog";
 import { RunLaunchDialog, type ReviewIntent } from "./ReviewWorkspace";
 import { badgeWithSessionActivity, prReviewAction, sessionBadge } from "./prWork";
@@ -38,19 +37,12 @@ interface Props {
   repositoryId: string;
   viewer: string;
   card: ReviewCard;
-  inline?: boolean;
-  width?: number;
-  onResize?: (width: number) => void;
-  /**
-   * Stage 2 item modal: no side-panel frame, width resizer or close control (the Dialog owns those). The board keeps
-   * today's framed panel when this is omitted.
-   */
+  /** Stage 2 item modal: the Dialog owns the frame, title and close control. The board renders inline when this is omitted. */
   embedded?: boolean;
   flow?: FlowCard | undefined;
   projectFlows?: readonly FlowCard[];
   reviewModels?: readonly ReviewLaunchModel[];
   onOpenFlow?: (dir: string) => void;
-  onClose: () => void;
   onCancelBoardLaunch?: () => void;
   onAccessLost?: (reason: string) => void;
   load?: typeof fetchReviewDetail;
@@ -138,27 +130,14 @@ export function ReviewDetail(props: Props) {
   return <ReviewDetailSheet key={JSON.stringify([props.cwd, props.repo, props.repositoryId, props.viewer, props.card.number])} {...props} />;
 }
 
-function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, inline = false, width = 560, onResize, embedded, reviewIntent, openBrowser, onOpenSession, savedAttempt, onOpenReviewSession, onOpenInReviews, flow, projectFlows, reviewModels, onOpenFlow, onClose, onCancelBoardLaunch, onAccessLost, load = fetchReviewDetail, runCommand = reviewRun, onRunSnapshot, onRefreshBoard, rulesCommand, onDiscussionLoaded, sessionMarks }: Props) {
+function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, embedded, reviewIntent, openBrowser, onOpenSession, savedAttempt, onOpenReviewSession, onOpenInReviews, flow, projectFlows, reviewModels, onOpenFlow, onCancelBoardLaunch, onAccessLost, load = fetchReviewDetail, runCommand = reviewRun, onRunSnapshot, onRefreshBoard, rulesCommand, onDiscussionLoaded, sessionMarks }: Props) {
   const toast = useToast();
-  const panel = useRef<HTMLElement>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
-  const panelId = useId();
   const openingLink = useRef(false);
   const mounted = useRef(false);
   useLayoutEffect(() => {
-    if (embedded) {
-      mounted.current = true;
-      return () => { mounted.current = false; };
-    }
-    const before = document.activeElement as HTMLElement | null;
-    const pane = panel.current;
-    if (!inline) closeButton.current?.focus();
     mounted.current = true;
-    return () => {
-      mounted.current = false;
-      if (!inline && pane?.contains(document.activeElement) && before?.isConnected) before.focus();
-    };
-  }, [embedded, inline]);
+    return () => { mounted.current = false; };
+  }, []);
 
   function followLink(event: MouseEvent<HTMLElement>) {
     if (event.button > 1) return;
@@ -244,27 +223,15 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, in
     return () => { live = false; };
   }, [cwd, repo, repositoryId, viewer, card.number, card.headSha, card.updatedAt, refresh, load, onAccessLost, onDiscussionLoaded]);
 
-  return <aside id={panelId} ref={panel}
-    className={embedded ? "review-detail-panel review-detail-embedded" : inline ? "review-detail-panel review-detail-inline" : "side-panel review-detail-panel"}
-    style={embedded || inline ? undefined : { width }}
-    aria-label={`Pull request #${card.number}`}
-    onKeyDown={embedded || inline ? undefined : event => {
-      // A dialog opened from the detail (a form) keeps its own Esc. A dialog that holds the panel (the board modal) does
-      // not: Esc closes the detail first, and the modal on the next Esc.
-      const dialog = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null;
-      if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing && (!dialog || dialog.contains(event.currentTarget))) {
-        event.preventDefault();
-        onClose();
-      }
-    }}>
-    {!embedded && !inline && onResize && <PanelResizer panel={panel} panelId={panelId} width={width} label="Resize pull request details" onResize={onResize} />}
+  return <aside
+    className={embedded ? "review-detail-panel review-detail-embedded" : "review-detail-panel review-detail-inline"}
+    aria-label={`Pull request #${card.number}`}>
     <header className="sheet-head">
       {!embedded && <div className="sheet-head-row">
         <span className="flow-id">{repo} #{card.number}</span>
         <span className="grow" />
-        {!inline && <IconButton ref={closeButton} onClick={onClose} label="Close details"><Icon name="x" size={16} /></IconButton>}
       </div>}
-      {!embedded && <h2 className="sheet-title" tabIndex={inline ? -1 : undefined} data-workspace-heading={inline ? "" : undefined}>{card.title}</h2>}
+      {!embedded && <h2 className="sheet-title" tabIndex={-1} data-workspace-heading="">{card.title}</h2>}
       <div className="sheet-actions review-detail-actions" onClick={followLink} onAuxClick={followLink}>
         {!viewOnly && (hasReview && onOpenInReviews ? <Button size="sm" variant="primary" onClick={primary === "update" && !launchBlocked && !revisionChanged && local.loaded ? () => start(false) : onOpenInReviews}>{reviewLinkLabel}</Button>
           : card.state === "open" && <Button size="sm" variant="primary" onClick={() => start(false)}

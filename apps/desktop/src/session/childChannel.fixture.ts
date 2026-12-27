@@ -148,6 +148,5 @@ export const CHILD_PERMISSION: PermissionRequest = {
   ],
 };
 
-/** `_keryx/child_wake` (§6.3): `started: true` opens a wake turn, the same with `finished: true` ends it. */
+/** `_keryx/child_wake` (§6.3): `started: true` opens a wake turn. */
 export const wake = (started: boolean, pending = 2) => ({ sessionId: "s1", pending, started });
-export const wakeFinished = (pending = 0) => ({ sessionId: "s1", pending, started: true, finished: true });

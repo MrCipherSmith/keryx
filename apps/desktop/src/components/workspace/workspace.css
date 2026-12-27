@@ -7,6 +7,3 @@
 .workspace-resize::after { content: ""; position: absolute; inset: 0 -4px; }
 .workspace-resize:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .workspace-controls { display: flex; justify-content: flex-end; gap: 8px; }
-.workspace-panel { min-height: 100%; display: flex; flex-direction: column; }
-.workspace-panel-header { flex: 0 0 auto; }
-.workspace-panel-body { flex: 1 1 auto; min-height: 0; }

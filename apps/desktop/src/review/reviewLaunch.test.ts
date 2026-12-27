@@ -21,10 +21,8 @@ test("a reservation blocks a second launch of the same pull request only while t
   // Another pull request or account is its own scope.
   launches.begin("pr-2")();
   release();
-  expect(launches.starting("pr-1")).toBe(false);
   // A finished launch leaves nothing behind: the next launch reserves again.
   const again = launches.begin("pr-1");
-  expect(launches.starting("pr-1")).toBe(true);
   again();
 });
 
@@ -34,9 +32,8 @@ test("a release is idempotent: an early release after acceptance and the final c
   first();
   const second = launches.begin("pr-1");
   first();
-  expect(launches.starting("pr-1")).toBe(true);
+    expect(() => launches.begin("pr-1")).toThrow(REVIEW_LAUNCH_STARTING);
   second();
-  expect(launches.starting("pr-1")).toBe(false);
 });
 
 test("a hung launch step fails with the timeout message, and a late step can no longer send the turn", async () => {
@@ -44,14 +41,12 @@ test("a hung launch step fails with the timeout message, and a late step can no 
   const deadline = launchDeadline(60_000, timers);
   const hung = new Promise<string>(() => {});
   const step = deadline.step(hung);
-  expect(deadline.expired).toBe(false);
   deadline.check();
   fire();
   let message = "";
   try { await step; } catch (error) { message = (error as Error).message; }
   expect(message).toBe(reviewLaunchTimeoutMessage(60_000));
   expect(message).toContain("timed out after 60 seconds");
-  expect(deadline.expired).toBe(true);
   expect(() => deadline.check()).toThrow("timed out");
 });
 
@@ -65,5 +60,4 @@ test("a step that answers in time resolves, and disposing the deadline clears it
   expect(pending.size).toBe(1);
   deadline.dispose();
   expect(pending.size).toBe(0);
-  expect(deadline.expired).toBe(false);
 });

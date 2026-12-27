@@ -1848,8 +1848,6 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     continueChildInTerminal,
     /** Whether "Continue in terminal" can open a tab here. */
     canOpenChildTerminal: !remote && isTauri(),
-    /** Show a `/delegate` run's terminal tab; false when it is closed (or not a terminal run). */
-    focusDelegateTerminal: (runId: string): boolean => delegates.focus(runId),
     rpc,
     hubSessions,
     telegramSession,

@@ -1,28 +1,6 @@
 // What of a reply is read aloud, and in which pieces.
-import type { Item } from "./reducer";
-
 /** One synthesis call: long enough to sound continuous, short enough that the next one is ready in time. */
 export const SPEECH_CHUNK_CHARS = 400;
-
-/**
- * The text a turn ended on: the agent messages after its last tool call. A turn that ended on
- * anything else (a tool call, a command card) has no closing message to read.
- */
-export function lastReply(items: readonly Item[]): string | null {
-  const parts: string[] = [];
-  for (let i = items.length - 1; i >= 0; i--) {
-    const item = items[i]!;
-    if (item.kind === "agent") {
-      parts.unshift(item.text);
-      continue;
-    }
-    // Thoughts, notes and Run cards may trail the message; between two messages they end it.
-    if ((item.kind === "thought" || item.kind === "notice" || item.kind === "terminalRun") && parts.length === 0) continue;
-    break;
-  }
-  const text = parts.join("\n\n").trim();
-  return text === "" ? null : text;
-}
 
 /** Markdown as someone would read it out: prose only, without code blocks, tables, links' addresses or markup. */
 export function speakableLines(markdown: string): string[] {

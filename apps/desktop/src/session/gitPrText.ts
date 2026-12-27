@@ -22,8 +22,3 @@ export const CHANGES_REQUESTED_TITLE = "Changes requested by a reviewer";
 export function prTitle(pr: PrInfo): string {
   return `Pull request #${pr.number}${pr.isDraft ? " (draft)" : ""} - open in the browser`;
 }
-
-/** Same git state, to decide whether a refresh changed anything worth rendering. */
-export function samePr(a: PrInfo | null, b: PrInfo | null): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
