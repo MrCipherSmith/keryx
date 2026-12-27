@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Keryx Desktop: the Assistant screen lists the sessions the assistant created in your projects.** Sessions that need you come first, then the working ones, then the recent ones. Each row has a status icon with its words, the project's label and the time of the last activity, and a click opens the session in its own project, also when that project is closed. Sessions the assistant created before the update are found once, where their history shows it. `keryx assistant status --json` has the same list as `createdSessions`.
+
 ### Changed
 
 - `keryx ctx rg`, `read`, `run` and `diff` load only the small bundle the hooks use, so they start several times faster. Their output is the same.

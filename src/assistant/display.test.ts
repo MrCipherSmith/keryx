@@ -42,7 +42,8 @@ describe("telegramViewOf", () => {
 });
 
 describe("renderStatusText", () => {
-  const base: AssistantStatusView = { running: true, pid: 7, chatService: null, telegram: "configured", tokenSet: true, chatId: -100123, sourcesCovered: [], sessions: [], projects: [], pending: [] };
+  const base: AssistantStatusView = { running: true, pid: 7, chatService: null, telegram: "configured", tokenSet: true, chatId: -100123, sourcesCovered: [], sessions: [],
+      createdSessions: [], projects: [], pending: [] };
 
   test("a configured status with a classified failure names the failure and the host", () => {
     const text = renderStatusText({ ...base, telegram: { lastError: { kind: "tls-untrusted", host: "api.telegram.org" } } });
@@ -131,7 +132,8 @@ describe("the chat service in the status", () => {
   });
 
   test("without a service the text says the chat is Keryx Desktop's", () => {
-    const text = renderStatusText({ running: false, pid: null, chatService: null, telegram: "not-configured", tokenSet: false, chatId: null, sourcesCovered: [], sessions: [], projects: [], pending: [] });
+    const text = renderStatusText({ running: false, pid: null, chatService: null, telegram: "not-configured", tokenSet: false, chatId: null, sourcesCovered: [], sessions: [],
+      createdSessions: [], projects: [], pending: [] });
     expect(text).toContain("Assistant chat: in Keryx Desktop, while its Assistant screen is open\n");
   });
 });

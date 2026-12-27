@@ -9,6 +9,8 @@ import {
   type ChatServiceView,
 } from "../platform/assistant";
 import { AssistantHistory, type AssistantHistoryProps } from "./AssistantHistory";
+import { CreatedSessions } from "./CreatedSessions";
+import { useSessionSignals, type SignalChannel } from "./sessionStatus";
 import { PendingRequestCard } from "./PendingRequestCard";
 import { PendingRequestDialog } from "./PendingRequestDialog";
 import { sessionLabelOf, type PendingDecision } from "./pendingRequest";
@@ -52,6 +54,10 @@ export interface AssistantStatusProps {
   onOpenSettings?: () => void;
   /** Reads the history; the platform call unless a test or host gives its own. */
   loadHistory?: AssistantHistoryProps["load"];
+  /** Shows a session the assistant created in its own project; the list of them is not shown without it. */
+  onOpenSession?: (projectPath: string, sessionId: string) => Promise<void>;
+  /** What this app's windows know of the sessions; the host's unless a test gives its own. */
+  signalChannel?: SignalChannel;
 }
 
 const CHAT_SERVICE_LABEL: Record<ChatServiceView["state"], string> = {
@@ -80,14 +86,14 @@ function ChatServiceRow({ service }: { service: ChatServiceView }) {
 }
 
 /**
- * The side section beside the assistant chat: whether the operator assistant process runs, its Telegram state, the
- * live sessions it sees (with the sources it covers), the requests waiting for an answer and the history of the
+ * The side section beside the assistant chat: the sessions the assistant created, whether the operator assistant process runs, its Telegram state, the
+ * other live sessions it sees (with the sources it covers), the requests waiting for an answer and the history of the
  * relayed ones. Read on open, every
  * `pollMs` while the window is visible, and on Refresh. Process control and settings live in Settings → Assistant.
  */
 export function AssistantStatus({
   load = assistantStatus, pollMs = POLL_MS, loadPending = assistantPending, pendingPollMs = PENDING_POLL_MS, answer = assistantAnswer,
-  visible = true, refreshSignal, focusRequest, onOpenSettings, loadHistory,
+  visible = true, refreshSignal, focusRequest, onOpenSettings, loadHistory, onOpenSession, signalChannel,
 }: AssistantStatusProps) {
   const [status, setStatus] = useState<AssistantStatusView | null>(null);
   const [pending, setPending] = useState<PendingView[]>([]);
@@ -235,6 +241,18 @@ export function AssistantStatus({
     void refresh();
   }, [refreshSignal, refresh]);
 
+  // A session of this app began or ended work: what keryx says of it is old.
+  const signals = useSessionSignals(signalChannel);
+  const lastSignals = useRef(signals);
+  useEffect(() => {
+    if (lastSignals.current === signals) return;
+    lastSignals.current = signals;
+    if (inFlight.current || !shown.current || document.visibilityState !== "visible") return;
+    void refresh();
+  }, [signals, refresh]);
+
+  const created = onOpenSession ? status?.createdSessions : undefined;
+  const others = status ? status.sessions.filter((s) => !created?.some((c) => c.sessionId === s.sessionId)) : [];
   const telegram = status ? telegramLine(status.telegram) : null;
   const live = open ? pending.find((p) => p.id === open.id) : undefined;
   return (
@@ -253,6 +271,7 @@ export function AssistantStatus({
         {!status && !failed ? <p className="settings-row-help"><Spinner label="Reading the assistant status" /> Reading the assistant status</p> : null}
         {status && telegram ? (
           <>
+            {created && onOpenSession ? <CreatedSessions sessions={created} pending={pending} signals={signals} onOpen={onOpenSession} /> : null}
             <section className="settings-group" aria-labelledby="assistant-state">
               <h3 id="assistant-state">Background assistant</h3>
               <p className="settings-row-help">
@@ -278,12 +297,12 @@ export function AssistantStatus({
               </div>
             </section>
             <section className="settings-group" aria-labelledby="assistant-sessions">
-              <h3 id="assistant-sessions">Sessions</h3>
-              {status.sessions.length === 0 ? (
+              <h3 id="assistant-sessions">{created ? "Other live sessions" : "Sessions"}</h3>
+              {others.length === 0 ? (
                 <p className="settings-row-help">No sessions seen.</p>
               ) : (
                 <ul className="settings-account-list" aria-label="Live sessions">
-                  {status.sessions.map((s) => (
+                  {others.map((s) => (
                     <li key={s.sessionId} className="settings-row">
                       <div className="settings-row-text">
                         <div className="settings-row-title">{s.name}</div>

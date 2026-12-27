@@ -230,6 +230,16 @@ With **Show what an edit changes in Telegram** on ([Features](#features), on by 
 - **Ask** puts one fixed message into the assistant chat: what does this request do? The chat asks the project's session and tells you. The request stays open and the buttons keep working. Nothing of the diff or command goes into that message. The project must be open in Keryx Desktop for the session to answer, and Ask works once per card. The assistant chat's own requests have no Ask.
 - **The diff is the project's text.** A request that holds a secret or personal data Keryx recognizes, such as `password:` with its value on the next line, gets no card in Telegram; you answer it where the session runs. Whatever would still be shown masked has no **Approve**. Hidden characters are made visible and take **Approve** away, and nothing written in a diff changes the buttons. The diff and the paths in it are shown as they are, and a command as it runs; the home and project folders are written short everywhere else.
 
+### Sessions the assistant created
+
+The top of the **Status** panel lists the sessions the assistant opened in your projects, up to 30, the last active first. Sessions it only wrote to are not in the list; when they are live, they stay under **Other live sessions**.
+
+- **Needs you**: the session asks a question or asks for permission.
+- **Working**: its turn runs, or it has background tasks.
+- **Recent**: the rest. **Finished, not viewed** marks a session whose result you have not opened yet.
+
+Each row shows a status icon, the start of the task (or the session's title once it has one), the project and the last activity. Click a row to open the session in its project; a closed project is opened first. Archived and deleted sessions leave the list. The list needs a keryx that keeps it; with an older one the panel shows only live sessions.
+
 ### Pending requests in the Status panel
 
 The Assistant view's **Status** panel lists every pending request as a card: the project, what is asked (a command, a file, or the question) and buttons to answer it (**Allow** and **Deny**, or the options of a question). **Open** shows the full request in a dialog, with a field for your own answer where the question takes one. The panel refreshes on its own. An answer here is the same as a Telegram button press: it is recorded as yours, the Telegram card closes as answered "by you in Keryx Desktop", and the first answer wins. `keryx assistant answer <request-id> allow|deny|answer` does the same from a terminal (the answer text on standard input), and `keryx assistant answer <request-id> option <id|label|number>` picks a question's option. Because it answers as you, it runs only at a terminal or from Keryx Desktop's Status panel, and an agent's `shell_exec` of it asks you in every permission mode.
@@ -321,7 +331,7 @@ Open **Settings** and choose the **Assistant** tab. It works without a project o
 
 ### Process
 
-Shows whether the background assistant runs (with its pid) and a **Start** or **Stop** button. It is one process per machine; saving settings does not start it. The chat's side section shows the same process under **Background assistant**, in the row "Daemon (Telegram, inbox)", next to the live sessions, pending requests and **History** (each relayed request with its outcome and where it was answered; `keryx assistant history` prints the same list), and points here.
+Shows whether the background assistant runs (with its pid) and a **Start** or **Stop** button. It is one process per machine; saving settings does not start it. The chat's side section shows the same process under **Background assistant**, in the row "Daemon (Telegram, inbox)", next to the sessions, pending requests and **History** (each relayed request with its outcome and where it was answered; `keryx assistant history` prints the same list), and points here.
 
 The chat works without this process. You need it only to relay approvals to Telegram and to handle requests from other sessions.
 

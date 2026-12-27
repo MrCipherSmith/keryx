@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { AWAITED_NOT_TURNS_MAX, AWAITED_REPLIES_MAX, AWAITED_REPLY_TRIES_MAX, type AwaitedReply, excludeAnsweredTurn, keepAwaitedReply, readAwaitedReplies, takeAwaitedReplies, updateAwaitedReply } from "../assistant/awaited-replies";
 import { listMirror } from "../assistant/chat-mailbox";
+import { listCreatedSessions } from "../assistant/created-sessions";
 import { saveAssistantTelegramConfig } from "../assistant/config-write";
 import { listDoneCards } from "../assistant/done-card";
 import { readErrand, startErrand } from "../assistant/errands";
@@ -488,4 +489,27 @@ test("the file of awaited replies is bounded, a chat takes over only what nobody
   mkdirSync(file);
   expect(readAwaitedReplies(dir, () => damaged++)).toEqual([]);
   expect(damaged).toBe(1);
+}, T);
+
+test("a session the chat opened with a send is in the list of created ones, and one it only wrote to is not", async () => {
+  const [opened, written] = [await projectSession(), await projectSession()];
+  const { h } = chatProcess([
+    toolRound("c1", "project_session_send", { project: "alpha", text: "build the page", newSession: true }),
+    toolRound("c2", "project_session_send", { project: "alpha", text: TEXT }),
+    textRound("Sent."),
+  ]);
+  await h.initialize();
+  const { sessionId } = await h.newSession();
+  const mode = h.request("session/set_mode", { sessionId, modeId: "trust" });
+  await h.waitFor((f) => f.id === mode);
+  const prompt = h.prompt(sessionId, "start the page");
+  // A new session always asks the operator first.
+  const ask = await h.waitFor((f) => f.method === "session/request_permission");
+  h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
+  const first = await h.waitFor((f) => f.method === SEND);
+  h.respond(first.id, { result: { opened: true, sessionId: opened.sessionId, title: "New session" } });
+  const second = await h.waitFor((f) => f.method === SEND && f.id !== first.id);
+  h.respond(second.id, { result: { opened: true, sessionId: written.sessionId, title: "tests" } });
+  await h.waitFor((f) => f.id === prompt && f.method === undefined);
+  expect(listCreatedSessions(dir, path.join(base, "data"))).toMatchObject([{ sessionId: opened.sessionId, project: alpha, name: "build the page" }]);
 }, T);
