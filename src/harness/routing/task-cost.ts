@@ -3,10 +3,8 @@
 // price list. The operator's point motivating this module: a lighter model
 // can burn MORE tokens finishing the same task than a stronger one, so
 // per-token price alone is not task cost — only a real median cost/tokens
-// per completed task tells you that. `derive-default-table.ts`'s cost
-// override (`preferByMeasuredCost`) is the one consumer that matters; this
-// module owns the record shape, the rolling store, and the pure aggregation
-// it reads.
+// per completed task tells you that. This module owns the record shape, the
+// rolling store, and the pure aggregation shown to the operator.
 //
 // Pure/impure split, mirroring `model-profile.ts`'s own posture: the record
 // shape, `recordTaskCost` (append-and-trim) and every `*Stats*` aggregator
@@ -60,16 +58,10 @@ export interface TaskCostStats {
   readonly successRate: number;
 }
 
-/** Looks up a stored stats row for one `(provider, model, category)` triple — the shape `derive-default-table.ts`'s cost override reads, built from an already-loaded store (`taskCostLookupFrom`) so the derivation stays pure. */
-export type TaskCostLookup = (providerId: string, modelId: string, category: RoutingCategory) => TaskCostStats | undefined;
-
 /** Keyed by `taskCostKey(providerId, modelId, category)`; each value is the rolling window of the `MAX_SAMPLES_PER_KEY` most recent records for that key, oldest first. */
 export type TaskCostStore = Readonly<Record<string, readonly TaskCostRecord[]>>;
 
 export const EMPTY_TASK_COST_STORE: TaskCostStore = {};
-
-/** How many measured tasks a category needs, on BOTH sides of the comparison, before `derive-default-table.ts`'s cost override is allowed to act at all (PRD-level decision, flow 341: below this the sample is too thin to trust). */
-export const MIN_MEASURED_TASKS = 20;
 
 /** The rolling window's cap per key — old samples are dropped, not the whole key. Generous enough to span many sessions while keeping the on-disk file small (a few hundred bytes per key at most). */
 export const MAX_SAMPLES_PER_KEY = 200;
@@ -128,19 +120,6 @@ export function allStats(store: TaskCostStore): TaskCostStats[] {
     rows.push(statsForKey(records, parsed.providerId, parsed.modelId, parsed.category));
   }
   return rows.sort((a, b) => a.providerId.localeCompare(b.providerId) || a.modelId.localeCompare(b.modelId) || a.category.localeCompare(b.category));
-}
-
-/** One key's stats, or `undefined` when nothing is recorded for it yet. */
-export function statsFor(store: TaskCostStore, providerId: string, modelId: string, category: RoutingCategory | undefined): TaskCostStats | undefined {
-  const key = taskCostKey(providerId, modelId, category);
-  const records = store[key];
-  if (records === undefined || records.length === 0) return undefined;
-  return statsForKey(records, providerId, modelId, category ?? UNCATEGORIZED);
-}
-
-/** Builds a `TaskCostLookup` (`derive-default-table.ts`'s parameter) from an already-loaded store — the derivation itself never touches disk. */
-export function taskCostLookupFrom(store: TaskCostStore): TaskCostLookup {
-  return (providerId, modelId, category) => statsFor(store, providerId, modelId, category);
 }
 
 // ---------------------------------------------------------------------------

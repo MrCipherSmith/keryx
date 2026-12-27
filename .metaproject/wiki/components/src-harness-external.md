@@ -27,7 +27,7 @@ The module has four cooperating layers. Process spawning and git worktrees are i
 - **Contract**: `types.ts` holds the vocabulary: `ExternalAgentEntry` (one CLI described as data), `ExternalRunInput`, the canonical `ExternalEvent` union, and `ExternalAgentCodec`. A codec is three pure functions (`buildArgv`, `parseLine`/`parseEvents`, `classifyFailure`), with optional streaming (`buildStreamingArgv`, `encodeStdinMessage`) and resume (`buildResumeArgv`) members, so each vendor adapter can be tested offline against recorded transcripts. The adapters live under `src/harness/external/codec`.
 - **Registry and validation**: `registry.ts` is a static `EXTERNAL_AGENTS` table of metadata (binary, detect argv, known version range, sandbox modes, transport), with lookup helpers such as `getExternalAgent` and `resolveAvailability`. It spawns nothing and never reports a login state; availability is `available`, `binary-missing`, or `not-probed`, and an out-of-range version is only a warning (`judgeVersion`). `dispatch.ts` `validateRuntimeBlock` fails closed in a fixed order: the agent must exist, a sandbox must be given, the agent's own CLI must support it, the release gate must implement it, and `read-only` must not contradict `allowed_actions`. Its refusal codes (`unknown-agent`, `agent-cannot`, `not-implemented`, `inconsistent-actions`, `missing-field`) separate "this agent cannot" from "keryx does not do that yet".
 - **Orchestration**: `runtime.ts` `runExternalChild` runs one fixed sequence: capability gate, nesting depth, validation, codec or ACP transport resolution, optional version detection, the write-mode version check, staged result schema, prompt assembly, disposable worktree creation, execution, structured-result validation, and worktree removal in a `finally`. Every failure returns a named `ExternalCompletionStatus` and stops; it never falls back to another agent.
-- **Supervision**: `supervise.ts` `superviseExternalRun` is the impure line-stream path. It spawns through an injected `ExternalSpawnPort` with stdin set to `"ignore"` or `"pipe"` only, parses stdout through the codec, counts unparseable lines as `skippedLines` rather than failing, and races stream drain against the wall-clock timeout and a settle timer that starts after a terminal event. Partial output is kept on every exit path. `supervise-mcp.ts` `superviseCodexMcpRun` is a separate path for `codex mcp-server`: it answers each elicitation through `src/mcp-client`, always runs `resolveApprovalDecision`, and denies when no approver is wired. `gatedSuperviseCodexMcpRun` applies the capability gate first. No production module calls either function; only tests and the live smoke test do, so `dispatch.ts` does not reach this path.
+- **Supervision**: `supervise.ts` `superviseExternalRun` is the impure line-stream path. It spawns through an injected `ExternalSpawnPort` with stdin set to `"ignore"` or `"pipe"` only, parses stdout through the codec, counts unparseable lines as `skippedLines` rather than failing, and races stream drain against the wall-clock timeout and a settle timer that starts after a terminal event. Partial output is kept on every exit path.
 
 ## Key concepts
 
@@ -55,14 +55,6 @@ The module has four cooperating layers. Process spawning and git worktrees are i
 2. Each parsed event is checked against the output budget, added to the transcript, and passed to `onEvent` as it arrives. Output or stderr past its budget stops the run with a named `overflow`.
 3. A terminal event starts a settle timer (`terminalSettleMs`). If the streams do not close in time, the child is killed and the run is treated as ended, not timed out (`timedOut` stays false).
 4. On the wall-clock timeout the child is killed, and the outcome is built from the transcript collected so far with `timedOut: true`. The kill and the exit signal are raced, so a wrapper process cannot hold the run past its ceiling.
-
-### Supervise a codex MCP run
-
-1. `superviseCodexMcpRun` connects through `deps.client.connect` to the `codex mcp-server` child and records a `child_started` event.
-2. Each `elicitation/create` request is correlated with a sibling `codex/event` by `call_id` (`correlateElicitation`) and classified for risk (`classifyElicitationRisk`).
-3. `resolveApprovalDecision` runs for every elicitation. An `auto` decision approves. Otherwise `deps.requestApproval` is raced against `elicitationTimeoutMs` (default 45 seconds, `DEFAULT_ELICITATION_TIMEOUT_MS`), and a timeout counts as a deny. With no approver wired, the request is denied at once.
-4. Each answer is recorded in the returned `elicitations` array and never added to `events`.
-5. The `tools/call` result becomes `child_finished`, or `child_failed` on an error or timeout. The connection is then closed, and a failed close is ignored.
 
 ---
 
@@ -94,7 +86,6 @@ The module has four cooperating layers. Process spawning and git worktrees are i
 | `runtime.ts` | 10 | 4 |
 | `supervise.ts` | 2 | 11 |
 | `registry.ts` | 1 | 10 |
-| `supervise-mcp.ts` | 9 | 2 |
 | `dispatch.ts` | 2 | 4 |
 
 ### Module Dependencies

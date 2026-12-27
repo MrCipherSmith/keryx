@@ -283,18 +283,14 @@ export function externalBlockReason(
  * Structurally identical to `src/harness/routing/table.ts`'s
  * `ConnectedPredicate` — kept as a LOCAL type (not an import) so this SHARED
  * module never depends on `harness` (CLIENT zone); TypeScript's structural
- * typing lets a caller pass this straight into `resolveCategoryDetailed`/
- * `resolveCategory` without a cast.
+ * typing lets a caller pass one where the other is expected without a cast.
  */
 export type ExternalConnectedPredicate = (providerId: string, modelId?: string) => boolean;
 
 /**
  * The routing choke point (design §3): wrap an existing `ConnectedPredicate`
  * (`connectedPredicateFrom`, `harness/routing/table.ts`) so a candidate
- * naming an externally-blocked provider or model reads as "not connected" —
- * `resolveCategoryDetailed` already falls through to the next layer (and
- * reports the fallback in `notices`, never silently) for that outcome, so
- * this is additive, not a new fallback path. A no-op (`base` returned
+ * naming an externally-blocked provider or model reads as "not connected". A no-op (`base` returned
  * unchanged) when external is on.
  */
 export function externalAllowedConnectedPredicate(

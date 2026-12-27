@@ -1495,7 +1495,7 @@ other runtime surface (`shell`, `serve`, `sessions`) sits on.
 - `src/harness/policy/engine.ts` — `decide()` over seven risk classes.
 - `src/harness/mutation/guard.ts`, `approval.ts` — structural safety before policy; fingerprint-bound single-use approvals.
 - `src/harness/process/sandbox/` — Seatbelt and bubblewrap launchers, the loopback allowlist proxy, credential masking, the fail-closed adapter.
-- `src/harness/completion/gate.ts` — the completion verdict; `flow/managed-flow-port.ts` is its only route into Task Manager.
+- `src/harness/completion/gate.ts` — the completion verdict.
 - `src/harness/replay/replay.ts` — fixture build and `validate-log` comparison.
 - `src/harness/child/`, `extension/` — child dispatch with budgets, extensions and bounded waves.
 - `src/harness/external/` — the external agent runtime: a two-entry registry described as data, one pure codec per CLI (argv, event parsing, failure classification), the fail-closed `runtime` block validator, the copy-then-strip child environment, prompt assembly, supervision, and `runtime.ts` composing them.
@@ -1521,12 +1521,11 @@ transcripts in `fixtures/external/` — nothing has been run against a real vend
 process.
 
 **How it works.** Every decision core is pure with `clock` and `idSeq` injected;
-the only effect surfaces are injected adapters (`MutationAdapter`,
-`ProcessAdapter`, `ProviderPort`, `ToolExecutorPort`), which is what makes a run
+the only effect surfaces are injected adapters (`ProcessAdapter`, `ProviderPort`, `ToolExecutorPort`), which is what makes a run
 deterministic and offline-testable. Tool results are scanned and redacted *before*
 persistence — a failed scan blocks the write entirely. The completion gate reports
 and never advances flow state itself; the harness cannot write `flow.json`, and
-three independent mechanisms enforce that.
+two independent mechanisms enforce that.
 
 **Data & artifacts.** Sessions live under the per-project session store (see
 below), not under `.metaproject/data/`. `--record` writes a run record wherever
@@ -1534,7 +1533,7 @@ the caller points it.
 
 **Dependencies / integrations.** Reads `.metaproject/` through an optional
 metaproject port for blast-radius escalation; calls `src/security` for the
-redaction scanner; reaches Task Manager only through `ManagedFlowPort`.
+redaction scanner; never writes to Task Manager.
 
 See [the harness page](./harness.md) for the feature-level tour, including what
 the harness deliberately does not do.

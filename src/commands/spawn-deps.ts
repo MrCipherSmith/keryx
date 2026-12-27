@@ -10,7 +10,6 @@
 // A host passes what is its own: where fleet events go, which providers are detected, and whether
 // the external runtime exists (`nativeOnly` for a host without one).
 
-import { createTierRankHost } from "../harness/routing/tier-rank-agent";
 import type { ProviderPort } from "../harness/provider/types";
 import type { SessionRoutingCatalogue } from "../harness/routing/session-catalogue";
 import type { FlatPickerProvider } from "../harness/routing/table";
@@ -103,9 +102,6 @@ export function buildSessionSpawnDeps(input: SessionSpawnDepsInput): SpawnSubage
       input.providerFactory(providerId, modelId, baseUrlFor(providerId, childBaseUrl)).describe(),
     getDetectedProviders: input.getDetectedProviders,
     ...(input.refreshRoutingProviders ? { refreshRoutingProviders: input.refreshRoutingProviders } : {}),
-    // Flow 358: when the size words and version cannot settle a `model_tier`, a one-shot call on
-    // the provider's light tier orders the discovered models; any failure keeps the session model.
-    tierRank: createTierRankHost(),
     ...(input.getSlateSession !== undefined ? { getSlateSession: input.getSlateSession } : {}),
     ...(input.runExternal !== undefined ? { runExternal: input.runExternal } : {}),
     ...(input.startManagedChild !== undefined ? { startManagedChild: input.startManagedChild } : {}),

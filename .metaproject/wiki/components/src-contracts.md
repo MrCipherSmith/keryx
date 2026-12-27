@@ -89,12 +89,9 @@ Summary: "`src/contracts` is a validation-contracts component that exposes five 
 
 - [Wiki Index](../index.md)
 - [Module src/security/detect](src-security-detect.md)
-- [Module src/harness/resume](src-harness-resume.md)
 - [Module src/harness/tool](src-harness-tool.md)
 - [Module src/harness/child](src-harness-child.md)
 - [Module src/flow](src-flow.md)
-- [Module src/harness/branch](src-harness-branch.md)
-- [Module src/harness/flow](src-harness-flow.md)
 
 ## Changelog
 

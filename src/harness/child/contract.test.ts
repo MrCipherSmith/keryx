@@ -42,8 +42,6 @@
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
 import { validateAgainstSchema } from "../../contracts/validator";
-import { decodeRpc, encodeRpc } from "../rpc";
-import type { RpcEnvelope } from "../rpc";
 
 // PINNED API (see dispatch) — CA-01 impl (T6) exports these; imports fail
 // until then (expected RED: "Cannot find module './contract'").
@@ -310,36 +308,7 @@ describe("AC2 — round-trip identity: build -> serialize -> parse yields deep-e
   });
 });
 
-// --- 5. Transport parity (AC2) ----------------------------------------------
-
-describe("AC2 — transport parity: CLI (plain-object) and JSONL/RPC forms agree byte-for-byte", () => {
-  test("decodeRpc(encodeRpc(env)).payload deep-equals the direct CLI object form, and both parse to an identical persisted canonical result", () => {
-    const meta = makeResultMeta();
-    const raw = "STATUS: DONE\n\n## Completed\n- built the child contract extension\n";
-    const cliForm: ParsedChildResult = parseChildResult(raw, meta);
-
-    const envelope: RpcEnvelope = {
-      schemaVersion: 1,
-      messageId: "child-result-0001",
-      correlationId: "015-T5",
-      kind: "response",
-      payload: cliForm as unknown as Record<string, unknown>,
-    };
-    const decoded = decodeRpc(encodeRpc(envelope));
-
-    // Transport round-trips the plain-object CLI form unchanged.
-    expect(decoded.payload).toEqual(cliForm as unknown as Record<string, unknown>);
-
-    // Re-parsing either form must yield byte-identical persisted canonical output.
-    const rpcForm = parseChildResult(decoded.payload as unknown as ParsedChildResult);
-
-    expect(JSON.stringify(rpcForm.canonical)).toBe(JSON.stringify(cliForm.canonical));
-    expect(JSON.stringify(rpcForm.extension)).toBe(JSON.stringify(cliForm.extension));
-    expect(rpcForm.canonical.status).toBe("DONE");
-  });
-});
-
-// --- 6. Determinism -----------------------------------------------------------
+// --- 5. Determinism -------------------------------------------------------------
 
 describe("Determinism — identical inputs yield identical output (no Date.now/Math.random)", () => {
   test("buildChildDispatchExtension is pure: building twice from equivalent input is deep-equal", () => {

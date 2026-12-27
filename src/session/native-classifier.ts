@@ -161,7 +161,6 @@ export function createNativeRoutingClassifier(options: NativeRoutingClassifierOp
     if (needsClassification) {
       const configuredAdapters = buildRoutingClassifierAdapters({ config: routingConfig,
         sessionProvider: baseline.binding.actualProviderId,
-        fallbackModel: { providerId: baseline.binding.actualProviderId, modelId: baseline.binding.actualModelId },
         env: { ...options.env }, jevEnabled: false, jevAllowed: false,
         externalAllowed: (providerId, modelId) => actual(providerId, modelId) !== undefined,
         classifierAllowed: (providerId, modelId) => actual(providerId, modelId) !== undefined,

@@ -55,7 +55,6 @@ export interface ExtensionWaveTask {
   policyFingerprint: string;
   task: { title: string; description: string };
   acceptanceCriteria: string[];
-  dispatchArtifact: DispatchArtifactRef;
   resultArtifact: DispatchArtifactRef;
 }
 
@@ -233,7 +232,6 @@ export function planExtensionWave(
         canonicalContractVersion: input.canonicalContractVersion,
         task: task.task,
         acceptanceCriteria: task.acceptanceCriteria,
-        dispatchArtifact: task.dispatchArtifact,
         resultArtifact: task.resultArtifact,
       };
       const dispatchResult = dispatchExtension(dispatchInput, dispatchDeps);

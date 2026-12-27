@@ -51,7 +51,6 @@ import { loadShellConfig, shellConfigPath } from "../../lib/shell-config";
 import { listFurtherAccounts } from "../../lib/provider-accounts";
 import { providerTypeOf } from "../../lib/provider-account-records";
 import { MODEL_RANK_HINTS, TIER_RANK_HINTS, pinHintsFor, rankModelId, type ModelRankHint } from "../../gdskills/model-tier";
-import type { AvailablePredicate } from "./table";
 import {
   isCapabilityFieldPath,
   isValidCapabilityValue,
@@ -105,8 +104,8 @@ export interface ModelProfile {
    * field — `ModelProfileFieldName` has no case for it); defaults `true` for
    * a profile stored before this field existed (`sanitizeStoredProfile`),
    * since every such profile predates this flow and none of them are
-   * non-chat entries. `deriveDefaultTable` (`./derive-default-table.ts`)
-   * excludes `chatCapable: false` from derivation; the `/routing` picker
+   * non-chat entries. `isModelDerivable` is `false`
+   * for `chatCapable: false`; the `/routing` picker
    * still lists it, marked (`describePickerRowProfile`,
    * `../../tui/routing-inspector.ts`).
    */
@@ -767,14 +766,6 @@ function aliasesToMaterialize(
     if (profile.providerId === providerId && unaliased[key] === undefined) out[key] = profile;
   }
   return out;
-}
-
-/** `AvailablePredicate` (`./table.ts`) built from a profile map (AC10). A `"model"` id with no profile at all is treated as available — no data is not evidence of absence. */
-export function availablePredicateFromProfiles(profiles: Readonly<Record<string, ModelProfile>>): AvailablePredicate {
-  return (providerId, modelId) => {
-    const profile = profiles[profileKey(providerId, modelId)];
-    return profile === undefined ? true : profile.available;
-  };
 }
 
 // ---------------------------------------------------------------------------

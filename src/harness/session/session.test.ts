@@ -383,3 +383,20 @@ describe("SC_R06_SCHEMA_MIGRATION — migrate a prior session schema determinist
     expect(JSON.stringify(priorEntriesV0)).toBe(entriesSnapshot);
   });
 });
+
+describe("AppendOnlySession: persisted entries are frozen", () => {
+  test("directly mutating a persisted entry throws, and its nested causal block also rejects mutation", () => {
+    const session = new AppendOnlySession(seed, makeDeps());
+    const entry = session.append({ type: "user_message", text: "immutable prior entry" });
+
+    expect(() => {
+      (entry as { sequence: number }).sequence = 999;
+    }).toThrow();
+    expect(() => {
+      (entry.causal as { runId: string }).runId = "tampered-run";
+    }).toThrow();
+
+    expect(entry.sequence).toBe(0);
+    expect(entry.causal.runId).toBe(seed.runId);
+  });
+});

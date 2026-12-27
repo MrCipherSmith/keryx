@@ -103,6 +103,11 @@ never the reverse. "Import direction" below reads *dependent → depended-upon*.
    `plan/execute/verify` ownership, or a second completion loop fails the
    architecture gate.
 
+> **Update, 2026-12-27.** The `ManagedFlowPort` implementation
+> (`src/harness/flow/`) had no production caller and was removed. The harness
+> therefore has no route into managed-flow state at all, which keeps the
+> decision intact. A future bridge must go through a port as described here.
+
 ### Inward Ports
 
 The frozen specification (§Canonical Ownership and Import Direction) names the

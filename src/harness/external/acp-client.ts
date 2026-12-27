@@ -1,13 +1,11 @@
 // keryx as an ACP CLIENT: the supervisor for one foreign ACP agent run
 // (flow 292, T5-T7). Package: docs/requirements/keryx-external-agent-runtime.
 //
-// THE THIRD SUPERVISION PATH. `superviseExternalRun` (`./supervise.ts`) reads a
-// one-way stdout through a pure codec; `superviseCodexMcpRun`
-// (`./supervise-mcp.ts`) drives `codex mcp-server`. An ACP agent fits neither: it
-// is a two-way JSON-RPC peer that calls BACK into keryx — to ask permission, to
+// THE SECOND SUPERVISION PATH. `superviseExternalRun` (`./supervise.ts`) reads a
+// one-way stdout through a pure codec. An ACP agent does not fit it: it is a two-way JSON-RPC peer that calls BACK into keryx — to ask permission, to
 // read and write files — and blocks until keryx answers. No codec can answer.
 //
-// It reuses the one impure seam the other paths share: `ExternalSpawnPort`
+// It reuses the one impure seam both paths share: `ExternalSpawnPort`
 // (`./supervise.ts`), which already hands over stdout as complete lines plus a
 // stdin writer — exactly ACP's newline-delimited framing. The wire layer is the
 // one `keryx acp` (keryx as an ACP AGENT) already ships: `protocol.ts` types,
@@ -22,8 +20,7 @@
 //
 // The output is the same `ExternalEvent` vocabulary every external child folds
 // onto, plus side records (permission decisions, fs requests, usage/cost) that
-// the runtime persists — the same "decisions are records, not events" split
-// `supervise-mcp.ts` makes for elicitations.
+// the runtime persists: decisions are records, not events.
 
 import { AcpClientRequests, type AcpClientRequestOutcome } from "../../acp/client-requests";
 import { AcpDispatcher } from "../../acp/dispatch";

@@ -72,9 +72,6 @@ import { withFileLock } from "../../../lib/fs";
 import {
   MODEL_TIERS,
   type DiscoveredProvider,
-  type ModelPrices,
-  type TierRankAgent,
-  type TierRankCache,
 } from "../../../gdskills/model-tier";
 import { providerClassIn, resolveChildModel, type ChildModelRequest } from "../../child/model";
 import { connectedPredicateFrom, type FlatPickerProvider } from "../../routing/table";
@@ -800,19 +797,6 @@ export interface SpawnSubagentToolDeps {
   getDetectedProviders: (options?: { forActiveRoute: true }) => readonly FlatPickerProvider[];
   /** Refresh live availability when the host catalogue has aged out. */
   refreshRoutingProviders?: () => Promise<void>;
-  /**
-   * Flow 358 — the tier-ranking agent fallback, all of it optional. Absent, a
-   * tier the size words and version cannot settle keeps the session model, exactly
-   * as before. Present, that one situation (ranking refused, or an older-generation
-   * larger class as the only candidate) asks `agent` — which compares discovered
-   * model ids and profile prices, never the task — and the answer is recorded as
-   * `agent-ranked`. `prices` supplies the session provider's profile prices.
-   */
-  tierRank?: {
-    agent: TierRankAgent;
-    cache?: TierRankCache;
-    prices?: (providerId: string) => ModelPrices;
-  };
   idSeq?: () => string;
   clock?: () => string;
   /** Parent run/session ids for MAE linkage (defaults generated once). */
@@ -1937,7 +1921,6 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             ...(toolCtx?.signal === undefined ? {} : { signal: toolCtx.signal }),
             adapterInput: {
               sessionProvider: session.providerId,
-              fallbackModel: session,
               env,
               jevEnabled: true,
               externalAllowed: externalPolicyAllowed,

@@ -15,7 +15,7 @@
 // (`child-result:${status}`) and, for the `NEEDS_CONTEXT` case, the missing
 // bounded artifact is named on `artifact.path`.
 //
-// D-02: neither function accepts a `FlowService`/`ManagedFlowPort`/fs handle.
+// D-02: neither function accepts a `FlowService`/fs handle.
 // Structurally nothing here can reach a flow.json write — the PARENT owns status
 // and completion, advancing the flow from the evidence the child returned. Pure
 // aside from the injected `deps.idSeq`/`deps.clock` and, when the caller passes

@@ -273,9 +273,7 @@ test("evaluateTaskGate reports every failing category at once, not just the firs
 test("a blocked task fails the gate — it is terminal, but the work did not happen", () => {
   // This is the bypass the first version of the gate shipped with, and it was
   // cheaper than the one the gate was written to prevent: unlike `skipped`,
-  // `blocked` required no reason at all. It is also not hypothetical CLI abuse —
-  // `ManagedFlowPort` maps a harness completion gate of `blocked` to this exact
-  // disposition and writes it through `taskDone`.
+  // `blocked` required no reason at all. Any caller of `taskDone` can write this disposition.
   const verdict = evaluateTaskGate([
     { id: "T1", title: "a", kind: "implement", status: "done", disposition: "completed" },
     { id: "T2", title: "b", kind: "review", status: "done", disposition: "blocked" },
