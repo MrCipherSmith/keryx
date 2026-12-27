@@ -33,7 +33,6 @@ Version: 0.1.0
 ## Links
 
 - Dual-axis: `docs/requirements/keryx-sandbox-credential-auto-mask/metrics-and-validation.md`
-- Redaction helpers: `src/harness/process/sandbox/dual-axis-report.ts`
 - Linux false-pass rules: `docs/verification/linux-sandbox-verification.md`
 
 ## Schema

@@ -87,8 +87,7 @@ What already existed and is reused (not claimed as this package's work):
   `SubagentMode = "read_only" | "general"`, `SubagentCompletionStatus`
   (`Completed | BudgetExhausted | Timeout | Denied | Error | NoProgress`) and
   `StructuredSubagentResult`.
-- `src/harness/monitor/reduce.ts` / `reduce-state.ts` — the pure folds over the
-  `agent-event` stream.
+- `src/harness/monitor/reduce.ts` — the pure fold over the `agent-event` stream.
 - `.metaproject/core/gdskills/contracts/subagent-dispatch.schema.json`, whose
   `model` block (flow 089) and `allowed_actions` enumeration this package
   extends rather than replaces.

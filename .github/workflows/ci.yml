@@ -793,7 +793,7 @@ jobs:
       - name: Confirm the macOS sandbox launcher is present
         run: test -x /usr/bin/sandbox-exec
 
-      - name: OS-sandbox macOS legs — seatbelt, allowlist proxy, dual-axis (fail on skip)
+      - name: OS-sandbox macOS legs — seatbelt, allowlist proxy, credential masking (fail on skip)
         env:
           KERYX_ALLOW_REAL_SUBPROCESS: "1"
         run: |
@@ -804,7 +804,6 @@ jobs:
             src/harness/process/sandbox/proxy-tls.test.ts \
             src/harness/process/sandbox/tls-ca.test.ts \
             src/harness/process/sandbox/network-run.test.ts \
-            src/harness/process/sandbox/dual-axis-report.test.ts \
             src/harness/process/sandbox/mask-resolve.test.ts
 
       # Team Hub remote sessions need the launcher too. The native parity harness

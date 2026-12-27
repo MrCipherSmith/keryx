@@ -24,9 +24,7 @@ import type { ReasoningEffortSupport } from "../../routing/reasoning-effort-supp
 import {
   OpenAiCompatEngine,
   type OpenAiCompatCapabilityGrant,
-  type OpenAiCompatModelDescriptor,
   type OpenAiCompatProviderDeps,
-  type OpenAiCompatProviderDescriptorDocument,
 } from "../compat/openai-compat-provider";
 import type { NormalizedEvent, NormalizedRequest, ProviderDescription, ProviderPort, StreamOptions } from "../types";
 
@@ -36,25 +34,10 @@ export type OllamaCapabilityGrant = OpenAiCompatCapabilityGrant;
 /** Injected dependencies. `fetch` is mandatory (never the global); `grant` gates egress. */
 export type OllamaProviderDeps = OpenAiCompatProviderDeps;
 
-/** One model advertised by {@link OllamaProvider.descriptorDocument}. */
-export type OllamaModelDescriptor = OpenAiCompatModelDescriptor;
-
-/**
- * The durable, schema-validating descriptor document for the Ollama provider.
- * Validates against the frozen `provider-descriptor.schema.json` with
- * storage/retention/continuation pinned to `false` (storage-off contract).
- */
-export type OllamaProviderDescriptorDocument = OpenAiCompatProviderDescriptorDocument;
-
 /** Default local Ollama base URL used when the grant supplies none. */
 const DEFAULT_BASE_URL = "http://localhost:11434";
-/** Stable provider revision advertised by `describe()` / `descriptorDocument()`. */
+/** Stable provider revision advertised by `describe()`. */
 const PROVIDER_REVISION = "ollama-2024-10-22";
-/** The single model this adapter fixture pins. */
-const DEFAULT_MODEL: OllamaModelDescriptor = {
-  modelId: "llama3.1:latest",
-  revision: "latest",
-};
 
 /**
  * Thin Ollama OpenAI-compatible {@link ProviderPort}. Constructed with an
@@ -72,16 +55,11 @@ export class OllamaProvider implements ProviderPort {
       providerRevision: PROVIDER_REVISION,
       providerId: "ollama",
       providerLabel: "Ollama",
-      defaultModel: DEFAULT_MODEL,
     });
   }
 
   describe(): ProviderDescription {
     return this.engine.describe();
-  }
-
-  descriptorDocument(): OllamaProviderDescriptorDocument {
-    return this.engine.descriptorDocument();
   }
 
   stream(request: NormalizedRequest, opts: StreamOptions): AsyncIterable<NormalizedEvent> {

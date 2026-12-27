@@ -2,11 +2,12 @@ import { expect, test } from "bun:test";
 import { OpenAiCompatEngine, type OpenAiCompatCapabilityGrant, type OpenAiCompatIdentity } from "./openai-compat-provider";
 import type { NormalizedEvent, NormalizedRequest } from "../types";
 
+const FIXTURE_MODEL = "fixture-model";
+
 const identity: OpenAiCompatIdentity = {
   providerId: "compat-fixture",
   providerRevision: "test",
   defaultBaseUrl: "http://localhost:43123",
-  defaultModel: { modelId: "fixture-model", revision: "test" },
   providerLabel: "Compat fixture",
 };
 
@@ -18,7 +19,7 @@ const grant: OpenAiCompatCapabilityGrant = {
 
 const request: NormalizedRequest = {
   providerId: identity.providerId,
-  modelId: identity.defaultModel.modelId,
+  modelId: FIXTURE_MODEL,
   systemInstruction: "fixture",
   messages: [{ role: "user", content: "hello" }],
   budget: { maxOutputTokens: 32, runReservation: 32 },

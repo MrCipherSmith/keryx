@@ -28,8 +28,6 @@ It is gated. Egress needs a network grant with an `apiKey` (`AnthropicCapability
 |--------|------|-------------|
 | `AnthropicProvider` | class | Central provider implementation for Anthropic |
 | `AnthropicProviderDeps` | interface | Dependencies required to construct or configure the provider |
-| `AnthropicModelDescriptor` | interface | Model metadata descriptor |
-| `AnthropicProviderDescriptorDocument` | interface | Provider metadata descriptor |
 | `AnthropicCapabilityGrant` | interface | Capability or permission information |
 | `AnthropicSSEEvent` | interface | Structured Server-Sent Event type |
 | `AnthropicSSEParser` | class | Parser for streaming SSE payloads |
@@ -51,7 +49,7 @@ The module has three layers: a pure SSE parser (`sse.ts`), pure request-shaping/
 - **`AnthropicSSEParser`** (`sse.ts`) is a deterministic, side-effect-free incremental parser over `text/event-stream` text fed at any chunk boundary: `push(chunk)` returns every record whose blank-line terminator has arrived, and `flush()` surfaces a still-open trailing record at EOF (a torn stream) for the caller to treat as malformed.
 - Request-shaping helpers in `anthropic-provider.ts` turn a `NormalizedRequest` into the wire payload: `toAnthropicMessages` serializes the conversation into Anthropic content blocks (`text`, `tool_use`, `tool_result`, and replayed `thinking`/`redacted_thinking` blocks via `ownedThinkingBlocks`); `buildThinkingParams` resolves the `thinking`/`output_config`/`max_tokens` fields for the model's `AnthropicModelFamily` (classified by `anthropicModelFamily`), using `adaptiveMaxTokens` to add thinking "room" to `max_tokens` for adaptive-family models; `withCacheBreakpoints` places up to four ephemeral `cache_control` breakpoints across the last tool, the system prompt and the last two messages' final blocks.
 - Error-classification helpers cover the wire's two distinct failure surfaces: `classifyHttpError` for a non-2xx HTTP response, `classifySseErrorType` for a mid-stream SSE `error` event on an already-200'd connection. `mergeUsage` folds Anthropic's split token counts (input, output, cache-read, cache-write) into one exact `NormalizedUsage`.
-- **`AnthropicProvider`** implements `ProviderPort`. `describe()` reports the capability flags (streaming, tool calls, parallel tool calls, reasoning metadata) under provider id `anthropic`. `descriptorDocument()` adds the pinned model `claude-3-5-sonnet-20241022` (revision `20241022`) and provider revision `anthropic-2024-10-22`. Neither method makes a network call. `stream()` is the whole request lifecycle: grant check, egress guard, payload build, `fetch`, incremental SSE read via `response.body.getReader()`, and normalization into `NormalizedEvent`s, each stamped with a `sequence` number and the caller's `attemptId`.
+- **`AnthropicProvider`** implements `ProviderPort`. `describe()` reports the capability flags (streaming, tool calls, parallel tool calls, reasoning metadata) under provider id `anthropic`. It makes no network call. `stream()` is the whole request lifecycle: grant check, egress guard, payload build, `fetch`, incremental SSE read via `response.body.getReader()`, and normalization into `NormalizedEvent`s, each stamped with a `sequence` number and the caller's `attemptId`.
 
 ## Key concepts
 
@@ -62,13 +60,12 @@ The module has three layers: a pure SSE parser (`sse.ts`), pure request-shaping/
 - **Stream termination** — `message_stop` normally ends the attempt with `model_end`, flagged `outputLimitReached: true` when the preceding `message_delta`'s `stop_reason` was `max_tokens`. A mid-stream SSE `error` event, a torn trailing record at EOF (`AnthropicSSEParser.flush`), and a stream that reached `message_start` but never `message_stop` are all reported as a terminal `provider_error` instead, with no `model_end`.
 - **Cancellation** — `drainAndCheckAbort` checks `opts.signal` before every event it yields, so an aborted attempt ends with exactly one trailing `cancelled` error and no further output.
 - **Descriptor and storage-off contract** — The descriptor document pins `remoteState` storage, retention and continuation to `false`, which matches the adapter's refusal to persist or continue remote state.
-- **Provider descriptor** — `AnthropicProviderDescriptorDocument` and `AnthropicModelDescriptor` describe the provider and its model to the harness without exposing implementation details.
 
 ## Main flows
 
 ### Provider construction and metadata exposure
 
-The harness constructs `AnthropicProvider` with `AnthropicProviderDeps`, where `fetch` is mandatory and never taken from the global. `describe()` returns the capability flags, and `descriptorDocument()` returns the descriptor document with the pinned model. Neither method makes a network call.
+The harness constructs `AnthropicProvider` with `AnthropicProviderDeps`, where `fetch` is mandatory and never taken from the global. `describe()` returns the capability flags and makes no network call.
 
 ### Request and error path
 
@@ -118,8 +115,6 @@ Extracted deterministically by `keryx wiki collect`; regenerated by
 
 - `AnthropicCapabilityGrant`
 - `AnthropicProviderDeps`
-- `AnthropicModelDescriptor`
-- `AnthropicProviderDescriptorDocument`
 - `AnthropicModelFamily`
 - `anthropicModelFamily`
 - `toAnthropicMessages`

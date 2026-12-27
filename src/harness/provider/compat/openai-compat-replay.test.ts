@@ -15,11 +15,12 @@ import { describe, expect, test } from "bun:test";
 import { OpenAiCompatEngine, type OpenAiCompatCapabilityGrant, type OpenAiCompatIdentity, type OpenAiCompatProviderDeps } from "./openai-compat-provider";
 import type { NormalizedEvent, NormalizedMessage, NormalizedRequest, ProviderReplayItem, StreamOptions } from "../types";
 
+const FIXTURE_MODEL = "fixture-model";
+
 const identity: OpenAiCompatIdentity = {
   providerId: "compat-replay-fixture",
   providerRevision: "test",
   defaultBaseUrl: "http://localhost:43126",
-  defaultModel: { modelId: "fixture-model", revision: "test" },
   providerLabel: "Compat replay fixture",
 };
 
@@ -31,7 +32,7 @@ function buildRequest(
 ): NormalizedRequest {
   return {
     providerId: identity.providerId,
-    modelId: identity.defaultModel.modelId,
+    modelId: FIXTURE_MODEL,
     systemInstruction: "fixture",
     messages: overrides.messages ?? [{ role: "user", content: "hello" }],
     ...(overrides.tools !== undefined ? { tools: overrides.tools } : {}),

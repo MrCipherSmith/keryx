@@ -15,10 +15,9 @@
 //   - G3 classifiable     — an unclassifiable provider is DENIED (never construct
 //                           a provider the harness cannot reason about).
 //
-// Resolution order (first match wins): env override -> explicit -> tier ->
-// inherit(parent). `resolveChildModel` is pure and deterministic: no clock/RNG/
-// network/fs; identical inputs yield deep-equal output. All non-determinism
-// (credential detection, env reading, tier config, and the provider classifier's
+// Resolution order (first match wins): explicit -> tier -> inherit(parent).
+// `resolveChildModel` is pure and deterministic: no clock/RNG/network/fs; identical inputs yield deep-equal output. All non-determinism
+// (credential detection, tier config, and the provider classifier's
 // config read) is injected via `deps`. The classifiers this module exports are the
 // one exception to "no fs": `classifyProvider` is pure, while `providerClassIn(dir)`
 // (and `providerClass`, its user-data-dir binding) reads the custom providers and
@@ -64,11 +63,6 @@ export interface ResolveChildModelDeps {
   allowedProviders: ReadonlySet<string>;
   /** Deterministic tier -> selection map (e.g. cheap/standard/deep). */
   tiers?: Record<string, ModelSelection>;
-  /**
-   * Parsed `KERYX_SUBAGENT_MODEL` override, or undefined when unset / `inherit`
-   * (see {@link parseEnvModel}). When present it wins over every other rung.
-   */
-  envOverride?: ModelSelection;
   /** The child's already-resolved policy profile (drives the G2 network gate). */
   policy: PolicyProfile;
   /**
@@ -81,7 +75,7 @@ export interface ResolveChildModelDeps {
 
 /** Result of {@link resolveChildModel}: a gated selection or a fail-closed denial. */
 export type ResolveChildModelResult =
-  | { ok: true; selection: ModelSelection; source: "env" | "explicit" | "tier" | "inherited" }
+  | { ok: true; selection: ModelSelection; source: "explicit" | "tier" | "inherited" }
   | { ok: false; reason: string };
 
 /**
@@ -130,72 +124,6 @@ export function providerClassIn(configDir?: string): (id: string) => ProviderCla
 export const providerClass: (id: string) => ProviderClass = providerClassIn();
 
 /**
- * The built-in provider ids {@link classifyProvider} classifies as non-`unknown`
- * by id alone. Custom providers and further accounts are classified through the
- * config dir {@link providerClassIn} is bound to, so they are not listed here.
- */
-export const KNOWN_PROVIDER_IDS: ReadonlySet<string> = new Set<string>([
-  ...NATIVE_NETWORK_PROVIDER_IDS,
-  "ollama",
-  ...BUILTIN_COMPAT_PROVIDER_IDS,
-]);
-
-/**
- * Parse a `KERYX_SUBAGENT_MODEL` value into a {@link ModelSelection}. Returns
- * `undefined` for an unset/empty value OR the literal `inherit` (AC4: env
- * `inherit` is treated as unset, so resolution falls through to
- * explicit -> tier -> inherit). The expected form is `"<provider>/<model>"`;
- * the provider is the first `/`-delimited segment and the model is the remainder
- * (so model ids that themselves contain `/`, e.g. `openai/gpt-4o-mini`, survive).
- * A value without a `/`, or with an empty provider/model half, is `undefined`
- * (fail-closed: an unparseable override never silently becomes a partial
- * selection). Pure.
- */
-export function parseEnvModel(raw: string | undefined): ModelSelection | undefined {
-  if (raw === undefined) return undefined;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0 || trimmed === "inherit") return undefined;
-  const slash = trimmed.indexOf("/");
-  if (slash <= 0 || slash >= trimmed.length - 1) return undefined;
-  const providerId = trimmed.slice(0, slash).trim();
-  const modelId = trimmed.slice(slash + 1).trim();
-  if (providerId.length === 0 || modelId.length === 0) return undefined;
-  return { providerId, modelId };
-}
-
-/** The optional `model` block on a canonical `subagent-dispatch` object. */
-export interface DispatchModelBlock {
-  provider?: string;
-  model?: string;
-  tier?: string;
-  inherit?: boolean;
-}
-
-/**
- * Map the declarative `subagent-dispatch` `model` block onto a
- * {@link ChildModelRequest} for {@link resolveChildModel}. An omitted block, an
- * explicit `inherit: true`, or an under-specified block (e.g. `provider` without
- * `model`) all mean inherit — the fail-safe default. A complete `provider`+`model`
- * pair is `explicit`; otherwise a non-empty `tier` is used. Pure.
- */
-export function parseDispatchModel(block: DispatchModelBlock | undefined): ChildModelRequest | undefined {
-  if (block === undefined) return undefined;
-  if (block.inherit === true) return { kind: "inherit" };
-  if (
-    block.provider !== undefined &&
-    block.provider.length > 0 &&
-    block.model !== undefined &&
-    block.model.length > 0
-  ) {
-    return { kind: "explicit", providerId: block.provider, modelId: block.model };
-  }
-  if (block.tier !== undefined && block.tier.length > 0) {
-    return { kind: "tier", tier: block.tier };
-  }
-  return { kind: "inherit" };
-}
-
-/**
  * Resolve a child's model/provider, explicitly or by inheriting the parent, then
  * apply the three fail-closed authorization gates. See the module header for the
  * full contract. Pure and deterministic.
@@ -205,14 +133,11 @@ export function resolveChildModel(
   request: ChildModelRequest | undefined,
   deps: ResolveChildModelDeps,
 ): ResolveChildModelResult {
-  // --- Resolution order: env -> explicit -> tier -> inherit. ---------------
+  // --- Resolution order: explicit -> tier -> inherit. ---------------
   let candidate: ModelSelection;
-  let source: "env" | "explicit" | "tier" | "inherited";
+  let source: "explicit" | "tier" | "inherited";
 
-  if (deps.envOverride !== undefined) {
-    candidate = { providerId: deps.envOverride.providerId, modelId: deps.envOverride.modelId };
-    source = "env";
-  } else if (request !== undefined && request.kind === "explicit") {
+  if (request !== undefined && request.kind === "explicit") {
     candidate = { providerId: request.providerId, modelId: request.modelId };
     source = "explicit";
   } else if (request !== undefined && request.kind === "tier") {

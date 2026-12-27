@@ -434,7 +434,7 @@ dispatch remains valid. See
 ### 6.2 Canonical event mapping
 
 Vendor events are folded onto the existing `agent-event` contract so
-`reduceAgents` and `reduceState` consume external children unchanged.
+`reduceAgents` consumes external children unchanged.
 
 Observed event types, captured live in T1 (codex 0.147.0, claude 2.1.220):
 
@@ -677,7 +677,7 @@ carries it exactly as specified in §6.1; no separate authoring format exists.
 | `needsWorktree` / `WorktreePort` | existing predicate and port; real adapter already shipped |
 | `quarantineChildSummary` | applied to all external free text before parent context |
 | `keryx security check-output` | applied alongside quarantine |
-| `reduceAgents` / `reduceState` | consume canonical events unchanged |
+| `reduceAgents` | consumes canonical events unchanged |
 | `SubagentCompletionStatus` | reused verbatim; no new status values |
 | `decide()` | gates every spawn, operator- or model-initiated |
 | `src/capability/` | opt-in gate, deterministic refusal when unavailable |

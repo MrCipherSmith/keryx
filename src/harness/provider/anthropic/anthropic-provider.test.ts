@@ -57,13 +57,10 @@ import { describe, expect, test } from "bun:test";
 import type {
   AnthropicCapabilityGrant,
   AnthropicProviderDeps,
-  AnthropicProviderDescriptorDocument,
 } from "./anthropic-provider";
 import { AnthropicProvider, withCacheBreakpoints } from "./anthropic-provider";
 import { defaultRetryable } from "../provider-port";
 import type { NormalizedError, NormalizedEvent, NormalizedEventKind, NormalizedRequest, StreamOptions } from "../types";
-// Reused (not rewritten) to validate `descriptorDocument()` against the
-// frozen `provider-descriptor.schema.json`.
 import { validateAgainstSchema } from "../../../contracts/validator";
 
 // Frozen schemas dir, computed relative to this file
@@ -363,29 +360,6 @@ describe("AC2 — storage-off / privacy-retention contract", () => {
 
     expect(description.descriptor.providerId).toBe("anthropic");
     expect(description.capabilities.streaming).toBe(true);
-  });
-
-  test("descriptorDocument() validates against the frozen provider-descriptor.schema.json with storage/retention/continuation = false", () => {
-    // Bridges the in-memory `ProviderDescription` (returned by `describe()`,
-    // per the frozen W5 `ProviderPort` interface) to the DURABLE descriptor
-    // document shape `provider-descriptor.schema.json` actually validates
-    // (schemaVersion/providerId/providerRevision/models/capabilities/
-    // remoteState) — the same kind of bridging gap documented for
-    // harness-event.schema.json below, but here RP-01's own AC2 evidence
-    // requirement ("pinned research and provider fixtures pass; storage off
-    // by default") is best satisfied by the adapter owning a small pure
-    // method that produces this exact validating document, rather than
-    // requiring `describe()` itself to change its frozen W5 return shape.
-    const { fetch: fetchMock } = makeHappyPathFetchMock();
-    const provider = new AnthropicProvider({ fetch: fetchMock, grant: validGrant() });
-    const doc: AnthropicProviderDescriptorDocument = provider.descriptorDocument();
-
-    expect(doc.providerId).toBe("anthropic");
-    expect(doc.remoteState).toEqual({ storage: false, retention: false, continuation: false });
-
-    const result = validateAgainstSchema("provider-descriptor.schema.json", doc, { schemaDir: SCHEMA_DIR });
-    expect(result.valid).toBe(true);
-    expect(result.errors).toEqual([]);
   });
 
   test("the credential (apiKey) never appears in any yielded event, including provider_error messages", async () => {

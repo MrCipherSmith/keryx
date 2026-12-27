@@ -143,41 +143,10 @@ export interface GeminiProviderDeps {
   readonly idleTimeoutMs?: number;
 }
 
-/** One model advertised by {@link GeminiProvider.descriptorDocument}. */
-export interface GeminiModelDescriptor {
-  modelId: string;
-  revision: string;
-}
-
-/**
- * The durable, schema-validating descriptor document for the Gemini provider.
- * Validates against the frozen `provider-descriptor.schema.json` with
- * storage/retention/continuation pinned to `false` (storage-off contract).
- */
-export interface GeminiProviderDescriptorDocument {
-  schemaVersion: number;
-  providerId: string;
-  providerRevision: string;
-  models: GeminiModelDescriptor[];
-  capabilities: {
-    streaming: boolean;
-    tools: boolean;
-    parallelToolCalls: boolean;
-    cancellation: boolean;
-    structuredOutput?: boolean;
-  };
-  remoteState: { storage: false; retention: false; continuation: false };
-}
-
 /** Public Gemini API base URL used when the grant supplies none. */
 const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
-/** Stable provider revision advertised by `describe()` / `descriptorDocument()`. */
+/** Stable provider revision advertised by `describe()`. */
 const PROVIDER_REVISION = "gemini-2026-08-20";
-/** The single model this adapter fixture pins. */
-const DEFAULT_MODEL: GeminiModelDescriptor = {
-  modelId: "gemini-2.5-flash",
-  revision: "2.5",
-};
 
 /** A normalized event without its per-attempt bookkeeping fields. */
 type EventBody = Omit<NormalizedEvent, "sequence" | "attemptId">;
@@ -634,23 +603,6 @@ export class GeminiProvider implements ProviderPort {
     };
   }
 
-  descriptorDocument(): GeminiProviderDescriptorDocument {
-    return {
-      schemaVersion: 1,
-      providerId: "gemini",
-      providerRevision: PROVIDER_REVISION,
-      models: [{ modelId: DEFAULT_MODEL.modelId, revision: DEFAULT_MODEL.revision }],
-      capabilities: {
-        streaming: true,
-        tools: true,
-        parallelToolCalls: true,
-        cancellation: true,
-        structuredOutput: true,
-      },
-      remoteState: { storage: false, retention: false, continuation: false },
-    };
-  }
-
   async *stream(request: NormalizedRequest, opts: StreamOptions): AsyncIterable<NormalizedEvent> {
     let sequence = 0;
     const stamp = (body: EventBody): NormalizedEvent => ({ ...body, sequence: sequence++, attemptId: opts.attemptId });
@@ -698,8 +650,7 @@ export class GeminiProvider implements ProviderPort {
     // compat engine — none silently substitute a default for an empty
     // caller-supplied model id; a caller bug should fail loudly against the
     // vendor API rather than silently answer from a different model than
-    // requested). `DEFAULT_MODEL.modelId` still backs `describe()`/
-    // `descriptorDocument()` below, unaffected by this.
+    // requested).
     const url = `${baseUrl.replace(/\/+$/, "")}/v1beta/models/${encodeURIComponent(request.modelId)}:streamGenerateContent?alt=sse`;
     // x-goog-api-key header — confirmed current/preferred form over the
     // older `?key=` query param (research flagged the query-param path as

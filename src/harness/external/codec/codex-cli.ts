@@ -21,7 +21,7 @@
 //     transient network hiccup as a dead run.
 //
 // The vendor stream is folded onto the canonical `ExternalEvent` set so
-// `reduceAgents`/`reduceState` consume external children unchanged.
+// `reduceAgents` consumes external children unchanged.
 import type { ExternalAgentCodec, ExternalEvent, ExternalRunInput, ExternalSandbox, ProcessOutcome } from "../types";
 
 /**
