@@ -655,8 +655,8 @@ children alongside native ones.
 
 ### 8.2 TUI
 
-- External children appear in the subagent sidebar rendered by
-  `paintSubagentSidebar`, visually marked with their runtime.
+- External children appear in the Work card's Subagents tab, together with
+  native subagents.
 - Selecting one opens the shared `openModal` host with tabs **Work** (live
   structured transcript), **Meta** (agent, model, sandbox, session id, cost,
   turns, worktree path) and **Command** (the exact launch argv, plus the detach

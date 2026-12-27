@@ -2,8 +2,8 @@
 // Package: docs/requirements/keryx-external-agent-runtime §8.2; D-11.
 //
 // Presentation only. Every string shown here is produced by the pure formatters
-// in `./external-transcript`; this file just mounts them into the shared
-// `openModal` host and keeps them fresh while the child runs. That split is what
+// in `./external-transcript`; this file just mounts them into the
+// modal host the caller passes and keeps them fresh while the child runs. That split is what
 // lets the entire operator surface be tested headless: the tests below drive
 // `presentExternalInspector` with a fake modal host and fake renderables, and
 // never touch a TTY.
@@ -18,7 +18,6 @@
 //   2. NO `alignSelf` ON THE TRANSCRIPT BOX. Setting it collapses the box's
 //      intrinsic height in OpenTUI, and a transcript with zero height renders as
 //      an empty modal that looks like a dead child.
-import { openModal } from "./modal-host";
 import {
   formatExternalCommand,
   formatExternalMeta,
@@ -261,16 +260,3 @@ export function presentExternalInspector(
   return handle;
 }
 
-/** Open the shared host on Work + Meta + Command. No-op when OpenTUI/chrome/id is missing. */
-export function openExternalInspector(
-  otui: Parameters<typeof openModal>[0],
-  chrome: Parameters<typeof openModal>[1],
-  options: PresentExternalInspectorOptions,
-): ModalHandle | undefined {
-  return presentExternalInspector(
-    (hostOtui, hostChrome, input) => openModal(hostOtui as typeof otui, hostChrome as typeof chrome, input),
-    otui,
-    chrome,
-    options,
-  );
-}

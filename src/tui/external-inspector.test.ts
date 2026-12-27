@@ -145,9 +145,8 @@ describe("externalInspectorTitle", () => {
   });
 });
 
-test("the inspector goes through the shared modal host and imports no optional dependency", () => {
+test("the inspector imports no optional dependency and sets no alignSelf", () => {
   const source = readFileSync(join(import.meta.dir, "external-inspector.ts"), "utf8");
-  expect(source).toMatch(/openModal[\s\S]*from\s*["']\.\/modal-host["']/);
   expect(source).not.toMatch(/from\s*["']@opentui\/core["']/);
   // The transcript box must never carry `alignSelf`: it collapses the box's
   // intrinsic height in OpenTUI, and an empty modal reads as a dead child.

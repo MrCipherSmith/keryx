@@ -347,7 +347,7 @@ the worktree, and its own internal tools stay outside keryx's view — see the
 [ACP client guide](./guides/acp-client.md). Full reference:
 [CLI reference](./cli-reference.md#agents-external).
 
-External children appear in the subagent sidebar with a `⤳` marker and open a
+External children appear in the Work card's Subagents tab and open a
 modal with three tabs: **Work** (the live structured transcript, folded from the
 vendor's own event stream), **Meta** (agent, model, sandbox, session handle,
 cost, turns, tokens, worktree path, parse skips, warnings) and **Command** (the
