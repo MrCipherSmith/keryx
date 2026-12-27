@@ -29,6 +29,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 
 let project = "";
 
@@ -97,7 +98,7 @@ async function runCheck(
   // assertion expecting a refusal failed while every assertion expecting a pass
   // went green: the command was scanning an empty string, so `exit 0` was
   // correct for the wrong reason.
-  const proc = Bun.spawn(["bun", cli, "security", ...subcommand, ...extra], {
+  const proc = Bun.spawn(["bun", ...SAFE_BUN_SPAWN_ARGS, cli, "security", ...subcommand, ...extra], {
     cwd: project,
     stdin: "pipe",
     stdout: "pipe",
