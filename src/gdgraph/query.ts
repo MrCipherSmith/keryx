@@ -43,37 +43,6 @@ export async function loadGraph(projectRoot: string, dataDir?: string): Promise<
 }
 
 /**
- * Reverse the `describes` layer: which wiki pages document this file?
- * (LWG-1, flow 223 AC3.)
- *
- * The layer stores only page → file, so this is the index every caller would
- * otherwise rebuild. An absent layer yields an empty array — the honest
- * answer is "no information", and a caller must not read that as "this file
- * is undocumented"; only a layer that IS present can support that claim.
- */
-export function getPagesDescribing(graph: GraphData, filePath: string): string[] {
-  const target = filePath.replace(/^\.\//, "");
-  const pages = new Set<string>();
-  for (const edge of graph.describes ?? []) {
-    if (edge.to === target) {
-      pages.add(edge.from);
-    }
-  }
-  return [...pages].sort();
-}
-
-/** Every file the given page documents (LWG-1). Empty when undecidable. */
-export function getFilesDescribedBy(graph: GraphData, pageId: string): string[] {
-  const files = new Set<string>();
-  for (const edge of graph.describes ?? []) {
-    if (edge.from === pageId) {
-      files.add(edge.to);
-    }
-  }
-  return [...files].sort();
-}
-
-/**
  * `roots` (A-8, flow 356): files reached OUT OF BAND — never by any `import`
  * statement this graph's builder can see, so they carry no inbound OR
  * outbound edge and would otherwise report as orphans. `src/lib/
