@@ -36,17 +36,19 @@ env:
 #     runs no macOS leg;
 #   * the platform legs that duplicate the partitions run on main, where a
 #     regression is still caught before a release. The client matrix, whose
-#     files the serial AC8 run on main also covers, runs once a day;
+#     files the AC8 run on main also covers, runs once a day;
 #   * the macOS legs run on main once a day, not on every push. On 2026-12-23
 #     13 of the last 14 CI runs there were red, each only because GitHub found
 #     no macOS runner for one or two of them ("The job was not acquired by
 #     Runner of type hosted"). A main that is always red hides a real failure.
 #     The price: a regression only macOS shows, from a PR whose paths did not
 #     select these legs, is found up to a day later.
-#   * a push to main skips the serial AC8 run when the merged PR's own run
-#     tested the identical git tree (`verified-tree` below). The price: a
-#     cross-file state leak that only the serial order shows is found by the
-#     daily run, or by the next push without that proof.
+#   * a push to main runs AC8 in the same five partitions as a PR, and skips it
+#     when the merged PR's own run tested the identical git tree
+#     (`verified-tree` below). The whole suite in one serial process took 41-61
+#     minutes per push on 2026-12-26; it now runs once a day and on manual runs.
+#     The price: a cross-file state leak that only the serial order shows is
+#     found by that daily run, not right after the merge.
 
 jobs:
   changes:
@@ -107,7 +109,7 @@ jobs:
 
   # On a push to main: did the merged pull request's run already test exactly
   # this tree? scripts/ci-verified-tree.ts holds the rules and answers false on
-  # any doubt. A failure of this job also means the serial suite runs.
+  # any doubt. A failure of this job also means the suite runs.
   verified-tree:
     name: tree already tested by its pull request
     if: ${{ github.event_name == 'push' }}
@@ -142,10 +144,11 @@ jobs:
   # statuses classified, so a pre-existing main defect is not misread as a PR
   # regression (`standard-pr` below).
 
-  # PRs run the complete Bun suite once, in partitions balanced by measured
-  # duration. On main, the serial suite also catches cross-file state leaks and
-  # checks the partition inventory against Bun's own discovery. A push whose
-  # tree its pull request already tested skips it; daily and manual runs never do.
+  # PRs and pushes to main run the complete Bun suite once, in partitions
+  # balanced by measured duration. A push whose tree its pull request already
+  # tested skips it. Daily and manual runs never skip, and run it serially in one
+  # process: that also catches cross-file state leaks and checks the partition
+  # inventory against Bun's own discovery.
   ac8-full-suite:
     name: ${{ matrix.part == 'all' && 'AC8 serial (main)' || format('Tests ({0}/5)', matrix.part) }}
     needs: verified-tree
@@ -160,7 +163,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(github.event_name == 'pull_request' && '["1","2","3","4","5"]' || '["all"]') }}
+        part: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'push') && '["1","2","3","4","5"]' || '["all"]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -493,7 +496,7 @@ jobs:
       # Every job of this run checked out github.sha, the merge of the PR with
       # main. Its tree, recorded in the artifact's NAME, is what `verified-tree`
       # looks for after the merge. Only a green gate above gets here. Losing the
-      # record costs main one serial run, never this PR its required check.
+      # record costs main one more AC8 run, never this PR its required check.
       - name: Read the tree this run tested
         id: tested-tree
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -539,7 +542,7 @@ jobs:
     #
     # DAILY AND MANUAL RUNS ONLY. On a pull request (since 2026-12-16) every file
     # these legs select already runs in the `Tests (n/5)` partitions, and on a
-    # push to main (since 2026-12-26) in the serial AC8 run, which covers the
+    # push to main (since 2026-12-26) in the AC8 partitions, which cover the
     # whole suite too; measured, the second run cost about ten runner-minutes
     # each time. A client regression still fails the PR and the push there. What
     # they no longer get is the per-behaviour status line; the daily run on main
