@@ -1228,6 +1228,11 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
     // The session may have settled the request elsewhere while the model was thinking.
     const status = requestStatus(row.id, deps.dir);
     if (!status.ok || status.status !== "pending") continue;
+    // Or have ended without a word: a card for it could not be answered.
+    if (isOrphaned(row, deps.isAlive ?? processIsAlive)) {
+      if (dropOrphaned(row, deps.dir)) report.expired.push(row.id);
+      continue;
+    }
     if (endsAt <= now()) {
       expire("deadline passed while the suggestion was prepared; not posted");
       continue;
