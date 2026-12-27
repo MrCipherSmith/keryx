@@ -6,6 +6,7 @@ import type { NormalizedEvent, ProviderPort, StreamOptions } from "../../harness
 import type { } from "../../harness/provider/single-turn";
 import { getTheme } from "../theme";
 import { presentGamesModal } from "./modal";
+import { runGameModelTurn } from "./model-turn";
 import { createRegistry } from "./registry";
 import type { GameDefinition } from "./types";
 import { ticTacToeGame } from "./tic-tac-toe";
@@ -117,6 +118,22 @@ test("a hung model turn hits the deadline and plays a local move", async () => {
   const texts = textsOf(captured.body ?? new FakeBox());
   expect(String(texts.get("game-notice")?.content)).toContain("timed out");
   expect(String(texts.get("game-stats-line")?.content)).toContain("1 fb");
+});
+
+test("an unusable reply plays a local move instead of skipping the turn", async () => {
+  const captured: CapturedModal = {};
+  const { press } = openWith(captured, factoryFor(() => stubProvider("no idea")));
+  press({ name: "enter", sequence: "\r" });
+  await settle();
+  const texts = textsOf(captured.body ?? new FakeBox());
+  expect(String(texts.get("game-notice")?.content)).toContain("no usable answer");
+  expect(String(texts.get("game-stats-line")?.content)).toContain("1 fb");
+});
+
+test("a model turn fails closed without a credential", async () => {
+  const result = await runGameModelTurn(ticTacToeGame, ticTacToeGame.fresh(), { env: {} });
+  expect(result.move).toBeUndefined();
+  expect(result.error).toContain("credential");
 });
 
 test("restart resets the board and the stats", async () => {

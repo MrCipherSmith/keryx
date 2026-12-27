@@ -12,7 +12,6 @@ import type { StructuredSubagentResult } from "../harness/tool/builtin/spawn-sub
 import type { ExternalRunSignal } from "./external-bridge";
 import {
   approveExternalSpawn,
-  hasExternalSpawnApprover,
   NO_EXTERNAL_APPROVER_REASON,
   setExternalRunListener,
   setExternalSpawnApprover,
@@ -414,7 +413,6 @@ describe("the spawn approver", () => {
 describe("the module-level bridge", () => {
   test("with no host registered, approval is REFUSED with a named reason", async () => {
     setExternalSpawnApprover(undefined);
-    expect(hasExternalSpawnApprover()).toBe(false);
     const answer = await approveExternalSpawn({
       agentId: "codex-cli",
       label: "l",
@@ -454,9 +452,16 @@ describe("the module-level bridge", () => {
       // Injected so attaching resolves no capability and reads no config.
       makeRunExternal: () => async () => OK,
     });
-    expect(hasExternalSpawnApprover()).toBe(true);
+    expect(
+      await approveExternalSpawn({
+        agentId: "codex-cli",
+        label: "l",
+        task: "t",
+        sandbox: "read-only",
+        workerId: "sub:1",
+      }),
+    ).toBe(true);
     attached.detach();
-    expect(hasExternalSpawnApprover()).toBe(false);
     expect(
       await approveExternalSpawn({
         agentId: "codex-cli",

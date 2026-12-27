@@ -160,10 +160,8 @@ export interface SchedulesPanelHandle {
   refresh(): Promise<void>;
   /** Re-project (next-run times move on). Rebuilds the rows only when the projection changed. */
   repaint(): void;
-  projection(): SchedulesPanelProjection;
   /** How many times the rows were rebuilt (AC13: an unchanged tick rebuilds nothing). */
   paintCount(): number;
-  view(): TriggerLedgerView | undefined;
   dispose(): void;
 }
 
@@ -243,9 +241,7 @@ export function mountSchedulesPanel(otui: unknown, renderer: unknown, parent: un
   return {
     refresh,
     repaint: () => paint(),
-    projection: () => projected,
     paintCount: () => paints,
-    view: () => view,
     dispose() {
       disposed = true;
       generation += 1;

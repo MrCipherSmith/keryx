@@ -7,7 +7,6 @@ import type { TextRole } from "./theme";
 
 
 export const CHANNELS_COMMAND = "/channels";
-export const CHANNELS_SUMMARY = "Connect, test or disconnect Telegram for this machine: /channels [status]";
 export const CHANNELS_USAGE = `Usage: ${CHANNELS_COMMAND} [status]`;
 
 export function isChannelsCommand(line: string): boolean {
@@ -75,7 +74,6 @@ export interface ChannelsRow {
   /** The value shown after the "Telegram" label. */
   readonly text: string;
   readonly role: TextRole;
-  readonly action: "open";
 }
 
 function fit(text: string, width: number): string {
@@ -85,22 +83,22 @@ function fit(text: string, width: number): string {
 
 /** `Telegram: off | pairing | connected | serve down`, as the value half of the row. */
 export function projectChannelsRow(snapshot: ChannelsSnapshot | undefined, width: number): ChannelsRow {
-  if (snapshot === undefined) return { text: fit("…", width), role: "muted", action: "open" };
+  if (snapshot === undefined) return { text: fit("…", width), role: "muted" };
   switch (snapshot.state) {
     case "connected":
-      return { text: fit("connected", width), role: "ok", action: "open" };
+      return { text: fit("connected", width), role: "ok" };
     case "pairing":
-      return { text: fit("pairing", width), role: "attention", action: "open" };
+      return { text: fit("pairing", width), role: "attention" };
     case "off":
-      return { text: fit("off", width), role: "attention", action: "open" };
+      return { text: fit("off", width), role: "attention" };
     case "serve-down":
       return snapshot.configured
-        ? { text: fit("serve down", width), role: "attention", action: "open" }
-        : { text: fit("off", width), role: "muted", action: "open" };
+        ? { text: fit("serve down", width), role: "attention" }
+        : { text: fit("off", width), role: "muted" };
     case "error":
-      return { text: fit("error", width), role: "attention", action: "open" };
+      return { text: fit("error", width), role: "attention" };
     default:
-      return { text: fit("off", width), role: "muted", action: "open" };
+      return { text: fit("off", width), role: "muted" };
   }
 }
 

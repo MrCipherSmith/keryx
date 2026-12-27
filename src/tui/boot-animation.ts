@@ -35,12 +35,6 @@ export type BootAnimationOptions = {
   onKeypress: (handler: (key: BootKeypressEvent) => void) => () => void;
   /** Total duration before auto-completing, absent a skip. Default: {@link DEFAULT_BOOT_DURATION_MS}. */
   durationMs?: number;
-  /**
-   * Programmatic skip, same effect as `KERYX_SKIP_BOOT=1` — for a caller that
-   * already knows (a test, a future `--no-boot` flag) rather than relying on
-   * the environment. Checked in addition to, not instead of, the env var.
-   */
-  skip?: boolean;
 };
 
 /** Exported so a caller (or a future settings surface) can reason about the default without re-reading this file. */
@@ -64,7 +58,7 @@ export const SPLASH_HELP_HINT = "Type /help to see every command, grouped by the
  * (the provider/model picker, or the chrome) is safe to proceed immediately.
  */
 export async function playBootAnimation(otui: OpenTui, r: Renderer, opts: BootAnimationOptions): Promise<void> {
-  if (process.env.KERYX_SKIP_BOOT === "1" || opts.skip === true) {
+  if (process.env.KERYX_SKIP_BOOT === "1") {
     return;
   }
 

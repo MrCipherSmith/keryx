@@ -75,7 +75,6 @@ export interface ResearchSyncPanelOptions {
 
 export interface ResearchSyncPanelHandle {
   refresh(): Promise<void>;
-  row(): ResearchSyncRow;
   dispose(): void;
 }
 
@@ -128,7 +127,6 @@ export function mountResearchSyncPanel(otui: unknown, renderer: unknown, parent:
 
   return {
     refresh,
-    row: () => current,
     dispose() {
       disposed = true;
       generation += 1;

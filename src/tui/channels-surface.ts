@@ -18,7 +18,7 @@ import { CONFIRM_MIN_GAP_MS } from "./settings-modal";
 import { getTheme, onThemeChange } from "./theme";
 import { guardedThemeRepaint, isRenderableGone } from "./theme-repaint";
 import { boldChunk, dimChunk, roleChunk } from "./theme-text";
-export { CHANNELS_COMMAND, CHANNELS_SUMMARY, CHANNELS_USAGE, isChannelsCommand, parseChannelsArgs, loadChannelsSnapshot, projectChannelsRow, renderingLines, channelsStatusLines, readlineChannelsText } from "./channels-text";
+export { CHANNELS_COMMAND, CHANNELS_USAGE, isChannelsCommand, parseChannelsArgs, loadChannelsSnapshot, projectChannelsRow, renderingLines, channelsStatusLines, readlineChannelsText } from "./channels-text";
 export type { ChannelsRequest, ChannelsApi, ChannelsSnapshotState, ChannelsSnapshot, ChannelsRow } from "./channels-text";
 import { CHANNELS_COMMAND, loadChannelsSnapshot, projectChannelsRow, channelsStatusLines, type ChannelsApi, type ChannelsSnapshot, type ChannelsRow } from "./channels-text";
 
@@ -868,8 +868,6 @@ export interface ChannelsPanelHandle {
   refresh(): Promise<void>;
   /** Repaint from a state the modal already read. */
   update(snapshot: ChannelsSnapshot): void;
-  row(): ChannelsRow;
-  activate(): "open";
   dispose(): void;
 }
 
@@ -894,15 +892,12 @@ export function mountChannelsPanel(otui: unknown, renderer: unknown, parent: unk
     label.content = core.t`${dimChunk(core, "Telegram")}`;
     value.content = core.t`${roleChunk(core, row.role, row.text)}`;
   };
-  const activate = (): "open" => {
-    options.onOpen();
-    return "open";
-  };
+
   label.onMouseDown = () => {
-    activate();
+    options.onOpen();
   };
   value.onMouseDown = () => {
-    activate();
+    options.onOpen();
   };
 
   const refresh = async (): Promise<void> => {
@@ -926,8 +921,6 @@ export function mountChannelsPanel(otui: unknown, renderer: unknown, parent: unk
       snapshot = next;
       draw();
     },
-    row: currentRow,
-    activate,
     dispose() {
       disposed = true;
       stop();

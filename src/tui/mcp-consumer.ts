@@ -355,11 +355,7 @@ export function formatConsumerModalRow(
   );
 }
 
-export function formatConsumerModalLines(
-  model: ConsumerModel | undefined,
-  selected: number,
-  status: ConsumerActionStatus,
-): string[] {
+export function formatConsumerModalLines(model: ConsumerModel | undefined): string[] {
   if (model === undefined) {
     return [
       "No MCP session yet — this shell has not built a tool list.",
@@ -370,14 +366,7 @@ export function formatConsumerModalLines(
   const problems = model.problems.flatMap((problem) =>
     problem.split("\n").map((line, index) => (index === 0 ? `config problem — ${line}` : `    ${line}`)),
   );
-  if (model.emptyHint !== undefined) {
-    return [...header, ...problems, ...model.emptyHint.split("\n")];
-  }
-  return [
-    ...header,
-    ...problems,
-    ...model.rows.map((row, index) => formatConsumerModalRow(row, index === selected, status)),
-  ];
+  return [...header, ...problems, ...(model.emptyHint?.split("\n") ?? [])];
 }
 
 export type ConsumerConnectFn = (name: string) => Promise<{ ok: true } | { ok: false; message: string }>;
@@ -466,7 +455,7 @@ export function presentMcpConsumer(
     selected = rows.length === 0 ? 0 : Math.min(selected, rows.length - 1);
     scroll = scrollToReveal(selected, scroll, bodyRows);
     scroll = clampScroll(scroll, Math.max(rows.length, 1), bodyRows);
-    const lines = formatConsumerModalLines(model, selected, status);
+    const lines = formatConsumerModalLines(model);
     if (rows.length === 0) {
       for (const [i, line] of lines.entries()) {
         body.add(new rowCtor(activeRenderer, { id: `mcp-consumer-line-${i}`, content: line }));

@@ -118,18 +118,11 @@ export class ForegroundForceHandoff<T> {
     return this.handoffGeneration;
   }
 
-
   enqueue(item: T): boolean {
     this.pending.push(item);
     if (this.awaitingSettlement) return false;
     this.awaitingSettlement = true;
     return true;
-  }
-
-  clear(): void {
-    this.handoffGeneration += 1;
-    this.pending.length = 0;
-    this.awaitingSettlement = false;
   }
 
   /**

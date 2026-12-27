@@ -108,11 +108,6 @@ export class NextStepSuggestionGate {
     };
   }
 
-  /** True while a request started by `start()` is still current. */
-  get isActive(): boolean {
-    return this.current !== undefined;
-  }
-
   /** Cancel the in-flight request, if any — a new turn started, or the user typed. */
   cancel(reason?: unknown): void {
     this.current?.abort(reason);

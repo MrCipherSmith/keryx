@@ -90,9 +90,7 @@ export interface ExternalTranscriptSummary {
   /** Operator messages delivered into this run (§7.5 / D-09). */
   readonly operatorMessages: number;
   /** The terminal event, when one arrived. Absent means the run is still live. */
-  readonly outcome?:
-    | { readonly kind: "finished"; readonly text?: string }
-    | { readonly kind: "failed"; readonly message: string };
+  readonly outcome?: "finished" | "failed";
 }
 
 /**
@@ -136,10 +134,10 @@ export function foldExternalTranscript(events: readonly ExternalEvent[]): Extern
         if (event.outputTokens !== undefined) outputTokens = event.outputTokens;
         break;
       case "child_finished":
-        outcome = event.text === undefined ? { kind: "finished" } : { kind: "finished", text: event.text };
+        outcome = "finished";
         break;
       case "child_failed":
-        outcome = { kind: "failed", message: event.message };
+        outcome = "failed";
         break;
       default:
         break;
@@ -161,8 +159,6 @@ export function foldExternalTranscript(events: readonly ExternalEvent[]): Extern
 
 /** Knobs for {@link renderExternalTranscript}. All optional; defaults suit the modal. */
 export interface ExternalTranscriptOptions {
-  /** Clip every line to this many columns. Omitted means no clipping. */
-  readonly width?: number;
   /** Append the `N tool calls · N turns · …` footer. Default true. */
   readonly summary?: boolean;
   /** Lines kept per tool result before the `+N lines` note. Default {@link MAX_RESULT_LINES}. */
@@ -235,7 +231,7 @@ export function renderExternalTranscript(
   if (options.summary !== false && events.length > 0) {
     lines.push("", formatTranscriptFooter(foldExternalTranscript(events)));
   }
-  return options.width === undefined ? lines : lines.map((line) => clip(line, options.width ?? 0));
+  return lines;
 }
 
 /** The Work tab body: {@link renderExternalTranscript} as one string. */
@@ -258,12 +254,7 @@ export function formatTranscriptFooter(summary: ExternalTranscriptSummary): stri
     `cost ${formatCostUnits(summary.costUnits)}`,
   ];
   if (summary.operatorMessages > 0) parts.push(plural(summary.operatorMessages, "operator message"));
-  const status =
-    summary.outcome === undefined
-      ? "running"
-      : summary.outcome.kind === "finished"
-        ? "finished"
-        : "failed";
+  const status = summary.outcome ?? "running";
   return `── ${status} · ${parts.join(" · ")}`;
 }
 
@@ -337,7 +328,7 @@ export function formatExternalMeta(view: ExternalRunView): string {
     ["Agent", view.agentLabel === undefined ? view.agentId : `${view.agentLabel} (${view.agentId})`],
     ["Model", view.model ?? "(CLI default)"],
     ["Sandbox", view.sandbox ?? "—"],
-    ["Status", view.status ?? (summary.outcome === undefined ? "running" : summary.outcome.kind)],
+    ["Status", view.status ?? (summary.outcome ?? "running")],
     // "no resume handle" is a real, load-bearing state: a codex run killed
     // before `thread.started` cannot be resumed AT ALL, and `force` on it
     // degrades to a plain kill (§7.5).
@@ -516,9 +507,4 @@ function describeSkips(skippedLines: number | undefined): string {
 
 function plural(count: number, singular: string, pluralForm?: string): string {
   return `${count} ${count === 1 ? singular : (pluralForm ?? `${singular}s`)}`;
-}
-
-function clip(value: string, width: number): string {
-  if (width <= 0 || value.length <= width) return value;
-  return `${value.slice(0, Math.max(1, width - 1))}…`;
 }

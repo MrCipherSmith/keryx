@@ -1,5 +1,5 @@
 // Games module entry: the /game modal as a multi-tab games host.
-export { openGamesModal, presentGamesModal, isGameCommand, DEFAULT_GAMES } from "./modal";
+export { openGamesModal, presentGamesModal, DEFAULT_GAMES } from "./modal";
 export type { GamesModalHandle } from "./modal";
 export { runGameModelTurn } from "./model-turn";
 export type { GamesModelTurnResult } from "./model-turn";

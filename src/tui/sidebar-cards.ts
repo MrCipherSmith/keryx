@@ -93,8 +93,6 @@ export interface SidebarCardModel {
   tabs: SidebarCardTab[];
   /** default|wide: 3 to 5 lines, each at most `textWidth` cells. rail: one line of at most 3 cells, the glyph centred. */
   lines(textWidth: number, mode: SidebarMode): string[];
-  /** What the rail shows: the glyph (ASCII when asked) and the one-cell badge marker ({@link railBadge}). */
-  rail(): { glyph: string; badge?: string };
 }
 
 interface SectionDef {
@@ -256,16 +254,6 @@ const CARD_DEFS: readonly CardDef[] = [
     ],
   },
 ];
-
-export const SIDEBAR_CARD_IDS: readonly SidebarCardId[] = CARD_DEFS.map((card) => card.id);
-
-/** Every FORMER sidebar section, in sidebar order. A section absent here is a section no card shows. */
-export const SIDEBAR_SECTION_IDS: readonly string[] = CARD_DEFS.flatMap((card) => card.sections.map((section) => section.id));
-
-/** The card each former section belongs to. */
-export const SIDEBAR_SECTION_CARD: Readonly<Record<string, SidebarCardId>> = Object.fromEntries(
-  CARD_DEFS.flatMap((card) => card.sections.map((section): [string, SidebarCardId] => [section.id, card.id])),
-);
 
 // ---------------------------------------------------------------------------
 // Text
@@ -449,10 +437,6 @@ function buildCard(def: CardDef, order: number, snapshot: SidebarSnapshot, ascii
       const lines = [headerLine(icon, def.title, badge, textWidth), ...valueRows(def, snapshot, textWidth)];
       while (lines.length < MIN_CARD_LINES) lines.push("");
       return lines;
-    },
-    rail: () => {
-      const marker = railBadge(badge);
-      return { glyph: icon, ...(marker !== undefined ? { badge: marker } : {}) };
     },
   };
 }

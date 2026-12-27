@@ -10,7 +10,7 @@
 
 import { clampScroll, scrollToReveal, windowLines, wrapLines } from "./flow-inspector";
 import { modalBodyRows, openModal, resolveModalPanelSize, type ModalHandle } from "./modal-host";
-import { CI_TRIAGE_CRITERIA, renderCiTriageAdvisory, type CiTriageVerdict } from "../review/ci-triage";
+import { renderCiTriageAdvisory, type CiTriageVerdict } from "../review/ci-triage";
 import { onThemeChange } from "./theme";
 import { guardedThemeRepaint, isRenderableGone } from "./theme-repaint";
 import { dimChunk } from "./theme-text";
@@ -290,6 +290,3 @@ export function openCiTriage(otui: unknown, chrome: unknown, options: CiTriageMo
     settled: () => inFlight,
   };
 }
-
-/** Re-exported for tests/docs that want the criterion order without re-importing `../review/ci-triage`. */
-export const CI_TRIAGE_VERDICT_CRITERIA = CI_TRIAGE_CRITERIA;

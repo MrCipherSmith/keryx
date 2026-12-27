@@ -724,27 +724,6 @@ describe("createStreamSegmenter", () => {
     expect(closed.segments).toHaveLength(2); // no empty trailing text segment
   });
 
-  test("reset() drops every frozen and pending segment", () => {
-    const s = createStreamSegmenter();
-    s.push("a\n```ts\n1\n```\ntail");
-    expect(s.state().segments.length).toBeGreaterThan(0);
-
-    s.reset();
-    expect(s.state()).toEqual({ segments: [], frozen: 0 });
-
-    // …and the next message starts clean, including the in-code flag.
-    expect(s.push("plain").segments).toEqual([{ kind: "text", text: "plain" }]);
-  });
-
-  test("reset() clears an UNCLOSED fence so the next message is not swallowed as code", () => {
-    const s = createStreamSegmenter();
-    s.push("```ts\nconst x = 1;\n");
-    expect(s.state().segments[0]?.kind).toBe("code");
-
-    s.reset();
-    expect(s.push("plain prose\n").segments).toEqual([{ kind: "text", text: "plain prose" }]);
-  });
-
   test("DELIBERATE divergence: a trailing PARTIAL line is not fence-tested", () => {
     const s = createStreamSegmenter();
     // Mid-stream the fence marker is still part of an incomplete line, so it

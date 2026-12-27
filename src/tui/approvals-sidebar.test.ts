@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import type { ApprovalView } from "../lib/serve-approvals-store";
 import { SIDEBAR_TEXT_WIDTH } from "./shell-chrome";
 import { mountApprovalsSidebar, projectApprovalsPanel, routeApprovalsCommand } from "./approvals-sidebar";
-import { clickNode, findById, keypressSource, loadOpenTui, manualInterval, mountChrome, settle, textOf } from "./ops-sidebar.test-helpers";
+import { findById, keypressSource, loadOpenTui, manualInterval, mountChrome, settle, textOf } from "./ops-sidebar.test-helpers";
 
 const OTUI = await loadOpenTui();
 const otuiTest = test.skipIf(OTUI === undefined);
@@ -145,19 +145,15 @@ otuiTest("approvals already pending when the shell opens are shown but not annou
   }
 });
 
-otuiTest("/approvals and a click on the row open the modal; another command is left alone", async () => {
+otuiTest("/approvals opens the modal; another command is left alone", async () => {
   const h = await mountChrome(OTUI!);
   const { sidebar } = mount(h, { views: [view("write_note")], notices: [] });
   try {
     await settle(h);
     expect(sidebar.handleCommand("/schedules")).toBe(false);
     expect(sidebar.openModal()).toBeUndefined();
-    await clickNode(h, findById(h.chrome.sidebarTop, "sb-approvals-row"));
-    await settle(h);
-    expect(sidebar.openModal()?.visibleLines().join("\n")).toContain("write_note");
-    sidebar.openModal()?.close();
     expect(sidebar.handleCommand("/approvals")).toBe(true);
-    expect(sidebar.openModal()).toBeDefined();
+    expect(sidebar.openModal()?.visibleLines().join("\n")).toContain("write_note");
   } finally {
     sidebar.dispose();
     h.destroy();

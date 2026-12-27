@@ -2,7 +2,7 @@
 // real-render test driven by keypresses (the same harness `ci-triage-
 // inspector.test.ts` uses).
 
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { computeTurnGuardVerdict, extractTurnGuardFacts } from "../review/turn-guard";
 import { formatTurnGuardDetailLines, formatTurnGuardListLines, isTurnGuardCommand, openTurnGuard, TURN_GUARD_COMMAND, TURN_GUARD_FOOTER } from "./turn-guard-inspector";
 import type { TurnGuardResult } from "./turn-guard-source";
@@ -59,12 +59,6 @@ test("formatTurnGuardDetailLines: no selection says so; a selected result render
   expect(detail).toContain("FLAGGED");
   expect(detail).toContain("ADVISORY ONLY");
   expect(detail).toContain("facts:");
-});
-
-afterEach(() => {
-  // mirrors ci-triage-inspector.test.ts's own cleanup discipline: nothing
-  // persistent is written by this modal, so there is nothing to reset here
-  // beyond what `h.destroy()` (per-test, below) already tears down.
 });
 
 otuiTest("AC4: lists history newest-first, shows the on/off header, and enter opens the flagged detail", async () => {

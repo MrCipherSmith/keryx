@@ -4369,7 +4369,7 @@ describe("flow 268 T8/AC14 — next-step suggestion abort/cancel/sanitize wiring
 // switch (see the SLATE-2a/SLATE-3a/SLATE-15 audits above — same file, same
 // reasoning: "a giant closure inline ... with no headless test harness"), so
 // this is a source-text audit following that exact precedent. The RESOLVER
-// (`resolveReasoningEffort`/`describeReasoningEffortSource`) and each
+// (`hostReasoningEffortSource`/`describeReasoningEffortSource`) and each
 // adapter's clamp are proven directly in `commands/agent.test.ts` and the
 // per-provider `*-reasoning.test.ts` files; this block only proves the TUI
 // surface actually wires a `/reasoning` command in.
@@ -4801,7 +4801,6 @@ test("session replacement paths revoke foreground callbacks before replacing the
   // A forced line lives only in the handoff (it is already out of the queue), so
   // a session switch must give it back rather than clear it away.
   expect(invalidation).toContain("forceHandoff.drainPending();");
-  expect(invalidation).not.toContain("forceHandoff.clear();");
   expect(invalidation).toContain("turnLoop.replaceQueue([...parked, ...turnLoop.queue]);");
   expect(invalidation).toContain("clearTimeout(sessionPersistTimer)");
   const finalizer = source.slice(source.indexOf("const accepted = settleForegroundOperation(foregroundOperation, operation);"));

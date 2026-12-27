@@ -16,8 +16,6 @@ export interface FleetWorker {
   status: FleetWorkerStatus;
   /** Phase key or short phrase (e.g. "thinking", "approval", "model"). */
   detail?: string;
-  /** Optional provider/model line. */
-  model?: string;
 }
 
 const STATUS_GLYPH: Record<FleetWorkerStatus, string> = {
@@ -327,11 +325,6 @@ export class WorkerFleet {
         ? { detail: partial.detail }
         : prev?.detail !== undefined
           ? { detail: prev.detail }
-          : {}),
-      ...(partial.model !== undefined
-        ? { model: partial.model }
-        : prev?.model !== undefined
-          ? { model: prev.model }
           : {}),
     };
     this.workers.set(partial.id, next);
