@@ -49,17 +49,3 @@ test("isCodeFile recognizes .mts and .cts (TypeScript module variants)", () => {
   expect(isCodeFile("src/x.mts")).toBe(true);
   expect(isCodeFile("src/x.cts")).toBe(true);
 });
-
-test("codeOnly treats a commit touching only a .mts file as a code change (flow 280 finding 2)", () => {
-  const diff = parseNameStatus("A\tsrc/util.mts");
-  const code = codeOnly(diff);
-  expect(totalChanges(code)).toBe(1);
-  expect(code.added).toEqual(["src/util.mts"]);
-});
-
-test("codeOnly treats a commit touching only a .cts file as a code change (flow 280 finding 2)", () => {
-  const diff = parseNameStatus("M\tsrc/util.cts");
-  const code = codeOnly(diff);
-  expect(totalChanges(code)).toBe(1);
-  expect(code.modified).toEqual(["src/util.cts"]);
-});

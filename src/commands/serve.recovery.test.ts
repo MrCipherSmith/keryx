@@ -187,13 +187,7 @@ describe("config init refuses to replace an existing configuration", () => {
     expect(second.exit).toBe(1);
     expect(readFileSync(serveConfigPath(configDir), "utf8")).toBe(before);
     expect(deployment()).toEqual(CUSTOM_DEPLOYMENT);
-  });
-
-  test("the refusal names --force, so the operator is not stuck", async () => {
-    await run(["config", "init", ...CUSTOM]);
-
-    const second = await run(["config", "init"]);
-
+    // The refusal names the way out, so the operator is not stuck.
     expect(second.out).toContain("--force");
   });
 
@@ -415,11 +409,7 @@ describe("the rotate-failure recovery instruction", () => {
 
     expect(failed.exit).toBe(1);
     expect(failed.out).toContain("refuse to start");
-  });
-
-  test.skipIf(asRoot)("it does NOT tell the operator to run `config init`, which would reset the deployment", async () => {
-    const failed = await rotateIntoTheWindow();
-
+    // NOT `config init`, which would reset the deployment.
     expect(failed.out).not.toContain("config init");
     expect(failed.out).toContain("keryx serve token rotate");
   });
@@ -769,26 +759,6 @@ describe("the rotate-failure recovery instruction", () => {
     expect(followed.out).not.toContain("This invocation did not acknowledge a non-loopback bind");
   }, 30_000);
 
-  test("the non-loopback instruction names the CONFIGURED address, not a `<addr>` placeholder", async () => {
-    // F-005 of round 4. Both sites printed `--bind <addr>`, and the guard above
-    // substituted a real address before executing — so the one instruction in
-    // the whole surface that was not copy-pasteable was also the one the guard
-    // could not actually prove. Pinned directly here as well as through the
-    // `skippedUsageForms` assertion, because that one fails with a diff about
-    // an array and this one fails saying what is wrong.
-    rmSync(serveConfigPath(configDir), { force: true });
-    rmSync(serveCredentialPath(configDir), { force: true });
-    await run(["config", "init", "--bind", "10.0.0.5", "--port", "8443", "--profile", "hardened"]);
-    await run(["token", "issue"]);
-
-    // Both sites: `runServe`'s refusal and `serve status`'s note.
-    for (const invoke of [[], ["status"]]) {
-      const shown = await run(invoke);
-      expect({ invoke, out: shown.out.includes("<addr>") }).toEqual({ invoke, out: false });
-      expect(shown.out).toContain("--bind 10.0.0.5");
-    }
-  }, 30_000);
-
   test("no instruction printed while a configuration EXISTS names `config init`", async () => {
     // The class, not the call site. The first fix corrected the one message the
     // finding named, and a review then found three more — the `disabled`
@@ -799,75 +769,41 @@ describe("the rotate-failure recovery instruction", () => {
     // `--force` does not make them acceptable: it is a full replace built from
     // the defaults, so following such an instruction resets bind, port and
     // profile. The rule is therefore absolute for these states.
-    const states: Array<{ label: string; setup: () => Promise<void>; invoke: string[] }> = [
+    const states: Array<{ label: string; setup: () => Promise<void> }> = [
       {
-        label: "disabled configuration, keryx serve",
+        label: "disabled configuration",
         setup: async () => {
           await run(["config", "init", ...CUSTOM]);
           await run(["token", "issue"]);
           await run(["config", "set", "--disable"]);
         },
-        invoke: [],
       },
       {
-        label: "disabled configuration, keryx serve status",
-        setup: async () => {
-          await run(["config", "init", ...CUSTOM]);
-          await run(["token", "issue"]);
-          await run(["config", "set", "--disable"]);
-        },
-        invoke: ["status"],
-      },
-      {
-        label: "unacknowledged non-loopback bind, keryx serve",
+        label: "unacknowledged non-loopback bind",
         setup: async () => {
           await run(["config", "init", "--bind", "10.0.0.5", "--port", "8443", "--profile", "hardened"]);
           await run(["token", "issue"]);
         },
-        invoke: [],
-      },
-      {
-        label: "unacknowledged non-loopback bind, keryx serve status",
-        setup: async () => {
-          await run(["config", "init", "--bind", "10.0.0.5", "--port", "8443", "--profile", "hardened"]);
-          await run(["token", "issue"]);
-        },
-        invoke: ["status"],
       },
     ];
 
     const offenders: string[] = [];
     for (const state of states) {
-      rmSync(serveConfigPath(configDir), { force: true });
-      await state.setup();
-      const result = await run(state.invoke);
-      // Not vacuous: each state must actually produce a message to inspect.
-      expect({ label: state.label, empty: result.out.trim().length === 0 }).toEqual({
-        label: state.label,
-        empty: false,
-      });
-      if (result.out.includes("config init")) {
-        offenders.push(state.label);
+      for (const invoke of [[], ["status"]]) {
+        const label = `${state.label}, ${["keryx serve", ...invoke].join(" ")}`;
+        rmSync(serveConfigPath(configDir), { force: true });
+        await state.setup();
+        const result = await run(invoke);
+        // Not vacuous: each state must actually produce a message to inspect.
+        expect({ label, empty: result.out.trim().length === 0 }).toEqual({ label, empty: false });
+        if (result.out.includes("config init")) {
+          offenders.push(label);
+        }
       }
     }
 
     expect(offenders).toEqual([]);
   }, 30_000);
-
-  test("the disabled refusal prints an instruction that works and preserves the deployment", async () => {
-    await run(["config", "init", ...CUSTOM]);
-    await run(["token", "issue"]);
-    await run(["config", "set", "--disable"]);
-
-    const refused = await run([]);
-    expect(refused.exit).toBe(1);
-    expect(refused.out).toContain("keryx serve config set --enable");
-
-    const followed = await run(["config", "set", "--enable"]);
-    expect(followed.exit).toBe(0);
-    expect(loadServeConfig(configDir)!.enabled).toBe(true);
-    expect(deployment()).toEqual(CUSTOM_DEPLOYMENT);
-  });
 
   test("the non-loopback refusal prints an instruction that works and preserves the deployment", async () => {
     await run(["config", "init", "--bind", "10.0.0.5", "--port", "8443", "--profile", "hardened"]);

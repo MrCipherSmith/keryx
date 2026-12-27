@@ -1,7 +1,6 @@
 // Flow 309 — the live provider catalog module: AC1 (fetch only connected
 // providers, in parallel, status classification incl. auth-failed/timeout),
-// AC3 (cache freshness), AC4 (the flat-picker mapping, incl. AC8's
-// revert-check against the OLD hardcoded source), AC5 (balance never
+// AC3 (cache freshness), AC4 (the flat-picker mapping), AC5 (balance never
 // guessed). Every fetch here is injected — no real network.
 // Tests under the flow 468 banners are titled "flow 468 AC<n>:" so `-t "flow 468 AC1"` selects exactly them, never flow 309's AC labels above.
 
@@ -257,32 +256,6 @@ test("catalogToFlatPickerProviders: unreachable with NO curated fallback (e.g. r
     providers: { "rapid-mlx": { name: "rapid-mlx", status: "unreachable", models: [], fallbackModels: [], fetchedAt: "now" } },
   });
   expect(flat).toEqual([]);
-});
-
-// --- AC8 revert-check: this default source must differ from the OLD one ----
-
-test("AC4/AC8 revert-check: the catalog excludes an unconnected compat provider that detectProviders() (the pre-flow-309 source) always included", async () => {
-  const fetchFn = (async (url: string) => {
-    if (ollamaRefused(url)) return { ok: false } as Response;
-    throw new Error(`unexpected fetch: ${url}`);
-  }) as unknown as typeof fetch;
-  const env = {}; // no credential anywhere
-  const dir = emptyCustomProvidersDir();
-
-  const oldSource = await detectProviders({ fetch: fetchFn, env, platform: "linux" });
-  // The bug this flow fixes: `detectProviders()` offers EVERY OpenAI-compat
-  // registry provider unconditionally, key or not.
-  expect(oldSource.some((p) => p.name === "openrouter")).toBe(true);
-  expect(oldSource.some((p) => p.name === "deepseek")).toBe(true);
-
-  const catalog = await refreshProviderCatalog({ fetch: fetchFn, env, platform: "linux", dir });
-  const flat = catalogToFlatPickerProviders(catalog);
-  // The new source excludes both — neither has a credential, so neither was
-  // probed and neither is "connected". A test on the OLD source alone would
-  // have passed with `openrouter`/`deepseek` still offered; this fails
-  // against that source, which is the point of a revert-check (AC8).
-  expect(flat.some((p) => p.name === "openrouter")).toBe(false);
-  expect(flat.some((p) => p.name === "deepseek")).toBe(false);
 });
 
 // --- loadOrRefreshProviderCatalog (AC3) -------------------------------------

@@ -37,6 +37,7 @@ describe("coverage waiver floor is decided on parsed words (R2-05)", () => {
     ["nested seven bash -c deep", deepBashC(`keryx review complete p --waive-""coverage "quote quote"`, 7)],
     ["backtick substitution that holds no flag text", "keryx review complete p `printf %s zzz` x"],
     ["upper case", "KERYX REVIEW COMPLETE p --WAIVE-COVERAGE x"],
+    ["bun run launcher", "bun run src/cli.ts review complete p --waive-coverage 'x y z'"],
   ];
   for (const [name, command] of spellings) {
     test(`asks: ${name}`, () => {

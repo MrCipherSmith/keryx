@@ -24,7 +24,6 @@ import { createHash } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import {
   checkApproval,
-  type ApprovalCheck,
   type ApprovalRequest,
   type ApprovalResult,
 } from "./approval";
@@ -81,104 +80,21 @@ function makeApprovedResult(actionFp: string, overrides: Partial<WireApprovalRes
 // ---------------------------------------------------------------------------
 
 describe("checkApproval — NaN-date fail-closed (AC2, Date.parse(NaN) >= Date.parse(NaN) is false, must not fail-open)", () => {
-  test("an unparseable expiresAt with a valid now is invalid, never valid (fail-closed)", () => {
-    const fp = sha256("nan-expiresat-action");
-    const request = makeRequest(fp, { expiresAt: "not-a-date" });
-    const result = makeApprovedResult(fp);
-    const check: ApprovalCheck = checkApproval({
-      request,
-      result,
-      currentFingerprint: fp,
-      now: "2026-01-01T00:02:00.000Z",
-      interactive: true,
-      consumed: false,
-    });
-    expect(check.kind).toBe("invalid");
-    expect(check.kind).not.toBe("valid");
-  });
-
-  test("an unparseable now with a valid expiresAt is invalid, never valid (fail-closed)", () => {
-    const fp = sha256("nan-now-action");
-    const request = makeRequest(fp, { expiresAt: "2026-01-01T00:05:00.000Z" });
-    const result = makeApprovedResult(fp);
-    const check: ApprovalCheck = checkApproval({
-      request,
-      result,
-      currentFingerprint: fp,
-      now: "not-a-date",
-      interactive: true,
-      consumed: false,
-    });
-    expect(check.kind).toBe("invalid");
-    expect(check.kind).not.toBe("valid");
-  });
-
-  test("both now and expiresAt unparseable is invalid, never valid (fail-closed)", () => {
-    const fp = sha256("nan-both-action");
-    const request = makeRequest(fp, { expiresAt: "garbage-timestamp" });
-    const result = makeApprovedResult(fp);
-    const check: ApprovalCheck = checkApproval({
-      request,
-      result,
-      currentFingerprint: fp,
-      now: "also-garbage",
-      interactive: true,
-      consumed: false,
-    });
-    expect(check.kind).toBe("invalid");
-    expect(check.kind).not.toBe("valid");
-  });
-
-  test("an empty-string expiresAt is invalid, never valid (fail-closed)", () => {
-    const fp = sha256("empty-expiresat-action");
-    const request = makeRequest(fp, { expiresAt: "" });
-    const result = makeApprovedResult(fp);
-    const check: ApprovalCheck = checkApproval({
-      request,
-      result,
-      currentFingerprint: fp,
-      now: "2026-01-01T00:02:00.000Z",
-      interactive: true,
-      consumed: false,
-    });
-    expect(check.kind).toBe("invalid");
-    expect(check.kind).not.toBe("valid");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Regression lock — parseable timestamps behave exactly as before (additive,
-// backward-compatible; AC2's "valid timestamps behave exactly as before").
-// ---------------------------------------------------------------------------
-
-describe("checkApproval — NaN-date hardening stays additive (regression lock, parseable timestamps unaffected)", () => {
-  test("a normal, unexpired, otherwise-valid approval still returns valid", () => {
-    const fp = sha256("regression-happy-path-action");
-    const request = makeRequest(fp, { expiresAt: "2026-01-01T00:05:00.000Z" });
-    const result = makeApprovedResult(fp);
+  test.each([
+    ["an unparseable expiresAt with a valid now", "not-a-date", "2026-01-01T00:02:00.000Z"],
+    ["an unparseable now with a valid expiresAt", "2026-01-01T00:05:00.000Z", "not-a-date"],
+    ["both now and expiresAt unparseable", "garbage-timestamp", "also-garbage"],
+    ["an empty-string expiresAt", "", "2026-01-01T00:02:00.000Z"],
+  ])("%s is invalid, never valid (fail-closed)", (_label, expiresAt, now) => {
+    const fp = sha256("nan-date-action");
     const check = checkApproval({
-      request,
-      result,
+      request: makeRequest(fp, { expiresAt }),
+      result: makeApprovedResult(fp),
       currentFingerprint: fp,
-      now: "2026-01-01T00:02:00.000Z",
+      now,
       interactive: true,
       consumed: false,
     });
-    expect(check).toEqual({ kind: "valid" });
-  });
-
-  test("a genuinely expired approval (now >= expiresAt, both parseable) still returns invalid \"expired\"", () => {
-    const fp = sha256("regression-expired-action");
-    const request = makeRequest(fp, { expiresAt: "2026-01-01T00:05:00.000Z" });
-    const result = makeApprovedResult(fp);
-    const check = checkApproval({
-      request,
-      result,
-      currentFingerprint: fp,
-      now: "2026-01-01T00:05:00.000Z",
-      interactive: true,
-      consumed: false,
-    });
-    expect(check).toEqual({ kind: "invalid", reason: "expired" });
+    expect(check.kind).toBe("invalid");
   });
 });

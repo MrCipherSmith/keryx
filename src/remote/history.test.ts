@@ -162,14 +162,6 @@ test("resuming with -c or an id lists the history but does not start remote cont
   }
 });
 
-test("deleting the topic is not a session event: history is only written by recordRemoteOn/Off", () => {
-  const f = fixture();
-  const on = recordRemoteOn(f.handle, "gone-topic", "2026-10-01T10:00:00.000Z");
-  const closed = recordRemoteOff(on, "2026-10-01T10:05:00.000Z");
-  // Nothing in the session store knows about the topic's lifetime: the record stays as written.
-  expect(listSessions(f.cwd, f.dataDir)[0]?.remote).toEqual(closed.summary.remote);
-});
-
 test("a forwarded message is posted back with its mark, without the boundary the model reads", () => {
   const sent = `${FORWARDED_TAG} the server is down`;
   expect(qualifyingHistory([{ role: "user", content: forwardedTurn(sent).line }])).toEqual([{ role: "user", text: sent }]);

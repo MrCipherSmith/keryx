@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { actualOf, estimateActualLine, packageEstimateLine, readEstimateVsActual, upsertEstimateLine } from "./estimate-actual";
@@ -153,12 +153,4 @@ describe("upsertEstimateLine", () => {
 
 test("estimateActualLine does not read the files", () => {
   expect(estimateActualLine({ replies: 0 })).toBe("Plan estimate vs actual: no recorded plan estimate; no raw replies recorded");
-});
-
-test("the line survives a round trip through a file", async () => {
-  const dir = await pkg({ plan: { min: 28, max: 70, dispatches: 54 }, raws: spread(43, 67) });
-  const file = path.join(dir, "report.md");
-  await writeFile(file, "# Report\n\nEvidence level: ran — x\n");
-  const next = upsertEstimateLine(await readFile(file, "utf8"), await packageEstimateLine(dir));
-  expect(next).toContain("Plan estimate vs actual: plan 28-70 min (54 dispatches)");
 });

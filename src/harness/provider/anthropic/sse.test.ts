@@ -112,15 +112,3 @@ describe("AnthropicSSEParser — flush()", () => {
     expect(flushed).toEqual([{ event: "content_block_delta", data: '{"type":"content_block_delta"' }]);
   });
 });
-
-describe("AnthropicSSEParser — determinism", () => {
-  test("parsing the same text twice (fresh parser instances) yields deep-equal event arrays", () => {
-    const text =
-      'event: message_start\ndata: {"type":"message_start"}\n\n' +
-      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"text":"hi"}}\n\n' +
-      'event: message_stop\ndata: {"type":"message_stop"}\n\n';
-    const first = new AnthropicSSEParser().push(text);
-    const second = new AnthropicSSEParser().push(text);
-    expect(JSON.stringify(first)).toBe(JSON.stringify(second));
-  });
-});

@@ -103,13 +103,13 @@ function seedThree(): { liveId: string; staleId: string; freeId: string } {
 describe("keryx sessions list: text another machine may have written", () => {
   test("control sequences in a session's provider, model and title are printed as text", async () => {
     const esc = "\u001b";
-    createSession({ cwd: projectDir, title: `t${esc}[2J‮`, provider: `p${esc}[2J`, model: "m‮" });
+    createSession({ cwd: projectDir, title: `t${esc}[2J‮\u200b`, provider: `p${esc}[2J`, model: "m‮" });
 
     await runSessions(["list"]);
 
     const table = logged.join("\n");
     expect(table).toContain("p\\x1b[2J/m\\u202e ");
-    expect(table).toContain("t\\x1b[2J\\u202e");
+    expect(table).toContain("t\\x1b[2J\\u202e\\u200b");
     expect(table).not.toContain(esc);
     expect(table).not.toContain("‮");
   });
@@ -175,18 +175,6 @@ describe("keryx sessions list — LIVE (flow 271, AC10)", () => {
     expect(payload.sessions.length).toBe(4);
     expect(payload.sessions.find((s) => s.id === brokenId)?.live).toBeNull();
     expect(process.exitCode).toBe(0);
-  });
-
-  test("a title with escape, bidi or zero-width characters is printed escaped, never raw", async () => {
-    const id = seedSession("fork \u001b[2J\u202eevil\u200b");
-
-    await runSessions(["list"]);
-
-    const row = logged.find((line) => line.startsWith(shortSessionId(id))) as string;
-    expect(row).toBeDefined();
-    // eslint-disable-next-line no-control-regex -- the point is that no control character reaches the terminal
-    expect(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(row)).toBe(false);
-    expect(row).toContain("fork ");
   });
 
   test("help describes the LIVE column", async () => {

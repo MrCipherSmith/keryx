@@ -307,7 +307,7 @@ describe("createAcpAgentIo — a call approved before it is announced", () => {
  * it, so before this fix it stayed `pending` in the client forever.
  */
 describe("createAcpAgentIo — the user_prompt pseudo tool_call (never a real tool)", () => {
-  function collectGated(answer: string): {
+  function collectGated(answer: string | undefined): {
     updates: AcpSessionUpdate[];
     asks: AcpPermissionRequest[];
     io: ReturnType<typeof createAcpAgentIo>;
@@ -319,7 +319,7 @@ describe("createAcpAgentIo — the user_prompt pseudo tool_call (never a real to
       (_sessionId, update) => updates.push(update),
       async (request) => {
         asks.push(request);
-        return { outcome: { outcome: "selected", optionId: answer } };
+        return answer === undefined ? undefined : { outcome: { outcome: "selected", optionId: answer } };
       },
     );
     return { updates, asks, io };
@@ -334,9 +334,14 @@ describe("createAcpAgentIo — the user_prompt pseudo tool_call (never a real to
       (u): u is Extract<AcpSessionUpdate, { sessionUpdate: "tool_call_update" }> => u.sessionUpdate === "tool_call_update",
     );
 
-  test("an approved user_prompt closes its own announced tool_call as completed", async () => {
+  test.each([
+    ["an approved user_prompt closes its own announced tool_call as completed", ACP_PERMISSION_OPTION_IDS.allowOnce, true, "completed"],
+    ["a denied user_prompt closes its own announced tool_call as failed", ACP_PERMISSION_OPTION_IDS.rejectOnce, false, "failed"],
+    // `askPermission` returns undefined: "the client could not be asked".
+    ["a client that cannot be asked still closes the announced user_prompt call (default-deny path)", undefined, false, "failed"],
+  ] as const)("%s", async (_name, answer, expected, status) => {
     const input = JSON.stringify({ prompt: "hello" });
-    const { updates, asks, io } = collectGated(ACP_PERMISSION_OPTION_IDS.allowOnce);
+    const { updates, asks, io } = collectGated(answer);
 
     const approved = await io.requestApproval?.("user_prompt", input, {
       fingerprint: "fp",
@@ -345,7 +350,7 @@ describe("createAcpAgentIo — the user_prompt pseudo tool_call (never a real to
       alwaysAsk: true,
       card: ["a hook wants to ask", "hello"],
     });
-    expect(approved).toBe(true);
+    expect(approved).toBe(expected);
 
     const announced = toolCalls(updates);
     expect(announced).toHaveLength(1);
@@ -353,51 +358,7 @@ describe("createAcpAgentIo — the user_prompt pseudo tool_call (never a real to
     expect(results).toHaveLength(1);
     expect(results[0]!.toolCallId).toBe(announced[0]!.toolCallId);
     expect(results[0]!.toolCallId).toBe(asks[0]!.toolCall.toolCallId);
-    expect(results[0]!.status).toBe("completed");
-  });
-
-  test("a denied user_prompt closes its own announced tool_call as failed", async () => {
-    const input = JSON.stringify({ prompt: "hello" });
-    const { updates, io } = collectGated(ACP_PERMISSION_OPTION_IDS.rejectOnce);
-
-    const approved = await io.requestApproval?.("user_prompt", input, {
-      fingerprint: "fp",
-      destructive: false,
-      hookAsk: true,
-      alwaysAsk: true,
-      card: ["a hook wants to ask", "hello"],
-    });
-    expect(approved).toBe(false);
-
-    const announced = toolCalls(updates);
-    expect(announced).toHaveLength(1);
-    const results = toolResults(updates);
-    expect(results).toHaveLength(1);
-    expect(results[0]!.toolCallId).toBe(announced[0]!.toolCallId);
-    expect(results[0]!.status).toBe("failed");
-  });
-
-  test("a client that cannot be asked still closes the announced user_prompt call (default-deny path)", async () => {
-    const input = JSON.stringify({ prompt: "hello" });
-    const updates: AcpSessionUpdate[] = [];
-    // `askPermission` returns undefined: "the client could not be asked".
-    const io = createAcpAgentIo("s1", (_sessionId, update) => updates.push(update), async () => undefined);
-
-    const approved = await io.requestApproval?.("user_prompt", input, {
-      fingerprint: "fp",
-      destructive: false,
-      hookAsk: true,
-      alwaysAsk: true,
-      card: ["a hook wants to ask", "hello"],
-    });
-    expect(approved).toBe(false);
-
-    const announced = toolCalls(updates);
-    expect(announced).toHaveLength(1);
-    const results = toolResults(updates);
-    expect(results).toHaveLength(1);
-    expect(results[0]!.toolCallId).toBe(announced[0]!.toolCallId);
-    expect(results[0]!.status).toBe("failed");
+    expect(results[0]!.status).toBe(status);
   });
 
   test("a real tool's announced call is untouched by the user_prompt close path", async () => {

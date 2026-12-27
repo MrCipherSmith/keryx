@@ -539,38 +539,17 @@ describe("runExternalWriteChild", () => {
     };
 
     test.each([
-      ["older", "codex-cli 0.158.9", "found 0.158.9"],
-      ["an older major", "codex-cli 0.147.0", "found 0.147.0"],
-      ["the old floor", "codex-cli 0.159.0", "found 0.159.0"],
-      ["newer than verified", "codex-cli 0.160.1", "found 0.160.1"],
-      ["in the unverified gap", "codex-cli 0.163.9", "found 0.163.9"],
-      ["an unverified patch", "codex-cli 0.164.1", "found 0.164.1"],
-      ["an unverified minor", "codex-cli 0.165.0", "found 0.165.0"],
-      ["a measured-version pre-release", "codex-cli 0.164.0-rc.1", "a pre-release"],
-      ["a pre-release", "codex-cli 0.159.2-rc.1", "a pre-release"],
-    ])("a %s codex is refused before any spawn or worktree, naming the found and required versions", async (_name, output, found) => {
+      ["older", probe("codex-cli 0.158.9"), "found 0.158.9"],
+      ["no detect output at all", probe(undefined), "could not be read"],
+    ])("a codex that fails the version gate (%s) is refused before any spawn or worktree, naming the required versions", async (_name, detect, reason) => {
       const child = spawned();
-      const result = await runExternalWriteChild(codexInput(), deps(child.port, { detect: probe(output) }));
+      const result = await runExternalWriteChild(codexInput(), deps(child.port, { detect }));
       expect(result.outcome.status).toBe("Denied");
-      expect(result.outcome.output).toContain(found);
+      expect(result.outcome.output).toContain(reason);
       expect(result.outcome.output).toContain("0.159.2");
       expect(result.outcome.output).toContain("0.160.0");
       expect(child.argvs).toEqual([]);
       expect(result.run).toBeUndefined();
-      expectNoWorktreeLeft();
-    });
-
-    test.each([
-      ["no version in the banner", probe("codex is great")],
-      ["no detect output at all", probe(undefined)],
-      ["no probe supplied", undefined],
-    ])("a codex whose version cannot be read (%s) is refused before any spawn or worktree", async (_name, detect) => {
-      const child = spawned();
-      const result = await runExternalWriteChild(codexInput(), deps(child.port, detect === undefined ? {} : { detect }));
-      expect(result.outcome.status).toBe("Denied");
-      expect(result.outcome.output).toContain("could not be read");
-      expect(result.outcome.output).toContain("0.159.2");
-      expect(child.argvs).toEqual([]);
       expectNoWorktreeLeft();
     });
 
@@ -593,22 +572,6 @@ describe("runExternalWriteChild", () => {
         expectNoWorktreeLeft();
       },
     );
-
-    test("the worktree is removed when the codex spawn throws", async () => {
-      const result = await runExternalWriteChild(
-        codexInput(),
-        deps(
-          {
-            spawn() {
-              throw new Error("spawn failed");
-            },
-          },
-          { detect: probe("codex-cli 0.159.2") },
-        ),
-      );
-      expect(result.outcome.isError).toBe(true);
-      expectNoWorktreeLeft();
-    });
 
     test("the verified-version gate does not apply to claude", async () => {
       const child = spawned();

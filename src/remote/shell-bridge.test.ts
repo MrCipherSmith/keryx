@@ -388,6 +388,7 @@ test("the run time limit cancels the turn and the reply says so", async () => {
   h.bridge.assistantText("partial");
   await h.bridge.turnSettled({ failed: true });
   expect(h.client().replies[0]).toContain("time limit");
+  expect(h.client().replies[0]).toContain("runTimeoutMs");
 });
 
 test("a turn that settles before the limit never cancels", async () => {

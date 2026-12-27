@@ -861,22 +861,14 @@ describe("AC12 the port cannot resolve anything", () => {
       `repos/${REPO}/pulls/${PR}/reviews?x=1`,
       `repos/${REPO}/pulls/${PR}/merge`,
       `repos/${REPO}/pulls/${PR}/requested_reviewers`,
+      // Resolving, hiding and dismissing are unreachable through the port.
       "graphql",
-    ]) {
-      expect(() => guardGitHubRequest({ method: "POST", path })).toThrow(/Resolving, hiding, minimising/);
-    }
-    expect(() => guardGitHubRequest({ method: "GET", path: `repos/${REPO}/pulls/${PR}/reviews/900/comments` })).toThrow();
-  });
-
-  test("resolving, hiding and dismissing are unreachable through the port", () => {
-    for (const path of [
-      "graphql",
-      `repos/${REPO}/pulls/${PR}/reviews/900/dismissals`,
       `repos/${REPO}/pulls/comments/11`,
       `repos/${REPO}/issues/comments/21`,
     ]) {
       expect(() => guardGitHubRequest({ method: "POST", path })).toThrow(/Resolving, hiding, minimising/);
     }
+    expect(() => guardGitHubRequest({ method: "GET", path: `repos/${REPO}/pulls/${PR}/reviews/900/comments` })).toThrow();
   });
 
   test("a read endpoint is not a write endpoint", () => {

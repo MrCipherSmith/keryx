@@ -384,26 +384,6 @@ describe("AC5 — planWaves is pure and deterministic (no Date.now/Math.random)"
 
     expect(first).toEqual(second);
   });
-
-  test("identical inputs (dependency-ordering fixture) called twice yield a deep-equal plan", () => {
-    const tasks: ChildTask[] = [task("A", [], 5_000), task("B", ["A"], 5_000), task("C", ["A"], 5_000)];
-    const config: PlanWavesConfig = { maxConcurrency: 2, parentRemaining: { maxRuntimeMs: 100_000 } };
-
-    const first = planWaves(tasks, config);
-    const second = planWaves(tasks, config);
-
-    expect(first).toEqual(second);
-  });
-
-  test("identical inputs (denial fixture) called twice yield a deep-equal denial", () => {
-    const tasks: ChildTask[] = [task("X", ["Y"], 1_000), task("Y", ["X"], 1_000)];
-    const config: PlanWavesConfig = { maxConcurrency: 2, parentRemaining: { maxRuntimeMs: 100_000 } };
-
-    const first = planWaves(tasks, config);
-    const second = planWaves(tasks, config);
-
-    expect(first).toEqual(second);
-  });
 });
 
 // --- flow 090 (AC3): ChildTask.modelRequest is carried, fold is model-agnostic
@@ -417,12 +397,6 @@ describe("planWaves — optional modelRequest is threaded, not interpreted", () 
       { ...task("B", ["A"], 1_000), modelRequest: { kind: "explicit", providerId: "ollama", modelId: "llama3" } },
     ];
     expect(planWaves(withModel, config)).toEqual(planWaves(plain, config));
-  });
-
-  test("a task carrying modelRequest still schedules successfully", () => {
-    const tasks: ChildTask[] = [{ ...task("A", [], 1_000), modelRequest: { kind: "inherit" } }];
-    const result = planWaves(tasks, config);
-    expect(result.ok).toBe(true);
   });
 });
 

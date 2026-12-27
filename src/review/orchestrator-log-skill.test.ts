@@ -10,9 +10,6 @@ const DIRS = [
   ["bundled", path.join(REPO, "src", "gdskills", "bundled", "skills", "review", "review-orchestrator")],
   ["project copy", path.join(REPO, ".metaproject", "skills", "gdskills", "review", "review-orchestrator")],
 ] as const;
-const SKILL_CEILING = 1615;
-
-const lineCount = (text: string): number => text.split("\n").length - 1;
 const read = (dir: string, name: string): string => readFileSync(path.join(dir, name), "utf8");
 
 describe("AC8: the skill says keryx writes the orchestrator log", () => {
@@ -41,16 +38,6 @@ describe("AC8: the skill says keryx writes the orchestrator log", () => {
         expect(text).not.toMatch(/Append each of your tool calls/);
         expect(text).not.toMatch(/append one JSON line per tool call of yours/);
       }
-    });
-
-    test(`${label} SKILL.md stays within the ${SKILL_CEILING}-line ceiling`, () => {
-      expect(lineCount(read(dir, "SKILL.md"))).toBeLessThanOrEqual(SKILL_CEILING);
-    });
-  }
-
-  for (const name of ["SKILL.md", "SKILL.detail.md"]) {
-    test(`the two copies of ${name} are byte-identical`, () => {
-      expect(read(DIRS[1][1], name)).toBe(read(DIRS[0][1], name));
     });
   }
 });

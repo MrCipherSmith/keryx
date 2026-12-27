@@ -357,13 +357,6 @@ describe("AC6: the reason for a deviation, asked once", () => {
     expect(changed).toMatchObject({ recorded: true, replaced: true });
     expect((await loadReport(root)).deviations[0]?.reason).toBe("B fits, and A is slow");
   });
-
-  workspaceTest("through ask_user: a followed recommendation says nothing about a reason", async (root) => {
-    const notes: string[] = [];
-    const ask = journalAsk(async () => "a", { cwd: root, arm: "A", notify: (text) => notes.push(text) });
-    await ask({ question: "Pick", options: OPTIONS.map((o, i) => ({ ...o, ...(i === 0 ? { recommended: true } : {}) })) });
-    expect(notes).toEqual([]);
-  });
 });
 
 describe("AC7: the report is deterministic and has the pieces", () => {

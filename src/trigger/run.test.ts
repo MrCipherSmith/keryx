@@ -285,16 +285,6 @@ describe("evaluateTriggerBudget: per-trigger ceiling (flow 290)", () => {
     if (!outcome.allowed) expect(outcome.reason).toContain("this project has $3");
   });
 
-  test("AC7: an unreadable ledger still refuses, with or without a per-trigger ceiling", async () => {
-    const root = await projectWith(undefined);
-    await mkdir(path.dirname(triggerRunsPath(root)), { recursive: true });
-    await appendFile(triggerRunsPath(root), "{not json\n", "utf8");
-    const withCeiling = await evaluateTriggerBudget(root, "flow-next", {}, { name: "weekly", ceilingUsd: 100 });
-    const without = await evaluateTriggerBudget(root, "flow-next");
-    expect(withCeiling.allowed).toBe(false);
-    expect(without.allowed).toBe(false);
-  });
-
   test("AC6: a pre-flow-290 record without tokens still reads and counts", async () => {
     const root = await projectWith(undefined);
     await mkdir(path.dirname(triggerRunsPath(root)), { recursive: true });

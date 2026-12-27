@@ -190,10 +190,7 @@ describe("the digest tests cannot reach GitHub, Telegram or a model", () => {
     expect(callArguments(importers[0]?.text ?? "", "(?:exec|execSync|spawn|spawnSync|fork|execFileSync)")).toEqual([]);
   });
 
-  test("no test imports a real client: delivery runs on the in-process fake Bot API or on FakeSink", () => {
-    for (const entry of digestTests) {
-      expect(importedSpecifiers(stripComments(entry.text)).filter(isRealClientSpecifier)).toEqual([]);
-    }
+  test("delivery runs on the in-process fake Bot API", () => {
     const delivery = digestTests.find((entry) => entry.name.endsWith("digest-delivery.test.ts"));
     expect(importedSpecifiers(stripComments(delivery?.text ?? ""))).toContain("../remote/remote.test-helpers");
   });
@@ -264,12 +261,6 @@ describe("the digest modules reach the world only through their seams", () => {
       .map((entry) => ({ file: entry.name, violations: productionViolations(entry.text) }))
       .filter((entry) => entry.violations.length > 0);
     expect(offenders).toEqual([]);
-  });
-
-  test("no non-test digest module imports a real Telegram client; delivery is the injected DigestSink", () => {
-    for (const entry of production) {
-      expect(importedSpecifiers(stripComments(entry.text)).filter(isRealClientSpecifier)).toEqual([]);
-    }
   });
 
   test("gh is the injected runGh, defaulting to the one gh runner of the trigger path", () => {

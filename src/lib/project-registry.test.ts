@@ -137,19 +137,8 @@ describe("registration", () => {
 });
 
 describe("the registry holds addressing only", () => {
-  test("a serialized entry carries no credential-shaped field", () => {
-    const root = makeProject("alpha");
-    registerProject(root, { dir: configDir });
-    const raw = JSON.parse(readFileSync(projectRegistryPath(configDir), "utf8")) as {
-      projects: Array<Record<string, unknown>>;
-    };
-    for (const entry of raw.projects) {
-      expect(hasSecretShapedField(entry)).toBe(false);
-    }
-  });
-
   test("the forbidden-field check actually detects one", () => {
-    // Otherwise the assertion above passes because the check is broken, not
+    // Otherwise the assertion below passes because the check is broken, not
     // because the data is clean. The first version matched exact names,
     // case-sensitively, at the top level only — so it missed every one of these.
     for (const field of [

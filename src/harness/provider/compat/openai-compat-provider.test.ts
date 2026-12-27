@@ -203,13 +203,6 @@ test("an exhausted account is named as such, not left looking like a bad request
   expect(error.message).toContain("no credit left");
 });
 
-test("the hint is narrow: a generic 402/403 keeps the short message it always had", async () => {
-  const generic402 = await errorFor(json({ error: { message: "balance exhausted" } }, 402));
-  expect(generic402.message).toBe("Compat fixture API returned HTTP 402: balance exhausted");
-  const generic403 = await errorFor(json({ error: "model not permitted for this key" }, 403));
-  expect(generic403.message).toBe("Compat fixture API returned HTTP 403: model not permitted for this key");
-});
-
 test("flow 267 / AC4: a 400 body with error.code 'context_length_exceeded' classifies as context_overflow", async () => {
   const overflow = await errorFor(
     json(

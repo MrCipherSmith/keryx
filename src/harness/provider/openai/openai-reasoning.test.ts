@@ -218,6 +218,9 @@ describe("AC9 — reasoning summary deltas, a captured reasoning_replay item, an
 
     expect(events[1]).toMatchObject({ kind: "reasoning_delta", text: "Checking the " });
     expect(events[2]).toMatchObject({ kind: "reasoning_delta", text: "forecast source." });
+    // Visible summary text must never come out as the redacted fallback.
+    expect(events[1]?.redacted).not.toBe(true);
+    expect(events[2]?.redacted).not.toBe(true);
 
     const replayEvent = events[3]!;
     expect(replayEvent.kind).toBe("reasoning_replay");
@@ -284,22 +287,6 @@ describe("AC9 — hidden reasoning (no summary text, only encrypted_content) emi
     expect((replayEvent.replay?.data as Record<string, unknown>).encrypted_content).toBe(
       "gAAAAABhiddenReasoning0001",
     );
-  });
-
-  test("a reasoning item WITH visible summary text never triggers the redacted fallback", async () => {
-    // Regression guard: the fixture in the primary capture test above already
-    // has visible summary text and streamed deltas — assert directly that no
-    // `redacted: true` reasoning_delta appears there.
-    const { fetch: fetchMock } = makeFixtureFetchMock(REASONING_TOOL_FIXTURE_PATH);
-    const provider = new OpenAiProvider({ fetch: fetchMock, grant: validGrant() });
-    const events = await collectEvents(
-      provider.stream(buildRequest("request-visible", { options: { reasoning: "medium" } }), {
-        attemptId: "attempt-visible",
-      }),
-    );
-
-    const redacted = events.filter((e) => e.kind === "reasoning_delta" && e.redacted === true);
-    expect(redacted).toHaveLength(0);
   });
 });
 

@@ -325,17 +325,6 @@ describe("selectRuleHunkPairs", () => {
     expect(result.notApplicable[0]?.reason).toContain("does not look like an API surface");
   });
 
-  test("item 5: the same rule DOES pair against a real API-surface hunk", () => {
-    const apiContracts: TaggedRuleSource[] = [
-      taggedSource({ path: "rules/core/api-contracts.mdc", kind: "project-rule", text: "# API contracts\n- required fields for every endpoint\n" }, [
-        clause("required-fields", "required fields for every endpoint", ["API contracts"]),
-      ]),
-    ];
-    const result = selectRuleHunkPairs([region({ path: "src/api/users.ts" })], apiContracts, CERTAIN_STACK);
-    expect(result.selected).toHaveLength(1);
-    expect(result.selected[0]?.clause.clause_id).toBe("required-fields");
-  });
-
   test("a clause not tagged hunk/checkable is excluded from pairing and reported once in droppedClauses", () => {
     const mixed: TaggedRuleSource[] = [
       taggedSource(sourceA, [

@@ -328,7 +328,6 @@ test("a testing report from a different commit is not imported as evidence for a
     const status = await testsAdapter.detect(fileCtx);
 
     expect(status).toBe("skipped");
-    expect(status).not.toBe("available");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

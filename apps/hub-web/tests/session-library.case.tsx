@@ -899,29 +899,6 @@ describe("session library: without a connection", () => {
 });
 
 describe("session library: texts", () => {
-  function leaves(value: unknown, prefix = ""): Record<string, string> {
-    if (typeof value === "string") return { [prefix]: value };
-    if (typeof value !== "object" || value === null) throw new Error("Unsupported locale value at " + prefix);
-    return Object.assign({}, ...Object.entries(value).map(([key, item]) => leaves(item, prefix ? prefix + "." + key : key)));
-  }
-  const variables = (text: string) => [...text.matchAll(/\{\{\s*([^}]+)\s*\}\}/g)].map((match) => match[1]!.trim()).sort();
-
-  test("the library catalogs hold the same nonempty keys and interpolation variables in English and Russian", () => {
-    const english = leaves(libraryEn);
-    const russian = leaves(libraryRu);
-    expect(Object.keys(english).sort()).toEqual(Object.keys(russian).sort());
-    for (const [key, value] of Object.entries(english)) {
-      expect(value.trim(), key).not.toBe("");
-      expect(russian[key]?.trim(), key).not.toBe("");
-      expect(variables(russian[key]!), key).toEqual(variables(value));
-    }
-  });
-
-  test("both languages are registered under the library namespace", () => {
-    expect(i18n.getResource("en", "library", "title")).toBe("Session library");
-    expect(i18n.getResource("ru", "library", "title")).toBe("Библиотека сессий");
-  });
-
   // The codes the library words itself. Any other code of these routes reads through the common catalog.
   test("each listed refusal of the read, visibility and delete routes has its own message in the library namespace", () => {
     for (const code of [

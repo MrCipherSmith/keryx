@@ -386,6 +386,7 @@ test("AC15: a session written by an older version (one shared ts per line, no pe
 
     const resumed = openSession({ cwd: proj, dataDir, continueLast: true });
     expect(resumed.history.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(resumed.history.every((m) => !("reasoning" in m))).toBe(true);
     expect(resumed.history[0]?.ts).toBe("2019-01-01T00:00:00.000Z");
     expect(resumed.history[1]?.ts).toBe("2019-01-01T00:00:00.000Z");
   } finally {
@@ -621,22 +622,6 @@ test("SessionSummary: a corrupt/foreign runMode or courseStatus value degrades t
     expect(found?.courseStatus).toBeUndefined();
     expect(found?.title).toBe("bogus fields");
     expect(found?.id).toBe(created.summary.id);
-  } finally {
-    rmSync(dataDir, { recursive: true, force: true });
-    rmSync(proj, { recursive: true, force: true });
-  }
-});
-
-test("SessionSummary: omitting runMode/courseStatus entirely still parses cleanly — both fields fully optional, every existing consumer unaffected", () => {
-  const dataDir = tempData();
-  const proj = mkdtempSync(path.join(tmpdir(), "keryx-summary-omit-fields-"));
-  try {
-    const created = createSession({ cwd: proj, dataDir, title: "no new fields at all" });
-    const found = findSession(proj, created.summary.id, dataDir);
-    expect(found).toBeDefined();
-    expect(found?.runMode).toBeUndefined();
-    expect(found?.courseStatus).toBeUndefined();
-    expect(listSessions(proj, dataDir)).toHaveLength(1);
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
     rmSync(proj, { recursive: true, force: true });
@@ -898,27 +883,6 @@ test("flow 268 T11: a transcript line with malformed reasoning is ignored while 
     expect(resumed.history[2]?.reasoning).toBeUndefined();
     // The well-formed replay entries (data: null is still a present key) survive, without a malformed producer or binding.
     expect(resumed.history[3]?.reasoning?.replay).toEqual([{ providerId: "p", kind: "k", data: null }, { providerId: "p", kind: "k2", data: 1 }]);
-  } finally {
-    rmSync(proj, { recursive: true, force: true });
-    rmSync(dataDir, { recursive: true, force: true });
-  }
-});
-
-test("flow 268 T11: a legacy transcript line with no reasoning field at all still loads, with no reasoning key", () => {
-  const dataDir = tempData();
-  const proj = mkdtempSync(path.join(tmpdir(), "keryx-reasoning-legacy-"));
-  try {
-    const created = openSession({ cwd: proj, dataDir, provider: "p", model: "m" });
-    const contextFile = path.join(created.handle.dir, "context.jsonl");
-    const lines = [
-      JSON.stringify({ role: "user", content: "old turn", ts: "2019-01-01T00:00:00.000Z", kind: "message" }),
-      JSON.stringify({ role: "assistant", content: "old reply", ts: "2019-01-01T00:00:00.000Z", kind: "message" }),
-    ];
-    writeFileSync(contextFile, `${lines.join("\n")}\n`);
-
-    const resumed = openSession({ cwd: proj, dataDir, continueLast: true });
-    expect(resumed.history.map((m) => m.role)).toEqual(["user", "assistant"]);
-    expect(resumed.history.every((m) => !("reasoning" in m))).toBe(true);
   } finally {
     rmSync(proj, { recursive: true, force: true });
     rmSync(dataDir, { recursive: true, force: true });

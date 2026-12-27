@@ -304,26 +304,15 @@ test("enrichPageDeep falls back with no credential and no injected providerFacto
 // branch — no timeout at all — so a `hangingProviderFactory()` turn would
 // hang this test forever. It must now resolve immediately with a fallback.
 
-test("enrichPageDeep treats maxRuntimeMs: 0 as already-exhausted, never awaiting unbounded", async () => {
+test.each([0, -50])("enrichPageDeep treats maxRuntimeMs: %i as already-exhausted, never awaiting unbounded", async (maxRuntimeMs) => {
   const result = await enrichPageDeep(
-    baseInput({ providerFactory: hangingProviderFactory(), maxRuntimeMs: 0 }),
+    baseInput({ providerFactory: hangingProviderFactory(), maxRuntimeMs }),
   );
   expect("fallback" in result).toBe(true);
   if ("fallback" in result) {
     expect(result.fallback).toBe(true);
     expect(result.reason).toMatch(/non-positive/i);
     expect(result.reason).toMatch(/already exhausted/i);
-  }
-});
-
-test("enrichPageDeep treats a negative maxRuntimeMs as already-exhausted, never awaiting unbounded", async () => {
-  const result = await enrichPageDeep(
-    baseInput({ providerFactory: hangingProviderFactory(), maxRuntimeMs: -50 }),
-  );
-  expect("fallback" in result).toBe(true);
-  if ("fallback" in result) {
-    expect(result.fallback).toBe(true);
-    expect(result.reason).toMatch(/non-positive/i);
   }
 });
 

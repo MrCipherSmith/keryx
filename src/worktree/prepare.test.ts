@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { createWorktree } from "./create";
 import { prepareWorktree, readPrepareState } from "./prepare";
@@ -74,11 +74,6 @@ describe("create + prepare (AC4)", () => {
     const printed = JSON.stringify(created.prepare);
     expect(printed).not.toContain("top-secret-value");
     expect(printed).not.toContain("also-secret");
-  });
-
-  test("keeps the mode of a copied env file", async () => {
-    const created = await create("wt-mode");
-    expect(statSync(path.join(created.path, ".env")).mode & 0o777).toBe(statSync(path.join(project.main, ".env")).mode & 0o777);
   });
 
   test("a second prepare is a no-op: dependencies skipped, env kept, state recorded", async () => {

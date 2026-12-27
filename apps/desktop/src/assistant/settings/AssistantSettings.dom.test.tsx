@@ -564,28 +564,6 @@ test("F-011: a rights save racing another editor's write is refused where it wri
   expect(field("project-shell right").value).toBe("never");
 });
 
-test("F-011: a chat id save does not write back a user list another editor changed; the conflict is shown, the edit stays and the untouched field reloads", async () => {
-  const cli = fakeCli({ config: { ...defaultConfig(), telegram: { chatId: -100777, allowedUserIds: [11, 12], topicName: null } } });
-  await mount(cli);
-  await setValue("Chat id", "-100222");
-  cli.state.config.telegram = { ...cli.state.config.telegram, allowedUserIds: [11] };
-  await click("Save Telegram");
-  // The write carried what this tab read, and keryx refused it: nothing was written.
-  expect(cli.calls.filter(([verb]) => verb === "setChat")).toEqual([["setChat", -100222, [11, 12], { chatId: -100777, userIds: [11, 12] }]]);
-  expect(cli.state.config.telegram).toMatchObject({ chatId: -100777, allowedUserIds: [11] });
-  // A condition of the whole section is said at section level, not as an error of the Chat id field (review F-049).
-  expect(sectionError("Telegram: the assistant's own bot")).toContain("changed elsewhere");
-  expect(errorOf("Chat id")).toBe("");
-  expect(field("Allowed user ids").value).toBe("11");
-  // Review r2 F-049: the operator's chat id stays, with what is saved beside it.
-  expect(field("Chat id").value).toBe("-100222");
-  expect(hintOf("Chat id")).toContain("Saved: -100777");
-
-  await click("Save Telegram");
-  expect(cli.calls.filter(([verb]) => verb === "setChat").at(-1)).toEqual(["setChat", -100222, [11], { chatId: -100777, userIds: [11] }]);
-  expect(cli.state.config.telegram.allowedUserIds).toEqual([11]);
-});
-
 // Port of the recheck scenario t22 (review r1 F-011, Telegram half): the other editor's `telegram set-users 11` lands
 // after Settings read the users and before its `set-chat` runs. A re-read before the write cannot see it; keryx's
 // check inside its write lock does.
@@ -606,6 +584,9 @@ test("F-011: a Telegram save racing another editor's users change is refused whe
   expect(errorOf("Chat id")).toBe("");
   expect(field("Chat id").value).toBe("-100222");
   expect(field("Allowed user ids").value).toBe("11");
+  expect(cli.calls.filter(([verb]) => verb === "setChat")).toEqual([["setChat", -100222, [11, 12], { chatId: -100111, userIds: [11, 12] }]]);
+  // Only the users moved: the chat id hint names what is saved, not a change made elsewhere.
+  expect(hintOf("Chat id")).toContain("Saved: -100111");
 
   await click("Save Telegram");
   expect(cli.calls.filter(([verb]) => verb === "setChat").at(-1)).toEqual(["setChat", -100222, [11], { chatId: -100111, userIds: [11] }]);
@@ -828,36 +809,6 @@ test("R2 F-049: a chat model switched elsewhere keeps the operator's pick, shows
   expect(hintOf("Chat model")).not.toContain("Saved");
 });
 
-test("R2 F-049: a Telegram topic changed elsewhere keeps the operator's name, shows the one saved elsewhere, and Save again writes it", async () => {
-  const cli = fakeCli({ config: { ...defaultConfig(), telegram: { chatId: null, allowedUserIds: [], topicName: "Ops" } } });
-  await mount(cli);
-  cli.state.config.telegram = { ...cli.state.config.telegram, topicName: "Desk" };
-  await setValue("Topic name", "Team");
-  await click("Save Telegram");
-  // Refused by keryx over the name this tab read: nothing was written.
-  expect(cli.state.config.telegram.topicName).toBe("Desk");
-  expect(field("Topic name").value).toBe("Team");
-  expect(hintOf("Topic name")).toContain("Saved elsewhere: Desk");
-  await click("Save Telegram");
-  expect(cli.calls.filter(([verb]) => verb === "setTopic")).toEqual([["setTopic", "Team", "Ops"], ["setTopic", "Team", "Desk"]]);
-  expect(cli.state.config.telegram.topicName).toBe("Team");
-});
-
-test("R2 F-049: a deadline changed elsewhere keeps the operator's value, shows the one saved elsewhere, and Save again writes it", async () => {
-  const cli = fakeCli();
-  await mount(cli);
-  cli.state.config.deadlineSeconds = 600;
-  await setValue("Deadline (seconds)", "300");
-  await click("Save model and timing");
-  // Refused by keryx over the value this tab read: nothing was written.
-  expect(cli.state.config.deadlineSeconds).toBe(600);
-  expect(field("Deadline (seconds)").value).toBe("300");
-  expect(hintOf("Deadline (seconds)")).toContain("Saved elsewhere: 600");
-  await click("Save model and timing");
-  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "deadlineSeconds", "300", "120"], ["configSet", "deadlineSeconds", "300", "600"]]);
-  expect(cli.state.config.deadlineSeconds).toBe(300);
-});
-
 test("R2 F-049: a rights level changed elsewhere keeps the operator's level and shows the one saved elsewhere beside it", async () => {
   const cli = fakeCli({ rights: rightsOk(4, { classes: { "project-write": "never" } }) });
   await mount(cli);
@@ -890,29 +841,6 @@ test("F-175: a deadline changed elsewhere is not written back when a tier is sav
   expect(cli.state.config.deadlineSeconds).toBe(600);
   // After the save the untouched field shows what keryx holds.
   expect(field("Deadline (seconds)").value).toBe("600");
-});
-
-test("F-175: a deadline changed elsewhere since the tab loaded is not overwritten; the conflict is said at section level and the saved value reloads beside the edit", async () => {
-  const cli = fakeCli();
-  await mount(cli);
-  cli.state.config.deadlineSeconds = 600;
-  await setValue("Deadline (seconds)", "300");
-  await click("Save model and timing");
-  // The write carried the value this tab read (120) and keryx refused it.
-  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "deadlineSeconds", "300", "120"]]);
-  expect(cli.state.config.deadlineSeconds).toBe(600);
-  expect(sectionError("Model and timing")).toContain("changed elsewhere");
-  expect(sectionError("Model and timing")).toContain("Nothing was overwritten");
-  expect(errorOf("Deadline (seconds)")).toBe("");
-  // The edit stays (review r2 F-049); what is saved now is beside it.
-  expect(field("Deadline (seconds)").value).toBe("300");
-  expect(hintOf("Deadline (seconds)")).toContain("600");
-
-  // Saved again on purpose, it writes once, over the value now read.
-  await click("Save model and timing");
-  expect(cli.calls.filter(([verb]) => verb === "configSet").at(-1)).toEqual(["configSet", "deadlineSeconds", "300", "600"]);
-  expect(cli.state.config.deadlineSeconds).toBe(300);
-  expect(sectionError("Model and timing")).toBe("");
 });
 
 test("F-175: a Model and timing conflict whose re-read then fails writes nothing, says so at section level and keeps the edit", async () => {

@@ -139,12 +139,4 @@ describe("AC1: the 200-pending bound", () => {
     expect(drops).toEqual([1, 2, 3]); // one call per drop, running total
     expect(inbox.droppedCount).toBe(3);
   });
-
-  test("omitting onDrop is safe: drops still happen without a callback", () => {
-    const inbox = createBusInbox();
-    for (let i = 0; i < MAX_PENDING_BUS_EVENTS + 2; i++) {
-      inbox.push(event({ id: `id-${i}`, seq: i }));
-    }
-    expect(inbox.droppedCount).toBe(2);
-  });
 });

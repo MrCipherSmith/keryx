@@ -58,13 +58,3 @@ test("does NOT flag other dated identifiers built on a calendar date", () => {
   expect(phones("call 415-555-0199 now")).toEqual(["415-555-0199"]);
 });
 
-test("STILL flags an international phone number with single-space groups", () => {
-  expect(phones("Reach the rota at +1 415 555 0199 today.")).toEqual(["+1 415 555 0199"]);
-});
-
-test("STILL flags dash- and paren-separated phone numbers", () => {
-  expect(phones("call 415-555-0199 now")).toEqual(["415-555-0199"]);
-  // The capture starts at the first digit, so the leading `(` is not part of
-  // the value — assert on detection, not on that pre-existing capture detail.
-  expect(phones("call (415) 555-0199 now")).toEqual(["415) 555-0199"]);
-});

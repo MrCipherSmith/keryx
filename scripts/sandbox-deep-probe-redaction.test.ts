@@ -68,8 +68,6 @@ test("FAIL branch: a planted fixture secret under RUN_DIR is reported as a hit",
 
   const { hits, hitsLog } = await scan();
 
-  // hits > 0 → overall=FAIL in the probe (scripts/sandbox-deep-probe.sh).
-  expect(hits).toBeGreaterThan(0);
   expect(hits).toBe(1); // only the leaked file, marker excluded
   const log = await Bun.file(hitsLog).text();
   expect(log).toContain("leak:");

@@ -39,14 +39,6 @@ describe("untrusted resource blocks (page elements picked in Keryx Desktop)", ()
 });
 
 describe("renderAcpPrompt text", () => {
-  test("joins text blocks with a blank line", () => {
-    const { text: rendered } = renderAcpPrompt([
-      { type: "text", text: "first" },
-      { type: "text", text: "second" },
-    ]);
-    expect(rendered).toBe("first\n\nsecond");
-  });
-
   test("inlines an embedded text resource (embeddedContext: true)", () => {
     const { text: rendered } = renderAcpPrompt([
       { type: "resource", resource: { uri: "file:///a.ts", text: "const x = 1;" } },
@@ -91,15 +83,6 @@ describe("renderAcpPrompt text", () => {
     ]);
     expect(out.text).toBe("/help");
     expect(out.trustedText).toBe("/help");
-  });
-
-  test("a prompt of only empty text blocks renders as an empty string", () => {
-    const out = renderAcpPrompt([
-      { type: "text", text: "" },
-      { type: "text", text: "" },
-    ]);
-    expect(out.text).toBe("");
-    expect(out.trustedText).toBe("");
   });
 
   test("non-empty text blocks are still joined with a blank line in text and trustedText", () => {

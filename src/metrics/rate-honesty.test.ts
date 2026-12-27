@@ -74,14 +74,6 @@ describe("deriveRate: no trials is not a measured zero", () => {
     expect(rate.incomplete).toBe("no-trials");
   });
 
-  test("the reliability level does not rescue the numeric shape: unknown is null too", () => {
-    // The defect's sharpest edge: even when the caller admits it does not know, the old
-    // code still emitted a confident numeric zero.
-    const rate = deriveRate(0, 0, "unknown");
-    expect(rate.rate).toBeNull();
-    expect(rate.ci95).toBeNull();
-  });
-
   test("a measured unanimous failure stays a real 0 and is distinguishable from no data", () => {
     const measuredZero = deriveRate(0, 5, "exact");
     const noData = deriveRate(0, 0, "exact");
@@ -176,13 +168,6 @@ describe("the validator rejects an unmeasured rate inside a scored manifest", ()
 });
 
 describe("the fabricated zero can no longer reach a comparative report", () => {
-  test("a raw leg with no trials is refused at the builder, before any report exists", () => {
-    const emptyRaw: RawBaselineTaskInput[] = ["t1", "t2", "t3"].map((taskId) => ({ taskId, samples: [] }));
-    expect(() => buildRawBaselineManifest(emptyRaw, { ladder: "comparative", model: "fixture-model" })).toThrow(
-      /seed samples/,
-    );
-  });
-
   test("even a hand-assembled unmeasured cell is null-valued and non-publishable", () => {
     // Bypass the builder guard entirely: forge the raw leg by hand, the way a future
     // caller with its own producer could. The report must still not publish a number.

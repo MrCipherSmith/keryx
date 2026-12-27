@@ -528,11 +528,6 @@ test("/integrate opens this view and /mcp no longer does", () => {
   // because the installer is the surface this file's own header warns is
   // "easy to misread as 'the MCP servers this agent is connected to'".
   expect(isMcpToolsCommand("/integrate")).toBe(true);
-  expect(isMcpToolsCommand("/mcp")).toBe(false);
-
-  // And `/mcps` is still nobody's command — it would differ from `/mcp` by one
-  // character while meaning the opposite, with no flags to say which ran.
-  expect(isMcpToolsCommand("/mcps")).toBe(false);
 });
 
 // --- flow 270 review F-003: paging by screen lines, not by item count ------

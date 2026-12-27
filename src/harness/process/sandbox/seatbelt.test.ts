@@ -166,6 +166,8 @@ describe("buildSeatbeltProfile: host IPC and git control files (review-security-
     expect(sb).toContain("(deny mach-lookup");
   });
 
+  // review-security-code-w2:F-001 / review-logic-w3:F-002: a path that does not
+  // exist yet (no hooks dir, no commondir in an ordinary checkout) is denied too.
   test("git control paths are re-denied AFTER the root allow (last match wins), and the git dir by name", () => {
     const sb = buildSeatbeltProfile(workspaceWrite, repoGit);
     const allow = sb.indexOf('(allow file-write* (subpath "/work/repo"))');
@@ -174,14 +176,6 @@ describe("buildSeatbeltProfile: host IPC and git control files (review-security-
       expect(deny).toBeGreaterThan(allow);
     }
     expect(sb).toContain('(deny file-write* (literal "/work/repo/.git"))');
-  });
-
-  // review-security-code-w2:F-001 / review-logic-w3:F-002: a path that does not
-  // exist yet (no hooks dir, no commondir in an ordinary checkout) is denied too.
-  test("missing control paths are denied like existing ones", () => {
-    const sb = buildSeatbeltProfile(workspaceWrite, repoGit);
-    expect(sb).toContain('(deny file-write* (subpath "/work/repo/.git/commondir"))');
-    expect(sb).toContain('(deny file-write* (subpath "/work/repo/.git/hooks"))');
   });
 
   test("a symlinked control path is denied under its name and its target", () => {

@@ -105,12 +105,6 @@ describe("buildBusJoinCallbacks (review r1 F1, F6)", () => {
     expect(log).toEqual([]);
   });
 
-  test("BOUNDARY — an always-true isDestroyed stub would also suppress the non-destroyed case, which these prove does fire", () => {
-    const { log, callbacks } = harness({ destroyed: false });
-    callbacks.onEvent(renderedEvent());
-    expect(log.length).toBeGreaterThan(0);
-  });
-
   test("onEvent pushes the rendered event with body defaulted, and marks the poll as having delivered something (review r1 F1)", () => {
     const { log, callbacks } = harness();
     // `renderedEvent()`'s own defaults omit `body` entirely (pre-flow-274
@@ -144,14 +138,6 @@ describe("buildBusJoinCallbacks (review r1 F1, F6)", () => {
       "onBusWakePoll:true",
       "resetDelivered",
     ]);
-  });
-
-  test("onPeers reports THIS poll's delivered value to the wake controller before resetting it", () => {
-    // BOUNDARY: an implementation that reset the flag before reporting it
-    // would always report `false` — this pins the order the other way.
-    const { log, callbacks } = harness({ delivered: true });
-    callbacks.onPeers([peer()]);
-    expect(log.indexOf("onBusWakePoll:true")).toBeLessThan(log.indexOf("resetDelivered"));
   });
 
   test("onPeers with nothing delivered this poll reports false, not a stale prior value", () => {

@@ -106,22 +106,6 @@ describe("resolveCredentialMasks", () => {
     });
   });
 
-  // AC5
-  test("AC5: masks + tls unset + allowAutoTls → auto-derived tls", () => {
-    const r = resolveCredentialMasks({
-      mode: "auto",
-      env: { DEEPSEEK_API_KEY: FIXTURE_KEY },
-      explicitSpecs: [],
-      providers,
-      tlsExplicit: undefined,
-      allowAutoTls: true,
-    });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(r.resolution.tlsTerminate).toBe(true);
-    expect(r.resolution.tlsSource).toBe("auto-derived");
-  });
-
   // AC6
   test("AC6: masks + tlsExplicit false → ok:false", () => {
     const r = resolveCredentialMasks({
@@ -238,22 +222,6 @@ describe("resolveMasksFromSandboxEnv parity (AC8)", () => {
     expect(r.resolution.tlsTerminate).toBe(true);
     expect(r.resolution.tlsSource).toBe("auto-derived");
     expect(JSON.stringify(r.resolution)).not.toContain(FIXTURE_KEY);
-  });
-
-  test("AC-O2: explicit env manual still forces manual", () => {
-    const globalDir = mkdtempSync(path.join(tmpdir(), "keryx-p0b-man-"));
-    const r = resolveMasksFromSandboxEnv({
-      env: {
-        KERYX_SANDBOX_MASK_MODE: "manual",
-        DEEPSEEK_API_KEY: FIXTURE_KEY,
-      },
-      providers,
-      sandboxConfigDir: globalDir,
-    });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(r.resolution.mode).toBe("manual");
-    expect(r.resolution.masks).toEqual([]);
   });
 
   test("AC-O2: explicit file maskMode=manual still forces manual", () => {

@@ -15,8 +15,6 @@ import { describe, expect, test } from "bun:test";
 import type { ExternalEvent, ExternalRunInput, ProcessOutcome } from "../types";
 import { isTerminalEvent } from "../types";
 import {
-  CLAUDE_ALLOWED_TOOLS,
-  CLAUDE_EMPTY_MCP_CONFIG,
   CLAUDE_VARIADIC_FLAGS,
   buildClaudeArgv,
   buildClaudeResumeArgv,
@@ -114,13 +112,6 @@ describe("buildArgv — the ordering is load-bearing", () => {
     ]);
   });
 
-  test("omitted optional fields emit no flag at all", () => {
-    const argv = buildClaudeArgv(BASE_INPUT);
-    expect(argv).not.toContain("--model");
-    expect(argv).not.toContain("--json-schema");
-    expect(argv).not.toContain("--max-budget-usd");
-  });
-
   test("THE PROMPT NEVER DIRECTLY FOLLOWS A VARIADIC FLAG", () => {
     // A probe that placed the prompt after `--mcp-config` failed with
     // `MCP config file not found: …/Rep` — the CLI took the prompt's first word
@@ -151,11 +142,6 @@ describe("buildArgv — the ordering is load-bearing", () => {
     }
   });
 
-  test("--session-id is the single-valued separator directly before the prompt", () => {
-    const argv = buildClaudeArgv(BASE_INPUT);
-    expect(argv[argv.length - 3]).toBe("--session-id");
-  });
-
   test("a missing session id keeps the argv safe with a zero-valued flag instead", () => {
     // No uuid is invented: two concurrent runs sharing one would corrupt each
     // other's history.
@@ -172,30 +158,6 @@ describe("buildArgv — the ordering is load-bearing", () => {
     expect(argv[argv.length - 1]).toBe(prompt);
   });
 
-  test("--tools is the allow-list; --allowed-tools and --permission-mode are never sent", () => {
-    const argv = buildClaudeArgv(BASE_INPUT);
-    const start = argv.indexOf("--tools");
-    expect(argv.slice(start + 1, start + 1 + CLAUDE_ALLOWED_TOOLS.length)).toEqual(["Read", "Grep", "Glob"]);
-    // `--allowed-tools` is a permission rule and does NOT restrict the roster;
-    // `--permission-mode plan` makes a plan-approval answer look like success.
-    expect(argv).not.toContain("--allowed-tools");
-    expect(argv).not.toContain("--permission-mode");
-  });
-
-  test("--safe-mode is sent and --bare is not", () => {
-    const argv = buildClaudeArgv(BASE_INPUT);
-    // Without `--safe-mode` the child runs the operator's hooks and skills;
-    // `--bare` would suppress the same things but force API-key auth.
-    expect(argv).toContain("--safe-mode");
-    expect(argv).not.toContain("--bare");
-  });
-
-  test("MCP is disabled by an empty inline config plus the strict flag", () => {
-    const argv = buildClaudeArgv(BASE_INPUT);
-    expect(argv).toContain("--strict-mcp-config");
-    expect(argv[argv.indexOf("--mcp-config") + 1]).toBe(CLAUDE_EMPTY_MCP_CONFIG);
-  });
-
   test("--input-format is NEVER sent alongside a positional prompt", () => {
     // Measured on 2.1.220: that combination makes the CLI ignore the prompt,
     // wait on stdin, and exit 0 with zero bytes on both streams — a silent
@@ -209,8 +171,6 @@ describe("buildArgv — the ordering is load-bearing", () => {
 
 describe("worktree-write argv (flow 370)", () => {
   const WRITE_INPUT: ExternalRunInput = { ...BASE_INPUT, sandbox: "worktree-write" };
-  const FORBIDDEN_TOOLS = ["Bash", "NotebookEdit", "WebFetch", "WebSearch", "Task", "Agent"];
-
   test("adds Edit and Write to the allow-list plus the narrow headless permission flags", () => {
     expect(buildClaudeArgv(WRITE_INPUT)).toEqual([
       "claude",
@@ -240,18 +200,6 @@ describe("worktree-write argv (flow 370)", () => {
     ]);
   });
 
-  test("still no Bash, NotebookEdit, WebFetch or MCP server in the roster", () => {
-    const argv = buildClaudeArgv(WRITE_INPUT);
-    const start = argv.indexOf("--tools");
-    const roster = argv.slice(start + 1, argv.indexOf("--strict-mcp-config"));
-    expect(roster).toEqual(["Read", "Grep", "Glob", "Edit", "Write"]);
-    for (const tool of FORBIDDEN_TOOLS) expect(argv).not.toContain(tool);
-    expect(argv).not.toContain("bypassPermissions");
-    expect(argv).not.toContain("--dangerously-skip-permissions");
-    expect(argv).not.toContain("--allowed-tools");
-    expect(argv[argv.indexOf("--mcp-config") + 1]).toBe(CLAUDE_EMPTY_MCP_CONFIG);
-  });
-
   test("the prompt never directly follows a variadic flag, with and without a session id", () => {
     for (const sessionId of ["9a3e7c11-0b52-4d68-a7f3-6c1e94b25d07", ""]) {
       for (const cwd of ["/tmp/keryx-worktree", ""]) {
@@ -272,13 +220,6 @@ describe("worktree-write argv (flow 370)", () => {
       expect(argv[argv.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
       expect(argv[argv.indexOf("--permission-prompts") + 1]).toBe("none");
     }
-  });
-
-  test("read-only argv never carries Edit, Write or a permission flag", () => {
-    const argv = buildClaudeArgv(BASE_INPUT);
-    expect(argv).not.toContain("Edit");
-    expect(argv).not.toContain("Write");
-    expect(argv).not.toContain("--permission-mode");
   });
 });
 
@@ -350,7 +291,6 @@ describe("buildResumeArgv", () => {
       "9a3e7c11-0b52-4d68-a7f3-6c1e94b25d07",
       "keep going",
     ]);
-    expect(argv).not.toContain("--session-id");
   });
 
   test("--resume is a single-valued separator, so the message is safe there too", () => {

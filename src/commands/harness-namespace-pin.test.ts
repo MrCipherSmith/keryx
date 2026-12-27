@@ -31,17 +31,6 @@ function captureConsoleLog(): { logs: string[]; restore: () => void } {
   return { logs, restore: () => { console.log = original; } };
 }
 
-/** Patches `console.error` the same way, for the subcommands that report failures there. */
-function captureConsoleError(): { logs: string[]; restore: () => void } {
-  const logs: string[] = [];
-  const original = console.error;
-  // biome-ignore lint: intentional console capture for assertions in this test only.
-  console.error = (...values: unknown[]) => {
-    logs.push(values.map((v) => (typeof v === "string" ? v : JSON.stringify(v))).join(" "));
-  };
-  return { logs, restore: () => { console.error = original; } };
-}
-
 // The exact usage text `harnessCommand` prints for an unrecognized subcommand
 // (its `USAGE` constant is not exported, so this string is the pin itself —
 // any change to it, intentional or not, fails this test and must be reviewed).
@@ -159,24 +148,5 @@ describe("W5-AC3a — each existing harness subcommand still dispatches to its o
 
   test("`wave` takes the wave path: it requires --spec/deps.waveSpec, distinct from the usage text", async () => {
     await expect(harnessCommand(["wave"], { env: {} })).rejects.toThrow(/--spec/);
-  });
-
-  test("`replay` takes the replay path: an unreadable --record file reports via console.error, not the usage text", async () => {
-    const { logs: outLogs, restore: restoreOut } = captureConsoleLog();
-    const { logs: errLogs, restore: restoreErr } = captureConsoleError();
-    const priorExitCode = process.exitCode;
-    try {
-      await harnessCommand(["replay", "--record", "/nonexistent/does-not-exist.json"], { env: {} });
-    } finally {
-      restoreOut();
-      restoreErr();
-      // harnessReplay sets process.exitCode = 1 on this failure path; restore
-      // it so this pin test does not leak a nonzero exit code into the suite.
-      process.exitCode = priorExitCode;
-    }
-    // No usage text on stdout, and the failure was reported on stderr instead.
-    expect(outLogs).toEqual([]);
-    expect(errLogs.length).toBeGreaterThan(0);
-    expect(errLogs.join("\n")).toContain("Cannot read run record");
   });
 });

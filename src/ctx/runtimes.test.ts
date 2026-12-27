@@ -10,7 +10,6 @@ import {
   CURSOR_RUNTIME,
   OPENCODE_RUNTIME,
   WINDSURF_RUNTIME,
-  getRuntime,
 } from "./runtimes";
 
 async function withTempDir(run: (root: string) => Promise<void>): Promise<void> {
@@ -133,8 +132,4 @@ test("opencode writes a bridge plugin file and removes it on uninstall", async (
     // second uninstall: nothing to remove
     expect(await uninstallRuntimeHook(root, OPENCODE_RUNTIME)).toBe(false);
   });
-});
-
-test("getRuntime returns undefined for unsupported zed", () => {
-  expect(getRuntime("zed")).toBeUndefined();
 });

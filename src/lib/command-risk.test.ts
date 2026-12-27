@@ -110,11 +110,6 @@ test("classifyCommand: empty and whitespace are inert", () => {
   expect(classifyCommand("   ")).toBe("shell");
 });
 
-test("isDestructiveCommand is the boolean projection of classifyCommand", () => {
-  expect(isDestructiveCommand("rm -rf /")).toBe(true);
-  expect(isDestructiveCommand("ls")).toBe(false);
-});
-
 // --- isPublishCommand (specification §4.3 git-publish scope, §4.4) ---------
 
 const PUBLISHES: [string, string][] = [

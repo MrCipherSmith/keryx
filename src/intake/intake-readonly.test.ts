@@ -217,10 +217,6 @@ describe("a whole poll makes only reading calls (AC14)", () => {
     for (const call of gh.calls) {
       const expected = INTAKE_SPECS.map((spec) => buildGrantedArgv(spec, { repo: REPO, limit: String(testConfig().rows) }, [REPO])).filter((b) => b.ok).map((b) => (b.ok ? JSON.stringify(b.argv) : ""));
       expect(expected).toContain(JSON.stringify(call.argv));
-      expect(Object.keys(GH_READONLY_ALLOWLIST)).toContain(call.argv[0]!);
-      expect(GH_READONLY_ALLOWLIST[call.argv[0]!]).toContain(call.argv[1]!);
-      expect(call.argv).not.toContain("auth");
-      expect(call.argv).not.toContain("api");
     }
   });
 

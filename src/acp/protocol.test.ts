@@ -37,11 +37,6 @@ test("the advertised agent capabilities are exactly the promises keryx keeps", (
 });
 
 test("every capability keryx does not advertise has a refusal that names it", () => {
-  const session = KERYX_AGENT_CAPABILITIES.sessionCapabilities ?? {};
-  expect(session.resume).toBeUndefined();
-  expect(session.close).toBeUndefined();
-  expect(session.delete).toBeUndefined();
-
   for (const method of [
     ACP_AGENT_METHODS.sessionResume,
     ACP_AGENT_METHODS.sessionClose,

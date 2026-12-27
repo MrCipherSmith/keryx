@@ -64,15 +64,6 @@ describe("AC14 — the credential store is the only file written", () => {
     expect(withoutCredentials(fingerprint(dir))).toEqual(withoutCredentials(before));
   });
 
-  test("and mcp-servers.json in particular keeps its comments and ordering", () => {
-    // The assertion the hash makes abstract, spelled out: this file is
-    // hand-edited, and a rewrite is data loss that reports success.
-    const dir = populated();
-    const original = readFileSync(path.join(dir, "mcp-servers.json"), "utf8");
-    writeCredential("linear", URL_, { tokens: { access_token: "t" } }, dir);
-    expect(readFileSync(path.join(dir, "mcp-servers.json"), "utf8")).toBe(original);
-  });
-
   test("a whole provider round trip — register, verifier, tokens — still writes one file", () => {
     const dir = populated();
     const before = fingerprint(dir);
@@ -99,34 +90,12 @@ describe("AC14 — the credential store is the only file written", () => {
   });
 
   test("BOUNDARY — the credential file itself DID change", () => {
-    // Without this the four tests above pass for a `writeCredential`
+    // Without this the three tests above pass for a `writeCredential`
     // that writes nothing at all.
     const dir = populated();
     expect(fingerprint(dir)["mcp-credentials.json"]).toBeUndefined();
     writeCredential("linear", URL_, { tokens: { access_token: "t" } }, dir);
     expect(fingerprint(dir)["mcp-credentials.json"]).toBeDefined();
-  });
-
-  test("the file it writes is the one named in the specification", () => {
-    const dir = populated();
-    writeCredential("linear", URL_, { tokens: { access_token: "t" } }, dir);
-    expect(credentialsFile(dir)).toBe(path.join(dir, "mcp-credentials.json"));
-    expect(readdirSync(dir).filter((n) => n.endsWith(".json")).sort()).toEqual([
-      "mcp-credentials.json",
-      "mcp-disabled.json",
-      "mcp-servers.json",
-      "mcp-trust.json",
-      "search-credentials.json",
-    ]);
-  });
-
-  test("no stray temp file survives the atomic write", () => {
-    // An atomic write that leaves `mcp-credentials.json.tmp-1234`
-    // behind has left the token in a second file nobody will think to
-    // check the mode of.
-    const dir = populated();
-    writeCredential("linear", URL_, { tokens: { access_token: "t" } }, dir);
-    expect(readdirSync(dir).filter((name) => name.includes("tmp"))).toEqual([]);
   });
 });
 

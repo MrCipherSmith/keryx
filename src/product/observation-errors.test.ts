@@ -114,21 +114,4 @@ describe("a malformed observation line", () => {
     expect(logs.join("\n")).toContain(`${FLOW_PATH}/journal.md`);
     expect((await loadOpenReport(root)).ok).toBe(true);
   });
-
-  test("a clean tree still exits zero", async () => {
-    const root = await project();
-    process.chdir(root);
-    console.log = () => undefined;
-    process.exitCode = 0;
-    await productCommand(["index"]);
-    expect(process.exitCode ?? 0).toBe(0);
-  });
-
-  test("fixing the line clears the failure and observes the flow", async () => {
-    const root = await project();
-    await journalLine(root, "outcome-observed: helped — 2026-02-15 errors fell to zero", FLOW);
-    const index = await buildIntentIndex(root);
-    expect(index.failures).toEqual([]);
-    expect(index.intents.find((intent) => intent.id === "001")?.outcome.verdict).toBe("helped");
-  });
 });

@@ -606,13 +606,11 @@ describe("review_confirm_plan and review_decide_premise through the remote card"
     expect(planFile()).toMatchObject({ confirmedVia: "remote-card", pressedBy: ALLOWED_ID, pressedAt: PRESSED_AT });
   });
 
-  test("confirm_plan: a no, local or remote, records nothing", async () => {
+  test("confirm_plan: a no records nothing", async () => {
     overThresholdPackage();
     const t = tool("review_confirm_plan");
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      t.confirmationDeclined!(asked(await ask(t, { package: pkg })).token);
-      expect(planFile()).toBeUndefined();
-    }
+    t.confirmationDeclined!(asked(await ask(t, { package: pkg })).token);
+    expect(planFile()).toBeUndefined();
   });
 
   test("confirm_plan: a remote yes from an id outside the allowed list records nothing and says why", async () => {
@@ -633,15 +631,6 @@ describe("review_confirm_plan and review_decide_premise through the remote card"
     expect((await yes(t, { ...input, answer: "uphold" }, "remote")).isError).toBe(false);
     const decisions = readJson("operator-decisions.json").decisions;
     expect(decisions.at(-1)).toMatchObject({ answer: "uphold", confirmedVia: "remote-card", pressedBy: ALLOWED_ID, pressedAt: PRESSED_AT });
-  });
-
-  test("decide_premise: a no, local or remote, records nothing", async () => {
-    overThresholdPackage();
-    const t = tool("review_decide_premise");
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      t.confirmationDeclined!(asked(await ask(t, { ...premiseInput, package: pkg })).token);
-      expect(existsSync(path.join(pkg, "operator-decisions.json"))).toBe(false);
-    }
   });
 
   test("decide_premise: a remote yes from an id outside the allowed list records nothing and says why", async () => {

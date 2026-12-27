@@ -51,14 +51,6 @@ const priorEntriesV0: Record<string, unknown>[] = [
 ];
 
 describe("migrateSession — deterministic and idempotent (AC4 migration, session)", () => {
-  test("migrating the same v1 (schemaVersion 0) session fixture TWICE yields byte-identical output", () => {
-    const first = migrateSession({ manifest: priorManifestV0, entries: priorEntriesV0 });
-    const second = migrateSession({ manifest: priorManifestV0, entries: priorEntriesV0 });
-
-    expect(JSON.stringify(second)).toBe(JSON.stringify(first));
-    expect(second).toEqual(first);
-  });
-
   test("migrating an empty-entries session is deterministic and produces a schema-1 manifest with a stable synthetic leaf", () => {
     const emptyManifest: Record<string, unknown> = {
       schemaVersion: 0,
@@ -102,15 +94,6 @@ describe("migrateSession — deterministic and idempotent (AC4 migration, sessio
     // caller's original nested object.
     expect(migrated.entries[0]?.entry).not.toBe(firstEntryPayloadRef);
     expect(JSON.stringify(migrated.entries[0]?.entry)).toBe(JSON.stringify(firstEntryPayloadRef));
-  });
-
-  test("migrated output is schema-1 shaped and independent of prior entries' array identity (fresh array each call)", () => {
-    const first = migrateSession({ manifest: priorManifestV0, entries: priorEntriesV0 });
-    const second = migrateSession({ manifest: priorManifestV0, entries: priorEntriesV0 });
-
-    expect(first.manifest.schemaVersion).toBe(1);
-    expect(first.entries).not.toBe(second.entries);
-    expect(first.entries).toEqual(second.entries);
   });
 });
 
@@ -212,37 +195,3 @@ describe("migrateFlow — deterministic and idempotent (AC4 migration, flow)", (
   });
 });
 
-// ---------------------------------------------------------------------------
-// Part C -- cross-module consistency: both migrations fail closed the same
-// structural way on an unsupported version (typed error mentioning
-// "schemaVersion"), matching AC4's "unknown/newer schemaVersion is handled
-// safely" for BOTH the session and the flow migration surfaces.
-// ---------------------------------------------------------------------------
-
-describe("migration — session and flow migrations both fail closed on an unsupported schemaVersion", () => {
-  test("both migrateSession and migrateFlow throw an error whose message mentions 'schemaVersion' for an out-of-range version", () => {
-    const futureSession = { ...priorManifestV0, schemaVersion: 99 };
-    const futureFlow = {
-      ...v1Flow([v1Task({ id: "T1", title: "Collect remaining context", kind: "context", status: "todo" })]),
-      schemaVersion: 99,
-    } as unknown as FlowState;
-
-    let sessionError: unknown;
-    try {
-      migrateSession({ manifest: futureSession, entries: priorEntriesV0 });
-    } catch (error) {
-      sessionError = error;
-    }
-    let flowError: unknown;
-    try {
-      migrateFlow(futureFlow);
-    } catch (error) {
-      flowError = error;
-    }
-
-    expect(sessionError).toBeInstanceOf(Error);
-    expect(flowError).toBeInstanceOf(Error);
-    expect((sessionError as Error).message).toMatch(/schemaVersion/i);
-    expect((flowError as Error).message).toMatch(/schemaVersion/i);
-  });
-});

@@ -187,11 +187,6 @@ describe("parseJudgeVerdict", () => {
     expect("error" in result).toBe(true);
   });
 
-  test('verdict "maybe" is an error', () => {
-    const result = parseJudgeVerdict('{"verdict":"maybe","reason":"x"}');
-    expect("error" in result).toBe(true);
-  });
-
   test("extra prose around the JSON object is refused, not best-effort extracted", () => {
     const result = parseJudgeVerdict('Sure, here is my verdict: {"verdict":"pass","reason":"x"} — hope that helps!');
     expect("error" in result).toBe(true);

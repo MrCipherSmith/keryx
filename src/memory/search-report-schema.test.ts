@@ -82,30 +82,7 @@ test("AFC-25: schema result definition accepts exactly the fields renderMemorySe
   }
 });
 
-test("AFC-25: schema accepts the unknown-sentinel/null shape produced for an unsourced entry", () => {
-  const unsourced = afc25Entry({
-    relativePath: "decisions/unsourced.md",
-    provenance: { source: null, link: null },
-    author: null,
-    confirmedBy: null,
-    version: null,
-    caveat: null,
-  });
-  const scored = searchEntries([unsourced], "adopt bun", {}, C, new Date("2026-08-10"));
-  const report = renderMemorySearchReport({
-    runId: "schema-sync-unsourced",
-    generatedAt: new Date("2026-08-10T00:00:00.000Z"),
-    search: { schemaVersion: 1, query: "adopt bun", results: scored },
-    filters: {},
-  });
-  const result = report.results[0];
-  expect(result).toBeDefined();
-  expect(result?.version).toBe("unknown");
-  expect(result?.scope).toBe("unknown");
-  expect(result?.provenance).toEqual({ source: "unknown", link: "unknown" });
-  expect(result?.author).toBe("unknown");
-  expect(result?.confirmedBy).toBe("unknown");
-  expect(result?.caveat).toBeNull();
+test("AFC-25: the schema declares the confidence, caveat and provenance constraints", () => {
 
   const resultSchema = loadResultSchema();
   expect(resultSchema.properties.confidence?.enum).toEqual(["low", "medium", "high"]);

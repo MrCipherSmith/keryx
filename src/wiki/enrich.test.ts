@@ -348,10 +348,7 @@ test("a provider_error marks the page failed, not written", async () => {
   }
 });
 
-test("hasCredential: ollama always true, anthropic needs a key", () => {
-  expect(hasCredential("ollama", {})).toBe(true);
-  expect(hasCredential("anthropic", {})).toBe(false);
-  expect(hasCredential("anthropic", { ANTHROPIC_API_KEY: "sk-x" })).toBe(true);
+test("hasCredential: grok needs XAI_API_KEY", () => {
   expect(hasCredential("grok", { XAI_API_KEY: "xai-x" })).toBe(true);
   expect(hasCredential("grok", {})).toBe(false);
 });

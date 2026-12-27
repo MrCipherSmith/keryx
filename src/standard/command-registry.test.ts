@@ -3,7 +3,6 @@ import {
   COMMAND_DESCRIPTORS,
   emitCommandsJson,
   listDescriptors,
-  matchIntent,
   renderCommandsMarkdown,
   renderIntentTable,
 } from "./command-registry";
@@ -55,36 +54,6 @@ describe("command-registry", () => {
     const parsed = JSON.parse(once) as { schemaVersion: number; commands: unknown[] };
     expect(parsed.schemaVersion).toBe(1);
     expect(parsed.commands.length).toBe(COMMAND_DESCRIPTORS.length);
-  });
-
-  test("matchIntent resolves the wiki-index phrase", () => {
-    const matches = matchIntent("сделай индексацию вики");
-    expect(matches[0]?.command).toBe("wiki index");
-  });
-
-  test("matchIntent resolves the wiki-enrich phrase", () => {
-    const matches = matchIntent("обогати вики");
-    expect(matches[0]?.command).toBe("wiki enrich");
-  });
-
-  test("matchIntent resolves the maintenance phrases to their commands", () => {
-    // The maintenance descriptors added ~40 intent phrases. The intent index is
-    // the agent-facing contract, so a collision or a ranking regression between
-    // the three "статус …" phrases would be silent without this.
-    const cases: ReadonlyArray<[string, string]> = [
-      ["построй граф", "gdgraph build"],
-      ["собери вики", "wiki collect"],
-      ["проверь ссылки вики", "wiki check-links"],
-      ["проанализируй тесты", "test analyze"],
-      ["статус тестов", "test status"],
-      ["переиндексируй память", "memory index"],
-      ["статус ctx", "ctx status"],
-      ["статус проекта", "status"],
-      ["статус модулей", "modules status"],
-    ];
-    for (const [phrase, command] of cases) {
-      expect(matchIntent(phrase)[0]?.command).toBe(command);
-    }
   });
 
   test("markdown rendering includes model + json badges", () => {

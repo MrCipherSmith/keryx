@@ -149,20 +149,6 @@ describe("one provider instance follows the store (review F-001 highload: the pr
   });
 });
 
-describe("native adapters name the levels they accept (the report's `accepted`)", () => {
-  test("anthropic: 4.6 adaptive has no xhigh, 4.7 has it", () => {
-    const sonnet = makeProvider("anthropic", "claude-sonnet-4-6", { configDir: configDir(), env: { ANTHROPIC_API_KEY: "test-placeholder" }, fetch: (async () => new Response("")) as unknown as typeof fetch });
-    const opus = makeProvider("anthropic", "claude-opus-4-7", { configDir: configDir(), env: { ANTHROPIC_API_KEY: "test-placeholder" }, fetch: (async () => new Response("")) as unknown as typeof fetch });
-    expect(sonnet.reasoningEffortSent?.("claude-sonnet-4-6", "high")).toMatchObject({ accepted: ["low", "medium", "high", "max"] });
-    expect(opus.reasoningEffortSent?.("claude-opus-4-7", "high")).toMatchObject({ accepted: ["low", "medium", "high", "xhigh", "max"] });
-  });
-
-  test("gemini: a thinkingLevel model accepts low and high only", () => {
-    const gemini = makeProvider("gemini", "gemini-3-pro", { configDir: configDir(), env: { GEMINI_API_KEY: "test-placeholder" }, fetch: (async () => new Response("")) as unknown as typeof fetch });
-    expect(gemini.reasoningEffortSent?.("gemini-3-pro", "high")).toMatchObject({ accepted: ["low", "high"] });
-  });
-});
-
 // ADR-0001 P4 (flow 563): a native adapter takes its level from the model's profile, so an
 // operator's `reasoning.levels` changes the body and the report, and the two agree. (P3 pinned
 // the opposite while the adapters still held their own tables.)

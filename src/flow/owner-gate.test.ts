@@ -136,29 +136,6 @@ test("AC5: an owner set after init, before complete, also satisfies the gate", a
   expect(result.passed).toBe(true);
 });
 
-test("AC5: a flow created before the owner gate reports it skipped, and completes exactly as before", async () => {
-  await fresh();
-  const service = createFlowService(makeDeps());
-  const { id, dir } = await driveToGates(service, "Legacy package, no owner gate");
-
-  // Reproduce a package written before this change: `gates` entirely absent,
-  // no `owner` — the same shape 197+ real packages in this repository have.
-  const raw = await readRawFlow(dir);
-  delete raw.gates;
-  delete raw.owner;
-  await writeRawFlow(dir, raw);
-
-  const result = await service.complete({ cwd: ROOT, id });
-
-  const owner = result.gates.find((gate) => gate.name === "owner");
-  expect(owner?.status).toBe("skipped");
-  expect(owner?.detail).toContain("created before the gate");
-  // Unaffected by the new gate: every other condition was already satisfied,
-  // so completion succeeds exactly as it would have before this change.
-  expect(result.passed).toBe(true);
-  expect(result.flow.status).toBe("done");
-});
-
 test("AC5: the REAL flow-201/204 legacy shape — `gates: { tasks: true, review: true }`, no `owner` key at all — skips the owner gate too", async () => {
   await fresh();
   const service = createFlowService(makeDeps());

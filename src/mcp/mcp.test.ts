@@ -297,6 +297,8 @@ test("AC3: with mcp disabled, no tools/resources are exposed", async () => {
   expect(visibleTools(ctx)).toEqual([]);
   expect(dispatchListTools(ctx)).toEqual([]);
   expect(await dispatchListResources(ctx)).toEqual([]);
+  const call = await dispatchCallTool(ctx, "gdgraph.orphans", {});
+  expect(call.isError).toBe(true);
 });
 
 // --- AC4: redaction seam ------------------------------------------------------

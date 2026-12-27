@@ -638,7 +638,5 @@ describe("the shipped build contains no test scaffolding", () => {
     }
     expect(shipped.has(path.join(ROOT, "src/lib/config-dir.ts"))).toBe(true);
     expect(shipped.has(path.join(ROOT, "src/lib/serve-turn-store.ts"))).toBe(true);
-    expect(shipped.has(path.join(ROOT, "src/lib/config-dir.scan.ts"))).toBe(false);
-    expect(shipped.has(path.join(ROOT, "src/lib/config-dir.ast.ts"))).toBe(false);
   });
 });

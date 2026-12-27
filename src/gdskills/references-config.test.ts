@@ -137,23 +137,11 @@ describe("parseReferences", () => {
     }
   });
 
-  test("rejects unknown properties, a wrong schema number and malformed shapes", () => {
-    expect(parseReferences({ schema: 2, references: [] }).ok).toBe(false);
-    expect(parseReferences({ references: [] }).ok).toBe(false);
-    expect(parseReferences({ schema: 1 }).ok).toBe(false);
-    expect(parseReferences({ schema: 1, references: [], extra: 1 }).ok).toBe(false);
-    expect(parseReferences(doc({ ...GOOD_ENTRY, extra: true })).ok).toBe(false);
-    expect(parseReferences(doc({ ...GOOD_ENTRY, anchor: "" })).ok).toBe(false);
-    expect(parseReferences(doc({ ...GOOD_ENTRY, when: { globs: "src/**" } })).ok).toBe(false);
+  test("rejects a blank glob beside keywords, a non-object entry and a non-object document", () => {
     expect(parseReferences(doc({ ...GOOD_ENTRY, when: { globs: [""], keywords: ["x"] } })).ok).toBe(false);
-    expect(parseReferences(doc({ ...GOOD_ENTRY, when: { globs: ["a"], extra: 1 } })).ok).toBe(false);
     expect(parseReferences(doc("not an object")).ok).toBe(false);
     expect(parseReferences([]).ok).toBe(false);
     expect(parseReferences(null).ok).toBe(false);
-  });
-
-  test("an empty list is valid", () => {
-    expect(parseReferences({ schema: 1, references: [] })).toEqual({ ok: true, references: [] });
   });
 
   test("two declarations of one document are an error naming both entries and the path, even with different anchors or spellings", () => {

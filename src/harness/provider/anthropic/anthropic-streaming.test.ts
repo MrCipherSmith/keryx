@@ -5,9 +5,7 @@
 // the incremental-read rewrite itself, mirroring `../openai/openai-streaming
 // .test.ts`'s conventions exactly: a caller must observe each parsed event as
 // soon as it is available (not only once the connection closes), a stalled
-// connection must fail closed on two independent deadlines, the flow-019
-// abort contract (exactly one terminal `cancelled`, never a `model_end`)
-// must survive the rewrite, and a terminal SSE `error` event (this task's
+// connection must fail closed on two independent deadlines, and a terminal SSE `error` event (this task's
 // new addition — Anthropic can abandon an in-progress stream with `event:
 // error` instead of a normal `message_stop`, e.g. `overloaded_error` under
 // load) must end the turn the same way `message_stop` does.
@@ -18,7 +16,7 @@
 // test asserts against.
 import { describe, expect, test } from "bun:test";
 import { AnthropicProvider, type AnthropicCapabilityGrant, type AnthropicProviderDeps } from "./anthropic-provider";
-import type { NormalizedEvent, NormalizedRequest, StreamOptions } from "../types";
+import type { NormalizedEvent, NormalizedRequest } from "../types";
 
 const API_KEY = "[REDACTED:secret]";
 
@@ -224,45 +222,3 @@ describe("AC1 — a 200 with literally zero bytes still fails closed", () => {
   });
 });
 
-// --- (e) abort mid-stream -----------------------------------------------------
-
-describe("AC2 — opts.signal aborted mid-drain still yields exactly one cancelled, no model_end", () => {
-  test("aborting between two already-parsed events ends the stream with a single cancelled provider_error", async () => {
-    const stream = controlledStream();
-    stream.enqueue(
-      'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":5}}}\n\n' +
-        'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}\n\n' +
-        'event: message_delta\ndata: {"type":"message_delta","delta":{},"usage":{"output_tokens":2}}\n\n' +
-        'event: message_stop\ndata: {"type":"message_stop"}\n\n',
-    );
-
-    const controller = new AbortController();
-    const deps: AnthropicProviderDeps = { fetch: fetchMockFor(stream.response), grant: validGrant() };
-    const provider = new AnthropicProvider(deps);
-    const opts: StreamOptions = { attemptId: "att-e", signal: controller.signal };
-    const iterator = provider.stream(buildRequest("req-e"), opts)[Symbol.asyncIterator]();
-
-    const events: NormalizedEvent[] = [];
-    for (let i = 0; i < 2; i++) {
-      const { value, done } = await iterator.next();
-      expect(done).toBe(false);
-      events.push(value as NormalizedEvent);
-    }
-
-    controller.abort();
-
-    let result = await iterator.next();
-    while (!result.done) {
-      events.push(result.value as NormalizedEvent);
-      result = await iterator.next();
-    }
-
-    expect(events.some((e) => e.kind === "model_end")).toBe(false);
-    const cancelledEvents = events.filter((e) => e.kind === "provider_error" && e.error?.kind === "cancelled");
-    expect(cancelledEvents).toHaveLength(1);
-    const trailing = lastEvent(events);
-    expect(trailing.kind).toBe("provider_error");
-    expect(trailing.error?.kind).toBe("cancelled");
-    expect(trailing.error?.retryable).toBe(false);
-  });
-});

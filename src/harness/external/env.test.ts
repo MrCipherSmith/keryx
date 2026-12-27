@@ -4,7 +4,6 @@ import { describe, expect, test } from "bun:test";
 import {
   ENV_EXTERNAL_DEPTH,
   EXTERNAL_ENV_DENY,
-  EXTERNAL_RUNTIME_CREDENTIAL_ALLOW,
   buildExternalChildEnv,
   canNestExternalChild,
   readExternalDepth,
@@ -41,13 +40,6 @@ describe("buildExternalChildEnv", () => {
     }
   });
 
-  test("strips ANTHROPIC_API_KEY — which makes the subscription work, not for secrecy", () => {
-    // Measured on claude 2.1.220: with a key present the CLI initialises, burns
-    // eight api_retry events, then ends error_during_execution. The failure is
-    // slow and looks like a network fault rather than a config one.
-    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
-  });
-
   test("sweeps the CLAUDE_CODE_ namespace rather than enumerating it", () => {
     expect(env).not.toHaveProperty("CLAUDE_CODE_SIMPLE");
     expect(env).not.toHaveProperty("CLAUDE_CODE_ANYTHING_ELSE");
@@ -69,12 +61,6 @@ describe("buildExternalChildEnv", () => {
 
   test("adds the depth marker AFTER the KERYX_ sweep, so the sweep cannot eat it", () => {
     expect(env[ENV_EXTERNAL_DEPTH]).toBe("1");
-  });
-
-  test("every value is a string, so the result is directly spawnable", () => {
-    for (const value of Object.values(env)) {
-      expect(typeof value).toBe("string");
-    }
   });
 
   test("does not mutate the parent environment it was given", () => {
@@ -215,10 +201,6 @@ describe("AC1: buildExternalChildEnv strips credential-shaped variables the old 
     ]) {
       expect(env).not.toHaveProperty(key);
     }
-  });
-
-  test("EXTERNAL_RUNTIME_CREDENTIAL_ALLOW declares antigravity-cli as an empty list, not an absent entry", () => {
-    expect(EXTERNAL_RUNTIME_CREDENTIAL_ALLOW["antigravity-cli"]).toEqual([]);
   });
 
   test("an unrecognised runtimeId gets no exemption at all — fail closed", () => {

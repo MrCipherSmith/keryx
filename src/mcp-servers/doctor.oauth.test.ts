@@ -65,17 +65,12 @@ async function diagnose(
 }
 
 describe("AC5 — a declared OAuth server with no credential is diagnosed, not dialled", () => {
-  test("status is needs_auth", async () => {
+  test("needs_auth, NOT dialled, and the detail names the one command that fixes it", async () => {
+    // Not dialled, because a 401 reads as the server rejecting you.
     const result = await diagnose({ url: URL_, oauth: {} });
     expect(result.status).toBe("needs_auth");
-  });
-
-  test("and it is NOT dialled — a 401 reads as the server rejecting you", async () => {
-    expect((await diagnose({ url: URL_, oauth: {} })).dialled).toBe(0);
-  });
-
-  test("and the detail names the one command that fixes it", async () => {
-    expect((await diagnose({ url: URL_, oauth: {} })).detail).toContain("keryx mcp auth linear");
+    expect(result.dialled).toBe(0);
+    expect(result.detail).toContain("keryx mcp auth linear");
   });
 
   test("an expired credential with NO refresh token is the same case", async () => {

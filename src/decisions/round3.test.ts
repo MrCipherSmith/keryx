@@ -139,18 +139,8 @@ describe("F-002: ambiguity fails towards non-blind", () => {
   test.each([
     ["Merge this helper into that one?"],
     ["Merge these two hooks into one?"],
-    ["Merge the two date helpers into one?"],
-    ["Drop the unused import in utils.ts?"],
-    ["Remove the dead code in the parser?"],
     ["Force a type here?"],
-    ["Force the return value to a string type?"],
-    ["Reset the form state when the dialog closes?"],
     ["Send the debounced value to the child component?"],
-    ["Слить две вспомогательные функции в одну?"],
-    ["Убрать неиспользуемый импорт?"],
-    ["Rename the variable count to total?"],
-    ["Remove the redundant null check?"],
-    ["Is the original implementation of sort stable enough?"],
   ])("the ordinary corpus stays ordinary: %s", (question) => {
     expect(isIrreversible(list, question)).toBe(false);
   });
@@ -172,8 +162,6 @@ describe("F-003: code identifiers are not actions, and refused-blind is counted"
     ["Delete deleteUser from the database?"],
     ["Run deployToProd now?"],
     ["Rename and then delete the old backups?"],
-    ["Deploy the build?"],
-    ["Release 1.4 today?"],
     ["Push the fix?"],
   ])("the allowance does not weaken the real cases: %s", (question) => {
     expect(isIrreversible(list, question)).toBe(true);

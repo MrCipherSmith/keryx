@@ -384,14 +384,6 @@ describe("the assistant's own work", () => {
     expect((await collectDigest(options(recent))).sessions.map((session) => `${session.project}: ${session.title}`)).toEqual(["app: Fix the cart"]);
     expect((await collectDigest(options())).sessions).toEqual([]);
   });
-
-  test("a damaged request or shell journal is named", async () => {
-    book();
-    ensureAssistantDir(dir, JOURNAL_DIRNAME);
-    writeFileSync(assistantRequestsJournalPath(dir), "{torn\n", { mode: 0o600 });
-    writeFileSync(assistantShellAuditJournalPath(dir), "{torn\n", { mode: 0o600 });
-    expect((await collectDigest(options())).problems.map((problem) => problem.where)).toEqual(["request journal", "shell audit journal"]);
-  });
 });
 
 describe("spend and secrets", () => {

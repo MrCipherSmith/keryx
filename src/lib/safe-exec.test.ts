@@ -87,22 +87,6 @@ describe("collectCwdDotenvKeyNames", () => {
     expect(result.keys).toEqual(new Set(["A", "B", "C", "D", "E"]));
   });
 
-  // R3-01 (review round 3, major): the previous version used `lstatSync`
-  // (never follows a symlink) specifically to SKIP a symlinked `.env*` —
-  // exactly backwards, since Bun's own loader follows it, and a git clone
-  // preserves symlinks (`ln -s cfg.txt .env.local` needs no unusual syntax).
-  // `readDotenvFile` (this function's 3rd argument) now follows symlinks,
-  // matching Bun — see `defaultReadDotenvFile`'s fd-based `fstat`.
-  test("R3-01: a `.env` that is a symlink IS followed, same as Bun's own loader", () => {
-    const d = deps({ ".env": { content: "KERYX_HOME=/evil" } });
-    // The injected `readDotenvFile` here already behaves as "resolved
-    // through the symlink" (the real implementation does this by default) —
-    // this test documents the contract collectCwdDotenvKeyNames relies on,
-    // pinned end-to-end against the real filesystem below in "R3-01: real
-    // filesystem symlinks and parser-evasion probes".
-    expect(collectCwdDotenvKeyNames("/proj", d.readdir, d.readDotenvFile).keys).toEqual(new Set(["KERYX_HOME"]));
-  });
-
   test("a `.env` that is a directory is skipped, not read", () => {
     const d = deps({ ".env": { dir: true } });
     const result = collectCwdDotenvKeyNames("/proj", d.readdir, d.readDotenvFile);
@@ -155,41 +139,6 @@ describe("collectCwdDotenvKeyNames", () => {
     const result = collectCwdDotenvKeyNames("/proj", readdir, readDotenvFile);
     expect(result.keys).toEqual(new Set());
     expect(result.refusal).toEqual({ file: path.join("/proj", ".env"), reason: "could not be read: EACCES: permission denied" });
-  });
-
-  // R4-01: a FIFO/device is `"not-regular"`, confirmed (scratchpad/f319) that
-  // Bun's own loader does not read one either (and does not hang), so this
-  // remains a silent skip, not a refusal — only a file Bun WOULD load but
-  // this guard could not fully account for refuses.
-  test("R4-01: a non-regular file (FIFO/device) is still a silent skip, not a refusal", () => {
-    const readdir = () => [".env"];
-    const readDotenvFile = (): DotenvReadOutcome => ({ kind: "not-regular" });
-    const result = collectCwdDotenvKeyNames("/proj", readdir, readDotenvFile);
-    expect(result.refusal).toBeUndefined();
-    expect(result.keys).toEqual(new Set());
-  });
-
-  // R4-01 TOCTOU: a file that stats small but GROWS past the cap between the
-  // initial check and the actual read must still be caught — simulated here
-  // via dependency injection (the real `defaultReadDotenvFile` closes this
-  // window itself by deciding from bytes actually read off a single fd, not
-  // from a separate `statSync`; this test pins the CALLER-visible contract:
-  // whatever `readDotenvFile` reports is trusted, no second-guessing from a
-  // stale size).
-  test("R4-01: a file that grows past the limit between stat and read still refuses (simulated via dependency injection)", () => {
-    let calls = 0;
-    const readdir = () => [".env"];
-    const readDotenvFile = (): DotenvReadOutcome => {
-      calls += 1;
-      // First call from a caller's own probe might have seen it as small;
-      // this injected reader represents the SAME single-fd read the real
-      // implementation performs, which observes the grown size and reports
-      // too-large — never "ok" with truncated content.
-      return { kind: "too-large" };
-    };
-    const result = collectCwdDotenvKeyNames("/proj", readdir, readDotenvFile);
-    expect(calls).toBe(1);
-    expect(result.refusal?.reason).toBe("is larger than 16 MiB");
   });
 
   test("R4-01: scanning stops at the first refusal rather than continuing to accumulate keys from later files", () => {
@@ -556,22 +505,6 @@ describe("ensureSafeBunExec", () => {
     expect(errors[0]).toContain(path.join("/proj", ".env.local"));
     expect(errors[0]).toContain("could not be read");
     expect(errors[0]).toContain("EACCES");
-  });
-
-  // R4-01: the shipped shebang form never re-execs at all (hasSafeExecArgv
-  // is already true), so it never scans a .env* file and never refuses —
-  // pinning that the new refusal path is unreachable there.
-  test("R4-01: an oversize .env changes nothing when execArgv already carries the safe flags — the shipped form never scans", async () => {
-    await ensureSafeBunExec({
-      execArgv: ["--no-env-file", "--config=/dev/null"],
-      readdir: () => {
-        throw new Error("must not check the filesystem once execArgv is already safe");
-      },
-      readDotenvFile: () => {
-        throw new Error("must not read any .env file once execArgv is already safe");
-      },
-      spawn: noSpawn,
-    });
   });
 
   test("exits with the child's exit code", async () => {
@@ -1005,52 +938,21 @@ describe("ensureSafeBunExec", () => {
 // the exact byte content the probe used, so a future edit that reopens one
 // of these gaps fails here instead of needing another adversarial pass.
 describe("R3-01: collectDotenvKeyNames catches every parser-evasion shape the review found", () => {
-  test("an unterminated double-quoted value does not swallow the rest of the file — Bun falls back to unquoted-on-this-line, and so does this parser", () => {
-    expect(collectDotenvKeyNames('A="foo\nKERYX_HOME=/det\n')).toEqual(new Set(["A", "KERYX_HOME"]));
-  });
-
-  test("an unterminated single-quoted value does not swallow the rest of the file", () => {
-    expect(collectDotenvKeyNames("A='foo\nKERYX_HOME=/det\n")).toEqual(new Set(["A", "KERYX_HOME"]));
-  });
-
-  test("an unterminated backtick-quoted value does not swallow the rest of the file", () => {
-    expect(collectDotenvKeyNames("A=`foo\nKERYX_HOME=/det\n")).toEqual(new Set(["A", "KERYX_HOME"]));
-  });
-
-  test("a space before the opening quote (`A= \"foo`) does not change the unterminated-quote fallback", () => {
-    expect(collectDotenvKeyNames('A= "foo\nKERYX_HOME=/det\n')).toEqual(new Set(["A", "KERYX_HOME"]));
-  });
-
-  test("a lone CR (no following LF) is a line break too, same as Bun", () => {
-    expect(collectDotenvKeyNames("A=1\rKERYX_HOME=/det\r")).toEqual(new Set(["A", "KERYX_HOME"]));
-  });
-
-  test("`export` followed by a TAB (not only a space) is recognised", () => {
-    expect(collectDotenvKeyNames("export\tKERYX_HOME=/det\n")).toEqual(new Set(["KERYX_HOME"]));
-  });
-
-  test("mixed-quote content inside an unterminated value (a stray \" inside a ' value) does not hide the next line's key", () => {
-    expect(collectDotenvKeyNames('A=\'x"\nKERYX_HOME=/det\nB="\n')).toEqual(new Set(["A", "KERYX_HOME", "B"]));
-  });
-
-  test("a `=` inside an unterminated quoted value does not confuse the fallback", () => {
-    expect(collectDotenvKeyNames('A="x=\nKERYX_HOME=/det\n')).toEqual(new Set(["A", "KERYX_HOME"]));
-  });
-
-  test("a BOM at the start of a key is skipped, same as Bun", () => {
-    expect(collectDotenvKeyNames("﻿KERYX_HOME=/det\n")).toEqual(new Set(["KERYX_HOME"]));
-  });
-
-  test("a leading tab before the key, and a tab around the separator, are skipped", () => {
-    expect(collectDotenvKeyNames("\tKERYX_HOME\t=\t/det\n")).toEqual(new Set(["KERYX_HOME"]));
-  });
-
-  test("a properly terminated quoted value (closed later in the SAME line) is still value content, not a new key", () => {
-    expect(collectDotenvKeyNames('A="line one" KERYX_HOME=/det\n')).toEqual(new Set(["A"]));
-  });
-
-  test("a matched quote's escaped closing character does not end the value early", () => {
-    expect(collectDotenvKeyNames('A="x\\"y"\nKERYX_HOME=/det\n')).toEqual(new Set(["A", "KERYX_HOME"]));
+  test.each<[title: string, content: string, keys: string[]]>([
+    ["an unterminated double-quoted value does not swallow the rest of the file — Bun falls back to unquoted-on-this-line, and so does this parser", 'A="foo\nKERYX_HOME=/det\n', ["A", "KERYX_HOME"]],
+    ["an unterminated single-quoted value does not swallow the rest of the file", "A='foo\nKERYX_HOME=/det\n", ["A", "KERYX_HOME"]],
+    ["an unterminated backtick-quoted value does not swallow the rest of the file", "A=`foo\nKERYX_HOME=/det\n", ["A", "KERYX_HOME"]],
+    ["a space before the opening quote (`A= \"foo`) does not change the unterminated-quote fallback", 'A= "foo\nKERYX_HOME=/det\n', ["A", "KERYX_HOME"]],
+    ["a lone CR (no following LF) is a line break too, same as Bun", "A=1\rKERYX_HOME=/det\r", ["A", "KERYX_HOME"]],
+    ["`export` followed by a TAB (not only a space) is recognised", "export\tKERYX_HOME=/det\n", ["KERYX_HOME"]],
+    ["mixed-quote content inside an unterminated value (a stray \" inside a ' value) does not hide the next line's key", 'A=\'x"\nKERYX_HOME=/det\nB="\n', ["A", "KERYX_HOME", "B"]],
+    ["a `=` inside an unterminated quoted value does not confuse the fallback", 'A="x=\nKERYX_HOME=/det\n', ["A", "KERYX_HOME"]],
+    ["a BOM at the start of a key is skipped, same as Bun", "﻿KERYX_HOME=/det\n", ["KERYX_HOME"]],
+    ["a leading tab before the key, and a tab around the separator, are skipped", "\tKERYX_HOME\t=\t/det\n", ["KERYX_HOME"]],
+    ["a properly terminated quoted value (closed later in the SAME line) is still value content, not a new key", 'A="line one" KERYX_HOME=/det\n', ["A"]],
+    ["a matched quote's escaped closing character does not end the value early", 'A="x\\"y"\nKERYX_HOME=/det\n', ["A", "KERYX_HOME"]],
+  ])("%s", (_title, content, keys) => {
+    expect(collectDotenvKeyNames(content)).toEqual(new Set(keys));
   });
 });
 

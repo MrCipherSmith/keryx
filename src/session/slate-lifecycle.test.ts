@@ -259,6 +259,7 @@ test("isClosePhrase recognizes canonical multi-word close phrases, case-insensit
   expect(isClosePhrase("ok let's wrap up now")).toBe(true);
   expect(isClosePhrase("task   is    done")).toBe(true);
   expect(isClosePhrase("I'm done, thanks")).toBe(true);
+  expect(isClosePhrase("task complete, thanks")).toBe(true);
 });
 
 test("isClosePhrase does not fire on an incidental lone 'done' inside an unrelated sentence", () => {
@@ -274,12 +275,6 @@ test("F-007: isClosePhrase does not fire when a close phrase is embedded in a su
   expect(isClosePhrase("mark this task complete once tests pass")).toBe(false);
   expect(isClosePhrase("wrap up when you get a chance")).toBe(false);
   expect(isClosePhrase("close the slate if the review comes back clean")).toBe(false);
-});
-
-test("F-007: isClosePhrase still fires when the close phrase is not part of a conditional clause (regression guard)", () => {
-  expect(isClosePhrase("close slate")).toBe(true);
-  expect(isClosePhrase("ok let's wrap up now")).toBe(true);
-  expect(isClosePhrase("task complete, thanks")).toBe(true);
 });
 
 test("review finding: isClosePhrase does not fire when a close phrase introduces a direct object (an instruction, not a declaration)", () => {

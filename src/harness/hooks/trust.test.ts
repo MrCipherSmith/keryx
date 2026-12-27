@@ -160,15 +160,6 @@ describe("R2-04 (flow 319 review round 2): trust store resolving inside the proj
     expect(trustStoreInsideProject(base, outside)).toBe(false);
   });
 
-  test("trustStoreInsideProject: true even when the configDir sits outside a nested projectRoot but inside the real git toplevel (R2-05 parity)", () => {
-    const repoRoot = tmpDir("keryx-trust-git-");
-    mkdirSync(path.join(repoRoot, ".git"), { recursive: true });
-    const nested = path.join(repoRoot, "nest");
-    mkdirSync(nested, { recursive: true });
-    const configDir = path.join(repoRoot, "config"); // outside `nested`, inside `repoRoot`
-    expect(trustStoreInsideProject(nested, configDir)).toBe(true);
-  });
-
   test("loadHooksTrustStore reads as empty when projectRoot is given and the store resolves inside it, even though a real file is there", () => {
     const base = tmpDir("keryx-trust-inside-load-");
     const configDir = path.join(base, "config");
@@ -260,7 +251,7 @@ describe("R3-05: the boundary must not widen to the operator's real $HOME", () =
     const { ok, output } = runWithFakeHome(
       fakeHome,
       `
-      const { trustStoreInsideProject, recordProjectHooksTrust, loadHooksTrustStore, projectHooksTrustKey } = await import(${JSON.stringify(
+      const { trustStoreInsideProject, recordProjectHooksTrust, loadHooksTrustStore, projectHooksTrustKey, revokeProjectHooksTrust } = await import(${JSON.stringify(
         "file://__TRUST_MODULE__",
       )});
       const project = ${JSON.stringify(project)};
@@ -270,6 +261,8 @@ describe("R3-05: the boundary must not widen to the operator's real $HOME", () =
       if (!result.ok) throw new Error("recordProjectHooksTrust refused: " + result.error);
       const store = loadHooksTrustStore(configDir, project);
       if (store[projectHooksTrustKey(project)]?.digest !== "sha256:x") throw new Error("trust did not round-trip");
+      const revoked = revokeProjectHooksTrust({ trustRoot: project, configDir });
+      if (!revoked.ok || !revoked.removed) throw new Error("revoke did not remove the entry it just wrote");
       console.log("OK");
       `,
     );
@@ -284,37 +277,9 @@ describe("R3-05: the boundary must not widen to the operator's real $HOME", () =
     mkdirSync(path.join(nested, ".metaproject"), { recursive: true });
     const configDir = path.join(repoRoot, "config"); // outside `nested`, inside `repoRoot`
     // Not under any $HOME/config-dir involved in this test, so the normal,
-    // unnarrowed git-toplevel boundary applies — same assertion R2-05's own
-    // test makes. Runs in-process: nothing here touches `os.homedir()`.
+    // unnarrowed git-toplevel boundary applies. Runs in-process: nothing here
+    // touches `os.homedir()`.
     expect(trustStoreInsideProject(nested, configDir)).toBe(true);
-  });
-
-  test("(c) reviewer's repro: `keryx hooks trust` succeeds in a dotfiles-tracked $HOME instead of refusing every time", () => {
-    const fakeHome = tmpDir("keryx-r305-repro-");
-    mkdirSync(path.join(fakeHome, ".git"), { recursive: true });
-    const project = path.join(fakeHome, "work", "proj");
-    mkdirSync(path.join(project, ".metaproject"), { recursive: true });
-    const configDir = path.join(fakeHome, ".local", "share", "keryx");
-
-    const { ok, output } = runWithFakeHome(
-      fakeHome,
-      `
-      const { recordProjectHooksTrust, loadHooksTrustStore, projectHooksTrustKey, revokeProjectHooksTrust } = await import(${JSON.stringify(
-        "file://__TRUST_MODULE__",
-      )});
-      const project = ${JSON.stringify(project)};
-      const configDir = ${JSON.stringify(configDir)};
-      const result = recordProjectHooksTrust({ trustRoot: project, digest: "sha256:abc", hookIds: ["h1"], configDir });
-      if (!result.ok) throw new Error("recordProjectHooksTrust refused: " + result.error);
-      const store = loadHooksTrustStore(configDir, project);
-      if (store[projectHooksTrustKey(project)]?.digest !== "sha256:abc") throw new Error("trust did not round-trip");
-      const revoked = revokeProjectHooksTrust({ trustRoot: project, configDir });
-      if (!revoked.ok || !revoked.removed) throw new Error("revoke did not remove the entry it just wrote");
-      console.log("OK");
-      `,
-    );
-    expect(ok, output).toBe(true);
-    expect(output).toContain("OK");
   });
 });
 

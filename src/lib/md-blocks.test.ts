@@ -55,11 +55,6 @@ describe("segmentMarkdown", () => {
     expect(segmentMarkdown("```\ncode line\n```")).toEqual([{ kind: "code", lang: "", body: "code line" }]);
   });
 
-  test("a fence with no info string yields an empty lang", () => {
-    const [segment] = segmentMarkdown("```\nx\n```");
-    expect(segment).toEqual({ kind: "code", lang: "", body: "x" });
-  });
-
   test("the info string contributes only its first token as lang", () => {
     expect(segmentMarkdown("```ts title=foo.ts\nx\n```")).toEqual([{ kind: "code", lang: "ts", body: "x" }]);
   });
@@ -94,11 +89,6 @@ describe("segmentMarkdown", () => {
       { kind: "code", lang: "diff", body: "+2" },
       { kind: "text", text: "c" },
     ]);
-  });
-
-  test("blank lines inside prose stay inside one text segment", () => {
-    const md = "para one\n\npara two\n\npara three";
-    expect(segmentMarkdown(md)).toEqual([{ kind: "text", text: md }]);
   });
 
   test("inline backticks in prose are NOT treated as a fence", () => {
@@ -226,13 +216,6 @@ describe("segmentMarkdown: CRLF payloads", () => {
     ]);
   });
 
-  test("no segment retains a stray CR", () => {
-    for (const segment of segmentMarkdown("intro\r\nmore prose\r\n```diff\r\n+added\r\n```\r\ntail\r\n")) {
-      const text = segment.kind === "text" ? segment.text : segment.body;
-      expect(text).not.toContain("\r");
-    }
-  });
-
   test("an unterminated CRLF fence still yields its partial body", () => {
     expect(segmentMarkdown("intro\r\n```js\r\nconst partial = (")).toEqual([
       { kind: "text", text: "intro" },
@@ -319,10 +302,6 @@ describe("looksLikeUnifiedDiff", () => {
     expect(looksLikeUnifiedDiff("- one\n- two\n- three")).toBe(false);
   });
 
-  test("prose with a leading '-' is NOT a diff", () => {
-    expect(looksLikeUnifiedDiff("- see the notes below\nand some prose")).toBe(false);
-  });
-
   test("bare +/- lines without any header are NOT a diff", () => {
     expect(looksLikeUnifiedDiff("+added\n-removed")).toBe(false);
   });
@@ -401,11 +380,6 @@ describe("blockLabel", () => {
   test("an absent or empty hint adds no separator", () => {
     expect(blockLabel({ kind: "code", lineCount: 3, collapsed: true })).toBe("▸ code (3 lines)");
     expect(blockLabel({ kind: "code", lineCount: 3, collapsed: true, hint: "" })).toBe("▸ code (3 lines)");
-  });
-
-  test("the label is plain text so callers own the styling (flow 115 anchor)", () => {
-    const label = blockLabel({ kind: "thought", lineCount: 9, collapsed: true, hint: "ctrl+r" });
-    expect(label).not.toContain("");
   });
 });
 

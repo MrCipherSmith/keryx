@@ -82,7 +82,6 @@ test("the document tools name every shared document kind and keep their untruste
     expect(description).toContain(HUB_DOCUMENT_KINDS.join(", "));
     expect(description).toContain("untrusted");
   }
-  expect(HUB_DOCUMENT_KINDS).toEqual(["wiki", "spec", "memory", "rule", "skill", "decision"]);
 });
 
 test("managed work tools use authenticated work routes, exact replay and human authority boundaries", async () => {

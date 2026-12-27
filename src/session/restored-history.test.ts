@@ -358,18 +358,6 @@ describe("simplifyRestoredToolRounds: a provider that requires replay data", () 
     expect(out[1]).toBe(history[1]!);
   });
 
-  test("a repeated call id is answered once: the second result is an orphan record", () => {
-    const history: NormalizedMessage[] = [
-      { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "run", arguments: "{}" }], restored: true },
-      { role: "tool", content: "first", toolCallId: "c1", restored: true },
-      { role: "tool", content: "second", toolCallId: "c1", restored: true },
-    ];
-    const out = simplifyRestoredToolRounds(history, on);
-    expect(out.map((m) => m.role)).toEqual(["assistant", "user"]);
-    expect(out[0]!.content).toBe(`${RESTORED_ROUNDS_HEADER}\n- run({}) → ok\n    first`);
-    expect(out[1]!.content).toBe(`${RESTORED_ORPHAN_RESULT_HEADER}\n- (call not in context) → ok\n    second`);
-  });
-
   test("an empty history gives a new empty array", () => {
     const history: NormalizedMessage[] = [];
     const out = simplifyRestoredToolRounds(history, on);

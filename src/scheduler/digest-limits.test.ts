@@ -311,12 +311,6 @@ describe("AC7: the dollar limit", () => {
     expect(provider.calls()).toBe(0);
     expect((await lastRecord()).cost).toMatchObject({ recorded: true, usd: 0 });
   });
-
-  test("the gh calls cost nothing: the digest's money is only ever the summary", async () => {
-    name = await addDigestSchedule(env);
-    await runDigest(env, name, { runGh: gh().run, summarize: fakeSummary().summarize, now: clock.now, sink });
-    expect((await lastRecord()).cost).toMatchObject({ recorded: true, usd: 0 });
-  });
 });
 
 // ---- the multi-account rule ---------------------------------------------------

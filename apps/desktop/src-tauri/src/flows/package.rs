@@ -46,7 +46,7 @@ mod tests {
         for ok in ["001-x", "999-", "012-Write-Docs", "012-a.b", "012-a_b", "012-a b", "012-ünïcode"] {
             assert!(is_flow_dir_name(ok), "{ok:?}");
         }
-        for bad in ["", "12-x", "012", "0123-x", "-12-x", "012-a/b", "012-a\0b", "012-a\nb", "012-\u{1b}[31m", "١٢٣-x"] {
+        for bad in ["", "12-x", "012", "0123-x", "-12-x", "012-a/b", "012-a\0b", "012-a\nb", "012-\u{1b}[31m", "١٢٣-x", "12", "101", "1234-2026-01-01-x", "shell-images", "notes"] {
             assert!(!is_flow_dir_name(bad), "{bad:?}");
         }
         assert!(!is_flow_dir_name(&format!("001-{}", "a".repeat(MAX_DIR_LEN))));

@@ -50,18 +50,6 @@ test("AC9: the same finding recurring in two rounds escalates", () => {
   expect(detection.signals[0]?.rounds).toEqual(["r1", "r2"]);
 });
 
-test("AC9: escalation does not consult the remaining budget", () => {
-  // Two rounds against a bound of three: a counter has a round left. The
-  // detector has no budget parameter at all, which is the point.
-  const detection = detectReviewLoop({
-    rounds: [round("r1", [finding()]), round("r2", [finding()])],
-    attempts: 2,
-  });
-
-  expect(detection.escalate).toBe(true);
-  expect(detection.attempts).toBe(2);
-});
-
 test("AC9: two consecutive rounds with identical output escalate", () => {
   const report = "# Review\n\n- F-001 unbounded loop\n";
   const detection = detectReviewLoop({

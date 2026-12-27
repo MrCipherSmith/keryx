@@ -94,17 +94,6 @@ describe("an approval press edits the question in place", () => {
     expect(textsIn(threadId)).not.toContain("Approval denied.");
   });
 
-  test("the press is answered to Telegram so the button stops spinning", async () => {
-    rig = makeRig();
-    await rig.startServe();
-    const { client, threadId } = await session("sess-ed-0003", "release");
-    const decision = requestApproval(client, "Answer me", 10_000);
-    const prompt = await untilPrompt(threadId);
-    press(threadId, prompt.allow, prompt.message.messageId);
-    await decision;
-    await until(() => rig.api.answeredCallbacks.length >= 1, "answerCallbackQuery");
-  });
-
   test("expiry edits the question into the expiry notice and removes the buttons", async () => {
     rig = makeRig();
     await rig.startServe();

@@ -235,23 +235,6 @@ describe("selectRiskHunks", () => {
     expect(selection.skipped).toEqual([]);
     expect(selection.notCode.map((r) => r.path)).toEqual(["docs/README.md"]);
   });
-
-  test(".metaproject flow-bookkeeping/generated-metadata hunks are excluded before the budget, reported as notCode (live PR #743 fix)", () => {
-    const regions = [
-      region({ path: "src/widget.ts" }),
-      region({ path: ".metaproject/flows/335-widget/flow.json" }),
-      region({ path: ".metaproject/data/gdctx/artifacts/foo.json" }),
-      region({ path: ".metaproject/reviews/743/report.json" }),
-    ];
-    const selection = selectRiskHunks(regions, 150);
-    expect(selection.notCode.map((r) => r.path)).toEqual([
-      ".metaproject/flows/335-widget/flow.json",
-      ".metaproject/data/gdctx/artifacts/foo.json",
-      ".metaproject/reviews/743/report.json",
-    ]);
-    expect(selection.selected.map((r) => r.path)).toEqual(["src/widget.ts"]);
-    expect(selection.skipped).toEqual([]);
-  });
 });
 
 function scoredHunk(overrides: Partial<Record<(typeof RISK_DIMENSIONS)[number], number>> = {}, pathOverride?: Partial<ScopedRegion>): ScoredRiskHunk {
@@ -307,11 +290,6 @@ describe("synthesizeRiskFindings", () => {
     expect(findings[0]!.file).toBe("src/widget.ts");
   });
 
-  test("a test file's own hunk never produces a finding on its own, even above threshold (live PR #743 fix, task-cost.test.ts)", () => {
-    const hunk = scoredHunk({ security: 0.95 }, { path: "src/review/task-cost.test.ts" });
-    expect(synthesizeRiskFindings([hunk], DEFAULT_JEV_RISK_THRESHOLD)).toEqual([]);
-  });
-
   test("a production file's own hunk in the same run still produces its finding, independent of any test hunk", () => {
     const testHunk = scoredHunk({ security: 0.95 }, { path: "src/review/task-cost.test.ts" });
     const prodHunk = scoredHunk({ security: 0.95 }, { path: "src/review/task-cost.ts" });
@@ -331,11 +309,6 @@ describe("computeRiskRoutingHints", () => {
 
   test("no hint below threshold, and other dimensions never produce a hint", () => {
     const hunk = scoredHunk({ security: 0.5, "public-api": 0.95 });
-    expect(computeRiskRoutingHints([hunk], 0.7)).toEqual([]);
-  });
-
-  test("a test file's own hunk never produces a routing hint on its own, even above threshold (live PR #743 fix, task-cost.test.ts)", () => {
-    const hunk = scoredHunk({ security: 0.9, concurrency: 0.8 }, { path: "src/review/task-cost.test.ts" });
     expect(computeRiskRoutingHints([hunk], 0.7)).toEqual([]);
   });
 

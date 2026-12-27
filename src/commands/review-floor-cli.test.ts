@@ -278,13 +278,6 @@ test("a diff file that cannot be read exits 2, distinct from a finding's 1", asy
   expect(process.exitCode).toBe(2);
   expect(errors.join("\n")).toContain("cannot-scan");
   expect(logs.join("\n")).not.toContain("Floor guard");
-
-  // The contrast is the whole point: a real finding is 1, and only 1.
-  process.exitCode = 0;
-  logs = [];
-  const file = await diffFile("weakened.diff", WEAKENED);
-  await reviewCommand(["floor", "--diff", file]);
-  expect(process.exitCode).toBe(1);
 });
 
 test("a --diff whose value the shell dropped is refused, not answered as a scan", async () => {

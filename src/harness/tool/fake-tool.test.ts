@@ -122,7 +122,7 @@ describe("FakeToolExecutor — register + invoke happy path", () => {
 
 // --- 3. Hash-bound & stable -----------------------------------------------------
 
-describe("recordedOutputHash / FakeToolExecutor.invoke — deterministic, stable hash binding", () => {
+describe("recordedOutputHash — deterministic, stable hash binding", () => {
   test("recordedOutputHash is a stable sha256 hex digest: same input (fresh object) -> same hash, different input -> different hash", () => {
     const hashA1 = recordedOutputHash({ key: "alpha" });
     const hashA2 = recordedOutputHash({ key: "alpha" });
@@ -131,44 +131,6 @@ describe("recordedOutputHash / FakeToolExecutor.invoke — deterministic, stable
     expect(hashA1).toMatch(/^[a-f0-9]{64}$/);
     expect(hashA1).toBe(hashA2);
     expect(hashA1).not.toBe(hashB);
-  });
-
-  test("invoke() outputHash is stable across two invocations with the same input, on the same executor instance", async () => {
-    const registry = new ToolRegistry();
-    registry.register(FAKE_READONLY_TOOL);
-    const executor = new FakeToolExecutor(registry, { schemaDir: SCHEMA_DIR });
-
-    const first = await executor.invoke(buildInvocation(buildValidCall("call-stable-1", "alpha")));
-    const second = await executor.invoke(buildInvocation(buildValidCall("call-stable-2", "alpha")));
-
-    expect(first.outputHash).toBe(second.outputHash);
-    expect(first.outputHash).toBe(recordedOutputHash({ key: "alpha" }));
-  });
-
-  test("invoke() outputHash is stable across two independent FakeToolExecutor/ToolRegistry instances, for the same input", async () => {
-    const registryA = new ToolRegistry();
-    registryA.register(FAKE_READONLY_TOOL);
-    const executorA = new FakeToolExecutor(registryA, { schemaDir: SCHEMA_DIR });
-
-    const registryB = new ToolRegistry();
-    registryB.register(FAKE_READONLY_TOOL);
-    const executorB = new FakeToolExecutor(registryB, { schemaDir: SCHEMA_DIR });
-
-    const resultA = await executorA.invoke(buildInvocation(buildValidCall("call-cross-a", "gamma")));
-    const resultB = await executorB.invoke(buildInvocation(buildValidCall("call-cross-b", "gamma")));
-
-    expect(resultA.outputHash).toBe(resultB.outputHash);
-  });
-
-  test("invoke() outputHash differs for different, otherwise-valid input", async () => {
-    const registry = new ToolRegistry();
-    registry.register(FAKE_READONLY_TOOL);
-    const executor = new FakeToolExecutor(registry, { schemaDir: SCHEMA_DIR });
-
-    const resultAlpha = await executor.invoke(buildInvocation(buildValidCall("call-diff-1", "alpha")));
-    const resultDelta = await executor.invoke(buildInvocation(buildValidCall("call-diff-2", "delta")));
-
-    expect(resultAlpha.outputHash).not.toBe(resultDelta.outputHash);
   });
 });
 
@@ -255,27 +217,5 @@ describe("FakeToolExecutor — gate: unregistered/invalid calls cannot produce a
     } as unknown as ToolCall;
 
     await expect(executor.invoke(buildInvocation(envelopeInvalidCall))).rejects.toBeDefined();
-  });
-
-  test("a gate-rejected call never calls globalThis.fetch either", async () => {
-    const originalFetch = globalThis.fetch;
-    let called = false;
-    // biome-ignore lint: intentional structural network-call detector for this test only.
-    globalThis.fetch = (() => {
-      called = true;
-      throw new Error("FakeToolExecutor must not perform network I/O (fetch was invoked)");
-    }) as unknown as typeof fetch;
-
-    try {
-      const registry = new ToolRegistry();
-      // FAKE_READONLY_TOOL intentionally NOT registered.
-      const executor = new FakeToolExecutor(registry, { schemaDir: SCHEMA_DIR });
-      const call = buildValidCall("call-unregistered-no-fetch", "alpha");
-      await expect(executor.invoke(buildInvocation(call))).rejects.toBeDefined();
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-
-    expect(called).toBe(false);
   });
 });

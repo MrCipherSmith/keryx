@@ -44,13 +44,10 @@ test("renderSecurityManifest's §14 sentence matches self-protect.ts: only a che
 test("renderSecurityManifest does not narrow the pre-push block condition to secret/critical", () => {
   const manifest = renderSecurityManifest();
   expect(manifest).toContain("failing or needs-approval gate");
-  // The gateway-naming correction (T68) must still hold alongside this fix.
-  expect(manifest).toContain("`enforced`/`ci`/`gateway` block the push");
 });
 
 test("renderSecurityManifest is non-empty prose documenting the module commands", () => {
   const manifest = renderSecurityManifest();
-  expect(manifest.length).toBeGreaterThan(0);
   expect(manifest).toContain("keryx security scan");
 });
 

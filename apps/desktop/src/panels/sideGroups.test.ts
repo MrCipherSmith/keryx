@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { parsePrefs } from "../lib/prefs";
 import { sessionSubsFor, shownSide, sideSubFor } from "./sideGroups";
 
 describe("sideGroups", () => {
@@ -16,14 +15,5 @@ describe("sideGroups", () => {
     expect(shownSide({ sidePanel: "github", sidePanelSub: { github: "issues" } }, { supportsTasks: false, supportsSchedules: false }).github).toBe("issues");
     expect(shownSide(prefs, { supportsTasks: true, supportsSchedules: false }).session).toBe("tasks");
     expect(prefs.sidePanelSub.session).toBe("tasks");
-  });
-
-  test("legacy tabs migrate onto groups and sub-tabs", () => {
-    const activity = parsePrefs(JSON.stringify({ sidePanel: "activity" }));
-    expect(activity.sidePanel).toBe("session");
-    expect(activity.sidePanelSub.session).toBe("agents");
-    const changes = parsePrefs(JSON.stringify({ sidePanel: "changes" }));
-    expect(changes.sidePanel).toBe("code");
-    expect(changes.sidePanelSub.code).toBe("changes");
   });
 });

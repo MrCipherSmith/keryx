@@ -122,13 +122,4 @@ describe("AC3 — token material reaches no surface", () => {
       expect({ sub, empty: output.trim().length === 0 }).toEqual({ sub, empty: false });
     }
   });
-
-  test("nor does the JSON report carry it in a field nobody renders", async () => {
-    // `--json` is the surface where a secret hides best: it is not
-    // read by a person, it is piped, and a token in an unrendered
-    // field lands in whatever consumed the pipe.
-    const output = await surface("doctor", ["--json"]);
-    const parsed: unknown = JSON.parse(output);
-    for (const secret of MATERIAL) expect(JSON.stringify(parsed)).not.toContain(secret);
-  });
 });

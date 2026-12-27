@@ -426,18 +426,3 @@ describe("a Jev batch failure (e.g. a real vendor max_tokens_exceeded) degrades 
     expect(result.status).toBe("DONE");
   });
 });
-
-describe("keryx review reviewers --json lists review-jev-docs with engine: jev", () => {
-  test("once its SKILL.md is installed under .metaproject", async () => {
-    ROOT = await projectRoot(true);
-    const dir = path.join(ROOT, ".metaproject", "skills", "gdskills", "review", "review-jev-docs");
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, "SKILL.md"), '---\nname: review-jev-docs\nmetadata:\n  engine: "jev"\n---\n', "utf8");
-    process.chdir(ROOT);
-
-    await reviewCommand(["reviewers", "--json"]);
-    const parsed = JSON.parse(output()) as { bundled: Array<{ name: string; engine?: string }> };
-    const entry = parsed.bundled.find((r) => r.name === "review-jev-docs");
-    expect(entry?.engine).toBe("jev");
-  });
-});

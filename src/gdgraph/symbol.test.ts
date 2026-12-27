@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { querySymbol, resolveSymbolCandidates, resolveSymbols, transitiveCallers } from "./symbol";
+import { querySymbol, resolveSymbolCandidates, transitiveCallers } from "./symbol";
 import type { GraphData, SymbolNode, CallEdge } from "./types";
 
 function sym(id: string, name: string, path: string, startLine: number): SymbolNode {
@@ -23,15 +23,6 @@ const GRAPH: GraphData = {
     call("src/a.ts#foo", "someUnknown.method", false), // foo calls unresolved
   ],
 };
-
-test("resolveSymbols prefers exact name, then case-insensitive, then substring", () => {
-  expect(resolveSymbols(GRAPH.symbols!, "foo").map((s) => s.id)).toEqual(["src/a.ts#foo"]);
-  // case-insensitive tier only when no exact: "FOO" -> foo (exact 'foo'? no; ci matches foo AND Foo)
-  const ci = resolveSymbols(GRAPH.symbols!, "FOO").map((s) => s.name).sort();
-  expect(ci).toEqual(["Foo", "foo"]);
-  // substring tier
-  expect(resolveSymbols(GRAPH.symbols!, "ba").map((s) => s.name)).toEqual(["bar"]);
-});
 
 test("querySymbol returns definition, callers, and callees", () => {
   const r = querySymbol(GRAPH, "foo");

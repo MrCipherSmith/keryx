@@ -3,7 +3,8 @@ import { fixture, admittedSession, appliedController, success, type Fixture } fr
 import type { Control } from "../../remote-control/protocol";
 let f: Fixture;
 afterEach(async () => { if (f) await f.close(); });
-test("same-controller native queue admission automatically gets a new idle-boundary command without inventing queued run IDs", async () => {
+/** A first turn is running and a second message has been enqueued behind it; the daemon has received its submit command. */
+async function queuedBehindBusyTurn() {
   f = await fixture(); const s = await admittedSession(f); const c = await appliedController(f, s);
   const controller = { controllerLeaseId: c.lease.controllerLeaseId, expectedControllerVersion: c.lease.version };
   const request: Control["MessageSubmit"] = { expectedSessionVersion: 2, expectedConfigVersion: 1, controller, text: "first", interpretation: "literal-message", busyPolicy: "reject", association: { mode: "ad-hoc", profileConsentVersion: 1 } };
@@ -13,6 +14,11 @@ test("same-controller native queue admission automatically gets a new idle-bound
   const queued = await success<Control["TurnReceipt"]>(await f.call(`${s.path}/messages`, { method: "POST", cookie: f.cookie, body: { ...request, expectedSessionVersion: 3, text: "later literal message", busyPolicy: "enqueue" } }));
   expect(queued.status).toBe("queued"); expect(queued.runId).toBeNull(); expect(queued.turnId).toBeNull(); expect(queued.queueItemId).toBeNull();
   const queueCommand = await s.peer.next("session-command"); expect((queueCommand.payload as { kind: string }).kind).toBe("submit-message");
+  return { s, first, queued, emit };
+}
+
+test("same-controller native queue admission automatically gets a new idle-boundary command without inventing queued run IDs", async () => {
+  const { s, first, queued, emit } = await queuedBehindBusyTurn();
   const item: Control["QueueItem"] = { queueItemId: "actual-native-q", version: 1, kind: "message", operationId: queued.operationId, state: "queued", position: 0, text: "later literal message", commandName: null, expectedConfigVersion: 1, replacesOperationId: null };
   await emit(5, { kind: "queue-changed", queueVersion: 1, item });
   await emit(6, { kind: "session-state", session: { ...s.session, version: 4, state: "busy", activeRunId: first.runId, activeTurnId: first.turnId, nextTurnOrdinal: 2, queueVersion: 1, sessionEventCursor: 6 } });
@@ -39,15 +45,7 @@ test("same-controller native queue admission automatically gets a new idle-bound
 });
 
 test("idle admission refusal preserves the observed native queue until an actual suspension event", async () => {
-  f = await fixture(); const s = await admittedSession(f); const c = await appliedController(f, s);
-  const controller = { controllerLeaseId: c.lease.controllerLeaseId, expectedControllerVersion: c.lease.version };
-  const request: Control["MessageSubmit"] = { expectedSessionVersion: 2, expectedConfigVersion: 1, controller, text: "first", interpretation: "literal-message", busyPolicy: "reject", association: { mode: "ad-hoc", profileConsentVersion: 1 } };
-  const first = await success<Control["TurnReceipt"]>(await f.call(`${s.path}/messages`, { method: "POST", cookie: f.cookie, body: request })); await s.peer.next("command");
-  const emit = async (seq: number, event: object) => { s.peer.send("session-event", { sessionId: s.session.sessionId, projectId: f.project.id, checkoutId: "checkout", sessionEventSeq: seq, observedAt: new Date().toISOString(), ...event }); await s.peer.next("session-event-ack"); };
-  await emit(4, { kind: "session-state", session: { ...s.session, version: 3, state: "busy", activeRunId: first.runId, activeTurnId: first.turnId, nextTurnOrdinal: 2, sessionEventCursor: 4 } });
-  const queued = await success<Control["TurnReceipt"]>(await f.call(`${s.path}/messages`, { method: "POST", cookie: f.cookie, body: { ...request, expectedSessionVersion: 3, text: "later literal message", busyPolicy: "enqueue" } }));
-  expect(queued.status).toBe("queued"); expect(queued.runId).toBeNull(); expect(queued.turnId).toBeNull(); expect(queued.queueItemId).toBeNull();
-  const queueCommand = await s.peer.next("session-command"); expect((queueCommand.payload as { kind: string }).kind).toBe("submit-message");
+  const { s, first, queued, emit } = await queuedBehindBusyTurn();
   const item: Control["QueueItem"] = { queueItemId: "actual-native-q", version: 1, kind: "message", operationId: queued.operationId, state: "queued", position: 0, text: "later literal message", commandName: null, expectedConfigVersion: 1, replacesOperationId: null };
   await emit(5, { kind: "queue-changed", queueVersion: 1, item });
   await emit(6, { kind: "session-state", session: { ...s.session, version: 4, state: "busy", activeRunId: first.runId, activeTurnId: first.turnId, nextTurnOrdinal: 2, queueVersion: 1, sessionEventCursor: 6 } });

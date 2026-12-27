@@ -16,7 +16,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describeUseToolApproval, isMcpToolCall } from "./approval-render";
+import { isMcpToolCall } from "./approval-render";
 import { evaluateShellApproval } from "../commands/shell-approval";
 import { createMcpRuntime } from "./runtime";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -95,17 +95,6 @@ describe("AC9 — one renderer, and neither surface re-derives it", () => {
     const genericBranch = shell.indexOf('if (tool !== "shell_exec") {');
     expect(mcpBranch).toBeGreaterThanOrEqual(0);
     expect(genericBranch).toBeGreaterThan(mcpBranch);
-  });
-
-  test("the renderer needs no terminal, which is why it can be tested at all", () => {
-    // Asserted by calling it with nothing mocked. If it ever grew a
-    // dependency on `otui`, a renderer, or process state, this would
-    // stop compiling or stop running — and the class table next door
-    // would have to be rewritten as a TUI test, which is how the
-    // rendering came to be untested in the first place.
-    const described = describeUseToolApproval('{"tool_name":"a__b","tool_input":{"x":1}}');
-    expect(described.server).toBe("a");
-    expect(described.tool).toBe("b");
   });
 });
 

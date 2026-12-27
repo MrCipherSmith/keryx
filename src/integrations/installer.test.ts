@@ -170,10 +170,6 @@ describe("resolveSurfaceSelection", () => {
 // `explicitlySelected`, so doctor ran exactly as if `--surface` had been
 // omitted — R2-F5's round-3 info note).
 describe("doctorIntegration: unknown --surface selector", () => {
-  test("an unknown selector throws, same message shape as resolveSurfaceSelection", () => {
-    expect(doctorIntegration("/nonexistent", "claude", { surfaces: ["bogus-selector"] })).rejects.toThrow(/bogus-selector/);
-  });
-
   test("a known selector (an opt-in surface never installed) does not throw", async () => {
     await withMetaproject(async (root) => {
       const result = await doctorIntegration(root, "claude", { surfaces: ["agents"] });
@@ -573,20 +569,16 @@ describe("F7: a malformed install-state file never crashes doctor/install/uninst
     await writeFile(file, content, "utf8");
   }
 
-  test("invalid JSON: readInstallState returns undefined, doctor reports a problem instead of throwing", async () => {
+  test.each([
+    ["invalid JSON", "{ not json"],
+    ["valid JSON but wrong shape (missing schemaVersion/installedModules)", JSON.stringify({ foo: "bar" })],
+    [
+      "installedModules: [null]",
+      JSON.stringify({ schemaVersion: "1.0.0", target: "claude", installedModules: [null], recordedAt: "2026-10-05T00:00:00.000Z" }),
+    ],
+  ])("%s: readInstallState returns undefined, doctor reports a problem instead of throwing", async (_label, content) => {
     await withMetaproject(async (root) => {
-      await writeMalformedState(root, "claude", "{ not json");
-      expect(await readInstallState(root, "claude")).toBeUndefined();
-
-      const doctor = await doctorIntegration(root, "claude");
-      expect(doctor.problems.some((p) => p.includes("install-state unreadable"))).toBe(true);
-      expect(doctor.ok).toBe(false);
-    });
-  });
-
-  test("valid JSON but wrong shape (missing schemaVersion/installedModules): same treatment", async () => {
-    await withMetaproject(async (root) => {
-      await writeMalformedState(root, "claude", JSON.stringify({ foo: "bar" }));
+      await writeMalformedState(root, "claude", content);
       expect(await readInstallState(root, "claude")).toBeUndefined();
 
       const doctor = await doctorIntegration(root, "claude");
@@ -708,6 +700,9 @@ describe("N2 (round 2): uninstall presence is judged PER SURFACE, not by a senti
     await withMetaproject(async (root) => {
       await installIntegration(root, "claude", { surfaces: ["security-check-output"] });
 
+      const dryRun = await uninstallIntegration(root, "claude", { surfaces: ["security-check-input"], dryRun: true });
+      expect(dryRun.results[0]!.status).toBe("nothing-to-remove");
+
       const uninstall = await uninstallIntegration(root, "claude", { surfaces: ["security-check-input"] });
       expect(uninstall.results[0]!.status).toBe("nothing-to-remove");
 
@@ -715,14 +710,6 @@ describe("N2 (round 2): uninstall presence is judged PER SURFACE, not by a senti
       const doctor = await doctorIntegration(root, "claude");
       const output = doctor.surfaces.find((s) => s.surfaceId === "security-check-output")!;
       expect(output.live).toBe("valid");
-    });
-  });
-
-  test("claude: installing only security-check-output, dry-run uninstalling security-check-input also reports nothing-to-remove", async () => {
-    await withMetaproject(async (root) => {
-      await installIntegration(root, "claude", { surfaces: ["security-check-output"] });
-      const dryRun = await uninstallIntegration(root, "claude", { surfaces: ["security-check-input"], dryRun: true });
-      expect(dryRun.results[0]!.status).toBe("nothing-to-remove");
     });
   });
 
@@ -787,17 +774,6 @@ describe("F7 (round 2): a malformed RECORD inside installedModules invalidates t
       "utf8",
     );
   }
-
-  test("installedModules: [null] — readInstallState returns undefined, doctor reports a problem instead of crashing", async () => {
-    await withMetaproject(async (root) => {
-      await writeState(root, "claude", [null]);
-      expect(await readInstallState(root, "claude")).toBeUndefined();
-
-      const doctor = await doctorIntegration(root, "claude");
-      expect(doctor.problems.some((p) => p.includes("install-state unreadable"))).toBe(true);
-      expect(doctor.ok).toBe(false);
-    });
-  });
 
   test("installedModules with a record missing moduleId — same treatment, install repairs the file", async () => {
     await withMetaproject(async (root) => {

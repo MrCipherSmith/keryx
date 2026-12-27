@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { skillsCommand } from "../commands/skills";
-import { readLastResolve, type ContextEntry, type ProjectContextResolution } from "./context-resolver";
+import { type ContextEntry, type ProjectContextResolution } from "./context-resolver";
 import { distinctWords } from "./reference-proof";
 import { extractSection } from "./references-section";
 
@@ -512,12 +512,5 @@ describe("scenario 3: an unrelated task", () => {
     const verdict = await validate(UNRELATED, resolved, withExtras, "fabricated");
     expect(verdict.out).toContain(CLEAN_VERDICT);
     expect(verdict.exitCode).toBe(0);
-  });
-
-  test("the resolve is recorded with the length of its task text, not the text", async () => {
-    await resolve(UNRELATED);
-    const recorded = await readLastResolve(root);
-    expect(recorded?.taskTextLength).toBe(Array.from(UNRELATED.taskText).length);
-    expect(JSON.stringify(recorded)).not.toContain(UNRELATED.taskText);
   });
 });

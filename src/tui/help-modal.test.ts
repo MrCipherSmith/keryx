@@ -132,6 +132,8 @@ otuiTest("→ and ← switch tabs, in onboarding order, and wrap nowhere past th
   await h.mockInput.pressArrow("right");
   await h.flush();
   expect(handle?.activeTab()).toBe("look-and-feel");
+  // A tab with slash commands only still selects its first one.
+  expect(handle?.selectedEntry()).toBe("slash:/theme");
 
   await h.mockInput.pressArrow("left");
   await h.flush();
@@ -263,19 +265,6 @@ otuiTest("a theme change recolours the help modal's own body text", async () => 
     applyThemeId(previousThemeId);
     h.destroy();
   }
-});
-
-otuiTest("an empty group (none exist today, but the empty-state path is real) reports no commands rather than throwing", async () => {
-  const otui = requireOtui();
-  const h = await mountChrome(otui, { width: 100, height: 30 });
-  // "Look and feel" has slash commands only — proves the cli+slash merge, not an empty group.
-  const handle = openHelpModal(otui.core, h.chrome, {
-    onKeypress: keypressSource(h.renderer),
-    initialGroupSlug: "look-and-feel",
-  });
-  await h.flush();
-  expect(handle?.selectedEntry()).toBe("slash:/theme");
-  h.destroy();
 });
 
 // PR #669 review, AC6 test gaps.

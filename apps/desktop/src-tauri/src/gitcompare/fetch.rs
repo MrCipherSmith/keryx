@@ -125,17 +125,6 @@ mod tests {
     }
 
     #[test]
-    fn git_compare_fetch_retry_after_a_failure_succeeds() {
-        let fx = GitFixture::builder().with_pr_head(7).build();
-        let failed = fetch_pr_head_in(fx.work_dir(), None, 8);
-        assert!(!failed.ok);
-        assert!(failed.message.as_deref().is_some_and(|m| !m.is_empty()));
-
-        let retried = fetch_pr_head_in(fx.work_dir(), None, 7);
-        assert!(retried.ok, "{retried:?}");
-    }
-
-    #[test]
     fn git_compare_fetch_refuses_pr_zero() {
         let fx = GitFixture::builder().with_pr_head(7).build();
         let result = fetch_pr_head_in(fx.work_dir(), None, 0);

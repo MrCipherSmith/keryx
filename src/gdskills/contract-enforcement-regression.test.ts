@@ -1,6 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import { CONTRACTS, loadSchema, validateJson } from "./contracts";
 
+/** An analyze-mode `review-pr-feedback-output` result, shared by the rejected and the accepted case. */
+const ANALYZE_RESULT = {
+  status: "DONE",
+  mode: "analyze",
+  pr: "o/r#1",
+  head_sha: "0123abc",
+  collected: 0,
+  verdicts: {},
+  plan_items: 0,
+  summary: "s",
+  screen_status: "ran",
+  screened: 0,
+  excluded_for_injection: [],
+  filtered: [],
+};
+
 /**
  * AC6 of flow 213: the contracts that already refused something still refuse it.
  *
@@ -27,21 +43,7 @@ const REJECTING_PAYLOAD: Record<string, { payload: unknown; because: string }> =
     because: "a result whose status is outside the enum",
   },
   "review-pr-feedback-output": {
-    payload: {
-      status: "DONE",
-      mode: "analyze",
-      pr: "o/r#1",
-      head_sha: "0123abc",
-      collected: 0,
-      verdicts: {},
-      plan_items: 0,
-      summary: "s",
-      screen_status: "ran",
-      screened: 0,
-      excluded_for_injection: [],
-      filtered: [],
-      fix: { flow_id: "1", flow_status: "done", merged_into: "main", operator_confirmed: {} },
-    },
+    payload: { ...ANALYZE_RESULT, fix: { flow_id: "1", flow_status: "done", merged_into: "main", operator_confirmed: {} } },
     because: "an analyze-mode result carrying a populated fix",
   },
 };
@@ -76,24 +78,7 @@ describe("the contracts that refuse in production still refuse", () => {
     // If every payload were rejected, the tests above would pass with the
     // validator broken shut rather than working.
     const schema = await loadSchema("review-pr-feedback-output");
-    const errors = await validateJson(
-      {
-        status: "DONE",
-        mode: "analyze",
-        pr: "o/r#1",
-        head_sha: "0123abc",
-        collected: 0,
-        verdicts: {},
-        plan_items: 0,
-        summary: "s",
-        screen_status: "ran",
-        screened: 0,
-        excluded_for_injection: [],
-        filtered: [],
-        fix: null,
-      },
-      schema,
-    );
+    const errors = await validateJson({ ...ANALYZE_RESULT, fix: null }, schema);
     expect(errors).toEqual([]);
   });
 });

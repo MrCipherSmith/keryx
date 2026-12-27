@@ -99,19 +99,6 @@ test("readJsonObjectFile: an own `__proto__` member is data on the returned obje
   });
 });
 
-test("readJsonObjectFile: the returned object state does not promise a shape it did not check", async () => {
-  // The whole point of dropping the type parameter: what comes back is
-  // `Record<string, unknown>` — the fact that WAS verified — so a caller must
-  // narrow rather than receive a lie in the type. A payload that is an object
-  // but has none of the caller's fields is still `state: "object"`.
-  await withFile('{"unrelated":1}', async (file) => {
-    const read = await readJsonObjectFile(file);
-    expect(read.state).toBe("object");
-    if (read.state !== "object") return;
-    expect(read.value.gate).toBeUndefined();
-  });
-});
-
 test("readJsonFileOr is unchanged: it still returns non-object payloads verbatim and falls back only on a parse failure", async () => {
   // The migration must not move these. A reader that started returning the
   // fallback for arrays would break the honest callers quietly (T39 #4.3).

@@ -1,10 +1,7 @@
 import { describe, it, expect } from "bun:test";
 import os from "node:os";
-import path from "node:path";
 import {
   resolveKeryxHomeDir,
-  USER_STORE_DIRNAME,
-  userStoreRoot,
   userStorePaths,
 } from "./keryx-home";
 
@@ -32,32 +29,6 @@ describe("keryx-home", () => {
       const env: NodeJS.ProcessEnv = {};
       const result = resolveKeryxHomeDir(env);
       expect(result).toBe(os.homedir());
-    });
-  });
-
-  describe("USER_STORE_DIRNAME", () => {
-    it("is .keryx", () => {
-      expect(USER_STORE_DIRNAME).toBe(".keryx");
-    });
-  });
-
-  describe("userStoreRoot", () => {
-    it("appends .keryx to the resolved home dir", () => {
-      const env: NodeJS.ProcessEnv = { KERYX_HOME: "/test/home" };
-      const result = userStoreRoot(env);
-      expect(result).toBe(path.join("/test/home", ".keryx"));
-    });
-
-    it("respects explicit homeDir", () => {
-      const env: NodeJS.ProcessEnv = { KERYX_HOME: "/env/home" };
-      const result = userStoreRoot(env, "/explicit/home");
-      expect(result).toBe(path.join("/explicit/home", ".keryx"));
-    });
-
-    it("uses os.homedir when no env or explicit homeDir", () => {
-      const env: NodeJS.ProcessEnv = {};
-      const result = userStoreRoot(env);
-      expect(result).toBe(path.join(os.homedir(), ".keryx"));
     });
   });
 

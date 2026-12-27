@@ -86,7 +86,34 @@ test("tool-output source: the override never applies, badge URL still redacted a
 });
 
 test("credential-shaped query param NAME keeps redaction even from trusted-project", () => {
-  for (const query of ["?token=abc123", "?key=abc123", "?auth=abc123"]) {
+  // The gate is an allowlist: each of these is refused only because the name is
+  // not on it. They are spellings an earlier name denylist missed or passed.
+  for (const query of [
+    "?token=abc123",
+    "?key=abc123",
+    "?auth=abc123",
+    "?APIToken=abc123",
+    "?XTOKEN=abc123",
+    "?apitoken=abc123",
+    "?pw=hunter2",
+    "?sid=abc123",
+    "?authorization=abc123",
+    "?Authorization=abc123",
+    "?privatekey=abc123",
+    "?authkey=abc123",
+    "?accesskeyid=abc123",
+    "?accesskey_id=abc123",
+    "?access_key_id=abc123",
+    "?oldpassword=hunter2",
+    "?userapikey=abc123",
+    "?mytoken=abc123",
+    "?x_token=abc123",
+    "?code=abc123",
+    "?areacode=555",
+    "?monkey=1",
+    "?barcode=123",
+    "?note=hello",
+  ]) {
     const content = `<img src="https://img.shields.io/npm/v/x.svg${query}">`;
     const matches = detectExfil(content);
     const urlMatch = matches.find((m) => m.policyId === "egress.html-image-exfil");
@@ -112,74 +139,6 @@ test("a harmless query string (?style=flat, ?branch=main) does not block the ove
   expect(action).toBe("allow");
 });
 
-// R2-5 (flow 304, fix round 2): the credential-name gate above missed a
-// handful of real-world spellings entirely — `?APIToken=` (acronym+titlecase
-// compound the old camelCase split never broke apart), `?XTOKEN=` (all-caps,
-// no separator at all), `?apitoken=` (already-lowercase, no separator), and
-// `?pw=hunter2` (a short exact name that was never listed). R3-1 (fix round
-// 3) then replaced the whole denylist/segmenter with an ALLOWLIST of known
-// safe badge parameters — none of these names are on it, so each still keeps
-// redaction, but now because it is simply not a recognized name, not because
-// it matched a credential shape.
-test("credential-shaped query param NAME (round 2 spellings) keeps redaction even from trusted-project", () => {
-  for (const query of ["?APIToken=abc123", "?XTOKEN=abc123", "?apitoken=abc123", "?pw=hunter2", "?sid=abc123"]) {
-    const content = `<img src="https://img.shields.io/npm/v/x.svg${query}">`;
-    const matches = detectExfil(content);
-    const urlMatch = matches.find((m) => m.policyId === "egress.html-image-exfil");
-    expect(urlMatch).toBeDefined();
-    const action = egressSourceOverrideAction(
-      DEFAULT_SECURITY_CONFIG.policies.egress,
-      urlMatch!,
-      "trusted-project",
-    );
-    expect(action).toBeUndefined();
-  }
-});
-
-// R3-1 (flow 304, fix round 3): a third review round still found spellings a
-// credential-name DENYLIST missed (`authorization`, `Authorization`,
-// `privatekey`, `authkey`, `accesskeyid`, `accesskey_id`). None of these are
-// safe badge parameters either, so the allowlist that replaced the denylist
-// keeps redacting them too — for the same reason as any other unrecognized
-// name, which is the point: there is no more enumerating to do.
-test("credential-shaped query param NAME (round 3 spellings) keeps redaction even from trusted-project", () => {
-  for (const query of [
-    "?authorization=abc123",
-    "?Authorization=abc123",
-    "?privatekey=abc123",
-    "?authkey=abc123",
-    "?accesskeyid=abc123",
-    "?accesskey_id=abc123",
-  ]) {
-    const content = `<img src="https://img.shields.io/npm/v/x.svg${query}">`;
-    const urlMatch = detectExfil(content).find((m) => m.policyId === "egress.html-image-exfil");
-    expect(urlMatch).toBeDefined();
-    const action = egressSourceOverrideAction(
-      DEFAULT_SECURITY_CONFIG.policies.egress,
-      urlMatch!,
-      "trusted-project",
-    );
-    expect(action).toBeUndefined();
-  }
-});
-
-// R2-5: an unseparated compound built on a long, unambiguous stem — no
-// camelCase, no delimiter for segmentation to split on at all — must still be
-// caught. Under R3-1's allowlist this needs no segmenter at all: none of
-// these names are a recognized safe badge parameter, full stop.
-test("an unseparated credential-shaped compound (suffix/prefix) keeps redaction", () => {
-  for (const query of ["?oldpassword=hunter2", "?userapikey=abc123", "?mytoken=abc123"]) {
-    const content = `<img src="https://img.shields.io/npm/v/x.svg${query}">`;
-    const urlMatch = detectExfil(content).find((m) => m.policyId === "egress.html-image-exfil");
-    expect(urlMatch).toBeDefined();
-    const action = egressSourceOverrideAction(
-      DEFAULT_SECURITY_CONFIG.policies.egress,
-      urlMatch!,
-      "trusted-project",
-    );
-    expect(action).toBeUndefined();
-  }
-});
 
 // R3-1: the known SAFE badge-rendering parameters (shields.io, GitHub
 // Actions workflow badges, …) — the ones the design doc's own examples and
@@ -209,28 +168,6 @@ test("known safe badge query params still allow", () => {
   }
 });
 
-// R3-1: an ordinary word that is not itself a recognized badge parameter is
-// no longer treated as automatically safe just because it fails to LOOK
-// credential-shaped — the allowlist is deliberately the opposite of a
-// denylist. `areacode`/`monkey`/`barcode` were false-positive CONTROLS for
-// the old segment/stem/affix denylist (proving it did not over-match); under
-// the allowlist they are simply unrecognized names, so the override no
-// longer applies to them either. This is an intentional narrowing, not a
-// regression: nothing observed in this repo's own badges or the design doc's
-// examples uses a parameter outside `SAFE_BADGE_QUERY_PARAMS`.
-test("R3-1: an arbitrary unrecognized param name no longer gets the override, even though it is not credential-shaped", () => {
-  for (const query of ["?areacode=555", "?monkey=1", "?barcode=123", "?note=hello"]) {
-    const content = `<img src="https://img.shields.io/npm/v/x.svg${query}">`;
-    const urlMatch = detectExfil(content).find((m) => m.policyId === "egress.html-image-exfil");
-    expect(urlMatch).toBeDefined();
-    const action = egressSourceOverrideAction(
-      DEFAULT_SECURITY_CONFIG.policies.egress,
-      urlMatch!,
-      "trusted-project",
-    );
-    expect(action).toBeUndefined();
-  }
-});
 
 // R3-1: a SAFE-named parameter can still carry a credential in its VALUE — the
 // value-based secret/PII check applies regardless of how the names checked
@@ -324,15 +261,6 @@ test("R3V-1: protocol-relative badge URL with no userinfo still allows (//img.sh
     "trusted-project",
   );
   expect(action).toBe("allow");
-});
-
-// A relative destination (no host of its own, so `detectExfil` never even
-// produces a match for it) must stay unaffected by resolving against the
-// dummy base: it has no userinfo to carry either way.
-test("R3V-1: a relative destination is unaffected (./docs/logo.png)", () => {
-  const content = `![b](./docs/logo.png)`;
-  const matches = detectExfil(content);
-  expect(matches).toHaveLength(0);
 });
 
 test("mergeSecurityConfig: the shipped default is NOT materialized into policies.egress.sourceOverrides (F1)", () => {
@@ -463,29 +391,6 @@ test("F2 bypass: a `;`-separated query pair (not just `&`)", () => {
   const content = `<img src="https://img.shields.io/npm/v/x.svg?a=1;token=abc123">`;
   expect(overrideActionFor(content)).toBeUndefined();
 });
-
-test("F2 bypass: a credential stem compounded with an unrelated word (x_token)", () => {
-  const content = `<img src="https://img.shields.io/npm/v/x.svg?x_token=abc123">`;
-  expect(overrideActionFor(content)).toBeUndefined();
-});
-
-test("F2 bypass: a credential stem compounded with unrelated words (access_key_id)", () => {
-  const content = `<img src="https://img.shields.io/npm/v/x.svg?access_key_id=abc123">`;
-  expect(overrideActionFor(content)).toBeUndefined();
-});
-
-test("F2 bypass: an OAuth-shaped `code` param name", () => {
-  const content = `<img src="https://img.shields.io/npm/v/x.svg?code=abc123">`;
-  expect(overrideActionFor(content)).toBeUndefined();
-});
-
-// F2's control used to prove `barcode`/`areacode` were NOT false positives
-// for the old segment/stem denylist (they merely contain a stem's letters
-// with no word boundary). R3-1's allowlist has no such false-positive class
-// to guard against — an unrecognized name is simply unrecognized — so this
-// now documents the (intentional) narrowing instead: see "R3-1: an arbitrary
-// unrecognized param name…" above, which covers the same two names and
-// expects `undefined`, not `allow`.
 
 // F10 (review round 1): `egressSourceHasOverride` is what `guard.ts#redactRaw`
 // now consults to skip its second, config-aware detection pass. It must read

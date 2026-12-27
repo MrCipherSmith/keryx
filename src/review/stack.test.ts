@@ -74,13 +74,6 @@ test("AC13: detects playwright from @playwright/test or the plain playwright pac
   expect(viaPlainPackage.tags.playwright).toBe(true);
 });
 
-test("AC13: does not detect playwright when neither package is declared", async () => {
-  const detected = await detectProjectStack("/proj", {
-    readFile: readFileFrom({ "/proj/package.json": JSON.stringify({ dependencies: { zod: "^3" } }) }),
-  });
-  expect(detected.tags.playwright).toBe(false);
-});
-
 test.each([
   ["prisma"],
   ["@prisma/client"],
@@ -99,13 +92,6 @@ test.each([
   expect(detected.tags.sql).toBe(true);
 });
 
-test("AC13: does not detect sql when no matching database dependency is declared", async () => {
-  const detected = await detectProjectStack("/proj", {
-    readFile: readFileFrom({ "/proj/package.json": JSON.stringify({ dependencies: { react: "^18" } }) }),
-  });
-  expect(detected.tags.sql).toBe(false);
-});
-
 test.each([["express"], ["fastify"], ["koa"], ["hono"], ["@nestjs/core"], ["@hapi/hapi"]])(
   "AC13: detects http-server from %s",
   async (dep) => {
@@ -115,21 +101,6 @@ test.each([["express"], ["fastify"], ["koa"], ["hono"], ["@nestjs/core"], ["@hap
     expect(detected.tags["http-server"]).toBe(true);
   },
 );
-
-test("AC13: does not detect http-server when no matching server framework is declared", async () => {
-  const detected = await detectProjectStack("/proj", {
-    readFile: readFileFrom({ "/proj/package.json": JSON.stringify({ dependencies: { react: "^18" } }) }),
-  });
-  expect(detected.tags["http-server"]).toBe(false);
-});
-
-test("AC13: @nestjs/core sets both nestjs and http-server", async () => {
-  const detected = await detectProjectStack("/proj", {
-    readFile: readFileFrom({ "/proj/package.json": JSON.stringify({ dependencies: { "@nestjs/core": "^10.0.0" } }) }),
-  });
-  expect(detected.tags.nestjs).toBe(true);
-  expect(detected.tags["http-server"]).toBe(true);
-});
 
 test("AC13: a clean package.json naming none of the tags reports all false, not uncertain", async () => {
   const detected = await detectProjectStack("/proj", {

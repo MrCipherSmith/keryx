@@ -88,74 +88,58 @@ test("soft-wrapped and inline-formatted PR references become links", async () =>
   expect(host.querySelector(".md code")?.querySelector("a")).toBeNull();
 });
 
-test("the PR link menu opens above a link at the bottom edge and stays on screen", async () => {
+/** Renders a PR link whose top is read from `linkTop`, opens its 70px menu, runs `check` and restores the geometry stubs. */
+async function withPrMenu(linkTop: () => number, check: () => void | Promise<void>) {
+  await act(() => root.render(null));
   const original = Element.prototype.getBoundingClientRect;
   const offsetDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
   Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get(this: HTMLElement) { return this.classList.contains("menu") ? 70 : 0; } });
-  const viewport = window.innerHeight;
   const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 10, right: 110, width: 100, height, x: 10, y: top, toJSON: () => ({}) }) as DOMRect;
   Element.prototype.getBoundingClientRect = function (this: Element) {
-    return this.classList.contains("menu") ? rect(0, 70) : this.tagName === "A" ? rect(viewport - 5, 14) : original.call(this);
+    return this.classList.contains("menu") ? rect(0, 70) : this.tagName === "A" ? rect(linkTop(), 14) : original.call(this);
   };
   try {
     await act(() => root.render(createElement(Markdown, { text: "See PR #1254", prLinks: { repository: "example/project", openExternal: () => {}, openInternal: () => {} } })));
     await act(() => { host.querySelector(".md a")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await check();
+  } finally {
+    Element.prototype.getBoundingClientRect = original;
+    if (offsetDescriptor) Object.defineProperty(HTMLElement.prototype, "offsetHeight", offsetDescriptor);
+    else Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
+  }
+}
+
+test("the PR link menu opens above a link at the bottom edge and stays on screen", async () => {
+  const viewport = window.innerHeight;
+  await withPrMenu(() => viewport - 5, () => {
     const menu = host.querySelector<HTMLElement>('[role="menu"]');
     expect(menu).not.toBeNull();
     const top = parseFloat(menu?.style.top ?? "NaN");
     expect(top >= 8).toBe(true);
     expect(top + 70 <= viewport - 8).toBe(true);
     expect(top + 70 <= viewport - 5 - 4).toBe(true);
-  } finally {
-    Element.prototype.getBoundingClientRect = original;
-    if (offsetDescriptor) Object.defineProperty(HTMLElement.prototype, "offsetHeight", offsetDescriptor);
-    else Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
-  }
+  });
 });
 
 test("the PR link menu opens below a link at the top edge", async () => {
-  await act(() => root.render(null));
-  const original = Element.prototype.getBoundingClientRect;
-  const offsetDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
-  Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get(this: HTMLElement) { return this.classList.contains("menu") ? 70 : 0; } });
-  const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 10, right: 110, width: 100, height, x: 10, y: top, toJSON: () => ({}) }) as DOMRect;
-  Element.prototype.getBoundingClientRect = function (this: Element) {
-    return this.classList.contains("menu") ? rect(0, 70) : this.tagName === "A" ? rect(5, 14) : original.call(this);
-  };
-  try {
-    await act(() => root.render(createElement(Markdown, { text: "See PR #1254", prLinks: { repository: "example/project", openExternal: () => {}, openInternal: () => {} } })));
-    await act(() => { host.querySelector(".md a")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+  await withPrMenu(() => 5, () => {
     const menu = host.querySelector<HTMLElement>('[role="menu"]');
     expect(menu).not.toBeNull();
     const top = parseFloat(menu?.style.top ?? "NaN");
     expect(top >= 5 + 14 + 4).toBe(true);
-  } finally {
-    Element.prototype.getBoundingClientRect = original;
-    if (offsetDescriptor) Object.defineProperty(HTMLElement.prototype, "offsetHeight", offsetDescriptor);
-    else Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
-  }
+  });
 });
 
 test("the PR link menu closes on scroll only once its link has moved", async () => {
-  await act(() => root.render(null));
-  const original = Element.prototype.getBoundingClientRect;
   let linkTop = 100;
-  const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 10, right: 110, width: 100, height, x: 10, y: top, toJSON: () => ({}) }) as DOMRect;
-  Element.prototype.getBoundingClientRect = function (this: Element) {
-    return this.tagName === "A" ? rect(linkTop, 14) : original.call(this);
-  };
-  try {
-    await act(() => root.render(createElement(Markdown, { text: "See PR #1254", prLinks: { repository: "example/project", openExternal: () => {}, openInternal: () => {} } })));
-    await act(() => { host.querySelector(".md a")?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+  await withPrMenu(() => linkTop, async () => {
     expect(host.querySelector('[role="menu"]')).not.toBeNull();
     await act(() => { window.dispatchEvent(new Event("scroll")); });
     expect(host.querySelector('[role="menu"]')).not.toBeNull();
     linkTop = 120;
     await act(() => { window.dispatchEvent(new Event("scroll")); });
     expect(host.querySelector('[role="menu"]')).toBeNull();
-  } finally {
-    Element.prototype.getBoundingClientRect = original;
-  }
+  });
 });
 
 test("an explicit PR link of another repository opens like any other, whatever the project's remote is", async () => {

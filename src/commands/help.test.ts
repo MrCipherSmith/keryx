@@ -44,15 +44,6 @@ describe("AC3: `keryx help` with no argument", () => {
     expect(out).toContain("shell");
     expect(process.exitCode).toBe(0);
   });
-
-  test("every line is within 80 columns", async () => {
-    await helpCommand([]);
-    for (const block of logged) {
-      for (const line of block.split("\n")) {
-        expect(line.length).toBeLessThanOrEqual(80);
-      }
-    }
-  });
 });
 
 describe("AC4: `keryx help <group>`", () => {

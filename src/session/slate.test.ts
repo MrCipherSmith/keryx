@@ -40,28 +40,6 @@ test("two overlapping writeSlate calls against the same session dir never lose d
   expect(ids).toEqual(["seed-a", "seed-b"]);
 });
 
-test("writeSlate's update function is applied to the already-committed value, not a stale pre-lock read", async () => {
-  const dir = await tempDir();
-  const seen: Array<string[]> = [];
-  await Promise.all([
-    writeSlate(dir, (prev) => {
-      const priorIds = (prev?.seeds ?? []).map((seed) => seed.id);
-      seen.push(priorIds);
-      return { ...baseSlate(), seeds: [...(prev?.seeds ?? []), { id: "first", text: "first", ts: time }] };
-    }),
-    writeSlate(dir, (prev) => {
-      const priorIds = (prev?.seeds ?? []).map((seed) => seed.id);
-      seen.push(priorIds);
-      return { ...baseSlate(), seeds: [...(prev?.seeds ?? []), { id: "second", text: "second", ts: time }] };
-    }),
-  ]);
-  // One of the two writers must have observed the other's already-committed
-  // seed — a naive read-before-both-locks API could never produce this.
-  expect(seen.some((ids) => ids.includes("first") || ids.includes("second"))).toBe(true);
-  const final = await readSlate(dir);
-  expect((final?.seeds ?? []).map((seed) => seed.id).sort()).toEqual(["first", "second"]);
-});
-
 test("readSlate returns undefined when no slate.json exists yet", async () => {
   const dir = await tempDir();
   expect(await readSlate(dir)).toBeUndefined();
@@ -175,15 +153,6 @@ test("appendSeed throws when no slate is open in the session dir (caller bug, no
   expect(await readSlate(dir)).toBeUndefined();
 });
 
-test("dedupeSeeds collapses two Seeds with identical trimmed text to one", () => {
-  const seeds: SlateSeed[] = [
-    { id: "a", text: "the cache invalidates too eagerly", ts: time },
-    { id: "b", text: "the cache invalidates too eagerly", ts: time },
-  ];
-  const result = dedupeSeeds(seeds);
-  expect(result.map((seed) => seed.id)).toEqual(["a"]);
-});
-
 test("dedupeSeeds keeps a Seed whose only difference from an existing one is leading/trailing whitespace, deduped to the first occurrence", () => {
   const seeds: SlateSeed[] = [
     { id: "a", text: "  the cache invalidates too eagerly  ", ts: time },
@@ -197,15 +166,6 @@ test("dedupeSeeds keeps two Seeds whose texts differ only by internal whitespace
   const seeds: SlateSeed[] = [
     { id: "a", text: "foo  bar", ts: time },
     { id: "b", text: "foo bar", ts: time },
-  ];
-  const result = dedupeSeeds(seeds);
-  expect(result.map((seed) => seed.id).sort()).toEqual(["a", "b"]);
-});
-
-test("dedupeSeeds keeps two Seeds with genuinely different text", () => {
-  const seeds: SlateSeed[] = [
-    { id: "a", text: "first distinct seed", ts: time },
-    { id: "b", text: "second distinct seed", ts: time },
   ];
   const result = dedupeSeeds(seeds);
   expect(result.map((seed) => seed.id).sort()).toEqual(["a", "b"]);

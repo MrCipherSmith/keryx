@@ -213,6 +213,8 @@ describe("a listener the CLI can start executes a turn", () => {
     if (!stored.ok) {
       return;
     }
+    // The record is the thing and the responses are views of it: it names the session the caller was handed.
+    expect(stored.value.sessionId).toBe(body.sessionId);
     // NOT `toBeDefined()`, which is satisfied by "completed" — the value this
       // assertion was rewritten to stop accepting. There is no offline
       // configuration in which the production assembly completes a turn, so the
@@ -489,25 +491,6 @@ describe("a listener the CLI can start executes a turn", () => {
     expect(kinds.at(-1)).toBe("turn.finished");
     for (const event of stored.ok ? stored.value : []) {
       expect(stream).toContain(`id: ${event.seq}\n`);
-    }
-  }, 30_000);
-
-  test("the terminal result is on disk under the turn the socket reported", async () => {
-    // The record is the thing and the responses are views of it. If the id the
-    // caller was handed does not name a record, every later request they make
-    // is about a turn that does not exist.
-    origin = await listen();
-    const accepted = (await (await submit("say something")).json()) as { turnId: string; sessionId: string };
-
-    const stored = readTurnRecord(accepted.turnId, configDir);
-    expect(stored.ok).toBe(true);
-    if (stored.ok) {
-      expect(stored.value.sessionId).toBe(accepted.sessionId);
-      // NOT `toBeDefined()`, which is satisfied by "completed" — the value this
-      // assertion was rewritten to stop accepting. There is no offline
-      // configuration in which the production assembly completes a turn, so the
-      // honest statement is which outcomes ARE reachable.
-      expect(["failed", "refused", "cancelled"]).toContain(stored.value.result?.outcome ?? "missing");
     }
   }, 30_000);
 

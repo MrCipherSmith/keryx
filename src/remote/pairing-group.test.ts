@@ -251,16 +251,6 @@ describe("only the paired operator can nominate a group", () => {
     expect(api.callCount("getChat")).toBe(0);
   });
 
-  test("before anybody is paired, a group event nominates nothing yet", async () => {
-    const api = new FakeBotApi({ chatId: GROUP, botId: BOT_ID });
-    const pairing = await openPairing(api);
-    api.pushMyChatMember({ fromId: OPERATOR });
-    await settle();
-    await settle();
-    expect(pairing.snapshot().state).toBe("waiting-for-user");
-    expect(api.callCount("getChat")).toBe(0);
-  });
-
   test("the bot leaving a group, or being added to a private chat, nominates nothing", async () => {
     const api = new FakeBotApi({ chatId: GROUP, botId: BOT_ID });
     const pairing = await pairedOperator(api);

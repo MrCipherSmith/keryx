@@ -671,18 +671,6 @@ describe("flow 307 AC1: deterministic signals, computed before Jev is asked", ()
       expect(port.calls.filter((c) => c.op === "runInfo").length).toBe(1);
     });
 
-    test("without a shared runInfoCache, the same read is repeated once per job (the bug this fixes)", async () => {
-      const port = threeJobFixture();
-      for (const jobName of ["job-a", "job-b", "job-c"]) {
-        await computeCiSignals(
-          port,
-          { runId: "9", jobName, testName: undefined, rawLog: "", headSha: "deadbeef", workflowName: "CI" },
-          fakeGitShow(),
-        );
-      }
-      expect(port.calls.filter((c) => c.op === "runInfo").length).toBe(3);
-    });
-
     // Flow 326, AC6 (CI-triage leftover from PR #713): `getRunInfo` caches a
     // REJECTED promise exactly the same way it caches a resolved one — a run
     // whose own job list cannot be read stays unreadable for every later job
@@ -792,15 +780,6 @@ describe("flow 307 AC1: deterministic signals, computed before Jev is asked", ()
       expect(port.calls.filter((c) => c.op === "priorAttempts")).toHaveLength(0);
       expect(port.calls.filter((c) => c.op === "changedFiles")).toHaveLength(0);
       expect(port.calls.filter((c) => c.op === "runsForHeadSha")).toHaveLength(0);
-    });
-
-    test("omitting precomputed falls back to reading the port directly, unchanged from before this field existed", async () => {
-      const port = createFixtureCiPort({
-        attempts: { "9": [{ attempt: 1, jobs: [{ name: "j", conclusion: "success" }] }] },
-      });
-      const signals = await computeCiSignals(port, { runId: "9", jobName: "j", testName: undefined, rawLog: "", headSha: "deadbeef", workflowName: "CI" }, fakeGitShow());
-      expect(signals.rerun.samePassedOnPriorAttempt).toBe(true);
-      expect(port.calls.some((c) => c.op === "priorAttempts")).toBe(true);
     });
   });
 

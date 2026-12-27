@@ -41,13 +41,6 @@ describe("readStdinBounded byte cap (O2-6)", () => {
     expect(receivedBytes).toBeLessThanOrEqual(LEARN_OBSERVE_MAX_STDIN_BYTES + 1024 * 1024);
   });
 
-  test("a custom maxBytes is honored", async () => {
-    const totalBytes = 4 * 1024 * 1024;
-    const receivedBytes = await readWithHelper(totalBytes, 2048);
-    expect(receivedBytes).toBeLessThan(totalBytes);
-    expect(receivedBytes).toBeLessThanOrEqual(2048 + 1024 * 1024);
-  });
-
   test("stdin smaller than the passed cap is read in full", async () => {
     const totalBytes = 4096;
     const receivedBytes = await readWithHelper(totalBytes, 1024 * 1024 + 1);

@@ -303,14 +303,6 @@ test("F5c: the default runner does NOT put the child in its own process group (p
   }
 });
 
-test("shell_exec passes the command through to the runner", async () => {
-  const { run, calls } = recordingRunner();
-  const tool = shellExecTool("/proj", run);
-  const result = await tool.invoke({ command: "git status" });
-  expect(calls).toEqual(["git status"]);
-  expect(result.isError).toBe(false);
-});
-
 test("shell_exec errors on a missing command WITHOUT invoking the runner", async () => {
   const { run, calls } = recordingRunner();
   const tool = shellExecTool("/proj", run);

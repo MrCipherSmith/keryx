@@ -365,58 +365,45 @@ function assistantMessageWithReplay(content: string, replay: ProviderReplayItem[
   return { role: "assistant", content, reasoning: { replay } };
 }
 
+/** Sends user / prior assistant / user through the engine and returns the assistant message on the wire. */
+async function sentAssistantMessage(
+  requestId: string,
+  reasoning: NonNullable<OpenAiCompatCapabilityGrant["reasoning"]>,
+  prior: NormalizedMessage,
+  overrides: Partial<NormalizedRequest> = {},
+): Promise<Record<string, unknown> | undefined> {
+  const sse = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' + "data: [DONE]\n\n";
+  const { fetch, calls } = fetchMockFor(sse);
+  const grant: OpenAiCompatCapabilityGrant = { network: true, baseUrl: identity.defaultBaseUrl, allowLoopback: true, reasoning };
+  const provider = new OpenAiCompatEngine({ fetch, grant }, identity);
+  const request = buildRequest(requestId, {
+    messages: [{ role: "user", content: "hi" }, prior, { role: "user", content: "again" }],
+    ...overrides,
+  });
+  for await (const _ of provider.stream(request, { attemptId: `att-${requestId}` })) {
+    // drain
+  }
+
+  expect(calls).toHaveLength(1);
+  const body = JSON.parse(String(calls[0]?.init?.body)) as { messages: Array<Record<string, unknown>> };
+  return body.messages.find((m) => m.role === "assistant");
+}
+
 describe("AC7 — request building: replay: \"deepseek\"", () => {
   test("with tools: a prior assistant message's owned reasoning_content item is sent as reasoning_content", async () => {
-    const sse = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' + "data: [DONE]\n\n";
-    const { fetch, calls } = fetchMockFor(sse);
-    const grant: OpenAiCompatCapabilityGrant = {
-      network: true,
-      baseUrl: identity.defaultBaseUrl,
-      allowLoopback: true,
-      reasoning: { replay: "deepseek" },
-    };
-    const provider = new OpenAiCompatEngine({ fetch, grant }, identity);
-    const priorAssistant = assistantMessageWithReplay("earlier answer", [
+    const prior = assistantMessageWithReplay("earlier answer", [
       { providerId: COMPAT_REPLAY_PROVIDER_ID, kind: "reasoning_content", data: "earlier reasoning" },
     ]);
-    const request = buildRequest("deepseek-tools", {
-      messages: [{ role: "user", content: "hi" }, priorAssistant, { role: "user", content: "again" }],
-      tools: oneTool,
-    });
-    for await (const _ of provider.stream(request, { attemptId: "att-deepseek-tools" })) {
-      // drain
-    }
-
-    expect(calls).toHaveLength(1);
-    const body = JSON.parse(String(calls[0]?.init?.body)) as { messages: Array<Record<string, unknown>> };
-    const assistantMsg = body.messages.find((m) => m.role === "assistant");
+    const assistantMsg = await sentAssistantMessage("deepseek-tools", { replay: "deepseek" }, prior, { tools: oneTool });
     expect(assistantMsg?.reasoning_content).toBe("earlier reasoning");
     expect(assistantMsg?.content).toBe("earlier answer");
   });
 
   test("without tools: the same owned reasoning_content item is NOT sent", async () => {
-    const sse = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' + "data: [DONE]\n\n";
-    const { fetch, calls } = fetchMockFor(sse);
-    const grant: OpenAiCompatCapabilityGrant = {
-      network: true,
-      baseUrl: identity.defaultBaseUrl,
-      allowLoopback: true,
-      reasoning: { replay: "deepseek" },
-    };
-    const provider = new OpenAiCompatEngine({ fetch, grant }, identity);
-    const priorAssistant = assistantMessageWithReplay("earlier answer", [
+    const prior = assistantMessageWithReplay("earlier answer", [
       { providerId: COMPAT_REPLAY_PROVIDER_ID, kind: "reasoning_content", data: "earlier reasoning" },
     ]);
-    const request = buildRequest("deepseek-no-tools", {
-      messages: [{ role: "user", content: "hi" }, priorAssistant, { role: "user", content: "again" }],
-    });
-    for await (const _ of provider.stream(request, { attemptId: "att-deepseek-no-tools" })) {
-      // drain
-    }
-
-    expect(calls).toHaveLength(1);
-    const body = JSON.parse(String(calls[0]?.init?.body)) as { messages: Array<Record<string, unknown>> };
-    const assistantMsg = body.messages.find((m) => m.role === "assistant");
+    const assistantMsg = await sentAssistantMessage("deepseek-no-tools", { replay: "deepseek" }, prior);
     expect(assistantMsg?.reasoning_content).toBeUndefined();
     expect(assistantMsg?.content).toBe("earlier answer");
   });
@@ -426,55 +413,19 @@ describe("AC7 — request building: replay: \"deepseek\"", () => {
 
 describe("AC7 — request building: replay: \"minimax\"", () => {
   test("a raw_content item REPLACES the message's content verbatim", async () => {
-    const sse = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' + "data: [DONE]\n\n";
-    const { fetch, calls } = fetchMockFor(sse);
-    const grant: OpenAiCompatCapabilityGrant = {
-      network: true,
-      baseUrl: identity.defaultBaseUrl,
-      allowLoopback: true,
-      reasoning: { format: "inline-tags", replay: "minimax" },
-    };
-    const provider = new OpenAiCompatEngine({ fetch, grant }, identity);
-    const priorAssistant = assistantMessageWithReplay("answer", [
+    const prior = assistantMessageWithReplay("answer", [
       { providerId: COMPAT_REPLAY_PROVIDER_ID, kind: "raw_content", data: "<think>reasoning</think>answer" },
     ]);
-    const request = buildRequest("minimax-raw", {
-      messages: [{ role: "user", content: "hi" }, priorAssistant, { role: "user", content: "again" }],
-    });
-    for await (const _ of provider.stream(request, { attemptId: "att-minimax-raw" })) {
-      // drain
-    }
-
-    expect(calls).toHaveLength(1);
-    const body = JSON.parse(String(calls[0]?.init?.body)) as { messages: Array<Record<string, unknown>> };
-    const assistantMsg = body.messages.find((m) => m.role === "assistant");
+    const assistantMsg = await sentAssistantMessage("minimax-raw", { format: "inline-tags", replay: "minimax" }, prior);
     expect(assistantMsg?.content).toBe("<think>reasoning</think>answer");
   });
 
   test("a reasoning_details item is attached as reasoning_details, content unchanged", async () => {
-    const sse = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' + "data: [DONE]\n\n";
-    const { fetch, calls } = fetchMockFor(sse);
-    const grant: OpenAiCompatCapabilityGrant = {
-      network: true,
-      baseUrl: identity.defaultBaseUrl,
-      allowLoopback: true,
-      reasoning: { format: "split", replay: "minimax" },
-    };
-    const provider = new OpenAiCompatEngine({ fetch, grant }, identity);
     const details = [{ type: "reasoning.text", text: "hi" }];
-    const priorAssistant = assistantMessageWithReplay("answer text", [
+    const prior = assistantMessageWithReplay("answer text", [
       { providerId: COMPAT_REPLAY_PROVIDER_ID, kind: "reasoning_details", data: details },
     ]);
-    const request = buildRequest("minimax-details", {
-      messages: [{ role: "user", content: "hi" }, priorAssistant, { role: "user", content: "again" }],
-    });
-    for await (const _ of provider.stream(request, { attemptId: "att-minimax-details" })) {
-      // drain
-    }
-
-    expect(calls).toHaveLength(1);
-    const body = JSON.parse(String(calls[0]?.init?.body)) as { messages: Array<Record<string, unknown>> };
-    const assistantMsg = body.messages.find((m) => m.role === "assistant");
+    const assistantMsg = await sentAssistantMessage("minimax-details", { format: "split", replay: "minimax" }, prior);
     expect(assistantMsg?.reasoning_details).toEqual(details);
     expect(assistantMsg?.content).toBe("answer text");
   });
@@ -484,57 +435,20 @@ describe("AC7 — request building: replay: \"minimax\"", () => {
 
 describe("AC7 — a replay item with a foreign providerId is ignored", () => {
   test("deepseek: a reasoning_content item stamped by another adapter is not sent", async () => {
-    const sse = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' + "data: [DONE]\n\n";
-    const { fetch, calls } = fetchMockFor(sse);
-    const grant: OpenAiCompatCapabilityGrant = {
-      network: true,
-      baseUrl: identity.defaultBaseUrl,
-      allowLoopback: true,
-      reasoning: { replay: "deepseek" },
-    };
-    const provider = new OpenAiCompatEngine({ fetch, grant }, identity);
-    const priorAssistant = assistantMessageWithReplay("earlier answer", [
+    const prior = assistantMessageWithReplay("earlier answer", [
       { providerId: "anthropic", kind: "reasoning_content", data: "not ours" },
     ]);
-    const request = buildRequest("foreign-provider-id", {
-      messages: [{ role: "user", content: "hi" }, priorAssistant, { role: "user", content: "again" }],
-      tools: oneTool,
-    });
-    for await (const _ of provider.stream(request, { attemptId: "att-foreign" })) {
-      // drain
-    }
-
-    expect(calls).toHaveLength(1);
-    const body = JSON.parse(String(calls[0]?.init?.body)) as { messages: Array<Record<string, unknown>> };
-    const assistantMsg = body.messages.find((m) => m.role === "assistant");
+    const assistantMsg = await sentAssistantMessage("foreign-provider-id", { replay: "deepseek" }, prior, { tools: oneTool });
     expect(assistantMsg?.reasoning_content).toBeUndefined();
     expect(assistantMsg?.content).toBe("earlier answer");
   });
 
   test("minimax: raw_content/reasoning_details items stamped by another adapter are not sent", async () => {
-    const sse = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' + "data: [DONE]\n\n";
-    const { fetch, calls } = fetchMockFor(sse);
-    const grant: OpenAiCompatCapabilityGrant = {
-      network: true,
-      baseUrl: identity.defaultBaseUrl,
-      allowLoopback: true,
-      reasoning: { format: "inline-tags", replay: "minimax" },
-    };
-    const provider = new OpenAiCompatEngine({ fetch, grant }, identity);
-    const priorAssistant = assistantMessageWithReplay("earlier answer", [
+    const prior = assistantMessageWithReplay("earlier answer", [
       { providerId: "gemini", kind: "raw_content", data: "<think>not ours</think>foo" },
       { providerId: "gemini", kind: "reasoning_details", data: [{ text: "not ours" }] },
     ]);
-    const request = buildRequest("foreign-provider-id-minimax", {
-      messages: [{ role: "user", content: "hi" }, priorAssistant, { role: "user", content: "again" }],
-    });
-    for await (const _ of provider.stream(request, { attemptId: "att-foreign-minimax" })) {
-      // drain
-    }
-
-    expect(calls).toHaveLength(1);
-    const body = JSON.parse(String(calls[0]?.init?.body)) as { messages: Array<Record<string, unknown>> };
-    const assistantMsg = body.messages.find((m) => m.role === "assistant");
+    const assistantMsg = await sentAssistantMessage("foreign-provider-id-minimax", { format: "inline-tags", replay: "minimax" }, prior);
     expect(assistantMsg?.content).toBe("earlier answer");
     expect(assistantMsg?.reasoning_details).toBeUndefined();
   });

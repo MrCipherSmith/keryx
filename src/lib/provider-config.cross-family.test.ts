@@ -18,7 +18,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   MODEL_FAMILY_HINTS,
-  crossFamilyCandidates,
   decideCrossFamilyReview,
   familyOf,
   llmProvidersConfigPath,
@@ -167,14 +166,6 @@ describe("AC10: cross-family review is opt-in and recorded", () => {
     expect(decision.reviewer_model).toBe("openai/gpt-4o-mini");
     // The same-family model the gateway also offers is never a candidate.
     expect(decision.candidates.map((candidate) => candidate.model)).toEqual(["openai/gpt-4o-mini"]);
-  });
-
-  test("the author's own family is never proposed as the reviewer", () => {
-    const candidates = crossFamilyCandidates(
-      [{ name: "anthropic", models: ["claude-opus-5"] }, { name: "openai", models: [] }],
-      "anthropic",
-    );
-    expect(candidates.map((candidate) => candidate.family)).toEqual(["openai"]);
   });
 });
 

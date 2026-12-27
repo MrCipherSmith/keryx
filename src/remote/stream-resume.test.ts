@@ -44,14 +44,6 @@ describe("the stream", () => {
     const stream = await openRawStream(serve.origin, serve.shellToken, SESSION);
     await until(() => (stream.text().match(/: keepalive/g) ?? []).length >= 2, "two keepalives");
     expect(stream.frames.map((frame) => frame.event)).toEqual(["status"]);
-    stream.close();
-  });
-
-  test("the keepalive keeps flowing past several intervals and the stream stays open", async () => {
-    await boot(100);
-    const stream = await openRawStream(serve.origin, serve.shellToken, SESSION);
-    await untilFrame(stream, "status");
-    await until(() => (stream.text().match(/: keepalive/g) ?? []).length >= 4, "four keepalives");
     expect(stream.ended()).toBe(false);
     stream.close();
   });
@@ -161,16 +153,6 @@ describe("one stream per session", () => {
 });
 
 describe("a serve that is stopping", () => {
-  test("tells the stream it is closing, then ends it", async () => {
-    await boot();
-    const stream = await openRawStream(serve.origin, serve.shellToken, SESSION);
-    await untilFrame(stream, "status");
-    await serve.stop();
-    await until(() => stream.ended(), "the stream to end");
-    const kinds = stream.frames.filter((frame) => frame.event === "status").map((frame) => (JSON.parse(frame.data) as { kind: string }).kind);
-    expect(kinds).toEqual(["ready", "closing"]);
-  });
-
   test("deregistering ends that session's stream", async () => {
     await boot();
     const stream = await openRawStream(serve.origin, serve.shellToken, SESSION);

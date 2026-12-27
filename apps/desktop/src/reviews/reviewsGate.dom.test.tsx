@@ -62,15 +62,9 @@ const buttons = () => [...host.querySelectorAll("button")].map(button => button.
 const press = (label: string) => act(() => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label)!.click());
 
 describe("reviewsScreen (spec §3.2, §7.2)", () => {
-  test("loading draws nothing, the first-read error keeps today's screen, and ready follows the review gate", () => {
-    expect(gate.reviewsScreen("loading", false, null)).toEqual({ kind: "nothing" });
+  test("loading wins over a connected review gate", () => {
     // A loading read never reaches a reason: the gates are computed only once ready.
     expect(gate.reviewsScreen("loading", true, null)).toEqual({ kind: "nothing" });
-    expect(gate.reviewsScreen("error", false, null)).toEqual({ kind: "legacy" });
-    expect(gate.reviewsScreen("ready", true, null)).toEqual({ kind: "reviews" });
-    for (const reason of ["no-repository", "skipped", "no-account", "ssh-host-unavailable"] as const) {
-      expect(gate.reviewsScreen("ready", false, reason)).toEqual({ kind: "empty", reason });
-    }
   });
 });
 

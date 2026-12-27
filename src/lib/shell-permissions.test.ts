@@ -60,16 +60,6 @@ test("matchShellPattern: * matches newlines (heredoc / multiline shell_exec)", (
   expect(matchShellPattern("bash *", heredoc)).toBe(false);
   // exact full multiline
   expect(matchShellPattern(heredoc, heredoc)).toBe(true);
-
-  // The raw glob still matches — matchShellPattern is only string matching.
-  // The GATE no longer accepts it: since flow 115 a command carrying unquoted
-  // metacharacters (`>` and `<<` here) is never auto-approved, so a heredoc asks
-  // every time. Deliberate fail-closed trade: separating a redirect from a
-  // heredoc body needs a shell parser, a worse failure surface than one extra
-  // confirmation. See shell-permissions-hardening.test.ts.
-  const heredoc2 = "cat > /tmp/run_all_probes.sh << 'SCRIPT'\n#!/bin/bash\necho B-F\nSCRIPT";
-  expect(matchShellPattern("cat *", heredoc2)).toBe(true);
-  expect(isShellCommandAllowed(heredoc2, ["cat *"])).toBe(false);
 });
 
 test("isShellCommandAllowed scans allow list", () => {

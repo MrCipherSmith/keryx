@@ -77,16 +77,6 @@ describe("parseElicitationCreateRequest", () => {
     expect(parseElicitationCreateRequest("not json")).toBeUndefined();
   });
 
-  test("requestedSchema being the empty-object shape is parsed as-is, not treated as an error (T5 finding: this is normal)", () => {
-    const parsed = parseElicitationCreateRequest({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "elicitation/create",
-      params: { message: "ok?", requestedSchema: { type: "object", properties: {} } },
-    });
-    expect(parsed?.requestedSchema).toEqual({ type: "object", properties: {} });
-  });
-
   test("missing params is handled without throwing", () => {
     const parsed = parseElicitationCreateRequest({ jsonrpc: "2.0", id: 1, method: "elicitation/create" });
     expect(parsed).toBeDefined();

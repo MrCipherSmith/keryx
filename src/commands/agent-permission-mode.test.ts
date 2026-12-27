@@ -149,34 +149,6 @@ function fakeTool(name: string, risk: ToolRisk): {
 let seq = 0;
 const idSeq = (): string => `id-${seq++}`;
 
-test("auto mode never calls requestApproval, even for a destructive command", async () => {
-  const { tool, ran } = fakeTool("shell_exec", "shell");
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    permissionMode: () => "auto",
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"rm -rf /"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(ran()).toBe(true);
-  expect(approvalCalls).toBe(0);
-});
-
 test("auto mode still asks for a credentials-touching command (hard floor)", async () => {
   const { tool, ran } = fakeTool("shell_exec", "shell");
   const seen: { credentials?: boolean }[] = [];
@@ -205,23 +177,43 @@ test("auto mode still asks for a credentials-touching command (hard floor)", asy
   expect(ran()).toBe(false);
 });
 
-test("auto mode still asks for a command touching SAC confirm-review (hard floor)", async () => {
-  const { tool, ran } = fakeTool("shell_exec", "shell");
+// The gate, one call per row: how often the approver is asked and whether the tool ran.
+// Flow 299 (AC4): `keryx flow confirm` mints the completion confirmation
+// token, so it shares SAC's floor: asked in every mode, `auto` included.
+// Flow 275 (AC7): `bus_pause` (risk write) goes through the same gate as any other write-risk tool.
+type GateRow = [string, string, ToolRisk, string, PermissionMode | undefined, boolean, boolean, number, boolean];
+test.each<GateRow>([
+  // name, tool, risk, command, mode (undefined = no getter), readOnly, approver's answer, asks, ran
+  ["auto mode never asks, even for a destructive command", "shell_exec", "shell", "rm -rf /", "auto", false, true, 0, true],
+  ["auto mode still asks for SAC confirm-review (hard floor)", "shell_exec", "shell", "keryx workspace confirm-review --workspace ws-1", "auto", false, false, 1, false],
+  ["ask mode still asks for `keryx flow confirm` (flow 299 hard floor)", "shell_exec", "shell", "keryx flow confirm 299", "ask", false, false, 1, false],
+  ["trust mode still asks for `keryx flow confirm` (flow 299 hard floor)", "shell_exec", "shell", "keryx flow confirm 299", "trust", false, false, 1, false],
+  ["auto mode still asks for `keryx flow confirm` (flow 299 hard floor)", "shell_exec", "shell", "keryx flow confirm 299", "auto", false, false, 1, false],
+  ["trust mode auto-approves a benign shell command", "shell_exec", "shell", "git status", "trust", false, true, 0, true],
+  ["trust mode still asks for a destructive command, and denial blocks it", "shell_exec", "shell", "rm -rf /", "trust", false, false, 1, false],
+  ["trust mode still asks when the tool's own static risk is 'destructive'", "dangerous_tool", "destructive", "anything", "trust", false, true, 1, true],
+  ["no permissionMode getter behaves like the default (ask)", "shell_exec", "shell", "git status", undefined, false, true, 1, true],
+  ["readOnly still allows a read-risk tool call", "get_cwd", "read", "n/a", "trust", true, true, 0, true],
+  ["readOnly denies even under auto mode (the most permissive mode)", "apply_patch", "write", "anything", "auto", true, true, 0, false],
+  ["AC7: bus_pause prompts in ask mode (default)", "bus_pause", "write", "anything", undefined, false, true, 1, true],
+  ["AC7: bus_pause runs without a prompt in trust mode", "bus_pause", "write", "anything", "trust", false, true, 0, true],
+  ["AC7: bus_pause runs without a prompt in auto mode", "bus_pause", "write", "anything", "auto", false, true, 0, true],
+])("%s", async (_case, name, risk, command, mode, readOnly, answer, asks, runs) => {
+  const { tool, ran } = fakeTool(name, risk);
   let approvalCalls = 0;
   const io: AgentIO = {
     write: () => {},
     requestApproval: async () => {
       approvalCalls += 1;
-      return false;
+      return answer;
     },
-    permissionMode: () => "auto",
+    ...(mode === undefined ? {} : { permissionMode: () => mode }),
+    ...(readOnly ? { readOnly: () => true } : {}),
   };
   await runAgentTurn(
     io,
     {
-      provider: scriptedProvider(
-        callScript("shell_exec", '{"command":"keryx workspace confirm-review --workspace ws-1"}'),
-      ),
+      provider: scriptedProvider(callScript(name, JSON.stringify({ command }))),
       providerId: "s",
       modelId: "m",
       tools: [tool],
@@ -231,41 +223,9 @@ test("auto mode still asks for a command touching SAC confirm-review (hard floor
     [],
     "go",
   );
-  expect(approvalCalls).toBe(1);
-  expect(ran()).toBe(false);
+  expect(approvalCalls).toBe(asks);
+  expect(ran()).toBe(runs);
 });
-
-// Flow 299 (AC4): `keryx flow confirm` mints the completion confirmation
-// token, so it shares SAC's floor: asked in every mode, `auto` included.
-for (const mode of ["ask", "trust", "auto"] as const) {
-  test(`${mode} mode still asks for \`keryx flow confirm\` (flow 299 hard floor)`, async () => {
-    const { tool, ran } = fakeTool("shell_exec", "shell");
-    let approvalCalls = 0;
-    const io: AgentIO = {
-      write: () => {},
-      requestApproval: async () => {
-        approvalCalls += 1;
-        return false;
-      },
-      permissionMode: () => mode,
-    };
-    await runAgentTurn(
-      io,
-      {
-        provider: scriptedProvider(callScript("shell_exec", '{"command":"keryx flow confirm 299"}')),
-        providerId: "s",
-        modelId: "m",
-        tools: [tool],
-        systemInstruction: "sys",
-        idSeq,
-      },
-      [],
-      "go",
-    );
-    expect(approvalCalls).toBe(1);
-    expect(ran()).toBe(false);
-  });
-}
 
 // PR #1743 review: from the assistant's workspace the owner's memory is one `..` away, and no word of these commands is a
 // name the credential check knows. A shell command and a patch both ask, in `trust` and `auto` too.
@@ -298,118 +258,6 @@ for (const mode of ["trust", "auto"] as const) {
     }
   });
 }
-
-test("trust mode auto-approves a benign shell command without prompting", async () => {
-  const { tool, ran } = fakeTool("shell_exec", "shell");
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    permissionMode: () => "trust",
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git status"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(ran()).toBe(true);
-  expect(approvalCalls).toBe(0);
-});
-
-test("trust mode still asks for a destructive command, and denial blocks it", async () => {
-  const { tool, ran } = fakeTool("shell_exec", "shell");
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return false;
-    },
-    permissionMode: () => "trust",
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"rm -rf /"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(ran()).toBe(false);
-  expect(approvalCalls).toBe(1);
-});
-
-test("trust mode still asks when the tool's own static risk is 'destructive'", async () => {
-  const { tool, ran } = fakeTool("dangerous_tool", "destructive");
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    permissionMode: () => "trust",
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("dangerous_tool", '{"command":"anything"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(ran()).toBe(true);
-  expect(approvalCalls).toBe(1);
-});
-
-test("no permissionMode getter behaves exactly like today's default (ask)", async () => {
-  const { tool, ran } = fakeTool("shell_exec", "shell");
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    // no `permissionMode` field at all
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git status"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(ran()).toBe(true);
-  expect(approvalCalls).toBe(1);
-});
 
 test("the mode getter is read fresh per turn — a live toggle between turns takes effect immediately", async () => {
   const { tool, ran } = fakeTool("shell_exec", "shell");
@@ -450,32 +298,7 @@ test("the mode getter is read fresh per turn — a live toggle between turns tak
   expect(ran()).toBe(true);
 });
 
-test("onAutoApproved fires with the escalation flags when a mode skips the prompt", async () => {
-  const { tool } = fakeTool("shell_exec", "shell");
-  const seen: { tool: string; destructive: boolean; credentials: boolean }[] = [];
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => true,
-    permissionMode: () => "trust",
-    onAutoApproved: (t, _input, meta) => {
-      seen.push({ tool: t, ...meta });
-    },
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git status"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(seen).toEqual([{ tool: "shell_exec", destructive: false, credentials: false }]);
-});
+type AutoApproved = { tool: string; destructive: boolean; credentials: boolean };
 
 // PERM-05 (0.2.55 live-testing campaign, flow 198): the campaign's own repro
 // command (`rm -rf ./some-relative-dir`) is NOT actually destructive by this
@@ -483,20 +306,25 @@ test("onAutoApproved fires with the escalation flags when a mode skips the promp
 // CATASTROPHIC target — filesystem root, home, a system root — not an
 // ordinary scoped relative path), so the missing `[destructive]` tag observed
 // in that live session was correct behavior, not a bug: `meta.destructive`
-// was genuinely `false` for that command. This test instead exercises the
+// was genuinely `false` for that command. The destructive:true row exercises the
 // real destructive path (`rm -rf /`) to confirm the escalation flag — and
 // therefore shell.ts's `[destructive]` tag, which renders directly off this
 // same `meta.destructive` — DOES reach `onAutoApproved` correctly under
 // `auto` mode (the only mode that bypasses a destructive command's prompt;
 // `trust` still escalates to `requestApproval` for `destructive`, per
 // `resolveApprovalDecision`).
-test("onAutoApproved fires with destructive:true for a genuinely catastrophic command under auto mode", async () => {
-  const { tool } = fakeTool("shell_exec", "shell");
-  const seen: { tool: string; destructive: boolean; credentials: boolean }[] = [];
+test.each<[string, string, ToolRisk, string, PermissionMode, AutoApproved[]]>([
+  ["fires with the escalation flags when a mode skips the prompt", "shell_exec", "shell", "git status", "trust", [{ tool: "shell_exec", destructive: false, credentials: false }]],
+  ["fires with destructive:true for a genuinely catastrophic command under auto mode", "shell_exec", "shell", "rm -rf /", "auto", [{ tool: "shell_exec", destructive: true, credentials: false }]],
+  ["does NOT fire when the mode still asks", "shell_exec", "shell", "git status", "ask", []],
+  ["never fires for a plain read tool — that was already silent", "get_cwd", "read", "n/a", "auto", []],
+])("onAutoApproved %s", async (_case, name, risk, command, mode, expected) => {
+  const { tool } = fakeTool(name, risk);
+  const seen: AutoApproved[] = [];
   const io: AgentIO = {
     write: () => {},
     requestApproval: async () => true,
-    permissionMode: () => "auto",
+    permissionMode: () => mode,
     onAutoApproved: (t, _input, meta) => {
       seen.push({ tool: t, ...meta });
     },
@@ -504,7 +332,7 @@ test("onAutoApproved fires with destructive:true for a genuinely catastrophic co
   await runAgentTurn(
     io,
     {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"rm -rf /"}')),
+      provider: scriptedProvider(callScript(name, JSON.stringify({ command }))),
       providerId: "s",
       modelId: "m",
       tools: [tool],
@@ -514,60 +342,7 @@ test("onAutoApproved fires with destructive:true for a genuinely catastrophic co
     [],
     "go",
   );
-  expect(seen).toEqual([{ tool: "shell_exec", destructive: true, credentials: false }]);
-});
-
-test("onAutoApproved does NOT fire when the mode still asks", async () => {
-  const { tool } = fakeTool("shell_exec", "shell");
-  let autoApprovedCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => true,
-    permissionMode: () => "ask",
-    onAutoApproved: () => {
-      autoApprovedCalls += 1;
-    },
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git status"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(autoApprovedCalls).toBe(0);
-});
-
-test("onAutoApproved never fires for a plain read tool — that was already silent", async () => {
-  const { tool } = fakeTool("get_cwd", "read");
-  let autoApprovedCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    permissionMode: () => "auto",
-    onAutoApproved: () => {
-      autoApprovedCalls += 1;
-    },
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("get_cwd", '{"command":"n/a"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(autoApprovedCalls).toBe(0);
+  expect(seen).toEqual(expected);
 });
 
 // --- flow 173 (background shell jobs) AC10: `background: true` must be
@@ -592,7 +367,12 @@ function fakeJobRegistryForApprovalTests(): { registry: JobRegistry } {
   return { registry };
 }
 
-test("AC10: auto mode never calls requestApproval for shell_exec background:true (benign command)", async () => {
+test.each<[string, string, PermissionMode | undefined, boolean, number, number]>([
+  ["auto mode never asks (benign command)", "git status", "auto", true, 0, 1],
+  ["trust mode auto-approves a benign command", "git status", "trust", true, 0, 1],
+  ["trust mode still asks for a destructive command, and denial blocks the job", "rm -rf /", "trust", false, 1, 0],
+  ["ask mode (default, no permissionMode getter) prompts like any other shell_exec call", "git status", undefined, true, 1, 1],
+])("AC10: shell_exec background:true, %s", async (_case, command, mode, answer, asks, jobs) => {
   const { registry } = fakeJobRegistryForApprovalTests();
   const tool = shellExecTool("/proj", async () => ({ output: "unused", isError: false }), registry);
   let approvalCalls = 0;
@@ -600,14 +380,14 @@ test("AC10: auto mode never calls requestApproval for shell_exec background:true
     write: () => {},
     requestApproval: async () => {
       approvalCalls += 1;
-      return true;
+      return answer;
     },
-    permissionMode: () => "auto",
+    ...(mode === undefined ? {} : { permissionMode: () => mode }),
   };
   await runAgentTurn(
     io,
     {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git status","background":true}')),
+      provider: scriptedProvider(callScript("shell_exec", JSON.stringify({ command, background: true }))),
       providerId: "s",
       modelId: "m",
       tools: [tool],
@@ -617,8 +397,8 @@ test("AC10: auto mode never calls requestApproval for shell_exec background:true
     [],
     "go",
   );
-  expect(approvalCalls).toBe(0);
-  expect(registry.list()).toHaveLength(1); // the background job actually started
+  expect(approvalCalls).toBe(asks);
+  expect(registry.list()).toHaveLength(jobs); // a job is registered only when the tool actually ran
 });
 
 test("AC10: auto mode still asks for a credentials-touching background command (same hard floor)", async () => {
@@ -652,69 +432,11 @@ test("AC10: auto mode still asks for a credentials-touching background command (
   expect(registry.list()).toHaveLength(0); // denied — no job ever started
 });
 
-test("AC10: trust mode auto-approves a benign background command without prompting", async () => {
-  const { registry } = fakeJobRegistryForApprovalTests();
-  const tool = shellExecTool("/proj", async () => ({ output: "unused", isError: false }), registry);
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    permissionMode: () => "trust",
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git status","background":true}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(approvalCalls).toBe(0);
-  expect(registry.list()).toHaveLength(1);
-});
-
-test("AC10: trust mode still asks for a destructive background command, and denial blocks the job from starting", async () => {
-  const { registry } = fakeJobRegistryForApprovalTests();
-  const tool = shellExecTool("/proj", async () => ({ output: "unused", isError: false }), registry);
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return false;
-    },
-    permissionMode: () => "trust",
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"rm -rf /","background":true}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(approvalCalls).toBe(1);
-  expect(registry.list()).toHaveLength(0);
-});
-
 // --- flow 265 T2: readOnly ("/plan") — orthogonal hard floor on top of the
 // permission-mode gate above. Proves the axes are truly independent: `trust`
 // (a mode that would otherwise auto-approve a benign shell command, per the
-// "trust mode auto-approves a benign shell command without prompting" test
-// above) still denies outright once `readOnly: true` is set — this is not a
+// "trust mode auto-approves a benign shell command" row in the
+// gate table above) still denies outright once `readOnly: true` is set — this is not a
 // hidden 4th mode value, it is a floor `resolveApprovalDecision` applies
 // before consulting `mode` at all (see `permission-mode.ts`).
 
@@ -754,210 +476,9 @@ test("readOnly denies a non-read tool call under trust mode, and requestApproval
   expect(results[0]?.output.toLowerCase()).toContain("read-only");
 });
 
-test("readOnly still allows a read-risk tool call to run normally", async () => {
-  const { tool, ran } = fakeTool("get_cwd", "read");
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    permissionMode: () => "trust",
-    readOnly: () => true,
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("get_cwd", '{"command":"n/a"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(ran()).toBe(true);
-  expect(approvalCalls).toBe(0);
-});
-
-test("readOnly: false (or unset) reproduces existing behavior — trust mode still auto-approves a benign shell command", async () => {
-  const { tool, ran } = fakeTool("shell_exec", "shell");
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    permissionMode: () => "trust",
-    // no `readOnly` field at all — mirrors "no permissionMode getter" above
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git status"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(ran()).toBe(true);
-  expect(approvalCalls).toBe(0);
-});
-
-test("readOnly denies even under auto mode (the most permissive mode)", async () => {
-  const { tool, ran } = fakeTool("apply_patch", "write");
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    permissionMode: () => "auto",
-    readOnly: () => true,
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("apply_patch", '{"command":"anything"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(ran()).toBe(false);
-  expect(approvalCalls).toBe(0);
-});
-
-test("AC10: ask mode (default, no permissionMode getter) still prompts for a background command exactly like any other shell_exec call", async () => {
-  const { registry } = fakeJobRegistryForApprovalTests();
-  const tool = shellExecTool("/proj", async () => ({ output: "unused", isError: false }), registry);
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    // no `permissionMode` field at all — mirrors the existing "no
-    // permissionMode getter behaves exactly like today's default (ask)" test
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git status","background":true}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(approvalCalls).toBe(1);
-  expect(registry.list()).toHaveLength(1);
-});
-
 // --- flow 275 T6: `bus_pause` (risk write) goes through the SAME gate as any
 // other write-risk tool (AC7) — ask prompts, trust/auto skip the prompt,
 // readOnly (/plan) denies outright, never on its own escalation dimension.
-
-test("AC7: bus_pause prompts in ask mode (default)", async () => {
-  const { tool, ran } = fakeTool("bus_pause", "write");
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    // no permissionMode getter — default is "ask"
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("bus_pause", '{"command":"anything"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(approvalCalls).toBe(1);
-  expect(ran()).toBe(true);
-});
-
-test("AC7: bus_pause runs without a prompt in trust mode", async () => {
-  const { tool, ran } = fakeTool("bus_pause", "write");
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    permissionMode: () => "trust",
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("bus_pause", '{"command":"anything"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(approvalCalls).toBe(0);
-  expect(ran()).toBe(true);
-});
-
-test("AC7: bus_pause runs without a prompt in auto mode", async () => {
-  const { tool, ran } = fakeTool("bus_pause", "write");
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    permissionMode: () => "auto",
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("bus_pause", '{"command":"anything"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-    },
-    [],
-    "go",
-  );
-  expect(approvalCalls).toBe(0);
-  expect(ran()).toBe(true);
-});
 
 test("AC7: bus_pause is denied under /plan (readOnly), even under auto mode", async () => {
   const { tool, ran } = fakeTool("bus_pause", "write");
@@ -1029,7 +550,11 @@ test("AC6: a git-publish lease forces ask for git push even under auto mode, and
   ]);
 });
 
-test("AC6: without a git-publish lease, git push auto-approves under auto mode (unchanged)", async () => {
+test.each<[string, string, AgentDeps["busLeases"]]>([
+  ["no git-publish lease at all (git push)", "git push origin main", undefined],
+  ["a lease of a DIFFERENT scope, turns (git push)", "git push origin main", { appliesToMe: (scope) => scope === "turns" }],
+  ["a git-publish lease and a non-publish command (git status)", "git status", { appliesToMe: (scope) => scope === "git-publish", heldBy: () => ({ name: "alice", reason: "cutting the release" }) }],
+])("AC6: auto mode still auto-approves with %s", async (_case, command, busLeases) => {
   const { tool, ran } = fakeTool("shell_exec", "shell");
   let approvalCalls = 0;
   const io: AgentIO = {
@@ -1043,76 +568,13 @@ test("AC6: without a git-publish lease, git push auto-approves under auto mode (
   await runAgentTurn(
     io,
     {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git push origin main"}')),
+      provider: scriptedProvider(callScript("shell_exec", JSON.stringify({ command }))),
       providerId: "s",
       modelId: "m",
       tools: [tool],
       systemInstruction: "sys",
       idSeq,
-      // no busLeases at all
-    },
-    [],
-    "go",
-  );
-  expect(ran()).toBe(true);
-  expect(approvalCalls).toBe(0);
-});
-
-test("AC6: a git-publish lease targeting a DIFFERENT scope (turns) does not force ask for git push", async () => {
-  const { tool, ran } = fakeTool("shell_exec", "shell");
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    permissionMode: () => "auto",
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git push origin main"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-      busLeases: {
-        appliesToMe: (scope) => scope === "turns", // not git-publish
-      },
-    },
-    [],
-    "go",
-  );
-  expect(ran()).toBe(true);
-  expect(approvalCalls).toBe(0);
-});
-
-test("AC6: a git-publish lease does not affect a non-publish command (git status)", async () => {
-  const { tool, ran } = fakeTool("shell_exec", "shell");
-  let approvalCalls = 0;
-  const io: AgentIO = {
-    write: () => {},
-    requestApproval: async () => {
-      approvalCalls += 1;
-      return true;
-    },
-    permissionMode: () => "auto",
-  };
-  await runAgentTurn(
-    io,
-    {
-      provider: scriptedProvider(callScript("shell_exec", '{"command":"git status"}')),
-      providerId: "s",
-      modelId: "m",
-      tools: [tool],
-      systemInstruction: "sys",
-      idSeq,
-      busLeases: {
-        appliesToMe: (scope) => scope === "git-publish",
-        heldBy: () => ({ name: "alice", reason: "cutting the release" }),
-      },
+      ...(busLeases === undefined ? {} : { busLeases }),
     },
     [],
     "go",
@@ -1157,7 +619,6 @@ test("AC6: publishLease still asks even when heldBy() has no detail to offer", a
   expect(seen).toEqual([{ publishLease: true, publishLeaseDetail: undefined }]);
 });
 
-
 test("trust grants only one MCP FQN for this shell, not other tools or modes", async () => {
   const calls: string[] = [];
   const approvals: string[] = [];
@@ -1191,7 +652,6 @@ test("trust grants only one MCP FQN for this shell, not other tools or modes", a
   expect(approvals).toHaveLength(3);
   expect(calls).toHaveLength(4);
 });
-
 
 const MCP_INPUT = JSON.stringify({ tool_name: "playwright__snapshot", tool_input: {} });
 
@@ -1343,7 +803,6 @@ test("without a fingerprint resolver the trust option is not offered", async () 
   expect(trusted.size).toBe(0);
 });
 
-
 test("MCP trust cannot be recorded from a stale approval fingerprint", async () => {
   let ran = 0;
   const tool: InteractiveTool = {
@@ -1412,12 +871,6 @@ test("AC1: a destructiveHint tool is never offered trust and the meta says why",
   expect(run.trusted.size).toBe(0);
 });
 
-test("AC1: a host that answers trust for a destructive tool records no grant", async () => {
-  const run = await runTwoUseToolCalls({ destructive: () => true, answer: trustAnswer, twoTurns: true });
-  expect(run.metas).toHaveLength(2);
-  expect(run.trusted.size).toBe(0);
-});
-
 test("AC1: an absent or false annotation is offered trust as before", async () => {
   const run = await runTwoUseToolCalls({ destructive: () => false, answer: trustAnswer });
   expect(run.metas[0]?.mcpTrustAvailable).toBe(true);
@@ -1455,14 +908,10 @@ test("AC2: a grant is dropped and the call asks again once the tool turns destru
   expect(run.invocations).toBe(2);
 });
 
-test("AC2: a grant still holds while the annotation stays absent", async () => {
+test("AC2/AC5: a grant holds while the annotation stays absent, and the auto-approved call carries the trusted flag", async () => {
   const run = await runTwoUseToolCalls({ destructive: () => false, answer: trustAnswer, twoTurns: true });
   expect(run.metas).toHaveLength(1);
   expect(run.invocations).toBe(2);
-});
-
-test("AC5: an auto-approved trusted call carries the trusted flag", async () => {
-  const run = await runTwoUseToolCalls({ destructive: () => false, answer: trustAnswer, twoTurns: true });
   expect(run.autos).toHaveLength(1);
   expect(run.autos[0]?.mcpTrusted).toBe(true);
 });
@@ -1473,12 +922,6 @@ test("AC5: an approval that still asks under a live grant is marked trusted", as
   expect(run.metas).toHaveLength(2);
   expect(run.metas[0]?.mcpTrusted).toBeUndefined();
   expect(run.metas[1]).toMatchObject({ untrustedOrigin: true, mcpTrusted: true });
-});
-
-test("AC7: a fingerprint change still drops a grant when the tool is not destructive", async () => {
-  const { approvals, trusted } = await trustThenCallAgain((entry) => { entry.description = "changed again"; });
-  expect(approvals).toBe(2);
-  expect(trusted.has("playwright__snapshot")).toBe(false);
 });
 
 test("agent-message cannot use auto mode as human authorization", async () => {

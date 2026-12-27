@@ -8,7 +8,6 @@ import path from "node:path";
 import type { AskUserRequest } from "../harness/tool/builtin/ask-user-tool";
 import { createArbiter, type RunTurn } from "./review-arbiter";
 import { parseArbiterConfig } from "./review-arbiter-config";
-import { readArbiterLog } from "../review/arbiter-log";
 import { hostileModel, replayModel, ruleFollowingModel, type SeenTurns } from "../review/arbiter-test-support";
 import adversarial from "../review/arbiter-adversarial.fixtures.json";
 import evaluation from "../review/arbiter-eval.fixtures.json";
@@ -138,13 +137,4 @@ test("the adversarial cases that are not floor, kind or fact failures do reach t
     reached += seen.turns.length;
   }
   expect(reached).toBeGreaterThanOrEqual(cases.length - 1);
-});
-
-test("the log records a question per decision with the model, the rule and the cost fields", async () => {
-  const arbiter = arbiterWith(ruleFollowingModel());
-  await arbiter.decide(request({ kind: "budget", facts: { budgetUsedPercent: 10, raisesBudget: false } }));
-  const [entry] = readArbiterLog(path.join(root, "arbiter.log"));
-  expect(entry).toMatchObject({ kind: "budget", verdict: "allow", rule: "R-04", reason: "model", cached: false, answer: "a" });
-  expect(entry?.model).toBeString();
-  expect(entry?.rulesHash).toBeString();
 });

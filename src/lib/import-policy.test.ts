@@ -12,8 +12,9 @@
 //      table to itself and therefore cannot notice a directory the table does
 //      not name. Three directories (`src/eval`, `src/retention`, `src/sync`)
 //      were uncovered when that assertion was passing, one of them added by the
-//      very commit that wrote the table. The assertion here is derived from the
-//      filesystem.
+//      very commit that wrote the table. The assertion, in
+//      `import-policy.live.test.ts`, is derived from the filesystem; the one here
+//      proves it can fail.
 //
 //   3. THAT AN UNCLASSIFIED ZONE IS NOT A PASS. The previous check wrapped its
 //      entire violation loop in `if (entryZone !== undefined)`, so an
@@ -30,7 +31,6 @@ import { checkImportPolicy, listSourceFiles, resolveSpecifier } from "./import-p
 import {
   ZONE_TABLE,
   listZoneSegments,
-  staleSegments,
   topSegmentOf,
   unclassifiedSegments,
   zoneOf,
@@ -125,19 +125,6 @@ test("every SEEN shape produces a finding end to end, and every UNSEEN shape pro
 });
 
 // ── 2. The zone table covers the tree ────────────────────────────────────────
-
-test("ZONE_TABLE names every top-level segment that exists under src/", () => {
-  // Derived from the filesystem, not restated from the table. `src/eval`,
-  // `src/retention` and `src/sync` were all absent while the old
-  // `ZONE_TABLE.length > 10` assertion passed.
-  expect(unclassifiedSegments(SRC)).toEqual([]);
-});
-
-test("ZONE_TABLE names nothing that no longer exists under src/", () => {
-  // The other direction: a table entry for a deleted directory is dead policy
-  // that quietly stops applying to anything.
-  expect(staleSegments(SRC)).toEqual([]);
-});
 
 test("the coverage assertion can fail: an unnamed segment is reported", async () => {
   // Reverting the guard is the only proof it is not vacuous. A directory the
@@ -272,8 +259,4 @@ test("listSourceFiles finds modules and excludes test files", async () => {
   expect(files.length).toBeGreaterThan(100);
   expect(files.some((f) => f.endsWith(path.join("src", "cli.ts")))).toBe(true);
   expect(files.some((f) => f.includes(".test."))).toBe(false);
-});
-
-test("checkImportPolicy refuses an empty file list instead of reporting a clean result", async () => {
-  await expect(checkImportPolicy({ root: SRC, files: [] })).rejects.toThrow(/nothing to scan/);
 });

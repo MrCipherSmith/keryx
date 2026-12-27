@@ -2,7 +2,6 @@
 
 import { describe, expect, test } from "bun:test";
 import {
-  AUTONOMOUS_EXIT,
   AUTONOMOUS_PROFILE,
   AUTONOMOUS_PROFILE_ID,
   AUTONOMOUS_STATUSES,
@@ -17,10 +16,6 @@ describe("profile", () => {
   test("is review-autonomous, with a 10-minute default stall window", () => {
     expect(AUTONOMOUS_PROFILE_ID).toBe("review-autonomous");
     expect(AUTONOMOUS_PROFILE.stallMinutes).toBe(10);
-  });
-
-  test("exit codes are the documented five", () => {
-    expect(AUTONOMOUS_EXIT).toEqual({ complete: 0, incomplete: 2, floor: 3, budget: 4, stalled: 5 });
   });
 
   test("every status maps to its exit code", () => {

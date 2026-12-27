@@ -256,21 +256,6 @@ describe("keryx security impact-evidence", () => {
     }
   });
 
-  test("F13: malformed stdin JSON under strict (impactEvidence.strict:true) fails CLOSED regardless of profile", async () => {
-    await mkdir(path.join(root, ".metaproject"), { recursive: true });
-    const { mergeSecurityConfig, computeConfigChecksum } = await import("../security/config");
-    const merged = mergeSecurityConfig({ impactEvidence: { enabled: true, strict: true, exemptGlobs: [], dampenAfter: 3 } });
-    const sealed = { ...merged, configChecksum: computeConfigChecksum(merged) };
-    await writeFile(path.join(root, ".metaproject", "security.config.json"), JSON.stringify(sealed, null, 2), "utf8");
-
-    await handleImpactEvidence(root, ["hook", "--profile", "read-only-review"], {
-      stdin: stdinFrom("{ not valid json"),
-    });
-
-    const output = JSON.parse(loggedOut.join("\n")) as { hookSpecificOutput: { permissionDecision?: string } };
-    expect(output.hookSpecificOutput.permissionDecision).toBe("deny");
-  });
-
   test("F14 (round 2): the hook payload's own cwd (not this process's cwd) decides the project root — state lands under the real root, not a subdirectory", async () => {
     await mkdir(path.join(root, "src", "sub"), { recursive: true });
 

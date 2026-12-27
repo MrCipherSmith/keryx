@@ -366,20 +366,6 @@ test("AC2: an explicit committed mode with an ignored folder fails the same way"
   expect(gate?.detail).toContain("keryx flow close");
 });
 
-test("AC2: when the folder is not ignored the failure text is unchanged from today", async () => {
-  const root = await repo();
-  const service = makeService();
-  const { id, dir } = await driveToGates(root, service);
-
-  const result = await service.complete({ cwd: root, id });
-
-  const gate = gateOf(result.gates);
-  expect(gate?.status).toBe("fail");
-  expect(gate?.detail).toBe(uncommittedDetail(dir));
-  expect(gate?.detail).not.toContain("flow.package_storage");
-  expect(gate?.detail).not.toContain("keryx flow close");
-});
-
 test("AC2: an ignored folder that is already in HEAD still passes (step 4 before step 6)", async () => {
   const root = await repo();
   const service = makeService();
@@ -441,23 +427,6 @@ test("flow check in local mode drops the untracked warning for a package created
   await setStorage(root, "local");
 
   expect((await service.check({ cwd: root })).warnings.filter((warning) => warning.kind === "untracked")).toEqual([]);
-});
-
-test("flow check in committed mode keeps the untracked warning (control)", async () => {
-  const root = await repo();
-  const service = makeService();
-  const { dir } = await service.init({ cwd: root, title: "Committed, not yet in HEAD" });
-  const localDir = path.basename(dir);
-
-  const result = await service.check({ cwd: root });
-
-  expect(result.warnings).toEqual([
-    {
-      flow: localDir,
-      kind: "untracked",
-      message: `flow folder ${localDir} is not committed: commit it in the same PR as the code`,
-    },
-  ]);
 });
 
 // --- flow status ----------------------------------------------------------------

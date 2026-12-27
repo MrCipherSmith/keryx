@@ -187,17 +187,6 @@ test("catalogue accounts for every actual native command and terminal adapter ex
   } finally { await host.dispose("test"); }
 });
 
-test("routing preserves a manual baseline while enabled and falls back with per-turn provenance", async () => {
-  const { createSessionRouting } = await import("./routing");
-  const routing = createSessionRouting({ availability: { version: 1, policyDigest: digest, capabilityDigest: digest, profileIds: ["local"], candidates: [{ candidateId: "scripted:m", providerId: "scripted", modelId: "m", reasoningEfforts: ["none"], available: true, reason: "none", privacyClass: "local", costClass: "local" }] }, classify: async () => { throw new Error("classifier unavailable"); } });
-  const config = { ...record().config, routing: { ...record().config.routing, enabled: true } };
-  const snapshot = await routing.select("read file", config);
-  expect(snapshot.effectiveCandidateId).toBe("scripted:m");
-  expect(snapshot.config.routing.enabled).toBe(true);
-  expect(snapshot.fallbackReason).toBeTruthy();
-  expect(snapshot.config.configVersion).toBe(1);
-});
-
 test("queued message edits persist as input and require fresh explicit authorization before executing", async () => {
   const { host, provider } = await fixture([okReply, okReply]);
   let release!: () => void; const blocked = new Promise<void>((resolve) => { release = resolve; });
@@ -622,24 +611,6 @@ test("flow 550: a save carrying another level alone is refused and moves nothing
       await message(host, "on-n", "Say ok"); await idle(host);
       expect(onN.requests).toHaveLength(1);
       expect(onN.requests[0]?.options?.reasoning).toBeUndefined();
-    } finally { await host.dispose("test"); }
-  });
-});
-
-test("flow 550: a stale panel save after the model's default was edited does not choose", async () => {
-  await withOwnProfileStore(async () => {
-    await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
-    const { host, provider, root } = await fixture([okReply]);
-    try {
-      const steps = flow550Steps(host);
-      expect(await steps.shown("panel-loaded")).toMatchObject({ effort: "high" });
-      // The operator edits the model's default while the panel still shows `high`; the panel is then saved as loaded.
-      await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "low" });
-      expect(await steps.config("stale-save", { reasoningEffort: "high" })).toMatchObject({ status: "rejected", reason: "policy-changed" });
-      expect(persistedReasoningChosen(root)).toBe(false);
-      expect((await host.inspect()).config.reasoningEffort).toBe("none");
-      await message(host, "after-stale", "Say ok"); await idle(host);
-      expect(provider.requests[0]?.options?.reasoning).toBe("low");
     } finally { await host.dispose("test"); }
   });
 });

@@ -736,22 +736,14 @@ describe("schedule tools", () => {
     expect(card.card.at(-1)).toBe("subject: schedule check-github");
   });
 
-  test("run: work from outside may not start a schedule that acts unasked; one that asks, and one typed here, may", async () => {
-    const cardFor = async (name: string, origin: WorkOrigin) => tool("run", async () => {}).confirmation!({ name }, { workOrigin: { current: () => origin, join: () => undefined } });
+  test.each([
+    ["run", "start a schedule that acts unasked"],
+    ["resume", "turn a schedule that acts unasked back on"],
+  ] as const)("%s: work from outside may not %s; one that asks, and one typed here, may", async (verb) => {
+    const cardFor = async (name: string, origin: WorkOrigin) => tool(verb, async () => {}).confirmation!({ name }, { workOrigin: { current: () => origin, join: () => undefined } });
     await add("unasked", "trust");
-    expect(await cardFor("check-github", "telegram")).not.toHaveProperty("error");
-    for (const origin of ["telegram", "hub", "unknown"] as const) expect(await cardFor("unasked", origin)).toMatchObject({ error: expect.stringContaining("an unattended run in trust mode acts without asking") });
-    expect(await cardFor("unasked", "session")).not.toHaveProperty("error");
-    // The owner's own message to the assistant gets the card, which says what the run then does.
-    const said = "in trust mode this run acts without asking you";
-    expect(JSON.stringify(await cardFor("unasked", "assistant"))).toContain(said);
-    for (const [name, origin] of [["unasked", "session"], ["check-github", "assistant"]] as const) expect(JSON.stringify(await cardFor(name, origin))).not.toContain(said);
-  });
-
-  test("resume: work from outside may not turn a schedule that acts unasked back on; one that asks, and one typed here, may", async () => {
-    const cardFor = async (name: string, origin: WorkOrigin) => tool("resume").confirmation!({ name }, { workOrigin: { current: () => origin, join: () => undefined } });
-    await add("unasked", "trust");
-    for (const name of ["check-github", "unasked"]) await yes(tool("pause"), { name });
+    // Resume applies to a paused schedule only.
+    if (verb === "resume") for (const name of ["check-github", "unasked"]) await yes(tool("pause"), { name });
     expect(await cardFor("check-github", "telegram")).not.toHaveProperty("error");
     for (const origin of ["telegram", "hub", "unknown"] as const) expect(await cardFor("unasked", origin)).toMatchObject({ error: expect.stringContaining("an unattended run in trust mode acts without asking") });
     expect(await cardFor("unasked", "session")).not.toHaveProperty("error");
@@ -868,21 +860,12 @@ describe("schedule tools", () => {
       expect(decisions()[1]).toMatchObject({ name: "check-github", quote: `${card.title}: yes`, confirmedVia: "tui-card" });
     });
 
-    test("run: written on yes only", async () => {
-      await no(tool("run", ok), NAME);
+    test.each(["run", "remove"] as const)("%s: written on yes only", async (verb) => {
+      await no(tool(verb, ok), NAME);
       expect(decisions()).toEqual([]);
-      const { card } = await yes(tool("run", ok), NAME);
+      const { card } = await yes(tool(verb, ok), NAME);
       expect(decisions()).toEqual([
-        { action: "schedule_run", name: "check-github", quote: `${card.title}: yes`, confirmedVia: "tui-card", at: NOW.toISOString() },
-      ]);
-    });
-
-    test("remove: written on yes only", async () => {
-      await no(tool("remove"), NAME);
-      expect(decisions()).toEqual([]);
-      const { card } = await yes(tool("remove"), NAME);
-      expect(decisions()).toEqual([
-        { action: "schedule_remove", name: "check-github", quote: `${card.title}: yes`, confirmedVia: "tui-card", at: NOW.toISOString() },
+        { action: `schedule_${verb}`, name: "check-github", quote: `${card.title}: yes`, confirmedVia: "tui-card", at: NOW.toISOString() },
       ]);
     });
   });

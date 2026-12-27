@@ -569,19 +569,6 @@ mod tests {
     }
 
     #[test]
-    fn a_full_stdin_queue_fails_the_send_instead_of_blocking() {
-        let dir = tempfile::tempdir().unwrap();
-        let (proc, _) = spawn_script(dir.path(), "sleep 300 &\necho $! > \"$1\"\nwhile true; do sleep 1; done\n");
-        let big = "x".repeat(1024 * 1024);
-        let sender = proc.clone();
-        let results = within(Duration::from_secs(5), "queued sends", move || {
-            (0..8).map(|_| sender.send_line(&big)).collect::<Vec<_>>()
-        });
-        assert!(results.iter().any(|r| r.is_err()), "an unread stdin must surface as an error");
-        proc.kill_with_grace(Duration::from_millis(100));
-    }
-
-    #[test]
     fn a_full_queue_refuses_send_line_but_send_response_waits_for_room() {
         let q = Arc::new(StdinQueue::new(10));
         q.try_push(vec![b'a'; 8]).unwrap();

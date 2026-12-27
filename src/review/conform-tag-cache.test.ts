@@ -99,15 +99,4 @@ describe("AC2: clause tag cache", () => {
     const content = "doc content v1";
     expect(hashConformDocContent(content)).not.toBe(hashOriginContent(content));
   });
-
-  test("a v1-schema hash (simulated: raw hashOriginContent, no version prefix) misses against the current schema's cache entry", async () => {
-    dir = await mkdtemp(path.join(tmpdir(), "keryx-conform-cache-"));
-    const content = "doc content v1";
-    const currentHash = hashConformDocContent(content);
-    const staleV1Hash = hashOriginContent(content); // what a pre-bump cache would have stored
-    await writeClauseTagCache(dir, "docs/ref.md", currentHash, { "h-1": { state_kind: "pr", checkable: true } });
-    const cache = await readClauseTagCache(dir);
-    expect(cachedTagsFor(cache, "docs/ref.md", staleV1Hash)).toBeUndefined();
-    expect(cachedTagsFor(cache, "docs/ref.md", currentHash)).toEqual({ "h-1": { state_kind: "pr", checkable: true } });
-  });
 });

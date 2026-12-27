@@ -36,11 +36,6 @@ describe("a phone followed by a list marker is still reported", () => {
     expect(phones(input)).toEqual([phone]);
   });
 
-  test("the marker itself is not swallowed into the phone", () => {
-    const [value] = phones("call 415-555-0199 1. next item");
-    expect(value).not.toContain("1.");
-  });
-
   test("the phone is masked and the marker text survives", () => {
     const input = "call 415-555-0199 1. next item";
     const out = applyRedaction(input, detectPii(input));

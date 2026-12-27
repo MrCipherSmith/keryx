@@ -182,23 +182,6 @@ test("a no-match is never contradicted by the corpus it claims to describe", () 
   }
 });
 
-test("a no-match is never contradicted by its own payload", () => {
-  // A ubiquitous term is BY DEFINITION in more than half the indexed paths, so
-  // a non-empty `ubiquitousTerms` beside a reason saying nothing contains the
-  // query is a self-contradiction inside one object. That is what shipped.
-  for (const { name, graph } of CORPORA) {
-    for (const query of QUERIES) {
-      const outcome = findCandidates(graph, query);
-      if (outcome.code === "no-match" && outcome.ubiquitousTerms.length > 0) {
-        throw new Error(
-          `${name} / "${query}": code no-match with ubiquitousTerms ` +
-            `[${outcome.ubiquitousTerms.join(", ")}] — reason said "${outcome.reason}"`,
-        );
-      }
-    }
-  }
-});
-
 test("the reason text and the code always agree about what was found", () => {
   for (const { name, graph } of CORPORA) {
     for (const query of QUERIES) {

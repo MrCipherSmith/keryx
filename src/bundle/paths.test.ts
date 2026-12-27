@@ -183,16 +183,6 @@ describe("validateKindPath", () => {
     expect(validateKindPath("skill", "user", "skills/external-imports-2.json").ok).toBe(true);
   });
 
-  // R2-F1: a non-ASCII alias (e.g. U+017F `ſ`, APFS's alias of `s`) is
-  // refused end-to-end through the pipeline every real caller uses
-  // (normalize, THEN validate) — normalizeBundlePath is the primary
-  // enforcement point.
-  test("skill: a non-ASCII alias of external-imports.json is refused by normalizeBundlePath before validateKindPath ever sees it", () => {
-    const normalized = normalizeBundlePath("skills/external-importſ.json");
-    expect(normalized.ok).toBe(false);
-    if (!normalized.ok) expect(normalized.refusal.reason).toBe("path-escape");
-  });
-
   // R2-F1 defense-in-depth: validateKindPath ALSO refuses a non-ASCII alias
   // when called directly (bypassing normalizeBundlePath), so a shape/
   // reserved-path check is never "correct only because every caller
@@ -247,11 +237,6 @@ describe("validateKindPath", () => {
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.refusal.reason).toBe("path-escape");
     }
-    // A non-ASCII alias of the legacy key path is refused earlier still, by
-    // normalizeBundlePath's portable-ASCII gate (the real pipeline order).
-    const nonAscii = normalizeBundlePath("skills/.external-importſ.key");
-    expect(nonAscii.ok).toBe(false);
-    if (!nonAscii.ok) expect(nonAscii.refusal.reason).toBe("path-escape");
   });
 
   // R1-F8: pre-fix, a `skills/evil/skill.md` (lowercase) entry passed

@@ -21,5 +21,6 @@ test("each stop reason earns its notice and an ordinary end earns none", () => {
 test("a --profile usage exit is told from a plain crash", () => {
   expect(isProfileUsageExit({ code: 2, stderrTail: "" })).toBe(true);
   expect(isProfileUsageExit({ code: 1, stderrTail: "unknown value 'assistant' for --profile" })).toBe(true);
+  expect(isProfileUsageExit({ code: 1, stderrTail: "Usage: keryx acp [--profile <editor|shell>]" })).toBe(true);
   expect(isProfileUsageExit({ code: 1, stderrTail: "segfault" })).toBe(false);
 });

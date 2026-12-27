@@ -254,18 +254,6 @@ describe("flow 363 AC6: every entry point names the same resolved file", () => {
     expect(doctor.ok).toBe(false);
   });
 
-  test("bundle --render-for renders into the resolved local files", async () => {
-    await fixture([LOCAL_CLAUDE, LOCAL_CODEX]);
-    await writeKeryxOverride();
-    const results = await renderRulesForHarnesses(root, ["claude", "codex"]);
-    expect(results.map((result) => [result.harness, result.status, result.file])).toEqual([
-      ["claude", "installed", "CLAUDE.local.md"],
-      ["codex", "installed", "AGENTS.override.md"],
-    ]);
-    expect(await readRel("CLAUDE.md")).toBe(CLAUDE);
-    expect(await readRel("AGENTS.md")).toBe(AGENTS);
-  });
-
   test("a block still in a tracked team file keeps the surface writing there until update moves it — never a second copy", async () => {
     await fixture([LOCAL_CLAUDE, LOCAL_CODEX]);
     await writeRel("CLAUDE.md", `${CLAUDE}\n${RULES_START}\nold\n<!-- /keryx:rules -->\n`);

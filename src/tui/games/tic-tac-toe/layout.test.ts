@@ -37,6 +37,7 @@ test("resolveGameBudget splits the body so board + panel sum to it exactly", () 
   for (const [bodyRows, cellHeight, promptRows] of cases) {
     const b = resolveGameBudget(110, bodyRows);
     expect(b.cellSize.height).toBe(cellHeight);
+    expect(b.boardUsedRows).toBe(boardRegionRows(cellHeight));
     expect(b.promptRows).toBe(promptRows);
     expect(b.boardUsedRows + PANEL_FIXED_ROWS + b.promptRows).toBeLessThanOrEqual(bodyRows);
   }

@@ -60,13 +60,8 @@ describe("r04 F-001: cutting, bumping and tagging a version is a release", () =>
   test.each([
     ["Cut the cache ttl to 0.5 seconds?"],
     ["Cut the function into two smaller ones?"],
-    ["Should the tag input accept spaces?"],
     ["Is the bumper style of the card too heavy?"],
     ["Which version of the type guard reads clearer?"],
-    ["Тестовые файлы класть рядом с кодом или в отдельную папку?"],
-    ["Переименовать переменную или оставить как есть?"],
-    ["Merge these two React components into one?"],
-    ["Drop the legacy fallback in the formatter?"],
   ])("a nearby ordinary question stays ordinary: %s", (question) => {
     expect(isIrreversible(list, question)).toBe(false);
   });

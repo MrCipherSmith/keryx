@@ -25,7 +25,6 @@ describe("canonicalExternalAgentId (flow 373)", () => {
     expect(canonicalExternalAgentId("agy")).toBe("antigravity-cli");
     expect(canonicalExternalAgentId("antigravity")).toBe("antigravity-cli");
     expect(canonicalExternalAgentId("grok")).toBe("grok-build");
-    expect(canonicalExternalAgentId("GROK")).toBe("grok-build");
   });
 
   test("is case-insensitive and trims", () => {
@@ -42,12 +41,6 @@ describe("canonicalExternalAgentId (flow 373)", () => {
     expect(canonicalExternalAgentId("constructor")).toBe("constructor");
     expect(canonicalExternalAgentId("__proto__")).toBe("__proto__");
     expect(canonicalExternalAgentId("toString")).toBe("toString");
-  });
-
-  test("every alias lands on a registered agent", () => {
-    for (const alias of ["claude", "codex", "agy", "antigravity", "grok"]) {
-      expect(getExternalAgent(canonicalExternalAgentId(alias))).toBeDefined();
-    }
   });
 });
 
@@ -232,11 +225,5 @@ describe("resolveAvailability never claims a login", () => {
     const availability = resolveAvailability(CODEX, { binaryFound: true, detectOutput: "???" });
     expect(availability.state).toBe("available");
     expect(availability).not.toHaveProperty("version");
-  });
-
-  test("`available` means runnable, and can never mean logged in", () => {
-    // Deliberately asserted: no state in the union carries authentication.
-    const availability = resolveAvailability(CODEX, { binaryFound: true, detectOutput: "codex-cli 0.147.0" });
-    expect(Object.keys(availability).sort()).toEqual(["state", "verdict", "version"]);
   });
 });

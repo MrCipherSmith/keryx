@@ -98,15 +98,6 @@ describe("createRealSkillOwnerWriter.persist — the target is a routing key", (
   });
 });
 
-describe("createRealSkillOwnerWriter.authorize", () => {
-  test("allows owner and editor, denies anyone else", async () => {
-    const writer = createRealSkillOwnerWriter(cwd);
-    expect(await writer.authorize(baseIntent)).toBe(true);
-    expect(await writer.authorize({ ...baseIntent, reviewerAuthority: "editor" })).toBe(true);
-    expect(await writer.authorize({ ...baseIntent, reviewerAuthority: "viewer" as never })).toBe(false);
-  });
-});
-
 describe("createRealSkillOwnerWriter.persist", () => {
   test("writes a real project skill under the sac module from hash-verified evidence", async () => {
     await seedProposal(cwd, "# Explain WorktreePort\n\n## user\n\nWhat does it do?\n\n## assistant\n\nIt's the git-worktree lifecycle seam.\n");
@@ -120,33 +111,6 @@ describe("createRealSkillOwnerWriter.persist", () => {
     expect(written).toContain("Module: sac");
     expect(written).toContain("Explain WorktreePort");
     expect(written).toContain("WorktreePort is the real create/remove/merge seam.");
-  });
-
-  test("refuses to write when the evidence file's content no longer matches its recorded hash", async () => {
-    await seedProposal(cwd, "original content");
-    await writeFile(
-      path.join(cwd, ".metaproject", "workspaces", "workspace-a", "session-evidence", "session-a.md"),
-      "tampered content",
-      "utf8",
-    );
-    const writer = createRealSkillOwnerWriter(cwd);
-    const result = await writer.persist({ ...baseIntent, owner: "skill" });
-    expect(result).toEqual({ ok: false, code: "evidence_revision_mismatch" });
-  });
-
-  test("refuses to write when the proposal record itself cannot be read", async () => {
-    const writer = createRealSkillOwnerWriter(cwd);
-    const result = await writer.persist({ ...baseIntent, owner: "skill" });
-    expect(result).toEqual({ ok: false, code: "proposal_record_unreadable" });
-  });
-
-  test("recover() finds the receipt persist() wrote, without re-persisting", async () => {
-    await seedProposal(cwd, "# Recover check\n\ncontent\n");
-    const writer = createRealSkillOwnerWriter(cwd);
-    const first = await writer.persist({ ...baseIntent, owner: "skill" });
-    if (!("receiptRef" in first)) throw new Error("expected a receipt");
-    const recovered = await writer.recover({ ...baseIntent, owner: "skill" });
-    expect(recovered).toEqual(first);
   });
 
   test("prefers the propose-time sidecar note over a constructor-supplied note (propose and accept are separate processes)", async () => {

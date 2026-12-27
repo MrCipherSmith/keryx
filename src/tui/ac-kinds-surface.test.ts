@@ -104,12 +104,6 @@ describe("the AC tab renders each criterion's kind", () => {
     expect(painted).not.toContain("frozen before kinds existed");
   });
 
-  test("formatAcKindLines is the same block the CLI prints", () => {
-    const lines = formatAcKindLines(CLASSIFIED);
-    expect(lines[0]).toStartWith("acceptance kinds:");
-    expect(lines[1]).toStartWith("coverage:");
-    expect(lines).toContain("");
-  });
 });
 
 describe("loadInspectorFlows carries the derived kinds", () => {

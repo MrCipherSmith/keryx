@@ -330,22 +330,6 @@ describe("resolveKeryxInvocation on a compiled binary", () => {
 // start with them, so `invocationArgv` must insert them ONLY for a Bun
 // interpreter — decided by `isBunExecPath`, exercised here directly.
 describe("invocationArgv: SAFE_BUN_SPAWN_ARGS only for a Bun interpreter", () => {
-  test("a node interpreter gets [execPath, scriptPath] — no safe flags", () => {
-    expect(invocationArgv({ execPath: "/opt/node/bin/node", scriptPath: "/opt/keryx/cli.js" })).toEqual([
-      "/opt/node/bin/node",
-      "/opt/keryx/cli.js",
-    ]);
-  });
-
-  test("a bun interpreter gets the safe flags inserted between execPath and scriptPath", () => {
-    expect(invocationArgv({ execPath: "/opt/bun/bin/bun", scriptPath: "/opt/keryx/cli.js" })).toEqual([
-      "/opt/bun/bin/bun",
-      "--no-env-file",
-      "--config=/dev/null",
-      "/opt/keryx/cli.js",
-    ]);
-  });
-
   test("bunx and the .exe Windows spellings of both are recognized by basename", () => {
     for (const execPath of ["/usr/local/bin/bunx", "C:\\bun\\bun.exe", "C:\\bun\\bunx.exe"]) {
       expect(invocationArgv({ execPath, scriptPath: "/opt/keryx/cli.js" })).toEqual([

@@ -69,6 +69,31 @@ afterEach(() => {
   rmSync(base, { recursive: true, force: true });
 });
 
+/**
+ * Every writer, driven by the two loops below. `wideFile: false` keeps a writer out of the widened-FILE loop:
+ * `saveApiKey` shares `auth.json` with `saveShellConfig`, and the credential store refuses a widened file instead.
+ * `saveShellPermissions` and `saveSandboxDefaults` were missed by an earlier sweep; the former decides which shell
+ * commands run without asking.
+ */
+const writers: ReadonlyArray<{ name: string; file: string; wideFile: boolean; write: () => void }> = [
+  { name: "saveShellConfig", file: "auth.json", wideFile: true, write: () => saveShellConfig({ provider: "openrouter" }, configDir) },
+  { name: "saveApiKey", file: "auth.json", wideFile: false, write: () => saveApiKey("OPENROUTER_API_KEY", "not-a-real-key", configDir) },
+  { name: "saveServeConfig", file: "serve.json", wideFile: true, write: () => expect(saveServeConfig(defaultServeConfig("cred-id"), configDir)).toBe(true) },
+  {
+    name: "saveProjectRegistry, through registerProject",
+    file: "projects.json",
+    wideFile: true,
+    write: () => {
+      const project = path.join(base, "project");
+      mkdirSync(path.join(project, ".metaproject"), { recursive: true });
+      expect(registerProject(project, { dir: configDir }).ok).toBe(true);
+    },
+  },
+  { name: "issueServeToken", file: "serve-credentials.json", wideFile: false, write: () => expect(issueServeToken(configDir).ok).toBe(true) },
+  { name: "saveShellPermissions", file: "permissions.json", wideFile: true, write: () => saveShellPermissions({ allow: ["git status"] }, configDir) },
+  { name: "saveSandboxDefaults", file: "sandbox.json", wideFile: true, write: () => saveSandboxDefaults({ maskMode: "auto" }, configDir) },
+];
+
 describe("ensureKeryxConfigDir", () => {
   test.skipIf(process.platform === "win32")("creates the directory owner-only under a permissive umask", () => {
     const created = ensureKeryxConfigDir(configDir);
@@ -122,27 +147,15 @@ describe("every writer tightens a FILE that already exists too wide", () => {
     return file;
   }
 
-  test("saveShellConfig, over an auth.json that already exists 0664", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    const file = widenFile("auth.json");
+  for (const { name, file, write } of writers.filter((writer) => writer.wideFile)) {
+    test.skipIf(process.platform === "win32")(`${name}, over a ${file} that already exists 0664`, () => {
+      const target = widenFile(file);
 
-    saveShellConfig({ provider: "openrouter" }, configDir);
+      write();
 
-    expect(mode(file)).toBe("600");
-  });
-
-  test("saveServeConfig, over a serve.json that already exists 0664", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    const file = widenFile("serve.json");
-
-    expect(saveServeConfig(defaultServeConfig("cred-id"), configDir)).toBe(true);
-
-    expect(mode(file)).toBe("600");
-  });
+      expect(mode(target)).toBe("600");
+    });
+  }
 
   test("the credential store REFUSES a widened file rather than tightening it", () => {
     // Deliberately different from the other three, and stronger. A widened
@@ -170,28 +183,6 @@ describe("every writer tightens a FILE that already exists too wide", () => {
     expect(mode(path.join(configDir, "serve-credentials.json"))).toBe("600");
   });
 
-  test("saveShellPermissions, over a permissions.json that already exists 0664", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    const file = widenFile("permissions.json");
-
-    saveShellPermissions({ allow: ["git status"] }, configDir);
-
-    expect(mode(file)).toBe("600");
-  });
-
-  test("saveSandboxDefaults, over a sandbox.json that already exists 0664", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    const file = widenFile("sandbox.json");
-
-    saveSandboxDefaults({ maskMode: "auto" }, configDir);
-
-    expect(mode(file)).toBe("600");
-  });
-
   test.skipIf(process.platform === "win32")("the quarantine copy of a damaged registry is owner-only", () => {
     // `copyFileSync` carries the SOURCE file's mode, so repairing a registry
     // that was group-readable left a group-readable copy sitting beside the
@@ -212,83 +203,19 @@ describe("every writer tightens a FILE that already exists too wide", () => {
     expect(mode(path.join(configDir, copies[0]!))).toBe("600");
     expect(mode(file)).toBe("600");
   });
-
-  test("the project registry, over a projects.json that already exists 0664", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    const file = widenFile("projects.json");
-    const project = path.join(base, "registry-project");
-    mkdirSync(path.join(project, ".metaproject"), { recursive: true });
-
-    expect(registerProject(project, { dir: configDir }).ok).toBe(true);
-
-    expect(mode(file)).toBe("600");
-  });
 });
 
 describe("every writer of the shared config directory tightens it", () => {
-  test("saveShellConfig", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
+  for (const { name, file, write } of writers) {
+    test.skipIf(process.platform === "win32")(name, () => {
+      widenConfigDir();
 
-    saveShellConfig({ provider: "openrouter" }, configDir);
+      write();
 
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "auth.json"))).toBe("600");
-  });
-
-  test("saveApiKey", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
-
-    saveApiKey("OPENROUTER_API_KEY", "not-a-real-key", configDir);
-
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "auth.json"))).toBe("600");
-  });
-
-  test("saveServeConfig", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
-
-    expect(saveServeConfig(defaultServeConfig("cred-id"), configDir)).toBe(true);
-
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "serve.json"))).toBe("600");
-  });
-
-  test("saveProjectRegistry, through registerProject", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
-    const project = path.join(base, "project");
-    mkdirSync(path.join(project, ".metaproject"), { recursive: true });
-
-    expect(registerProject(project, { dir: configDir }).ok).toBe(true);
-
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "projects.json"))).toBe("600");
-  });
-
-  test("issueServeToken", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
-
-    expect(issueServeToken(configDir).ok).toBe(true);
-
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "serve-credentials.json"))).toBe("600");
-  });
+      expect(mode(configDir)).toBe("700");
+      expect(mode(path.join(configDir, file))).toBe("600");
+    });
+  }
 
   test.skipIf(process.platform === "win32")("the session store, which creates the shared directory on `keryx shell`", () => {
     // The writer the first sweep missed. `createSession` used a mode-less
@@ -425,34 +352,6 @@ describe("every writer of the shared config directory tightens it", () => {
     // Everything above it: untouched. Both of these were 0700 before the fix.
     expect({ level: "data root", mode: mode(dataDir) }).toEqual({ level: "data root", mode: "775" });
     expect({ level: "above it", mode: mode(outer) }).toEqual({ level: "above it", mode: "775" });
-  });
-
-  test("saveShellPermissions", () => {
-    // Missed by the round-3 sweep. It shares a directory with `auth.json` and,
-    // on a host where `KERYX_DATA_DIR` is set so `createSession` never touches
-    // the config dir, it is the writer that CREATES it — at 0775. It is also
-    // the file that decides which shell commands run without asking.
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
-
-    saveShellPermissions({ allow: ["git status"] }, configDir);
-
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "permissions.json"))).toBe("600");
-  });
-
-  test("saveSandboxDefaults", () => {
-    if (process.platform === "win32") {
-      return;
-    }
-    widenConfigDir();
-
-    saveSandboxDefaults({ maskMode: "auto" }, configDir);
-
-    expect(mode(configDir)).toBe("700");
-    expect(mode(path.join(configDir, "sandbox.json"))).toBe("600");
   });
 
   test.skipIf(process.platform === "win32")("saveShellPermissions and saveSandboxDefaults CREATE the directory owner-only", () => {

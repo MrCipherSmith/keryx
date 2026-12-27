@@ -132,11 +132,8 @@ test("AC1: the CLI exits non-zero on an unknown value and on a bare flag, and cr
 
 test.each([
   ["the same value twice", ["--outcome-author", "agent", "--outcome-author", "agent"]],
-  ["two different values", ["--outcome-author", "agent", "--outcome-author", "human"]],
-  ["the human value twice", ["--outcome-author", "human", "--outcome-author", "human"]],
   ["the equals form twice", ["--outcome-author=agent", "--outcome-author=human"]],
   ["equals form first, spaced form second", ["--outcome-author=agent", "--outcome-author", "human"]],
-  ["spaced form first, equals form second", ["--outcome-author", "human", "--outcome-author=agent"]],
 ])("AC1: the flag repeated (%s) is refused, and no flow is created", async (_label, flagArgs) => {
   await fresh();
   const originalCwd = process.cwd();

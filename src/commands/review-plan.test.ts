@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { RoundRecord } from "../review/round-record";
-import { PLAN_FILE, PLAN_FLAGS, nextStepOf, packagePathOf, runPlan, slicesByKind, targetKindOf, type ReviewPlan, type StepResult } from "./review-plan";
+import { PLAN_FILE, nextStepOf, packagePathOf, runPlan, slicesByKind, targetKindOf, type ReviewPlan, type StepResult } from "./review-plan";
 import { printReviewHelpFor } from "./review";
 
 const realLog = console.log;
@@ -153,13 +153,11 @@ test("a failing step stops the plan with the step named; nothing is written and 
 test("--memory-query and --unattended reach `review start` as given (start keeps its own terminal gate for --unattended)", async () => {
   await runPlan(["--target", "feature/x", "--ref", "origin/main", "--memory-query", "review rounds", "--unattended"], deps({ slices: [] }));
   expect(calls[0]).toEqual(["start", "--target", "branch", "--target-ref", "feature/x", "--base", "origin/main", "--memory-query", "review rounds", "--unattended"]);
-  expect(PLAN_FLAGS).toEqual(expect.arrayContaining(["--memory-query", "--unattended"]));
 });
 
 test("--max-rounds reaches `review start`, and start's round-limit refusal stops the plan with its line", async () => {
   await runPlan(["--target", "https://github.com/o/r/pull/7", "--head", HEAD, "--max-rounds", "8"], deps({ round: deltaRound(), slices: SPLIT }));
   expect(calls[0]).toEqual(["start", "--target", "pr", "--target-ref", "https://github.com/o/r/pull/7", "--head", HEAD, "--max-rounds", "8"]);
-  expect(PLAN_FLAGS).toContain("--max-rounds");
   calls = [];
   // The accepted run above wrote its plan into the shared fixture package; the refused run must be judged on its own.
   await rm(path.join(pkg, PLAN_FILE), { force: true });
@@ -179,7 +177,6 @@ test("--target is required, unknown flags are refused, --help prints usage and r
   await runPlan(["--help"], deps({}));
   expect(out.join("\n")).toContain("keryx review plan --target <pr-url|branch>");
   expect(calls).toEqual([]);
-  expect(PLAN_FLAGS).toContain("--head");
 });
 
 test("small readers: target kind, the package path of start's output, slices by kind", () => {

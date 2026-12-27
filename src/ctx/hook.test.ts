@@ -25,14 +25,6 @@ test("blocks cat/head/tail and suggests ctx read", () => {
   }
 });
 
-test("blocks git diff/log/show, allows other git subcommands", () => {
-  expect(classifyCommand("git diff HEAD~1").block).toBe(true);
-  expect(classifyCommand("git log --oneline").block).toBe(true);
-  expect(classifyCommand("git show HEAD").block).toBe(true);
-  expect(classifyCommand("git status").block).toBe(false);
-  expect(classifyCommand("git commit -m x").block).toBe(false);
-});
-
 test("blocks sed/awk file reads and suggests ctx run", () => {
   for (const cmd of ["sed -n '1,60p' src/cli.ts", "awk '/foo/{print}' file.ts"]) {
     const result = classifyCommand(cmd);

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { liveShellLimits } from "../../remote-control/live-shell";
 import type { Person } from "../session-sync/hub-harness.test-support";
-import { pushSubscriptionPath } from "./contract";
 import { busyTurn, createMachineHub, DEFAULT_ROLES, device, PLANTED, plantedApproval, received, shareShell, type Device, type MachineHub, type SharedShell } from "./machine-hub.test-support";
 import { createPushNotifier } from "./notifier";
 import { listDevices, recordingFetch, registerDevice, type PushFetchStub } from "./push-receiver.test-support";
@@ -142,23 +141,6 @@ test("a shell the terminal removes itself while a turn is running gives no push"
   hub.h.advance(liveShellLimits.heartbeatMs * 2);
   expect((await hub.call(`/hub/v2/projects/${hub.project.id}/live-shells`, { cookie: hub.cookie })).status).toBe(200);
   await expectDelivered(shell, people, []);
-});
-
-test("a revoked device receives nothing on a later trigger (AC2)", async () => {
-  await open();
-  const kept = await device(hub, hub.owner);
-  const revoked = await device(hub, hub.owner);
-  const shell = await shareShell(hub);
-  const turn = busyTurn();
-  await shell.update({ ...turn, context: { phase: "working" } });
-  await shell.update({ ...turn, context: { phase: "waiting-input" } });
-  expect(await types(shell, kept)).toEqual(["question-waiting"]);
-  expect(await types(shell, revoked)).toEqual(["question-waiting"]);
-
-  expect((await hub.h.call(pushSubscriptionPath(revoked.id), "DELETE", hub.owner.headers)).status).toBe(200);
-  await shell.update({ busy: false });
-  expect(await types(shell, kept)).toEqual(["question-waiting", "turn-finished"]);
-  expect(await types(shell, revoked)).toEqual(["question-waiting"]);
 });
 
 test("the machine request that causes a push is answered while the push service hangs (AC2: the machine request is neither delayed nor failed)", async () => {

@@ -135,6 +135,7 @@ describe("pruneLearning: candidate TTL expiry", () => {
 
       const report = await pruneLearning(root, { now: NOW });
 
+      expect(report.errors).toEqual([]);
       expect(report.expired).toEqual([{ id: record.id, scope: "project" }]);
       const stored = await readPattern(root, record.id, "project");
       expect(stored?.status).toBe("expired");
@@ -177,23 +178,6 @@ describe("pruneLearning: candidate TTL expiry", () => {
 
       const report = await pruneLearning(root, { now: NOW });
       expect(report.expired).toEqual([]);
-    });
-  });
-});
-
-// O-7
-describe("pruneLearning: per-pass error collection", () => {
-  test("report carries an empty errors array when both passes succeed", async () => {
-    await withProjectRoot(async (root) => {
-      writeObservationFile(root, "2026-08-01"); // > 30 days before NOW: deleted
-      const record = makeCandidate({ ttl: { expiresAt: "2026-09-01T00:00:00.000Z" } }); // expired
-      await writePattern(root, record);
-
-      const report = await pruneLearning(root, { now: NOW });
-
-      expect(report.errors).toEqual([]);
-      expect(report.deletedObservationFiles).toEqual(["2026-08-01.jsonl"]);
-      expect(report.expired).toEqual([{ id: record.id, scope: "project" }]);
     });
   });
 });

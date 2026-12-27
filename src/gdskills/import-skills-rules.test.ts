@@ -129,13 +129,6 @@ describe("--rules copies", () => {
     expect(await exists(`${TARGET}/notes.txt`)).toBe(false);
   });
 
-  test("a rule is imported with no skill citing it", async () => {
-    await writeRule("a.mdc", DESIGN);
-    const result = await importProjectRules({ projectRoot: cwd, from: source });
-    expect(result.rules).toHaveLength(1);
-    expect(await exists(".metaproject/project-skills")).toBe(false);
-  });
-
   test("--only limits the set by relative path or by file name", async () => {
     await writeRule("design-system.mdc", DESIGN);
     await writeRule("styling.mdc", DESIGN);

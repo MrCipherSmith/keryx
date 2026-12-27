@@ -120,21 +120,6 @@ test("F18: the note is NOT needed for a non-legacy profile id (there is no legac
   ).toBe(false);
 });
 
-test("F18: dry-run and a real apply of the SAME argv (minus --dry-run) select the same route", () => {
-  // The routing decision does not depend on --dry-run's presence at all —
-  // `usesManifestFlags` already includes it, so stripping ONLY --dry-run
-  // from a manifest-flagged argv can flip legacy<->manifest; this test pins
-  // the one case that matters: an otherwise-bare legacy profile id.
-  const dryRunArgvUsesManifestFlags = true; // "--profile minimal --dry-run"
-  const applyArgvUsesManifestFlags = false; // "--profile minimal" (no --dry-run)
-  expect(installRoute("minimal", dryRunArgvUsesManifestFlags)).toBe("manifest");
-  expect(installRoute("minimal", applyArgvUsesManifestFlags)).toBe("legacy");
-  // This IS the divergence F18 flags — which is exactly why the note above
-  // exists: the CLI cannot make --dry-run's preview and a flag-less apply
-  // agree without inventing a legacy dry-run, so it names the divergence
-  // instead of hiding it.
-});
-
 // R2-8: `install`/`doctor`/`uninstall`'s `--target` (and `--profile`,
 // `--module`, `--with`, `--without`) must error on a valueless occurrence
 // rather than silently falling back to the default — the same class F3/F9/

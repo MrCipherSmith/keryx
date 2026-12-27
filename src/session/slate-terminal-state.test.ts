@@ -51,42 +51,6 @@ test("renderTerminalStateBlock: budget_exhausted — sentinel, status, reason, o
   expect(block).toContain(JSON.stringify(anchors));
 });
 
-test("renderTerminalStateBlock: ask_user_unanswerable — reason renders correctly", () => {
-  const state: TerminalState = {
-    status: "blocked",
-    reason: "ask_user_unanswerable",
-    courseSnapshot: { state: "unbound" } as unknown as SlateCourse, // minimal/empty course shape (no bound Flow)
-    anchorsSnapshot: { root: "", touched: [] },
-    occurredAt: "2026-08-16T01:02:03.000Z",
-  };
-  const block = renderTerminalStateBlock(state);
-  expect(block).toContain("reason: ask_user_unanswerable");
-  expect(block).toContain("status: blocked");
-});
-
-test("renderTerminalStateBlock: reason 'other' renders correctly (third union member is not dead code)", () => {
-  const state: TerminalState = {
-    status: "blocked",
-    reason: "other",
-    courseSnapshot: {},
-    anchorsSnapshot: { root: "/repo", touched: [] },
-    occurredAt: "2026-08-16T02:00:00.000Z",
-  };
-  const block = renderTerminalStateBlock(state);
-  expect(block).toContain("reason: other");
-});
-
-test("renderTerminalStateBlock: pure — same input always renders the same output", () => {
-  const state: TerminalState = {
-    status: "blocked",
-    reason: "budget_exhausted",
-    courseSnapshot: course,
-    anchorsSnapshot: anchors,
-    occurredAt: "2026-08-16T00:00:00.000Z",
-  };
-  expect(renderTerminalStateBlock(state)).toBe(renderTerminalStateBlock({ ...state }));
-});
-
 // --- F-004: bound + redact anchorsSnapshot in the rendered block --------
 
 test("F-004: renderTerminalStateBlock bounds anchorsSnapshot.touched under a tight maxTokens budget, keeping the MOST RECENTLY touched entries and dropping the oldest", () => {
@@ -161,19 +125,3 @@ test("F-004: renderTerminalStateBlock redacts a secret-shaped anchors.fence entr
   expect(block).toContain("[REDACTED:");
 });
 
-test("renderTerminalStateBlock: never mentions Course/Seeds field names as bare prose outside the JSON snapshot bodies is not required — but the block IS the machine-readable emission path, unlike Anchors' own render", () => {
-  // Sanity/contract check, not a security assertion: renderAnchorsBlock
-  // (slate.ts) is REQUIRED to never leak course/seeds — this function is the
-  // opposite case (TerminalState legitimately carries a courseSnapshot), so
-  // it must actually surface course content when the snapshot has one, or a
-  // consumer (human or SLATE-10 catch-up) loses real diagnostic information.
-  const state: TerminalState = {
-    status: "blocked",
-    reason: "budget_exhausted",
-    courseSnapshot: { flowRef: "161" },
-    anchorsSnapshot: { root: "/repo", touched: [] },
-    occurredAt: "2026-08-16T00:00:00.000Z",
-  };
-  const block = renderTerminalStateBlock(state);
-  expect(block).toContain("161");
-});

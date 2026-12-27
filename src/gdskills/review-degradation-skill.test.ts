@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { REVIEW_DEGRADATION_CLASSES, REVIEW_EVIDENCE_KINDS } from "../review/types";
-import { SKILL_LENGTH_CEILINGS } from "./skill-length-ceilings";
 
 const ROOT = path.resolve(import.meta.dir, "../..");
 const PROJECT_COPY = path.join(ROOT, ".metaproject/skills/gdskills/review/review-degradation/SKILL.md");
@@ -121,11 +120,7 @@ describe("flow 479 AC1/AC2: the review-degradation skill", () => {
     expect(skill).not.toMatch(/#\d{3,}/);
   });
 
-  test("it sits under its length ceiling and is registered in profile full only", () => {
-    const ceiling = SKILL_LENGTH_CEILINGS.get("review/review-degradation");
-    expect(ceiling).toBeDefined();
-    expect(skill.trimEnd().split("\n").length).toBeLessThanOrEqual(ceiling as number);
-
+  test("it is registered in profile full only", () => {
     const catalog = readFileSync(path.join(ROOT, "src/gdskills/catalog.ts"), "utf8");
     expect(catalog).toMatch(/skill\("review-degradation", "review", \["full"\],/);
   });

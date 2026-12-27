@@ -226,15 +226,6 @@ describe("an `ask` terminates in a recorded denial (AC5)", () => {
     expect(recordOf(run.turnId, configDir).result).toBeDefined();
     expect(eventsOf(run.turnId, -1, configDir).some((e) => e.terminal === true)).toBe(true);
   });
-
-  test("the denial is not produced by the absence of an approval store", async () => {
-    // D3 says the `ask` boundary is STATED rather than emergent. The difference
-    // is testable: the reason code names the release boundary, so a future
-    // slice that adds approvals has to change this line deliberately rather
-    // than discovering that the behaviour quietly changed underneath it.
-    const run = await runAsking();
-    expect(run.result.reasonCode).toContain("approvals-not-implemented");
-  });
 });
 
 // ---------------------------------------------------------------------------

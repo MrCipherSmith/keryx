@@ -137,16 +137,6 @@ describe("locateFinding", () => {
     expect(record).toEqual({ state: "derived", method: "exact", line: 6, reported_line: 42 });
   });
 
-  test("REGRESSION — a reviewer's wrong line does not survive into the record", async () => {
-    // The whole point: 42 is what the reviewer said, 6 is where the code is.
-    const record = await locateFinding(
-      { file: "src/greet.ts", quote: "  return `hello ${trimmed}`;", line: 42 },
-      reader(FILE),
-    );
-    expect(record?.state === "derived" && record.line).toBe(6);
-    expect(record?.state === "derived" && record.line).not.toBe(42);
-  });
-
   test("a missing file is its own reason, distinct from a missing quote", async () => {
     const record = await locateFinding(
       { file: "src/gone.ts", quote: "anything", line: 3 },

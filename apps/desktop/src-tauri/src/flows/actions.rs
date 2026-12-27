@@ -274,26 +274,6 @@ mod tests {
     }
 
     #[test]
-    fn names_keryx_does_not_list_are_refused() {
-        let start = act(json!({"type":"start"}));
-        for dir in [
-            // A bare id passed the old digits-and-letters rule; keryx reads it as a
-            // fuzzy reference (by id, then by slug), so it must not reach argv.
-            "12",
-            "012",
-            "101",
-            // Names keryx's listFlowDirs (^\d{3}-) does not list.
-            "1234-2026-01-01-x",
-            "12-x",
-            "shell-images",
-            "notes",
-        ] {
-            assert!(!is_flow_dir_name(dir), "{dir:?}");
-            assert!(build_argv(dir, &start).is_err(), "{dir:?}");
-        }
-    }
-
-    #[test]
     fn actions_outside_the_allowlist_do_not_deserialize() {
         for bad in [
             json!({"type":"complete"}),

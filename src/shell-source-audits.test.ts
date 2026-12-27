@@ -155,11 +155,7 @@ beforeAll(async () => {
   audits = await scanSourceTextAudits();
 });
 
-test("the inventory lists exactly the tests that read either shell god-file as source text", () => {
-  expect(audits.map((a) => a.file)).toEqual(manifest().map((a) => a.file));
-});
-
-test("and records, per file, which god-file it reads and how many sites read it", () => {
+test("the inventory lists exactly the source-reading tests of either shell god-file, with the file each reads and the number of sites", () => {
   // The counts are the P2 worklist. They only ever go down; a row that grows
   // is a new audit, which needs its behaviour written into the table above the
   // manifest before it can land.
@@ -168,7 +164,7 @@ test("and records, per file, which god-file it reads and how many sites read it"
 
 test("BOUNDARY — the scan is looking at the real files, and a comment is not an audit", () => {
   // Without this, a scan that silently resolved nothing would report an empty
-  // set, the manifest would be emptied to match, and both tests above would
+  // set, the manifest would be emptied to match, and the test above would
   // pass while the audits they exist for went unrecorded.
   const found = audits;
   expect(found.length).toBeGreaterThan(0);

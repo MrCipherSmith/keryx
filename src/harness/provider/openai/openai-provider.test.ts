@@ -194,20 +194,6 @@ describe("L-10 (flow 354) — the Codex (ChatGPT-subscription) branch deliberate
     // The rest of the Codex-only payload shape is unaffected by this decision.
     expect(body.store).toBe(false);
   });
-
-  test("the native (API-key) branch is unaffected: max_output_tokens is still sent unconditionally", async () => {
-    const { fetch: fetchMock, calls } = makeFixtureFetchMock(TEXT_FIXTURE_PATH);
-    const provider = new OpenAiProvider({ fetch: fetchMock, grant: validGrant() });
-    const request: NormalizedRequest = {
-      ...buildRequest("request-native-max-output"),
-      budget: { maxOutputTokens: 4096, runReservation: 4096 },
-    };
-    await collectEvents(provider.stream(request, { attemptId: "attempt-native-max-output" }));
-
-    expect(calls).toHaveLength(1);
-    const body = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>;
-    expect(body.max_output_tokens).toBe(4096);
-  });
 });
 
 test.each(["openai", "openai-codex"])("%s preserves optional function arguments in Responses requests", async (providerId) => {

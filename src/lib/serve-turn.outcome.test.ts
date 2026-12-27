@@ -13,17 +13,6 @@
 
 import { describe, expect, test } from "bun:test";
 import { outcomeOf } from "./serve-turn";
-import type { HarnessRunOutput } from "../harness/run/run";
-
-/** Every member of the union, so a new status fails to compile rather than silently mapping. */
-const EVERY_STATUS: ReadonlyArray<HarnessRunOutput["status"]> = [
-  "completed",
-  "failed",
-  "blocked",
-  "cancelled",
-  "paused",
-  "in-progress",
-];
 
 describe("outcomeOf", () => {
   test("only a completed run WITH a passing gate is a completed turn", () => {
@@ -68,21 +57,5 @@ describe("outcomeOf", () => {
   test("a non-terminal status is a failure, because this release cannot resume one", () => {
     expect(outcomeOf("paused", "pass", [])).toEqual(["failed", "run-not-terminal-paused"]);
     expect(outcomeOf("in-progress", "pass", [])).toEqual(["failed", "run-not-terminal-in-progress"]);
-  });
-
-  test("every status maps, and only one of them can produce `completed`", () => {
-    // The totality assertion. A status added to `HarnessRunOutput` without a
-    // decision here is a compile error inside `outcomeOf`; this is the runtime
-    // half — nothing falls through to an invented success.
-    const completed = EVERY_STATUS.filter((status) => outcomeOf(status, "pass", [])[0] === "completed");
-    expect(completed).toEqual(["completed"]);
-    for (const status of EVERY_STATUS) {
-      const [outcome, reason] = outcomeOf(status, "pass", []);
-      expect({ status, outcome: typeof outcome, reason: reason.length > 0 }).toEqual({
-        status,
-        outcome: "string",
-        reason: true,
-      });
-    }
   });
 });

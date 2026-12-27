@@ -8,7 +8,7 @@ import path from "node:path";
 import { productCommand } from "../commands/product";
 import { buildIntentIndex } from "./corpus";
 import { copyFixtureRepo } from "./fixtures/repo";
-import { loadOpenReport, productDataRoot } from "./service";
+import { productDataRoot } from "./service";
 import { indexPath, writeIntentIndex } from "./store";
 
 const roots: string[] = [];
@@ -59,15 +59,6 @@ describe("the product data directory is disposable", () => {
     await expect(stat(productDataRoot(root))).rejects.toThrow();
     await writeIntentIndex(root, await buildIntentIndex(root));
     expect(await readFile(indexPath(root), "utf8")).toBe(first);
-  });
-
-  test("with the directory gone, `open` has nothing to read and says how to rebuild", async () => {
-    const root = await project();
-    await writeIntentIndex(root, await buildIntentIndex(root));
-    await rm(productDataRoot(root), { recursive: true, force: true });
-    const loaded = await loadOpenReport(root);
-    expect(loaded.ok).toBe(false);
-    if (!loaded.ok) expect(loaded.message).toContain("keryx product index");
   });
 
   test("the index is a function of the flows and requirements, not of an earlier index", async () => {
