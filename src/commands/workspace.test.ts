@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import type { WorkspaceManifest } from "../sac/workspace-service";
 import { confirmTokenPath } from "../sac/review-confirm-token";
 import { createSession, persistHistory } from "../session/index";
@@ -23,7 +24,7 @@ const CLI_SPAWN_TIMEOUT_MS = 30_000;
 
 const cli = path.join(import.meta.dir, "..", "cli.ts");
 async function invoke(cwd: string, args: string[], dataDir?: string) {
-  const child = Bun.spawn([process.execPath, cli, "workspace", ...args], {
+  const child = Bun.spawn([process.execPath, ...SAFE_BUN_SPAWN_ARGS, cli, "workspace", ...args], {
     cwd, stdout: "pipe", stderr: "pipe",
     ...(dataDir ? { env: { ...process.env, KERYX_DATA_DIR: dataDir } } : {}),
   });

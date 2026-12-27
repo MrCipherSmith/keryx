@@ -15,6 +15,7 @@ import {
   shouldInterceptHelp,
 } from "./cli";
 import { ShellFlagError, shellCommand } from "./commands/shell";
+import { SAFE_BUN_SPAWN_ARGS } from "./lib/safe-exec";
 
 // RED tests for flow 021 (interactive `keryx` shell), T5 / AC3.
 //
@@ -584,7 +585,7 @@ describe("keryx sessions: every subcommand its handler dispatches passes the unk
       const work = path.join(root, "work");
       mkdirSync(work);
       const result = await new Promise<{ stdout: string; stderr: string; code: number | null }>((resolve, reject) => {
-        const child = spawn(process.execPath, ["--no-env-file", path.join(import.meta.dir, "cli.ts"), "sessions", "sync", "--json"], {
+        const child = spawn(process.execPath, [...SAFE_BUN_SPAWN_ARGS, path.join(import.meta.dir, "cli.ts"), "sessions", "sync", "--json"], {
           cwd: work,
           stdio: ["ignore", "pipe", "pipe"],
           env: {
@@ -626,7 +627,7 @@ test("agents bootstrap help is available without touching global files", async (
 
 function runBun(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, {
+    const child = spawn(process.execPath, [...SAFE_BUN_SPAWN_ARGS, ...args], {
       cwd: path.join(import.meta.dir, ".."),
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -656,7 +657,7 @@ function runBun(args: string[]): Promise<string> {
  */
 function runBunCapture(args: string[]): Promise<{ stdout: string; stderr: string; code: number | null }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, args, {
+    const child = spawn(process.execPath, [...SAFE_BUN_SPAWN_ARGS, ...args], {
       cwd: path.join(import.meta.dir, ".."),
       stdio: ["ignore", "pipe", "pipe"],
     });
