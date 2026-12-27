@@ -5,10 +5,11 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { optionValue } from "../lib/args";
+import { printErrorLine, printErrorText, printLines, printText } from "../lib/terminal-print";
 import { runModelTurn } from "../harness/provider/single-turn";
 import { computeBotMetrics, refreshPullStates, renderBotMetrics } from "../review/bot/metrics";
-import { postBotReview, renderPostSummary } from "../review/bot/post";
-import { DEFAULT_MAX_DIFF_BYTES, renderRunSummary, runReviewBot } from "../review/bot/run";
+import { postBotReview, postSummaryLines } from "../review/bot/post";
+import { DEFAULT_MAX_DIFF_BYTES, runReviewBot, runSummaryLines } from "../review/bot/run";
 import { createFixturePort, createGhPort, type GitHubPort } from "../review/pr-comments";
 
 const RUN_USAGE = `keryx review bot run --pr <n> [--repo <owner/repo>] [--max-diff-bytes <n>]
@@ -79,12 +80,19 @@ function wantsHelp(args: readonly string[]): boolean {
   return args.includes("--help") || args.includes("-h");
 }
 
+/** Stages whose reason carries the message of a failure, which may have lines of its own. Any other reason is one sentence, some with values from GitHub in it. */
+const MESSAGE_STAGES: ReadonlySet<string> = new Set(["pull-read", "diff", "reviewer", "ingest", "post"]);
+
+function printStopped(command: "run" | "post", { stage, reason }: { stage: string; reason: string }): void {
+  (MESSAGE_STAGES.has(stage) ? printErrorText : printErrorLine)(`review bot ${command} stopped at ${stage}: ${reason}`);
+}
+
 export async function runReviewBotCommand(args: string[]): Promise<void> {
   const sub = args[0];
   const rest = args.slice(1);
   if (sub === "run") {
     if (wantsHelp(rest)) {
-      console.log(RUN_USAGE);
+      printText(RUN_USAGE);
       return;
     }
     reject(rest, ["--pr", "--repo", "--max-diff-bytes", "--provider", "--model", "--fixtures"], ["--json"], RUN_USAGE);
@@ -104,14 +112,14 @@ export async function runReviewBotCommand(args: string[]): Promise<void> {
       ...(model !== undefined ? { model } : {}),
     });
     if (rest.includes("--json")) console.log(JSON.stringify(result, null, 2));
-    else if (result.ok) process.stdout.write(renderRunSummary(result));
-    else console.error(`review bot run stopped at ${result.stage}: ${result.reason}`);
+    else if (result.ok) printLines(runSummaryLines(result));
+    else printStopped("run", result);
     if (!result.ok) process.exitCode = 1;
     return;
   }
   if (sub === "post") {
     if (wantsHelp(rest)) {
-      console.log(POST_USAGE);
+      printText(POST_USAGE);
       return;
     }
     reject(rest, ["--pr", "--repo", "--sha", "--review", "--fixtures"], ["--post", "--json"], POST_USAGE);
@@ -129,26 +137,26 @@ export async function runReviewBotCommand(args: string[]): Promise<void> {
       ...(review !== undefined ? { review } : {}),
     });
     if (rest.includes("--json")) console.log(JSON.stringify(result, null, 2));
-    else if (result.ok) process.stdout.write(renderPostSummary(result));
-    else console.error(`review bot post stopped at ${result.stage}: ${result.reason}`);
+    else if (result.ok) printLines(postSummaryLines(result));
+    else printStopped("post", result);
     if (!result.ok) process.exitCode = 1;
     return;
   }
-  console.log(`keryx review bot\n\nUsage:\n  ${RUN_USAGE}\n  ${POST_USAGE}`);
+  printText(`keryx review bot\n\nUsage:\n  ${RUN_USAGE}\n  ${POST_USAGE}`);
   if (sub !== undefined && sub !== "--help" && sub !== "-h") process.exitCode = 1;
 }
 
 export async function runReviewMetricsCommand(args: string[]): Promise<void> {
   if (wantsHelp(args)) {
-    console.log(METRICS_USAGE);
+    printText(METRICS_USAGE);
     return;
   }
   reject(args, ["--fixtures"], ["--json", "--refresh"], METRICS_USAGE);
   if (args.includes("--refresh")) {
     const refreshed = await refreshPullStates(process.cwd(), await portFor(args), new Date());
-    for (const failure of refreshed.failed) console.error(`could not refresh ${failure}`);
+    for (const failure of refreshed.failed) printErrorText(`could not refresh ${failure}`);
   }
   const metrics = await computeBotMetrics(process.cwd());
   if (args.includes("--json")) console.log(JSON.stringify(metrics, null, 2));
-  else process.stdout.write(renderBotMetrics(metrics));
+  else printText(renderBotMetrics(metrics).trimEnd());
 }

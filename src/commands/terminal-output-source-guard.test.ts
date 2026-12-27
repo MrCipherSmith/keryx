@@ -16,15 +16,9 @@ const OLDER = "older than this branch, not converted";
 /** Files that may print on their own, each with its reason. A file that no longer needs its entry fails the test. */
 const EXEMPT: Readonly<Record<string, string>> = {
   "src/commands/review-accounts.ts": OLDER,
-  "src/commands/review-advance.ts": OLDER,
   "src/commands/review-agents.ts": OLDER,
   "src/commands/review-agents-serve.ts": OLDER,
-  "src/commands/review-board.ts": OLDER,
-  "src/commands/review-bot.ts": OLDER,
-  "src/commands/review-catch-up.ts": OLDER,
   "src/commands/review-checkouts.ts": OLDER,
-  "src/commands/review-desk-publish.ts": OLDER,
-  "src/commands/review-desk-run.ts": OLDER,
   "src/commands/review-doctor.ts": OLDER,
   "src/commands/review-jev-contract.ts": OLDER,
   "src/commands/review-jev-docs.ts": OLDER,
@@ -34,13 +28,10 @@ const EXEMPT: Readonly<Record<string, string>> = {
   "src/commands/review-jev-scenarios.ts": OLDER,
   "src/commands/review-jev-triage.ts": OLDER,
   "src/commands/review-layers.ts": OLDER,
-  "src/commands/review-pr-context.ts": OLDER,
-  "src/commands/review-reviews.ts": OLDER,
   "src/commands/review-rules.ts": OLDER,
   "src/commands/review-run.ts": OLDER,
   "src/commands/review-session-context.ts": OLDER,
   "src/commands/review-state.ts": OLDER,
-  "src/commands/review-watch.ts": OLDER,
 };
 
 const PRINTS = new Set(["log", "error", "warn", "info", "debug"]);

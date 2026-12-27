@@ -2,7 +2,7 @@
 //
 // A pull_request run checks out the merge of the PR with main. When main did not
 // move before the merge, the pushed merge commit has the identical git tree, and
-// the serial AC8 run would test the same bytes a second time (43-54 minutes).
+// the AC8 run on main would test the same bytes a second time.
 // `typecheck-and-tests` therefore ends a green PR run by uploading an artifact
 // named after the tree it tested, and the push run asks this script for it.
 //
@@ -10,7 +10,7 @@
 //
 // FAILS CLOSED: only a complete, unambiguous proof answers true. Anything else —
 // an API error, a fork, a second run or a re-run of the same head, a commit that
-// is not a two-parent merge — answers false, and the serial suite runs.
+// is not a two-parent merge — answers false, and the suite runs.
 //
 // Why the artifact can be trusted. It is looked up inside ONE run: the only ci.yml
 // pull_request run of the pushed merge's second parent, whose head branch lives in
@@ -85,7 +85,7 @@ function decide(input: VerifiedTreeInput, deps: VerifiedTreeDeps): Verdict {
   if (run.event !== "pull_request" || run.path !== WORKFLOW_PATH || run.head_sha !== head) return no(`run ${run.id} is not the ci.yml pull request run of ${head}`);
   if (run.repository.full_name !== input.repo || run.head_repository?.id !== run.repository.id) return no(`run ${run.id} comes from a fork`);
   if (run.status !== "completed" || run.conclusion !== "success") return no(`run ${run.id} is ${run.status}/${run.conclusion ?? "no conclusion"}`);
-  // A re-run turned something red into green; that is what a second, serial look is for.
+  // A re-run turned something red into green; that is what a second look is for.
   if (run.run_attempt !== 1) return no(`run ${run.id} needed ${run.run_attempt} attempts`);
 
   const name = `${ARTIFACT_PREFIX}${tree}`;
@@ -122,7 +122,7 @@ if (import.meta.main) {
     { event: GITHUB_EVENT_NAME, ref: GITHUB_REF, repo: GITHUB_REPOSITORY, sha: GITHUB_SHA },
     { git: (args) => run("git", args), ghApi: (path) => JSON.parse(run("gh", ["api", path])) },
   );
-  const line = `${verdict.verified ? "Serial AC8 skipped" : "Serial AC8 runs"}: ${verdict.reason}`;
+  const line = `${verdict.verified ? "AC8 skipped" : "AC8 runs"}: ${verdict.reason}`;
   console.log(line);
   if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, `${line}\n`);
   if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `verified=${verdict.verified}\n`);

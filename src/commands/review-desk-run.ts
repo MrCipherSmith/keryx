@@ -1,5 +1,6 @@
 import { readDeskOptionsJson } from "../review/desk-run-options";
 import { parseArgs } from "node:util";
+import { printJson, printText } from "../lib/terminal-print";
 import { requestDeskRun, runDeskWorker, type DeskAction } from "../review/desk-run-service";
 import { DESK_REVIEW_ACTIONS, type DeskReviewAction, type DeskRunKey, type DeskRunSnapshot } from "../review/desk-run-types";
 import { listReviewStates } from "../review/review-state";
@@ -15,7 +16,7 @@ const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 export async function runReviewDesk(args: string[]) {
   const [action, ...flags] = args;
   if (!action || action === "--help" || action === "-h") {
-    console.log(DESK_USAGE);
+    printText(DESK_USAGE);
     return;
   }
   if (action === "answer" && process.env.KERYX_UNATTENDED === "1") throw new Error("access: Review replies require the operator.");
@@ -116,9 +117,7 @@ export async function runReviewDesk(args: string[]) {
     sessionId => interruptedReviewSession(cwd, sessionId),
   );
   const shown = { ...snapshot, runs: await withReviewState(snapshot.runs, { repo: v.repo, repositoryId, viewer: v.viewer, number }) };
-  await new Promise<void>((resolve, reject) =>
-    process.stdout.write(JSON.stringify(shown) + "\n", (error) => (error ? reject(error) : resolve())),
-  );
+  await printJson(shown);
 }
 
 /**

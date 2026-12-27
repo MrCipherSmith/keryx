@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Keryx Desktop: a link to a project file in a session's messages opens the file in the side panel's Files tab. A line in the link (`file.ts:42`, `file.ts#L42`) is marked and scrolled to. Only files inside the session's project open; links in pull request and issue text are unchanged.
+
 ### Changed
 
 - `keryx ctx rg`, `read`, `run` and `diff` load only the small bundle the hooks use, so they start several times faster. Their output is the same.
@@ -13,6 +17,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- `keryx review bot run`, `bot post`, `metrics` and `catch-up` show control characters in a value from GitHub, a review package or a model (`\x1b`) instead of sending them to the terminal, and a line break in one no longer starts a line of its own. `--json` prints these values as they are. The check that refuses a direct print now also covers the sources of `review pr-context`, `reviews`, `board`, `desk-publish`, `desk-run`, `watch` and `advance`, whose output is the same as before. 17 source files of `keryx review` are not converted yet.
 - The agent hook that routes shell commands through `keryx ctx` no longer refuses a command for the text of a heredoc, a comment or a quoted argument, nor a read whose output goes to a file (`cat <<EOF > notes.md`, `tail -30 log > part.txt`). A heredoc fed to a shell is still read as commands.
 
 ## [1.0.3] - 2026-12-26

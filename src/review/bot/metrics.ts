@@ -2,6 +2,7 @@
 // data behind it is null and prints as n/a: reporting 0% for "nobody has merged yet" would be a
 // statement about the bot that nothing measured.
 
+import { terminalSafe } from "../../lib/terminal-safe";
 import { findingDispositionState } from "../managed";
 import { callGitHub, type GitHubPort } from "../pr-comments";
 import type { StructuredReviewFinding } from "../types";
@@ -205,7 +206,9 @@ export async function refreshPullStates(
       await writeBotState(cwd, state);
       refreshed += 1;
     } catch (error) {
-      failed.push(`${key}: ${error instanceof Error ? error.message : String(error)}`);
+      // The message may have lines of its own. The repository, which it can quote, comes from a review package and may not add one.
+      const message = error instanceof Error ? error.message : String(error);
+      failed.push(`${terminalSafe(key).text}: ${message.replaceAll(pull.repo, () => terminalSafe(pull.repo).text)}`);
     }
   }
   return { refreshed, failed };

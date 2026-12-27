@@ -26,6 +26,7 @@ import { SessionInfoPanel } from "./SessionInfoPanel";
 import { SessionSidebar } from "./SessionSidebar";
 import { useNotViewed, useReportShownSession } from "./nextToCheck";
 import { SubagentArchive } from "./SubagentArchive";
+import { ProjectFilesContext } from "../components/Markdown";
 import { Transcript, type ReviewCardSlot } from "./Transcript";
 import type { LocalAttachment } from "./chatImages";
 import { textWithLineComments, type LineComment } from "./lineComments";
@@ -654,6 +655,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             if (!review.open && e.target instanceof HTMLElement && e.target.classList.contains("transcript")) savedScroll.current.set(scrollKey, e.target.scrollTop);
           }}
         >
+        <ProjectFilesContext.Provider value={cwd}>
         <Transcript
           key={state.sessionId ?? ""}
           hideLocalAttachments={!!host}
@@ -672,6 +674,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           empty={state.phase === "ready" ? empty : null}
           renderTurnEnd={renderTurnEnd}
         />
+        </ProjectFilesContext.Provider>
         </div>
         {review.open ? (
           <ReviewMode
@@ -766,16 +769,18 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
       ) : null}
       {sessionGroupOpen && sessionSub !== "overview" && activitySlot && state.sessionId
         ? createPortal(
-            <ActivityPanel
-              sessionId={state.sessionId}
-              subagents={state.subagents}
-              tasks={state.tasks}
-              api={activityApi}
-              tab={sessionSub}
-              subagentId={subagentId}
-              onSubagent={setSubagentId}
-              onRefreshTasks={refreshTasks}
-            />,
+            <ProjectFilesContext.Provider value={cwd}>
+              <ActivityPanel
+                sessionId={state.sessionId}
+                subagents={state.subagents}
+                tasks={state.tasks}
+                api={activityApi}
+                tab={sessionSub}
+                subagentId={subagentId}
+                onSubagent={setSubagentId}
+                onRefreshTasks={refreshTasks}
+              />
+            </ProjectFilesContext.Provider>,
             activitySlot,
           )
         : null}

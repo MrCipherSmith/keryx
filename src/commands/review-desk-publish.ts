@@ -1,8 +1,8 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { askInTerminal, printJson, printText } from "../lib/terminal-print";
 import { PUBLICATION_REQUEST_LIMIT, type PublicationOptionId, type PublicationRequest, type PublicationState } from "../review/desk-publication-types";
 import type { DeskRunKey } from "../review/desk-run-types";
 import { PUBLISHED_BODY_LIMIT } from "../review/publish";
@@ -106,19 +106,13 @@ async function readPublicationRequest(path: string): Promise<string> {
 }
 
 async function confirmSubmit(key: DeskRunKey, state: PublicationState): Promise<void> {
-  const terminal = createInterface({ input: process.stdin, output: process.stderr });
-  const closed = new AbortController();
-  terminal.once("close", () => closed.abort());
   try {
-    const answer = await terminal.question(
+    const answer = await askInTerminal(
       `Publish a ${state.settings.verdict} review with ${state.inlineCount} inline notes to ${key.repo} #${key.number} as @${key.viewer} (preview ${state.digest.slice(0, 12)})? Type 'publish' to confirm: `,
-      { signal: closed.signal },
+      process.stderr, process.stdin, "",
     );
     if (answer.trim() === "publish") return;
-  } catch (error) {
-    if (!closed.signal.aborted) throw error;
   } finally {
-    terminal.close();
     process.stderr.write("\n");
   }
   throw new Error("permission: Publication cancelled. No review was sent.");
@@ -126,7 +120,7 @@ async function confirmSubmit(key: DeskRunKey, state: PublicationState): Promise<
 
 export async function runReviewDeskPublish(args: string[]): Promise<void> {
   if (!args.length || args.includes("--help") || args.includes("-h")) {
-    console.log(DESK_PUBLISH_USAGE);
+    printText(DESK_PUBLISH_USAGE);
     return;
   }
   const { values } = parseArgs({
@@ -159,7 +153,5 @@ export async function runReviewDeskPublish(args: string[]): Promise<void> {
   if (input.kind === "submit" && process.stdin.isTTY !== true) throw new Error(TERMINAL_REQUIRED);
   const { requestDeskPublication } = await import("../review/desk-publication");
   const result = await requestDeskPublication(process.cwd(), targetKey, input, state => confirmSubmit(targetKey, state));
-  await new Promise<void>((resolve, reject) =>
-    process.stdout.write(JSON.stringify(result) + "\n", error => error ? reject(error) : resolve()),
-  );
+  await printJson(result);
 }

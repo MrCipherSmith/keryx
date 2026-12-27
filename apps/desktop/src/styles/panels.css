@@ -109,6 +109,7 @@
 .files-code { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: flex-start; font: calc(12px * var(--text-scale))/1.5 var(--mono); color: var(--code-fg); }
 .files-code > pre { margin: 0; padding: 6px 0; font: inherit; white-space: pre; tab-size: 2; }
 .files-code > .files-code-gutter { position: sticky; left: 0; flex: none; min-width: 4ch; padding-inline: var(--sp-3) 10px; text-align: right; color: var(--fg-subtle); background: var(--bg-canvas); user-select: none; }
+.files-code-gutter > mark { color: var(--accent-text); background: var(--bg-selected); font-weight: 600; }
 .files-code > .files-viewer-body { flex: 1; padding-inline: 4px var(--sp-3); }
 
 .term-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }

@@ -338,7 +338,8 @@ export async function postBotReview(input: PostBotReviewInput): Promise<PostBotR
   return { ok: true, mode: "posted", ...summary, ...(reviewUrl !== undefined ? { reviewUrl } : {}), ...(notes.length > 0 ? { notes } : {}) };
 }
 
-export function renderPostSummary(result: Extract<PostBotReviewResult, { ok: true }>): string {
+/** The text output, line by line: a line break inside a value is for the printer to show. */
+export function postSummaryLines(result: Extract<PostBotReviewResult, { ok: true }>): string[] {
   const lines: string[] = [];
   if (result.mode === "nothing-to-post") {
     lines.push(`Nothing to post for ${result.reviewId}: no finding is left to say.`);
@@ -352,6 +353,6 @@ export function renderPostSummary(result: Extract<PostBotReviewResult, { ok: tru
   }
   if (result.reviewUrl !== undefined) lines.push(`Review: ${result.reviewUrl}`);
   for (const note of result.notes ?? []) lines.push(note);
-  if (result.mode === "dry-run" && result.payload !== undefined) lines.push("", JSON.stringify(result.payload, null, 2));
-  return `${lines.join("\n")}\n`;
+  if (result.mode === "dry-run" && result.payload !== undefined) lines.push("", ...JSON.stringify(result.payload, null, 2).split("\n"));
+  return lines;
 }
