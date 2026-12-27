@@ -3,43 +3,35 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { constants, readFileSync } from "node:fs";
-import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { REPEATABLE_TOOL_NAMES } from "../commands/agent";
 import {
   decideReviewGate,
   explicitReviewIds,
-  fileHash,
   findReviewGateState,
-  hashedFileCount,
-  hashReadCount,
-  MAX_CONTENT_HASH_BYTES,
-  MAX_HASHED_FILES,
   MAX_REVIEW_GATE_STALLS,
-  MAX_SIGNATURE_FILES,
-  SIGNATURE_WALKS_PER_STOP,
-  TRUNCATION_MARKER,
   keryxArgs,
   keryxReviewInvocations,
   MAX_REVIEW_GATE_CONTINUES,
   reviewGateRefusalKey,
   type OpenManagedReview,
   VALUELESS_FLAGS,
-  reviewRunSeenInHistory,
   NO_PACKAGE_BLOCKER,
   MAX_SESSION_REVIEW_ROOTS,
   reviewPackagePaths,
   SessionReviewTracker,
   sessionReviewNames,
-  sessionStartedAt,
   shellCommands,
   spentSubagentPool,
 } from "./completion-gate";
 import { SUBAGENT_POOL_SPENT_MARKER } from "../lib/subagent-pool";
 import { writeActiveReview } from "./active-review";
-import { SCRATCH_DIR } from "./mutate";
+
+const reviewRunSeen = (history: Parameters<SessionReviewTracker["update"]>[0]): boolean =>
+  new SessionReviewTracker(process.cwd()).update(history).runSeen === true;
 
 let root: string;
 
@@ -63,7 +55,6 @@ function open(over: Partial<OpenManagedReview> = {}): OpenManagedReview {
     reviewId: "r1",
     packageDir: "/x",
     blockers: ["missing artifacts: report.md"],
-    signature: "sig-a",
     ...over,
   };
 }
@@ -168,40 +159,19 @@ test("an unchanged package soft-stops after three continues with no new artifact
   expect(actions).toEqual(["continue", "continue", "continue", "stop"]);
 });
 
-test("changed completion refusals reset the stall count (tree hash alone does not)", () => {
-  const first = decideReviewGate({
-    open: open({ blockers: ["a"], signature: "sig-a" }),
-    runSeen: true,
-    continues: 0,
-    stalls: 0,
-    lastSignature: undefined,
-  });
+test("changed completion refusals reset the stall count, unchanged ones do not", () => {
+  const first = decideReviewGate({ ...idle, open: open({ blockers: ["a"] }) });
   expect(first.action).toBe("continue");
   if (first.action !== "continue") return;
-  // Same refusals, different package-tree signature: still a stall (token-burn: log appends must not reset).
-  const sameBlockers = decideReviewGate({
-    open: open({ blockers: ["a"], signature: "sig-tree-changed" }),
-    runSeen: true,
-    continues: 1,
-    stalls: first.stalls,
-    lastSignature: first.signature,
-    progress: true,
-  });
-  expect(sameBlockers).toMatchObject({ action: "continue", stalls: 1 });
-  // Different refusals: progress.
-  const decision = decideReviewGate({
-    open: open({ blockers: ["b"], signature: "sig-b" }),
-    runSeen: true,
-    continues: 3,
-    stalls: 1,
-    lastSignature: first.signature,
-  });
-  expect(decision).toMatchObject({ action: "continue", stalls: 0 });
+  const same = decideReviewGate({ ...idle, open: open({ blockers: ["a"] }), continues: 1, stalls: first.stalls, lastSignature: first.signature });
+  expect(same).toMatchObject({ action: "continue", stalls: 1 });
+  const changed = decideReviewGate({ ...idle, open: open({ blockers: ["b"] }), continues: 3, stalls: 1, lastSignature: first.signature });
+  expect(changed).toMatchObject({ action: "continue", stalls: 0 });
 });
 
 test("the continue cap stops even while the package keeps changing", () => {
   const decision = decideReviewGate({
-    open: open({ signature: "new", blockers: ["new-blocker"] }),
+    open: open({ blockers: ["new-blocker"] }),
     runSeen: true,
     continues: MAX_REVIEW_GATE_CONTINUES,
     stalls: 0,
@@ -232,7 +202,6 @@ test("busywork progress flag does not reset stalls when refusals are unchanged",
   }
   expect(actions).toEqual(["continue", "continue", "continue", "stop"]);
 });
-
 
 test("a releasedIds stamp stops the gate for that package even while it stays draft", async () => {
   await writePackage("still-open", { mode: "review-flow", status: "draft" });
@@ -334,57 +303,46 @@ test("a package named through a shell variable of the same line, or by an operat
   ], root).packageDirs).toEqual([]);
 });
 
-test("the signature changes when a working file appears under data/review", async () => {
-  await writePackage("live", { mode: "review-flow", status: "draft" });
-  const named = { reviewIds: ["live"] };
-  const before = await findReviewGateState(root, 0, named);
-  const data = path.join(root, ".metaproject", "data", "review");
-  await mkdir(data, { recursive: true });
-  await writeFile(path.join(data, "note.json"), "{}");
-  const after = await findReviewGateState(root, 0, named);
-  expect(after?.signature).not.toBe(before?.signature);
-});
-
-test("reviewRunSeenInHistory finds a skill_load of the review skill or an executed keryx review command, any subcommand", () => {
+test("the tracker sees a review run in a skill_load of the review skill or an executed keryx review command, any subcommand", () => {
   const call = (name: string, args: string) => ({ toolCalls: [{ name, arguments: args }] });
-  expect(reviewRunSeenInHistory([{}, call("shell_exec", '{"command":"ls"}')])).toBe(false);
-  expect(reviewRunSeenInHistory([call("shell_exec", '{"command":"keryx ctx rg review-orchestrator"}')])).toBe(false);
-  expect(reviewRunSeenInHistory([call("skill_load", '{"name":"review-orchestrator"}')])).toBe(true);
-  expect(reviewRunSeenInHistory([call("shell_exec", '{"command":"keryx review scope --pr 1"}')])).toBe(true);
+  expect(reviewRunSeen([{}, call("shell_exec", '{"command":"ls"}')])).toBe(false);
+  expect(reviewRunSeen([call("shell_exec", '{"command":"keryx ctx rg review-orchestrator"}')])).toBe(false);
+  expect(reviewRunSeen([call("skill_load", '{"name":"review-orchestrator"}')])).toBe(true);
+  expect(reviewRunSeen([call("shell_exec", '{"command":"keryx review scope --pr 1"}')])).toBe(true);
   // One definition (AR-002): status and attach continue a review too; a file that mentions the command runs nothing.
-  expect(reviewRunSeenInHistory([call("shell_exec", '{"command":"keryx review status pr-1"}')])).toBe(true);
-  expect(reviewRunSeenInHistory([call("write_file", JSON.stringify({ path: "notes.md", content: "run keryx review start" }))])).toBe(false);
+  expect(reviewRunSeen([call("shell_exec", '{"command":"keryx review status pr-1"}')])).toBe(true);
+  expect(reviewRunSeen([call("write_file", JSON.stringify({ path: "notes.md", content: "run keryx review start" }))])).toBe(false);
 });
 
 test("a lookup or a help request is not a review run; a later start still is", () => {
   const shell = (command: string) => ({ toolCalls: [{ name: "shell_exec", arguments: JSON.stringify({ command }) }] });
   // A flow-preparation session asks whether its Flow has a PR: no review was started, so the gate has nothing to hold.
-  expect(reviewRunSeenInHistory([shell("keryx review pr-context --flow 023")])).toBe(false);
-  expect(reviewRunSeenInHistory([shell("keryx review pr-context --pr https://github.com/o/r/pull/1 --json")])).toBe(false);
-  expect(reviewRunSeenInHistory([shell("keryx review board --json --repo o/r")])).toBe(false);
-  expect(reviewRunSeenInHistory([shell("keryx review reviews --json")])).toBe(false);
-  expect(reviewRunSeenInHistory([shell("keryx review accounts list --json")])).toBe(false);
+  expect(reviewRunSeen([shell("keryx review pr-context --flow 023")])).toBe(false);
+  expect(reviewRunSeen([shell("keryx review pr-context --pr https://github.com/o/r/pull/1 --json")])).toBe(false);
+  expect(reviewRunSeen([shell("keryx review board --json --repo o/r")])).toBe(false);
+  expect(reviewRunSeen([shell("keryx review reviews --json")])).toBe(false);
+  expect(reviewRunSeen([shell("keryx review accounts list --json")])).toBe(false);
   // Flow resume diagnostic: `review loop` must not arm the managed-review gate (PAI-FKQQ3KWL96).
-  expect(reviewRunSeenInHistory([shell("keryx review loop --flow 023 --task T1")])).toBe(false);
-  expect(reviewRunSeenInHistory([shell("keryx review loop --flow 023")])).toBe(false);
-  expect(reviewRunSeenInHistory([shell("keryx review --help")])).toBe(false);
-  expect(reviewRunSeenInHistory([shell("keryx review state --help 2>&1 | head -60")])).toBe(false);
-  expect(reviewRunSeenInHistory([shell("keryx review pr-context --flow 023"), shell("keryx review start --target pr --target-ref 1")])).toBe(true);
-  expect(reviewRunSeenInHistory([shell("keryx review pr-context --flow 023 && keryx review status pr-1")])).toBe(true);
+  expect(reviewRunSeen([shell("keryx review loop --flow 023 --task T1")])).toBe(false);
+  expect(reviewRunSeen([shell("keryx review loop --flow 023")])).toBe(false);
+  expect(reviewRunSeen([shell("keryx review --help")])).toBe(false);
+  expect(reviewRunSeen([shell("keryx review state --help 2>&1 | head -60")])).toBe(false);
+  expect(reviewRunSeen([shell("keryx review pr-context --flow 023"), shell("keryx review start --target pr --target-ref 1")])).toBe(true);
+  expect(reviewRunSeen([shell("keryx review pr-context --flow 023 && keryx review status pr-1")])).toBe(true);
 });
 
 test("decideReviewGate accepts the stop of a session that only looked a PR up", () => {
   const shell = (command: string) => ({ toolCalls: [{ name: "shell_exec", arguments: JSON.stringify({ command }) }] });
-  const runSeen = reviewRunSeenInHistory([shell("keryx review pr-context --flow 023")]);
-  const open = { reviewId: "(no package yet)", packageDir: "", blockers: ["no review package this session opened or named"], signature: "s" };
+  const runSeen = reviewRunSeen([shell("keryx review pr-context --flow 023")]);
+  const open = { reviewId: "(no package yet)", packageDir: "", blockers: ["no review package this session opened or named"] };
   expect(decideReviewGate({ open: open as Parameters<typeof decideReviewGate>[0]["open"], runSeen, continues: 0, stalls: 0, lastSignature: undefined })).toEqual({ action: "accept" });
 });
 
 test("decideReviewGate accepts the stop of a session that only ran review loop", () => {
   const shell = (command: string) => ({ toolCalls: [{ name: "shell_exec", arguments: JSON.stringify({ command }) }] });
-  const runSeen = reviewRunSeenInHistory([shell("keryx review loop --flow 042 --task T3")]);
+  const runSeen = reviewRunSeen([shell("keryx review loop --flow 042 --task T3")]);
   expect(runSeen).toBe(false);
-  const open = { reviewId: "(no package yet)", packageDir: "", blockers: [NO_PACKAGE_BLOCKER], signature: "s" };
+  const open = { reviewId: "(no package yet)", packageDir: "", blockers: [NO_PACKAGE_BLOCKER] };
   expect(decideReviewGate({ open: open as Parameters<typeof decideReviewGate>[0]["open"], runSeen, continues: 0, stalls: 0, lastSignature: undefined })).toEqual({ action: "accept" });
 });
 
@@ -407,40 +365,10 @@ test("diagnostics and help neither arm the gate nor name a package for a later r
   expect(sessionReviewNames(history, root)).toMatchObject({ runSeen: true, roots: [], packageDirs: [], reviewIds: [] });
 });
 
-test("sessionStartedAt is the first message timestamp", () => {
-  expect(sessionStartedAt([{}, { ts: "2026-10-10T08:00:00.000Z" }, { ts: "2026-10-10T09:00:00.000Z" }])).toBe(
-    Date.parse("2026-10-10T08:00:00.000Z"),
-  );
-});
-
 test("read-only introspection tools are exempt from the repeated-call guard", () => {
   for (const name of ["plan_get", "slate_trail", "recall_step"]) {
     expect(REPEATABLE_TOOL_NAMES.has(name)).toBe(true);
   }
-});
-
-test("hardening: nested same-size rewrite alone does not reset stalls", async () => {
-  await writePackage("live", { mode: "review-flow", status: "draft" });
-  const named = { reviewIds: ["live"] };
-  const data = path.join(root, ".metaproject", "data", "review", "run", "raw");
-  await mkdir(data, { recursive: true });
-  const file = path.join(data, "logic.txt");
-  await writeFile(file, "aaaa");
-  const before = await findReviewGateState(root, 0, named);
-  await writeFile(file, "bbbb");
-  const after = await findReviewGateState(root, 0, named);
-  expect(after?.signature).not.toBe(before?.signature);
-  expect(after).not.toBeNull();
-  if (after === null) return;
-  // Tree hash moved, completion refusals did not — soft-stop on unchanged refusals.
-  expect(
-    decideReviewGate({
-      ...idle,
-      open: after,
-      stalls: 2,
-      lastSignature: reviewGateRefusalKey(after),
-    }),
-  ).toMatchObject({ action: "stop" });
 });
 
 async function writeSubPackage(name: string, manifest: Record<string, unknown>): Promise<string> {
@@ -969,175 +897,15 @@ test("a manifest that claims the session's review id from another directory is n
   expect((await findReviewGateState(root, since, named))?.packageDir).toBe("");
 });
 
-describe("fileHash: a file unchanged since the last stop is not read again, a changed one is", () => {
-  test("a rewrite of the same size is seen, an aged file is remembered and a fresh one is not", async () => {
-    const file = path.join(root, "artifact.txt");
-    await writeFile(file, "aaaa");
-    const aged = Date.now() + 60_000;
-    const before = hashedFileCount();
-    const first = await fileHash(file, aged);
-    expect(hashedFileCount()).toBe(before + 1);
-    // Unchanged: the remembered hash answers.
-    expect(await fileHash(file, aged)).toBe(first);
-    // The same size, different bytes: the hash changes. The mtime is moved explicitly: a coarse filesystem clock can give
-    // both writes the same timestamps, which is the case the cache key cannot see (review LG-R5-002).
-    await writeFile(file, "bbbb");
-    const moved = new Date(Date.now() - 120_000);
-    await utimes(file, moved, moved);
-    const second = await fileHash(file, aged);
-    expect(second).not.toBe(first);
-    // A file written just now is inside the racy window: hashed again on every stop, never remembered.
-    const fresh = path.join(root, "fresh.txt");
-    await writeFile(fresh, "cccc");
-    const count = hashedFileCount();
-    await fileHash(fresh);
-    expect(hashedFileCount()).toBe(count);
-    // A file that cannot be read is reported, not remembered.
-    expect(await fileHash(path.join(root, "missing.txt"), aged)).toBe("unreadable");
-  });
-});
-
-describe("the signature walk is bounded and cancellable (flow 482)", () => {
-  // The hash cache reuses a file only once its timestamps are older than the racy window. `now` moves the clock past it,
-  // so no test sleeps for the files to age.
-  const aged = (): number => Date.now() + 60_000;
-
-  test("AC1: files under the mutation scratch never reach the signature or the hash cache", async () => {
-    await writePackage("live", { mode: "review-flow", status: "draft" });
-    const named = { reviewIds: ["live"] };
-    const data = path.join(root, ".metaproject", "data", "review");
-    await mkdir(data, { recursive: true });
-    await writeFile(path.join(data, "note.json"), "{}");
-    const scratch = path.join(root, SCRATCH_DIR, "run-1");
-    await mkdir(scratch, { recursive: true });
-    await writeFile(path.join(scratch, "a.txt"), "aaaa");
-    await writeFile(path.join(scratch, "b.txt"), "bbbb");
-    const now = aged();
-    const before = hashedFileCount();
-    const withScratch = await findReviewGateState(root, 0, named, { now });
-    const grown = hashedFileCount() - before;
-    await rm(path.join(root, SCRATCH_DIR), { recursive: true, force: true });
-    const withoutScratch = await findReviewGateState(root, 0, named, { now });
-    expect(withScratch?.signature).toBe(withoutScratch?.signature as string);
-    // note.json and manifest.json are the only aged files outside the scratch.
-    expect(grown).toBeLessThanOrEqual(2);
-  });
-
-  test("AC2: a flat tree larger than the budget stops at it, ends in the marker once, and is served from the cache on the next call", async () => {
-    const dir = await writePackage("live", { mode: "review-flow", status: "draft" });
-    const named = { reviewIds: ["live"] };
-    const total = MAX_SIGNATURE_FILES + 60;
-    for (let i = 0; i < total; i += 1) await writeFile(path.join(dir, `f${String(i).padStart(5, "0")}.txt`), String(i));
-    const now = aged();
-    const before = hashedFileCount();
-    const first = await findReviewGateState(root, 0, named, { now });
-    const grown = hashedFileCount() - before;
-    expect(grown).toBeLessThanOrEqual(MAX_SIGNATURE_FILES);
-    // TP-M07: the walk stops at the first entry past the budget, so the marker is written once, as the last thing in the
-    // package part (the working part after the `#` is empty here).
-    expect(first?.signature.split(TRUNCATION_MARKER).length).toBe(2);
-    expect(first?.signature.endsWith(`${TRUNCATION_MARKER}#`)).toBe(true);
-    const afterFirst = hashedFileCount();
-    const reads = hashReadCount();
-    const second = await findReviewGateState(root, 0, named, { now });
-    expect(second?.signature).toBe(first?.signature as string);
-    // Every file the walk reached is remembered, so the second call hashed none again.
-    expect(hashedFileCount()).toBe(afterFirst);
-    expect(hashReadCount()).toBe(reads);
-  }, 30_000);
-
-  test("one budget covers a nested tree, so only the shared budget stops a walk whose every directory is small (TP-005)", async () => {
-    const dir = await writePackage("live", { mode: "review-flow", status: "draft" });
-    const dirs = 40;
-    const perDir = 60;
-    for (let d = 0; d < dirs; d += 1) {
-      const sub = path.join(dir, `d${String(d).padStart(2, "0")}`);
-      await mkdir(sub);
-      for (let f = 0; f < perDir; f += 1) await writeFile(path.join(sub, `f${String(f).padStart(2, "0")}.txt`), `${d}-${f}`);
-    }
-    // 40 x 60 = 2400 files is over MAX_SIGNATURE_FILES, yet no directory is. Directories spend budget too: each fully read
-    // directory costs 1 + perDir entries, and `manifest.json`, written first, is the oldest and comes last. The walk fits
-    // floor(MAX / 61) = 33 of them, then the 34th directory entry itself (1), then the files that are left.
-    const cost = 1 + perDir;
-    const whole = Math.floor(MAX_SIGNATURE_FILES / cost);
-    const left = MAX_SIGNATURE_FILES - whole * cost - 1;
-    const expected = whole * perDir + left;
-    expect(expected).toBe(33 * 60 + 34);
-    const reads = hashReadCount();
-    const state = await findReviewGateState(root, 0, { reviewIds: ["live"] }, { now: aged() });
-    // A budget that restarted in each directory would read all 2400.
-    expect(hashReadCount() - reads).toBe(expected);
-    expect(state?.signature).toContain(TRUNCATION_MARKER);
-  }, 30_000);
-
-  test("both walks over budget fit the hash cache, so an unchanged second stop reads nothing (TP-006 / DEG-001)", async () => {
-    expect(SIGNATURE_WALKS_PER_STOP * MAX_SIGNATURE_FILES).toBeLessThanOrEqual(MAX_HASHED_FILES);
-    const dir = await writePackage("live", { mode: "review-flow", status: "draft" });
-    const named = { reviewIds: ["live"] };
-    const data = path.join(root, ".metaproject", "data", "review");
-    await mkdir(data, { recursive: true });
-    const total = MAX_SIGNATURE_FILES + 60;
-    for (let i = 0; i < total; i += 1) {
-      await writeFile(path.join(dir, `f${String(i).padStart(5, "0")}.txt`), String(i));
-      await writeFile(path.join(data, `n${String(i).padStart(5, "0")}.txt`), String(i));
-    }
-    const now = aged();
-    const reads = hashReadCount();
-    const first = await findReviewGateState(root, 0, named, { now });
-    expect(hashReadCount() - reads).toBe(SIGNATURE_WALKS_PER_STOP * MAX_SIGNATURE_FILES);
-    const afterFirst = hashReadCount();
-    const second = await findReviewGateState(root, 0, named, { now });
-    expect(second?.signature).toBe(first?.signature as string);
-    expect(hashReadCount()).toBe(afterFirst);
-  }, 30_000);
-
-  test("the walk spends its budget newest first, so old history past the budget cannot hide a fresh file (HL-002)", async () => {
-    const data = path.join(root, ".metaproject", "data", "review");
-    // Old history that sorts first by name and alone is over the budget.
-    const history = path.join(data, "autonomous", "run-1");
-    await mkdir(history, { recursive: true });
-    for (let i = 0; i < MAX_SIGNATURE_FILES + 10; i += 1) await writeFile(path.join(history, `n${String(i).padStart(5, "0")}.json`), String(i));
-    const old = new Date(Date.now() - 3_600_000);
-    await utimes(path.join(data, "autonomous"), old, old);
-    const scope = path.join(data, "scope.json");
-    await writeFile(scope, "one");
-    const first = await findReviewGateState(root, 0, {}, { now: aged() });
-    expect(first?.signature).toContain(TRUNCATION_MARKER);
-    // A different size, so the change shows even if both writes land in the same mtime tick.
-    await writeFile(scope, "three");
-    const second = await findReviewGateState(root, 0, {}, { now: aged() });
-    // In name order `autonomous/` would spend the whole budget and `scope.json` would never be read.
-    expect(second?.signature).not.toBe(first?.signature as string);
-  }, 30_000);
-
-  test("a file over MAX_CONTENT_HASH_BYTES is signed by its metadata and never read, and a change to it still shows (HL-003)", async () => {
-    const dir = await writePackage("live", { mode: "review-flow", status: "draft" });
-    const named = { reviewIds: ["live"] };
-    const log = path.join(dir, "trace.log");
-    await writeFile(log, "x".repeat(MAX_CONTENT_HASH_BYTES + 1));
-    const reads = hashReadCount();
-    expect(await fileHash(log)).toStartWith("meta:");
-    expect(hashReadCount()).toBe(reads);
-    // At the cap the file is still hashed by content.
-    const atCap = path.join(dir, "at-cap.log");
-    await writeFile(atCap, "x".repeat(MAX_CONTENT_HASH_BYTES));
-    expect(await fileHash(atCap)).toMatch(/^[0-9a-f]{64}$/);
-    const first = await findReviewGateState(root, 0, named, { now: aged() });
-    await appendFile(log, "y");
-    const second = await findReviewGateState(root, 0, named, { now: aged() });
-    expect(second?.signature).not.toBe(first?.signature as string);
-  });
-
-  test("AC3: an already-aborted signal rejects with AbortError and hashes no file", async () => {
+describe("the gate scan is cancellable (flow 482)", () => {
+  test("AC3: an already-aborted signal rejects with AbortError", async () => {
     await writePackage("live", { mode: "review-flow", status: "draft" });
     const data = path.join(root, ".metaproject", "data", "review");
     await mkdir(data, { recursive: true });
     await writeFile(path.join(data, "note.json"), "{}");
-    const reads = hashReadCount();
     const controller = new AbortController();
     controller.abort();
-    await expect(findReviewGateState(root, 0, { reviewIds: ["live"] }, { signal: controller.signal, now: aged() })).rejects.toMatchObject({ name: "AbortError" });
-    expect(hashReadCount()).toBe(reads);
+    await expect(findReviewGateState(root, 0, { reviewIds: ["live"] }, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
   });
 
   /** A signal whose `aborted` flag turns true once it has been read more than `after` times. */
@@ -1152,79 +920,24 @@ describe("the signature walk is bounded and cancellable (flow 482)", () => {
     return { signal, reads: () => count };
   };
 
-  async function writeWorkingTree(): Promise<number> {
-    const data = path.join(root, ".metaproject", "data", "review");
-    let files = 0;
-    for (let d = 0; d < 5; d += 1) {
-      const sub = path.join(data, `sub${d}`);
-      await mkdir(sub, { recursive: true });
-      for (let f = 0; f < 10; f += 1) {
-        await writeFile(path.join(sub, `n${f}.json`), `${d}${f}`);
-        files += 1;
-      }
-    }
-    return files;
-  }
-
-  test("an abort during the walk of the working data stops it part-way, with an open package (TP-003)", async () => {
-    const dir = await writePackage("live", { mode: "review-flow", status: "draft" });
-    for (let f = 0; f < 20; f += 1) await writeFile(path.join(dir, `p${f}.txt`), String(f));
-    const workingFiles = await writeWorkingTree();
-    const reads = hashReadCount();
-    // 20 reads of the signal: two before the walk, then one per entry; the working data is the first tree walked.
-    const { signal } = abortsAfterReads(20);
-    await expect(findReviewGateState(root, 0, { reviewIds: ["live"] }, { signal, now: aged() })).rejects.toMatchObject({ name: "AbortError" });
-    const hashed = hashReadCount() - reads;
-    expect(hashed).toBeGreaterThan(0);
-    // Without the signal in the working-data walk, all its files are read before the package walk notices the abort.
-    expect(hashed).toBeLessThan(workingFiles);
-  });
-
-  test("an abort during the walk of the working data stops it part-way, with no package (TP-003)", async () => {
-    const workingFiles = await writeWorkingTree();
-    const reads = hashReadCount();
-    const { signal } = abortsAfterReads(20);
-    await expect(findReviewGateState(root, 0, {}, { signal, now: aged() })).rejects.toMatchObject({ name: "AbortError" });
-    const hashed = hashReadCount() - reads;
-    expect(hashed).toBeGreaterThan(0);
-    expect(hashed).toBeLessThan(workingFiles);
-  });
-
-  // With a package that holds only its manifest and no working data, the gate reads the signal in this order: on entry
-  // (k = 0), after the root scan (1), before the completion blockers are computed (2), after them (3), and then once for
-  // the one entry of the package walk. Aborting on the (k + 1)-th read stops at check k + 1, before anything is hashed.
+  // The gate reads the signal in this order: on entry (k = 0), after the root scan (1), before the completion blockers are
+  // computed (2) and after them (3). Aborting on the (k + 1)-th read stops at check k + 1.
   for (const k of [0, 1, 2, 3]) {
     test(`an abort that lands on straight-line check ${k + 1} of 4 stops there (TP-R2-001)`, async () => {
       await writePackage("live", { mode: "review-flow", status: "draft" });
-      const reads = hashReadCount();
       const { signal, reads: signalReads } = abortsAfterReads(k);
-      await expect(findReviewGateState(root, 0, { reviewIds: ["live"] }, { signal, now: aged() })).rejects.toMatchObject({ name: "AbortError" });
+      await expect(findReviewGateState(root, 0, { reviewIds: ["live"] }, { signal })).rejects.toMatchObject({ name: "AbortError" });
       expect(signalReads()).toBe(k + 1);
-      expect(hashReadCount()).toBe(reads);
     });
   }
 
-  // Pins the order the tests above count by: four straight-line checks, then one read per entry walked. A deleted check
-  // makes the count three plus one, so this fails where the loop above alone would not.
-  test("the gate makes exactly four straight-line checks, then one per entry it walks (TP-R2-001)", async () => {
+  // Pins the number of checks: the loop above alone would not notice a deleted one.
+  test("the gate makes exactly four straight-line checks (TP-R2-001)", async () => {
     await writePackage("live", { mode: "review-flow", status: "draft" });
     const { signal, reads: signalReads } = abortsAfterReads(Number.POSITIVE_INFINITY);
-    const state = await findReviewGateState(root, 0, { reviewIds: ["live"] }, { signal, now: aged() });
+    const state = await findReviewGateState(root, 0, { reviewIds: ["live"] }, { signal });
     expect(state).not.toBeNull();
-    expect(signalReads()).toBe(4 + 1);
-  });
-
-  test("an abort inside the package walk stops it part-way (TP-R2-001)", async () => {
-    const dir = await writePackage("live", { mode: "review-flow", status: "draft" });
-    const files = 300;
-    for (let f = 0; f < files; f += 1) await writeFile(path.join(dir, `f${String(f).padStart(3, "0")}.txt`), String(f));
-    const reads = hashReadCount();
-    // Four straight-line checks, then one read per package entry: the abort lands on the 100th entry of the walk.
-    const { signal } = abortsAfterReads(4 + 99);
-    await expect(findReviewGateState(root, 0, { reviewIds: ["live"] }, { signal, now: aged() })).rejects.toMatchObject({ name: "AbortError" });
-    const hashed = hashReadCount() - reads;
-    expect(hashed).toBeGreaterThan(0);
-    expect(hashed).toBeLessThan(files);
+    expect(signalReads()).toBe(4);
   });
 
   test("a FIFO in the package does not block the evaluation (SEC-002)", async () => {
@@ -1233,14 +946,10 @@ describe("the signature walk is bounded and cancellable (flow 482)", () => {
     const made = spawnSync("mkfifo", [path.join(dir, "pipe")]);
     expect(made.status).toBe(0);
     const outcome = await Promise.race([
-      findReviewGateState(root, 0, { reviewIds: ["live"] }, { now: aged() }).then((state) => state),
+      findReviewGateState(root, 0, { reviewIds: ["live"] }).then((state) => state),
       new Promise<"blocked">((resolve) => setTimeout(() => resolve("blocked"), 5_000)),
     ]);
     expect(outcome).not.toBe("blocked");
-    // A FIFO is hashed as `special:` and its file-type bits in octal (S_IFIFO), never read.
-    const special = `special:${constants.S_IFIFO.toString(8)}`;
-    expect(typeof outcome === "object" && outcome !== null ? outcome.signature : "").toContain(`pipe:${special}`);
-    expect(await fileHash(path.join(dir, "pipe"))).toBe(special);
   });
 });
 

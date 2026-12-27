@@ -9,11 +9,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createDefaultSearchProviderController } from "../harness/search";
 import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
-import { builtinMetaprojectTools, makeKeryxRunner } from "../harness/tool/builtin/metaproject-tools";
+import { makeKeryxRunner } from "../harness/tool/builtin/metaproject-tools";
 import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-tool";
 import { memoryCalls } from "../review/layers-usage";
 import { createManagedReviewPackage } from "../review/managed";
-import { ENV_REVIEW_CALLER, ENV_REVIEW_RECORDED, orchestratorLogPath, startOrchestratorLog, withOrchestratorLog } from "../review/orchestrator-log";
+import { ENV_REVIEW_CALLER, ENV_REVIEW_RECORDED, orchestratorLogPath, startOrchestratorLog } from "../review/orchestrator-log";
 import { callRound, collectingIo, makeDeps, okReply, scriptedProvider } from "./agent.test-helpers";
 import { runAgentTurn } from "./agent";
 import { buildInteractiveAgentTools } from "./interactive-agent-tools";
@@ -140,16 +140,11 @@ describe("AC5: a scripted agent session records its memory calls under their cal
     expect(memoryCalls(readFileSync(orchestratorLogPath(dir), "utf8"))).toHaveLength(3);
   });
 
-  test("a runner-backed child tool starts its keryx process with the child's id, and the call is still one line", async () => {
-    const dir = await startReview();
+  test("a child's runner starts its keryx process with the child's id and the recorded marker", async () => {
     const reviewer = "review-logic";
-    const [search] = builtinMetaprojectTools(root, makeKeryxRunner(root, undefined, reviewer)).filter((tool) => tool.definition.name === "memory_search");
-    expect(search).toBeDefined();
-    const wrapped = withOrchestratorLog(search!, { cwd: root, caller: reviewer });
-    const result = await wrapped.invoke({ query: QUERY });
+    const result = await makeKeryxRunner(root, undefined, reviewer)(["memory", "search", QUERY]);
     expect(result.isError).toBe(false);
     expect(readFileSync(stubLog, "utf8").trim().split("\n")).toEqual([`${reviewer}|1|memory search ${QUERY}`]);
-    expect(memoryCalls(readFileSync(orchestratorLogPath(dir), "utf8")).map((call) => call.caller)).toEqual([reviewer]);
   });
 
   test("the child has no shell, so its keryx runner is its whole command environment", async () => {

@@ -68,7 +68,7 @@ test("registered plan bounds dynamic general children and invalidates their old 
     capabilities: { readOnlyEnforced: true, resultPersistence: true, cancellation: true, hierarchy: true },
     execute: async (request, context) => {
       if (request.role === "coordinator") {
-        const child = await context.spawnChild({
+        const [child] = await context.spawnChildren([{
           taskId: "dynamic-logic-leaf",
           attempt: 1,
           entity: "review-worker",
@@ -76,7 +76,8 @@ test("registered plan bounds dynamic general children and invalidates their old 
           adapterId: "fake",
           skillRef: "review-logic",
           scopeIds: ["slice-checkout"],
-        });
+        }]);
+        if (child === undefined) throw new Error("no child result");
         dynamicDispatchId = child.dispatchId;
         return { content: { ...reviewResult, summary: JSON.stringify({ child: child.dispatchId }) } };
       }
