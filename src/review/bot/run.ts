@@ -386,9 +386,10 @@ export async function runReviewBot(input: RunReviewBotInput): Promise<RunReviewB
   };
 }
 
-export function renderRunSummary(result: Extract<RunReviewBotResult, { ok: true }>): string {
+/** The text output, line by line: a line break inside a value (a verifier's evidence) is for the printer to show. */
+export function runSummaryLines(result: Extract<RunReviewBotResult, { ok: true }>): string[] {
   const grouped = (value: number): string => value.toLocaleString("en-US");
-  const lines = [
+  return [
     `Reviewed ${result.headSha.slice(0, 12)} with ${result.provider}/${result.model}: raised ${result.raised}, refuted ${result.refuted.length}, kept ${result.kept} (${result.unverifiable} unverifiable).`,
     result.diff.truncated
       ? `Diff truncated: ${grouped(result.diff.bytes)} of ${grouped(result.diff.totalBytes)} bytes reviewed (cap ${grouped(result.diff.capBytes)} bytes); files after the cut were not reviewed.`
@@ -397,5 +398,4 @@ export function renderRunSummary(result: Extract<RunReviewBotResult, { ok: true 
     ...result.refuted.map((entry) => `  dropped ${entry.id}: ${entry.evidence}`),
     `Review package: ${result.packagePath} (${result.reviewId})`,
   ];
-  return `${lines.join("\n")}\n`;
 }

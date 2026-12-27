@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
-import { askInTerminal, printError, printErrorText, printLine, printLines, printRow, printText } from "./terminal-print";
+import { askInTerminal, printError, printErrorText, printJson, printLine, printLines, printRow, printText } from "./terminal-print";
 
 /** What `step` printed, one entry per call. */
 function printedBy(step: () => void): string[] {
@@ -63,4 +63,31 @@ test("askInTerminal escapes the question and returns the typed line", async () =
   input.write("yes\n");
   expect(await answer).toBe("yes");
   expect(String(output.read())).toContain("Post to a\\x0ab\\u202e? ");
+});
+
+test("askInTerminal answers ifClosed when the terminal closes before a line is typed", async () => {
+  const input = new PassThrough();
+  const answer = askInTerminal("Publish? ", new PassThrough(), input, "closed");
+  input.end();
+  expect(await answer).toBe("closed");
+});
+
+test("printJson writes the value as it is, on one line or indented, and fails when stdout does", async () => {
+  const written: string[] = [];
+  let failure: Error | undefined;
+  const spy = spyOn(process.stdout, "write").mockImplementation(((text: string, done: (error?: Error) => void) => {
+    written.push(text);
+    done(failure);
+    return true;
+  }) as typeof process.stdout.write);
+  const value = { name: "a\u202e\nb" };
+  try {
+    await printJson(value);
+    await printJson(value, 2);
+    failure = new Error("EPIPE");
+    await expect(printJson(value)).rejects.toThrow("EPIPE");
+  } finally {
+    spy.mockRestore();
+  }
+  expect(written.slice(0, 2)).toEqual([`${JSON.stringify(value)}\n`, `${JSON.stringify(value, null, 2)}\n`]);
 });
