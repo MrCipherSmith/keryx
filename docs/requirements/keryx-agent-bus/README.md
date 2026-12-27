@@ -107,8 +107,7 @@ call, so the reply in the evidence is operator-issued.
 - [Keryx Background Task Execution](../keryx-background-task-execution/README.md):
   the task-notification delivery path the bus mirrors.
 - [Keryx External Agent Runtime](../keryx-external-agent-runtime/README.md):
-  the per-addressee queue and the rule that nothing is reported as delivered
-  unless it was.
+  the design rule that nothing is reported as delivered unless it was.
 - [Keryx Multi-Agent Engine](../keryx-multi-agent-engine/README.md): in-process
   peer messaging and quarantine.
 - [Keryx OpenTUI Shell](../keryx-opentui-shell/README.md): the host surface.

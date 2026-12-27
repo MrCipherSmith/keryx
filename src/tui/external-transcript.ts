@@ -296,8 +296,6 @@ export interface ExternalRunView {
   readonly worktreePath?: string;
   /** The exact launch argv (`ExternalChildOutcome.argv`). */
   readonly argv?: readonly string[];
-  /** Argv that continues this session by hand, when a resume handle exists. */
-  readonly resumeArgv?: readonly string[];
   /**
    * Resume handle: keryx ASSIGNS it for claude (`--session-id`) and READS it for
    * codex (`thread_id`, only after `thread.started`). Absent means no resume.
@@ -382,9 +380,7 @@ export function formatExternalCommand(view: ExternalRunView): string {
     lines.push(`  cd ${shellQuoteArg(view.worktreePath)}`);
     lines.push("  # the worktree is removed when the run ends; copy anything you need first");
   }
-  if (view.resumeArgv !== undefined && view.resumeArgv.length > 0) {
-    lines.push(`  ${shellQuote(view.resumeArgv)}`);
-  } else if (sessionRef !== undefined) {
+  if (sessionRef !== undefined) {
     lines.push(`  # session handle: ${sessionRef}`);
     lines.push("  # resume this session with the agent's own resume command");
   } else {

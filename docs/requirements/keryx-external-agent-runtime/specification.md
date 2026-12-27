@@ -105,10 +105,8 @@ src/tui/
   external-transcript.ts    pure event -> terminal-shaped lines
   external-session.ts       the run store
   external-inspector.ts     Work / Meta / Command modal
-  external-operator.ts      queues, live handles, delivery execution
-  external-delivery.ts      executes a delivery intent against a live handle
+  external-operator.ts      live handles, /delegate, Stop
   external-bridge.ts        module-level run signals + spawn approver
-  addressee-queue.ts        per-addressee queues on the widened main-queue moves
 fixtures/external/
   manifest.json             per file: version, argv, and captured vs hand-authored
   codex-cli/, claude-cli/   recorded transcripts
@@ -555,6 +553,10 @@ either the streaming-input pipe or explicitly ignored, because a CLI that
 inherits an open stdin announces that it is reading from it and waits.
 
 ### 7.5 Operator messages
+
+> **NOT IMPLEMENTED.** Queues and a delivery planner were built but never
+> connected to the shell, so they were removed. The operator can stop a running
+> child, not message it. The text below is the design.
 
 Messages use the pure helpers in `src/tui/main-queue.ts`, generalised from a
 single main queue to a queue per addressee. `remove` and `edit` are unchanged.

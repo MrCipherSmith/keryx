@@ -6065,17 +6065,6 @@ export async function launchTuiAgentShell(opts: {
       const attached = attachExternalOperator({
         cwd: opts.session?.cwd ?? process.cwd(),
         onRunSpend: (run) => recordSpend({ ...externalRunCall(run), sessionId: liveSession.summary.id, projectRoot: sessionCwd, surface: "child", parentSurface: "shell" }),
-        // A message that waited in a run's queue and then turned out to be
-        // undeliverable has no caller to return its reason to, so it is surfaced
-        // here instead of dropped (§7.5: an operator who thinks a message landed
-        // stops watching for the reply).
-        onDelivery: (runId, result) => {
-          io.onSystem?.(
-            result.ok
-              ? `◇ ${runId}: ${result.note}\n`
-              : `◇ ${runId}: message not delivered — ${result.reason}\n`,
-          );
-        },
         ask: async (request) => {
           chrome.hideMenu(); // release menuNav before the dock takes over
           setMainAgent("blocked", "approval", {

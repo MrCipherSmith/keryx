@@ -357,24 +357,11 @@ handle says so rather than offering a command that cannot work. The Work tab als
 shows the run's warnings and, while it runs, a **Stop** button that ends the
 vendor's process.
 
-Messages to a running child use the existing queue semantics — `remove`, `edit`,
-`force` — per addressee, and every delivery reports which route it actually took.
-`claude` accepts messages on an open stdin channel, and `keryx shell` launches
-its runs steerable so that channel exists; `codex` has no mid-run input channel
-at all, so its messages can only travel by resume. Steerability is a spawn-time
-decision and cannot be revisited: the flag that accepts a later message also
-forbids the positional prompt a one-shot run starts with, so there is no
-conversion afterwards.
+You cannot send a message to a running child. To correct one, press **Stop** and
+start it again with a better task.
 
-`force` is **kill-plus-resume**, not an abort. Writing to a live stdin would
-queue the message behind the turn already in flight, which is the opposite of
-what `force` asks for, so the run is terminated instead and the resume command is
-recorded. It costs a restart, not the accumulated work — and where no resume
-handle was ever announced it degrades to a plain kill and says plainly that the
-message was not delivered.
-
-**keryx never spawns a resume itself.** It builds the exact resume argv through
-the agent's own codec and shows it in the Command tab; running it in a real
+**keryx never spawns a resume itself.** The Command tab shows the session handle
+when the agent announced one; resuming with the agent's own command in a real
 terminal is yours to do. The worktree is gone by then, and the tab says so.
 
 ### Write mode for `claude-cli` and `codex-cli`

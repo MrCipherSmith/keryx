@@ -99,17 +99,6 @@ describe("presentExternalInspector", () => {
     expect(bodies.get("meta")?.content).toContain("MISSING (this CLI reports no cost)");
   });
 
-  test("a resume argv recorded mid-run reaches the Command tab", () => {
-    const store = seeded();
-    const bodies = new Map<string, { content: string }>();
-    presentExternalInspector(fakeHost(bodies), { TextRenderable: FakeText }, { renderer: {} }, {
-      store,
-      id: "ext:1",
-    });
-    store.setResumeArgv("ext:1", ["codex", "exec", "resume", "thread-1", "check the tests"]);
-    expect(bodies.get("command")?.content).toContain("resume thread-1 'check the tests'");
-  });
-
   test("a bulk clear() while the modal is open repaints the gone-state, not stale content", () => {
     const store = seeded();
     const bodies = new Map<string, { content: string }>();

@@ -82,17 +82,16 @@ describe("ExternalRunStore", () => {
     const off = store.subscribe((hint) => hints.push(hint));
     store.start("ext:1", launch);
     store.event("ext:1", { kind: "retry", message: "again" });
-    store.setResumeArgv("ext:1", ["codex", "exec", "resume", "t"]);
     store.warn("ext:1", "w");
     store.finish("ext:1", { status: "Completed" });
     store.clear();
-    expect(hints.map((hint) => hint.kind)).toEqual(["start", "event", "event", "warning", "end", "end"]);
+    expect(hints.map((hint) => hint.kind)).toEqual(["start", "event", "warning", "end", "end"]);
     expect(hints.at(-1)?.id).toBe("*");
     expect(store.get("ext:1")).toBeUndefined();
 
     off();
     store.start("ext:2", launch);
-    expect(hints).toHaveLength(6);
+    expect(hints).toHaveLength(5);
   });
 
   test("clear on an empty store repaints nothing", () => {

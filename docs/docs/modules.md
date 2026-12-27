@@ -1583,7 +1583,7 @@ and `/flows` are always allowed while busy.
 - `src/session/paths.ts` — project-keyed directory layout under the data root.
 - `src/session/compact.ts` — model-window compaction that preserves the archive.
 - `src/commands/sessions.ts`, `src/commands/shell.ts`, `src/tui/` — CLI and TUI adapters.
-- `src/tui/external-operator.ts`, `external-inspector.ts`, `external-transcript.ts`, `addressee-queue.ts`, `external-delivery.ts` — the operator surface for external children: the live run store, the Work/Meta/Command modal, per-addressee message queues, and the delivery planner. Every formatter is pure, so the whole surface is exercisable with no renderer.
+- `src/tui/external-operator.ts`, `external-inspector.ts`, `external-transcript.ts` — the operator surface for external children: the live run store, the Work/Meta/Command modal, `/delegate` and Stop. Every formatter is pure, so the whole surface is exercisable with no renderer.
 
 **How it works.** Sessions never cross project roots: the key is the git toplevel,
 or the absolute cwd outside a repository. Each session directory holds

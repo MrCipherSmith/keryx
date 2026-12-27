@@ -56,8 +56,7 @@ fail-closed validator, the child environment builder, prompt assembly, process
 supervision and the real spawn port, the orchestrating runtime, the opt-in
 capability gate with its transport/CI hard disable, `keryx agents external
 list|probe`, the `spawn_subagent` seam, and the operator surface — live
-transcript, Work/Meta/Command modal, sidebar marker, per-addressee message
-queue, and `/delegate`.
+transcript, Work/Meta/Command modal with Stop, sidebar marker, and `/delegate`.
 
 Three things that status does **not** mean, stated here because a status line is
 exactly where a reader stops:
