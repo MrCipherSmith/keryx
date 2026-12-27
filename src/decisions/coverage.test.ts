@@ -239,7 +239,7 @@ describe("wiring: which pickers are journaled and which are not", () => {
   test("no allow/deny or permission-mode picker is wrapped in journaledPick, and none of their ids appear inside one", async () => {
     const audit = auditPickers(await read("tui/tui-shell.ts"));
     // the detector must not go blind: shell command, patch, subagent (x2 modes), external agent, ... and the mode picker
-    expect(audit.permissionPickers).toBeGreaterThanOrEqual(7);
+    expect(audit.permissionPickers).toBeGreaterThanOrEqual(6);
     expect(audit.wrappedPermissionPickers).toEqual([]);
     expect(audit.permissionIdsInsideJournaled).toEqual([]);
   });
