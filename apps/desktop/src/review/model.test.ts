@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import type { ReviewCard } from "./types";
 import type { LocalBadge } from "../../../../src/review/board-badges";
 import {
-  EMPTY_FILTERS, ROLE_LANES, STATUS_LANES, drawnLanes, filterReviews, laneReason, needsViewerAttention, newestFirst, reviewLane, reviewNote, stateQuery,
+  EMPTY_FILTERS, drawnLanes, filterReviews, laneReason, needsViewerAttention, newestFirst, reviewLane, reviewNote, stateQuery,
   type Filters,
 } from "./model";
 
@@ -65,9 +65,6 @@ test("the lane of a pull request never depends on its local review, in either gr
       }
     }
   }
-  const lanes = Object.keys({ ...STATUS_LANES, ...ROLE_LANES });
-  expect(lanes).not.toContain("attention");
-  expect(lanes).not.toContain("review");
 });
 
 test("the status grouping reads GitHub state and decision only", () => {

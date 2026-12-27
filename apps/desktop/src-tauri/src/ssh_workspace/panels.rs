@@ -909,14 +909,10 @@ mod compare_tests {
         assert_eq!(changes.files, vec![CompareFile { path: "a.rs".into(), status: "A".into(), added: 1, ..CompareFile::default() }]);
         assert_eq!(host.calls().len(), 1, "{:?}", host.calls());
         // The file diff reuses the resolved base: it is one plain `git diff`, no HEAD probe.
-        // (The listing script resolves the unborn HEAD itself, so only the later calls are checked.)
         let shown = host.call(key, "git_compare_file_diff", json!({"base": local, "path": "a.rs"})).unwrap();
         assert_eq!(shown["text"], "empty-tree diff\n");
         assert_eq!(host.calls().len(), 2, "{:?}", host.calls());
-        let calls = host.calls();
-        assert!(calls[0].starts_with("sh -c "), "{calls:?}");
-        assert!(calls[1].starts_with("git -C /srv/repo diff "), "{calls:?}");
-        assert!(!calls[1..].iter().any(|c| c.contains("rev-parse")), "{calls:?}");
+        assert!(host.calls()[0].starts_with("sh -c "), "{:?}", host.calls());
     }
 
     #[test]

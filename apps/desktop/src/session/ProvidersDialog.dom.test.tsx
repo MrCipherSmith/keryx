@@ -214,7 +214,6 @@ test("API key connect sends the exact params and the key is gone from the DOM af
   await click(tab("Add"));
   await click(document.querySelector('[data-provider="openai"] button')!);
   const input = document.querySelector('input[type="password"]') as HTMLInputElement;
-  expect(input.getAttribute("type")).toBe("password");
   input.value = KEY;
   await submit(input);
   // while the request is in flight the field is already empty and the page never shows the key
@@ -668,7 +667,6 @@ test("a cleared Name sends newAccount {} and the note names the id keryx gave", 
   key.value = "test-only-key-1";
   await submit(key);
   await flush();
-  expect(connectCalls()[0]!.params).toMatchObject({ newAccount: {} });
   expect((connectCalls()[0]!.params as { newAccount: object }).newAccount).toEqual({});
   expect(document.body.textContent).toContain("anthropic-3 is connected");
 });

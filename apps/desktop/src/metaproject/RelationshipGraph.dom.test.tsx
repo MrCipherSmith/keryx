@@ -138,7 +138,6 @@ describe("RelationshipGraph overlay (AC4)", () => {
     const css = readFileSync(new URL("./graph.css", import.meta.url), "utf8");
     const block = /\.metaproject-rgraph\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(block).not.toContain("clamp(");
-    expect(block).not.toContain("block-size: clamp");
     expect(block).toContain("flex: 1 1 auto;");
     expect(block).toContain("min-block-size: 200px;");
   });

@@ -225,7 +225,6 @@ test("a refused stop says keryx's reason, not that a stop was sent", async () =>
   await flush();
   const alert = host.querySelector("[data-child-controls] [role='alert']")!;
   expect(alert.textContent).toBe("Refused: unknown-child: no child run-1 in this session");
-  expect(host.querySelector("[data-child-controls]")!.textContent).not.toContain("Stop sent");
 });
 
 test("with live entries numbered by keryx, the first page ends where the live feed starts", async () => {

@@ -270,7 +270,6 @@ test("AC7 Continue review sends the continue turn into the shown session and no 
   await flush();
   expect(rig.turns).toEqual([{ link, note: "Look at the migration again." }]);
   expect(rig.actions.every(action => action.kind === "status")).toBe(true);
-  expect(rig.actions.some(action => action.kind === "continue")).toBe(false);
   expect(field.value).toBe("");
   expect(host.querySelector('.session-review-item [role="alert"]')).toBeNull();
   // The App sends exactly this text: the review id and `keryx review state show`, then the note.
@@ -312,7 +311,6 @@ test("a round's card is compact by default: round, verdict and findings, with de
   expect(host.querySelector(".review-plan-summary")).toBeNull();
   expect(host.querySelector(".review-session-outcome")).toBeNull();
   const toggle = host.querySelector<HTMLButtonElement>('.session-review-toggle[aria-expanded="false"]')!;
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
   await act(() => toggle.click());
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
   expect(toggle.getAttribute("title")).toBe("Hide details");

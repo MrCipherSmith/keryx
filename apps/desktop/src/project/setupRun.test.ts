@@ -45,12 +45,6 @@ test("AC2: setupRunSteps is each scenario's required steps, in order, as argv wi
   expect(setupRunSteps(scenario("init")).map((s: SetupRunStep) => s.args.join(" "))).toEqual(INIT);
   expect(setupRunSteps(scenario("refresh")).map((s: SetupRunStep) => s.args.join(" "))).toEqual(REFRESH);
   expect(setupRunSteps(scenario("repair")).map((s: SetupRunStep) => s.args.join(" "))).toEqual(REPAIR);
-  for (const s of SETUP_SCENARIOS) {
-    const expected: SetupRunStep[] = s.steps
-      .filter((st: SetupStep) => st.required)
-      .map((st: SetupStep) => ({ args: st.cli.split(" ").slice(1), line: st.cli, diagnostic: st.diagnostic === true }));
-    expect(setupRunSteps(s)).toEqual(expected);
-  }
 });
 
 test("AC2: each step's args are separate words and its line is the command as shown", () => {

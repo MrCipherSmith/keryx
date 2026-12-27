@@ -41,8 +41,6 @@ beforeAll(() => {
 
 test("AC8: the gallery has a Tabs section whose rows are tab lists, each with one chosen tab but the row that has none chosen", () => {
   expect(html).toContain("<h2>Tabs</h2>");
-  expect(html).toContain('role="tablist"');
-  expect(html).toContain('aria-selected="true"');
   expect(count(html, 'role="tablist"')).toBeGreaterThan(5);
   // every row has its chosen tab, except the one drawn with value={null}
   expect(count(html, 'aria-selected="true"')).toBe(count(html, 'role="tablist"') - 1);
@@ -52,8 +50,6 @@ test("AC8: the gallery has a Tabs section whose rows are tab lists, each with on
 
 test("AC8: the gallery has a Dialog section that draws the default, the danger and warn tones, a long and a short wide, and the full dialog, each in its own kit-stage frame", () => {
   expect(html).toContain("<h2>Dialog</h2>");
-  expect(html).toContain('data-size="wide"');
-  expect(html).toContain('data-size="full"');
   const frames = Array.from(html.matchAll(/<span class="kit-label">([^<]*)<\/span><div class="kit-stage"><div class="overlay"(?: data-size="(\w+)")?>/g), (match) => [match[1], match[2] ?? "default"]);
   expect(frames).toEqual([
     ["default", "default"],

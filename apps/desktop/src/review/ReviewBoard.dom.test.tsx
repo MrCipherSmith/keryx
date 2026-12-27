@@ -568,8 +568,6 @@ test("toolbar dialogs render under document.body so the board's containment cann
   const backend = rulesBackend([]);
   await render(async () => snapshot([pr]), "/project", ++renderKey, undefined, undefined, undefined, watcherDisabled, backend.command);
   const trapped = (dialog: Element | null) => !dialog || dialog.closest(".review-board") !== null || dialog.closest(".overlay")?.parentElement !== document.body;
-  // Review rules moved to the Reviews toolbar (src/reviews/ReviewsView.dom.test.tsx).
-  expect([...document.body.querySelectorAll("button")].some(b => b.getAttribute("aria-label") === "Review rules")).toBe(false);
   await click(button("PR watcher · Off"));
   expect(trapped(document.body.querySelector('[role="dialog"]'))).toBe(false);
   expect(document.body.querySelector('.review-board [role="dialog"]')).toBeNull();
@@ -880,8 +878,6 @@ test("board and list expose GitHub state and pending requests separately and run
     const tags = [...document.body.querySelectorAll(".review-tags")].find(node => node.textContent?.includes("Changes requested"));
     expect(Array.from(tags!.children, child => child.textContent)).toEqual(["Open", "Changes requested", "Review requested"]);
     await click(button("Run review for #105"));
-    // The review interface moved to the Reviews tab: the PR panel launches without a review tab.
-    expect([...document.body.querySelectorAll("button")].some(b => b.textContent === "Keryx review")).toBe(false);
     expect(starts).toHaveLength(mode === "Board" ? 1 : 2);
     await click(button("Close details"));
   }

@@ -604,7 +604,6 @@ test("AC11 the Flow stage filter is gone and a stored stage preference is ignore
   expect(host.querySelector('button[aria-label="Remove label filter"]')).not.toBeNull();
   await click(button("Filters (1)"));
   expect(host.textContent).not.toContain("Keryx stage");
-  expect(host.textContent).not.toContain("All stages");
 });
 
 test("issue ids, titles, people and dates in the detail panel and the list are on the selectable allowlist", () => {

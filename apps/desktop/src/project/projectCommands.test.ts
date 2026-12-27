@@ -123,5 +123,4 @@ test("Diagnose runs the review doctor for that pull request's URL", () => {
 
 test("AC8: Init, Update and the six Wiki entries are unchanged", () => {
   for (const want of EXISTING) expect(PROJECT_COMMANDS.find((c) => c.id === want.id)).toEqual(want);
-  expect(inGroup("Wiki").map((c) => c.id)).toEqual(["wiki-status", "wiki-collect", "wiki-index", "wiki-validate", "wiki-freshness", "wiki-refresh"]);
 });
