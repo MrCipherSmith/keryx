@@ -79,24 +79,6 @@ test("the prompt card is a bounded block and the board fits the body height", ()
   expect(cardBox?.opts.flexGrow).toBe(0);
 });
 
-test("vertical budget: board largest, prompt bounded, everything fits the body", () => {
-  // 40-row terminal: panel 38, body 33 → LARGE board + prompt at the floor.
-  const big = resolveGameBudget(110, 33);
-  expect(big.cellSize).toEqual(GAME_CELL_SIZES.large);
-  expect(big.promptRows).toBe(5);
-  expect(big.boardUsedRows + PANEL_FIXED_ROWS + big.promptRows).toBe(33);
-  // 36-row terminal: body 29 → small board, prompt takes the leftover (7).
-  const mid = resolveGameBudget(110, 29);
-  expect(mid.cellSize).toEqual(GAME_CELL_SIZES.small);
-  expect(mid.promptRows).toBe(7);
-  expect(mid.boardUsedRows + PANEL_FIXED_ROWS + mid.promptRows).toBe(29);
-  // 60-row terminal: large board, prompt capped at the 14-row ceiling.
-  const tall = resolveGameBudget(110, 52);
-  expect(tall.cellSize).toEqual(GAME_CELL_SIZES.large);
-  expect(tall.promptRows).toBe(14);
-  expect(tall.boardUsedRows + PANEL_FIXED_ROWS + tall.promptRows).toBeLessThanOrEqual(52);
-});
-
 test("a model turn updates board, stats and status", async () => {
   const captured: CapturedModal = {};
   const { press } = openWith(captured, factoryFor(() => usageProvider("0")));

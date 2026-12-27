@@ -12,16 +12,20 @@ const base = {
   isMcpConsumer: false,
 };
 
-test("classifyBusyDispatch: /exit routes to exit", () => {
-  expect(
-    classifyBusyDispatch({ line: "/exit", commandName: "/exit", ...base }),
-  ).toBe("exit");
-});
-
-test("classifyBusyDispatch: /help routes to help", () => {
-  expect(
-    classifyBusyDispatch({ line: "/help", commandName: "/help", ...base }),
-  ).toBe("help");
+test.each([
+  ["/exit", "/exit", "exit"],
+  ["/help", "/help", "help"],
+  ["/interrupt", "/interrupt", "interrupt"],
+  ["/queue remove 1", "/queue", "queue"],
+  ["/think", "/think", "think"],
+  ["/expand", "/expand", "expand"],
+  ["/copy", "/copy", "copy"],
+  ["/mode auto", "/mode", "mode"],
+  ["/plan on", "/plan", "plan"],
+  // A name that only starts like `/mode` is not `/mode`.
+  ["/model", "/model", "deferred"],
+] as const)("classifyBusyDispatch: %s (%s) routes to %s", (line, commandName, route) => {
+  expect(classifyBusyDispatch({ line, commandName, ...base })).toBe(route);
 });
 
 // PR #669 review, LOW: `/help` classified to "help" (above) used to be
@@ -40,48 +44,6 @@ test('tui-shell.ts\'s busy-dispatch "help" case opens the help modal, like sessi
   expect(body).toContain("openHelp();");
 });
 
-test("classifyBusyDispatch: /interrupt routes to interrupt", () => {
-  expect(
-    classifyBusyDispatch({ line: "/interrupt", commandName: "/interrupt", ...base }),
-  ).toBe("interrupt");
-});
-
-test("classifyBusyDispatch: /queue remove 1 routes to queue", () => {
-  expect(
-    classifyBusyDispatch({ line: "/queue remove 1", commandName: "/queue", ...base }),
-  ).toBe("queue");
-});
-
-test("classifyBusyDispatch: /think routes to think", () => {
-  expect(
-    classifyBusyDispatch({ line: "/think", commandName: "/think", ...base }),
-  ).toBe("think");
-});
-
-test("classifyBusyDispatch: /expand routes to expand", () => {
-  expect(
-    classifyBusyDispatch({ line: "/expand", commandName: "/expand", ...base }),
-  ).toBe("expand");
-});
-
-test("classifyBusyDispatch: /copy routes to copy", () => {
-  expect(
-    classifyBusyDispatch({ line: "/copy", commandName: "/copy", ...base }),
-  ).toBe("copy");
-});
-
-test("classifyBusyDispatch: /mode routes to mode", () => {
-  expect(
-    classifyBusyDispatch({ line: "/mode auto", commandName: "/mode", ...base }),
-  ).toBe("mode");
-});
-
-test("classifyBusyDispatch: /plan routes to plan", () => {
-  expect(
-    classifyBusyDispatch({ line: "/plan on", commandName: "/plan", ...base }),
-  ).toBe("plan");
-});
-
 // Flow 374: `/settings` and the buttons it runs are deferred while a turn is in flight
 // (only /mode, /plan and /think are allowed through); the sidebar click that opens the
 // modal is refused with the same rule (`settingsOpenDecision`), so the two entries agree.
@@ -91,79 +53,18 @@ test("classifyBusyDispatch: /settings and the commands its buttons run, other th
   }
 });
 
-test("classifyBusyDispatch: /model (similar name, out of scope) still routes to deferred", () => {
-  expect(
-    classifyBusyDispatch({ line: "/model", commandName: "/model", ...base }),
-  ).toBe("deferred");
-});
-
-test("classifyBusyDispatch: isSessionInfo line routes to session-info", () => {
-  expect(
-    classifyBusyDispatch({
-      line: "/status",
-      commandName: undefined,
-      ...base,
-      isSessionInfo: true,
-    }),
-  ).toBe("session-info");
-});
-
-test("classifyBusyDispatch: isFlows line routes to flows", () => {
-  expect(
-    classifyBusyDispatch({
-      line: "/flows",
-      commandName: undefined,
-      ...base,
-      isFlows: true,
-    }),
-  ).toBe("flows");
-});
-
-test("classifyBusyDispatch: isWorkspace line routes to workspace", () => {
-  expect(
-    classifyBusyDispatch({
-      line: "/workspace",
-      commandName: undefined,
-      ...base,
-      isWorkspace: true,
-    }),
-  ).toBe("workspace");
-});
-
-test("classifyBusyDispatch: isReview line routes to review", () => {
-  expect(
-    classifyBusyDispatch({
-      line: "/review",
-      commandName: undefined,
-      ...base,
-      isReview: true,
-    }),
-  ).toBe("review");
-});
-
-test("classifyBusyDispatch: isMcp line routes to mcp", () => {
-  expect(
-    classifyBusyDispatch({
-      line: "/integrate",
-      commandName: undefined,
-      ...base,
-      isMcp: true,
-    }),
-  ).toBe("mcp");
-});
-
 // P2. `/mcp` is the CONSUMER view now, and it is read-only, so it is
 // allowed while the main agent is busy for the same reason `/review` and
 // `/flows` are: looking at what is connected cannot interfere with a turn.
-test("classifyBusyDispatch: /mcp routes to the consumer view", () => {
-  expect(
-    classifyBusyDispatch({
-      line: "/mcp",
-      commandName: undefined,
-      ...base,
-      isMcpConsumer: true,
-    }),
-  ).toBe("mcp-consumer");
+test.each([
+  ["/status", "isSessionInfo", "session-info"],
+  ["/flows", "isFlows", "flows"],
+  ["/workspace", "isWorkspace", "workspace"],
+  ["/review", "isReview", "review"],
+  ["/integrate", "isMcp", "mcp"],
+  ["/mcp", "isMcpConsumer", "mcp-consumer"],
+] as const)("classifyBusyDispatch: %s with %s routes to %s", (line, flag, route) => {
+  expect(classifyBusyDispatch({ line, commandName: undefined, ...base, [flag]: true })).toBe(route);
 });
 
 // BOUNDARY. The live if-chain checks the consumer before the installer,
@@ -179,12 +80,6 @@ test("classifyBusyDispatch: the consumer wins when both predicates say yes", () 
       isMcpConsumer: true,
     }),
   ).toBe("mcp-consumer");
-});
-
-test("classifyBusyDispatch: unrecognized slash command routes to deferred", () => {
-  expect(
-    classifyBusyDispatch({ line: "/model", commandName: "/model", ...base }),
-  ).toBe("deferred");
 });
 
 test("classifyBusyDispatch: plain non-slash question routes to not-a-command", () => {
@@ -213,10 +108,6 @@ test("classifyBusyDispatch: /bus routes to bus even while main is busy", () => {
   expect(
     classifyBusyDispatch({ line: "/bus @release hi", commandName: "/bus", ...base }),
   ).toBe("bus");
-});
-
-test("classifyBusyDispatch: bare /bus (opening the modal) also routes to bus while busy", () => {
-  expect(classifyBusyDispatch({ line: "/bus", commandName: "/bus", ...base })).toBe("bus");
 });
 
 test("flow 300: /governance and /triggers are read-only while busy — never deferred to a side worker", () => {

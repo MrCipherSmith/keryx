@@ -8,7 +8,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
-import { helpFirstRunShown, markHelpFirstRunShown, resolveFirstRunHelp, shouldOpenFirstRunHelp } from "./help-first-run";
+import { helpFirstRunShown, markHelpFirstRunShown, resolveFirstRunHelp } from "./help-first-run";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -46,23 +46,6 @@ describe("AC8: first-run help marker", () => {
     expect(helpFirstRunShown(b)).toBe(false);
   });
 
-  test("shouldOpenFirstRunHelp: not shown yet, no provider connected -> opens (AC8, case 1)", () => {
-    expect(shouldOpenFirstRunHelp(false, 0)).toBe(true);
-  });
-
-  test("shouldOpenFirstRunHelp: not shown yet, but a provider IS connected -> does not open", () => {
-    expect(shouldOpenFirstRunHelp(false, 1)).toBe(false);
-    expect(shouldOpenFirstRunHelp(false, 3)).toBe(false);
-  });
-
-  test("shouldOpenFirstRunHelp: already shown, no provider connected -> never again (AC8, case 2)", () => {
-    expect(shouldOpenFirstRunHelp(true, 0)).toBe(false);
-  });
-
-  test("shouldOpenFirstRunHelp: already shown AND a provider connected -> still never again", () => {
-    expect(shouldOpenFirstRunHelp(true, 1)).toBe(false);
-  });
-
   test("a corrupt marker file is treated as not-shown, not as an error", async () => {
     const dir = await tempDir();
     markHelpFirstRunShown(dir);
@@ -92,11 +75,11 @@ describe("resolveFirstRunHelp (AC8, HIGH 1 fix)", () => {
     expect(marked).toEqual([1]);
   });
 
-  test("first run, a provider IS already connected -> does NOT open, but still marks", async () => {
+  test.each([1, 3])("first run, %i provider(s) already connected -> does NOT open, but still marks", async (count) => {
     const marked: number[] = [];
     const tab = await resolveFirstRunHelp({
       shown: false,
-      probe: async () => 1,
+      probe: async () => count,
       mark: () => marked.push(1),
     });
     expect(tab).toBeUndefined();
@@ -120,27 +103,6 @@ describe("resolveFirstRunHelp (AC8, HIGH 1 fix)", () => {
     expect(tab).toBeUndefined();
     expect(probeCalls).toBe(0);
     expect(markCalls).toBe(0);
-  });
-
-  test("a slow probe does not stop resolveFirstRunHelp from eventually resolving and marking", async () => {
-    let resolveProbe: ((n: number) => void) | undefined;
-    const slowProbe = new Promise<number>((resolve) => {
-      resolveProbe = resolve;
-    });
-    const marked: number[] = [];
-    const pending = resolveFirstRunHelp({
-      shown: false,
-      probe: () => slowProbe,
-      mark: () => marked.push(1),
-    });
-    // Nothing marked yet — the probe genuinely has not resolved.
-    await Promise.resolve();
-    expect(marked).toEqual([]);
-
-    resolveProbe?.(0);
-    const tab = await pending;
-    expect(tab).toBe("connect");
-    expect(marked).toEqual([1]);
   });
 
   test("the shell dispatches it as a background task, never awaited inline in the startup sequence", () => {

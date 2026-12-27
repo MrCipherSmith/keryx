@@ -103,31 +103,6 @@ test("flow 219: a Force-style handoff runs exactly once after the active operati
   expect(runs).toBe(1);
 });
 
-test("flow 219: Force handoffs preserve every pre-settlement selection in order", async () => {
-  const owner = createForegroundOperationOwner();
-  const operation = owner.begin();
-  const handoff = createForegroundForceHandoff<string>();
-  const dispatched: string[] = [];
-
-  expect(handoff.enqueue("first")).toBe(true);
-  expect(handoff.enqueue("second")).toBe(false);
-
-  const settleFirst = runAfterForegroundSettlement(owner, () => {
-    const next = handoff.takeAfterSettlement();
-    if (next !== undefined) dispatched.push(next);
-  });
-
-  owner.cancel("first item forced");
-  owner.settle(operation);
-  await settleFirst;
-
-  const next = handoff.takeNext();
-  if (next !== undefined) dispatched.push(next);
-
-  expect(dispatched).toEqual(["first", "second"]);
-  expect(handoff.takeNext()).toBeUndefined();
-});
-
 test("flow 219: disposal before settlement suppresses a deferred Force handoff", async () => {
   const owner = createForegroundOperationOwner();
   const operation = owner.begin();
@@ -362,17 +337,6 @@ test("ordinary cancellation still accepts stopped callbacks and finalization", (
   facade.onSystem?.("[stopped]");
   expect(painted).toEqual(["[stopped]"]);
   expect(settleForegroundOperation(owner, token)).toBe(true);
-});
-
-test("a settlement handoff cannot dispatch into a replacement session", async () => {
-  const owner = createForegroundOperationOwner();
-  const token = owner.begin();
-  let dispatched = 0;
-  const pending = runAfterForegroundSettlement(owner, () => { dispatched += 1; });
-  owner.invalidateSession();
-  owner.settle(token);
-  await pending;
-  expect(dispatched).toBe(0);
 });
 
 

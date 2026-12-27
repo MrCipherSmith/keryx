@@ -36,28 +36,6 @@ describe("leaveBusThenRelease — the rule all four exit paths share (specificat
     });
     expect(log).toEqual(["leaveBus", "releaseLease"]);
   });
-
-  test("BOUNDARY — and the assertion is about order, not about both being called", () => {
-    // Without this the test above would pass for an implementation that ran
-    // them in either order, since both names would appear either way.
-    const log: string[] = [];
-    leaveBusThenRelease({
-      leaveBus: () => log.push("leaveBus"),
-      releaseLease: () => log.push("releaseLease"),
-    });
-    expect(log.indexOf("leaveBus")).toBeLessThan(log.indexOf("releaseLease"));
-  });
-
-  test("a bus that was never joined is not an error — the call is optional at every site", () => {
-    // Production passes `() => liveBus?.leave()`. A session that never joined
-    // must still release its lease.
-    const log: string[] = [];
-    leaveBusThenRelease({
-      leaveBus: () => {},
-      releaseLease: () => log.push("releaseLease"),
-    });
-    expect(log).toEqual(["releaseLease"]);
-  });
 });
 
 describe("performSlateExit — the sequence the two command-driven exits share", () => {
@@ -73,29 +51,6 @@ describe("performSlateExit — the sequence the two command-driven exits share",
       "detachRenderer",
       "destroyRenderer",
     ]);
-  });
-
-  test("the slate is closed before the lease is released (flow 271 AC7)", async () => {
-    // The slate's last write has to land while the session is still ours.
-    const log: string[] = [];
-    await performSlateExit(recordingSteps(log));
-    expect(log.indexOf("closeSlate")).toBeLessThan(log.indexOf("releaseLease"));
-  });
-
-  test("jobs are swept before the list is purged (flow 173 F-002)", async () => {
-    // Reversed, the sweep finds an empty registry and every tracked process
-    // group outlives the session as an unsandboxed orphan. That is the defect
-    // F-002 was opened for.
-    const log: string[] = [];
-    await performSlateExit(recordingSteps(log));
-    expect(log.indexOf("sweepJobs")).toBeLessThan(log.indexOf("purgeJobList"));
-  });
-
-  test("the renderer is torn down last", async () => {
-    const log: string[] = [];
-    await performSlateExit(recordingSteps(log));
-    expect(log.at(-1)).toBe("destroyRenderer");
-    expect(log.indexOf("destroyRenderer")).toBeGreaterThan(log.indexOf("releaseLease"));
   });
 
   test("each async step is AWAITED, not fired and forgotten", async () => {

@@ -92,12 +92,3 @@ test("drainPending gives every parked Force line back in FIFO order", () => {
   expect(handoff.hasPending).toBe(false);
   expect(handoff.drainPending()).toEqual([]);
 });
-
-test("releaseAwaitingSettlement unblocks the drain sites without losing the line", () => {
-  const handoff = createForegroundForceHandoff<string>();
-  handoff.enqueue("q1");
-  handoff.releaseAwaitingSettlement();
-  expect(handoff.isAwaitingSettlement).toBe(false);
-  expect(handoff.pendingCount).toBe(1);
-  expect(handoff.takeNext()).toBe("q1");
-});

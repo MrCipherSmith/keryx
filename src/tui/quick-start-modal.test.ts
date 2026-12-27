@@ -688,15 +688,21 @@ test("memory: nothing is carried before any form exists", () => {
   expect(createQuickStartMemory().options()).toEqual({});
 });
 
-test("memory: a request still in flight at close is read when the next form opens, not as it stood at close", async () => {
+/** A remembered, filled form with Start pressed and the request still out; `release` answers it. */
+function startHeld() {
   const memory = createQuickStartMemory();
-  let release: (outcome: QuickStartOutcome) => void = () => {};
-  const send: QuickStartSender = () => new Promise((resolve) => (release = resolve));
+  let resolveSend: (outcome: QuickStartOutcome) => void = () => {};
+  const send: QuickStartSender = () => new Promise((resolve) => (resolveSend = resolve));
   const first = createQuickStartForm({ send, onAccepted: () => {}, newOperationId: mintIds() });
   memory.attach(first);
   filled(first);
   focusSubmit(first);
   first.handleKey(ENTER); // the modal closes here, with the request still out
+  return { memory, first, release: (outcome: QuickStartOutcome) => resolveSend(outcome) };
+}
+
+test("memory: a request still in flight at close is read when the next form opens, not as it stood at close", async () => {
+  const { memory, first, release } = startHeld();
   expect(memory.options().initialPending?.operationId).toBe("op-1");
   release({ kind: "rejected", status: 400, code: "invalid-body", message: "no" });
   await first.settled();
@@ -707,14 +713,7 @@ test("memory: a request still in flight at close is read when the next form open
 
 test("memory: reopening while the first request is out still learns that request's outcome", async () => {
   for (const outcome of [ACCEPTED, { kind: "rejected", status: 400, code: "invalid-body", message: "no" } as QuickStartOutcome]) {
-    const memory = createQuickStartMemory();
-    let release: (outcome: QuickStartOutcome) => void = () => {};
-    const send: QuickStartSender = () => new Promise((resolve) => (release = resolve));
-    const first = createQuickStartForm({ send, onAccepted: () => {}, newOperationId: mintIds() });
-    memory.attach(first);
-    filled(first);
-    focusSubmit(first);
-    first.handleKey(ENTER);
+    const { memory, first, release } = startHeld();
     const second = createQuickStartForm({ send: fakeSender(ACCEPTED).send, onAccepted: () => {}, newOperationId: mintIds(), ...memory.options() });
     memory.attach(second);
     expect(second.pendingOperation()?.operationId).toBe("op-1");
@@ -730,14 +729,7 @@ test("memory: reopening while the first request is out still learns that request
 });
 
 test("memory: text typed for another task survives the first request being accepted, only the pending operation is dropped", async () => {
-  const memory = createQuickStartMemory();
-  let release: (outcome: QuickStartOutcome) => void = () => {};
-  const send: QuickStartSender = () => new Promise((resolve) => (release = resolve));
-  const first = createQuickStartForm({ send, onAccepted: () => {}, newOperationId: mintIds() });
-  memory.attach(first);
-  filled(first);
-  focusSubmit(first);
-  first.handleKey(ENTER);
+  const { memory, first, release } = startHeld();
   const second = createQuickStartForm({ send: fakeSender(ACCEPTED).send, onAccepted: () => {}, newOperationId: mintIds(), ...memory.options() });
   memory.attach(second);
   for (let i = 0; i < 20 && second.state().focus !== "description"; i++) second.handleKey(key("up"));
@@ -750,13 +742,7 @@ test("memory: text typed for another task survives the first request being accep
 });
 
 test("memory: an id sent again after an earlier rejection of it is judged by its latest outcome", async () => {
-  const memory = createQuickStartMemory();
-  let release: (outcome: QuickStartOutcome) => void = () => {};
-  const first = createQuickStartForm({ send: () => new Promise((resolve) => (release = resolve)), onAccepted: () => {}, newOperationId: mintIds() });
-  memory.attach(first);
-  filled(first);
-  focusSubmit(first);
-  first.handleKey(ENTER);
+  const { memory, first, release } = startHeld();
   const second = createQuickStartForm({ send: fakeSender({ kind: "network", message: "reset" }).send, onAccepted: () => {}, newOperationId: mintIds(), ...memory.options() });
   memory.attach(second);
   release({ kind: "rejected", status: 400, code: "invalid-body", message: "no" });
@@ -767,13 +753,7 @@ test("memory: an id sent again after an earlier rejection of it is judged by its
 });
 
 test("memory: moving or typing in a reopened form does not bring back an id the Hub already refused", async () => {
-  const memory = createQuickStartMemory();
-  let release: (outcome: QuickStartOutcome) => void = () => {};
-  const first = createQuickStartForm({ send: () => new Promise((resolve) => (release = resolve)), onAccepted: () => {}, newOperationId: mintIds() });
-  memory.attach(first);
-  filled(first);
-  focusSubmit(first);
-  first.handleKey(ENTER);
+  const { memory, first, release } = startHeld();
   const second = createQuickStartForm({ send: fakeSender(ACCEPTED).send, onAccepted: () => {}, newOperationId: mintIds(), ...memory.options() });
   memory.attach(second);
   release({ kind: "rejected", status: 400, code: "invalid-body", message: "no" });

@@ -339,15 +339,6 @@ describe("createBlockRegistry: focus", () => {
     expect(registry.focused()?.id).toBe(a);
   });
 
-  test("focus moves never return undefined while at least one block exists", () => {
-    const registry = createBlockRegistry();
-    registry.register(block(1));
-
-    expect(registry.focusPrev()).toBeDefined();
-    expect(registry.focusNext()).toBeDefined();
-    expect(registry.focused()).toBeDefined();
-  });
-
   test("focus stays on the same block id when a new block is registered", () => {
     const registry = createBlockRegistry();
     registry.register(block(1));

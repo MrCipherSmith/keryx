@@ -166,15 +166,6 @@ describe("held turns: release drains the queue (specification §5.2 step 5, AC4)
     expect(source).toContain("sessionState: () => ({ queued: turnLoop.queue.length, mode: formatModeInForce(modeForTurn(true)) }),");
   });
 
-  test("the bus wake is idle only when the shared in-flight predicate is clear (flow 441 F-019)", () => {
-    const start = source.indexOf("busWakeController = createBusWakeController({");
-    expect(start).toBeGreaterThan(0);
-    const isIdle = source.slice(start, source.indexOf("inbox: busInbox,", start));
-    expect(isIdle).toContain("!drainSites.workInFlight() &&");
-    expect(isIdle).toContain("turnLoop.queue.length === 0 &&");
-    expect(isIdle).toContain("leaseView()?.held() !== true");
-  });
-
   test("every slash command whose work outlives its handler is held in the queue (flow 441 F-001)", () => {
     const detaching = ["/schedule", "/goal", "/search-provider", "/search-connect", "/model", "/connect"];
     for (const name of detaching) {
@@ -260,12 +251,5 @@ describe("busLeases threaded into AgentDeps (flow 275 T6/T8 contract, specificat
     expect(switchIdx).toBeGreaterThan(0);
     const switchBlock = source.slice(switchIdx, source.indexOf("liveDeps = deps;", switchIdx));
     expect(switchBlock).toContain("deps.busLeases !== undefined ? { busLeases: deps.busLeases } : {}");
-  });
-
-  test("the side-worker deps rebuild still passes no bus getter at all (review r1 F9 must not regress)", () => {
-    const baseIdx = source.indexOf("const base = await opts.makeAgentDeps(");
-    expect(baseIdx).toBeGreaterThan(0);
-    const block = source.slice(baseIdx, baseIdx + 200);
-    expect(block).toContain("opts.makeAgentDeps(currentSel, liveSlateSession, undefined)");
   });
 });

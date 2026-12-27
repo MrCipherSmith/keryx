@@ -231,16 +231,8 @@ async function launch(opts: {
 // assertion that carries the weight is `imported === false`: the guard declines
 // before the optional dependency is even loaded.
 
-test("AC1: launchTuiAgentShell declines without a TTY, before loading the optional dep", async () => {
-  const result = await launch({ target: "agent", tty: false, module: "spy" });
-  expect(result.threw).toBeNull();
-  expect(result.returned).toBe(false);
-  expect(result.probe.imported).toBe(false);
-  expect(result.probe.mountAttempted).toBe(false);
-});
-
-test("AC1: launchTuiChatShell declines without a TTY, before loading the optional dep", async () => {
-  const result = await launch({ target: "chat", tty: false, module: "spy" });
+test.each(["agent", "chat"] as const)("AC1: the %s launch declines without a TTY, before loading the optional dep", async (target) => {
+  const result = await launch({ target, tty: false, module: "spy" });
   expect(result.threw).toBeNull();
   expect(result.returned).toBe(false);
   expect(result.probe.imported).toBe(false);
@@ -249,36 +241,21 @@ test("AC1: launchTuiChatShell declines without a TTY, before loading the optiona
 
 // --- AC3: the optional dependency is absent ---------------------------------
 
-test("AC3: an unresolvable optional dependency makes the agent launch decline, not throw", async () => {
-  const result = await launch({ target: "agent", tty: true, module: "missing" });
+test.each(["agent", "chat"] as const)("AC3: an unresolvable optional dependency makes the %s launch decline, not throw", async (target) => {
+  const result = await launch({ target, tty: true, module: "missing" });
   expect(result.threw).toBeNull(); // the contract is "never throws"
   expect(result.returned).toBe(false);
   expect(result.probe.imported).toBe(true); // the guard was reached …
   expect(result.probe.mountAttempted).toBe(false); // … and stopped at the import
 });
 
-test("AC3: an unresolvable optional dependency makes the chat launch decline, not throw", async () => {
-  const result = await launch({ target: "chat", tty: true, module: "missing" });
-  expect(result.threw).toBeNull();
-  expect(result.returned).toBe(false);
-  expect(result.probe.imported).toBe(true);
-  expect(result.probe.mountAttempted).toBe(false);
-});
-
 // --- AC4: renderer initialisation throws ------------------------------------
 
-test("AC4: a throwing renderer constructor makes the agent launch decline, not propagate", async () => {
-  const result = await launch({ target: "agent", tty: true, module: "spy" });
+test.each(["agent", "chat"] as const)("AC4: a throwing renderer constructor makes the %s launch decline, not propagate", async (target) => {
+  const result = await launch({ target, tty: true, module: "spy" });
   expect(result.threw).toBeNull();
   expect(result.returned).toBe(false);
   expect(result.probe.mountAttempted).toBe(true); // the throw really happened
-});
-
-test("AC4: a throwing renderer constructor makes the chat launch decline, not propagate", async () => {
-  const result = await launch({ target: "chat", tty: true, module: "spy" });
-  expect(result.threw).toBeNull();
-  expect(result.returned).toBe(false);
-  expect(result.probe.mountAttempted).toBe(true);
 });
 
 // --- AC2 / AC5: `keryx shell` end to end ------------------------------------
