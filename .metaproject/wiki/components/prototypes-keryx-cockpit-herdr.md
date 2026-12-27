@@ -10,13 +10,13 @@ Status: draft
 
 ## Overview
 
-`prototypes/keryx-cockpit/herdr` is the native Herdr mod for the Keryx cockpit. It is a read-only panel that shows the Keryx session focused in Herdr, using snapshot files that a running Keryx Shell publishes. Its only Herdr action is switching back to the main layout, and it writes nothing. The directory also holds fixed demo scenarios (`demo.js`) and tests for the pure parsing code.
+`prototypes/keryx-cockpit/herdr` is the native Herdr mod for the Keryx cockpit. It is a read-only panel that shows the Keryx session focused in Herdr, using snapshot files that a running Keryx Shell publishes. Its only Herdr action is switching back to the main layout, and it writes nothing. The directory also holds tests for the pure parsing code.
 
 ## How it works
 
 Three files do the work. `live.js` is the pure boundary shared with the tests. `selectAddress` returns the focused Keryx agent only when exactly one is focused. `parseSnapshot` checks a snapshot's `version`, `terminalId`, scope, flows, tasks, issues and request, then returns `live`, `stale` (older than 10 seconds) or `unavailable`. `taskStatus` maps task statuses to labels.
 
-`main.js` is the Herdr view class `KeryxCockpit`. It imports only from `live.js`. Its `init` loop runs every 2 seconds, reads `${appHome()}/data/keryx-cockpit/<address>.json`, and renders the context, request, plan, flows and issues. `demo.js` holds six fixed scenarios through `scenarios` and `getScenario`. `main.js` does not import it.
+`main.js` is the Herdr view class `KeryxCockpit`. It imports only from `live.js`. Its `init` loop runs every 2 seconds, reads `${appHome()}/data/keryx-cockpit/<address>.json`, and renders the context, request, plan, flows and issues.
 
 ## Key concepts
 

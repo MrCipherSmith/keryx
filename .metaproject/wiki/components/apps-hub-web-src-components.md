@@ -10,11 +10,11 @@ Status: draft
 
 ## Overview
 
-Shared UI primitives of the Hub web app: form controls, panels, status and empty states, a query-state wrapper, a Markdown renderer and focus helpers. Feature folders build their screens from these.
+Shared UI primitives of the Hub web app: form controls, panels, status and empty states, a Markdown renderer and focus helpers. Feature folders build their screens from these.
 
 ## How it works
 
-`ui.tsx` exports the layout and control primitives: `Button` (variants `primary`, `secondary`, `danger` and `ghost`), `Panel`, `Field`, `Input`, `Select`, `Textarea`, `Notice`, `StatusBadge`, `EmptyState`, `PageHeading` and `QueryState`. `Field` takes the id of its single child control, or generates one with `useId`, and links the hint to the control through `aria-describedby`. `Notice` uses `role="alert"` for the error tone and `role="status"` otherwise.
+`ui.tsx` exports the layout and control primitives: `Button` (variants `primary`, `secondary`, `danger` and `ghost`), `Panel`, `Field`, `Input`, `Select`, `Textarea`, `Notice`, `StatusBadge`, `EmptyState` and `PageHeading`. `Field` takes the id of its single child control, or generates one with `useId`, and links the hint to the control through `aria-describedby`. `Notice` uses `role="alert"` for the error tone and `role="status"` otherwise.
 
 `Markdown.tsx` exports `Markdown({ content, safeLinksOnly })`, which renders with react-markdown and `skipHtml`. Images are shown as their alt text, and links get `rel="noopener noreferrer"`. A link without an href is shown as plain text. With `safeLinksOnly`, only http and https URLs without credentials keep their href.
 
@@ -22,15 +22,13 @@ Shared UI primitives of the Hub web app: form controls, panels, status and empty
 
 ## Key concepts
 
-- **Query state**: `QueryState` takes an object with `isPending`, `error` and `refetch`. It shows a loading state while pending, a retry notice on error, and its children otherwise.
 - **Status badge**: `StatusBadge` shows a status string. `accepted`, `done` and `published` are styled as good, and `failed`, `conflict` and `rejected` as bad. The label is `status.<value>` in the `common` namespace, falling back to the raw value.
-- **Translated text**: `StatusBadge` and `QueryState` read their text through `useTranslation("common")`. The other components take their text from props.
+- **Translated text**: `StatusBadge` reads its text through `useTranslation("common")`. The other components take their text from props.
 
 ## Main flows
 
 1. **Form field.** A feature wraps `Input`, `Select` or `Textarea` in `Field` with a label and an optional hint.
 2. **Markdown in a feature.** Text passed to `Markdown` has raw HTML removed, images show their alt text, and links keep their target with `rel="noopener noreferrer"`. With `safeLinksOnly`, a link that is not http or https, or that carries credentials, loses its href and is shown as text.
-3. **Query result.** `QueryState` shows the loading text while the query is pending, a `Notice` with a retry `Button` that calls `refetch` on error, and its children otherwise.
 
 ---
 

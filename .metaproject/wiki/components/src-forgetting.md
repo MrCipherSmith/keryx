@@ -30,7 +30,7 @@ The name covers two related types. `ForgettingTrail` in `service.ts` is the outc
 
 ### Deletion Journal
 
-The journal is the low-level evidence store. Each `DeletionRecord` carries a version `v` (currently `DELETION_JOURNAL_VERSION` = 2), `at`, `observedBy`, an `outcome` of `propagated`, `reported-only` or `refused`, the `removed` and `observedUnrecorded` lists, `untouched` layers with causes, `requestedBy`, `grounds`, `danglingAfter` and `refusals`. In version 2, `removed` means only what the recording run removed. Version 1 records are still read but never rewritten.
+The journal is the low-level evidence store. Each `DeletionRecord` carries a version `v` (currently `DELETION_JOURNAL_VERSION` = 2), `at`, `observedBy`, an `outcome` of `propagated` or `refused`, the `removed` and `observedUnrecorded` lists, `untouched` layers with causes, `requestedBy`, `grounds`, `danglingAfter` and `refusals`. In version 2, `removed` means only what the recording run removed. Version 1 records are still read but never rewritten.
 
 ### Removed Identity
 

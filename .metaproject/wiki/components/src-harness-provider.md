@@ -32,10 +32,7 @@ single `ProviderPort` contract.
 
 `types.ts` defines the normalized vocabulary and the `ProviderPort` interface
 (`describe()` and `stream()`). `provider-port.ts` adds pure helpers on top of those types.
-`assertRequestValid` and `assertEventValid` check payloads against the
-`model-request.schema.json` and `harness-event.schema.json` schemas through
-`validateAgainstSchema`. `toolCallExecutable` allows a tool call to run only after a
-`tool_call_end` event with parseable JSON input. `defaultRetryable` and `retryableFor`
+`defaultRetryable` and `retryableFor`
 encode the retry policy for each error kind. `withRetryAfter` and `isTransportFailure`
 are shared error helpers.
 
@@ -88,7 +85,7 @@ provider-specific details.
   `tool_call_delta`, `tool_call_end`, `usage_update`, `model_end`, `provider_error`);
   `ProviderErrorKind` classifies failures (`authentication`, `invalid_request`,
   `rate_limit`, `overloaded`, `context_overflow`, `unavailable`, `cancelled`,
-  `malformed`, `unknown`); `AttemptOutcome` is `complete | failed | cancelled | abandoned`.
+  `malformed`, `unknown`).
 - **`ProviderPort`** — the contract (`describe()` + `stream(request, opts)`) every
   concrete adapter implements; `Attempt` and `StreamOptions` scope one call to an
   `attemptId`.
@@ -107,8 +104,7 @@ provider-specific details.
 - **Fake provider** — `FakeProvider` is a scripted test double; its transcript type
   `FakeProviderTranscript` holds raw events, and `requestHashOf` is the canonical
   sha256 hash used to match a `NormalizedRequest` to a transcript.
-- **Port-level helpers** — `toolCallExecutable`, `assertRequestValid`,
-  `assertEventValid`, `defaultRetryable`, `retryableFor`, `withRetryAfter`,
+- **Port-level helpers** — `defaultRetryable`, `retryableFor`, `withRetryAfter`,
   `isTransportFailure` (`provider-port.ts`).
 - **Context sizing** — `estimateRequestTokens`, `estimateWithUsageAnchor`,
   `needsCompaction`, `isContextOverflowError`, `parseOverflowLimits`,

@@ -14,14 +14,13 @@ Summary: "`src/harness/monitor` groups 4 file(s). Depends on `src/contracts`. Ex
 
 ## Overview
 
-`src/harness/monitor` owns the bookkeeping of subagent dispatches: what each dispatch is doing, what it has consumed, and how that changed between two observations. Its public surface defines the data shapes (`AgentEvent`, `AgentStatus`, `AgentUsage`, `AgentRecord`, `AgentsSnapshot`, `AgentDelta`) and the folds `reduceAgents`, `diffAgents` and `reduceState`. Nothing in the module does I/O or reads a clock: identical event arrays give identical output. [src/commands](src-commands.md) imports `reduceAgents`, and [src/harness/external](src-harness-external.md) imports the `AgentEvent` type in `agent-event-bridge.ts`, so an external child run can be folded by the same code.
+`src/harness/monitor` owns the bookkeeping of subagent dispatches: what each dispatch is doing and what it has consumed. Its public surface defines the data shapes (`AgentEvent`, `AgentStatus`, `AgentUsage`, `AgentRecord`, `AgentsSnapshot`) and the folds `reduceAgents` and `reduceState`. Nothing in the module does I/O or reads a clock: identical event arrays give identical output. [src/commands](src-commands.md) imports `reduceAgents`, and [src/harness/external](src-harness-external.md) imports the `AgentEvent` type in `agent-event-bridge.ts`, so an external child run can be folded by the same code.
 
 ## How it works
 
 The module is two folds over one `AgentEvent` stream, plus the shared shapes.
 
 - `reduce.ts` holds the per-dispatch accounting. `reduceAgents` walks the array in order and keys each record by `dispatch_id`; events without one are run-level and create no record. `dispatch_created` sets `running`, `dispatch_completed` sets `done`, `dispatch_blocked` sets `blocked`, and `validation_failed` or `run_failed` sets `failed`. Terminal statuses (the `TERMINAL` set, `reduce.ts:65`) are never overwritten. `model`, `source` and `budgetRemaining` are copied from any event's `data` that carries them, and usage tokens are added only from samples marked `exact: true`. Records are returned sorted by `dispatchId`.
-- `diffAgents` compares two snapshots by `dispatchId`. A dispatch present only in the newer snapshot gives `spawned`; one present only in the older gives `idle`; one whose status changed gives its new status, unless that status is `unknown`. Deltas are sorted by `dispatchId`.
 - `reduce-state.ts` folds the same events into an `OrchestratorState` (run status and plan steps). `initialOrchestratorState(meta)` builds the start value, and `applyEvents` is a left fold that copies its input before applying each event. `reduceState(events, meta)` is `applyEvents(initialOrchestratorState(meta), events)`; it does not call `reduceAgents`. Steps stay in first-seen dispatch order.
 
 Both folds guard against regressions: `reduce.ts` keeps terminal dispatch statuses, and `reduce-state.ts` keeps terminal run statuses (`RUN_TERMINAL`) and terminal step statuses (`STEP_TERMINAL`).
@@ -33,7 +32,6 @@ Both folds guard against regressions: `reduce.ts` keeps terminal dispatch status
 - **AgentUsage**: input and output token totals plus an `exact` flag. Only exact samples are summed; the first inexact sample clears `exact`, and its tokens are not added.
 - **AgentRecord**: the folded record for one dispatch (`dispatchId`, `status`, optional `model`, `source`, `budgetRemaining`, and `usage`).
 - **AgentsSnapshot**: `runId` (taken from the first event) and the records sorted by `dispatchId`.
-- **AgentDelta**: one change between snapshots. `kind` is `spawned` or `idle`, or the dispatch's new status (`running`, `done`, `blocked` or `failed`).
 - **OrchestratorState, OrchestratorStep, RunStatus, StepStatus**: the run-level view in `reduce-state.ts`. `RunStatus` is `pending`, `in_progress`, `completed`, `blocked` or `failed`; `StepStatus` adds `skipped` to the step values.
 
 ## Main flows
@@ -44,12 +42,6 @@ Both folds guard against regressions: `reduce.ts` keeps terminal dispatch status
 2. Each event with a `dispatch_id` creates or updates that dispatch's record, and the switch maps its `type` to a status as described above. `dispatch_created` on a record already `done`, `blocked` or `failed` leaves the status unchanged.
 3. Model, source and budget are read from `data`, and `data.usage` is summed only when `exact` is `true`.
 4. The function returns an `AgentsSnapshot` with records sorted by `dispatchId`.
-
-### Change detection
-
-1. A caller holds a previous and a current `AgentsSnapshot` and calls `diffAgents(prev, next)`.
-2. A dispatch present only in `next` yields `spawned`. A dispatch present only in `prev` yields `idle`, meaning it stopped reporting. A dispatch present in both yields its new status when that status changed and is not `unknown`.
-3. The caller receives the `AgentDelta` list, sorted by `dispatchId`.
 
 ### Orchestrator state fold
 

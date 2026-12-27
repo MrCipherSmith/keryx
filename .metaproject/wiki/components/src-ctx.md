@@ -63,7 +63,7 @@ The Markdown that `buildOrientation` returns: the linked-worktree lines when the
 
 When an agent runs `rg pattern src/` under Claude Code:
 
-1. The harness runs `keryx ctx hook claude` (`CTX_HOOK_COMMAND`) before the Bash tool.
+1. The harness runs `keryx ctx hook claude` before the Bash tool.
 2. `runCtxHook` resolves the runtime with `getRuntime`, defaulting to `claude`, and reads the payload from stdin.
 3. `runtime.parseCommand`, the payload codec of the Claude surface, extracts the command string. If the payload is not a shell call, `runCtxHook` checks it against the runtime's native search tools and otherwise returns without output.
 4. `classifyCommand` matches `rg` in `ROUTES` and returns `block: true`, `matched: "rg"` and `suggestion: 'keryx ctx rg "<pattern>" [path]'`.
