@@ -28,7 +28,6 @@ export {
   listSessions,
   loadArchive,
   loadContext,
-  loadTranscript,
   openSession,
   persistCompacted,
   persistHistory,

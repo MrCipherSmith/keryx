@@ -236,17 +236,6 @@ export function clearSessionSyncStop(
   return true;
 }
 
-/** Remove a session's sync state. Returns whether a file was removed. */
-export function clearSessionSyncState(sessionDir: string): boolean {
-  try {
-    unlinkSync(path.join(sessionDir, SESSION_SYNC_STATE_FILE));
-    return true;
-  } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return false;
-    throw error;
-  }
-}
-
 // ── Installation identifier ─────────────────────────────────────────────────
 
 const INSTALLATION_FILE = "installation.json";

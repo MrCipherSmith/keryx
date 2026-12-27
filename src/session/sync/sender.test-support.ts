@@ -14,7 +14,7 @@ import { syncedSessionsListPath, type SessionLine, type SyncedSession } from "..
 import { bearer, createSyncHarness, origin, type Person, type SyncHarness } from "../../hub/session-sync/hub-harness.test-support";
 import { commitHistoryCheckpoint, readPendingHistory } from "../preservation";
 import { createSession, persistHistory, type SessionHandle } from "../store";
-import { canonicalLine } from "./canonical";
+import { canonicalLine, prefixDigest } from "./canonical";
 import { HubSyncClient, type HubSyncFetch } from "./hub-client";
 import type { SessionSyncBinding, SessionSyncTimer, SessionSyncTimers } from "./sender";
 import { readSessionSyncState } from "./state";
@@ -260,7 +260,7 @@ export async function expectHubEqualsLocal(w: SyncWorld, local: { dir: string })
   const copy = await hubLines(w, state!.hubSessionId);
   const upload = serializeSessionForUpload(local.dir);
   expect(copy.lines.map(canonicalLine)).toEqual(upload.archive.canonical);
-  expect(copy.session).toMatchObject({ nextSeq: upload.archive.lines.length, prefixDigest: upload.archive.prefixDigest, uploadComplete: true });
+  expect(copy.session).toMatchObject({ nextSeq: upload.archive.lines.length, prefixDigest: prefixDigest(upload.archive.canonical), uploadComplete: true });
   expect(state!.stopped).toBeUndefined();
 }
 

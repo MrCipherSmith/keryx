@@ -474,11 +474,10 @@ function isSafeBundleEntryPath(relativePath: string): boolean {
 async function scanImportedBundle(
   root: string,
   entries: ReadonlyArray<{ path: string; kind: ImportedBundleEntryKind }>,
-): Promise<{ raw: RawFinding[]; surface: SurfaceResult; notes: string[] }> {
+): Promise<{ raw: RawFinding[]; surface: SurfaceResult }> {
   const raw: RawFinding[] = [];
   const scanned: string[] = [];
   const unreadable: string[] = [];
-  const notes: string[] = [];
   const sorted = [...entries].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
   for (const entry of sorted) {
@@ -716,7 +715,7 @@ async function scanImportedBundle(
     raw.push(...unionFindingsById(otherKindVariantFindings));
   }
 
-  return { raw, surface: surfaceResult("imported-bundles", scanned, unreadable), notes };
+  return { raw, surface: surfaceResult("imported-bundles", scanned, unreadable) };
 }
 
 async function mcpBaselineTools(root: string): Promise<{ tools: Record<string, string>; state: "absent" | "ok" | "unreadable" }> {
@@ -985,10 +984,9 @@ export async function computeAuditInternal(
 
   // --- imported-bundles ----------------------------------------------------------
   if (options.importedBundle) {
-    const { raw: bundleRaw, surface: bundleSurface, notes: bundleNotes } = await scanImportedBundle(root, options.importedBundle.entries);
+    const { raw: bundleRaw, surface: bundleSurface } = await scanImportedBundle(root, options.importedBundle.entries);
     raw.push(...bundleRaw);
     surfaces.push(bundleSurface);
-    coverageReasons.push(...bundleNotes);
   } else {
     surfaces.push({ surface: "imported-bundles", status: "not-applicable", pathsScanned: [] });
   }

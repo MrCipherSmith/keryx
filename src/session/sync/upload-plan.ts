@@ -399,8 +399,3 @@ export class StepPlanner {
     return planned.step;
   }
 }
-
-/** One step planned on its own; an upload of several requests keeps one {@link StepPlanner} instead. */
-export function nextStep(material: UploadMaterial, ack: Acknowledged, installationId: string): Step {
-  return new StepPlanner(material, installationId).next(ack);
-}

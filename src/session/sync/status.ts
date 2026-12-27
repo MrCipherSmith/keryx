@@ -85,8 +85,6 @@ export interface SessionSyncStatusChange {
   status: SessionSyncStatus;
   /** What this process had been told about the session before this change. */
   before: {
-    /** The state last notified; `none` when nothing was. */
-    state: SessionSyncStatusState;
     /**
      * The problem notified since the session was last `synced` that it has not recovered from: what a change to
      * `synced` recovers from. `retrying` never replaces `failing`, `blocked` or `stopped` here.
@@ -140,7 +138,7 @@ export function noteSessionSyncOutcome(sessionDir: string, options: { dataDir?: 
   const change: SessionSyncStatusChange = {
     sessionDir,
     status,
-    before: { state: last?.state ?? "none", ...(last?.problem !== undefined ? { problem: last.problem } : {}), synced: last?.synced ?? false },
+    before: { ...(last?.problem !== undefined ? { problem: last.problem } : {}), synced: last?.synced ?? false },
   };
   shown.set(sessionDir, {
     state: status.state,

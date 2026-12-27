@@ -10,8 +10,6 @@ export interface NativeClassifierContext {
 export interface NativeRoutingSelection {
   readonly candidateId?: string;
   readonly selectionReceiptId?: string;
-  /** Local test/diagnostic seam; createSessionRouting deliberately does not serialize it. */
-  readonly classifierReceiptId?: string;
   /** The classifier failed and routing applied its configured `onFailure` assignment. */
   readonly classifierFallback?: true;
 }
@@ -139,200 +137,194 @@ export function createNativeRoutingClassifier(options: NativeRoutingClassifierOp
       await Promise.race([Promise.allSettled([...pending]), new Promise<void>((resolve) => { timer = setTimeout(resolve, Math.max(0, deadline - performance.now())); })]);
       if (timer !== undefined) clearTimeout(timer);
     } };
-    {
-      const taskBudget = routingBudget;
-      const estimateCost = (providerId: string, modelId: string, requirements: RoutingRequirements): number | null => {
-        const choice = actual(providerId, modelId);
-        if (choice === undefined || modelFacts === undefined) return null;
-        try {
-          const value = modelFacts({ providerId, modelId }, choice.candidate, requirements).estimatedCostUsd;
-          return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-        } catch { return null; }
-      };
-      const category = classifyDeterministic(text) ?? "default";
-      const baseRequest: Omit<RoutingRequest, "baseline"> = {
-        requestId: routingDigest({ origin: "native-session", category, text }),
-        category,
-        origin: "native-session",
-        requirements: {
-          capabilities: ["tools"],
-          inputTokensRequired: Buffer.byteLength(text),
-          outputTokensReserved: options.outputTokensReserved ?? 8192,
-        },
-      };
-      let request = baseRequest;
-      let classifierReceiptId: string | undefined;
-      const needsClassification = routingConfig.categories[category].mode === "auto";
-      if (needsClassification) {
-        const configuredAdapters = buildRoutingClassifierAdapters({ config: routingConfig,
-          sessionProvider: baseline.binding.actualProviderId,
-          fallbackModel: { providerId: baseline.binding.actualProviderId, modelId: baseline.binding.actualModelId },
-          env: { ...options.env }, jevEnabled: false, jevAllowed: false,
-          externalAllowed: (providerId, modelId) => actual(providerId, modelId) !== undefined,
-          classifierAllowed: (providerId, modelId) => actual(providerId, modelId) !== undefined,
-          providerFactory: classifierProviderFactory,
-          ...(options.configDir === undefined ? {} : { userConfigDir: options.configDir }),
-          timeoutMs: Math.min(budget, routingConfig.classifier.timeoutMs),
-        });
-        const adapters: RoutingClassifierAdapter<string>[] = configuredAdapters.map((adapter, index) => {
-          const entry = routingConfig.classifier.chain[index];
-          const target = entry?.target;
-          const providerInScope = target !== undefined && (routingConfig.providers.scope === "all-connected"
-            || routingConfig.providers.scope === "session-only" && target.providerId === baseline.binding.actualProviderId
-            || routingConfig.providers.scope === "allowlist" && routingConfig.providers.allowlist.includes(target.providerId));
-          if (entry?.adapterId !== "model" || target === undefined || !providerInScope || actual(target.providerId, target.modelId) === undefined) return adapter;
-          return { id: adapter.id, async classify(task, classifierContext) {
-            const result = await runModelTurn({
-              provider: target.providerId,
-              model: target.modelId,
-              system: `Classify the request. Reply with one compact line only: category|modelClass|confidence|requiredCapabilities. category=${ROUTING_CATEGORIES.join(",")}; modelClass=${MODEL_CLASSES.join(",")}; confidence=0..1; requiredCapabilities is comma-separated from ${ROUTING_CAPABILITIES.join(",")} or - for none.`,
-              user: redactSensitiveText(task.slice(0, 2_000)),
-              maxOutputTokens: NATIVE_CLASSIFIER_OUTPUT_TOKENS,
-              requestId: "keryx-native-routing-classifier",
-              env: { ...options.env },
-              providerFactory: classifierProviderFactory,
-              signal: classifierContext.signal,
-            });
-            if (result.error !== undefined || result.text.trim().length === 0) throw new Error("native model classifier did not return a usable response");
-            const parsed = parseCompactNativeClassification(result.text);
-            if (parsed === undefined) throw new Error("native model classifier response is invalid");
-            return parsed;
-          } };
-        });
-        const classifierRequirements: RoutingRequirements = {
-          capabilities: [],
-          inputTokensRequired: Math.max(1, Math.ceil(Buffer.byteLength(text) / 4)),
-          outputTokensReserved: NATIVE_CLASSIFIER_OUTPUT_TOKENS,
-        };
-        const classifierTarget = (adapterId: string) => routingConfig.classifier.chain.find((entry) => entry.adapterId === adapterId)?.target;
-        const classified = await runRoutingClassification({
-          task: text,
-          request: { ...baseRequest, baseline: { providerId: baseline.binding.actualProviderId, modelId: baseline.binding.actualModelId } },
-          config: routingConfig,
-          adapters,
-          budget: taskBudget,
-          estimatedCostUsd: (adapter) => {
-            const target = classifierTarget(adapter.id);
-            return target === undefined ? null : estimateCost(target.providerId, target.modelId, classifierRequirements);
-          },
-          actualCostUsd: (adapter) => {
-            const target = classifierTarget(adapter.id);
-            if (target === undefined) return undefined;
-            const usage = classifierUsage.get(JSON.stringify([target.providerId, target.modelId]));
-            if (usage === undefined || (usage.inputTokens === undefined && usage.outputTokens === undefined)) return undefined;
-            const actualRequirements: RoutingRequirements = {
-              capabilities: [],
-              inputTokensRequired: usage.inputTokens ?? classifierRequirements.inputTokensRequired,
-              outputTokensReserved: usage.outputTokens ?? classifierRequirements.outputTokensReserved,
-            };
-            return estimateCost(target.providerId, target.modelId, actualRequirements) ?? undefined;
-          },
-          signal: aggregateSignal,
-        });
-        if (classified.status === "cancelled" || classified.classification.status === "cancelled") {
-          context.signal.throwIfAborted();
-          throw new NativeClassifierError("routing-cancelled", true);
-        }
-        classifierReceiptId = classified.classification.receiptId;
-        const { baseline: _baseline, ...classifiedRequest } = classified.request;
-        request = classifiedRequest;
-      }
-      await confirmStopped();
-      if (authorityRefused) throw new NativeClassifierError("classifier-authority-refused");
-      if (pending.size > 0) throw new NativeClassifierError("classifier-stop-unconfirmed");
-      context.signal.throwIfAborted();
-      if (aggregateSignal.aborted) throw new NativeClassifierError("routing-uncertain-outcome", true);
-      let resolution: NativeRoutingResolution;
-      let receiptId: string;
+    const estimateCost = (providerId: string, modelId: string, requirements: RoutingRequirements): number | null => {
+      const choice = actual(providerId, modelId);
+      if (choice === undefined || modelFacts === undefined) return null;
       try {
-        const remainingEstimatedCostUsd = taskBudget.snapshot().remainingUsd;
-        if (remainingEstimatedCostUsd !== null) request = { ...request, requirements: {
-          ...request.requirements,
-          maxEstimatedCostUsd: Math.min(request.requirements.maxEstimatedCostUsd ?? remainingEstimatedCostUsd, remainingEstimatedCostUsd),
+        const value = modelFacts({ providerId, modelId }, choice.candidate, requirements).estimatedCostUsd;
+        return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+      } catch { return null; }
+    };
+    const category = classifyDeterministic(text) ?? "default";
+    const baseRequest: Omit<RoutingRequest, "baseline"> = {
+      requestId: routingDigest({ origin: "native-session", category, text }),
+      category,
+      origin: "native-session",
+      requirements: {
+        capabilities: ["tools"],
+        inputTokensRequired: Buffer.byteLength(text),
+        outputTokensReserved: options.outputTokensReserved ?? 8192,
+      },
+    };
+    let request = baseRequest;
+    const needsClassification = routingConfig.categories[category].mode === "auto";
+    if (needsClassification) {
+      const configuredAdapters = buildRoutingClassifierAdapters({ config: routingConfig,
+        sessionProvider: baseline.binding.actualProviderId,
+        fallbackModel: { providerId: baseline.binding.actualProviderId, modelId: baseline.binding.actualModelId },
+        env: { ...options.env }, jevEnabled: false, jevAllowed: false,
+        externalAllowed: (providerId, modelId) => actual(providerId, modelId) !== undefined,
+        classifierAllowed: (providerId, modelId) => actual(providerId, modelId) !== undefined,
+        providerFactory: classifierProviderFactory,
+        ...(options.configDir === undefined ? {} : { userConfigDir: options.configDir }),
+        timeoutMs: Math.min(budget, routingConfig.classifier.timeoutMs),
+      });
+      const adapters: RoutingClassifierAdapter<string>[] = configuredAdapters.map((adapter, index) => {
+        const entry = routingConfig.classifier.chain[index];
+        const target = entry?.target;
+        const providerInScope = target !== undefined && (routingConfig.providers.scope === "all-connected"
+          || routingConfig.providers.scope === "session-only" && target.providerId === baseline.binding.actualProviderId
+          || routingConfig.providers.scope === "allowlist" && routingConfig.providers.allowlist.includes(target.providerId));
+        if (entry?.adapterId !== "model" || target === undefined || !providerInScope || actual(target.providerId, target.modelId) === undefined) return adapter;
+        return { id: adapter.id, async classify(task, classifierContext) {
+          const result = await runModelTurn({
+            provider: target.providerId,
+            model: target.modelId,
+            system: `Classify the request. Reply with one compact line only: category|modelClass|confidence|requiredCapabilities. category=${ROUTING_CATEGORIES.join(",")}; modelClass=${MODEL_CLASSES.join(",")}; confidence=0..1; requiredCapabilities is comma-separated from ${ROUTING_CAPABILITIES.join(",")} or - for none.`,
+            user: redactSensitiveText(task.slice(0, 2_000)),
+            maxOutputTokens: NATIVE_CLASSIFIER_OUTPUT_TOKENS,
+            requestId: "keryx-native-routing-classifier",
+            env: { ...options.env },
+            providerFactory: classifierProviderFactory,
+            signal: classifierContext.signal,
+          });
+          if (result.error !== undefined || result.text.trim().length === 0) throw new Error("native model classifier did not return a usable response");
+          const parsed = parseCompactNativeClassification(result.text);
+          if (parsed === undefined) throw new Error("native model classifier response is invalid");
+          return parsed;
         } };
-        const prepared = prepareNativeRouting({
-          sessionConfig: config,
-          availability: frozenAvailability,
-          bindings: frozenBindings,
-          routingConfig: routingConfig,
-          ...(options.allowed === undefined ? {} : { allowed: options.allowed }),
-          ...(modelFacts === undefined ? {} : { modelFacts }),
-          request,
-        });
-        const journal = { cwd: options.cwd, ...(options.configDir === undefined ? {} : { configDir: options.configDir }) };
-        const route = { request: prepared.request, snapshot: prepared.frozen.snapshot, config: routingConfig };
-        const receipt = resolveRoutingForRuntime({ ...route, journal: { ...journal, kind: "dispatch" } });
-        const remainingSelectionMs = Math.max(0, Math.floor(deadline - performance.now()));
-        if (remainingSelectionMs <= 0) throw new NativeClassifierError("routing-uncertain-outcome", true);
-        const candidate = await prepareRoutingCandidate({
-          ...route, journal, receipt, signal: aggregateSignal, selectionTimeoutMs: remainingSelectionMs,
-          prepare: async (target) => {
-            const choice = actual(target.providerId, target.modelId);
-            if (choice === undefined || options.allowed?.(target.providerId, target.modelId) === false) {
-              return { ok: false, reason: "policy-denied" };
-            }
-            const current = options.availability(config).candidates.find((item) => item.candidateId === choice.candidate.candidateId);
-            if (current === undefined || !current.available || current.reason !== "none"
-              || !current.reasoningEfforts.includes(config.reasoningEffort)) {
-              return { ok: false, reason: "model-unavailable" };
-            }
-            try {
-              // Construction only. The host must still admit the final candidate
-              // before the native runtime may open its provider stream.
-              options.providerFactory(target.providerId, target.modelId);
-            } catch {
-              return { ok: false, reason: "model-unavailable" };
-            }
-            return { ok: true, value: undefined };
-          },
-        });
-        if (!candidate.ok) throw new NativeClassifierError(`routing-${candidate.reason}`, true);
-        receiptId = candidate.receipt.receiptId;
-        resolution = nativeRoutingResolution(prepared.frozen, candidate.receipt.decision);
-        if (resolution.decision.status === "selected" && options.routingBudgetStore !== undefined) {
-          const selectedTarget = resolution.decision.selection;
-          const selectedChoice = actual(selectedTarget.providerId, selectedTarget.modelId);
-          if (selectedChoice === undefined) throw new NativeClassifierError("routing-policy-denied", true);
-          options.routingBudgetStore.publish(receiptId, {
-            target: selectedTarget,
-            receipt: candidate.receipt,
-            config: routingConfig,
-            budget: taskBudget,
-            journal,
-            estimatedCostUsd: (normalizedRequest) => estimateCost(
+      });
+      const classifierRequirements: RoutingRequirements = {
+        capabilities: [],
+        inputTokensRequired: Math.max(1, Math.ceil(Buffer.byteLength(text) / 4)),
+        outputTokensReserved: NATIVE_CLASSIFIER_OUTPUT_TOKENS,
+      };
+      const classifierTarget = (adapterId: string) => routingConfig.classifier.chain.find((entry) => entry.adapterId === adapterId)?.target;
+      const classified = await runRoutingClassification({
+        task: text,
+        request: { ...baseRequest, baseline: { providerId: baseline.binding.actualProviderId, modelId: baseline.binding.actualModelId } },
+        config: routingConfig,
+        adapters,
+        budget: routingBudget,
+        estimatedCostUsd: (adapter) => {
+          const target = classifierTarget(adapter.id);
+          return target === undefined ? null : estimateCost(target.providerId, target.modelId, classifierRequirements);
+        },
+        actualCostUsd: (adapter) => {
+          const target = classifierTarget(adapter.id);
+          if (target === undefined) return undefined;
+          const usage = classifierUsage.get(JSON.stringify([target.providerId, target.modelId]));
+          if (usage === undefined || (usage.inputTokens === undefined && usage.outputTokens === undefined)) return undefined;
+          const actualRequirements: RoutingRequirements = {
+            capabilities: [],
+            inputTokensRequired: usage.inputTokens ?? classifierRequirements.inputTokensRequired,
+            outputTokensReserved: usage.outputTokens ?? classifierRequirements.outputTokensReserved,
+          };
+          return estimateCost(target.providerId, target.modelId, actualRequirements) ?? undefined;
+        },
+        signal: aggregateSignal,
+      });
+      if (classified.status === "cancelled" || classified.classification.status === "cancelled") {
+        context.signal.throwIfAborted();
+        throw new NativeClassifierError("routing-cancelled", true);
+      }
+      const { baseline: _baseline, ...classifiedRequest } = classified.request;
+      request = classifiedRequest;
+    }
+    await confirmStopped();
+    if (authorityRefused) throw new NativeClassifierError("classifier-authority-refused");
+    if (pending.size > 0) throw new NativeClassifierError("classifier-stop-unconfirmed");
+    context.signal.throwIfAborted();
+    if (aggregateSignal.aborted) throw new NativeClassifierError("routing-uncertain-outcome", true);
+    let resolution: NativeRoutingResolution;
+    let receiptId: string;
+    try {
+      const remainingEstimatedCostUsd = routingBudget.snapshot().remainingUsd;
+      if (remainingEstimatedCostUsd !== null) request = { ...request, requirements: {
+        ...request.requirements,
+        maxEstimatedCostUsd: Math.min(request.requirements.maxEstimatedCostUsd ?? remainingEstimatedCostUsd, remainingEstimatedCostUsd),
+      } };
+      const prepared = prepareNativeRouting({
+        sessionConfig: config,
+        availability: frozenAvailability,
+        bindings: frozenBindings,
+        routingConfig: routingConfig,
+        ...(options.allowed === undefined ? {} : { allowed: options.allowed }),
+        ...(modelFacts === undefined ? {} : { modelFacts }),
+        request,
+      });
+      const journal = { cwd: options.cwd, ...(options.configDir === undefined ? {} : { configDir: options.configDir }) };
+      const route = { request: prepared.request, snapshot: prepared.frozen.snapshot, config: routingConfig };
+      const receipt = resolveRoutingForRuntime({ ...route, journal: { ...journal, kind: "dispatch" } });
+      const remainingSelectionMs = Math.max(0, Math.floor(deadline - performance.now()));
+      if (remainingSelectionMs <= 0) throw new NativeClassifierError("routing-uncertain-outcome", true);
+      const candidate = await prepareRoutingCandidate({
+        ...route, journal, receipt, signal: aggregateSignal, selectionTimeoutMs: remainingSelectionMs,
+        prepare: async (target) => {
+          const choice = actual(target.providerId, target.modelId);
+          if (choice === undefined || options.allowed?.(target.providerId, target.modelId) === false) {
+            return { ok: false, reason: "policy-denied" };
+          }
+          const current = options.availability(config).candidates.find((item) => item.candidateId === choice.candidate.candidateId);
+          if (current === undefined || !current.available || current.reason !== "none"
+            || !current.reasoningEfforts.includes(config.reasoningEffort)) {
+            return { ok: false, reason: "model-unavailable" };
+          }
+          try {
+            // Construction only. The host must still admit the final candidate
+            // before the native runtime may open its provider stream.
+            options.providerFactory(target.providerId, target.modelId);
+          } catch {
+            return { ok: false, reason: "model-unavailable" };
+          }
+          return { ok: true, value: undefined };
+        },
+      });
+      if (!candidate.ok) throw new NativeClassifierError(`routing-${candidate.reason}`, true);
+      receiptId = candidate.receipt.receiptId;
+      resolution = nativeRoutingResolution(prepared.frozen, candidate.receipt.decision);
+      if (resolution.decision.status === "selected" && options.routingBudgetStore !== undefined) {
+        const selectedTarget = resolution.decision.selection;
+        const selectedChoice = actual(selectedTarget.providerId, selectedTarget.modelId);
+        if (selectedChoice === undefined) throw new NativeClassifierError("routing-policy-denied", true);
+        options.routingBudgetStore.publish(receiptId, {
+          target: selectedTarget,
+          receipt: candidate.receipt,
+          config: routingConfig,
+          budget: routingBudget,
+          journal,
+          estimatedCostUsd: (normalizedRequest) => estimateCost(
+            selectedTarget.providerId,
+            selectedTarget.modelId,
+            {
+              capabilities: normalizedRequest.tools?.length ? ["tools"] : [],
+              inputTokensRequired: normalizedInputTokenEstimate(normalizedRequest),
+              outputTokensReserved: normalizedRequest.budget.maxOutputTokens,
+            },
+          ),
+          actualCostUsd: ({ request: normalizedRequest, usage, estimatedCostUsd }) => {
+            if (usage === undefined || (usage.inputTokens === undefined && usage.outputTokens === undefined)) return estimatedCostUsd ?? 0;
+            return estimateCost(
               selectedTarget.providerId,
               selectedTarget.modelId,
               {
                 capabilities: normalizedRequest.tools?.length ? ["tools"] : [],
-                inputTokensRequired: normalizedInputTokenEstimate(normalizedRequest),
-                outputTokensReserved: normalizedRequest.budget.maxOutputTokens,
+                inputTokensRequired: usage.inputTokens ?? normalizedInputTokenEstimate(normalizedRequest),
+                outputTokensReserved: usage.outputTokens ?? normalizedRequest.budget.maxOutputTokens,
               },
-            ),
-            actualCostUsd: ({ request: normalizedRequest, usage, estimatedCostUsd }) => {
-              if (usage === undefined || (usage.inputTokens === undefined && usage.outputTokens === undefined)) return estimatedCostUsd ?? 0;
-              return estimateCost(
-                selectedTarget.providerId,
-                selectedTarget.modelId,
-                {
-                  capabilities: normalizedRequest.tools?.length ? ["tools"] : [],
-                  inputTokensRequired: usage.inputTokens ?? normalizedInputTokenEstimate(normalizedRequest),
-                  outputTokensReserved: usage.outputTokens ?? normalizedRequest.budget.maxOutputTokens,
-                },
-              ) ?? estimatedCostUsd ?? 0;
-            },
-          });
-        }
-      } catch (cause) {
-        if (cause instanceof NativeClassifierError) throw cause;
-        throw new NativeClassifierError("routing-snapshot-invalid", true);
+            ) ?? estimatedCostUsd ?? 0;
+          },
+        });
       }
-      if (resolution.decision.status === "selected" && resolution.candidateId !== undefined) {
-        return { candidateId: resolution.candidateId, selectionReceiptId: receiptId,
-          ...(classifierReceiptId === undefined ? {} : { classifierReceiptId }),
-          ...(resolution.decision.recommendationSource === "classifier-fallback" ? { classifierFallback: true as const } : {}) };
-      }
-      const reason = resolution.decision.status === "blocked" ? resolution.decision.reason : "config-invalid";
-      throw new NativeClassifierError(`routing-${reason}`, true);
+    } catch (cause) {
+      if (cause instanceof NativeClassifierError) throw cause;
+      throw new NativeClassifierError("routing-snapshot-invalid", true);
     }
+    if (resolution.decision.status === "selected" && resolution.candidateId !== undefined) {
+      return { candidateId: resolution.candidateId, selectionReceiptId: receiptId,
+        ...(resolution.decision.recommendationSource === "classifier-fallback" ? { classifierFallback: true as const } : {}) };
+    }
+    const reason = resolution.decision.status === "blocked" ? resolution.decision.reason : "config-invalid";
+    throw new NativeClassifierError(`routing-${reason}`, true);
   };
 }

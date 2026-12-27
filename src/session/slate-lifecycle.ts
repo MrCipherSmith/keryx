@@ -327,10 +327,7 @@ export async function closeSlateSession(
   if (ref === undefined || isSlateSessionDetached(ref)) {
     return;
   }
-  await attachedWrite(ref, async (signal) => {
-    await closeSlate(ref.dir, mintAttemptId, signal);
-    return true;
-  });
+  await attachedWrite(ref, (signal) => closeSlate(ref.dir, mintAttemptId, signal));
   if (!isSlateSessionDetached(ref)) ref.opened = false;
 }
 

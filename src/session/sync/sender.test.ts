@@ -17,7 +17,7 @@ import {
   sessionSyncExitFlush,
   sessionSyncUploadDeps,
   startSessionSyncSender,
-  storedSessionRunKind,
+  readStoredRun,
   syncSession,
   type SessionSyncBinding,
   type SessionSyncRef,
@@ -296,7 +296,7 @@ describe("which signals are recorded and sent", () => {
     // A one-shot or piped run leaves exactly this: a summary that states no run mode, no entry, no sync state.
     const local = ws.session();
     local.write(turns(3));
-    expect(storedSessionRunKind(local.dir)).toBe("interactive");
+    expect(readStoredRun(local.dir).kind).toBe("interactive");
     emit(local, "turn-completed", false);
     emit(local, "session-finalized", false);
     await drain(r);
@@ -1155,19 +1155,19 @@ describe("what a session and a binding on disk are read as", () => {
   test("the run kind comes from the summary and fails closed", () => {
     const ws = space();
     const local = ws.session();
-    expect(storedSessionRunKind(local.dir)).toBe("interactive");
+    expect(readStoredRun(local.dir).kind).toBe("interactive");
     patchSummary(local.dir, { runMode: "interactive" });
-    expect(storedSessionRunKind(local.dir)).toBe("interactive");
+    expect(readStoredRun(local.dir).kind).toBe("interactive");
     patchSummary(local.dir, { runMode: "unattended" });
-    expect(storedSessionRunKind(local.dir)).toBe("unattended");
+    expect(readStoredRun(local.dir).kind).toBe("unattended");
     patchSummary(local.dir, { runMode: "something-new" });
-    expect(storedSessionRunKind(local.dir)).toBe("unattended");
-    expect(storedSessionRunKind(ws.session({ provider: "acp:fixture-agent" }).dir)).toBe("external-agent");
+    expect(readStoredRun(local.dir).kind).toBe("unattended");
+    expect(readStoredRun(ws.session({ provider: "acp:fixture-agent" }).dir).kind).toBe("external-agent");
     patchSummary(local.dir, { runMode: "interactive", provider: 7 });
-    expect(storedSessionRunKind(local.dir)).toBe("unreadable");
+    expect(readStoredRun(local.dir).kind).toBe("unreadable");
     writeSummaryText(local.dir, "[]");
-    expect(storedSessionRunKind(local.dir)).toBe("unreadable");
-    expect(storedSessionRunKind(path.join(ws.root, "no-such-session"))).toBe("unreadable");
+    expect(readStoredRun(local.dir).kind).toBe("unreadable");
+    expect(readStoredRun(path.join(ws.root, "no-such-session")).kind).toBe("unreadable");
   });
 
   test("the binding resolver reads the trusted copy of exactly that directory and refuses what it cannot use", async () => {

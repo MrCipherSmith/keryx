@@ -23,7 +23,7 @@ import path from "node:path";
 import { openWikiWriteContext, writeWikiPage } from "../wiki/service";
 import { guardOutput, prepareOutputForPersistence } from "../security/guard";
 import type { KnowledgeOwner, OwnerReceipt, OwnerWriteFailure, OwnerWriteIntent } from "./guarded-owner-writer";
-import { applyGuardedTargetWrite, ownerReceiptPath, readSidecarNote, readVerifiedProposalEvidence, recoverStagedOwnerWrite, targetAbsolutePath } from "./proposal-evidence";
+import { applyGuardedTargetWrite, ownerReceiptPath, readSidecarNote, readVerifiedProposalEvidence, recoverStagedOwnerWrite } from "./proposal-evidence";
 
 /** Build a wiki decision page (src/wiki/templates.ts renderWikiPage's section
  * shape) from real, hash-verified evidence — never from unverified prose. */
@@ -176,9 +176,4 @@ export function createRealWikiOwnerWriter(cwd: string, opts?: { note?: string; n
       });
     },
   };
-}
-
-/** Absolute path of the wiki page a proposal writes — the target of its base-version check. */
-export function wikiTargetPath(cwd: string, proposalId: string): string {
-  return targetAbsolutePath(cwd, `./wiki/${wikiPageRelativePath(proposalId)}`);
 }

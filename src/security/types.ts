@@ -98,8 +98,6 @@ export type RawRetention = "off" | "local" | "ci-private" | "explicit";
 export type SecuritySourceRef = {
   kind: SecuritySource;
   path?: string;
-  command?: string;
-  url?: string;
 };
 
 export type SecurityLocation = {
@@ -179,7 +177,6 @@ export type SecurityReport = {
       maxDepth: number;
     };
   };
-  integrations?: Record<string, unknown>;
 };
 
 // Per-(policy id, source) action override (GDCTX-2, egress-only today — see

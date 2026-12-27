@@ -3,7 +3,7 @@ import type { NativeRewindPort } from "./rewind";
 import { LIMITS, validateArguments, validateControl, type Control } from "../../remote-control/protocol";
 import type { NativeSessionRuntime } from "../native-runtime";
 import type { NormalizedMessage } from "../../harness/provider/types";
-import { executeReasoningCommand, reasoningCommands } from "./reasoning";
+import { reasoningCommands } from "./reasoning";
 import type { SessionCommandEffect, SessionCommandInspection, SessionProjectReadPort } from "./effects";
 import { projectInspectionCommands } from "./project-inspection";
 import { acCheckCommands } from "./ac-check";
@@ -36,8 +36,6 @@ export interface SessionCommandContext {
   cwd: string;
   nativeSessionDir: string;
   configDir?: string;
-  runId?: string;
-  turnId?: string;
   effect?: SessionCommandEffect;
   inspection?: SessionCommandInspection;
   integrations?: TasksIntegrationsPort;
@@ -84,22 +82,7 @@ export async function executeSessionCommand(context: SessionCommandContext, requ
       errorCode = "forbidden";
     }
   }
-  else if (request.commandName === "reasoning") {
-    // The session host applies every valid `reasoning` command itself (host.ts applyConfig, which records the choice), before
-    // this handler is reached; this branch serves direct callers of the handler only.
-    const args = request.arguments;
-    if (args === null || typeof args !== "object" || Array.isArray(args) || !("effort" in args) || typeof args.effort !== "string"
-      || !["none", "minimal", "low", "medium", "high", "xhigh", "max"].includes(args.effort) || Object.keys(args).length !== 1) errorCode = "invalid-arguments";
-    else {
-      const config = validateControl("SessionConfig", { ...context.record.config, reasoningEffort: args.effort, configVersion: context.record.config.configVersion + 1 });
-      if (!config.ok || !context.runtime.routing(config.value).validate(config.value)) errorCode = "forbidden";
-      else { const applied = executeReasoningCommand(args.effort === "none" ? "off" : args.effort, { current: context.record.config.reasoningEffort,
-        commit: () => { context.record.config = config.value; context.record.version++; } });
-        if (!applied.ok) errorCode = applied.error === "invalid-arguments" ? "invalid-arguments" : "forbidden";
-        else result = args.effort;
-      }
-    }
-  } else if (request.arguments === null || typeof request.arguments !== "object" || Array.isArray(request.arguments) || (!["history", "compact"].includes(request.commandName) && Object.keys(request.arguments).length !== 0)) errorCode = "invalid-arguments";
+  else if (request.arguments === null || typeof request.arguments !== "object" || Array.isArray(request.arguments) || (!["history", "compact"].includes(request.commandName) && Object.keys(request.arguments).length !== 0)) errorCode = "invalid-arguments";
   else {
     const handlers: Record<string, () => unknown> = {
       help: () => context.catalogue,
@@ -107,7 +90,6 @@ export async function executeSessionCommand(context: SessionCommandContext, requ
       models: () => context.runtime.routing(context.record.config).availability(),
       routing: () => context.record.config.routing,
       history: () => { const all = context.publicHistory?.() ?? []; const count = (request.arguments as { count?: number }).count; return count === undefined ? all : all.slice(-count); },
-      tasks: () => context.runtime.jobs.list().map((item) => ({ taskId: item.jobId, status: item.status, description: item.description ?? "" })),
       compact: () => { const focus = (request.arguments as { focus?: string }).focus; return context.compact(focus === undefined ? undefined : { focus }); },
       queue: () => ({ status: context.record.state, queueVersion: context.record.queueVersion }),
     };

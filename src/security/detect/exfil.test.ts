@@ -606,7 +606,7 @@ test("the transport validator reports every class as redacted with the host gone
 // T62#F-001 measured it as a live bypass of the mandatory floor: six payloads
 // produced no finding at all, four of them confirmed releasing the attacker host
 // at `dispatchCallTool`, `prepareOutputForPersistence`,
-// `validateOutputForTransport` and `redactToolOutput` with
+// `validateOutputForTransport` with
 // `redaction.state:"none"` and an empty `reasons` array.
 //
 // The three tests that pinned the suppression are INVERTED below rather than

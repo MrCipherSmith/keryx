@@ -7,7 +7,7 @@
 // apply, and append a changelog line.
 
 import path from "node:path";
-import { readFile, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { isPathInside, pathExists, withFileLock } from "../../lib/fs";
 import { appendContained, writeContained } from "../../lib/contained-write";
 import { readJsonObjectFile } from "../../lib/json";
@@ -107,10 +107,8 @@ function setPointer(target: unknown, pointer: string, mutate: (parent: Record<st
 }
 
 /**
- * F2: applying a structured (JSON pointer) edit is preferred over a text
- * splice for a JSON file — see `applyTextEdit` below for the text-splice
- * safety rules a `text-replace` edit against a JSON file must ALSO follow.
- * Re-parses the serialized result before writing (belt-and-suspenders: a
+ * F2: a JSON file is edited structurally (by JSON pointer), never by a text
+ * splice. Re-parses the serialized result before writing (belt-and-suspenders: a
  * mutation built from this same parsed object graph cannot itself produce
  * invalid JSON, but nothing here should rely on that staying true) and
  * refuses a no-op edit (F20) rather than writing an unchanged file and
@@ -156,67 +154,6 @@ async function applyJsonEdit(
     throw new Error(`Cannot apply proposal: result is not valid JSON for ${edit.path}; refusing to write.`);
   }
   await writeContained(rootReal, path.relative(rootReal, absolute), serialized);
-}
-
-function countOccurrences(haystack: string, needle: string): number {
-  if (needle.length === 0) return 0;
-  let count = 0;
-  let from = 0;
-  for (;;) {
-    const at = haystack.indexOf(needle, from);
-    if (at === -1) return count;
-    count += 1;
-    from = at + needle.length;
-  }
-}
-
-/**
- * F2: this used to be `content.replace(edit.from, edit.to)` — a two-string
- * call to `String#replace` still treats `$&`/`$$`/`$1`-shaped substrings in
- * the REPLACEMENT as special patterns (that interpretation is not limited to
- * a regex search), so an `edit.to` that happened to contain one (a hook
- * command patch is free-form shell text) corrupted the write. It also only
- * ever touched the FIRST occurrence silently, which is unsound when
- * `edit.from` is not unique in the file — a proposal built against a stale
- * read of the tree could then edit the wrong occurrence. Both are fixed
- * together: occurrences are counted first and exactly one is required
- * (refuse, write nothing, otherwise), and the substitution itself uses
- * split/join, which performs a literal replacement with no `$`-pattern
- * interpretation.
- */
-async function applyTextEdit(
-  rootReal: string,
-  edit: Extract<ProposalEdit, { kind: "text-replace" }>,
-): Promise<void> {
-  const absolute = path.resolve(rootReal, edit.path);
-  await assertContained(rootReal, absolute, `target file "${edit.path}"`);
-  const content = await readFile(absolute, "utf8");
-  const occurrences = countOccurrences(content, edit.from);
-  if (occurrences === 0) {
-    throw new Error(`Cannot apply proposal: expected text not found in ${edit.path}.`);
-  }
-  if (occurrences > 1) {
-    throw new Error(
-      `Cannot apply proposal: expected text appears ${occurrences} times in ${edit.path}; refusing an ambiguous text-replace.`,
-    );
-  }
-  if (edit.from === edit.to) {
-    // F20: the proposed replacement is a no-op (e.g. a suppression-removal
-    // patch whose regexes did not actually match this exact hook command
-    // shape) — refuse rather than write an unchanged file and mark it applied.
-    throw new Error(`Cannot apply proposal: edit would not change ${edit.path}; refusing to mark as applied.`);
-  }
-  const next = content.split(edit.from).join(edit.to);
-  if (edit.path.toLowerCase().endsWith(".json")) {
-    // F2: a text-replace edit landing on a JSON file must not corrupt it
-    // either — re-parse before writing, refuse otherwise.
-    try {
-      JSON.parse(next);
-    } catch {
-      throw new Error(`Cannot apply proposal: result is not valid JSON for ${edit.path}; refusing to write.`);
-    }
-  }
-  await writeContained(rootReal, path.relative(rootReal, absolute), next);
 }
 
 /**
@@ -272,8 +209,6 @@ export async function applyAuditProposal(
 
     if (internal.kind === "json-remove" || internal.kind === "json-set") {
       await applyJsonEdit(rootReal, internal);
-    } else if (internal.kind === "text-replace") {
-      await applyTextEdit(rootReal, internal);
     }
 
     const now = options.now ? options.now() : new Date();

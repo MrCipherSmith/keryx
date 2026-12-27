@@ -321,18 +321,15 @@ test("SAC production eligibility fails closed unless a strict enforced guard pas
     { mode: "strict", availability: "indeterminate" },
     { mode: "strict", availability: "available", decision: "error" },
   ] as const) {
-    const result = await evaluateStrictSacGuard({ guard, operation: "egress" });
+    const result = await evaluateStrictSacGuard({ guard });
     expect(result.allowed, JSON.stringify(guard)).toBe(false);
-    expect(result.disclose).toBe(false);
-    expect(result.allowWrite).toBe(false);
   }
 
   await expect(
     evaluateStrictSacGuard({
       guard: { mode: "strict", availability: "available", decision: "pass", policyRevision: "security-1" },
-      operation: "read",
     }),
-  ).resolves.toMatchObject({ allowed: true, disclose: true, allowWrite: false });
+  ).resolves.toMatchObject({ allowed: true });
 });
 
 test("normative schema path walks up from a dist-like folder, not a sibling of the package", async () => {

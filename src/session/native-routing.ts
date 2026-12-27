@@ -128,7 +128,6 @@ export interface ResolveNativeRoutingOptions extends BuildNativeRoutingSnapshotO
 }
 
 export interface NativeRoutingResolution {
-  readonly receiptId: string;
   readonly decision: RoutingDecision;
   readonly candidateId?: string;
 }
@@ -147,10 +146,10 @@ export function prepareNativeRouting(options: ResolveNativeRoutingOptions): Prep
 
 /** Translate a decision through the exact frozen tuple that produced its snapshot. */
 export function nativeRoutingResolution(frozen: NativeRoutingSnapshot, decision: RoutingDecision): NativeRoutingResolution {
-  if (decision.status !== "selected") return { receiptId: decision.decisionId, decision };
+  if (decision.status !== "selected") return { decision };
   const choice = frozen.choices.find((candidate) => candidate.parentAllowed && sameModelRef(candidate.target, decision.selection));
   if (choice === undefined) throw new Error("native routing decision escaped frozen availability");
-  return { receiptId: decision.decisionId, decision, candidateId: choice.candidate.candidateId };
+  return { decision, candidateId: choice.candidate.candidateId };
 }
 
 /** Pure preview/test convenience; real dispatches journal at their authorized call site. */

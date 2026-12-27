@@ -93,7 +93,6 @@ export type FixProposal = {
 export type ProposalEdit =
   | { kind: "json-remove"; path: string; pointer: string }
   | { kind: "json-set"; path: string; pointer: string; value: unknown }
-  | { kind: "text-replace"; path: string; from: string; to: string }
   | { kind: "manual" };
 
 /** Internal record: the emitted `FixProposal` plus the edit `proposals.ts` applies. */

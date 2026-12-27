@@ -54,14 +54,10 @@ export interface BoundedOptions {
 export interface BoundedPlan {
   /** The rewritten history (frames first). A new array; `history` is untouched. */
   next: NormalizedMessage[];
-  /** Index in `history` where the verbatim window starts. */
-  windowStart: number;
   /** Tool-calling rounds that left the request. */
   droppedRounds: number;
   /** Trail steps of the dropped tool results, ascending. */
   droppedSteps: number[];
-  /** Messages of `history` that are not in `next`. */
-  droppedMessages: number;
   /** Operator messages that were before the window and did not stay (oldest first, unclipped). */
   droppedOperators: NormalizedMessage[];
   /** Estimated tokens saved (history minus next, frames included). */
@@ -237,10 +233,8 @@ export function planBoundedRewrite(
   }
   return {
     next,
-    windowStart,
     droppedRounds,
     droppedSteps: stepsOfRounds(history, windowStart),
-    droppedMessages: windowStart,
     droppedOperators: before.droppedOperators,
     savedTokens: tokensOf(history) - tokensOf(next),
     firstChangedIndex,
