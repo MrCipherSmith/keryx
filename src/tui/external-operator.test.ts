@@ -51,6 +51,14 @@ describe("bridge signals fold into the run store", () => {
     expect(view?.reportsCost).toBe(false);
   });
 
+  test("the launch command is on the record while the run is still going", () => {
+    const op = new ExternalOperator();
+    op.apply(start("r1", "codex-cli"));
+    op.apply({ kind: "start", id: "r1", run: { runId: "r1", agentId: "codex-cli", label: "probe", task: "t", argv: ["codex", "exec"] } });
+    expect(op.store.get("r1")?.status).toBe("running");
+    expect(op.store.get("r1")?.argv).toEqual(["codex", "exec"]);
+  });
+
   test("events, warnings and the outcome all land on the same record", () => {
     const op = new ExternalOperator();
     op.apply(start("r1", "codex-cli"));

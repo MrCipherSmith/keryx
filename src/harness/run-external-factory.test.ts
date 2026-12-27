@@ -437,6 +437,28 @@ describe("the run-scoped observer", () => {
     });
   });
 
+  test("the argv is announced when the process starts, before its first event", async () => {
+    const order: string[] = [];
+    const announced: Array<readonly string[]> = [];
+    const spawn = fakeSpawn(transcript("codex-cli", "success.stdout.jsonl"));
+    const hook = await createRunExternal(
+      options({
+        spawn: spawn.port,
+        observer: {
+          onStart: (run) => {
+            if (run.argv === undefined) return;
+            order.push("argv");
+            announced.push(run.argv);
+          },
+          onEvent: () => order.push("event"),
+        },
+      }),
+    );
+    await hook?.(request());
+    expect(order[0]).toBe("argv");
+    expect(announced).toEqual([spawn.calls[0]!.argv]);
+  });
+
   test("a run that seems to ask something or leaves its worktree is reported as a warning; a phase change is not", async () => {
     const flat: string[] = [];
     const seen: Array<[string, string]> = [];

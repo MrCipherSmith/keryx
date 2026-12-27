@@ -129,7 +129,10 @@ export interface ExternalRunSpend {
 }
 
 /** `port`, with `started()` telling whether a process ever came up: an outcome alone does not say it. */
-export function watchSpawn(port: ExternalSpawnPort): { readonly spawn: ExternalSpawnPort; readonly started: () => boolean } {
+export function watchSpawn(
+  port: ExternalSpawnPort,
+  onStarted?: (argv: readonly string[]) => void,
+): { readonly spawn: ExternalSpawnPort; readonly started: () => boolean } {
   let started = false;
   return {
     started: () => started,
@@ -137,6 +140,7 @@ export function watchSpawn(port: ExternalSpawnPort): { readonly spawn: ExternalS
       spawn: (argv, options) => {
         const child = port.spawn(argv, options);
         started = true;
+        onStarted?.(argv);
         return child;
       },
     },
@@ -156,7 +160,8 @@ function foldApproval(value: ExternalSpawnApproval): { ok: true } | { ok: false;
  *
  * MAY BE ANNOUNCED MORE THAN ONCE for the same `runId`, and deliberately so:
  * the agent and the sandbox are known as soon as the runtime block is read,
- * while the model is only known after the per-agent config has been consulted.
+ * while the model is only known after the per-agent config has been consulted,
+ * and the argv only once the process has started.
  * Announcing the first set early is what lets a run REFUSED before launch still
  * be attributable to an agent in the operator's surface; a consumer folds repeat
  * announcements onto one record (`ExternalRunStore.start` does exactly that).
@@ -170,6 +175,8 @@ export interface ExternalRunAnnouncement {
   readonly sandbox?: string;
   /** Absent means the CLI resolves its own default under the active subscription. */
   readonly model?: string;
+  /** The exact command the process was started with; absent until it has started. */
+  readonly argv?: readonly string[];
 }
 
 /**
@@ -496,17 +503,18 @@ export async function createRunExternal(
 
     // Second announcement: the model is only resolved once the dispatch and the
     // per-agent config have both been consulted. See {@link ExternalRunAnnouncement}.
-    observer?.onStart?.({
+    const announcement: ExternalRunAnnouncement = {
       runId,
       label: request.label,
       task: request.task,
       ...(agentId === undefined ? {} : { agentId }),
       ...(block.sandbox === undefined ? {} : { sandbox: block.sandbox }),
       ...(model === null || model === undefined ? {} : { model }),
-    });
+    };
+    observer?.onStart?.(announcement);
 
     const workingDiff = await readWorkingDiff();
-    const watched = watchSpawn(spawn);
+    const watched = watchSpawn(spawn, (argv) => observer?.onStart?.({ ...announcement, argv }));
     let usage: NormalizedUsage | undefined;
     const warn = (warning: string): void => {
       options.onWarning?.(warning);

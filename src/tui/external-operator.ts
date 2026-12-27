@@ -112,6 +112,7 @@ export class ExternalOperator {
           ...(entry === undefined ? {} : { agentLabel: entry.label, reportsCost: entry.reportsCost }),
           ...(signal.run.model === undefined ? {} : { model: signal.run.model }),
           ...(signal.run.sandbox === undefined ? {} : { sandbox: signal.run.sandbox as ExternalSandbox }),
+          ...(signal.run.argv === undefined ? {} : { argv: signal.run.argv }),
         });
         return;
       }
