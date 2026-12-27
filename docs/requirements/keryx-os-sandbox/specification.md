@@ -57,16 +57,14 @@ interface SandboxProfile {
 
 ### Projection from policy
 
-`sandboxProfileFromPolicy({ policy, cwd, tmpDir, home, allowedDomains, dangerFullAccess })`:
+`sandboxProfileFromPolicy({ policy, cwd, tmpDir, home })`:
 
 | Policy input | Profile result |
 |---|---|
-| `dangerFullAccess` | `danger-full-access`, network on, containment skipped entirely |
 | `defaults.write === "deny"` | `read-only`, no writable roots |
 | otherwise | `workspace-write`, writable = `[cwd, tmpDir]` |
 | `defaults.network !== "allow"` | `network: "off"` |
-| `defaults.network === "allow"` + no allowlist | `network: "on"` |
-| `defaults.network === "allow"` + allowlist | `network: "restricted"` |
+| `defaults.network === "allow"` | `network: "on"` |
 | `requiredControls.isolation === "required-fail-closed"` | `required: true` |
 
 ### Default profile

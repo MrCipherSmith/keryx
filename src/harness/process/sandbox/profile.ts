@@ -58,16 +58,6 @@ export interface SandboxProfileInput {
   tmpDir: string;
   /** Absolute home directory, used to expand the default secret read-deny list. */
   home?: string;
-  /**
-   * When present and network is not denied, switch to `restricted` network:
-   * only these domains are reachable (via the loopback allowlist proxy).
-   */
-  allowedDomains?: string[];
-  /**
-   * Explicit escape hatch: bypass OS containment entirely. Only ever set from a
-   * trusted, approved caller (mirrors Claude Code's `dangerouslyDisableSandbox`).
-   */
-  dangerFullAccess?: boolean;
 }
 
 /**
@@ -120,52 +110,21 @@ export function defaultReadDenyList(home: string | undefined): string[] {
 /**
  * Project a policy profile onto an OS-sandbox profile.
  *
- * - `dangerFullAccess` (escape hatch) ⇒ `danger-full-access`, network on, not
- *   required, no roots/deny-list (the launcher wrap is skipped entirely).
  * - `defaults.write === "deny"` ⇒ `read-only` (no writable roots).
  * - otherwise ⇒ `workspace-write` (writable = cwd + tmp).
  * - `defaults.network === "allow"` ⇒ network `on`; anything else ⇒ `off`.
  * - `requiredControls.isolation === "required-fail-closed"` ⇒ `required`.
  */
 export function sandboxProfileFromPolicy(input: SandboxProfileInput): SandboxProfile {
-  if (input.dangerFullAccess === true) {
-    return {
-      mode: "danger-full-access",
-      network: "on",
-      writableRoots: [],
-      readDenyList: [],
-      allowedDomains: [],
-      required: false,
-    };
-  }
-
   const mode: SandboxMode =
     input.policy.defaults.write === "deny" ? "read-only" : "workspace-write";
-  const networkAllowed = input.policy.defaults.network === "allow";
-  const allowedDomains = input.allowedDomains?.filter((d) => d.trim().length > 0) ?? [];
-  // A domain allowlist narrows an otherwise-open network to `restricted`; with no
-  // allowlist it stays fully on/off per the policy.
-  const network: SandboxNetwork = !networkAllowed
-    ? "off"
-    : allowedDomains.length > 0
-      ? "restricted"
-      : "on";
-  const writableRoots = mode === "workspace-write" ? dedupe([input.cwd, input.tmpDir]) : [];
-  // A domain allowlist is fail-closed whether or not the policy said so. The
-  // enforcement lives in `SandboxedProcessAdapter` (no construction path can
-  // route around it there); setting it here as well keeps the profile from
-  // describing itself as optional when it is not.
-  const required =
-    input.policy.requiredControls.isolation === "required-fail-closed" ||
-    network === "restricted";
-
   return {
     mode,
-    network,
-    writableRoots,
+    network: input.policy.defaults.network === "allow" ? "on" : "off",
+    writableRoots: mode === "workspace-write" ? dedupe([input.cwd, input.tmpDir]) : [],
     readDenyList: defaultReadDenyList(input.home),
-    allowedDomains: network === "restricted" ? dedupe(allowedDomains) : [],
-    required,
+    allowedDomains: [],
+    required: input.policy.requiredControls.isolation === "required-fail-closed",
   };
 }
 
