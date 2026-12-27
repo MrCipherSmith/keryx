@@ -26,12 +26,9 @@ import { expect, test } from "bun:test";
 import type { BackgroundJobEvent } from "../harness/tool/builtin/background-job-registry";
 import {
   BackgroundJobStore,
-  formatJobListHeader,
   formatJobMeta,
   formatJobOutput,
-  formatJobRow,
   MAX_BACKGROUND_JOB_OUTPUT_CHARS,
-  type BackgroundJobEntry,
   type BackgroundJobStoreHint,
 } from "./background-job-session";
 
@@ -232,42 +229,6 @@ test("AC9: removeAll() is the ONE explicit session-teardown sweep that clears ev
 });
 
 // --- format helpers --------------------------------------------------------
-
-test("formatJobListHeader renders the count", () => {
-  expect(formatJobListHeader(0)).toBe("Background Jobs 0");
-  expect(formatJobListHeader(3)).toBe("Background Jobs 3");
-});
-
-test("formatJobRow includes the command and a status marker, clipped to width", () => {
-  const store = new BackgroundJobStore();
-  applyVisible(store, { command: "npm run dev -- --watch" });
-  const entry = store.get("task-1-1001");
-  if (entry === undefined) throw new Error("expected entry");
-  const row = formatJobRow(entry, 24);
-  expect(row.length).toBeLessThanOrEqual(24);
-  expect(row).toContain("npm run dev");
-});
-
-test("AC8: formatJobRow renders a distinct glyph for running, completed, failed and killed", () => {
-  const base: BackgroundJobEntry = {
-    jobId: "task-1-1001",
-    command: "npm run dev",
-    pid: 1001,
-    status: "running",
-    startedAt: "2026-08-19T10:00:00.000Z",
-    output: "",
-  };
-  const statuses = ["running", "completed", "failed", "killed"] as const;
-  const glyphs = statuses.map((status) => {
-    const row = formatJobRow({ ...base, status } as BackgroundJobEntry, 40);
-    const glyph = row.split(" ")[0] ?? "";
-    expect(glyph.length).toBeGreaterThan(0);
-    expect(glyph).not.toBe("undefined");
-    expect(row).toContain("npm run dev");
-    return glyph;
-  });
-  expect(new Set(glyphs).size).toBe(statuses.length);
-});
 
 test("formatJobMeta reports id/pid/status/command", () => {
   const store = new BackgroundJobStore();

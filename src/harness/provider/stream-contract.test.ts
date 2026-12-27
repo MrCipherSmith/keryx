@@ -56,7 +56,6 @@ const COMPAT_IDENTITY: OpenAiCompatIdentity = {
   providerId: "compat-fixture",
   providerRevision: "test",
   defaultBaseUrl: "http://localhost:43123",
-  defaultModel: { modelId: "fixture-model", revision: "test" },
   providerLabel: "Compat fixture",
 };
 

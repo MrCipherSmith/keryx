@@ -105,10 +105,8 @@ src/tui/
   external-transcript.ts    pure event -> terminal-shaped lines
   external-session.ts       the run store
   external-inspector.ts     Work / Meta / Command modal
-  external-operator.ts      queues, live handles, delivery execution
-  external-delivery.ts      executes a delivery intent against a live handle
+  external-operator.ts      live handles, /delegate, Stop
   external-bridge.ts        module-level run signals + spawn approver
-  addressee-queue.ts        per-addressee queues on the widened main-queue moves
 fixtures/external/
   manifest.json             per file: version, argv, and captured vs hand-authored
   codex-cli/, claude-cli/   recorded transcripts
@@ -434,7 +432,7 @@ dispatch remains valid. See
 ### 6.2 Canonical event mapping
 
 Vendor events are folded onto the existing `agent-event` contract so
-`reduceAgents` and `reduceState` consume external children unchanged.
+`reduceAgents` consumes external children unchanged.
 
 Observed event types, captured live in T1 (codex 0.147.0, claude 2.1.220):
 
@@ -556,6 +554,10 @@ inherits an open stdin announces that it is reading from it and waits.
 
 ### 7.5 Operator messages
 
+> **NOT IMPLEMENTED.** Queues and a delivery planner were built but never
+> connected to the shell, so they were removed. The operator can stop a running
+> child, not message it. The text below is the design.
+
 Messages use the pure helpers in `src/tui/main-queue.ts`, generalised from a
 single main queue to a queue per addressee. `remove` and `edit` are unchanged.
 
@@ -653,8 +655,8 @@ children alongside native ones.
 
 ### 8.2 TUI
 
-- External children appear in the subagent sidebar rendered by
-  `paintSubagentSidebar`, visually marked with their runtime.
+- External children appear in the Work card's Subagents tab, together with
+  native subagents.
 - Selecting one opens the shared `openModal` host with tabs **Work** (live
   structured transcript), **Meta** (agent, model, sandbox, session id, cost,
   turns, worktree path) and **Command** (the exact launch argv, plus the detach
@@ -677,7 +679,7 @@ carries it exactly as specified in §6.1; no separate authoring format exists.
 | `needsWorktree` / `WorktreePort` | existing predicate and port; real adapter already shipped |
 | `quarantineChildSummary` | applied to all external free text before parent context |
 | `keryx security check-output` | applied alongside quarantine |
-| `reduceAgents` / `reduceState` | consume canonical events unchanged |
+| `reduceAgents` | consumes canonical events unchanged |
 | `SubagentCompletionStatus` | reused verbatim; no new status values |
 | `decide()` | gates every spawn, operator- or model-initiated |
 | `src/capability/` | opt-in gate, deterministic refusal when unavailable |

@@ -28,7 +28,7 @@ import { runAgentTurn, type AgentDeps, type AgentIO } from "../../src/commands/a
 import { validatePairedBenchmark } from "../../src/metrics/benchmark";
 import { buildAblationManifest, computeAblationDelta, type AblationTaskInput, type AblationVariant } from "../../src/metrics/ablation-runner";
 import { createGitWorktreePort } from "../../src/harness/child/git-worktree-port";
-import { builtinMetaprojectTools } from "../../src/harness/tool/builtin/metaproject-tools";
+import { benchmarkContextTools } from "./context-tools";
 import { builtinReadOnlyTools, type InteractiveTool } from "../../src/harness/tool/builtin/interactive-tools";
 import { shellExecTool } from "../../src/harness/tool/builtin/shell-exec-tool";
 import { workingMemoryTools } from "../../src/harness/tool/builtin/slate-memory-tools";
@@ -93,7 +93,7 @@ function buildTools(root: string, variant: AblationVariant, getSessionDir: () =>
     shellExecTool(root, uncappedShellRunner(root)),
     ...workingMemoryTools(getSessionDir, () => new Date().toISOString()),
   ];
-  return variant === "context-off" ? withShell : [...withShell, ...builtinMetaprojectTools(root)];
+  return variant === "context-off" ? withShell : [...withShell, ...benchmarkContextTools(root)];
 }
 
 function systemInstruction(variant: AblationVariant): string {

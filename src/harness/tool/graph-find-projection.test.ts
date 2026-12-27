@@ -98,8 +98,8 @@ test("graph_find is registered on the agent boundary, and therefore on the MCP p
   const op = operation("graph_find");
   expect(op.risk).toBe("read");
   expect(op.module).toBe("gdgraph");
-  // The descriptor is the single source `toMcpTools` and `toToolDefinitions`
-  // both project, so registering it here IS the MCP registration.
+  // The descriptor is the single source `toMcpTools`
+  // projects, so registering it here IS the MCP registration.
   expect(op.inputSchema).toMatchObject({ required: ["query"] });
 });
 

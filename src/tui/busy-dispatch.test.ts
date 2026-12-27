@@ -45,8 +45,7 @@ test('tui-shell.ts\'s busy-dispatch "help" case opens the help modal, like sessi
 });
 
 // Flow 374: `/settings` and the buttons it runs are deferred while a turn is in flight
-// (only /mode, /plan and /think are allowed through); the sidebar click that opens the
-// modal is refused with the same rule (`settingsOpenDecision`), so the two entries agree.
+// (only /mode, /plan and /think are allowed through).
 test("classifyBusyDispatch: /settings and the commands its buttons run, other than /mode /plan /think, are deferred", () => {
   for (const name of ["/settings", "/guard", "/editguard", "/route", "/reasoning", "/external", "/external-agents", "/theme"]) {
     expect(classifyBusyDispatch({ line: `${name} on`, commandName: name, ...base })).toBe("deferred");

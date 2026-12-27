@@ -55,7 +55,7 @@ The module has four groups: contract types, guards, spawn and orchestration, and
 
 ### Budget reservation
 
-`BudgetReservation` is the slice of budget granted to a child: a `reservationId`, `maxRuntimeMs` and an optional `maxToolCalls`. `inheritBudget` never clamps a request up, and it ignores any `costUnits` estimate. Totals across several children are the caller's job, tracked through the ledger.
+`BudgetReservation` is the slice of budget granted to a child: a `reservationId`, `maxRuntimeMs` and an optional `maxToolCalls`. `inheritBudget` never clamps a request up. Totals across several children are the caller's job, tracked through the ledger.
 
 ### Policy escalation
 

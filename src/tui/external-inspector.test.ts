@@ -99,17 +99,6 @@ describe("presentExternalInspector", () => {
     expect(bodies.get("meta")?.content).toContain("MISSING (this CLI reports no cost)");
   });
 
-  test("a resume argv recorded mid-run reaches the Command tab", () => {
-    const store = seeded();
-    const bodies = new Map<string, { content: string }>();
-    presentExternalInspector(fakeHost(bodies), { TextRenderable: FakeText }, { renderer: {} }, {
-      store,
-      id: "ext:1",
-    });
-    store.setResumeArgv("ext:1", ["codex", "exec", "resume", "thread-1", "check the tests"]);
-    expect(bodies.get("command")?.content).toContain("resume thread-1 'check the tests'");
-  });
-
   test("a bulk clear() while the modal is open repaints the gone-state, not stale content", () => {
     const store = seeded();
     const bodies = new Map<string, { content: string }>();
@@ -156,9 +145,8 @@ describe("externalInspectorTitle", () => {
   });
 });
 
-test("the inspector goes through the shared modal host and imports no optional dependency", () => {
+test("the inspector imports no optional dependency and sets no alignSelf", () => {
   const source = readFileSync(join(import.meta.dir, "external-inspector.ts"), "utf8");
-  expect(source).toMatch(/openModal[\s\S]*from\s*["']\.\/modal-host["']/);
   expect(source).not.toMatch(/from\s*["']@opentui\/core["']/);
   // The transcript box must never carry `alignSelf`: it collapses the box's
   // intrinsic height in OpenTUI, and an empty modal reads as a dead child.

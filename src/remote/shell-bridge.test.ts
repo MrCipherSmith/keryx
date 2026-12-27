@@ -100,12 +100,12 @@ function harness(
           fake.replies.push(text);
           return fake.replyOk;
         },
-        requestApproval: async (prompt: string, timeoutMs: number) => {
+        askApproval: async (prompt: string, timeoutMs: number) => {
           fake.approvals.push({ prompt, timeoutMs });
           if (fake.approvalAnswer === "throw") throw new Error("stream dropped");
-          return fake.approvalAnswer;
+          return { decision: fake.approvalAnswer };
         },
-        requestChoice: async () => undefined,
+        askChoice: async () => ({ kind: "none" as const }),
       } as FakeClient;
       client = fake;
       return fake;
@@ -632,18 +632,6 @@ test("fail closed: only an explicit allow or always is a yes; anything else the 
   expect(await h.bridge.askApproval("run ls", { remember: "ls" })).toMatchObject({ decision: "allow", always: true });
   // "always" with no offer is still a yes for this call, and never a rule.
   expect(await h.bridge.askApproval("run ls")).toMatchObject({ decision: "allow", always: false });
-});
-
-test("fail closed: a client without askApproval (legacy path) denies anything but an explicit allow", async () => {
-  const h = harness();
-  await h.bridge.enable();
-  const client = h.client() as unknown as { approvalAnswer: unknown };
-  for (const odd of ["yes", undefined, null, 1, "ALLOW", "", {}]) {
-    client.approvalAnswer = odd;
-    expect((await h.bridge.askApproval("run ls")).decision).toBe("deny");
-  }
-  client.approvalAnswer = "allow";
-  expect((await h.bridge.askApproval("run ls")).decision).toBe("allow");
 });
 
 test("mapApprovalAnswer keeps only well-formed ids and user ids", () => {

@@ -87,14 +87,3 @@ export async function runSettingsCommand(command: string, handlers: SettingsActi
   }
 }
 
-/**
- * Whether the modal may open now. A pending approval dock owns the keyboard and
- * the pointer (opening over it would let two clicks commit `auto` without the
- * dialog), and `/settings` typed during a turn is deferred, so a click is refused
- * too rather than opening a modal whose buttons would each be deferred if typed.
- */
-export function settingsOpenDecision(state: { overlayActive: boolean; busy: boolean }): { open: true } | { open: false; message?: string } {
-  if (state.overlayActive) return { open: false };
-  if (state.busy) return { open: false, message: "/settings opens once the current turn is done.\n" };
-  return { open: true };
-}

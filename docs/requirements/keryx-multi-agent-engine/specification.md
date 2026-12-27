@@ -55,7 +55,7 @@ Harness config (`HarnessRunConfig`) gains, all optional and backward-compatible:
 }
 ```
 
-Environment override (highest priority, Claude-Code-style):
+Environment override (planned, not implemented):
 `KERYX_SUBAGENT_MODEL="<provider>/<model>"`; the literal `inherit` is equivalent
 to unset. Credentials are **not** read here; they are passed as a scoped grant
 (see Data Contracts → credential scoping).
@@ -80,13 +80,12 @@ export type ChildModelRequest =
 export interface ResolveChildModelDeps {
   allowedProviders: ReadonlySet<string>;   // parent allowlist (credentialed only)
   tiers?: Record<string, ModelSelection>;  // deterministic tier map
-  envOverride?: ModelSelection;            // KERYX_SUBAGENT_MODEL, parsed
   policy: PolicyProfile;                    // child's resolved policy
   providerClass: (id: string) => "local" | "network" | "unknown";
 }
 
 export type ResolveChildModelResult =
-  | { ok: true; selection: ModelSelection; source: "env" | "explicit" | "tier" | "inherited" }
+  | { ok: true; selection: ModelSelection; source: "explicit" | "tier" | "inherited" }
   | { ok: false; reason: string };
 
 export function resolveChildModel(

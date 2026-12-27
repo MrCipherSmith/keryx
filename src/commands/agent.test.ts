@@ -5221,7 +5221,7 @@ test("REGRESSION: a plan published FOR APPROVAL ends the turn — the continuati
     tools: [],
     systemInstruction: "sys",
     idSeq: fixedIdSeq(),
-    reviewGateState: async () => ({ reviewId: "review", packageDir: cwd, blockers: ["missing report"], signature: "open" }),
+    reviewGateState: async () => ({ reviewId: "review", packageDir: cwd, blockers: ["missing report"] }),
   };
 
   await runAgentTurn(io, deps, [{ role: "assistant", content: "", toolCalls: [{ id: "review", name: "skill_load", arguments: JSON.stringify({ name: "review-orchestrator" }) }] }], "hello", { slateSession: { dir, cwd, opened: true } });
@@ -5497,7 +5497,6 @@ const openManagedReview = (cwd: string): Awaited<ReturnType<ReviewGateScan>> => 
   reviewId: "pr-1-all",
   packageDir: path.join(cwd, ".metaproject", "reviews", "pr-1-all"),
   blockers: ["missing artifacts: report.md"],
-  signature: "open",
 });
 
 async function runToollessReviewTurn(

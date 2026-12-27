@@ -563,7 +563,7 @@ function externalControllerPort(controller: ReviewAgentController): ExternalBrid
     return value !== undefined && "dispatchId" in value ? value : undefined;
   };
   return {
-    spawn: (parentDispatchId, input) => controller.scoped(parentDispatchId).spawn(input),
+    spawn: (parentDispatchId, input) => controller.spawnChild(parentDispatchId, input),
     async isDescendant(parentDispatchId, dispatchId) {
       let current = await assignment(dispatchId);
       while (current?.parentDispatchId !== undefined) {

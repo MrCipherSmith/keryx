@@ -489,7 +489,6 @@ describe("the readline loops", () => {
     graphQuery: async ({ query }) => (query === "orphans" ? { query, orphans: [] } : { query, cycles: [] }),
     memorySearch: async ({ query }) => ({ query, hits: [] }),
     readWiki: async ({ path: p }) => ({ path: p, content: "", isError: false }),
-    describeContext: async () => ({ root: cwd, graphNodes: 0, graphEdges: 0, hasWikiIndex: false }),
   });
 
   /** Drives the real agent loop; a line may be worked out from what was printed so far. */

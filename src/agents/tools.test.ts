@@ -1,7 +1,7 @@
 // Guard test: every entry in AGENT_TOOL_VOCABULARY is a real tool name —
-// `name: "<x>"` defined in one of the builtin tool source files under
-// src/harness/tool/builtin/ — checked against the SOURCE TEXT rather than
-// trusted by inspection, so a future rename of a builtin tool breaks this
+// one of METAPROJECT_OPERATIONS, or `name: "<x>"` defined in one of the
+// builtin tool source files under src/harness/tool/builtin/ — checked against
+// the registry and the SOURCE TEXT rather than trusted by inspection, so a future rename of a builtin tool breaks this
 // test instead of silently stranding the agent vocabulary on a name that no
 // longer exists.
 import { readFileSync } from "node:fs";
@@ -12,6 +12,7 @@ import {
   isAgentToolName,
   mapToolsForTarget,
 } from "./tools";
+import { METAPROJECT_OPERATIONS } from "../harness/tool/metaproject-operations";
 
 const BUILTIN_DIR = path.join(import.meta.dir, "..", "harness", "tool", "builtin");
 
@@ -26,7 +27,7 @@ const SOURCE_FILES = [
 ];
 
 function realBuiltinToolNames(): Set<string> {
-  const names = new Set<string>();
+  const names = new Set<string>(METAPROJECT_OPERATIONS.map((operation) => operation.name));
   for (const file of SOURCE_FILES) {
     const text = readFileSync(path.join(BUILTIN_DIR, file), "utf8");
     for (const match of text.matchAll(/name:\s*"([a-z_]+)"/g)) {

@@ -46,7 +46,7 @@ It depends on `src/harness/process` for the `ProcessAdapter` and `ContainedComma
 
 ### Shared helpers and composition
 
-`git-protect.ts` is injected into both launcher builders and the unattended planner. Its `resolveGitProtection` takes the writable roots and returns the git control paths that must stay read-only. `capability-matrix.ts` holds `SANDBOX_CAPABILITY_MATRIX`, which `keryx sandbox status` renders and a doc-sync test checks against the verification runbook. `dual-axis-report.ts` is separate from runtime enforcement. It holds pure helpers for the credential-masking verification report (`buildDualAxisReportMarkdown`, `scanArtifactsForSecrets`, `overallDualAxisVerdict`).
+`git-protect.ts` is injected into both launcher builders and the unattended planner. Its `resolveGitProtection` takes the writable roots and returns the git control paths that must stay read-only. `capability-matrix.ts` holds `SANDBOX_CAPABILITY_MATRIX`, which `keryx sandbox status` renders and a doc-sync test checks against the verification runbook.
 
 ## Key concepts
 
@@ -92,7 +92,7 @@ The external mechanism that applies containment: `sandbox-exec` (Seatbelt) on ma
 
 ### Capability matrix and verification helpers
 
-`SANDBOX_CAPABILITY_MATRIX` (`capability-matrix.ts`) is the table of which capabilities each platform supports. `keryx sandbox status` renders from it, and a doc-sync test checks it against the runbook. `dual-axis-report.ts` holds the report and secret-scan helpers for the credential-masking verification.
+`SANDBOX_CAPABILITY_MATRIX` (`capability-matrix.ts`) is the table of which capabilities each platform supports. `keryx sandbox status` renders from it, and a doc-sync test checks it against the runbook.
 
 ## Main flows
 

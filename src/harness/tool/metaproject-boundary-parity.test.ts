@@ -60,9 +60,6 @@ function recordingPort(): { port: MetaprojectPort; seen: Record<string, unknown>
       seen.readWiki = input;
       return { path: input.path, content: "", isError: false };
     },
-    async describeContext() {
-      return { root: CWD, graphNodes: 0, graphEdges: 0, hasWikiIndex: false };
-    },
     async repomap(input) {
       seen.repomap = input;
       return { budget: 0, files: [], tokens: 0, omitted: 0 };

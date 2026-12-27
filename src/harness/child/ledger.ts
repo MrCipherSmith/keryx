@@ -8,8 +8,7 @@
 // parent-remaining would each pass and TOGETHER over-grant.
 //
 // `RemainingBudgetLedger` is that single caller-side authority. It is the ONE
-// mutable object a parent threads through every spawn path — `planWaves`
-// reservations AND ad-hoc `spawnChild` — decrementing a running remaining budget
+// mutable object a parent threads through every spawn, decrementing a running remaining budget
 // so the sum of admitted reservations can never exceed the parent's original
 // budget (fail-closed), and enforcing an optional total child-count cap.
 //
@@ -23,13 +22,6 @@ import type { BudgetReservation, ParentRemainingBudget } from "./isolation";
 export interface LedgerLimits {
   /** Maximum total children admitted over the ledger's lifetime. */
   maxChildren?: number;
-  /**
-   * Optional provider-neutral cost ceiling (flow 101). When set, the ledger
-   * decrements a cost dimension by each reservation's `costUnits` and denies a
-   * reservation whose cost would breach the remaining ceiling. When absent, cost
-   * is not tracked at all (byte-for-byte the pre-hook behavior).
-   */
-  maxCostUnits?: number;
   /**
    * Children one named scope (a review wave) may start. A child admitted under a scope counts against that scope
    * only, never against `maxChildren`. Needs `maxScopes`.
@@ -81,8 +73,6 @@ export class RemainingBudgetLedger {
   private readonly maxScopeRuntimeMs: number | undefined;
   /** Runtime left in each opened scope's own pool; used only when `maxScopeRuntimeMs` is set. */
   private readonly scopeRuntime = new Map<string, number>();
-  /** Remaining cost budget; `undefined` when cost is not tracked (no ceiling). */
-  private costUnitsRemaining: number | undefined;
   /** Live grants, keyed by reservation id, so a release can be bounded by them and refunded to the pool they came from. */
   private readonly outstanding = new Map<string, { reservation: BudgetReservation; scope: string | undefined }>();
 
@@ -95,7 +85,6 @@ export class RemainingBudgetLedger {
     this.maxScopeChildren = limits.maxScopeChildren;
     this.maxScopes = limits.maxScopes;
     this.maxScopeRuntimeMs = limits.maxScopeRuntimeMs;
-    this.costUnitsRemaining = limits.maxCostUnits;
   }
 
   /** The runtime pool a child of `scope` reserves from: its scope's own pool when scopes have one, else the shared one. */
@@ -112,11 +101,6 @@ export class RemainingBudgetLedger {
     const shared = this.remaining;
     if (pool === undefined) return shared;
     return { ...shared, maxRuntimeMs: this.scopeRuntime.get(pool) ?? this.maxScopeRuntimeMs! };
-  }
-
-  /** Remaining cost budget, or `undefined` when cost is not tracked. */
-  get costRemaining(): number | undefined {
-    return this.costUnitsRemaining;
   }
 
   /** A copy of the currently-remaining budget (never the internal reference). */
@@ -146,14 +130,7 @@ export class RemainingBudgetLedger {
     return this.scopeCounts.size;
   }
 
-  /**
-   * Admit one child reservation. All checks run BEFORE any mutation, so ANY
-   * denial (count cap, then the fail-closed runtime/tool-call subset check via
-   * `inheritBudget`, then the optional cost ceiling) leaves ledger state entirely
-   * unchanged. On success the running budget, cost (when tracked), and child
-   * counter are decremented together.
-   */
-  /** Non-mutating budget/count/cost check; not a grant or policy approval. */
+  /** Non-mutating budget/count check; not a grant or policy approval. */
   check(request: BudgetReservation, scope?: string): LedgerAdmitResult {
     if (scope === undefined) {
       if (this.maxChildren !== undefined && this.admittedChildren >= this.maxChildren) {
@@ -172,24 +149,18 @@ export class RemainingBudgetLedger {
     if (!granted.ok) {
       return { ok: false, reason: granted.reason };
     }
-    // Cost ceiling (only when tracked). `costUnits` is a caller estimate that
-    // `inheritBudget` deliberately ignores; the ledger owns its aggregation.
-    const cost = request.costUnits ?? 0;
-    if (this.costUnitsRemaining !== undefined && cost > this.costUnitsRemaining) {
-      return {
-        ok: false,
-        reason: `cost cap exceeded: reservation costUnits ${cost} > remaining ${this.costUnitsRemaining}`,
-      };
-    }
-
-    return { ok: true, reservation: request.costUnits !== undefined
-      ? { ...granted.reservation, costUnits: request.costUnits } : granted.reservation };
+    return { ok: true, reservation: granted.reservation };
   }
 
+  /**
+   * Admit one child reservation. All checks run BEFORE any mutation, so ANY
+   * denial (count cap, then the fail-closed runtime/tool-call subset check via
+   * `inheritBudget`) leaves ledger state entirely unchanged. On success the
+   * running budget and child counter are updated together.
+   */
   admit(request: BudgetReservation, scope?: string): LedgerAdmitResult {
     const granted = this.check(request, scope);
     if (!granted.ok) return granted;
-    const cost = request.costUnits ?? 0;
 
     const pool = this.scopedPool(scope);
     if (pool === undefined) {
@@ -202,16 +173,7 @@ export class RemainingBudgetLedger {
     if (scope === undefined) this.admittedChildren += 1;
     else this.scopeCounts.set(scope, this.scopeChildCount(scope) + 1);
     this.outstanding.set(granted.reservation.reservationId, { reservation: granted.reservation, scope: pool });
-    if (this.costUnitsRemaining !== undefined) {
-      this.costUnitsRemaining -= cost;
-    }
-    return {
-      ok: true,
-      reservation:
-        request.costUnits !== undefined
-          ? { ...granted.reservation, costUnits: request.costUnits }
-          : granted.reservation,
-    };
+    return { ok: true, reservation: granted.reservation };
   }
 
   /**
@@ -271,22 +233,4 @@ export class RemainingBudgetLedger {
         : { maxRuntimeMs: this.remainingBudget.maxRuntimeMs + refundRuntime };
   }
 
-  /**
-   * Admit a whole `planWaves` plan's reservations in order. Folds {@link admit}
-   * across every wave; the FIRST denial short-circuits and returns it (callers
-   * that need all-or-nothing should check `ok` before acting). Reservations
-   * already admitted before a mid-plan denial stay decremented — the plan-level
-   * subset guarantee is `planWaves`' job; the ledger only guarantees no
-   * over-grant beyond the original budget.
-   */
-  admitWaves(waves: ReadonlyArray<{ reservations: readonly BudgetReservation[] }>): LedgerAdmitResult {
-    let last: LedgerAdmitResult = { ok: true, reservation: { reservationId: "none", maxRuntimeMs: 0 } };
-    for (const wave of waves) {
-      for (const reservation of wave.reservations) {
-        last = this.admit(reservation);
-        if (!last.ok) return last;
-      }
-    }
-    return last;
-  }
 }

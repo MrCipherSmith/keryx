@@ -47,17 +47,15 @@ describe("RemainingBudgetLedger — aggregate never over-grants (AC1)", () => {
     expect(ledger.childCount).toBe(countBefore);
   });
 
-  test("decrements across BOTH admitWaves and ad-hoc admit (single authority)", () => {
+  test("successive admits draw down one shared budget", () => {
     const ledger = new RemainingBudgetLedger({ maxRuntimeMs: 10_000, maxToolCalls: 10 });
-    const wavesOk = ledger.admitWaves([
-      { reservations: [res("w1", 3_000, 2), res("w2", 3_000, 2)] },
-    ]);
-    expect(wavesOk.ok).toBe(true);
+    expect(ledger.admit(res("w1", 3_000, 2)).ok).toBe(true);
+    expect(ledger.admit(res("w2", 3_000, 2)).ok).toBe(true);
     expect(ledger.childCount).toBe(2);
     expect(ledger.remaining).toEqual({ maxRuntimeMs: 4_000, maxToolCalls: 6 });
 
-    const adhoc = ledger.admit(res("a1", 4_000, 6));
-    expect(adhoc.ok).toBe(true);
+    const last = ledger.admit(res("a1", 4_000, 6));
+    expect(last.ok).toBe(true);
     expect(ledger.remaining).toEqual({ maxRuntimeMs: 0, maxToolCalls: 0 });
 
     // Nothing more fits — fail closed.
@@ -117,61 +115,6 @@ describe("RemainingBudgetLedger — scoped child counts (flow 453)", () => {
 });
 
 // --- flow 101: optional cost dimension --------------------------------------
-
-function costRes(id: string, runtime: number, cost: number): BudgetReservation {
-  return { reservationId: id, maxRuntimeMs: runtime, costUnits: cost };
-}
-
-describe("RemainingBudgetLedger — cost dimension (flow 101)", () => {
-  test("with maxCostUnits, admits within cost then denies over it (AC2)", () => {
-    const ledger = new RemainingBudgetLedger({ maxRuntimeMs: 1_000_000 }, { maxCostUnits: 100 });
-    expect(ledger.admit(costRes("a", 1_000, 60)).ok).toBe(true);
-    expect(ledger.costRemaining).toBe(40);
-    const over = ledger.admit(costRes("b", 1_000, 50));
-    expect(over.ok).toBe(false);
-    if (!over.ok) expect(over.reason).toContain("cost cap exceeded");
-    // denied admit leaves cost + count unchanged (AC3)
-    expect(ledger.costRemaining).toBe(40);
-    expect(ledger.childCount).toBe(1);
-  });
-
-  test("a reservation without costUnits consumes 0 cost", () => {
-    const ledger = new RemainingBudgetLedger({ maxRuntimeMs: 1_000_000 }, { maxCostUnits: 10 });
-    expect(ledger.admit(res("a", 1_000)).ok).toBe(true);
-    expect(ledger.costRemaining).toBe(10);
-  });
-
-  test("no maxCostUnits => cost not tracked, behavior unchanged (AC4)", () => {
-    const ledger = new RemainingBudgetLedger({ maxRuntimeMs: 5_000, maxToolCalls: 3 });
-    expect(ledger.costRemaining).toBeUndefined();
-    // costUnits on the reservation is ignored when no ceiling is set
-    expect(ledger.admit(costRes("a", 1_000, 9_999)).ok).toBe(true);
-    expect(ledger.costRemaining).toBeUndefined();
-  });
-
-  test("aggregate admitted cost never exceeds maxCostUnits (AC5 property)", () => {
-    for (let cap = 10; cap <= 500; cap += 37) {
-      const ledger = new RemainingBudgetLedger({ maxRuntimeMs: 10_000_000 }, { maxCostUnits: cap });
-      let sum = 0;
-      for (let i = 0; i < 80; i++) {
-        const cost = 1 + ((i * 13) % 40);
-        const r = ledger.admit(costRes(`r${i}`, 1_000, cost));
-        if (r.ok) sum += cost;
-        expect(sum).toBeLessThanOrEqual(cap);
-      }
-    }
-  });
-
-  test("cost denial leaves budget/count unchanged (all checks before mutation, AC3)", () => {
-    const ledger = new RemainingBudgetLedger({ maxRuntimeMs: 100_000, maxToolCalls: 10 }, { maxCostUnits: 5 });
-    const before = ledger.remaining;
-    const denied = ledger.admit(costRes("big", 1_000, 9_999));
-    expect(denied.ok).toBe(false);
-    expect(ledger.remaining).toEqual(before);
-    expect(ledger.childCount).toBe(0);
-    expect(ledger.costRemaining).toBe(5);
-  });
-});
 
 // --- flow 171 (Phase D / PRD R8, AC10): concurrency-safety investigation ---
 //

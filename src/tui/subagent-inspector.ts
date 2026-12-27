@@ -1,13 +1,8 @@
-// Subagent inspector + clickable sidebar list (flow 162).
-// Presentation only: the store owns session state. TUI open goes through
-// `openModal` from `./modal-host`. No private overlay.
+// Subagent inspector (flow 162). Presentation only: the store owns session
+// state, and the caller passes the modal host (the Work card embeds it).
 
-import { openModal } from "./modal-host";
-import { SIDEBAR_TEXT_WIDTH } from "./shell-chrome";
 import {
-  formatSubagentListHeader,
   formatSubagentMeta,
-  formatSubagentRow,
   formatSubagentWork,
   type SubagentSession,
   type SubagentSessionStore,
@@ -179,69 +174,3 @@ export function presentSubagentInspector(
   return handle;
 }
 
-/** Open the shared host on Work + Meta. No-op when OpenTUI/chrome/id is missing. */
-export function openSubagentInspector(
-  otui: Parameters<typeof openModal>[0],
-  chrome: Parameters<typeof openModal>[1],
-  options: PresentSubagentInspectorOptions,
-): ModalHandle | undefined {
-  return presentSubagentInspector(
-    (hostOtui, hostChrome, input) => openModal(hostOtui as typeof otui, hostChrome as typeof chrome, input),
-    otui,
-    chrome,
-    options,
-  );
-}
-
-export type PaintSubagentSidebarOptions = {
-  width?: number;
-  onOpen: (id: string) => void;
-};
-
-type SidebarParent = {
-  add?: (child: unknown) => void;
-  getChildren?: () => unknown[];
-  remove?: (child: unknown) => void;
-};
-
-/** Rebuild the clickable Subagents list. Each row opens the inspector. */
-export function paintSubagentSidebar(
-  otui: unknown,
-  renderer: unknown,
-  parent: unknown,
-  sessions: readonly SubagentSession[],
-  options: PaintSubagentSidebarOptions,
-): void {
-  const box = parent as SidebarParent;
-  const ctor = (otui as OtuiLike).TextRenderable;
-  if (box.add === undefined || ctor === undefined) {
-    return;
-  }
-  if (box.getChildren !== undefined && box.remove !== undefined) {
-    for (const child of [...box.getChildren()]) {
-      box.remove(child);
-    }
-  }
-  if (sessions.length === 0) {
-    return;
-  }
-  const width = options.width ?? SIDEBAR_TEXT_WIDTH;
-  box.add(
-    new ctor(renderer, {
-      id: "sb-subagents-h",
-      content: formatSubagentListHeader(sessions.length),
-    }),
-  );
-  for (const session of sessions) {
-    const id = session.id;
-    box.add(
-      new ctor(renderer, {
-        id: `sb-sub-${id}`,
-        content: formatSubagentRow(session, width),
-        onMouseDown: () => {
-          options.onOpen(id);
-        },
-      }),
-    );
-  }
-}

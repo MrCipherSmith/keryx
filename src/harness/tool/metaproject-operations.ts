@@ -2,13 +2,11 @@
 //
 // A metaproject operation is defined ONCE here — name + owning module + risk +
 // input/output JSON Schema + an `invoke(port, input)` over the flow-037
-// MetaprojectPort — and projected into the two current consumers:
+// MetaprojectPort — and projected into two consumers:
 //   - the interactive agent, via `toInteractiveTools(ops, port)` (content-returning
 //     InteractiveTool[]), and
-//   - the harness ToolRegistry, via `toToolDefinitions(ops)` (durable
-//     ToolDefinition[] with limits/replay/capabilities populated).
-// Adding an operation once therefore surfaces it in BOTH the agent and the
-// registry. MCP consolidation is a later increment and is deliberately untouched.
+//   - the MCP server, via `toMcpTools(ops, port)` (src/mcp/metaproject-tools.ts).
+// Adding an operation once therefore surfaces it in both.
 //
 // Each descriptor's `invoke` calls the matching MetaprojectPort method and FORMATS
 // its structured result into the readable text the model needs; the formatters are
@@ -49,12 +47,11 @@ import type {
   WikiFreshnessResult,
   WikiResolveResult,} from "./metaproject-port";
 import { exceedsSpillThreshold } from "./output-spill";
-import type { ToolDefinition } from "./types";
 import type { InteractiveTool, InteractiveToolResult } from "./builtin/interactive-tools";
 
 /**
  * A single metaproject operation descriptor — the source of truth projected into
- * the agent InteractiveTool set and the harness ToolRegistry. Mirrors
+ * the agent InteractiveTool set and the MCP tool list. Mirrors
  * metaproject-operation.schema.json (name/module/description/risk/input+output
  * schema) and carries the port-bound `invoke`.
  */
@@ -1041,20 +1038,6 @@ export type EveryEvidencePackageFieldIsProjected = AssertNever<
 >;
 
 /**
- * Fields deliberately NOT projected, each with the reason.
- *
- * Empty on purpose: every field of the envelope reaches the model today. The
- * record exists so that a future omission has to be a NAMED DECISION with a
- * stated reason — the renderer prints the reason in place of the value, so an
- * omission is visible to the reader rather than being an absence nobody can
- * see. `wiki-evidence-projection.test.ts` asserts every field is either
- * rendered or named here.
- */
-export const EVIDENCE_FIELDS_NOT_PROJECTED: Readonly<
-  Partial<Record<EvidenceItemField | (typeof EVIDENCE_PACKAGE_FIELDS)[number], string>>
-> = {};
-
-/**
  * Render any value as readable, indented text WITHOUT a per-field hand list.
  *
  * Objects are walked with `Object.entries`, so a nested field cannot be
@@ -1100,14 +1083,6 @@ function renderValue(value: unknown, indent: string): string[] {
 }
 
 function renderField(name: string, value: unknown, indent: string): string[] {
-  const omissionReason = (
-    EVIDENCE_FIELDS_NOT_PROJECTED as Readonly<Record<string, string | undefined>>
-  )[name];
-  if (omissionReason !== undefined) {
-    // A named omission is PRINTED, not skipped. An absence a reader cannot see
-    // is the defect; an absence with a reason attached is a decision.
-    return [`${indent}${name}: (not projected — ${omissionReason})`];
-  }
   const rendered = renderValue(value, `${indent}  `);
   const only = rendered.length === 1 ? rendered[0] : undefined;
   return only !== undefined
@@ -2133,45 +2108,6 @@ export function toInteractiveTools(
     invoke: (input) => op.invoke(port, input),
   }));
 }
-
-/** Default per-operation budget for the harness registry projection. */
-const OPERATION_LIMITS = {
-  timeoutMs: 10_000,
-  maxOutputBytes: 65_536,
-} as const;
-
-/**
- * Project the descriptors into harness `ToolDefinition[]` (ToolRegistry-ready).
- * `toolId` is namespaced `metaproject:<name>`; input/output schemas, risk, and
- * sane read-only limits/replay/capabilities are carried from the descriptor. Pure
- * and deterministic — no `port` and no side effects.
- */
-export function toToolDefinitions(ops: MetaprojectOperation[]): ToolDefinition[] {
-  return ops.map((op) => ({
-    schemaVersion: 1,
-    toolId: `metaproject:${op.name}`,
-    version: "0.1.0",
-    description: op.description,
-    inputSchema: op.inputSchema,
-    outputSchema: op.outputSchema,
-    risk: op.risk,
-    capabilities: ["read"],
-    limits: {
-      timeoutMs: OPERATION_LIMITS.timeoutMs,
-      maxOutputBytes: OPERATION_LIMITS.maxOutputBytes,
-      concurrencyKey: `metaproject:${op.name}`,
-    },
-    replay: { deterministic: true, recordedResultSupported: true },
-    classification: {
-      read: true,
-      write: false,
-      network: false,
-      subprocess: false,
-      credential: false,
-    },
-  }));
-}
-
 
 /**
  * Render a freshness result for a model.

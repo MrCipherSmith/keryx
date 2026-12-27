@@ -33,19 +33,9 @@ function tool(tools: InteractiveTool[], name: string): InteractiveTool {
   return found;
 }
 
-test("metaproject tools are all risk read with valid names and schemas", () => {
-  const { run } = recordingRunner();
-  const tools = builtinMetaprojectTools(ROOT, run);
-  expect(tools.map((t) => t.definition.name).sort()).toEqual(["graph_affected", "memory_search", "search_code"]);
-  for (const t of tools) {
-    expect(t.definition.risk).toBe("read");
-    expect(t.definition.inputSchema.type).toBe("object");
-  }
-});
-
-test("search_code maps input to `ctx rg <pattern> [path]` argv", async () => {
+test("the search_code fallback maps input to `ctx rg <pattern> [path]` argv", async () => {
   const { run, calls } = recordingRunner();
-  const tools = builtinMetaprojectTools(ROOT, run);
+  const tools = builtinMetaprojectTools(ROOT, run, recordingPort().port);
   await tool(tools, "search_code").invoke({ pattern: "AppendOnlySession" });
   expect(calls[0]).toEqual(["ctx", "rg", "--", "AppendOnlySession"]);
   // The path is now the CONFINED, resolved path rather than the caller's raw
@@ -55,13 +45,13 @@ test("search_code maps input to `ctx rg <pattern> [path]` argv", async () => {
   expect(calls[1]).toEqual(["ctx", "rg", "--", "foo", `${ROOT}/src`]);
 });
 
-test("search_code refuses a path that escapes the project root", async () => {
+test("the search_code fallback refuses a path that escapes the project root", async () => {
   // The model supplies this path, the tool is classified read-only and
   // auto-approved, and the result goes back to the provider — so an uncontained
   // path is an arbitrary read with exfiltration attached. `read_file` in the
   // same harness was already confined; this closes the gap beside it.
   const { run, calls } = recordingRunner();
-  const tools = builtinMetaprojectTools(ROOT, run);
+  const tools = builtinMetaprojectTools(ROOT, run, recordingPort().port);
 
   const result = await tool(tools, "search_code").invoke({ pattern: ".", path: "../../etc/passwd" });
 
@@ -70,9 +60,9 @@ test("search_code refuses a path that escapes the project root", async () => {
   expect(calls).toHaveLength(0); // nothing was executed
 });
 
-test("search_code refuses an absolute path outside the project root", async () => {
+test("the search_code fallback refuses an absolute path outside the project root", async () => {
   const { run, calls } = recordingRunner();
-  const tools = builtinMetaprojectTools(ROOT, run);
+  const tools = builtinMetaprojectTools(ROOT, run, recordingPort().port);
 
   const result = await tool(tools, "search_code").invoke({ pattern: ".", path: "/etc/passwd" });
 
@@ -80,23 +70,9 @@ test("search_code refuses an absolute path outside the project root", async () =
   expect(calls).toHaveLength(0);
 });
 
-test("graph_affected maps input to `gdgraph affected <file>` argv", async () => {
-  const { run, calls } = recordingRunner();
-  const tools = builtinMetaprojectTools(ROOT, run);
-  await tool(tools, "graph_affected").invoke({ file: "src/commands/shell.ts" });
-  expect(calls[0]).toEqual(["gdgraph", "affected", "src/commands/shell.ts"]);
-});
-
-test("memory_search maps input to `memory search <query>` argv", async () => {
-  const { run, calls } = recordingRunner();
-  const tools = builtinMetaprojectTools(ROOT, run);
-  await tool(tools, "memory_search").invoke({ query: "why offline" });
-  expect(calls[0]).toEqual(["memory", "search", "why offline"]);
-});
-
 test("a missing required arg errors WITHOUT invoking the runner", async () => {
   const { run, calls } = recordingRunner();
-  const tools = builtinMetaprojectTools(ROOT, run);
+  const tools = builtinMetaprojectTools(ROOT, run, recordingPort().port);
   const r1 = await tool(tools, "search_code").invoke({});
   const r2 = await tool(tools, "graph_affected").invoke({});
   const r3 = await tool(tools, "memory_search").invoke({});
@@ -108,7 +84,7 @@ test("a missing required arg errors WITHOUT invoking the runner", async () => {
 
 test("a runner failure is propagated as an error result", async () => {
   const { run } = recordingRunner({ output: "boom", isError: true });
-  const tools = builtinMetaprojectTools(ROOT, run);
+  const tools = builtinMetaprojectTools(ROOT, run, recordingPort().port);
   const result = await tool(tools, "search_code").invoke({ pattern: "x" });
   expect(result.isError).toBe(true);
   expect(result.output).toBe("boom");
@@ -132,15 +108,6 @@ test("normalizeSearchResult rewrites rg-missing errors and passes others through
   });
   // A successful result is never rewritten, even if it mentions "rg".
   expect(normalizeSearchResult({ output: "src/rg.ts:1: match", isError: false }).output).toBe("src/rg.ts:1: match");
-});
-
-test("search_code surfaces the actionable message when ripgrep is missing (subprocess path)", async () => {
-  const { run } = recordingRunner({ output: 'Executable not found in $PATH: "rg"', isError: true });
-  const tools = builtinMetaprojectTools(ROOT, run);
-  const result = await tool(tools, "search_code").invoke({ pattern: "x" });
-  expect(result.isError).toBe(true);
-  expect(result.output).toBe(SEARCH_CODE_RG_UNAVAILABLE_MESSAGE);
-  expect(result.output).toContain("read_file and list_dir");
 });
 
 // --- flow 037: port-aware in-process path ---
@@ -177,9 +144,6 @@ function recordingPort(): {
     },
     async readWiki(input) {
       return { path: input.path, content: "", isError: false };
-    },
-    async describeContext() {
-      return { root: ROOT, graphNodes: 0, graphEdges: 0, hasWikiIndex: false };
     },
   };
   return { port, calls };

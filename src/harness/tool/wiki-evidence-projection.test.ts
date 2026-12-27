@@ -24,7 +24,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createMetaprojectAdapter } from "./metaproject-adapter";
 import {
-  EVIDENCE_FIELDS_NOT_PROJECTED,
   EVIDENCE_ITEM_FIELDS,
   METAPROJECT_OPERATIONS,
   formatWikiEvidence,
@@ -228,12 +227,6 @@ test("REAL SEAM — every field of every item survives the projection to the mod
     const gaps: string[] = [];
     for (const item of envelope.items) {
       for (const field of EVIDENCE_ITEM_FIELDS) {
-        if (field in EVIDENCE_FIELDS_NOT_PROJECTED) {
-          // A deliberate omission is allowed ONLY as a named decision, and the
-          // renderer must print the reason where the value would have been.
-          expect(result.output).toContain(`${field}: (not projected —`);
-          continue;
-        }
         expect(result.output).toContain(field);
         gaps.push(...missingFrom(result.output, item[field]).map((leaf) => `${field}: ${leaf}`));
       }
@@ -327,18 +320,8 @@ test("PLANTED VIOLATION — the field walk catches the five-field re-map that ca
   }
 });
 
-test("PLANTED VIOLATION — a named omission must state a reason, and the reason is printed in place of the value", () => {
-  // `EVIDENCE_FIELDS_NOT_PROJECTED` is empty today (every field reaches the
-  // model). This drives the mechanism itself with a planted entry, so the
-  // "a deliberate omission is a named decision, not an absence" contract is
-  // exercised rather than merely documented.
-  for (const [field, reason] of Object.entries(EVIDENCE_FIELDS_NOT_PROJECTED)) {
-    expect(typeof reason).toBe("string");
-    expect((reason ?? "").length).toBeGreaterThan(0);
-    expect(EVIDENCE_ITEM_FIELDS as readonly string[]).toContain(field);
-  }
-
-  const planted: EvidencePackage = {
+test("an empty envelope still labels every package-level field", () => {
+  const empty: EvidencePackage = {
     status: "ok",
     reason: "",
     items: [],
@@ -348,7 +331,7 @@ test("PLANTED VIOLATION — a named omission must state a reason, and the reason
     overflow: null,
     suggestion: "",
   };
-  const rendered = formatWikiEvidence({ question: "q", envelope: planted });
+  const rendered = formatWikiEvidence({ question: "q", envelope: empty });
   // Every package-level field is labelled even when its value is empty — an
   // absent label and an empty value must not look alike.
   expect(rendered.output).toContain("refused: (none)");

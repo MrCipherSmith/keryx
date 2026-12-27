@@ -111,7 +111,7 @@ const OPENROUTER: Surface = {
   build: (fetchImpl) =>
     new OpenAiCompatEngine(
       { fetch: fetchImpl, grant: { network: true, modelProfile: (modelId) => resolveModelCapability({ providerId: "openrouter", modelId }) } },
-      { providerId: "openrouter", providerRevision: "t", defaultBaseUrl: "https://openrouter.ai/api", defaultModel: { modelId: "m", revision: "t" }, providerLabel: "OpenRouter" },
+      { providerId: "openrouter", providerRevision: "t", defaultBaseUrl: "https://openrouter.ai/api", providerLabel: "OpenRouter" },
     ),
 };
 

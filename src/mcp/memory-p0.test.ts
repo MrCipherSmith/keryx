@@ -44,7 +44,6 @@ test("P0-6: MCP fake port fixture proves structured memory.search dispatch", asy
       hits: [{ path: "decisions/accepted.md", title: "Accepted", score: 1 }],
     }),
     readWiki: async ({ path: filePath }) => ({ path: filePath, content: "", isError: false }),
-    describeContext: async () => ({ root: "/tmp", graphNodes: 0, graphEdges: 0, hasWikiIndex: false }),
   };
   const tool = toMcpTools(METAPROJECT_OPERATIONS, () => port).find((entry) => entry.name === "memory_search");
   expect(tool?.mutating).toBe(false);

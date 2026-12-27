@@ -7,7 +7,7 @@ import type {
   ReviewAgentAdapter, ReviewAgentAdapterCapabilities, ReviewAgentAdapterContext, ReviewAgentAdapterRequest,
   ReviewAgentAdmission, ReviewAgentAssignmentRecord, ReviewAgentAssignmentStatus,
   ReviewAgentControllerDependencies, ReviewAgentCoverageRecord, ReviewAgentCreateOptions, ReviewAgentEntityPolicy,
-  ReviewAgentHostSpawnOptions, ReviewAgentOpenOptions, ReviewAgentRegisterPlanInput, ReviewAgentRunState, ReviewAgentScopedController, ReviewAgentSpawnInput, ReviewAgentStoredResult, ReviewAgentTerminalResult,
+  ReviewAgentHostSpawnOptions, ReviewAgentOpenOptions, ReviewAgentRegisterPlanInput, ReviewAgentRunState, ReviewAgentSpawnInput, ReviewAgentStoredResult, ReviewAgentTerminalResult,
 } from "./types";
 
 const TERMINAL = new Set<ReviewAgentAssignmentStatus>(["completed", "blocked", "failed", "cancelled", "unresolved"]);
@@ -204,21 +204,9 @@ export class ReviewAgentController {
     this.heartbeat = undefined;
   }
 
-  scoped(parentDispatchId: string): ReviewAgentScopedController {
-    const assertScope = async (dispatchId: string): Promise<void> => {
-      this.state = await readReviewAgentState(this.storageDir);
-      let current = this.state.assignments[dispatchId];
-      while (current !== undefined && current.dispatchId !== parentDispatchId) current = current.parentDispatchId === undefined ? undefined : this.state.assignments[current.parentDispatchId];
-      if (current?.dispatchId !== parentDispatchId || dispatchId === parentDispatchId) throw new Error(`Assignment ${dispatchId} is outside coordinator ${parentDispatchId}'s subtree`);
-    };
-    return {
-      spawn: (input) => this.spawnInternal(input, parentDispatchId),
-      status: async (dispatchId) => { await assertScope(dispatchId); const value = await this.status(dispatchId); return value !== undefined && "dispatchId" in value ? value : undefined; },
-      wait: async (dispatchId, options) => { await assertScope(dispatchId); return this.wait(dispatchId, options); },
-      result: async (dispatchId) => { await assertScope(dispatchId); return this.result(dispatchId); },
-      cancel: async (dispatchId, reason) => { await assertScope(dispatchId); return this.cancel(dispatchId, reason); },
-      waitChildren: async (dispatchIds) => { for (const id of dispatchIds) await assertScope(id); return this.waitChildrenFrom(parentDispatchId, dispatchIds); },
-    };
+  /** Admits one child of a coordinator; the parent bounds its scopes, depth and count. */
+  async spawnChild(parentDispatchId: string, input: ReviewAgentSpawnInput): Promise<ReviewAgentAdmission> {
+    return this.spawnInternal(input, parentDispatchId);
   }
 
   private async policy(entity: string): Promise<ReviewAgentEntityPolicy | undefined> {
@@ -542,8 +530,6 @@ export class ReviewAgentController {
     };
     const context: ReviewAgentAdapterContext = {
       signal: abort.signal,
-      controller: this.scoped(dispatchId),
-      spawnChild: async (input) => (await this.spawnChildrenFrom(dispatchId, [input]))[0]!,
       spawnChildren: async (inputs) => this.spawnChildrenFrom(dispatchId, inputs),
     };
     try {
@@ -610,20 +596,10 @@ export class ReviewAgentController {
       }
       admitted.push(admission.dispatchId);
     }
-    return this.waitChildrenFrom(parentId, admitted, false);
+    return this.waitChildrenFrom(parentId, admitted);
   }
 
-  private async waitChildrenFrom(parentId: string, dispatchIds: readonly string[], transition = true): Promise<readonly ReviewAgentTerminalResult[]> {
-    if (transition) {
-      await this.modify((state) => {
-        const parent = state.assignments[parentId];
-        if (parent === undefined || parent.role !== "coordinator" || terminal(parent)) throw new Error(`Assignment ${parentId} cannot wait for children`);
-        if (parent.status === "running" || parent.status === "collecting") {
-          this.finishActiveSegment(state, parent); this.releaseReservation(state, parent); parent.status = "waiting_children"; parent.updatedAt = nowIso(this.clock);
-        }
-      });
-      await this.pump();
-    }
+  private async waitChildrenFrom(parentId: string, dispatchIds: readonly string[]): Promise<readonly ReviewAgentTerminalResult[]> {
     const results = await Promise.all(dispatchIds.map((id) => this.wait(id)));
     const reacquired = await this.reacquire(parentId);
     if (!reacquired) throw new Error(`Coordinator ${parentId} was cancelled while waiting for children`);

@@ -77,8 +77,6 @@ export interface SpawnChildInput {
   allowedProviders?: ReadonlySet<string>;
   /** Deterministic tier -> selection map for `{kind:"tier"}` requests. */
   modelTiers?: Record<string, ModelSelection>;
-  /** Parsed `KERYX_SUBAGENT_MODEL` override (undefined when unset / `inherit`). */
-  modelEnvOverride?: ModelSelection;
   /**
    * Classifies a provider id for the model gate. Default {@link providerClass}
    * (accounts of the user data dir); a host with its own config dir binds
@@ -166,7 +164,6 @@ export function spawnChild(input: SpawnChildInput, deps: SpawnChildDeps): ChildS
       policy: policy.policy,
       providerClass: input.providerClass ?? providerClass,
       ...(input.modelTiers !== undefined ? { tiers: input.modelTiers } : {}),
-      ...(input.modelEnvOverride !== undefined ? { envOverride: input.modelEnvOverride } : {}),
     });
     if (!model.ok) {
       return { ok: false, reason: `model resolution denied: ${model.reason}` };

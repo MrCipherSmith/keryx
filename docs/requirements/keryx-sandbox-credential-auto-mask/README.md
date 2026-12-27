@@ -35,10 +35,10 @@ Recommended delivery order (this package):
 | Phase | Status |
 |-------|--------|
 | **P0** | **landed** (PR #175) — shared resolver + shell/harness wire-up |
-| **Verify** | **landed** (PR #176) — dual-axis contract tests, REPORT/redaction helpers, operator [verification.md](verification.md) |
+| **Verify** | **landed** (PR #176) — operator runbook [verification.md](verification.md) |
 | **P1** | **landed** (PR #177) — global `~/.local/share/keryx/sandbox.json` |
 | **P2** | **landed** (PR #178) — project `.keryx/sandbox-policy.json` + `keryx init` skeleton (no secrets) |
-| **P0.b** | **landed** — built-in default `maskMode=auto` when fully unset; live dual-axis flag-gated |
+| **P0.b** | **landed** — built-in default `maskMode=auto` when fully unset; live dual-axis check is manual |
 
 ### Product default (P0.b)
 
@@ -79,7 +79,7 @@ or in `~/.local/share/keryx/sandbox.json` / `.keryx/sandbox-policy.json`:
 | Resolution order | **env → project policy → global sandbox.json → built-in (`auto`)** |
 | Keys | `keryx shell` → `/connect` (user-global `auth.json`) — **never** in project policy |
 | Effective defaults | Inspect `~/.local/share/keryx/sandbox.json` and `.keryx/sandbox-policy.json` (no secrets stored). There is no separate CLI dump in this phase — docs-only. |
-| Live dual-axis | Manual run, see [verification.md](verification.md) |
+| Live dual-axis | manual, see [verification.md](verification.md) |
 
 Harness: `--mask-mode auto|manual|off` or `--auto-mask`.
 
@@ -148,4 +148,4 @@ Harness: `--mask-mode auto|manual|off` or `--auto-mask`.
 | Auto-mask from registry | **implemented** (P0; P0.b built-in default `auto`) |
 | Global `sandbox.json` defaults | **implemented** (P1) |
 | Project policy + init scaffold | **implemented** (P2) |
-| Live dual-axis check | **manual** (operator runbook, `verification.md`) |
+| Live dual-axis check | **manual** ([verification.md](verification.md)) |

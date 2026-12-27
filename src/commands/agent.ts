@@ -4,7 +4,7 @@ import { deskReviewOptions } from "../review/autonomous-profile";
 import { isTransportFailure } from "../harness/provider/provider-port";
 import { meterModelCalls, type ModelCallListener } from "../harness/provider/model-call-meter";
 import { rememberArbiterSession } from "../review/arbiter-session";
-import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, ownershipRefusal,reviewGateRefusalKey, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool, unconfirmedReviewCard, type UnconfirmedReviewCard } from "../review/completion-gate";
+import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, ownershipRefusal,reviewGateRefusalKey, reviewGateSession, sessionReviewNames, spentSubagentPool, unconfirmedReviewCard, type UnconfirmedReviewCard } from "../review/completion-gate";
 import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
@@ -4369,7 +4369,7 @@ async function runAgentTurnCore(
     const runSeen = named.runSeen === true && subagentBudget === undefined && deps.unattended !== true && deskReviewOptions()?.orchestrator !== false;
     const scan = deps.reviewGateState ?? findReviewGateState;
     const open = runSeen
-      ? await scan(deps.cwd ?? process.cwd(), named.startedAt ?? sessionStartedAt(history), named, { signal, sessionIds: gateSessionIds() }).catch(() => null)
+      ? await scan(deps.cwd ?? process.cwd(), named.startedAt ?? Date.now(), named, { signal, sessionIds: gateSessionIds() }).catch(() => null)
       : null;
     // Parsed shell text is evidence of intent, not proof a review ran. Without a
     // resolved package or an explicit Desktop round there is nothing to remind about.

@@ -31,10 +31,8 @@ keryx's own logic — it renders what the CLI already knows.
     pending SAC review proposals (`keryx flow list --json` +
     `keryx workspace catch-up --json`). Empty and says so explicitly when
     there's genuinely nothing to review — never a blank, ambiguous panel.
-- **Output channel.** Streams live turn events over Server-Sent Events
-  (resumable via `Last-Event-ID` if the connection drops) and logs exactly
-  one audit line per mutating action the extension takes, whether it
-  succeeded or failed.
+- **Output channel.** Logs exactly one audit line per mutating action the
+  extension takes, whether it succeeded or failed.
 - **Hover provider.** Hovering a symbol shows a `keryx wiki ask` snippet
   for it, debounced and cached per file. Renders a staleness indicator when
   the underlying wiki response provides one; says nothing about

@@ -11,7 +11,6 @@ import {
   METAPROJECT_OPERATIONS,
   type MetaprojectOperation,
   toInteractiveTools,
-  toToolDefinitions,
 } from "./metaproject-operations";
 
 // The frozen operation descriptor schema (src/harness/tool/ -> repo root).
@@ -71,7 +70,6 @@ interface PortCalls {
   graphQuery: unknown[];
   memorySearch: unknown[];
   readWiki: unknown[];
-  describeContext: unknown[];
 }
 
 /** A fake port that records the calls it received and returns canned structured results. */
@@ -85,7 +83,6 @@ function recordingPort(): {
     graphQuery: [],
     memorySearch: [],
     readWiki: [],
-    describeContext: [],
   };
   const port: MetaprojectPort = {
     async searchCode(input) {
@@ -115,10 +112,6 @@ function recordingPort(): {
     async readWiki(input) {
       calls.readWiki.push(input);
       return { path: input.path, content: "# Architecture", isError: false };
-    },
-    async describeContext() {
-      calls.describeContext.push({});
-      return { root: "/proj", graphNodes: 0, graphEdges: 0, hasWikiIndex: false };
     },
   };
   return { port, calls };
@@ -199,35 +192,6 @@ test("toInteractiveTools binds a different port per projection", async () => {
   expect(second.calls.memorySearch).toEqual([{ query: "other" }]);
 });
 
-// --- AC2: toToolDefinitions projection ----------------------------------------
-
-test("toToolDefinitions produces one ToolDefinition per descriptor with matching toolId/risk/schemas", () => {
-  const defs = toToolDefinitions(METAPROJECT_OPERATIONS);
-  expect(defs).toHaveLength(METAPROJECT_OPERATIONS.length);
-  for (const op of METAPROJECT_OPERATIONS) {
-    const def = defs.find((d) => d.toolId === `metaproject:${op.name}`);
-    expect(def).toBeDefined();
-    expect(def?.risk).toBe("read");
-    expect(def?.version).toBe("0.1.0");
-    expect(def?.schemaVersion).toBe(1);
-    expect(def?.inputSchema).toBe(op.inputSchema);
-    expect(def?.outputSchema).toBe(op.outputSchema);
-    expect(def?.limits.timeoutMs).toBeGreaterThan(0);
-    expect(def?.limits.maxOutputBytes).toBeGreaterThan(0);
-    expect(def?.limits.concurrencyKey).toBe(`metaproject:${op.name}`);
-    expect(def?.replay).toEqual({ deterministic: true, recordedResultSupported: true });
-    expect(def?.capabilities).toEqual(["read"]);
-  }
-});
-
-test("toToolDefinitions is pure — no port and no reference sharing beyond schemas", () => {
-  const a = toToolDefinitions(METAPROJECT_OPERATIONS);
-  const b = toToolDefinitions(METAPROJECT_OPERATIONS);
-  expect(a.map((d) => d.toolId)).toEqual(b.map((d) => d.toolId));
-  // Distinct definition objects per call.
-  expect(a[0]).not.toBe(b[0]);
-});
-
 // --- descriptor invoke edge cases (offline, deterministic) --------------------
 
 test("a descriptor invoke returns an error result for a missing required arg", async () => {
@@ -284,13 +248,6 @@ test("new operations format the structured port result when the method is presen
   expect(healthResult.output).toContain("gate: warn");
 });
 
-test("toToolDefinitions and MCP-shape names include the new operations", () => {
-  const ids = toToolDefinitions(METAPROJECT_OPERATIONS).map((d) => d.toolId);
-  expect(ids).toContain("metaproject:graph_path");
-  expect(ids).toContain("metaproject:test_related");
-  expect(ids).toContain("metaproject:health_status");
-});
-
 // --- flow 044: batch-2 operations (graph_symbol / repomap / wiki_ask) ---------
 
 test("batch-2 operations return 'unavailable' when the optional port method is absent", async () => {
@@ -341,13 +298,6 @@ test("batch-2 operations format the structured port result when the method is pr
   expect(wikiResult.output).toContain("# Answer");
 });
 
-test("toToolDefinitions includes the batch-2 operation toolIds", () => {
-  const ids = toToolDefinitions(METAPROJECT_OPERATIONS).map((d) => d.toolId);
-  expect(ids).toContain("metaproject:graph_symbol");
-  expect(ids).toContain("metaproject:repomap");
-  expect(ids).toContain("metaproject:wiki_ask");
-});
-
 // --- flow 122 (AC3): wiki_backlinks operation --------------------------------
 
 test("wiki_backlinks returns 'unavailable' when the optional port method is absent", async () => {
@@ -371,7 +321,7 @@ test("wiki_backlinks formats the structured port result when the method is prese
   expect(result.output).toContain(".metaproject/wiki/architecture/harness.md");
 });
 
-test("wiki_backlinks is a wiki-module read op present in all three projections (agent/harness/MCP)", () => {
+test("wiki_backlinks is a wiki-module read op present in both projections (agent/MCP)", () => {
   const descriptor = METAPROJECT_OPERATIONS.find((o) => o.name === "wiki_backlinks");
   expect(descriptor?.module).toBe("wiki");
   expect(descriptor?.risk).toBe("read");
@@ -379,9 +329,6 @@ test("wiki_backlinks is a wiki-module read op present in all three projections (
   const { port } = recordingPort();
   const interactive = toInteractiveTools(METAPROJECT_OPERATIONS, port).map((t) => t.definition.name);
   expect(interactive).toContain("wiki_backlinks");
-
-  const harness = toToolDefinitions(METAPROJECT_OPERATIONS).map((d) => d.toolId);
-  expect(harness).toContain("metaproject:wiki_backlinks");
 
   const mcp = toMcpTools(METAPROJECT_OPERATIONS, () => port).map((t) => t.name);
   expect(mcp).toContain("wiki_backlinks");
@@ -458,7 +405,7 @@ test("flow_status reports 'not available' when the port omits the method (never 
   expect(result.output).toMatch(/not available/);
 });
 
-test("flow_status is a flow-module read op present in all three projections (agent/harness/MCP)", () => {
+test("flow_status is a flow-module read op present in both projections (agent/MCP)", () => {
   const descriptor = METAPROJECT_OPERATIONS.find((o) => o.name === "flow_status");
   expect(descriptor?.module).toBe("flow");
   expect(descriptor?.risk).toBe("read");
@@ -466,9 +413,6 @@ test("flow_status is a flow-module read op present in all three projections (age
   const { port } = recordingPort();
   const interactive = toInteractiveTools(METAPROJECT_OPERATIONS, port).map((t) => t.definition.name);
   expect(interactive).toContain("flow_status");
-
-  const harness = toToolDefinitions(METAPROJECT_OPERATIONS).map((d) => d.toolId);
-  expect(harness).toContain("metaproject:flow_status");
 
   const mcp = toMcpTools(METAPROJECT_OPERATIONS, () => port).map((t) => t.name);
   expect(mcp).toContain("flow_status");
@@ -581,7 +525,7 @@ test("skills_catalog reports 'not available' when the port omits the method (nev
   expect(result.output).toMatch(/not available/);
 });
 
-test("skills_catalog is a gdskills-module read op present in all three projections (agent/harness/MCP)", () => {
+test("skills_catalog is a gdskills-module read op present in both projections (agent/MCP)", () => {
   const descriptor = METAPROJECT_OPERATIONS.find((o) => o.name === "skills_catalog");
   expect(descriptor?.module).toBe("gdskills");
   expect(descriptor?.risk).toBe("read");
@@ -589,9 +533,6 @@ test("skills_catalog is a gdskills-module read op present in all three projectio
   const { port } = recordingPort();
   const interactive = toInteractiveTools(METAPROJECT_OPERATIONS, port).map((t) => t.definition.name);
   expect(interactive).toContain("skills_catalog");
-
-  const harness = toToolDefinitions(METAPROJECT_OPERATIONS).map((d) => d.toolId);
-  expect(harness).toContain("metaproject:skills_catalog");
 
   const mcp = toMcpTools(METAPROJECT_OPERATIONS, () => port).map((t) => t.name);
   expect(mcp).toContain("skills_catalog");
@@ -639,7 +580,7 @@ test("skill_load reports 'not available' when the port omits the method (never t
   expect(result.output).toMatch(/not available/);
 });
 
-test("skill_load is a gdskills-module read op present in all three projections (agent/harness/MCP)", () => {
+test("skill_load is a gdskills-module read op present in both projections (agent/MCP)", () => {
   const descriptor = METAPROJECT_OPERATIONS.find((o) => o.name === "skill_load");
   expect(descriptor?.module).toBe("gdskills");
   expect(descriptor?.risk).toBe("read");
@@ -647,9 +588,6 @@ test("skill_load is a gdskills-module read op present in all three projections (
   const { port } = recordingPort();
   const interactive = toInteractiveTools(METAPROJECT_OPERATIONS, port).map((t) => t.definition.name);
   expect(interactive).toContain("skill_load");
-
-  const harness = toToolDefinitions(METAPROJECT_OPERATIONS).map((d) => d.toolId);
-  expect(harness).toContain("metaproject:skill_load");
 
   const mcp = toMcpTools(METAPROJECT_OPERATIONS, () => port).map((t) => t.name);
   expect(mcp).toContain("skill_load");
@@ -793,14 +731,13 @@ test("skills_resolve_context surfaces a port error as an error result, and an ab
   expect(missing.output).toMatch(/not available/);
 });
 
-test("skills_resolve_context is a gdskills-module read op present in all three projections (agent/harness/MCP)", () => {
+test("skills_resolve_context is a gdskills-module read op present in both projections (agent/MCP)", () => {
   const descriptor = METAPROJECT_OPERATIONS.find((o) => o.name === "skills_resolve_context");
   expect(descriptor?.module).toBe("gdskills");
   expect(descriptor?.risk).toBe("read");
 
   const { port } = recordingPort();
   expect(toInteractiveTools(METAPROJECT_OPERATIONS, port).map((t) => t.definition.name)).toContain("skills_resolve_context");
-  expect(toToolDefinitions(METAPROJECT_OPERATIONS).map((d) => d.toolId)).toContain("metaproject:skills_resolve_context");
   expect(toMcpTools(METAPROJECT_OPERATIONS, () => port).map((t) => t.name)).toContain("skills_resolve_context");
 });
 

@@ -1420,11 +1420,10 @@ Refusals print a named message, exit non-zero and write nothing:
 - `/delegate <agent> <task>` hands a bounded read-only task to a vendor coding
   CLI hosted as a child agent (`keryx agents external list` for the ids). It is
   refused with a named reason when the capability is off — which is the default.
-  The child appears in the subagent sidebar with a `⤳` marker and opens a
+  The child appears in the Work card's Subagents tab and opens a
   **Work / Meta / Command** modal: the live transcript, the run's metadata, and
-  the exact launch argv plus how to continue the session by hand. Operator
-  messages to a running child use the same `/queue` semantics
-  (`remove`/`edit`/`force`); `force` here is kill-plus-resume, not an abort. See
+  the exact launch argv plus its session handle. **Stop** in the Work tab ends the
+  run; you cannot send a message to a running child. See
   [the harness page](./harness.md#external-children-a-vendor-cli-as-a-child-agent).
 - `/remote-control [name|off|status]` mirrors this session into a topic of a
   Telegram supergroup. **Off by default**, and it only works when `keryx serve`

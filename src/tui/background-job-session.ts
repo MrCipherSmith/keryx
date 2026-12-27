@@ -33,7 +33,6 @@
 // pending is dropped silently; with no pending entry left to promote, a stray
 // late `phase` for it is a no-op. Once visible, entries behave as before.
 
-import { SIDEBAR_TEXT_WIDTH } from "./shell-chrome";
 import { formatDuration } from "./duration-format";
 import type { BackgroundJobEvent, KillReason } from "../harness/tool/builtin/background-job-registry";
 
@@ -56,39 +55,11 @@ export const MAX_BACKGROUND_JOB_OUTPUT_CHARS = 20_000;
 
 export type BackgroundJobStoreHint = { id: string; kind: "start" | "output" | "exit" };
 
-const STATUS_GLYPH: Record<BackgroundJobStatus, string> = {
-  running: "◐",
-  completed: "●",
-  failed: "▲",
-  killed: "✗",
-};
-
 function appendBounded(output: string, chunk: string): string {
   const combined = output + chunk;
   return combined.length > MAX_BACKGROUND_JOB_OUTPUT_CHARS
     ? combined.slice(-MAX_BACKGROUND_JOB_OUTPUT_CHARS)
     : combined;
-}
-
-function clip(s: string, max: number): string {
-  if (max <= 0) {
-    return "";
-  }
-  if (s.length <= max) {
-    return s;
-  }
-  return `${s.slice(0, Math.max(1, max - 1))}…`;
-}
-
-export function formatJobListHeader(count: number): string {
-  return `Background Jobs ${count}`;
-}
-
-export function formatJobRow(entry: BackgroundJobEntry, width = SIDEBAR_TEXT_WIDTH): string {
-  const glyph = STATUS_GLYPH[entry.status];
-  const budget = Math.max(1, width - glyph.length - 1);
-  const cmd = clip(entry.command, budget);
-  return clip(`${glyph} ${cmd}`, width);
 }
 
 /** A finished job's run time, or a running one's time so far (measured to `now`). */

@@ -15,7 +15,7 @@ import { checkTelegramHtml, renderTelegramHtml } from "./format-html";
 import { asCodeBlock } from "./code-block";
 import { approvalCallbackData, parseApprovalCallback } from "./protocol";
 import { call, makeRig, type Rig } from "./remote.http.test-helpers";
-import { OWNER_ID, until } from "./remote.test-helpers";
+import { OWNER_ID, requestApproval, until } from "./remote.test-helpers";
 import type { RemoteClient } from "./client";
 
 let rig: Rig;
@@ -59,7 +59,7 @@ describe("approval through the topic", () => {
     rig = makeRig();
     await rig.startServe();
     const { client, threadId } = await session("sess-ap-0001", "release");
-    const decision = client.requestApproval("Run `bun test`?", 10_000);
+    const decision = requestApproval(client, "Run `bun test`?", 10_000);
     const buttons = await untilButtons(threadId);
     expect(buttons.message.text).toContain("Run `bun test`?");
     // The prompt goes out as a code block, so what the operator approves is shown verbatim.
@@ -92,7 +92,7 @@ describe("approval through the topic", () => {
       rig = makeRig();
       await rig.startServe();
       const { client, threadId } = await session("sess-ap-9001", "release");
-      const decision = client.requestApproval(prompt, 10_000);
+      const decision = requestApproval(client, prompt, 10_000);
       const buttons = await untilButtons(threadId);
       const html = buttons.message.text;
       expect(buttons.message.parseMode).toBe("HTML");
@@ -140,7 +140,7 @@ describe("approval through the topic", () => {
     rig = makeRig();
     const serve = await rig.startServe();
     const { client, threadId } = await session("sess-ap-0009", "release");
-    const decision = client.requestApproval("Will serve survive?", 30_000);
+    const decision = requestApproval(client, "Will serve survive?", 30_000);
     await untilButtons(threadId);
     await serve.stop();
     expect(await decision).toBe("deny");
@@ -152,7 +152,7 @@ describe("approval through the topic", () => {
     const { client } = await session("sess-ap-0010", "release");
     await client.drop();
     const started = Date.now();
-    expect(await client.requestApproval("Anyone there?", 30_000)).toBe("deny");
+    expect(await requestApproval(client, "Anyone there?", 30_000)).toBe("deny");
     expect(Date.now() - started).toBeLessThan(1_000);
   });
 
@@ -189,7 +189,7 @@ describe("approval through the topic", () => {
     await rig.startServe();
     const { client, threadId } = await session("sess-ap-0013", "release");
     const secret = `ghp_${"A1b2C3d4E5".repeat(4)}`;
-    void client.requestApproval(`Use token ${secret}?`, 500);
+    void requestApproval(client, `Use token ${secret}?`, 500);
     await untilButtons(threadId);
     await client.reply(`the token is ${secret}`);
     await until(() => textsIn(threadId).some((text) => text.startsWith("the token is")), "the reply");

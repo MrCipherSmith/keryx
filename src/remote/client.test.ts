@@ -9,7 +9,7 @@ import { writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { RemoteClient, type ClientStatus } from "./client";
 import { endpointPath } from "./endpoint";
 import { makeRig, type Rig } from "./remote.http.test-helpers";
-import { until } from "./remote.test-helpers";
+import { until, requestApproval } from "./remote.test-helpers";
 import { mintShellToken } from "./shell-token";
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -53,7 +53,7 @@ describe("where the shell token may go", () => {
       expect(calls).toEqual([]);
       expect(client.connected).toBe(false);
       expect(await client.reply("hello")).toBe(false);
-      expect(await client.requestApproval("run it?", 200)).toBe("deny");
+      expect(await requestApproval(client, "run it?", 200)).toBe("deny");
       expect(calls).toEqual([]);
     });
   }
@@ -121,7 +121,7 @@ describe("a session taken over by another shell", () => {
     const client = rig.makeClient({ sessionId: "sess-cl-0004", project: "/work/app", onLine: () => undefined });
     expect((await client.start()).ok).toBe(true);
     await client.close();
-    expect(await client.requestApproval("run it?", 200)).toBe("deny");
+    expect(await requestApproval(client, "run it?", 200)).toBe("deny");
     expect(await client.reply("late")).toBe(false);
   });
 
