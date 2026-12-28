@@ -166,6 +166,15 @@ function builtin(reg: Omit<HookRegistration, "scope" | "order">, order: number):
   return { ...reg, scope: "builtin", order };
 }
 
+/**
+ * The time limit of a built-in gate that starts `keryx` as a child process. A
+ * gate that runs out of time refuses the prompt or the tool call, so the limit
+ * is for a hung child, not for a slow computer: on an Intel Mac under load the
+ * start alone took longer than the former 5 seconds, and ordinary prompts were
+ * refused.
+ */
+const COMMAND_GATE_TIMEOUT_MS = 15_000;
+
 const CTX_GUARD: HookRegistration = builtin(
   {
     id: "keryx.ctx-guard",
@@ -173,7 +182,7 @@ const CTX_GUARD: HookRegistration = builtin(
     matcher: "Bash",
     class: "gate",
     handler: { kind: "command", argv: ["keryx", "ctx", "hook", "claude"] },
-    timeoutMs: 5000,
+    timeoutMs: COMMAND_GATE_TIMEOUT_MS,
     runsIn: "sandbox",
     network: "none",
     appliesToChildAgents: true,
@@ -194,7 +203,7 @@ const SECURITY_CHECK_INPUT: HookRegistration = builtin(
       kind: "command",
       argv: ["keryx", "security", "check-input", "--source", "untrusted-external", "--runtime", "claude"],
     },
-    timeoutMs: 5000,
+    timeoutMs: COMMAND_GATE_TIMEOUT_MS,
     runsIn: "sandbox",
     network: "none",
     appliesToChildAgents: true,
@@ -212,7 +221,7 @@ const SECURITY_CHECK_OUTPUT: HookRegistration = builtin(
     matcher: "Write|Edit",
     class: "gate",
     handler: { kind: "command", argv: ["keryx", "security", "check-output", "--runtime", "claude"] },
-    timeoutMs: 5000,
+    timeoutMs: COMMAND_GATE_TIMEOUT_MS,
     runsIn: "sandbox",
     network: "none",
     appliesToChildAgents: true,

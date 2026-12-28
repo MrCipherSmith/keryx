@@ -23,6 +23,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- On a slow or busy computer, `keryx shell` no longer refuses an ordinary message or tool call because a built-in security or routing check needed more than 5 seconds to start. These checks now have 15 seconds. One that fails or runs out of time still refuses.
 - The queue of the gdwiki `post-commit` hook no longer grows without limit: over 5 MiB it is moved to `freshness-queue.1.jsonl`, which replaces the older one. Run `keryx update --hooks` to get the new hook.
 - The assistant no longer posts a card for a request whose session ended while the suggestion was prepared.
 - Every `keryx review` command now shows control characters in a value from GitHub, a review package, a project file or a model (`\x1b`) instead of sending them to the terminal, and a line break in one no longer starts a line of its own. New since 1.0.3: `bot run`, `bot post`, `metrics`, `catch-up`, `state`, `doctor`, `layers`, `checkouts`, `run`, `agents`, `session-context`, `jev-contract`, `jev-docs`, `jev-risk`, `jev-scenarios`, `jev-triage` and `jev-edit-guard`. `--json` prints these values as they are. The check that refuses a direct print has no exempt files left.

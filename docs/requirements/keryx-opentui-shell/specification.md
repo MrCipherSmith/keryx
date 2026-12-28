@@ -628,6 +628,11 @@ scheduled run on `main` runs all four. The macOS legs were cancelled there for
 lack of a runner so often that `main` was almost always red. On `main` the proof
 for the two macOS targets is therefore daily, not per push.
 
+*Since 2026-12-27:* a pull request that matches `changes.opentui` runs
+darwin-arm64 only when it changes the dependencies or the verifier
+(`changes.native_deps`). GitHub is short of Apple Silicon runners and often
+never starts the job. The daily run still covers all four targets.
+
 | N1 target | Runner |
 |---|---|
 | linux-x64 | `ubuntu-latest` |
@@ -793,8 +798,9 @@ missing was a real terminal.
 *Now:* `src/commands/shell-pty-launch.smoke.test.ts` allocates a pseudo-terminal
 with BSD `script(1)`, runs the shipped `bun src/cli.ts shell --provider fake
 --model fake-echo` inside it, and asserts on the bytes that reached the terminal.
-CI job **`TUI launches on a real pty (macOS)`** runs it on `macos-latest` on
-every PR and push to main, through `scripts/opentui-tests-no-skips.ts` so a
+CI job **`macOS real-host legs`** runs it on `macos-15-intel` on a pull request
+that touches what it exercises, and on `macos-latest` (arm64) once a day on
+`main`, through `scripts/opentui-tests-no-skips.ts` so a
 silently-closed gate fails the job instead of passing it green and empty.
 
 **What the smoke now proves, on darwin:**
@@ -829,7 +835,7 @@ silently-closed gate fails the job instead of passing it green and empty.
   repeat the vacuous-evidence mistake this smoke exists to correct. The suite
   gates on `darwin` + `/usr/bin/script` via `describe.skipIf`, never an early
   `return`. So O-3's "the TUI launches there" remains unproven on the two Linux
-  N1 legs and on darwin-x64 (the smoke runs on `macos-latest`, arm64, only).
+  N1 legs.
 - **O-4's install clause.** The smoke drives `bun src/cli.ts`, not a globally
   installed `keryx` binary, so "a global install launches the TUI" is still
   inferred rather than observed.

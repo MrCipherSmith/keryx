@@ -425,7 +425,8 @@ first.
   this list and not explicitly in `command.env` — is stripped before the
   hook process ever starts, not merely left unset.
 - **Timeouts**: per-registration `timeoutMs`, default 5000ms, clamped to
-  [1ms, 60000ms]. A hook that exceeds it is SIGKILLed (its whole process
+  [1ms, 60000ms]. The built-in gates that start `keryx` (`keryx.ctx-guard`,
+  `keryx.security-check-input`, `keryx.security-check-output`) have 15000ms. A hook that exceeds it is SIGKILLed (its whole process
   group on POSIX) and classified as a `timeout` failure. A hook that leaves a
   background process holding its stdout open (an escaped/detached
   grandchild, `setsid`-style) does not resolve early just because the hook
@@ -551,7 +552,7 @@ keryx hooks disable <id> [--user] [--acknowledge-gate-risk]
   $ keryx hooks list
   keryx.ctx-guard
     scope=builtin class=gate enabled=true appliesToChildAgents=true
-    events=PreToolUse matcher=Bash timeoutMs=5000
+    events=PreToolUse matcher=Bash timeoutMs=15000
     command: keryx ctx hook claude
   ...
   ```
