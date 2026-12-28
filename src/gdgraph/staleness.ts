@@ -3,6 +3,7 @@ import { lstat, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { revisionOperand } from "../lib/git-revision";
 import { gitCmd, readProvenance } from "../sync/provenance";
+import { collectSourceFiles, isIndexedSourcePath } from "./build";
 
 // W7 AC4 follow-up (flow 304 T8) — a real, previously-latent defect found
 // while wiring up the `modified` bucket below: `gitCmd`/`gitCmdResult`
@@ -81,7 +82,9 @@ export function gitStatusPorcelain(cwd: string): Promise<string | null> {
 //                             `.git/HEAD`'s own — when no provenance was
 //                             recorded for this build).
 //   - untracked/delete/rename/modify: `git status --porcelain=v1`, categorized
-//                             by status letter. A plain in-place content edit
+//                             by status letter. The first three count only when
+//                             the graph does not reflect them yet, so a rebuild
+//                             clears them before they are committed. A plain in-place content edit
 //                             (` M`/`M `) IS a trigger (W7 AC4 follow-up, flow
 //                             304 T8) — but only when the file's own mtime
 //                             postdates the build, so an edit already on disk
@@ -157,11 +160,11 @@ function gdgraphConfigPath(cwd: string): string {
 function categorizeStatusEntries(
   entries: string[],
   rootPrefix: string,
-): { added: string[]; deleted: string[]; renamed: string[]; modified: string[] } {
+): { added: string[]; deleted: string[]; renamed: { from: string; to: string }[]; modified: string[] } {
   const metaprojectPrefix = `${rootPrefix}.metaproject/`;
   const added: string[] = [];
   const deleted: string[] = [];
-  const renamed: string[] = [];
+  const renamed: { from: string; to: string }[] = [];
   const modified: string[] = [];
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i] ?? "";
@@ -196,7 +199,7 @@ function categorizeStatusEntries(
       continue;
     }
     if (indexStatus === "R" || worktreeStatus === "R") {
-      renamed.push(rawPath);
+      renamed.push({ from: origPath ?? rawPath, to: rawPath });
       continue;
     }
     if (indexStatus === "M" || worktreeStatus === "M") {
@@ -206,22 +209,76 @@ function categorizeStatusEntries(
   return { added, deleted, renamed, modified };
 }
 
-/** Keep a contaminated legacy snapshot stale until it has been rebuilt. */
-async function graphAdditions(cwd: string, rootPrefix: string, added: string[]): Promise<string[]> {
-  let nodes: string | undefined;
-  const relevant: string[] = [];
-  for (const candidate of added) {
-    if (candidate.endsWith("/") && candidate.startsWith(rootPrefix)) {
-      const relative = candidate.slice(rootPrefix.length);
-      const marker = await lstat(path.join(cwd, relative, ".git")).catch(() => undefined);
-      if (marker?.isFile() || marker?.isDirectory()) {
-        nodes ??= await readFile(nodesJsonlPath(cwd), "utf8").catch(() => undefined);
-        // JSON-escape the prefix the same way as the graph emitter.
-        const prefix = `"path":${JSON.stringify(relative).slice(0, -1)}`;
-        if (nodes !== undefined && !nodes.includes(prefix)) continue;
-      }
+/** The paths of the built graph's file nodes, or null when they cannot be read. */
+async function readGraphPaths(cwd: string): Promise<Set<string> | null> {
+  try {
+    const paths = new Set<string>();
+    for (const line of (await readFile(nodesJsonlPath(cwd), "utf8")).split("\n")) {
+      if (!line) continue;
+      const node = JSON.parse(line) as { path?: unknown };
+      if (typeof node.path === "string") paths.add(node.path);
     }
-    relevant.push(candidate);
+    return paths;
+  } catch {
+    return null;
+  }
+}
+
+const existsOnDisk = (file: string): Promise<boolean> => lstat(file).then(() => true, () => false);
+
+/**
+ * The added paths a rebuild would change the graph for: a source file the graph lacks, or one edited after the
+ * build. Files the build never indexes (docs, `.keryx/`) and new files it already holds are not triggers: they
+ * stay untracked after a rebuild, so naming them kept the graph stale for good.
+ */
+async function graphAdditions(
+  cwd: string, rootPrefix: string, added: string[], graph: Set<string> | null, builtAtMs: number,
+): Promise<string[]> {
+  if (graph === null) return added;
+  const relevant: string[] = [];
+  const outdated = async (file: string): Promise<boolean> =>
+    !graph.has(file) || ((await stat(path.join(cwd, file)).catch(() => null))?.mtimeMs ?? 0) > builtAtMs;
+  for (const candidate of added) {
+    // Git names an untracked folder once, with a trailing slash; it may hold the whole project.
+    const holdsProject = candidate.endsWith("/") && rootPrefix.startsWith(candidate);
+    if (!holdsProject && !candidate.startsWith(rootPrefix)) continue;
+    const relative = holdsProject ? "" : candidate.slice(rootPrefix.length);
+    if (relative !== "" && !relative.endsWith("/")) {
+      if (isIndexedSourcePath(relative) && await outdated(relative)) relevant.push(candidate);
+      continue;
+    }
+    const dir = relative.slice(0, -1);
+    const marker = dir === "" ? undefined : await lstat(path.join(cwd, dir, ".git")).catch(() => undefined);
+    if (marker?.isFile() || marker?.isDirectory()) {
+      // A nested checkout is not indexed; a graph built before that rule still holds its files.
+      if ([...graph].some((file) => file.startsWith(relative))) relevant.push(candidate);
+      continue;
+    }
+    if (dir !== "" && !isIndexedSourcePath(`${relative}x.ts`)) continue;
+    let files: string[];
+    try {
+      ({ files } = await collectSourceFiles(cwd, dir || "."));
+    } catch {
+      relevant.push(candidate);
+      continue;
+    }
+    for (const file of files) if (await outdated(file)) relevant.push(rootPrefix + file);
+    // A file of the graph that has since left this untracked folder: git has no status entry for it.
+    for (const file of graph) {
+      if (file.startsWith(relative) && !files.includes(file) && !(await existsOnDisk(path.join(cwd, file)))) relevant.push(rootPrefix + file);
+    }
+  }
+  return relevant;
+}
+
+/** The deleted or renamed-away paths the graph still holds; a rebuild drops them while git still lists them. */
+async function graphRemovals(cwd: string, rootPrefix: string, removed: string[], graph: Set<string> | null): Promise<string[]> {
+  if (graph === null) return removed;
+  const relevant: string[] = [];
+  for (const candidate of removed) {
+    if (!candidate.startsWith(rootPrefix)) continue;
+    const relative = candidate.slice(rootPrefix.length);
+    if (graph.has(relative) && !(await existsOnDisk(path.join(cwd, relative)))) relevant.push(candidate);
   }
   return relevant;
 }
@@ -389,15 +446,25 @@ export async function checkGraphStaleness(
     // can itself contain "\n"), so entries are split on "\0", not "\n".
     const entries = porcelain.split("\0").filter((entry) => entry.length > 0);
     const { added, deleted, renamed, modified } = categorizeStatusEntries(entries, rootPrefix);
-    const relevantAdditions = await graphAdditions(cwd, rootPrefix, added);
+    // Each of these triggers is checked against the graph itself: git lists the same path before and after a
+    // rebuild, until it is committed.
+    const graph = added.length + deleted.length + renamed.length > 0 ? await readGraphPaths(cwd) : null;
+    const relevantAdditions = await graphAdditions(cwd, rootPrefix, added, graph, nodesStat.mtimeMs);
+    const relevantDeletions = await graphRemovals(cwd, rootPrefix, deleted, graph);
+    const relevantRenames: string[] = [];
+    for (const { from, to } of renamed) {
+      const moved = (await graphRemovals(cwd, rootPrefix, [from], graph)).length > 0
+        || (await graphAdditions(cwd, rootPrefix, [to], graph, nodesStat.mtimeMs)).length > 0;
+      if (moved) relevantRenames.push(to);
+    }
     if (relevantAdditions.length > 0) {
       reasons.push(nameFiles("an untracked or newly added file exists in the working tree", relevantAdditions));
     }
-    if (deleted.length > 0) {
-      reasons.push(nameFiles("a tracked file was deleted in the working tree", deleted));
+    if (relevantDeletions.length > 0) {
+      reasons.push(nameFiles("a tracked file was deleted in the working tree", relevantDeletions));
     }
-    if (renamed.length > 0) {
-      reasons.push(nameFiles("a file was renamed (staged) in the working tree", renamed));
+    if (relevantRenames.length > 0) {
+      reasons.push(nameFiles("a file was renamed (staged) in the working tree", relevantRenames));
     }
     // W7 AC4 follow-up (flow 304 T8): a pure content edit is a trigger too,
     // but ONLY when the file's own mtime postdates the graph's build — an

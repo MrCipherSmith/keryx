@@ -695,7 +695,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         aria-expanded={matches.length > 0 ? true : undefined}
         aria-controls={matches.length > 0 ? listId : undefined}
         aria-activedescendant={matches.length > 0 ? `${listId}-opt-${active}` : undefined}
-        placeholder={disabledReason ?? replyPlaceholder ?? (busy ? `${waitingForUser ? "keryx is waiting for your answer above" : "keryx is working"}. ${sendKey === "enter" ? "Enter" : `${MOD}Return`} queues your next message` : "Ask keryx, or type / for commands")}
+        placeholder={disabledReason ?? replyPlaceholder ?? (busy ? `${waitingForUser ? "Answer above" : "keryx is working"}. ${sendKey === "enter" ? "Enter" : `${MOD}Return`} queues your next message` : "Ask keryx, or type / for commands")}
         onChange={(e) => {
           setText(e.target.value);
           setCaret(e.target.selectionStart ?? e.target.value.length);

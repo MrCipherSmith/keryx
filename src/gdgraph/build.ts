@@ -246,7 +246,13 @@ async function openImportCache(projectRoot: string, dataDir?: string): Promise<F
   }
 }
 
-async function collectSourceFiles(projectRoot: string): Promise<SourceCollection> {
+/** Whether a build indexes a file at this project-relative path, going by its name and folders alone. */
+export function isIndexedSourcePath(file: string): boolean {
+  return SOURCE_EXTENSIONS.includes(path.extname(file)) && !path.posix.dirname(file).split("/").some((dir) => IGNORE_DIRS.has(dir));
+}
+
+/** The source files a build indexes, or only those under `startDir` (project-relative). */
+export async function collectSourceFiles(projectRoot: string, startDir = "."): Promise<SourceCollection> {
   const result: string[] = [];
   const skippedDirectories: string[] = [];
   const checkoutBoundaries = new Map<string, boolean>();
@@ -288,7 +294,7 @@ async function collectSourceFiles(projectRoot: string): Promise<SourceCollection
     }
   }
 
-  await walk(".");
+  await walk(startDir);
   return { files: result.sort(), skippedDirectories: skippedDirectories.sort(), checkoutBoundaries };
 }
 

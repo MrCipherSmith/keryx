@@ -95,6 +95,73 @@ test("an existing graph containing a linked worktree still requests a rebuild", 
   expect(result.reasons.join(" ")).toContain(".review-checkout/");
 });
 
+const STORED = [".metaproject", "data", "gdgraph", "storage", "nodes.jsonl"];
+/** What a rebuild does for this check: the graph holds exactly these files and is newer than every edit so far. */
+async function rebuild(files: string[], dir = root): Promise<void> {
+  await writeFile(path.join(dir, ...STORED), files.map((file) => JSON.stringify({ id: file, kind: "file", path: file }) + "\n").join(""));
+  const soon = new Date(Date.now() + 1000);
+  await utimes(path.join(dir, ...STORED), soon, soon);
+}
+
+test("untracked files a build never indexes do not stale the graph", async () => {
+  for (const file of [".keryx/sandbox-policy.json", "openspec/specs/checkout/spec.md", "NOTES.md", "dist/out.js", "web/build/out.js"]) {
+    await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await writeFile(path.join(root, file), "x\n");
+  }
+  expect(await checkGraphStaleness(root)).toEqual({ status: "fresh", reasons: [] });
+});
+
+test("a rebuild clears untracked, deleted and renamed files before they are committed", async () => {
+  await writeFile(path.join(root, "src", "gone.ts"), "export const gone = true;\n");
+  git(root, ["add", "-A"]);
+  git(root, ["commit", "-q", "-m", "a second file"]);
+  await recordProvenance(root, "gdgraph", new Date().toISOString());
+  await rebuild(["src/a.ts", "src/gone.ts"]);
+  expect((await checkGraphStaleness(root)).status).toBe("fresh");
+
+  await rm(path.join(root, "src", "gone.ts"));
+  git(root, ["mv", "src/a.ts", "src/moved.ts"]);
+  await mkdir(path.join(root, "lib", "deep"), { recursive: true });
+  await writeFile(path.join(root, "lib", "deep", "new.ts"), "export const n = 1;\n");
+  const before = (await checkGraphStaleness(root)).reasons.join(" ");
+  for (const file of ["src/gone.ts", "src/moved.ts", "lib/deep/new.ts"]) expect(before).toContain(file);
+
+  await rebuild(["src/moved.ts", "lib/deep/new.ts"]);
+  expect(await checkGraphStaleness(root)).toEqual({ status: "fresh", reasons: [] });
+});
+
+test("an untracked file the graph holds stales it again when it is edited or removed", async () => {
+  await mkdir(path.join(root, "lib"));
+  for (const name of ["one.ts", "two.ts"]) await writeFile(path.join(root, "lib", name), "export const n = 1;\n");
+  await rebuild(["src/a.ts", "lib/one.ts", "lib/two.ts"]);
+  expect((await checkGraphStaleness(root)).status).toBe("fresh");
+
+  const later = new Date(Date.now() + 5000);
+  await utimes(path.join(root, "lib", "one.ts"), later, later);
+  const edited = (await checkGraphStaleness(root)).reasons.join(" ");
+  expect(edited).toContain("lib/one.ts");
+  expect(edited).not.toContain("lib/two.ts");
+
+  await rebuild(["src/a.ts", "lib/one.ts", "lib/two.ts"]);
+  await utimes(path.join(root, "lib", "one.ts"), new Date(0), new Date(0));
+  await rm(path.join(root, "lib", "two.ts"));
+  expect((await checkGraphStaleness(root)).reasons.join(" ")).toContain("lib/two.ts");
+});
+
+test("in a repository with several projects only this project's files count", async () => {
+  const project = path.join(root, "packages", "proj");
+  await mkdir(path.join(project, "src"), { recursive: true });
+  await mkdir(path.dirname(path.join(project, ...STORED)), { recursive: true });
+  await writeFile(path.join(project, "src", "a.ts"), "export const a = 1;\n");
+  await recordProvenance(project, "gdgraph", new Date().toISOString());
+  await rebuild(["src/a.ts"], project);
+  await writeFile(path.join(root, "src", "sibling.ts"), "export const s = 1;\n");
+  // The whole project is untracked: git reports only "packages/".
+  expect(await checkGraphStaleness(project)).toEqual({ status: "fresh", reasons: [] });
+  await writeFile(path.join(project, "src", "b.ts"), "export const b = 1;\n");
+  expect((await checkGraphStaleness(project)).reasons.join(" ")).toContain("packages/proj/src/b.ts");
+});
+
 test("AFC-10 trigger 1/5 — a new commit since the build invalidates the snapshot", async () => {
   await writeFile(path.join(root, "src", "b.ts"), "export const b = 1;\n");
   git(root, ["add", "-A"]);
