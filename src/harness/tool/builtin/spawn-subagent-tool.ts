@@ -1684,8 +1684,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             parentSessionId,
             spawnKind,
             inheritedHookIds: deps.hooks.inheritedHookIds(),
-          });
-          return fire.tightened;
+          }, toolCtx?.signal === undefined ? {} : { signal: toolCtx.signal });
+          return toolCtx?.signal?.aborted === true ? "deny" : fire.tightened;
         } catch {
           // Flow 306 fix (review round 1, finding 10): `HookRuntime.fire()`
           // is not expected to reject (runtime.ts's own `runOneHook` now

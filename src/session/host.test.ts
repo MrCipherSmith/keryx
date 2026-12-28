@@ -18,7 +18,9 @@ import { provenRefusal, readSavedRefusal } from "./refusal";
 import { executeReasoningCommand } from "./commands/reasoning";
 import { superviseSpawnedProcess } from "../harness/tool/builtin/background-job-registry";
 import { tasksIntegrationsCommands } from "./commands/tasks-integrations";
-import { readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHookRuntime } from "../harness/hooks/runtime";
+import { createRealHookRunner } from "../harness/hooks/runner";
+import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { NativeRoutingBudgetStore } from "./native-routing-budget";
 import { normalizeRoutingConfig } from "../harness/routing/config";
 import { RoutingBudgetLedger } from "../harness/routing/routing-budget";
@@ -41,12 +43,12 @@ function record(): Control["SessionRecord"] {
     capabilities: { literalText: true, attachments: false, attachmentReason: "typed-artifact-contract-required", commandCatalogue: true, modelRouting: true },
   };
 }
-async function fixture(scripts = [okReply], autoApprove = true, opening = false, now?: () => number, authorizeAction: NonNullable<SessionHostOptions["authorizeAction"]> = async () => true, commandContributions?: NativeCommandContribution[], projectContext?: SessionProjectReadPort, analysis?: NativeRuntimeOptions["analysis"], localOptions: { spawner?: NativeRuntimeOptions["spawner"]; authorizeInspection?: SessionHostOptions["authorizeInspection"]; authorizeOwnedControl?: SessionHostOptions["authorizeOwnedControl"]; privateControlDir?: boolean; allowSubagents?: boolean; providerId?: string; lifecycle?: SessionHostOptions["lifecycle"]; availability?: NativeRuntimeOptions["availability"]; classify?: NativeRuntimeOptions["classify"]; resolveProvider?: NativeRuntimeOptions["resolveProvider"]; onApprove?: () => void; routingEnabled?: boolean; routing?: Control["SessionConfig"]["routing"]; reasoningEffort?: Control["SessionConfig"]["reasoningEffort"]; authorizeSelection?: SessionHostOptions["authorizeSelection"]; routingBudgetStore?: NativeRoutingBudgetStore; decisionTtlMs?: number; authorizeQueued?: SessionHostOptions["authorizeQueued"] } = {}) {
+async function fixture(scripts = [okReply], autoApprove = true, opening = false, now?: () => number, authorizeAction: NonNullable<SessionHostOptions["authorizeAction"]> = async () => true, commandContributions?: NativeCommandContribution[], projectContext?: SessionProjectReadPort, analysis?: NativeRuntimeOptions["analysis"], localOptions: { spawner?: NativeRuntimeOptions["spawner"]; deps?: NativeRuntimeOptions["deps"]; authorizeInspection?: SessionHostOptions["authorizeInspection"]; authorizeOwnedControl?: SessionHostOptions["authorizeOwnedControl"]; privateControlDir?: boolean; allowSubagents?: boolean; providerId?: string; lifecycle?: SessionHostOptions["lifecycle"]; availability?: NativeRuntimeOptions["availability"]; classify?: NativeRuntimeOptions["classify"]; resolveProvider?: NativeRuntimeOptions["resolveProvider"]; onApprove?: () => void; routingEnabled?: boolean; routing?: Control["SessionConfig"]["routing"]; reasoningEffort?: Control["SessionConfig"]["reasoningEffort"]; authorizeSelection?: SessionHostOptions["authorizeSelection"]; routingBudgetStore?: NativeRoutingBudgetStore; decisionTtlMs?: number; authorizeQueued?: SessionHostOptions["authorizeQueued"] } = {}) {
   const root = await mkdtemp(join(tmpdir(), "keryx-native-host-")); roots.push(root);
   const cwd = join(root, "checkout");
   const init = Bun.spawn(["git", "init", cwd], { stdout: "ignore", stderr: "pipe" }); expect(await init.exited).toBe(0);
   const provider = scriptedProvider(scripts);
-  const runtime = createNativeSessionRuntime({ cwd, ...(localOptions.availability === undefined ? {} : { availability: localOptions.availability }), ...(localOptions.classify === undefined ? {} : { classify: localOptions.classify }), ...(localOptions.routingBudgetStore === undefined ? {} : { routingBudgetStore: localOptions.routingBudgetStore }), ...(localOptions.resolveProvider === undefined ? {} : { resolveProvider: localOptions.resolveProvider }), ...(localOptions.allowSubagents ? { allowSubagents: true } : {}), provider: provider.provider, providerId: localOptions.providerId ?? "scripted", modelId: "m", ...(localOptions.spawner === undefined ? {} : { spawner: localOptions.spawner }), ...(analysis === undefined ? {} : { analysis }), ...(commandContributions === undefined ? {} : { commandContributions }), ...(autoApprove ? { approve: async (_name: string, _input: string, meta?: { fingerprint: string }) => { localOptions.onApprove?.(); return { approved: true, ...(meta === undefined ? {} : { fingerprint: meta.fingerprint }) }; } } : {}) });
+  const runtime = createNativeSessionRuntime({ cwd, ...(localOptions.availability === undefined ? {} : { availability: localOptions.availability }), ...(localOptions.classify === undefined ? {} : { classify: localOptions.classify }), ...(localOptions.routingBudgetStore === undefined ? {} : { routingBudgetStore: localOptions.routingBudgetStore }), ...(localOptions.resolveProvider === undefined ? {} : { resolveProvider: localOptions.resolveProvider }), ...(localOptions.allowSubagents ? { allowSubagents: true } : {}), ...(localOptions.deps === undefined ? {} : { deps: localOptions.deps }), provider: provider.provider, providerId: localOptions.providerId ?? "scripted", modelId: "m", ...(localOptions.spawner === undefined ? {} : { spawner: localOptions.spawner }), ...(analysis === undefined ? {} : { analysis }), ...(commandContributions === undefined ? {} : { commandContributions }), ...(autoApprove ? { approve: async (_name: string, _input: string, meta?: { fingerprint: string }) => { localOptions.onApprove?.(); return { approved: true, ...(meta === undefined ? {} : { fingerprint: meta.fingerprint }) }; } } : {}) });
   const workspace: SessionWorkspacePort = { verify: async () => ({ ok: true, baseline: digest }), checkpoint: async () => ({ ok: true, baseline: digest }) };
   const initial = record(); initial.config.routing.enabled = localOptions.routingEnabled === true; if (localOptions.routing !== undefined) initial.config.routing = structuredClone(localOptions.routing); if (localOptions.reasoningEffort !== undefined) initial.config.reasoningEffort = localOptions.reasoningEffort; if (localOptions.providerId !== undefined) { initial.config.baselineCandidateId = `${localOptions.providerId}:m`; initial.config.routing.candidateIds = [`${localOptions.providerId}:m`]; initial.config.routing.fallbackCandidateId = `${localOptions.providerId}:m`; }
   const host = await createSessionHost({ cwd, dataDir: join(root, "state"), record: { ...initial, state: opening ? "opening" : "idle" }, runtime,
@@ -1752,6 +1754,28 @@ test("interrupt is a fresh exact current-turn control that stops a real pending 
     expect("result" in result && result.result).toEqual({ status: "stopped" }); expect((await host.inspect()).activeRunId).toBe(null); expect(provider.requests).toHaveLength(1);
   } finally { await host.dispose(); }
 });
+
+test.each([["UserPromptSubmit", 0], ["PreToolUse", 1]] as const)("interrupt ends a turn whose %s gate is still running, and the session stays usable", async (event, requestsBefore) => {
+  // A gate that would hold the turn far longer than an interrupt waits for it to settle.
+  const marker = join(await mkdtemp(join(tmpdir(), "keryx-slow-gate-")), "started"); roots.push(join(marker, ".."));
+  const hooks = { sessionId: "native", runId: "hooks", runtime: createHookRuntime({
+    registrations: [{ id: "slow-gate", event, matcher: "*", class: "gate", timeoutMs: 20_000, runsIn: "unsandboxed", network: "none", appliesToChildAgents: true, profiles: [], enabled: true, scope: "user", order: 0,
+      handler: { kind: "command", argv: [process.execPath, "-e", `require("node:fs").writeFileSync(${JSON.stringify(marker)}, String(process.pid)); setInterval(() => {}, 1000);`] } }],
+    runner: createRealHookRunner({ projectRoot: tmpdir() }), clock: () => new Date(0).toISOString(), profileId: "monitored-trusted-local", interactive: true, sessionId: "native", runId: "hooks", projectRoot: tmpdir() }) };
+  const { host, provider } = await fixture([callRound("read", "read_file", JSON.stringify({ path: "note.txt" })), okReply], true, false, undefined, async () => true, undefined, undefined, undefined, { deps: { hooks }, authorizeOwnedControl: async () => true });
+  try {
+    expect((await message(host, "gated", "Read the note")).status).toBe("admitted");
+    for (let i = 0; i < 500 && !existsSync(marker); i++) await Bun.sleep(10);
+    const row = await host.inspect(); const cat = await host.catalogue(); const request: Control["CommandInvoke"] = { commandName: "interrupt", arguments: {},
+      catalogueDigest: cat.catalogueDigest, expectedSessionVersion: row.version, expectedConfigVersion: 1, controller: { controllerLeaseId: "controller", expectedControllerVersion: 1 }, busyPolicy: "reject" };
+    const result = await host.apply({ kind: "command", operationId: "stop-gated", payloadDigest: canonicalDigest(request), actorId: "human", request });
+    expect(result).toMatchObject({ status: "applied", result: { status: "stopped" } });
+    expect(await host.inspect()).toMatchObject({ state: "idle", activeRunId: null });
+    // Nothing ran past the gate, and the gate's own process is gone.
+    expect(provider.requests).toHaveLength(requestsBefore);
+    const pid = Number(await readFile(marker, "utf8")); expect(() => process.kill(pid, 0)).toThrow();
+  } finally { await host.dispose(); }
+}, 15_000);
 
 test("applying a queued config emits real suspension for later inputs pinned to the prior config", async () => {
   const { host, provider } = await fixture(); let release!: () => void; const wait = new Promise<void>((resolve) => { release = resolve; }); const original = provider.provider.stream;

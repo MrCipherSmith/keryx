@@ -57,6 +57,12 @@ export interface HookRunRequest {
    * the prior behavior (no refusal beyond `SandboxProfile.required`).
    */
   isolationRequired?: boolean;
+  /**
+   * Stops the hook before its time limit, the same way the limit does: its
+   * process group is killed and the result reads `timedOut: true`, so a gate
+   * that was cut short refuses and never allows.
+   */
+  signal?: AbortSignal;
 }
 
 export interface HookRunResult {
@@ -131,6 +137,7 @@ interface SpawnCollectOptions {
   stdin: string;
   timeoutMs: number;
   maxOutputBytes: number;
+  signal?: AbortSignal;
 }
 
 interface SpawnCollectResult {
@@ -155,7 +162,7 @@ interface SpawnCollectResult {
  */
 const CLOSE_GRACE_MS = 500;
 
-/** Spawn one command, feed stdin, cap output, and SIGKILL (process-group where possible) on timeout. Never hangs, even past an escaped grandchild holding stdio open. */
+/** Spawn one command, feed stdin, cap output, and SIGKILL (process-group where possible) on timeout or abort. Never hangs, even past an escaped grandchild holding stdio open. */
 function spawnAndCollect(cmdPath: string, args: string[], opts: SpawnCollectOptions): Promise<SpawnCollectResult> {
   return new Promise((resolve) => {
     let settled = false;
@@ -192,6 +199,7 @@ function spawnAndCollect(cmdPath: string, args: string[], opts: SpawnCollectOpti
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", cutShort);
       if (graceTimer !== undefined) clearTimeout(graceTimer);
       // Best-effort: unblock anything still holding these fds so the
       // process itself doesn't linger on our account.
@@ -224,11 +232,13 @@ function spawnAndCollect(cmdPath: string, args: string[], opts: SpawnCollectOpti
       graceTimer = setTimeout(() => finish(exitCode), CLOSE_GRACE_MS);
     };
 
-    const timer = setTimeout(() => {
+    const cutShort = (): void => {
       timedOut = true;
       killChild();
       armGraceTimer();
-    }, opts.timeoutMs);
+    };
+    const timer = setTimeout(cutShort, opts.timeoutMs);
+    opts.signal?.addEventListener("abort", cutShort, { once: true });
 
     child.on("error", (err) => {
       spawnError = err.message;
@@ -341,6 +351,9 @@ export function createRealHookRunner(opts: CreateRealHookRunnerOptions): HookPro
         spawnArgs = wrapped.command.argv.slice(1);
       }
 
+      if (req.signal?.aborted === true) {
+        return { exitCode: null, stdout: "", stderr: "", timedOut: true, durationMs: now() - startedAt };
+      }
       const timeoutMs = clampTimeout(req.timeoutMs);
       const collected = await spawnAndCollect(spawnPath, spawnArgs, {
         cwd: resolvedCwd,
@@ -348,6 +361,7 @@ export function createRealHookRunner(opts: CreateRealHookRunnerOptions): HookPro
         stdin: req.stdin,
         timeoutMs,
         maxOutputBytes,
+        ...(req.signal !== undefined ? { signal: req.signal } : {}),
       });
       return {
         exitCode: collected.exitCode,
