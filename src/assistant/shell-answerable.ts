@@ -48,6 +48,12 @@ export interface ShellContext {
    * SEC-01: a link `notes -> ~/.ssh` makes `cat notes/id_rsa` read outside). Absent: words are checked lexically only.
    */
   readonly pathInside?: (relative: string) => boolean;
+  /**
+   * The wider list applies: reads of GitHub, more build and test tools, programs that only print (`gh pr list`, `go test`;
+   * owner decision 2026-12-28, `widerListRefusal`). Only for a command `callOwnerRisk` (owner-risk.ts) already found
+   * harmless: that is what tells a `gh api` that reads from one that writes. Any other program is still refused.
+   */
+  readonly widerList?: boolean;
 }
 
 /** Where the command stands as its simple commands run: the folder `cd` moved to, relative to the project root. */
@@ -504,7 +510,46 @@ function simpleCommandRefusal(head: string, args: readonly string[], context: Sh
     const parsed = operandsOf(args, { flags: ["--check", "-c", "--list-different", "-l"] });
     return parsed.ok ? undefined : `prettier ${parsed.option}`;
   }
-  return head;
+  return context.widerList === true ? widerListRefusal(head, args) : head;
+}
+
+/** Verbs of `gh` and `glab` that only read; their `api` is judged by owner-risk.ts, which leaves only a GET. */
+const GH_READS: ReadonlySet<string> = new Set(["list", "view", "diff", "checks", "status"]);
+/** Programs that only print what they are given or what this machine says of itself. */
+const PRINTS: ReadonlySet<string> = new Set(["echo", "printf", "pwd", "date", "which", "whoami", "uname", "df"]);
+/** Builds, tests and checks of a project, by the first word after the program; `null`: whatever it is given. */
+const PROJECT_TOOLS: ReadonlyMap<string, ReadonlySet<string> | null> = new Map<string, ReadonlySet<string> | null>([
+  ["go", new Set(["test", "build", "vet", "list", "version"])],
+  ["make", new Set(["build", "test", "check", "lint", "typecheck"])],
+  ["swift", new Set(["build", "test"])],
+  ["dotnet", new Set(["build", "test"])],
+  ["gradle", new Set(["build", "test", "check"])],
+  ["mvn", new Set(["compile", "test", "verify"])],
+  ["ruff", new Set(["check"])],
+  ["docker", new Set(["ps", "images", "logs", "version"])],
+  ["pytest", null],
+  ["mypy", null],
+]);
+/** Options that name a program to run, a file to write or another folder to work in. */
+const REACHING_OPTION = /^(--?(exec|toolexec|vettool|overlay|modfile|ldflags|gcflags|o|output(-.*)?|C|f|file|makefile|directory|eval|init-script|fix|unsafe-fixes|config(-file)?|settings|install-types|basetemp|rootdir|report(-.*)?|.*-report|junit.*|p|python-executable|host|H|context|c|D.*|I|include-dir)|-(?!count|cover)[oCfpcHDI].+)(=.*)?$/;
+
+/** Why `head args`, which is on none of the lists above, stays the operator's with `widerList`, or undefined when it does not. */
+function widerListRefusal(head: string, args: readonly string[]): string | undefined {
+  if (PRINTS.has(head)) return undefined;
+  const [area = "", verb = ""] = args;
+  if (head === "gh" || head === "glab") {
+    // `--jq env` prints the environment, tokens included.
+    if (args.some((arg) => /env/i.test(arg))) return `${head} reading the environment`;
+    if (area === "api" || area === "status" || area === "search") return undefined;
+    return area === "auth" || area.startsWith("-") || !GH_READS.has(verb) ? `${head} ${area} ${verb}`.trim() : undefined;
+  }
+  const verbs = PROJECT_TOOLS.get(head);
+  if (verbs === undefined) return head;
+  if (verbs !== null && !verbs.has(area)) return `${head} ${area}`.trim();
+  // `make test clean`: every target counts.
+  const more = head === "make" || head === "gradle" || head === "mvn" ? args.find((arg) => !arg.startsWith("-") && !verbs?.has(arg)) : undefined;
+  const reaching = more ?? args.find((arg) => REACHING_OPTION.test(arg));
+  return reaching === undefined ? undefined : `${head} ${reaching}`;
 }
 
 function answerableAt(command: string, context: ShellContext, depth: number): ShellVerdict {

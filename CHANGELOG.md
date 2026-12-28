@@ -15,6 +15,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
+- The assistant may answer more permission requests of the project sessions it drives by itself: reads of GitHub (`gh pr list`, `gh api` GET), the usual build and test tools, and programs that only print. Deleting, pushing, credentials, changes on GitHub, code written on the command line and programs keryx does not know still wait for you.
 - `keryx health run --changed` lists, and counts in the gate, only findings in changed and untracked files. Until now it reported the whole project. Failing tests always count, scores still cover the whole project, and the output says how many findings were left out. `keryx flow complete` still judges all of them.
 - When the provider limits requests, `keryx review next --run` and the `review_dispatch` tool retry the limited reviewers with half as many at once, at most twice, instead of once at full width.
 - `keryx review agents` refuses a plan in which a validator is the same agent as one whose work it checks.

@@ -164,6 +164,24 @@ describe("assistantMayAnswer: the dangerous requests stay the operator's", () =>
     expect(assistantMayAnswer(row({ args: JSON.stringify({ command: "keryx update" }) }), undefined, dir).ok).toBe(false);
   });
 
+  test("a read of GitHub and the usual build and test tools are the assistant's; what risks something, code on the line and unknown programs are not", () => {
+    const may = (command: string): boolean => assistantMayAnswer(row({ args: command }), undefined, dir).ok;
+    for (const command of [
+      "gh pr list", "gh pr list --author @me --json number,title", "gh pr view 5 --comments", "gh run list", "gh api repos/a/b/pulls", "gh search prs keryx", "gh run view 7 --log",
+      "go test ./...", "make build", "pytest -q tests", "go test -count=1 ./...", "docker ps", "date", "gh pr list | head -5", "gh pr list && git status",
+    ]) {
+      expect({ command, may: may(command) }).toEqual({ command, may: true });
+      expect({ command, listed: shellAnswerable(command).ok }).toEqual({ command, listed: false });
+    }
+    for (const command of [
+      "gh pr merge 5", "gh pr close 5", "gh pr comment 5 -b hi", "gh pr create -t x", "gh issue create -t x", "gh api -X DELETE repos/a/b", "gh api repos/a/b/issues -f title=x", "gh auth token", "gh repo delete a/b",
+      `python3 -c "print(1)"`, "python3 - <<'PY'\nprint(1)\nPY", "cat a.py | python3", "python3 x.py", "gh api user --jq env", "gh api user -qenv", "jq -n env", "ps eww", "diskutil eraseDisk x", "arch rm x", "script -c x", "make test clean", "go test -exec ./x ./...", "go build -o ../x", "make -f ../x test", "gh auth status --show-token", "docker exec c sh", `node -e "1"`, "node -p 1", "curl https://example.com", "cat ~/notes.txt", "gh pr list > out.txt",
+      "git log --output=x", "rg --pre ./x foo", "sudo make", "env make", "docker push a/b", "kubectl delete pod x", "npm install left-pad", "sed -i s/a/b/ src/a.ts",
+    ]) {
+      expect({ command, may: may(command) }).toEqual({ command, may: false });
+    }
+  });
+
   test("a read outside the project is the operator's", () => {
     for (const args of [
       "/etc/passwd", "../other/secret", "~/.ssh/id_rsa", JSON.stringify({ path: "/Users/x/.aws/credentials" }), JSON.stringify({ paths: ["src/a.ts", "../../b"] }),
