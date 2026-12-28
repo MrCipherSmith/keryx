@@ -59,6 +59,7 @@ Resolution order:
 | dependency-update | quality | Plan and verify dependency upgrades. | gdskills/quality/dependency-update/SKILL.md |
 | deploy | quality | Run deployment pre-flight checks and deployment workflow summaries. | gdskills/quality/deploy/SKILL.md |
 | deprecation-path | quality | Retire a spelling this project publishes without breaking the callers nobody can enumerate. | gdskills/quality/deprecation-path/SKILL.md |
+| folio | quality | Make a folio: one self-contained HTML page to read, share or export to PDF, designed for its subject and checked in a render. | gdskills/quality/folio/SKILL.md |
 | fresh-eyes | quality | Doubt work still in flight from a reader who was never told why it works. | gdskills/quality/fresh-eyes/SKILL.md |
 | git-publish | quality | Write commits, push branches and open pull requests with explicit staging, hook, upstream, force and PR-body rules. | gdskills/quality/git-publish/SKILL.md |
 | metaproject-security | quality | Check Metaproject Security policies for prompts, external content, memory/wiki/report writes, PII, secrets, prompt injection, and data exfiltration. | gdskills/quality/metaproject-security/SKILL.md |
