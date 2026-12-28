@@ -8,10 +8,10 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ensureAssistantWorkspace } from "../acp/assistant-workspace";
+import { TELEGRAM_FILES_FOLDER } from "../harness/images/sent-files";
 import { type BotApi, type BotMessage, isBotApiError, TELEGRAM_MAX_DOWNLOAD_BYTES } from "../remote/types";
 import type { AttachmentKind, TaggedAttachment } from "./attachment-tag";
 
-const FOLDER = "telegram-files";
 export const ATTACHMENT_KEEP_MS = 7 * 24 * 60 * 60_000;
 export const ATTACHMENTS_MAX_BYTES = 500 * 1024 * 1024;
 const NAME_MAX = 80;
@@ -72,7 +72,7 @@ function extensionOf(file: IncomingAttachment, telegramPath: string): string {
 }
 
 function attachmentsFolder(workspace: string): string {
-  const folder = path.join(ensureAssistantWorkspace(workspace), FOLDER);
+  const folder = path.join(ensureAssistantWorkspace(workspace), TELEGRAM_FILES_FOLDER);
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   // The chat's agent can write in its workspace: a link it left here must not lead the files elsewhere.
   if (!lstatSync(folder).isDirectory()) throw new AttachmentError("the folder for files is not a folder");

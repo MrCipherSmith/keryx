@@ -20,6 +20,7 @@ import { bindingAfter, bindThinking, replayItemsByData, type ThinkingBinding } f
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
 import { budgetTokens, nativeReasoningProfile, planNativeEffort, profileWire, type NativeReasoningProfileResolver } from "../native-reasoning";
 import { isTransportFailure, retryableFor, withRetryAfter } from "../provider-port";
+import { sendableImages } from "../../images/image-wire";
 import { linkToolCalls } from "../tool-call-linking";
 import type {
   NormalizedError,
@@ -305,7 +306,7 @@ export function toAnthropicMessages(messages: readonly NormalizedMessage[]): Rec
     if (message.role === "tool" && linked.linkedToolCallId !== undefined) {
       out.push({
         role: "user",
-        content: [{ type: "tool_result", tool_use_id: linked.linkedToolCallId, content: message.content }],
+        content: [{ type: "tool_result", tool_use_id: linked.linkedToolCallId, content: toolResultContent(message) }],
       });
       continue;
     }
@@ -336,6 +337,16 @@ export function toAnthropicMessages(messages: readonly NormalizedMessage[]): Rec
     });
   }
   return out;
+}
+
+/** A result's text, and the pictures it opened after it. */
+function toolResultContent(message: NormalizedMessage): string | Record<string, unknown>[] {
+  const images = sendableImages(message);
+  if (images.length === 0) return message.content;
+  return [
+    ...(message.content.length > 0 ? [{ type: "text", text: message.content }] : []),
+    ...images.map(({ mime, data }) => ({ type: "image", source: { type: "base64", media_type: mime, data } })),
+  ];
 }
 
 function parseToolInput(rawArguments: string): Record<string, unknown> {
@@ -636,7 +647,7 @@ export class AnthropicProvider implements ProviderPort {
       structuredOutput: false,
       reasoningMetadata: true,
       promptCaching: false,
-      vision: false,
+      vision: true,
       tokenCounting: false,
       modelListing: false,
     };

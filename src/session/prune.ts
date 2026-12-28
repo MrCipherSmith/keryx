@@ -36,7 +36,7 @@
 // This module takes the session dir from its caller and never resolves a
 // config-dir path itself (see the note in `./paths.ts`).
 
-import { estimateMessageTokens } from "../harness/provider/context-guard";
+import { estimateMessageTokens, imageTokens } from "../harness/provider/context-guard";
 import { isInsideToolOutputDir, writeToolOutputFile } from "../harness/tool/output-spill";
 import { linesOutsideHunks } from "../lib/hunk-body";
 import type { NormalizedMessage } from "../harness/provider/types";
@@ -268,7 +268,7 @@ export function planPrune(
     if (m === undefined || m.role !== "tool") {
       continue;
     }
-    total += tokens(m.content);
+    total += tokens(m.content) + imageTokens(m);
     if (i >= batchStart) {
       continue; // the current batch: counted, never outside
     }
@@ -340,7 +340,7 @@ export function planPrune(
     if (m === undefined || grouped.has(i) || isClearedToolResult(m)) {
       continue;
     }
-    const saving = tokens(m.content) - tokens(clearedPlaceholder(m.spillPath));
+    const saving = tokens(m.content) + imageTokens(m) - tokens(clearedPlaceholder(m.spillPath));
     if (saving > 0) {
       entries.push({ index: i, saving });
     }
@@ -459,7 +459,7 @@ export async function pruneToolOutputs(history: NormalizedMessage[], opts: Prune
       continue;
     }
     const filePath = await fullTextPath(m, opts.sessionDir, `pruned-${entry.index}`);
-    const { spillPath: _stale, ...rest } = m;
+    const { spillPath: _stale, images: _cleared, ...rest } = m;
     history[entry.index] = {
       ...rest,
       content: clearedPlaceholder(filePath),
@@ -467,7 +467,7 @@ export async function pruneToolOutputs(history: NormalizedMessage[], opts: Prune
       ...(filePath !== undefined ? { spillPath: filePath } : {}),
     };
     pruned += 1;
-    savedTokens += tokens(m.content) - tokens(clearedPlaceholder(filePath));
+    savedTokens += tokens(m.content) + imageTokens(m) - tokens(clearedPlaceholder(filePath));
   }
   let reasoningStripped = 0;
   for (const strip of plan.strips) {

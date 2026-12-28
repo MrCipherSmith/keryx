@@ -27,6 +27,7 @@ import type { ReasoningEffortSupport } from "../../routing/reasoning-effort-supp
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
 import { nativeReasoningProfile, planNativeEffort, type NativeReasoningProfileResolver } from "../native-reasoning";
 import { isTransportFailure, retryableFor, withRetryAfter } from "../provider-port";
+import { imageDataUrl, sendableImages } from "../../images/image-wire";
 import { linkToolCalls } from "../tool-call-linking";
 import type {
   MessageReasoning,
@@ -192,7 +193,7 @@ function toResponsesInput(messages: readonly NormalizedMessage[], providerId: st
     const message = linked.message;
     if (message.role === "tool") {
       if (linked.linkedToolCallId !== undefined) {
-        out.push({ type: "function_call_output", call_id: linked.linkedToolCallId, output: message.content });
+        out.push({ type: "function_call_output", call_id: linked.linkedToolCallId, output: functionOutput(message) });
         continue;
       }
       // Half-pair: no assistant call in this request answers this result.
@@ -233,6 +234,16 @@ function toResponsesInput(messages: readonly NormalizedMessage[], providerId: st
     });
   }
   return out;
+}
+
+/** A result's text, and the pictures it opened after it. */
+function functionOutput(message: NormalizedMessage): string | Record<string, unknown>[] {
+  const images = sendableImages(message);
+  if (images.length === 0) return message.content;
+  return [
+    { type: "input_text", text: message.content },
+    ...images.map((image) => ({ type: "input_image", detail: "auto", image_url: imageDataUrl(image) })),
+  ];
 }
 
 /**
@@ -457,13 +468,8 @@ export class OpenAiProvider implements ProviderPort {
       // `usage.input_tokens_details.cached_tokens` — no cache-object
       // management needed, an honest claim for a stateless adapter.
       promptCaching: true,
-      // `input_image` content-part shape was confirmed via research (flow 183
-      // T6: `{type:"input_image", image_url, detail, file_id}`), but request-
-      // side image-input SERIALIZATION is not implemented by this adapter
-      // (toResponsesInput only builds text parts) — claiming `true` without
-      // wiring the capability would overclaim, so this stays `false` per
-      // plan.md's "unconfirmed/unwired -> false" rule.
-      vision: false,
+      // The pictures of a tool result go inside its `function_call_output` (`functionOutput`).
+      vision: true,
       tokenCounting: false,
       modelListing: false,
     };

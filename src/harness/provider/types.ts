@@ -8,6 +8,7 @@
 // preserved (namespaced/redacted) in `unknownExtensions` rather than discarded.
 import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
 import type { ReasoningEffortSupport } from "../routing/reasoning-effort-support";
+import type { ImageMime } from "../../lib/image-file";
 
 /**
  * The 8 documented normalized event kinds (`provider-protocol.md` -> "Normalized
@@ -242,6 +243,17 @@ export interface MessageReasoning {
   tokens?: number;
 }
 
+/** A picture a tool result opened (`src/harness/images/message-images.ts`). */
+export interface MessageImage {
+  mime: ImageMime;
+  width: number;
+  height: number;
+  /** The copy in the session's folder. Stored with the message. */
+  path?: string;
+  /** Base64. In a request, or in history when there is no session folder; never stored. Adapters send only a picture that has it. */
+  data?: string;
+}
+
 /** A single message in a normalized request, with provenance class. */
 export interface NormalizedMessage {
   role: "system" | "user" | "assistant" | "tool";
@@ -320,6 +332,8 @@ export interface NormalizedMessage {
    * a page, an MCP result or a committed file controls.
    */
   spillPath?: string;
+  /** Tool only: the pictures this result shows the model. Never uploaded. */
+  images?: MessageImage[];
   /**
    * Flow 387 review r2 F-025: assistant only; `true` on the record prune writes when it
    * collapses an old tool exchange. Store-only like `spillPath` (persisted in

@@ -22,7 +22,8 @@ import {
 import path from "node:path";
 import { ensureKeryxConfigDir, keryxConfigDir, readConfigFile, readTranscriptFile } from "../lib/config-dir";
 import { randomUUID } from "node:crypto";
-import type { MessageReasoning, NormalizedMessage, NormalizedToolCall, ProviderReplayItem } from "../harness/provider/types";
+import { readStoredImages } from "../lib/stored-images";
+import type { MessageImage, MessageReasoning, NormalizedMessage, NormalizedToolCall, ProviderReplayItem } from "../harness/provider/types";
 import {
   keryxDataDir,
   projectKeyFromPath,
@@ -165,6 +166,8 @@ interface TranscriptLine {
   isError?: true;
   /** Flow 387 review r1 F-002: the file holding a tool result's full text (see `NormalizedMessage.spillPath`). */
   spillPath?: string;
+  /** Tool only: the pictures the result showed the model, by their copies in the session's folder. */
+  images?: MessageImage[];
   /** Flow 387 review r2 F-025: a prune-made collapsed record (see `NormalizedMessage.collapsed`). */
   collapsed?: true;
   /** Flow 393: Trail step, observation-pack and working-memory-frame markers (see `NormalizedMessage`). */
@@ -721,6 +724,7 @@ function serializeJsonl(history: readonly NormalizedMessage[], checkpointTs: str
       ...(m.toolCallId !== undefined ? { toolCallId: m.toolCallId } : {}),
       ...(m.isError === true ? { isError: true as const } : {}),
       ...(m.spillPath !== undefined ? { spillPath: m.spillPath } : {}),
+      ...(storedImages(m) ?? {}),
       ...(m.collapsed === true ? { collapsed: true as const } : {}),
       ...(m.trailStep !== undefined ? { trailStep: m.trailStep } : {}),
       ...(m.packed === true ? { packed: true as const } : {}),
@@ -734,6 +738,12 @@ function serializeJsonl(history: readonly NormalizedMessage[], checkpointTs: str
     lines.push(JSON.stringify(row));
   }
   return lines.length > 0 ? `${lines.join("\n")}\n` : "";
+}
+
+/** The pictures of `m` that have a copy on disk. One held in memory only is not written: its text line stays. */
+function storedImages(m: NormalizedMessage): Pick<TranscriptLine, "images"> | undefined {
+  const images = (m.images ?? []).flatMap(({ mime, width, height, path }) => (path === undefined ? [] : [{ mime, width, height, path }]));
+  return images.length === 0 ? undefined : { images };
 }
 
 /**
@@ -844,6 +854,7 @@ function readJsonl(file: string): NormalizedMessage[] {
       }
       const toolCalls = readToolCalls(o.toolCalls);
       const reasoning = readReasoning(o.reasoning);
+      const images = o.role === "tool" ? readStoredImages(o.images) : undefined;
       out.push({
         role: o.role,
         content: o.content,
@@ -867,6 +878,7 @@ function readJsonl(file: string): NormalizedMessage[] {
           : {}),
         ...(o.isError === true ? { isError: true as const } : {}),
         ...(typeof o.spillPath === "string" && o.spillPath.length > 0 ? { spillPath: o.spillPath } : {}),
+        ...(images !== undefined ? { images } : {}),
         ...(o.collapsed === true ? { collapsed: true as const } : {}),
         ...(typeof o.trailStep === "number" && Number.isInteger(o.trailStep) && o.trailStep > 0
           ? { trailStep: o.trailStep }
