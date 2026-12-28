@@ -89,6 +89,9 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
   // uninstall, doctor, matrix) plus one Commands: summary row.
   const NEW_LINES = [
     "  keryx help [group|command]                   Grouped command help by task (--help/-h keep this flat usage)\n",
+    "  keryx folio publish <file.html>|list|access <id> <level>|unpublish <id>\n",
+    "                                               Put an HTML page on the Team Hub for yourself, the Hub or anyone with its link\n",
+    "  folio     Publish an HTML page (a folio) to the Team Hub and choose who can open it\n",
     "  help      Grouped command help by task: every verb, in nine onboarding-ordered groups\n",
     "  keryx providers test <name> [--json]\n",
     "  keryx providers remove <name> [--yes] [--json]\n",

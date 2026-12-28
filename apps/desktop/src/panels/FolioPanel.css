@@ -11,3 +11,14 @@
 .folio-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; /* token-ok: a page that sets no background expects white, as in a browser */ }
 /* Over the whole window but its title bar. The frame is not remounted, so the page keeps its state. */
 .folio-view[data-expanded="true"] { position: fixed; inset: var(--titlebar-h) 0 0; z-index: 40; background: var(--bg-canvas); }
+.folio-share { display: flex; flex-direction: column; gap: var(--sp-3); }
+.folio-share p { margin: 0; overflow-wrap: anywhere; }
+.folio-share p:empty { display: none; }
+.folio-share fieldset { margin: 0; padding: 0; border: 0; }
+.folio-share legend { padding: 0 0 var(--sp-1); color: var(--fg-muted); font-size: var(--fs-sm); }
+.folio-share .choice { padding: var(--sp-1) 0; }
+.folio-share .choice > span { display: flex; flex-direction: column; }
+.folio-share small { color: var(--fg-muted); font-size: var(--fs-sm); }
+.folio-share-link { display: flex; gap: var(--sp-2); }
+.folio-share-link > input { flex: 1; min-width: 0; }
+.folio-share-error { color: var(--danger); }

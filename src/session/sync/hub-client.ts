@@ -252,7 +252,7 @@ export const sameHubAddress = (a: string, b: string): boolean => hubAddress(a) =
 /** One HTTP client for one Hub project. Holds no state between calls. */
 export class HubSyncClient {
   private readonly base: string;
-  private readonly projectId: string;
+  protected readonly projectId: string;
   private readonly token: () => string | undefined;
   private readonly fetchImpl: HubSyncFetch;
   private readonly timeoutSignal: (milliseconds: number) => AbortSignal;
@@ -324,7 +324,7 @@ export class HubSyncClient {
     return this.request<ContextResponse>("GET", syncedSessionContextPath(this.projectId, sessionId), undefined, HUB_SYNC_MAX_HISTORY_ANSWER_BYTES);
   }
 
-  private async request<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, maxAnswerBytes: number = HUB_SYNC_MAX_ANSWER_BYTES): Promise<T> {
+  protected async request<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, maxAnswerBytes: number = HUB_SYNC_MAX_ANSWER_BYTES): Promise<T> {
     const token = this.token();
     if (token === undefined || token.length === 0) throw new HubSyncTokenMissingError();
     // The path only: a query string or a host adds nothing a person needs to act on.

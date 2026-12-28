@@ -229,6 +229,7 @@ pub fn run() {
             folio::folio_list,
             folio::folio_open,
             folio::folio_save,
+            folio::folio_hub,
             gitinfo::git_changes,
             gitinfo::git_file_diff,
             gitcompare::bases::git_compare_bases,

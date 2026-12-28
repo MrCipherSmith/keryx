@@ -396,6 +396,59 @@ pub async fn folio_save(app: AppHandle, view: Webview, cwd: String, path: String
     .map_err(|e| e.to_string())?
 }
 
+/// One action on the Team Hub's copy of a folio. The CLI of the project makes it, with the project's
+/// Hub connection and the person's token from their shell environment; the app never sees the token.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+pub enum HubAction {
+    List,
+    Publish { path: String, access: Option<Access> },
+    Access { id: String, access: Access },
+    Unpublish { id: String },
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Access {
+    Private,
+    Hub,
+    Link,
+}
+
+/// The command line of `action`. `--yes`: the panel has asked before a page is opened to anyone with its link.
+fn hub_args(action: HubAction) -> Result<Vec<String>, String> {
+    let level = |access: Access| match access {
+        Access::Private => "private",
+        Access::Hub => "hub",
+        Access::Link => "link",
+    };
+    let id_of = |id: String| {
+        let plain = !id.is_empty() && id.len() <= 64 && !id.starts_with('-') && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        plain.then_some(id).ok_or("Invalid folio id")
+    };
+    let mut args: Vec<String> = match action {
+        HubAction::List => vec!["list".into()],
+        HubAction::Publish { path, access } => {
+            let mut args = vec!["publish".into(), folio_path(&path)?];
+            if let Some(access) = access {
+                args.extend(["--access".into(), level(access).into(), "--yes".into()]);
+            }
+            args
+        }
+        HubAction::Access { id, access } => vec!["access".into(), id_of(id)?, level(access).into(), "--yes".into()],
+        HubAction::Unpublish { id } => vec!["unpublish".into(), id_of(id)?],
+    };
+    args.insert(0, "folio".into());
+    args.push("--json".into());
+    Ok(args)
+}
+
+#[tauri::command]
+pub async fn folio_hub(app: AppHandle, view: Webview, cwd: String, action: HubAction) -> Result<serde_json::Value, String> {
+    let read_only = matches!(action, HubAction::List);
+    crate::review::invoke_review(app, view, cwd, hub_args(action)?, read_only).await
+}
+
 /// The agent's `folio_show`: check the file and ask the project view to show it.
 pub fn show(app: &AppHandle, view: &str, session_id: &Option<String>, path: &str) -> Result<String, String> {
     #[derive(Serialize, Clone)]
@@ -442,6 +495,19 @@ mod tests {
         for bad in ["", "plan.html", ".keryx/folios/", ".keryx/folios/.html", ".keryx/folios/a.svg", ".keryx/folios/../hooks.html", ".keryx/folios/a/b.html", ".keryx/folios-x/a.html", "/etc/a.html", ".keryx/folios/a\n.html"] {
             assert!(folio_path(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_hub_action_becomes_one_folio_command() {
+        let args = |v: serde_json::Value| hub_args(serde_json::from_value(v).unwrap()).map(|a| a.join(" "));
+        assert_eq!(args(json!({ "type": "list" })).unwrap(), "folio list --json");
+        assert_eq!(args(json!({ "type": "publish", "path": ".keryx/folios/a.html" })).unwrap(), "folio publish .keryx/folios/a.html --json");
+        assert_eq!(args(json!({ "type": "publish", "path": ".keryx/folios/a.html", "access": "link" })).unwrap(), "folio publish .keryx/folios/a.html --access link --yes --json");
+        assert_eq!(args(json!({ "type": "access", "id": "f-1", "access": "private" })).unwrap(), "folio access f-1 private --yes --json");
+        assert_eq!(args(json!({ "type": "unpublish", "id": "f-1" })).unwrap(), "folio unpublish f-1 --json");
+        assert!(args(json!({ "type": "publish", "path": "../secret.html" })).is_err());
+        assert!(args(json!({ "type": "unpublish", "id": "--help" })).is_err());
+        assert!(serde_json::from_value::<HubAction>(json!({ "type": "access", "id": "f", "access": "world" })).is_err());
     }
 
     #[test]

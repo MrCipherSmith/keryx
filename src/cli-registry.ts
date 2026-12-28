@@ -57,6 +57,7 @@ import { stackCommand } from "./commands/stack";
 import { statusCommand } from "./commands/status";
 import { harnessCommand } from "./commands/harness";
 import { shellCommand } from "./commands/shell";
+import { folioCommand, printFolioHelp } from "./commands/folio";
 import { printSessionsHelp, sessionsCommand } from "./commands/sessions";
 import { acpCommand } from "./commands/acp";
 import { appCommand } from "./commands/app";
@@ -193,6 +194,7 @@ export const CLI_ROUTES: Record<string, (rest: string[]) => Promise<void> | void
   shell: shellCommand,
   sessions: sessionsCommand,
   session: sessionsCommand,
+  folio: folioCommand,
   acp: acpCommand,
   app: appCommand,
   bus: busCommand,
@@ -286,6 +288,8 @@ export const USAGE_BODY = `Usage:
                                                Start TUI agent shell (sessions are per-project)
   keryx sessions list [--hub]|fork <id>|export <id>|path|sync [<id>]|pull <id>|share <id>|forget <id>
                                                List / branch / export sessions for the current project; sync, pull, share and forget use the Team Hub
+  keryx folio publish <file.html>|list|access <id> <level>|unpublish <id>
+                                               Put an HTML page on the Team Hub for yourself, the Hub or anyone with its link
   keryx acp [--provider <p>] [--model <m>] [--base-url <url>] [--data-dir <dir>]
                                                Agent Client Protocol agent server over stdio
   keryx app status [--json] | install | update [--pre] [--dir <folder>] [--wait-pid <pid>] [--relaunch] | build
@@ -541,6 +545,7 @@ Commands:
   shell     Start the interactive TUI agent harness. Use --no-tui or --chat to opt out.
             Sessions: -c continue last in this project, -r [id] resume (per-project).
   sessions  List or export per-project shell sessions
+  folio     Publish an HTML page (a folio) to the Team Hub and choose who can open it
   acp       Speak ACP v1 (newline-delimited JSON-RPC) over stdio, for an ACP client (e.g. an editor)
   app       Install, update, build or check the Keryx desktop app (macOS)
   bus       Agent bus: list peers and leases, read the log, send a message, prune
@@ -754,6 +759,7 @@ const RICH_GROUP_HELP: ReadonlyMap<string, (rest: readonly string[]) => void> = 
   // entry (only a bare `--help` reaches the handler there, `sessions pull --help` would not).
   ["sessions", () => printSessionsHelp()],
   ["session", () => printSessionsHelp()],
+  ["folio", () => printFolioHelp()],
 ]);
 
 /**
