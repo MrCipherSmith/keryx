@@ -229,6 +229,12 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
     })
 }
 
+/// Marks a tool that changes nothing: keryx then does not say on its request that it can delete data.
+fn shows_only(mut tool: Value) -> Value {
+    tool["annotations"] = json!({ "readOnlyHint": true });
+    tool
+}
+
 /// Tools the WebKit engine does not have.
 const CHROMIUM_ONLY: &[&str] = &[
     "browser_hover",
@@ -293,12 +299,12 @@ fn panel_tools() -> Vec<Value> {
             }),
             &["command"],
         ),
-        tool(
+        shows_only(tool(
             "folio_show",
-            "Show a folio to the user in the side panel, where they can save it as HTML or PDF. A folio is one self-contained HTML page (a report, a plan, a diagram, a small interactive tool) that you first write to .keryx/folios/<short-name>.html in the project; its <title> is the name the user sees. It runs isolated and offline: put all CSS and JavaScript inline and images and fonts in as data: URLs, and do not use storage, dialogs, forms that submit, or network requests. Call this again after you change the file.",
+            "Show a folio to the user in the side panel, where they can save it as HTML or PDF. A folio is one self-contained HTML page (a report, a plan, a diagram, a small interactive tool) that you first write to .keryx/folios/<short-name>.html in the project; its <title> is the name the user sees. It runs isolated and offline: put all CSS and JavaScript inline and images and fonts in as data: URLs, and do not use storage, dialogs, forms that submit, or network requests. Call this again after you change the file. Before you write the first version, load the project's `folio` skill (skill_load) if it has one: it holds the design rules, the print setup and the checks.",
             json!({ "path": { "type": "string", "description": "The file, e.g. .keryx/folios/q1-plan.html" } }),
             &["path"],
-        ),
+        )),
         tool("browser_tabs", "The browser panel in the user's Keryx window, which the user watches; use it rather than any other browser tool or an external browser. List the browser tabs of the side panel: id, url, title, loading, active.", json!({}), &[]),
         tool(
             "browser_navigate",
@@ -758,6 +764,10 @@ mod tests {
         for n in ["terminal_list", "terminal_read", "terminal_run", "folio_show", "browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_screenshot", "browser_console", "browser_tabs", "browser_hover", "browser_press_key", "browser_network"] {
             assert!(names.contains(&n), "{n}");
         }
+        // Only the tool that merely opens a page is marked so: the hint takes the warning off its request.
+        let marked: Vec<&Value> = out[1]["result"]["tools"].as_array().unwrap().iter().filter(|t| !t["annotations"].is_null()).collect();
+        assert_eq!(marked.len(), 1);
+        assert_eq!((&marked[0]["name"], &marked[0]["annotations"]), (&json!("folio_show"), &json!({ "readOnlyHint": true })));
         assert_eq!(out[2]["result"]["content"][0]["text"], "called \"terminal_list\"");
         assert_eq!(out[3]["error"]["code"], -32601);
     }

@@ -238,6 +238,11 @@ export interface AcpAgentIoOptions {
   readonly permissionReasons?: boolean;
   /** Where the turn's work began, for those reasons. Read per ask: a turn can take over other work. */
   readonly workOrigin?: () => WorkOrigin;
+  /**
+   * Whether an MCP tool (`server__tool`) of the client itself only shows something. Every MCP call has the risk class
+   * `destructive`, so without this its request says that it can delete data. The call asks as before.
+   */
+  readonly mcpShowsOnly?: (fqn: string) => boolean;
 }
 
 /** The `AgentIO` of one turn, plus the id the client was shown for a call (see {@link AcpAgentIo.toolCallIdFor}). */
@@ -369,6 +374,10 @@ export function createAcpAgentIo(
     const toolCallId = pending?.toolCallId ?? openToolCall(tool, input, false);
     const options = permissionOptionsFor(meta);
     let card: ConfirmedCard | undefined;
+    const rawInput = tryParseJson(input);
+    const reasons = acpPermissionReasons(meta, ioOptions.workOrigin?.());
+    const mcpTool = tool === "use_tool" ? (rawInput as { tool_name?: unknown } | null | undefined)?.tool_name : undefined;
+    if (typeof mcpTool === "string" && ioOptions.mcpShowsOnly?.(mcpTool) === true) delete reasons.destructive;
     const response = await askPermission({
       ...(meta?.card !== undefined ? { cardAnswered: (answered: ConfirmedCard) => { card = answered; } } : {}),
       approval: { tool, input, ...(meta !== undefined ? { meta } : {}) },
@@ -381,11 +390,11 @@ export function createAcpAgentIo(
         // waiting on a decision. The `in_progress` the `tool_call` update
         // carried is superseded here and again by the result update.
         status: "pending",
-        rawInput: tryParseJson(input),
+        rawInput,
         // What the call acts on, in keryx's words (`ApprovalMeta.summary`): shown on the card above the raw input.
         ...(meta?.summary !== undefined ? { content: [{ type: "content", content: { type: "text", text: meta.summary } }] } : {}),
         ...(ioOptions.permissionReasons === true
-          ? { _meta: { keryx: { reasons: acpPermissionReasons(meta, ioOptions.workOrigin?.()), ...(meta?.card !== undefined ? { card: acpOperatorCard(meta.card, meta.cardTitle) } : {}) } } }
+          ? { _meta: { keryx: { reasons, ...(meta?.card !== undefined ? { card: acpOperatorCard(meta.card, meta.cardTitle) } : {}) } } }
           : {}),
       },
       options,

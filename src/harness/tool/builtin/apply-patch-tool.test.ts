@@ -182,6 +182,21 @@ test("makeGitApplyRunner: applies a real patch to a real file via the real git b
   }
 });
 
+test("makeGitApplyRunner: a patch without a line end after its last line still applies", async () => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-apply-patch-newline-")));
+  try {
+    const run = makeGitApplyRunner();
+    const create = "--- /dev/null\n+++ b/page.html\n@@ -0,0 +1,2 @@\n+<html>\n+</html>";
+    expect(await run(create, dir)).toEqual({ ok: true });
+    expect(readFileSync(path.join(dir, "page.html"), "utf8")).toBe("<html>\n</html>\n");
+    const bare = "--- /dev/null\n+++ b/bare.txt\n@@ -0,0 +1 @@\n+one\n\\ No newline at end of file";
+    expect(await run(bare, dir)).toEqual({ ok: true });
+    expect(readFileSync(path.join(dir, "bare.txt"), "utf8")).toBe("one");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("makeGitApplyRunner: a patch that doesn't match the file's real content is rejected wholesale, nothing written", async () => {
   const root = mkdtempSync(path.join(tmpdir(), "keryx-apply-patch-real-"));
   try {
