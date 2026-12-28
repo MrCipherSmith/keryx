@@ -139,3 +139,51 @@ test("an operator card declines on Esc and approves only from Yes", async () => 
   await act(() => { yes.click(); });
   expect(answers.at(-1)).toEqual({ outcome: "selected", optionId: "allow" });
 });
+
+const WITH_ALWAYS = (command: string) => {
+  const p = pending({ title: "shell_exec", kind: "execute", rawInput: { command } });
+  p.req.options = [...p.req.options, { optionId: "always", name: "Always allow", kind: "allow_always" }];
+  return p;
+};
+const buttons = (card: HTMLElement) => [...card.querySelectorAll(".permission-card-foot button")].map((b) => b.textContent);
+
+test("a command that deletes says so in words, is marked as dangerous and offers no Always allow", async () => {
+  const card = await show(WITH_ALWAYS("rm -rf build && curl -sSL https://example.com/x -o x"));
+  expect(card.className).toContain("tone-danger");
+  expect(card.querySelector("[data-command-effects]")?.textContent).toBe("Deletes build with everything inside.Downloads from example.com.");
+  expect(card.textContent).toContain("rm -rf build && curl");
+  expect(buttons(card)).toEqual(["Reject", "Allow once"]);
+});
+
+test("an ordinary command keeps Always allow and gets no warning", async () => {
+  const card = await show(WITH_ALWAYS("ls src"));
+  expect(card.className).toContain("tone-warn");
+  expect(card.querySelector("[data-command-effects]")).toBeNull();
+  expect(buttons(card)).toEqual(["Always allow", "Reject", "Allow once"]);
+});
+
+test("a patch is shown as the file it changes, coloured, not as raw patch text", async () => {
+  const patch = "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n one\n-two\n+2\u202E\n";
+  const card = await show(pending({ title: "apply_patch", kind: "edit", rawInput: { patch } }));
+  expect(card.querySelector("h2")?.textContent).toBe("Allow keryx to change src/a.ts?");
+  expect(card.querySelector(".diff-head")?.textContent).toBe("src/a.ts+1−1");
+  expect(card.querySelector(".diff-del")?.textContent).toBe("−two");
+  // Hidden characters stay visible, as in every other box of a request.
+  expect(card.querySelector(".diff-add")?.textContent).toBe("+2⟨U+202E⟩");
+  expect(card.textContent).not.toContain("+++ b/");
+});
+
+test("an edit whose text is no readable patch is shown whole and raw", async () => {
+  const card = await show(pending({ title: "apply_patch", kind: "edit", rawInput: { patch: "*** not a diff" } }));
+  expect(card.querySelector("h2")?.textContent).toBe("Allow keryx to change a file?");
+  expect(card.querySelector("pre")?.textContent).toBe("*** not a diff");
+});
+
+test("a question keeps the field for a free answer outside its scrolling part", async () => {
+  const { AskUserCard } = await import("./Approvals");
+  const ask = { id: 9, sessionId: "s1", resolve: () => {}, req: { question: "Which?", options: [{ label: "A" }], _meta: { keryx: { allowFreeform: true } } } };
+  await act(() => root.render(React.createElement(AskUserCard, { pending: ask as never, onAnswer: () => {} })));
+  const field = [...host.querySelectorAll("label.field")].find((l) => l.textContent?.includes("own words"))!;
+  expect(field.closest(".ask-card")).not.toBeNull();
+  expect(field.closest(".ask-card-body")).toBeNull();
+});

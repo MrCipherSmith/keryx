@@ -111,27 +111,37 @@ const DEFAULT_GITHUB_COLLAPSED: GitHubSection[] = ["pulls:others", "issues:other
 export const SIDE_PANEL_MIN = 320;
 export const SIDE_PANEL_MAX = 1200;
 /** The narrowest the chat column gets while the side panel is open. */
-export const CHAT_MIN = 360;
+export const CHAT_MIN = 480;
 /** The side panel's share of the window, at most. */
 export const SIDE_PANEL_SHARE = 0.6;
-/** Below this the side panel is too narrow to use; the chat column then gives way. */
+/** Below this the side panel is too narrow to use. */
 const SIDE_PANEL_FLOOR = 240;
 /** The project rail's width (`--rail-w`). */
 const RAIL_W = 60;
 /** The side group strip's width (`--side-group-rail-w`). */
 const SIDE_GROUP_RAIL_W = 44;
 
+/** The width left for the side panel once the chat column has its minimum. */
+function besideChat(windowWidth: number, sidebarWidth: number): number {
+  return windowWidth - RAIL_W - SIDE_GROUP_RAIL_W - sidebarWidth - CHAT_MIN;
+}
+
+/** Whether the side panel lies over the chat instead of beside it: the window has no room for both. */
+export function sidePanelOverlays(windowWidth: number, sidebarWidth = 0): boolean {
+  return Number.isFinite(windowWidth) && windowWidth > 0 && besideChat(windowWidth, sidebarWidth) < SIDE_PANEL_MIN;
+}
+
 /**
  * The side panel's width in a window `windowWidth` wide, from the stored width: at most 60% of the
  * window, and never so wide that the chat column (next to the session sidebar, `sidebarWidth` when
- * it shows) gets narrower than `CHAT_MIN`. Subtracts the project rail and the side group strip.
+ * it shows) gets narrower than `CHAT_MIN`. A panel that lies over the chat (`sidePanelOverlays`) takes no width from it.
  */
 export function fitSidePanelWidth(stored: number, windowWidth: number, sidebarWidth = 0): number {
   const wanted = Number.isFinite(stored) ? Math.min(SIDE_PANEL_MAX, Math.max(SIDE_PANEL_MIN, stored)) : SIDE_PANEL_MIN;
   if (!Number.isFinite(windowWidth) || windowWidth <= 0) return Math.round(wanted);
   const room = Math.min(
     Math.floor(windowWidth * SIDE_PANEL_SHARE),
-    windowWidth - RAIL_W - SIDE_GROUP_RAIL_W - sidebarWidth - CHAT_MIN,
+    sidePanelOverlays(windowWidth, sidebarWidth) ? windowWidth - RAIL_W - SIDE_GROUP_RAIL_W : besideChat(windowWidth, sidebarWidth),
   );
   return Math.round(Math.max(SIDE_PANEL_FLOOR, Math.min(wanted, room)));
 }

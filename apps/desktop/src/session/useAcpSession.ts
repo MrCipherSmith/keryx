@@ -32,6 +32,7 @@ import { notifyDelegateChange, setDelegateApi } from "./delegateBus";
 import { createDelegateTerminals, type DelegateLaunch } from "./delegateTerminals";
 import { createTerminalRuns, newRunId, type DeliveryOutcome, type TerminalResultEntry } from "./terminalRuns";
 import { setTerminalRunApi } from "./terminalRunBus";
+import { messageCount, sessionFlags } from "../acp/types";
 import {
   CANCEL_REQUEST,
   canOrganizeSessions,
@@ -175,6 +176,9 @@ export function reviewSessionMode(reviewMode: "auto" | "manual" | undefined): Re
 /** What `sendPrompt` sends beside the text as `_meta.keryx`. `source: "assistant"`: the assistant chat sent it (flow 542), for work that began in `workOrigin`. */
 type PromptMeta = { issueLaunchId: string } | { resumeIssueQuestions: true } | { resumeIssuePreparation: true } | { reviewDeadline: number }
   | { managedReview: ManagedReviewTarget; reviewDeadline?: number; reviewOptions?: DeskReviewOptions } | { source: "assistant"; workOrigin?: string };
+
+/** The title keryx gives a session until its first message. */
+const UNTITLED = "New session";
 
 /**
  * `sessionId`'s turn slot is free: held here, no turn running (this client's, a Telegram line's or a wake turn), no
@@ -1227,6 +1231,28 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
   }, [openNew, refreshSessions, dispatch]);
 
   /**
+   * The user's "New session": the empty session this window already has, shown again, or a new one when there is none.
+   * Work that needs a session of its own (a flow, a pull request, a delivery) asks for `newSession` instead.
+   */
+  const freshSession = useCallback(async (): Promise<string | null> => {
+    const l = live.current;
+    const { convs, sessions } = winRef.current;
+    const listed = new Map(sessions.map((session) => [session.sessionId, session]));
+    const reusable = (id: string): boolean => {
+      const conv = convs[id];
+      const stored = listed.get(id) ?? { sessionId: id, cwd };
+      const { archivedAt, flow, subject } = sessionFlags(stored);
+      return !!conv && isUntouched(conv) && (!conv.title?.trim() || conv.title === UNTITLED) && !(messageCount(stored) ?? 0) && !archivedAt && !flow && !subject &&
+        reservedRef.current !== id && !pendingFlow.current.has(id) && turnSlotFree(l.reg, id);
+    };
+    const shownId = l.reg.shown;
+    if (shownId && reusable(shownId)) return shownId;
+    const other = Object.keys(convs).reverse().find(reusable);
+    if (other && (await loadSession(other))) return other;
+    return newSession();
+  }, [cwd, loadSession, newSession]);
+
+  /**
    * Work on a flow: in a new session linked to the flow (`target` "new"), or in a session already
    * linked to it. Resolves the session that is now shown, or null when none could be opened.
    */
@@ -1886,6 +1912,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     cancel,
     cancelSession,
     newSession,
+    freshSession,
     loadSession,
     showHeldSession,
     ensureReviewConnection,

@@ -27,7 +27,7 @@ export async function readGitInfo(cwd: string): Promise<GitInfo | null> {
   active++;
   const options = { cwd, timeout: 3000, killSignal: "SIGKILL" as const, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } };
   try {
-    const { stdout } = await exec("git", ["status", "--porcelain=v2", "--branch"], { ...options, maxBuffer: 1024 * 1024 });
+    const { stdout } = await exec("git", ["status", "--porcelain=v2", "--branch", "--untracked-files=all"], { ...options, maxBuffer: 8 * 1024 * 1024 });
     const info = parseGitInfo(stdout);
     const dirs = await exec("git", ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--show-toplevel"],
       { ...options, maxBuffer: 16 * 1024 }).catch(() => null);

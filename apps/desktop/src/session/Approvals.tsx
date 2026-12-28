@@ -6,6 +6,9 @@ import type { Fatal, PendingAsk, PendingPermission } from "./useAcpSession";
 import { Icon, type IconName } from "../components/Icon";
 import { Dialog, Kbd } from "../components/ui";
 import { DiffView } from "./Transcript";
+import { PatchFileView } from "./PatchFileView";
+import { patchFiles, type PatchFile } from "./patch";
+import { commandEffects } from "./commandEffects";
 import { argLabel, lineCount, primaryInput, restArgs, visibleProse, visibleText } from "./toolInput";
 import { ASK_CONTROLS, askEnter, enterKeyOf, PERMISSION_CONTROLS, permissionEnter } from "./enterGuard";
 import { blockText } from "./reducer";
@@ -38,6 +41,8 @@ const KIND_COPY: Partial<Record<ToolKind, { icon: IconName; verb: string }>> = {
 const TOOL_COPY: Readonly<Record<string, { icon: IconName; verb: string; tag: string }>> = {
   project_session_send: { icon: "chat", verb: "send a message to a project", tag: "send" },
 };
+
+const PATCH_VERB: Record<PatchFile["change"], string> = { changed: "change", new: "create", deleted: "delete" };
 
 /** Only when keryx did not say why it asks. */
 function whyGated(modeId: string | null): string {
@@ -289,8 +294,6 @@ function ToolPermissionPrompt({ pending, modeId, queued, onAnswer }: PermissionP
   const allow = defaultAllow(options);
   const reject = defaultReject(options);
   const once = options.filter((o) => o.kind === "allow_once" || o.kind === "reject_once");
-  const always = options.filter((o) => o.kind === "allow_always" || o.kind === "reject_always");
-
   // Boxes whose content is partly hidden; Enter does not approve until each is read to its end or expanded.
   const { unreadBoxes, reportUnread } = useUnreadBoxes();
   const contentRef = useRef<HTMLDivElement>(null);
@@ -340,7 +343,16 @@ function ToolPermissionPrompt({ pending, modeId, queued, onAnswer }: PermissionP
   const args = useMemo(() => restArgs(input), [input]);
   const reasons = useMemo(() => permissionReasons(tc._meta), [tc._meta]);
   const why = reasonLines(reasons);
-  const danger = kind === "delete" || reasons.destructive === true;
+  const effects = useMemo(() => (command && primary ? commandEffects(primary.value) : []), [command, primary?.value]);
+  const danger = kind === "delete" || reasons.destructive === true || effects.some((e) => e.kind === "delete");
+  // A command that deletes or reaches the network is answered one at a time, as long as there is a yes for just this one.
+  const always = options.filter((o) => o.kind === "reject_always" || (o.kind === "allow_always" && (effects.length === 0 || !once.some((x) => x.kind === "allow_once"))));
+  // A patch argument is shown as its files; its text is already escaped by `restArgs`.
+  const patches = useMemo(() => args.map((a) => (a.name === "patch" ? patchFiles(a.text) : null)), [args]);
+  const patched = patches.flatMap((files) => files ?? []);
+  const patchTitle = child || patched.length === 0 ? null
+    : patched.length > 1 ? `Allow keryx to change ${patched.length} files?`
+    : `Allow keryx to ${PATCH_VERB[patched[0]!.change]} ${patched[0]!.path}?`;
   const unread = unreadBoxes.size > 0;
 
   const answer = (o: PermissionOption) => onAnswer(pending, { outcome: "selected", optionId: o.optionId });
@@ -349,7 +361,7 @@ function ToolPermissionPrompt({ pending, modeId, queued, onAnswer }: PermissionP
   return (
     <PermissionFrame
       sessionId={pending.sessionId}
-      title={child ? `Allow @${visibleText(child.child)} to ${copy.verb}?` : `Allow keryx to ${copy.verb}?`}
+      title={patchTitle ?? (child ? `Allow @${visibleText(child.child)} to ${copy.verb}?` : `Allow keryx to ${copy.verb}?`)}
       bodyLabel="Request details"
       icon={copy.icon}
       tone={danger ? "danger" : "warn"}
@@ -396,10 +408,18 @@ function ToolPermissionPrompt({ pending, modeId, queued, onAnswer }: PermissionP
       }
     >
       <div ref={contentRef} className="approval-content">
-        <div className="approval-tool">
-          <span className="tag">{named?.tag ?? kind}</span>
-          <span className="approval-title">{visibleText(tc.title ?? tc.toolCallId)}</span>
-        </div>
+        {patchTitle ? null : (
+          <div className="approval-tool">
+            <span className="tag">{named?.tag ?? kind}</span>
+            <span className="approval-title">{visibleText(tc.title ?? tc.toolCallId)}</span>
+          </div>
+        )}
+        {effects.length > 0 ? (
+          <Banner tone={danger ? "danger" : "warn"} data-command-effects="">
+            <Icon name="alert" size={14} />
+            <span className="approval-effects">{effects.map((e) => <span key={e.text}>{e.text}</span>)}</span>
+          </Banner>
+        ) : null}
         {child ? (
           <Banner tone="info" data-child-request={child.child}>
             <Icon name="shield" size={14} />
@@ -428,7 +448,11 @@ function ToolPermissionPrompt({ pending, modeId, queued, onAnswer }: PermissionP
         {texts.map((t, i) => (
           <ReviewPre key={i} id={`content-${i}`} text={visibleText(t)} className="out-pre is-strict" reportUnread={reportUnread} />
         ))}
-        {args.map((a) => (
+        {args.map((a, i) => patches[i] ? (
+          <div key={a.id} className="approval-what">
+            {patches[i]!.map((file, n) => <ReviewPatchFile key={n} id={`${a.id}-${n}`} file={file} reportUnread={reportUnread} />)}
+          </div>
+        ) : (
           <div key={a.id} className="approval-what">
             <div className="tool-label">{argLabel(a, primary !== null)}</div>
             <ReviewPre id={a.id} text={a.text} className="out-pre is-strict" reportUnread={reportUnread} />
@@ -580,17 +604,18 @@ function AskUserPicker({ pending, onAnswer, onSendToTelegram, modal, queued = 0 
           })}
         </div>
       ) : null}
-      {allowFree ? (
-        <label className="field" style={{ marginTop: options.length ? 12 : 0 }}>
-          <span className="field-label">{options.length > 0 ? "Or answer in your own words" : "Your answer"}</span>
-          <input value={free} data-autofocus={options.length === 0 ? true : undefined} onChange={(e) => onFree(e.target.value)} />
-        </label>
-      ) : null}
   </>;
+  const freeField = allowFree ? (
+    <label className="field" style={{ marginTop: options.length ? 12 : 0 }}>
+      <span className="field-label">{options.length > 0 ? "Or answer in your own words" : "Your answer"}</span>
+      <input value={free} data-autofocus={options.length === 0 ? true : undefined} onChange={(e) => onFree(e.target.value)} />
+    </label>
+  ) : null;
   return modal ? (
     <Dialog title="keryx has a question" icon={irreversible ? "alert" : "chat"} tone={irreversible ? "warn" : "default"}
       onClose={decline} focusRoot={irreversible && options.length > 0} onKeyDown={onKeyDown} width={540} footer={footer}>
       {body}
+      {freeField}
     </Dialog>
   ) : (
     <section className="ask-card" aria-label="Agent question" onKeyDown={onKeyDown}>
@@ -598,6 +623,8 @@ function AskUserPicker({ pending, onAnswer, onSendToTelegram, modal, queued = 0 
         {queued > 0 ? ` · ${queued} more waiting` : null}
       </header>
       <div className="ask-card-body">{body}</div>
+      {/* Outside the scrolling body: a long question or list of options never hides that a free answer is possible. */}
+      {freeField}
       <footer className="ask-card-actions">{footer}</footer>
     </section>
   );
@@ -675,6 +702,26 @@ function ReviewPre({
         {prefix}
         {text}
       </pre>
+    </div>
+  );
+}
+
+/** One file of a patch in an approval, under the same read-before-Enter rule. */
+function ReviewPatchFile({ id, file, reportUnread }: { id: string; file: PatchFile; reportUnread: ReportUnread }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [seen, setSeen] = useState(false);
+  const { overflows, readToEnd } = useOverflowRead(() => ref.current, [file, expanded]);
+  const unread = overflows && !expanded && !seen && !readToEnd;
+  useReport(id, unread, reportUnread);
+  const toggle = () => {
+    setSeen(true);
+    setExpanded((x) => !x);
+  };
+  return (
+    <div className="review-box" data-unread={unread ? "true" : undefined}>
+      {overflows || expanded ? <ReviewNote size={sizeOf(file.lines.length)} unread={unread} expanded={expanded} onToggle={toggle} /> : null}
+      <PatchFileView file={file} bodyRef={ref} expanded={expanded} strict />
     </div>
   );
 }

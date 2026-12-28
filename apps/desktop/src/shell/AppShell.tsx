@@ -3,7 +3,7 @@ import { useWindowWidth } from "../lib/useWindowWidth";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isTauri, listen } from "../platform/backend";
 import { basename } from "../lib/format";
-import { fitSidePanelWidth, SIDE_PANEL_MIN, SIDE_PANEL_MAX, MOD, usePrefs, type SideGroup } from "../lib/prefs";
+import { fitSidePanelWidth, sidePanelOverlays, SIDE_PANEL_MIN, SIDE_PANEL_MAX, MOD, usePrefs, type SideGroup } from "../lib/prefs";
 import { SidePanel, type SideGitHubGroup } from "../panels/SidePanel";
 import { SideRail } from "../panels/SideRail";
 import { toggleSideGroup } from "../panels/sideGroups";
@@ -171,11 +171,12 @@ export function AppShell(p: ShellProps) {
   const side = prefs.sidePanel !== null && (prefs.sidePanel !== "github" || !!p.github) && showRail;
   const sidebar = prefs.sessionSidebar && windowWidth >= SIDEBAR_WINDOW_MIN ? prefs.sessionSidebarWidth : 0;
   const sideWidth = fitSidePanelWidth(prefs.sidePanelWidth, windowWidth, sidebar);
+  const over = side && sidePanelOverlays(windowWidth, sidebar);
   // The Pull requests indicator is on the GitHub rail button since Stage 4; the menu keeps the Reviews one.
   const reviewsNotice = p.reviewsIndicator === "attention" ? "Review waiting on you" : "";
   return (
     <div
-      className={`app-shell${overlay ? " titlebar-overlay" : ""}${showRail ? " with-side-rail" : ""}${side ? " with-side" : ""}`}
+      className={`app-shell${overlay ? " titlebar-overlay" : ""}${showRail ? " with-side-rail" : ""}${side ? (over ? " side-over" : " with-side") : ""}`}
       style={side ? ({ "--side-w": `${sideWidth}px` } as React.CSSProperties) : undefined}
     >
       <TitleBar {...p} />

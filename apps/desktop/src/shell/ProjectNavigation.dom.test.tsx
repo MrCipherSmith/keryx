@@ -120,7 +120,13 @@ test("the GitHub group takes the side panel's room only while the window gives i
       flowsActive={0} activity="idle" recents={[]} live={[]} onRemoveProject={noop} onOpenFolder={noop} onSwitchProject={noop}
       onNewWindow={noop} onCloseProject={noop} onPalette={noop} github={github}><span /></AppShell>;
   }
+  const width = Object.getOwnPropertyDescriptor(window, "innerWidth");
+  const resize = (value: number) => React.act(() => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value });
+    window.dispatchEvent(new Event("resize"));
+  });
   try {
+    await resize(1440);
     await React.act(() => setPrefs({ sidePanel: "github" }));
     // Not connected: the remembered group is kept, but nothing is drawn and the work area keeps the whole width.
     await React.act(() => root.render(<Shell />));
@@ -133,7 +139,12 @@ test("the GitHub group takes the side panel's room only while the window gives i
     expect(host.querySelector(".side-panel .side-group-title")?.textContent).toBe("GitHub");
     expect(host.querySelector(".side-panel .side-group-meta")?.textContent).toBe("@ann");
     expect(host.querySelector(".side-panel .github-pane")?.textContent).toBe("GitHub lists");
+    // No room for the chat's minimum width and the panel: the panel lies over the chat and takes no column.
+    await resize(1024);
+    expect(host.querySelector(".app-shell")?.className).toMatch(/\bside-over\b/);
+    expect(host.querySelector(".app-shell")?.classList.contains("with-side")).toBe(false);
   } finally {
+    if (width) Object.defineProperty(window, "innerWidth", width);
     await React.act(() => setPrefs({ sidePanel: before }));
   }
 });

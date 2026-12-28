@@ -34,6 +34,18 @@ async function show(updatedAt: number | null, busy: boolean, turnStartedAt: numb
   await act(() => root.render(createElement(PlanCard, { plan: entries, updatedAt, turnStartedAt, busy })));
 }
 
+const unfold = () => act(() => host.querySelector<HTMLButtonElement>(".plan-head")!.click());
+
+test("the plan opens as one line with the step in progress, or the next one to do", async () => {
+  await show(null, true);
+  expect(host.querySelector(".plan-list")).toBeNull();
+  expect(host.querySelector(".plan-current")?.textContent).toBe("Dispatch reviewers");
+  await show(null, false, null, plan.map((p) => (p.status === "in_progress" ? { ...p, status: "completed" } : p)));
+  expect(host.querySelector(".plan-current")?.textContent).toBe("Consolidate report");
+  await unfold();
+  expect(host.querySelectorAll(".plan-item")).toHaveLength(3);
+});
+
 test("a plan the working agent has not moved for minutes says so in its header", async () => {
   await show(Date.now() - 12 * 60_000, true);
   expect(host.querySelector(".plan-count")?.textContent).toBe("1/3");
@@ -90,6 +102,7 @@ test("the list keeps the step in progress in view, with the step before it only 
   try {
     await act(() => root.render(createElement("div")));
     await show(Date.now(), false, null, steps);
+    await unfold();
     const list = host.querySelector<HTMLOListElement>(".plan-list")!;
     // Current step 5 starts at 4*30 + 140 = 260. Its predecessor (140px tall, at 120) cannot fit in 160px with it,
     // so the list lands where the current step's bottom (290) meets the fold: 290 - 160 = 130.
@@ -98,6 +111,7 @@ test("the list keeps the step in progress in view, with the step before it only 
     const short: PlanEntry[] = steps.map((step, i) => ({ ...step, status: i < 6 ? "completed" : i === 6 ? "in_progress" : "pending" }));
     await act(() => root.render(createElement("div")));
     await show(Date.now(), false, null, short);
+    await unfold();
     expect(host.querySelector<HTMLOListElement>(".plan-list")!.scrollTop).toBe(256);
   } finally {
     const [top, height, client] = restore;

@@ -690,7 +690,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         e.preventDefault();
         if (state.phase === "ready") {
           go("session");
-          void s.newSession();
+          void s.freshSession();
         }
       } else if (k === "o") {
         e.preventDefault();
@@ -709,9 +709,10 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     }
     if (state.phase === "starting") return { tone: "idle", label: host ? "Connecting" : "Starting" };
     if (state.phase === "exited") return { tone: "danger", label: host ? "Disconnected" : "Stopped", detail: host ? `SSH session on ${host} has stopped` : "keryx is not running" };
+    if (s.permissions.length > 0 || s.asks.length > 0) return { tone: "warn", label: "Waiting for you", detail: "keryx needs your answer in this session" };
     if (state.busy) return { tone: "busy", label: "Working" };
     return { tone: "ok", label: "Ready", detail: state.agentVersion ? `keryx ${state.agentVersion} · ${state.profile} profile` : undefined };
-  }, [state.phase, state.busy, state.agentVersion, state.profile, s.fatal, host]);
+  }, [state.phase, state.busy, state.agentVersion, state.profile, s.fatal, s.permissions.length, s.asks.length, host]);
 
   // The palette's side-panel and board commands. A global view (Settings, the Assistant) has no rail or panel and hides
   // the board modal, so they leave it first (`globalViewExit`): Settings for the module it was opened from, without the
@@ -749,7 +750,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
         hint: `${MOD}N`,
         run: () => {
           go("session");
-          void s.newSession();
+          void s.freshSession();
         },
       },
     ];

@@ -37,6 +37,8 @@ interface Props {
   /** Stable project identity, including the host for remote workspaces. */
   projectIdentity?: string;
   busy: boolean;
+  /** The running turn waits for the answer to a card above the message box. */
+  waitingForUser?: boolean;
   /** Why sending is impossible right now; null when it is possible. */
   disabledReason: string | null;
   onSide?: (text: string) => boolean;
@@ -180,7 +182,7 @@ export function isFreeChoice(o: ConfigSelectOption): boolean {
 }
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { sessionId, projectIdentity, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, thoughtLevel, sendKey, onSend, onSide, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, mentionSource, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails, onDraftsChange, voice },
+  { sessionId, projectIdentity, busy, waitingForUser = false, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, thoughtLevel, sendKey, onSend, onSide, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, mentionSource, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails, onDraftsChange, voice },
   ref,
 ) {
   const [drafts, setDrafts, draftSaveFailed] = useDraftStorage(projectIdentity, "text", decodeDraftText);
@@ -693,7 +695,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         aria-expanded={matches.length > 0 ? true : undefined}
         aria-controls={matches.length > 0 ? listId : undefined}
         aria-activedescendant={matches.length > 0 ? `${listId}-opt-${active}` : undefined}
-        placeholder={disabledReason ?? replyPlaceholder ?? (busy ? `keryx is working. ${sendKey === "enter" ? "Enter" : `${MOD}Return`} queues your next message` : "Ask keryx, or type / for commands")}
+        placeholder={disabledReason ?? replyPlaceholder ?? (busy ? `${waitingForUser ? "keryx is waiting for your answer above" : "keryx is working"}. ${sendKey === "enter" ? "Enter" : `${MOD}Return`} queues your next message` : "Ask keryx, or type / for commands")}
         onChange={(e) => {
           setText(e.target.value);
           setCaret(e.target.selectionStart ?? e.target.value.length);

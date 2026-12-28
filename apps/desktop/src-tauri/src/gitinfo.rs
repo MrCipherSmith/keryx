@@ -13,8 +13,6 @@ use crate::panels::PanelRoots;
 
 /// The time limit of one git child; shared with `gitcompare`.
 pub(crate) const GIT_TIMEOUT: Duration = Duration::from_secs(3);
-/// A status listing far larger than this is cut; the counts it reports stay lower bounds.
-const OUTPUT_CAP: usize = 1024 * 1024;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,13 +71,14 @@ pub fn parse_status(text: &str) -> GitInfo {
 
 fn read(dir: &Path, path_env: Option<&str>) -> Option<GitInfo> {
     let mut cmd = Command::new("git");
-    cmd.args(["status", "--porcelain=v2", "--branch"]).current_dir(dir);
+    // Every untracked file, as `git_changes` lists them: the footer and the Changes panel show one number.
+    cmd.args(["status", "--porcelain=v2", "--branch", "--untracked-files=all"]).current_dir(dir);
     // The panel must never take the repository's index lock away from keryx or the user.
     cmd.env("GIT_OPTIONAL_LOCKS", "0");
     if let Some(p) = path_env {
         cmd.env("PATH", p);
     }
-    let out = child::run_bounded(cmd, GIT_TIMEOUT, OUTPUT_CAP).ok()?;
+    let out = child::run_bounded(cmd, GIT_TIMEOUT, STATUS_CAP).ok()?;
     if !out.status.success() {
         return None;
     }
@@ -186,7 +185,7 @@ pub async fn git_repository(state: State<'_, AppState>, roots: State<'_, PanelRo
 pub(crate) const MAX_CHANGES: usize = 2000;
 /// A diff larger than this is reported as `tooLarge` instead of being sent. Shared with `gitcompare`.
 pub(crate) const DIFF_CAP: usize = 1024 * 1024;
-/// Room for `MAX_CHANGES` long paths in the porcelain listing.
+/// Room for `MAX_CHANGES` long paths in the porcelain listing, and for the count of changed files.
 const STATUS_CAP: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -611,6 +610,20 @@ mod tests {
         let (top, got) = changes(&root, None).unwrap();
         listed().insert(root.clone(), (top, got.files));
         assert!(diff_listed(&root, "a.txt", None).unwrap().text.unwrap().contains("+staged"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_changed_count_is_the_number_of_files_the_changes_panel_lists() {
+        let dir = fixture("count");
+        git_in(&dir, &["init", "-q", "-b", "trunk"]);
+        std::fs::create_dir_all(dir.join("new")).unwrap();
+        for name in ["new/a.txt", "new/b.txt", "c.txt"] {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        let root = std::fs::canonicalize(&dir).unwrap();
+        assert_eq!(read(&root, None).unwrap().changed, 3);
+        assert_eq!(changes(&root, None).unwrap().1.files.len(), 3);
         std::fs::remove_dir_all(&dir).ok();
     }
 

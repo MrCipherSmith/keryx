@@ -499,7 +499,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
       canOrganize={state.canOrganize}
       hub={s.hubSessions}
       notViewed={notViewed}
-      onNew={() => void s.newSession()}
+      onNew={() => void s.freshSession()}
       onLoad={(id) => {
         setNarrowSidebar(false);
         void s.loadSession(id);
@@ -662,6 +662,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           sessionId={state.sessionId}
           items={state.items}
           busy={state.busy}
+          waitingFor={inlinePermission ? "permission" : inlineAsk ? "question" : undefined}
           reviewCards={reviewCards}
           pinnedReviewKeys={pinnedReviewKeys}
           onRunCommand={(line, o) => run(line, o)}
@@ -718,6 +719,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             onDraftsChange={onDraftsChange}
             sessionId={state.sessionId}
             busy={state.busy}
+            waitingForUser={!!(inlinePermission || inlineAsk)}
             disabledReason={disabledReason}
             commands={state.commands}
             modes={state.modes}
