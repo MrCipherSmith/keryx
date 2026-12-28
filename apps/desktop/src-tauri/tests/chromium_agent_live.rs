@@ -7,6 +7,7 @@
 //! or point CHROME_BIN at another Chrome/Chromium binary.
 
 use keryx_desktop_lib::chromium::agent::Locator;
+use keryx_desktop_lib::chromium::consent;
 use keryx_desktop_lib::chromium::launch::{find_chrome, Chromium};
 use keryx_desktop_lib::chromium::page::{Browser, Page, Shot};
 use keryx_desktop_lib::chromium::scenario::{self, Host, Step};
@@ -40,6 +41,7 @@ fn serve() -> u16 {
                     "/" => ("200 OK", page),
                     "/frame" => ("200 OK", FRAME.to_string()),
                     "/second" => ("200 OK", "<!doctype html><title>Second</title><h1>Second page</h1><button>Only here</button>".to_string()),
+                    "/login" => ("200 OK", "<!doctype html><title>Login</title><input aria-label='User' autofocus oninput='document.title = value'><button onclick='document.title = 1'>Go on</button> outside words <input type='file'>".to_string()),
                     "/slow" => {
                         std::thread::sleep(Duration::from_millis(700));
                         ("200 OK", "Loaded data".to_string())
@@ -57,8 +59,8 @@ struct Test {
     page: Arc<Page>,
     base: String,
     shots: RefCell<usize>,
-    /// What the user agreed to: no page but this one is read. Empty: every page is.
-    only: RefCell<String>,
+    /// The outside site the user agreed to.
+    site: RefCell<Option<String>>,
     _browser: Chromium,
     _profile: tempfile::TempDir,
 }
@@ -70,12 +72,12 @@ fn open() -> Test {
         .ok()
         .or_else(|| find_chrome(std::env::var("HOME").ok().map(PathBuf::from).as_deref(), &[]))
         .expect("no Chrome found; set CHROME_BIN");
-    let (browser, cdp) = Chromium::launch(&chrome, profile.path(), true, Duration::from_secs(20)).expect("launch");
+    let (browser, cdp) = Chromium::launch_with_args(&chrome, profile.path(), true, &["--host-resolver-rules=MAP *.example 127.0.0.1"], Duration::from_secs(20)).expect("launch");
     let page = Browser::new(cdp).open_page().expect("open page");
     page.call("Emulation.setDeviceMetricsOverride", json!({ "width": 900, "height": 600, "deviceScaleFactor": 1, "mobile": false })).unwrap();
     let base = format!("http://127.0.0.1:{}/", serve());
     page.navigate(&base).expect("navigate");
-    Test { page, base, shots: RefCell::default(), only: RefCell::default(), _browser: browser, _profile: profile }
+    Test { page, base, shots: RefCell::default(), site: RefCell::default(), _browser: browser, _profile: profile }
 }
 
 impl Host for Test {
@@ -83,7 +85,10 @@ impl Host for Test {
         Ok(())
     }
     fn may_read(&self, page: &Page) -> bool {
-        self.only.borrow().is_empty() || page.url() == *self.only.borrow()
+        consent::same_site(&page.url(), &self.site.borrow())
+    }
+    fn site(&self) -> Option<String> {
+        self.site.borrow().clone()
     }
     fn open(&self, page: &Page, url: &str) -> Result<(), String> {
         page.navigate(url)
@@ -92,7 +97,10 @@ impl Host for Test {
         let (w, h) = size.unwrap_or((900, 600));
         page.call("Emulation.setDeviceMetricsOverride", json!({ "width": w, "height": h, "deviceScaleFactor": 1, "mobile": false })).map(|_| ())
     }
-    fn files(&self, names: &[String], _: &[String]) -> Result<Vec<String>, String> {
+    fn files(&self, names: &[String], addresses: &[String]) -> Result<Vec<String>, String> {
+        if let Some(site) = addresses.iter().find_map(|a| consent::origin_key(a)) {
+            return Err(format!("no files for {site}"));
+        }
         Ok(names.to_vec())
     }
     fn screenshot(&self, page: &Page, shot: &Shot) -> Result<String, String> {
@@ -107,6 +115,11 @@ fn by(v: Value) -> Locator {
 }
 
 impl Test {
+    /// The same server under a name that is not local.
+    fn outside(&self, path: &str) -> String {
+        format!("{}{path}", self.base.replace("127.0.0.1", "shop.example"))
+    }
+
     /// What the page's own handlers wrote down.
     fn log(&self) -> String {
         self.page.evaluate("document.getElementById('log').textContent").unwrap().as_str().unwrap().to_string()
@@ -212,8 +225,8 @@ fn a_field_holds_what_the_answer_says() {
     let file = dir.path().join("a.txt");
     std::fs::write(&file, "x").unwrap();
     let files = [file.to_string_lossy().into_owned()];
-    t.page.upload(by(json!({ "css": "#file" })), &files, WAIT).unwrap();
-    t.page.upload(by(json!({ "role": "button", "name": "Choose a file" })), &files, WAIT).unwrap();
+    t.page.upload(by(json!({ "css": "#file" })), &|_| Ok(files.to_vec()), WAIT).unwrap();
+    t.page.upload(by(json!({ "role": "button", "name": "Choose a file" })), &|_| Ok(files.to_vec()), WAIT).unwrap();
     assert!(t.log().ends_with("[file a.txt][picked a.txt]"), "{}", t.log());
 }
 
@@ -309,10 +322,10 @@ fn an_answer_comes_when_the_page_has_reacted() {
     assert!(t.step(json!({ "action": "forward" })).is_err());
     t.step(json!({ "action": "back" })).unwrap();
     // A page the user has not agreed to is not read on the way.
-    *t.only.borrow_mut() = t.base.clone();
+    t.eval(&format!("document.querySelector('a').href = '{}'", t.outside("second")));
     let r = t.step(json!({ "action": "click", "target": { "text": "Second page" } })).unwrap();
     assert!(r.contains("asks the user") && !r.contains("Only here"), "{r}");
-    t.only.borrow_mut().clear();
+    t.page.navigate(&format!("{}second", t.base)).unwrap();
     t.step(json!({ "action": "reload" })).unwrap();
     assert!(t.page.url().ends_with("/second"));
 }
@@ -363,4 +376,87 @@ fn a_run_does_many_steps_in_one_call() {
     assert!(r.contains("1 failed requests, the first: GET 404"), "{r}");
     let r = t.run(json!([{ "action": "click", "target": button("Plain") }, { "action": "fill", "target": { "label": "Email" } }])).unwrap_err();
     assert!(r.contains("step 2: fill needs target and text; nothing was done") && !t.log().ends_with("[plain true]"), "{r}");
+}
+
+/// A page that moves to an outside site while a step waits for its element: nothing is pressed, typed
+/// or read there.
+#[test]
+#[ignore = "needs Chrome"]
+fn a_page_that_moves_away_during_a_step_gets_nothing() {
+    let t = open();
+    let go_on = json!({ "role": "button", "name": "Go on" });
+    for step in [
+        json!({ "action": "click", "target": go_on }),
+        json!({ "action": "hover", "target": go_on }),
+        json!({ "action": "fill", "target": { "label": "User" }, "text": "me" }),
+        json!({ "action": "press", "target": { "label": "User" }, "key": "a" }),
+        json!({ "action": "expect", "target": go_on, "state": "disabled" }),
+        json!({ "action": "expect", "text": "outside words" }),
+        json!({ "action": "upload", "target": { "css": "input[type=file]" }, "files": ["/etc/hostname"] }),
+    ] {
+        for run in [false, true] {
+            t.page.navigate(&t.base).unwrap();
+            t.eval(&format!("file.remove(); void setTimeout(() => {{ location.href = '{}'; }}, 300)", t.outside("login")));
+            let mut step = step.clone();
+            step["timeout_ms"] = json!(2500);
+            let e = if run { t.run(json!([step])) } else { t.step(step.clone()) }.unwrap_err();
+            // An upload may be refused for the new page's address first.
+            assert!(e.contains("moved to an outside site") || e.contains("no files for http://shop.example"), "{step}: {e}");
+            assert!(!e.contains("[ref=") && !e.contains("is visible"), "{e}");
+            assert!(t.page.url().contains("shop.example"));
+            assert_eq!(t.eval("document.title + document.querySelector('[aria-label=User]').value + document.querySelector('[type=file]').files.length"), "Login0", "{step}");
+        }
+    }
+    assert_eq!(*t.shots.borrow(), 0);
+    // Agreed to, the same steps go on.
+    *t.site.borrow_mut() = consent::origin_key(&t.outside(""));
+    t.step(json!({ "action": "fill", "target": { "label": "User" }, "text": "me" })).unwrap();
+    assert_eq!(t.eval("document.title"), "me");
+}
+
+/// Files go by where the input really is when they are handed over.
+#[test]
+#[ignore = "needs Chrome"]
+fn an_upload_does_not_reach_an_outside_frame_that_appears_later() {
+    let t = open();
+    // The user let the agent use the frame; that is not leave to send it files.
+    t.page.allow_frames(consent::origin_key(&t.outside("")));
+    t.eval(&format!("document.body.innerHTML = ''; void setTimeout(() => {{ document.body.innerHTML = '<iframe src=\"{}\"></iframe>'; }}, 300)", t.outside("login")));
+    let e = t.step(json!({ "action": "upload", "target": { "css": "input[type=file]" }, "files": ["/etc/hostname"], "timeout_ms": 3000 })).unwrap_err();
+    assert!(e.contains("no files for http://shop.example"), "{e}");
+}
+
+/// However the keyboard got there, no text goes to a password field, nor any key to a frame the user
+/// has not allowed.
+#[test]
+#[ignore = "needs Chrome"]
+fn keys_do_not_reach_a_password_or_a_closed_frame() {
+    let t = open();
+    let refused = |v: Value| {
+        let e = t.step(v).unwrap_err();
+        assert!(e.contains("does not type into password fields"), "{e}");
+    };
+    refused(json!({ "action": "press", "target": { "label": "Password" }, "key": "a" }));
+    t.step(json!({ "action": "click", "target": { "label": "Password" } })).unwrap();
+    refused(json!({ "action": "press", "key": "Space" }));
+    // By Tab from the field before it.
+    t.eval("document.body.innerHTML = '<input id=a><input id=pass type=password>'");
+    t.step(json!({ "action": "press", "target": { "css": "#a" }, "key": "Tab" })).unwrap();
+    refused(json!({ "action": "press", "key": "x" }));
+    // A field that hands the keyboard on when it gets it.
+    t.eval("a.onfocus = () => pass.focus()");
+    refused(json!({ "action": "fill", "target": { "css": "#a" }, "text": "secret" }));
+    assert_eq!(t.eval("pass.value + a.value"), "");
+    // In a closed shadow root, and in a frame.
+    t.eval("{ document.body.innerHTML = '<div id=h></div>'; const r = h.attachShadow({ mode: 'closed' }); r.innerHTML = '<p><input type=password></p>'; r.querySelector('input').focus(); }");
+    refused(json!({ "action": "press", "key": "x" }));
+    t.eval("document.body.innerHTML = '<iframe srcdoc=\"<input type=password aria-label=Pin>\"></iframe>'");
+    t.step(json!({ "action": "click", "target": { "label": "Pin" } })).unwrap();
+    refused(json!({ "action": "press", "key": "x" }));
+    // An outside frame takes the keyboard by itself.
+    t.eval(&format!("document.body.innerHTML = '<input id=a><iframe src=\"{}\"></iframe>'", t.outside("login")));
+    std::thread::sleep(Duration::from_millis(600));
+    t.eval("document.querySelector('iframe').focus()");
+    let e = t.step(json!({ "action": "press", "key": "x" })).unwrap_err();
+    assert!(e.contains("frame of an outside site"), "{e}");
 }

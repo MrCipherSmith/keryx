@@ -124,10 +124,18 @@ pub fn parse(chord: &str) -> Result<Key, String> {
 }
 
 impl Key {
+    /// Whether it puts a character into a field: a chord is a shortcut, and Enter submits.
+    pub fn types(&self) -> bool {
+        self.sends_text() && self.key != "Enter"
+    }
+
+    fn sends_text(&self) -> bool {
+        !self.text.is_empty() && self.modifiers & (CTRL | META | ALT) == 0
+    }
+
     /// The `Input.dispatchKeyEvent` calls that press and release it.
     pub fn events(&self) -> [Value; 2] {
-        // A chord types nothing: it is a shortcut.
-        let types = !self.text.is_empty() && self.modifiers & (CTRL | META | ALT) == 0;
+        let types = self.sends_text();
         let base = json!({ "key": self.key, "code": self.code, "windowsVirtualKeyCode": self.vk, "nativeVirtualKeyCode": self.vk, "modifiers": self.modifiers });
         let mut down = base.clone();
         down["type"] = json!(if types { "keyDown" } else { "rawKeyDown" });
@@ -184,5 +192,7 @@ mod tests {
             assert_eq!(parse(clipboard).unwrap().events()[0].get("commands"), None, "{clipboard}");
         }
         assert_eq!(parse("b").unwrap().events()[0]["text"], "b");
+        assert!(["b", "Space", "Shift+1"].iter().all(|k| parse(k).unwrap().types()));
+        assert!(!["Enter", "Tab", "Meta+a", "Backspace"].iter().any(|k| parse(k).unwrap().types()));
     }
 }

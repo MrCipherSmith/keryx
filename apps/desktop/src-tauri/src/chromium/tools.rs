@@ -19,6 +19,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
+/// What the user is asked about an outside site's frame; the question goes on "a page on <site>".
+const FRAME_ACTION: &str = "read and use, until this tab opens another page, a frame with";
+
 pub const ARTEFACTS: &str = ".keryx/browser";
 
 fn arg_u64(params: &Value, key: &str) -> Option<u64> {
@@ -151,11 +154,9 @@ struct Target<'a> {
 }
 
 impl<'a> Target<'a> {
-    /// Tab `id` on the page the user has just agreed to.
-    fn on(app: &'a AppHandle, window: &'a str, session_id: &'a Option<String>, place: Place, id: u64, page: &Page) -> Target<'a> {
-        let target = Target { app, window, session_id, place, id, agreed: Mutex::default() };
-        *target.agreed.lock().unwrap() = consent::origin_key(&target.address(page));
-        target
+    /// Tab `id` on the outside site the user has just agreed to, if it is on one.
+    fn on(app: &'a AppHandle, window: &'a str, session_id: &'a Option<String>, place: Place, id: u64, agreed: Option<String>) -> Target<'a> {
+        Target { app, window, session_id, place, id, agreed: Mutex::new(agreed) }
     }
 
     fn chrome(&self) -> bool {
@@ -173,17 +174,21 @@ impl Host for Target<'_> {
             return Ok(());
         }
         let current = || self.address(page);
-        if self.chrome() {
-            consent::confirm_current_in_chrome(self.app, self.window, "go on testing on", current)?;
+        let address = if self.chrome() {
+            consent::confirm_current_in_chrome(self.app, self.window, "go on testing on", current)?
         } else {
-            consent::confirm_current(self.app, self.window, "go on testing on", current)?;
-        }
-        *self.agreed.lock().unwrap() = consent::origin_key(&self.address(page));
+            consent::confirm_current(self.app, self.window, "go on testing on", current)?
+        };
+        *self.agreed.lock().unwrap() = consent::origin_key(&address);
         Ok(())
     }
 
     fn may_read(&self, page: &Page) -> bool {
-        scenario::same_site(&self.address(page), &self.agreed.lock().unwrap())
+        consent::same_site(&self.address(page), &self.agreed.lock().unwrap())
+    }
+
+    fn site(&self) -> Option<String> {
+        self.agreed.lock().unwrap().clone()
     }
 
     fn open(&self, page: &Page, url: &str) -> Result<(), String> {
@@ -260,15 +265,17 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
     // Every action and every read on a page asks first when the page is not local (decision 2,
     // reads included); the address comes from the browser and is checked again after the answer.
     // The user's own Chrome keeps grants of its own, apart from the panel's.
+    // Which outside site the last question was about: the page may have left it by the time this is used.
+    let agreed = std::cell::RefCell::new(None);
     let guarded = |verb: &str, reveal: bool| -> Result<(u64, std::sync::Arc<super::page::Page>), String> {
         if chrome {
             let (id, page) = external::page(app, window, tab_arg)?;
-            consent::confirm_current_in_chrome(app, window, verb, || page.url())?;
+            *agreed.borrow_mut() = consent::origin_key(&consent::confirm_current_in_chrome(app, window, verb, || page.url())?);
             page.allow_frames(consent::granted(app, window, true));
             return Ok((id, page));
         }
         let (id, page) = engine::page_for(app, window, session_id, tab_arg)?;
-        consent::confirm_current(app, window, verb, || engine::consent_url(app, window, id))?;
+        *agreed.borrow_mut() = consent::origin_key(&consent::confirm_current(app, window, verb, || engine::consent_url(app, window, id))?);
         page.allow_frames(consent::granted(app, window, false));
         if reveal {
             engine::reveal(app, window, session_id, id);
@@ -302,7 +309,7 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
     if let Some((verb, step)) = single_step(name, params)? {
         let before = tabs();
         let (id, page) = act(verb)?;
-        let target = Target::on(app, window, session_id, place, id, &page);
+        let target = Target::on(app, window, session_id, place, id, agreed.take());
         return scenario::single(&page, &target, &step).map(|text| with_tabs(text, id, &before));
     }
     match name {
@@ -322,7 +329,7 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
                 }
             }
             let (id, page) = act("run a test on")?;
-            let target = Target::on(app, window, session_id, place, id, &page);
+            let target = Target::on(app, window, session_id, place, id, agreed.take());
             let size = if chrome { None } else { engine::size_of(app, window, id) };
             let result = scenario::run(&page, &target, &steps, scenario::RUN_LIMIT);
             // A size the run gave the page is the run's alone.
@@ -361,7 +368,7 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             };
             let before = tabs();
             let (id, page) = act("move in the history of")?;
-            let target = Target::on(app, window, session_id, place, id, &page);
+            let target = Target::on(app, window, session_id, place, id, agreed.take());
             scenario::single(&page, &target, &step).map(|text| with_tabs(text, id, &before))
         }
         "browser_navigate" => {
@@ -400,20 +407,29 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
         }
         "browser_snapshot" => {
             let (id, page) = with_geometry("read", false)?;
-            let mut snap = page.snapshot()?;
+            let site = agreed.take();
+            // The page may move while the user is asked about its frames.
+            let read = || {
+                page.hold_to(Some(site.clone()));
+                let snap = page.snapshot();
+                page.hold_to(None);
+                snap
+            };
+            let document = page.mark().documents;
+            let mut snap = read()?;
             if arg_bool(params, "frames") && !snap.outside.is_empty() {
                 let mut sites: Vec<(String, &String)> = snap.outside.iter().filter_map(|u| Some((consent::origin_key(u)?, u))).collect();
                 sites.sort();
                 sites.dedup_by(|a, b| a.0 == b.0);
                 for (site, url) in sites {
                     if chrome {
-                        consent::confirm_in_chrome(app, window, "read and act in the frame of", url)?;
+                        consent::confirm_in_chrome(app, window, FRAME_ACTION, url)?;
                     } else {
-                        consent::confirm(app, window, "read and act in the frame of", url)?;
+                        consent::confirm(app, window, FRAME_ACTION, url)?;
                     }
-                    page.allow_frames([site]);
+                    page.allow_frame_on(document, site);
                 }
-                snap = page.snapshot()?;
+                snap = read()?;
             }
             let (url, title) = page.url_and_title();
             let more = if snap.truncated { "\n[snapshot truncated]" } else { "" };
@@ -427,7 +443,10 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
                 (None, true) => Shot::FullPage,
                 (None, false) => Shot::Viewport,
             };
-            let (path, size) = save_shot(app, window, place, id, &page, &shot, format)?;
+            page.hold_to(Some(agreed.take()));
+            let saved = save_shot(app, window, place, id, &page, &shot, format);
+            page.hold_to(None);
+            let (path, size) = saved?;
             let what = match shot {
                 Shot::Element(r) => format!("element {r}"),
                 Shot::FullPage => "whole page".into(),

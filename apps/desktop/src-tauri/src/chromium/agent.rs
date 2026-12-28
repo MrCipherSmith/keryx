@@ -111,6 +111,32 @@ impl Locator {
     }
 }
 
+/// The outside sites whose frames the agent may read.
+#[derive(Debug, Default)]
+pub struct FrameGrants {
+    /// Those the user allowed for the session.
+    session: HashSet<String>,
+    /// Those the user allowed for this tab's page, and the document (`Logs::documents`) that was: the
+    /// answer ends with it.
+    page: HashSet<String>,
+    document: u64,
+}
+
+impl FrameGrants {
+    fn now(&mut self, document: u64) -> HashSet<String> {
+        if self.document != document {
+            self.page.clear();
+        }
+        self.session.union(&self.page).cloned().collect()
+    }
+
+    fn add(&mut self, site: String, document: u64) {
+        self.now(document);
+        self.document = document;
+        self.page.insert(site);
+    }
+}
+
 /// A frame of the page.
 #[derive(Clone, Debug)]
 struct Frame {
@@ -199,9 +225,15 @@ fn clickable(snapshot: &Value) -> HashSet<i64> {
 impl Page {
     // ---- frames ----
 
-    /// Let the agent read frames of these outside sites (`consent::origin_key`).
+    /// The outside sites (`consent::origin_key`) the user allowed for the session: their frames too.
     pub fn allow_frames(&self, origins: impl IntoIterator<Item = String>) {
-        self.allowed_frames.lock().unwrap().extend(origins);
+        self.allowed_frames.lock().unwrap().session = origins.into_iter().collect();
+    }
+
+    /// Let the agent read frames of this outside site for as long as the tab shows `document`
+    /// (`Mark::documents`), the page the user was asked about.
+    pub fn allow_frame_on(&self, document: u64, origin: String) {
+        self.allowed_frames.lock().unwrap().add(origin, document);
     }
 
     /// The page's frames, the main one first, each parent before its children.
@@ -287,7 +319,7 @@ impl Page {
     fn readable_frames(&self) -> Result<(Vec<Frame>, Vec<Frame>), String> {
         let frames = self.frames()?;
         let page = self.url();
-        let allowed = self.allowed_frames.lock().unwrap().clone();
+        let allowed = self.allowed_frames.lock().unwrap().now(self.mark().documents);
         let mut closed: HashSet<String> = HashSet::new();
         // Parents come before their children, and a frame in one that is not read is not read either.
         Ok(frames.into_iter().partition(|f| {
@@ -303,6 +335,7 @@ impl Page {
 
     /// The page's outline. Elements keep the refs they had in earlier ones.
     pub fn snapshot(&self) -> Result<Snapshot, String> {
+        self.on_site()?;
         let (frames, closed) = self.readable_frames()?;
         let mut docs: HashMap<String, Doc> = HashMap::new();
         let mut pressable: HashMap<&str, HashSet<i64>> = HashMap::new();
@@ -332,6 +365,8 @@ impl Page {
                 parent.frames.insert(owner.backend, Inner::Outside(f.url.clone()));
             }
         }
+        // What was read may be a page that came meanwhile.
+        self.on_site()?;
         let document = self.mark().documents;
         let snap = {
             let mut refs = self.refs.lock().unwrap();
@@ -394,6 +429,7 @@ impl Page {
 
     /// `action` on an element; one that is gone answers `{ state: "gone" }`.
     fn on_node(&self, node: &NodeRef, name: &str, args: &[Value]) -> Result<Value, String> {
+        self.on_site()?;
         let gone = || Ok(json!({ "state": "gone" }));
         let Ok(frame) = self.frame_of(node) else { return gone() };
         let Ok(world) = self.frame_world(&frame) else { return gone() };
@@ -408,6 +444,7 @@ impl Page {
 
     /// The elements `locator` matches now, in the frames the agent may read.
     fn matches(&self, locator: &Locator) -> Result<Vec<NodeRef>, String> {
+        self.on_site()?;
         if let Some(r) = &locator.reference {
             let document = self.mark().documents;
             let mut refs = self.refs.lock().unwrap();
@@ -526,6 +563,7 @@ impl Page {
                 },
             };
             if Instant::now() >= deadline {
+                self.on_site()?;
                 return Err(problem);
             }
             std::thread::sleep(POLL);
@@ -564,6 +602,10 @@ impl Page {
     }
 
     fn mouse(&self, kind: &str, (x, y): (f64, f64), clicks: i64, held: bool) -> Result<(), String> {
+        // A held button is always let go, wherever the press led.
+        if kind != "mouseReleased" {
+            self.on_site()?;
+        }
         let mut p = json!({ "type": kind, "x": x, "y": y, "button": "left", "buttons": i64::from(held), "clickCount": clicks });
         if kind == "mouseMoved" && !held {
             p["button"] = json!("none");
@@ -650,6 +692,8 @@ impl Page {
             if text.is_empty() {
                 self.press_key("Backspace").map_err(Problem::Stop)?;
             } else {
+                // The page may have moved the keyboard on when the field got it.
+                self.check_keyboard(true).map_err(Problem::Stop)?;
                 self.call("Input.insertText", json!({ "text": text })).map_err(Problem::Stop)?;
             }
             let now = self.on_node(node, "readText", &[]).unwrap_or(Value::Null);
@@ -702,10 +746,40 @@ impl Page {
 
     /// Press a key or a chord (`keys::parse`) on whatever has the keyboard.
     pub fn press_key(&self, chord: &str) -> Result<(), String> {
-        for event in keys::parse(chord)?.events() {
+        let key = keys::parse(chord)?;
+        self.check_keyboard(key.types())?;
+        for event in key.events() {
             self.call("Input.dispatchKeyEvent", event)?;
         }
         Ok(())
+    }
+
+    /// Whether a key may go to what has the keyboard now: not to a page or a frame the user has not
+    /// let the agent use, and no text to a password field.
+    fn check_keyboard(&self, text: bool) -> Result<(), String> {
+        self.on_site()?;
+        let mut frame = Frame { id: self.target_id.clone(), session: self.session.clone(), url: String::new(), owner: None };
+        let mut known: Option<(Vec<Frame>, Vec<Frame>)> = None;
+        loop {
+            let world = self.frame_world(&frame)?;
+            let focused = self.action(&frame, world, "focused", Vec::new(), false)?;
+            let Some(object) = focused.get("objectId") else { return Ok(()) };
+            // Pierced: a closed shadow root shows a script its host only.
+            let node = self.call_on(&frame.session, "DOM.describeNode", json!({ "objectId": object, "depth": -1, "pierce": true }))?;
+            let node = node.get("node").cloned().unwrap_or(Value::Null);
+            if text && may_be_password(&node) {
+                return Err("The agent does not type into password fields".into());
+            }
+            if !matches!(node.get("localName").and_then(Value::as_str), Some("iframe" | "frame")) {
+                return Ok(());
+            }
+            let owner = NodeRef { frame: frame.id.clone(), backend: node.get("backendNodeId").and_then(Value::as_i64).unwrap_or(0) };
+            if known.is_none() {
+                known = Some(self.readable_frames()?);
+            }
+            let open = known.as_ref().and_then(|(open, _)| open.iter().find(|f| f.owner.as_ref() == Some(&owner)));
+            frame = open.cloned().ok_or("The keyboard is in a frame of an outside site; browser_snapshot with frames asks the user to allow it")?;
+        }
     }
 
     /// Scroll: the element into view; or, with `to` ("top" or "bottom") or a distance, the area it is
@@ -761,6 +835,7 @@ impl Page {
                 let data = self.logs.lock().unwrap().dragged.take();
                 if let Some(data) = data {
                     for kind in ["dragEnter", "dragOver", "drop"] {
+                        self.on_site()?;
                         self.call("Input.dispatchDragEvent", json!({ "type": kind, "x": end.0, "y": end.1, "data": data }))?;
                     }
                     return Ok(end);
@@ -780,11 +855,14 @@ impl Page {
     }
 
     /// Give a file input its files, or press what opens the page's file chooser and answer that.
-    pub fn upload(&self, target: impl Into<Locator>, files: &[String], wait: Duration) -> Result<(), String> {
+    /// `permit` names the files for a page at the addresses it is given, or refuses; it is asked once
+    /// before anything is pressed, and again, with the frames the input is in, when they are handed over.
+    pub fn upload(&self, target: impl Into<Locator>, permit: Permit, wait: Duration) -> Result<(), String> {
         let locator = target.into();
         let deadline = Instant::now() + wait;
+        permit(&[self.url()])?;
         let input = self.with_element(&locator, deadline, |node| self.file_input(node).map_err(Problem::Again))?;
-        let (session, backend) = match input {
+        let input = match input {
             Some(found) => found,
             None => {
                 self.logs.lock().unwrap().chooser = None;
@@ -793,8 +871,8 @@ impl Page {
                     self.click(&locator, 1, deadline.saturating_duration_since(Instant::now()))?;
                     let until = Instant::now() + Duration::from_secs(2);
                     loop {
-                        if let Some(node) = self.logs.lock().unwrap().chooser.take() {
-                            return Ok(node);
+                        if let Some((frame, backend)) = self.logs.lock().unwrap().chooser.take() {
+                            return Ok(NodeRef { frame, backend });
                         }
                         if Instant::now() >= until {
                             return Err(format!("{locator} is not a file input, and pressing it opened no file chooser"));
@@ -807,14 +885,17 @@ impl Page {
                     // A tab of the user's own Chrome shows its file choosers again.
                     let _ = self.call("Page.setInterceptFileChooserDialog", json!({ "enabled": false }));
                 }
-                (self.session.clone(), chosen?)
+                chosen?
             }
         };
-        self.call_on(&session, "DOM.setFileInputFiles", json!({ "files": files, "backendNodeId": backend })).map(|_| ())
+        let (session, addresses) = self.addresses(&input)?;
+        let files = permit(&addresses)?;
+        self.on_site()?;
+        self.call_on(&session, "DOM.setFileInputFiles", json!({ "files": files, "backendNodeId": input.backend })).map(|_| ())
     }
 
-    /// The file input `node` stands for (`actions.js` `fileInput`), if any: its session and backend id.
-    fn file_input(&self, node: &NodeRef) -> Result<Option<(String, i64)>, String> {
+    /// The file input `node` stands for (`actions.js` `fileInput`), if any.
+    fn file_input(&self, node: &NodeRef) -> Result<Option<NodeRef>, String> {
         let frame = self.frame_of(node)?;
         let world = self.frame_world(&frame)?;
         let r = self.call_on(&frame.session, "DOM.resolveNode", json!({ "backendNodeId": node.backend, "executionContextId": world, "objectGroup": OBJECTS }))?;
@@ -822,18 +903,24 @@ impl Page {
         let input = self.action(&frame, world, "fileInput", vec![json!({ "objectId": object })], false)?;
         let Some(input) = input.get("objectId") else { return Ok(None) };
         let d = self.call_on(&frame.session, "DOM.describeNode", json!({ "objectId": input }))?;
-        Ok(d.pointer("/node/backendNodeId").and_then(Value::as_i64).map(|b| (frame.session, b)))
+        Ok(d.pointer("/node/backendNodeId").and_then(Value::as_i64).map(|backend| NodeRef { frame: frame.id, backend }))
     }
 
-    /// The addresses of the page and of the frame `target` is in, for what depends on where data goes.
-    pub fn addresses(&self, target: &Locator) -> Result<Vec<String>, String> {
+    /// The session of `node`'s frame, and the addresses of the page and of every frame from it down to
+    /// `node`. A frame without an address of its own is its parent's.
+    fn addresses(&self, node: &NodeRef) -> Result<(String, Vec<String>), String> {
+        let frames = self.frames()?;
         let mut urls = vec![self.url()];
-        for node in self.matches(target)? {
-            if node.frame != self.target_id {
-                urls.extend(self.frames()?.into_iter().find(|f| f.id == node.frame).map(|f| f.url));
+        let find = |id: &str| frames.iter().find(|f| f.id == id).ok_or("The element's frame is gone");
+        let first = find(&node.frame)?;
+        let mut frame = first;
+        while let Some(owner) = &frame.owner {
+            if !matches!(frame.url.as_str(), "about:srcdoc" | "about:blank") {
+                urls.push(frame.url.clone());
             }
+            frame = find(&owner.frame)?;
         }
-        Ok(urls)
+        Ok((first.session.clone(), urls))
     }
 
     /// Let go of what the last action looked up.
@@ -889,10 +976,33 @@ impl Page {
     }
 }
 
+/// Whether text typed on this focused element (`DOM.describeNode`, pierced) could go to a password
+/// field: it is one, or has one in a shadow root, where the page alone sees which part is focused.
+fn may_be_password(node: &Value) -> bool {
+    is_password(node) || parts(node, "shadowRoots").any(holds_password)
+}
+
+fn holds_password(node: &Value) -> bool {
+    is_password(node) || parts(node, "children").chain(parts(node, "shadowRoots")).any(holds_password)
+}
+
+fn is_password(node: &Value) -> bool {
+    let attributes: Vec<&str> = parts(node, "attributes").filter_map(Value::as_str).collect();
+    node.get("localName").and_then(Value::as_str) == Some("input")
+        && attributes.chunks(2).any(|a| a[0].eq_ignore_ascii_case("type") && a.get(1).is_some_and(|v| v.trim().eq_ignore_ascii_case("password")))
+}
+
+fn parts<'a>(node: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    node.get(key).and_then(Value::as_array).into_iter().flatten()
+}
+
 fn xy(v: &Value) -> (f64, f64) {
     let n = |k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     (n("x"), n("y"))
 }
+
+/// Names the files for a page at the given addresses, or refuses.
+type Permit<'a> = &'a dyn Fn(&[String]) -> Result<Vec<String>, String>;
 
 /// Why an attempt failed.
 enum Problem {
@@ -947,6 +1057,27 @@ mod tests {
         });
         assert_eq!(clickable(&shot), HashSet::from([2, 4]));
         assert!(clickable(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_password_field_is_seen_also_in_a_shadow_root() {
+        let field = |t: &str| json!({ "nodeType": 1, "localName": "input", "attributes": ["id", "p", "type", t] });
+        assert!(may_be_password(&field("PassWord")));
+        assert!(!may_be_password(&field("text")));
+        let host = |inner: Value| json!({ "nodeType": 1, "localName": "x-login", "shadowRoots": [{ "nodeType": 11, "children": [{ "nodeType": 1, "localName": "div", "children": [inner] }] }] });
+        assert!(may_be_password(&host(field("password"))));
+        assert!(!may_be_password(&host(field("email"))));
+        // A focused box around a field in the open: the field itself does not have the keyboard.
+        assert!(!may_be_password(&json!({ "nodeType": 1, "localName": "div", "children": [field("password")] })));
+    }
+
+    #[test]
+    fn a_frame_allowed_for_the_page_ends_with_it() {
+        let mut g = FrameGrants { session: HashSet::from(["https://a.example".to_string()]), ..Default::default() };
+        g.add("https://pay.example".into(), 3);
+        assert_eq!(g.now(3).len(), 2);
+        assert_eq!(g.now(4), HashSet::from(["https://a.example".to_string()]));
+        assert_eq!(g.now(3).len(), 1);
     }
 
     #[test]

@@ -5,7 +5,6 @@
 //! new console errors and failed requests, and a screenshot only of a failure.
 
 use super::agent::Locator;
-use super::consent;
 use super::page::{DialogAnswer, Mark, Page, Shot};
 use super::snapshot;
 use serde::Deserialize;
@@ -234,6 +233,8 @@ pub trait Host {
     fn allow(&self, page: &Page) -> Result<(), String>;
     /// The agent may read the page without a new question.
     fn may_read(&self, page: &Page) -> bool;
+    /// The outside site the user has agreed to, if any (`consent::origin_key`).
+    fn site(&self) -> Option<String>;
     /// Open an address, with the checks a navigation gets.
     fn open(&self, page: &Page, url: &str) -> Result<(), String>;
     /// Give the page a size of its own, or (`None`) the panel's again.
@@ -248,6 +249,7 @@ pub trait Host {
 /// `Ok` holds what is worth saying beyond that it is done.
 pub fn perform(page: &Page, host: &dyn Host, step: &Step, run: &Mark) -> Result<Vec<String>, String> {
     let mark = page.mark();
+    page.hold_to(Some(host.site()));
     // A dialog this step opens is the agent's to answer, also just after the user's own input.
     let answer = DialogAnswer { accept: step.accept_dialog.unwrap_or(step.dialog_text.is_some()), text: step.dialog_text.clone() };
     let verdict = if answer.accept { "accepted" } else { "dismissed; accept_dialog accepts it" };
@@ -262,7 +264,10 @@ pub fn perform(page: &Page, host: &dyn Host, step: &Step, run: &Mark) -> Result<
     page.answer_dialogs(None);
     page.release();
     notes.splice(0..0, done?);
-    notes.extend(page.dialogs_since(&mark).into_iter().map(|text| format!("{text} ({verdict})")));
+    // Another site's words are not read on the way either.
+    if host.may_read(page) {
+        notes.extend(page.dialogs_since(&mark).into_iter().map(|text| format!("{text} ({verdict})")));
+    }
     Ok(notes)
 }
 
@@ -271,7 +276,11 @@ fn act(page: &Page, host: &dyn Host, step: &Step, run: &Mark) -> Result<Vec<Stri
     let target = || step.target.clone().ok_or_else(|| "target is required".to_string());
     let quiet = |_| Vec::new();
     match step.action {
-        Action::Navigate => host.open(page, step.url.as_deref().unwrap_or("")).map(quiet),
+        Action::Navigate => {
+            host.open(page, step.url.as_deref().unwrap_or(""))?;
+            page.hold_to(Some(host.site()));
+            Ok(Vec::new())
+        }
         Action::Back | Action::Forward => match page.history(if step.action == Action::Back { -1 } else { 1 })? {
             true => Ok(Vec::new()),
             false => Err("there is no such page in the tab's history".into()),
@@ -301,8 +310,7 @@ fn act(page: &Page, host: &dyn Host, step: &Step, run: &Mark) -> Result<Vec<Stri
         Action::Drag => page.drag(target()?, step.onto.clone().ok_or("onto is required")?, wait).map(quiet),
         Action::Upload => {
             let target = target()?;
-            let files = host.files(&step.files, &page.addresses(&target)?)?;
-            page.upload(target, &files, wait).map(quiet)
+            page.upload(target, &|addresses| host.files(&step.files, addresses), wait).map(quiet)
         }
         Action::Resize => host.resize(page, step.width.zip(step.height)).map(quiet),
         Action::Expect => expect(page, step, run, wait).map(quiet),
@@ -323,6 +331,7 @@ fn expect(page: &Page, step: &Step, run: &Mark, wait: Duration) -> Result<(), St
     if step.no_console_errors || step.no_failed_requests {
         // A request still on its way has not failed yet.
         page.settle(run, wait);
+        page.on_site()?;
         let activity = page.activity_since(run);
         if let Some(e) = activity.errors.first().filter(|_| step.no_console_errors) {
             return Err(format!("{} console errors, the first: {e}", activity.errors.len()));
@@ -429,6 +438,12 @@ fn changed(page: &Page, host: &dyn Host, opened: bool) -> Option<String> {
 
 /// One step as an action of its own: the answer says what it did and what came of it.
 pub fn single(page: &Page, host: &dyn Host, step: &Step) -> Result<String, String> {
+    let answer = one_step(page, host, step);
+    page.hold_to(None);
+    answer
+}
+
+fn one_step(page: &Page, host: &dyn Host, step: &Step) -> Result<String, String> {
     step.check().map_err(|e| format!("{} {e}", ACTIONS[step.action as usize]))?;
     let mark = page.mark();
     let notes = perform(page, host, step, &mark)?;
@@ -454,6 +469,13 @@ pub fn check(steps: &[Step]) -> Result<(), String> {
 /// that failed, so that nobody takes it for a pass.
 pub fn run(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> Result<String, String> {
     check(steps)?;
+    page.hold_to(Some(host.site()));
+    let answer = all_steps(page, host, steps, limit);
+    page.hold_to(None);
+    answer
+}
+
+fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> Result<String, String> {
     let began = Instant::now();
     let mark = page.mark();
     // What the changes at the end are told against.
@@ -465,16 +487,17 @@ pub fn run(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> Res
     // The last step opened a new page.
     let mut opened = false;
     for (i, step) in steps.iter().enumerate() {
-        if opened {
-            // From here on the changes are told against the page the last step opened.
-            let _ = page.snapshot();
-        }
         let documents = page.mark().documents;
         let at = Instant::now();
         let done = if began.elapsed() >= limit {
             Err(format!("the run took longer than {} s; do the rest in another call", limit.as_secs()))
         } else {
             host.allow(page).and_then(|_| {
+                page.hold_to(Some(host.site()));
+                if opened {
+                    // From here on the changes are told against the page the last step opened.
+                    let _ = page.snapshot();
+                }
                 // The last steps get what is left of the run's time.
                 let mut step = step.clone();
                 step.timeout_ms = Some(step.wait().min(limit.saturating_sub(began.elapsed())).as_millis() as u64);
@@ -516,15 +539,6 @@ pub fn run(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> Res
         Err(text)
     } else {
         Ok(text)
-    }
-}
-
-/// Whether reading a page at `url` needs no new question, given the site (`consent::origin_key`)
-/// the user last let the agent act on.
-pub fn same_site(url: &str, agreed: &Option<String>) -> bool {
-    match consent::origin_key(url) {
-        None => true,
-        site => site == *agreed,
     }
 }
 
@@ -593,15 +607,5 @@ mod tests {
         assert!(judge(json!({ "value": "3" }), &seen).unwrap().contains("\"2\""));
         assert!(judge(json!({ "text": "Refund" }), &seen).unwrap().contains("Pay  now"));
         assert!(judge(json!({ "count": 2 }), &seen).is_some());
-    }
-
-    #[test]
-    fn a_page_is_read_on_without_asking_only_on_the_site_agreed_to() {
-        let agreed = consent::origin_key("https://shop.example/a");
-        assert!(same_site("https://shop.example/b", &agreed));
-        assert!(same_site("http://localhost:3000/", &agreed));
-        assert!(!same_site("https://bank.example/", &agreed));
-        assert!(!same_site("https://bank.example/", &None));
-        assert!(!same_site("", &None));
     }
 }

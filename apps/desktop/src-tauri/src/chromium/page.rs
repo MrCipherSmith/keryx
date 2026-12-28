@@ -4,8 +4,9 @@
 //! Chrome's own accessibility tree; console and network come from CDP events
 //! (every frame, every request), not from a script in the page.
 
-use super::cdp::{Cdp, Event};
-use super::agent::Locator;
+use super::agent::{FrameGrants, Locator};
+use super::cdp::{Cdp, Event, CALL_TIMEOUT};
+use super::consent;
 use super::snapshot::Refs;
 use base64::Engine as _;
 use serde::Serialize;
@@ -81,7 +82,8 @@ pub(super) struct Logs {
     /// The main frame is loading.
     pub(super) loading: bool,
     /// The file input whose chooser the page last asked for, while `Page::upload` waits for it.
-    pub(super) chooser: Option<i64>,
+    /// Its frame and backend id.
+    pub(super) chooser: Option<(String, i64)>,
     /// What a native drag carries, once the page started one (`Page::drag`).
     pub(super) dragged: Option<Value>,
     pub(super) last_request: Option<Instant>,
@@ -233,7 +235,7 @@ fn record(logs: &mut Logs, ev: &Event) {
             }
             logs.last_request = Some(Instant::now());
         }
-        "Page.fileChooserOpened" => logs.chooser = p.get("backendNodeId").and_then(Value::as_i64),
+        "Page.fileChooserOpened" => logs.chooser = p.get("backendNodeId").and_then(Value::as_i64).map(|node| (str_of(p, "frameId"), node)),
         "Input.dragIntercepted" => logs.dragged = p.get("data").cloned(),
         _ => {}
     }
@@ -322,8 +324,11 @@ pub struct Page {
     pub(super) frame_sessions: Mutex<HashMap<String, String>>,
     /// The sessions whose events this page records: its own and those of `frame_sessions`.
     sessions: Arc<Mutex<HashSet<String>>>,
-    /// Origins of outside frames the user let the agent read (`agent::Page::allow_frames`).
-    pub(super) allowed_frames: Mutex<HashSet<String>>,
+    /// Outside sites whose frames the agent may read (`agent::FrameGrants`).
+    pub(super) allowed_frames: Mutex<FrameGrants>,
+    /// While the agent acts: the outside site the user agreed to (`None` inside: none, local pages
+    /// only). What reaches or reads the page checks it each time (`Page::on_site`).
+    site: Mutex<Option<Option<String>>>,
     /// The agent's answer to dialogs while its action runs.
     answer: Arc<Mutex<Option<DialogAnswer>>>,
     /// The agent's action supplies the files for the chooser it opens.
@@ -351,6 +356,7 @@ impl Page {
             frame_sessions: Mutex::default(),
             sessions: Arc::new(Mutex::new(HashSet::from([session.clone()]))),
             allowed_frames: Mutex::default(),
+            site: Mutex::default(),
             answer: Arc::default(),
             uploading: AtomicBool::new(false),
             closed: Arc::default(),
@@ -389,6 +395,11 @@ impl Page {
                         {
                             closed.store(true, Ordering::SeqCst)
                         }
+                        Ok(ev) if ev.method == "Target.detachedFromTarget" => {
+                            if let Some(gone) = ev.params.get("sessionId").and_then(|s| s.as_str()) {
+                                sessions.lock().unwrap().remove(gone);
+                            }
+                        }
                         // A frame in a process of its own: its console and requests are the page's too.
                         Ok(ev) if ev.session.as_ref().is_some_and(|s| sessions.lock().unwrap().contains(s)) => {
                             record(&mut logs.lock().unwrap(), &ev);
@@ -409,9 +420,11 @@ impl Page {
         self.cdp.call(Some(&self.session), method, params)
     }
 
-    /// Call `method` on the session of one of the page's frames.
+    /// Call `method` on the session of one of the page's frames. Chrome leaves a call unanswered when the
+    /// frame's process goes meanwhile, so the wait ends with the session.
     pub(super) fn call_on(&self, session: &str, method: &str, params: Value) -> Result<Value, String> {
-        self.cdp.call(Some(session), method, params)
+        let deadline = Instant::now() + CALL_TIMEOUT;
+        self.cdp.call_while(Some(session), method, params, || Instant::now() < deadline && self.sessions.lock().unwrap().contains(session))
     }
 
     /// A browser-wide call.
@@ -432,6 +445,21 @@ impl Page {
     /// The agent's own answer to dialogs, while an action of its with one runs.
     pub fn dialog_answer(&self) -> Option<DialogAnswer> {
         self.answer.lock().unwrap().clone()
+    }
+
+    /// Hold the agent to the outside site the user agreed to (`consent::origin_key`), or (`None`) end that.
+    pub fn hold_to(&self, site: Option<Option<String>>) {
+        *self.site.lock().unwrap() = site;
+    }
+
+    /// Fail when the page has moved to an outside site the user has not agreed to. A page can move at
+    /// any moment, so this comes right before each input and each reading, not once before an action.
+    pub(super) fn on_site(&self) -> Result<(), String> {
+        let Some(agreed) = self.site.lock().unwrap().clone() else { return Ok(()) };
+        if consent::same_site(&self.url(), &agreed) {
+            return Ok(());
+        }
+        Err("The page moved to an outside site the user has not agreed to; nothing more was done or read there".into())
     }
 
     /// Whether the page answers its dialogs itself, which it does until the panel takes it over.
@@ -616,6 +644,7 @@ impl Page {
 
     /// Image bytes of the viewport, the whole page, or one element.
     pub fn screenshot(&self, what: &Shot, format: &str) -> Result<Vec<u8>, String> {
+        self.on_site()?;
         let format = match format {
             "jpeg" | "jpg" => "jpeg",
             "webp" => "webp",
@@ -648,6 +677,8 @@ impl Page {
             }
         }
         let r = self.call("Page.captureScreenshot", params)?;
+        // It may show a page that came while it was taken.
+        self.on_site()?;
         let data = r.get("data").and_then(|d| d.as_str()).ok_or("The browser returned no image")?;
         base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())
     }

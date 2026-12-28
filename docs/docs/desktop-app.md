@@ -930,7 +930,8 @@ subagents and tasks; the Pull requests indicator sits on the **GitHub** button.
   fails, says why (for example, what covers a button) and saves a screenshot of that
   moment in `.keryx/browser/screenshots/`. It reads the page as text, so a passing run
   takes no screenshots. Embedded frames are part of the page; a frame of another
-  outside site is read only after you allow it. Files are uploaded only to pages on
+  outside site is read only after you allow it, and **Allow once** lasts until the tab
+  opens another page. Files are uploaded only to pages on
   your own machine, and the agent never types into password fields. A page the agent
   gave a size of its own is shown whole, scaled to fit the panel.
 - **Folios** lists the HTML pages the agent made in `.keryx/folios/`, shows one in an isolated frame and saves it

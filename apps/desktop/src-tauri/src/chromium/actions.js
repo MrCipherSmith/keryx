@@ -160,6 +160,13 @@
     return el.matches(":focus-within") ? { state: "ok" } : { state: "unfocusable", what: describe(el) };
   };
 
+  /** What has the keyboard in this frame, through shadow roots a script can see. */
+  const focused = () => {
+    let el = document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    return el;
+  };
+
   /** What the field holds now. */
   const readText = (node) => {
     const el = elementOf(node);
@@ -309,5 +316,5 @@
     return all.filter(([, r]) => r === best).map(([el]) => el);
   };
 
-  return (globalThis[VERSION] = { probe, framePoint, frameOrigin, box, prepareText, readText, choose, inspect, focus, fileInput, scroll, find });
+  return (globalThis[VERSION] = { probe, framePoint, frameOrigin, box, prepareText, readText, choose, inspect, focus, focused, fileInput, scroll, find });
 })()

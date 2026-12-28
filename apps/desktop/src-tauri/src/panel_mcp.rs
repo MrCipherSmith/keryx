@@ -557,7 +557,7 @@ fn browser_tool(app: &AppHandle, window: &str, session_id: &Option<String>, name
     // Acting on or reading a page that is not local asks the user first (decision 2); the address is
     // the host's own (page-load events), an unknown one asks, and it is read again after the answer.
     let current_url = |id: u64| browsers.info_for(window, session_id, id).map(|i| i.url).unwrap_or_default();
-    let guard = |id: u64, verb: &str| chromium::consent::confirm_current(app, window, verb, || current_url(id));
+    let guard = |id: u64, verb: &str| chromium::consent::confirm_current(app, window, verb, || current_url(id)).map(|_| ());
     match name {
         "browser_tabs" => Ok(pretty(&browsers.list_for(window, session_id))),
         "browser_navigate" => {

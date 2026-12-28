@@ -18,7 +18,7 @@ use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a write may block (a browser that stopped reading): the connection then counts as dead.
@@ -163,6 +163,12 @@ impl Cdp {
     }
 
     pub fn call_within(&self, session: Option<&str>, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        let deadline = Instant::now() + timeout;
+        self.call_while(session, method, params, || Instant::now() < deadline)
+    }
+
+    /// Wait for the answer for as long as `waiting` says so.
+    pub fn call_while(&self, session: Option<&str>, method: &str, params: Value, mut waiting: impl FnMut() -> bool) -> Result<Value, String> {
         if self.is_closed() {
             return Err("The browser connection is closed".into());
         }
@@ -184,11 +190,14 @@ impl Cdp {
             self.close();
             return Err(format!("The browser connection broke: {e}"));
         }
-        match rx.recv_timeout(timeout) {
-            Ok(r) => r.map_err(|e| format!("{method}: {e}")),
-            Err(_) => {
-                self.pending.lock().unwrap().remove(&id);
-                Err(format!("{method}: the browser did not answer in time"))
+        loop {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(r) => return r.map_err(|e| format!("{method}: {e}")),
+                Err(mpsc::RecvTimeoutError::Timeout) if waiting() => {}
+                Err(_) => {
+                    self.pending.lock().unwrap().remove(&id);
+                    return Err(format!("{method}: the browser did not answer in time"));
+                }
             }
         }
     }
