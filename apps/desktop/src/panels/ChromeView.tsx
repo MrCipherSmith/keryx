@@ -6,8 +6,9 @@ import { framePump } from "./framePump";
 
 /**
  * The active Chromium tab, drawn from the host's screencast on a canvas that fills the panel body.
- * The canvas is the page's viewport (the host sizes the page to the panel body), so a point on it
- * is the same point on the page; mouse, wheel, keys and pasted text go back as real input.
+ * The canvas is the page's viewport: the host sizes the page to the panel body, or to a size the
+ * agent tests, which is shown whole and in proportion (`fitted`). A point on the canvas is that
+ * point on the page; mouse, wheel, keys and pasted text go back as real input.
  *
  * A screencast holds the page only, so what Chrome draws outside it is drawn here: the page's
  * cursor (`cursor`) and a select's option list (`menu`, answered through `onMenuPick`).
@@ -100,6 +101,10 @@ export function ChromeView({
           if (c !== canvas.current || f.tab !== tabRef.current || f.seq < drawn) return;
           drawn = f.seq;
           last.current = f;
+          const box = root.current;
+          const fit = box ? fitted(f, box.clientWidth, box.clientHeight) : null;
+          c.style.width = fit ? `${fit.width}px` : "";
+          c.style.height = fit ? `${fit.height}px` : "";
           const dpr = window.devicePixelRatio || 1;
           const w = Math.max(1, Math.round(c.clientWidth * dpr));
           const h = Math.max(1, Math.round(c.clientHeight * dpr));
@@ -313,6 +318,18 @@ export function ChromeView({
       {picker && !menu ? <ValuePicker picker={picker} at={lastPress.current} onDone={pickValue} /> : null}
     </div>
   );
+}
+
+/**
+ * The canvas size for a page that is not the panel's size: as large as fits, in the page's own
+ * proportions and never enlarged. `null` for a page that fills the panel (a pixel of rounding, and
+ * the moment a resize takes to reach the page, are not a size of its own).
+ */
+export function fitted(page: { width: number; height: number }, width: number, height: number): { width: number; height: number } | null {
+  if (page.width <= 0 || page.height <= 0 || width <= 0 || height <= 0) return null;
+  if (Math.abs(page.width - width) <= 2 && Math.abs(page.height - height) <= 2) return null;
+  const scale = Math.min(1, width / page.width, height / page.height);
+  return { width: Math.round(page.width * scale), height: Math.round(page.height * scale) };
 }
 
 /** The next option from `from` in direction `dir` that can be chosen, or `from` when there is none. */

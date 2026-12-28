@@ -700,6 +700,8 @@ el.focus({{ preventScroll: true }});
 if (el.isContentEditable) {{
   el.textContent = {t};
   el.dispatchEvent(new InputEvent("input", {{ bubbles: true }}));
+}} else if (el instanceof HTMLSelectElement && ![...el.options].some((o) => o.value === {t})) {{
+  return JSON.stringify({{ error: "This select has no option with that value; it has: " + [...el.options].slice(0, 30).map((o) => o.value).join(", ") }});
 }} else if ("value" in el) {{
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(proto, "value").set.call(el, {t});

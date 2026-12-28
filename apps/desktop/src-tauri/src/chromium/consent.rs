@@ -99,6 +99,15 @@ pub fn origin_key(url: &str) -> Option<String> {
     }
 }
 
+/// Whether reading a page at `url` needs no new question, given the site (`origin_key`)
+/// the user last let the agent act on.
+pub fn same_site(url: &str, agreed: &Option<String>) -> bool {
+    match origin_key(url) {
+        None => true,
+        site => site == *agreed,
+    }
+}
+
 fn origin_of(url: &Url) -> String {
     url.origin().ascii_serialization()
 }
@@ -112,6 +121,12 @@ pub fn confirm(app: &AppHandle, window: &str, action: &str, url: &str) -> Result
 /// site in the panel's browser never lets the agent act there as the user.
 pub fn confirm_in_chrome(app: &AppHandle, window: &str, action: &str, url: &str) -> Result<(), String> {
     ask(app, window, true, action, url)
+}
+
+/// The outside sites the user has allowed for this session, for project view `window`.
+pub fn granted(app: &AppHandle, window: &str, chrome: bool) -> Vec<String> {
+    let scope = grant_scope(window, chrome);
+    app.state::<Consents>().granted.lock().unwrap().iter().filter(|(s, _)| *s == scope).map(|(_, origin)| origin.clone()).collect()
 }
 
 /// What "for this session" remembers a grant under: the project view, and for the user's own Chrome
@@ -156,24 +171,24 @@ fn ask(app: &AppHandle, window: &str, chrome: bool, action: &str, url: &str) -> 
 }
 
 /// Ask for `url` (read by `current` from the browser), then read it again and refuse when the page
-/// moved to another origin while the question was open.
-pub fn confirm_current(app: &AppHandle, window: &str, action: &str, current: impl Fn() -> String) -> Result<(), String> {
+/// moved to another origin while the question was open. Returns the address agreed to.
+pub fn confirm_current(app: &AppHandle, window: &str, action: &str, current: impl Fn() -> String) -> Result<String, String> {
     confirm_current_at(app, window, false, action, current)
 }
 
 /// `confirm_current` for a page of the user's own Chrome.
-pub fn confirm_current_in_chrome(app: &AppHandle, window: &str, action: &str, current: impl Fn() -> String) -> Result<(), String> {
+pub fn confirm_current_in_chrome(app: &AppHandle, window: &str, action: &str, current: impl Fn() -> String) -> Result<String, String> {
     confirm_current_at(app, window, true, action, current)
 }
 
-fn confirm_current_at(app: &AppHandle, window: &str, chrome: bool, action: &str, current: impl Fn() -> String) -> Result<(), String> {
+fn confirm_current_at(app: &AppHandle, window: &str, chrome: bool, action: &str, current: impl Fn() -> String) -> Result<String, String> {
     let before = current();
     ask(app, window, chrome, action, &before)?;
     let after = current();
     if origin_key(&before) != origin_key(&after) {
         return Err(format!("The page moved to {} while waiting for the answer; nothing was done. Try again.", origin_key(&after).unwrap_or_else(|| "a local page".into())));
     }
-    Ok(())
+    Ok(after)
 }
 
 /// The view's answer to consent question `id`.
@@ -223,5 +238,15 @@ mod tests {
         assert_eq!(origin_key("https://example.com/a?b"), Some("https://example.com".into()));
         assert_eq!(origin_key("http://localhost:3000/x"), None);
         assert_eq!(origin_key(""), Some(UNKNOWN_ORIGIN.into()));
+    }
+
+    #[test]
+    fn a_page_is_read_on_without_asking_only_on_the_site_agreed_to() {
+        let agreed = origin_key("https://shop.example/a");
+        assert!(same_site("https://shop.example/b", &agreed));
+        assert!(same_site("http://localhost:3000/", &agreed));
+        assert!(!same_site("https://bank.example/", &agreed));
+        assert!(!same_site("https://bank.example/", &None));
+        assert!(!same_site("", &None));
     }
 }

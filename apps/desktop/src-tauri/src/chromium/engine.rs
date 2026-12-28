@@ -269,6 +269,8 @@ struct Tab {
     page: Arc<Page>,
     /// Serializes metric changes for this tab without blocking layouts of other tabs.
     applied_viewport: Arc<Mutex<Option<Viewport>>>,
+    /// The size the agent gave the page for a test, instead of the panel's.
+    size: Option<(u32, u32)>,
     url: String,
     title: String,
     loading: bool,
@@ -740,12 +742,13 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
         "Page.javascriptDialogOpening" => {
             let Some((id, page)) = own_tab(v, session) else { return };
             let kind = p.get("type").and_then(Value::as_str).unwrap_or("alert").to_string();
-            if kind == "beforeunload" || !user_recent(v, id, DIALOG_WINDOW) {
-                // Leaving a page is allowed; a dialog the agent's action opened is dismissed (the page
-                // logs it for the agent), as the page would without the panel.
-                let accept = super::page::dialog_accepts(p);
+            let answer = page.dialog_answer();
+            if kind == "beforeunload" || answer.is_some() || !user_recent(v, id, DIALOG_WINDOW) {
+                // Leaving a page is allowed; a dialog the agent's action opened gets the agent's
+                // answer, or is dismissed (the page logs it for the agent).
+                let reply = super::page::dialog_reply(p, answer.as_ref());
                 std::thread::spawn(move || {
-                    let _ = page.call_within("Page.handleJavaScriptDialog", json!({ "accept": accept }), Duration::from_secs(5));
+                    let _ = page.call_within("Page.handleJavaScriptDialog", reply, Duration::from_secs(5));
                 });
                 return;
             }
@@ -783,8 +786,9 @@ fn on_event(app: &AppHandle, v: &Arc<View>, method: &str, session: Option<&str>,
         }
         "Page.fileChooserOpened" => {
             let Some((id, page)) = own_tab(v, session) else { return };
-            // Only the user's own click picks files; a chooser the agent's click opened stays unanswered.
-            if !user_recent(v, id, MENU_WINDOW) {
+            // Only the user's own click picks files; the agent hands over its own (`Page::upload`), and a
+            // chooser any other click of its opened stays unanswered.
+            if page.is_uploading() || !user_recent(v, id, MENU_WINDOW) {
                 return;
             }
             let Some(node) = p.get("backendNodeId").and_then(Value::as_i64) else { return };
@@ -1017,6 +1021,40 @@ fn choose_files(app: &AppHandle, multiple: bool) -> Vec<String> {
     picked.into_iter().filter(|f| !f.is_empty()).collect()
 }
 
+/// The viewport a tab's page gets: the panel's, or the size the agent gave it.
+fn page_viewport(panel: Option<Viewport>, size: Option<(u32, u32)>) -> Option<Viewport> {
+    match size {
+        Some((w, h)) => Some((f64::from(w), f64::from(h), panel.map_or(2.0, |p| p.2))),
+        None => panel,
+    }
+}
+
+/// Give tab `id` a page size of its own, or (`None`) the panel's again. The panel shows such a page
+/// whole, scaled to fit.
+pub(crate) fn resize(app: &AppHandle, label: &str, session_id: &Option<String>, id: u64, size: Option<(u32, u32)>) -> Result<(), String> {
+    let v = existing(app, label).ok_or("The browser is not running")?;
+    {
+        let mut s = v.state.lock().unwrap();
+        let tab = s.tabs.iter_mut().find(|t| t.id == id && t.session_id == *session_id).ok_or("The tab is gone")?;
+        tab.size = size;
+    }
+    update_tab_viewport(&v, id);
+    let (page, panel) = {
+        let s = v.state.lock().unwrap();
+        (s.tabs.iter().find(|t| t.id == id).map(|t| t.page.clone()), s.viewport)
+    };
+    // A panel that was never shown has no size to go back to: the browser's own.
+    if let (None, None, Some(page)) = (size, panel, page) {
+        page.call("Emulation.clearDeviceMetricsOverride", json!({}))?;
+    }
+    Ok(())
+}
+
+/// The size the agent gave tab `id`, if any.
+pub(crate) fn size_of(app: &AppHandle, label: &str, id: u64) -> Option<(u32, u32)> {
+    existing(app, label)?.state.lock().unwrap().tabs.iter().find(|t| t.id == id)?.size
+}
+
 /// Update one tab to the latest panel size, if its metrics are out of date.
 fn update_tab_viewport(v: &View, id: u64) {
     let (page, applied) = {
@@ -1026,7 +1064,11 @@ fn update_tab_viewport(v: &View, id: u64) {
     };
     let mut applied = applied.lock().unwrap();
     // Read after acquiring the tab lock: an older request must not overwrite a newer size.
-    let Some((w, h, scale)) = v.state.lock().unwrap().viewport else { return };
+    let (viewport, size) = {
+        let s = v.state.lock().unwrap();
+        (s.viewport, s.tabs.iter().find(|t| t.id == id).and_then(|t| t.size))
+    };
+    let Some((w, h, scale)) = page_viewport(viewport, size) else { return };
     if *applied == Some((w, h, scale)) { return; }
     let result = page.call_within(
         "Emulation.setDeviceMetricsOverride",
@@ -1105,7 +1147,7 @@ fn adopt(app: &AppHandle, v: &Arc<View>, page: Arc<Page>, session_id: Option<Str
         let mut s = v.state.lock().unwrap();
         s.tabs.push(Tab {
             id, page, url, title, loading: false, opener_url, opener_tab, session_id: session_id.clone(),
-            applied_viewport: Default::default(),
+            applied_viewport: Default::default(), size: None,
         });
         s.selection.set(&session_id, Some(id));
     }
@@ -1230,8 +1272,8 @@ pub(crate) fn go(app: &AppHandle, label: &str, session_id: &Option<String>, id: 
     let (_, page) = page_for(app, label, session_id, Some(id))?;
     prepare_page(app, label, id);
     match action {
-        "back" => page.history(-1),
-        "forward" => page.history(1),
+        "back" => page.history(-1).map(|_| ()),
+        "forward" => page.history(1).map(|_| ()),
         "reload" => page.reload(),
         other => Err(format!("Unknown browser action {other}")),
     }
@@ -1508,7 +1550,7 @@ mod tests {
             }
             state.tabs.push(Tab {
                 id, session_id, page, url: String::new(), title: String::new(), loading: false,
-                opener_url: None, opener_tab: None, applied_viewport: Default::default(),
+                opener_url: None, opener_tab: None, applied_viewport: Default::default(), size: None,
             });
         }
         let view = View {
@@ -1556,6 +1598,15 @@ mod tests {
             layout(700.0, b);
             assert_eq!(updates(), vec![("1".into(), 800), ("1".into(), 700), ("3".into(), 700), ("2".into(), 700)]);
         });
+    }
+
+    #[test]
+    fn a_size_the_agent_gave_a_page_replaces_the_panels_until_it_is_taken_back() {
+        let panel = Some((480.0, 700.0, 2.0));
+        assert_eq!(page_viewport(panel, None), panel);
+        assert_eq!(page_viewport(panel, Some((390, 844))), Some((390.0, 844.0, 2.0)));
+        assert_eq!(page_viewport(None, Some((390, 844))), Some((390.0, 844.0, 2.0)));
+        assert_eq!(page_viewport(None, None), None);
     }
 
     #[test]

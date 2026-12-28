@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent fixture</title>
+<style>
+  body { font: 16px system-ui; margin: 20px; }
+  section { margin-bottom: 24px; }
+  .veil { position: absolute; inset: 0; background: #0008; }
+  .stage { position: relative; width: 240px; height: 40px; }
+  .card { width: 200px; padding: 8px; border: 1px solid #999; cursor: pointer; }
+  .menu { display: none; }
+  .trigger:hover .menu { display: block; }
+  .sr { position: absolute; width: 1px; height: 1px; opacity: 0; clip-path: inset(50%); }
+  .list { height: 80px; width: 200px; overflow: auto; border: 1px solid #999; }
+  .list p { height: 60px; margin: 0; }
+  .box { display: inline-block; width: 90px; height: 50px; border: 1px solid #999; }
+  @keyframes slide { from { margin-left: 0; } to { margin-left: 200px; } }
+  .sliding { animation: slide 0.4s linear; }
+  @media (max-width: 500px) { .wide { display: none; } }
+</style>
+</head>
+<body>
+<h1>Agent fixture</h1>
+
+<section>
+  <button id="plain" onclick="log('plain ' + event.isTrusted)">Plain</button>
+  <button id="double" ondblclick="log('double')">Double</button>
+  <button disabled onclick="log('disabled pressed')">Never</button>
+  <button id="later" disabled onclick="log('later')">Later</button>
+  <div class="stage"><button onclick="log('covered pressed')">Covered</button><div class="veil" id="veil"></div></div>
+  <div class="stage" id="passing"><button onclick="log('uncovered')">Uncovered soon</button></div>
+  <button id="same-1">Same</button> <button id="same-2" onclick="log('second')">Same</button>
+  <div id="card" class="card"><b>Pro</b> <span>plan</span></div>
+  <div id="shadow"></div>
+</section>
+
+<section>
+  <label for="email">Email</label> <input id="email" oninput="out.textContent = value">
+  <output id="out"></output>
+  <label>Card <input id="masked" oninput="value = value.replace(/\D/g, '').replace(/(\d{4})(?=\d)/g, '$1 ')"></label>
+  <label>Day <input type="date" id="day" onchange="log('day ' + value)"></label>
+  <label>Password <input type="password" id="pass"></label>
+  <label>Fixed <input readonly value="constant"></label>
+  <div id="note" contenteditable aria-label="Note">old</div>
+  <label for="plan">Plan</label>
+  <select id="plan" onchange="log('plan ' + value)"><option value="f">Free</option><option value="p">Pro</option><option value="x" disabled>Gone</option></select>
+  <div role="combobox" tabindex="0" aria-label="City" aria-expanded="false" id="city">Choose a city</div>
+  <div id="cities" role="listbox" hidden><div role="option">Paris</div><div role="option">Rome</div></div>
+  <label><input type="checkbox" class="sr" id="terms" onchange="log('terms ' + checked)"> I agree</label>
+  <input type="file" id="file" onchange="log('file ' + files[0].name)">
+  <button onclick="const i = document.createElement('input'); i.type = 'file'; i.onchange = () => log('picked ' + i.files[0].name); i.click()">Choose a file</button>
+</section>
+
+<section>
+  <button onclick="log('confirmed ' + confirm('Delete it?'))">Delete</button>
+  <button onclick="log('name ' + prompt('Your name?'))">Name</button>
+  <button onclick="fetch('/slow').then((r) => r.text()).then((t) => { result.textContent = t; })">Load</button>
+  <output id="result"></output>
+  <button onclick="setTimeout(() => { late.textContent = 'Finally here'; }, 400)">Late</button>
+  <output id="late"></output>
+  <button onclick="fetch('/missing'); console.error('it broke')">Break</button>
+  <a href="/second">Second page</a>
+  <a href="/second" target="_blank">Popup</a>
+</section>
+
+<section>
+  <div class="trigger">Menu <div class="menu"><button onclick="log('menu item')">Hidden item</button></div></div>
+  <div class="list" id="list"><p>One</p><p>Two</p><p>Three</p><button onclick="log('deep')">Deep in list</button></div>
+  <span class="box" draggable="true" id="native">Native</span> <span class="box" id="drop">Drop here</span>
+  <span class="box" id="pointer">Pointer</span>
+  <p class="wide">Only on wide screens</p>
+</section>
+
+<section>
+  <iframe title="Editor" src="/frame" width="300" height="90" style="border: 5px solid; padding: 7px"></iframe>
+  <iframe title="Payment" src="%OTHER%/frame" width="300" height="90"></iframe>
+  <div class="stage" style="height: 100px"><iframe title="Blocked" src="/frame" width="200" height="90"></iframe><div class="veil"></div></div>
+</section>
+<pre id="log"></pre>
+
+<script>
+  const log = (t) => { document.getElementById("log").textContent += `[${t}]`; };
+  const $ = (id) => document.getElementById(id);
+  // Handlers nothing in the markup tells about.
+  $("card").addEventListener("click", (e) => log("card " + e.isTrusted));
+  const root = $("shadow").attachShadow({ mode: "closed" });
+  root.innerHTML = "<button>In shadow</button>";
+  root.querySelector("button").onclick = () => log("shadow");
+  setTimeout(() => { $("later").disabled = false; }, 600);
+  $("city").onclick = () => { $("cities").hidden = false; };
+  for (const o of $("cities").children) o.onclick = () => { $("city").textContent = o.textContent; $("cities").hidden = true; log("city " + o.textContent); };
+  addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "k") log("palette");
+  });
+  $("native").ondragstart = (e) => e.dataTransfer.setData("text/plain", "native");
+  $("drop").ondragover = (e) => e.preventDefault();
+  $("drop").ondrop = (e) => { e.preventDefault(); log("dropped " + e.dataTransfer.getData("text/plain")); };
+  let held = false;
+  $("pointer").onpointerdown = () => { held = true; };
+  addEventListener("pointerup", (e) => {
+    const at = $("drop").getBoundingClientRect();
+    if (held && e.clientX > at.left && e.clientX < at.right && e.clientY > at.top && e.clientY < at.bottom) log("pointer dropped");
+    held = false;
+  });
+  // What a page does while it is used: a veil that lifts, started by the test.
+  function veilFor(ms) {
+    const veil = document.createElement("div");
+    veil.className = "veil";
+    $("passing").append(veil);
+    setTimeout(() => veil.remove(), ms);
+  }
+</script>
+</body>
+</html>

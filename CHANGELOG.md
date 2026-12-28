@@ -5,6 +5,21 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Keryx Desktop: the agent tests a page in the built-in browser with one call. The new `browser_run` tool does a list of steps (open, fill, select, check, press, scroll, drag, upload, resize) with checks in between, stops at the first step that fails, and answers with each step's outcome, what changed on the page, new console errors and failed requests. A screenshot is taken only of a failure. Needs the Chromium engine.
+- Keryx Desktop: new browser tools for the agent: `browser_select`, `browser_scroll`, `browser_drag`, `browser_upload` (project files, local pages only), `browser_resize` and `browser_tab` (back, forward, reload, show, close). `browser_press_key` takes any key and chords such as `Mod+K`, and `browser_click` can double-click and answer the dialog it opens. The `chrome_*` twins have the same.
+- Keryx Desktop: the agent reads and uses what is inside embedded frames, and sees elements that only a script makes clickable. A frame of another outside site is read only after you allow it.
+
+### Changed
+
+- Keryx Desktop: a browser action of the agent answers when the page has reacted to it, requests it started included, instead of after a fixed pause, and says what changed. An element keeps its ref while its page is open.
+
+### Fixed
+
+- Keryx Desktop: the agent's click no longer counts as done when something covers the element, or when it is disabled or hidden: it waits for a moment, then says what is in the way. Typing into a select no longer reports success without choosing anything.
+- Keryx Desktop: on the WebKit engine, a browser tool that needs Chromium says so instead of "Unknown tool".
+
 ## [1.0.4] - 2026-12-28
 
 CLI 1.0.4 with Keryx Desktop 0.6.4. Ask the agent for a folio and it makes a finished HTML page, shows it next to the chat in Keryx Desktop and saves it as HTML or PDF. Everything stays on your machine: publishing to the Team Hub is not part of this release.
