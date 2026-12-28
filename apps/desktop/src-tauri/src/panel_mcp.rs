@@ -206,6 +206,10 @@ pub fn serve<R: BufRead + Send, W: Write, S>(
             open.iter().for_each(|(_, call)| give_up(call));
         });
         for (req, cancelled) in requests {
+            // Given up while it waited for the calls before it.
+            if req["method"] == "tools/call" && cancelled.load(Ordering::SeqCst) {
+                continue;
+            }
             if let Some(resp) = chromium::cancel::during(cancelled, || handle(&window, &req)) {
                 let mut out = resp.to_string();
                 out.push('\n');
@@ -762,14 +766,16 @@ pub fn relay() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
 
-    fn run(input: &str, known: &str) -> Vec<Value> {
-        let mut out = Vec::new();
-        serve(
-            Cursor::new(input.as_bytes().to_vec()),
-            &mut out,
-            |t| (t == known).then(|| "w1".to_string()),
+    /// The first `answers` answers to `input`, from an agent that stays until it has them.
+    fn run(input: &str, known: &str, answers: usize) -> Vec<Value> {
+        use std::io::Write as _;
+        let (mut agent, app) = std::os::unix::net::UnixStream::pair().unwrap();
+        let known = known.to_string();
+        let served = std::thread::spawn(move || serve(
+            BufReader::new(app.try_clone().unwrap()),
+            app,
+            move |t| (t == known).then(|| "w1".to_string()),
             |window, req| {
                 assert_eq!(window, "w1");
                 respond(req, |m, p| match m {
@@ -777,13 +783,19 @@ mod tests {
                     other => protocol(other, p),
                 })
             },
-        );
-        String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+        ));
+        agent.write_all(input.as_bytes()).unwrap();
+        let mut lines = BufReader::new(agent.try_clone().unwrap()).lines().map(|l| serde_json::from_str(&l.unwrap()).unwrap());
+        let mut out: Vec<Value> = lines.by_ref().take(answers).collect();
+        agent.shutdown(std::net::Shutdown::Write).unwrap();
+        out.extend(lines);
+        served.join().unwrap();
+        out
     }
 
     #[test]
     fn an_unknown_token_gets_nothing() {
-        let out = run("bad\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n", "good");
+        let out = run("bad\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n", "good", 0);
         assert!(out.is_empty());
     }
 
@@ -798,7 +810,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"terminal_list","arguments":{}}}"#, "\n",
             r#"{"jsonrpc":"2.0","id":4,"method":"nope"}"#, "\n",
         );
-        let out = run(input, "tok");
+        let out = run(input, "tok", 4);
         assert_eq!(out.len(), 4, "{out:?}");
         assert_eq!(out[0]["result"]["protocolVersion"], "2025-03-26");
         assert_eq!(out[0]["result"]["serverInfo"]["name"], SERVER_NAME);
@@ -887,9 +899,11 @@ mod tests {
         use std::io::Write as _;
         use std::os::unix::net::UnixStream;
         let (mut agent, app) = UnixStream::pair().unwrap();
+        let (tx, begun) = std::sync::mpsc::channel();
         let served = std::thread::spawn(move || {
             serve(BufReader::new(app.try_clone().unwrap()), app, |_| Some(()), |_, req| {
                 respond(req, |_, params| {
+                    tx.send(req["id"].clone()).unwrap();
                     let until = std::time::Instant::now() + Duration::from_secs(5);
                     while params["waits"] == true && chromium::cancel::check().is_ok() && std::time::Instant::now() < until {
                         std::thread::sleep(Duration::from_millis(5));
@@ -899,14 +913,18 @@ mod tests {
             });
         });
         let call = |id: u64, waits: bool| json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "waits": waits } });
-        let given_up = json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 1 } });
-        agent.write_all(format!("token\n{}\n{}\n{given_up}\n", call(1, true), call(2, false)).as_bytes()).unwrap();
+        let give_up = |id: u64| json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": id } });
+        agent.write_all(format!("token\n{}\n{}\n{}\n", call(1, true), call(4, false), call(2, false)).as_bytes()).unwrap();
+        assert_eq!(begun.recv().unwrap(), 1);
+        agent.write_all(format!("{}\n{}\n", give_up(4), give_up(1)).as_bytes()).unwrap();
         let mut lines = BufReader::new(agent.try_clone().unwrap()).lines().map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap());
-        // Only the call it names, though another waits behind it.
+        // Only the calls it names; the one that still waited is never begun.
         assert_eq!(lines.next().unwrap()["result"], true);
         assert_eq!(lines.next().unwrap()["result"], false);
+        assert_eq!(begun.recv().unwrap(), 2);
         // The agent is gone: so is what it asked for.
         agent.write_all(format!("{}\n", call(3, true)).as_bytes()).unwrap();
+        assert_eq!(begun.recv().unwrap(), 3);
         agent.shutdown(std::net::Shutdown::Write).unwrap();
         assert_eq!(lines.next().unwrap()["result"], true);
         served.join().unwrap();

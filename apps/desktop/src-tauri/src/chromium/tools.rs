@@ -11,7 +11,7 @@ use super::consent;
 use super::engine;
 use super::external;
 use super::page::{Page, Shot};
-use super::record::Recorder;
+use super::record::{Recorder, Saved};
 use super::scenario::{self, Action, Host, Step};
 use crate::browser;
 use crate::panels::PanelRoots;
@@ -138,13 +138,13 @@ fn save_shot(app: &AppHandle, window: &str, place: Place, id: u64, page: &Page, 
 /// How many recordings a project keeps.
 const RECORDINGS: usize = 30;
 
-fn save_video(app: &AppHandle, window: &str, id: u64, recorder: Recorder) -> Result<(PathBuf, u64, usize), String> {
+fn save_video(app: &AppHandle, window: &str, id: u64, recorder: Recorder) -> Result<(PathBuf, Saved), String> {
     let root = app.state::<PanelRoots>().get(window).ok_or("This project has no folder registered")?;
     let dir = artefact_dir(&root, "recordings")?;
     let path = dir.join(format!("run-{}-tab-{id}.mp4", stamp()));
-    let (ms, bytes) = recorder.finish(&path)?;
+    let saved = recorder.finish(&path)?;
     keep_newest(&dir, RECORDINGS);
-    Ok((path, ms, bytes))
+    Ok((path, saved))
 }
 
 /// Remove all but the newest `keep` recordings of runs; a file under any other name is not ours.
@@ -157,7 +157,9 @@ fn keep_newest(dir: &Path, keep: usize) {
             let name = e.file_name().into_string().ok()?;
             let (at, tab) = name.strip_prefix("run-")?.strip_suffix(".mp4")?.split_once("-tab-")?;
             tab.parse::<u64>().ok()?;
-            Some((u64::from_str_radix(at, 36).ok()?, e.path()))
+            // Earlier builds wrote the milliseconds in plain digits.
+            let plain = at.len() == 13 && at.bytes().all(|b| b.is_ascii_digit());
+            Some((u64::from_str_radix(at, if plain { 10 } else { 36 }).ok()?, e.path()))
         })
         .collect();
     ours.sort();
@@ -391,7 +393,10 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             let result = scenario::run(&page, &target, &steps, scenario::RUN_LIMIT);
             // The run is what was asked for: without its video it is still told as it went.
             let video = recorder.map(|r| match r.and_then(|r| save_video(app, window, id, r)) {
-                Ok((path, ms, bytes)) => format!("\nvideo of the run for the user: {} ({:.1} s, {} KB)", path.display(), ms as f64 / 1000.0, bytes.div_ceil(1024)),
+                Ok((path, v)) => {
+                    let cut = v.cut.map(|e| format!("; it breaks off before the end of the run: {e}")).unwrap_or_default();
+                    format!("\nvideo of the run for the user: {} ({:.1} s, {} KB){cut}", path.display(), v.ms as f64 / 1000.0, v.bytes.div_ceil(1024))
+                }
                 Err(e) => format!("\nno video of the run: {e}"),
             });
             let video = video.unwrap_or_default();
@@ -561,6 +566,8 @@ mod tests {
         for name in ["run-z-tab-1.mp4", "run-10-tab-1.mp4", "run-11-tab-2.mp4", "run-1-tab-mine.mp4", "demo.mp4"] {
             std::fs::write(dir.path().join(name), "x").unwrap();
         }
+        // From an earlier build, and older than the others.
+        std::fs::write(dir.path().join("run-0000000000001-tab-1.mp4"), "x").unwrap();
         keep_newest(dir.path(), 2);
         let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();

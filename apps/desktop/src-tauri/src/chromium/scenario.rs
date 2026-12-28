@@ -248,13 +248,18 @@ pub trait Host {
 /// Do one step; `run` is where the run began, which expectations about errors look back to.
 /// `Ok` holds what is worth saying beyond that it is done.
 pub fn perform(page: &Page, host: &dyn Host, step: &Step, run: &Mark) -> Result<Vec<String>, String> {
-    let mark = page.mark();
+    super::cancel::check()?;
+    let leaves = leaves_unread(page, host, step);
+    let mut mark = page.mark();
     page.hold_to(Some(host.site()));
     // A dialog this step opens is the agent's to answer, also just after the user's own input.
     let answer = DialogAnswer { accept: step.accept_dialog.unwrap_or(step.dialog_text.is_some()), text: step.dialog_text.clone() };
     let verdict = if answer.accept { "accepted" } else { "dismissed; accept_dialog accepts it" };
     page.answer_dialogs(Some(answer));
     let done = act(page, host, step, run);
+    if leaves {
+        mark = page.mark_opened(&mark);
+    }
     let mut notes = Vec::new();
     if done.is_ok() && !matches!(step.action, Action::Expect | Action::Screenshot | Action::Resize) {
         if let Some(busy) = page.settle(&mark, SETTLE) {
@@ -269,6 +274,12 @@ pub fn perform(page: &Page, host: &dyn Host, step: &Step, run: &Mark) -> Result<
         notes.extend(page.dialogs_since(&mark).into_iter().map(|text| format!("{text} ({verdict})")));
     }
     Ok(notes)
+}
+
+/// The step opens an address from a page the agent may not read. It is not asked about that page, so
+/// it is told nothing of what that page reported.
+fn leaves_unread(page: &Page, host: &dyn Host, step: &Step) -> bool {
+    step.action == Action::Navigate && !host.may_read(page)
 }
 
 fn act(page: &Page, host: &dyn Host, step: &Step, run: &Mark) -> Result<Vec<String>, String> {
@@ -480,7 +491,7 @@ pub fn run(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> Res
 
 fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> Result<String, String> {
     let began = Instant::now();
-    let mark = page.mark();
+    let mut mark = page.mark();
     // What the changes at the end are told against.
     if let Err(e) = page.snapshot() {
         // A run that opens a page of its own needs nothing of the one before it.
@@ -496,13 +507,14 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
         if let Some(r) = page.recording() {
             r.step(page, format!("{}/{}  {}", i + 1, steps.len(), step.title()));
         }
-        let documents = page.mark().documents;
+        let before = page.mark();
+        let leaves = leaves_unread(page, host, step);
         let at = Instant::now();
         let done = if began.elapsed() >= limit {
             Err(format!("the run took longer than {} s; do the rest in another call", limit.as_secs()))
         } else {
             // Opening an address asks for that address, not for the page it leaves.
-            let allowed = if step.action == Action::Navigate { super::cancel::check() } else { host.allow(page) };
+            let allowed = if step.action == Action::Navigate { Ok(()) } else { host.allow(page) };
             allowed.and_then(|_| {
                 page.hold_to(Some(host.site()));
                 if opened {
@@ -516,7 +528,10 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
             })
         };
         let ms = at.elapsed().as_millis();
-        opened = page.mark().documents != documents;
+        opened = page.mark().documents != before.documents;
+        if leaves {
+            mark = page.mark_opened(&before);
+        }
         match done {
             Ok(notes) => {
                 let notes = if notes.is_empty() { String::new() } else { format!(": {}", notes.join("; ")) };

@@ -112,6 +112,16 @@ struct Encoded {
     config: ([u8; 4], Vec<u8>),
     samples: Vec<Sample>,
     end: u64,
+    cut: Option<String>,
+}
+
+/// A video as it was written.
+#[derive(Debug)]
+pub struct Saved {
+    pub ms: u64,
+    pub bytes: usize,
+    /// Why the end of the recording is missing, when it is.
+    pub cut: Option<String>,
 }
 
 /// A recording from `start` to `finish`; dropped, it ends without a file.
@@ -240,7 +250,7 @@ impl Recorder {
     }
 
     /// End the recording and write it to `path`; its length in milliseconds and size in bytes.
-    pub fn finish(mut self, path: &Path) -> Result<(u64, usize), String> {
+    pub fn finish(mut self, path: &Path) -> Result<Saved, String> {
         self.recording.stopped.store(true, Ordering::SeqCst);
         let v = self.encoding.take().ok_or("The recording has ended")?.join().map_err(|_| "The encoder stopped")??;
         if v.samples.is_empty() {
@@ -249,7 +259,7 @@ impl Recorder {
         let (width, height) = self.size;
         let file = mp4::file(&Video { entry: v.entry, config: (v.config.0, &v.config.1), width, height, samples: &v.samples, end: v.end });
         std::fs::write(path, &file).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-        Ok((v.end, file.len()))
+        Ok(Saved { ms: v.end, bytes: file.len(), cut: v.cut })
     }
 }
 
@@ -390,10 +400,17 @@ impl Output {
 fn encode(r: &Recording, encoder: &Encoder, codec: &str) -> Result<Encoded, String> {
     let mut out = Output::default();
     let mut last = None;
+    let mut cut = None;
     // An encoder that hangs or fails takes with it what it still holds, not the video up to there.
     if let Err(e) = feed(r, encoder, &mut out, &mut last).and_then(|_| encoder.evaluate("recorder.finish()")).and_then(|v| out.keep(&v)) {
         if out.samples.is_empty() && last.is_some() {
             return Err(e);
+        }
+        // Every picture gives one sample.
+        let kept = out.samples.last().map(|s| s.at);
+        if kept < last {
+            last = kept;
+            cut = Some(e);
         }
     }
     let (entry, config) = if codec.starts_with("avc1") {
@@ -405,7 +422,7 @@ fn encode(r: &Recording, encoder: &Encoder, codec: &str) -> Result<Encoded, Stri
     if config.1.is_empty() && !out.samples.is_empty() {
         return Err("The encoder gave no configuration".into());
     }
-    Ok(Encoded { entry, config, samples: out.samples, end: last.unwrap_or(0) + TAIL_MS })
+    Ok(Encoded { entry, config, samples: out.samples, end: last.unwrap_or(0) + TAIL_MS, cut })
 }
 
 /// Give the encoder what changes, until the recording ends. `last` is the time of the last picture.
