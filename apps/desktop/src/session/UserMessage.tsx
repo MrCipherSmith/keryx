@@ -8,7 +8,7 @@ import { reviewLaunchReceipt } from "../review/reviewTurn";
 import { AttachmentImage } from "./AttachmentImage";
 import type { MessageSource } from "./reducer";
 import { sourceMark } from "./remoteTurn";
-import { parseTelegramOrigin } from "./telegramOrigin";
+import { parseTelegramOrigin, telegramFileLabel } from "./telegramOrigin";
 import { replayHasFlattenedContext, type UserPromptContext } from "./userPrompt";
 
 const NO_IMAGES: readonly string[] = [];
@@ -49,7 +49,7 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
   const cancel = () => { returnFocus.current = true; setDraft(null); };
   const toast = useToast();
   const copy = async () => {
-    const ok = await copyText(shown ||[...paths, ...(context?.local.map((item) => item.path) ?? [])].join("\n") || pickedLabel);
+    const ok = await copyText(shown ||[...paths, ...(context?.local.map((item) => item.path) ?? []), ...(origin?.files?.map((file) => file.path) ?? [])].join("\n") || pickedLabel);
     toast({ level: ok ? "ok" : "error", title: ok ? "Message copied" : "Could not copy message" });
   };
   return (
@@ -58,6 +58,7 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
         {sourceMark(source) && <div className="sent-image-label">{sourceMark(source)}</div>}
         {paths.length ? <div className="sent-images">{paths.map((path, i) => <AttachmentImage key={`${i}:${path}`} path={path} alt="Attached image" />)}</div> : null}
         {context?.local.map((item) => <div className="sent-image-label" key={item.path} title={item.path}>{item.kind === "folder" ? "Folder" : "File"}: {item.label}</div>)}
+        {draft === null ? origin?.files?.map((file) => <div className="sent-image-label" key={file.path} title={file.path}>{telegramFileLabel(file)}</div>) : null}
         {pickedLabel ? <div className="sent-image-label">{pickedLabel}</div> : null}
         {draft === null ? review ? <ReviewLaunchReceipt receipt={review} text={text} /> : origin ? (
           <>

@@ -9,6 +9,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 - Keryx Desktop: a link to a project file in a session's messages opens the file in the side panel's Files tab. A line in the link (`file.ts:42`, `file.ts#L42`) is marked and scrolled to. Only files inside the session's project open; links in pull request and issue text are unchanged.
 - In `keryx shell`, a running external agent (`claude-cli`, `codex-cli`) opens in the Work card with its own transcript, details and launch command, and a **Stop** button. When it goes quiet for two minutes, nears its cost or time limit, seems to ask a question, or works outside its worktree, that is shown there, in the Desktop chat log and by `keryx agents external run` as a warning.
+- The assistant takes photos, documents, videos, GIFs and stickers sent to it in Telegram, with their captions; an album is one message. Until now such a message was dropped without an answer, caption included. The files are saved in `~/.keryx/assistant/telegram-files` (up to 20 MB each, kept 7 days) and the chat gets their paths. It reads text files itself, but does not see a picture directly: it needs a local tool for that.
 
 ### Changed
 
