@@ -114,6 +114,12 @@ pub fn confirm_in_chrome(app: &AppHandle, window: &str, action: &str, url: &str)
     ask(app, window, true, action, url)
 }
 
+/// The outside sites the user has allowed for this session, for project view `window`.
+pub fn granted(app: &AppHandle, window: &str, chrome: bool) -> Vec<String> {
+    let scope = grant_scope(window, chrome);
+    app.state::<Consents>().granted.lock().unwrap().iter().filter(|(s, _)| *s == scope).map(|(_, origin)| origin.clone()).collect()
+}
+
 /// What "for this session" remembers a grant under: the project view, and for the user's own Chrome
 /// a scope of its own.
 pub fn grant_scope(window: &str, chrome: bool) -> String {

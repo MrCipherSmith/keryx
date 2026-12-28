@@ -14,6 +14,8 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::time::Duration;
 
+const WAIT: Duration = Duration::from_secs(3);
+
 const PAGE: &str = r#"<!doctype html><html><head><title>Live test</title>
 <style>body{font:16px system-ui;margin:40px;height:2400px}</style></head><body>
 <h1>Settings</h1>
@@ -242,9 +244,9 @@ fn drive_a_local_page_with_real_input() {
     let pw = reference(&line("textbox \"Password\""));
     let save = reference(&line("button \"Save changes\""));
 
-    page.type_text(&mail, "me@example.test", false).expect("type");
-    assert!(page.type_text(&pw, "secret", false).unwrap_err().contains("password"));
-    page.click(&save).expect("click");
+    page.type_text(&mail, "me@example.test", false, WAIT).expect("type");
+    assert!(page.type_text(&pw, "secret", false, WAIT).unwrap_err().contains("password"));
+    page.click(&save, 1, WAIT).expect("click");
     std::thread::sleep(Duration::from_millis(200));
     // A trusted click, and the typed value reached the page.
     // The page's own title setter is a no-op now, so check the click through its console line.
@@ -253,7 +255,7 @@ fn drive_a_local_page_with_real_input() {
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     let full = page.screenshot(&Shot::FullPage, "png").expect("full shot");
     assert!(full.len() > png.len() / 2);
-    let el = page.screenshot(&Shot::Element(save.clone()), "jpeg").expect("element shot");
+    let el = page.screenshot(&Shot::Element((&save).into()), "jpeg").expect("element shot");
     assert_eq!(&el[..2], b"\xff\xd8");
 
     let console: Vec<String> = page.console(50).iter().map(|e| format!("{}: {}", e.level, e.text)).collect();

@@ -59,6 +59,18 @@ test("keys reach the page when the view itself holds the focus", () => {
   expect(keyDowns()).toEqual(["a"]);
 });
 
+test("a page of its own size is shown whole, in proportion and never enlarged", async () => {
+  const { fitted } = await import("./ChromeView");
+  // The panel's own page, with the rounding of a fractional panel width.
+  expect(fitted({ width: 480, height: 700 }, 480, 700)).toBeNull();
+  expect(fitted({ width: 481, height: 700 }, 480, 699)).toBeNull();
+  expect(fitted({ width: 0, height: 0 }, 480, 700)).toBeNull();
+  // A phone in a wide panel, a phone in a low one, a desktop page in a narrow panel.
+  expect(fitted({ width: 390, height: 600 }, 480, 700)).toEqual({ width: 390, height: 600 });
+  expect(fitted({ width: 390, height: 800 }, 480, 400)).toEqual({ width: 195, height: 400 });
+  expect(fitted({ width: 1280, height: 800 }, 480, 700)).toEqual({ width: 480, height: 300 });
+});
+
 test("app shortcuts are left to the app", () => {
   sent.length = 0;
   host.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", metaKey: true, bubbles: true, cancelable: true }));

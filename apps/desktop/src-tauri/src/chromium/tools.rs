@@ -3,22 +3,23 @@
 //! CDP adds: real input, full-page and element screenshots, network.
 //!
 //! - Acting on a non-local site asks the user first (`consent`, decision 2).
+//! - An action is a `scenario::Step`, and `browser_run` does many in one call.
 //! - Screenshots go to `.keryx/browser/screenshots/` in the project, which the
 //!   app adds to the project's `.gitignore` the first time (decision 7).
 
 use super::consent;
 use super::engine;
 use super::external;
-use super::page::Shot;
+use super::page::{Page, Shot};
+use super::scenario::{self, Action, Host, Step};
 use crate::browser;
 use crate::panels::PanelRoots;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
 pub const ARTEFACTS: &str = ".keryx/browser";
-const SETTLE: Duration = Duration::from_secs(5);
 
 fn arg_u64(params: &Value, key: &str) -> Option<u64> {
     params.get("arguments").and_then(|a| a.get(key)).and_then(|v| v.as_u64())
@@ -104,6 +105,155 @@ pub fn call_in_chrome(app: &AppHandle, window: &str, name: &str, params: &Value)
     run(app, window, &tool, params, Place::UserChrome, &None)
 }
 
+/// Save image bytes as a project artefact and return the path.
+fn save_shot(app: &AppHandle, window: &str, place: Place, id: u64, page: &Page, shot: &Shot, format: &str) -> Result<(PathBuf, usize), String> {
+    let bytes = page.screenshot(shot, format)?;
+    let root = app.state::<PanelRoots>().get(window).ok_or("This project has no folder registered")?;
+    let ext = match format {
+        "jpeg" | "jpg" => "jpg",
+        "webp" => "webp",
+        _ => "png",
+    };
+    let prefix = if place == Place::UserChrome { "chrome-tab" } else { "tab" };
+    let path = artefact_dir(&root, "screenshots")?.join(format!("{prefix}-{id}-{}.{ext}", stamp()));
+    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    Ok((path, bytes.len()))
+}
+
+/// The project's files `names` as absolute paths, for a page to receive. Only files inside the
+/// project, and only a page of the user's own machine: what leaves it is the user's to send.
+pub fn upload_files(root: &Path, names: &[String], addresses: &[String]) -> Result<Vec<String>, String> {
+    if let Some(site) = addresses.iter().find_map(|a| consent::origin_key(a)) {
+        return Err(format!("The agent uploads files only to local pages, not to {site}. Ask the user to choose the file there."));
+    }
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    names
+        .iter()
+        .map(|name| {
+            let path = root.join(name).canonicalize().map_err(|e| format!("Could not read {name}: {e}"))?;
+            if !path.starts_with(&root) || !path.is_file() {
+                return Err(format!("{name} is not a file of this project"));
+            }
+            Ok(path.to_string_lossy().into_owned())
+        })
+        .collect()
+}
+
+/// A tab the agent acts on, as `scenario` needs it.
+struct Target<'a> {
+    app: &'a AppHandle,
+    window: &'a str,
+    session_id: &'a Option<String>,
+    place: Place,
+    id: u64,
+    /// The outside site the user last agreed to (`consent::origin_key`).
+    agreed: Mutex<Option<String>>,
+}
+
+impl<'a> Target<'a> {
+    /// Tab `id` on the page the user has just agreed to.
+    fn on(app: &'a AppHandle, window: &'a str, session_id: &'a Option<String>, place: Place, id: u64, page: &Page) -> Target<'a> {
+        let target = Target { app, window, session_id, place, id, agreed: Mutex::default() };
+        *target.agreed.lock().unwrap() = consent::origin_key(&target.address(page));
+        target
+    }
+
+    fn chrome(&self) -> bool {
+        self.place == Place::UserChrome
+    }
+
+    fn address(&self, page: &Page) -> String {
+        if self.chrome() { page.url() } else { engine::consent_url(self.app, self.window, self.id) }
+    }
+}
+
+impl Host for Target<'_> {
+    fn allow(&self, page: &Page) -> Result<(), String> {
+        if self.may_read(page) {
+            return Ok(());
+        }
+        let current = || self.address(page);
+        if self.chrome() {
+            consent::confirm_current_in_chrome(self.app, self.window, "go on testing on", current)?;
+        } else {
+            consent::confirm_current(self.app, self.window, "go on testing on", current)?;
+        }
+        *self.agreed.lock().unwrap() = consent::origin_key(&self.address(page));
+        Ok(())
+    }
+
+    fn may_read(&self, page: &Page) -> bool {
+        scenario::same_site(&self.address(page), &self.agreed.lock().unwrap())
+    }
+
+    fn open(&self, page: &Page, url: &str) -> Result<(), String> {
+        let url = browser::normalize_url(url)?;
+        if !browser::page_allowed(&url, crate::navigation::dev_url(self.app).as_ref()) {
+            return Err(format!("The browser panel does not open {url}"));
+        }
+        if self.chrome() {
+            consent::confirm_in_chrome(self.app, self.window, "open", url.as_str())?;
+        } else {
+            consent::confirm(self.app, self.window, "open", url.as_str())?;
+        }
+        *self.agreed.lock().unwrap() = consent::origin_key(url.as_str());
+        page.navigate(url.as_str())
+    }
+
+    fn resize(&self, page: &Page, size: Option<(u32, u32)>) -> Result<(), String> {
+        let size = size.map(|(w, h)| (w.clamp(200, 4000), h.clamp(200, 4000)));
+        if !self.chrome() {
+            return engine::resize(self.app, self.window, self.session_id, self.id, size);
+        }
+        match size {
+            Some((w, h)) => page.call("Emulation.setDeviceMetricsOverride", serde_json::json!({ "width": w, "height": h, "deviceScaleFactor": 0, "mobile": false })),
+            None => page.call("Emulation.clearDeviceMetricsOverride", serde_json::json!({})),
+        }
+        .map(|_| ())
+    }
+
+    fn files(&self, names: &[String], addresses: &[String]) -> Result<Vec<String>, String> {
+        let root = self.app.state::<PanelRoots>().get(self.window).ok_or("This project has no folder registered")?;
+        upload_files(&root, names, addresses)
+    }
+
+    fn screenshot(&self, page: &Page, shot: &Shot) -> Result<String, String> {
+        save_shot(self.app, self.window, self.place, self.id, page, shot, "png").map(|(path, _)| path.display().to_string())
+    }
+}
+
+/// The step a single-action tool's arguments mean, and the words the user is asked with; `None` for a
+/// tool that is no action.
+fn single_step(name: &str, params: &Value) -> Result<Option<(&'static str, Step)>, String> {
+    let reference = |key: &str| -> Result<super::agent::Locator, String> { arg_str(params, key).map(Into::into).ok_or_else(|| format!("{key} is required")) };
+    let string = |key: &str| arg_str(params, key).map(String::from);
+    let strings = |key: &str| -> Vec<String> {
+        params.pointer(&format!("/arguments/{key}")).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(String::from).collect()
+    };
+    let number = |key: &str| params.pointer(&format!("/arguments/{key}")).and_then(Value::as_f64).unwrap_or(0.0);
+    let (verb, mut step) = match name {
+        "browser_click" => ("click", Step { target: Some(reference("ref")?), ..Step::new(if arg_bool(params, "double") { Action::DoubleClick } else { Action::Click }) }),
+        "browser_hover" => ("hover", Step { target: Some(reference("ref")?), ..Step::new(Action::Hover) }),
+        "browser_type" => (
+            "type into",
+            Step { target: Some(reference("ref")?), text: Some(string("text").ok_or("text is required")?), submit: arg_bool(params, "submit"), ..Step::new(Action::Fill) },
+        ),
+        "browser_select" => ("choose an option on", Step { target: Some(reference("ref")?), options: strings("options"), ..Step::new(Action::Select) }),
+        "browser_press_key" => ("press keys on", Step { target: arg_str(params, "ref").map(Into::into), key: Some(string("key").ok_or("key is required")?), ..Step::new(Action::Press) }),
+        "browser_scroll" => ("scroll", Step { target: arg_str(params, "ref").map(Into::into), to: string("to"), dx: number("dx"), dy: number("dy"), ..Step::new(Action::Scroll) }),
+        "browser_drag" => ("drag on", Step { target: Some(reference("ref")?), onto: Some(reference("onto")?), ..Step::new(Action::Drag) }),
+        "browser_upload" => ("upload files to", Step { target: Some(reference("ref")?), files: strings("files"), ..Step::new(Action::Upload) }),
+        "browser_resize" => {
+            let size = |key: &str| arg_u64(params, key).map(|n| n.min(4000) as u32);
+            ("resize", Step { width: size("width"), height: size("height"), ..Step::new(Action::Resize) })
+        }
+        _ => return Ok(None),
+    };
+    step.accept_dialog = params.pointer("/arguments/accept_dialog").and_then(Value::as_bool);
+    step.dialog_text = string("dialog_text");
+    Ok(Some((verb, step)))
+}
+
 fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, session_id: &Option<String>) -> Result<String, String> {
     let tab_arg = arg_u64(params, "tab");
     let chrome = place == Place::UserChrome;
@@ -114,10 +264,12 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
         if chrome {
             let (id, page) = external::page(app, window, tab_arg)?;
             consent::confirm_current_in_chrome(app, window, verb, || page.url())?;
+            page.allow_frames(consent::granted(app, window, true));
             return Ok((id, page));
         }
         let (id, page) = engine::page_for(app, window, session_id, tab_arg)?;
         consent::confirm_current(app, window, verb, || engine::consent_url(app, window, id))?;
+        page.allow_frames(consent::granted(app, window, false));
         if reveal {
             engine::reveal(app, window, session_id, id);
         }
@@ -133,11 +285,85 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
     let act = |verb: &str| with_geometry(verb, true);
     let read = |verb: &str| guarded(verb, false);
     let line = |id: u64| tab_line(app, window, place, session_id, id);
+    let tabs = || match place {
+        Place::Panel => engine::list_for(app, window, session_id),
+        Place::UserChrome => external::list(app, window),
+    };
+    // The answer about tab `id`, and the tabs it opened: a popup is a tab of its own.
+    let with_tabs = |text: String, id: u64, before: &[browser::BrowserTabInfo]| {
+        let opened: Vec<String> = tabs()
+            .into_iter()
+            .filter(|t| !before.iter().any(|b| b.id == t.id))
+            .map(|t| format!("opened tab {}: {}", t.id, t.url))
+            .collect();
+        let opened = if opened.is_empty() { String::new() } else { format!("\n{}", opened.join("\n")) };
+        format!("{text}{opened}\nnow {}", line(id))
+    };
+    if let Some((verb, step)) = single_step(name, params)? {
+        let before = tabs();
+        let (id, page) = act(verb)?;
+        let target = Target::on(app, window, session_id, place, id, &page);
+        return scenario::single(&page, &target, &step).map(|text| with_tabs(text, id, &before));
+    }
     match name {
-        "browser_tabs" => Ok(pretty(&match place {
-            Place::Panel => engine::list_for(app, window, session_id),
-            Place::UserChrome => external::list(app, window),
-        })),
+        "browser_tabs" => Ok(pretty(&tabs())),
+        "browser_run" => {
+            let steps = params.pointer("/arguments/steps").cloned().unwrap_or(Value::Null);
+            let steps: Vec<Step> = serde_json::from_value(steps).map_err(|e| format!("steps: {e}"))?;
+            let before = tabs();
+            scenario::check(&steps)?;
+            // A run that opens a page needs none to begin with.
+            let open = if chrome { external::page(app, window, tab_arg).is_ok() } else { engine::page_for(app, window, session_id, tab_arg).is_ok() };
+            if !open && tab_arg.is_none() && steps[0].action == Action::Navigate {
+                if chrome {
+                    external::open_tab(app, window, "about:blank")?;
+                } else {
+                    engine::open_tab_for(app, window, "about:blank", session_id.clone())?;
+                }
+            }
+            let (id, page) = act("run a test on")?;
+            let target = Target::on(app, window, session_id, place, id, &page);
+            let size = if chrome { None } else { engine::size_of(app, window, id) };
+            let result = scenario::run(&page, &target, &steps, scenario::RUN_LIMIT);
+            // A size the run gave the page is the run's alone.
+            if steps.iter().any(|s| s.action == Action::Resize) {
+                let _ = target.resize(&page, size);
+            }
+            match result {
+                Ok(text) => Ok(with_tabs(text, id, &before)),
+                Err(text) => Err(with_tabs(text, id, &before)),
+            }
+        }
+        "browser_tab" => {
+            let action = arg_str(params, "action").ok_or("action is required")?;
+            let step = |action| Step::new(action);
+            let step = match action {
+                "back" => step(Action::Back),
+                "forward" => step(Action::Forward),
+                "reload" => step(Action::Reload),
+                "close" => {
+                    let id = tab_arg.ok_or("tab is required to close one")?;
+                    let (_, page) = if chrome { external::page(app, window, tab_arg)? } else { engine::page_for(app, window, session_id, tab_arg)? };
+                    page.close();
+                    return Ok(format!("closed tab {id}"));
+                }
+                "show" => {
+                    let id = tab_arg.ok_or("tab is required to show one")?;
+                    if chrome {
+                        external::page(app, window, tab_arg)?.1.call("Page.bringToFront", serde_json::json!({}))?;
+                    } else {
+                        engine::page_for(app, window, session_id, tab_arg)?;
+                        engine::reveal(app, window, session_id, id);
+                    }
+                    return Ok(format!("now {}", line(id)));
+                }
+                other => return Err(format!("Unknown action {other}: use back, forward, reload, show or close")),
+            };
+            let before = tabs();
+            let (id, page) = act("move in the history of")?;
+            let target = Target::on(app, window, session_id, place, id, &page);
+            scenario::single(&page, &target, &step).map(|text| with_tabs(text, id, &before))
+        }
         "browser_navigate" => {
             let url = browser::normalize_url(arg_str(params, "url").ok_or("url is required")?)?;
             if !browser::page_allowed(&url, crate::navigation::dev_url(app).as_ref()) {
@@ -174,63 +400,40 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
         }
         "browser_snapshot" => {
             let (id, page) = with_geometry("read", false)?;
-            let snap = page.snapshot()?;
+            let mut snap = page.snapshot()?;
+            if arg_bool(params, "frames") && !snap.outside.is_empty() {
+                let mut sites: Vec<(String, &String)> = snap.outside.iter().filter_map(|u| Some((consent::origin_key(u)?, u))).collect();
+                sites.sort();
+                sites.dedup_by(|a, b| a.0 == b.0);
+                for (site, url) in sites {
+                    if chrome {
+                        consent::confirm_in_chrome(app, window, "read and act in the frame of", url)?;
+                    } else {
+                        consent::confirm(app, window, "read and act in the frame of", url)?;
+                    }
+                    page.allow_frames([site]);
+                }
+                snap = page.snapshot()?;
+            }
             let (url, title) = page.url_and_title();
             let more = if snap.truncated { "\n[snapshot truncated]" } else { "" };
             Ok(format!("tab {id} — {title} — {url}\n{}{more}", snap.text))
-        }
-        "browser_click" => {
-            let reference = arg_str(params, "ref").ok_or("ref is required")?;
-            let (id, page) = act("click")?;
-            page.click(reference)?;
-            page.wait_ready(SETTLE);
-            Ok(format!("done; now {}", line(id)))
-        }
-        "browser_hover" => {
-            let reference = arg_str(params, "ref").ok_or("ref is required")?;
-            let (id, page) = act("hover")?;
-            page.hover(reference)?;
-            Ok(format!("done; now {}", line(id)))
-        }
-        "browser_type" => {
-            let reference = arg_str(params, "ref").ok_or("ref is required")?;
-            let text = arg_str(params, "text").ok_or("text is required")?;
-            let (id, page) = act("type into")?;
-            page.type_text(reference, text, arg_bool(params, "submit"))?;
-            page.wait_ready(SETTLE);
-            Ok(format!("done; now {}", line(id)))
-        }
-        "browser_press_key" => {
-            let key = arg_str(params, "key").ok_or("key is required")?;
-            let (id, page) = act("press keys on")?;
-            page.press_key(key)?;
-            page.wait_ready(SETTLE);
-            Ok(format!("done; now {}", line(id)))
         }
         "browser_screenshot" => {
             let (id, page) = with_geometry("take a screenshot of", false)?;
             let format = arg_str(params, "format").unwrap_or("png");
             let shot = match (arg_str(params, "ref"), arg_bool(params, "full_page")) {
-                (Some(r), _) => Shot::Element(r.to_string()),
+                (Some(r), _) => Shot::Element(r.into()),
                 (None, true) => Shot::FullPage,
                 (None, false) => Shot::Viewport,
             };
-            let bytes = page.screenshot(&shot, format)?;
-            let root = app.state::<PanelRoots>().get(window).ok_or("This project has no folder registered")?;
-            let ext = match format {
-                "jpeg" | "jpg" => "jpg",
-                "webp" => "webp",
-                _ => "png",
-            };
-            let prefix = if chrome { "chrome-tab" } else { "tab" };
-            let path = artefact_dir(&root, "screenshots")?.join(format!("{prefix}-{id}-{}.{ext}", stamp()));
-            std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+            let (path, size) = save_shot(app, window, place, id, &page, &shot, format)?;
             let what = match shot {
                 Shot::Element(r) => format!("element {r}"),
                 Shot::FullPage => "whole page".into(),
                 _ => "visible page".into(),
             };
-            Ok(format!("Saved a screenshot of the {what} ({} bytes) to {}", bytes.len(), path.display()))
+            Ok(format!("Saved a screenshot of the {what} ({size} bytes) to {}", path.display()))
         }
         "browser_console" => {
             let (_, page) = read("read the console of")?;
@@ -267,6 +470,41 @@ mod tests {
         assert_eq!(chrome_tool("chrome_navigate").as_deref(), Some("browser_navigate"));
         assert_eq!(chrome_tool("chrome_tabs").as_deref(), Some("browser_tabs"));
         assert_eq!(chrome_tool("browser_click"), None);
+    }
+
+    #[test]
+    fn only_the_projects_own_files_go_to_a_local_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(root.join("fixtures")).unwrap();
+        std::fs::write(root.join("fixtures/a.png"), "x").unwrap();
+        std::fs::write(dir.path().join("secret.txt"), "x").unwrap();
+        let local = ["http://localhost:3000/".to_string()];
+        let names = |n: &str| vec![n.to_string()];
+        let ok = upload_files(&root, &names("fixtures/a.png"), &local).unwrap();
+        assert!(Path::new(&ok[0]).is_absolute() && ok[0].ends_with("fixtures/a.png"));
+        for bad in ["../secret.txt", "fixtures", "none.png", dir.path().join("secret.txt").to_str().unwrap()] {
+            assert!(upload_files(&root, &names(bad), &local).is_err(), "{bad}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path().join("secret.txt"), root.join("link.txt")).unwrap();
+            assert!(upload_files(&root, &names("link.txt"), &local).is_err());
+        }
+        // The frame that gets the file counts too, not only the page around it.
+        let framed = [local[0].clone(), "https://files.example/drop".to_string()];
+        assert!(upload_files(&root, &names("fixtures/a.png"), &framed).unwrap_err().contains("files.example"));
+    }
+
+    #[test]
+    fn the_single_action_tools_become_steps() {
+        let of = |name: &str, args: Value| single_step(name, &serde_json::json!({ "arguments": args })).unwrap().unwrap().1;
+        assert_eq!(of("browser_click", serde_json::json!({ "ref": "e1", "double": true })).action, Action::DoubleClick);
+        let s = of("browser_select", serde_json::json!({ "ref": "e2", "options": ["Pro"], "accept_dialog": true }));
+        assert_eq!((s.options, s.accept_dialog), (vec!["Pro".to_string()], Some(true)));
+        assert_eq!(of("browser_scroll", serde_json::json!({ "dy": -300 })).dy, -300.0);
+        assert!(single_step("browser_click", &serde_json::json!({ "arguments": {} })).is_err());
+        assert!(single_step("browser_console", &Value::Null).unwrap().is_none());
     }
 
     #[test]

@@ -923,6 +923,16 @@ subagents and tasks; the Pull requests indicator sits on the **GitHub** button.
   in Chrome 144+). Local projects share browser storage by default; **Settings →
   Browser panel → Sign-ins** restores per-project storage. An SSH project always
   keeps its own.
+- **Browser** is also where the agent tests a page. With the Chromium engine it can
+  do a whole scenario in one call: open a page, fill a form, choose options, press
+  buttons and keys, scroll, drag, upload a project file, answer dialogs, change the
+  page size, and check what the page then shows. The run stops at the first step that
+  fails, says why (for example, what covers a button) and saves a screenshot of that
+  moment in `.keryx/browser/screenshots/`. It reads the page as text, so a passing run
+  takes no screenshots. Embedded frames are part of the page; a frame of another
+  outside site is read only after you allow it. Files are uploaded only to pages on
+  your own machine, and the agent never types into password fields. A page the agent
+  gave a size of its own is shown whole, scaled to fit the panel.
 - **Folios** lists the HTML pages the agent made in `.keryx/folios/`, shows one in an isolated frame and saves it
   as HTML or PDF. See [Make and share a page with folios](guides/desktop-folios.md).
 - **GitHub** shows compact pull request and issue lists; **Open PR board** or **Open Issues board** opens the

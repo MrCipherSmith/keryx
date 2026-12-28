@@ -1,0 +1,366 @@
+//! Live check of what the agent does on a page (`chromium::agent`, `chromium::scenario`) against an
+//! installed Chrome: every way an action can go wrong on a real page either works or fails with a
+//! reason, and is never reported as done when the page did not get it.
+//!
+//! Ignored by default (needs Chrome). Run with
+//!   cargo test --test chromium_agent_live -- --ignored --nocapture
+//! or point CHROME_BIN at another Chrome/Chromium binary.
+
+use keryx_desktop_lib::chromium::agent::Locator;
+use keryx_desktop_lib::chromium::launch::{find_chrome, Chromium};
+use keryx_desktop_lib::chromium::page::{Browser, Page, Shot};
+use keryx_desktop_lib::chromium::scenario::{self, Host, Step};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const WAIT: Duration = Duration::from_millis(400);
+const FRAME: &str = r#"<!doctype html><title>Frame</title><body style="margin:8px">
+<label>Inside <input id="i" oninput="o.textContent = 'typed ' + value"></label>
+<button onclick="o.textContent = 'pressed ' + event.isTrusted">Bold</button> <output id="o"></output>"#;
+
+/// The fixture on 127.0.0.1; its "Payment" frame comes from `localhost`, which is another site and so
+/// gets a process of its own. `/slow` answers after 700 ms.
+fn serve() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let page = include_str!("fixtures/agent.html").replace("%OTHER%", &format!("http://localhost:{port}"));
+                let (status, body) = match req.split_whitespace().nth(1).unwrap_or("/") {
+                    "/" => ("200 OK", page),
+                    "/frame" => ("200 OK", FRAME.to_string()),
+                    "/second" => ("200 OK", "<!doctype html><title>Second</title><h1>Second page</h1><button>Only here</button>".to_string()),
+                    "/slow" => {
+                        std::thread::sleep(Duration::from_millis(700));
+                        ("200 OK", "Loaded data".to_string())
+                    }
+                    _ => ("404 Not Found", "no".to_string()),
+                };
+                let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    port
+}
+
+struct Test {
+    page: Arc<Page>,
+    base: String,
+    shots: RefCell<usize>,
+    /// What the user agreed to: no page but this one is read. Empty: every page is.
+    only: RefCell<String>,
+    _browser: Chromium,
+    _profile: tempfile::TempDir,
+}
+
+fn open() -> Test {
+    let profile = tempfile::tempdir().unwrap();
+    let chrome = std::env::var("CHROME_BIN")
+        .map(PathBuf::from)
+        .ok()
+        .or_else(|| find_chrome(std::env::var("HOME").ok().map(PathBuf::from).as_deref(), &[]))
+        .expect("no Chrome found; set CHROME_BIN");
+    let (browser, cdp) = Chromium::launch(&chrome, profile.path(), true, Duration::from_secs(20)).expect("launch");
+    let page = Browser::new(cdp).open_page().expect("open page");
+    page.call("Emulation.setDeviceMetricsOverride", json!({ "width": 900, "height": 600, "deviceScaleFactor": 1, "mobile": false })).unwrap();
+    let base = format!("http://127.0.0.1:{}/", serve());
+    page.navigate(&base).expect("navigate");
+    Test { page, base, shots: RefCell::default(), only: RefCell::default(), _browser: browser, _profile: profile }
+}
+
+impl Host for Test {
+    fn allow(&self, _: &Page) -> Result<(), String> {
+        Ok(())
+    }
+    fn may_read(&self, page: &Page) -> bool {
+        self.only.borrow().is_empty() || page.url() == *self.only.borrow()
+    }
+    fn open(&self, page: &Page, url: &str) -> Result<(), String> {
+        page.navigate(url)
+    }
+    fn resize(&self, page: &Page, size: Option<(u32, u32)>) -> Result<(), String> {
+        let (w, h) = size.unwrap_or((900, 600));
+        page.call("Emulation.setDeviceMetricsOverride", json!({ "width": w, "height": h, "deviceScaleFactor": 1, "mobile": false })).map(|_| ())
+    }
+    fn files(&self, names: &[String], _: &[String]) -> Result<Vec<String>, String> {
+        Ok(names.to_vec())
+    }
+    fn screenshot(&self, page: &Page, shot: &Shot) -> Result<String, String> {
+        assert_eq!(&page.screenshot(shot, "png")?[..4], b"\x89PNG");
+        *self.shots.borrow_mut() += 1;
+        Ok("shot.png".into())
+    }
+}
+
+fn by(v: Value) -> Locator {
+    serde_json::from_value(v).unwrap()
+}
+
+impl Test {
+    /// What the page's own handlers wrote down.
+    fn log(&self) -> String {
+        self.page.evaluate("document.getElementById('log').textContent").unwrap().as_str().unwrap().to_string()
+    }
+
+    fn step(&self, v: Value) -> Result<String, String> {
+        let step: Step = serde_json::from_value(v).unwrap();
+        let r = scenario::single(&self.page, self, &step);
+        println!("{}\n", r.as_ref().map_or_else(|e| format!("ERR {e}"), String::clone));
+        r
+    }
+
+    fn run(&self, v: Value) -> Result<String, String> {
+        let steps: Vec<Step> = serde_json::from_value(v).unwrap();
+        let r = scenario::run(&self.page, self, &steps, scenario::RUN_LIMIT);
+        println!("{}\n", r.as_ref().map_or_else(|e| format!("ERR {e}"), String::clone));
+        r
+    }
+
+    fn eval(&self, js: &str) -> Value {
+        self.page.evaluate(js).unwrap()
+    }
+}
+
+#[test]
+#[ignore = "needs Chrome"]
+fn a_press_lands_or_says_why_not() {
+    let t = open();
+    let click = |v: Value| t.page.click(by(v), 1, WAIT);
+    let button = |name: &str| json!({ "role": "button", "name": name });
+
+    // The test starts before the page enables it.
+    t.page.click(by(button("Later")), 1, Duration::from_secs(3)).expect("waits until enabled");
+    assert!(t.log().contains("[later]"));
+    click(button("Plain")).unwrap();
+    t.page.click(by(button("Double")), 2, WAIT).unwrap();
+    assert!(t.log().contains("[plain true][double]"), "{}", t.log());
+
+    let covered = click(button("Covered")).unwrap_err();
+    assert!(covered.contains("is covered by div#veil"), "{covered}");
+    assert!(click(button("Never")).unwrap_err().contains("is disabled"));
+    assert!(click(button("Nowhere")).unwrap_err().contains("Nothing on the page matches"));
+    let same = click(button("Same")).unwrap_err();
+    assert!(same.contains("matches several elements (button#same-1") && same.contains("button#same-2"), "{same}");
+    assert!(!t.log().contains("pressed"), "{}", t.log());
+
+    t.eval("veilFor(500)");
+    t.page.click(by(button("Uncovered soon")), 1, Duration::from_secs(3)).expect("waits until uncovered");
+    click(json!({ "role": "button", "name": "Same", "nth": 1 })).unwrap();
+    click(json!({ "text": "Pro plan" })).unwrap();
+    click(button("In shadow")).unwrap();
+    // Below the fold of a list below the fold of the page.
+    click(button("Deep in list")).unwrap();
+    // A box the page hides, pressed through its label.
+    assert!(t.page.check(by(json!({ "role": "checkbox", "name": "I agree" })), true, WAIT).unwrap());
+    assert!(!t.page.check(by(json!({ "role": "checkbox", "name": "I agree" })), true, WAIT).unwrap());
+    // A menu that opens under the pointer.
+    assert!(click(button("Hidden item")).is_err());
+    t.page.hover(by(json!({ "css": ".trigger" })), WAIT).unwrap();
+    click(button("Hidden item")).unwrap();
+    assert!(t.log().ends_with("[uncovered][second][card true][shadow][deep][terms true][menu item]"), "{}", t.log());
+
+    // While it moves it is not pressed; once it rests it is.
+    t.eval("document.getElementById('plain').classList.add('sliding')");
+    let began = Instant::now();
+    t.page.click(by(button("Plain")), 1, Duration::from_secs(3)).unwrap();
+    assert!(began.elapsed() > Duration::from_millis(250), "{:?}", began.elapsed());
+    assert!(t.log().ends_with("[plain true]"));
+}
+
+#[test]
+#[ignore = "needs Chrome"]
+fn a_field_holds_what_the_answer_says() {
+    let t = open();
+    let label = |l: &str| by(json!({ "label": l }));
+    assert_eq!(t.page.type_text(label("Email"), "me@example.test", false, WAIT).unwrap(), None);
+    assert_eq!(t.eval("out.textContent"), "me@example.test");
+    assert_eq!(t.page.type_text(label("Email"), "", false, WAIT).unwrap(), None);
+    assert_eq!(t.eval("email.value"), "");
+    // The page formats it: the answer has what is there now.
+    assert_eq!(t.page.type_text(label("Card"), "42424242", false, WAIT).unwrap().as_deref(), Some("4242 4242"));
+    assert_eq!(t.page.type_text(label("Day"), "2026-12-31", false, WAIT).unwrap(), None);
+    assert!(t.page.type_text(label("Day"), "31.12.2026", false, WAIT).unwrap_err().contains("does not take this value"));
+    assert_eq!(t.eval("day.value"), "2026-12-31");
+    assert_eq!(t.page.type_text(label("Note"), "new", false, WAIT).unwrap(), None);
+    assert_eq!(t.eval("note.innerText"), "new");
+    assert!(t.page.type_text(label("Password"), "x", false, WAIT).unwrap_err().contains("password"));
+    assert_eq!(t.eval("pass.value"), "");
+    assert!(t.page.type_text(label("Fixed"), "x", false, WAIT).unwrap_err().contains("read-only"));
+
+    let select = |l: &str, o: &str| t.page.select(label(l), &[o.to_string()], WAIT);
+    assert!(t.page.type_text(label("Plan"), "Pro", false, WAIT).unwrap_err().contains("browser_select"));
+    assert_eq!(select("Plan", "Pro").unwrap(), ["Pro"]);
+    assert_eq!(t.eval("plan.value"), "p");
+    assert_eq!(select("Plan", "f").unwrap(), ["Free"]);
+    assert!(select("Plan", "Gold").unwrap_err().contains("it has: \"Free\", \"Pro\", \"Gone\""));
+    assert!(select("Plan", "Gone").unwrap_err().contains("is disabled"));
+    // A list the page draws itself.
+    select("City", "Rome").unwrap();
+    assert!(t.log().ends_with("[day 2026-12-31][plan p][plan f][city Rome]"), "{}", t.log());
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.txt");
+    std::fs::write(&file, "x").unwrap();
+    let files = [file.to_string_lossy().into_owned()];
+    t.page.upload(by(json!({ "css": "#file" })), &files, WAIT).unwrap();
+    t.page.upload(by(json!({ "role": "button", "name": "Choose a file" })), &files, WAIT).unwrap();
+    assert!(t.log().ends_with("[file a.txt][picked a.txt]"), "{}", t.log());
+}
+
+#[test]
+#[ignore = "needs Chrome"]
+fn dialogs_keys_scrolling_and_drags() {
+    let t = open();
+    let button = |name: &str| json!({ "role": "button", "name": name });
+    assert!(t.step(json!({ "action": "click", "target": button("Delete") })).unwrap().contains("confirm dialog: Delete it? (dismissed"));
+    assert!(t.step(json!({ "action": "click", "target": button("Delete"), "accept_dialog": true })).unwrap().contains("(accepted)"));
+    t.step(json!({ "action": "click", "target": button("Name"), "dialog_text": "Ann" })).unwrap();
+    assert!(t.log().ends_with("[confirmed false][confirmed true][name Ann]"), "{}", t.log());
+
+    t.page.press_key("Meta+k").unwrap();
+    t.page.press_key("Control+k").unwrap();
+    assert!(t.log().ends_with("[palette][palette]"));
+    t.page.type_text(by(json!({ "label": "Email" })), "abc", false, WAIT).unwrap();
+    for key in ["ArrowLeft", "X", "Backspace", "Y", "é"] {
+        t.page.press_key(key).unwrap();
+    }
+    assert_eq!(t.eval("email.value"), "abYéc");
+    t.step(json!({ "action": "press", "target": { "label": "Email" }, "key": "Meta+a" })).unwrap();
+    t.page.press_key("Delete").unwrap();
+    assert_eq!(t.eval("email.value"), "");
+
+    let list = || Some(by(json!({ "text": "One" })));
+    let (top, of) = t.page.scroll(list(), Some("bottom"), 0.0, 0.0, WAIT).unwrap();
+    assert!(top > 0 && top == of, "{top} of {of}");
+    assert_eq!(t.page.scroll(list(), None, 0.0, -20.0, WAIT).unwrap().0, top - 20);
+    let (top, of) = t.page.scroll(None, Some("bottom"), 0.0, 0.0, WAIT).unwrap();
+    assert!(top == of && t.eval("scrollY").as_f64().unwrap() > 0.0);
+    assert_eq!(t.page.scroll(None, Some("top"), 0.0, 0.0, WAIT).unwrap().0, 0);
+
+    t.page.drag(by(json!({ "css": "#native" })), by(json!({ "css": "#drop" })), WAIT).unwrap();
+    t.page.drag(by(json!({ "css": "#pointer" })), by(json!({ "css": "#drop" })), WAIT).unwrap();
+    assert!(t.log().ends_with("[dropped native][pointer dropped]"), "{}", t.log());
+    assert!(t.page.drag(by(json!({ "css": "#pointer" })), by(json!({ "css": "#nowhere" })), WAIT).is_err());
+}
+
+#[test]
+#[ignore = "needs Chrome"]
+fn frames_are_part_of_the_page() {
+    let t = open();
+    let snap = t.page.snapshot().unwrap();
+    println!("{}", snap.text);
+    let after = |title: &str| snap.text.split(&format!("iframe \"{title}\"")).nth(1).unwrap_or_else(|| panic!("no {title}")).to_string();
+    let reference = |text: &str, line: &str| {
+        let l = text.lines().find(|l| l.contains(line)).unwrap_or_else(|| panic!("no {line} in {text}"));
+        l.split("[ref=").nth(1).unwrap().split(']').next().unwrap().to_string()
+    };
+    // The same markup in a frame of this process, and in one of another site's.
+    for title in ["Editor", "Payment"] {
+        let inside = after(title);
+        let (field, bold) = (reference(&inside, "textbox \"Inside\""), reference(&inside, "button \"Bold\""));
+        assert_eq!(t.page.type_text(&field, "hi", false, WAIT).unwrap(), None, "{title}");
+        let typed = t.page.snapshot().unwrap().text;
+        assert!(typed.split(&format!("iframe \"{title}\"")).nth(1).unwrap().split("iframe").next().unwrap().contains("typed hi"), "{title}: {typed}");
+        // The refs still hold after another snapshot.
+        t.page.click(&bold, 1, WAIT).unwrap();
+        let pressed = t.page.snapshot().unwrap().text;
+        assert!(pressed.split(&format!("iframe \"{title}\"")).nth(1).unwrap().split("iframe").next().unwrap().contains("pressed true"), "{title}: {pressed}");
+        assert_eq!(&t.page.screenshot(&Shot::Element((&bold).into()), "png").unwrap()[..4], b"\x89PNG");
+    }
+    // The page covers the third one.
+    let blocked = t.page.click(&reference(&after("Blocked"), "button \"Bold\""), 1, WAIT).unwrap_err();
+    assert!(blocked.contains("is covered by div.veil"), "{blocked}");
+    assert!(t.page.click(by(json!({ "role": "button", "name": "Bold" })), 1, WAIT).unwrap_err().contains("matches several"));
+}
+
+#[test]
+#[ignore = "needs Chrome"]
+fn an_answer_comes_when_the_page_has_reacted() {
+    let t = open();
+    t.page.snapshot().unwrap();
+    // The data a press asks for is on the page when the answer comes, and in it.
+    let r = t.step(json!({ "action": "click", "target": { "role": "button", "name": "Load" } })).unwrap();
+    assert!(r.contains("Loaded data"), "{r}");
+    let began = Instant::now();
+    let r = t.step(json!({ "action": "click", "target": { "role": "button", "name": "Plain" } })).unwrap();
+    assert!(began.elapsed() < Duration::from_secs(1), "{:?}", began.elapsed());
+    assert!(r.contains("[plain true]") && r.lines().count() < 8, "{r}");
+    let r = t.step(json!({ "action": "click", "target": { "role": "button", "name": "Break" } })).unwrap();
+    assert!(r.contains("console errors:\nit broke") && r.contains("GET 404") && !r.contains("Failed to load resource"), "{r}");
+
+    // Refs of a page that is gone are unknown, never another element's.
+    let old = t.page.snapshot().unwrap().text.split("[ref=").nth(1).unwrap().split(']').next().unwrap().to_string();
+    let r = t.step(json!({ "action": "click", "target": { "text": "Second page" } })).unwrap();
+    assert!(r.contains("heading[1] \"Second page\"") && t.page.url().ends_with("/second"), "{r}");
+    assert!(t.page.click(&old, 1, WAIT).unwrap_err().contains("Unknown or stale ref"));
+    t.step(json!({ "action": "back" })).unwrap();
+    assert_eq!(t.page.url(), t.base);
+    t.step(json!({ "action": "forward" })).unwrap();
+    assert!(t.step(json!({ "action": "forward" })).is_err());
+    t.step(json!({ "action": "back" })).unwrap();
+    // A page the user has not agreed to is not read on the way.
+    *t.only.borrow_mut() = t.base.clone();
+    let r = t.step(json!({ "action": "click", "target": { "text": "Second page" } })).unwrap();
+    assert!(r.contains("asks the user") && !r.contains("Only here"), "{r}");
+    t.only.borrow_mut().clear();
+    t.step(json!({ "action": "reload" })).unwrap();
+    assert!(t.page.url().ends_with("/second"));
+}
+
+#[test]
+#[ignore = "needs Chrome"]
+fn a_run_does_many_steps_in_one_call() {
+    let t = open();
+    let button = |name: &str| json!({ "role": "button", "name": name });
+    let r = t
+        .run(json!([
+            { "action": "navigate", "url": t.base },
+            { "action": "fill", "target": { "label": "Email" }, "text": "me@example.test" },
+            { "action": "select", "target": { "label": "Plan" }, "options": ["Pro"] },
+            { "action": "check", "target": { "role": "checkbox", "name": "I agree" } },
+            { "action": "expect", "target": { "role": "checkbox", "name": "I agree" }, "state": "checked" },
+            { "action": "expect", "target": { "label": "Plan" }, "value": "Pro" },
+            { "action": "click", "target": button("Load") },
+            { "action": "expect", "text": "Loaded data" },
+            // The page shows it 400 ms after the press, with nothing to announce it.
+            { "action": "click", "target": button("Late") },
+            { "action": "expect", "text": "Finally here" },
+            { "action": "expect", "target": button("Same"), "count": 2 },
+            { "action": "resize", "width": 390, "height": 700 },
+            { "action": "expect", "text": "Only on wide screens", "state": "hidden" },
+            { "action": "resize" },
+            { "action": "expect", "text": "Only on wide screens" },
+            { "action": "expect", "no_console_errors": true, "no_failed_requests": true },
+        ]))
+        .expect("the run passes");
+    assert!(r.starts_with("PASSED: 16 steps in "), "{r}");
+    // Told against the page as it opened: what the run did to it, and nothing else.
+    assert!(r.contains("+ \"Loaded data\"") && r.contains("+ \"Finally here\"") && !r.contains("Deep in list"), "{r}");
+    assert_eq!(*t.shots.borrow(), 0);
+
+    let r = t
+        .run(json!([
+            { "action": "click", "target": button("Break") },
+            { "action": "click", "target": button("Covered"), "timeout_ms": 300 },
+            { "action": "click", "target": button("Plain") },
+        ]))
+        .unwrap_err();
+    assert!(r.starts_with("FAILED at step 2 of 3") && r.contains("is covered by div#veil") && r.contains("it broke") && r.contains("shot.png"), "{r}");
+    assert!(!t.log().ends_with("[plain true]"));
+    assert_eq!(*t.shots.borrow(), 1);
+
+    let r = t.run(json!([{ "action": "click", "target": button("Break") }, { "action": "expect", "no_failed_requests": true }])).unwrap_err();
+    assert!(r.contains("1 failed requests, the first: GET 404"), "{r}");
+    let r = t.run(json!([{ "action": "click", "target": button("Plain") }, { "action": "fill", "target": { "label": "Email" } }])).unwrap_err();
+    assert!(r.contains("step 2: fill needs target and text; nothing was done") && !t.log().ends_with("[plain true]"), "{r}");
+}
