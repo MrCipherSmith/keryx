@@ -468,12 +468,7 @@ export class OpenAiProvider implements ProviderPort {
       // `usage.input_tokens_details.cached_tokens` — no cache-object
       // management needed, an honest claim for a stateless adapter.
       promptCaching: true,
-      // `input_image` content-part shape was confirmed via research (flow 183
-      // T6: `{type:"input_image", image_url, detail, file_id}`), but request-
-      // side image-input SERIALIZATION is not implemented by this adapter
-      // (toResponsesInput only builds text parts) — claiming `true` without
-      // wiring the capability would overclaim, so this stays `false` per
-      // plan.md's "unconfirmed/unwired -> false" rule.
+      // The pictures of a tool result go inside its `function_call_output` (`functionOutput`).
       vision: true,
       tokenCounting: false,
       modelListing: false,

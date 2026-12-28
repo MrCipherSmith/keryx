@@ -8,7 +8,7 @@
 // preserved (namespaced/redacted) in `unknownExtensions` rather than discarded.
 import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
 import type { ReasoningEffortSupport } from "../routing/reasoning-effort-support";
-import type { ImageMime } from "../images/image-file";
+import type { ImageMime } from "../../lib/image-file";
 
 /**
  * The 8 documented normalized event kinds (`provider-protocol.md` -> "Normalized

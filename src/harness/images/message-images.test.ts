@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { readStoredImages } from "../../lib/stored-images";
 import type { MessageImage, NormalizedError, NormalizedEvent, NormalizedMessage, NormalizedRequest, ProviderPort } from "../provider/types";
-import { keepImage, type OpenedImage, readStoredImages, withMessageImages } from "./message-images";
+import { keepImage, type OpenedImage, withMessageImages } from "./message-images";
 import { PNG } from "./sample-images.test-support";
 
 const opened: OpenedImage = { mime: "image/png", bytes: PNG, width: 37, height: 21 };

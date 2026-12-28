@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type ImageMime, imageSize, sniffImage } from "./image-file";
-import { GIF_HEADER, PNG, PROGRESSIVE_JPEG_HEADER, WEBP_ALPHA_HEADER, WEBP_LOSSLESS_HEADER, WEBP_LOSSY_HEADER } from "./sample-images.test-support";
+import { GIF_HEADER, PNG, PROGRESSIVE_JPEG_HEADER, WEBP_ALPHA_HEADER, WEBP_LOSSLESS_HEADER, WEBP_LOSSY_HEADER } from "../harness/images/sample-images.test-support";
 
 describe("a picture's type and size are read from its bytes", () => {
   const cases: [string, Uint8Array, ImageMime][] = [

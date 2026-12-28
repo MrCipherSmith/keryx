@@ -17,7 +17,7 @@ import { lstatSync, realpathSync, statSync } from "node:fs";
 import type { NormalizedToolDefinition } from "../../provider/types";
 import type { AgentDeps, AgentIO } from "../../../commands/agent";
 import type { CardChoice, ConfirmedCard } from "../../../lib/operator-card";
-import { IMAGE_SNIFF_BYTES, type ImageMime, imageSize, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, sniffImage } from "../../images/image-file";
+import { IMAGE_SNIFF_BYTES, type ImageMime, imageSize, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, sniffImage } from "../../../lib/image-file";
 import type { OpenedImage } from "../../images/message-images";
 import { sentFile } from "../../images/sent-files";
 import { resolveSpillReadable } from "../output-spill";

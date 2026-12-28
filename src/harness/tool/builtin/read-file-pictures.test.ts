@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { acpAwareReadFileTool } from "../../../acp/capability-tools";
-import { MAX_IMAGE_BYTES } from "../../images/image-file";
+import { MAX_IMAGE_BYTES } from "../../../lib/image-file";
 import { PNG } from "../../images/sample-images.test-support";
 import { builtinReadOnlyTools, type InteractiveTool } from "./interactive-tools";
 

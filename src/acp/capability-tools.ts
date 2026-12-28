@@ -45,7 +45,7 @@
 //   pipes — see `terminal-child-shell.ts`. AC6's bar for ACP `terminal/*`
 //   ("absent capability ⇒ never called") still holds unconditionally.
 
-import { IMAGE_SNIFF_BYTES, sniffImage } from "../harness/images/image-file";
+import { IMAGE_SNIFF_BYTES, sniffImage } from "../lib/image-file";
 import {
   confineToRoot,
   pageReadText,

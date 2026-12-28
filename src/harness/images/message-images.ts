@@ -5,12 +5,13 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { IMAGE_EXTENSION, type ImageMime, sniffImage } from "../../lib/image-file";
+import { IMAGE_COPY_NAME } from "../../lib/stored-images";
 import { wrapProvider } from "../../lib/wrap-provider";
 import { isContextOverflowError } from "../provider/context-guard";
 import type { ProviderPort } from "../provider/provider-port";
 import type { MessageImage, NormalizedError, NormalizedMessage, NormalizedRequest } from "../provider/types";
 import { TOOL_OUTPUT_DIRNAME } from "../tool/output-spill";
-import { IMAGE_EXTENSION, type ImageMime, sniffImage } from "./image-file";
 
 /** A picture as a tool hands it over. */
 export interface OpenedImage {
@@ -19,9 +20,6 @@ export interface OpenedImage {
   readonly width: number;
   readonly height: number;
 }
-
-/** A copy is named by its content, so a stored path can lead a request to nothing but the picture it was made for. */
-const COPY_NAME = /^([0-9a-f]{64})\.(?:png|jpg|gif|webp)$/;
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -46,25 +44,12 @@ export async function keepImage(image: OpenedImage, sessionDir: string | undefin
   return { mime, width, height, data: Buffer.from(bytes).toString("base64") };
 }
 
-/** Picture references as a session file holds them; anything that is not one keryx wrote is dropped. */
-export function readStoredImages(value: unknown): MessageImage[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const images = value.flatMap((entry: Partial<MessageImage> | null): MessageImage[] => {
-    const { mime, width, height, path: file } = entry ?? {};
-    if (mime === undefined || !Object.hasOwn(IMAGE_EXTENSION, mime)) return [];
-    if (typeof width !== "number" || typeof height !== "number") return [];
-    if (typeof file !== "string" || !path.isAbsolute(file) || !COPY_NAME.test(path.basename(file))) return [];
-    return [{ mime, width, height, path: file }];
-  });
-  return images.length === 0 ? undefined : images;
-}
-
 async function imageData(image: MessageImage): Promise<string | undefined> {
   if (image.data !== undefined) return image.data;
   if (image.path === undefined) return undefined;
   try {
     const bytes = await readFile(image.path);
-    const same = sha256(bytes) === COPY_NAME.exec(path.basename(image.path))?.[1];
+    const same = sha256(bytes) === IMAGE_COPY_NAME.exec(path.basename(image.path))?.[1];
     return same && sniffImage(bytes) === image.mime ? bytes.toString("base64") : undefined;
   } catch {
     return undefined;

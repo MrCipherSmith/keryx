@@ -22,7 +22,7 @@ import {
 import path from "node:path";
 import { ensureKeryxConfigDir, keryxConfigDir, readConfigFile, readTranscriptFile } from "../lib/config-dir";
 import { randomUUID } from "node:crypto";
-import { readStoredImages } from "../harness/images/message-images";
+import { readStoredImages } from "../lib/stored-images";
 import type { MessageImage, MessageReasoning, NormalizedMessage, NormalizedToolCall, ProviderReplayItem } from "../harness/provider/types";
 import {
   keryxDataDir,
