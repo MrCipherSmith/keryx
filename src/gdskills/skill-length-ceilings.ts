@@ -142,7 +142,7 @@ const CEILINGS_BY_KEY = {
   "quality/security-audit": 129,
   "quality/test-gen": 93,
   "quality/tests-creator": 360,
-  "quality/folio": 153,
+  "quality/folio": 154,
   "quality/ui-craft": 173,
   "quality/ux-guidelines": 201,
   "review/code-learned-review": 283,

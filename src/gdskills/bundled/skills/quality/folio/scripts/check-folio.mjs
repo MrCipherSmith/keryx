@@ -66,6 +66,7 @@ export function checkSource(html, bytes = Buffer.byteLength(html)) {
     if (!inner.replace(/<[^>]+>/g, "").includes(host)) looks.push(`link to ${host} does not open in the viewer and its address is not in the text`);
   }
 
+  if (/@media\s*\(\s*(?:max-|min-)?width/.test(css)) looks.push("a width rule without screen or print: A4 is about 680px wide, so paper may get the phone layout");
   if (/background-clip\s*:\s*text/.test(css)) looks.push("gradient text");
   if (/text-transform\s*:\s*uppercase/.test(css)) looks.push("uppercase labels: keep one only where it carries information");
   if (/\p{Extended_Pictographic}/u.test([...markup.matchAll(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/gi)].map((m) => m[1]).join(" "))) looks.push("emoji in a heading");
@@ -188,7 +189,7 @@ function hiddenText() {
 }
 
 // What the viewer enforces: opaque origin, scripts allowed, no network.
-const CSP = "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data:";
+const CSP = "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'";
 const PART = 1600;
 // The text width of A4 with 15 mm margins.
 const PRINT_WIDTH = 680;
@@ -271,9 +272,9 @@ async function checkRender(binary, html, out) {
     await send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
     let loaded = () => {};
     on("Page.loadEventFired", () => loaded());
-    const open = async (width, scheme, media = "") => {
+    const open = async (width, scheme, media = "", motion = "no-preference") => {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
-      await send("Emulation.setEmulatedMedia", { media, features: [{ name: "prefers-color-scheme", value: scheme }] });
+      await send("Emulation.setEmulatedMedia", { media, features: [{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: motion }] });
       const load = new Promise((resolve) => { loaded = resolve; });
       await send("Page.navigate", { url: PAGE_URL });
       await Promise.race([load, sleep(10_000).then(() => { throw new Error("the page did not load in 10 s"); })]);
@@ -313,7 +314,10 @@ async function checkRender(binary, html, out) {
     for (const item of printed.crossed) errors.add(`PDF: texts overlap: ${item}`);
     for (const item of printed.low) errors.add(`PDF: low contrast ${item}`);
     for (const item of await run(hiddenText)) looks.add(`not in the PDF: ${item}`);
-    const pdf = (await send("Page.printToPDF", { preferCSSPageSize: true, printBackground: true })).data;
+    // The file itself is made the way Keryx Desktop exports it.
+    await open(1280, "light", "", "reduce");
+    await send("Emulation.clearDeviceMetricsOverride");
+    const pdf = (await send("Page.printToPDF", { preferCSSPageSize: true, printBackground: true, paperWidth: 8.27, paperHeight: 11.69 })).data;
     save("folio.pdf", pdf);
     facts.push(`PDF: ${(Buffer.from(pdf, "base64").toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length} pages`);
   } finally {

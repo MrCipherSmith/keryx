@@ -36,6 +36,9 @@ th { text-align: start; }
 .scroll-x { overflow-x: auto; }
 .scroll-x :is(th, td):first-child { position: sticky; inset-inline-start: 0; background: var(--ground); }
 
+/* A4 is about 680px wide between these margins, so a bare `(max-width: 700px)` puts the phone
+   layout on paper. Write phone rules as `@media screen and (max-width: …)`,
+   or wide rules as `@media print, (min-width: …)`. */
 @page { size: A4; margin: 16mm 15mm 18mm; }
 @media print {
   html { font-size: 10.5pt; }

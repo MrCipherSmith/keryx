@@ -40,7 +40,8 @@ folio needs on top.
 - Sandboxed: browser storage and cookies throw; dialogs, popups, downloads and form submits do
   nothing. State lives in memory. External links do not open, so print the address as text.
 - It opens in a side panel: about 360 px wide up to a full window, light and dark.
-- The PDF is the printed page. What sits behind a tab, an accordion or a hover is lost there.
+- The PDF is the printed page, A4 and always light. Its text is about 680 px wide, so write phone
+  rules as `@media screen and (max-width: …)`, or paper gets the phone layout. What sits behind a tab, an accordion or a hover is lost there.
 
 Start from `references/base.css` (next to this file). It covers theme, print and overflow, and it
 has no look on purpose.

@@ -45,6 +45,11 @@ describe("check-folio: what the source alone shows", () => {
     expect(check.checkSource(page(""), 9 * 1024 * 1024).errors[0]).toContain("the limit is 8");
   });
 
+  test("a bare width rule, which also decides the paper layout, is worth a look", () => {
+    expect(check.checkSource(page("", "@media (max-width:700px){p{margin:0}}")).looks[0]).toContain("A4");
+    expect(check.checkSource(page("", "@media screen and (max-width:700px){p{margin:0}}@media print,(min-width:701px){p{margin:0}}")).looks).toEqual([]);
+  });
+
   test("a link whose address the reader cannot see is worth a look", () => {
     expect(check.checkSource(page('<a href="https://keryx.example/a">docs</a>')).looks[0]).toContain("keryx.example");
     expect(check.checkSource(page('<a href="https://keryx.example/a">keryx.example/a</a>')).looks).toEqual([]);
