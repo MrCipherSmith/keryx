@@ -5,6 +5,22 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-28
+
+CLI 1.0.4 with Keryx Desktop 0.6.4. Ask the agent for a folio and it makes a finished HTML page, shows it next to the chat in Keryx Desktop and saves it as HTML or PDF. Everything stays on your machine: publishing to the Team Hub is not part of this release.
+
+Before you update:
+
+- Update the CLI and Keryx Desktop together. The CLI brings the skill that makes the page, Desktop brings the viewer.
+- Run `keryx update` in a project to get the `folio` skill there.
+- Saving a PDF needs Google Chrome.
+
+### Live check
+
+- Run by: the release agent, on the maintainer's request
+- Build: keryx 1.0.4 and Keryx Desktop 0.6.4; the packed build was not run with a bot
+- Result: skipped: the five steps were not repeated for this release. They all passed on 1.0.3 on the same day, and nothing in the assistant, its cards or its approvals has changed since
+
 ### Added
 
 - Keryx Desktop: folios. The agent can make a self-contained HTML page (a report, a plan, a diagram) in `.keryx/folios/` and show it in the new **Folios** group of the side panel. The page runs isolated and offline, can fill the window, and saves as an HTML file or, with Google Chrome installed, as a PDF. Guide: `docs/docs/guides/desktop-folios.md`.
