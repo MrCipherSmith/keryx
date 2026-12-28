@@ -21,6 +21,12 @@ Before you update:
 - Build: keryx 1.0.4 and Keryx Desktop 0.6.4; the packed build was not run with a bot
 - Result: skipped: the five steps were not repeated for this release. They all passed on 1.0.3 on the same day, and nothing in the assistant, its cards or its approvals has changed since
 
+Not checked at the release:
+
+- The Folios window of Keryx Desktop was not looked at on a Mac: the page on screen, **Fill the window**, the save dialog and the dark theme. It was run on Linux. On a Mac only its automated tests and the PDF print through Google Chrome were run, and they passed.
+- The whole path with a live agent, from the request to the page opening by itself in the panel, was not run on any system. The maintainer chose to release first and try it in the released version.
+- Folios in a project over SSH were not tried.
+
 ### Added
 
 - Keryx Desktop: folios. The agent can make a self-contained HTML page (a report, a plan, a diagram) in `.keryx/folios/` and show it in the new **Folios** group of the side panel. The page runs isolated and offline, can fill the window, and saves as an HTML file or, with Google Chrome installed, as a PDF. Guide: `docs/docs/guides/desktop-folios.md`.
