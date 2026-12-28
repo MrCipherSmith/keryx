@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../components/Icon";
 import { Dialog, Spinner } from "../components/ui";
 import { absoluteTime } from "../lib/format";
-import { partitionSubagents, sortSubagents, statusLabel, type Subagent } from "./activity";
+import { partitionSubagents, sortSubagents, shownStatus, statusLabel, type Subagent } from "./activity";
 import { SubagentDetail } from "./ActivityPanel";
 import "./SubagentArchive.css";
 
@@ -52,8 +52,8 @@ export function SubagentArchive({ title, subagents, loading, unavailable, onRetr
               <button className="archive-row" aria-pressed={agent.id === current?.id} onClick={() => setSelected(agent.id)}>
                 <span className="archive-label">{agent.label}</span>
                 <span className="archive-row-meta">
-                  <span className={`session-child-dot status-${agent.status}`} aria-hidden="true" />
-                  {statusLabel(agent.status)}{archived.has(agent.id) && " · Archived"}
+                  <span className={`session-child-dot status-${shownStatus(agent)}`} aria-hidden="true" />
+                  {statusLabel(shownStatus(agent))}{archived.has(agent.id) && " · Archived"}
                 </span>
                 <StartedAt timestamp={agent.startedAt} />
               </button>

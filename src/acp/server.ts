@@ -342,6 +342,8 @@ export interface AcpServerOptions {
   readonly providerUnavailable?: string;
   readonly providerId: string;
   readonly modelId: string;
+  /** The endpoint `provider` was built with, when it is not the provider's default: a session's children run there too. */
+  readonly baseUrl?: string;
   readonly agentInfo?: AcpImplementation;
   /** Test seam: makes the control-nudge nonce of a session on its first prompt (default: `generateControlNonce`). */
   readonly newControlNonce?: () => string;
@@ -3168,7 +3170,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   let savedReasoning: Pick<AcpTurnSettings, "reasoningEffort" | "reasoningEffortSource"> | undefined;
   /** Per held session, {@link savedReasoning} as it was when the session was opened: a later save is for new sessions. */
   const sessionStartReasoning = new Map<string, Pick<AcpTurnSettings, "reasoningEffort" | "reasoningEffortSource"> | undefined>();
-  const launchChoice = acpModelChoice(options.providerId, options.modelId);
+  const launchChoice = acpModelChoice(options.providerId, options.modelId, options.baseUrl);
   /**
    * The model an operator last switched to explicitly on this connection. A NEW
    * session starts on it (when it is still a choice and can be bound), else on

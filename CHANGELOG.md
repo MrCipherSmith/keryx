@@ -32,6 +32,9 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- An agent started from a session in Keryx Desktop (or another `keryx acp` client) runs on the session's own saved endpoint. Until now it went to the provider's default address and failed when the model was served elsewhere.
+- An agent that stops because you stopped its turn no longer counts as finished: its result is `Interrupted`. Keryx Desktop shows the agent and its call as "stopped", not as a green "done", and does not list it under Attention.
+- Keryx Desktop: the Add schedule form no longer starts with the usage text of the typed command, and an agent's card no longer shows the internal routing line.
 - Keryx Desktop: the changed files counter shows the number of files the Changes tab lists; a new folder counted as one. The tab keeps files under `.metaproject/` in a folded group, and the number on the **Code** button leaves them out.
 - Keryx Desktop: **New session** shows the empty session you already have open instead of adding another one to the list.
 - Stopping a turn while keryx checks a message or a tool call ends it at once. Until now the stop waited for the check, and a Hub session whose check took more than 2 seconds needed manual recovery. A message stopped during its check is not sent to the model and does not enter the conversation.

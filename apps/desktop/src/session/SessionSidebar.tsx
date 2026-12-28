@@ -11,7 +11,7 @@ import { WidthResizer } from "../components/WidthResizer";
 import { Icon } from "../components/Icon";
 import { Menu, type MenuItem } from "../components/Menu";
 import { Dialog, Spinner } from "../components/ui";
-import { partitionSubagents, runningSubagents, statusLabel, type Subagent } from "./activity";
+import { partitionSubagents, runningSubagents, shownStatus, statusLabel, type Subagent } from "./activity";
 import { branchState, childHandle } from "./children";
 import { TierBadge } from "./ChildPanel";
 import { lostText, type SessionMark } from "./reducer";
@@ -423,10 +423,10 @@ export const SessionSidebar = memo(function SessionSidebar({
                                 onClick={() => onShowSubagent(s.sessionId, a.id)}
                               >
                                 <span
-                                  className={`session-child-dot status-${a.status}`}
+                                  className={`session-child-dot status-${shownStatus(a)}`}
                                   role="img"
-                                  aria-label={statusLabel(a.status)}
-                                  title={statusLabel(a.status)}
+                                  aria-label={statusLabel(shownStatus(a))}
+                                  title={statusLabel(shownStatus(a))}
                                 />
                                 <span className="session-child-label truncate">
                                   {a.managed ? childHandle(a) : a.label}

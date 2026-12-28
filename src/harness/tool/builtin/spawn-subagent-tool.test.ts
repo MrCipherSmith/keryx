@@ -696,8 +696,10 @@ test("AC6 (flow 352 audit): aborting the PARENT turn's signal reaches the in-fli
   const prev = process.env[ENV_SUBAGENT_TIMEOUT_MS];
   process.env[ENV_SUBAGENT_TIMEOUT_MS] = "60000";
   const started = Promise.withResolvers<void>();
+  const fleet: string[] = [];
   try {
     const tool = createSpawnSubagentTool({
+      onFleetEvent: (event) => { if (event.kind === "upsert") fleet.push(`${event.status}:${event.detail}`); },
       cwd: process.cwd(),
       getParentModel: () => ({ providerId: "ollama", modelId: "fake" }),
       makeProvider: () => abortAwareProvider(started.resolve),
@@ -712,7 +714,11 @@ test("AC6 (flow 352 audit): aborting the PARENT turn's signal reaches the in-fli
     const resultPromise = tool.invoke({ task: "stream until the parent turn aborts" }, { signal: parentTurn.signal });
     await started.promise;
     parentTurn.abort();
-    expect((await resultPromise).status).not.toBe("Timeout");
+    const result = await resultPromise;
+    // It had streamed text, so without the signal it reads as a finished child.
+    expect(result).toMatchObject({ status: "Interrupted", isError: true });
+    expect(result.output).toContain("the parent turn was stopped");
+    expect(fleet.at(-1)).toBe("failed:interrupted");
   } finally {
     if (prev === undefined) delete process.env[ENV_SUBAGENT_TIMEOUT_MS];
     else process.env[ENV_SUBAGENT_TIMEOUT_MS] = prev;

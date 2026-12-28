@@ -138,7 +138,7 @@ export function SchedulesTab({ sessionId, api, onShowRuns }: { sessionId: string
           <Icon name="chevronRight" size={12} className="flip" /> All schedules
         </Button>
         <div className="command-view-title">{adding.title}</div>
-        {adding.body ? <pre className="out-pre command-out">{adding.body}</pre> : null}
+        {/* The view's body is the typed command's usage; the form below asks for the same things. */}
         <ViewFormPanel form={adding.form} disabled={busy} onSubmit={(line) => void submitForm(line)} />
         {error ? <div className="field-error" role="alert">{error}</div> : null}
         {pending ? <ConfirmDialog pending={pending} onAnswer={(yes) => void answer(yes)} /> : null}

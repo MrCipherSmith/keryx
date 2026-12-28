@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { toTask, toTasks } from "../acp/providers";
-import { applySubagentEvent, MAX_SUBAGENT_ENTRIES, MAX_SUBAGENT_ENTRY_CHARS, runningSubagents, statusLabel, subagentForToolCall, type Subagent } from "./activity";
+import { applySubagentEvent, isRoutingAudit, shownStatus, MAX_SUBAGENT_ENTRIES, MAX_SUBAGENT_ENTRY_CHARS, runningSubagents, statusLabel, subagentForToolCall, type Subagent } from "./activity";
 import { activityCount, initialState, reducer, sessionMarks, shownView, type Action, type WindowState } from "./reducer";
 
 const log = (id: string, kind: string, text: string) => ({ kind: "log", id, entry: { kind, text } });
@@ -141,4 +141,18 @@ test("the session's running badge counts only running runs, not idle ones; a del
   expect(sessionMarks(win, new Map())["s1"]!.running).toBe(1);
   win = reducer(win, { t: "delegateResult", sessionId: "s1", runId: "a", agentId: "claude-cli", turn: 1, text: "hi" });
   expect(win.convs.s1!.items.at(-1)).toMatchObject({ kind: "delegate", runId: "a", agentId: "claude-cli", turn: 1, text: "hi" });
+});
+
+test("a child stopped with its turn is shown as stopped, live and from history; a real failure stays failed", () => {
+  expect(shownStatus({ status: "failed", detail: "interrupted" })).toBe("stopped");
+  expect(shownStatus({ status: "failed", detail: "Interrupted" })).toBe("stopped");
+  expect(shownStatus({ status: "failed", detail: "timeout" })).toBe("failed");
+  expect(shownStatus({ status: "done", detail: "done" })).toBe("done");
+});
+
+test("only the audit line of a selected model is hidden; a routing refusal is not", () => {
+  const id = "0f".repeat(32);
+  expect(isRoutingAudit({ kind: "system", text: `routing ${id}: builtin/none -> ollama/demo` })).toBe(true);
+  expect(isRoutingAudit({ kind: "system", text: `routing ${id}: denied (no-candidate)` })).toBe(false);
+  expect(isRoutingAudit({ kind: "text", text: `routing ${id}: builtin/none -> ollama/demo` })).toBe(false);
 });

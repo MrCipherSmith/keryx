@@ -100,3 +100,10 @@ test("repeated failures of the same task expose their distinct IDs in the button
   for (const button of buttons) await React.act(() => button.click());
   expect(selected).toEqual(["attempt-1", "attempt-2", "attempt-3"]);
 });
+
+test("an agent that stopped with its turn is no failure to look at", async () => {
+  await React.act(() => root.render(<SessionAttention
+    state={{ ...state, subagents: [{ ...agent("stopped", 3), detail: "interrupted" }] }} permissions={[]} asks={[]} onShowSubagent={() => {}}
+  />));
+  expect(host.textContent).toContain("Nothing needs attention");
+});

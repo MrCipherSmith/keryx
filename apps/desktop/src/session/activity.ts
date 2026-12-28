@@ -18,6 +18,14 @@ export type SubagentStatus = "running" | "idle" | "approval" | "done" | "failed"
 /** The status as the user reads it. */
 export const statusLabel = (status: string): string =>
   status === "idle" ? "waiting for you" : status === "approval" ? "waiting for approval" : status;
+
+/** The status to draw: a child that stopped because its turn was stopped did not fail. */
+export const shownStatus = (a: Pick<Subagent, "status" | "detail">): SubagentStatus =>
+  a.status === "failed" && a.detail?.toLowerCase() === "interrupted" ? "stopped" : a.status;
+
+/** The harness's audit line for the model it picked: a decision hash the reader cannot use, and the model is on the card. */
+export const isRoutingAudit = (e: SubagentEntry): boolean => e.kind === "system" && /^routing [0-9a-f]{64}: \S+ -> \S+$/.test(e.text.trim());
+
 export type EntryKind = "task" | "text" | "reasoning" | "tool" | "result" | "system" | (string & {});
 
 export interface SubagentEntry {
