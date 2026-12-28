@@ -74,7 +74,7 @@ export function FolioShareDialog({ cwd, path, title, hub, onClose }: FolioShareD
       onClose={onClose}
       footer={
         <>
-          {folio ? <Button variant="danger" disabled={busy} onClick={() => void act(async () => { await hub.unpublish(cwd, folio.id); return null; }, "Removed from the Hub. The file stays in the project.")}>Remove from the Hub</Button> : null}
+          {folio ? <Button disabled={busy} onClick={() => void act(async () => { await hub.unpublish(cwd, folio.id); return null; }, "Removed from the Hub. The file stays in the project.")}>Remove from the Hub</Button> : null}
           <Button onClick={onClose}>Close</Button>
           {folio === undefined ? null : folio === null ? (
             <Button variant="primary" disabled={busy} onClick={() => void act(() => hub.publish(cwd, path, chosen), "Published.")}>{busy ? "Publishing…" : "Publish to the Hub"}</Button>
@@ -94,7 +94,7 @@ export function FolioShareDialog({ cwd, path, title, hub, onClose }: FolioShareD
             <fieldset disabled={busy}>
               <legend>Who can open it</legend>
               {LEVELS.map(({ access, label, hint }) => (
-                <label key={access} className="choice">
+                <label key={access} className={chosen === access ? "choice is-on" : "choice"}>
                   <input type="radio" name={group} value={access} checked={chosen === access} onChange={() => { setChosen(access); setDone(null); }} />
                   <span>
                     <strong>{label}</strong>

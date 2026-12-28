@@ -86,3 +86,10 @@ Not part of this page: continuing or restoring a session, and the `keryx hub sta
 Global Machines and Flows views keep authorized project ownership. Machine cards aggregate paginated session reads; a plus sign marks incomplete session counts. Flow context is the active run association, never an assumed permanent session property. Criterion counts and human acceptance are shown separately; per-criterion evidence coverage is not available in the current API.
 
 Light/dark/system themes share semantic tokens; theme changes do not alter private caches, drafts or authority. Global remote views subscribe to each authorized project, reconcile on connection, and retain scoped invalidation/coalescing. Project Flow views keep list and board layouts.
+
+## Folios
+
+The project tab `folios` lists the published HTML pages the signed-in person may open, and shows one of them in a frame. The owner chooses who can open it and deletes it; an operator can delete a page of another person that is not private. The code is `src/features/folios/`, the texts are `src/i18n/folios.en.ts` and `folios.ru.ts`, the routes and limits come from `src/hub/folios/wire.ts`, and the tests are `tests/folios.case.tsx` and, for the Hub side, `src/hub/folios/folios.http.test.ts`.
+
+- Address: `?project=<id>&view=folios`, and `&folio=<id>` for an open page. This is also the link the Hub gives for a page that is not open to everyone with its link.
+- The page is written by a model, so it is untrusted. It is only ever shown through `<iframe sandbox="allow-scripts">` from its own route, which adds a policy of its own. Never add `allow-same-origin`, and never put its HTML into this document.

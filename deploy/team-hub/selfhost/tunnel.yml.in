@@ -2,6 +2,11 @@ tunnel: @CF_TUNNEL_ID@
 credentials-file: /run/secrets/tunnel.json
 metrics: 127.0.0.1:20241
 ingress:
+  # A folio opened to anyone with the link. Cloudflare Access still stops these requests until its application has a
+  # public path for /f/*.
+  - hostname: @HUB_DOMAIN@
+    path: ^/f/[A-Za-z0-9_-]{43}$
+    service: http://edge:8080
   - hostname: @HUB_DOMAIN@
     service: http://edge:8080
     originRequest:

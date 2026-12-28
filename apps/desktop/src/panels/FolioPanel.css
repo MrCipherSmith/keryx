@@ -14,9 +14,8 @@
 .folio-share { display: flex; flex-direction: column; gap: var(--sp-3); }
 .folio-share p { margin: 0; overflow-wrap: anywhere; }
 .folio-share p:empty { display: none; }
-.folio-share fieldset { margin: 0; padding: 0; border: 0; }
+.folio-share fieldset { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }
 .folio-share legend { padding: 0 0 var(--sp-1); color: var(--fg-muted); font-size: var(--fs-sm); }
-.folio-share .choice { padding: var(--sp-1) 0; }
 .folio-share .choice > span { display: flex; flex-direction: column; }
 .folio-share small { color: var(--fg-muted); font-size: var(--fs-sm); }
 .folio-share-link { display: flex; gap: var(--sp-2); }

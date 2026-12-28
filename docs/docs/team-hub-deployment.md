@@ -120,7 +120,7 @@ What every mode shares: the Hub container runs as uid 1000 with a read-only root
 
 **`https`.** The Hub is on the internet behind two layers you can see. Caddy terminates TLS and renews the certificate. The nginx edge adds rate limits (20 requests/s per client, 5 sign-in attempts/minute per client with a burst of 10), `nosniff`, `no-referrer`, HSTS and `X-Frame-Options: DENY`, and a separate location for the machine and browser WebSockets with a one-hour timeout. The edge trusts `X-Forwarded-For` and `X-Forwarded-Proto` only from the private address ranges of the compose network, where its only client is Caddy, and Caddy overwrites whatever a client sent. The only sign-in is the operator token (with a second reviewer token if you set one), so treat it like a root password and keep it long and out of chat. There is **no SSO** in this mode and no second factor.
 
-**`cloudflare`.** No inbound port is open. Cloudflare Access decides who reaches the Hub at all; `cloudflared` validates the Access JWT's signature, issuer and audience before the request leaves the tunnel; the edge refuses a request without the assertion header, applies the same rate limits and headers, and the Hub then asks for the operator token (or, with the optional overlay below, recognises the Access identity). The rate limit is keyed on the visitor's address (`CF-Connecting-IP`, believed only from the compose network, where `cloudflared` is the edge's one client). One limit to know: the CLI and machines cannot present a browser Access cookie, so connect them through the loopback port (SSH tunnel) or give them a Service Auth policy that you configure and verify yourself. The Hub does not configure Cloudflare for you.
+**`cloudflare`.** No inbound port is open. Cloudflare Access decides who reaches the Hub at all; `cloudflared` validates the Access JWT's signature, issuer and audience before the request leaves the tunnel; the edge refuses a request without the assertion header (except the address of a [folio open by link](#folios-open-by-link)), applies the same rate limits and headers, and the Hub then asks for the operator token (or, with the optional overlay below, recognises the Access identity). The rate limit is keyed on the visitor's address (`CF-Connecting-IP`, believed only from the compose network, where `cloudflared` is the edge's one client). One limit to know: the CLI and machines cannot present a browser Access cookie, so connect them through the loopback port (SSH tunnel) or give them a Service Auth policy that you configure and verify yourself. The Hub does not configure Cloudflare for you.
 
 ## Keys and credentials
 
@@ -261,6 +261,16 @@ cp current/compose.access.example.yaml compose.override.yaml
 ```
 
 The issuer and audience come from `CF_ACCESS_TEAM` and `CF_ACCESS_AUD` in `secrets/hub.env` (the values you gave the installer). To turn SSO off again, delete `compose.override.yaml` and run `hubctl up`; sign-in by operator token keeps working in both states.
+
+## Folios open by link
+
+A person can open a published [folio](team-hub.md#folios) to anyone with its link. Such a page has the address `/f/<43 random characters>` and needs no sign-in. In `local` mode the link works only where the Hub itself can be reached, and in `https` mode it works as it is.
+
+In `cloudflare` mode Cloudflare Access stops the visitor first, so the link asks for a sign-in until you allow that one path. In Cloudflare Zero Trust, open the Access application of the Hub, go to **Destinations → Public path overrides → Manage public paths**, add `/f/*` and save. If your dashboard does not have that setting, create a second Access application for the path `/f/*` of the same hostname with a **Bypass** policy for everyone. Do not add a Bypass policy to the application of the Hub itself.
+
+The tunnel and the edge that ship with the release already let exactly this shape of address through without an Access assertion, and refuse every other address without one. After a folio stops being open by link, its old address answers 404. To allow no public pages at all, leave the path closed in Access.
+
+The address is the only key to the page, and the edge writes requested addresses to its log, so treat the logs of the edge as confidential.
 
 ## Notifications
 
