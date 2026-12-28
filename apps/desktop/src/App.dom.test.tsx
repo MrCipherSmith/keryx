@@ -5,6 +5,9 @@ import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "./test/dom";
 import type { View } from "./shell/AppShell";
 
+/** A child process renders the whole App. On a slow Intel CI machine that takes about 5 s, bun's default limit. */
+const APP_FIXTURE_MS = 30_000;
+
 type ExplorerProps = { cwd: string; visible?: boolean; onRebuild: () => Promise<boolean>; onDraft?: (task: string) => Promise<void> };
 
 let React: typeof import("react");
@@ -25,8 +28,8 @@ afterAll(async () => { await React.act(() => root.unmount()); await unregisterDo
 
 test("native window titles follow the focused project's tab and distinguish same-name SSH projects and session ownership", () => {
   const fixture = fileURLToPath(new URL("./test/window-title.fixture.tsx", import.meta.url));
-  execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
-});
+  execFileSync(process.execPath, [fixture], { timeout: APP_FIXTURE_MS, stdio: "pipe" });
+}, APP_FIXTURE_MS + 1_000);
 
 function Draft() {
   const [value, setValue] = React.useState("");

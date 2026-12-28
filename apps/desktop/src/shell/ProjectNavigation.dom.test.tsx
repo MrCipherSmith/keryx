@@ -8,6 +8,9 @@ import { MOD } from "../lib/prefs";
 import type { View } from "./AppShell";
 import type { ReviewsTabIndicator } from "../reviews/ReviewsView";
 
+/** A child process renders the whole App. On a slow Intel CI machine that takes about 5 s, bun's default limit. */
+const APP_FIXTURE_MS = 30_000;
+
 let root: Root;
 let host: HTMLElement;
 let React: typeof import("react");
@@ -218,35 +221,35 @@ test("the project navigation can wrap to keep all its destinations in the visibl
 
 test("App preserves tab state and starts a background review from the originating session; AC16 a PR without Flow and review opens one bound session whose /review run shows on the card", () => {
   const fixture = fileURLToPath(new URL("../test/app-navigation.fixture.tsx", import.meta.url));
-  execFileSync(process.execPath, ["--loader", ".png:file", fixture], { timeout: 8000, stdio: "pipe" });
-});
+  execFileSync(process.execPath, ["--loader", ".png:file", fixture], { timeout: APP_FIXTURE_MS, stdio: "pipe" });
+}, APP_FIXTURE_MS + 1_000);
 
 test("AC9 Create Flow in the App: the bound session gets the flow prompt, the one new package is offered and linked only on Link, Dismiss, two packages and a coalesced press link none; one open per PR; AC12 an Issue card counts its bound session", () => {
   const fixture = fileURLToPath(new URL("../test/app-work-row.fixture.tsx", import.meta.url));
-  execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
-});
+  execFileSync(process.execPath, [fixture], { timeout: APP_FIXTURE_MS, stdio: "pipe" });
+}, APP_FIXTURE_MS + 1_000);
 
 test("Fix findings in the App: the Reviews tab opens the PR's bound session (a new bound one when none exists) with the findings prompt, not sent, and the one new package is offered on the PR's work row and linked only on Link; on a PR with a Flow (bound session's flow flag or prUrl) the Flow's session gets a fix-round prompt", () => {
   const fixture = fileURLToPath(new URL("../test/app-fix-findings.fixture.tsx", import.meta.url));
-  execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
-});
+  execFileSync(process.execPath, [fixture], { timeout: APP_FIXTURE_MS, stdio: "pipe" });
+}, APP_FIXTURE_MS + 1_000);
 
 test("AC10 a cold-loaded issue session admits every restored question on one coordinator turn", () => {
   const fixture = fileURLToPath(new URL("../test/issue-question-resume.fixture.tsx", import.meta.url));
-  execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
-});
+  execFileSync(process.execPath, [fixture], { timeout: APP_FIXTURE_MS, stdio: "pipe" });
+}, APP_FIXTURE_MS + 1_000);
 
 test("an Issue Flow's pending permission survives navigation and gets a fresh request after restarting its SSH transport", () => {
   const fixture = fileURLToPath(new URL("../test/issue-permission-resume.fixture.tsx", import.meta.url));
-  execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
-});
+  execFileSync(process.execPath, [fixture], { timeout: APP_FIXTURE_MS, stdio: "pipe" });
+}, APP_FIXTURE_MS + 1_000);
 
 test("Welcome opens the project picker and reopens a remote target in its own native project view", () => {
   const fixture = fileURLToPath(new URL("../test/ssh-project.fixture.tsx", import.meta.url));
-  execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
-});
+  execFileSync(process.execPath, [fixture], { timeout: APP_FIXTURE_MS, stdio: "pipe" });
+}, APP_FIXTURE_MS + 1_000);
 
 test("AC3 a local project with no binding whose first gh read fails has no GitHub group, and Reviews renders its list, whose empty state names the failed read and offers Choose an account", () => {
   const fixture = fileURLToPath(new URL("../test/reviews-account-error.fixture.tsx", import.meta.url));
-  execFileSync(process.execPath, [fixture], { timeout: 8000, stdio: "pipe" });
-});
+  execFileSync(process.execPath, [fixture], { timeout: APP_FIXTURE_MS, stdio: "pipe" });
+}, APP_FIXTURE_MS + 1_000);
