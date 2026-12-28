@@ -3,6 +3,12 @@
 
 .app-shell.with-side-rail { grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--side-group-rail-w); }
 .app-shell.with-side-rail.with-side { grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--side-w, 520px) var(--side-group-rail-w); }
+/* No room for the chat's minimum width and the panel: the panel lies over the chat, which keeps its width. */
+.app-shell.side-over { position: relative; }
+.app-shell.side-over > .side-panel {
+  position: absolute; top: var(--titlebar-h); bottom: 0; right: var(--side-group-rail-w); width: var(--side-w, 520px); z-index: 20;
+  box-shadow: var(--shadow-pop);
+}
 .side-group-rail {
   display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0;
   background: var(--bg-canvas); border-left: 1px solid var(--border); min-height: 0;
@@ -46,6 +52,8 @@
 .changes-head { display: flex; align-items: center; gap: var(--sp-2); padding: 6px var(--sp-3); font-size: var(--fs-sm); color: var(--fg-muted); border-bottom: 1px solid var(--border); flex: none; }
 .changes-note { display: flex; align-items: center; gap: 6px; padding: 8px var(--sp-3); font-size: var(--fs-sm); color: var(--fg-muted); }
 .changes-error { color: var(--danger); }
+.changes-group { display: flex; align-items: center; gap: 4px; width: 100%; padding: 4px var(--sp-2); border: 0; border-top: 1px solid var(--border); background: none; color: var(--fg-muted); font-size: var(--fs-sm); text-align: left; cursor: default; }
+.changes-group:hover { background: var(--bg-hover); color: var(--fg); }
 .changes-files { list-style: none; margin: 0; padding: 4px 0; max-height: 35%; overflow: auto; flex: none; border-bottom: 1px solid var(--border); }
 .changes-file { display: flex; align-items: center; gap: 8px; width: 100%; padding: 3px var(--sp-3); border: 0; background: none; color: var(--fg); font-size: var(--fs-sm); text-align: left; cursor: default; }
 .changes-file:hover { background: var(--bg-sunken); }

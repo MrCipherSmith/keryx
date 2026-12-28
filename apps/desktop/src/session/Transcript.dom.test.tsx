@@ -420,3 +420,40 @@ test("a card that comes up under the transcript keeps its end in view; a reader 
     g.ResizeObserver = native;
   }
 });
+
+const call = (id: number, toolKind: string, status: string, rawInput: unknown, output = "", title = "tool"): Item => ({
+  kind: "tool", id, toolCallId: `call-${id}`, title, toolKind, status, rawInput, autoApproved: false, startedAt: 0, endedAt: 0,
+  content: output ? [{ type: "content", content: { type: "text", text: output } }] : [],
+}) as unknown as Item;
+
+test("several calls in a row are one line that opens to their rows", async () => {
+  await show([
+    { kind: "user", id: 1, text: "go" },
+    call(2, "read", "completed", { path: "a.ts" }), call(3, "search", "completed", { query: "q" }), call(4, "execute", "failed", { command: "x" }, "exit 1"),
+  ]);
+  const line = host.querySelector<HTMLButtonElement>(".tool-fold-row")!;
+  expect(line.textContent).toBe("Read 1 file, searched, ran 1 command1 failed");
+  expect(host.querySelectorAll(".tool-row")).toHaveLength(0);
+  await act(() => line.click());
+  expect(host.querySelectorAll(".tool-row")).toHaveLength(3);
+});
+
+test("a call the user refused is their answer, not a failure", async () => {
+  await show([{ kind: "user", id: 11, text: "go" }, call(12, "execute", "failed", { command: "rm x" }, "command not approved by the user; not executed")]);
+  const row = host.querySelector(".tool-row")!;
+  expect(row.textContent).toContain("Rejected by you");
+  expect(row.textContent).not.toContain("failed");
+  expect(row.querySelector(".status-failed")).toBeNull();
+});
+
+test("a turn that waits for the user does not say keryx is working", async () => {
+  const items: Item[] = [{ kind: "user", id: 21, text: "go" }];
+  const render = (waitingFor?: "permission" | "question") =>
+    act(() => root.render(createElement(Transcript, { items, busy: true, waitingFor, replaying: false, empty: null })));
+  await render("permission");
+  expect(host.querySelector(".working")?.textContent).toBe("Waiting for you to allow or reject the request below");
+  await render("question");
+  expect(host.querySelector(".working")?.textContent).toBe("Waiting for your answer below");
+  await render();
+  expect(host.querySelector(".working")?.textContent).toContain("keryx is working");
+});

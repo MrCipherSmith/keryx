@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { CHAT_MIN, fitSidePanelWidth, GITHUB_SECTIONS, PALETTES, parsePrefs, SIDE_GROUPS } from "./prefs";
+import { CHAT_MIN, fitSidePanelWidth, sidePanelOverlays, GITHUB_SECTIONS, PALETTES, parsePrefs, SIDE_GROUPS } from "./prefs";
 
 describe("palette pref", () => {
   test("defaults both display modes independently", () => {
@@ -58,11 +58,12 @@ describe("palette pref", () => {
 
 describe("fitSidePanelWidth", () => {
   test("a width stored in a larger window leaves the chat its minimum and takes at most 60% of the window", () => {
-    // 1200 px wide, session sidebar 248, group strip 44: 1200 - 60 - 44 - 248 - 360 = 488 left for the panel.
-    expect(fitSidePanelWidth(1100, 1200, 248)).toBe(488);
+    // 1200 px wide, session sidebar 248, group strip 44: 1200 - 60 - 44 - 248 - 480 = 368 left for the panel.
+    expect(fitSidePanelWidth(1100, 1200, 248)).toBe(368);
     expect(1200 - 60 - 44 - 248 - fitSidePanelWidth(1100, 1200, 248) >= CHAT_MIN).toBe(true);
-    // Without the sidebar the 60% share binds first.
-    expect(fitSidePanelWidth(1100, 1200)).toBe(720);
+    // Without the sidebar 1200 - 60 - 44 - 480 = 616; in a wide window the 60% share binds first.
+    expect(fitSidePanelWidth(1100, 1200)).toBe(616);
+    expect(fitSidePanelWidth(1100, 1700)).toBe(1020);
   });
 
   test("a width that fits is kept, and out-of-range values are brought into range", () => {
@@ -72,9 +73,15 @@ describe("fitSidePanelWidth", () => {
     expect(fitSidePanelWidth(5000, 4000)).toBe(1200);
   });
 
-  test("in a very small window the panel keeps a usable floor; no window size keeps the stored width", () => {
-    expect(fitSidePanelWidth(520, 600)).toBe(240);
+  test("a window with no room for both puts the panel over the chat, at up to 60% of the window", () => {
+    expect(sidePanelOverlays(1180, 248)).toBe(false);
+    expect(sidePanelOverlays(1100, 248)).toBe(true);
+    expect(sidePanelOverlays(1100)).toBe(false);
+    expect(fitSidePanelWidth(520, 1100, 248)).toBe(520);
+    expect(fitSidePanelWidth(520, 600)).toBe(360);
+    // No window size yet keeps the stored width.
     expect(fitSidePanelWidth(520, 0)).toBe(520);
+    expect(sidePanelOverlays(0, 248)).toBe(false);
   });
 });
 

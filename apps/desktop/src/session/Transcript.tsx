@@ -18,6 +18,10 @@ import type { UserPromptContext } from "./userPrompt";
 import { Icon, type IconName } from "../components/Icon";
 import { Spinner } from "../components/ui";
 import { argLabel, hasRestArgs, primaryInput, quoteArgv, restArgs, visibleProse, visibleText } from "./toolInput";
+import { PatchFileView } from "./PatchFileView";
+import { patchFiles } from "./patch";
+import { feedItems } from "./feedNotices";
+import { isRejected, summarizeTools } from "./toolSummary";
 import { runButtonTitle, runInTerminal, runnableCommand } from "../panels/panelBus";
 
 type ToolItem = Extract<Item, { kind: "tool" }>;
@@ -36,7 +40,8 @@ const KIND_ICON: Record<ToolKind, IconName> = {
   other: "wand",
 };
 
-const STATUS_LABEL: Record<ToolItem["status"], string> = {
+const STATUS_LABEL: Record<ToolItem["status"] | "rejected", string> = {
+  rejected: "Rejected by you",
   pending: "Waiting",
   in_progress: "Running",
   completed: "Done",
@@ -147,7 +152,8 @@ export function runnableToolCommand(item: Pick<ToolItem, "toolKind" | "rawInput"
   return runnableCommand(cmd);
 }
 
-function StatusGlyph({ status }: { status: ToolItem["status"] }) {
+function StatusGlyph({ status }: { status: ToolItem["status"] | "rejected" }) {
+  if (status === "rejected") return <Icon name="x" size={13} />;
   if (status === "in_progress") return <Spinner size={13} />;
   if (status === "completed") return <Icon name="check" size={13} strokeWidth={2.25} />;
   if (status === "failed") return <Icon name="x" size={13} strokeWidth={2.25} />;
@@ -168,11 +174,13 @@ const ToolRow = memo(function ToolRow({ item, subagentId, onShowSubagent }: { it
   const dur = item.endedAt !== null ? item.endedAt - item.startedAt : null;
   const runnable = useMemo(() => runnableToolCommand(item), [item]);
   const runSession = useContext(RunSessionContext);
+  // A call the user refused never ran: it is their answer, not an error.
+  const status = useMemo(() => (isRejected(item) ? "rejected" as const : item.status), [item]);
   return (
-    <div className={`tool status-${item.status}${open ? " is-open" : ""}`}>
+    <div className={`tool status-${status}${open ? " is-open" : ""}`}>
       <button className="tool-row" onClick={() => setOpen((o) => !o)} aria-expanded={hasBody ? open : undefined} disabled={!hasBody}>
-        <span className={`tool-status-glyph status-${item.status}`} title={STATUS_LABEL[item.status]}>
-          <StatusGlyph status={item.status} />
+        <span className={`tool-status-glyph status-${status}`} title={STATUS_LABEL[status]}>
+          <StatusGlyph status={status} />
         </span>
         <span className="tool-kind-icon" title={item.toolKind}>
           <Icon name={KIND_ICON[item.toolKind] ?? "wand"} size={14} />
@@ -186,7 +194,7 @@ const ToolRow = memo(function ToolRow({ item, subagentId, onShowSubagent }: { it
             auto-approved
           </Badge>
         ) : null}
-        {item.status === "failed" ? <Badge tone="danger">failed</Badge> : null}
+        {status === "failed" ? <Badge tone="danger">failed</Badge> : status === "rejected" ? <Badge>Rejected by you</Badge> : null}
         {dur !== null && dur >= 0 ? <span className="tool-dur">{formatDuration(dur)}</span> : null}
         {hasBody ? <Icon name={open ? "chevronDown" : "chevronRight"} size={13} className="tool-chev" /> : <span className="tool-chev" />}
       </button>
@@ -209,12 +217,15 @@ const ToolRow = memo(function ToolRow({ item, subagentId, onShowSubagent }: { it
               <pre className="out-pre mono-strong">{primary.value}</pre>
             </div>
           ) : null}
-          {args.map((a) => (
-            <div key={a.id} className="tool-section">
-              <div className="tool-label">{argLabel(a, primary !== null)}</div>
-              <pre className="out-pre">{a.text}</pre>
-            </div>
-          ))}
+          {args.map((a) => {
+            const files = a.name === "patch" ? patchFiles(a.text) : null;
+            return files ? files.map((file, n) => <PatchFileView key={`${a.id}-${n}`} file={file} />) : (
+              <div key={a.id} className="tool-section">
+                <div className="tool-label">{argLabel(a, primary !== null)}</div>
+                <pre className="out-pre">{a.text}</pre>
+              </div>
+            );
+          })}
           {item.content.map((c, i) => (
             <ToolContent key={i} c={c} />
           ))}
@@ -234,6 +245,39 @@ const ToolRow = memo(function ToolRow({ item, subagentId, onShowSubagent }: { it
     </div>
   );
 });
+
+/**
+ * The agent's consecutive calls: one call is its row, several are one line that opens to their rows. A call that started
+ * a subagent stays outside the line, because its row is the way to that subagent.
+ */
+function ToolGroup({ items, spawned, onShowSubagent }: { items: ToolItem[]; spawned: ReadonlyMap<string, string>; onShowSubagent?: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const folded = items.filter((t) => !spawned.has(t.toolCallId));
+  const summary = summarizeTools(folded);
+  const row = (t: ToolItem) => <ToolRow key={t.id} item={t} subagentId={spawned.get(t.toolCallId)} onShowSubagent={onShowSubagent} />;
+  if (folded.length < 2) return <div className="tool-group">{items.map(row)}</div>;
+  const { active } = summary;
+  const target = active ? primaryInput(active.rawInput)?.value.split("\n")[0] : undefined;
+  const now = active ? `${visibleProse(active.title)}${target && !active.title.includes(target) ? ` ${target}` : ""}` : "";
+  return (
+    <>
+      <div className={`tool-fold${open ? " is-open" : ""}`}>
+        <button type="button" className="tool-fold-row" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+          {active ? <span className="tool-status-glyph status-in_progress"><StatusGlyph status={active.status} /></span> : null}
+          <span className="tool-fold-text truncate">
+            {summary.text}
+            {active ? <span className="tool-fold-now">{summary.text ? " · " : ""}{now}</span> : null}
+          </span>
+          {summary.failed > 0 ? <span className="tool-fold-failed">{summary.failed} failed</span> : null}
+          {summary.rejected > 0 ? <span>{summary.rejected} rejected by you</span> : null}
+          <Icon name={open ? "chevronDown" : "chevronRight"} size={13} className="tool-chev" />
+        </button>
+        {open ? <div className="tool-group">{folded.map(row)}</div> : null}
+      </div>
+      {folded.length < items.length ? <div className="tool-group">{items.filter((t) => spawned.has(t.toolCallId)).map(row)}</div> : null}
+    </>
+  );
+}
 
 const Thought = memo(function Thought({ text, live }: { text: string; live: boolean }) {
   const [open, setOpen] = useState(false);
@@ -459,6 +503,8 @@ interface Props {
   editBlocked?: string | undefined;
   prLinks?: PrLinks;
   busy: boolean;
+  /** The turn waits for the user's answer to a card above the message box: the feed says so instead of "working". */
+  waitingFor?: "permission" | "question" | undefined;
   replaying: boolean;
   empty: ReactNode;
   /** Finished review rounds, each placed where its round started. Running rounds are pinned by SessionView instead. */
@@ -485,7 +531,7 @@ export function Transcript(props: Props) {
   );
 }
 
-function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, reviewCards = NO_CARDS, pinnedReviewKeys = NO_KEYS, onRunCommand, onEditMessage, editBlocked, prLinks, subagents, onShowSubagent, renderTurnEnd }: Props) {
+function TranscriptView({ hideLocalAttachments, items, busy, waitingFor, replaying, empty, reviewCards = NO_CARDS, pinnedReviewKeys = NO_KEYS, onRunCommand, onEditMessage, editBlocked, prLinks, subagents, onShowSubagent, renderTurnEnd }: Props) {
   const spawned = useMemo(() => {
     const m = new Map<string, string>();
     for (const a of subagents ?? []) if (a.parentToolCallId && !m.has(a.parentToolCallId)) m.set(a.parentToolCallId, a.id);
@@ -499,7 +545,7 @@ function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, r
   const userGrew = useRef(false);
   /** The scroll box's height the last pin was made for; null until a ResizeObserver reports it. */
   const boxHeight = useRef<number | null>(null);
-  const blocks = useMemo(() => toBlocks(items), [items]);
+  const blocks = useMemo(() => toBlocks(feedItems(items)), [items]);
   const ends = useMemo(() => (renderTurnEnd && !replaying ? turnEnds(blocks, busy) : null), [blocks, busy, replaying, !renderTurnEnd]);
   const unanswered = useMemo(() => unansweredIds(items, busy || replaying), [items, busy, replaying]);
   const [places, setPlaces] = useState(readReviewCardPlaces);
@@ -586,11 +632,7 @@ function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, r
                 return (
                   <div key={`t-${b.items[0]!.id}`} className={`turn-agent${b.first ? " turn-start" : ""}`}>
                     {b.first ? <AgentLabel /> : null}
-                    <div className="tool-group">
-                      {b.items.map((t) => (
-                        <ToolRow key={t.id} item={t} subagentId={spawned.get(t.toolCallId)} onShowSubagent={onShowSubagent} />
-                      ))}
-                    </div>
+                    <ToolGroup items={b.items} spawned={spawned} onShowSubagent={onShowSubagent} />
                   </div>
                 );
               case "delegate":
@@ -626,7 +668,7 @@ function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, r
           className="transcript-inner"
           ref={innerRef}
           onClickCapture={(e) => {
-            if (!(e.target as HTMLElement).closest(".tool-row, .thought-row, details > summary")) return;
+            if (!(e.target as HTMLElement).closest(".tool-row, .tool-fold-row, .thought-row, details > summary")) return;
             userGrew.current = true;
             // Only the resize this click causes; a click that changes nothing must not skip a later pin.
             window.setTimeout(() => (userGrew.current = false), 150);
@@ -646,7 +688,12 @@ function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, r
             </Fragment>
           ))}
           {cardsAfter(-1)}
-          {busy && !streamingAgent && !streamingThought ? (
+          {busy && waitingFor ? (
+            <div className="working is-waiting" role="status">
+              <Icon name="alert" size={13} />
+              {waitingFor === "permission" ? "Waiting for you to allow or reject the request below" : "Waiting for your answer below"}
+            </div>
+          ) : busy && !streamingAgent && !streamingThought ? (
             <div className="working" role="status">
               <span className="working-dots" aria-hidden>
                 <span />

@@ -348,14 +348,12 @@ button { font: inherit; }
 .turn-footer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-2); min-height: 24px; color: var(--fg-subtle); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .turn-footer-row .icon-btn { color: var(--fg-subtle); }
 .turn-footer-row .icon-btn:hover, .turn-footer-row .icon-btn.is-active { color: var(--fg); }
-.turn-footer-meta { display: inline-flex; flex-wrap: wrap; gap: 2px var(--sp-2); margin-left: var(--sp-1); opacity: .75; transition: opacity .15s; }
-.turn-footer:hover .turn-footer-meta, .turn-footer:focus-within .turn-footer-meta { opacity: 1; }
+.turn-footer-meta { display: inline-flex; flex-wrap: wrap; gap: 2px var(--sp-2); margin-left: var(--sp-1); }
 .turn-tokens { cursor: default; }
 .turn-recap { font-size: var(--fs-sm); color: var(--fg-muted); border-left: 2px solid var(--border); padding-left: var(--sp-2); }
 .turn-recap > summary { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: var(--fs-xs); color: var(--fg-subtle); list-style: none; }
 .turn-recap > summary::-webkit-details-marker { display: none; }
 .turn-recap > p { margin: 4px 0 0; line-height: 1.55; white-space: pre-wrap; }
-@media (prefers-reduced-motion: reduce) { .turn-footer-meta { transition: none; } }
 .md.is-streaming > :is(p, h1, h2, h3, h4):last-child::after,
 .md.is-streaming > :is(ul, ol):last-child > li:last-child::after {
   content: ""; display: inline-block; width: 7px; height: 1.05em; margin-left: 2px; vertical-align: text-bottom;
@@ -364,6 +362,7 @@ button { font: inherit; }
 @keyframes caret { to { visibility: hidden; } }
 
 .working { display: flex; align-items: center; gap: var(--sp-2); color: var(--fg-muted); font-size: var(--fs-sm); padding: 4px 0; }
+.working.is-waiting { color: var(--warn); font-weight: 600; }
 .working-dots { display: inline-flex; gap: 3px; }
 .working-dots span { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); animation: bounce 1.2s ease-in-out infinite; }
 .working-dots span:nth-child(2) { animation-delay: 0.15s; }
@@ -422,6 +421,16 @@ button { font: inherit; }
 .diff-add .diff-sign { color: var(--ok); }
 .diff-del { background: color-mix(in srgb, var(--danger) 13%, transparent); }
 .diff-del .diff-sign { color: var(--danger); }
+.tool-fold { display: grid; gap: 4px; min-width: 0; }
+.tool-fold-row {
+  display: flex; align-items: center; gap: var(--sp-2); max-width: 100%; justify-self: start; min-height: 26px; padding: 2px 8px 2px 6px; margin-left: -6px;
+  color: var(--fg-muted); background: none; border: 0; border-radius: var(--r-md); text-align: left; cursor: default; font-size: var(--fs-sm);
+}
+.tool-fold-row:hover { background: var(--bg-hover); color: var(--fg); }
+.tool-fold-row > span:not(.tool-fold-text) { flex: none; }
+.tool-fold-text { min-width: 0; }
+.tool-fold-now { font-family: var(--mono); }
+.tool-fold-failed { color: var(--danger); }
 .diff-gap { color: var(--fg-subtle); font-style: italic; }
 
 .jump-latest {
@@ -545,14 +554,19 @@ button { font: inherit; }
 .queue-panel-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px var(--sp-3); padding: 6px var(--sp-3); border-bottom: 1px solid var(--border); font-size: var(--fs-xs); color: var(--fg-subtle); }
 .queue-panel-title { font-weight: 600; color: var(--fg-muted); }
 .queue-panel-list { list-style: none; margin: 0; padding: 2px 0; max-height: 168px; overflow: auto; }
-.queue-row { display: flex; align-items: center; gap: var(--sp-2); padding: 4px var(--sp-2) 4px var(--sp-3); font-size: var(--fs-sm); }
+.queue-row { position: relative; display: flex; align-items: baseline; gap: var(--sp-2); padding: 4px var(--sp-2) 4px var(--sp-3); font-size: var(--fs-sm); }
 .queue-row:hover, .queue-row:focus-within { background: var(--bg-hover); }
 .queue-row-n { flex: none; min-width: 1.4em; font: 600 11px var(--mono); color: var(--fg-subtle); }
-.queue-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); user-select: text; -webkit-user-select: text; }
+.queue-row-text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); user-select: text; -webkit-user-select: text; }
 .queue-row-editor { flex: 1; min-width: 0; display: grid; gap: var(--sp-1); }
 .queue-row-editor textarea { width: 100%; min-width: 0; resize: vertical; }
 .queue-row-editor .queue-row-actions { justify-content: flex-end; }
 .queue-row-actions { flex: none; display: flex; align-items: center; gap: 4px; }
+/* The message has the whole row; its buttons come up over it on hover or focus, and stay where nothing can hover. */
+@media (hover: hover) {
+  .queue-row > .queue-row-actions { position: absolute; top: 2px; right: var(--sp-2); padding-left: var(--sp-2); background: var(--bg-surface); border-radius: var(--r-md); opacity: 0; }
+  .queue-row:hover > .queue-row-actions, .queue-row:focus-within > .queue-row-actions { opacity: 1; }
+}
 .command-card { margin: var(--sp-2) 0; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-surface); }
 .command-card.is-ok .command-head > .icon:first-child { color: var(--ok); }
 .command-card.is-refused { border-color: color-mix(in srgb, var(--warn) 30%, transparent); background: transparent; }
@@ -604,6 +618,7 @@ button { font: inherit; }
 
 /* ---------------- approvals ---------------- */
 .approval-tool { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); min-width: 0; }
+.approval-effects { display: grid; gap: 2px; font-weight: 600; overflow-wrap: anywhere; }
 .approval-title { font-weight: 600; overflow-wrap: anywhere; }
 .approval-what { display: grid; gap: 4px; margin-bottom: var(--sp-3); }
 .out-pre.is-command { font-size: calc(12.5px * var(--text-scale)); }

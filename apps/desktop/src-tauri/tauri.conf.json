@@ -15,6 +15,7 @@
         "label": "main",
         "create": false,
         "title": "Keryx",
+        "hiddenTitle": true,
         "width": 1180,
         "height": 780,
         "minWidth": 720,
