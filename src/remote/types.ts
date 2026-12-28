@@ -39,6 +39,31 @@ export interface BotMessage {
   voice?: BotAudioFile;
   /** An audio file. */
   audio?: BotAudioFile;
+  /** The text under a photo, a file or an audio message: `text` is not set then. */
+  caption?: string;
+  /** Shared by the messages of one album: Telegram sends each of its files as a message of its own. */
+  media_group_id?: string;
+  /** One photo in several sizes, the largest last. */
+  photo?: BotMediaFile[];
+  document?: BotMediaFile;
+  video?: BotMediaFile;
+  video_note?: BotMediaFile;
+  /** A GIF; `document` is set to the same file. */
+  animation?: BotMediaFile;
+  sticker?: BotMediaFile;
+  /** Content with neither text nor a file: only whether it is there is read. */
+  contact?: unknown;
+  location?: unknown;
+  poll?: unknown;
+  story?: unknown;
+}
+
+/** The part of a Telegram photo size, document, video, animation or sticker that is read. */
+export interface BotMediaFile {
+  file_id: string;
+  file_name?: string;
+  mime_type?: string;
+  file_size?: number;
 }
 
 /** The part of a Telegram `Voice` / `Audio` object that is read. */

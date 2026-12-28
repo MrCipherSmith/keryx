@@ -93,6 +93,9 @@ import { FORWARDED_TAG, isForwarded } from "./forwarded-message";
 import { projectOfThread } from "./project-topics";
 import { sessionOfThread } from "./session-topics";
 import { hubOwnsTopic } from "../remote/hub-topics";
+import { attachmentTag, type TaggedAttachment } from "./attachment-tag";
+import { AttachmentError, attachmentOf, saveAttachment } from "./attachments";
+import { assistantWorkspaceDir } from "../lib/keryx-home";
 import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
@@ -147,6 +150,10 @@ export interface CallbackDeps {
   onEvent?: TelegramEventSink;
   /** Test seam: the process that turns a voice note into text (`kesha`). */
   voice?: VoiceDeps;
+  /** Test seam: the chat's workspace, where files sent in Telegram are kept. Default: `assistantWorkspaceDir()`. */
+  workspace?: string;
+  /** Test seam: how long the files of one album are waited for after the last one came. */
+  albumWaitMs?: number;
   /**
    * The assistant service owns the chat (ADR-0002): a message is queued for it even while its chat process restarts,
    * instead of being refused as "not open in Keryx Desktop". Absent: only an open app chat takes messages.
@@ -205,6 +212,12 @@ export const VOICE_TASK_TAG =
   "[Voice note from Telegram, transcribed. A short spoken recap of your reply is sent back as a voice note automatically: answer in text as usual and do not say you cannot reply by voice.]";
 /** Voice notes transcribed at the same time; more wait in line. */
 const MAX_TRANSCRIPTIONS = 2;
+/** Messages with files downloaded at the same time; each file is held in memory while it is. */
+const MAX_DOWNLOADS = 2;
+/** Telegram sends an album as separate messages, usually in one batch: this long after the last one it is complete. */
+const ALBUM_WAIT_MS = 1_500;
+const ANSWER_IS_TEXT = "An answer to a question has to be text, without a file. Nothing was passed on.";
+const KIND_UNSUPPORTED = "The assistant does not take this kind of message (a contact, a location, a poll or a story). Send it as text or as a file.";
 
 interface AwaitingOther {
   requestId: string;
@@ -790,8 +803,9 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
    * the earlier design, with no "Other answer" waiting for it, goes to the app's assistant chat (chat-mailbox.ts). A
    * session topic's message carries its project and session, so the assistant knows which one is meant; it is never
    * handed to the session itself. Anywhere else (General included) the writer is told where to write.
+   * `album`: the messages of one album, `message` among them; their files go to the chat as one message.
    */
-  const handleChatMessage = async (message: BotMessage, fromId: number, text: string | undefined): Promise<void> => {
+  const handleChatMessage = async (message: BotMessage, fromId: number, text: string | undefined, album: readonly BotMessage[] = [message]): Promise<void> => {
     const telegram = currentTelegram();
     if (telegram === undefined || !isAllowedPress(telegram, fromId, message.chat.id)) return;
     const threadId = message.message_thread_id;
@@ -807,8 +821,10 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         return;
       }
     }
+    const files = text === undefined ? album.flatMap((part) => attachmentOf(part) ?? []) : [];
     // A late reply to an "Other answer" prompt is an answer nobody waits for, not a task.
-    if (message.reply_to_message?.text?.startsWith(OTHER_PROMPT) === true) return;
+    const answersPrompt = message.reply_to_message?.text?.startsWith(OTHER_PROMPT) === true;
+    if (answersPrompt && files.length === 0) return;
     const topic = { bot: deps.bot, ...dirOption, telegram };
     const say = async (note: string, replyToMessageId?: number): Promise<void> => {
       // Said in the topic the message was written in.
@@ -828,7 +844,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       ...(session === undefined ? {} : { session: session.id }),
     });
     /** Check the task, prefix it with its project, and hand it to the chat. 👀 goes on before the queue, so it never lands after 👍. */
-    const submit = async (task: string): Promise<void> => {
+    const submit = async (task: string, saved: readonly TaggedAttachment[] = []): Promise<void> => {
       const refusal = task.startsWith("/") ? COMMANDS_REFUSED : !chatTakesMessages() ? NOT_OPEN : undefined;
       if (refusal !== undefined) {
         await say(escapeHtml(refusal));
@@ -844,14 +860,47 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       // The model only sees text: without this it tells a speaker it cannot answer by voice, while the bridge does.
       const voiceTag = voice === undefined ? "" : `${VOICE_TASK_TAG} `;
       // Last, right before the text: everything after it is somebody else's (forwarded-message.ts).
-      const forwardedTag = isForwarded(message) ? `${FORWARDED_TAG} ` : "";
-      const prefixed = `${projectTag}${voiceTag}${forwardedTag}${task}`;
-      if (voice === undefined) await react(message, "\u{1F440}");
+      const forwarded = isForwarded(message);
+      const forwardedTag = forwarded ? `${FORWARDED_TAG} ` : "";
+      // The names of forwarded files are somebody else's words too, so they stand after that tag.
+      const names = forwarded ? saved.flatMap((file) => file.name ?? []) : [];
+      const filesTag = saved.length === 0 ? "" : `${attachmentTag(forwarded ? saved.map(({ name: _name, ...file }) => file) : saved)} `;
+      const namesLine = names.length === 0 ? "" : `(file names: ${names.join(", ")}) `;
+      const prefixed = `${projectTag}${voiceTag}${filesTag}${forwardedTag}${namesLine}${task}`.trim();
+      if (voice === undefined && saved.length === 0) await react(message, "\u{1F440}");
       queueIncoming(deps.dir, prefixed, now(), metaOf());
     };
     try {
+      if (text !== undefined) {
+        await submit(text);
+        return;
+      }
+      const caption = message.caption?.trim() ?? "";
       if (voice === undefined) {
-        if (text !== undefined) await submit(text);
+        const refusal = files.length === 0 ? KIND_UNSUPPORTED : answersPrompt ? ANSWER_IS_TEXT : caption.startsWith("/") ? COMMANDS_REFUSED : !chatTakesMessages() ? NOT_OPEN : undefined;
+        if (refusal !== undefined) {
+          await say(escapeHtml(refusal), message.message_id);
+          return;
+        }
+        for (const part of album) await react(part, "\u{1F440}");
+        runDownload(message, async () => {
+          const saved: TaggedAttachment[] = [];
+          const failures: string[] = [];
+          for (const file of files) {
+            try {
+              saved.push(await saveAttachment(deps.bot, deps.workspace ?? assistantWorkspaceDir(), file, now()));
+            } catch (error) {
+              event("attachment-failed", String(message.message_id));
+              failures.push(error instanceof AttachmentError ? error.message : "the file could not be saved");
+            }
+          }
+          if (failures.length > 0) {
+            const count = files.length === 1 ? "The file was not taken" : `${failures.length} of ${files.length} files were not taken`;
+            const rest = saved.length === 0 ? "Nothing was passed on, the caption included." : "The rest was passed on.";
+            await say(`\u26A0\uFE0F ${escapeHtml(`${count}: ${[...new Set(failures)].join("; ")}. ${rest}`)}`, message.message_id);
+          }
+          if (saved.length > 0) await submit(caption, saved);
+        });
         return;
       }
       // Nothing is downloaded for a chat that is not there to take it.
@@ -868,36 +917,58 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       // Transcription takes seconds to minutes: it runs apart from the update loop, so a button press is not held up.
       runTranscription(message, async () => {
         const task = await transcribe(message, voice, say);
-        if (task !== undefined) await submit(task);
+        if (task !== undefined) await submit(caption === "" ? task : `${caption}\n\n${task}`);
       });
     } catch {
       event("chat-message-failed", String(message.message_id));
     }
   };
 
-  /** Voice jobs run at most `MAX_TRANSCRIPTIONS` at a time; the rest wait their turn. Every error ends in an event. */
-  const transcriptionQueue: Array<() => Promise<void>> = [];
-  let transcribing = 0;
-  const pumpTranscriptions = (): void => {
-    while (transcribing < MAX_TRANSCRIPTIONS) {
-      const job = transcriptionQueue.shift();
-      if (job === undefined) return;
-      transcribing += 1;
-      void job().finally(() => {
-        transcribing -= 1;
-        pumpTranscriptions();
-      });
-    }
-  };
-  const runTranscription = (message: BotMessage, work: () => Promise<void>): void => {
-    transcriptionQueue.push(async () => {
-      try {
-        await work();
-      } catch {
-        event("chat-message-failed", String(message.message_id));
+  /** Runs jobs at most `max` at a time; the rest wait their turn. Every error ends in an event. */
+  const jobRunner = (max: number): ((message: BotMessage, work: () => Promise<void>) => void) => {
+    const queue: Array<() => Promise<void>> = [];
+    let running = 0;
+    const pump = (): void => {
+      while (running < max) {
+        const job = queue.shift();
+        if (job === undefined) return;
+        running += 1;
+        void job().finally(() => {
+          running -= 1;
+          pump();
+        });
       }
-    });
-    pumpTranscriptions();
+    };
+    return (message, work) => {
+      queue.push(async () => {
+        try {
+          await work();
+        } catch {
+          event("chat-message-failed", String(message.message_id));
+        }
+      });
+      pump();
+    };
+  };
+  const runTranscription = jobRunner(MAX_TRANSCRIPTIONS);
+  // Apart from the voice notes: a photo does not wait for a long transcription.
+  const runDownload = jobRunner(MAX_DOWNLOADS);
+
+  /** Albums whose messages are still coming in. */
+  const albums = new Map<string, { parts: BotMessage[]; timer: ReturnType<typeof setTimeout> }>();
+  /** Keep one message of an album until no more of them come, then hand them over together. */
+  const collectAlbum = (message: BotMessage, fromId: number, groupId: string): void => {
+    const key = `${message.chat.id}:${message.message_thread_id ?? ""}:${fromId}:${groupId}`;
+    const open = albums.get(key);
+    if (open !== undefined) clearTimeout(open.timer);
+    const parts = [...(open?.parts ?? []), message];
+    const timer = setTimeout(() => {
+      albums.delete(key);
+      // Telegram puts the caption on one of them, usually the first.
+      const lead = parts.find((part) => part.caption !== undefined) ?? message;
+      handleChatMessage(lead, fromId, undefined, parts).catch(() => event("chat-message-failed", String(lead.message_id)));
+    }, deps.albumWaitMs ?? ALBUM_WAIT_MS);
+    albums.set(key, { parts, timer });
   };
 
   /** The text of a voice note, or undefined after the operator was told why there is none. */
@@ -939,7 +1010,14 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     const fromId = message.from?.id;
     const text = message.text?.trim();
     const hasAudio = (message.voice ?? message.audio) !== undefined;
-    if (fromId === undefined || ((text === undefined || text.length === 0) && !hasAudio)) return;
+    const hasFile = attachmentOf(message) !== undefined;
+    const hasOther = (message.contact ?? message.location ?? message.poll ?? message.story) !== undefined;
+    // Anything else without text is a service message (a pin, a new topic).
+    if (fromId === undefined || ((text === undefined || text.length === 0) && !hasAudio && !hasFile && !hasOther)) return;
+    if (hasFile && message.media_group_id !== undefined) {
+      collectAlbum(message, fromId, message.media_group_id);
+      return;
+    }
     // Only a message in the topic the prompt went to counts as the reply.
     const key = awaitingKey(fromId, message.message_thread_id);
     const waiting = awaiting.get(key);
@@ -949,7 +1027,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       await toChat();
       return;
     }
-    // A voice note is not an answer to an "Other answer" prompt: it goes to the chat like any other, and the prompt
+    // A voice note or a file is not an answer to an "Other answer" prompt: it goes to the chat like any other, and the prompt
     // keeps waiting for text.
     if (text === undefined || text.length === 0) {
       await toChat();

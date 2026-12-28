@@ -34,6 +34,7 @@ import {
   type BotChatInfo,
   type BotChatMemberInfo,
   type BotIdentity,
+  type BotMessage,
   type BotUpdate,
   type EditRichMessageParams,
   type GetUpdatesParams,
@@ -304,6 +305,20 @@ export class FakeBotApi implements BotApi {
       chat: { id: input.chatId ?? this.chatId },
       date: Math.floor(this.now() / 1000),
       [input.kind ?? "voice"]: file,
+      ...(input.forwarded === true ? { forward_origin: { type: "user", date: 1 }, forward_date: 1 } : {}),
+    };
+    return this.enqueueUpdate({ message });
+  }
+
+  /** Simulate a message with content of its own (`photo`, `document`, `location` and so on) written in a topic. */
+  pushMedia(input: { fromId: number; threadId?: number; content: Partial<BotMessage>; forwarded?: boolean }): BotUpdate {
+    const message: BotMessage = {
+      message_id: ++this.messageSeq,
+      ...(input.threadId === undefined ? {} : { message_thread_id: input.threadId }),
+      from: { id: input.fromId },
+      chat: { id: this.chatId },
+      date: Math.floor(this.now() / 1000),
+      ...input.content,
       ...(input.forwarded === true ? { forward_origin: { type: "user", date: 1 }, forward_date: 1 } : {}),
     };
     return this.enqueueUpdate({ message });

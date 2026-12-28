@@ -1,3 +1,4 @@
+import { attachmentTag } from "../../../../src/assistant/attachment-tag";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
@@ -91,6 +92,15 @@ test("a message forwarded in Telegram says so, and hides the bracket text", asyn
   expect(bubble.querySelector(".tg-origin")?.textContent).toContain("Forwarded");
   expect(bubble.textContent).toContain("the server is down");
   expect(bubble.textContent).not.toContain("[Forwarded");
+});
+
+test("a file sent in Telegram shows as a label above its caption, not as the bracket text", async () => {
+  await show([{ kind: "user", id: 1, text: `${attachmentTag([{ kind: "photo", path: "/w/a.jpg" }])} look at this` }]);
+  const bubble = host.querySelector(".user-msg")!;
+  expect(bubble.querySelector(".sent-image-label")?.textContent).toBe("Photo");
+  expect(bubble.querySelector(".sent-image-label")?.getAttribute("title")).toBe("/w/a.jpg");
+  expect(bubble.textContent).toContain("look at this");
+  expect(bubble.textContent).not.toContain("[Files sent");
 });
 
 test("the app's own notice stays plain text", async () => {
