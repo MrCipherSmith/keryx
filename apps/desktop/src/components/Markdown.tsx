@@ -10,6 +10,7 @@ import { highlightToHtml } from "./highlight";
 import { diffLines, diffStats, looksLikeUnifiedDiff } from "./unifiedDiff";
 import { emptyCache, renderStreaming, type RenderTokens, type StreamFrame } from "./markdownStream";
 import { isShellLang, runButtonTitle, runInTerminal, runnableCommand } from "../panels/panelBus";
+import { isFolioPath, openFolio } from "../panels/folioBus";
 import { openFileInSidePanel } from "../panels/openFileBus";
 import { localImage, openExternal } from "../platform/commands";
 import { clickedImageLink, decorateImageLinks, loadCached, openImagePreview } from "./imagePreview";
@@ -131,7 +132,9 @@ function onClick(e: React.MouseEvent<HTMLDivElement>, runSession: string | null,
   blockLinks(e);
   const file = filesRoot === null ? null : clickedFileLink(target, filesRoot);
   if (file) {
-    openFileInSidePanel(file.path, file.line);
+    // A link to a line asks for the source.
+    if (isFolioPath(file.path) && file.line === undefined) openFolio(file.path);
+    else openFileInSidePanel(file.path, file.line);
     return;
   }
   const image = clickedImageLink(target);

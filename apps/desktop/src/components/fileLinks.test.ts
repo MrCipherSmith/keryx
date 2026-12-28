@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { fileLinkHref, projectFileLink } from "./fileLinks";
+import { fileLinkHref, fileLinkTitle, projectFileLink } from "./fileLinks";
 
 const ROOT = "/work/my app";
 const link = (href: string) => projectFileLink(href, ROOT);
@@ -49,4 +49,9 @@ describe("projectFileLink", () => {
       expect(link(href)).toEqual(file);
     }
   });
+});
+
+test("a link to a folio says it opens in Folios; one to a line of it, in Files", () => {
+  expect(fileLinkTitle({ path: ".keryx/folios/plan.html" })).toBe("Open .keryx/folios/plan.html in Folios");
+  expect(fileLinkTitle({ path: ".keryx/folios/plan.html", line: 3 })).toBe("Open .keryx/folios/plan.html, line 3 in Files");
 });

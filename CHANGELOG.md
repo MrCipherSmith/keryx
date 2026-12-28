@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Keryx Desktop: folios. The agent can make a self-contained HTML page (a report, a plan, a diagram) in `.keryx/folios/` and show it in the new **Folios** group of the side panel. The page runs isolated and offline, can fill the window, and saves as an HTML file or, with Google Chrome installed, as a PDF. Guide: `docs/docs/guides/desktop-folios.md`.
+
 ## [1.0.3] - 2026-12-28
 
 CLI 1.0.3 with Keryx Desktop 0.6.3. The assistant takes photos and files from Telegram, models see pictures, and Keryx Desktop has a calmer chat and lists the sessions the assistant created. A team can install and update its own set of skills and rules. Long sessions, agent hooks, code graph builds and the background service use much less CPU.

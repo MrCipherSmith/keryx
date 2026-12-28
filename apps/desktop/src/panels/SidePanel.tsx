@@ -1,7 +1,9 @@
 import { panelSessionScope } from "./panelSessionScope";
 import { IconButton, Button } from "../components/Button";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { onAgentFolio } from "../platform/folios";
 import { onAgentTerminal } from "../platform/panels";
+import { openFolio } from "./folioBus";
 import { useBrowserActivity } from "./browserActivity";
 import { Icon } from "../components/Icon";
 import { setPrefs, usePrefs, type SideGroup, type SideSub } from "../lib/prefs";
@@ -13,6 +15,7 @@ import { slotRef, useCodeBranch, useSessionSideMeta, type SideSlot } from "./sid
 
 const TerminalPanel = lazy(() => import("./TerminalPanel").then((m) => ({ default: m.TerminalPanel })));
 const BrowserPanel = lazy(() => import("./BrowserPanel").then((m) => ({ default: m.BrowserPanel })));
+const FolioPanel = lazy(() => import("./FolioPanel").then((m) => ({ default: m.FolioPanel })));
 const FilesPanel = lazy(() => import("./FilesPanel").then((m) => ({ default: m.FilesPanel })));
 
 const GROUP_LABEL: Record<SideGroup, string> = {
@@ -20,6 +23,7 @@ const GROUP_LABEL: Record<SideGroup, string> = {
   code: "Code",
   terminal: "Terminal",
   browser: "Browser",
+  folios: "Folios",
   github: "GitHub",
 };
 
@@ -35,7 +39,7 @@ export interface SideGitHubGroup {
 }
 
 /** The panes the panel itself draws and keeps mounted once shown (the rest are the session view's portals). */
-type KeptPane = "terminal" | "browser" | "files";
+type KeptPane = "terminal" | "browser" | "folios" | "files";
 
 const SESSION_SUB_LABEL: Record<SideSub["session"], string> = {
   overview: "Overview",
@@ -46,8 +50,8 @@ const SESSION_SUB_LABEL: Record<SideSub["session"], string> = {
 
 const revealBrowser = () => openSideGroup("browser");
 
-/** The agent used a terminal tool: show that group, even when the panel is closed. */
-function useAgentTerminalReveal(sessionId: string | null): void {
+/** The agent used a terminal tool or showed a folio: show that group, even when the panel is closed. */
+function useAgentReveal(sessionId: string | null): void {
   const shownSession = useRef(sessionId);
   shownSession.current = sessionId;
   useEffect(() => {
@@ -55,6 +59,7 @@ function useAgentTerminalReveal(sessionId: string | null): void {
     const offs: Array<() => void> = [];
     const keep = (u: () => void) => (live ? offs.push(u) : u());
     void onAgentTerminal((tab) => { if (live && (tab.sessionId ?? null) === shownSession.current) openSideGroup("terminal"); }).then(keep);
+    void onAgentFolio((folio) => { if (live && folio.sessionId === shownSession.current) openFolio(folio.path); }).then(keep);
     return () => {
       live = false;
       offs.forEach((u) => u());
@@ -90,7 +95,7 @@ export function SidePanel({
   // Overview without touching the remembered one.
   const view = useShownSide();
   const browserScope = panelSessionScope(sessionMeta.sessionId);
-  useAgentTerminalReveal(browserScope);
+  useAgentReveal(browserScope);
   const browserActivity = useBrowserActivity(cwd, browserScope, revealBrowser);
   const group = view.group;
   const panelId = useId();
@@ -99,7 +104,7 @@ export function SidePanel({
   // groups or sub-tabs keeps their tabs, tree and search; as before Stage 3, a terminal is not started for a panel
   // opened on another group.
   const pane: KeptPane | null =
-    group === "terminal" || group === "browser" ? group : group === "code" && view.code === "files" ? "files" : null;
+    group === "terminal" || group === "browser" || group === "folios" ? group : group === "code" && view.code === "files" ? "files" : null;
   const [shown, setShown] = useState<ReadonlySet<KeptPane>>(new Set());
   if (pane && !shown.has(pane)) setShown(new Set([...shown, pane]));
 
@@ -186,6 +191,11 @@ export function SidePanel({
                 remoteHost={remoteHost}
                 visible={visible && pane === "browser"}
               />
+            </div>
+          )}
+          {(shown.has("folios") || pane === "folios") && (
+            <div className="side-pane" hidden={pane !== "folios"}>
+              <FolioPanel cwd={cwd} visible={visible && pane === "folios"} />
             </div>
           )}
           {(shown.has("files") || pane === "files") && (

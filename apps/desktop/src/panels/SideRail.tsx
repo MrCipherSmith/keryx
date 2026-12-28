@@ -13,6 +13,7 @@ const GROUPS: Array<{ id: Exclude<SideGroup, "github">; label: string; icon: Ico
   { id: "code", label: "Code", icon: "fileDiff" },
   { id: "terminal", label: "Terminal", icon: "terminal", shortcut: "Ctrl+`" },
   { id: "browser", label: "Browser", icon: "globe", shortcut: "⌘⇧B" },
+  { id: "folios", label: "Folios", icon: "folio" },
 ];
 
 /** What the GitHub button says about the Pull requests indicator, as the Pull requests tab said it before Stage 4. */

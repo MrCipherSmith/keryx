@@ -1,6 +1,8 @@
 // Links in a session's messages to files of its project: which hrefs name one, and how such a link is kept in the
 // sanitized HTML. Lexical only: the host confines the read itself (`project_file_read` resolves symlinks).
 
+import { isFolioPath } from "../panels/folioBus";
+
 /** A file of the project: its path relative to the project folder, and the line the link points at. */
 export interface ProjectFileLink {
   path: string;
@@ -70,6 +72,7 @@ export function fileLinkHref({ path, line }: ProjectFileLink): string {
 }
 
 export function fileLinkTitle({ path, line }: ProjectFileLink): string {
+  if (line === undefined && isFolioPath(path)) return `Open ${path} in Folios`;
   return `Open ${path}${line ? `, line ${line}` : ""} in Files`;
 }
 

@@ -901,7 +901,7 @@ GitHub is not connected, the window says so and offers **Choose an account**.
 ### Side panel
 
 A narrow strip at the window's right edge opens the side panel, one group at a
-time: **Session**, **Code**, **Terminal** (Ctrl+`), **Browser** (⌘⇧B) and,
+time: **Session**, **Code**, **Terminal** (Ctrl+`), **Browser** (⌘⇧B), **Folios** and,
 while the project's GitHub account is connected, **GitHub**. Select the open
 group again to close the panel. The strip stays visible while the panel is
 closed and is hidden in Settings. A badge on **Session** counts the running
@@ -923,6 +923,8 @@ subagents and tasks; the Pull requests indicator sits on the **GitHub** button.
   in Chrome 144+). Local projects share browser storage by default; **Settings →
   Browser panel → Sign-ins** restores per-project storage. An SSH project always
   keeps its own.
+- **Folios** lists the HTML pages the agent made in `.keryx/folios/`, shows one in an isolated frame and saves it
+  as HTML or PDF. See [Make and share a page with folios](guides/desktop-folios.md).
 - **GitHub** shows compact pull request and issue lists; **Open PR board** or **Open Issues board** opens the
   full board over the window.
 

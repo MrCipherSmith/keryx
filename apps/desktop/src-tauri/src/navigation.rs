@@ -33,10 +33,12 @@ pub fn dev_url<R: Runtime>(app: &AppHandle<R>) -> Option<Url> {
 }
 
 /// Apply the navigation allowlist and refuse new windows. Every project view
-/// (a child web view of a host window, see `projects`) goes through this.
+/// (a child web view of a host window, see `projects`) goes through this. The
+/// check also runs for frames, so an open folio (see `folio`) is let through;
+/// its origin may call no app command.
 pub fn guard<R: Runtime>(builder: WebviewBuilder<R>, dev_url: Option<Url>) -> WebviewBuilder<R> {
     builder
-        .on_navigation(move |url| navigation_allowed(url, dev_url.as_ref()))
+        .on_navigation(move |url| navigation_allowed(url, dev_url.as_ref()) || crate::folio::is_open_folio(url))
         .on_new_window(|_, _| NewWindowResponse::Deny)
 }
 

@@ -34,6 +34,8 @@ const PATHS = {
   bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
   clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
   file: "M14 3H6v18h12V7zM14 3v4h4",
+  folio: "M5 3h14v18H5zM9 8h6M9 12h6M9 16h3",
+  expand: "M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6",
   fileDiff: "M14 3H6v18h12V7zM14 3v4h4M9 11h6M12 8v6M9 17h6",
   activity: "M3 12h4l3-8 4 16 3-8h4",
   terminal: "M4 5h16v14H4zM8 10l2.5 2L8 14M13 15h3",

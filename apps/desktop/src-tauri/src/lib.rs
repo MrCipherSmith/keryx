@@ -6,6 +6,7 @@ pub mod chromium;
 pub mod framing;
 pub mod flows;
 pub mod files;
+pub mod folio;
 mod folder_picker;
 pub mod fs;
 pub mod images;
@@ -225,6 +226,9 @@ pub fn run() {
             gitinfo::git_repository,
             files::project_files,
             files::project_file_read,
+            folio::folio_list,
+            folio::folio_open,
+            folio::folio_save,
             gitinfo::git_changes,
             gitinfo::git_file_diff,
             gitcompare::bases::git_compare_bases,
