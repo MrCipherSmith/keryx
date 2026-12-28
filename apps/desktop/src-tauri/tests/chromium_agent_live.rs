@@ -8,6 +8,7 @@
 
 use keryx_desktop_lib::chromium::agent::Locator;
 use keryx_desktop_lib::chromium::consent;
+use keryx_desktop_lib::chromium::record::Recorder;
 use keryx_desktop_lib::chromium::launch::{find_chrome, Chromium};
 use keryx_desktop_lib::chromium::page::{Browser, Page, Shot};
 use keryx_desktop_lib::chromium::scenario::{self, Host, Step};
@@ -42,9 +43,15 @@ fn serve() -> u16 {
                     "/frame" => ("200 OK", FRAME.to_string()),
                     "/second" => ("200 OK", "<!doctype html><title>Second</title><h1>Second page</h1><button>Only here</button>".to_string()),
                     "/login" => ("200 OK", "<!doctype html><title>Login</title><input aria-label='User' autofocus oninput='document.title = value'><button onclick='document.title = 1'>Go on</button> outside words <input type='file'>".to_string()),
+                    "/red" => ("200 OK", "<!doctype html><body style='background:red'>Red".to_string()),
+                    "/busy" => ("200 OK", "<!doctype html><button onclick='n.textContent++'>Go</button><b id=n>0</b><canvas id=c width=800 height=500></canvas><script>const x = c.getContext('2d'); (function f(t) { x.fillStyle = `hsl(${t / 20} 70% 60%)`; x.fillRect(0, 0, 800, 500); x.fillStyle = '#000'; x.fillRect(t / 3 % 800, 200, 60, 60); requestAnimationFrame(f); })(0)</script>".to_string()),
                     "/slow" => {
                         std::thread::sleep(Duration::from_millis(700));
                         ("200 OK", "Loaded data".to_string())
+                    }
+                    // Red for so many milliseconds after it is drawn, then back to a local page.
+                    bounce if bounce.starts_with("/bounce?") => {
+                        ("200 OK", format!("<!doctype html><body style='background:red'><script>requestAnimationFrame(() => setTimeout(() => location.replace('http://127.0.0.1:{port}/second'), {}))</script>", &bounce[8..]))
                     }
                     _ => ("404 Not Found", "no".to_string()),
                 };
@@ -61,6 +68,8 @@ struct Test {
     shots: RefCell<usize>,
     /// The outside site the user agreed to.
     site: RefCell<Option<String>>,
+    /// The user agrees to every site a step opens.
+    agrees: RefCell<bool>,
     _browser: Chromium,
     _profile: tempfile::TempDir,
 }
@@ -73,11 +82,13 @@ fn open() -> Test {
         .or_else(|| find_chrome(std::env::var("HOME").ok().map(PathBuf::from).as_deref(), &[]))
         .expect("no Chrome found; set CHROME_BIN");
     let (browser, cdp) = Chromium::launch_with_args(&chrome, profile.path(), true, &["--host-resolver-rules=MAP *.example 127.0.0.1"], Duration::from_secs(20)).expect("launch");
+    // As the engine does.
+    cdp.call(None, "Target.setDiscoverTargets", json!({ "discover": true })).unwrap();
     let page = Browser::new(cdp).open_page().expect("open page");
     page.call("Emulation.setDeviceMetricsOverride", json!({ "width": 900, "height": 600, "deviceScaleFactor": 1, "mobile": false })).unwrap();
     let base = format!("http://127.0.0.1:{}/", serve());
     page.navigate(&base).expect("navigate");
-    Test { page, base, shots: RefCell::default(), site: RefCell::default(), _browser: browser, _profile: profile }
+    Test { page, base, shots: RefCell::default(), site: RefCell::default(), agrees: RefCell::default(), _browser: browser, _profile: profile }
 }
 
 impl Host for Test {
@@ -91,7 +102,11 @@ impl Host for Test {
         self.site.borrow().clone()
     }
     fn open(&self, page: &Page, url: &str) -> Result<(), String> {
-        page.navigate(url)
+        page.navigate(url)?;
+        if *self.agrees.borrow() {
+            *self.site.borrow_mut() = consent::origin_key(&page.url());
+        }
+        Ok(())
     }
     fn resize(&self, page: &Page, size: Option<(u32, u32)>) -> Result<(), String> {
         let (w, h) = size.unwrap_or((900, 600));
@@ -459,4 +474,134 @@ fn keys_do_not_reach_a_password_or_a_closed_frame() {
     t.eval("document.querySelector('iframe').focus()");
     let e = t.step(json!({ "action": "press", "key": "x" })).unwrap_err();
     assert!(e.contains("frame of an outside site"), "{e}");
+}
+
+/// What ffprobe says of a video: codec, size, and when each picture is shown.
+fn probe(path: &std::path::Path) -> Value {
+    let out = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "stream=codec_name,width,height,duration:frame=pts_time,key_frame", "-of", "json"])
+        .arg(path)
+        .output()
+        .expect("ffprobe");
+    assert!(out.status.success() && out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+#[ignore = "needs Chrome and ffprobe"]
+fn a_run_is_recorded_without_waiting_for_it() {
+    let t = open();
+    let dir = std::env::var("KEEP_VIDEO").map(PathBuf::from).unwrap_or_else(|_| t._profile.path().to_path_buf());
+    let button = |name: &str| json!({ "role": "button", "name": name });
+    let steps = json!([
+        { "action": "fill", "target": { "label": "Email" }, "text": "me@example.test" },
+        { "action": "select", "target": { "label": "Plan" }, "options": ["Pro"] },
+        { "action": "click", "target": button("Load") },
+        { "action": "expect", "text": "Loaded data" },
+        { "action": "screenshot" },
+        { "action": "resize", "width": 390, "height": 700 },
+        { "action": "click", "target": button("Late") },
+        { "action": "expect", "text": "Finally here" },
+    ]);
+    let at = std::time::Instant::now();
+    t.run(steps.clone()).unwrap();
+    let plain = at.elapsed();
+    t.page.navigate(&t.base).unwrap();
+    t.resize(&t.page, None).unwrap();
+
+    let at = std::time::Instant::now();
+    let recorder = Recorder::start(&t.page, None, &[(390, 700)]).unwrap();
+    let started = at.elapsed();
+    let at = std::time::Instant::now();
+    t.run(steps).unwrap();
+    let recorded = at.elapsed();
+    let at = std::time::Instant::now();
+    let path = dir.join("run.mp4");
+    let (ms, bytes) = recorder.finish(&path).unwrap();
+    println!("plain {plain:?} start {started:?} recorded {recorded:?} finish {:?}; {ms} ms, {bytes} bytes", at.elapsed());
+    let v = probe(&path);
+    println!("{v}");
+    let frames = v["frames"].as_array().unwrap();
+    assert!(frames.len() > 8, "{}", frames.len());
+    // Nothing of the recording is left in the browser.
+    assert_eq!(t.page.call("Target.getBrowserContexts", json!({})).map(|r| r["browserContextIds"].as_array().map_or(0, Vec::len)).unwrap_or(0), 0);
+}
+
+/// The page never stands still: the steps are not slowed and the video has no holes, a screenshot
+/// in the middle included.
+#[test]
+#[ignore = "needs Chrome and ffprobe"]
+fn a_recording_of_a_moving_page_has_no_holes() {
+    let t = open();
+    let mut steps: Vec<Value> = (0..30).map(|_| json!({ "action": "click", "target": { "role": "button", "name": "Go" } })).collect();
+    steps.insert(15, json!({ "action": "screenshot" }));
+    let steps = json!(steps);
+    let mut took = Vec::new();
+    for record in [false, true] {
+        t.page.navigate(&format!("{}busy", t.base)).unwrap();
+        let recorder = record.then(|| Recorder::start(&t.page, None, &[]).unwrap());
+        let at = std::time::Instant::now();
+        t.run(steps.clone()).unwrap();
+        took.push(at.elapsed());
+        let Some(recorder) = recorder else { continue };
+        let path = t._profile.path().join("busy.mp4");
+        let (ms, bytes) = recorder.finish(&path).unwrap();
+        let v = probe(&path);
+        let times: Vec<f64> = v["frames"].as_array().unwrap().iter().map(|f| f["pts_time"].as_str().unwrap().parse().unwrap()).collect();
+        let hole = times.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
+        println!("{took:?}; {ms} ms, {bytes} bytes, {} pictures, longest hole {hole} s", times.len());
+        assert!(hole < 0.5, "{times:?}");
+        assert!(times.len() as f64 > times.last().unwrap() * 5.0, "{times:?}");
+    }
+}
+
+/// How many pictures of a video are red, of how many.
+fn red_pictures(path: &std::path::Path) -> (usize, usize) {
+    // Every picture as one pixel.
+    let out = std::process::Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(path).args(["-fps_mode", "passthrough", "-vf", "scale=1:1:flags=area", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]).output().unwrap();
+    assert!(out.status.success() && !out.stdout.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    (out.stdout.chunks(3).filter(|p| p[0] > 150 && p[1] < 90).count(), out.stdout.len() / 3)
+}
+
+/// A site the user has not agreed to is not in the video, though the page went there; one agreed to by
+/// the step that opened it is, though it does not move.
+#[test]
+#[ignore = "needs Chrome and ffmpeg"]
+fn only_a_site_agreed_to_is_recorded() {
+    let t = open();
+    let path = t._profile.path().join("red.mp4");
+    for agree in [false, true] {
+        t.page.navigate(&t.base).unwrap();
+        *t.site.borrow_mut() = None;
+        *t.agrees.borrow_mut() = agree;
+        let recorder = Recorder::start(&t.page, None, &[]).unwrap();
+        let _ = t.run(json!([{ "action": "expect", "text": "Agent fixture" }, { "action": "navigate", "url": t.outside("red") }, { "action": "expect", "text": "never", "timeout_ms": 900 }]));
+        recorder.finish(&path).unwrap();
+        let v = probe(&path);
+        let (red, all) = red_pictures(&path);
+        println!("agree {agree}: {red} of {all} red; {}", v["frames"]);
+        // Not only in the picture that closes the video.
+        assert!(if agree { red >= 2 } else { red == 0 }, "agree {agree}: {red} of {all}");
+    }
+}
+
+/// A page that passes through an outside site and is back at once: no picture of it gets in.
+#[test]
+#[ignore = "needs Chrome and ffmpeg"]
+fn a_site_passed_through_is_not_recorded() {
+    let t = open();
+    let path = t._profile.path().join("bounce.mp4");
+    let recorder = Recorder::start(&t.page, None, &[]).unwrap();
+    for stay in [0, 5, 15, 30, 60, 120, 0, 10, 20, 40, 80] {
+        let at = Instant::now();
+        t.page.navigate(&t.outside(&format!("bounce?{stay}"))).unwrap();
+        // The icon of a page that went at once is not waited for.
+        assert!(at.elapsed() < Duration::from_secs(5), "{:?}", at.elapsed());
+        std::thread::sleep(Duration::from_millis(300 + stay));
+    }
+    t.run(json!([{ "action": "navigate", "url": t.base }, { "action": "expect", "text": "Agent fixture" }])).unwrap();
+    recorder.finish(&path).unwrap();
+    let (red, all) = red_pictures(&path);
+    println!("{red} of {all} red");
+    assert!(red == 0 && all > 5, "{red} of {all}");
 }
