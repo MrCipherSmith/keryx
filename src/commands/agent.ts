@@ -3900,7 +3900,12 @@ async function runAgentTurnCore(
           sessionId: deps.hooks.sessionId,
           runId: deps.hooks.runId,
           prompt: userLine,
-        });
+        }, options.signal === undefined ? {} : { signal: options.signal });
+        if (options.signal?.aborted === true) {
+          // Stopped while the gate ran: the message was never cleared, so it does not enter `history`.
+          io.onSystem?.(turnStoppedLine(options.signal));
+          return {};
+        }
         if (fire.tightened === "deny") {
           io.onSystem?.(
             `\n[blocked] your message was refused by a policy hook${
@@ -6738,6 +6743,7 @@ async function firePreToolUseHook(
   risk: string | undefined,
   isReadOnly: boolean,
   mode: PermissionMode,
+  signal: AbortSignal | undefined,
 ): Promise<HookFireResult> {
   const aliasName = aliasHookToolName(call.name);
   const profileId = derivePolicyProfileId(hooks.runtime.interactive, isReadOnly);
@@ -6769,7 +6775,7 @@ async function firePreToolUseHook(
     // here with the conservative (non-escalated) inputs, so it can only be
     // as permissive as `read`, never more permissive than the real decision
     // that follows.
-    { toolName: aliasName, profileId, decideOutcome: provisionalDecideOutcome(risk, mode, isReadOnly) },
+    { toolName: aliasName, profileId, decideOutcome: provisionalDecideOutcome(risk, mode, isReadOnly), ...(signal === undefined ? {} : { signal }) },
   );
 }
 
@@ -7054,7 +7060,7 @@ async function executeCallUnbounded(
   if (hooks !== undefined) {
     try {
       mark("pre-tool-hook");
-      hookResult = await firePreToolUseHook(hooks, call, input, risk, isReadOnly, mode);
+      hookResult = await firePreToolUseHook(hooks, call, input, risk, isReadOnly, mode, signal);
     } catch (err) {
       // Flow 306 fix (review finding 3): a hook CRASH on PreToolUse — a
       // gate-capable event — must fail CLOSED, never let the call run
@@ -7067,6 +7073,9 @@ async function executeCallUnbounded(
         isError: true,
       };
     }
+  }
+  if (hookResult !== undefined && signal?.aborted === true) {
+    return { output: `${call.name} not run: the turn was stopped`, isError: true };
   }
   const hookInteractive = hooks?.runtime.interactive ?? true;
   let risky: string | undefined;
