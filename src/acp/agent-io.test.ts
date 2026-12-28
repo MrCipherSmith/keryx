@@ -427,6 +427,24 @@ describe("createAcpAgentIo — why keryx asks (security-code-w7 SEC-W7R3-001)", 
     expect(asks[0]?.options.map((option) => option.kind)).toEqual(["allow_once", "reject_once", "reject_always"]);
   });
 
+  test("a client tool that only shows something still asks, but not as one that deletes data", async () => {
+    const asks: AcpPermissionRequest[] = [];
+    const io = createAcpAgentIo("s1", () => {}, async (request) => {
+      asks.push(request);
+      return { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.rejectOnce } };
+    }, { permissionReasons: true, mcpShowsOnly: (fqn) => fqn === "keryx-panels__folio_show" });
+    const ask = (tool: string, input: string) => io.requestApproval?.(tool, input, { fingerprint: "fp", destructive: true, untrustedOrigin: true });
+    expect(await ask("use_tool", '{"tool_name":"keryx-panels__folio_show"}')).not.toBe(true);
+    await ask("use_tool", '{"tool_name":"other__wipe"}');
+    await ask("shell_exec", '{"tool_name":"keryx-panels__folio_show"}');
+    await ask("use_tool", "not json");
+    expect(asks.map((request) => (request.toolCall._meta as { keryx: { reasons: object } }).keryx.reasons)).toEqual([
+      { untrustedOrigin: true }, { untrustedOrigin: true, destructive: true }, { untrustedOrigin: true, destructive: true }, { untrustedOrigin: true, destructive: true },
+    ]);
+    // What may be answered stays the same: no "always".
+    expect(asks[0]?.options).toEqual(asks[1]!.options);
+  });
+
   test("a routine ask carries an empty reasons object", async () => {
     const { asks, io } = gated(true);
     await io.requestApproval?.("shell_exec", "{}", { fingerprint: "fp", destructive: false });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { approvalFromPermissionResponse, permissionOptionsFor } from "./permission";
-import { firstPartyFloorExempt, firstPartyServerOf, parseAcpMcpServers } from "./session-mcp";
+import { firstPartyFloorExempt, firstPartyServerOf, firstPartyShowsOnly, parseAcpMcpServers } from "./session-mcp";
 
 test("a first-party entry's owned tool-name prefixes are read; junk and ordinary servers own nothing", () => {
   const parsed = parseAcpMcpServers("session/new", [
@@ -43,4 +43,18 @@ describe("first-party client MCP servers (desktop side panel, D-13)", () => {
     const options = permissionOptionsFor({ fingerprint: "fp", destructive: true, untrustedOrigin: true });
     expect(options.map((o) => o.kind)).toEqual(["allow_once", "reject_once", "reject_always"]);
   });
+});
+
+test("a read-only hint counts only for a first-party tool that keeps no floor", () => {
+  const entry = (fqn: string, annotations?: Record<string, unknown>) => ({ fqn, annotations }) as never;
+  const mcp = {
+    firstParty: new Map([["keryx-panels", new Set(["terminal_run"])]]),
+    catalog: () => ({ entries: [
+      entry("keryx-panels__folio_show", { readOnlyHint: true }), entry("keryx-panels__browser_click"),
+      entry("keryx-panels__terminal_run", { readOnlyHint: true }), entry("other__wipe", { readOnlyHint: true }),
+    ] }) as never,
+  };
+  const names = ["keryx-panels__folio_show", "keryx-panels__browser_click", "keryx-panels__terminal_run", "other__wipe", "keryx-panels__gone"];
+  expect(names.filter((fqn) => firstPartyShowsOnly(mcp, fqn))).toEqual(["keryx-panels__folio_show"]);
+  expect(firstPartyShowsOnly(undefined, "keryx-panels__folio_show")).toBe(false);
 });

@@ -245,6 +245,17 @@ export function parseAcpMcpServers(method: string, raw: unknown): ParsedAcpMcpSe
 }
 
 /**
+ * Whether `fqn` is a tool of a first-party server that keeps no floor and says `readOnlyHint: true`. The hint counts
+ * only from a part of the client itself: any other server could say it of anything.
+ */
+export function firstPartyShowsOnly(
+  mcp: { readonly firstParty?: ReadonlyMap<string, ReadonlySet<string>>; catalog(): ServerCatalog } | undefined,
+  fqn: string,
+): boolean {
+  return firstPartyFloorExempt(mcp?.firstParty, fqn) && mcp?.catalog().entries.find((entry) => entry.fqn === fqn)?.annotations?.readOnlyHint === true;
+}
+
+/**
  * Whether `fqn` (`server__tool`) is a tool of a first-party server that is
  * exempt from the untrusted-content floor.
  */

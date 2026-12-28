@@ -176,6 +176,7 @@ import { catalogDestructiveResolver, catalogFingerprintResolver } from "../mcp-s
 import {
   acpMcpSetKey,
   firstPartyFloorExempt,
+  firstPartyShowsOnly,
   parseAcpMcpServers,
   startAcpSessionMcp,
   type AcpMcpServerProblem,
@@ -5165,7 +5166,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // Every ask also says why it is asked (`_meta.keryx.reasons`).
         // Work a remote surface started always asks: the mode is a grant the desktop operator gave their own prompts. What
         // the owner asked the assistant for keeps the mode, up to Trust, and asks them about what risks something.
-        shellProfile ? { permissionMode: () => modeForOrigin(began, modeOf(sessionId)), permissionReasons: true, workOrigin: () => began } : {},
+        shellProfile ? { permissionMode: () => modeForOrigin(began, modeOf(sessionId)), permissionReasons: true, workOrigin: () => began, mcpShowsOnly: (fqn) => firstPartyShowsOnly(sessionMcp.get(sessionId)?.mcp, fqn) } : {},
       );
       shellTap?.attach(io);
       // A model call that failed half way is made again: what it had said is in no history, so no mirror repeats it.

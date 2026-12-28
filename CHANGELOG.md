@@ -5,6 +5,11 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Keryx Desktop: the request to show a folio no longer says that it can delete or overwrite data. It still asks as before.
+- The agent is told to load the project's `folio` skill before it writes a folio, so the page gets the skill's design rules, dark theme and print setup.
+
 ## [1.0.4] - 2026-12-28
 
 CLI 1.0.4 with Keryx Desktop 0.6.4. Ask the agent for a folio and it makes a finished HTML page, shows it next to the chat in Keryx Desktop and saves it as HTML or PDF. Everything stays on your machine: publishing to the Team Hub is not part of this release.
