@@ -81,7 +81,8 @@ export function FolioShareDialog({ cwd, path, title, hub, onClose }: FolioShareD
           ) : changed ? (
             <Button variant="primary" disabled={busy} onClick={() => void act(() => hub.setAccess(cwd, folio.id, chosen), "Access changed.")}>Change access</Button>
           ) : (
-            <Button variant="primary" disabled={busy} onClick={() => void act(() => hub.publish(cwd, path), "The Hub now has the current page.")}>{busy ? "Updating…" : "Update the page"}</Button>
+            // With the level on screen, so a level changed elsewhere never opens the new page wider than shown here.
+            <Button variant="primary" disabled={busy} onClick={() => void act(() => hub.publish(cwd, path, folio.access), "The Hub now has the current page.")}>{busy ? "Updating…" : "Update the page"}</Button>
           )}
         </>
       }

@@ -41,11 +41,20 @@ export type HubFolio = {
   mine: boolean;
 };
 
-/** Publishes a page, or replaces the content of the caller's folio of the same name; without `access` a new one is private and an old one keeps its access. */
-export type PublishFolioRequest = { name: string; title: string; html: string; access?: FolioAccess };
+/**
+ * Publishes a page, or replaces the content of the caller's folio of the same name. Without `access` a new one is
+ * private and an old one keeps its access; if that is `link`, the new content would be open to anyone at once, so the
+ * Hub answers status `LINK_UNCONFIRMED` and changes nothing until `linkConfirmed` says the person knows.
+ */
+export type PublishFolioRequest = { name: string; title: string; html: string; access?: FolioAccess; linkConfirmed?: true };
+/** 428 Precondition Required; no other folio route answers it. */
+export const LINK_UNCONFIRMED = 428;
 export type PublishFolioResponse = { folio: HubFolio; created: boolean };
 export type FolioResponse = { folio: HubFolio };
-export type ListFoliosResponse = { folios: HubFolio[] };
+/** A private folio of another person, as an operator sees it: enough to delete it, and nothing of what it is about. */
+export type HiddenFolio = { id: string; ownerLabel: string; bytes: number; updatedAt: string };
+/** `hidden` is answered to an operator only: a project that holds a folio cannot be deleted, whoever left it there. */
+export type ListFoliosResponse = { folios: HubFolio[]; hidden?: HiddenFolio[] };
 export type SetFolioAccessRequest = { access: FolioAccess };
 export type DeleteFolioResponse = { deletedFolioId: string };
 

@@ -5220,11 +5220,11 @@ keryx folio access <id> private|hub|link [--yes] [--json]
 keryx folio unpublish <id> [--json]
 ```
 
-`publish` puts the page on the Hub and prints its address. The page is private unless `--access` says otherwise. Publishing a file of the same name again replaces the content and keeps the id, the level and the link. The title is the `<title>` of the page, and a page may have at most 8 MiB.
+`publish` puts the page on the Hub and prints its address. The page is private unless `--access` says otherwise. Publishing a file of the same name again replaces the content and keeps the id, the level and the link. If that level is `link`, the new content is open to anyone at once, so it is confirmed like `link` itself. The title is the `<title>` of the page, and a page may have at most 8 MiB.
 
 `private` is for the owner only, `hub` for everyone signed in who can open the project, and `link` for anyone who has the address, without a sign-in. `link` asks for confirmation in a terminal; without one it needs `--yes`. Leaving `link` ends that address for good, and choosing it again makes a new one.
 
-`list` shows your folios and those open to you. Only the owner changes the level. `unpublish` deletes the copy on the Hub, never the file.
+`list` shows your folios and those open to you. Only the owner changes the level. `unpublish` deletes the copy on the Hub, never the file. An operator also gets the private folios of other people listed, with owner and date but no title, and can unpublish them.
 
 The checkout has to be connected with `keryx hub connect`, and a person's Hub token has to be in the environment variable that connection names (`KERYX_HUB_TOKEN` by default). An agent key is refused. With a shared token, everyone who holds it counts as the owner. When an agent runs `publish` or `access`, Keryx asks you first, in every permission mode.
 

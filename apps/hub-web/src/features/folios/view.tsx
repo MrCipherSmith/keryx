@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Copy } from "lucide-react";
-import type { DeleteFolioResponse, FolioAccess, FolioResponse, HubFolio, ListFoliosResponse } from "../../../../../src/hub/folios/wire";
+import type { DeleteFolioResponse, FolioAccess, FolioResponse, HiddenFolio, HubFolio, ListFoliosResponse } from "../../../../../src/hub/folios/wire";
 import { FOLIO_ACCESS, folioAccessPath, folioPagePath, folioPath, foliosPath } from "../../../../../src/hub/folios/wire";
 import { HUB_API_PREFIX } from "../../../../../src/hub/session-sync/wire";
 import { ApiError, deleteJson, errorMessage, getJson, postJson } from "../../api/client";
@@ -53,7 +53,7 @@ function FolioList({ projectId, deletedTitle, onOpen }: { projectId: string; del
   const list = useQuery({
     networkMode: "always",
     queryKey: keys.list(scopeKey, projectId),
-    queryFn: async ({ signal }) => (await getJson<ListFoliosResponse>(underClient(foliosPath(projectId)), signal)).folios,
+    queryFn: async ({ signal }) => (await getJson<ListFoliosResponse>(underClient(foliosPath(projectId)), signal)),
   });
   return (
     <div className="folios space-y-5">
@@ -68,10 +68,10 @@ function FolioList({ projectId, deletedTitle, onOpen }: { projectId: string; del
         ) : list.isPending ? (
           <EmptyState>{i18n.t("loading", { ns: "common" })}</EmptyState>
         ) : null}
-        {list.data?.length === 0 ? <EmptyState>{t("empty")}</EmptyState> : null}
-        {list.data && list.data.length > 0 ? (
+        {list.data?.folios.length === 0 ? <EmptyState>{t("empty")}</EmptyState> : null}
+        {list.data && list.data.folios.length > 0 ? (
           <ul className="folio-rows">
-            {list.data.map((folio) => (
+            {list.data.folios.map((folio) => (
               <li key={folio.id}>
                 <button type="button" className="folio-open" onClick={() => onOpen(folio.id)}>{folio.title}</button>
                 <FolioFacts folio={folio} />
@@ -80,7 +80,57 @@ function FolioList({ projectId, deletedTitle, onOpen }: { projectId: string; del
           </ul>
         ) : null}
       </Panel>
+      {list.data?.hidden?.length ? <HiddenFolios projectId={projectId} hidden={list.data.hidden} /> : null}
     </div>
+  );
+}
+
+/** For an operator: private folios of other people, which keep the project from being deleted. They can be deleted, not opened. */
+function HiddenFolios({ projectId, hidden }: { projectId: string; hidden: HiddenFolio[] }) {
+  const { scopeKey } = useHub();
+  const { t, i18n } = useTranslation("folios");
+  const client = useQueryClient();
+  const id = useId();
+  const { focus, register } = useFocusAfterRender();
+  const [asking, setAsking] = useState<string | null>(null);
+  const remove = useMutation({
+    networkMode: "always",
+    mutationFn: (folioId: string) => deleteJson<DeleteFolioResponse>(underClient(folioPath(projectId, folioId))),
+    // Read again after a failure too: the answer may have been lost after the deletion.
+    onSettled: () => {
+      setAsking(null);
+      return client.invalidateQueries({ queryKey: keys.list(scopeKey, projectId) });
+    },
+  });
+  const locale = i18n.language.startsWith("ru") ? "ru" : "en";
+  return (
+    <Panel title={t("hiddenTitle")} description={t("hiddenDescription")}>
+      <ul className="folio-rows">
+        {hidden.map((folio) => {
+          const about = { owner: folio.ownerLabel, date: formatDate(folio.updatedAt, locale) };
+          return (
+            <li key={folio.id}>
+              <p className="folio-facts" id={`${id}-${folio.id}`}>
+                <span>{t("owner", about)}</span>
+                <span>{t("updated", about)}</span>
+              </p>
+              {asking === folio.id ? (
+                <div role="group" aria-label={t("hiddenConfirm", about)} className="folio-confirm">
+                  <p>{t("hiddenConfirm", about)}</p>
+                  <div className="folio-actions">
+                    <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(folio.id)}>{t("deleteConfirmAction")}</Button>
+                    <Button ref={register("cancel")} variant="secondary" disabled={remove.isPending} onClick={() => { setAsking(null); focus(folio.id); }}>{i18n.t("cancel", { ns: "common" })}</Button>
+                  </div>
+                </div>
+              ) : (
+                <Button ref={register(folio.id)} variant="danger" disabled={remove.isPending} aria-describedby={`${id}-${folio.id}`} onClick={() => { remove.reset(); setAsking(folio.id); focus("cancel"); }}>{t("delete")}</Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {remove.error ? <p role="alert" className="folio-error">{t("changeFailed")} {errorMessage(remove.error)}</p> : null}
+    </Panel>
   );
 }
 

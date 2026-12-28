@@ -319,7 +319,7 @@ A [folio](guides/desktop-folios.md) is one self-contained HTML page. A person pu
 | `hub` | everyone signed in who can open the project | the same |
 | `link` | anyone who has the link, without signing in | `/f/<random token>` |
 
-Only the owner changes the level. Taking the `link` level away ends that link for good. An operator can delete any folio that is not private. Agent keys can neither read nor publish folios.
+Only the owner changes the level. Taking the `link` level away ends that link for good. An operator can delete any folio. Of a private one they see only the owner, the size and the date, not the title or the page: a project that holds a folio cannot be deleted, and its owner may have left. Agent keys can neither read nor publish folios.
 
 The Hub serves a folio isolated: its scripts reach no cookie, no storage and no Hub API, and the page loads nothing from the network. Whoever runs the Hub can read every folio, private ones included.
 

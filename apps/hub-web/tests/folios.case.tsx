@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { HubFolio } from "../../../src/hub/folios/wire";
+import type { HiddenFolio, HubFolio } from "../../../src/hub/folios/wire";
 import { HubContext, type HubContextValue } from "../src/app/hub-context";
 import { navigate, resetNavigation, tabs, useLocation } from "../src/app/navigation";
 import { FoliosView } from "../src/features/folios/view";
@@ -15,6 +15,7 @@ const folio = (extra: Partial<HubFolio> = {}): HubFolio => ({
 });
 
 let held: HubFolio[];
+let hidden: HiddenFolio[] | undefined;
 let calls: string[];
 let refuse: { status: number; code: string } | undefined;
 
@@ -23,11 +24,16 @@ beforeEach(async () => {
   resetNavigation();
   calls = [];
   refuse = undefined;
+  hidden = undefined;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = String(input), method = init?.method ?? "GET";
     calls.push(method + " " + path + (init?.body ? " " + String(init.body) : ""));
     if (refuse) return Response.json({ error: { code: refuse.code, message: "refused" } }, { status: refuse.status });
-    if (path === "/hub/v1/projects/p1/folios") return Response.json({ folios: held });
+    if (path === "/hub/v1/projects/p1/folios") return Response.json({ folios: held, hidden });
+    if (method === "DELETE" && hidden?.some((item) => path.endsWith("/" + item.id))) {
+      hidden = hidden.filter((item) => !path.endsWith("/" + item.id));
+      return Response.json({ deletedFolioId: path.split("/").at(-1) });
+    }
     const found = held.find((item) => path.startsWith("/hub/v1/projects/p1/folios/" + item.id));
     if (!found) return Response.json({ error: { code: "not-found", message: "refused" } }, { status: 404 });
     if (method === "DELETE") {
@@ -117,6 +123,19 @@ test("another person's folio offers its link; only an operator may also take it 
   mount({ folioId: "f1" }, { ...person, id: "cloudflare:operator", role: "operator" });
   await screen.findByRole("button", { name: "Delete from the Hub" });
   expect(screen.queryByRole("button", { name: "Only me" })).toBeNull();
+});
+
+test("an operator deletes a private folio of a person who left, after confirming, without seeing its name", async () => {
+  held = [];
+  hidden = [{ id: "h1", ownerLabel: "left@example.test", bytes: 10, updatedAt: "2026-12-28T10:00:00.000Z" }];
+  mount({}, { ...person, id: "cloudflare:operator", role: "operator" });
+  expect(await screen.findByText("Owner: left@example.test")).toBeVisible();
+  click("Delete from the Hub");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+  expect(calls.some((call) => call.startsWith("DELETE"))).toBe(false);
+  click("Confirm deletion");
+  await waitFor(() => expect(screen.queryByText("Private folios of other people")).toBeNull());
+  expect(calls).toContain("DELETE /hub/v1/projects/p1/folios/h1");
 });
 
 test("a shared token is named as the owner, and a refused change is reported with nothing changed", async () => {

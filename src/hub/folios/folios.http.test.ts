@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHubApplication } from "../server";
 import { agentToken, bearer, createSyncHarness, errorCode, operatorToken, origin, type Person, type SyncHarness } from "../session-sync/hub-harness.test-support";
-import { FOLIO_MAX_BYTES, folioAccessPath, folioPagePath, folioPath, foliosPath, OWNER_FOLIOS_MAX, type HubFolio, type PublishFolioResponse } from "./wire";
+import { FOLIO_MAX_BYTES, folioAccessPath, folioPagePath, folioPath, foliosPath, OWNER_FOLIOS_MAX, type HubFolio, type ListFoliosResponse, type PublishFolioResponse } from "./wire";
 
 let hub: SyncHarness, owner: Person, other: Person, project: string, token: Record<string, string>;
 
@@ -43,9 +43,19 @@ describe("access levels", () => {
     for (const reader of [other.headers, bearer(operatorToken)]) {
       expect((await hub.call(folioPagePath(project, folio.id), "GET", reader)).status).toBe(404);
       expect((await hub.call(folioPath(project, folio.id), "GET", reader)).status).toBe(404);
-      expect((await hub.call(folioPath(project, folio.id), "DELETE", reader)).status).toBe(404);
       expect(await listed(reader)).toEqual([]);
     }
+    expect((await hub.call(folioPath(project, folio.id), "DELETE", other.headers)).status).toBe(404);
+  });
+
+  test("an operator is told whose private folios a project holds, not what they are, and can delete them", async () => {
+    const folio = await published(token);
+    const answer = async (headers: Record<string, string>) => (await (await hub.call(foliosPath(project), "GET", headers)).json()) as ListFoliosResponse;
+    expect(await answer(bearer(operatorToken))).toEqual({ folios: [], hidden: [{ id: folio.id, ownerLabel: "owner@example.com", bytes: folio.bytes, updatedAt: folio.updatedAt }] });
+    expect(await answer(other.headers)).toEqual({ folios: [] });
+    expect((await hub.call(folioPath(project, folio.id), "DELETE", bearer(operatorToken))).status).toBe(200);
+    expect(await listed(token)).toEqual([]);
+    expect((await hub.call(folioPath(project, folio.id), "DELETE", bearer(operatorToken))).status).toBe(404);
   });
 
   test("hub access opens it to signed-in people of the project and to nobody else", async () => {
@@ -88,7 +98,12 @@ describe("access levels", () => {
 
 test("publishing the same name again replaces the page and keeps the link; another person's folio of that name is separate", async () => {
   const folio = await published(token, { access: "link" });
-  const again = await publish(token, { title: "Plan 2", html: "<p>2" });
+  // New content under an open link is open to anyone at once: not without saying so, and nothing changes until then.
+  const unsaid = await publish(token, { title: "Plan 2", html: "<p>2" });
+  expect(unsaid.status).toBe(428);
+  expect(await errorCode(unsaid)).toBe("folio-link-unconfirmed");
+  expect(await (await openLink(folio)).text()).toBe(page);
+  const again = await publish(token, { title: "Plan 2", html: "<p>2", linkConfirmed: true });
   expect(again.status).toBe(200);
   expect(((await again.json()) as PublishFolioResponse)).toMatchObject({ created: false, folio: { id: folio.id, url: folio.url, access: "link", title: "Plan 2", version: 2 } });
   expect(await (await openLink(folio)).text()).toBe("<p>2");
@@ -124,7 +139,7 @@ test("an agent credential publishes and reads nothing, and a cookie request from
 });
 
 test("refuses what is not a folio, and more than one owner may hold", async () => {
-  for (const body of [{ html: " " }, { html: 1 }, { name: "" }, { name: "a\nb" }, { title: "x".repeat(121) }, { access: "public" }, { extra: 1 }]) expect((await publish(token, body)).status).toBe(400);
+  for (const body of [{ html: " " }, { html: 1 }, { name: "" }, { name: "a\nb" }, { title: "x".repeat(121) }, { access: "public" }, { linkConfirmed: false }, { extra: 1 }]) expect((await publish(token, body)).status).toBe(400);
   expect((await publish(token, { html: "x".repeat(FOLIO_MAX_BYTES + 1) })).status).toBe(413);
   expect((await publish(token, { html: "\"".repeat(FOLIO_MAX_BYTES) })).status).toBe(201);
   for (let i = 1; i < OWNER_FOLIOS_MAX; i++) expect((await publish(token, { name: `${i}.html`, html: "x" })).status).toBe(201);

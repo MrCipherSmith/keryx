@@ -42,15 +42,25 @@ test("publishes privately, shares by link after a confirmation, takes the link b
   const shared = (await folio(["access", id, "link", "--yes", "--json"])).json!.folio;
   expect(await status(shared.url)).toBe(200);
 
-  const updated = await folio(["publish", "plan.html"]);
+  // The published copy is open by link, so new content asks as well, though no --access was given.
+  expect((await folio(["publish", "plan.html", "--json"])).json!.refusal!.reason).toBe("confirmation-required");
+  expect((await folio(["publish", "plan.html", "--json"], { isTerminal: true, confirm: async () => false })).json!.refusal!.reason).toBe("declined");
+  const updated = await folio(["publish", "plan.html"], { isTerminal: true, confirm: async () => true });
   expect(updated.text).toContain("Updated");
   expect(updated.text).toContain(shared.url);
   expect(updated.text).toContain("Anyone who has the link");
   expect((await folio(["list", "--json"])).json!.folios.map((f) => [f.id, f.version])).toEqual([[id, 2]]);
+  expect((await folio(["publish", "plan.html", "--yes", "--json"])).json!.folio).toMatchObject({ version: 3, access: "link" });
 
   expect((await folio(["access", id, "hub"])).code).toBe(0);
   expect(await status(shared.url)).toBe(404);
-  expect((await folio(["unpublish", id])).code).toBe(0);
+  expect((await folio(["access", id, "private"])).code).toBe(0);
+  const operator: FolioDeps = { env: { TOKEN: operatorToken } };
+  const seen = (await folio(["list"], operator)).text;
+  expect(seen).toContain(id);
+  expect(seen).not.toContain("plan.html");
+  expect(seen).not.toContain("Q1");
+  expect((await folio(["unpublish", id], operator)).code).toBe(0);
   expect((await folio(["list"])).text).toContain("No folio");
 });
 

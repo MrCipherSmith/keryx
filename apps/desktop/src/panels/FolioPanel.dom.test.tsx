@@ -155,7 +155,7 @@ test("sharing publishes only on the button, privately unless a wider level is ch
   await click(button("Update the page"));
   await click(button("Remove from the Hub"));
   expect(button("Publish to the Hub").hasAttribute("disabled")).toBe(false);
-  expect(calls).toEqual([["publish", "/p", PLAN, "link"], ["access", "/p", "f1", "private"], ["publish", "/p", PLAN], ["unpublish", "/p", "f1"]]);
+  expect(calls).toEqual([["publish", "/p", PLAN, "link"], ["access", "/p", "f1", "private"], ["publish", "/p", PLAN, "private"], ["unpublish", "/p", "f1"]]);
 });
 
 test("a project without a Hub says why and can be asked again; a shared token is named", async () => {

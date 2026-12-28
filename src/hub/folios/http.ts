@@ -4,7 +4,7 @@ import { hasProjectAccess } from "../session-sync/authorization";
 import { HUB_MAX_REQUEST_BYTES } from "../session-sync/contract";
 import type { FolioRepository, StoredFolio } from "./storage";
 import {
-  FOLIO_LINK_PREFIX, FOLIO_MAX_BYTES, FOLIO_NAME_MAX, FOLIO_TITLE_MAX, isFolioAccess,
+  FOLIO_LINK_PREFIX, FOLIO_MAX_BYTES, FOLIO_NAME_MAX, FOLIO_TITLE_MAX, isFolioAccess, LINK_UNCONFIRMED,
   type DeleteFolioResponse, type FolioAccess, type FolioResponse, type HubFolio, type ListFoliosResponse, type PublishFolioRequest, type PublishFolioResponse,
 } from "./wire";
 
@@ -44,12 +44,13 @@ const line = (value: unknown, what: string, max: number): string =>
   typeof value === "string" && value.trim().length > 0 && value.length <= max && !/\p{Cc}/u.test(value) ? value.trim() : invalid(`${what} must be one line of 1 to ${max} characters`);
 
 function parsePublish(body: unknown): PublishFolioRequest {
-  const { name, title, html, access, ...extra } = object(body);
+  const { name, title, html, access, linkConfirmed, ...extra } = object(body);
   if (Object.keys(extra).length > 0) invalid("Unsupported fields");
   if (typeof html !== "string" || html.trim().length === 0) return invalid("html must hold the page");
   if (Buffer.byteLength(html, "utf8") > FOLIO_MAX_BYTES) fail(413, "quota-exceeded", `A folio may hold at most ${FOLIO_MAX_BYTES / 1024 / 1024} MiB`);
   if (access !== undefined && !isFolioAccess(access)) return invalid("access must be private, hub or link");
-  return { name: line(name, "name", FOLIO_NAME_MAX), title: line(title, "title", FOLIO_TITLE_MAX), html, ...(access === undefined ? {} : { access }) };
+  if (linkConfirmed !== undefined && linkConfirmed !== true) return invalid("linkConfirmed can only be true");
+  return { name: line(name, "name", FOLIO_NAME_MAX), title: line(title, "title", FOLIO_TITLE_MAX), html, ...(access === undefined ? {} : { access }), ...(linkConfirmed ? { linkConfirmed } : {}) };
 }
 
 /**
@@ -105,12 +106,17 @@ export function createFoliosHttp(dependencies: Dependencies) {
       const actor = person(identity.actor), { method } = request;
       if (!dependencies.project(projectId)) fail(404, "not-found", "Project not found");
       if (id === undefined) {
-        if (method === "GET") return respond({ folios: folios.list(projectId, actor.id).map((folio) => wire(folio, actor, request)) } satisfies ListFoliosResponse);
+        if (method === "GET")
+          return respond({
+            folios: folios.list(projectId, actor.id).map((folio) => wire(folio, actor, request)),
+            ...(actor.role === "operator" ? { hidden: folios.hidden(projectId, actor.id) } : {}),
+          } satisfies ListFoliosResponse);
         if (method !== "POST") return fail(405, "method-not-allowed", "Unsupported method");
         const input = parsePublish(await readJson(request, HUB_MAX_REQUEST_BYTES));
         return mutation(request, identity, projectId, (owner) => {
           const outcome = folios.publish({ ...input, projectId, ownerId: owner.id, ownerLabel: owner.email ?? owner.id, sharedOwner: !owner.issuer }, new Date(now()).toISOString());
           if (outcome.kind === "limit-reached") return fail(409, "folio-limit-reached", "Delete a folio on the Hub before publishing another");
+          if (outcome.kind === "link-unconfirmed") return fail(LINK_UNCONFIRMED, "folio-link-unconfirmed", "Anyone who has the link can open the published folio of this name");
           return respond({ folio: wire(outcome.folio, owner, request), created: outcome.created } satisfies PublishFolioResponse, outcome.created ? 201 : 200);
         });
       }
@@ -125,9 +131,8 @@ export function createFoliosHttp(dependencies: Dependencies) {
       }
       if (part === undefined && method === "DELETE")
         return mutation(request, identity, projectId, (owner) => {
-          const folio = find(owner, projectId, id);
-          // An operator answers for what the Hub shows to others, so they may take down any folio that is not private.
-          if (owner.role !== "operator") owned(owner, folio);
+          // An operator may delete any folio, also a private one they cannot open: its owner may be gone, and it keeps the project from being deleted.
+          const folio = owner.role === "operator" ? (folios.get(projectId, id) ?? fail(404, "not-found", "Folio not found")) : owned(owner, find(owner, projectId, id));
           folios.remove(folio.id);
           return respond({ deletedFolioId: folio.id } satisfies DeleteFolioResponse);
         });

@@ -8,7 +8,7 @@ import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
-  FOLIO_ACCESS, FOLIO_MAX_BYTES, FOLIO_TITLE_MAX, folioAccessPath, folioPath, foliosPath, isFolioAccess,
+  FOLIO_ACCESS, FOLIO_MAX_BYTES, FOLIO_TITLE_MAX, folioAccessPath, folioPath, foliosPath, isFolioAccess, LINK_UNCONFIRMED,
   type DeleteFolioResponse, type FolioAccess, type FolioResponse, type HubFolio, type ListFoliosResponse, type PublishFolioRequest, type PublishFolioResponse,
 } from "../hub/folios/wire";
 import { rejectUnknownFlags } from "../lib/args";
@@ -66,7 +66,8 @@ Access:
   hub      everyone signed in to the Hub who can open the project
   link     anyone who has the link, without signing in
 
-"link" is confirmed on a terminal, and needs --yes without one. Leaving "link" ends the
+"link" is confirmed on a terminal, and needs --yes without one. So is new content for
+a page that already has "link" access: it is open to anyone at once. Leaving "link" ends the
 link for good: giving it again makes a new one. If the Hub has no personal sign-in,
 "private" means everyone who holds the same shared token.
 `;
@@ -146,26 +147,36 @@ async function run(args: readonly string[], deps: FolioDeps, write: (line: strin
   if ("reason" in connection) throw new Refusal(connection.reason, connection.message);
   const { url, projectId, tokenEnv } = connection.binding;
 
-  if (access === "link" && !rest.includes("--yes")) {
+  const yes = rest.includes("--yes");
+  const confirmLink = async (why: string, question: string): Promise<void> => {
+    if (yes) return;
     if (!(deps.isTerminal ?? (process.stdin.isTTY === true && process.stdout.isTTY === true)))
-      throw new Refusal("confirmation-required", "A link opens the page for anyone who has it. Without a terminal this is not asked: pass `--yes` to confirm it. Nothing was changed.");
-    if (!(await (deps.confirm ?? askOnTerminal)("Anyone who has the link will be able to open this page, without signing in. Continue?"))) throw new Refusal("declined", "Nothing was changed.");
-  }
+      throw new Refusal("confirmation-required", `${why} Without a terminal this is not asked: pass \`--yes\` to confirm it. Nothing was changed.`);
+    if (!(await (deps.confirm ?? askOnTerminal)(question))) throw new Refusal("declined", "Nothing was changed.");
+  };
+  if (access === "link") await confirmLink("A link opens the page for anyone who has it.", "Anyone who has the link will be able to open this page, without signing in. Continue?");
   const client = new HubFolioClient({ hubUrl: url, projectId, token: () => env[tokenEnv], timeoutSignal: () => AbortSignal.timeout(UPLOAD_TIMEOUT_MS), ...(deps.fetch ? { fetch: deps.fetch } : {}) });
   const document = (value: object): void => write(JSON.stringify({ schemaVersion: 1, ...value }, null, 2));
   const show = (lead: string, folio: HubFolio): void => { for (const line of [lead, `  id:    ${safe(folio.id)}`, `  link:  ${safe(folio.url)}`, audience(folio)]) write(line); };
 
   try {
     if (page) {
-      const answer = await client.publishFolio({ ...page, title: titleOf(page.html, page.name), ...(access === undefined ? {} : { access }) });
+      const body: PublishFolioRequest = { ...page, title: titleOf(page.html, page.name), ...(access === undefined ? {} : { access }), ...(yes ? { linkConfirmed: true } : {}) };
+      const answer = await client.publishFolio(body).catch(async (error: unknown) => {
+        if (!(error instanceof HubSyncRequestError) || error.status !== LINK_UNCONFIRMED) throw error;
+        await confirmLink(`The published “${safe(page.name)}” is open to anyone who has its link, and so would the new page be.`, `“${safe(page.name)}” is already published, and anyone who has its link can open it. Put the new page there?`);
+        return client.publishFolio({ ...body, linkConfirmed: true });
+      });
       if (json) return document(answer);
       return show(`${answer.created ? "Published" : "Updated"} “${safe(answer.folio.title)}”.`, answer.folio);
     }
     if (verb === "list") {
-      const { folios } = await client.listFolios();
-      if (json) return document({ hub: { url, projectId }, folios });
-      if (folios.length === 0) return write("No folio of this project is on the Hub for you. Publish one with: keryx folio publish <file.html>");
+      const { folios, hidden = [] } = await client.listFolios();
+      if (json) return document({ hub: { url, projectId }, folios, hidden });
+      if (folios.length === 0 && hidden.length === 0) return write("No folio of this project is on the Hub for you. Publish one with: keryx folio publish <file.html>");
       for (const folio of folios) write(`${safe(folio.id)}  ${folio.access.padEnd(8)}${folio.mine ? "yours" : safe(folio.ownerLabel)}  ${safe(folio.title)}\n  ${safe(folio.url)}`);
+      if (hidden.length > 0) write("Private folios of other people. As an operator you cannot open them, but you can remove them:");
+      for (const folio of hidden) write(`${safe(folio.id)}  ${safe(folio.ownerLabel)}  ${safe(folio.updatedAt.slice(0, 10))}`);
       return;
     }
     if (verb === "access") {
