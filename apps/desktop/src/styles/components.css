@@ -200,7 +200,8 @@ input, select, textarea { font: inherit; color: var(--fg); }
   display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); margin: 0 0 var(--sp-3);
   font-size: var(--fs-md); border-radius: var(--r-md); border: 1px solid transparent;
 }
-.inline-banner > span { flex: 1; min-width: 0; }
+/* An error often holds a long path: it wraps anywhere instead of widening a narrow panel. */
+.inline-banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .inline-banner.tone-danger { color: var(--danger); background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 25%, transparent); }
 .inline-banner.tone-warn { color: var(--warn); background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 25%, transparent); }
 .inline-banner.tone-info { color: var(--info); background: var(--info-soft); border-color: color-mix(in srgb, var(--info) 22%, transparent); }

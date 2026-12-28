@@ -263,6 +263,13 @@ test("r1 F-040: the 320px column keeps a row's badge beside its text", () => {
   expect(text).toMatch(/flex:\s*1 1 0/);
 });
 
+test("a banner's text wraps inside a long path, so an error cannot widen the 320px column", () => {
+  const css = readFileSync(new URL("../styles/components.css", import.meta.url), "utf8");
+  const text = /\.inline-banner > span\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(text).toMatch(/min-width:\s*0/);
+  expect(text).toMatch(/overflow-wrap:\s*anywhere/);
+});
+
 // ---- pending requests: cards, dialog, answers, fast poll ---------------------------------------------------------
 
 const raised = new Date(Date.now() - 120_000).toISOString();
