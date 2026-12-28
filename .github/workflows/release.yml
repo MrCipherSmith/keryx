@@ -22,10 +22,13 @@ jobs:
         with:
           fetch-depth: 0 # the changelog extraction reads history
 
+      # The version `ci.yml` tests with (BUN_VERSION) and `desktop-release.yml` builds
+      # with, not `latest`: this job runs the suite and compiles the binaries, and must
+      # not do either under a Bun the main branch was never tested with.
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: "1.4.5"
 
       # npm (not bun) publishes, because provenance attestation is an npm CLI
       # feature. Node is here for that, not to run the project.
@@ -381,7 +384,7 @@ jobs:
         # oven-sh/setup-bun v2.2.0
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
-          bun-version: latest
+          bun-version: "1.4.5"
 
       # `latest` moves only for a release, never for a prerelease (`0.4.0-rc.1`).
       - name: Work out the version and the image tags
