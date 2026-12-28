@@ -93,7 +93,7 @@
         },
         "inherit": {
           "type": "boolean",
-          "description": "Run this dispatch on the caller's own model. Present in place of `provider`/`model`, never alongside them, when `keryx review tier` could not resolve a concrete model."
+          "description": "Run this dispatch on the caller's own model. Legacy: `keryx review tier` no longer prints it. Present in place of `provider`/`model`, never alongside them."
         },
         "routed": {
           "type": "boolean",
