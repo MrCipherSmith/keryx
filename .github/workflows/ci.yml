@@ -49,11 +49,11 @@ env:
 #     Runner of type hosted"), against 5 of 66 on Intel, also when nothing else
 #     of ours was running. The one leg an Intel Mac cannot stand in for, the
 #     darwin-arm64 native binary, still runs on a PR that changes the
-#     dependencies. The Hub remote-session tests are too slow for an Intel Mac
-#     and run on Linux instead. The price: a regression only Apple Silicon (or,
-#     for those Hub tests, only macOS) shows is found
-#     up to a day later. GitHub plans more Macs for January-February 2027;
-#     measure the arm64 labels again then.
+#     dependencies. The Hub native-parity run is too slow for an Intel Mac, so a
+#     pull request only checks its pinned source hashes. The price: a regression
+#     that only Apple Silicon or that parity run shows is found up to a day
+#     later. GitHub plans more Macs for January-February 2027; measure the
+#     arm64 labels again then.
 #   * a push to main runs AC8 in the same five partitions as a PR, and skips it
 #     when the merged PR's own run tested the identical git tree
 #     (`verified-tree` below). The whole suite in one serial process took 41-61
@@ -378,6 +378,11 @@ jobs:
       # links the first time it ran. A broken link fails the pull request.
       - name: Documentation links
         run: bun run check:doc-links
+
+      # The Hub's native coverage descriptor pins the hashes of its sources. About
+      # a second; the macOS real-host job executes the coverage itself.
+      - name: Native coverage pins are current
+        run: bun scripts/verify-native-coverage.ts --pins
 
       - name: Security red-team FN-rate gate (Block E / E6)
         run: bun ./src/cli.ts security eval --corpus all
@@ -832,8 +837,10 @@ jobs:
       #
       # Not on a pull request: they are timing-bound, and an Intel Mac takes about
       # twice as long as Apple Silicon. On 2026-12-27 a gate hook and two waits
-      # ran out there. A pull request with the same paths runs both files, with
-      # zero skips, in `linux-sandbox`.
+      # ran out there. What a pull request still gets: the serve-path trial in
+      # `linux-sandbox` and the pinned source hashes in `static-checks`. The
+      # executed native parity is proven here once a day; start this workflow by
+      # hand to prove it for one commit.
       - name: Hub remote-session legs — native parity, serve-path trial (fail on skip)
         if: ${{ github.event_name != 'pull_request' }}
         run: |
@@ -916,12 +923,9 @@ jobs:
             src/commands/harness-exec.smoke.test.ts \
             src/commands/harness-exec-restricted.smoke.test.ts
 
-      # The native parity file also fails when the pinned source hashes of the
-      # coverage descriptor are stale. On a pull request this is its only run.
-      - name: Hub native parity, serve-path and unattended sandbox (fail on skip)
+      - name: Hub serve-path and unattended sandbox (fail on skip)
         run: |
           bun ./scripts/opentui-tests-no-skips.ts \
-            scripts/verify-native-coverage.test.ts \
             src/lib/hub-machine/trial.process.test.ts \
             src/harness/process/sandbox/unattended.test.ts
 
