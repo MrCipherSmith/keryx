@@ -19,14 +19,19 @@ Before you update:
 
 ### Live check
 
-- Run by: nobody yet
-- Build: none yet; it needs the packed keryx 1.0.3 and Keryx Desktop 0.6.3
-- Result: not run yet. The assistant, its chat in Keryx Desktop and `keryx serve` changed since 1.0.2, so the five steps are due before the tag. They last passed on 1.0.1 on 2026-12-25
+- Run by: MrCipherSmith, on 2026-12-28; an agent pressed the buttons on their Mac at their request
+- Build: packed keryx 1.0.3 and Keryx Desktop 0.6.3 (ad-hoc signed test build), both from 8b6b4cca3, with the real bot and group
+- Result: pass, all five steps. In step 2 the card had already lost its buttons, so the refusal of an old button was not tried. Also passed: a session's permission request denied from its card in the assistant chat, and a photo and a text file sent in Telegram, both read correctly by a live model (`openai-codex`)
+
+Seen in the live check, not fixed in this release:
+
+- A request closed by quitting Keryx Desktop reads "Rejected by you" in the session after reopening, although nobody rejected it.
+- The progress line in Telegram can show a received file's name as `[REDACTED:phone]`. The file is still read.
 
 Not checked at the release:
 
-- Photos and files in Telegram ran against a stand-in for the Telegram service, not a real bot. No request with a picture was sent to a live provider.
-- The cards for session requests in the assistant chat were not tried in the packaged app on macOS. The fixes for a stopped agent and for its endpoint were checked in the browser version only.
+- Of what Telegram can send, only a photo and a text file were tried with a real bot; albums, videos, GIFs and stickers ran against a stand-in. Pictures were tried live with `openai-codex` only.
+- The fixes for a stopped agent and for its endpoint were checked in the browser version of Keryx Desktop only.
 - The GitHub and Reviews screens of Keryx Desktop were not looked at.
 - Stop for an external agent was tried live with a stand-in for `claude`, not with the real one or `codex-cli`.
 - The size check for new Hub sessions was run on real folders, but not through a live Hub. The slower checkout measurement of `keryx serve` was not run against a live Hub, and the background packing of rewind not in a live `keryx shell`.
@@ -45,7 +50,7 @@ Not checked at the release:
 
 ### Changed
 
-- The assistant may answer more permission requests of the project sessions it drives by itself: reads of GitHub (`gh pr list`, `gh api` GET), the usual build and test tools, and programs that only print. Deleting, pushing, credentials, changes on GitHub, code written on the command line and programs keryx does not know still wait for you.
+- The assistant may answer more permission requests of the project sessions it drives by itself: reads of GitHub (`gh pr list`, `gh api` GET), the usual build and test tools, and programs that only print. When a session asks about deleting, pushing, credentials, changes on GitHub, code written on the command line or a program keryx does not know, that request still waits for you. A session in Trust mode does not ask about an ordinary command, a plain `rm <file>` included, and a session the assistant opens takes the mode of the assistant chat.
 - Keryx Desktop: a calmer chat.
   - Several tool calls in a row are one line ("Read 3 files, ran 2 commands"); click it for the calls.
   - An approval says in words what a command deletes and which host it talks to, and then has no **Always allow**. A file change is a coloured diff with the file's name.
