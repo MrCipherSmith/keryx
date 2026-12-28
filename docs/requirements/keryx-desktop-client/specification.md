@@ -1599,8 +1599,14 @@ As built (2026-11-18, found in the installed-app click-through):
 - Pages hide while any overlay (dialog, palette, menu) is open, on the
   overlay stack's change event, so a dialog is never under a page. A permission
   request is a card above the composer, not an overlay: the page stays visible.
-- Agent tools wait for `document.readyState === "complete"`, not for page-load
-  callbacks.
+- Agent tools on WebKit wait for `document.readyState === "complete"`, not for
+  page-load callbacks. On Chromium an action checks that a press reaches its
+  element, and answers when the page has drawn twice and the navigation and the
+  requests it started have ended (`chromium/agent.rs`, `Page::settle`).
+- `browser_run` does a list of steps in one call (`chromium/scenario.rs`). Each
+  step asks for consent again when the page has moved to another outside site,
+  and nothing is read there before the answer. Uploads take project files and go
+  to local pages only.
 - MCP results reach the model as text (keryx JSON-serialises MCP content), so
   `browser_screenshot` saves a PNG and returns its path; the model does not
   see the image.

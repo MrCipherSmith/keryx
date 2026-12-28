@@ -4,12 +4,14 @@
 //! Chrome's own accessibility tree; console and network come from CDP events
 //! (every frame, every request), not from a script in the page.
 
-use super::cdp::{Cdp, Event};
-use super::snapshot::{self, Snapshot};
+use super::agent::{FrameGrants, Locator};
+use super::cdp::{Cdp, Event, CALL_TIMEOUT};
+use super::consent;
+use super::snapshot::Refs;
 use base64::Engine as _;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -52,12 +54,96 @@ pub struct NetworkEntry {
     pub failed: Option<String>,
     pub bytes: Option<f64>,
     pub finished: bool,
+    /// The frame that asked for it.
+    #[serde(skip)]
+    pub frame: String,
 }
 
+/// How the agent answers a JavaScript dialog its own action opens.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DialogAnswer {
+    pub accept: bool,
+    /// What a prompt gets when it is accepted.
+    pub text: Option<String>,
+}
+
+/// What the page has reported so far; `Page::mark` remembers a point in it.
 #[derive(Default)]
-struct Logs {
-    console: VecDeque<ConsoleEntry>,
-    network: VecDeque<NetworkEntry>,
+pub(super) struct Logs {
+    pub(super) console: VecDeque<ConsoleEntry>,
+    pub(super) network: VecDeque<NetworkEntry>,
+    /// Entries ever recorded, the ones the caps dropped included.
+    pub(super) console_total: u64,
+    pub(super) network_total: u64,
+    /// Documents the main frame has moved to (a history entry restored from the cache included).
+    pub(super) documents: u64,
+    /// Every move of the main frame, those within its document (`pushState`, a hash) included.
+    pub(super) moves: u64,
+    /// The main frame is loading.
+    pub(super) loading: bool,
+    /// The file input whose chooser the page last asked for, while `Page::upload` waits for it.
+    /// Its frame and backend id.
+    pub(super) chooser: Option<(String, i64)>,
+    /// What a native drag carries, once the page started one (`Page::drag`).
+    pub(super) dragged: Option<Value>,
+    pub(super) last_request: Option<Instant>,
+}
+
+/// A point in a page's log: what came after it belongs to the action that started there.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Mark {
+    pub console: u64,
+    pub network: u64,
+    pub documents: u64,
+    pub moves: u64,
+}
+
+/// What went wrong on a page in a while, one line each.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Activity {
+    /// Console errors and uncaught exceptions.
+    pub errors: Vec<String>,
+    /// Requests that got no answer, or an error status.
+    pub failed: Vec<String>,
+}
+
+impl Logs {
+    /// A request the browser itself makes for the tab's icon is nobody's failure, and a failed
+    /// request is told once, not again as the console line the browser writes about it.
+    fn activity_since(&self, mark: &Mark) -> Activity {
+        let failed = |n: &NetworkEntry| match (&n.failed, n.status) {
+            (Some(e), _) => (e != "canceled").then(|| e.clone()),
+            (None, Some(status)) => (status >= 400).then(|| status.to_string()),
+            _ => None,
+        };
+        Activity {
+            errors: self.console_since(mark).filter(|e| e.level == "error" && !e.text.starts_with("Failed to load resource")).map(|e| e.text.clone()).collect(),
+            failed: self
+                .network_since(mark)
+                .filter(|n| !n.url.ends_with("/favicon.ico"))
+                .filter_map(|n| failed(n).map(|why| format!("{} {why} {} id={}", n.method, n.url, n.id)))
+                .collect(),
+        }
+    }
+
+    pub(super) fn mark(&self) -> Mark {
+        Mark { console: self.console_total, network: self.network_total, documents: self.documents, moves: self.moves }
+    }
+
+    pub(super) fn console_since(&self, mark: &Mark) -> impl Iterator<Item = &ConsoleEntry> {
+        let new = (self.console_total - mark.console).min(self.console.len() as u64) as usize;
+        self.console.iter().skip(self.console.len() - new)
+    }
+
+    pub(super) fn network_since(&self, mark: &Mark) -> impl Iterator<Item = &NetworkEntry> {
+        let new = (self.network_total - mark.network).min(self.network.len() as u64) as usize;
+        self.network.iter().skip(self.network.len() - new)
+    }
+
+    fn log(&mut self, level: String, text: String) {
+        push_capped(&mut self.console, ConsoleEntry { level, text: text.chars().take(2000).collect(), time: now_ms() });
+        self.console_total += 1;
+    }
 }
 
 fn now_ms() -> u64 {
@@ -93,22 +179,22 @@ fn record(logs: &mut Logs, ev: &Event) {
                 "warning" => "warn".to_string(),
                 t => t.to_string(),
             };
-            push_capped(&mut logs.console, ConsoleEntry { level, text: text.join(" ").chars().take(2000).collect(), time: now_ms() });
+            logs.log(level, text.join(" "));
         }
         "Runtime.exceptionThrown" => {
             let d = p.get("exceptionDetails").cloned().unwrap_or(Value::Null);
             let text = d.get("exception").and_then(|e| e.get("description")).and_then(|x| x.as_str()).map(String::from).unwrap_or_else(|| str_of(&d, "text"));
-            push_capped(&mut logs.console, ConsoleEntry { level: "error".into(), text: text.chars().take(2000).collect(), time: now_ms() });
+            logs.log("error".into(), text);
         }
         "Page.javascriptDialogOpening" => {
             let text = format!("{} dialog: {}", str_of(p, "type"), str_of(p, "message"));
-            push_capped(&mut logs.console, ConsoleEntry { level: "dialog".into(), text: text.chars().take(2000).collect(), time: now_ms() });
+            logs.log("dialog".into(), text);
         }
         "Log.entryAdded" => {
             let e = p.get("entry").cloned().unwrap_or(Value::Null);
             let url = str_of(&e, "url");
             let text = if url.is_empty() { str_of(&e, "text") } else { format!("{} ({url})", str_of(&e, "text")) };
-            push_capped(&mut logs.console, ConsoleEntry { level: str_of(&e, "level"), text: text.chars().take(2000).collect(), time: now_ms() });
+            logs.log(str_of(&e, "level"), text);
         }
         "Network.requestWillBeSent" => {
             let id = str_of(p, "requestId");
@@ -119,8 +205,10 @@ fn record(logs: &mut Logs, ev: &Event) {
             }
             push_capped(
                 &mut logs.network,
-                NetworkEntry { id, method: str_of(&req, "method"), url: str_of(&req, "url"), resource_type: str_of(p, "type"), ..Default::default() },
+                NetworkEntry { id, method: str_of(&req, "method"), url: str_of(&req, "url"), resource_type: str_of(p, "type"), frame: str_of(p, "frameId"), ..Default::default() },
             );
+            logs.network_total += 1;
+            logs.last_request = Some(Instant::now());
         }
         "Network.responseReceived" => {
             let id = str_of(p, "requestId");
@@ -136,6 +224,7 @@ fn record(logs: &mut Logs, ev: &Event) {
                 n.finished = true;
                 n.bytes = p.get("encodedDataLength").and_then(|b| b.as_f64());
             }
+            logs.last_request = Some(Instant::now());
         }
         "Network.loadingFailed" => {
             let id = str_of(p, "requestId");
@@ -144,7 +233,29 @@ fn record(logs: &mut Logs, ev: &Event) {
                 let canceled = p.get("canceled").and_then(|c| c.as_bool()) == Some(true);
                 n.failed = Some(if canceled { "canceled".into() } else { str_of(p, "errorText") });
             }
+            logs.last_request = Some(Instant::now());
         }
+        "Page.fileChooserOpened" => logs.chooser = p.get("backendNodeId").and_then(Value::as_i64).map(|node| (str_of(p, "frameId"), node)),
+        "Input.dragIntercepted" => logs.dragged = p.get("data").cloned(),
+        _ => {}
+    }
+}
+
+/// Fold one event about the main frame's own document into the log (`main` is the frame's id).
+fn record_main_frame(logs: &mut Logs, ev: &Event, main: &str) {
+    let p = &ev.params;
+    let frame = p.get("frameId").or_else(|| p.pointer("/frame/id")).and_then(Value::as_str);
+    if frame != Some(main) {
+        return;
+    }
+    match ev.method.as_str() {
+        "Page.frameStartedLoading" => logs.loading = true,
+        "Page.frameStoppedLoading" => logs.loading = false,
+        "Page.frameNavigated" => {
+            logs.documents += 1;
+            logs.moves += 1;
+        }
+        "Page.navigatedWithinDocument" => logs.moves += 1,
         _ => {}
     }
 }
@@ -155,47 +266,29 @@ pub fn dialog_accepts(params: &Value) -> bool {
     params.get("type").and_then(|t| t.as_str()) == Some("beforeunload")
 }
 
+/// The answer (`Page.handleJavaScriptDialog`) to a dialog nobody watches: the agent's own for what
+/// its action opened, otherwise `dialog_accepts`.
+pub fn dialog_reply(params: &Value, answer: Option<&DialogAnswer>) -> Value {
+    match answer {
+        Some(a) if !dialog_accepts(params) => {
+            let mut reply = json!({ "accept": a.accept });
+            if let (true, Some(text)) = (a.accept, &a.text) {
+                reply["promptText"] = json!(text);
+            }
+            reply
+        }
+        _ => json!({ "accept": dialog_accepts(params) }),
+    }
+}
+
 /// What a screenshot covers.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shot {
     Viewport,
     FullPage,
-    Element(String),
+    Element(Locator),
     /// A rectangle of the viewport, in CSS pixels: (x, y, width, height).
     Clip(f64, f64, f64, f64),
-}
-
-/// Keys `press_key` knows: (key, code, Windows virtual key code, text).
-fn key_info(key: &str) -> Option<(&'static str, &'static str, i64, &'static str)> {
-    Some(match key {
-        "Enter" => ("Enter", "Enter", 13, "\r"),
-        "Tab" => ("Tab", "Tab", 9, ""),
-        "Escape" => ("Escape", "Escape", 27, ""),
-        "Backspace" => ("Backspace", "Backspace", 8, ""),
-        "Delete" => ("Delete", "Delete", 46, ""),
-        "ArrowUp" => ("ArrowUp", "ArrowUp", 38, ""),
-        "ArrowDown" => ("ArrowDown", "ArrowDown", 40, ""),
-        "ArrowLeft" => ("ArrowLeft", "ArrowLeft", 37, ""),
-        "ArrowRight" => ("ArrowRight", "ArrowRight", 39, ""),
-        "Home" => ("Home", "Home", 36, ""),
-        "End" => ("End", "End", 35, ""),
-        "PageUp" => ("PageUp", "PageUp", 33, ""),
-        "PageDown" => ("PageDown", "PageDown", 34, ""),
-        " " | "Space" => (" ", "Space", 32, " "),
-        _ => return None,
-    })
-}
-
-/// The bounding box of a quad: (x, y, width, height).
-pub fn quad_bounds(q: &[f64]) -> Option<(f64, f64, f64, f64)> {
-    if q.len() < 8 {
-        return None;
-    }
-    let xs = [q[0], q[2], q[4], q[6]];
-    let ys = [q[1], q[3], q[5], q[7]];
-    let (x0, x1) = (xs.iter().cloned().fold(f64::MAX, f64::min), xs.iter().cloned().fold(f64::MIN, f64::max));
-    let (y0, y1) = (ys.iter().cloned().fold(f64::MAX, f64::min), ys.iter().cloned().fold(f64::MIN, f64::max));
-    Some((x0, y0, x1 - x0, y1 - y0))
 }
 
 /// A connection to a running browser.
@@ -222,8 +315,24 @@ pub struct Page {
     cdp: Arc<Cdp>,
     pub target_id: String,
     pub session: String,
-    logs: Arc<Mutex<Logs>>,
-    refs: Mutex<HashMap<String, i64>>,
+    pub(super) logs: Arc<Mutex<Logs>>,
+    /// The refs handed out for the page's current document (`agent`).
+    pub(super) refs: Mutex<Refs>,
+    /// The outline the agent last read, which what an action changed is told against.
+    pub(super) outline: Mutex<Option<String>>,
+    /// Frames in a process of their own, attached when first read: target id → session.
+    pub(super) frame_sessions: Mutex<HashMap<String, String>>,
+    /// The sessions whose events this page records: its own and those of `frame_sessions`.
+    sessions: Arc<Mutex<HashSet<String>>>,
+    /// Outside sites whose frames the agent may read (`agent::FrameGrants`).
+    pub(super) allowed_frames: Mutex<FrameGrants>,
+    /// While the agent acts: the outside site the user agreed to (`None` inside: none, local pages
+    /// only). What reaches or reads the page checks it each time (`Page::on_site`).
+    site: Mutex<Option<Option<String>>>,
+    /// The agent's answer to dialogs while its action runs.
+    answer: Arc<Mutex<Option<DialogAnswer>>>,
+    /// The agent's action supplies the files for the chooser it opens.
+    pub(super) uploading: AtomicBool,
     closed: Arc<AtomicBool>,
     /// Whether this page answers its JavaScript dialogs itself (the agent's pages); off once the panel
     /// takes them (`enable_panel_ui`).
@@ -243,6 +352,13 @@ impl Page {
             session: session.clone(),
             logs: Arc::default(),
             refs: Mutex::default(),
+            outline: Mutex::default(),
+            frame_sessions: Mutex::default(),
+            sessions: Arc::new(Mutex::new(HashSet::from([session.clone()]))),
+            allowed_frames: Mutex::default(),
+            site: Mutex::default(),
+            answer: Arc::default(),
+            uploading: AtomicBool::new(false),
             closed: Arc::default(),
             auto_dialogs: Arc::new(AtomicBool::new(true)),
         });
@@ -250,20 +366,27 @@ impl Page {
         let closed = page.closed.clone();
         let auto_dialogs = page.auto_dialogs.clone();
         let dialog_cdp = cdp.clone();
+        let sessions = page.sessions.clone();
+        let answer = page.answer.clone();
+        let main = page.target_id.clone();
         std::thread::Builder::new()
             .name("cdp-page-events".into())
             .spawn(move || {
                 while !closed.load(Ordering::SeqCst) {
                     match events.recv_timeout(Duration::from_millis(500)) {
                         Ok(ev) if ev.session.as_deref() == Some(session.as_str()) => {
-                            record(&mut logs.lock().unwrap(), &ev);
+                            {
+                                let mut logs = logs.lock().unwrap();
+                                record(&mut logs, &ev);
+                                record_main_frame(&mut logs, &ev, &main);
+                            }
                             if ev.method == "Page.javascriptDialogOpening" && auto_dialogs.load(Ordering::SeqCst) {
                                 // A dialog blocks the page and every call to it: answer at once (and
                                 // log it for the agent). Leaving the page is allowed; others are dismissed.
-                                let accept = dialog_accepts(&ev.params);
+                                let reply = dialog_reply(&ev.params, answer.lock().unwrap().as_ref());
                                 let (cdp, s) = (dialog_cdp.clone(), session.clone());
                                 std::thread::spawn(move || {
-                                    let _ = cdp.call_within(Some(&s), "Page.handleJavaScriptDialog", json!({ "accept": accept }), Duration::from_secs(5));
+                                    let _ = cdp.call_within(Some(&s), "Page.handleJavaScriptDialog", reply, Duration::from_secs(5));
                                 });
                             }
                         }
@@ -271,6 +394,15 @@ impl Page {
                             && ev.params.get("sessionId").and_then(|s| s.as_str()) == Some(session.as_str()) =>
                         {
                             closed.store(true, Ordering::SeqCst)
+                        }
+                        Ok(ev) if ev.method == "Target.detachedFromTarget" => {
+                            if let Some(gone) = ev.params.get("sessionId").and_then(|s| s.as_str()) {
+                                sessions.lock().unwrap().remove(gone);
+                            }
+                        }
+                        // A frame in a process of its own: its console and requests are the page's too.
+                        Ok(ev) if ev.session.as_ref().is_some_and(|s| sessions.lock().unwrap().contains(s)) => {
+                            record(&mut logs.lock().unwrap(), &ev);
                         }
                         Ok(_) | Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                         Err(_) => break,
@@ -286,6 +418,58 @@ impl Page {
 
     pub fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         self.cdp.call(Some(&self.session), method, params)
+    }
+
+    /// Call `method` on the session of one of the page's frames. Chrome leaves a call unanswered when the
+    /// frame's process goes meanwhile, so the wait ends with the session.
+    pub(super) fn call_on(&self, session: &str, method: &str, params: Value) -> Result<Value, String> {
+        let deadline = Instant::now() + CALL_TIMEOUT;
+        self.cdp.call_while(Some(session), method, params, || Instant::now() < deadline && self.sessions.lock().unwrap().contains(session))
+    }
+
+    /// A browser-wide call.
+    pub(super) fn call_browser(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.cdp.call(None, method, params)
+    }
+
+    /// Record the events of `session` (a frame's) with the page's own.
+    pub(super) fn listen_to(&self, session: &str) {
+        self.sessions.lock().unwrap().insert(session.to_string());
+    }
+
+    /// Set (or, with `None`, clear) how dialogs are answered while the agent's action runs.
+    pub fn answer_dialogs(&self, answer: Option<DialogAnswer>) {
+        *self.answer.lock().unwrap() = answer;
+    }
+
+    /// The agent's own answer to dialogs, while an action of its with one runs.
+    pub fn dialog_answer(&self) -> Option<DialogAnswer> {
+        self.answer.lock().unwrap().clone()
+    }
+
+    /// Hold the agent to the outside site the user agreed to (`consent::origin_key`), or (`None`) end that.
+    pub fn hold_to(&self, site: Option<Option<String>>) {
+        *self.site.lock().unwrap() = site;
+    }
+
+    /// Fail when the page has moved to an outside site the user has not agreed to. A page can move at
+    /// any moment, so this comes right before each input and each reading, not once before an action.
+    pub(super) fn on_site(&self) -> Result<(), String> {
+        let Some(agreed) = self.site.lock().unwrap().clone() else { return Ok(()) };
+        if consent::same_site(&self.url(), &agreed) {
+            return Ok(());
+        }
+        Err("The page moved to an outside site the user has not agreed to; nothing more was done or read there".into())
+    }
+
+    /// Whether the page answers its dialogs itself, which it does until the panel takes it over.
+    pub(super) fn answers_dialogs(&self) -> bool {
+        self.auto_dialogs.load(Ordering::SeqCst)
+    }
+
+    /// Whether the agent's action hands the page its files, so no chooser is shown to the user.
+    pub fn is_uploading(&self) -> bool {
+        self.uploading.load(Ordering::SeqCst)
     }
 
     /// Hand the panel what a screencast cannot show: the page's select menus and cursor
@@ -361,149 +545,106 @@ impl Page {
         self.url_and_title().0
     }
 
-    /// Wait until `document.readyState` is `complete` (after a short settle).
-    pub fn wait_ready(&self, timeout: Duration) -> bool {
+    pub fn mark(&self) -> Mark {
+        self.logs.lock().unwrap().mark()
+    }
+
+    /// Wait until what started after `mark` is over: the page has drawn its answer to the action, a
+    /// navigation has loaded, and the requests sent since then have ended (long-lived ones, such as
+    /// event streams and web sockets, are not waited for). Returns what still runs at the end of
+    /// `timeout`, if anything.
+    pub fn settle(&self, mark: &Mark, timeout: Duration) -> Option<String> {
+        /// How long after a request ends the page may still send one that follows from it.
+        const FOLLOW_UP: Duration = Duration::from_millis(60);
         let deadline = Instant::now() + timeout;
-        std::thread::sleep(Duration::from_millis(150));
-        while Instant::now() < deadline {
-            if self.evaluate("document.readyState").ok().as_ref().and_then(|v| v.as_str()) == Some("complete") {
-                return true;
+        self.next_frames();
+        loop {
+            let (busy, quiet, requests) = {
+                let logs = self.logs.lock().unwrap();
+                let counts = |n: &&NetworkEntry| match n.resource_type.as_str() {
+                    "EventSource" | "WebSocket" | "Ping" | "Media" => false,
+                    // A frame's document may go to a process of its own, whose session hears the end.
+                    "Document" => n.frame == self.target_id,
+                    _ => true,
+                };
+                let running = logs.network_since(mark).filter(|n| !n.finished).filter(counts).last();
+                let busy = match running {
+                    Some(n) => Some(format!("{} {}", n.method, n.url)),
+                    None => logs.loading.then(|| "the page".to_string()),
+                };
+                let requests = logs.network_total > mark.network;
+                (busy, !requests || !logs.last_request.is_some_and(|t| t.elapsed() < FOLLOW_UP), requests)
+            };
+            if busy.is_none() && quiet {
+                if requests {
+                    self.next_frames();
+                }
+                return None;
             }
-            std::thread::sleep(Duration::from_millis(100));
+            if Instant::now() >= deadline {
+                return busy;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
-        false
+    }
+
+    /// Wait until the page has drawn twice, so what the last input changed is on it.
+    fn next_frames(&self) {
+        const FRAMES: &str = "new Promise((done) => { const t = setTimeout(done, 80); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); done(); })); })";
+        // It fails when a navigation takes the document away; the caller waits for that anyway.
+        if let Ok(world) = self.isolated_world("keryx-agent") {
+            let _ = self.evaluate_in(world, FRAMES, Duration::from_secs(2));
+        }
+    }
+
+    /// Wait for a navigation that was just asked for: until it has begun (a history step or a reload
+    /// is answered before that), then until it has settled.
+    fn wait_moved(&self, mark: &Mark) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let logs = self.logs.lock().unwrap();
+            if logs.moves > mark.moves {
+                break;
+            }
+            drop(logs);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.settle(mark, LOAD_TIMEOUT);
     }
 
     pub fn navigate(&self, url: &str) -> Result<(), String> {
+        let mark = self.mark();
         let r = self.call("Page.navigate", json!({ "url": url }))?;
         if let Some(e) = r.get("errorText").and_then(|e| e.as_str()).filter(|e| !e.is_empty()) {
             return Err(format!("Could not open {url}: {e}"));
         }
-        self.wait_ready(LOAD_TIMEOUT);
+        self.wait_moved(&mark);
         Ok(())
     }
 
-    pub fn history(&self, delta: i64) -> Result<(), String> {
+    /// Go `delta` steps through the tab's history; false when there is no such entry.
+    pub fn history(&self, delta: i64) -> Result<bool, String> {
         let h = self.call("Page.getNavigationHistory", json!({}))?;
         let index = h.get("currentIndex").and_then(|i| i.as_i64()).unwrap_or(0) + delta;
         let entries = h.get("entries").and_then(|e| e.as_array()).cloned().unwrap_or_default();
-        let Some(entry) = usize::try_from(index).ok().and_then(|i| entries.get(i)) else { return Ok(()) };
+        let Some(entry) = usize::try_from(index).ok().and_then(|i| entries.get(i)) else { return Ok(false) };
         let id = entry.get("id").and_then(|i| i.as_i64()).unwrap_or(0);
+        let mark = self.mark();
         self.call("Page.navigateToHistoryEntry", json!({ "entryId": id }))?;
-        self.wait_ready(LOAD_TIMEOUT);
-        Ok(())
+        self.wait_moved(&mark);
+        Ok(true)
     }
 
     pub fn reload(&self) -> Result<(), String> {
+        let mark = self.mark();
         self.call("Page.reload", json!({}))?;
-        self.wait_ready(LOAD_TIMEOUT);
+        self.wait_moved(&mark);
         Ok(())
-    }
-
-    /// The accessibility outline; refs from earlier snapshots stop working.
-    pub fn snapshot(&self) -> Result<Snapshot, String> {
-        let r = self.call("Accessibility.getFullAXTree", json!({}))?;
-        let nodes = r.get("nodes").and_then(|n| n.as_array()).cloned().unwrap_or_default();
-        let mut snap = snapshot::build(&nodes);
-        *self.refs.lock().unwrap() = std::mem::take(&mut snap.refs);
-        Ok(snap)
-    }
-
-    fn backend(&self, reference: &str) -> Result<i64, String> {
-        self.refs.lock().unwrap().get(reference).copied().ok_or_else(|| format!("Unknown or stale ref {reference}; take a new browser_snapshot"))
-    }
-
-    /// The element's border box in viewport coordinates, scrolled into view first.
-    fn element_box(&self, backend: i64) -> Result<(f64, f64, f64, f64), String> {
-        let _ = self.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend }));
-        let model = self.call("DOM.getBoxModel", json!({ "backendNodeId": backend })).map_err(|_| "The element has no box (it is hidden or gone)".to_string())?;
-        let quad: Vec<f64> = model
-            .get("model")
-            .and_then(|m| m.get("border"))
-            .and_then(|q| q.as_array())
-            .map(|a| a.iter().filter_map(|x| x.as_f64()).collect())
-            .unwrap_or_default();
-        quad_bounds(&quad).ok_or_else(|| "The element has no box".to_string())
-    }
-
-    fn mouse(&self, kind: &str, x: f64, y: f64, click_count: i64) -> Result<(), String> {
-        let mut p = json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": click_count });
-        if kind == "mouseMoved" {
-            p["button"] = json!("none");
-        }
-        self.call("Input.dispatchMouseEvent", p).map(|_| ())
-    }
-
-    /// A real click at the element's centre.
-    pub fn click(&self, reference: &str) -> Result<(), String> {
-        let (x, y, w, h) = self.element_box(self.backend(reference)?)?;
-        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-        self.mouse("mouseMoved", cx, cy, 0)?;
-        self.mouse("mousePressed", cx, cy, 1)?;
-        self.mouse("mouseReleased", cx, cy, 1)
-    }
-
-    /// Move the pointer over the element (hover menus, tooltips).
-    pub fn hover(&self, reference: &str) -> Result<(), String> {
-        let (x, y, w, h) = self.element_box(self.backend(reference)?)?;
-        self.mouse("mouseMoved", x + w / 2.0, y + h / 2.0, 0)
-    }
-
-    /// Replace the element's text with `text` as typed input; `submit` presses Enter.
-    pub fn type_text(&self, reference: &str, text: &str, submit: bool) -> Result<(), String> {
-        let backend = self.backend(reference)?;
-        let _ = self.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend }));
-        let obj = self.call("DOM.resolveNode", json!({ "backendNodeId": backend }))?;
-        let object_id = obj.get("object").and_then(|o| o.get("objectId")).and_then(|o| o.as_str()).ok_or("The element is gone")?;
-        let r = self.call(
-            "Runtime.callFunctionOn",
-            json!({
-                "objectId": object_id,
-                "returnByValue": true,
-                "functionDeclaration": "function () {
-                    if (this.type === 'password') return 'password';
-                    if (!('value' in this) && !this.isContentEditable) return 'not-text';
-                    this.focus();
-                    if (typeof this.select === 'function') this.select();
-                    else if (this.isContentEditable) {
-                        const r = document.createRange(); r.selectNodeContents(this);
-                        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
-                    }
-                    return 'ok';
-                }",
-            }),
-        )?;
-        match r.get("result").and_then(|v| v.get("value")).and_then(|v| v.as_str()) {
-            Some("password") => return Err("The agent does not type into password fields".into()),
-            Some("not-text") => return Err("This element does not take text".into()),
-            _ => {}
-        }
-        if text.is_empty() {
-            self.press_key("Backspace")?;
-        } else {
-            self.call("Input.insertText", json!({ "text": text }))?;
-        }
-        if submit {
-            self.press_key("Enter")?;
-        }
-        Ok(())
-    }
-
-    /// Press one named key (Enter, Tab, Escape, arrows, …) on the focused element.
-    pub fn press_key(&self, key: &str) -> Result<(), String> {
-        let (k, code, vk, text) = key_info(key).ok_or_else(|| format!("Unknown key {key}"))?;
-        let mut down = json!({ "type": "keyDown", "key": k, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk });
-        if !text.is_empty() {
-            down["text"] = json!(text);
-            down["unmodifiedText"] = json!(text);
-        }
-        self.call("Input.dispatchKeyEvent", down)?;
-        self.call("Input.dispatchKeyEvent", json!({ "type": "keyUp", "key": k, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk }))
-            .map(|_| ())
     }
 
     /// Image bytes of the viewport, the whole page, or one element.
     pub fn screenshot(&self, what: &Shot, format: &str) -> Result<Vec<u8>, String> {
+        self.on_site()?;
         let format = match format {
             "jpeg" | "jpg" => "jpeg",
             "webp" => "webp",
@@ -522,7 +663,7 @@ impl Page {
             }
             Shot::Element(_) | Shot::Clip(..) => {
                 let (x, y, w, h) = match what {
-                    Shot::Element(reference) => self.element_box(self.backend(reference)?)?,
+                    Shot::Element(l) => self.element_box(l)?,
                     Shot::Clip(x, y, w, h) => (*x, *y, *w, *h),
                     _ => unreachable!(),
                 };
@@ -536,8 +677,20 @@ impl Page {
             }
         }
         let r = self.call("Page.captureScreenshot", params)?;
+        // It may show a page that came while it was taken.
+        self.on_site()?;
         let data = r.get("data").and_then(|d| d.as_str()).ok_or("The browser returned no image")?;
         base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())
+    }
+
+    /// The dialogs the page opened since `mark`, in words.
+    pub fn dialogs_since(&self, mark: &Mark) -> Vec<String> {
+        self.logs.lock().unwrap().console_since(mark).filter(|e| e.level == "dialog").map(|e| e.text.clone()).collect()
+    }
+
+    /// What went wrong on the page since `mark`.
+    pub fn activity_since(&self, mark: &Mark) -> Activity {
+        self.logs.lock().unwrap().activity_since(mark)
     }
 
     pub fn console(&self, limit: usize) -> Vec<ConsoleEntry> {
@@ -630,6 +783,66 @@ mod tests {
     }
 
     #[test]
+    fn the_agents_answer_goes_to_dialogs_but_never_keeps_it_on_a_page() {
+        let yes = DialogAnswer { accept: true, text: Some("Ann".into()) };
+        assert_eq!(dialog_reply(&json!({ "type": "prompt" }), Some(&yes)), json!({ "accept": true, "promptText": "Ann" }));
+        let no = DialogAnswer { accept: false, text: Some("Ann".into()) };
+        assert_eq!(dialog_reply(&json!({ "type": "prompt" }), Some(&no)), json!({ "accept": false }));
+        assert_eq!(dialog_reply(&json!({ "type": "beforeunload" }), Some(&no)), json!({ "accept": true }));
+        assert_eq!(dialog_reply(&json!({ "type": "confirm" }), None), json!({ "accept": false }));
+    }
+
+    #[test]
+    fn a_mark_separates_what_came_after_it() {
+        let mut logs = Logs::default();
+        let say = |logs: &mut Logs, t: &str| record(logs, &ev("Runtime.consoleAPICalled", json!({ "type": "log", "args": [{ "value": t }] })));
+        for i in 0..(MAX_LOG + 10) {
+            say(&mut logs, &format!("old {i}"));
+        }
+        let mark = logs.mark();
+        assert_eq!(logs.console_since(&mark).count(), 0);
+        say(&mut logs, "new");
+        assert_eq!(logs.console_since(&mark).map(|e| e.text.as_str()).collect::<Vec<_>>(), ["new"]);
+        // More than the log keeps: what is left of it, and no overflow.
+        for _ in 0..(MAX_LOG * 2) {
+            say(&mut logs, "flood");
+        }
+        assert_eq!(logs.console_since(&mark).count(), MAX_LOG);
+    }
+
+    #[test]
+    fn a_failed_request_is_told_once_and_a_dropped_one_not_at_all() {
+        let mut logs = Logs::default();
+        let mark = logs.mark();
+        for (id, url) in [("1", "http://a/api"), ("2", "http://a/favicon.ico"), ("3", "http://a/old"), ("4", "http://a/ok")] {
+            record(&mut logs, &ev("Network.requestWillBeSent", json!({ "requestId": id, "request": { "method": "GET", "url": url } })));
+            let status = if id == "4" { 200 } else { 500 };
+            if id == "3" {
+                record(&mut logs, &ev("Network.loadingFailed", json!({ "requestId": id, "canceled": true })));
+            } else {
+                record(&mut logs, &ev("Network.responseReceived", json!({ "requestId": id, "response": { "status": status } })));
+            }
+        }
+        record(&mut logs, &ev("Log.entryAdded", json!({ "entry": { "level": "error", "text": "Failed to load resource: 500", "url": "http://a/api" } })));
+        record(&mut logs, &ev("Runtime.exceptionThrown", json!({ "exceptionDetails": { "text": "TypeError" } })));
+        assert_eq!(logs.activity_since(&mark), Activity { errors: vec!["TypeError".into()], failed: vec!["GET 500 http://a/api id=1".into()] });
+    }
+
+    #[test]
+    fn only_the_main_frame_loads_the_page() {
+        let mut logs = Logs::default();
+        record_main_frame(&mut logs, &ev("Page.frameStartedLoading", json!({ "frameId": "child" })), "main");
+        assert!(!logs.loading);
+        record_main_frame(&mut logs, &ev("Page.frameStartedLoading", json!({ "frameId": "main" })), "main");
+        record_main_frame(&mut logs, &ev("Page.frameNavigated", json!({ "frame": { "id": "main" } })), "main");
+        assert!(logs.loading);
+        assert_eq!((logs.documents, logs.moves), (1, 1));
+        record_main_frame(&mut logs, &ev("Page.navigatedWithinDocument", json!({ "frameId": "main" })), "main");
+        record_main_frame(&mut logs, &ev("Page.frameStoppedLoading", json!({ "frameId": "main" })), "main");
+        assert_eq!((logs.documents, logs.moves, logs.loading), (1, 2, false));
+    }
+
+    #[test]
     fn logs_are_capped() {
         let mut logs = Logs::default();
         for i in 0..(MAX_LOG + 10) {
@@ -637,18 +850,5 @@ mod tests {
         }
         assert_eq!(logs.console.len(), MAX_LOG);
         assert_eq!(logs.console.front().unwrap().text, "10");
-    }
-
-    #[test]
-    fn quads_give_boxes() {
-        let q = [10.0, 20.0, 110.0, 20.0, 110.0, 60.0, 10.0, 60.0];
-        assert_eq!(quad_bounds(&q), Some((10.0, 20.0, 100.0, 40.0)));
-        assert_eq!(quad_bounds(&[1.0]), None);
-    }
-
-    #[test]
-    fn known_keys_have_codes() {
-        assert_eq!(key_info("Enter"), Some(("Enter", "Enter", 13, "\r")));
-        assert!(key_info("F13").is_none());
     }
 }

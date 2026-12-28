@@ -5,19 +5,24 @@
 //! - `launch`: find Chrome, start it with a per-project profile and a debugging
 //!   port on 127.0.0.1, stop it with the window.
 //! - `cdp`: a CDP client over that port's WebSocket (calls, flat sessions, events).
-//! - `page`: one tab: navigation, an accessibility snapshot with refs, real input,
-//!   screenshots, and console and network logs.
+//! - `page`: one tab: navigation and waiting for it, screenshots, and console and
+//!   network logs.
+//! - `agent`: what the agent does on a page: locators, checked actions, frames.
+//! - `scenario`: the agent's steps, one at a time or a whole run in one call.
 //! - `snapshot`: the accessibility tree as the outline the agent reads.
 //!
 //! The panel's WebKit engine stays as the fallback (owner decision 3).
 
+pub mod agent;
 pub mod cdp;
 pub mod consent;
 pub mod cookies;
 pub mod engine;
 pub mod external;
+pub mod keys;
 pub mod launch;
 pub mod page;
+pub mod scenario;
 pub mod snapshot;
 pub mod tools;
 pub mod ws;

@@ -146,7 +146,7 @@
 .browser-body { position: relative; flex: 1; min-height: 0; display: flex; background: var(--bg-surface); }
 /* The Chromium engine's page: a screencast canvas the size of the panel body (the page's viewport). */
 .chrome-view { position: absolute; inset: 0; overflow: hidden; background: var(--bg-paper); outline: none; }
-.chrome-view canvas { display: block; width: 100%; height: 100%; cursor: default; }
+.chrome-view canvas { display: block; width: 100%; height: 100%; margin: 0 auto; cursor: default; }
 .chrome-keys { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; border: 0; padding: 0; resize: none; pointer-events: none; }
 /* A page's select, drawn by the panel where the user pressed (the screencast has no popups). */
 .chrome-menu {
