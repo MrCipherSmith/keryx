@@ -320,7 +320,10 @@ jobs:
           case "$GITHUB_REF_NAME" in
             *-*-*) PRERELEASE="--prerelease" ;;
           esac
+          # Never "latest": scripts/install-binary.sh and the Team Hub installer take the CLI from releases/latest,
+          # and a Desktop release published after the CLI one would answer them with a 404.
           gh release create "$GITHUB_REF_NAME" \
+            --latest=false \
             --title "Keryx Desktop ${GITHUB_REF_NAME#desktop-v}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             $PRERELEASE \
