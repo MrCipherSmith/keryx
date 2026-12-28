@@ -11,17 +11,46 @@ Microsoft HAX, Google PAIR and others. Every guideline has an ID (`FRM-12`, `NAV
 `AI-30`), a rule, concrete values for building, a review check, evidence links and a
 confidence level. The UI skills that already ship with keryx use it.
 
-## The four UI skills and who does what
+## The five UI skills and who does what
 
 | Skill | Use it to | Reads `ux-guidelines`? |
 |---|---|---|
 | `ui-direction` | Pick a visual concept before any UI code; writes `DESIGN.md` | States and navigation for app screens come from its checklists |
 | `ui-craft` | Build or restyle the UI from `DESIGN.md` | Step 5 runs `ux-guidelines` build mode for the surface; the report lists guideline IDs left unmet |
+| `folio` | Make one standalone HTML page to read, share or export to PDF | For the states of an interactive control |
 | `review-ui-ux` | Review a UI diff or a rendered page (dispatched by `review-orchestrator`) | Pass 2 maps each usability problem to a guideline ID |
 | `ux-guidelines` | Look up a best practice, get the rule set for a screen, or run a standalone heuristic inspection | — |
 
 `ux-guidelines` is not a second reviewer: an orchestrated review still has one UI/UX lens,
 `review-ui-ux`, and one finding per defect.
+
+## Make a folio
+
+A folio is one HTML file with everything inside it: a report, a comparison, an explainer, a plan.
+It opens without a network, fits a 360 px panel and a full window, has a light and a dark theme,
+and prints to a clean PDF. Ask in plain words: "make a folio that compares the three storage
+options". The agent writes it to `.keryx/folios/<name>.html`.
+
+Before any code the skill settles six things: the reader's question, the answer, a real-world
+model for the layout, the typefaces, the colour and the one big element. It also lists the
+defaults to refuse, taken from pages agents made without it. Two scripts ship with the skill, and
+you can run them yourself:
+
+```console
+$ S=.metaproject/skills/gdskills/quality/folio/scripts
+$ bun $S/embed-fonts.mjs page.html "PT Sans:wght@400;700"
+$ bun $S/check-folio.mjs page.html --out /tmp/folio
+```
+
+- `embed-fonts.mjs` downloads the needed parts of a Google Fonts family and puts them into the
+  file. It sends only the family name, and refuses a family without the page's letters.
+- `check-folio.mjs` finds network use and blocked browser features, then opens the page in the
+  Chrome, Chromium or Edge installed on the machine. It reports sideways scrolling, overlapping
+  text, low contrast and script errors in both themes and in print, and saves screenshots and the
+  PDF. Without such a browser it checks the source only and says so.
+
+The check cannot judge taste. A page without errors can still be dull, so the skill makes the
+agent look at the screenshots too.
 
 ## Ask for a best practice
 

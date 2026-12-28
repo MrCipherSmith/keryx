@@ -1,0 +1,58 @@
+/* Mechanics every folio needs, and no look. Copy into the page's <style>, then set the tokens.
+   Dark tokens sit under `screen`, so a page printed from the dark theme comes out light. */
+:root {
+  color-scheme: light dark;
+  --ground: #fff;
+  --ink: #111;
+  --muted: #555;
+  --line: #ccc;
+  --accent: #111;
+}
+@media screen and (prefers-color-scheme: dark) {
+  :root {
+    --ground: #111;
+    --ink: #eee;
+    --muted: #aaa;
+    --line: #444;
+    --accent: #eee;
+  }
+}
+*, ::before, ::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 1rem; }
+body { margin: 0; background: var(--ground); color: var(--ink); overflow-wrap: break-word; }
+h1, h2, h3 { text-wrap: balance; }
+img, svg { max-width: 100%; height: auto; }
+table { border-collapse: collapse; }
+/* Keeps `--flag` in one piece, at the size of the text around it. Put class="long" on a command
+   that is wider than a phone. */
+code { font-size: inherit; white-space: nowrap; }
+code.long { white-space: normal; overflow-wrap: anywhere; }
+th { text-align: start; }
+.num { font-variant-numeric: tabular-nums; text-align: end; }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+/* A table wider than a phone scrolls in here, never the page. Give the wrapper tabindex="0",
+   role="region" and an aria-label, and keep the first column in place. */
+.scroll-x { overflow-x: auto; }
+.scroll-x :is(th, td):first-child { position: sticky; inset-inline-start: 0; background: var(--ground); }
+
+/* A4 is about 680px wide between these margins, so a bare `(max-width: 700px)` puts the phone
+   layout on paper. Write phone rules as `@media screen and (max-width: …)`,
+   or wide rules as `@media print, (min-width: …)`. */
+@page { size: A4; margin: 16mm 15mm 18mm; }
+@media print {
+  html { font-size: 10.5pt; }
+  body { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  /* Grid and flex rows split badly across pages: turn a page-long one back into blocks here. */
+  table, figure, svg, pre, blockquote, li { break-inside: avoid; }
+  table.long { break-inside: auto; }
+  tr { break-inside: avoid; }
+  thead { display: table-header-group; }
+  h1, h2, h3, caption { break-after: avoid; }
+  p { orphans: 3; widows: 3; }
+  .scroll-x { overflow: visible; }
+  .scroll-x :is(th, td):first-child { position: static; }
+  [hidden]:not([data-screen-only]) { display: revert !important; }
+  details::details-content { content-visibility: visible; block-size: auto; opacity: 1; }
+  [data-screen-only] { display: none !important; }
+}

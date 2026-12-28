@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`folio` skill: a beautiful HTML page to read, share or export to PDF.** Ask the agent for a folio (фолио) and it makes one self-contained file: a report, a comparison, an explainer. The skill settles the reader, the answer, the layout model, the typefaces and the colour before any code, and names the default AI looks to refuse. Two scripts ship with it: one puts the typefaces into the file, one opens the page offline and checks width, contrast, overlapping text, both themes and the PDF. See [Make a folio](docs/docs/guides/build-and-review-ui.md#make-a-folio).
+
 ## [1.0.3] - 2026-12-28
 
 CLI 1.0.3 with Keryx Desktop 0.6.3. The assistant takes photos and files from Telegram, models see pictures, and Keryx Desktop has a calmer chat and lists the sessions the assistant created. A team can install and update its own set of skills and rules. Long sessions, agent hooks, code graph builds and the background service use much less CPU.
