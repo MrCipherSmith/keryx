@@ -430,7 +430,7 @@ pub(super) fn request(target: &RemoteProject, command: &str, args: &Value) -> Re
     match command {
         "git_repository" => Ok(json!(git(target, &["config", "--local", "--get", "remote.origin.url"]).ok().as_deref().and_then(gitinfo::github_repository_from_origin))),
         "git_info" => {
-            let raw = git(target, &["status", "--porcelain=v2", "--branch"])?;
+            let raw = git(target, &["status", "--porcelain=v2", "--branch", "--untracked-files=all"])?;
             let mut info = gitinfo::parse_status(&raw);
             // Compare absolute paths reported by Git on the host, never resolve them on the Desktop.
             if let Ok(rev) = git(target, &["rev-parse","--path-format=absolute","--git-dir","--git-common-dir","--show-toplevel"]) {

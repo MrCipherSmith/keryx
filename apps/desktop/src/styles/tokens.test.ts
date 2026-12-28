@@ -246,6 +246,37 @@ describe("Desktop colour tokens", () => {
   });
 });
 
+describe("Desktop text contrast", () => {
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    }) as [number, number, number];
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a: string, b: string) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const sheet = (rel: string) => sources.find((s) => s.rel === rel)!.code;
+
+  test("the quietest text of every light palette reads at 4.5:1 on every background it sits on", () => {
+    const palettes = [
+      ...rules(sheet("styles/tokens.css")).filter(([prelude]) => prelude === ":root"),
+      ...rules(sheet("styles/themes.css")).filter(([prelude]) => prelude.includes('[data-theme="light"]')),
+    ];
+    expect(palettes.length).toBeGreaterThan(3);
+    const low = palettes.flatMap(([prelude, body]) => {
+      const tokens = declarations(body);
+      return ["--bg-canvas", "--bg-surface", "--bg-sunken", "--bg-selected"].flatMap((bg) => {
+        const ratio = contrast(tokens.get("--fg-subtle")!, tokens.get(bg)!);
+        return ratio < 4.5 ? [`${prelude} ${bg} ${ratio.toFixed(2)}`] : [];
+      });
+    });
+    expect(low).toEqual([]);
+  });
+});
+
 describe("the scanner itself", () => {
   const file = (rel: string, raw: string): Source => ({ rel, raw, code: stripComments(raw, rel.endsWith(".css")) });
 

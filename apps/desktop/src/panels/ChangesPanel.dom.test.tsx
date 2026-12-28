@@ -235,3 +235,18 @@ test("returning from Settings refreshes an unchanged diff and preserves its sele
   expect(host.querySelector(".changes-line.is-selected")).toBe(gutter("new", 11).closest(".changes-line"));
   expect(host.querySelector("textarea")?.value).toBe("Check this line");
 });
+
+test("keryx's own files are counted in the total but wait in a folded group", async () => {
+  await mount(fake({ files: [
+    { path: "src/a.ts", status: "M", staged: false },
+    { path: ".metaproject/index.md", status: "M", staged: false },
+    { path: ".metaproject/data/x.json", status: "?", staged: false },
+  ] }));
+  expect(host.querySelector(".changes-head")?.textContent).toContain("3 changed files");
+  expect(host.querySelectorAll(".changes-file")).toHaveLength(1);
+  const group = host.querySelector<HTMLButtonElement>(".changes-group")!;
+  expect(group.textContent).toBe("Keryx service files · 2");
+  await click(group);
+  expect(group.getAttribute("aria-expanded")).toBe("true");
+  expect(host.querySelectorAll(".changes-file")).toHaveLength(3);
+});

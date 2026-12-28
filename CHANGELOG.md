@@ -16,6 +16,14 @@ All notable changes to `keryx` are documented here. The format follows
 ### Changed
 
 - The assistant may answer more permission requests of the project sessions it drives by itself: reads of GitHub (`gh pr list`, `gh api` GET), the usual build and test tools, and programs that only print. Deleting, pushing, credentials, changes on GitHub, code written on the command line and programs keryx does not know still wait for you.
+- Keryx Desktop: a calmer chat.
+  - Several tool calls in a row are one line ("Read 3 files, ran 2 commands"); click it for the calls.
+  - An approval says in words what a command deletes and which host it talks to, and then has no **Always allow**. A file change is a coloured diff with the file's name.
+  - While keryx waits for your approval or answer, the chat, the title bar and the message box say so instead of "working".
+  - A call you rejected says "Rejected by you", not "failed". Stop leaves one line, "Stopped by you".
+  - The plan is one line until you open it. Queued messages show their full text, with the buttons on hover or focus.
+  - In a narrow window the side panel opens over the chat instead of squeezing it.
+  - Secondary text is darker in the light themes. On macOS the window's name is no longer drawn above the app's own title.
 - `keryx health run --changed` lists, and counts in the gate, only findings in changed and untracked files. Until now it reported the whole project. Failing tests always count, scores still cover the whole project, and the output says how many findings were left out. `keryx flow complete` still judges all of them.
 - When the provider limits requests, `keryx review next --run` and the `review_dispatch` tool retry the limited reviewers with half as many at once, at most twice, instead of once at full width.
 - `keryx review agents` refuses a plan in which a validator is the same agent as one whose work it checks.
@@ -25,6 +33,8 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- Keryx Desktop: the changed files counter shows the number of files the Changes tab lists; a new folder counted as one. The tab keeps files under `.metaproject/` in a folded group, and the number on the **Code** button leaves them out.
+- Keryx Desktop: **New session** shows the empty session you already have open instead of adding another one to the list.
 - Stopping a turn while keryx checks a message or a tool call ends it at once. Until now the stop waited for the check, and a Hub session whose check took more than 2 seconds needed manual recovery. A message stopped during its check is not sent to the model and does not enter the conversation.
 - On a slow or busy computer, `keryx shell` no longer refuses an ordinary message or tool call because a built-in security or routing check needed more than 5 seconds to start. These checks now have 15 seconds. One that fails or runs out of time still refuses.
 - The queue of the gdwiki `post-commit` hook no longer grows without limit: over 5 MiB it is moved to `freshness-queue.1.jsonl`, which replaces the older one. Run `keryx update --hooks` to get the new hook.

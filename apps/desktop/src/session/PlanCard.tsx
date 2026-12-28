@@ -9,7 +9,7 @@ const PLAN_ICON = { pending: "circle", in_progress: "circleDot", completed: "cir
 export function PlanCard({ plan, updatedAt, turnStartedAt, busy }: {
   plan: PlanEntry[]; updatedAt: number | null; turnStartedAt: number | null; busy: boolean;
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   // The staleness line is the only part of the card that changes with time alone: tick only while the agent works.
   useEffect(() => {
@@ -20,7 +20,8 @@ export function PlanCard({ plan, updatedAt, turnStartedAt, busy }: {
   }, [busy]);
   const done = plan.filter((p) => p.status === "completed").length;
   const currentIndex = plan.findIndex((p) => p.status === "in_progress");
-  const current = currentIndex < 0 ? undefined : plan[currentIndex];
+  // Folded, the plan is one line: the step in progress, else the next one to do.
+  const current = currentIndex < 0 ? plan.find((p) => p.status === "pending") : plan[currentIndex];
   const staleMinutes = planStaleMinutes(plan, { updatedAt, turnStartedAt, busy, now });
   // A long plan scrolls inside the card: keep the step in progress in view as it moves down the list. The list's own
   // scrollTop, not scrollIntoView, so the transcript behind the dock never jumps.

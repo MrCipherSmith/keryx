@@ -587,8 +587,11 @@ they do in `keryx shell`.
   Settings can switch sending to ⌘Enter.
 - `/` opens the list of commands the session offers.
 - Esc while a turn runs stops it.
-- The answer streams in. Reasoning is folded; tool calls show as compact rows
-  you can expand for arguments and output.
+- The answer streams in. Reasoning is folded. Several tool calls in a row are
+  one line, such as "Read 3 files, ran 2 commands · 1 failed"; click it to see
+  the calls, and a call to see its arguments and output. A call you rejected
+  says **Rejected by you**. While a turn waits for your approval or answer, the
+  chat, the title bar and the session list say so instead of "working".
 - The toolbar above the composer switches the model and the permission mode.
   The model menu has a search box (every word you type must match) and a
   **Free only** checkbox; free models carry a `free` hint. The list stays
@@ -609,7 +612,8 @@ they do in `keryx shell`.
   keryx knows no levels for shows no reasoning chip; `/reasoning` still works
   there. The assistant chat's composer has the same chip, and the session Info
   panel shows the same level.
-- The plan the agent keeps and the session's token usage are shown alongside
+- The plan the agent keeps is one line above the message box, with the current
+  step; click it for all steps. The session's token usage is shown alongside
   the conversation.
 - A finished turn has a row under it. **Copy reply** copies the turn's closing
   message. The speaker button reads a spoken recap of it aloud (the button then
@@ -640,7 +644,11 @@ above the message box, next to Plan and Queued messages. It shows exactly what
 will run and why keryx asks (content from an untrusted source, credentials, a
 destructive call, a publish lease, an agent launch, a hook, or an always-ask
 rule; a routine ask shows no reason). When keryx offers it, the card also has
-allow or deny "for the rest of this session". You can keep using the built-in
+allow or deny "for the rest of this session". When the command deletes files or
+exchanges data with another host, the card says so in words, such as "Deletes
+build with everything inside.", and has no **Always allow**. These words are a
+hint read from the command's text: a script can do more than its command line
+shows. A file change is shown as a coloured diff with the file's name. You can keep using the built-in
 browser, other views and other sessions while it waits. The card shows only in
 its own session: from Settings, Flows or a board, the marks in the sidebar say
 that a session waits.
@@ -698,7 +706,8 @@ current turn. Side needs a keryx version that advertises the Side extension.
 ### Sessions
 
 The session list holds this project's keryx sessions, the same store
-`keryx shell` uses. ⌘N starts a new one; picking an old one loads it. A
+`keryx shell` uses. ⌘N starts a new one, or shows the empty one you already
+have open; picking an old one loads it. A
 session another `keryx shell` currently holds cannot be opened at the same
 time; the app says so.
 
@@ -904,7 +913,9 @@ subagents and tasks; the Pull requests indicator sits on the **GitHub** button.
   files), model, permission mode, keryx version, context use, and tokens for
   the whole session, the latest turn and the last model call. Schedule runs
   are listed under Schedules.
-- **Code** has **Changes** and **Files**.
+- **Code** has **Changes** and **Files**. Changes lists files under
+  `.metaproject/` in a folded group, **Keryx service files**; they are part of
+  the total, but not of the number on the **Code** button.
 - **Terminal** shows tabs and task output from the current session, plus project-wide terminals such as Setup and GitHub sign-in. Switching sessions does not start another shell; use **New terminal**. An agent can read its own session’s terminal tabs and the project-wide ones, and runs commands only in tabs of its own session.
 - **Browser** keeps open pages and picked elements with their originating session. This does not change the browser profile or sign-in settings. Background activity does not switch the sidebar to another session.
 - **Browser** adds **Open in Chrome**, optional **Use Chrome's sign-in** for the
@@ -914,6 +925,9 @@ subagents and tasks; the Pull requests indicator sits on the **GitHub** button.
   keeps its own.
 - **GitHub** shows compact pull request and issue lists; **Open PR board** or **Open Issues board** opens the
   full board over the window.
+
+In a window too narrow for the panel and a readable chat, the panel opens over
+the chat instead of squeezing it.
 
 The panel remembers the open group and each group's tab. The title bar no
 longer has the session info, activity, terminal and browser toggles; the menu

@@ -29,3 +29,8 @@ test("the dev bridge reads a real detached checkout with its complete HEAD", asy
     await rm(cwd, { recursive: true, force: true });
   }
 });
+
+test("the browser bridge counts keryx's own files apart, as the native backend does", () => {
+  const info = parseGitInfo("# branch.head main\n1 .M N... 100644 100644 100644 a b .metaproject/index.md\n2 R. N... 100644 100644 100644 a b R100 .metaproject/b c.md\told.md\nu UU N... 1 2 3 4 a b c .metaproject/u.md\n? .metaproject/data/x.json\n? \".metaproject/caf\\303\\251.md\"\n? src/.metaproject/x\n? .metaproject-old/x\n");
+  expect([info.changed, info.service]).toEqual([7, 5]);
+});

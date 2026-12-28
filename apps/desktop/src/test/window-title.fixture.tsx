@@ -70,6 +70,12 @@ mockIPC(async (cmd, args) => {
         result = { sessionId: `new-${++newSessions}` };
       }
       await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", id, result }));
+      // As keryx does: a new session is announced with a placeholder title.
+      if (method === "session/new") {
+        await emit("acp://message", JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: {
+          sessionId: `new-${newSessions}`, update: { sessionUpdate: "session_info_update", title: "New session" },
+        } }));
+      }
       return;
     }
     default: return null;
@@ -166,6 +172,7 @@ try {
   const shownApproval = () => [...document.querySelectorAll<HTMLElement>("[data-permission-card]")].find(el => !el.closest("[hidden]"));
   let approval = shownApproval();
   assert.ok(approval);
+  assert.equal(host.querySelector(".conn")?.textContent, "Waiting for you", "a request that waits for the user is not called work");
   assert.ok(approval.contains(document.activeElement), "selecting another waiting session focuses its approval");
   await React.act(async () => {
     await emit("projects://open-session", saved.sessionId);
@@ -260,6 +267,20 @@ try {
   await until("New session — project (SSH: qa-host)");
   await click("Flows", ".project-views button");
   await until("Flows — project (SSH: qa-host)");
+
+  // New session with an empty one at hand shows that one; once it has a message, a new one is made.
+  await click("Sessions", ".project-views button");
+  const newSessionKey = () => React.act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", metaKey: true, ctrlKey: true, bubbles: true, cancelable: true }));
+  });
+  const before = newSessions;
+  await newSessionKey();
+  await newSessionKey();
+  assert.equal(newSessions, before, "an empty session is reused");
+  turnGate = Promise.resolve();
+  await send("First message");
+  await newSessionKey();
+  assert.equal(newSessions, before + 1, "a used session is not reused");
 } finally {
   await React.act(() => root.unmount());
   clearMocks();

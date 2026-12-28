@@ -35,6 +35,9 @@ export function extendSelection(current: Selection | null, side: Side, line: num
   return { side, anchor: line, start: line, end: line };
 }
 
+/** keryx's own records in the project: real changes, but rarely the ones the user came to see. */
+const isServiceFile = (f: ChangedFile) => f.path.startsWith(".metaproject/");
+
 const STATUS_TITLE: Record<ChangedFile["status"], string> = { M: "Modified", A: "Added", D: "Deleted", R: "Renamed", "?": "Untracked" };
 
 /** The changed files of the project and the diff of one of them; a line can be commented on for the next message. */
@@ -50,7 +53,7 @@ export function ChangesPanel({ cwd, visible = true, canComment, onComment, onRev
 }) {
   const [list, setList] = useState<Loaded<{ files: ChangedFile[]; truncated: boolean }>>({ state: "loading" });
   const [selected, setSelected] = useState<string | null>(null);
-  const [showFiles, setShowFiles] = useState(FILE_CAP);
+  const [showService, setShowService] = useState(false);
   const seq = useRef(0);
   const [revision] = useWorktreeRefresh(cwd, visible);
 
@@ -93,6 +96,10 @@ export function ChangesPanel({ cwd, visible = true, canComment, onComment, onRev
   }, [cwd, refresh, api, visible]);
 
   const files = list.state === "ready" ? list.value.files : null;
+  const { own, service } = useMemo(() => ({
+    own: files?.filter((f) => !isServiceFile(f)) ?? [],
+    service: files?.filter(isServiceFile) ?? [],
+  }), [files]);
   useEffect(() => {
     if (files && selected && !files.some((f) => f.path === selected)) setSelected(null);
   }, [files, selected]);
@@ -114,15 +121,15 @@ export function ChangesPanel({ cwd, visible = true, canComment, onComment, onRev
       {list.state === "error" ? <div className="changes-note changes-error" role="alert">{list.message}</div> : null}
       {files && files.length > 0 ? (
         <>
-          <ul className="changes-files" aria-label="Changed files">
-            {files.slice(0, showFiles).map((f) => (
-              <FileRow key={f.path} file={f} selected={f.path === selected} onSelect={setSelected} />
-            ))}
-          </ul>
-          {files.length > showFiles ? (
-            <Button type="button" size="sm" className="changes-more" onClick={() => setShowFiles((n) => n + FILE_CAP)}>
-              Show {Math.min(FILE_CAP, files.length - showFiles)} more
-            </Button>
+          {own.length > 0 ? <FileList label="Changed files" files={own} selected={selected} onSelect={setSelected} /> : null}
+          {service.length > 0 ? (
+            <>
+              <button type="button" className="changes-group" aria-expanded={showService} onClick={() => setShowService((x) => !x)}>
+                <Icon name={showService ? "chevronDown" : "chevronRight"} size={12} />
+                Keryx service files · {service.length}
+              </button>
+              {showService ? <FileList label="Keryx service files" files={service} selected={selected} onSelect={setSelected} /> : null}
+            </>
           ) : null}
           {list.state === "ready" && list.value.truncated ? (
             <div className="changes-note" role="status">Only the first {files.length} changed files are listed.</div>
@@ -135,6 +142,25 @@ export function ChangesPanel({ cwd, visible = true, canComment, onComment, onRev
         <div className="changes-note">Select a file to see its diff.</div>
       ) : null}
     </div>
+  );
+}
+
+/** One group of the list, `FILE_CAP` rows at a time. */
+function FileList({ label, files, selected, onSelect }: { label: string; files: ChangedFile[]; selected: string | null; onSelect: (path: string) => void }) {
+  const [shown, setShown] = useState(FILE_CAP);
+  return (
+    <>
+      <ul className="changes-files" aria-label={label}>
+        {files.slice(0, shown).map((f) => (
+          <FileRow key={f.path} file={f} selected={f.path === selected} onSelect={onSelect} />
+        ))}
+      </ul>
+      {files.length > shown ? (
+        <Button type="button" size="sm" className="changes-more" onClick={() => setShown((n) => n + FILE_CAP)}>
+          Show {Math.min(FILE_CAP, files.length - shown)} more
+        </Button>
+      ) : null}
+    </>
   );
 }
 

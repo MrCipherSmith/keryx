@@ -346,6 +346,8 @@ export interface GitInfo {
   ahead: number;
   behind: number;
   changed: number;
+  /** How many of them are keryx's own, under `.metaproject/`. */
+  service?: number;
   /** The folder's name when it is a linked git worktree, `null` in the main checkout. */
   worktree: string | null;
 }
