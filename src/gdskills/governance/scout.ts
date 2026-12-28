@@ -369,10 +369,28 @@ export function joinAsSentences(parts: readonly string[]): string {
     .join(" ");
 }
 
+/**
+ * The last token set of each entry and field, with the text it was made from.
+ * Every selection check scores the whole catalog, so without this a run over
+ * all triggers tokenizes each entry thousands of times. The text is compared
+ * on reuse, so an entry changed in place is tokenized again.
+ */
+const entryTokenCache = new WeakMap<CatalogEntry, Map<LexicalField, { readonly text: string; readonly tokens: ReadonlySet<string> }>>();
+
 /** `name + description` (+ `triggers` when `field` is `"full"`), tokenized and stemmed (via `lexicalTokens`, which always strips exclusion-clause text for an entry — flow 334) — the text an entry is scored on. */
-function entryLexicalTokens(entry: CatalogEntry, field: LexicalField): Set<string> {
+function entryLexicalTokens(entry: CatalogEntry, field: LexicalField): ReadonlySet<string> {
   const parts = field === "full" ? [entry.name, entry.description, ...entry.triggers] : [entry.name, entry.description];
-  return lexicalTokens(joinAsSentences(parts), { stripExclusions: true });
+  const text = joinAsSentences(parts);
+  let byField = entryTokenCache.get(entry);
+  const cached = byField?.get(field);
+  if (cached?.text === text) return cached.tokens;
+  const tokens = lexicalTokens(text, { stripExclusions: true });
+  if (byField === undefined) {
+    byField = new Map();
+    entryTokenCache.set(entry, byField);
+  }
+  byField.set(field, { text, tokens });
+  return tokens;
 }
 
 interface LexicalIndex {

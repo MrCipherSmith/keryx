@@ -5,6 +5,38 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-28
+
+CLI 1.0.3 with Keryx Desktop 0.6.3. The assistant takes photos and files from Telegram, models see pictures, and Keryx Desktop has a calmer chat and lists the sessions the assistant created. A team can install and update its own set of skills and rules. Long sessions, agent hooks, code graph builds and the background service use much less CPU.
+
+Before you update:
+
+- Update the CLI, Keryx Desktop and the background service (`keryx serve`) together. With one of them older, a session's request does not show its buttons in the assistant chat.
+- Run `keryx update --hooks` in a project to get the new `post-commit` and `pre-push` hooks.
+- The assistant now answers more permission requests of the project sessions it drives by itself. The list is under Changed.
+- `keryx skills verify --all --json-legacy-array` is gone. Read `results` from the object that `--json` prints.
+- A project skill with an `Origin:` only in its frontmatter is skipped by `keryx skills update --all` from this version. Run `keryx skills update <module>/<name> --from <origin>` once to record it.
+
+### Live check
+
+- Run by: MrCipherSmith, on 2026-12-28; an agent pressed the buttons on their Mac at their request
+- Build: packed keryx 1.0.3 and Keryx Desktop 0.6.3 (ad-hoc signed test build), both from 8b6b4cca3, with the real bot and group
+- Result: pass, all five steps. In step 2 the card had already lost its buttons, so the refusal of an old button was not tried. Also passed: a session's permission request denied from its card in the assistant chat, and a photo and a text file sent in Telegram, both read correctly by a live model (`openai-codex`)
+
+Seen in the live check, not fixed in this release:
+
+- A request closed by quitting Keryx Desktop reads "Rejected by you" in the session after reopening, although nobody rejected it.
+- The progress line in Telegram can show a received file's name as `[REDACTED:phone]`. The file is still read.
+
+Not checked at the release:
+
+- Of what Telegram can send, only a photo and a text file were tried with a real bot; albums, videos, GIFs and stickers ran against a stand-in. Pictures were tried live with `openai-codex` only.
+- The fixes for a stopped agent and for its endpoint were checked in the browser version of Keryx Desktop only.
+- The GitHub and Reviews screens of Keryx Desktop were not looked at.
+- Stop for an external agent was tried live with a stand-in for `claude`, not with the real one or `codex-cli`.
+- The size check for new Hub sessions was run on real folders, but not through a live Hub. The slower checkout measurement of `keryx serve` was not run against a live Hub, and the background packing of rewind not in a live `keryx shell`.
+- Skill overlays were run end to end on a temporary project with a local git repository, but not with a real `https` or `ssh` git host, not on Windows and not in a live `keryx shell`.
+
 ### Added
 
 - **Keryx Desktop: the Assistant screen lists the sessions the assistant created in your projects.** Sessions that need you come first, then the working ones, then the recent ones. Each row has a status icon with its words, the project's label and the time of the last activity, and a click opens the session in its own project, also when that project is closed. Sessions the assistant created before the update are found once, where their history shows it. `keryx assistant status --json` has the same list as `createdSessions`.
@@ -12,10 +44,13 @@ All notable changes to `keryx` are documented here. The format follows
 - In `keryx shell`, a running external agent (`claude-cli`, `codex-cli`) opens in the Work card with its own transcript, details and launch command, and a **Stop** button. When it goes quiet for two minutes, nears its cost or time limit, seems to ask a question, or works outside its worktree, that is shown there, in the Desktop chat log and by `keryx agents external run` as a warning.
 - The assistant takes photos, documents, videos, GIFs and stickers sent to it in Telegram, with their captions; an album is one message. Until now such a message was dropped without an answer, caption included. The files are saved in `~/.keryx/assistant/telegram-files` (up to 20 MB each, kept 7 days) and the chat gets their paths. It opens text files and pictures itself.
 - Models see pictures. `read_file` opens a PNG, JPEG, GIF or WebP file by its path and the picture goes to the model with the result, on every provider: Claude, OpenAI and Codex, Gemini, and OpenAI-compatible gateways including Ollama. It opens pictures in the project, and by path the files you attach in Desktop or send in Telegram. The limit is 7 MB and 8000 px a side. A model that takes no pictures is told so, and the conversation goes on.
+- **Skill overlays: `keryx skills overlay install|update`.** Installs a team's whole set of project skills and rules from a folder or a git repository (`--ref`, `--path`) and updates it later. What you edited is kept and reported, and `--force` replaces it. An entry of the source that cannot be read never counts as dropped. When the source gains another folder layout, the installed one is still read; only `overlay update --path` moves to the other. When installed skills or rules that you did not edit moved to another layout, the run stops, removes nothing and prints that command. A rule at a name keryx moved out of `core/` is installed where reviewers read it (`core/git-rules.mdc` as `process/git-rules.mdc`). The source, the layout read from it and the file hashes are recorded in `.metaproject/project-skills/overlay.json`. See [Skill overlays](docs/docs/cli-reference.md#skill-overlays).
+- **`keryx review reviewers` shows whether a project reviewer was edited:** `local`, `unmodified` or `modified`, on a `copy:` line and as `copyState` in `--json`. To tell, `keryx skills import`, `create` and `update` now record an `Installed Hash` line in the `SKILL.md` header of a skill with an origin.
+- The `skills_catalog` and `skill_load` tools of `keryx shell` see the project's own skills in `.metaproject/project-skills/`, marked `project`. A catalog too long for one tool result has its descriptions and triggers cut, and its first line says so. A name that two modules share is refused with the paths to load by.
 
 ### Changed
 
-- The assistant may answer more permission requests of the project sessions it drives by itself: reads of GitHub (`gh pr list`, `gh api` GET), the usual build and test tools, and programs that only print. Deleting, pushing, credentials, changes on GitHub, code written on the command line and programs keryx does not know still wait for you.
+- The assistant may answer more permission requests of the project sessions it drives by itself: reads of GitHub (`gh pr list`, `gh api` GET), the usual build and test tools, and programs that only print. When a session asks about deleting, pushing, credentials, changes on GitHub, code written on the command line or a program keryx does not know, that request still waits for you. A session in Trust mode does not ask about an ordinary command, a plain `rm <file>` included, and a session the assistant opens takes the mode of the assistant chat.
 - Keryx Desktop: a calmer chat.
   - Several tool calls in a row are one line ("Read 3 files, ran 2 commands"); click it for the calls.
   - An approval says in words what a command deletes and which host it talks to, and then has no **Always allow**. A file change is a coloured diff with the file's name.
@@ -30,6 +65,16 @@ All notable changes to `keryx` are documented here. The format follows
 - `keryx ctx rg`, `read`, `run` and `diff` load only the small bundle the hooks use, so they start several times faster. Their output is the same.
 - The gdgraph `post-commit` hook rebuilds the graph in the background, so a commit no longer waits for it. One build runs at a time per checkout, and a commit made meanwhile is built after it. Right after a commit the graph can still be the previous one. `KERYX_GDGRAPH_HOOK_REBUILD=wait` restores the old behaviour. Run `keryx update --hooks` to get the new hook.
 - The security `pre-push` hook scans all pushed files in one process instead of starting keryx once per file. The verdict for each file is the same. `keryx security scan --files-from <list|->` is the new form it uses. Run `keryx update --hooks` to get the new hook; with an older keryx on PATH it scans one by one as before.
+- Long sessions are much faster. A save reuses the check for secrets of messages that did not change: a run with 100 tool calls against a local test model took 8 seconds instead of 36, for about 80 MB more memory. A long code block that streams in no longer holds up the terminal: a 16,000-character one finished 14 seconds after the model before, and now with it.
+- Listing sessions reads a small summary instead of every history: 300 sessions take about 7 ms instead of 1.6 s, in `keryx shell` and in Keryx Desktop. The first listing after the update takes as long as before, because it writes the summaries.
+- `keryx skills update` and `keryx review reviewers` read `Origin` from the header keryx writes below the frontmatter, or from the text below when that header does not hold it, also after `keryx skills verify`. A skill with an `Origin:` only in its frontmatter now reads as having none, and `skills update --all` skips it: run `keryx skills update <module>/<name> --from <origin>` once to record it. `keryx skills verify` likewise writes `Last Verified:` only in that header; in a file without frontmatter it writes it where the labels stand. `keryx skills learn apply` and `keryx skills export` read `Version` the same way: a `Version:` in the frontmatter is not the skill's version there.
+- `keryx skills install`, `init` and `update` no longer replace a bundled skill file you edited when its copy cannot be saved, and the same now holds for an edited stack rule. Edits are named once per skill, a different line ending alone is not an edit, and the first update from a version before 1.0.1, which cannot tell your edits from older copies, reports one count with the backup directory instead of a list of files. Keep additions in a project skill.
+- `keryx flow check` is faster in a repository with many remote branches: on this one it takes about 2 seconds instead of 8. Its output is the same.
+- Agent hooks start much faster. `keryx ctx hook claude`, `keryx security check-output` and `check-input` load a small bundle instead of the whole CLI: about 0.03 s of CPU instead of 0.4 s, and 34 MB of memory instead of about 110 MB. Their decisions are the same. This applies to the npm package, not to compiled binaries.
+- `keryx gdgraph build` reuses the results of files that did not change. On this repository a build after one edit takes about 5 seconds of CPU instead of 30, and any build less than half the memory. The graph is the same. The cache is in the ignored storage folder (about 20 MB here); a missing or damaged one means a full build.
+- `keryx serve` measures checkouts where nothing changes less often: the pause grows from 10 to 60 seconds, and a change, a reconnect or a session brings it back. The Hub can therefore show a commit made outside the service up to a minute late. A session started from such an old view is refused as before, and the machine then sends its real state at once, so a retry works.
+- Rewind packs its snapshots in the background, which takes fewer files and less disk space: a copy of one real snapshot repository went from 1,833 files and 14.1 MB to 30 files and 6.6 MB. No snapshot you can still return to is deleted. Older sessions are packed one at a time. `KERYX_REWIND_PACK=off` turns it off.
+- The assistant panel of Keryx Desktop starts fewer `keryx` processes while nothing happens. A request from another session can appear up to 4.5 seconds late instead of 1.5, and the status shown can be 15 seconds old; Refresh still reads at once.
 
 ### Fixed
 
@@ -45,60 +90,18 @@ All notable changes to `keryx` are documented here. The format follows
 - The assistant no longer posts a card for a request whose session ended while the suggestion was prepared.
 - Keryx Desktop: a project session's request that only you may answer can be answered in the assistant chat, on a card above the message box. Until now the chat only said that a request waits, and the buttons were in the Status panel and Telegram.
 - Keryx Desktop: the assistant chat no longer asks "Continue this session?" after a session that answered. The question came back after every reply, the one to **Continue** included. It is still asked after a turn that failed, was stopped or was closed, and the Telegram card keeps its buttons.
-- Every `keryx review` command now shows control characters in a value from GitHub, a review package, a project file or a model (`\x1b`) instead of sending them to the terminal, and a line break in one no longer starts a line of its own. New since 1.0.3: `bot run`, `bot post`, `metrics`, `catch-up`, `state`, `doctor`, `layers`, `checkouts`, `run`, `agents`, `session-context`, `jev-contract`, `jev-docs`, `jev-risk`, `jev-scenarios`, `jev-triage` and `jev-edit-guard`. `--json` prints these values as they are. The check that refuses a direct print has no exempt files left.
 - The agent hook that routes shell commands through `keryx ctx` no longer refuses a command for the text of a heredoc, a comment or a quoted argument, nor a read whose output goes to a file (`cat <<EOF > notes.md`, `tail -30 log > part.txt`). A heredoc fed to a shell is still read as commands.
-
-### Removed
-
-- `keryx skills verify --all --json-legacy-array`: the flag was kept for one release. Read `results` from the versioned object that `--json` prints. Settings that switched nothing are gone from new config files (`transport`, `http.enabled` and `redactToolOutput` for MCP, `gate.failOnMissingRequiredSource` for health, `artifacts` for testing); old files that carry them still load.
-
-## [1.0.3] - 2026-12-26
-
-CLI 1.0.3 with Keryx Desktop 0.6.3. A team can install and update its own set of skills and rules, the shell sees project skills, and the Hub no longer offers a folder that is too large for a new session. Agent hooks, code graph builds, the background service and the Desktop assistant panel use much less CPU.
-
-### Added
-
-- **Skill overlays: `keryx skills overlay install|update`.** Installs a team's whole set of project skills and rules from a folder or a git repository (`--ref`, `--path`) and updates it later. What you edited is kept and reported, and `--force` replaces it. An entry of the source that cannot be read never counts as dropped. When the source gains another folder layout, the installed one is still read; only `overlay update --path` moves to the other. When installed skills or rules that you did not edit moved to another layout, the run stops, removes nothing and prints that command. A rule at a name keryx moved out of `core/` is installed where reviewers read it (`core/git-rules.mdc` as `process/git-rules.mdc`). The source, the layout read from it and the file hashes are recorded in `.metaproject/project-skills/overlay.json`. See [Skill overlays](docs/docs/cli-reference.md#skill-overlays).
-- **`keryx review reviewers` shows whether a project reviewer was edited:** `local`, `unmodified` or `modified`, on a `copy:` line and as `copyState` in `--json`. To tell, `keryx skills import`, `create` and `update` now record an `Installed Hash` line in the `SKILL.md` header of a skill with an origin.
-- The `skills_catalog` and `skill_load` tools of `keryx shell` see the project's own skills in `.metaproject/project-skills/`, marked `project`. A catalog too long for one tool result has its descriptions and triggers cut, and its first line says so. A name that two modules share is refused with the paths to load by.
-
-### Changed
-
-- `keryx skills update` and `keryx review reviewers` read `Origin` from the header keryx writes below the frontmatter, or from the text below when that header does not hold it, also after `keryx skills verify`. A skill with an `Origin:` only in its frontmatter now reads as having none, and `skills update --all` skips it: run `keryx skills update <module>/<name> --from <origin>` once to record it. `keryx skills verify` likewise writes `Last Verified:` only in that header; in a file without frontmatter it writes it where the labels stand. `keryx skills learn apply` and `keryx skills export` read `Version` the same way: a `Version:` in the frontmatter is not the skill's version there.
-- `keryx skills install`, `init` and `update` no longer replace a bundled skill file you edited when its copy cannot be saved, and the same now holds for an edited stack rule. Edits are named once per skill, a different line ending alone is not an edit, and the first update from a version before 1.0.1, which cannot tell your edits from older copies, reports one count with the backup directory instead of a list of files. Keep additions in a project skill.
-- `keryx flow check` is faster in a repository with many remote branches: on this one it takes about 2 seconds instead of 8. Its output is the same.
-- Agent hooks start much faster. `keryx ctx hook claude`, `keryx security check-output` and `check-input` load a small bundle instead of the whole CLI: about 0.03 s of CPU instead of 0.4 s, and 34 MB of memory instead of about 110 MB. Their decisions are the same. This applies to the npm package, not to compiled binaries.
-- `keryx gdgraph build` reuses the results of files that did not change. On this repository a build after one edit takes about 5 seconds of CPU instead of 30, and any build less than half the memory. The graph is the same. The cache is in the ignored storage folder (about 20 MB here); a missing or damaged one means a full build.
-- `keryx serve` measures checkouts where nothing changes less often: the pause grows from 10 to 60 seconds, and a change, a reconnect or a session brings it back. The Hub can therefore show a commit made outside the service up to a minute late. A session started from such an old view is refused as before, and the machine then sends its real state at once, so a retry works.
-- Rewind packs its snapshots in the background, which takes fewer files and less disk space: a copy of one real snapshot repository went from 1,833 files and 14.1 MB to 30 files and 6.6 MB. No snapshot you can still return to is deleted. Older sessions are packed one at a time. `KERYX_REWIND_PACK=off` turns it off.
-- The assistant panel of Keryx Desktop starts fewer `keryx` processes while nothing happens. A request from another session can appear up to 4.5 seconds late instead of 1.5, and the status shown can be 15 seconds old; Refresh still reads at once.
-
-### Fixed
-
 - `keryx skills export --runtime plugin` describes the skill by its frontmatter `description`, or its first line of text. Before, every skill with frontmatter was described as `---`.
-- Control characters in a value that somebody else wrote (a name, path, version, glob, overlap group, target or a reviewer's reply) are shown (`\x1b`) instead of being sent to the terminal, and a line break in one no longer starts a line of its own. This holds for the text output of `keryx skills` and `keryx learn`, of the `keryx review` commands `plan`, `next`, `slice`, `consolidate`, `ledger`, `required`, `verdict`, `reviewers`, `publish`, `learn` and `jev-comments`, for the questions `review publish`, `waive-mutation`, `override-reviewers` and `decide-premise` ask at a terminal, for the review panel of the shell, and for what `keryx flow task done` prints and writes to the journal. Other `keryx review` commands are not converted yet. `--json` prints these values as they are. Two tests hold it: one reads the sources of `skills`, `learn` and `review*` and refuses a direct print outside a named list of files, the other runs one command per output style over a hostile project.
+- Control characters in a value that somebody else wrote (a name, path, version, text from GitHub, a project file or a model's reply) are shown (`\x1b`) instead of being sent to the terminal, and a line break in one no longer starts a line of its own. This holds for the text output of `keryx skills`, `keryx learn` and every `keryx review` command, for the questions `review publish`, `waive-mutation`, `override-reviewers` and `decide-premise` ask at a terminal, for the review panel of the shell, and for what `keryx flow task done` prints and writes to the journal. `--json` prints these values as they are.
 - `keryx review plan`, `slice`, `consolidate` and `next` quote paths in the commands they suggest. Under a directory whose name holds an emoji variation selector or a joiner these commands, `verify-run`, `estimate --confirm`, `blast-radius`, `release`, `keryx learn graduate apply` and `keryx skills scout --record` print a path relative to the directory they run in, so that it works when copied; elsewhere it is absolute as before (`next` prints it relative). `--json` always carries absolute paths.
 - `keryx review publish` says when the body it shows has escapes that the posted review does not have, and shows a CRLF line end as a line end.
 - `keryx skills resolve-context` no longer gives an agent two versions of one project rule. When keryx moved a rule out of `core/` and the project has a different copy at each place, only the one at the new place is read, and a warning names the old file.
 - `keryx skills route` names a skill in its `Next:` command, and in `next` of `--json`, only when the name is plain (letters, digits, `.`, `-`, `_`, `/`); otherwise it prints `<module>/<name>`.
 - A checkout with uncommitted changes that is over the Hub's 10,000 entries or 20 MiB is no longer offered as ready for a new Hub session, which was then refused. It is shown as unavailable, and `keryx serve` names the size as the cause. Sharing a running shell from it still works.
 
-Before you update:
+### Removed
 
-- Update the CLI, Keryx Desktop and the background service (`keryx serve`) together.
-- A project skill with an `Origin:` only in its frontmatter is skipped by `keryx skills update --all` from this version. Run `keryx skills update <module>/<name> --from <origin>` once to record it.
-
-### Live check
-
-- Run by: nobody yet
-- Build: none yet; it needs the packed keryx 1.0.3 and Keryx Desktop 0.6.3
-- Result: not run yet. The Desktop assistant panel and `keryx serve` changed since 1.0.2, so the five steps are due before the tag. They last passed on 1.0.1 on 2026-12-25
-
-Not checked at the release:
-
-- The new size check was run on real folders, but not yet through a live Hub.
-- The slower checkout measurement of `keryx serve` was not run against a live Hub, and the background packing of rewind not in a live `keryx shell`.
-- Skill overlays were run end to end on a temporary project with a local git repository, but not with a real `https` or `ssh` git host, not on Windows and not in a live `keryx shell`.
+- `keryx skills verify --all --json-legacy-array`: the flag was kept for one release. Read `results` from the versioned object that `--json` prints. Settings that switched nothing are gone from new config files (`transport`, `http.enabled` and `redactToolOutput` for MCP, `gate.failOnMissingRequiredSource` for health, `artifacts` for testing); old files that carry them still load.
 
 ## [1.0.2] - 2026-12-26
 
