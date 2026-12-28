@@ -22,6 +22,7 @@ All notable changes to `keryx` are documented here. The format follows
 - Keryx Desktop: the request to show a folio no longer says that it can delete or overwrite data. It still asks as before.
 - The agent is told to load the project's `folio` skill before it writes a folio, so the page gets the skill's design rules, dark theme and print setup.
 - `apply_patch` accepts a patch whose last line has no line end; git refused it as corrupt after the user had approved it. The tool description now names the two patch forms that do not work.
+- Keryx Desktop: a folio follows the theme chosen in Keryx. With dark chosen in Keryx and light in the system, it used to open light. Native menus and dialogs, and pages in the WebKit browser panel, follow the same choice.
 
 ## [1.0.4] - 2026-12-28
 

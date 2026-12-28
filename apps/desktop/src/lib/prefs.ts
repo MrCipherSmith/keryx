@@ -2,6 +2,7 @@
 // Conveniences only: everything works with storage unavailable.
 
 import { useSyncExternalStore } from "react";
+import { invoke, isTauri } from "../platform/backend";
 
 export type UiFont = "system" | "rounded" | "serif" | "mono";
 export type CodeFont = "sf-mono" | "menlo" | "monaco" | "courier";
@@ -388,8 +389,24 @@ export function watchAppearance(): () => void {
   };
 }
 
+let nativeTheme: Prefs["theme"] | undefined;
+
+/**
+ * Gives the app itself the chosen theme. A folio is a page of its own: it sees only
+ * `prefers-color-scheme`, which follows the app's appearance and not `data-theme`.
+ */
+function applyNativeTheme(): void {
+  if (!isTauri() || nativeTheme === current.theme) return;
+  const theme = (nativeTheme = current.theme);
+  invoke("plugin:app|set_app_theme", { theme: theme === "system" ? null : theme }).catch(() => {
+    // The window keeps its own theme; the next change tries again.
+    if (nativeTheme === theme) nativeTheme = undefined;
+  });
+}
+
 /** Theme and appearance onto the root element: `data-theme` and the font, size and width tokens. */
 export function applyTheme(): void {
+  applyNativeTheme();
   const root = document.documentElement;
   const mode = current.theme === "system" ? systemAppearance() : current.theme;
   const palette = mode === "light" ? current.lightPalette : current.darkPalette;
