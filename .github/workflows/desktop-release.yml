@@ -22,10 +22,7 @@ permissions:
 jobs:
   desktop:
     name: build, sign, release
-    # Intel on purpose: GitHub often has no free Apple Silicon machine and cancels the job after 15 minutes, which
-    # stopped the desktop-v0.6.3 release three times. The app is universal either way; on this machine the checks
-    # below run its x86_64 half, and the arm64 half is cross-compiled.
-    runs-on: macos-15-intel
+    runs-on: macos-15 # macos-14 is refused on this repo ("macos-14-arm64-us-default is not supported")
     timeout-minutes: 90
     environment: ${{ (github.event_name == 'push' && github.ref_type == 'tag') && 'desktop-release' || '' }}
     steps:
