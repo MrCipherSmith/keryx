@@ -73,6 +73,8 @@ struct Test {
     asked: RefCell<usize>,
     /// The user agrees to every site a step opens.
     agrees: RefCell<bool>,
+    /// How long the user takes to agree.
+    thinks: RefCell<Duration>,
     _browser: Chromium,
     _profile: tempfile::TempDir,
 }
@@ -91,7 +93,7 @@ fn open() -> Test {
     page.call("Emulation.setDeviceMetricsOverride", json!({ "width": 900, "height": 600, "deviceScaleFactor": 1, "mobile": false })).unwrap();
     let base = format!("http://127.0.0.1:{}/", serve());
     page.navigate(&base).expect("navigate");
-    Test { page, base, shots: RefCell::default(), site: RefCell::default(), agrees: RefCell::default(), asked: RefCell::default(), _browser: browser, _profile: profile }
+    Test { page, base, shots: RefCell::default(), site: RefCell::default(), agrees: RefCell::default(), thinks: RefCell::default(), asked: RefCell::default(), _browser: browser, _profile: profile }
 }
 
 impl Host for Test {
@@ -106,6 +108,7 @@ impl Host for Test {
         self.site.borrow().clone()
     }
     fn open(&self, page: &Page, url: &str) -> Result<(), String> {
+        consent::waiting(|| std::thread::sleep(*self.thinks.borrow()));
         page.navigate(url)?;
         if *self.agrees.borrow() {
             *self.site.borrow_mut() = consent::origin_key(&page.url());
@@ -629,6 +632,22 @@ fn a_run_may_begin_by_leaving_an_outside_page() {
     t.page.navigate(&t.outside("noisy")).unwrap();
     t.run(json!([{ "action": "navigate", "url": t.base }, { "action": "expect", "no_console_errors": true }])).unwrap();
     assert_eq!(*t.asked.borrow(), 0);
+}
+
+/// The run's limit is for its own work.
+#[test]
+#[ignore = "needs Chrome"]
+fn the_users_time_to_answer_is_not_the_runs() {
+    let t = open();
+    let limit = Duration::from_secs(3);
+    let steps: Vec<Step> = serde_json::from_value(json!([{ "action": "navigate", "url": t.base }, { "action": "expect", "text": "Agent fixture" }])).unwrap();
+    *t.thinks.borrow_mut() = limit + Duration::from_millis(500);
+    scenario::run(&t.page, &t, &steps, limit).unwrap();
+    // Its own work still counts.
+    *t.thinks.borrow_mut() = Duration::ZERO;
+    let slow: Vec<Step> = serde_json::from_value(json!([{ "action": "expect", "text": "never here", "timeout_ms": 9000 }])).unwrap();
+    let at = Instant::now();
+    assert!(scenario::run(&t.page, &t, &slow, Duration::from_secs(1)).is_err() && at.elapsed() < Duration::from_secs(4));
 }
 
 /// The agent's side gave the call up: the step that waits ends, and nothing is done after it.

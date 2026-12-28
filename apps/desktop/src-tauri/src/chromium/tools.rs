@@ -392,6 +392,8 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             });
             let result = scenario::run(&page, &target, &steps, scenario::RUN_LIMIT);
             // The run is what was asked for: without its video it is still told as it went.
+            // Nobody asks for the video of a run that was given up.
+            let recorder = recorder.filter(|_| super::cancel::check().is_ok());
             let video = recorder.map(|r| match r.and_then(|r| save_video(app, window, id, r)) {
                 Ok((path, v)) => {
                     let cut = v.cut.map(|e| format!("; it breaks off before the end of the run: {e}")).unwrap_or_default();

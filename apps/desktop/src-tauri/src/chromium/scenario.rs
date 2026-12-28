@@ -5,6 +5,7 @@
 //! new console errors and failed requests, and a screenshot only of a failure.
 
 use super::agent::Locator;
+use super::consent;
 use super::page::{DialogAnswer, Mark, Page, Shot};
 use super::snapshot;
 use serde::Deserialize;
@@ -491,6 +492,9 @@ pub fn run(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> Res
 
 fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> Result<String, String> {
     let began = Instant::now();
+    let waited = consent::waited();
+    // The user's time to answer is not the run's, but the agent waits for one answer's length at most.
+    let spent = || began.elapsed().saturating_sub((consent::waited() - waited).min(consent::WAIT));
     let mut mark = page.mark();
     // What the changes at the end are told against.
     if let Err(e) = page.snapshot() {
@@ -510,7 +514,7 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
         let before = page.mark();
         let leaves = leaves_unread(page, host, step);
         let at = Instant::now();
-        let done = if began.elapsed() >= limit {
+        let done = if spent() >= limit {
             Err(format!("the run took longer than {} s; do the rest in another call", limit.as_secs()))
         } else {
             // Opening an address asks for that address, not for the page it leaves.
@@ -523,7 +527,7 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
                 }
                 // The last steps get what is left of the run's time.
                 let mut step = step.clone();
-                step.timeout_ms = Some(step.wait().min(limit.saturating_sub(began.elapsed())).as_millis() as u64);
+                step.timeout_ms = Some(step.wait().min(limit.saturating_sub(spent())).as_millis() as u64);
                 perform(page, host, &step, &mark)
             })
         };

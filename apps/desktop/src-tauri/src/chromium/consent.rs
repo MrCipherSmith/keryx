@@ -13,6 +13,7 @@
 //! session" grants last until the app quits, per project view and origin.
 
 use serde::Serialize;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -139,6 +140,23 @@ pub fn grant_scope(window: &str, chrome: bool) -> String {
     }
 }
 
+thread_local! {
+    static WAITED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+}
+
+/// Do `f`, which waits for the user, and count its time in `waited`.
+pub fn waiting<T>(f: impl FnOnce() -> T) -> T {
+    let at = Instant::now();
+    let done = f();
+    WAITED.set(WAITED.get() + at.elapsed());
+    done
+}
+
+/// How long this thread has waited for the user's answers so far.
+pub fn waited() -> Duration {
+    WAITED.get()
+}
+
 fn ask(app: &AppHandle, window: &str, chrome: bool, action: &str, url: &str) -> Result<(), String> {
     let Need::Ask { origin, rememberable } = need(url) else { return Ok(()) };
     let consents = app.state::<Consents>();
@@ -155,12 +173,12 @@ fn ask(app: &AppHandle, window: &str, chrome: bool, action: &str, url: &str) -> 
         return Err("Could not ask the user".into());
     }
     let until = Instant::now() + WAIT;
-    let answer = loop {
+    let answer = waiting(|| loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() < until && super::cancel::check().is_ok() => {}
             answer => break answer,
         }
-    };
+    });
     consents.waiting.lock().unwrap().remove(&id);
     // Tell the view the question is gone (answered elsewhere or timed out).
     let _ = app.emit_to(window, "panel://consent-closed", id);
