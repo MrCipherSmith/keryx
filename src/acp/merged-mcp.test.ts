@@ -135,6 +135,18 @@ describe("owned prefixes", () => {
     expect(withoutOwned(keryxCatalog, undefined)).toBe(keryxCatalog);
   });
 
+  test("a client's own server says how long its tools may take; keryx's servers keep their setting", () => {
+    const keryx = { ...keryxRuntime([{ name: "github" } as ServerState], keryxCatalog), toolTimeoutSec: () => 7 };
+    const client: AcpSessionMcp = {
+      ...clientSet([{ name: "keryx-panels", status: "connected" } as ServerState, { name: "github", status: "connected" } as ServerState], panelCatalog),
+      toolTimeouts: new Map([["keryx-panels", 260], ["github", 260]]),
+    };
+    const timeout = mergeAcpMcp(keryx, client).binding!.toolTimeoutSec!;
+    expect(timeout("keryx-panels", "browser_run")).toBe(260);
+    // Keryx's own server of that name is the one in use.
+    expect(timeout("github", "search_code")).toBe(7);
+  });
+
   test("the merged catalog keeps only the client's browser tools and every other keryx tool", () => {
     const keryx = keryxRuntime([{ name: "other-browser" } as ServerState, { name: "github" } as ServerState], keryxCatalog);
     const client: AcpSessionMcp = { ...clientSet([{ name: "keryx-panels", status: "connected" } as ServerState], panelCatalog), owned: new Map([["keryx-panels", ["browser_"]]]) };

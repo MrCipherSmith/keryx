@@ -486,6 +486,7 @@ impl Page {
     /// Fail when the page has moved to an outside site the user has not agreed to. A page can move at
     /// any moment, so this comes right before each input and each reading, not once before an action.
     pub(super) fn on_site(&self) -> Result<(), String> {
+        super::cancel::check()?;
         let Some(agreed) = self.site.lock().unwrap().clone() else { return Ok(()) };
         if consent::same_site(&self.url(), &agreed) {
             return Ok(());

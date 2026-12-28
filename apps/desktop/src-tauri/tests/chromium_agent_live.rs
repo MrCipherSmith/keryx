@@ -7,7 +7,7 @@
 //! or point CHROME_BIN at another Chrome/Chromium binary.
 
 use keryx_desktop_lib::chromium::agent::Locator;
-use keryx_desktop_lib::chromium::consent;
+use keryx_desktop_lib::chromium::{cancel, consent};
 use keryx_desktop_lib::chromium::record::Recorder;
 use keryx_desktop_lib::chromium::launch::{find_chrome, Chromium};
 use keryx_desktop_lib::chromium::page::{Browser, Page, Shot};
@@ -68,6 +68,7 @@ struct Test {
     shots: RefCell<usize>,
     /// The outside site the user agreed to.
     site: RefCell<Option<String>>,
+    asked: RefCell<usize>,
     /// The user agrees to every site a step opens.
     agrees: RefCell<bool>,
     _browser: Chromium,
@@ -88,11 +89,12 @@ fn open() -> Test {
     page.call("Emulation.setDeviceMetricsOverride", json!({ "width": 900, "height": 600, "deviceScaleFactor": 1, "mobile": false })).unwrap();
     let base = format!("http://127.0.0.1:{}/", serve());
     page.navigate(&base).expect("navigate");
-    Test { page, base, shots: RefCell::default(), site: RefCell::default(), agrees: RefCell::default(), _browser: browser, _profile: profile }
+    Test { page, base, shots: RefCell::default(), site: RefCell::default(), agrees: RefCell::default(), asked: RefCell::default(), _browser: browser, _profile: profile }
 }
 
 impl Host for Test {
-    fn allow(&self, _: &Page) -> Result<(), String> {
+    fn allow(&self, page: &Page) -> Result<(), String> {
+        *self.asked.borrow_mut() += usize::from(!self.may_read(page));
         Ok(())
     }
     fn may_read(&self, page: &Page) -> bool {
@@ -604,4 +606,32 @@ fn a_site_passed_through_is_not_recorded() {
     let (red, all) = red_pictures(&path);
     println!("{red} of {all} red");
     assert!(red == 0 && all > 5, "{red} of {all}");
+}
+
+/// A run that opens a page first asks nothing about the outside page the tab shows.
+#[test]
+#[ignore = "needs Chrome"]
+fn a_run_may_begin_by_leaving_an_outside_page() {
+    let t = open();
+    t.page.navigate(&t.outside("login")).unwrap();
+    t.run(json!([{ "action": "navigate", "url": t.base }, { "action": "expect", "text": "Agent fixture" }])).unwrap();
+    assert_eq!(*t.asked.borrow(), 0);
+}
+
+/// The agent's side gave the call up: the step that waits ends, and nothing is done after it.
+#[test]
+#[ignore = "needs Chrome"]
+fn a_call_given_up_does_nothing_more() {
+    let t = open();
+    let call = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let give_up = call.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        give_up.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    let at = Instant::now();
+    let plain = json!({ "action": "click", "target": { "role": "button", "name": "Plain" } });
+    let e = cancel::during(call, || t.run(json!([{ "action": "expect", "text": "never here", "timeout_ms": 9000 }, plain]))).unwrap_err();
+    assert!(e.contains("given up") && at.elapsed() < Duration::from_secs(4), "{e}");
+    assert!(!t.log().contains("plain"), "{}", t.log());
 }

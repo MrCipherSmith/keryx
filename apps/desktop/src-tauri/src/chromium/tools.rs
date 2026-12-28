@@ -63,9 +63,20 @@ pub fn ensure_ignored(gitignore: &Path) -> Result<(), String> {
     std::fs::write(gitignore, next).map_err(|e| format!("Could not update {}: {e}", gitignore.display()))
 }
 
+/// The time as a part of a file's name that sorts by it. In base 36: as plain digits the agent's side
+/// takes it for a phone number and masks it, and the path is of no use.
 fn stamp() -> String {
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-    format!("{ms}")
+    base36(ms as u64)
+}
+
+fn base36(mut n: u64) -> String {
+    let mut digits = Vec::new();
+    while n > 0 || digits.is_empty() {
+        digits.push(char::from_digit((n % 36) as u32, 36).unwrap_or('0'));
+        n /= 36;
+    }
+    digits.iter().rev().collect()
 }
 
 fn pretty(v: &impl serde::Serialize) -> String {
@@ -146,7 +157,7 @@ fn keep_newest(dir: &Path, keep: usize) {
             let name = e.file_name().into_string().ok()?;
             let (at, tab) = name.strip_prefix("run-")?.strip_suffix(".mp4")?.split_once("-tab-")?;
             tab.parse::<u64>().ok()?;
-            Some((at.parse().ok()?, e.path()))
+            Some((u64::from_str_radix(at, 36).ok()?, e.path()))
         })
         .collect();
     ours.sort();
@@ -299,30 +310,35 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
     // The user's own Chrome keeps grants of its own, apart from the panel's.
     // Which outside site the last question was about: the page may have left it by the time this is used.
     let agreed = std::cell::RefCell::new(None);
-    let guarded = |verb: &str, reveal: bool| -> Result<(u64, std::sync::Arc<super::page::Page>), String> {
+    // Without a verb nothing is done with the page as it is, and nothing asked.
+    let guarded = |verb: Option<&str>, reveal: bool| -> Result<(u64, std::sync::Arc<super::page::Page>), String> {
         if chrome {
             let (id, page) = external::page(app, window, tab_arg)?;
-            *agreed.borrow_mut() = consent::origin_key(&consent::confirm_current_in_chrome(app, window, verb, || page.url())?);
+            if let Some(verb) = verb {
+                *agreed.borrow_mut() = consent::origin_key(&consent::confirm_current_in_chrome(app, window, verb, || page.url())?);
+            }
             page.allow_frames(consent::granted(app, window, true));
             return Ok((id, page));
         }
         let (id, page) = engine::page_for(app, window, session_id, tab_arg)?;
-        *agreed.borrow_mut() = consent::origin_key(&consent::confirm_current(app, window, verb, || engine::consent_url(app, window, id))?);
+        if let Some(verb) = verb {
+            *agreed.borrow_mut() = consent::origin_key(&consent::confirm_current(app, window, verb, || engine::consent_url(app, window, id))?);
+        }
         page.allow_frames(consent::granted(app, window, false));
         if reveal {
             engine::reveal(app, window, session_id, id);
         }
         Ok((id, page))
     };
-    let with_geometry = |verb: &str, reveal| {
+    let with_geometry = |verb: Option<&str>, reveal| {
         let target = guarded(verb, reveal)?;
         if !chrome {
             engine::prepare_page(app, window, target.0);
         }
         Ok::<_, String>(target)
     };
-    let act = |verb: &str| with_geometry(verb, true);
-    let read = |verb: &str| guarded(verb, false);
+    let act = |verb: &str| with_geometry(Some(verb), true);
+    let read = |verb: &str| guarded(Some(verb), false);
     let line = |id: u64| tab_line(app, window, place, session_id, id);
     let tabs = || match place {
         Place::Panel => engine::list_for(app, window, session_id),
@@ -360,7 +376,9 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
                     engine::open_tab_for(app, window, "about:blank", session_id.clone())?;
                 }
             }
-            let (id, page) = act("run a test on")?;
+            // A run that opens a page first asks for that one, not for the page the tab shows now.
+            let verb = (steps[0].action != Action::Navigate).then_some("run a test on");
+            let (id, page) = with_geometry(verb, true)?;
             let target = Target::on(app, window, session_id, place, id, agreed.take());
             let size = if chrome { None } else { engine::size_of(app, window, id) };
             let recorder = arg_bool(params, "record").then(|| {
@@ -451,7 +469,7 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             Ok(line(id))
         }
         "browser_snapshot" => {
-            let (id, page) = with_geometry("read", false)?;
+            let (id, page) = with_geometry(Some("read"), false)?;
             let site = agreed.take();
             // The page may move while the user is asked about its frames.
             let read = || {
@@ -481,7 +499,7 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             Ok(format!("tab {id} — {title} — {url}\n{}{more}", snap.text))
         }
         "browser_screenshot" => {
-            let (id, page) = with_geometry("take a screenshot of", false)?;
+            let (id, page) = with_geometry(Some("take a screenshot of"), false)?;
             let format = arg_str(params, "format").unwrap_or("png");
             let shot = match (arg_str(params, "ref"), arg_bool(params, "full_page")) {
                 (Some(r), _) => Shot::Element(r.into()),
@@ -539,7 +557,8 @@ mod tests {
     #[test]
     fn only_old_recordings_of_runs_are_removed() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["run-9-tab-1.mp4", "run-10-tab-1.mp4", "run-11-tab-2.mp4", "run-1-tab-mine.mp4", "demo.mp4"] {
+        assert_eq!(base36(1_766_959_123_456), "mjq9u9ds");
+        for name in ["run-z-tab-1.mp4", "run-10-tab-1.mp4", "run-11-tab-2.mp4", "run-1-tab-mine.mp4", "demo.mp4"] {
             std::fs::write(dir.path().join(name), "x").unwrap();
         }
         keep_newest(dir.path(), 2);

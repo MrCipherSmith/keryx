@@ -13487,7 +13487,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "ccbdd81413e2a1b52bebf2b68a6ac9fe8277f4a9f5c07e7d37355fd5d9e82752"
+      "receiptDigest": "54fbdf05194348127ab5e1014f154f4c7a4cac722377dd106feb0ee943d7fcff"
     },
     {
       "variantId": "setup.init",
@@ -14847,7 +14847,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "71217380fb77b2cef7ca75e9645992b33130943ff76a2c3aeaeb1ed505813ad8"
+      "receiptDigest": "a8e6e9229e98161e08c437e3921b62111572a3060b26aebb96c81a768074b207"
     },
     {
       "variantId": "bus.-name-text",
@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "a0cbf17e0cff85fee8428972e5c69b915cc522c5895b6dc8cd8bb2d6d8c69bdf"
+      "receiptDigest": "94c4de9d96c62b19577ff1adc45b7b0961bd49789c4f6a319720f549c940b62d"
     },
     {
       "variantId": "add-ref.folder",

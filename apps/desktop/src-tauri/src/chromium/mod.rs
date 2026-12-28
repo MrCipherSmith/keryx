@@ -5,6 +5,7 @@
 //! - `launch`: find Chrome, start it with a per-project profile and a debugging
 //!   port on 127.0.0.1, stop it with the window.
 //! - `cdp`: a CDP client over that port's WebSocket (calls, flat sessions, events).
+//! - `cancel`: whether the agent still waits for the call.
 //! - `page`: one tab: navigation and waiting for it, screenshots, and console and
 //!   network logs.
 //! - `agent`: what the agent does on a page: locators, checked actions, frames.
@@ -15,6 +16,7 @@
 //! The panel's WebKit engine stays as the fallback (owner decision 3).
 
 pub mod agent;
+pub mod cancel;
 pub mod cdp;
 pub mod consent;
 pub mod cookies;

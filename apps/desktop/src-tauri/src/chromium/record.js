@@ -21,9 +21,9 @@
 
   const drain = () => {
     if (failed) throw failed;
-    const chunks = out;
+    const done = { chunks: out, config: config && new Uint8Array(config).toBase64() };
     out = [];
-    return chunks;
+    return done;
   };
 
   const draw = ({ caption, pointer }) => {
@@ -65,12 +65,19 @@
   };
 
   globalThis.recorder = {
-    /** Picks the format; H.264 plays everywhere, VP9 is for a Chrome without it. */
+    /**
+     * Picks the format; H.264 plays everywhere, VP9 is for a Chrome without it. In software where Chrome
+     * can: a Mac's own encoder was seen to take 10 seconds and more to hand over a dozen last pictures.
+     */
     async start() {
       const pixels = width * (height + bar);
       const common = { width, height: height + bar, bitrate: Math.min(4e6, Math.max(6e5, pixels * 1.5)), framerate: 15, latencyMode: "realtime" };
-      for (const codec of ["avc1.640033", "avc1.4d0033", "avc1.42e033", "vp09.00.50.08"]) {
-        const wanted = { ...common, codec, ...(codec.startsWith("avc1") && { avc: { format: "avc" } }) };
+      const formats = [];
+      for (const hardwareAcceleration of ["prefer-software", "no-preference"]) {
+        for (const codec of ["avc1.640033", "avc1.4d0033", "avc1.42e033"]) formats.push({ codec, hardwareAcceleration });
+      }
+      for (const { codec, hardwareAcceleration } of [...formats, { codec: "vp09.00.50.08" }]) {
+        const wanted = { ...common, codec, hardwareAcceleration, ...(codec.startsWith("avc1") && { avc: { format: "avc" } }) };
         if ((await VideoEncoder.isConfigSupported(wanted)).supported) {
           encoder.configure(wanted);
           return codec;
@@ -94,7 +101,7 @@
     },
     async finish() {
       await encoder.flush();
-      return { chunks: drain(), config: config ? new Uint8Array(config).toBase64() : null };
+      return drain();
     },
   };
   return globalThis.recorder.start();

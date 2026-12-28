@@ -482,8 +482,11 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
     let began = Instant::now();
     let mark = page.mark();
     // What the changes at the end are told against.
-    if page.snapshot().is_err() {
-        return Err("The page cannot be read; nothing was done".into());
+    if let Err(e) = page.snapshot() {
+        // A run that opens a page of its own needs nothing of the one before it.
+        if steps[0].action != Action::Navigate {
+            return Err(format!("The page cannot be read; nothing was done: {e}"));
+        }
     }
     let mut lines = Vec::new();
     let mut failure = None;
@@ -491,14 +494,16 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
     let mut opened = false;
     for (i, step) in steps.iter().enumerate() {
         if let Some(r) = page.recording() {
-            r.caption(format!("{}/{}  {}", i + 1, steps.len(), step.title()));
+            r.step(page, format!("{}/{}  {}", i + 1, steps.len(), step.title()));
         }
         let documents = page.mark().documents;
         let at = Instant::now();
         let done = if began.elapsed() >= limit {
             Err(format!("the run took longer than {} s; do the rest in another call", limit.as_secs()))
         } else {
-            host.allow(page).and_then(|_| {
+            // Opening an address asks for that address, not for the page it leaves.
+            let allowed = if step.action == Action::Navigate { super::cancel::check() } else { host.allow(page) };
+            allowed.and_then(|_| {
                 page.hold_to(Some(host.site()));
                 if opened {
                     // From here on the changes are told against the page the last step opened.

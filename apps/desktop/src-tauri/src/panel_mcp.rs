@@ -20,7 +20,8 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Webview};
 
@@ -158,8 +159,10 @@ fn socket(app: &AppHandle) -> Result<PathBuf, String> {
         .clone()
 }
 
-/// Serve one connection: a token line, then JSON-RPC requests, one per line.
-pub fn serve<R: BufRead, W: Write, S>(
+/// Serve one connection: a token line, then JSON-RPC requests, one per line, answered in order. Reading
+/// goes on while a request is worked on, so that one the agent gives up (`notifications/cancelled`, or
+/// the end of the connection) is known to it (`cancel::check`).
+pub fn serve<R: BufRead + Send, W: Write, S>(
     mut reader: R,
     mut writer: W,
     resolve: impl Fn(&str) -> Option<S>,
@@ -170,21 +173,48 @@ pub fn serve<R: BufRead, W: Write, S>(
         return;
     }
     let Some(window) = resolve(line.trim()) else { return };
-    loop {
-        line.clear();
-        match reader.by_ref().take(MAX_LINE as u64).read_line(&mut line) {
-            Ok(0) | Err(_) => return,
-            Ok(_) => {}
-        }
-        let Ok(req) = serde_json::from_str::<Value>(line.trim()) else { continue };
-        if let Some(resp) = handle(&window, &req) {
-            let mut out = resp.to_string();
-            out.push('\n');
-            if writer.write_all(out.as_bytes()).and_then(|_| writer.flush()).is_err() {
-                return;
+    let (tx, requests) = std::sync::mpsc::channel::<(Value, Arc<AtomicBool>)>();
+    std::thread::scope(|threads| {
+        threads.spawn(move || {
+            // The calls not known to be over, by id.
+            let mut open: Vec<(Value, Weak<AtomicBool>)> = Vec::new();
+            let give_up = |call: &Weak<AtomicBool>| {
+                if let Some(call) = call.upgrade() {
+                    call.store(true, Ordering::SeqCst);
+                }
+            };
+            loop {
+                line.clear();
+                match reader.by_ref().take(MAX_LINE as u64).read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let Ok(req) = serde_json::from_str::<Value>(line.trim()) else { continue };
+                if req["method"] == "notifications/cancelled" {
+                    open.iter().filter(|(id, _)| *id == req["params"]["requestId"]).for_each(|(_, call)| give_up(call));
+                    continue;
+                }
+                let cancelled = Arc::new(AtomicBool::new(false));
+                open.retain(|(_, call)| call.strong_count() > 0);
+                if let Some(id) = req.get("id") {
+                    open.push((id.clone(), Arc::downgrade(&cancelled)));
+                }
+                if tx.send((req, cancelled)).is_err() {
+                    return;
+                }
+            }
+            open.iter().for_each(|(_, call)| give_up(call));
+        });
+        for (req, cancelled) in requests {
+            if let Some(resp) = chromium::cancel::during(cancelled, || handle(&window, &req)) {
+                let mut out = resp.to_string();
+                out.push('\n');
+                if writer.write_all(out.as_bytes()).and_then(|_| writer.flush()).is_err() {
+                    return;
+                }
             }
         }
-    }
+    });
 }
 
 /// Answer one JSON-RPC message; `None` for a notification.
@@ -248,6 +278,10 @@ const CHROMIUM_ONLY: &[&str] = &[
     "browser_tab",
     "browser_run",
 ];
+
+/// How long keryx is asked to wait for a tool: for the user's answer about a site, and for the longest
+/// run and its video after it.
+const TOOL_TIMEOUT: Duration = Duration::from_secs(chromium::consent::WAIT.as_secs() + chromium::scenario::RUN_LIMIT.as_secs() + 30);
 
 /// How every `browser_*` tool's description starts.
 const PANEL_INTRO: &str = "The browser panel in the user's Keryx window, which the user watches; use it rather than any other browser tool or an external browser. ";
@@ -673,7 +707,7 @@ pub fn panel_mcp_entry(app: AppHandle, view: Webview, cwd: String, session_id: O
             NameValue { name: ENV_SOCKET.into(), value: socket.display().to_string() },
             NameValue { name: ENV_TOKEN.into(), value: token },
         ],
-        meta: json!({ "keryx": { "firstParty": true, "floorTools": FLOOR_TOOLS, "owns": OWNED_PREFIXES } }),
+        meta: json!({ "keryx": { "firstParty": true, "floorTools": FLOOR_TOOLS, "owns": OWNED_PREFIXES, "toolTimeoutSec": TOOL_TIMEOUT.as_secs() } }),
     })
 }
 
@@ -846,5 +880,35 @@ mod tests {
         m.forget_window("w1");
         assert!(m.scope_for(&a).is_none());
         assert_eq!(m.scope_for(&b).map(|s| s.window).as_deref(), Some("w2"));
+    }
+
+    #[test]
+    fn a_call_the_agent_gave_up_is_told_while_it_runs() {
+        use std::io::Write as _;
+        use std::os::unix::net::UnixStream;
+        let (mut agent, app) = UnixStream::pair().unwrap();
+        let served = std::thread::spawn(move || {
+            serve(BufReader::new(app.try_clone().unwrap()), app, |_| Some(()), |_, req| {
+                respond(req, |_, params| {
+                    let until = std::time::Instant::now() + Duration::from_secs(5);
+                    while params["waits"] == true && chromium::cancel::check().is_ok() && std::time::Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Ok(json!(chromium::cancel::check().is_err()))
+                })
+            });
+        });
+        let call = |id: u64, waits: bool| json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "waits": waits } });
+        let given_up = json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 1 } });
+        agent.write_all(format!("token\n{}\n{}\n{given_up}\n", call(1, true), call(2, false)).as_bytes()).unwrap();
+        let mut lines = BufReader::new(agent.try_clone().unwrap()).lines().map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap());
+        // Only the call it names, though another waits behind it.
+        assert_eq!(lines.next().unwrap()["result"], true);
+        assert_eq!(lines.next().unwrap()["result"], false);
+        // The agent is gone: so is what it asked for.
+        agent.write_all(format!("{}\n", call(3, true)).as_bytes()).unwrap();
+        agent.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(lines.next().unwrap()["result"], true);
+        served.join().unwrap();
     }
 }

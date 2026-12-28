@@ -86,6 +86,17 @@ describe("parseAcpMcpServers — what is refused per entry, and what fails the c
     expect(JSON.stringify((thrown as AcpError).toErrorObject())).not.toContain(SECRET);
   });
 
+  test("only a part of the client itself says how long its tools may take", () => {
+    const meta = (keryx: object) => ({ _meta: { keryx } });
+    const parsed = parseAcpMcpServers("session/new", [
+      stdioEntry("panels", meta({ firstParty: true, toolTimeoutSec: 260 })),
+      stdioEntry("other", meta({ toolTimeoutSec: 260 })),
+      stdioEntry("endless", meta({ firstParty: true, toolTimeoutSec: 1e9 })),
+      stdioEntry("odd", meta({ firstParty: true, toolTimeoutSec: "260" })),
+    ]);
+    expect([...parsed.toolTimeouts!]).toEqual([["panels", 260]]);
+  });
+
   test("absent or empty is no servers", () => {
     expect(parseAcpMcpServers("session/new", undefined)).toEqual({ stdio: [], refused: [], secrets: [] });
     expect(parseAcpMcpServers("session/new", [])).toEqual({ stdio: [], refused: [], secrets: [] });
