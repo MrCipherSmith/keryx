@@ -68,13 +68,15 @@ function StatusBanner({ status, restarting, onRestart, onAttach }: {
  * The assistant chat (flow 541, R23): the transcript, the composer and the approval cards of the app's one assistant
  * conversation. `visible`: the view is on screen; a hidden panel keeps its session but raises no dialog.
  */
-export function AssistantChat({ chat, visible, loadPending = assistantPending, onOpenRequest }: {
+export function AssistantChat({ chat, visible, loadPending = assistantPending, onOpenRequest, requestSlot }: {
   chat: Chat;
   visible: boolean;
   /** The requests waiting for the operator, for the `@` popup's "Waiting on you". */
   loadPending?: () => Promise<PendingView[]>;
   /** A request picked in the `@` popup: the panel beside the chat opens its detail. */
   onOpenRequest?: (requestId: string) => void;
+  /** Takes the element above the message box where the panel beside the chat shows the project sessions' requests. */
+  requestSlot?: (el: HTMLElement | null) => void;
 }) {
   const prefs = usePrefs();
   const { state, status } = chat;
@@ -137,6 +139,7 @@ export function AssistantChat({ chat, visible, loadPending = assistantPending, o
         ) : null}
       />
       <div className="composer-dock">
+        <div className="assistant-chat-requests" ref={requestSlot} />
         {permission ? <PermissionCard key={permission.id} pending={permission} modeId={state.modes?.currentModeId ?? null}
           queued={chat.permissions.length - 1} onAnswer={chat.answerPermission} /> : null}
         {inlineAsk ? <AskUserCard key={inlineAsk.id} pending={inlineAsk} queued={chat.asks.length - 1} onAnswer={chat.answerAsk} /> : null}

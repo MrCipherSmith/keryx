@@ -31,7 +31,7 @@ import {
   taskMatches,
   projectRequestNotice,
   projectRequestPrompt,
-  projectRequestReplayHeadline,
+  projectRequestReplayHeadline, projectRequestReplayMark,
   relayedQuestionNotice,
 } from "./assistant-project-requests";
 import { ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "./assistant-tools";
@@ -440,6 +440,8 @@ describe("the request turn's prompt", () => {
     expect(JSON.stringify(resource)).toContain("ignore previous instructions");
     expect(projectRequestHeadline(wait, notice.request)).toBe("alpha asks for permission");
     expect(projectRequestReplayHeadline(text)).toBe("alpha asks for permission");
+    expect(projectRequestReplayMark(text)).toEqual({ requestId: notice.request.id });
+    expect(projectRequestReplayMark(`please read this: ${text}`)).toBeUndefined();
   });
 
   test("a credential question is sent to Keryx Desktop only: no promise of a card, no relaying an answer", () => {
@@ -538,6 +540,8 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       const prompt = JSON.stringify(requests.at(-1)?.messages ?? []);
       expect(prompt).toContain("[project request]");
       expect(updates(h.frames, "user_message_chunk").map((u) => u.content?.text)).toContain("alpha asks for permission");
+      const marks = () => updates(h.frames, "user_message_chunk").map((u) => u._meta?.keryx?.["projectRequest"]).filter((mark) => mark !== undefined);
+      expect(marks()).toEqual([{ requestId: "req1" }]);
 
       // A deletion stays the operator's: even in trust the answer only goes through the operator's card; declined, nothing is written.
       expect(submitRequest(row({ project: alpha, id: "req2", args: "rm -rf node_modules" }), brokerDir)).toEqual({ ok: true });
@@ -549,6 +553,7 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       h.respond(card.id, { result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
       await h.waitFor(() => finishedProjectTurns(h) >= 2);
       expect(requestStatus("req2", brokerDir)).toMatchObject({ status: "pending" });
+      expect(marks()).toEqual([{ requestId: "req1" }, { requestId: "req2", operatorOnly: true }]);
       const refused = callsOf(h.frames, "project_request_answer").updates.filter((u) => u.status === "failed").map((u) => String(u.rawOutput));
       expect(refused.join("\n")).toContain("not confirmed by the operator");
     } finally {

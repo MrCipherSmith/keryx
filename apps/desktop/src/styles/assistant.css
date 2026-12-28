@@ -71,6 +71,9 @@
 @keyframes created-session-ring { 0% { opacity: 0.7; transform: scale(1); } 80%, 100% { opacity: 0; transform: scale(1.6); } }
 /* Pending requests: a card that opens the request's dialog, with quick answers for a permission. */
 .assistant-pending-list { display: grid; gap: var(--sp-2); list-style: none; margin: 0; padding: 0; }
+/* The same cards above the chat's message box; the empty place takes no room. */
+.assistant-chat-requests { max-height: 40vh; margin-bottom: var(--sp-2); overflow: auto; }
+.assistant-chat-requests:empty { display: none; }
 .assistant-pending-card { display: grid; gap: var(--sp-1); min-width: 0; padding: var(--sp-2); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-surface); }
 .assistant-pending-open {
   display: grid; gap: var(--sp-1); min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer;

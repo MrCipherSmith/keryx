@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BrandMark } from "../components/BrandMark";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { Dialog } from "../components/ui";
 import { AssistantChat } from "./AssistantChat";
 import { AssistantStatus, type AssistantStatusProps } from "./AssistantStatus";
+import { chatRequestIds } from "./pendingRequest";
 import { platformChatHost, useAssistantChat, type AssistantChatHost, type AssistantChatOptions } from "./useAssistantChat";
 
-interface Props extends Omit<AssistantStatusProps, "visible"> {
+interface Props extends Omit<AssistantStatusProps, "visible" | "chatRequests" | "chatSlot"> {
   /** The chat's host; the platform unless a test gives its own. */
   chatHost?: AssistantChatHost;
   chatOptions?: AssistantChatOptions;
@@ -30,6 +31,10 @@ export function AssistantView({ load, pollMs, loadPending, onOpenSettings, onOpe
   // A request picked in the chat's `@` popup: the status panel opens its detail (`n` makes a repeat pick a change).
   const [openRequest, setOpenRequest] = useState<{ id: string; n: number } | null>(null);
   const showRequest = useCallback((id: string) => setOpenRequest((prev) => ({ id, n: (prev?.n ?? 0) + 1 })), []);
+  // The panel reads and answers the pending requests; the ones the chat was told of show above its message box as well.
+  const [requestSlot, setRequestSlot] = useState<HTMLElement | null>(null);
+  const { items, busy } = chat.state;
+  const chatRequests = useMemo(() => chatRequestIds(items, busy), [items, busy]);
   const { attach, status } = chat;
   // What the chat hears (a message, a turn starting or ending) can change the sessions and requests the panel shows.
   const chatSignal = `${chat.state.items.length}:${chat.state.busy}`;
@@ -65,9 +70,9 @@ export function AssistantView({ load, pollMs, loadPending, onOpenSettings, onOpe
         {actions}
       </div>
       <div className="assistant-layout">
-        <AssistantChat chat={chat} visible={visible} onOpenRequest={showRequest} {...(loadPending ? { loadPending } : {})} />
+        <AssistantChat chat={chat} visible={visible} onOpenRequest={showRequest} requestSlot={setRequestSlot} {...(loadPending ? { loadPending } : {})} />
         <AssistantStatus load={load} pollMs={pollMs} {...(loadPending ? { loadPending } : {})} visible={visible} refreshSignal={chatSignal}
-          focusRequest={openRequest} onOpenSettings={onOpenSettings} {...(onOpenSession ? { onOpenSession } : {})} />
+          focusRequest={openRequest} chatRequests={chatRequests} chatSlot={status.kind === "ready" ? requestSlot : null} onOpenSettings={onOpenSettings} {...(onOpenSession ? { onOpenSession } : {})} />
       </div>
       {confirming && visible ? (
         <Dialog

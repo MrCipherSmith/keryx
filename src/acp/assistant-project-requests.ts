@@ -427,6 +427,24 @@ export function projectRequestReplayHeadline(content: string): string | undefine
   return framing?.[1] !== undefined && framing[2] !== undefined ? `${framing[1]} ${framing[2]}` : undefined;
 }
 
+/** A request turn's line as the client is told of it: which waiting request it is about, so the chat can show its card. */
+export interface ProjectRequestMark {
+  readonly requestId: string;
+  /** The assistant may not answer it: only the operator does. Absent when it may, and on a replay. */
+  readonly operatorOnly?: true;
+}
+
+export function projectRequestMark({ request, mayAnswer }: ProjectRequestNotice): ProjectRequestMark {
+  return { requestId: request.id, ...(mayAnswer.ok ? {} : { operatorOnly: true as const }) };
+}
+
+/** The same mark for a request turn read back from the saved history, from keryx's own framing. */
+export function projectRequestReplayMark(content: string): ProjectRequestMark | undefined {
+  if (projectRequestReplayHeadline(content) === undefined) return undefined;
+  const requestId = / while it works on what you sent it with project_session_send\. requestId: (\S+)\. /.exec(content)?.[1];
+  return requestId === undefined ? undefined : { requestId };
+}
+
 /**
  * The request turn's prompt: keryx's own framing (the project, the request id, what the assistant may do), then the
  * request as the session raised it, as an untrusted resource.
@@ -462,7 +480,7 @@ export function projectRequestPrompt(wait: ProjectReplyWait, notice: ProjectRequ
           "Keryx Desktop (the session's card or the Assistant Status panel); Telegram shows only that it waits. Do not ask for the answer in this chat, do not relay one, and do not investigate it."
         : "You may not answer it yourself; why is attached with it. " +
         "Tell the operator in one or two sentences what is waiting, with its options, " +
-        "and that they answer it in Keryx Desktop (the session's card or the Assistant Status panel) or in Telegram. The operator already sees it " +
+        "and that they answer it on its card in Keryx Desktop (in this chat, the session or the Assistant Status panel) or in Telegram. The operator already sees it " +
         "with its options, so do not raise it again with ask_user; wait for them. When the operator " +
         `tells you the answer in this chat, relay it: ${how}; keryx then asks them to confirm it on an approval card before it is sent. ` +
         "Do not answer it on your own judgement, and do not investigate it.");

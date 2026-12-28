@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Button } from "../components/Button";
 import { Badge, Banner } from "../components/Status";
 import { Spinner } from "../components/ui";
@@ -50,6 +51,9 @@ export interface AssistantStatusProps {
   refreshSignal?: unknown;
   /** A request to show in its detail (picked in the chat's `@` popup); each new value opens it, a new `n` opens it again. */
   focusRequest?: { id: string; n: number } | null;
+  /** The requests the chat was told of, also shown as cards in `chatSlot`, the place above its message box. */
+  chatRequests?: ReadonlySet<string>;
+  chatSlot?: HTMLElement | null;
   /** Opens Settings → Assistant, where the background assistant is controlled; no link is shown without it. */
   onOpenSettings?: () => void;
   /** Reads the history; the platform call unless a test or host gives its own. */
@@ -93,7 +97,7 @@ function ChatServiceRow({ service }: { service: ChatServiceView }) {
  */
 export function AssistantStatus({
   load = assistantStatus, pollMs = POLL_MS, loadPending = assistantPending, pendingPollMs = PENDING_POLL_MS, answer = assistantAnswer,
-  visible = true, refreshSignal, focusRequest, onOpenSettings, loadHistory, onOpenSession, signalChannel,
+  visible = true, refreshSignal, focusRequest, chatRequests, chatSlot, onOpenSettings, loadHistory, onOpenSession, signalChannel,
 }: AssistantStatusProps) {
   const [status, setStatus] = useState<AssistantStatusView | null>(null);
   const [pending, setPending] = useState<PendingView[]>([]);
@@ -254,6 +258,18 @@ export function AssistantStatus({
   const created = onOpenSession ? status?.createdSessions : undefined;
   const others = status ? status.sessions.filter((s) => !created?.some((c) => c.sessionId === s.sessionId)) : [];
   const telegram = status ? telegramLine(status.telegram) : null;
+  const inChat = chatSlot && chatRequests ? pending.filter((p) => chatRequests.has(p.id)) : [];
+  const cardFor = (p: PendingView) => (
+    <PendingRequestCard
+      key={p.id}
+      request={p}
+      session={sessionLabelOf(p, status)}
+      busy={answering.has(p.id)}
+      error={open?.id === p.id ? undefined : refusals[p.id]}
+      onOpen={(el) => openRequest(p, el)}
+      onAnswer={(decision) => void send(p, decision)}
+    />
+  );
   const live = open ? pending.find((p) => p.id === open.id) : undefined;
   return (
     <aside className="assistant-side" aria-label="Assistant status">
@@ -323,17 +339,7 @@ export function AssistantStatus({
                 <p className="settings-row-help">Nothing is waiting for an answer.</p>
               ) : (
                 <ul className="assistant-pending-list" aria-label="Pending requests">
-                  {pending.map((p) => (
-                    <PendingRequestCard
-                      key={p.id}
-                      request={p}
-                      session={sessionLabelOf(p, status)}
-                      busy={answering.has(p.id)}
-                      error={open?.id === p.id ? undefined : refusals[p.id]}
-                      onOpen={(el) => openRequest(p, el)}
-                      onAnswer={(decision) => void send(p, decision)}
-                    />
-                  ))}
+                  {pending.map(cardFor)}
                 </ul>
               )}
             </section>
@@ -341,6 +347,10 @@ export function AssistantStatus({
           </>
         ) : null}
       </div>
+      {chatSlot && inChat.length > 0 ? createPortal(
+        <ul className="assistant-pending-list" aria-label="Requests from project sessions">{inChat.map(cardFor)}</ul>,
+        chatSlot,
+      ) : null}
       {open ? (
         <PendingRequestDialog
           request={live ?? open}

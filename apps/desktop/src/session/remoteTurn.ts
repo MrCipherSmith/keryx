@@ -30,6 +30,19 @@ export function readRemoteTurn(update: SessionUpdate): RemoteTurnEvent | null {
   return { phase, turn: { source, turnId } };
 }
 
+/** A project session's request that a project turn of the assistant chat is about (`_meta.keryx.projectRequest` of its line). */
+export interface ProjectRequestMark {
+  requestId: string;
+  /** Only the operator may answer it; false when the assistant may, or when keryx does not say (a replay). */
+  operatorOnly: boolean;
+}
+
+export function readProjectRequest(meta: unknown): ProjectRequestMark | undefined {
+  const mark = (meta as { keryx?: { projectRequest?: { requestId?: unknown; operatorOnly?: unknown } | null } } | null | undefined)?.keryx?.projectRequest;
+  if (typeof mark?.requestId !== "string" || !mark.requestId) return undefined;
+  return { requestId: mark.requestId, operatorOnly: mark.operatorOnly === true };
+}
+
 /** A `finished` ends only the turn its `started` named. */
 export function sameRemoteTurn(a: RemoteTurn, b: RemoteTurn): boolean {
   if (a.source === "telegram") return b.source === "telegram" && a.generation === b.generation && a.updateId === b.updateId;

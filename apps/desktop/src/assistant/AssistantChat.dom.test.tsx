@@ -255,8 +255,8 @@ class FakeAssistant {
   }
 
   /** The text of that turn, as keryx streams it: a project session's reply handed to the assistant. */
-  projectReplyText(sessionId: string, text: string) {
-    this.update(sessionId, { sessionUpdate: "user_message_chunk", content: { type: "text", text } });
+  projectReplyText(sessionId: string, text: string, projectRequest?: Json) {
+    this.update(sessionId, { sessionUpdate: "user_message_chunk", content: { type: "text", text }, ...(projectRequest ? { _meta: { keryx: { projectRequest } } } : {}) });
   }
 
   /** That turn ends. */
@@ -1767,4 +1767,32 @@ test("a window mounts the hidden view once the service can be attached to, also 
   await pause(30);
   expect(looks).toBe(settled);
   await React.act(async () => root.unmount());
+});
+
+test("a project session's request the chat was told of is answered above the message box; one the assistant decides shows once its turn is over", async () => {
+  const fake = new FakeAssistant();
+  const row = (id: string): PendingView => ({ ...STATUS.pending[0]!, id, requestKind: "permission", summary: `run ${id}`, verbs: ["allow", "deny"] });
+  let pending = [row("mine"), row("its"), row("untold")];
+  const a = await mount(fake, "project-1", { load: async () => ({ ...STATUS, pending }), loadPending: async () => pending });
+  await waitFor(ready(a));
+  const cards = () => Array.from(a.el.querySelectorAll(".assistant-chat .assistant-pending-excerpt"), text);
+  const chat = fake.storedId!;
+  const told = async (turn: string, mark: Json) => React.act(async () => {
+    fake.startProjectTurn(chat, turn);
+    fake.projectReplyText(chat, "alpha asks for permission", mark);
+  });
+  await told("pt-1", { requestId: "mine", operatorOnly: true });
+  await waitFor(() => cards().length > 0);
+  expect(cards()).toEqual(["run mine"]);
+  await React.act(async () => fake.finishProjectTurn());
+  await told("pt-2", { requestId: "its" });
+  await settle();
+  expect(cards()).toEqual(["run mine"]);
+  await React.act(async () => fake.finishProjectTurn());
+  await waitFor(() => cards().length === 2);
+  expect(cards()).toEqual(["run mine", "run its"]);
+  // Answered elsewhere: the card goes with the row.
+  pending = [row("untold")];
+  await React.act(async () => button(a.el, "Refresh")!.click());
+  await waitFor(() => cards().length === 0);
 });
