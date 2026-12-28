@@ -108,6 +108,13 @@ export interface FireContext {
    * against it without rebuilding the whole runtime.
    */
   profileId?: PolicyProfileId;
+  /**
+   * The turn's own abort signal. When it fires, a running command hook is
+   * killed and treated as timed out, so a stopped turn does not wait for it.
+   * The caller must check the signal itself: a `gate-advisory` hook that was
+   * cut short does not deny.
+   */
+  signal?: AbortSignal;
 }
 
 export interface HookWarning {
@@ -538,6 +545,7 @@ class HookRuntimeImpl implements HookRuntime {
       network: reg.network,
       runsIn: resolveBuiltinCommandRunsIn(reg, fireProfileId),
       isolationRequired,
+      ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
     });
     const parsed = parseHookResult(
       { exitCode: raw.exitCode, stdout: raw.stdout, stderr: raw.stderr, timedOut: raw.timedOut, ...(raw.spawnError !== undefined ? { spawnError: raw.spawnError } : {}) },

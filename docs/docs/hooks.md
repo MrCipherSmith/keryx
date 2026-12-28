@@ -426,8 +426,11 @@ first.
   hook process ever starts, not merely left unset.
 - **Timeouts**: per-registration `timeoutMs`, default 5000ms, clamped to
   [1ms, 60000ms]. The built-in gates that start `keryx` (`keryx.ctx-guard`,
-  `keryx.security-check-input`, `keryx.security-check-output`) have 15000ms. A hook that exceeds it is SIGKILLed (its whole process
-  group on POSIX) and classified as a `timeout` failure. A hook that leaves a
+  `keryx.security-check-input`, `keryx.security-check-output`) have 15000ms.
+  A hook that exceeds its limit is SIGKILLed (its whole process group on
+  POSIX) and classified as a `timeout` failure. Stopping the turn does the same
+  to a hook that is checking a message, a tool call or a subagent start, and
+  what it was checking does not go ahead. A hook that leaves a
   background process holding its stdout open (an escaped/detached
   grandchild, `setsid`-style) does not resolve early just because the hook
   itself exited: the runner still fully resolves the call, but only at

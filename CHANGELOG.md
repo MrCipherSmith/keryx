@@ -24,6 +24,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- Stopping a turn while keryx checks a message or a tool call ends it at once. Until now the stop waited for the check, and a Hub session whose check took more than 2 seconds needed manual recovery. A message stopped during its check is not sent to the model and does not enter the conversation.
 - On a slow or busy computer, `keryx shell` no longer refuses an ordinary message or tool call because a built-in security or routing check needed more than 5 seconds to start. These checks now have 15 seconds. One that fails or runs out of time still refuses.
 - The queue of the gdwiki `post-commit` hook no longer grows without limit: over 5 MiB it is moved to `freshness-queue.1.jsonl`, which replaces the older one. Run `keryx update --hooks` to get the new hook.
 - The assistant no longer posts a card for a request whose session ended while the suggestion was prepared.
