@@ -1607,6 +1607,11 @@ As built (2026-11-18, found in the installed-app click-through):
   step asks for consent again when the page has moved to another outside site,
   and nothing is read there before the answer. Uploads take project files and go
   to local pages only.
+- With `record`, a CDP session of its own takes the pictures of the tab and a
+  hidden tab of the same Chrome encodes them (`chromium/record.rs`, H.264, or VP9
+  where Chrome has no H.264 encoder), so neither the panel nor the steps wait. A
+  picture is dropped while the page is on a site the user has not agreed to. A
+  video that cannot be made does not fail the run.
 - MCP results reach the model as text (keryx JSON-serialises MCP content), so
   `browser_screenshot` saves a PNG and returns its path; the model does not
   see the image.

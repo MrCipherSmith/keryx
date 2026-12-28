@@ -929,7 +929,9 @@ subagents and tasks; the Pull requests indicator sits on the **GitHub** button.
   page size, and check what the page then shows. The run stops at the first step that
   fails, says why (for example, what covers a button) and saves a screenshot of that
   moment in `.keryx/browser/screenshots/`. It reads the page as text, so a passing run
-  takes no screenshots. Embedded frames are part of the page; a frame of another
+  takes no screenshots. Ask for a video to get the run as an MP4 in
+  `.keryx/browser/recordings/`, with the agent's pointer and the name of each step; the
+  newest 30 are kept. An outside site you have not allowed is left out of it. Embedded frames are part of the page; a frame of another
   outside site is read only after you allow it, and **Allow once** lasts until the tab
   opens another page. Files are uploaded only to pages on
   your own machine, and the agent never types into password fields. A page the agent

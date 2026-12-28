@@ -606,6 +606,9 @@ impl Page {
         if kind != "mouseReleased" {
             self.on_site()?;
         }
+        if let Some(r) = self.recording() {
+            r.pointer((x, y), kind == "mousePressed");
+        }
         let mut p = json!({ "type": kind, "x": x, "y": y, "button": "left", "buttons": i64::from(held), "clickCount": clicks });
         if kind == "mouseMoved" && !held {
             p["button"] = json!("none");

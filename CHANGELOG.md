@@ -8,6 +8,7 @@ All notable changes to `keryx` are documented here. The format follows
 ### Added
 
 - Keryx Desktop: the agent tests a page in the built-in browser with one call. The new `browser_run` tool does a list of steps (open, fill, select, check, press, scroll, drag, upload, resize) with checks in between, stops at the first step that fails, and answers with each step's outcome, what changed on the page, new console errors and failed requests. A screenshot is taken only of a failure. Needs the Chromium engine.
+- Keryx Desktop: `browser_run` with `record` also saves a video of the run in `.keryx/browser/recordings/`: an MP4 with the agent's pointer, its clicks and the name of each step. The steps do not wait for the recording. The newest 30 are kept. Needs the Chromium engine and the browser panel; the user's own Chrome is not recorded.
 - Keryx Desktop: new browser tools for the agent: `browser_select`, `browser_scroll`, `browser_drag`, `browser_upload` (project files, local pages only), `browser_resize` and `browser_tab` (back, forward, reload, show, close). `browser_press_key` takes any key and chords such as `Mod+K`, and `browser_click` can double-click and answer the dialog it opens. The `chrome_*` twins have the same.
 - Keryx Desktop: the agent reads and uses what is inside embedded frames, and sees elements that only a script makes clickable. A frame of another outside site is read only after you allow it.
 

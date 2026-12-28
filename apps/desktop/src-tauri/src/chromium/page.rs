@@ -7,6 +7,7 @@
 use super::agent::{FrameGrants, Locator};
 use super::cdp::{Cdp, Event, CALL_TIMEOUT};
 use super::consent;
+use super::record::{self, Recording};
 use super::snapshot::Refs;
 use base64::Engine as _;
 use serde::Serialize;
@@ -329,6 +330,8 @@ pub struct Page {
     /// While the agent acts: the outside site the user agreed to (`None` inside: none, local pages
     /// only). What reaches or reads the page checks it each time (`Page::on_site`).
     site: Mutex<Option<Option<String>>>,
+    /// The video being made of this page.
+    recording: record::Slot,
     /// The agent's answer to dialogs while its action runs.
     answer: Arc<Mutex<Option<DialogAnswer>>>,
     /// The agent's action supplies the files for the chooser it opens.
@@ -357,6 +360,7 @@ impl Page {
             sessions: Arc::new(Mutex::new(HashSet::from([session.clone()]))),
             allowed_frames: Mutex::default(),
             site: Mutex::default(),
+            recording: record::Slot::default(),
             answer: Arc::default(),
             uploading: AtomicBool::new(false),
             closed: Arc::default(),
@@ -450,6 +454,23 @@ impl Page {
     /// Hold the agent to the outside site the user agreed to (`consent::origin_key`), or (`None`) end that.
     pub fn hold_to(&self, site: Option<Option<String>>) {
         *self.site.lock().unwrap() = site;
+    }
+
+    /// Whether the agent is held to a site now (`hold_to`), so that `on_site` says something.
+    pub(super) fn is_held(&self) -> bool {
+        self.site.lock().unwrap().is_some()
+    }
+
+    pub(super) fn cdp(&self) -> &Arc<Cdp> {
+        &self.cdp
+    }
+
+    pub(super) fn record_to(&self, recording: Option<Arc<Recording>>) {
+        self.recording.set(recording);
+    }
+
+    pub(super) fn recording(&self) -> Option<Arc<Recording>> {
+        self.recording.get()
     }
 
     /// Fail when the page has moved to an outside site the user has not agreed to. A page can move at

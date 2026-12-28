@@ -11,6 +11,7 @@ use super::consent;
 use super::engine;
 use super::external;
 use super::page::{Page, Shot};
+use super::record::Recorder;
 use super::scenario::{self, Action, Host, Step};
 use crate::browser;
 use crate::panels::PanelRoots;
@@ -121,6 +122,37 @@ fn save_shot(app: &AppHandle, window: &str, place: Place, id: u64, page: &Page, 
     let path = artefact_dir(&root, "screenshots")?.join(format!("{prefix}-{id}-{}.{ext}", stamp()));
     std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
     Ok((path, bytes.len()))
+}
+
+/// How many recordings a project keeps.
+const RECORDINGS: usize = 30;
+
+fn save_video(app: &AppHandle, window: &str, id: u64, recorder: Recorder) -> Result<(PathBuf, u64, usize), String> {
+    let root = app.state::<PanelRoots>().get(window).ok_or("This project has no folder registered")?;
+    let dir = artefact_dir(&root, "recordings")?;
+    let path = dir.join(format!("run-{}-tab-{id}.mp4", stamp()));
+    let (ms, bytes) = recorder.finish(&path)?;
+    keep_newest(&dir, RECORDINGS);
+    Ok((path, ms, bytes))
+}
+
+/// Remove all but the newest `keep` recordings of runs; a file under any other name is not ours.
+fn keep_newest(dir: &Path, keep: usize) {
+    let mut ours: Vec<(u64, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let (at, tab) = name.strip_prefix("run-")?.strip_suffix(".mp4")?.split_once("-tab-")?;
+            tab.parse::<u64>().ok()?;
+            Some((at.parse().ok()?, e.path()))
+        })
+        .collect();
+    ours.sort();
+    for (_, path) in ours.iter().rev().skip(keep) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// The project's files `names` as absolute paths, for a page to receive. Only files inside the
@@ -331,14 +363,27 @@ fn run(app: &AppHandle, window: &str, name: &str, params: &Value, place: Place, 
             let (id, page) = act("run a test on")?;
             let target = Target::on(app, window, session_id, place, id, agreed.take());
             let size = if chrome { None } else { engine::size_of(app, window, id) };
+            let recorder = arg_bool(params, "record").then(|| {
+                if chrome {
+                    return Err("only the browser panel is recorded".to_string());
+                }
+                let sizes: Vec<_> = steps.iter().filter_map(|s| s.width.zip(s.height)).collect();
+                Recorder::start(&page, target.site(), &sizes)
+            });
             let result = scenario::run(&page, &target, &steps, scenario::RUN_LIMIT);
+            // The run is what was asked for: without its video it is still told as it went.
+            let video = recorder.map(|r| match r.and_then(|r| save_video(app, window, id, r)) {
+                Ok((path, ms, bytes)) => format!("\nvideo of the run for the user: {} ({:.1} s, {} KB)", path.display(), ms as f64 / 1000.0, bytes.div_ceil(1024)),
+                Err(e) => format!("\nno video of the run: {e}"),
+            });
+            let video = video.unwrap_or_default();
             // A size the run gave the page is the run's alone.
             if steps.iter().any(|s| s.action == Action::Resize) {
                 let _ = target.resize(&page, size);
             }
             match result {
-                Ok(text) => Ok(with_tabs(text, id, &before)),
-                Err(text) => Err(with_tabs(text, id, &before)),
+                Ok(text) => Ok(with_tabs(text + &video, id, &before)),
+                Err(text) => Err(with_tabs(text + &video, id, &before)),
             }
         }
         "browser_tab" => {
@@ -489,6 +534,18 @@ mod tests {
         assert_eq!(chrome_tool("chrome_navigate").as_deref(), Some("browser_navigate"));
         assert_eq!(chrome_tool("chrome_tabs").as_deref(), Some("browser_tabs"));
         assert_eq!(chrome_tool("browser_click"), None);
+    }
+
+    #[test]
+    fn only_old_recordings_of_runs_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["run-9-tab-1.mp4", "run-10-tab-1.mp4", "run-11-tab-2.mp4", "run-1-tab-mine.mp4", "demo.mp4"] {
+            std::fs::write(dir.path().join(name), "x").unwrap();
+        }
+        keep_newest(dir.path(), 2);
+        let mut left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["demo.mp4", "run-1-tab-mine.mp4", "run-10-tab-1.mp4", "run-11-tab-2.mp4"]);
     }
 
     #[test]

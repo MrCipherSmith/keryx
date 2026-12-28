@@ -471,6 +471,9 @@ pub fn run(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> Res
     check(steps)?;
     page.hold_to(Some(host.site()));
     let answer = all_steps(page, host, steps, limit);
+    if let Some(r) = page.recording() {
+        r.close(page);
+    }
     page.hold_to(None);
     answer
 }
@@ -487,6 +490,9 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
     // The last step opened a new page.
     let mut opened = false;
     for (i, step) in steps.iter().enumerate() {
+        if let Some(r) = page.recording() {
+            r.caption(format!("{}/{}  {}", i + 1, steps.len(), step.title()));
+        }
         let documents = page.mark().documents;
         let at = Instant::now();
         let done = if began.elapsed() >= limit {
@@ -513,6 +519,9 @@ fn all_steps(page: &Page, host: &dyn Host, steps: &[Step], limit: Duration) -> R
             }
             Err(e) => {
                 lines.push(format!("{} FAILED {} ({ms} ms): {e}", i + 1, step.title()));
+                if let Some(r) = page.recording() {
+                    r.caption(format!("{}/{}  FAILED  {}", i + 1, steps.len(), step.title()));
+                }
                 failure = Some(i);
                 break;
             }
