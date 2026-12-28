@@ -50,8 +50,8 @@ export interface ShellContext {
   readonly pathInside?: (relative: string) => boolean;
   /**
    * The wider list applies: reads of GitHub, more build and test tools, programs that only print (`gh pr list`, `go test`;
-   * owner decision 2026-12-28, `widerListRefusal`). Only for a command `callOwnerRisk` (owner-risk.ts) already found
-   * harmless: that is what tells a `gh api` that reads from one that writes. Any other program is still refused.
+   * owner decision 2026-12-28, `widerListRefusal`). For a command `callOwnerRisk` (owner-risk.ts) already found
+   * harmless. Any other program, and any option not listed for the program, is still refused.
    */
   readonly widerList?: boolean;
 }
@@ -513,43 +513,120 @@ function simpleCommandRefusal(head: string, args: readonly string[], context: Sh
   return context.widerList === true ? widerListRefusal(head, args) : head;
 }
 
-/** Verbs of `gh` and `glab` that only read; their `api` is judged by owner-risk.ts, which leaves only a GET. */
-const GH_READS: ReadonlySet<string> = new Set(["list", "view", "diff", "checks", "status"]);
-/** Programs that only print what they are given or what this machine says of itself. */
-const PRINTS: ReadonlySet<string> = new Set(["echo", "printf", "pwd", "date", "which", "whoami", "uname", "df"]);
-/** Builds, tests and checks of a project, by the first word after the program; `null`: whatever it is given. */
-const PROJECT_TOOLS: ReadonlyMap<string, ReadonlySet<string> | null> = new Map<string, ReadonlySet<string> | null>([
-  ["go", new Set(["test", "build", "vet", "list", "version"])],
-  ["make", new Set(["build", "test", "check", "lint", "typecheck"])],
-  ["swift", new Set(["build", "test"])],
-  ["dotnet", new Set(["build", "test"])],
-  ["gradle", new Set(["build", "test", "check"])],
-  ["mvn", new Set(["compile", "test", "verify"])],
-  ["ruff", new Set(["check"])],
-  ["docker", new Set(["ps", "images", "logs", "version"])],
-  ["pytest", null],
-  ["mypy", null],
+// ---- the wider list ------------------------------------------------------------------------------------------------
+
+/** What a program of the wider list may be given: options, the verb it starts with, and what every operand must match. */
+interface WiderRule extends OptionSpec {
+  readonly verbs?: readonly string[];
+  readonly operand?: RegExp;
+}
+
+/** `gh` areas and their verbs that only read. Others (an extension, an alias, `variable`, whose values may be secret) are refused. */
+const GH_AREAS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["pr", ["list", "view", "diff", "checks", "status"]],
+  ["issue", ["list", "view", "status"]],
+  ["run", ["list", "view"]],
+  ["repo", ["list", "view"]],
+  ["workflow", ["list", "view"]],
+  ["release", ["list", "view"]],
+  ["label", ["list"]],
+  ["search", ["prs", "issues", "repos", "code", "commits"]],
 ]);
-/** Options that name a program to run, a file to write or another folder to work in. */
-const REACHING_OPTION = /^(--?(exec|toolexec|vettool|overlay|modfile|ldflags|gcflags|o|output(-.*)?|C|f|file|makefile|directory|eval|init-script|fix|unsafe-fixes|config(-file)?|settings|install-types|basetemp|rootdir|report(-.*)?|.*-report|junit.*|p|python-executable|host|H|context|c|D.*|I|include-dir)|-(?!count|cover)[oCfpcHDI].+)(=.*)?$/;
+const GLAB_AREAS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["mr", ["list", "view", "diff"]],
+  ["issue", ["list", "view"]],
+  ["ci", ["list", "status"]],
+  ["repo", ["list", "view"]],
+  ["release", ["list", "view"]],
+  ["label", ["list"]],
+]);
+/** A short option is listed only when it means the same for every verb above, or takes a value wherever it exists. */
+const GH_OPTIONS: OptionSpec = {
+  flags: ["--comments", "--log", "--log-failed", "--verbose", "--exit-status", "--all", "--draft", "--name-only", "--patch", "--required"],
+  valued: [
+    "-R", "--repo", "-L", "--limit", "--json", "-q", "--jq", "-s", "--state", "-S", "--search", "-A", "--author", "--assignee", "-l", "--label", "-B", "--base", "-H", "--head",
+    "-b", "--branch", "--status", "--workflow", "-j", "--job", "-u", "--user", "--event", "--commit", "--mention", "--milestone", "--owner", "--language", "--sort", "--order", "--created", "--updated",
+  ],
+};
+const GLAB_OPTIONS: OptionSpec = {
+  flags: ["--all", "--closed", "--merged", "--draft", "--comments"],
+  valued: ["-R", "--repo", "--page", "--per-page", "--author", "--assignee", "--reviewer", "--label", "--milestone", "--search", "--source-branch", "--target-branch"],
+};
+/** No option that sends a field, picks a method or a host: what is left is a GET to the host the user signed in to. */
+const API_OPTIONS: OptionSpec = { flags: ["--paginate", "--slurp"], valued: ["-q", "--jq"] };
+/** Addresses whose answer may hold secret values. */
+const SECRET_ENDPOINT = /variables|secrets|hooks|tokens|keys|graphql/i;
+
+/** Programs that only print, and the builds, tests and checks of a project. */
+const WIDER_TOOLS: ReadonlyMap<string, WiderRule> = new Map<string, WiderRule>([
+  // An operand of `date` that is no format sets the clock.
+  ["whoami", {}],
+  ["date", { flags: ["-u"], operand: /^\+/ }],
+  ["uname", { flags: ["-a", "-m", "-r", "-s"] }],
+  ["df", { flags: ["-h", "-k"] }],
+  // Written with two dashes here; go reads `-run` and `--run` alike.
+  ["go", {
+    verbs: ["test", "build", "vet", "list", "version"],
+    flags: ["-v", "-m", "--race", "--short", "--cover", "--failfast", "--json", "--benchmem"],
+    valued: ["--count", "--run", "--skip", "--timeout", "--bench", "--parallel", "--cpu", "--tags", "--covermode", "--shuffle"],
+  }],
+  ["make", { flags: ["-k", "-s", "-n", "--keep-going", "--silent", "--dry-run"], attached: ["-j"], operand: /^(build|test|check|lint|typecheck)$/ }],
+  ["swift", { verbs: ["build", "test"], flags: ["-v", "--verbose", "--parallel", "--enable-code-coverage"], valued: ["-c", "--configuration", "--filter", "--skip", "--target", "--product"] }],
+  ["dotnet", { verbs: ["build", "test"], flags: ["--no-restore", "--no-build", "--nologo"], valued: ["-c", "--configuration", "-v", "--verbosity", "-f", "--framework", "--filter"] }],
+  ["gradle", { flags: ["-q", "--quiet", "--info", "--offline", "--continue", "--no-daemon", "--stacktrace"], valued: ["--tests"], operand: /^(build|test|check)$/ }],
+  ["mvn", { flags: ["-q", "-B", "-o", "-e", "--quiet", "--batch-mode", "--offline"], operand: /^(compile|test|verify)$/ }],
+  ["ruff", { verbs: ["check"], flags: ["-q", "--quiet", "--no-cache", "--statistics"], valued: ["--select", "--extend-select", "--ignore", "--output-format"] }],
+  ["pytest", { flags: ["-q", "-v", "-x", "-s", "-l", "--quiet", "--verbose", "--exitfirst", "--lf", "--last-failed", "--ff", "--failed-first", "--no-header", "--no-summary", "--collect-only"], valued: ["-k", "-m", "--maxfail", "--tb", "--durations"] }],
+  ["mypy", { flags: ["--strict", "--ignore-missing-imports", "--pretty", "--show-error-codes", "--no-error-summary", "--no-incremental"] }],
+  ["docker", { verbs: ["ps", "images", "logs", "version"], flags: ["-a", "-q", "-t", "--all", "--quiet", "--no-trunc", "--timestamps"], valued: ["-n", "--last", "--tail", "--since", "--until"] }],
+]);
+
+/**
+ * `operandsOf`, refusing also a valued option followed by another option: programs differ on whether that word is its
+ * value, and the walk would skip it unread.
+ */
+function strictOperandsOf(args: readonly string[], spec: OptionSpec): ReturnType<typeof operandsOf> {
+  const swallowed = args.find((arg, i) => arg.startsWith("-") && i > 0 && spec.valued?.includes(args[i - 1]!) === true);
+  return swallowed !== undefined ? { ok: false, option: swallowed } : operandsOf(args, spec);
+}
+
+/** Why `gh args` or `glab args` is more than a read of the signed-in host, or undefined when it is not. */
+function forgeRefusal(head: string, args: readonly string[]): string | undefined {
+  // `--jq env` prints the environment, tokens included.
+  if (args.some((arg) => /env/i.test(arg))) return `${head} reading the environment`;
+  const [area = "", verb = ""] = args;
+  if (area === "api") {
+    const parsed = strictOperandsOf(args.slice(1), API_OPTIONS);
+    if (!parsed.ok) return `${head} api ${parsed.option}`;
+    const endpoint = parsed.operands.length === 1 ? parsed.operands[0]! : undefined;
+    return endpoint === undefined || endpoint.includes(":") || endpoint.includes("%") || SECRET_ENDPOINT.test(endpoint) ? `${head} api ${endpoint ?? "without one address"}` : undefined;
+  }
+  if ((head === "gh" ? GH_AREAS : GLAB_AREAS).get(area)?.includes(verb) !== true) return `${head} ${area} ${verb}`.trim();
+  const rest = args.slice(2);
+  const parsed = strictOperandsOf(rest, head === "gh" ? GH_OPTIONS : GLAB_OPTIONS);
+  if (!parsed.ok) return `${head} ${area} ${verb} ${parsed.option}`;
+  // A repository may be written with a host in front, and an operand may be an address on any host.
+  const repos = [
+    ...rest.filter((_arg, i) => rest[i - 1] === "-R" || rest[i - 1] === "--repo"),
+    ...rest.filter((arg) => arg.startsWith("--repo=")).map((arg) => arg.slice("--repo=".length)),
+    ...(area === "repo" ? parsed.operands : []),
+  ];
+  const elsewhere = repos.find((repo) => !/^[\w.-]+(\/[\w.-]+)?$/.test(repo)) ?? parsed.operands.find((operand) => operand.includes("://") && !(head === "gh" && operand.startsWith("https://github.com/")));
+  return elsewhere === undefined ? undefined : `${head} ${area} ${verb} ${elsewhere}`;
+}
 
 /** Why `head args`, which is on none of the lists above, stays the operator's with `widerList`, or undefined when it does not. */
 function widerListRefusal(head: string, args: readonly string[]): string | undefined {
-  if (PRINTS.has(head)) return undefined;
-  const [area = "", verb = ""] = args;
-  if (head === "gh" || head === "glab") {
-    // `--jq env` prints the environment, tokens included.
-    if (args.some((arg) => /env/i.test(arg))) return `${head} reading the environment`;
-    if (area === "api" || area === "status" || area === "search") return undefined;
-    return area === "auth" || area.startsWith("-") || !GH_READS.has(verb) ? `${head} ${area} ${verb}`.trim() : undefined;
-  }
-  const verbs = PROJECT_TOOLS.get(head);
-  if (verbs === undefined) return head;
-  if (verbs !== null && !verbs.has(area)) return `${head} ${area}`.trim();
-  // `make test clean`: every target counts.
-  const more = head === "make" || head === "gradle" || head === "mvn" ? args.find((arg) => !arg.startsWith("-") && !verbs?.has(arg)) : undefined;
-  const reaching = more ?? args.find((arg) => REACHING_OPTION.test(arg));
-  return reaching === undefined ? undefined : `${head} ${reaching}`;
+  if (head === "gh" || head === "glab") return forgeRefusal(head, args);
+  const rule = WIDER_TOOLS.get(head);
+  if (rule === undefined) return head;
+  if (rule.verbs !== undefined && !rule.verbs.includes(args[0] ?? "")) return `${head} ${args[0] ?? ""}`.trim();
+  const rest = args.slice(rule.verbs === undefined ? 0 : 1);
+  const parsed = strictOperandsOf(head === "go" ? rest.map((arg) => (/^-[a-z]{2}/.test(arg) ? `-${arg}` : arg)) : rest, rule);
+  if (!parsed.ok) return `${head} ${parsed.option}`;
+  // `@file` makes several of these read more options from a file.
+  const bad = parsed.operands.find((operand) => operand.startsWith("@") || rule.operand?.test(operand) === false);
+  return bad === undefined ? undefined : `${head} ${bad}`;
 }
 
 function answerableAt(command: string, context: ShellContext, depth: number): ShellVerdict {
