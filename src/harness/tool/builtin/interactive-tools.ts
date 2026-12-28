@@ -17,6 +17,9 @@ import { lstatSync, realpathSync, statSync } from "node:fs";
 import type { NormalizedToolDefinition } from "../../provider/types";
 import type { AgentDeps, AgentIO } from "../../../commands/agent";
 import type { CardChoice, ConfirmedCard } from "../../../lib/operator-card";
+import { IMAGE_SNIFF_BYTES, type ImageMime, imageSize, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, sniffImage } from "../../images/image-file";
+import type { OpenedImage } from "../../images/message-images";
+import { sentFile } from "../../images/sent-files";
 import { resolveSpillReadable } from "../output-spill";
 import type { WorkOriginRef } from "./work-origin";
 
@@ -36,6 +39,8 @@ export interface InteractiveToolResult {
     full: string;
     render: (savedTo: string | undefined) => string;
   };
+  /** A picture the call opened. The agent loop keeps it with the result, and the model sees it. */
+  image?: OpenedImage;
   /** `shell_exec` only: how the command ended, as facts rather than the words in `output` (ADR-0003). */
   shellRun?: ShellRunFacts;
   /**
@@ -439,6 +444,28 @@ function realpathThroughAncestors(absolute: string): string | undefined {
   }
 }
 
+/** A picture as `read_file` returns it, or why it cannot be shown. */
+async function openImage(file: Blob, mime: ImageMime): Promise<InteractiveToolResult> {
+  const smaller = "Make a smaller copy with shell_exec (macOS: `sips -Z 1600 <picture> --out <copy>`) and open that.";
+  if (file.size > MAX_IMAGE_BYTES) {
+    return { output: `read_file: the picture is ${megabytes(file.size)}, and at most ${megabytes(MAX_IMAGE_BYTES)} can be shown. ${smaller}`, isError: true };
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const size = imageSize(bytes, mime);
+  if (size === undefined) return { output: `read_file: this ${mime} file is damaged and cannot be shown.`, isError: true };
+  const { width, height } = size;
+  if (Math.max(width, height) > MAX_IMAGE_SIDE) {
+    return { output: `read_file: the picture is ${width}x${height} px, and at most ${MAX_IMAGE_SIDE} px a side can be shown. ${smaller}`, isError: true };
+  }
+  return {
+    output: `Picture: ${mime}, ${width}x${height} px, ${megabytes(file.size)}. It comes with this result; if you do not see it, say so instead of guessing what it shows.`,
+    isError: false,
+    image: { mime, bytes, width, height },
+  };
+}
+
+const megabytes = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+
 /**
  * The three read-only builtin tools, bound to `root` (the project root).
  *
@@ -529,7 +556,8 @@ export function builtinReadOnlyTools(
         "relative to the project root, start_line 1-based (default 1). Returns at most " +
         `${MAX_READ_BYTES} characters from start_line. When the file continues past that, the output ends ` +
         "with a notice naming the start_line to read the next part from — use it to page through a large " +
-        "file, or jump straight to a line that search_code or graph_symbol reported.",
+        "file, or jump straight to a line that search_code or graph_symbol reported. " +
+        "Also opens a picture (PNG, JPEG, GIF, WebP): you see it. A file the operator attached or sent opens by the path you were given.",
       inputSchema: {
         type: "object",
         properties: { path: { type: "string" }, start_line: { type: "integer", minimum: 1 } },
@@ -549,21 +577,26 @@ export function builtinReadOnlyTools(
       }
       // Flow 387 T14: the project root first; failing that, ONLY the live session's
       // spilled-output directory (read-only, realpath-confined, absolute paths).
-      const target =
-        confineToRoot(root, requested) ?? referenceTarget(requested) ?? resolveSpillReadable(options.getSessionDir?.(), requested);
-      if (target === null) {
+      const own = confineToRoot(root, requested) ?? referenceTarget(requested) ?? resolveSpillReadable(options.getSessionDir?.(), requested);
+      const target = own ?? sentFile(requested);
+      if (target === undefined) {
         return {
           output:
             `path escapes the project root: ${requested}. read_file only reads inside the working directory (${root}); ` +
-            `for a file outside it use shell_exec \`cat <path>\`, or run keryx from a directory that contains it.`,
+            `for a file outside it use shell_exec \`cat <path>\`, or run keryx from a directory that contains it. ` +
+            `To see a picture outside it, copy the picture inside with shell_exec first.`,
           isError: true,
         };
       }
       try {
         const file = Bun.file(target);
         const size = file.size;
+        // What such a file holds is data, whoever sent it.
+        const outside = own === null ? { untrusted: true } : {};
+        const mime = sniffImage(new Uint8Array(await file.slice(0, IMAGE_SNIFF_BYTES).arrayBuffer()));
+        if (mime !== undefined) return { ...(await openImage(file, mime)), ...outside };
         if (startLine === 1 && size <= MAX_READ_BYTES) {
-          return { output: await file.text(), isError: false };
+          return { output: await file.text(), isError: false, ...outside };
         }
         // Streamed, never loaded whole: the model can issue this freely and in
         // parallel, and reading a 256 MiB file to return 20 KB of it cost 256 MiB
@@ -576,7 +609,7 @@ export function builtinReadOnlyTools(
             isError: true,
           };
         }
-        return readPartResult(part, startLine, `a ${size}-byte file`);
+        return { ...readPartResult(part, startLine, `a ${size}-byte file`), ...outside };
       } catch (cause) {
         return {
           output: `read_file failed: ${cause instanceof Error ? cause.message : String(cause)}`,

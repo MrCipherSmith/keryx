@@ -45,6 +45,7 @@
 //   pipes — see `terminal-child-shell.ts`. AC6's bar for ACP `terminal/*`
 //   ("absent capability ⇒ never called") still holds unconditionally.
 
+import { IMAGE_SNIFF_BYTES, sniffImage } from "../harness/images/image-file";
 import {
   confineToRoot,
   pageReadText,
@@ -61,6 +62,12 @@ import type { AcpClientCapabilities } from "./protocol";
  * call the local tool could still serve.
  */
 export type AcpFsReader = (path: string, line?: number) => Promise<string | undefined>;
+
+/** Whether the file on this machine is a picture. One that cannot be read here is left to the client. */
+async function isPicture(file: string): Promise<boolean> {
+  const head = await Bun.file(file).slice(0, IMAGE_SNIFF_BYTES).arrayBuffer().catch(() => undefined);
+  return head !== undefined && sniffImage(new Uint8Array(head)) !== undefined;
+}
 
 /**
  * Wraps the local `read_file` tool (`base`, from `builtinReadOnlyTools`) so
@@ -102,6 +109,8 @@ export function acpAwareReadFileTool(
         // never forwarded to the client as a line.
         return base.invoke(input, ctx);
       }
+      // The client reads text only.
+      if (await isPicture(target)) return base.invoke(input, ctx);
       const viaClient = await readViaClient(target, startLine === 1 ? undefined : startLine);
       if (viaClient === undefined) {
         return base.invoke(input, ctx);

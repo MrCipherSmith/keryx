@@ -30,6 +30,19 @@ export interface EstimatableMessage {
    * request body exactly like `content` does — ~143K chars in one real session.
    */
   reasoning?: { replay?: readonly { data: unknown }[] };
+  images?: readonly { width: number; height: number }[];
+}
+
+/** The Claude API's price of a picture: 28 px squares, up to the high-resolution cap. Other providers charge less. */
+const IMAGE_PATCH_PX = 28;
+const IMAGE_MAX_TOKENS = 4784;
+
+/** Estimated tokens of the pictures a message shows the model. */
+export function imageTokens(message: Pick<EstimatableMessage, "images">): number {
+  return (message.images ?? []).reduce(
+    (sum, { width, height }) => sum + Math.min(IMAGE_MAX_TOKENS, Math.ceil(width / IMAGE_PATCH_PX) * Math.ceil(height / IMAGE_PATCH_PX)),
+    0,
+  );
 }
 
 /** Serialized size of one message's replayed-reasoning payloads (flow 387 T7). */
@@ -43,7 +56,7 @@ function replayChars(message: EstimatableMessage): number {
 
 /** Chars of one message's contribution to the request body. */
 function messageChars(message: EstimatableMessage): number {
-  let chars = message.content.length + replayChars(message);
+  let chars = message.content.length + replayChars(message) + imageTokens(message) * 4;
   for (const call of message.toolCalls ?? []) {
     chars += call.arguments.length;
   }

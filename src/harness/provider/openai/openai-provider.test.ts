@@ -455,7 +455,7 @@ describe("AC5 — describe() capability matrix matches plan.md, unconfirmed item
       structuredOutput: true,
       reasoningMetadata: true,
       promptCaching: true,
-      vision: false,
+      vision: true,
       tokenCounting: false,
       modelListing: false,
     });

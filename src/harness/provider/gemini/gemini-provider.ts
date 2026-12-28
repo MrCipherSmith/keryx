@@ -93,6 +93,7 @@ import type { ReasoningEffortSupport } from "../../routing/reasoning-effort-supp
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
 import { budgetTokens, nativeReasoningProfile, planNativeEffort, type NativeReasoningProfileResolver } from "../native-reasoning";
 import { isTransportFailure, retryableFor, withRetryAfter } from "../provider-port";
+import { sendableImages } from "../../images/image-wire";
 import { linkToolCalls } from "../tool-call-linking";
 import type {
   NormalizedError,
@@ -264,6 +265,19 @@ export function geminiReasoningEffortSent(modelId: string, requested: ReasoningE
   return planNativeEffort(nativeReasoningProfile(PROVIDER_ID, modelId, resolve), requested, canBuildThinkingWire).support;
 }
 
+/** Gemini 3 takes the pictures of a result inside its `functionResponse`; earlier models take them next to it. */
+const picturesInResponse = (modelId: string): boolean => Number(/^gemini-(\d+)/.exec(modelId)?.[1] ?? 0) >= 3;
+
+function pictureParts(message: NormalizedMessage): Record<string, unknown>[] {
+  return sendableImages(message)
+    .filter(({ mime }) => mime !== "image/gif")
+    .map(({ mime, data }) => ({ inlineData: { mimeType: mime, data } }));
+}
+
+/** Gemini takes no GIF, and refuses a request that holds one. */
+const gifNote = (message: NormalizedMessage): Record<string, unknown>[] =>
+  sendableImages(message).some(({ mime }) => mime === "image/gif") ? [{ text: "[This model takes no GIF, so the picture is not attached.]" }] : [];
+
 /**
  * Serialize a normalized conversation into Gemini `contents[]` wire form.
  *
@@ -275,7 +289,7 @@ export function geminiReasoningEffortSent(modelId: string, requested: ReasoningE
  * (`linkToolCalls`); a half-pair degrades to plain text, matching the
  * Anthropic/compat-engine precedent for a compacted or resumed window.
  */
-function toGeminiContents(messages: readonly NormalizedMessage[]): Record<string, unknown>[] {
+function toGeminiContents(messages: readonly NormalizedMessage[], modelId: string): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
   for (const linked of linkToolCalls(messages)) {
     const message = linked.message;
@@ -291,6 +305,8 @@ function toGeminiContents(messages: readonly NormalizedMessage[]): Record<string
     }
     if (message.role === "tool" && linked.linkedToolCallId !== undefined) {
       const call = linked.message.toolCallId;
+      const pictures = pictureParts(message);
+      const nested = pictures.length > 0 && picturesInResponse(modelId);
       out.push({
         role: "user",
         parts: [
@@ -299,8 +315,11 @@ function toGeminiContents(messages: readonly NormalizedMessage[]): Record<string
               name: findToolName(messages, linked.linkedToolCallId) ?? "",
               id: call,
               response: parseFunctionResponse(message.content),
+              ...(nested ? { parts: pictures } : {}),
             },
           },
+          ...(nested ? [] : pictures),
+          ...gifNote(message),
         ],
       });
       continue;
@@ -660,7 +679,7 @@ export class GeminiProvider implements ProviderPort {
       "content-type": "application/json",
     };
     const payload: Record<string, unknown> = {
-      contents: toGeminiContents(request.messages),
+      contents: toGeminiContents(request.messages, request.modelId),
       ...(request.systemInstruction.length > 0
         ? { systemInstruction: { parts: [{ text: request.systemInstruction }] } }
         : {}),

@@ -868,6 +868,25 @@ Slate, execution-plan and background-task tools, which need a host or a
 session store this wire does not carry. `/status` lists what a session is
 actually offered.
 
+### Pictures
+
+`read_file` opens a PNG, JPEG, GIF or WebP file and the model sees it, in
+`keryx acp`, `keryx shell` and Desktop alike. The type is read from the file's
+content, not its name. keryx reads a picture itself, also when the client
+advertises `fs/read_text_file`.
+
+- **Which paths.** Pictures in the project, in a reference folder, and files the
+  operator attached in Desktop or sent to the assistant in Telegram. For any
+  other path the model is told to copy the picture into the project first.
+- **Limits.** 7 MB and 8000 px a side. A larger picture is an error that says how
+  to make a smaller copy. A request carries at most the 20 newest pictures; an
+  older one is replaced by a line of text, and the model can open it again.
+- **Where it is kept.** A copy goes to the session's own folder, so the
+  conversation still holds when the file changes. Session sync does not upload it.
+- **Models without vision.** When a provider refuses a request that carries
+  pictures, keryx sends it once more without them and tells the model that it
+  cannot see them. Gemini takes no GIF.
+
 ### Slash commands
 
 After every `session/new` and `session/load` keryx sends one
@@ -1003,7 +1022,8 @@ does with each is a deliberate, per-capability decision, not a uniform rule:
   the client answers with — not necessarily what is on disk, since the
   client's view may differ (an unsaved buffer, for instance). Without it, or
   with it `false`, keryx reads the file itself with no wire call at all; the
-  turn completes the same way either way. This is the one half of AC6 that
+  turn completes the same way either way. A picture is always read by keryx
+  itself. This is the one half of AC6 that
   is fully capability-routed, and it is tested both ways over a real pipe:
   the frame is asserted present when advertised and absent — for the whole
   connection, not just the one call — when it is not.

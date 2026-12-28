@@ -144,7 +144,7 @@ export async function applyObservationPacks(
       ...(filePath !== undefined ? { filePath } : {}),
     });
     savedTokens += estimateMessageTokens(m) - Math.ceil(content.length / 4);
-    const { spillPath: _old, ...rest } = m;
+    const { spillPath: _old, images: _packed, ...rest } = m;
     history[c.index] = { ...rest, content, packed: true, ...(filePath !== undefined ? { spillPath: filePath } : {}) };
     packed += 1;
   }

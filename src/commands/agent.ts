@@ -161,6 +161,7 @@ import {
   slateSessionDir,
   type SlateSessionRef,
 } from "../session/slate-lifecycle";
+import { keepImage, withMessageImages } from "../harness/images/message-images";
 import { spillToolOutput, writeToolOutputFile } from "../harness/tool/output-spill";
 import type { CardChoice, ConfirmedCard } from "../lib/operator-card";
 import { commandTouchesOwnerFiles } from "../lib/owner-files";
@@ -3004,8 +3005,9 @@ export async function runAgentTurn(
     controlNonce,
     systemInstruction: `${deps.systemInstruction}${memoryContract}\n\n${buildControlMarkerInstruction(controlNonce)}`,
   };
+  turnDeps.provider = withMessageImages(deps.provider);
   // Innermost, so a call the host's boundary below refuses is never reported as made.
-  if (io.onModelCall !== undefined) turnDeps.provider = meterModelCalls(deps.provider, io.onModelCall);
+  if (io.onModelCall !== undefined) turnDeps.provider = meterModelCalls(turnDeps.provider, io.onModelCall);
   // Wrap the two effect ports once, so retry, parallel and wrap-up paths cannot bypass
   // the host's control boundary. beforeMutation remains the separate rewind checkpoint.
   if (io.beforeAction !== undefined) {
@@ -5804,6 +5806,7 @@ async function runAgentTurnCore(
         toolCallId: call.id,
         ...(result.isError === true ? { isError: true as const } : {}),
         ...(outputPath !== undefined ? { spillPath: outputPath } : {}),
+        ...(result.image !== undefined ? { images: [await keepImage(result.image, liveSessionDir(options))] } : {}),
         ...(trailStep !== undefined ? { trailStep } : {}),
         ts: now(),
       });
