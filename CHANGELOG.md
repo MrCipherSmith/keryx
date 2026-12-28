@@ -11,6 +11,7 @@ All notable changes to `keryx` are documented here. The format follows
 - Keryx Desktop: `browser_run` with `record` also saves a video of the run in `.keryx/browser/recordings/`: an MP4 with the agent's pointer, its clicks and the name of each step. The steps do not wait for the recording. The newest 30 are kept. Needs the Chromium engine and the browser panel; the user's own Chrome is not recorded.
 - Keryx Desktop: new browser tools for the agent: `browser_select`, `browser_scroll`, `browser_drag`, `browser_upload` (project files, local pages only), `browser_resize` and `browser_tab` (back, forward, reload, show, close). `browser_press_key` takes any key and chords such as `Mod+K`, and `browser_click` can double-click and answer the dialog it opens. The `chrome_*` twins have the same.
 - Keryx Desktop: the agent reads and uses what is inside embedded frames, and sees elements that only a script makes clickable. A frame of another outside site is read only after you allow it.
+- Team Hub: publish a folio and choose who can open it: only you, people signed in to the Hub, or anyone with the link. From Keryx Desktop (**Share**), with the new `keryx folio` command, or on the new **Folios** page of the Hub. A page is private until you say otherwise. A Hub behind Cloudflare Access needs one setting for links that work without a sign-in: `docs/docs/team-hub-deployment.md`.
 
 ### Changed
 
@@ -50,7 +51,6 @@ Not checked at the release:
 ### Added
 
 - Keryx Desktop: folios. The agent can make a self-contained HTML page (a report, a plan, a diagram) in `.keryx/folios/` and show it in the new **Folios** group of the side panel. The page runs isolated and offline, can fill the window, and saves as an HTML file or, with Google Chrome installed, as a PDF. Guide: `docs/docs/guides/desktop-folios.md`.
-- Team Hub: publish a folio and choose who can open it: only you, people signed in to the Hub, or anyone with the link. From Keryx Desktop (**Share**), with the new `keryx folio` command, or on the new **Folios** page of the Hub. A page is private until you say otherwise. A Hub behind Cloudflare Access needs one setting for links that work without a sign-in: `docs/docs/team-hub-deployment.md`.
 - **`folio` skill: a beautiful HTML page to read, share or export to PDF.** Ask the agent for a folio (фолио) and it makes one self-contained file: a report, a comparison, an explainer. The skill settles the reader, the answer, the layout model, the typefaces and the colour before any code, and names the default AI looks to refuse. Two scripts ship with it: one puts the typefaces into the file, one opens the page offline and checks width, contrast, overlapping text, both themes and the PDF. See [Make a folio](docs/docs/guides/build-and-review-ui.md#make-a-folio).
 
 ## [1.0.3] - 2026-12-28
