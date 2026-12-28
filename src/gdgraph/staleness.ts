@@ -154,11 +154,20 @@ function gdgraphConfigPath(cwd: string): string {
 // new path, then the original path — not one "old -> new" line; `entries[i +
 // 1]` below consumes that second field so it is never misread as its own
 // unrelated status entry.
+// Paths keryx itself writes that are never graph input. `.metaproject/` is
+// gdgraph's own build residue (see `categorizeStatusEntries`). `.keryx/` holds
+// keryx's project config — `keryx init` writes the `sandbox-policy.json`
+// skeleton there, meant to be committed, so it is not in the managed exclude
+// block and sits untracked on a fresh project; it must not read as "the
+// source tree moved".
+function isKeryxOwnedPath(candidate: string, rootPrefix: string): boolean {
+  return candidate.startsWith(`${rootPrefix}.metaproject/`) || candidate.startsWith(`${rootPrefix}.keryx/`);
+}
+
 function categorizeStatusEntries(
   entries: string[],
   rootPrefix: string,
 ): { added: string[]; deleted: string[]; renamed: string[]; modified: string[] } {
-  const metaprojectPrefix = `${rootPrefix}.metaproject/`;
   const added: string[] = [];
   const deleted: string[] = [];
   const renamed: string[] = [];
@@ -181,10 +190,10 @@ function categorizeStatusEntries(
     if (hasOrigPathField) {
       i += 1;
     }
-    const isMetaprojectPath = [rawPath, origPath]
+    const ownedByKeryx = [rawPath, origPath]
       .filter((candidate): candidate is string => candidate !== null)
-      .some((candidate) => candidate.startsWith(metaprojectPrefix));
-    if (isMetaprojectPath) {
+      .some((candidate) => isKeryxOwnedPath(candidate, rootPrefix));
+    if (ownedByKeryx) {
       continue;
     }
     if (indexStatus === "?" || worktreeStatus === "?" || indexStatus === "A") {
@@ -268,10 +277,9 @@ async function committedChangedFiles(
   if (diff === null) {
     return [];
   }
-  const metaprojectPrefix = `${rootPrefix}.metaproject/`;
   return diff
     .split("\0")
-    .filter((entry) => entry.length > 0 && !entry.startsWith(metaprojectPrefix));
+    .filter((entry) => entry.length > 0 && !isKeryxOwnedPath(entry, rootPrefix));
 }
 
 /**
