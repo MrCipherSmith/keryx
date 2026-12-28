@@ -5,16 +5,18 @@
 //! - One thread takes every picture at once and keeps the newest; another turns it into video, at most
 //!   `RATE` times a second, in a hidden tab (`record.js`). Neither is waited for by the steps.
 //! - Only what the agent may read is recorded: a picture is dropped while the page is on an outside
-//!   site the user has not agreed to (`Page::on_site`), and outside a run.
+//!   site the user has not agreed to, or was a moment before it was taken, and outside a run. The
+//!   browser's `Target.targetInfoChanged` tells that; the engine has it sent (`setDiscoverTargets`).
 
-use super::cdp::Cdp;
+use super::cdp::{Cdp, Event};
 use super::mp4::{self, Sample, Video};
 use super::page::{Page, Shot};
 use base64::Engine as _;
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -50,6 +52,8 @@ pub struct Recording {
     began: Instant,
     scene: Mutex<Scene>,
     stopped: AtomicBool,
+    /// The agent is held to another site than before: a page dropped until now may be one to show.
+    agreed: AtomicBool,
 }
 
 impl Recording {
@@ -68,13 +72,19 @@ impl Recording {
         s.changes += 1;
     }
 
-    pub(super) fn ms(&self) -> u64 {
+    pub(super) fn agreed(&self) {
+        self.agreed.store(true, Ordering::SeqCst);
+    }
+
+    fn ms(&self) -> u64 {
         self.began.elapsed().as_millis() as u64
     }
 
     /// Take the page as it is now for the last picture, and no more after it.
     pub(super) fn close(&self, page: &Page) {
-        if let Ok(jpeg) = page.screenshot(&Shot::Viewport, "jpeg") {
+        let mark = page.mark();
+        // Not when it went anywhere meanwhile: that could be a site not to show.
+        if let Some(jpeg) = page.screenshot(&Shot::Viewport, "jpeg").ok().filter(|_| page.mark().documents == mark.documents) {
             let mut s = self.scene.lock().unwrap();
             s.picture = Some(base64::engine::general_purpose::STANDARD.encode(jpeg));
             s.seen = true;
@@ -186,18 +196,18 @@ impl Recorder {
         let encoder = Encoder::open(&cdp)?;
         let begun = (|| {
             let codec = encoder.evaluate(&format!("({RECORD_JS})({width}, {height}, {bar})"))?.as_str().unwrap_or("").to_string();
+            let longest = height.max(width);
             let events = cdp.subscribe();
             let attached = cdp.call(None, "Target.attachToTarget", json!({ "targetId": page.target_id, "flatten": true }))?;
             let session = attached["sessionId"].as_str().ok_or("No session id")?.to_string();
-            let recording = Arc::new(Recording { began: Instant::now(), scene: Mutex::new(Scene { size: pages[0], ..Default::default() }), stopped: AtomicBool::new(false) });
+            let recording = Arc::new(Recording { began: Instant::now(), scene: Mutex::new(Scene { size: pages[0], ..Default::default() }), stopped: AtomicBool::new(false), agreed: AtomicBool::new(false) });
             let mut recorder = Recorder { recording: recording.clone(), page: page.clone(), cdp: cdp.clone(), session: session.clone(), encoder: encoder.clone(), size: (width, height + bar), taking: None, encoding: None };
             let spawn_failed = |e: std::io::Error| e.to_string();
             let (r, p, c, s) = (recording.clone(), page.clone(), cdp.clone(), session.clone());
-            recorder.taking = Some(std::thread::Builder::new().name("record-take".into()).spawn(move || take(&r, &p, &c, &s, &events)).map_err(spawn_failed)?);
+            recorder.taking = Some(std::thread::Builder::new().name("record-take".into()).spawn(move || take(&r, &p, &c, &s, longest, &events)).map_err(spawn_failed)?);
             let (r, e) = (recording.clone(), encoder.clone());
             recorder.encoding = Some(std::thread::Builder::new().name("record-encode".into()).spawn(move || encode(&r, &e, &codec)).map_err(spawn_failed)?);
-            let longest = height.max(width);
-            cdp.call_within(Some(&session), "Page.startScreencast", json!({ "format": "jpeg", "quality": 80, "maxWidth": longest, "maxHeight": longest }), CALL)?;
+            cast(&cdp, &session, longest)?;
             page.record_to(Some(recording));
             Ok(recorder)
         })();
@@ -237,31 +247,104 @@ impl Drop for Recorder {
     }
 }
 
+/// When the page was last seen on a site that may not be recorded, as the browser tells it.
+///
+/// The address at the moment a picture is handled says nothing about the moment it was taken: the page
+/// can have been elsewhere and come back. So a picture counts only when it was taken a while after the
+/// page was last elsewhere.
+#[derive(Default)]
+struct Elsewhere {
+    now: bool,
+    /// Seconds since the epoch, the clock of the pictures.
+    last: f64,
+}
+
+impl Elsewhere {
+    /// For the moment between a picture's capture and its time stamp, and for the events' way here.
+    const MARGIN: f64 = 0.1;
+
+    /// The page is at an address that may be recorded or not. True when it has just come back.
+    fn moved(&mut self, allowed: bool, at: f64) -> bool {
+        let back = self.now && allowed;
+        if self.now || !allowed {
+            self.last = at;
+        }
+        self.now = !allowed;
+        back
+    }
+
+    fn admits(&self, taken: f64) -> bool {
+        !self.now && taken > self.last + Self::MARGIN
+    }
+}
+
+fn epoch() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+
 /// Take the pictures as they come. Each is acknowledged at once: Chrome drops the ones it cannot send,
 /// and the one dropped could be the last.
-fn take(r: &Recording, page: &Page, cdp: &Cdp, session: &str, events: &std::sync::mpsc::Receiver<super::cdp::Event>) {
+fn take(r: &Recording, page: &Page, cdp: &Cdp, session: &str, size: u16, events: &Receiver<Event>) {
+    let mut elsewhere = Elsewhere::default();
+    // When to ask for a picture of a page that may not have changed since the last one was dropped.
+    let mut again: Option<Instant> = None;
+    let soon = || Some(Instant::now() + Duration::from_secs_f64(Elsewhere::MARGIN * 1.5));
+    let allowed = |ev: &Event| {
+        let info = &ev.params["targetInfo"];
+        (ev.method == "Target.targetInfoChanged" && info["targetId"] == json!(page.target_id)).then(|| page.may_show(info["url"].as_str().unwrap_or("")))
+    };
+    let mut waiting: VecDeque<Event> = VecDeque::new();
     while !r.stopped.load(Ordering::SeqCst) {
-        let ev = match events.recv_timeout(Duration::from_millis(100)) {
-            Ok(ev) if ev.session.as_deref() == Some(session) && ev.method == "Page.screencastFrame" => ev,
-            Ok(_) | Err(RecvTimeoutError::Timeout) => continue,
+        if r.agreed.swap(false, Ordering::SeqCst) {
+            // The site the page is on may be recorded from now on.
+            elsewhere.moved(page.on_site().is_ok(), epoch());
+            again = soon();
+        }
+        if again.is_some_and(|t| Instant::now() >= t) {
+            again = None;
+            let _ = cdp.call_within(Some(session), "Page.stopScreencast", json!({}), CALL);
+            let _ = cast(cdp, session, size);
+        }
+        let ev = match waiting.pop_front().map_or_else(|| events.recv_timeout(Duration::from_millis(50)), Ok) {
+            Ok(ev) => ev,
+            Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         };
+        if let Some(allowed) = allowed(&ev) {
+            if elsewhere.moved(allowed, epoch()) {
+                again = soon();
+            }
+            continue;
+        }
+        if ev.session.as_deref() != Some(session) || ev.method != "Page.screencastFrame" {
+            continue;
+        }
         let _ = cdp.call_within(Some(session), "Page.screencastFrameAck", json!({ "sessionId": ev.params["sessionId"] }), CALL);
-        if !page.is_held() || page.on_site().is_err() {
+        let meta = |k: &str| ev.params["metadata"][k].as_f64().filter(|v| *v > 0.0);
+        if !page.is_held() || page.on_site().is_err() || !elsewhere.admits(meta("timestamp").unwrap_or(0.0)) {
+            continue;
+        }
+        // The page may have left and come back since the picture came; that is told by now.
+        waiting.extend(events.try_iter());
+        if waiting.iter().any(|e| allowed(e) == Some(false)) {
             continue;
         }
         let Some(data) = ev.params["data"].as_str() else { continue };
-        let side = |k: &str| ev.params["metadata"][k].as_f64().filter(|v| *v > 0.0);
         let mut s = r.scene.lock().unwrap();
         if r.stopped.load(Ordering::SeqCst) {
             return;
         }
         s.picture = Some(data.to_string());
         s.seen = true;
-        if let (Some(w), Some(h)) = (side("deviceWidth"), side("deviceHeight")) {
+        if let (Some(w), Some(h)) = (meta("deviceWidth"), meta("deviceHeight")) {
             s.size = (w, h);
         }
     }
+}
+
+/// Have pictures of the page sent, the first one at once.
+fn cast(cdp: &Cdp, session: &str, longest: u16) -> Result<(), String> {
+    cdp.call_within(Some(session), "Page.startScreencast", json!({ "format": "jpeg", "quality": 80, "maxWidth": longest, "maxHeight": longest }), CALL).map(|_| ())
 }
 
 fn encode(r: &Recording, encoder: &Encoder, codec: &str) -> Result<Encoded, String> {
@@ -330,6 +413,18 @@ impl Slot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_counts_only_a_while_after_the_page_was_elsewhere() {
+        let mut e = Elsewhere::default();
+        assert!(!e.moved(true, 5.0) && e.admits(5.0));
+        assert!(!e.moved(false, 10.0) && !e.admits(20.0));
+        assert!(e.moved(true, 30.0));
+        // Taken there, and sent or handled only after the page came back.
+        assert!(!e.admits(29.9) && !e.admits(30.05) && e.admits(30.2));
+        // Moves among the sites agreed to drop nothing.
+        assert!(!e.moved(true, 40.0) && e.admits(40.0));
+    }
 
     #[test]
     fn a_video_fits_every_size_the_page_takes() {

@@ -453,12 +453,22 @@ impl Page {
 
     /// Hold the agent to the outside site the user agreed to (`consent::origin_key`), or (`None`) end that.
     pub fn hold_to(&self, site: Option<Option<String>>) {
-        *self.site.lock().unwrap() = site;
+        let before = std::mem::replace(&mut *self.site.lock().unwrap(), site.clone());
+        if site.is_some() && before != site {
+            if let Some(r) = self.recording() {
+                r.agreed();
+            }
+        }
     }
 
     /// Whether the agent is held to a site now (`hold_to`), so that `on_site` says something.
     pub(super) fn is_held(&self) -> bool {
         self.site.lock().unwrap().is_some()
+    }
+
+    /// Whether a page at `url` may be shown to anyone but the user now.
+    pub(super) fn may_show(&self, url: &str) -> bool {
+        self.site.lock().unwrap().as_ref().is_some_and(|agreed| consent::same_site(url, agreed))
     }
 
     pub(super) fn cdp(&self) -> &Arc<Cdp> {
@@ -584,6 +594,8 @@ impl Page {
                 let logs = self.logs.lock().unwrap();
                 let counts = |n: &&NetworkEntry| match n.resource_type.as_str() {
                     "EventSource" | "WebSocket" | "Ping" | "Media" => false,
+                    // The site's icon, which Chrome fetches for itself: when the page goes at once, its end is never told.
+                    "Other" => false,
                     // A frame's document may go to a process of its own, whose session hears the end.
                     "Document" => n.frame == self.target_id,
                     _ => true,
