@@ -15,6 +15,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
+- The assistant may answer more permission requests of the project sessions it drives by itself: reads of GitHub (`gh pr list`, `gh api` GET), the usual build and test tools, and programs that only print. Deleting, pushing, credentials, changes on GitHub, code written on the command line and programs keryx does not know still wait for you.
 - Keryx Desktop: a calmer chat.
   - Several tool calls in a row are one line ("Read 3 files, ran 2 commands"); click it for the calls.
   - An approval says in words what a command deletes and which host it talks to, and then has no **Always allow**. A file change is a coloured diff with the file's name.
@@ -38,6 +39,8 @@ All notable changes to `keryx` are documented here. The format follows
 - On a slow or busy computer, `keryx shell` no longer refuses an ordinary message or tool call because a built-in security or routing check needed more than 5 seconds to start. These checks now have 15 seconds. One that fails or runs out of time still refuses.
 - The queue of the gdwiki `post-commit` hook no longer grows without limit: over 5 MiB it is moved to `freshness-queue.1.jsonl`, which replaces the older one. Run `keryx update --hooks` to get the new hook.
 - The assistant no longer posts a card for a request whose session ended while the suggestion was prepared.
+- Keryx Desktop: a project session's request that only you may answer can be answered in the assistant chat, on a card above the message box. Until now the chat only said that a request waits, and the buttons were in the Status panel and Telegram.
+- Keryx Desktop: the assistant chat no longer asks "Continue this session?" after a session that answered. The question came back after every reply, the one to **Continue** included. It is still asked after a turn that failed, was stopped or was closed, and the Telegram card keeps its buttons.
 - Every `keryx review` command now shows control characters in a value from GitHub, a review package, a project file or a model (`\x1b`) instead of sending them to the terminal, and a line break in one no longer starts a line of its own. New since 1.0.3: `bot run`, `bot post`, `metrics`, `catch-up`, `state`, `doctor`, `layers`, `checkouts`, `run`, `agents`, `session-context`, `jev-contract`, `jev-docs`, `jev-risk`, `jev-scenarios`, `jev-triage` and `jev-edit-guard`. `--json` prints these values as they are. The check that refuses a direct print has no exempt files left.
 - The agent hook that routes shell commands through `keryx ctx` no longer refuses a command for the text of a heredoc, a comment or a quoted argument, nor a read whose output goes to a file (`cat <<EOF > notes.md`, `tail -30 log > part.txt`). A heredoc fed to a shell is still read as commands.
 

@@ -313,7 +313,7 @@ function publishRisk(words: readonly string[]): Risk | undefined {
   if ((area === "pr" || area === "mr") && action === "merge") return { kind: "publish", reason: "merges a pull request" };
   if ((area === "pr" || area === "mr" || area === "issue") && action === "close") return { kind: "publish", reason: "closes a pull request or an issue" };
   if (area === "gist" && action !== "list" && action !== "view") return publishes;
-  const changes = (area === "repo" && !["view", "list", "clone"].includes(action ?? "")) || (area === "workflow" && !["view", "list"].includes(action ?? "")) || (area !== "search" && /^([a-z]+-)?delete$/.test(action ?? "")) || (area === "api" && words.some((word) => /^(-X.*|--method.*|-f|-F|--field.*|--raw-field.*|--input.*)$/.test(word)));
+  const changes = (area === "repo" && !["view", "list", "clone"].includes(action ?? "")) || (area === "workflow" && !["view", "list"].includes(action ?? "")) || (area !== "search" && /^([a-z]+-)?delete$/.test(action ?? "")) || (area === "api" && words.some((word) => /^(-[A-Za-z]*[XfF].*|--method.*|--field.*|--raw-field.*|--input.*|--form.*)$/.test(word)));
   return changes ? { kind: "publish", reason: "changes something on GitHub" } : undefined;
 }
 

@@ -147,11 +147,26 @@ describe("the card in Keryx Desktop", () => {
   async function shown(...args: Parameters<typeof adapter>) {
     const desktop = adapter(...args);
     const assistant = daemon();
-    desktop.cards.ended(followUp());
+    desktop.cards.ended(followUp({ status: "failed" }));
     await assistant.flush();
     desktop.registry.refresh();
     return { ...desktop, assistant };
   }
+
+  test("a session that answered is not asked about, after a Continue neither; Telegram keeps the card and its buttons", async () => {
+    const { cards, asked, registry } = adapter();
+    const assistant = daemon();
+    for (const text of ["All tests pass.", "Nothing is left to do."]) {
+      cards.ended(followUp({ text }));
+      await assistant.flush();
+      registry.refresh();
+    }
+    cards.reopened(CHAT);
+    await Bun.sleep(5);
+    expect(asked).toEqual([]);
+    expect(assistant.api.sent).toHaveLength(2);
+    expect(registry.list({ state: "open" })).toHaveLength(1);
+  });
 
   test("the record the assistant process opened is asked once, marked standing, without the session's message", async () => {
     const { asked, registry } = await shown();
@@ -237,7 +252,7 @@ test("a new connection that loads the stored chat is asked about its open card, 
   const { sessionId } = await first.newSession();
   await first.end();
   const assistant = daemon();
-  const card = queueDoneCard(dir, { status: "answered", project: "/work/alpha", sessionId: "alpha-s1", chatSession: sessionId, text: "ok" });
+  const card = queueDoneCard(dir, { status: "failed", project: "/work/alpha", sessionId: "alpha-s1", chatSession: sessionId, text: "ok" });
   await assistant.flush();
 
   const second = connect();

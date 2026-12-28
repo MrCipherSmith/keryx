@@ -164,6 +164,33 @@ describe("assistantMayAnswer: the dangerous requests stay the operator's", () =>
     expect(assistantMayAnswer(row({ args: JSON.stringify({ command: "keryx update" }) }), undefined, dir).ok).toBe(false);
   });
 
+  test("a read of GitHub and the usual build and test tools are the assistant's; what risks something, code on the line and unknown programs are not", () => {
+    const may = (command: string): boolean => assistantMayAnswer(row({ args: command }), undefined, dir).ok;
+    for (const command of [
+      "gh pr list", "gh pr list --author @me --json number,title", "gh pr view 5 --comments", "gh run list", "gh api repos/a/b/pulls", "gh search prs keryx", "gh run view 7 --log",
+      "gh pr list -R a/b -L 5 --state open", `gh api repos/a/b/pulls --paginate --jq '.[].title'`, "glab mr list --author me",
+      "go test -run TestX -race ./...", "make -j4 test", "pytest -qx -k name", "mvn -q test", "gradle test --tests Foo", "dotnet test --no-build", "swift test --filter X", "ruff check src", "mypy --strict src", "date -u +%F",
+      "go test ./...", "make build", "pytest -q tests", "go test -count=1 ./...", "docker ps", "date", "gh pr list | head -5", "gh pr list && git status",
+    ]) {
+      expect({ command, may: may(command) }).toEqual({ command, may: true });
+      expect({ command, listed: shellAnswerable(command).ok }).toEqual({ command, listed: false });
+    }
+    for (const command of [
+      "gh pr merge 5", "gh pr close 5", "gh pr comment 5 -b hi", "gh pr create -t x", "gh issue create -t x", "gh api -X DELETE repos/a/b", "gh api repos/a/b/issues -f title=x", "gh auth token", "gh repo delete a/b",
+      `python3 -c "print(1)"`, "python3 - <<'PY'\nprint(1)\nPY", "cat a.py | python3", "gh api repos/a/b/issues -ftitle=x", "gh api repos/a/b/issues -Ftitle=x", "gh api repos/a/b/issues -iftitle=x", "glab api projects/1/issues -ftitle=x", "gradle test -bevil.gradle", "gradle test --build-file=x",
+      "gradle test --project-dir=x", "gradle test --scan", "mypy --python-exec=./evil", "pytest --override-ini=addopts=-pevil", "pytest --pdbcls=a:b", "pytest --log-file=package.json",
+      "pytest --debug=package.json", "pytest --pastebin=all", "pytest -k --pastebin=all", "pytest @args.txt", "dotnet build -t:Evil", "dotnet build --property:PreBuildEvent=x",
+      "dotnet build -c -t:Evil", "mvn test -sx.xml", "swift test --package-path=x", "go test -coverprofile=package.json", "go test -trace=package.json", "go test --exec=./x",
+      "ruff check --add-noqa", "make test SHELL=./x", "make test -j clean", "glab variable list", "glab api projects/1/variables", "gh variable list",
+      "gh api repos/a/b/actions/variables", "gh api --hostname evil.example user", "gh api https://evil.example/x", "gh evil list", "gh pr list --web", "gh pr list -R evil.example/a/b",
+      "gh pr list --repo=evil.example/a/b", "gh repo view evil.example/a/b", "gh pr view https://evil.example/a/b/pull/1", "date -s 2020-01-01", "date 010100002020", "printf -v PATH ./x",
+      "python3 x.py", "gh api user --jq env", "gh api user -qenv", "jq -n env", "ps eww", "diskutil eraseDisk x", "arch rm x", "script -c x", "make test clean", "go test -exec ./x ./...", "go build -o ../x", "make -f ../x test", "gh auth status --show-token", "docker exec c sh", `node -e "1"`, "node -p 1", "curl https://example.com", "cat ~/notes.txt", "gh pr list > out.txt",
+      "git log --output=x", "rg --pre ./x foo", "sudo make", "env make", "docker push a/b", "kubectl delete pod x", "npm install left-pad", "sed -i s/a/b/ src/a.ts",
+    ]) {
+      expect({ command, may: may(command) }).toEqual({ command, may: false });
+    }
+  });
+
   test("a read outside the project is the operator's", () => {
     for (const args of [
       "/etc/passwd", "../other/secret", "~/.ssh/id_rsa", JSON.stringify({ path: "/Users/x/.aws/credentials" }), JSON.stringify({ paths: ["src/a.ts", "../../b"] }),

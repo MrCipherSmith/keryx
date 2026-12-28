@@ -29,7 +29,8 @@
 //     (free-form, or an option count outside 2..6) may be answered, unless it was raised after the session read
 //     untrusted content;
 //   - never a class the operator's rights file marks `never`; a rights file that cannot be read refuses all;
-//   - a shell command only when `shellAnswerable` (shell-answerable.ts) reads it as ordinary project work: fail-closed,
+//   - a shell command only when `callOwnerRisk` (owner-risk.ts) finds no harm in it and `shellAnswerable`
+//     (shell-answerable.ts, with `widerList`: owner decision 2026-12-28) reads it as ordinary project work: fail-closed,
 //     anything it cannot read plainly, anything deleting, forcing, publishing, redirecting or reaching outside the
 //     project goes to the operator;
 //   - with `KERYX_ASSISTANT_CAPABILITIES=1` (assistant v2 P4, AV-4.2, ADR-0004; off by default) the request's
@@ -210,8 +211,8 @@ export function assistantMayAnswer(
     const command = commandOfRequest(request);
     if (command === undefined) return { ok: false, reason: "the command cannot be read; the operator answers it" };
     // Work the owner asked for: the judgement above is the rule, as it is in a session in Trust. For the rest, only commands
-    // keryx knows to be ordinary work.
-    const verdict = request.ownerAsked === true ? ({ ok: true } as const) : shellAnswerable(command, shell ?? projectShellContext(request.project));
+    // keryx knows to be ordinary work, by the wider list.
+    const verdict = request.ownerAsked === true ? ({ ok: true } as const) : shellAnswerable(command, { ...(shell ?? projectShellContext(request.project)), widerList: true });
     if (!verdict.ok) return { ok: false, reason: `${verdict.reason}; the operator answers it` };
   }
   if (cls === "read-only-tool") {

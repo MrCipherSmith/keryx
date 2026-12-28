@@ -30,7 +30,7 @@ import { answerRequest, checkAnswer, ownerMustAnswer, type AnswerInput } from ".
 import { readRequest } from "../assistant/store";
 import { listPending } from "../assistant/broker";
 import { sanitizeForDisplay } from "../lib/project-registry";
-import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, operatorRelayCard, pendingRequestsOfProject, relayedQuestionNotice, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
+import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, operatorRelayCard, pendingRequestsOfProject, relayedQuestionNotice, projectRequestMark, projectRequestNotice, projectRequestReplayMark, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
 import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, sessionTaskClipped, sessionTaskField, stateRefOf, type AcpAssistantOptions, type ApprovalLegContext, type RegistryAnswerActor } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
@@ -5003,7 +5003,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // The client did not send this turn either: it is told it began, and shown one line naming the project (the
       // reply's own text reaches the model only, inside its untrusted boundary).
       sendUpdate(sessionId, { sessionUpdate: KERYX_ASSISTANT_PROJECT_TURN_UPDATE, phase: "started", turnId: hubTurnId });
-      sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", messageId: hubTurnId, content: textBlock(projectFollowUpHeadline(projectReply)) });
+      sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", messageId: hubTurnId, content: textBlock(projectFollowUpHeadline(projectReply)),
+        ...(projectReply.request === undefined ? {} : { _meta: { keryx: { projectRequest: projectRequestMark(projectReply.request) } } }) });
     }
     let finishIssueActivity: (() => void) | undefined;
     // The assistant chat only: a turn the operator started, from the app or from the Telegram topic, or a project's
@@ -5844,10 +5845,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         }
         // A project's reply replays as the line the live turn showed, never keryx's prompt with the reply inside it.
         const shown = message.source === "project" ? projectFollowUpReplayHeadline(message.content) : shellProfile ? forwardedReplayText(message.content) : message.content;
+        const projectRequest = message.source === "project" ? projectRequestReplayMark(message.content) : undefined;
         // An id of its own: a message that got no reply is followed by the next one, and a client joins
         // neighbouring chunks that carry no id into one message.
           sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", messageId: randomUUID(), content: textBlock(shown),
-            _meta: { keryx: { parentTurn, ...(message.source === undefined ? {} : { source: message.source }) } } });
+            _meta: { keryx: { parentTurn, ...(message.source === undefined ? {} : { source: message.source }), ...(projectRequest === undefined ? {} : { projectRequest }) } } });
         continue;
       }
       if (message.role === "assistant") {

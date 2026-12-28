@@ -23,13 +23,13 @@ import { keryxPlanStatus } from "./planStaleness";
 import { readTelegramAttachment, TELEGRAM_SESSION, TELEGRAM_TURN, type TelegramAttachment } from "./telegramSession";
 import { HUB_SHARE, HUB_SHARE_IDLE, HUB_SHARE_TURN, readHubShareState, type HubShareDirection, type HubShareView } from "./hubShare";
 import { SESSION_SYNC, readSessionSyncState, sameSessionSync, type SessionSyncView } from "./sessionSync";
-import { isMessageSource, PROJECT_REPLY_TURN, readRemoteTurn, remoteTurnMessageId, sameRemoteTurn, type MessageSource as SourceOfMessage, type RemoteTurn } from "./remoteTurn";
+import { isMessageSource, PROJECT_REPLY_TURN, readProjectRequest, readRemoteTurn, remoteTurnMessageId, sameRemoteTurn, type MessageSource as SourceOfMessage, type ProjectRequestMark, type RemoteTurn } from "./remoteTurn";
 
 /** Where a user message came from when not typed in this window (`remoteTurn.ts`). */
 export type MessageSource = SourceOfMessage;
 
 export type Item =
-  | { kind: "user"; id: number; text: string; messageId?: string | null; context?: import("./userPrompt").UserPromptContext; failed?: boolean; sendId?: number; source?: MessageSource | undefined }
+  | { kind: "user"; id: number; text: string; messageId?: string | null; context?: import("./userPrompt").UserPromptContext; failed?: boolean; sendId?: number; source?: MessageSource | undefined; projectRequest?: ProjectRequestMark }
   | { kind: "agent"; id: number; text: string; messageId?: string | null }
   | { kind: "thought"; id: number; text: string; messageId?: string | null }
   | {
@@ -420,6 +420,7 @@ function appendChunk(
   text: string,
   messageId: string | null | undefined,
   source?: MessageSource,
+  projectRequest?: ProjectRequestMark,
 ): boolean {
   if (text === "") return false;
   const items = d.items;
@@ -431,7 +432,7 @@ function appendChunk(
     items[end - 1] = { ...last, text: last.text + text, messageId: last.messageId ?? messageId };
     return true;
   }
-  items.splice(end, 0, { kind, id: d.nextId, text, messageId, ...(kind === "user" && source ? { source } : {}) });
+  items.splice(end, 0, { kind, id: d.nextId, text, messageId, ...(kind === "user" && source ? { source } : {}), ...(kind === "user" && projectRequest ? { projectRequest } : {}) });
   d.nextId += 1;
   return true;
 }
@@ -674,7 +675,7 @@ function applyUpdate(d: ConvState, u: SessionUpdate, at: number): boolean {
       const stored = (c._meta as { keryx?: { source?: unknown } } | undefined)?.keryx?.source;
       const source = d.remoteTurn?.source ?? (isMessageSource(stored) ? stored : undefined);
       const messageId = c.messageId ?? (d.remoteTurn ? remoteTurnMessageId(d.remoteTurn) : undefined);
-      return appendChunk(d, "user", blockText(c.content), messageId, source);
+      return appendChunk(d, "user", blockText(c.content), messageId, source, source === "project" ? readProjectRequest(c._meta) : undefined);
     }
     case "agent_message_chunk": {
       const c = u as ChunkUpdate;

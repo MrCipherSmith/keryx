@@ -6,6 +6,7 @@
 //   - The card is a registry request the ASSISTANT process opens. Its record reaches this process through the journal,
 //     and the client is asked it as `_keryx/ask_user`, marked `standing` (no turn waits on it, so the end of a turn does
 //     not take it away). An answer settles the record from here; a record settled elsewhere withdraws the question.
+//     Only a turn that did not finish (failed, stopped, closed) is asked about here; one that answered is not.
 //
 // A card the view dropped or the owner declined comes back as `cancelled`, the same word for both, so it settles
 // nothing: the card stays open in Telegram, and the view is asked again when the session is loaded.
@@ -144,7 +145,11 @@ export function createDoneCards(options: DoneCardsOptions): DoneCards {
 
   const raise = (record: RequestRecord): void => {
     if (!isDoneRecord(record) || record.state !== "open" || pending.has(record.id) || assistantOptedOut(env)) return;
-    const sessionId = readDoneCard(dir, record.id)?.chatSession;
+    const card = readDoneCard(dir, record.id);
+    // A session that answered waits on nobody, and the chat shows its reply: asking there would come back after every reply,
+    // the one to a Continue included. The Telegram message, which is the result there, keeps its buttons.
+    if (card?.status === "answered") return;
+    const sessionId = card?.chatSession;
     const request = questionOf(record);
     if (sessionId === undefined || request === undefined || !options.canAsk(sessionId)) return;
     const params = askUserParams(sessionId, request);

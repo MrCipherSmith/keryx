@@ -1,4 +1,5 @@
 import type { AssistantStatusView, PendingView } from "../platform/assistant";
+import type { Item } from "../session/reducer";
 
 export type PendingDecision = "allow" | "deny" | "answer";
 
@@ -24,4 +25,14 @@ export const verbsOf = (p: PendingView) => p.verbs ?? [];
 
 export function sessionLabelOf(p: PendingView, status: AssistantStatusView | null): string {
   return p.sessionName || status?.sessions.find((s) => s.sessionId === p.sessionId)?.name || p.sessionId;
+}
+
+/**
+ * The project sessions' requests the chat was told of that the operator is to answer there, by request id. One the
+ * assistant may answer itself is left out while its turn runs: the assistant is deciding it.
+ */
+export function chatRequestIds(items: readonly Item[], busy: boolean): ReadonlySet<string> {
+  const messages = items.filter((item) => item.kind === "user");
+  const running = busy ? messages.at(-1) : undefined;
+  return new Set(messages.flatMap((item) => (item.projectRequest && (item !== running || item.projectRequest.operatorOnly) ? [item.projectRequest.requestId] : [])));
 }

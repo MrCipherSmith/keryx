@@ -52,10 +52,8 @@ test("answered, continued from Telegram, then failed: one card per end and the a
   expect(card.text).toContain("alpha · run the tests");
   expect(card.text).toContain("All 42 tests pass.");
   expect(card.text).not.toContain("https://");
-  // The chat in Desktop still hears of it, in the assistant's words, and shows the card's question.
+  // The chat in Desktop still hears of it, in the assistant's words.
   expect(world.chatReply()).toContain("Alpha's tests pass.");
-  const question = await chat.waitFor((f) => f.method === "_keryx/ask_user");
-  expect(question.params).toMatchObject({ sessionId, _meta: { keryx: { standing: true } } });
 
   // Continue, twice: the chat gets one message, with nothing of the session's text in it.
   const button = (card.inlineKeyboard ?? []).flat().find((candidate) => candidate.text.includes("Continue"));
@@ -70,11 +68,6 @@ test("answered, continued from Telegram, then failed: one card per end and the a
   expect(api.answeredCallbacks[1]?.text).toMatch(/^Already continued in Telegram \(\d\d:\d\d UTC\)\./);
   await until(() => (api.message(card.messageId)?.inlineKeyboard ?? []).length === 0, "the buttons to go");
   expect(world.telegramTextOf(card.messageId)).toContain("Continued in Telegram");
-  // Desktop's copy of the card closes from the same record.
-  await until(() => updates(chat.frames, KERYX_REQUEST_UPDATE).some((u) => u["requestId"] === question.id), "Desktop's settled event");
-  // A view that was away when it closed asks, and is told the same.
-  const query = chat.request(KERYX_REQUESTS_METHOD, { sessionId, requestIds: [question.id] });
-  expect((await chat.waitFor((f) => f.id === query)).result).toMatchObject({ requests: [{ requestId: question.id, request: { state: "answered", settled: { where: "telegram" } } }] });
 
   // The chat sends the session on.
   await until(() => sends().length === 2, "the second send");
@@ -89,7 +82,11 @@ test("answered, continued from Telegram, then failed: one card per end and the a
   expect(besidesReplies(before).sort()).toEqual(["Alpha's tests pass.", card.text].sort());
   expect(api.sent.filter((message) => message.text.includes("Alpha's tests pass.")).map((message) => message.messageThreadId)).toEqual([world.threadId]);
 
-  // This time the session fails.
+  // Desktop asks nothing about a turn that ended with an answer: its Continue would only bring the question back.
+  const questions = () => chat.frames.filter((f) => f.method === "_keryx/ask_user");
+  expect(questions()).toEqual([]);
+
+  // This time the session fails, and Desktop shows the card's question.
   const beforeFailure = api.sent.length;
   chat.notify(REPLY, { requestId: second.id, status: "failed", projectSessionId: "alpha-s1", text: "", reason: "the model provider is unreachable" });
   await until(() => cards("Failed").length > 0, "the second card");
@@ -97,6 +94,9 @@ test("answered, continued from Telegram, then failed: one card per end and the a
   expect(cards("Failed")).toHaveLength(1);
   expect(cards("Failed")[0]?.messageThreadId).toBe(topic);
   expect(cards("Failed")[0]?.text).toContain("the model provider is unreachable");
+  await until(() => questions().length > 0, "the card's question in Desktop");
+  expect(questions()).toHaveLength(1);
+  expect(questions()[0]?.params).toMatchObject({ sessionId, _meta: { keryx: { standing: true } } });
   // A line written after the end is answered in order, so nothing of the end is still on its way.
   const { promptId: last } = await world.ownerSaysInTelegram("thanks");
   await world.turnEnded(last);
@@ -126,11 +126,16 @@ test("Continue while the project shows another session: nothing is sent, and the
   chat.respond(question.id, { result: { outcome: "cancelled" } });
   const load = chat.request("session/load", { sessionId, cwd: chat.projectDir, mcpServers: [] });
   expect((await chat.waitFor((f) => f.id === load)).error).toBeUndefined();
-  await chat.waitFor((f) => f.method === "_keryx/ask_user" && f.id !== question.id);
+  const again = await chat.waitFor((f) => f.method === "_keryx/ask_user" && f.id !== question.id);
 
   const button = (card.inlineKeyboard ?? []).flat().find((candidate) => candidate.text.includes("Continue"));
   api.pushCallback({ fromId: OWNER_ID, data: button !== undefined && "callback_data" in button ? (button.callback_data ?? "") : "", messageId: card.messageId, threadId: card.messageThreadId! });
   const { promptId: continued } = await world.desktopTakesMessage();
+  // Desktop's copy of the card closes from the same record.
+  await until(() => updates(chat.frames, KERYX_REQUEST_UPDATE).some((u) => u["requestId"] === again.id), "Desktop's settled event");
+  // A view that was away when it closed asks, and is told the same.
+  const query = chat.request(KERYX_REQUESTS_METHOD, { sessionId, requestIds: [again.id] });
+  expect((await chat.waitFor((f) => f.id === query)).result).toMatchObject({ requests: [{ requestId: again.id, request: { state: "answered", settled: { where: "telegram" } } }] });
   await until(() => chat.frames.filter((f) => f.method === SEND).length === 2, "the second send");
   const second = chat.frames.filter((f) => f.method === SEND)[1]!;
   chat.respond(second.id, { result: { opened: false, reason: "other-session: beef0000-s2 is the session open in this project; nothing was sent" } });
