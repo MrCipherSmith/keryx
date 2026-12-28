@@ -26,6 +26,8 @@ pub struct GitInfo {
     pub behind: u32,
     /// Files with staged or unstaged changes, untracked ones included.
     pub changed: u32,
+    /// How many of them are keryx's own, under `.metaproject/`.
+    pub service: u32,
     /// The folder's name when it is a linked git worktree (not the main checkout).
     pub worktree: Option<String>,
 }
@@ -40,6 +42,18 @@ pub fn parse_worktree(text: &str) -> Option<String> {
         return None;
     }
     Path::new(top).file_name().map(|n| n.to_string_lossy().into_owned())
+}
+
+/// Whether a porcelain v2 entry's path is under `.metaproject/`. A path git quotes starts with `"`.
+fn is_service_entry(line: &str) -> bool {
+    let before_path = match line.as_bytes().first() {
+        Some(b'1') => 8,
+        Some(b'2') => 9,
+        Some(b'u') => 10,
+        _ => 1,
+    };
+    line.splitn(before_path + 1, ' ').nth(before_path)
+        .is_some_and(|path| path.strip_prefix('"').unwrap_or(path).starts_with(".metaproject/"))
 }
 
 /// Parses `git status --porcelain=v2 --branch` output.
@@ -64,6 +78,7 @@ pub fn parse_status(text: &str) -> GitInfo {
             }
         } else if !line.starts_with('#') && !line.is_empty() {
             info.changed += 1;
+            info.service += u32::from(is_service_entry(line));
         }
     }
     info
@@ -438,9 +453,16 @@ mod tests {
                 ahead: 2,
                 behind: 1,
                 changed: 2,
+                service: 0,
                 worktree: None,
             }
         );
+    }
+
+    #[test]
+    fn keryx_service_files_are_counted_apart() {
+        let info = parse_status("# branch.head main\n1 .M N... 100644 100644 100644 a b .metaproject/index.md\n2 R. N... 100644 100644 100644 a b R100 .metaproject/b c.md\told.md\nu UU N... 1 2 3 4 a b c .metaproject/u.md\n? .metaproject/data/x.json\n? \".metaproject/caf\\303\\251.md\"\n? src/.metaproject/x\n? .metaproject-old/x\n");
+        assert_eq!((info.changed, info.service), (7, 5));
     }
 
     #[test]

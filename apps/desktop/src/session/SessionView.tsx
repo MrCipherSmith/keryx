@@ -206,9 +206,11 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     setActivityRunning(activityRunning);
     return () => setActivityRunning(0);
   }, [activityRunning]);
+  // The Code button counts the user's files: keryx's own would keep it at 99+ in every new project.
+  const ownChanges = (checkout.git?.changed ?? 0) - (checkout.git?.service ?? 0);
   useEffect(() => {
-    setChangedFiles(checkout.git?.changed ?? 0);
-  }, [checkout.git?.changed]);
+    setChangedFiles(ownChanges);
+  }, [ownChanges]);
   // The Code group header names the checkout from the same read as the footer's GitStatus (§7.1).
   const headName = gitHeadName(checkout.git);
   useEffect(() => {

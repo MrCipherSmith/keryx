@@ -32,7 +32,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
-- Keryx Desktop: the changed files counter shows the number of files the Changes tab lists; a new folder counted as one. The tab keeps files under `.metaproject/` in a folded group.
+- Keryx Desktop: the changed files counter shows the number of files the Changes tab lists; a new folder counted as one. The tab keeps files under `.metaproject/` in a folded group, and the number on the **Code** button leaves them out.
 - Keryx Desktop: **New session** shows the empty session you already have open instead of adding another one to the list.
 - Stopping a turn while keryx checks a message or a tool call ends it at once. Until now the stop waited for the check, and a Hub session whose check took more than 2 seconds needed manual recovery. A message stopped during its check is not sent to the model and does not enter the conversation.
 - On a slow or busy computer, `keryx shell` no longer refuses an ordinary message or tool call because a built-in security or routing check needed more than 5 seconds to start. These checks now have 15 seconds. One that fails or runs out of time still refuses.
