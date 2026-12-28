@@ -1,6 +1,7 @@
 import { useId, useMemo } from "react";
 import { Icon } from "../components/Icon";
 import type { PendingAsk, PendingPermission } from "./dialogQueue";
+import { shownStatus } from "./activity";
 import type { SessionState } from "./reducer";
 
 interface Props {
@@ -23,7 +24,7 @@ function repeated(values: readonly string[]): Set<string> {
 export function SessionAttention({ state, permissions, asks, onShowSubagent }: Props) {
   const panelId = useId();
   const failed = useMemo(() => state.subagents.filter(agent =>
-    agent.status === "failed" && (state.replayedTurnMembers?.get(agent.id) ?? (agent.turn === state.parentTurn))),
+    shownStatus(agent) === "failed" && (state.replayedTurnMembers?.get(agent.id) ?? (agent.turn === state.parentTurn))),
     [state.subagents, state.parentTurn, state.replayedTurnMembers]);
   const failureLabels = useMemo(() => {
     const roles = repeated(failed.map(agent => agent.label));

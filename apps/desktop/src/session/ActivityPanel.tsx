@@ -7,7 +7,7 @@ import { TASKS_KILL, TASKS_OUTPUT, isRunning, supportsTasks, type TaskInfo, type
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { Dialog, Spinner } from "../components/ui";
-import { partitionSubagents, statusLabel, type Subagent } from "./activity";
+import { isRoutingAudit, partitionSubagents, shownStatus, statusLabel, type Subagent } from "./activity";
 import { SchedulesTab } from "./SchedulesTab";
 import { RunsTab } from "./RunsTab";
 import { isTerminalBackedRuntime } from "./delegateTerminals";
@@ -136,8 +136,8 @@ function SubagentsTab({ sessionId, api, subagents, selected, onSelect }: { sessi
       {recent.map((a) => (
         <li key={a.id}>
           <button className={"activity-row" + (isTerminalBackedRuntime(a.runtime) ? " is-external" : "")} onClick={() => onSelect(a.id)} data-subagent={a.id}>
-            <span className={`activity-status status-${a.status}`} title={statusLabel(a.status)}>
-              <StatusDot status={a.status} />
+            <span className={`activity-status status-${shownStatus(a)}`} title={statusLabel(shownStatus(a))}>
+              <StatusDot status={shownStatus(a)} />
             </span>
             <span className="activity-main">
               <span className="activity-label truncate">
@@ -169,11 +169,11 @@ export function SubagentDetail({ agent, live, onOpenTerminal }: {
   return (
     <div className="subagent-detail" data-subagent-detail={agent.id}>
       <div className="subagent-title">
-        <span className={`activity-status status-${agent.status}`}>
-          <StatusDot status={agent.status} />
+        <span className={`activity-status status-${shownStatus(agent)}`}>
+          <StatusDot status={shownStatus(agent)} />
         </span>
         <strong className="truncate">{agent.managed ? childHandle(agent) : agent.label}</strong>
-        <Badge tone="neutral">{statusLabel(agent.status)}</Badge>
+        <Badge tone="neutral">{statusLabel(shownStatus(agent))}</Badge>
         {agent.managed ? <TierBadge tier={agent.tier} /> : null}
         {agent.runtime === "external" ? <ExternalBadge /> : null}
         {agent.runtime === "terminal" ? <TerminalChildBadge /> : null}
@@ -202,7 +202,7 @@ export function SubagentDetail({ agent, live, onOpenTerminal }: {
       ) : null}
       <div className="subagent-log">
         {agent.entries
-          .filter((e) => e.kind !== "task")
+          .filter((e) => e.kind !== "task" && !isRoutingAudit(e))
           .map((e, i) => (
             <SubagentEntryView key={i} kind={e.kind} text={e.text} />
           ))}

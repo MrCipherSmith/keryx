@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Item } from "./reducer";
 import { feedItems } from "./feedNotices";
-import { isRejected, summarizeTools } from "./toolSummary";
+import { isRejected, isStoppedSubagentCall, summarizeTools } from "./toolSummary";
 
 type Tool = Extract<Item, { kind: "tool" }>;
 const user = (id: number): Item => ({ kind: "user", id, text: "go" });
@@ -57,4 +57,10 @@ test("only keryx's own refusal counts as rejected", () => {
   expect(isRejected(tool(1, "edit", "failed", {}, "patch not approved by the user; not executed"))).toBe(true);
   expect(isRejected(tool(1, "execute", "failed", {}, "exit 1\ncommand not approved by the user; not executed"))).toBe(false);
   expect(isRejected(tool(1, "execute", "completed", {}, "command not approved by the user; not executed"))).toBe(false);
+});
+
+test("an agent's call that ended with its turn is stopped, not failed; the agent's own text cannot say so", () => {
+  expect(isStoppedSubagentCall(tool(1, "other", "failed", {}, "status: Interrupted (the parent turn was stopped)\nsubagent a"))).toBe(true);
+  expect(isStoppedSubagentCall(tool(1, "other", "failed", {}, "status: NoProgress (x)\nstatus: Interrupted"))).toBe(false);
+  expect(isStoppedSubagentCall(tool(1, "other", "completed", {}, "status: Interrupted"))).toBe(false);
 });

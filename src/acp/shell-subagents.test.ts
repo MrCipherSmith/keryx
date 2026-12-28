@@ -154,3 +154,30 @@ test("session/cancel reaches the running child", async () => {
   // Only the spawn call itself was ever asked about.
   expect(h.frames.filter((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission)).toHaveLength(1);
 });
+
+test("a child of the launch model runs on the endpoint the session runs on", async () => {
+  const endpoints: (string | undefined)[] = [];
+  const h = shellHarness({
+    rounds: [toolRound("s1", "spawn_subagent", { task: "look around", label: "scout" }), textRound("parent done")],
+    serverOptions: {
+      ...KNOWN_PROVIDER,
+      baseUrl: "http://127.0.0.1:11999",
+      makeProvider: (_provider, _model, baseUrl) => {
+        endpoints.push(baseUrl);
+        return {
+          ...hangingChildProvider({ childAborted: false, childStarted: false }),
+          stream: async function* (_request, opts: StreamOptions): AsyncGenerator<NormalizedEvent> {
+            yield { sequence: 0, attemptId: opts.attemptId, kind: "text_delta", text: "looked around" };
+            yield { sequence: 1, attemptId: opts.attemptId, kind: "model_end" };
+          },
+        };
+      },
+    },
+  });
+  open.push(h);
+  await h.initialize();
+  const { sessionId } = await h.newSession();
+  await driveTurn(h, sessionId, "delegate it");
+  expect(endpoints.length).toBeGreaterThan(0);
+  expect(new Set(endpoints)).toEqual(new Set(["http://127.0.0.1:11999"]));
+});

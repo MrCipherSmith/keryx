@@ -9,11 +9,18 @@ type ToolItem = Extract<Item, { kind: "tool" }>;
 /** keryx's own wording for a call the user refused, at the start of its result: a command's output cannot fake it later on. */
 const REFUSED = /^(?:command|patch|subagent spawn|[\w.-]+) not approved by the user; not executed/;
 
+const resultText = (item: Pick<ToolItem, "content">): string =>
+  item.content.map((c) => (c.type === "content" ? blockText(c.content) : "")).join("").trim();
+
+/** A subagent's call that ended because its turn was stopped: the first line keryx writes over the child's text. */
+export function isStoppedSubagentCall(item: Pick<ToolItem, "status" | "content" | "rawOutput">): boolean {
+  return item.status === "failed" && [resultText(item), item.rawOutput].some((t) => typeof t === "string" && /^status: Interrupted\b/.test(t.trim()));
+}
+
 /** The user said no to this call: nothing ran, so it is not a failure. */
 export function isRejected(item: Pick<ToolItem, "status" | "content" | "rawOutput">): boolean {
   if (item.status !== "failed") return false;
-  const text = item.content.map((c) => (c.type === "content" ? blockText(c.content) : "")).join("").trim();
-  return REFUSED.test(text) || (typeof item.rawOutput === "string" && REFUSED.test(item.rawOutput.trim()));
+  return REFUSED.test(resultText(item)) || (typeof item.rawOutput === "string" && REFUSED.test(item.rawOutput.trim()));
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

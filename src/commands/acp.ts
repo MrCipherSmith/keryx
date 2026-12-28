@@ -101,6 +101,8 @@ export type AcpProviderResolution =
       readonly provider: ProviderPort;
       readonly providerId: string;
       readonly modelId: string;
+      /** The endpoint the provider was built with, when one was given or saved. */
+      readonly baseUrl?: string;
       /** Where the pair came from — for the stderr line and for tests. */
       readonly source: "flags" | "shell-config" | "assistant-config" | "fixture";
       /**
@@ -345,6 +347,7 @@ export async function resolveAcpProvider(
     provider,
     providerId: initial.provider,
     modelId: initial.model,
+    ...(initial.baseUrl !== undefined ? { baseUrl: initial.baseUrl } : {}),
     source,
     turnSettings: resolveAcpTurnSettings(initial.provider, deps.configDir),
     models: shellModelSource(
@@ -705,6 +708,7 @@ export async function acpCommand(args: string[]): Promise<void> {
             provider: resolution.provider,
             providerId: resolution.providerId,
             modelId: resolution.modelId,
+            ...(resolution.baseUrl !== undefined ? { baseUrl: resolution.baseUrl } : {}),
             turnSettings: resolution.turnSettings,
             ...(resolution.models !== undefined ? { models: resolution.models } : {}),
             ...acpProfileServeOptions(profile, resolution, parsed),

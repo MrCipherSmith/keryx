@@ -21,7 +21,7 @@ import { argLabel, hasRestArgs, primaryInput, quoteArgv, restArgs, visibleProse,
 import { PatchFileView } from "./PatchFileView";
 import { patchFiles } from "./patch";
 import { feedItems } from "./feedNotices";
-import { isRejected, summarizeTools } from "./toolSummary";
+import { isRejected, isStoppedSubagentCall, summarizeTools } from "./toolSummary";
 import { runButtonTitle, runInTerminal, runnableCommand } from "../panels/panelBus";
 
 type ToolItem = Extract<Item, { kind: "tool" }>;
@@ -40,7 +40,9 @@ const KIND_ICON: Record<ToolKind, IconName> = {
   other: "wand",
 };
 
-const STATUS_LABEL: Record<ToolItem["status"] | "rejected", string> = {
+type RowStatus = ToolItem["status"] | "rejected" | "stopped";
+const STATUS_LABEL: Record<RowStatus, string> = {
+  stopped: "Stopped",
   rejected: "Rejected by you",
   pending: "Waiting",
   in_progress: "Running",
@@ -152,7 +154,7 @@ export function runnableToolCommand(item: Pick<ToolItem, "toolKind" | "rawInput"
   return runnableCommand(cmd);
 }
 
-function StatusGlyph({ status }: { status: ToolItem["status"] | "rejected" }) {
+function StatusGlyph({ status }: { status: RowStatus }) {
   if (status === "rejected") return <Icon name="x" size={13} />;
   if (status === "in_progress") return <Spinner size={13} />;
   if (status === "completed") return <Icon name="check" size={13} strokeWidth={2.25} />;
@@ -175,7 +177,7 @@ const ToolRow = memo(function ToolRow({ item, subagentId, onShowSubagent }: { it
   const runnable = useMemo(() => runnableToolCommand(item), [item]);
   const runSession = useContext(RunSessionContext);
   // A call the user refused never ran: it is their answer, not an error.
-  const status = useMemo(() => (isRejected(item) ? "rejected" as const : item.status), [item]);
+  const status = useMemo<RowStatus>(() => (isRejected(item) ? "rejected" : subagentId !== undefined && isStoppedSubagentCall(item) ? "stopped" : item.status), [item, subagentId]);
   return (
     <div className={`tool status-${status}${open ? " is-open" : ""}`}>
       <button className="tool-row" onClick={() => setOpen((o) => !o)} aria-expanded={hasBody ? open : undefined} disabled={!hasBody}>
@@ -194,7 +196,7 @@ const ToolRow = memo(function ToolRow({ item, subagentId, onShowSubagent }: { it
             auto-approved
           </Badge>
         ) : null}
-        {status === "failed" ? <Badge tone="danger">failed</Badge> : status === "rejected" ? <Badge>Rejected by you</Badge> : null}
+        {status === "failed" ? <Badge tone="danger">failed</Badge> : status === "rejected" ? <Badge>Rejected by you</Badge> : status === "stopped" ? <Badge>stopped</Badge> : null}
         {dur !== null && dur >= 0 ? <span className="tool-dur">{formatDuration(dur)}</span> : null}
         {hasBody ? <Icon name={open ? "chevronDown" : "chevronRight"} size={13} className="tool-chev" /> : <span className="tool-chev" />}
       </button>

@@ -448,6 +448,13 @@ describe("F-064 — the assistant chat has its own model, apart from keryx shell
     expect(() => assistantConfig(dir)).toThrow();
   });
 
+  test("the endpoint the shell saved is part of the resolution, and absent when none is saved", async () => {
+    const saved = configDir({ provider: "ollama", model: "shell-model", baseUrl: "http://127.0.0.1:11999" });
+    expect(await resolveAcpProvider({}, { configDir: saved, makeProvider: recordingFactory().make })).toMatchObject({ kind: "ready", baseUrl: "http://127.0.0.1:11999" });
+    const plain = configDir({ provider: "ollama", model: "shell-model" });
+    expect(await resolveAcpProvider({}, { configDir: plain, makeProvider: recordingFactory().make })).not.toHaveProperty("baseUrl");
+  });
+
   test("a session starts on chat.provider/chat.model when set; flags win; unset falls back to the shell's saved selection", async () => {
     const dir = configDir({ provider: "ollama", model: "shell-model" });
     const chat = { provider: "deepseek", model: "deepseek-chat" };

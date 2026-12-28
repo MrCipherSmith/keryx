@@ -33,6 +33,9 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- An agent started from a session in Keryx Desktop (or another `keryx acp` client) runs on the session's own saved endpoint. Until now it went to the provider's default address and failed when the model was served elsewhere.
+- An agent that stops because you stopped its turn no longer counts as finished: its result is `Interrupted`. Keryx Desktop shows the agent and its call as "stopped", not as a green "done", and does not list it under Attention.
+- Keryx Desktop: the Add schedule form no longer starts with the usage text of the typed command, and an agent's card no longer shows the internal routing line.
 - Keryx Desktop: the changed files counter shows the number of files the Changes tab lists; a new folder counted as one. The tab keeps files under `.metaproject/` in a folded group, and the number on the **Code** button leaves them out.
 - Keryx Desktop: **New session** shows the empty session you already have open instead of adding another one to the list.
 - **"Graph is stale" goes away after a rebuild.** Uncommitted new, deleted and renamed files kept the graph stale until they were committed, also when the rebuilt graph already reflected them, and so did files the graph never holds, such as `.keryx/` and `openspec/`. Now only a source file the graph lacks, one edited after the build, or one it still holds after its removal counts. This is the banner on Keryx Desktop's Metaproject screen and the freshness note of `keryx gdgraph`.

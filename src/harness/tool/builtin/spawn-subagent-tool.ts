@@ -680,7 +680,9 @@ function formatStoppedStatusLine(
   turnResult: RunAgentTurnResult | undefined,
 ): string {
   if (status === "Interrupted") {
-    return "status: Interrupted (stopped during the final submit_result round)";
+    return turnResult?.finishReason === "interrupted"
+      ? "status: Interrupted (stopped during the final submit_result round)"
+      : "status: Interrupted (the parent turn was stopped)";
   }
   if (status === "NoProgress") {
     return "status: NoProgress (only repeated or exhausted tool calls)";
@@ -3032,6 +3034,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         // model: it is a plain local variable, never written into `history`
         // or any `io.on*` callback.
         const turnResult: RunAgentTurnResult | undefined = await turn;
+        // A model turn stopped mid-stream settles with no `finishReason`, exactly like one that finished: only the signal tells.
+        const stoppedWithParent = toolCtx?.signal?.aborted === true;
         closed = true;
         composed.dispose();
         releaseBudget();
@@ -3083,7 +3087,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         // check whether `runAgentTurnCore` itself cut the turn short for one
         // of D2a's two internal reasons FIRST. No new detection here; this
         // only labels what `finishReason` (D2a) already computed.
-        const status = subagentStatusForFinishReason(turnResult?.finishReason);
+        const status = subagentStatusForFinishReason(turnResult?.finishReason ?? (stoppedWithParent ? "interrupted" : undefined));
         // Flow 460 E: a child that ended with no text and submitted nothing produced no result. It is an
         // error outcome, never "Completed" with a placeholder summary the parent could read as success.
         if (status === "Completed" && producedNoText && turnResult?.submittedResult === undefined) {

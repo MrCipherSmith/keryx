@@ -373,6 +373,8 @@ test("Add schedule shows the /schedule form; Create asks once with the draft car
   await click(button("Add schedule"));
   await wait(0);
   expect(document.querySelector("[data-schedules-form]")).not.toBeNull();
+  // The typed command's usage is not the form's business.
+  expect(document.querySelector("[data-schedules-form] pre")).toBeNull();
   const create = document.querySelector('button[type="submit"]') as HTMLButtonElement;
   expect(create.textContent).toBe("Create");
   await setValue(document.querySelector("[data-schedules-form] input") as HTMLInputElement, "check");
