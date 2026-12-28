@@ -1,5 +1,5 @@
 ---
-description: "Shared catalog of AI-slop tells in UI (visual, copy, behavioral) with visibility tiers, the project's craft thresholds, the positive-direction principle, and the severities reviewers use. Read by ui-direction, ui-craft, and review-ui-ux."
+description: "Shared catalog of AI-slop tells in UI (visual, copy, behavioral) with visibility tiers, the project's craft thresholds, the positive-direction principle, and the severities reviewers use. Read by ui-direction, ui-craft, folio, and review-ui-ux."
 alwaysApply: false
 globs:
   - "**/*.tsx"
@@ -14,8 +14,8 @@ globs:
 
 # UI Anti-Slop
 
-One vocabulary for the three UI skills: `ui-direction` (concept before code), `ui-craft`
-(implementation), `review-ui-ux` (review). The creator and the reviewer judge by the same list.
+One vocabulary for the UI skills: `ui-direction` (concept before code), `ui-craft`
+(implementation), `folio` (one standalone page), `review-ui-ux` (review). The creator and the reviewer judge by the same list.
 Rendered geometry (sizing, overflow, reflow, RTL) is `layout-rendering.mdc`.
 
 Canon applies: WCAG 2.2 AA, the NN/g usability heuristics and response-time limits, Practical

@@ -261,11 +261,14 @@ export const KNOWN_ROUTING_GAPS: readonly RoutingGap[] = [
  * `ux-guidelines` adds five positives, all ranking first, and moves no existing
  * case: 289/291 -> 294/296.
  *
+ * `folio` adds four positives, all ranking first, and moves no existing case:
+ * 294/296 -> 298/300.
+ *
  * Raise `RANK1_FIRST` (and `RANK1_TOTAL` if the corpus grew) when routing
  * improves; never lower either without saying which cases regressed.
  */
-export const RANK1_FIRST = 294;
-export const RANK1_TOTAL = 296;
+export const RANK1_FIRST = 298;
+export const RANK1_TOTAL = 300;
 
 export const ROUTING_CORPUS: readonly RoutingCase[] = [
   // ---------------------------------------------------------------- core
@@ -692,6 +695,19 @@ export const ROUTING_CORPUS: readonly RoutingCase[] = [
     negatives: [
       { prompt: "review my code", owner: "review-orchestrator" },
       { prompt: "frontend review of these components", owner: "review-frontend" },
+    ],
+  },
+  {
+    skill: "folio",
+    positives: [
+      "make a folio that compares the three storage options",
+      "turn these benchmark numbers into one offline html page I can share and export to pdf",
+      "собери фолио с итогами релиза",
+      "нужна самодостаточная html страница с выводами, чтобы поделиться с командой и выгрузить в pdf",
+    ],
+    negatives: [
+      { prompt: "build this page from DESIGN.md with every state and real content", owner: "ui-craft" },
+      { prompt: "pick a design direction for the pricing page", owner: "ui-direction" },
     ],
   },
   {

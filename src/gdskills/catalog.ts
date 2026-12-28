@@ -354,6 +354,11 @@ export const BUNDLED_GDSKILLS: BundledSkill[] = [
     "Implement hover, focus-visible, active, disabled, loading, empty, error, sparse and dense states.",
     "Verify renders at 1440, 768 and 390 px, fix the top three problems, at most three rounds; state checks not run.",
   ]),
+  skill("folio", "quality", ["recommended", "full"], "Make a folio: one self-contained HTML page to read, share or export to PDF, designed for its subject and checked in a render.", [
+    "Decide reader, answer, model, type, colour and the one big element before writing code; refuse the listed defaults.",
+    "Embed typefaces with scripts/embed-fonts.mjs; the page uses no network, storage, dialogs or iframes.",
+    "Run scripts/check-folio.mjs, fix every ERROR, then look at the screenshots and the PDF, at most three rounds.",
+  ]),
   skill("ux-guidelines", "quality", ["recommended", "full"], "Apply research-backed UX guidelines (NN/g, cross-checked, with confidence per rule) when building, reviewing or answering best-practice questions.", [
     "Load the surface checklist and only the reference entries it names; cite a guideline ID for every rule applied or reported.",
     "Keep contested guidelines contested and take review severity from ui-anti-slop.mdc or the canonical rubric, never from an impact hint.",
