@@ -10,6 +10,7 @@ export type Tab =
   | "machines"
   | "sessions"
   | "library"
+  | "folios"
   | "runs"
   | "work"
   | "tokens"
@@ -25,6 +26,8 @@ export type HubLocation = {
   sessionId?: string;
   /** A session stored on the Hub and open in the library; never the id of a live session. */
   syncedSessionId?: string;
+  /** A published folio, open in the project's folios. */
+  folioId?: string;
   liveShellId?: string;
   runId?: string;
   machineId?: string;
@@ -40,6 +43,7 @@ export const tabs: Tab[] = [
   "machines",
   "sessions",
   "library",
+  "folios",
   "runs",
   "work",
 ];
@@ -60,6 +64,7 @@ function read(): HubLocation {
   const syncedSessionId = candidate === "library" && projectId
     ? p.get("synced") || undefined
     : undefined;
+  const folioId = candidate === "folios" && projectId ? p.get("folio") || undefined : undefined;
   return {
     projectId,
     tab:
@@ -72,6 +77,7 @@ function read(): HubLocation {
     sessionId,
     ...(liveShellId ? { liveShellId } : {}),
     ...(syncedSessionId ? { syncedSessionId } : {}),
+    ...(folioId ? { folioId } : {}),
     runId: p.get("run") ?? undefined,
     machineId: p.get("machine") ?? undefined,
     ...(p.get("intent") ? { intentId: p.get("intent")! } : {}),
@@ -93,6 +99,7 @@ export function navigate(patch: Partial<HubLocation>, replace = false) {
     next.revisionId = patch.revisionId;
     next.sessionId = patch.sessionId;
     next.syncedSessionId = patch.syncedSessionId;
+    next.folioId = patch.folioId;
     next.liveShellId = patch.liveShellId;
     next.runId = patch.runId;
     next.machineId = patch.machineId;
@@ -104,6 +111,7 @@ export function navigate(patch: Partial<HubLocation>, replace = false) {
     next.attemptId = patch.attemptId;
   }
   if (next.tab !== "library" || !next.projectId) next.syncedSessionId = undefined;
+  if (next.tab !== "folios" || !next.projectId) next.folioId = undefined;
   if (patch.tab && patch.tab !== "work") {
     next.intentId = undefined;
     next.attemptId = undefined;
@@ -119,6 +127,7 @@ export function navigate(patch: Partial<HubLocation>, replace = false) {
     p.set("shell", next.liveShellId);
   }
   if (next.syncedSessionId) p.set("synced", next.syncedSessionId);
+  if (next.folioId) p.set("folio", next.folioId);
   if (next.runId) p.set("run", next.runId);
   if (next.machineId) p.set("machine", next.machineId);
   if (next.intentId) p.set("intent", next.intentId);
@@ -137,6 +146,7 @@ export function resetNavigation() {
       revisionId: undefined,
       sessionId: undefined,
       syncedSessionId: undefined,
+      folioId: undefined,
       runId: undefined,
       machineId: undefined,
       intentId: undefined,

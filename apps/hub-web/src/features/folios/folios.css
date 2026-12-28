@@ -1,0 +1,102 @@
+/* Every block may shrink and every text may break, so a 320 px page never scrolls sideways. */
+.folios,
+.folio-controls {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.folio-rows {
+  border-block-start: 1px solid var(--hub-border);
+}
+.folio-rows > li {
+  padding: 10px 4px;
+  border-block-end: 1px solid var(--hub-border);
+}
+.folio-open {
+  max-width: 100%;
+  padding: 2px 4px;
+  border-radius: 5px;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: start;
+  color: var(--hub-ink);
+  overflow-wrap: anywhere;
+}
+.folio-open:hover {
+  background: var(--hub-subtle);
+}
+.folio-open:focus-visible {
+  outline: 2px solid var(--hub-accent);
+  outline-offset: 1px;
+}
+.folio-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding-inline: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--hub-muted);
+}
+.folio-facts > span {
+  min-width: 0;
+}
+.folio-access {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--hub-subtle);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--hub-ink);
+}
+.hub-page-heading .folio-facts {
+  padding-inline: 0;
+}
+.folio-controls {
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.folio-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.folio-actions > [aria-pressed="true"] {
+  border-color: var(--hub-accent);
+  background: var(--hub-accent-soft);
+  color: var(--hub-accent);
+}
+.folio-actions > [role="status"] {
+  min-width: 0;
+  font-size: 13px;
+}
+.folio-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--hub-border);
+  border-radius: 7px;
+  background: var(--hub-canvas);
+}
+.folio-error {
+  color: var(--hub-danger, #b91c1c);
+}
+/* White, like a browser tab: a folio that sets no background is written for one. */
+.folio-frame {
+  display: block;
+  width: 100%;
+  height: max(24rem, 85vh);
+  border: 1px solid var(--hub-border);
+  border-radius: 7px;
+  background: #fff;
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .folio-open,
+  .folios .hub-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

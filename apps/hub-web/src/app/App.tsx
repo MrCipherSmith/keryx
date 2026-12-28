@@ -32,6 +32,7 @@ import {
   KeyRound,
   Archive,
   Bell,
+  PanelsTopLeft,
 } from "lucide-react";
 import type { Principal, Project } from "../api/types";
 import {
@@ -145,6 +146,11 @@ const SessionLibraryView = lazy(() =>
     default: module.SessionLibraryView,
   })),
 );
+const FoliosView = lazy(() =>
+  import("../features/folios/view").then((module) => ({
+    default: module.FoliosView,
+  })),
+);
 function RemoteUpdates({ projectIds }: { projectIds: string[] }) {
   const online = useRemoteEvents(projectIds);
   const { t } = useTranslation("remote");
@@ -203,6 +209,7 @@ const icons: Record<Tab, typeof LayoutDashboard> = {
   machines: Monitor,
   sessions: MessagesSquare,
   library: Archive,
+  folios: PanelsTopLeft,
   runs: Play,
   tokens: KeyRound,
   notifications: Bell,
@@ -389,6 +396,7 @@ function Shell({
     machines: <MachinesView />,
     sessions: <SessionsView />,
     library: <SessionLibraryView />,
+    folios: <FoliosView />,
     runs: <RunsView />,
     tokens: <PersonalTokensView />,
     notifications: <PushSettingsView />,
@@ -432,8 +440,8 @@ function Shell({
         : "Managed work"
       : ["machines", "sessions", "runs"].includes(tab)
         ? t(tab, { ns: "remote" })
-        : tab === "library"
-          ? t("nav", { ns: "library" })
+        : tab === "library" || tab === "folios"
+          ? t("nav", { ns: tab })
           : t("nav." + tab);
   return (
     <HubContext.Provider
@@ -497,6 +505,7 @@ function Shell({
                       revisionId: undefined,
                       sessionId: undefined,
                       syncedSessionId: undefined,
+                      folioId: undefined,
                       liveShellId: undefined,
                       runId: undefined,
                       machineId: undefined,
